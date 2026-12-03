@@ -91,6 +91,10 @@ export function ScheduleView({
                   </option>
                 ))}
               </select>
+              <p className="mt-1 text-[11px] font-medium text-stone-500">
+                Plans run <strong>{DAYS_OF_WEEK[(form.dayOfWeek + 1) % 7]}</strong> →{' '}
+                <strong>{DAYS_OF_WEEK[form.dayOfWeek]}</strong>.
+              </p>
             </div>
 
             <div className="grid grid-cols-2 gap-3">

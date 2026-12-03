@@ -4,6 +4,7 @@ import type {
   AthleteProfile,
   PlannedWorkout,
   RaceEvent,
+  ScheduleConfig,
   StravaRun,
   WeeklyReportRecord,
   WeeklyReviewAnalysis,
@@ -15,6 +16,7 @@ import {
   getAiProvider,
   getEffectiveGeminiKey,
   getGeminiModel,
+  getScheduleConfig,
 } from '../db.js';
 import {
   getModelDisplayLabel,
@@ -38,16 +40,39 @@ function formatPacePerMile(speedMps: number): string {
   return `${min}:${String(sec).padStart(2, '0')}/mi`;
 }
 
-function getNextSevenDates(): Array<{ dayOfWeek: string; date: string }> {
+export function getLocalDateIso(now = new Date(), timezone?: string): string {
+  try {
+    return new Intl.DateTimeFormat('en-CA', {
+      timeZone: timezone || undefined,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(now);
+  } catch {
+    return now.toISOString().slice(0, 10);
+  }
+}
+
+export function getAlignedPlanWeekDates(
+  reviewDayOfWeek: number,
+  timezone?: string,
+  now = new Date()
+): Array<{ dayOfWeek: string; date: string }> {
   const days = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+  const todayIso = getLocalDateIso(now, timezone);
+  const anchor = new Date(`${todayIso}T12:00:00Z`);
+  const todayDow = anchor.getUTCDay();
+
+  // Plan week starts the day after reviewDayOfWeek (e.g. Sunday review -> Monday..Sunday plan)
+  const normalizedReviewDow = ((Math.floor(reviewDayOfWeek) % 7) + 7) % 7;
+  const planStartDow = (normalizedReviewDow + 1) % 7;
+  const offsetDays = (planStartDow - todayDow + 7) % 7;
+
   const result: Array<{ dayOfWeek: string; date: string }> = [];
-  const start = new Date();
-  start.setDate(start.getDate() + 1);
   for (let i = 0; i < 7; i++) {
-    const d = new Date(start);
-    d.setDate(start.getDate() + i);
+    const d = new Date(anchor.getTime() + (offsetDays + i) * 86400_000);
     result.push({
-      dayOfWeek: days[d.getDay()],
+      dayOfWeek: days[d.getUTCDay()],
       date: d.toISOString().slice(0, 10),
     });
   }
@@ -630,10 +655,11 @@ export async function generateWeeklyCoachingReview(
   athlete: AthleteProfile,
   previousReports: WeeklyReportRecord[],
   races: RaceEvent[] = [],
-  options?: { allowDemoFallback?: boolean }
+  options?: { allowDemoFallback?: boolean; schedule?: ScheduleConfig }
 ): Promise<GenerateReviewResult> {
   const provider = getAiProvider();
-  const nextSevenDays = getNextSevenDates();
+  const schedule = options?.schedule ?? getScheduleConfig();
+  const nextSevenDays = getAlignedPlanWeekDates(schedule.dayOfWeek, schedule.timezone);
   const prompt = buildPrompt(runs, athlete, previousReports, races, nextSevenDays);
 
   // 1. Primary personal mode: Antigravity CLI (Google AI Pro plan + Gemini 4 Neon)

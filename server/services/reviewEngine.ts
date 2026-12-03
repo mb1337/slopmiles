@@ -19,7 +19,7 @@ import {
 import { getDemoRuns } from './demoData.js';
 import { fetchStravaRunsViaApi } from './strava.js';
 import { fetchStravaRunsViaMcp } from './stravaMcp.js';
-import { generateWeeklyCoachingReview } from './gemini.js';
+import { generateWeeklyCoachingReview, getLocalDateIso } from './gemini.js';
 
 const FIFTEEN_MINUTES_MS = 15 * 60 * 1000;
 
@@ -100,13 +100,14 @@ export async function runWeeklyReviewJob(options?: {
       athlete,
       previousReports,
       races,
-      { allowDemoFallback: options?.allowDemoFallback ?? true }
+      { allowDemoFallback: options?.allowDemoFallback ?? true, schedule }
     );
 
     const now = new Date();
-    const weekStart = new Date(now.getTime() - (lookbackDays - 1) * 86400_000);
-    const planStart = new Date(now.getTime() + 86400_000);
-    const planEnd = new Date(now.getTime() + 7 * 86400_000);
+    const weekEndDate = getLocalDateIso(now, schedule.timezone);
+    const weekStartAnchor = new Date(`${weekEndDate}T12:00:00Z`);
+    weekStartAnchor.setUTCDate(weekStartAnchor.getUTCDate() - (lookbackDays - 1));
+    const weekStartDate = weekStartAnchor.toISOString().slice(0, 10);
 
     const totalDistanceKm =
       Math.round(runs.reduce((acc, r) => acc + r.distanceMeters / 1000, 0) * 100) / 100;
@@ -124,11 +125,10 @@ export async function runWeeklyReviewJob(options?: {
     const report: WeeklyReportRecord = {
       id: crypto.randomUUID(),
       createdAt: now.toISOString(),
-      weekStartDate: weekStart.toISOString().slice(0, 10),
-      weekEndDate: now.toISOString().slice(0, 10),
-      planStartDate: analysis.plan[0]?.date ?? planStart.toISOString().slice(0, 10),
-      planEndDate:
-        analysis.plan[analysis.plan.length - 1]?.date ?? planEnd.toISOString().slice(0, 10),
+      weekStartDate,
+      weekEndDate,
+      planStartDate: analysis.plan[0]?.date ?? weekEndDate,
+      planEndDate: analysis.plan[analysis.plan.length - 1]?.date ?? weekEndDate,
       dataSource,
       generatorMode,
       modelUsed,
