@@ -3,6 +3,7 @@ import type { ThemeColorId } from '../../shared/types';
 export interface ThemePalette {
   id: ThemeColorId;
   name: string;
+  mascotSrc: string;
   accent: string;
   accentHover: string;
   highlight: string;
@@ -19,6 +20,7 @@ export const THEME_PALETTES: Record<ThemeColorId, ThemePalette> = {
   tangerine: {
     id: 'tangerine',
     name: 'Tangerine',
+    mascotSrc: '/mascot-tangerine.png',
     accent: '#FF5D1F',
     accentHover: '#E84D12',
     highlight: '#FFD84D',
@@ -33,6 +35,7 @@ export const THEME_PALETTES: Record<ThemeColorId, ThemePalette> = {
   cobalt: {
     id: 'cobalt',
     name: 'Track Blue',
+    mascotSrc: '/mascot-cobalt.png',
     accent: '#2563EB',
     accentHover: '#1D4ED8',
     highlight: '#93C5FD',
@@ -47,6 +50,7 @@ export const THEME_PALETTES: Record<ThemeColorId, ThemePalette> = {
   matcha: {
     id: 'matcha',
     name: 'Trail Mint',
+    mascotSrc: '/mascot-matcha.png',
     accent: '#059669',
     accentHover: '#047857',
     highlight: '#A7F3D0',
@@ -61,6 +65,7 @@ export const THEME_PALETTES: Record<ThemeColorId, ThemePalette> = {
   berry: {
     id: 'berry',
     name: 'Berry Pop',
+    mascotSrc: '/mascot-berry.png',
     accent: '#E11D48',
     accentHover: '#BE123C',
     highlight: '#FBCFE8',
@@ -75,6 +80,7 @@ export const THEME_PALETTES: Record<ThemeColorId, ThemePalette> = {
   grape: {
     id: 'grape',
     name: 'Ultraviolet',
+    mascotSrc: '/mascot-grape.png',
     accent: '#7C3AED',
     accentHover: '#6D28D9',
     highlight: '#DDD6FE',
@@ -89,6 +95,7 @@ export const THEME_PALETTES: Record<ThemeColorId, ThemePalette> = {
   slate: {
     id: 'slate',
     name: 'Carbon',
+    mascotSrc: '/mascot-slate.png',
     accent: '#1E293B',
     accentHover: '#0F172A',
     highlight: '#E2E8F0',
@@ -126,6 +133,11 @@ export function applyThemeColor(id: ThemeColorId): ThemePalette {
   root.style.setProperty('--slop-kpi-2', palette.kpi2);
   root.style.setProperty('--slop-kpi-3', palette.kpi3);
   root.style.setProperty('--slop-kpi-4', palette.kpi4);
+
+  const favicon = document.querySelector<HTMLLinkElement>('link[rel="icon"]');
+  if (favicon) {
+    favicon.href = palette.mascotSrc;
+  }
 
   try {
     localStorage.setItem(STORAGE_KEY, palette.id);

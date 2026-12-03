@@ -330,14 +330,11 @@ export function SettingsView({ settings, onUpdated }: SettingsViewProps) {
                 style={{ backgroundColor: active ? t.highlightSoft : undefined }}
               >
                 <div className="flex w-full items-center justify-between">
-                  <div className="flex -space-x-1.5">
-                    <span
-                      className="h-6 w-6 rounded-full border-2 border-[#1E1B18]"
-                      style={{ backgroundColor: t.accent }}
-                    />
-                    <span
-                      className="h-6 w-6 rounded-full border-2 border-[#1E1B18]"
-                      style={{ backgroundColor: t.highlight }}
+                  <div className="h-9 w-9 overflow-hidden rounded-xl border-2 border-[#1E1B18]">
+                    <img
+                      src={t.mascotSrc}
+                      alt={`${t.name} mascot preview`}
+                      className="h-full w-full scale-105 object-cover"
                     />
                   </div>
                   {active && (

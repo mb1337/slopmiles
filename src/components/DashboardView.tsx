@@ -256,9 +256,9 @@ export function DashboardView({
   if (!report) {
     return (
       <div className="slop-card rounded-3xl bg-white p-12 text-center">
-        <div className="slop-card-sm mx-auto mb-4 h-24 w-24 -rotate-3 overflow-hidden rounded-3xl bg-[#FFD84D]">
+        <div className="slop-card-sm bg-slop-highlight mx-auto mb-4 h-24 w-24 -rotate-3 overflow-hidden rounded-3xl">
           <img
-            src="/slopmiles-mascot.png?v=3"
+            src={theme.mascotSrc}
             alt="SlopMiles winged sneaker mascot"
             className="h-full w-full scale-105 object-cover"
           />

@@ -1,11 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   CalendarClock,
-  Check,
   Flag,
   History,
   LayoutDashboard,
-  Palette,
   RefreshCw,
   Settings,
   Sparkles,
@@ -20,7 +18,7 @@ import type {
   WeeklyReportRecord,
 } from '../shared/types';
 import { api } from './lib/api';
-import { applyThemeColor, THEME_LIST } from './lib/themes';
+import { applyThemeColor, getThemePalette } from './lib/themes';
 import { DashboardView } from './components/DashboardView';
 import { HistoryView } from './components/HistoryView';
 import { RacesView } from './components/RacesView';
@@ -29,11 +27,12 @@ import { SettingsView } from './components/SettingsView';
 
 type TabKey = 'dashboard' | 'races' | 'history' | 'schedule' | 'settings';
 
-function SlopMascotLogo() {
+function SlopMascotLogo({ themeColor }: { themeColor?: ThemeColorId }) {
+  const palette = getThemePalette(themeColor);
   return (
-    <div className="slop-card-sm h-12 w-12 shrink-0 -rotate-3 overflow-hidden rounded-2xl bg-[#FFD84D] transition-transform duration-150 hover:rotate-3 hover:scale-105">
+    <div className="slop-card-sm bg-slop-highlight h-12 w-12 shrink-0 -rotate-3 overflow-hidden rounded-2xl transition-transform duration-150 hover:rotate-3 hover:scale-105">
       <img
-        src="/slopmiles-mascot.png?v=3"
+        src={palette.mascotSrc}
         alt="SlopMiles winged sneaker mascot"
         className="h-full w-full scale-105 object-cover"
       />
@@ -55,19 +54,6 @@ export default function App() {
   const [isGenerating, setIsGenerating] = useState(false);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
   const [infoBanner, setInfoBanner] = useState<string | null>(null);
-  const [themeMenuOpen, setThemeMenuOpen] = useState(false);
-
-  const handleSelectTheme = useCallback(async (themeColor: ThemeColorId) => {
-    applyThemeColor(themeColor);
-    setThemeMenuOpen(false);
-    setSettings((prev) => (prev ? { ...prev, themeColor } : prev));
-    try {
-      const res = await api.updateSettings({ themeColor });
-      setSettings(res.settings);
-    } catch {
-      // keep optimistic theme applied locally
-    }
-  }, []);
 
   const syncLiveRuns = useCallback(async (force = false) => {
     setIsSyncingRuns(true);
@@ -222,7 +208,7 @@ export default function App() {
             onClick={() => switchTab('dashboard')}
             className="flex items-center gap-3 text-left"
           >
-            <SlopMascotLogo />
+            <SlopMascotLogo themeColor={settings?.themeColor} />
             <div>
               <div className="flex items-center gap-2">
                 <span className="font-display text-2xl font-bold tracking-tight text-[#1E1B18]">
@@ -269,65 +255,18 @@ export default function App() {
             })}
           </nav>
 
-          <div className="flex items-center gap-2">
-            <div className="relative">
-              <button
-                type="button"
-                onClick={() => setThemeMenuOpen((o) => !o)}
-                aria-label="Change theme color"
-                title="Change theme color"
-                className="slop-btn flex h-9 w-9 items-center justify-center rounded-2xl bg-white text-[#1E1B18]"
-              >
-                <Palette className="h-4 w-4 text-slop-accent" />
-              </button>
-
-              {themeMenuOpen && (
-                <div className="slop-card-sm absolute right-0 mt-2 w-48 rounded-2xl bg-white p-2.5 z-40">
-                  <div className="mb-2 px-1 text-[10px] font-bold uppercase tracking-wider text-stone-500">
-                    Theme Color
-                  </div>
-                  <div className="grid grid-cols-2 gap-1.5">
-                    {THEME_LIST.map((t) => {
-                      const active = (settings?.themeColor ?? 'tangerine') === t.id;
-                      return (
-                        <button
-                          key={t.id}
-                          type="button"
-                          onClick={() => void handleSelectTheme(t.id)}
-                          className={`flex items-center gap-1.5 rounded-xl border-[1.5px] px-2 py-1.5 text-left text-[11px] font-bold transition ${
-                            active
-                              ? 'border-[#1E1B18] bg-stone-100'
-                              : 'border-transparent hover:border-stone-300 hover:bg-stone-50'
-                          }`}
-                        >
-                          <span
-                            className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full border border-[#1E1B18]"
-                            style={{ backgroundColor: t.accent }}
-                          >
-                            {active && <Check className="h-2.5 w-2.5 text-white" />}
-                          </span>
-                          <span className="truncate text-[#1E1B18]">{t.name}</span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
-            </div>
-
-            <button
-              onClick={handleGenerateReview}
-              disabled={isGenerating || loading}
-              className="slop-btn bg-slop-accent inline-flex items-center gap-2 rounded-2xl px-4 py-2 text-xs font-bold text-white disabled:opacity-60"
-            >
-              {isGenerating ? (
-                <RefreshCw className="h-3.5 w-3.5 animate-spin" />
-              ) : (
-                <Sparkles className="h-3.5 w-3.5" />
-              )}
-              {isGenerating ? 'Generating...' : 'Run Weekly Review'}
-            </button>
-          </div>
+          <button
+            onClick={handleGenerateReview}
+            disabled={isGenerating || loading}
+            className="slop-btn bg-slop-accent inline-flex items-center gap-2 rounded-2xl px-4 py-2 text-xs font-bold text-white disabled:opacity-60"
+          >
+            {isGenerating ? (
+              <RefreshCw className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <Sparkles className="h-3.5 w-3.5" />
+            )}
+            {isGenerating ? 'Generating...' : 'Run Weekly Review'}
+          </button>
         </div>
       </header>
 
