@@ -1,0 +1,33 @@
+services:
+  slopmiles:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        INSTALL_AGY: ${INSTALL_AGY:-true}
+    container_name: slopmiles
+    restart: unless-stopped
+    ports:
+      # Accessible on your local network at http://<ubuntu-server-ip>:${HOST_PORT:-3001}
+      # Set HOST_PORT=80 in .env if you want http://<ubuntu-server-ip>/ directly
+      - "${HOST_PORT:-3001}:3001"
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      NODE_ENV: production
+      HOST: 0.0.0.0
+      PORT: 3001
+      TZ: ${TZ:-America/Chicago}
+      DATA_DIR: /app/data
+      AGY_CLI_PATH: /usr/local/bin/agy
+    volumes:
+      # Persistent SQLite database (Strava tokens, profile, races, weekly plans)
+      - ./data:/app/data
+      # Persistent Antigravity CLI (agy) Google AI Pro login session
+      - ./agy-home:/root/.gemini
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"

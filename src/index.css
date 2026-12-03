@@ -1,0 +1,90 @@
+@import "tailwindcss";
+
+:root {
+  --slop-accent: #FF5D1F;
+  --slop-accent-hover: #E84D12;
+  --slop-highlight: #FFD84D;
+  --slop-highlight-soft: #FFF6C2;
+  --slop-canvas: #FFFDF4;
+  --slop-canvas-dot: #E8DEC8;
+  --slop-kpi-1: #FFF6C2;
+  --slop-kpi-2: #DDF4FF;
+  --slop-kpi-3: #D5FCE6;
+  --slop-kpi-4: #FFE0F0;
+}
+
+@layer base {
+  body {
+    font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+    background-color: var(--slop-canvas);
+    background-image: radial-gradient(var(--slop-canvas-dot) 1.25px, transparent 1.25px);
+    background-size: 22px 22px;
+    transition: background-color 180ms ease;
+  }
+
+  h1, h2, h3, .font-display {
+    font-family: 'Fredoka', 'Plus Jakarta Sans', sans-serif;
+    letter-spacing: -0.01em;
+  }
+
+  .font-mono-num {
+    font-family: 'JetBrains Mono', ui-monospace, monospace;
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Theme utility classes */
+.bg-slop-accent {
+  background-color: var(--slop-accent);
+}
+.bg-slop-accent:hover:not(:disabled) {
+  background-color: var(--slop-accent-hover);
+}
+.text-slop-accent {
+  color: var(--slop-accent);
+}
+.bg-slop-highlight {
+  background-color: var(--slop-highlight);
+}
+.bg-slop-highlight-soft {
+  background-color: var(--slop-highlight-soft);
+}
+.bg-slop-canvas {
+  background-color: var(--slop-canvas);
+}
+
+/* Tactile indie-zine sticker cards & buttons */
+.slop-card {
+  border: 2px solid #1E1B18;
+  box-shadow: 4px 4px 0px #1E1B18;
+}
+
+.slop-card-sm {
+  border: 2px solid #1E1B18;
+  box-shadow: 3px 3px 0px #1E1B18;
+}
+
+.slop-btn {
+  border: 2px solid #1E1B18;
+  box-shadow: 3px 3px 0px #1E1B18;
+  transition: transform 120ms ease, box-shadow 120ms ease, background-color 120ms ease;
+}
+
+.slop-btn:hover:not(:disabled) {
+  transform: translate(1px, 1px);
+  box-shadow: 2px 2px 0px #1E1B18;
+}
+
+.slop-btn:active:not(:disabled) {
+  transform: translate(3px, 3px);
+  box-shadow: 0px 0px 0px #1E1B18;
+}
+
+.slop-pill {
+  border: 1.5px solid #1E1B18;
+  box-shadow: 2px 2px 0px #1E1B18;
+}

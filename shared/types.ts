@@ -1,0 +1,200 @@
+export type DataSourceMode = 'demo' | 'strava_api' | 'strava_mcp';
+export type AiProviderMode = 'antigravity_cli' | 'gemini_api';
+export type ThemeColorId = 'tangerine' | 'cobalt' | 'matcha' | 'berry' | 'grape' | 'slate';
+export type UnitPreference = 'mi' | 'km';
+export type WorkoutType =
+  | 'easy'
+  | 'recovery'
+  | 'tempo'
+  | 'intervals'
+  | 'long'
+  | 'hills'
+  | 'race'
+  | 'strength'
+  | 'cross'
+  | 'rest';
+
+export type LoadStatus =
+  | 'undertrained'
+  | 'optimal'
+  | 'building'
+  | 'fatigued'
+  | 'overreaching';
+
+export interface RunSplit {
+  splitNumber: number;
+  distanceMeters: number;
+  elapsedSeconds: number;
+  averageSpeedMps: number;
+  elevationDiffMeters?: number;
+  averageHeartrate?: number;
+}
+
+export interface StravaRun {
+  id: string;
+  name: string;
+  sportType: string;
+  startDate: string; // ISO string
+  distanceMeters: number;
+  movingTimeSeconds: number;
+  elapsedTimeSeconds: number;
+  totalElevationGainMeters: number;
+  averageSpeedMps: number;
+  maxSpeedMps?: number;
+  averageHeartrate?: number;
+  maxHeartrate?: number;
+  averageCadence?: number;
+  sufferScore?: number;
+  workoutType?: string;
+  description?: string;
+  perceivedExertion?: number;
+  splits?: RunSplit[];
+  source: DataSourceMode;
+}
+
+export interface PlannedWorkout {
+  id: string;
+  dayOfWeek: string; // Monday..Sunday
+  date: string; // YYYY-MM-DD
+  title: string;
+  workoutType: WorkoutType;
+  targetDistanceKm: number;
+  targetDurationMinutes: number;
+  targetPaceDescription: string;
+  targetHrZone: string;
+  warmup: string;
+  mainSet: string;
+  cooldown: string;
+  strengthAddon?: string;
+  rationale: string;
+  completed?: boolean;
+  athleteNotes?: string;
+}
+
+export interface WeeklyReviewAnalysis {
+  headline: string;
+  executiveSummary: string;
+  readinessScore: number; // 0-100
+  loadStatus: LoadStatus;
+  weeklyVolumeAssessment: string;
+  intensityDistribution: string;
+  highlights: string[];
+  watchouts: string[];
+  recoveryRecommendations: string[];
+  nextWeekFocus: string;
+  nextWeekTargetMinutes?: number;
+  nextWeekTargetDistanceKm: number;
+  coachSignoff: string;
+  plan: PlannedWorkout[];
+}
+
+export interface WeeklyReportRecord {
+  id: string;
+  createdAt: string;
+  weekStartDate: string; // Reviewed week start YYYY-MM-DD
+  weekEndDate: string; // Reviewed week end YYYY-MM-DD
+  planStartDate: string; // Next week plan start YYYY-MM-DD
+  planEndDate: string; // Next week plan end YYYY-MM-DD
+  dataSource: DataSourceMode;
+  generatorMode: 'antigravity_cli' | 'gemini' | 'demo_fallback';
+  modelUsed: string;
+  triggerType: 'manual' | 'scheduled' | 'webhook';
+  runsCount: number;
+  totalDistanceKm: number;
+  totalMovingSeconds: number;
+  totalElevationMeters: number;
+  avgHeartrate: number | null;
+  runsSnapshot: StravaRun[];
+  analysis: WeeklyReviewAnalysis;
+}
+
+export interface RaceEvent {
+  id: string;
+  name: string;
+  date: string; // YYYY-MM-DD
+  distance: string; // e.g. "5K", "10K", "Half Marathon", "Marathon", custom
+  goalTime?: string;
+  notes?: string;
+  createdAt: string;
+}
+
+export interface AthleteProfile {
+  name: string;
+  goalEvent?: string;
+  goalDate?: string; // legacy / optional
+  goalTime?: string; // legacy / optional
+  runDaysPerWeek: number | null;
+  preferredLongRunDay: string; // '' means no preference / coach decides
+  units: UnitPreference;
+  injuriesOrConstraints: string;
+  coachingPhilosophy: string;
+  strengthDaysPerWeek: number;
+  strengthEquipment: string;
+  strengthNotes: string;
+}
+
+export interface LiveRunsSyncState {
+  source: DataSourceMode;
+  lookbackDays: number;
+  fetchedAt: string; // ISO timestamp
+  runs: StravaRun[];
+  fromCache?: boolean;
+}
+
+export interface ScheduleConfig {
+  enabled: boolean;
+  dayOfWeek: number; // 0 (Sunday) - 6 (Saturday)
+  hour: number; // 0-23
+  minute: number; // 0-59
+  timezone: string;
+  lookbackDays: number;
+}
+
+export interface McpConfig {
+  transport: 'stdio' | 'http';
+  command: string;
+  args: string[];
+  url: string;
+  toolNameOverride: string;
+}
+
+export interface AgyModelInfo {
+  id: string;
+  label: string;
+}
+
+export interface AppSettings {
+  dataSource: DataSourceMode;
+  aiProvider: AiProviderMode;
+  themeColor: ThemeColorId;
+  agyModel: string;
+  agyCliPath: string;
+  agyCliAvailable: boolean;
+  geminiModel: string;
+  hasGeminiKey: boolean;
+  geminiKeySource: 'env' | 'db' | 'none';
+  stravaConnected: boolean;
+  stravaAthleteName: string | null;
+  stravaClientIdConfigured: boolean;
+  stravaTokenExpiresAt: number | null;
+  athlete: AthleteProfile;
+  schedule: ScheduleConfig;
+  mcp: McpConfig;
+}
+
+export interface SchedulerLogEntry {
+  id: string;
+  timestamp: string;
+  triggerType: 'manual' | 'scheduled' | 'webhook';
+  status: 'success' | 'error';
+  message: string;
+  reportId?: string;
+}
+
+export interface SchedulerStatus {
+  cronExpression: string;
+  enabled: boolean;
+  nextRunIso: string | null;
+  isRunningNow: boolean;
+  recentLogs: SchedulerLogEntry[];
+}

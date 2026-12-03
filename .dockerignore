@@ -1,0 +1,15 @@
+node_modules
+dist
+data
+agy-home
+.env
+.env.local
+.git
+.gitignore
+.DS_Store
+*.db
+*.db-shm
+*.db-wal
+*.log
+DEPLOY.md
+README.md

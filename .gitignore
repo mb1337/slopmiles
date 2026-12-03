@@ -1,0 +1,10 @@
+node_modules/
+dist/
+data/
+agy-home/
+.env
+.env.local
+*.db
+*.db-shm
+*.db-wal
+.DS_Store

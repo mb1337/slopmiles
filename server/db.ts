@@ -1,0 +1,567 @@
+import { DatabaseSync } from 'node:sqlite';
+import fs from 'node:fs';
+import path from 'node:path';
+import type {
+  AiProviderMode,
+  AppSettings,
+  AthleteProfile,
+  DataSourceMode,
+  LiveRunsSyncState,
+  McpConfig,
+  RaceEvent,
+  ScheduleConfig,
+  SchedulerLogEntry,
+  ThemeColorId,
+  WeeklyReportRecord,
+} from '../shared/types.js';
+import { isAgyCliInstalled, resolveAgyCliPath } from './services/agyCli.js';
+
+const DATA_DIR = path.resolve(process.env.DATA_DIR || path.join(process.cwd(), 'data'));
+if (!fs.existsSync(DATA_DIR)) {
+  fs.mkdirSync(DATA_DIR, { recursive: true });
+}
+
+const DB_PATH = path.join(DATA_DIR, 'stridepulse.db');
+const db = new DatabaseSync(DB_PATH);
+
+export function getDataDir(): string {
+  return DATA_DIR;
+}
+
+export function closeDb(): void {
+  try {
+    db.exec('PRAGMA wal_checkpoint(TRUNCATE);');
+    db.close();
+  } catch {
+    // ignore if already closed
+  }
+}
+
+db.exec(`
+  PRAGMA journal_mode = WAL;
+
+  CREATE TABLE IF NOT EXISTS kv_store (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS weekly_reports (
+    id TEXT PRIMARY KEY,
+    created_at TEXT NOT NULL,
+    week_start_date TEXT NOT NULL,
+    week_end_date TEXT NOT NULL,
+    plan_start_date TEXT NOT NULL,
+    plan_end_date TEXT NOT NULL,
+    data_source TEXT NOT NULL,
+    generator_mode TEXT NOT NULL,
+    model_used TEXT NOT NULL,
+    trigger_type TEXT NOT NULL,
+    runs_count INTEGER NOT NULL,
+    total_distance_km REAL NOT NULL,
+    total_moving_seconds INTEGER NOT NULL,
+    total_elevation_meters REAL NOT NULL,
+    avg_heartrate REAL,
+    runs_snapshot_json TEXT NOT NULL,
+    analysis_json TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS scheduler_logs (
+    id TEXT PRIMARY KEY,
+    timestamp TEXT NOT NULL,
+    trigger_type TEXT NOT NULL,
+    status TEXT NOT NULL,
+    message TEXT NOT NULL,
+    report_id TEXT
+  );
+
+  CREATE TABLE IF NOT EXISTS races (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    date TEXT NOT NULL,
+    distance TEXT NOT NULL,
+    goal_time TEXT,
+    notes TEXT,
+    created_at TEXT NOT NULL
+  );
+`);
+
+export interface StravaTokenRecord {
+  accessToken: string;
+  refreshToken: string;
+  expiresAt: number; // unix seconds
+  athleteName: string | null;
+  athleteId: number | null;
+  scope?: string;
+}
+
+export interface StoredSecrets {
+  geminiApiKey?: string;
+  stravaClientId?: string;
+  stravaClientSecret?: string;
+}
+
+const DEFAULT_ATHLETE: AthleteProfile = {
+  name: 'Runner',
+  goalEvent: '',
+  goalDate: '',
+  goalTime: '',
+  runDaysPerWeek: null,
+  preferredLongRunDay: '',
+  units: 'mi',
+  injuriesOrConstraints: '',
+  coachingPhilosophy:
+    'Time-on-feet volume progression with strict 80/20 polarization: keep easy days genuinely easy, protect tissue durability, and build consistency over hero workouts.',
+  strengthDaysPerWeek: 2,
+  strengthEquipment: 'Dumbbells, resistance bands, bodyweight, foam roller',
+  strengthNotes:
+    'Focus on single-leg stability, hip/glute strength, eccentric calf/soleus durability, and core anti-rotation. Keep sessions 20-30 min.',
+};
+
+const DEFAULT_SCHEDULE: ScheduleConfig = {
+  enabled: true,
+  dayOfWeek: 0, // Sunday
+  hour: 19,
+  minute: 0,
+  timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'America/Chicago',
+  lookbackDays: 7,
+};
+
+function parseEnvMcpArgs(): string[] {
+  if (!process.env.STRAVA_MCP_ARGS) {
+    return ['tsx', 'mcp/strava-mcp-server.ts'];
+  }
+  try {
+    const parsed = JSON.parse(process.env.STRAVA_MCP_ARGS);
+    if (Array.isArray(parsed)) return parsed.map(String);
+  } catch {
+    // fall through
+  }
+  return process.env.STRAVA_MCP_ARGS.split(' ').filter(Boolean);
+}
+
+const DEFAULT_MCP: McpConfig = {
+  transport: process.env.STRAVA_MCP_TRANSPORT === 'http' ? 'http' : 'stdio',
+  command: process.env.STRAVA_MCP_COMMAND || 'npx',
+  args: parseEnvMcpArgs(),
+  url: process.env.STRAVA_MCP_URL || '',
+  toolNameOverride: '',
+};
+
+function getKv<T>(key: string): T | null {
+  const row = db.prepare('SELECT value FROM kv_store WHERE key = ?').get(key) as
+    | { value: string }
+    | undefined;
+  if (!row) return null;
+  try {
+    return JSON.parse(row.value) as T;
+  } catch {
+    return null;
+  }
+}
+
+function setKv(key: string, value: unknown): void {
+  const now = new Date().toISOString();
+  db.prepare(
+    `INSERT INTO kv_store (key, value, updated_at)
+     VALUES (?, ?, ?)
+     ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`
+  ).run(key, JSON.stringify(value), now);
+}
+
+export function getSecrets(): StoredSecrets {
+  return getKv<StoredSecrets>('secrets') ?? {};
+}
+
+export function saveSecrets(patch: Partial<StoredSecrets>): void {
+  const current = getSecrets();
+  const next: StoredSecrets = { ...current };
+  if (patch.geminiApiKey !== undefined) {
+    next.geminiApiKey = patch.geminiApiKey.trim() || undefined;
+  }
+  if (patch.stravaClientId !== undefined) {
+    next.stravaClientId = patch.stravaClientId.trim() || undefined;
+  }
+  if (patch.stravaClientSecret !== undefined) {
+    next.stravaClientSecret = patch.stravaClientSecret.trim() || undefined;
+  }
+  setKv('secrets', next);
+}
+
+export function getEffectiveGeminiKey(): { key: string | null; source: 'env' | 'db' | 'none' } {
+  const secrets = getSecrets();
+  if (secrets.geminiApiKey) return { key: secrets.geminiApiKey, source: 'db' };
+  if (process.env.GEMINI_API_KEY) return { key: process.env.GEMINI_API_KEY, source: 'env' };
+  return { key: null, source: 'none' };
+}
+
+export function getEffectiveStravaClient(): { clientId: string | null; clientSecret: string | null } {
+  const secrets = getSecrets();
+  return {
+    clientId: secrets.stravaClientId || process.env.STRAVA_CLIENT_ID || null,
+    clientSecret: secrets.stravaClientSecret || process.env.STRAVA_CLIENT_SECRET || null,
+  };
+}
+
+export function getStravaTokens(): StravaTokenRecord | null {
+  const stored = getKv<StravaTokenRecord>('strava_tokens');
+  if (stored) return stored;
+  if (process.env.STRAVA_REFRESH_TOKEN) {
+    return {
+      accessToken: '',
+      refreshToken: process.env.STRAVA_REFRESH_TOKEN,
+      expiresAt: 0,
+      athleteName: null,
+      athleteId: null,
+    };
+  }
+  return null;
+}
+
+export function saveStravaTokens(tokens: StravaTokenRecord | null): void {
+  if (!tokens) {
+    db.prepare('DELETE FROM kv_store WHERE key = ?').run('strava_tokens');
+    return;
+  }
+  setKv('strava_tokens', tokens);
+}
+
+export function getAthleteProfile(): AthleteProfile {
+  return { ...DEFAULT_ATHLETE, ...(getKv<Partial<AthleteProfile>>('athlete_profile') ?? {}) };
+}
+
+export function saveAthleteProfile(patch: Partial<AthleteProfile>): AthleteProfile {
+  const next = { ...getAthleteProfile(), ...patch };
+  setKv('athlete_profile', next);
+  return next;
+}
+
+export function getScheduleConfig(): ScheduleConfig {
+  return { ...DEFAULT_SCHEDULE, ...(getKv<Partial<ScheduleConfig>>('schedule_config') ?? {}) };
+}
+
+export function saveScheduleConfig(patch: Partial<ScheduleConfig>): ScheduleConfig {
+  const next = { ...getScheduleConfig(), ...patch };
+  setKv('schedule_config', next);
+  return next;
+}
+
+export function getMcpConfig(): McpConfig {
+  return { ...DEFAULT_MCP, ...(getKv<Partial<McpConfig>>('mcp_config') ?? {}) };
+}
+
+export function saveMcpConfig(patch: Partial<McpConfig>): McpConfig {
+  const next = { ...getMcpConfig(), ...patch };
+  setKv('mcp_config', next);
+  return next;
+}
+
+export function getLiveRunsCache(): LiveRunsSyncState | null {
+  return getKv<LiveRunsSyncState>('live_runs_cache');
+}
+
+export function saveLiveRunsCache(cache: LiveRunsSyncState | null): void {
+  if (!cache) {
+    db.prepare('DELETE FROM kv_store WHERE key = ?').run('live_runs_cache');
+    return;
+  }
+  setKv('live_runs_cache', cache);
+}
+
+export function getDataSource(): DataSourceMode {
+  const stored = getKv<DataSourceMode>('data_source');
+  if (stored) return stored;
+  return getStravaTokens() ? 'strava_api' : 'demo';
+}
+
+export function saveDataSource(mode: DataSourceMode): void {
+  setKv('data_source', mode);
+}
+
+export function getThemeColor(): ThemeColorId {
+  return getKv<ThemeColorId>('theme_color') || 'tangerine';
+}
+
+export function saveThemeColor(theme: ThemeColorId): void {
+  setKv('theme_color', theme);
+}
+
+export function getAiProvider(): AiProviderMode {
+  const stored = getKv<AiProviderMode>('ai_provider');
+  if (stored) return stored;
+  return isAgyCliInstalled() ? 'antigravity_cli' : 'gemini_api';
+}
+
+export function saveAiProvider(mode: AiProviderMode): void {
+  setKv('ai_provider', mode);
+}
+
+export function getAgyModel(): string {
+  return getKv<string>('agy_model') || process.env.AGY_MODEL || 'gemini-4-neon-high';
+}
+
+export function saveAgyModel(model: string): void {
+  setKv('agy_model', model);
+}
+
+export function getAgyCliPath(): string {
+  if (process.env.AGY_CLI_PATH?.trim() && fs.existsSync(process.env.AGY_CLI_PATH.trim())) {
+    return process.env.AGY_CLI_PATH.trim();
+  }
+  const stored = getKv<string>('agy_cli_path');
+  if (stored && fs.existsSync(stored)) {
+    return stored;
+  }
+  return resolveAgyCliPath(stored) || 'agy';
+}
+
+export function saveAgyCliPath(cliPath: string): void {
+  setKv('agy_cli_path', cliPath.trim());
+}
+
+export function getGeminiModel(): string {
+  return getKv<string>('gemini_model') || process.env.GEMINI_MODEL || 'gemini-2.5-flash';
+}
+
+export function saveGeminiModel(model: string): void {
+  setKv('gemini_model', model);
+}
+
+export function getAppSettings(): AppSettings {
+  const gemini = getEffectiveGeminiKey();
+  const stravaClient = getEffectiveStravaClient();
+  const stravaTokens = getStravaTokens();
+  const agyCliPath = getAgyCliPath();
+
+  return {
+    dataSource: getDataSource(),
+    aiProvider: getAiProvider(),
+    themeColor: getThemeColor(),
+    agyModel: getAgyModel(),
+    agyCliPath,
+    agyCliAvailable: isAgyCliInstalled(agyCliPath),
+    geminiModel: getGeminiModel(),
+    hasGeminiKey: Boolean(gemini.key),
+    geminiKeySource: gemini.source,
+    stravaConnected: Boolean(stravaTokens?.refreshToken),
+    stravaAthleteName: stravaTokens?.athleteName ?? null,
+    stravaClientIdConfigured: Boolean(stravaClient.clientId && stravaClient.clientSecret),
+    stravaTokenExpiresAt: stravaTokens?.expiresAt ?? null,
+    athlete: getAthleteProfile(),
+    schedule: getScheduleConfig(),
+    mcp: getMcpConfig(),
+  };
+}
+
+interface ReportRow {
+  id: string;
+  created_at: string;
+  week_start_date: string;
+  week_end_date: string;
+  plan_start_date: string;
+  plan_end_date: string;
+  data_source: DataSourceMode;
+  generator_mode: 'antigravity_cli' | 'gemini' | 'demo_fallback';
+  model_used: string;
+  trigger_type: 'manual' | 'scheduled' | 'webhook';
+  runs_count: number;
+  total_distance_km: number;
+  total_moving_seconds: number;
+  total_elevation_meters: number;
+  avg_heartrate: number | null;
+  runs_snapshot_json: string;
+  analysis_json: string;
+}
+
+function rowToReport(row: ReportRow): WeeklyReportRecord {
+  return {
+    id: row.id,
+    createdAt: row.created_at,
+    weekStartDate: row.week_start_date,
+    weekEndDate: row.week_end_date,
+    planStartDate: row.plan_start_date,
+    planEndDate: row.plan_end_date,
+    dataSource: row.data_source,
+    generatorMode: row.generator_mode,
+    modelUsed: row.model_used,
+    triggerType: row.trigger_type,
+    runsCount: row.runs_count,
+    totalDistanceKm: row.total_distance_km,
+    totalMovingSeconds: row.total_moving_seconds,
+    totalElevationMeters: row.total_elevation_meters,
+    avgHeartrate: row.avg_heartrate,
+    runsSnapshot: JSON.parse(row.runs_snapshot_json),
+    analysis: JSON.parse(row.analysis_json),
+  };
+}
+
+export function saveWeeklyReport(report: WeeklyReportRecord): void {
+  db.prepare(
+    `INSERT INTO weekly_reports (
+      id, created_at, week_start_date, week_end_date, plan_start_date, plan_end_date,
+      data_source, generator_mode, model_used, trigger_type,
+      runs_count, total_distance_km, total_moving_seconds, total_elevation_meters, avg_heartrate,
+      runs_snapshot_json, analysis_json
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(id) DO UPDATE SET
+      analysis_json = excluded.analysis_json,
+      runs_snapshot_json = excluded.runs_snapshot_json`
+  ).run(
+    report.id,
+    report.createdAt,
+    report.weekStartDate,
+    report.weekEndDate,
+    report.planStartDate,
+    report.planEndDate,
+    report.dataSource,
+    report.generatorMode,
+    report.modelUsed,
+    report.triggerType,
+    report.runsCount,
+    report.totalDistanceKm,
+    report.totalMovingSeconds,
+    report.totalElevationMeters,
+    report.avgHeartrate,
+    JSON.stringify(report.runsSnapshot),
+    JSON.stringify(report.analysis)
+  );
+}
+
+export function listWeeklyReports(limit = 20): WeeklyReportRecord[] {
+  const rows = db
+    .prepare('SELECT * FROM weekly_reports ORDER BY created_at DESC LIMIT ?')
+    .all(limit) as unknown as ReportRow[];
+  return rows.map(rowToReport);
+}
+
+export function getWeeklyReportById(id: string): WeeklyReportRecord | null {
+  const row = db
+    .prepare('SELECT * FROM weekly_reports WHERE id = ?')
+    .get(id) as unknown as ReportRow | undefined;
+  return row ? rowToReport(row) : null;
+}
+
+export function updateWorkoutCompletion(
+  reportId: string,
+  workoutId: string,
+  completed: boolean,
+  athleteNotes?: string
+): WeeklyReportRecord | null {
+  const report = getWeeklyReportById(reportId);
+  if (!report) return null;
+  const updatedPlan = report.analysis.plan.map((item) =>
+    item.id === workoutId
+      ? {
+          ...item,
+          completed,
+          athleteNotes: athleteNotes !== undefined ? athleteNotes : item.athleteNotes,
+        }
+      : item
+  );
+  report.analysis = { ...report.analysis, plan: updatedPlan };
+  saveWeeklyReport(report);
+  return report;
+}
+
+export function deleteWeeklyReport(id: string): boolean {
+  const res = db.prepare('DELETE FROM weekly_reports WHERE id = ?').run(id);
+  return res.changes > 0;
+}
+
+export function appendSchedulerLog(entry: SchedulerLogEntry): void {
+  db.prepare(
+    `INSERT INTO scheduler_logs (id, timestamp, trigger_type, status, message, report_id)
+     VALUES (?, ?, ?, ?, ?, ?)`
+  ).run(
+    entry.id,
+    entry.timestamp,
+    entry.triggerType,
+    entry.status,
+    entry.message,
+    entry.reportId ?? null
+  );
+}
+
+export function listSchedulerLogs(limit = 20): SchedulerLogEntry[] {
+  const rows = db
+    .prepare('SELECT * FROM scheduler_logs ORDER BY timestamp DESC LIMIT ?')
+    .all(limit) as unknown as Array<{
+    id: string;
+    timestamp: string;
+    trigger_type: 'manual' | 'scheduled' | 'webhook';
+    status: 'success' | 'error';
+    message: string;
+    report_id: string | null;
+  }>;
+  return rows.map((r) => ({
+    id: r.id,
+    timestamp: r.timestamp,
+    triggerType: r.trigger_type,
+    status: r.status,
+    message: r.message,
+    reportId: r.report_id ?? undefined,
+  }));
+}
+
+interface RaceRow {
+  id: string;
+  name: string;
+  date: string;
+  distance: string;
+  goal_time: string | null;
+  notes: string | null;
+  created_at: string;
+}
+
+function rowToRace(row: RaceRow): RaceEvent {
+  return {
+    id: row.id,
+    name: row.name,
+    date: row.date,
+    distance: row.distance,
+    goalTime: row.goal_time || undefined,
+    notes: row.notes || undefined,
+    createdAt: row.created_at,
+  };
+}
+
+export function listRaces(): RaceEvent[] {
+  const rows = db
+    .prepare('SELECT * FROM races ORDER BY date ASC, created_at ASC')
+    .all() as unknown as RaceRow[];
+  return rows.map(rowToRace);
+}
+
+export function saveRace(race: RaceEvent): RaceEvent {
+  db.prepare(
+    `INSERT INTO races (id, name, date, distance, goal_time, notes, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT(id) DO UPDATE SET
+       name = excluded.name,
+       date = excluded.date,
+       distance = excluded.distance,
+       goal_time = excluded.goal_time,
+       notes = excluded.notes`
+  ).run(
+    race.id,
+    race.name,
+    race.date,
+    race.distance,
+    race.goalTime?.trim() || null,
+    race.notes?.trim() || null,
+    race.createdAt
+  );
+  return race;
+}
+
+export function getRaceById(id: string): RaceEvent | null {
+  const row = db.prepare('SELECT * FROM races WHERE id = ?').get(id) as unknown as
+    | RaceRow
+    | undefined;
+  return row ? rowToRace(row) : null;
+}
+
+export function deleteRace(id: string): boolean {
+  const res = db.prepare('DELETE FROM races WHERE id = ?').run(id);
+  return res.changes > 0;
+}

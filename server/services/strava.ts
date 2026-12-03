@@ -1,0 +1,338 @@
+import {
+  getEffectiveStravaClient,
+  getStravaTokens,
+  saveStravaTokens,
+  type StravaTokenRecord,
+} from '../db.js';
+import type { RunSplit, StravaRun } from '../../shared/types.js';
+
+const STRAVA_API_BASE = 'https://www.strava.com/api/v3';
+const STRAVA_OAUTH_BASE = 'https://www.strava.com/oauth';
+
+const RUNNING_SPORT_TYPES = new Set([
+  'Run',
+  'TrailRun',
+  'VirtualRun',
+  'TrackRun',
+  'Treadmill',
+]);
+
+export function buildStravaAuthUrl(redirectUri: string, state = 'stridepulse'): string {
+  const { clientId } = getEffectiveStravaClient();
+  if (!clientId) {
+    throw new Error(
+      'Strava Client ID is not configured. Add STRAVA_CLIENT_ID in .env or Settings → Connections.'
+    );
+  }
+  const params = new URLSearchParams({
+    client_id: clientId,
+    redirect_uri: redirectUri,
+    response_type: 'code',
+    approval_prompt: 'force',
+    scope: 'read,activity:read_all',
+    state,
+  });
+  return `${STRAVA_OAUTH_BASE}/authorize?${params.toString()}`;
+}
+
+interface StravaTokenResponse {
+  token_type: string;
+  access_token: string;
+  expires_at: number;
+  expires_in: number;
+  refresh_token: string;
+  athlete?: {
+    id: number;
+    firstname?: string;
+    lastname?: string;
+    username?: string;
+  };
+}
+
+export async function exchangeStravaCode(code: string): Promise<StravaTokenRecord> {
+  const { clientId, clientSecret } = getEffectiveStravaClient();
+  if (!clientId || !clientSecret) {
+    throw new Error('Strava Client ID and Client Secret are required to exchange OAuth code.');
+  }
+
+  const body = new URLSearchParams({
+    client_id: clientId,
+    client_secret: clientSecret,
+    code,
+    grant_type: 'authorization_code',
+  });
+
+  const res = await fetch(`${STRAVA_OAUTH_BASE}/token`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: body.toString(),
+  });
+
+  if (!res.ok) {
+    const errText = await res.text();
+    throw new Error(`Strava OAuth token exchange failed (${res.status}): ${errText}`);
+  }
+
+  const data = (await res.json()) as StravaTokenResponse;
+  const athleteName = data.athlete
+    ? [data.athlete.firstname, data.athlete.lastname].filter(Boolean).join(' ') ||
+      data.athlete.username ||
+      null
+    : null;
+
+  const record: StravaTokenRecord = {
+    accessToken: data.access_token,
+    refreshToken: data.refresh_token,
+    expiresAt: data.expires_at,
+    athleteName,
+    athleteId: data.athlete?.id ?? null,
+    scope: 'read,activity:read_all',
+  };
+  saveStravaTokens(record);
+  return record;
+}
+
+export async function getValidStravaAccessToken(): Promise<string> {
+  const tokens = getStravaTokens();
+  if (!tokens?.refreshToken) {
+    throw new Error(
+      'Strava is not connected yet. Authorize with Strava in Config (or paste an activity:read_all refresh token).'
+    );
+  }
+
+  const nowSec = Math.floor(Date.now() / 1000);
+  if (tokens.accessToken && tokens.expiresAt > nowSec + 300) {
+    return tokens.accessToken;
+  }
+
+  const { clientId, clientSecret } = getEffectiveStravaClient();
+  if (!clientId || !clientSecret) {
+    throw new Error(
+      'Strava Client ID & Secret are required to refresh your expired Strava access token.'
+    );
+  }
+
+  const body = new URLSearchParams({
+    client_id: clientId,
+    client_secret: clientSecret,
+    grant_type: 'refresh_token',
+    refresh_token: tokens.refreshToken,
+  });
+
+  const res = await fetch(`${STRAVA_OAUTH_BASE}/token`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: body.toString(),
+  });
+
+  if (!res.ok) {
+    const errText = await res.text();
+    throw new Error(`Failed to refresh Strava access token (${res.status}): ${errText}`);
+  }
+
+  const data = (await res.json()) as StravaTokenResponse;
+  const updated: StravaTokenRecord = {
+    accessToken: data.access_token,
+    refreshToken: data.refresh_token || tokens.refreshToken,
+    expiresAt: data.expires_at,
+    athleteName: tokens.athleteName,
+    athleteId: tokens.athleteId,
+    scope: tokens.scope,
+  };
+  saveStravaTokens(updated);
+  return updated.accessToken;
+}
+
+interface RawStravaActivity {
+  id: number | string;
+  name: string;
+  type?: string;
+  sport_type?: string;
+  start_date: string;
+  start_date_local?: string;
+  distance: number;
+  moving_time: number;
+  elapsed_time: number;
+  total_elevation_gain: number;
+  average_speed: number;
+  max_speed?: number;
+  average_heartrate?: number;
+  max_heartrate?: number;
+  average_cadence?: number;
+  suffer_score?: number;
+  workout_type?: number;
+  description?: string;
+  perceived_exertion?: number;
+  splits_metric?: Array<{
+    split: number;
+    distance: number;
+    elapsed_time: number;
+    average_speed: number;
+    elevation_difference?: number;
+    average_heartrate?: number;
+  }>;
+}
+
+function mapWorkoutType(code?: number): string | undefined {
+  switch (code) {
+    case 1:
+      return 'race';
+    case 2:
+      return 'long';
+    case 3:
+      return 'workout';
+    default:
+      return 'default';
+  }
+}
+
+export function normalizeStravaActivity(
+  raw: RawStravaActivity,
+  source: 'strava_api' | 'strava_mcp' = 'strava_api'
+): StravaRun {
+  const splits: RunSplit[] | undefined = raw.splits_metric?.map((s) => ({
+    splitNumber: s.split,
+    distanceMeters: s.distance,
+    elapsedSeconds: s.elapsed_time,
+    averageSpeedMps: s.average_speed,
+    elevationDiffMeters: s.elevation_difference,
+    averageHeartrate: s.average_heartrate,
+  }));
+
+  return {
+    id: String(raw.id),
+    name: raw.name || 'Untitled Run',
+    sportType: raw.sport_type || raw.type || 'Run',
+    startDate: raw.start_date || raw.start_date_local || new Date().toISOString(),
+    distanceMeters: Number(raw.distance ?? 0),
+    movingTimeSeconds: Number(raw.moving_time ?? 0),
+    elapsedTimeSeconds: Number(raw.elapsed_time ?? raw.moving_time ?? 0),
+    totalElevationGainMeters: Number(raw.total_elevation_gain ?? 0),
+    averageSpeedMps: Number(raw.average_speed ?? 0),
+    maxSpeedMps: raw.max_speed !== undefined ? Number(raw.max_speed) : undefined,
+    averageHeartrate:
+      raw.average_heartrate !== undefined ? Number(raw.average_heartrate) : undefined,
+    maxHeartrate: raw.max_heartrate !== undefined ? Number(raw.max_heartrate) : undefined,
+    averageCadence: raw.average_cadence !== undefined ? Number(raw.average_cadence) : undefined,
+    sufferScore: raw.suffer_score !== undefined ? Number(raw.suffer_score) : undefined,
+    workoutType: mapWorkoutType(raw.workout_type),
+    description: raw.description || undefined,
+    perceivedExertion:
+      raw.perceived_exertion !== undefined ? Number(raw.perceived_exertion) : undefined,
+    splits,
+    source,
+  };
+}
+
+export async function fetchStravaRunsViaApi(
+  lookbackDays = 7,
+  includeDetailsForTopN = 5
+): Promise<StravaRun[]> {
+  const accessToken = await getValidStravaAccessToken();
+  const afterEpoch = Math.floor((Date.now() - lookbackDays * 86400_000) / 1000);
+
+  const url = new URL(`${STRAVA_API_BASE}/athlete/activities`);
+  url.searchParams.set('after', String(afterEpoch));
+  url.searchParams.set('per_page', '100');
+
+  const res = await fetch(url.toString(), {
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+    },
+  });
+
+  if (!res.ok) {
+    const errText = await res.text();
+    if (res.status === 401 && errText.includes('activity:read')) {
+      throw new Error(
+        'Strava token lacks activity:read_all permission (the default refresh token on strava.com/settings/api only has "read" scope). Use the Authorize with Strava link to grant activity:read_all.'
+      );
+    }
+    throw new Error(`Strava API error (${res.status}): ${errText}`);
+  }
+
+  const activities = (await res.json()) as RawStravaActivity[];
+  const runs = activities.filter((a) => {
+    const sport = a.sport_type || a.type || '';
+    return RUNNING_SPORT_TYPES.has(sport) || sport.toLowerCase().includes('run');
+  });
+
+  // Optionally enrich the top N recent runs with splits & description from GET /activities/{id}
+  const enriched: StravaRun[] = [];
+  for (let i = 0; i < runs.length; i++) {
+    const base = runs[i];
+    if (i < includeDetailsForTopN) {
+      try {
+        const detailRes = await fetch(`${STRAVA_API_BASE}/activities/${base.id}`, {
+          headers: { Authorization: `Bearer ${accessToken}` },
+        });
+        if (detailRes.ok) {
+          const detail = (await detailRes.json()) as RawStravaActivity;
+          enriched.push(normalizeStravaActivity(detail, 'strava_api'));
+          continue;
+        }
+      } catch {
+        // Fall back to summary activity
+      }
+    }
+    enriched.push(normalizeStravaActivity(base, 'strava_api'));
+  }
+
+  return enriched.sort(
+    (a, b) => new Date(b.startDate).getTime() - new Date(a.startDate).getTime()
+  );
+}
+
+export async function testStravaConnection(): Promise<{
+  athleteName: string;
+  recentRuns7d: number;
+  recentRuns30d: number;
+  latestRun: { name: string; startDate: string; distanceMeters: number; movingTimeSeconds: number } | null;
+}> {
+  const accessToken = await getValidStravaAccessToken();
+
+  // 1. Fetch athlete profile to verify token & grab name
+  let athleteName = getStravaTokens()?.athleteName || 'Strava Athlete';
+  const athleteRes = await fetch(`${STRAVA_API_BASE}/athlete`, {
+    headers: { Authorization: `Bearer ${accessToken}` },
+  });
+  if (athleteRes.ok) {
+    const ath = (await athleteRes.json()) as {
+      id?: number;
+      firstname?: string;
+      lastname?: string;
+      username?: string;
+    };
+    const resolved =
+      [ath.firstname, ath.lastname].filter(Boolean).join(' ') || ath.username || athleteName;
+    athleteName = resolved;
+    const current = getStravaTokens();
+    if (current) {
+      saveStravaTokens({
+        ...current,
+        athleteName: resolved,
+        athleteId: ath.id ?? current.athleteId,
+      });
+    }
+  }
+
+  // 2. Fetch last 30 days of runs (tests activity:read_all scope!)
+  const runs30 = await fetchStravaRunsViaApi(30, 0);
+  const cutoff7 = Date.now() - 7 * 86400_000;
+  const runs7 = runs30.filter((r) => new Date(r.startDate).getTime() >= cutoff7);
+  const latest = runs30[0]
+    ? {
+        name: runs30[0].name,
+        startDate: runs30[0].startDate,
+        distanceMeters: runs30[0].distanceMeters,
+        movingTimeSeconds: runs30[0].movingTimeSeconds,
+      }
+    : null;
+
+  return {
+    athleteName,
+    recentRuns7d: runs7.length,
+    recentRuns30d: runs30.length,
+    latestRun: latest,
+  };
+}
