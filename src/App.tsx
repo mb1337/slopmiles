@@ -26,6 +26,7 @@ import { HistoryView } from './components/HistoryView';
 import { RacesView } from './components/RacesView';
 import { ScheduleView } from './components/ScheduleView';
 import { SettingsView } from './components/SettingsView';
+import { WeeklyReviewLoadingBanner } from './components/WeeklyReviewLoadingBanner';
 
 type TabKey = 'dashboard' | 'coach' | 'races' | 'history' | 'schedule' | 'settings';
 
@@ -131,6 +132,9 @@ export default function App() {
     setErrorBanner(null);
     setInfoBanner(null);
     setIsGenerating(true);
+    if (window.scrollY > 120) {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
     try {
       const res = await api.generateReview({ allowDemoFallback: true });
       setReports((prev) => [res.report, ...prev.filter((r) => r.id !== res.report.id)]);
@@ -303,6 +307,8 @@ export default function App() {
             </button>
           </div>
         )}
+
+        {isGenerating && <WeeklyReviewLoadingBanner settings={settings} />}
 
         {loading || !settings ? (
           <div className="flex items-center justify-center py-24 text-sm font-semibold text-stone-600">

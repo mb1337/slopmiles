@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   Copy,
   Play,
+  RefreshCw,
   Terminal,
   XCircle,
 } from 'lucide-react';
@@ -200,7 +201,11 @@ export function ScheduleView({
               disabled={isGenerating}
               className="slop-btn bg-slop-highlight inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-bold text-[#1E1B18] disabled:opacity-60"
             >
-              <Play className="h-3.5 w-3.5" />
+              {isGenerating ? (
+                <RefreshCw className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Play className="h-3.5 w-3.5" />
+              )}
               {isGenerating ? 'Generating...' : 'Run Now'}
             </button>
           </div>

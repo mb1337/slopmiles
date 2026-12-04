@@ -101,3 +101,39 @@ a.bg-slop-accent:hover {
   border: 1.5px solid #1E1B18;
   box-shadow: 2px 2px 0px #1E1B18;
 }
+
+@keyframes slop-msg-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes slop-jog {
+  0%,
+  100% {
+    transform: translateY(0) rotate(-4deg);
+  }
+  50% {
+    transform: translateY(-3px) rotate(4deg);
+  }
+}
+
+.slop-msg-in {
+  animation: slop-msg-in 240ms ease-out both;
+}
+
+.slop-jog {
+  animation: slop-jog 0.9s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .slop-msg-in,
+  .slop-jog {
+    animation: none;
+  }
+}

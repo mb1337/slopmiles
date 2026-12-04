@@ -377,8 +377,9 @@ export function DashboardView({
           <button
             onClick={onGenerateReview}
             disabled={isGenerating}
-            className="slop-btn bg-slop-accent rounded-xl px-3 py-1.5 text-xs font-bold text-white disabled:opacity-60"
+            className="slop-btn bg-slop-accent inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-bold text-white disabled:opacity-60"
           >
+            {isGenerating && <RefreshCw className="h-3.5 w-3.5 animate-spin" />}
             {isGenerating ? 'Generating...' : 'Run Live Review'}
           </button>
         </div>

@@ -32,6 +32,10 @@ import {
   WORKOUT_STYLES,
 } from '../lib/format';
 import { normalizeStrengthAddon } from '../../shared/workoutUtils';
+import {
+  COACH_CHAT_LOADING_MESSAGES,
+  useRotatingLoadingMessage,
+} from '../lib/loadingMessages';
 import { getThemePalette } from '../lib/themes';
 
 interface CoachChatViewProps {
@@ -107,6 +111,11 @@ export function CoachChatView({
 
   const theme = getThemePalette(settings.themeColor);
   const units = settings.athlete.units;
+  const { message: coachLoadingMessage, tick: coachLoadingTick } = useRotatingLoadingMessage(
+    COACH_CHAT_LOADING_MESSAGES,
+    Boolean(pendingUserText || sending),
+    2800
+  );
   const todayIso = useMemo(
     () => getTodayIsoInTimezone(settings.schedule.timezone),
     [settings.schedule.timezone]
@@ -500,9 +509,23 @@ export function CoachChatView({
                   </div>
 
                   <div className="flex flex-col items-start">
-                    <div className="inline-flex max-w-full items-center gap-2 rounded-2xl border-2 border-[#1E1B18] bg-white px-4 py-3 text-xs font-bold text-stone-700 shadow-[3px_3px_0px_#1E1B18]">
+                    <div
+                      role="status"
+                      aria-live="polite"
+                      className="inline-flex max-w-[90%] items-center gap-2.5 rounded-2xl border-2 border-[#1E1B18] bg-white px-3.5 py-2.5 text-xs font-bold text-stone-700 shadow-[3px_3px_0px_#1E1B18] sm:max-w-[82%] sm:px-4 sm:py-3"
+                    >
+                      <div className="slop-jog h-6 w-6 shrink-0 overflow-hidden rounded-lg border-[1.5px] border-[#1E1B18] bg-slop-highlight">
+                        <img
+                          src={theme.mascotSrc}
+                          alt=""
+                          aria-hidden="true"
+                          className="h-full w-full scale-105 object-cover"
+                        />
+                      </div>
                       <RefreshCw className="h-3.5 w-3.5 shrink-0 animate-spin text-slop-accent" />
-                      <span>Coach is reviewing your week &amp; notes...</span>
+                      <span key={coachLoadingTick} className="slop-msg-in min-w-0 break-words">
+                        {coachLoadingMessage}
+                      </span>
                     </div>
                   </div>
                 </>
@@ -593,7 +616,11 @@ export function CoachChatView({
                 disabled={isGenerating}
                 className="slop-btn bg-slop-accent mt-3 inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold text-white disabled:opacity-60"
               >
-                <Sparkles className="h-3.5 w-3.5" />
+                {isGenerating ? (
+                  <RefreshCw className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Sparkles className="h-3.5 w-3.5" />
+                )}
                 {isGenerating ? 'Generating...' : 'Run Weekly Review'}
               </button>
             </div>
