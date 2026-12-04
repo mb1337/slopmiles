@@ -19,7 +19,6 @@ import {
   getAppSettings,
   getDataSource,
   getRaceById,
-  getScheduleConfig,
   getWeeklyReportById,
   listRaces,
   listWeeklyReports,
@@ -30,7 +29,6 @@ import {
   saveDataSource,
   saveGeminiModel,
   saveLiveRunsCache,
-  saveMcpConfig,
   saveRace,
   saveScheduleConfig,
   saveSecrets,
@@ -44,8 +42,7 @@ import {
   exchangeStravaCode,
   testStravaConnection,
 } from './services/strava.js';
-import { listStravaMcpTools } from './services/stravaMcp.js';
-import { fetchRunsForSource, syncLiveRuns } from './services/reviewEngine.js';
+import { syncLiveRuns } from './services/reviewEngine.js';
 import {
   getSchedulerStatus,
   refreshWeeklyScheduler,
@@ -85,7 +82,7 @@ app.get('/api/settings', (_req, res) => {
 app.put('/api/settings', (req, res) => {
   try {
     const body = req.body ?? {};
-    if (body.dataSource && ['demo', 'strava_api', 'strava_mcp'].includes(body.dataSource)) {
+    if (body.dataSource && ['demo', 'strava_api'].includes(body.dataSource)) {
       if (body.dataSource !== getDataSource()) {
         saveLiveRunsCache(null);
       }
@@ -115,9 +112,6 @@ app.put('/api/settings', (req, res) => {
     if (body.schedule && typeof body.schedule === 'object') {
       saveScheduleConfig(body.schedule);
       refreshWeeklyScheduler();
-    }
-    if (body.mcp && typeof body.mcp === 'object') {
-      saveMcpConfig(body.mcp);
     }
     if (body.secrets && typeof body.secrets === 'object') {
       saveSecrets(body.secrets);
@@ -205,19 +199,6 @@ app.get('/api/agy/models', async (_req, res) => {
   res.json(result);
 });
 
-// Test MCP connection & inspect tools
-app.post('/api/mcp/test', async (_req, res) => {
-  try {
-    const tools = await listStravaMcpTools();
-    res.json({ ok: true, tools });
-  } catch (err) {
-    res.status(400).json({
-      ok: false,
-      error: err instanceof Error ? err.message : String(err),
-    });
-  }
-});
-
 // Live Strava sync with 15-minute cache (or force=true for on-demand refresh)
 app.get('/api/runs/live', async (req, res) => {
   try {
@@ -225,23 +206,6 @@ app.get('/api/runs/live', async (req, res) => {
     const lookbackDaysOverride = req.query.days ? Number(req.query.days) : undefined;
     const state = await syncLiveRuns({ force, lookbackDaysOverride });
     res.json(state);
-  } catch (err) {
-    res.status(400).json({ error: err instanceof Error ? err.message : String(err) });
-  }
-});
-
-// Preview live runs from current source without invoking Gemini
-app.get('/api/runs', async (req, res) => {
-  try {
-    const source = (
-      typeof req.query.source === 'string' &&
-      ['demo', 'strava_api', 'strava_mcp'].includes(req.query.source)
-        ? req.query.source
-        : getDataSource()
-    ) as DataSourceMode;
-    const lookbackDays = Number(req.query.days) || getScheduleConfig().lookbackDays || 7;
-    const runs = await fetchRunsForSource(source, lookbackDays);
-    res.json({ source, lookbackDays, runs });
   } catch (err) {
     res.status(400).json({ error: err instanceof Error ? err.message : String(err) });
   }

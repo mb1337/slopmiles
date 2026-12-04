@@ -286,7 +286,7 @@ function buildPrompt(
   const calendarList = nextSevenDays.map((d) => `${d.dayOfWeek} (${d.date})`).join(', ');
   const priorCoachTargetMin = previousReports[0]?.analysis?.nextWeekTargetMinutes;
   const goalSummary = athlete.goalEvent?.trim()
-    ? `${athlete.goalEvent.trim()}${athlete.goalTime?.trim() ? ` (Target: ${athlete.goalTime.trim()})` : ''}${athlete.goalDate?.trim() ? ` on ${athlete.goalDate.trim()}` : ''}`
+    ? athlete.goalEvent.trim()
     : 'Not specified (focus on upcoming Race Calendar if any, or general aerobic development and durability)';
   const runDaysLine =
     athlete.runDaysPerWeek !== null && athlete.runDaysPerWeek !== undefined
@@ -338,7 +338,6 @@ function buildDeterministicPreviewAnalysis(
   athlete: AthleteProfile,
   nextSevenDays: Array<{ dayOfWeek: string; date: string }>
 ): WeeklyReviewAnalysis {
-  const totalKm = runs.reduce((acc, r) => acc + r.distanceMeters / 1000, 0);
   const totalMin = Math.round(runs.reduce((acc, r) => acc + r.movingTimeSeconds, 0) / 60);
   const totalElev = runs.reduce((acc, r) => acc + r.totalElevationGainMeters, 0);
   const hrRuns = runs.filter((r) => r.averageHeartrate);

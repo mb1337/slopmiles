@@ -1,4 +1,4 @@
-export type DataSourceMode = 'demo' | 'strava_api' | 'strava_mcp';
+export type DataSourceMode = 'demo' | 'strava_api';
 export type AiProviderMode = 'antigravity_cli' | 'gemini_api';
 export type ThemeColorId = 'tangerine' | 'cobalt' | 'matcha' | 'berry' | 'grape' | 'slate';
 export type UnitPreference = 'mi' | 'km';
@@ -121,8 +121,6 @@ export interface RaceEvent {
 export interface AthleteProfile {
   name: string;
   goalEvent?: string;
-  goalDate?: string; // legacy / optional
-  goalTime?: string; // legacy / optional
   runDaysPerWeek: number | null;
   preferredLongRunDay: string; // '' means no preference / coach decides
   units: UnitPreference;
@@ -150,14 +148,6 @@ export interface ScheduleConfig {
   lookbackDays: number;
 }
 
-export interface McpConfig {
-  transport: 'stdio' | 'http';
-  command: string;
-  args: string[];
-  url: string;
-  toolNameOverride: string;
-}
-
 export interface AgyModelInfo {
   id: string;
   label: string;
@@ -179,7 +169,6 @@ export interface AppSettings {
   stravaTokenExpiresAt: number | null;
   athlete: AthleteProfile;
   schedule: ScheduleConfig;
-  mcp: McpConfig;
 }
 
 export interface SchedulerLogEntry {

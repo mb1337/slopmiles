@@ -12,12 +12,10 @@
     "build:client": "vite build",
     "build:server": "tsc -p tsconfig.server.json",
     "start": "NODE_ENV=production node dist/server/index.js",
-    "mcp:strava": "tsx mcp/strava-mcp-server.ts",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.server.json --noEmit"
   },
   "dependencies": {
     "@google/genai": "^1.0.0",
-    "@modelcontextprotocol/sdk": "^1.12.0",
     "cors": "^2.8.5",
     "dotenv": "^16.5.0",
     "express": "^5.1.0",
@@ -25,8 +23,7 @@
     "node-cron": "^4.0.7",
     "react": "^19.1.0",
     "react-dom": "^19.1.0",
-    "recharts": "^2.15.3",
-    "zod": "^3.25.0"
+    "recharts": "^2.15.3"
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.1.7",

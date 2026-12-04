@@ -13,7 +13,6 @@ COPY public ./public
 COPY shared ./shared
 COPY src ./src
 COPY server ./server
-COPY mcp ./mcp
 
 RUN npm run build
 

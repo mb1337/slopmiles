@@ -17,7 +17,7 @@ const RUNNING_SPORT_TYPES = new Set([
   'Treadmill',
 ]);
 
-export function buildStravaAuthUrl(redirectUri: string, state = 'stridepulse'): string {
+export function buildStravaAuthUrl(redirectUri: string, state = 'slopmiles'): string {
   const { clientId } = getEffectiveStravaClient();
   if (!clientId) {
     throw new Error(
@@ -186,10 +186,7 @@ function mapWorkoutType(code?: number): string | undefined {
   }
 }
 
-export function normalizeStravaActivity(
-  raw: RawStravaActivity,
-  source: 'strava_api' | 'strava_mcp' = 'strava_api'
-): StravaRun {
+export function normalizeStravaActivity(raw: RawStravaActivity): StravaRun {
   const splits: RunSplit[] | undefined = raw.splits_metric?.map((s) => ({
     splitNumber: s.split,
     distanceMeters: s.distance,
@@ -220,7 +217,7 @@ export function normalizeStravaActivity(
     perceivedExertion:
       raw.perceived_exertion !== undefined ? Number(raw.perceived_exertion) : undefined,
     splits,
-    source,
+    source: 'strava_api',
   };
 }
 
@@ -268,14 +265,14 @@ export async function fetchStravaRunsViaApi(
         });
         if (detailRes.ok) {
           const detail = (await detailRes.json()) as RawStravaActivity;
-          enriched.push(normalizeStravaActivity(detail, 'strava_api'));
+          enriched.push(normalizeStravaActivity(detail));
           continue;
         }
       } catch {
         // Fall back to summary activity
       }
     }
-    enriched.push(normalizeStravaActivity(base, 'strava_api'));
+    enriched.push(normalizeStravaActivity(base));
   }
 
   return enriched.sort(

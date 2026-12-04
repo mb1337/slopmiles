@@ -189,9 +189,6 @@ export default function App() {
     if (settings.dataSource === 'strava_api') {
       return settings.stravaConnected ? 'Strava Connected' : 'Strava Setup';
     }
-    if (settings.dataSource === 'strava_mcp') {
-      return 'Strava MCP';
-    }
     return 'Demo Runs';
   }, [settings]);
 
@@ -318,7 +315,6 @@ export default function App() {
                 onOpenRaces={() => switchTab('races')}
                 onGenerateReview={handleGenerateReview}
                 onToggleWorkout={handleToggleWorkout}
-                onOpenSettings={() => switchTab('settings')}
               />
             )}
 

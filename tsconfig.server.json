@@ -11,5 +11,5 @@
     "resolveJsonModule": true,
     "sourceMap": true
   },
-  "include": ["server/**/*", "shared/**/*", "mcp/**/*"]
+  "include": ["server/**/*", "shared/**/*"]
 }

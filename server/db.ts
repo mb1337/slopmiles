@@ -7,7 +7,6 @@ import type {
   AthleteProfile,
   DataSourceMode,
   LiveRunsSyncState,
-  McpConfig,
   RaceEvent,
   ScheduleConfig,
   SchedulerLogEntry,
@@ -23,10 +22,6 @@ if (!fs.existsSync(DATA_DIR)) {
 
 const DB_PATH = path.join(DATA_DIR, 'stridepulse.db');
 const db = new DatabaseSync(DB_PATH);
-
-export function getDataDir(): string {
-  return DATA_DIR;
-}
 
 export function closeDb(): void {
   try {
@@ -104,8 +99,6 @@ export interface StoredSecrets {
 const DEFAULT_ATHLETE: AthleteProfile = {
   name: 'Runner',
   goalEvent: '',
-  goalDate: '',
-  goalTime: '',
   runDaysPerWeek: null,
   preferredLongRunDay: '',
   units: 'mi',
@@ -125,27 +118,6 @@ const DEFAULT_SCHEDULE: ScheduleConfig = {
   minute: 0,
   timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'America/Chicago',
   lookbackDays: 7,
-};
-
-function parseEnvMcpArgs(): string[] {
-  if (!process.env.STRAVA_MCP_ARGS) {
-    return ['tsx', 'mcp/strava-mcp-server.ts'];
-  }
-  try {
-    const parsed = JSON.parse(process.env.STRAVA_MCP_ARGS);
-    if (Array.isArray(parsed)) return parsed.map(String);
-  } catch {
-    // fall through
-  }
-  return process.env.STRAVA_MCP_ARGS.split(' ').filter(Boolean);
-}
-
-const DEFAULT_MCP: McpConfig = {
-  transport: process.env.STRAVA_MCP_TRANSPORT === 'http' ? 'http' : 'stdio',
-  command: process.env.STRAVA_MCP_COMMAND || 'npx',
-  args: parseEnvMcpArgs(),
-  url: process.env.STRAVA_MCP_URL || '',
-  toolNameOverride: '',
 };
 
 function getKv<T>(key: string): T | null {
@@ -246,16 +218,6 @@ export function saveScheduleConfig(patch: Partial<ScheduleConfig>): ScheduleConf
   return next;
 }
 
-export function getMcpConfig(): McpConfig {
-  return { ...DEFAULT_MCP, ...(getKv<Partial<McpConfig>>('mcp_config') ?? {}) };
-}
-
-export function saveMcpConfig(patch: Partial<McpConfig>): McpConfig {
-  const next = { ...getMcpConfig(), ...patch };
-  setKv('mcp_config', next);
-  return next;
-}
-
 export function getLiveRunsCache(): LiveRunsSyncState | null {
   return getKv<LiveRunsSyncState>('live_runs_cache');
 }
@@ -269,8 +231,8 @@ export function saveLiveRunsCache(cache: LiveRunsSyncState | null): void {
 }
 
 export function getDataSource(): DataSourceMode {
-  const stored = getKv<DataSourceMode>('data_source');
-  if (stored) return stored;
+  const stored = getKv<string>('data_source');
+  if (stored === 'demo' || stored === 'strava_api') return stored;
   return getStravaTokens() ? 'strava_api' : 'demo';
 }
 
@@ -349,7 +311,6 @@ export function getAppSettings(): AppSettings {
     stravaTokenExpiresAt: stravaTokens?.expiresAt ?? null,
     athlete: getAthleteProfile(),
     schedule: getScheduleConfig(),
-    mcp: getMcpConfig(),
   };
 }
 

@@ -5,11 +5,9 @@ import type {
   AthleteProfile,
   DataSourceMode,
   LiveRunsSyncState,
-  McpConfig,
   RaceEvent,
   ScheduleConfig,
   SchedulerStatus,
-  StravaRun,
   ThemeColorId,
   WeeklyReportRecord,
 } from '../../shared/types';
@@ -38,7 +36,6 @@ export const api = {
     geminiModel?: string;
     athlete?: Partial<AthleteProfile>;
     schedule?: Partial<ScheduleConfig>;
-    mcp?: Partial<McpConfig>;
     secrets?: {
       geminiApiKey?: string;
       stravaClientId?: string;
@@ -74,19 +71,8 @@ export const api = {
   disconnectStrava: () =>
     apiRequest<{ settings: AppSettings }>('/api/strava/disconnect', { method: 'POST' }),
 
-  testMcp: () =>
-    apiRequest<{ ok: boolean; tools: Array<{ name: string; description?: string }> }>(
-      '/api/mcp/test',
-      { method: 'POST' }
-    ),
-
   getLiveRuns: (force = false) =>
     apiRequest<LiveRunsSyncState>(`/api/runs/live${force ? '?force=true' : ''}`),
-
-  getRuns: (days?: number) =>
-    apiRequest<{ source: DataSourceMode; lookbackDays: number; runs: StravaRun[] }>(
-      `/api/runs${days ? `?days=${days}` : ''}`
-    ),
 
   getRaces: () => apiRequest<{ races: RaceEvent[] }>('/api/races'),
 

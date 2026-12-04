@@ -18,7 +18,6 @@ import {
 } from '../db.js';
 import { getDemoRuns } from './demoData.js';
 import { fetchStravaRunsViaApi } from './strava.js';
-import { fetchStravaRunsViaMcp } from './stravaMcp.js';
 import { generateWeeklyCoachingReview, getLocalDateIso } from './gemini.js';
 
 const FIFTEEN_MINUTES_MS = 15 * 60 * 1000;
@@ -27,14 +26,8 @@ export async function fetchRunsForSource(
   source: DataSourceMode,
   lookbackDays: number
 ): Promise<StravaRun[]> {
-  if (source === 'demo') {
-    return getDemoRuns(lookbackDays);
-  }
   if (source === 'strava_api') {
     return fetchStravaRunsViaApi(lookbackDays);
-  }
-  if (source === 'strava_mcp') {
-    return fetchStravaRunsViaMcp(lookbackDays);
   }
   return getDemoRuns(lookbackDays);
 }

@@ -64,7 +64,6 @@ interface DashboardViewProps {
   onOpenRaces: () => void;
   onGenerateReview: () => void;
   onToggleWorkout: (reportId: string, workoutId: string, completed: boolean) => void;
-  onOpenSettings: () => void;
 }
 
 function formatTimeAgo(iso: string): string {
