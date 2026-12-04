@@ -137,7 +137,9 @@ export const api = {
   getSchedulerStatus: () => apiRequest<SchedulerStatus>('/api/scheduler/status'),
 
   getCoachChat: () =>
-    apiRequest<{ messages: CoachChatMessage[]; memories: CoachMemory[] }>('/api/coach/chat'),
+    apiRequest<{ messages: CoachChatMessage[]; memories: CoachMemory[]; races: RaceEvent[] }>(
+      '/api/coach/chat'
+    ),
 
   sendCoachMessage: (payload: {
     message: string;
@@ -149,6 +151,7 @@ export const api = {
       assistantMessage: CoachChatMessage;
       updatedReport: WeeklyReportRecord | null;
       memories: CoachMemory[];
+      races: RaceEvent[];
     }>('/api/coach/chat', {
       method: 'POST',
       body: JSON.stringify(payload),

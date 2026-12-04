@@ -7,6 +7,7 @@ import {
   ChevronDown,
   ChevronUp,
   Dumbbell,
+  Flag,
   MessageCircle,
   Pencil,
   Plus,
@@ -21,6 +22,7 @@ import type {
   CoachChatMessage,
   CoachMemory,
   CoachMemoryCategory,
+  RaceEvent,
   WeeklyReportRecord,
 } from '../../shared/types';
 import { api } from '../lib/api';
@@ -40,11 +42,14 @@ import { getThemePalette } from '../lib/themes';
 
 interface CoachChatViewProps {
   report: WeeklyReportRecord | null;
+  races: RaceEvent[];
   settings: AppSettings;
   isGenerating: boolean;
   onReportUpdated: (report: WeeklyReportRecord) => void;
+  onRacesUpdated: (races: RaceEvent[]) => void;
   onToggleWorkout: (reportId: string, workoutId: string, completed: boolean) => void;
   onOpenDashboard: () => void;
+  onOpenRaces: () => void;
   onGenerateReview: () => void;
 }
 
@@ -62,9 +67,23 @@ const MEMORY_CATEGORY_META: Record<
 const STARTER_PROMPTS = [
   'My legs feel heavy today — can we dial back the rest of this week?',
   'I have a busy Friday and can’t run then. Can we shift my remaining workouts?',
+  'I’m planning a Half Marathon — let’s add it to my calendar and set a goal time.',
   'Keep in mind my left calf gets tight on steep hills, so keep hills light.',
-  'How should I pace my hardest remaining workout this week?',
 ];
+
+function formatRaceCountdown(dateIso: string, todayIso: string): string {
+  const days = Math.round(
+    (new Date(`${dateIso}T12:00:00Z`).getTime() - new Date(`${todayIso}T12:00:00Z`).getTime()) /
+      86400_000
+  );
+  if (days < 0) return `${Math.abs(days)}d ago`;
+  if (days === 0) return 'Race Day';
+  if (days === 1) return 'Tomorrow';
+  if (days <= 14) return `in ${days}d`;
+  const weeks = Math.floor(days / 7);
+  const rem = days % 7;
+  return rem === 0 ? `in ${weeks}w` : `in ${weeks}w ${rem}d`;
+}
 
 function getTodayIsoInTimezone(timezone?: string): string {
   try {
@@ -81,11 +100,14 @@ function getTodayIsoInTimezone(timezone?: string): string {
 
 export function CoachChatView({
   report,
+  races,
   settings,
   isGenerating,
   onReportUpdated,
+  onRacesUpdated,
   onToggleWorkout,
   onOpenDashboard,
+  onOpenRaces,
   onGenerateReview,
 }: CoachChatViewProps) {
   const [messages, setMessages] = useState<CoachChatMessage[]>([]);
@@ -96,6 +118,9 @@ export function CoachChatView({
   const [draft, setDraft] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [recentlyAdjustedDates, setRecentlyAdjustedDates] = useState<Set<string>>(new Set());
+  const [recentlyTouchedRaces, setRecentlyTouchedRaces] = useState<
+    Map<string, 'added' | 'updated'>
+  >(new Map());
   const [expandedWorkoutId, setExpandedWorkoutId] = useState<string | null>(null);
 
   // Manual memory form state
@@ -108,6 +133,8 @@ export function CoachChatView({
   const threadContainerRef = useRef<HTMLDivElement | null>(null);
   const hasInitialScrolledRef = useRef(false);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const onRacesUpdatedRef = useRef(onRacesUpdated);
+  onRacesUpdatedRef.current = onRacesUpdated;
 
   const theme = getThemePalette(settings.themeColor);
   const units = settings.athlete.units;
@@ -121,6 +148,11 @@ export function CoachChatView({
     [settings.schedule.timezone]
   );
 
+  const upcomingRaces = useMemo(
+    () => races.filter((r) => r.date >= todayIso),
+    [races, todayIso]
+  );
+
   useEffect(() => {
     let active = true;
     setLoading(true);
@@ -130,6 +162,9 @@ export function CoachChatView({
         if (!active) return;
         setMessages(res.messages);
         setMemories(res.memories);
+        if (Array.isArray(res.races)) {
+          onRacesUpdatedRef.current(res.races);
+        }
       })
       .catch((err) => {
         if (!active) return;
@@ -190,6 +225,18 @@ export function CoachChatView({
       });
       setMessages((prev) => [...prev, res.userMessage, res.assistantMessage]);
       setMemories(res.memories);
+      if (Array.isArray(res.races)) {
+        onRacesUpdated(res.races);
+      }
+
+      const addedRaces = res.assistantMessage.actions?.racesAdded ?? [];
+      const updatedRaces = res.assistantMessage.actions?.racesUpdated ?? [];
+      if (addedRaces.length > 0 || updatedRaces.length > 0) {
+        const nextTouched = new Map<string, 'added' | 'updated'>();
+        for (const r of addedRaces) nextTouched.set(r.id, 'added');
+        for (const r of updatedRaces) nextTouched.set(r.id, 'updated');
+        setRecentlyTouchedRaces(nextTouched);
+      }
 
       if (res.updatedReport) {
         onReportUpdated(res.updatedReport);
@@ -220,6 +267,7 @@ export function CoachChatView({
       await api.clearCoachChat();
       setMessages([]);
       setRecentlyAdjustedDates(new Set());
+      setRecentlyTouchedRaces(new Map());
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     }
@@ -306,7 +354,7 @@ export function CoachChatView({
                 </span>
               </div>
               <p className="hidden text-[11px] font-medium text-stone-300 sm:block">
-                Check in, adapt remaining workouts, or share notes to remember
+                Check in, adapt workouts, manage races, or share notes to remember
               </p>
             </div>
           </div>
@@ -355,10 +403,10 @@ export function CoachChatView({
                 Hey {settings.athlete.name || 'Runner'} — how are the legs feeling?
               </h3>
               <p className="mt-1.5 max-w-md text-xs leading-relaxed text-stone-600">
-                Tell me how training is going, if life threw a curveball at your schedule, or
-                anything nagging you. I can{' '}
-                <strong className="text-[#1E1B18]">adjust your remaining workouts this week</strong>{' '}
-                and{' '}
+                Tell me how training is going, if life threw a curveball at your schedule, or about
+                upcoming races. I can{' '}
+                <strong className="text-[#1E1B18]">adjust your remaining workouts this week</strong>,{' '}
+                <strong className="text-[#1E1B18]">add or edit races on your calendar</strong>, and{' '}
                 <strong className="text-[#1E1B18]">jot down notes in my coach notebook</strong> for
                 future plans.
               </p>
@@ -381,6 +429,8 @@ export function CoachChatView({
               {messages.map((msg) => {
                 const isUser = msg.role === 'user';
                 const updatedWorkouts = msg.actions?.updatedWorkouts ?? [];
+                const racesAdded = msg.actions?.racesAdded ?? [];
+                const racesUpdated = msg.actions?.racesUpdated ?? [];
                 const memoriesAdded = msg.actions?.memoriesAdded ?? [];
                 const memoriesRemoved = msg.actions?.memoriesRemoved ?? [];
 
@@ -448,6 +498,117 @@ export function CoachChatView({
                                 </li>
                               );
                             })}
+                          </ul>
+                        </div>
+                      )}
+
+                      {!isUser && (racesAdded.length > 0 || racesUpdated.length > 0) && (
+                        <div className="mt-2.5 rounded-xl border-[1.5px] border-[#1E1B18] bg-[#FFE0F0] p-3 text-xs">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="inline-flex items-center gap-1.5 font-display text-xs font-bold text-[#1E1B18]">
+                              <Flag className="h-3.5 w-3.5 text-slop-accent" />
+                              {racesAdded.length > 0 && racesUpdated.length > 0
+                                ? `Updated Race Calendar (${racesAdded.length} added, ${racesUpdated.length} edited)`
+                                : racesAdded.length > 0
+                                  ? `Added ${racesAdded.length} ${racesAdded.length === 1 ? 'Race' : 'Races'} to Calendar`
+                                  : `Updated ${racesUpdated.length} ${racesUpdated.length === 1 ? 'Race' : 'Races'} on Calendar`}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={onOpenRaces}
+                              className="inline-flex items-center gap-1 rounded-lg border border-[#1E1B18] bg-white px-2 py-0.5 text-[11px] font-bold text-[#1E1B18] hover:bg-slop-highlight-soft"
+                            >
+                              Race Calendar <ArrowRight className="h-3 w-3" />
+                            </button>
+                          </div>
+
+                          <ul className="mt-2 space-y-1.5">
+                            {racesAdded.map((r) => (
+                              <li
+                                key={`${msg.id}-race-add-${r.id}`}
+                                className="rounded-lg border border-[#1E1B18]/40 bg-white/85 px-2.5 py-1.5"
+                              >
+                                <div className="flex flex-wrap items-center gap-1.5 font-bold text-[#1E1B18]">
+                                  <span className="rounded-full border border-[#1E1B18] bg-[#C9F9DF] px-1.5 py-0.5 text-[10px] font-bold">
+                                    Added
+                                  </span>
+                                  <span className="rounded-full border border-[#1E1B18] bg-slop-highlight px-2 py-0.5 text-[10px] font-bold">
+                                    {r.distance}
+                                  </span>
+                                  <span className="break-words">{r.name}</span>
+                                  <span className="font-mono-num text-[11px] text-stone-600">
+                                    · {formatShortDate(r.date)}, {r.date.slice(0, 4)}
+                                  </span>
+                                </div>
+                                {r.goalTime && (
+                                  <div className="mt-1 text-[11px] font-bold text-slop-accent">
+                                    Goal Time: <span className="font-mono-num">{r.goalTime}</span>
+                                  </div>
+                                )}
+                                {r.notes && (
+                                  <p className="mt-0.5 break-words text-[11px] text-stone-700">
+                                    {r.notes}
+                                  </p>
+                                )}
+                              </li>
+                            ))}
+
+                            {racesUpdated.map((r) => (
+                              <li
+                                key={`${msg.id}-race-upd-${r.id}`}
+                                className="rounded-lg border border-[#1E1B18]/40 bg-white/85 px-2.5 py-1.5"
+                              >
+                                <div className="flex flex-wrap items-center gap-1.5 font-bold text-[#1E1B18]">
+                                  <span className="rounded-full border border-[#1E1B18] bg-[#BAE6FD] px-1.5 py-0.5 text-[10px] font-bold">
+                                    Edited
+                                  </span>
+                                  <span className="rounded-full border border-[#1E1B18] bg-slop-highlight px-2 py-0.5 text-[10px] font-bold">
+                                    {r.distance}
+                                  </span>
+                                  {r.previousName !== r.name ? (
+                                    <>
+                                      <span className="text-stone-500 line-through">
+                                        {r.previousName}
+                                      </span>
+                                      <span>→</span>
+                                      <span className="break-words">{r.name}</span>
+                                    </>
+                                  ) : (
+                                    <span className="break-words">{r.name}</span>
+                                  )}
+                                  <span className="font-mono-num text-[11px] text-stone-600">
+                                    ·{' '}
+                                    {r.previousDate !== r.date ? (
+                                      <>
+                                        <span className="line-through">
+                                          {formatShortDate(r.previousDate)}
+                                        </span>{' '}
+                                        → {formatShortDate(r.date)}, {r.date.slice(0, 4)}
+                                      </>
+                                    ) : (
+                                      `${formatShortDate(r.date)}, ${r.date.slice(0, 4)}`
+                                    )}
+                                  </span>
+                                </div>
+                                <p className="mt-0.5 break-words text-[11px] text-stone-700">
+                                  {r.changeSummary}
+                                </p>
+                                {(r.goalTime || r.previousGoalTime !== r.goalTime) && (
+                                  <div className="mt-1 text-[11px] font-bold text-slop-accent">
+                                    Goal Time:{' '}
+                                    <span className="font-mono-num">
+                                      {r.goalTime ?? 'Cleared'}
+                                    </span>
+                                  </div>
+                                )}
+                                {r.notes && (
+                                  <p className="mt-0.5 break-words text-[11px] text-stone-600">
+                                    <span className="font-bold text-[#1E1B18]">Notes: </span>
+                                    {r.notes}
+                                  </p>
+                                )}
+                              </li>
+                            ))}
                           </ul>
                         </div>
                       )}
@@ -562,7 +723,7 @@ export function CoachChatView({
                 }
               }}
               disabled={sending}
-              placeholder="Tell your coach how you're feeling, ask to tweak a workout, or share a note to remember..."
+              placeholder="Tell your coach how you're feeling, ask to tweak a workout, add or edit a race, or share a note..."
               className="min-w-0 flex-1 resize-none rounded-2xl border-2 border-[#1E1B18] bg-slop-canvas px-3 py-2 text-sm font-medium text-[#1E1B18] placeholder:text-stone-400 focus:bg-white focus:outline-none disabled:opacity-60 sm:px-3.5 sm:py-2.5"
             />
             <button
@@ -758,6 +919,93 @@ export function CoachChatView({
                 })}
               </div>
             </>
+          )}
+        </section>
+
+        {/* Upcoming Races on Calendar */}
+        <section className="slop-card min-w-0 rounded-2xl bg-white p-4 sm:rounded-3xl sm:p-5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-slop-accent">
+                <Flag className="h-3.5 w-3.5 shrink-0" />
+                Race Calendar
+              </div>
+              <h3 className="mt-0.5 font-display text-lg font-bold text-[#1E1B18]">
+                Upcoming Races ({upcomingRaces.length})
+              </h3>
+            </div>
+            <button
+              type="button"
+              onClick={onOpenRaces}
+              className="font-bold text-xs text-slop-accent hover:underline"
+            >
+              Open Calendar →
+            </button>
+          </div>
+
+          {upcomingRaces.length === 0 ? (
+            <div className="mt-3 rounded-2xl border-2 border-dashed border-stone-300 bg-slop-canvas p-3.5 text-center text-xs font-medium text-stone-500">
+              No upcoming races scheduled. Tell your coach about a race (with date &amp; goal time)
+              to add it straight to your calendar.
+            </div>
+          ) : (
+            <div className="mt-3 space-y-2.5">
+              {upcomingRaces.slice(0, 5).map((race) => {
+                const touchedState = recentlyTouchedRaces.get(race.id);
+                return (
+                  <div
+                    key={race.id}
+                    className={`slop-card-sm rounded-2xl p-3 text-xs ${
+                      touchedState ? 'bg-[#FFE0F0]/55' : 'bg-slop-canvas'
+                    }`}
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-1.5">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="rounded-full border border-[#1E1B18] bg-slop-highlight px-2 py-0.5 text-[10px] font-bold text-[#1E1B18]">
+                          {race.distance}
+                        </span>
+                        <span className="rounded-full border border-[#1E1B18] bg-[#C9F9DF] px-2 py-0.5 font-mono-num text-[10px] font-bold text-[#1E1B18]">
+                          {formatRaceCountdown(race.date, todayIso)}
+                        </span>
+                        {touchedState && (
+                          <span className="rounded-full border border-[#1E1B18] bg-white px-1.5 py-0.5 text-[9px] font-bold uppercase text-[#1E1B18]">
+                            {touchedState === 'added' ? 'Added' : 'Updated'}
+                          </span>
+                        )}
+                      </div>
+                      <span className="font-mono-num text-[11px] font-bold text-stone-600">
+                        {formatShortDate(race.date)}, {race.date.slice(0, 4)}
+                      </span>
+                    </div>
+
+                    <div className="mt-1.5 break-words font-display text-sm font-bold text-[#1E1B18]">
+                      {race.name}
+                    </div>
+
+                    {race.goalTime && (
+                      <div className="mt-0.5 text-[11px] font-bold text-slop-accent">
+                        Goal: <span className="font-mono-num">{race.goalTime}</span>
+                      </div>
+                    )}
+
+                    {race.notes && (
+                      <p className="mt-1 break-words text-[11px] leading-relaxed text-stone-700">
+                        {race.notes}
+                      </p>
+                    )}
+                  </div>
+                );
+              })}
+              {upcomingRaces.length > 5 && (
+                <button
+                  type="button"
+                  onClick={onOpenRaces}
+                  className="w-full rounded-xl border border-dashed border-stone-300 py-1.5 text-[11px] font-bold text-stone-600 hover:bg-slop-canvas hover:text-[#1E1B18]"
+                >
+                  View all {upcomingRaces.length} upcoming races →
+                </button>
+              )}
+            </div>
           )}
         </section>
 

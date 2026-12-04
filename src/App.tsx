@@ -339,6 +339,7 @@ export default function App() {
             {tab === 'coach' && (
               <CoachChatView
                 report={reports[0] ?? null}
+                races={races}
                 settings={settings}
                 isGenerating={isGenerating}
                 onReportUpdated={(updated) => {
@@ -346,11 +347,13 @@ export default function App() {
                     prev.map((r) => (r.id === updated.id ? updated : r))
                   );
                 }}
+                onRacesUpdated={(next) => setRaces(next)}
                 onToggleWorkout={handleToggleWorkout}
                 onOpenDashboard={() => {
                   if (reports[0]) setActiveReportId(reports[0].id);
                   switchTab('dashboard');
                 }}
+                onOpenRaces={() => switchTab('races')}
                 onGenerateReview={handleGenerateReview}
               />
             )}

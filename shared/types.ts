@@ -217,11 +217,28 @@ export interface WorkoutAdjustmentSummary {
   changeSummary: string;
 }
 
+export interface RaceUpdateSummary {
+  id: string;
+  name: string;
+  date: string;
+  distance: string;
+  goalTime?: string;
+  notes?: string;
+  previousName: string;
+  previousDate: string;
+  previousDistance: string;
+  previousGoalTime?: string;
+  previousNotes?: string;
+  changeSummary: string;
+}
+
 export interface CoachChatActions {
   planUpdated?: boolean;
   updatedWorkouts?: WorkoutAdjustmentSummary[];
   memoriesAdded?: CoachMemory[];
   memoriesRemoved?: Array<{ id: string; content: string }>;
+  racesAdded?: RaceEvent[];
+  racesUpdated?: RaceUpdateSummary[];
 }
 
 export interface CoachChatMessage {

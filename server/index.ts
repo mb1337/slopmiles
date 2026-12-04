@@ -442,6 +442,7 @@ app.get('/api/coach/chat', (_req, res) => {
   res.json({
     messages: listCoachChatMessages(80),
     memories: listCoachMemories(),
+    races: listRaces(),
   });
 });
 
