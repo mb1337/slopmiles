@@ -17,34 +17,36 @@ docker --version && docker compose version
 
 ---
 
-## 2. Copy SlopMiles to Your Ubuntu Server
-
-From your Mac, sync the project folder to your Ubuntu server (excluding `node_modules` and `dist`):
+## 2. Clone SlopMiles on Your Ubuntu Server
 
 ```bash
-rsync -avz --exclude node_modules --exclude dist --exclude .DS_Store \
-  /Users/matt/.gemini/antigravity/scratch/strava-weekly-coach/ \
-  ubuntu@YOUR_UBUNTU_IP:~/slopmiles/
+git clone git@github.com:mb1337/slopmiles.git ~/slopmiles
+cd ~/slopmiles
+mkdir -p data agy-home
 ```
 
-> **Tip (Zero Strava Re-Auth!):** Because `data/stridepulse.db` is included in that `rsync` above, your existing Strava Client ID/Secret, refresh token, Race Calendar, Training Profile, Theme Color, and Weekly Reviews come right along automatically. If you prefer a clean start instead, add `--exclude data` to the `rsync` command.
+> **Optional — Transfer Your Existing Local Data (Zero Strava Re-Auth!):**
+> To bring over your existing Strava tokens, Race Calendar, Training Profile, Theme Color, and Weekly Reviews from your Mac, copy `stridepulse.db` once before starting the container:
+> ```bash
+> # Run from your Mac:
+> scp /Users/matt/.gemini/antigravity/scratch/strava-weekly-coach/data/stridepulse.db \
+>   ubuntu@YOUR_UBUNTU_IP:~/slopmiles/data/stridepulse.db
+> ```
 
 ---
 
 ## 3. Configure `.env` (Optional)
-
-On your Ubuntu server:
 
 ```bash
 cd ~/slopmiles
 cp .env.example .env
 ```
 
-Edit `.env` if you want to change:
-- `TZ=America/Chicago` — sets the container timezone for the weekly cron schedule.
+Edit `.env` if you want to adjust:
+- `TZ=America/Chicago` — sets the container timezone for the weekly cron schedule and review-day plan alignment.
 - `HOST_PORT=3001` — change to `80` if you want `http://YOUR_UBUNTU_IP/` with no port number.
 
-*(Everything else — Strava tokens, model choice, schedule, races, profile — is stored inside `./data/stridepulse.db`.)*
+*(Everything else — Strava tokens, model choice, schedule, races, theme, profile — is persisted inside `./data/stridepulse.db`.)*
 
 ---
 
@@ -52,11 +54,10 @@ Edit `.env` if you want to change:
 
 ```bash
 cd ~/slopmiles
-mkdir -p data agy-home
 docker compose up -d --build
 ```
 
-Check that it's healthy:
+Verify it started cleanly:
 
 ```bash
 docker compose ps
@@ -79,7 +80,7 @@ Sign into your Google AI Pro account inside the container once. The session is s
 docker compose exec -it slopmiles agy
 ```
 
-Follow the sign-in prompt in your terminal, then press `Ctrl+D` twice (or `/exit`) once signed in. Verify models are live:
+Follow the sign-in prompt in your terminal, then press `Ctrl+D` twice (or `/exit`) once signed in. Verify your models are available:
 
 ```bash
 docker compose exec slopmiles agy models
@@ -103,9 +104,9 @@ sudo ufw allow from 192.168.1.0/24 to any port 3001 proto tcp
 sudo ufw status
 ```
 
-*(Also ensure your home router has **no** port forwarding set up for port `3001`.)*
+*(Also ensure your home router has **no** port forwarding configured for port `3001`.)*
 
-### If You Ever Re-Authorize Strava from the Ubuntu Server
+### If You Re-Authorize Strava from the Ubuntu Server
 In [strava.com/settings/api](https://www.strava.com/settings/api), set **Authorization Callback Domain** to your Ubuntu server's LAN IP (e.g. `192.168.1.50`) or `.local` hostname (e.g. `ubuntu.local`).
 
 ---
@@ -119,8 +120,8 @@ docker compose logs -f
 # Restart cleanly (flushes SQLite WAL)
 docker compose restart
 
-# Update after syncing code changes
-docker compose up -d --build
+# Pull updates from GitHub and rebuild
+git pull && docker compose up -d --build
 
 # Stop container
 docker compose down
