@@ -283,9 +283,9 @@ export function CoachChatView({
       {/* Main Chat Column */}
       <section className="slop-card flex h-[min(780px,calc(100dvh-10.5rem))] min-h-[420px] min-w-0 flex-col overflow-hidden rounded-2xl bg-white sm:min-h-[520px] sm:rounded-3xl lg:sticky lg:top-24 lg:col-span-7 xl:col-span-8">
         {/* Header */}
-        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2.5 border-b-2 border-[#1E1B18] bg-[#1E1B18] px-4 py-3.5 text-slop-canvas sm:gap-3 sm:px-5 sm:py-4">
-          <div className="flex min-w-0 flex-1 items-center gap-3">
-            <div className="h-10 w-10 shrink-0 overflow-hidden rounded-2xl border-2 border-slop-highlight bg-slop-highlight">
+        <div className="flex shrink-0 items-center justify-between gap-2 border-b-2 border-[#1E1B18] bg-[#1E1B18] px-3 py-2 text-slop-canvas sm:gap-3 sm:px-5 sm:py-4">
+          <div className="flex min-w-0 flex-1 items-center gap-2.5 sm:gap-3">
+            <div className="h-8 w-8 shrink-0 overflow-hidden rounded-xl border-2 border-slop-highlight bg-slop-highlight sm:h-10 sm:w-10 sm:rounded-2xl">
               <img
                 src={theme.mascotSrc}
                 alt="SlopMiles Coach"
@@ -293,14 +293,19 @@ export function CoachChatView({
               />
             </div>
             <div className="min-w-0 flex-1">
-              <div className="flex flex-wrap items-center gap-2">
-                <h2 className="font-display text-lg font-bold tracking-tight">Coach Chat</h2>
-                <span className="inline-flex max-w-full items-center gap-1 rounded-full border border-slop-highlight bg-slop-highlight/15 px-2 py-0.5 text-[10px] font-bold text-slop-highlight">
+              <div className="flex min-w-0 items-center gap-1.5 sm:gap-2">
+                <h2 className="shrink-0 font-display text-base leading-tight font-bold tracking-tight sm:text-lg">
+                  Coach Chat
+                </h2>
+                <span
+                  title={activeModelBadge}
+                  className="inline-flex min-w-0 items-center gap-1 rounded-full border border-slop-highlight bg-slop-highlight/15 px-2 py-0.5 text-[10px] font-bold text-slop-highlight"
+                >
                   <Sparkles className="h-2.5 w-2.5 shrink-0" />
                   <span className="truncate">{activeModelBadge}</span>
                 </span>
               </div>
-              <p className="text-[11px] font-medium text-stone-300">
+              <p className="hidden text-[11px] font-medium text-stone-300 sm:block">
                 Check in, adapt remaining workouts, or share notes to remember
               </p>
             </div>
@@ -311,10 +316,12 @@ export function CoachChatView({
               type="button"
               onClick={handleClearChat}
               disabled={sending}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-stone-600 bg-stone-800 px-3 py-1.5 text-xs font-bold text-stone-200 transition hover:border-slop-highlight hover:text-white disabled:opacity-50"
+              aria-label="Clear chat"
+              title="Clear chat"
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-stone-600 bg-stone-800 p-2 text-xs font-bold text-stone-200 transition hover:border-slop-highlight hover:text-white disabled:opacity-50 sm:px-3 sm:py-1.5"
             >
               <Trash2 className="h-3.5 w-3.5" />
-              Clear Chat
+              <span className="hidden sm:inline">Clear Chat</span>
             </button>
           )}
         </div>
