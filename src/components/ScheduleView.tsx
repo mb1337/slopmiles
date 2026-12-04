@@ -61,11 +61,11 @@ export function ScheduleView({
   };
 
   return (
-    <div className="space-y-6">
-      <div className="grid gap-6 lg:grid-cols-5">
+    <div className="space-y-4 sm:space-y-6">
+      <div className="grid gap-4 sm:gap-6 lg:grid-cols-12">
         {/* Weekly Cron Configuration */}
-        <section className="slop-card rounded-3xl bg-white p-6 lg:col-span-3">
-          <div className="flex items-center justify-between gap-4">
+        <section className="slop-card rounded-2xl bg-white p-4 sm:rounded-3xl sm:p-6 lg:col-span-7 xl:col-span-8">
+          <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h2 className="text-xl font-bold text-[#1E1B18]">Weekly Auto-Review</h2>
               <p className="mt-0.5 text-xs font-medium text-stone-500">
@@ -207,8 +207,8 @@ export function ScheduleView({
         </section>
 
         {/* Live Scheduler Status + External Webhook */}
-        <section className="space-y-4 lg:col-span-2">
-          <div className="slop-card rounded-3xl bg-[#D5FCE6] p-6">
+        <section className="space-y-4 lg:col-span-5 xl:col-span-4">
+          <div className="slop-card rounded-2xl bg-[#D5FCE6] p-4 sm:rounded-3xl sm:p-6">
             <h3 className="font-display text-lg font-bold text-[#1E1B18]">Scheduler Status</h3>
             <dl className="mt-4 space-y-3 text-xs">
               <div className="flex items-center justify-between">
@@ -236,7 +236,7 @@ export function ScheduleView({
             </dl>
           </div>
 
-          <div className="slop-card rounded-3xl bg-[#1E1B18] p-5 text-slop-canvas">
+          <div className="slop-card rounded-2xl bg-[#1E1B18] p-4 text-slop-canvas sm:rounded-3xl sm:p-5">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2 text-xs font-bold text-slop-highlight">
                 <Terminal className="h-4 w-4" />
@@ -261,7 +261,7 @@ export function ScheduleView({
       </div>
 
       {/* Execution Logs */}
-      <section className="slop-card rounded-3xl bg-white p-6">
+      <section className="slop-card rounded-2xl bg-white p-4 sm:rounded-3xl sm:p-6">
         <h3 className="text-lg font-bold text-[#1E1B18]">Recent Runs</h3>
         <div className="mt-4 divide-y-2 divide-dashed divide-stone-200">
           {!scheduler || scheduler.recentLogs.length === 0 ? (
@@ -270,7 +270,7 @@ export function ScheduleView({
             </p>
           ) : (
             scheduler.recentLogs.map((log) => (
-              <div key={log.id} className="flex items-start justify-between gap-4 py-3 text-xs">
+              <div key={log.id} className="flex flex-wrap items-start justify-between gap-2 py-3 text-xs sm:flex-nowrap sm:gap-4">
                 <div className="flex items-start gap-2.5">
                   {log.status === 'success' ? (
                     <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />

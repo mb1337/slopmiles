@@ -183,10 +183,10 @@ export function RacesView({ races, onRacesChange }: RacesViewProps) {
   };
 
   return (
-    <div className="space-y-6">
-      <div className="grid gap-6 lg:grid-cols-5">
+    <div className="space-y-4 sm:space-y-6">
+      <div className="grid gap-4 sm:gap-6 lg:grid-cols-12">
         {/* Interactive Monthly Calendar */}
-        <section className="slop-card rounded-3xl bg-white p-6 lg:col-span-3">
+        <section className="slop-card rounded-2xl bg-white p-4 sm:rounded-3xl sm:p-6 lg:col-span-7 xl:col-span-8">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <div className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-slop-accent">
@@ -231,7 +231,7 @@ export function RacesView({ races, onRacesChange }: RacesViewProps) {
             your upcoming races!
           </p>
 
-          <div className="mt-4 grid grid-cols-7 gap-1.5 text-center text-[11px] font-bold uppercase tracking-wider text-stone-500">
+          <div className="mt-4 grid grid-cols-7 gap-1 text-center text-[10px] font-bold uppercase tracking-wider text-stone-500 sm:gap-1.5 sm:text-[11px]">
             {WEEKDAY_SHORT.map((d) => (
               <div key={d} className="py-1">
                 {d}
@@ -239,10 +239,10 @@ export function RacesView({ races, onRacesChange }: RacesViewProps) {
             ))}
           </div>
 
-          <div className="mt-1 grid grid-cols-7 gap-1.5">
+          <div className="mt-1 grid grid-cols-7 gap-1 sm:gap-1.5">
             {calendarCells.map((cell, idx) => {
               if (!cell.day || !cell.iso) {
-                return <div key={`empty-${idx}`} className="h-20 rounded-2xl bg-stone-50/50" />;
+                return <div key={`empty-${idx}`} className="h-14 rounded-xl bg-stone-50/50 sm:h-20 sm:rounded-2xl" />;
               }
               const dayRaces = racesByDate.get(cell.iso) ?? [];
               const isToday = cell.iso === todayIso;
@@ -260,7 +260,7 @@ export function RacesView({ races, onRacesChange }: RacesViewProps) {
                       setEditingId(null);
                     }
                   }}
-                  className={`flex h-20 flex-col items-start justify-between rounded-2xl border-[1.5px] p-1.5 text-left transition ${
+                  className={`flex h-14 flex-col items-start justify-between rounded-xl border-[1.5px] p-1 text-left transition sm:h-20 sm:rounded-2xl sm:p-1.5 ${
                     isSelected
                       ? 'border-[#1E1B18] bg-slop-highlight-soft shadow-[2px_2px_0px_#1E1B18]'
                       : dayRaces.length > 0
@@ -272,7 +272,7 @@ export function RacesView({ races, onRacesChange }: RacesViewProps) {
                 >
                   <div className="flex w-full items-center justify-between">
                     <span
-                      className={`font-mono-num text-xs font-bold ${
+                      className={`font-mono-num text-[11px] font-bold sm:text-xs ${
                         isToday
                           ? 'rounded-full bg-slop-accent px-1.5 py-0.5 text-[10px] text-white'
                           : 'text-[#1E1B18]'
@@ -280,10 +280,20 @@ export function RacesView({ races, onRacesChange }: RacesViewProps) {
                     >
                       {cell.day}
                     </span>
-                    {dayRaces.length > 0 && <Flag className="h-3 w-3 text-slop-accent" />}
+                    {dayRaces.length > 0 && <Flag className="h-2.5 w-2.5 shrink-0 text-slop-accent sm:h-3 sm:w-3" />}
                   </div>
 
-                  <div className="w-full space-y-0.5 overflow-hidden">
+                  {/* Mobile compact indicator */}
+                  {dayRaces.length > 0 && (
+                    <div className="flex w-full items-center gap-0.5 sm:hidden">
+                      <span className="truncate rounded border border-[#1E1B18] bg-slop-highlight px-1 text-[9px] font-bold leading-tight text-[#1E1B18]">
+                        {dayRaces[0].distance}
+                      </span>
+                    </div>
+                  )}
+
+                  {/* Desktop race pills */}
+                  <div className="hidden w-full space-y-0.5 overflow-hidden sm:block">
                     {dayRaces.slice(0, 2).map((r) => (
                       <div
                         key={r.id}
@@ -306,7 +316,7 @@ export function RacesView({ races, onRacesChange }: RacesViewProps) {
         </section>
 
         {/* Add / Edit Race Form */}
-        <section className="slop-card rounded-3xl bg-slop-canvas p-6 lg:col-span-2">
+        <section className="slop-card rounded-2xl bg-slop-canvas p-4 sm:rounded-3xl sm:p-6 lg:col-span-5 xl:col-span-4">
           <div className="flex items-center justify-between">
             <h2 className="text-xl font-bold text-[#1E1B18]">
               {editingId ? 'Edit Race' : 'Add a Race'}
@@ -434,7 +444,7 @@ export function RacesView({ races, onRacesChange }: RacesViewProps) {
       </div>
 
       {/* Upcoming Races List */}
-      <section className="slop-card rounded-3xl bg-white p-6">
+      <section className="slop-card rounded-2xl bg-white p-4 sm:rounded-3xl sm:p-6">
         <div className="flex items-center justify-between">
           <h3 className="text-xl font-bold text-[#1E1B18]">
             Upcoming Races ({upcomingRaces.length})
@@ -446,7 +456,7 @@ export function RacesView({ races, onRacesChange }: RacesViewProps) {
             No upcoming races scheduled yet. Click a day on the calendar above to add one.
           </p>
         ) : (
-          <div className="mt-4 grid gap-3 sm:grid-cols-2">
+          <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
             {upcomingRaces.map((race) => {
               const days = getDaysUntil(race.date);
               return (
@@ -511,7 +521,7 @@ export function RacesView({ races, onRacesChange }: RacesViewProps) {
 
       {/* Past Races */}
       {pastRaces.length > 0 && (
-        <section className="slop-card rounded-3xl bg-white p-6">
+        <section className="slop-card rounded-2xl bg-white p-4 sm:rounded-3xl sm:p-6">
           <h3 className="text-lg font-bold text-[#1E1B18]">Past Races ({pastRaces.length})</h3>
           <div className="mt-3 divide-y-2 divide-dashed divide-stone-200">
             {pastRaces.map((race) => (

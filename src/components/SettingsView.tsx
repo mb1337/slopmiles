@@ -296,7 +296,7 @@ export function SettingsView({ settings, onUpdated }: SettingsViewProps) {
   const units = athlete.units;
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4 sm:space-y-6">
       {toast && (
         <div
           className={`slop-card-sm rounded-2xl px-4 py-3 text-sm font-bold text-[#1E1B18] ${
@@ -308,7 +308,7 @@ export function SettingsView({ settings, onUpdated }: SettingsViewProps) {
       )}
 
       {/* 0. Appearance / Theme Color */}
-      <section className="slop-card rounded-3xl bg-white p-6">
+      <section className="slop-card rounded-2xl bg-white p-4 sm:rounded-3xl sm:p-6">
         <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-slop-accent">
           <Palette className="h-4 w-4" />
           Appearance
@@ -350,8 +350,10 @@ export function SettingsView({ settings, onUpdated }: SettingsViewProps) {
         </div>
       </section>
 
+      {/* AI Coach & Strava Data Source side-by-side on wide desktops */}
+      <div className="grid gap-4 sm:gap-6 xl:grid-cols-2 xl:items-start">
       {/* 1. AI Slop Brain — Antigravity CLI (Google AI Pro) */}
-      <section className="slop-card rounded-3xl bg-white p-6">
+      <section className="slop-card rounded-2xl bg-white p-4 sm:rounded-3xl sm:p-6">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-violet-700">
@@ -527,7 +529,7 @@ export function SettingsView({ settings, onUpdated }: SettingsViewProps) {
       </section>
 
       {/* 2. Personal Strava Source */}
-      <section className="slop-card rounded-3xl bg-white p-6">
+      <section className="slop-card rounded-2xl bg-white p-4 sm:rounded-3xl sm:p-6">
         <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-[#FF5D1F]">
           <Link2 className="h-4 w-4" />
           Strava Data Source
@@ -582,7 +584,7 @@ export function SettingsView({ settings, onUpdated }: SettingsViewProps) {
         </div>
 
         {dataSource === 'strava_api' && (
-          <div className="mt-5 rounded-2xl border-2 border-[#1E1B18] bg-slop-canvas p-5">
+          <div className="mt-5 rounded-2xl border-2 border-[#1E1B18] bg-slop-canvas p-4 sm:p-5">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h3 className="font-display text-base font-bold text-[#1E1B18]">
@@ -629,7 +631,7 @@ export function SettingsView({ settings, onUpdated }: SettingsViewProps) {
               )}
             </div>
 
-            <div className="mt-4 grid gap-3 sm:grid-cols-3">
+            <div className="mt-4 grid gap-3 sm:grid-cols-3 xl:grid-cols-1 2xl:grid-cols-3">
               <div>
                 <label className="block text-xs font-bold text-stone-700">
                   Client ID {settings.stravaClientIdConfigured && '(saved ✓)'}
@@ -751,9 +753,10 @@ export function SettingsView({ settings, onUpdated }: SettingsViewProps) {
           </div>
         )}
       </section>
+      </div>
 
       {/* 3. Personal Athlete Profile */}
-      <section className="slop-card rounded-3xl bg-white p-6">
+      <section className="slop-card rounded-2xl bg-white p-4 sm:rounded-3xl sm:p-6">
         <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-stone-600">
           <User className="h-4 w-4" />
           Training Profile
@@ -870,7 +873,7 @@ export function SettingsView({ settings, onUpdated }: SettingsViewProps) {
         </div>
 
         {/* Strength & Stability Preferences */}
-        <div className="mt-6 rounded-2xl border-2 border-[#1E1B18] bg-[#E9E2FF]/70 p-5">
+        <div className="mt-6 rounded-2xl border-2 border-[#1E1B18] bg-[#E9E2FF]/70 p-4 sm:p-5">
           <div className="flex items-center gap-2 font-display text-base font-bold text-[#1E1B18]">
             <Dumbbell className="h-4 w-4 text-violet-700" />
             Strength &amp; Stability

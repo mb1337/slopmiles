@@ -49,9 +49,9 @@ export function HistoryView({
   });
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4 sm:space-y-6">
       {trendData.length > 1 && (
-        <section className="slop-card rounded-3xl bg-white p-6">
+        <section className="slop-card rounded-2xl bg-white p-4 sm:rounded-3xl sm:p-6">
           <h2 className="text-xl font-bold text-[#1E1B18]">Volume &amp; Readiness Trend</h2>
           <p className="mt-0.5 text-xs font-medium text-stone-500">
             Weekly minutes and readiness across saved reviews
@@ -102,11 +102,12 @@ export function HistoryView({
         </div>
 
         {reports.length === 0 ? (
-          <div className="slop-card rounded-3xl bg-white p-10 text-center text-sm font-medium text-stone-500">
-            No weekly reviews saved yet. Click &ldquo;Run Weekly Review&rdquo; to generate one.
+          <div className="slop-card rounded-2xl bg-white p-8 text-center text-sm font-medium text-stone-500 sm:rounded-3xl sm:p-10">
+            No weekly reviews saved yet. Open the Schedule tab and click &ldquo;Run Now&rdquo; to
+            generate one.
           </div>
         ) : (
-          <div className="grid gap-4">
+          <div className="grid gap-4 xl:grid-cols-2">
             {reports.map((rep) => {
               const loadMeta = LOAD_STATUS_META[rep.analysis.loadStatus] ?? LOAD_STATUS_META.optimal;
               const isSelected = rep.id === activeReportId;
@@ -118,7 +119,7 @@ export function HistoryView({
               return (
                 <div
                   key={rep.id}
-                  className={`slop-card-sm flex flex-wrap items-center justify-between gap-4 rounded-3xl p-5 transition ${
+                  className={`slop-card-sm flex flex-wrap items-center justify-between gap-4 rounded-2xl p-4 transition sm:rounded-3xl sm:p-5 ${
                     isSelected ? 'bg-slop-highlight-soft' : 'bg-white'
                   }`}
                 >

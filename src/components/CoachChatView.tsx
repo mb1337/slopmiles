@@ -270,11 +270,11 @@ export function CoachChatView({
       : settings.geminiModel;
 
   return (
-    <div className="grid items-start gap-6 lg:grid-cols-12">
+    <div className="grid items-start gap-4 sm:gap-6 lg:grid-cols-12">
       {/* Main Chat Column */}
-      <section className="slop-card flex h-[min(760px,calc(100vh-8.5rem))] min-h-[520px] flex-col overflow-hidden rounded-3xl bg-white lg:sticky lg:top-24 lg:col-span-7 xl:col-span-8">
+      <section className="slop-card flex h-[min(780px,calc(100dvh-10.5rem))] min-h-[420px] flex-col overflow-hidden rounded-2xl bg-white sm:min-h-[520px] sm:rounded-3xl lg:sticky lg:top-24 lg:col-span-7 xl:col-span-8">
         {/* Header */}
-        <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b-2 border-[#1E1B18] bg-[#1E1B18] px-5 py-4 text-slop-canvas">
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2.5 border-b-2 border-[#1E1B18] bg-[#1E1B18] px-4 py-3.5 text-slop-canvas sm:gap-3 sm:px-5 sm:py-4">
           <div className="flex items-center gap-3">
             <div className="h-10 w-10 shrink-0 overflow-hidden rounded-2xl border-2 border-slop-highlight bg-slop-highlight">
               <img
@@ -323,7 +323,7 @@ export function CoachChatView({
         {/* Message Thread */}
         <div
           ref={threadContainerRef}
-          className="min-h-0 flex-1 space-y-4 overflow-y-auto bg-slop-canvas/45 px-5 py-5"
+          className="min-h-0 flex-1 space-y-4 overflow-y-auto bg-slop-canvas/45 px-3.5 py-4 sm:px-5 sm:py-5"
         >
           {loading ? (
             <div className="flex h-64 items-center justify-center text-xs font-semibold text-stone-500">
@@ -517,9 +517,9 @@ export function CoachChatView({
             e.preventDefault();
             void sendMessage();
           }}
-          className="shrink-0 border-t-2 border-[#1E1B18] bg-white p-4"
+          className="shrink-0 border-t-2 border-[#1E1B18] bg-white p-3 sm:p-4"
         >
-          <div className="flex items-end gap-2.5">
+          <div className="flex items-end gap-2 sm:gap-2.5">
             <textarea
               ref={textareaRef}
               rows={2}
@@ -533,22 +533,22 @@ export function CoachChatView({
               }}
               disabled={sending}
               placeholder="Tell your coach how you're feeling, ask to tweak a workout, or share a note to remember..."
-              className="flex-1 resize-none rounded-2xl border-2 border-[#1E1B18] bg-slop-canvas px-3.5 py-2.5 text-sm font-medium text-[#1E1B18] placeholder:text-stone-400 focus:bg-white focus:outline-none disabled:opacity-60"
+              className="flex-1 resize-none rounded-2xl border-2 border-[#1E1B18] bg-slop-canvas px-3 py-2 text-sm font-medium text-[#1E1B18] placeholder:text-stone-400 focus:bg-white focus:outline-none disabled:opacity-60 sm:px-3.5 sm:py-2.5"
             />
             <button
               type="submit"
               disabled={sending || !draft.trim()}
-              className="slop-btn bg-slop-accent inline-flex h-11 shrink-0 items-center gap-1.5 rounded-2xl px-4 text-xs font-bold text-white disabled:opacity-50"
+              className="slop-btn bg-slop-accent inline-flex h-11 shrink-0 items-center gap-1.5 rounded-2xl px-3.5 text-xs font-bold text-white disabled:opacity-50 sm:px-4"
             >
               {sending ? (
                 <RefreshCw className="h-4 w-4 animate-spin" />
               ) : (
                 <Send className="h-4 w-4" />
               )}
-              <span>{sending ? 'Sending' : 'Send'}</span>
+              <span className="hidden sm:inline">{sending ? 'Sending' : 'Send'}</span>
             </button>
           </div>
-          <p className="mt-2 text-[11px] font-medium text-stone-500">
+          <p className="mt-2 hidden text-[11px] font-medium text-stone-500 sm:block">
             Press <kbd className="rounded border border-stone-300 bg-stone-100 px-1 py-0.5 font-mono-num text-[10px]">Enter</kbd> to send ·{' '}
             <kbd className="rounded border border-stone-300 bg-stone-100 px-1 py-0.5 font-mono-num text-[10px]">Shift+Enter</kbd> for new line · Only remaining uncompleted workouts are adjustable.
           </p>
@@ -556,9 +556,9 @@ export function CoachChatView({
       </section>
 
       {/* Right Context Sidebar */}
-      <div className="space-y-6 lg:col-span-5 xl:col-span-4">
+      <div className="space-y-4 sm:space-y-6 lg:col-span-5 xl:col-span-4">
         {/* Remaining Workouts This Week */}
-        <section className="slop-card rounded-3xl bg-white p-5">
+        <section className="slop-card rounded-2xl bg-white p-4 sm:rounded-3xl sm:p-5">
           <div className="flex items-start justify-between gap-2">
             <div>
               <div className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-slop-accent">
@@ -694,7 +694,7 @@ export function CoachChatView({
                       </div>
 
                       {isOpen && (
-                        <div className="mt-2 ml-7 space-y-1.5 rounded-xl border-[1.5px] border-[#1E1B18] bg-slop-canvas p-3 text-[11px]">
+                        <div className="mt-2 space-y-1.5 rounded-xl border-[1.5px] border-[#1E1B18] bg-slop-canvas p-3 text-[11px] sm:ml-7">
                           <div className="flex flex-wrap items-center gap-1.5 font-mono-num font-bold text-[#1E1B18]">
                             <span>{style.label}</span>
                             {workout.targetDistanceKm > 0 && (
@@ -728,7 +728,7 @@ export function CoachChatView({
         </section>
 
         {/* Coach's Notebook / Memories */}
-        <section className="slop-card rounded-3xl bg-slop-canvas p-5">
+        <section className="slop-card rounded-2xl bg-slop-canvas p-4 sm:rounded-3xl sm:p-5">
           <div className="flex items-center justify-between gap-2">
             <div>
               <div className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-violet-700">

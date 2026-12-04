@@ -7,7 +7,6 @@ import {
   MessageCircle,
   RefreshCw,
   Settings,
-  Sparkles,
 } from 'lucide-react';
 import type {
   AppSettings,
@@ -33,7 +32,7 @@ type TabKey = 'dashboard' | 'coach' | 'races' | 'history' | 'schedule' | 'settin
 function SlopMascotLogo({ themeColor }: { themeColor?: ThemeColorId }) {
   const palette = getThemePalette(themeColor);
   return (
-    <div className="slop-card-sm bg-slop-highlight h-12 w-12 shrink-0 -rotate-3 overflow-hidden rounded-2xl transition-transform duration-150 hover:rotate-3 hover:scale-105">
+    <div className="slop-card-sm bg-slop-highlight h-9 w-9 shrink-0 -rotate-3 overflow-hidden rounded-xl transition-transform duration-150 hover:rotate-3 hover:scale-105 sm:h-11 sm:w-11 sm:rounded-2xl">
       <img
         src={palette.mascotSrc}
         alt="SlopMiles winged sneaker mascot"
@@ -206,39 +205,50 @@ export default function App() {
         className="sticky top-0 z-30 border-b-2 border-[#1E1B18] backdrop-blur-md"
         style={{ backgroundColor: 'color-mix(in srgb, var(--slop-canvas) 94%, transparent)' }}
       >
-        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-4 px-4 py-3.5 sm:px-6">
-          <button
-            type="button"
-            onClick={() => switchTab('dashboard')}
-            className="flex items-center gap-3 text-left"
-          >
-            <SlopMascotLogo themeColor={settings?.themeColor} />
-            <div>
-              <div className="flex items-center gap-2">
-                <span className="font-display text-2xl font-bold tracking-tight text-[#1E1B18]">
-                  Slop<span className="text-slop-accent">Miles</span>
-                </span>
-                {sourceBadge && (
-                  <span className="hidden rounded-full border-[1.5px] border-[#1E1B18] bg-[#C9F9DF] px-2.5 py-0.5 text-[11px] font-bold text-[#1E1B18] lg:inline-block">
-                    {sourceBadge}
+        <div className="mx-auto flex w-full max-w-[1800px] flex-col gap-2.5 px-3 py-2.5 sm:px-6 sm:py-3.5 md:flex-row md:items-center md:justify-between lg:px-8">
+          <div className="flex items-center justify-between gap-3">
+            <button
+              type="button"
+              onClick={() => switchTab('dashboard')}
+              className="flex items-center gap-2.5 text-left sm:gap-3"
+            >
+              <SlopMascotLogo themeColor={settings?.themeColor} />
+              <div>
+                <div className="flex items-center gap-2">
+                  <span className="font-display text-xl font-bold tracking-tight text-[#1E1B18] sm:text-2xl">
+                    Slop<span className="text-slop-accent">Miles</span>
                   </span>
-                )}
+                  {sourceBadge && (
+                    <span className="hidden rounded-full border-[1.5px] border-[#1E1B18] bg-[#C9F9DF] px-2.5 py-0.5 text-[11px] font-bold text-[#1E1B18] lg:inline-block">
+                      {sourceBadge}
+                    </span>
+                  )}
+                </div>
+                <p className="hidden text-[11px] font-medium text-stone-600 sm:block">
+                  Weekly Strava review &amp; AI running plans
+                </p>
               </div>
-              <p className="text-[11px] font-medium text-stone-600">
-                Weekly Strava review &amp; AI running plans
-              </p>
-            </div>
-          </button>
+            </button>
 
-          <nav className="slop-card-sm flex items-center gap-1 rounded-2xl bg-white p-1">
+            {sourceBadge && (
+              <span className="rounded-full border-[1.5px] border-[#1E1B18] bg-[#C9F9DF] px-2.5 py-0.5 text-[10px] font-bold text-[#1E1B18] md:hidden">
+                {sourceBadge}
+              </span>
+            )}
+          </div>
+
+          <nav
+            aria-label="Primary navigation"
+            className="slop-card-sm grid w-full grid-cols-6 gap-1 rounded-2xl bg-white p-1 md:flex md:w-auto md:items-center"
+          >
             {(
               [
-                { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
-                { id: 'coach', label: 'Coach', icon: MessageCircle },
-                { id: 'races', label: 'Races', icon: Flag },
-                { id: 'history', label: 'History', icon: History },
-                { id: 'schedule', label: 'Schedule', icon: CalendarClock },
-                { id: 'settings', label: 'Settings', icon: Settings },
+                { id: 'dashboard', label: 'Dashboard', mobileLabel: 'Home', icon: LayoutDashboard },
+                { id: 'coach', label: 'Coach', mobileLabel: 'Coach', icon: MessageCircle },
+                { id: 'races', label: 'Races', mobileLabel: 'Races', icon: Flag },
+                { id: 'history', label: 'History', mobileLabel: 'History', icon: History },
+                { id: 'schedule', label: 'Schedule', mobileLabel: 'Schedule', icon: CalendarClock },
+                { id: 'settings', label: 'Settings', mobileLabel: 'Settings', icon: Settings },
               ] as const
             ).map((item) => {
               const Icon = item.icon;
@@ -246,37 +256,30 @@ export default function App() {
               return (
                 <button
                   key={item.id}
+                  type="button"
                   onClick={() => switchTab(item.id)}
-                  className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-bold transition ${
+                  aria-label={item.label}
+                  aria-current={active ? 'page' : undefined}
+                  className={`flex flex-col items-center justify-center gap-0.5 rounded-xl px-1 py-1.5 text-[10px] font-bold transition md:flex-row md:gap-1.5 md:px-3.5 md:py-2 md:text-xs ${
                     active
                       ? 'bg-slop-highlight border-[1.5px] border-[#1E1B18] text-[#1E1B18]'
-                      : 'text-stone-600 hover:bg-stone-100 hover:text-[#1E1B18]'
+                      : 'border-[1.5px] border-transparent text-stone-600 hover:bg-stone-100 hover:text-[#1E1B18]'
                   }`}
                 >
-                  <Icon className="h-3.5 w-3.5" />
-                  <span className="hidden sm:inline">{item.label}</span>
+                  <Icon className="h-4 w-4 shrink-0 md:h-3.5 md:w-3.5" />
+                  <span className="max-w-full truncate leading-none tracking-tight md:hidden">
+                    {item.mobileLabel}
+                  </span>
+                  <span className="hidden md:inline">{item.label}</span>
                 </button>
               );
             })}
           </nav>
-
-          <button
-            onClick={handleGenerateReview}
-            disabled={isGenerating || loading}
-            className="slop-btn bg-slop-accent inline-flex items-center gap-2 rounded-2xl px-4 py-2 text-xs font-bold text-white disabled:opacity-60"
-          >
-            {isGenerating ? (
-              <RefreshCw className="h-3.5 w-3.5 animate-spin" />
-            ) : (
-              <Sparkles className="h-3.5 w-3.5" />
-            )}
-            {isGenerating ? 'Generating...' : 'Run Weekly Review'}
-          </button>
         </div>
       </header>
 
       {/* Main Content */}
-      <main className="mx-auto max-w-6xl px-4 py-7 sm:px-6">
+      <main className="mx-auto w-full max-w-[1800px] px-3 py-4 sm:px-6 sm:py-6 lg:px-8 lg:py-7">
         {errorBanner && (
           <div className="slop-card-sm mb-5 flex items-center justify-between gap-3 rounded-2xl bg-[#FFC2E2] px-4 py-3 text-sm font-semibold text-[#1E1B18]">
             <span>{errorBanner}</span>
