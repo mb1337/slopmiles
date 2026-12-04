@@ -199,21 +199,21 @@ export default function App() {
   }, [settings]);
 
   return (
-    <div className="min-h-screen text-[#1E1B18]">
+    <div className="min-h-screen overflow-x-clip text-[#1E1B18]">
       {/* Sticky Top Navigation */}
       <header
         className="sticky top-0 z-30 border-b-2 border-[#1E1B18] backdrop-blur-md"
         style={{ backgroundColor: 'color-mix(in srgb, var(--slop-canvas) 94%, transparent)' }}
       >
         <div className="mx-auto flex w-full max-w-[1800px] flex-col gap-2.5 px-3 py-2.5 sm:px-6 sm:py-3.5 md:flex-row md:items-center md:justify-between lg:px-8">
-          <div className="flex items-center justify-between gap-3">
+          <div className="flex min-w-0 items-center justify-between gap-2 sm:gap-3">
             <button
               type="button"
               onClick={() => switchTab('dashboard')}
-              className="flex items-center gap-2.5 text-left sm:gap-3"
+              className="flex min-w-0 items-center gap-2.5 text-left sm:gap-3"
             >
               <SlopMascotLogo themeColor={settings?.themeColor} />
-              <div>
+              <div className="min-w-0">
                 <div className="flex items-center gap-2">
                   <span className="font-display text-xl font-bold tracking-tight text-[#1E1B18] sm:text-2xl">
                     Slop<span className="text-slop-accent">Miles</span>
@@ -231,7 +231,7 @@ export default function App() {
             </button>
 
             {sourceBadge && (
-              <span className="rounded-full border-[1.5px] border-[#1E1B18] bg-[#C9F9DF] px-2.5 py-0.5 text-[10px] font-bold text-[#1E1B18] md:hidden">
+              <span className="shrink-0 rounded-full border-[1.5px] border-[#1E1B18] bg-[#C9F9DF] px-2.5 py-0.5 text-[10px] font-bold text-[#1E1B18] md:hidden">
                 {sourceBadge}
               </span>
             )}
@@ -239,7 +239,7 @@ export default function App() {
 
           <nav
             aria-label="Primary navigation"
-            className="slop-card-sm grid w-full grid-cols-6 gap-1 rounded-2xl bg-white p-1 md:flex md:w-auto md:items-center"
+            className="slop-card-sm grid w-full grid-cols-6 gap-0.5 rounded-2xl bg-white p-1 sm:gap-1 md:flex md:w-auto md:items-center"
           >
             {(
               [
@@ -260,7 +260,7 @@ export default function App() {
                   onClick={() => switchTab(item.id)}
                   aria-label={item.label}
                   aria-current={active ? 'page' : undefined}
-                  className={`flex flex-col items-center justify-center gap-0.5 rounded-xl px-1 py-1.5 text-[10px] font-bold transition md:flex-row md:gap-1.5 md:px-3.5 md:py-2 md:text-xs ${
+                  className={`flex min-w-0 flex-col items-center justify-center gap-0.5 overflow-hidden rounded-xl px-0.5 py-1.5 text-[10px] font-bold transition sm:px-1 md:flex-row md:gap-1.5 md:px-3.5 md:py-2 md:text-xs ${
                     active
                       ? 'bg-slop-highlight border-[1.5px] border-[#1E1B18] text-[#1E1B18]'
                       : 'border-[1.5px] border-transparent text-stone-600 hover:bg-stone-100 hover:text-[#1E1B18]'
@@ -282,10 +282,10 @@ export default function App() {
       <main className="mx-auto w-full max-w-[1800px] px-3 py-4 sm:px-6 sm:py-6 lg:px-8 lg:py-7">
         {errorBanner && (
           <div className="slop-card-sm mb-5 flex items-center justify-between gap-3 rounded-2xl bg-[#FFC2E2] px-4 py-3 text-sm font-semibold text-[#1E1B18]">
-            <span>{errorBanner}</span>
+            <span className="min-w-0 flex-1 break-words">{errorBanner}</span>
             <button
               onClick={() => setErrorBanner(null)}
-              className="text-xs font-bold underline"
+              className="shrink-0 text-xs font-bold underline"
             >
               Dismiss
             </button>
@@ -294,10 +294,10 @@ export default function App() {
 
         {infoBanner && (
           <div className="slop-card-sm mb-5 flex items-center justify-between gap-3 rounded-2xl bg-[#C9F9DF] px-4 py-3 text-sm font-semibold text-[#1E1B18]">
-            <span>{infoBanner}</span>
+            <span className="min-w-0 flex-1 break-words">{infoBanner}</span>
             <button
               onClick={() => setInfoBanner(null)}
-              className="text-xs font-bold underline"
+              className="shrink-0 text-xs font-bold underline"
             >
               Dismiss
             </button>

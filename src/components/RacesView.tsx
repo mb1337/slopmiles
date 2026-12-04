@@ -184,16 +184,16 @@ export function RacesView({ races, onRacesChange }: RacesViewProps) {
 
   return (
     <div className="space-y-4 sm:space-y-6">
-      <div className="grid gap-4 sm:gap-6 lg:grid-cols-12">
+      <div className="grid grid-cols-1 gap-4 sm:gap-6 lg:grid-cols-12">
         {/* Interactive Monthly Calendar */}
-        <section className="slop-card rounded-2xl bg-white p-4 sm:rounded-3xl sm:p-6 lg:col-span-7 xl:col-span-8">
+        <section className="slop-card min-w-0 rounded-2xl bg-white p-4 sm:rounded-3xl sm:p-6 lg:col-span-7 xl:col-span-8">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
+            <div className="min-w-0">
               <div className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-slop-accent">
-                <CalendarIcon className="h-3.5 w-3.5" />
+                <CalendarIcon className="h-3.5 w-3.5 shrink-0" />
                 Race Calendar
               </div>
-              <h2 className="mt-0.5 text-2xl font-bold text-[#1E1B18]">{monthLabel}</h2>
+              <h2 className="mt-0.5 text-xl font-bold text-[#1E1B18] sm:text-2xl">{monthLabel}</h2>
             </div>
 
             <div className="flex items-center gap-1.5">
@@ -233,7 +233,7 @@ export function RacesView({ races, onRacesChange }: RacesViewProps) {
 
           <div className="mt-4 grid grid-cols-7 gap-1 text-center text-[10px] font-bold uppercase tracking-wider text-stone-500 sm:gap-1.5 sm:text-[11px]">
             {WEEKDAY_SHORT.map((d) => (
-              <div key={d} className="py-1">
+              <div key={d} className="min-w-0 py-1">
                 {d}
               </div>
             ))}
@@ -242,7 +242,7 @@ export function RacesView({ races, onRacesChange }: RacesViewProps) {
           <div className="mt-1 grid grid-cols-7 gap-1 sm:gap-1.5">
             {calendarCells.map((cell, idx) => {
               if (!cell.day || !cell.iso) {
-                return <div key={`empty-${idx}`} className="h-14 rounded-xl bg-stone-50/50 sm:h-20 sm:rounded-2xl" />;
+                return <div key={`empty-${idx}`} className="h-14 min-w-0 rounded-xl bg-stone-50/50 sm:h-20 sm:rounded-2xl" />;
               }
               const dayRaces = racesByDate.get(cell.iso) ?? [];
               const isToday = cell.iso === todayIso;
@@ -260,7 +260,7 @@ export function RacesView({ races, onRacesChange }: RacesViewProps) {
                       setEditingId(null);
                     }
                   }}
-                  className={`flex h-14 flex-col items-start justify-between rounded-xl border-[1.5px] p-1 text-left transition sm:h-20 sm:rounded-2xl sm:p-1.5 ${
+                  className={`flex h-14 w-full min-w-0 flex-col items-start justify-between overflow-hidden rounded-xl border-[1.5px] p-1 text-left transition sm:h-20 sm:rounded-2xl sm:p-1.5 ${
                     isSelected
                       ? 'border-[#1E1B18] bg-slop-highlight-soft shadow-[2px_2px_0px_#1E1B18]'
                       : dayRaces.length > 0
@@ -270,7 +270,7 @@ export function RacesView({ races, onRacesChange }: RacesViewProps) {
                           : 'border-stone-200 bg-slop-canvas/60 hover:border-[#1E1B18] hover:bg-white'
                   }`}
                 >
-                  <div className="flex w-full items-center justify-between">
+                  <div className="flex w-full min-w-0 items-center justify-between gap-0.5">
                     <span
                       className={`font-mono-num text-[11px] font-bold sm:text-xs ${
                         isToday
@@ -285,8 +285,8 @@ export function RacesView({ races, onRacesChange }: RacesViewProps) {
 
                   {/* Mobile compact indicator */}
                   {dayRaces.length > 0 && (
-                    <div className="flex w-full items-center gap-0.5 sm:hidden">
-                      <span className="truncate rounded border border-[#1E1B18] bg-slop-highlight px-1 text-[9px] font-bold leading-tight text-[#1E1B18]">
+                    <div className="flex w-full min-w-0 items-center sm:hidden">
+                      <span className="block w-full truncate rounded border border-[#1E1B18] bg-slop-highlight px-1 text-[9px] font-bold leading-tight text-[#1E1B18]">
                         {dayRaces[0].distance}
                       </span>
                     </div>
@@ -316,7 +316,7 @@ export function RacesView({ races, onRacesChange }: RacesViewProps) {
         </section>
 
         {/* Add / Edit Race Form */}
-        <section className="slop-card rounded-2xl bg-slop-canvas p-4 sm:rounded-3xl sm:p-6 lg:col-span-5 xl:col-span-4">
+        <section className="slop-card min-w-0 rounded-2xl bg-slop-canvas p-4 sm:rounded-3xl sm:p-6 lg:col-span-5 xl:col-span-4">
           <div className="flex items-center justify-between">
             <h2 className="text-xl font-bold text-[#1E1B18]">
               {editingId ? 'Edit Race' : 'Add a Race'}
@@ -360,7 +360,7 @@ export function RacesView({ races, onRacesChange }: RacesViewProps) {
                     setViewMonth(parsed.getMonth());
                   }
                 }}
-                className="mt-1 w-full rounded-xl border-2 border-[#1E1B18] bg-white px-3 py-2 font-mono-num text-sm font-semibold focus:outline-none"
+                className="mt-1 block w-full min-w-0 max-w-full rounded-xl border-2 border-[#1E1B18] bg-white px-3 py-2 font-mono-num text-sm font-semibold focus:outline-none"
               />
             </div>
 
@@ -444,7 +444,7 @@ export function RacesView({ races, onRacesChange }: RacesViewProps) {
       </div>
 
       {/* Upcoming Races List */}
-      <section className="slop-card rounded-2xl bg-white p-4 sm:rounded-3xl sm:p-6">
+      <section className="slop-card min-w-0 rounded-2xl bg-white p-4 sm:rounded-3xl sm:p-6">
         <div className="flex items-center justify-between">
           <h3 className="text-xl font-bold text-[#1E1B18]">
             Upcoming Races ({upcomingRaces.length})
@@ -456,15 +456,15 @@ export function RacesView({ races, onRacesChange }: RacesViewProps) {
             No upcoming races scheduled yet. Click a day on the calendar above to add one.
           </p>
         ) : (
-          <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+          <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
             {upcomingRaces.map((race) => {
               const days = getDaysUntil(race.date);
               return (
                 <div
                   key={race.id}
-                  className="slop-card-sm flex flex-col justify-between gap-3 rounded-2xl bg-slop-canvas p-4"
+                  className="slop-card-sm flex min-w-0 flex-col justify-between gap-3 rounded-2xl bg-slop-canvas p-4"
                 >
-                  <div>
+                  <div className="min-w-0">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="rounded-full border-[1.5px] border-[#1E1B18] bg-slop-highlight px-2.5 py-0.5 text-xs font-bold text-[#1E1B18]">
@@ -479,18 +479,18 @@ export function RacesView({ races, onRacesChange }: RacesViewProps) {
                       </span>
                     </div>
 
-                    <h4 className="mt-2 font-display text-lg font-bold text-[#1E1B18]">
+                    <h4 className="mt-2 break-words font-display text-lg font-bold text-[#1E1B18]">
                       {race.name}
                     </h4>
 
                     {race.goalTime && (
-                      <div className="mt-1 text-xs font-bold text-slop-accent">
+                      <div className="mt-1 break-words text-xs font-bold text-slop-accent">
                         Goal Time: <span className="font-mono-num">{race.goalTime}</span>
                       </div>
                     )}
 
                     {race.notes && (
-                      <p className="mt-1.5 text-xs leading-relaxed text-stone-700">{race.notes}</p>
+                      <p className="mt-1.5 break-words text-xs leading-relaxed text-stone-700">{race.notes}</p>
                     )}
                   </div>
 
@@ -529,7 +529,7 @@ export function RacesView({ races, onRacesChange }: RacesViewProps) {
                 key={race.id}
                 className="flex flex-wrap items-center justify-between gap-3 py-3 text-xs"
               >
-                <div>
+                <div className="min-w-0 flex-1 break-words">
                   <span className="rounded-full border border-[#1E1B18] bg-stone-100 px-2 py-0.5 font-bold text-stone-700">
                     {race.distance}
                   </span>{' '}
@@ -543,7 +543,7 @@ export function RacesView({ races, onRacesChange }: RacesViewProps) {
                 <button
                   type="button"
                   onClick={() => handleDelete(race.id)}
-                  className="rounded-lg border border-stone-300 px-2 py-1 text-[11px] font-bold text-stone-500 hover:bg-[#FFC2E2] hover:text-[#1E1B18]"
+                  className="shrink-0 rounded-lg border border-stone-300 px-2 py-1 text-[11px] font-bold text-stone-500 hover:bg-[#FFC2E2] hover:text-[#1E1B18]"
                 >
                   Delete
                 </button>

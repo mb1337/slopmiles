@@ -62,11 +62,11 @@ export function ScheduleView({
 
   return (
     <div className="space-y-4 sm:space-y-6">
-      <div className="grid gap-4 sm:gap-6 lg:grid-cols-12">
+      <div className="grid grid-cols-1 gap-4 sm:gap-6 lg:grid-cols-12">
         {/* Weekly Cron Configuration */}
-        <section className="slop-card rounded-2xl bg-white p-4 sm:rounded-3xl sm:p-6 lg:col-span-7 xl:col-span-8">
+        <section className="slop-card min-w-0 rounded-2xl bg-white p-4 sm:rounded-3xl sm:p-6 lg:col-span-7 xl:col-span-8">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
+            <div className="min-w-0 flex-1">
               <h2 className="text-xl font-bold text-[#1E1B18]">Weekly Auto-Review</h2>
               <p className="mt-0.5 text-xs font-medium text-stone-500">
                 Runs automatically via built-in{' '}
@@ -74,7 +74,7 @@ export function ScheduleView({
                 while the server is running.
               </p>
             </div>
-            <label className="inline-flex cursor-pointer items-center gap-2 rounded-full border-[1.5px] border-[#1E1B18] bg-slop-canvas px-3 py-1">
+            <label className="inline-flex shrink-0 cursor-pointer items-center gap-2 rounded-full border-[1.5px] border-[#1E1B18] bg-slop-canvas px-3 py-1">
               <input
                 type="checkbox"
                 checked={form.enabled}
@@ -87,13 +87,13 @@ export function ScheduleView({
             </label>
           </div>
 
-          <div className="mt-5 grid gap-4 sm:grid-cols-2">
-            <div>
+          <div className="mt-5 grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <div className="min-w-0">
               <label className="block text-xs font-bold text-stone-700">Review Day</label>
               <select
                 value={form.dayOfWeek}
                 onChange={(e) => setForm({ ...form, dayOfWeek: Number(e.target.value) })}
-                className="mt-1.5 w-full rounded-xl border-2 border-[#1E1B18] bg-slop-canvas px-3 py-2 text-sm font-medium text-[#1E1B18] focus:bg-white focus:outline-none"
+                className="mt-1.5 w-full min-w-0 max-w-full rounded-xl border-2 border-[#1E1B18] bg-slop-canvas px-3 py-2 text-sm font-medium text-[#1E1B18] focus:bg-white focus:outline-none"
               >
                 {DAYS_OF_WEEK.map((day, idx) => (
                   <option key={day} value={idx}>
@@ -107,8 +107,8 @@ export function ScheduleView({
               </p>
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
-              <div>
+            <div className="grid min-w-0 grid-cols-2 gap-3">
+              <div className="min-w-0">
                 <label className="block text-xs font-bold text-stone-700">Hour (24h)</label>
                 <input
                   type="number"
@@ -116,10 +116,10 @@ export function ScheduleView({
                   max={23}
                   value={form.hour}
                   onChange={(e) => setForm({ ...form, hour: Number(e.target.value) })}
-                  className="mt-1.5 w-full rounded-xl border-2 border-[#1E1B18] bg-slop-canvas px-3 py-2 font-mono-num text-sm font-semibold focus:bg-white focus:outline-none"
+                  className="mt-1.5 w-full min-w-0 max-w-full rounded-xl border-2 border-[#1E1B18] bg-slop-canvas px-3 py-2 font-mono-num text-sm font-semibold focus:bg-white focus:outline-none"
                 />
               </div>
-              <div>
+              <div className="min-w-0">
                 <label className="block text-xs font-bold text-stone-700">Minute</label>
                 <input
                   type="number"
@@ -127,17 +127,17 @@ export function ScheduleView({
                   max={59}
                   value={form.minute}
                   onChange={(e) => setForm({ ...form, minute: Number(e.target.value) })}
-                  className="mt-1.5 w-full rounded-xl border-2 border-[#1E1B18] bg-slop-canvas px-3 py-2 font-mono-num text-sm font-semibold focus:bg-white focus:outline-none"
+                  className="mt-1.5 w-full min-w-0 max-w-full rounded-xl border-2 border-[#1E1B18] bg-slop-canvas px-3 py-2 font-mono-num text-sm font-semibold focus:bg-white focus:outline-none"
                 />
               </div>
             </div>
 
-            <div>
+            <div className="min-w-0">
               <label className="block text-xs font-bold text-stone-700">Weekly Lookback Window</label>
               <select
                 value={form.lookbackDays}
                 onChange={(e) => setForm({ ...form, lookbackDays: Number(e.target.value) })}
-                className="mt-1.5 w-full rounded-xl border-2 border-[#1E1B18] bg-slop-canvas px-3 py-2 text-sm font-medium focus:bg-white focus:outline-none"
+                className="mt-1.5 w-full min-w-0 max-w-full rounded-xl border-2 border-[#1E1B18] bg-slop-canvas px-3 py-2 text-sm font-medium focus:bg-white focus:outline-none"
               >
                 <option value={7}>Last 7 days (standard weekly review)</option>
                 <option value={10}>Last 10 days</option>
@@ -145,14 +145,14 @@ export function ScheduleView({
               </select>
             </div>
 
-            <div>
+            <div className="min-w-0">
               <label className="block text-xs font-bold text-stone-700">
                 Initial Review Lookback
               </label>
               <select
                 value={form.initialLookbackDays}
                 onChange={(e) => setForm({ ...form, initialLookbackDays: Number(e.target.value) })}
-                className="mt-1.5 w-full rounded-xl border-2 border-[#1E1B18] bg-slop-canvas px-3 py-2 text-sm font-medium focus:bg-white focus:outline-none"
+                className="mt-1.5 w-full min-w-0 max-w-full rounded-xl border-2 border-[#1E1B18] bg-slop-canvas px-3 py-2 text-sm font-medium focus:bg-white focus:outline-none"
               >
                 <option value={7}>Last 7 days (1 week)</option>
                 <option value={14}>Last 14 days (2 weeks)</option>
@@ -173,14 +173,14 @@ export function ScheduleView({
               </p>
             </div>
 
-            <div className="sm:col-span-2">
+            <div className="min-w-0 sm:col-span-2">
               <label className="block text-xs font-bold text-stone-700">Timezone (IANA)</label>
               <input
                 type="text"
                 value={form.timezone}
                 onChange={(e) => setForm({ ...form, timezone: e.target.value })}
                 placeholder="America/Chicago"
-                className="mt-1.5 w-full rounded-xl border-2 border-[#1E1B18] bg-slop-canvas px-3 py-2 text-sm font-medium focus:bg-white focus:outline-none"
+                className="mt-1.5 w-full min-w-0 max-w-full rounded-xl border-2 border-[#1E1B18] bg-slop-canvas px-3 py-2 text-sm font-medium focus:bg-white focus:outline-none"
               />
             </div>
           </div>
@@ -207,11 +207,11 @@ export function ScheduleView({
         </section>
 
         {/* Live Scheduler Status + External Webhook */}
-        <section className="space-y-4 lg:col-span-5 xl:col-span-4">
-          <div className="slop-card rounded-2xl bg-[#D5FCE6] p-4 sm:rounded-3xl sm:p-6">
+        <section className="min-w-0 space-y-4 lg:col-span-5 xl:col-span-4">
+          <div className="slop-card min-w-0 rounded-2xl bg-[#D5FCE6] p-4 sm:rounded-3xl sm:p-6">
             <h3 className="font-display text-lg font-bold text-[#1E1B18]">Scheduler Status</h3>
             <dl className="mt-4 space-y-3 text-xs">
-              <div className="flex items-center justify-between">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <dt className="font-semibold text-stone-700">State</dt>
                 <dd
                   className={`rounded-full border-[1.5px] border-[#1E1B18] px-2.5 py-0.5 font-bold ${
@@ -221,13 +221,13 @@ export function ScheduleView({
                   {scheduler?.enabled ? 'Active' : 'Paused'}
                 </dd>
               </div>
-              <div className="flex items-center justify-between">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <dt className="font-semibold text-stone-700">Cron Expression</dt>
                 <dd className="rounded-lg border-[1.5px] border-[#1E1B18] bg-white px-2 py-0.5 font-mono-num font-bold text-[#1E1B18]">
                   {scheduler?.cronExpression ?? '0 19 * * 0'}
                 </dd>
               </div>
-              <div className="flex items-center justify-between">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <dt className="font-semibold text-stone-700">Next Run</dt>
                 <dd className="font-bold text-[#1E1B18]">
                   {scheduler?.nextRunIso ? formatDateTime(scheduler.nextRunIso) : 'Paused'}
@@ -236,15 +236,15 @@ export function ScheduleView({
             </dl>
           </div>
 
-          <div className="slop-card rounded-2xl bg-[#1E1B18] p-4 text-slop-canvas sm:rounded-3xl sm:p-5">
-            <div className="flex items-center justify-between">
+          <div className="slop-card min-w-0 overflow-hidden rounded-2xl bg-[#1E1B18] p-4 text-slop-canvas sm:rounded-3xl sm:p-5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2 text-xs font-bold text-slop-highlight">
-                <Terminal className="h-4 w-4" />
+                <Terminal className="h-4 w-4 shrink-0" />
                 External Cron Webhook
               </div>
               <button
                 onClick={copyCurl}
-                className="inline-flex items-center gap-1 rounded-lg border border-slop-highlight/40 bg-white/10 px-2 py-1 text-[11px] font-bold text-slop-highlight hover:bg-white/20"
+                className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-slop-highlight/40 bg-white/10 px-2 py-1 text-[11px] font-bold text-slop-highlight hover:bg-white/20"
               >
                 {copiedCurl ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
                 {copiedCurl ? 'Copied' : 'Copy'}
@@ -253,7 +253,7 @@ export function ScheduleView({
             <p className="mt-2 text-xs text-stone-300">
               Trigger from macOS <code className="text-slop-canvas">launchd</code> or any external cron:
             </p>
-            <pre className="mt-2.5 overflow-x-auto rounded-xl border border-stone-700 bg-black/50 p-3 font-mono-num text-[11px] text-[#7CF2B8]">
+            <pre className="mt-2.5 max-w-full overflow-x-auto rounded-xl border border-stone-700 bg-black/50 p-3 font-mono-num text-[11px] text-[#7CF2B8]">
               {curlSnippet}
             </pre>
           </div>
@@ -261,7 +261,7 @@ export function ScheduleView({
       </div>
 
       {/* Execution Logs */}
-      <section className="slop-card rounded-2xl bg-white p-4 sm:rounded-3xl sm:p-6">
+      <section className="slop-card min-w-0 rounded-2xl bg-white p-4 sm:rounded-3xl sm:p-6">
         <h3 className="text-lg font-bold text-[#1E1B18]">Recent Runs</h3>
         <div className="mt-4 divide-y-2 divide-dashed divide-stone-200">
           {!scheduler || scheduler.recentLogs.length === 0 ? (
@@ -271,14 +271,14 @@ export function ScheduleView({
           ) : (
             scheduler.recentLogs.map((log) => (
               <div key={log.id} className="flex flex-wrap items-start justify-between gap-2 py-3 text-xs sm:flex-nowrap sm:gap-4">
-                <div className="flex items-start gap-2.5">
+                <div className="flex min-w-0 flex-1 items-start gap-2.5">
                   {log.status === 'success' ? (
                     <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
                   ) : (
                     <XCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" />
                   )}
-                  <div>
-                    <div className="font-semibold text-[#1E1B18]">{log.message}</div>
+                  <div className="min-w-0 flex-1">
+                    <div className="break-words font-semibold text-[#1E1B18]">{log.message}</div>
                     <div className="mt-0.5 text-[11px] font-medium text-stone-500">
                       Trigger: <span className="uppercase">{log.triggerType}</span>
                     </div>

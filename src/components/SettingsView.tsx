@@ -299,7 +299,7 @@ export function SettingsView({ settings, onUpdated }: SettingsViewProps) {
     <div className="space-y-4 sm:space-y-6">
       {toast && (
         <div
-          className={`slop-card-sm rounded-2xl px-4 py-3 text-sm font-bold text-[#1E1B18] ${
+          className={`slop-card-sm break-words rounded-2xl px-4 py-3 text-sm font-bold text-[#1E1B18] ${
             toast.type === 'ok' ? 'bg-[#C9F9DF]' : 'bg-[#FFC2E2]'
           }`}
         >
@@ -308,7 +308,7 @@ export function SettingsView({ settings, onUpdated }: SettingsViewProps) {
       )}
 
       {/* 0. Appearance / Theme Color */}
-      <section className="slop-card rounded-2xl bg-white p-4 sm:rounded-3xl sm:p-6">
+      <section className="slop-card min-w-0 rounded-2xl bg-white p-4 sm:rounded-3xl sm:p-6">
         <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-slop-accent">
           <Palette className="h-4 w-4" />
           Appearance
@@ -322,7 +322,7 @@ export function SettingsView({ settings, onUpdated }: SettingsViewProps) {
                 key={t.id}
                 type="button"
                 onClick={() => handleSelectThemeColor(t.id)}
-                className={`flex flex-col items-start gap-2.5 rounded-2xl border-2 border-[#1E1B18] p-3 text-left transition ${
+                className={`flex min-w-0 flex-col items-start gap-2.5 rounded-2xl border-2 border-[#1E1B18] p-3 text-left transition ${
                   active
                     ? 'shadow-[3px_3px_0px_#1E1B18]'
                     : 'bg-white hover:bg-stone-50'
@@ -351,13 +351,13 @@ export function SettingsView({ settings, onUpdated }: SettingsViewProps) {
       </section>
 
       {/* AI Coach & Strava Data Source side-by-side on wide desktops */}
-      <div className="grid gap-4 sm:gap-6 xl:grid-cols-2 xl:items-start">
+      <div className="grid grid-cols-1 gap-4 sm:gap-6 xl:grid-cols-2 xl:items-start">
       {/* 1. AI Slop Brain — Antigravity CLI (Google AI Pro) */}
-      <section className="slop-card rounded-2xl bg-white p-4 sm:rounded-3xl sm:p-6">
+      <section className="slop-card min-w-0 rounded-2xl bg-white p-4 sm:rounded-3xl sm:p-6">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-violet-700">
-              <Sparkles className="h-4 w-4" />
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2 text-xs font-bold uppercase tracking-wider text-violet-700">
+              <Sparkles className="h-4 w-4 shrink-0" />
               AI Coach
               {autoSavedLabel && (
                 <span className="inline-flex items-center gap-1 rounded-full border border-[#1E1B18] bg-[#C9F9DF] px-2 py-0.5 text-[10px] font-bold normal-case text-[#1E1B18]">
@@ -372,7 +372,7 @@ export function SettingsView({ settings, onUpdated }: SettingsViewProps) {
           </div>
 
           <span
-            className={`inline-flex items-center gap-1.5 rounded-full border-[1.5px] border-[#1E1B18] px-3 py-1 text-xs font-bold text-[#1E1B18] ${
+            className={`inline-flex max-w-full items-center gap-1.5 rounded-full border-[1.5px] border-[#1E1B18] px-3 py-1 text-xs font-bold text-[#1E1B18] ${
               aiProvider === 'antigravity_cli'
                 ? settings.agyCliAvailable
                   ? 'bg-[#C9F9DF]'
@@ -384,27 +384,31 @@ export function SettingsView({ settings, onUpdated }: SettingsViewProps) {
           >
             {aiProvider === 'antigravity_cli' ? (
               <>
-                <Terminal className="h-3.5 w-3.5" />
-                {settings.agyCliAvailable
-                  ? modelsLive
-                    ? 'agy CLI signed in (Google AI Pro)'
-                    : 'agy CLI detected'
-                  : 'agy CLI not found'}
+                <Terminal className="h-3.5 w-3.5 shrink-0" />
+                <span className="truncate">
+                  {settings.agyCliAvailable
+                    ? modelsLive
+                      ? 'agy CLI signed in (Google AI Pro)'
+                      : 'agy CLI detected'
+                    : 'agy CLI not found'}
+                </span>
               </>
             ) : (
               <>
-                <KeyRound className="h-3.5 w-3.5" />
-                {settings.hasGeminiKey ? `API key (${settings.geminiKeySource})` : 'No API key'}
+                <KeyRound className="h-3.5 w-3.5 shrink-0" />
+                <span className="truncate">
+                  {settings.hasGeminiKey ? `API key (${settings.geminiKeySource})` : 'No API key'}
+                </span>
               </>
             )}
           </span>
         </div>
 
-        <div className="mt-4 grid gap-3 sm:grid-cols-2">
+        <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
           <button
             type="button"
             onClick={() => handleSelectAiProvider('antigravity_cli')}
-            className={`rounded-2xl border-2 border-[#1E1B18] p-4 text-left transition ${
+            className={`min-w-0 rounded-2xl border-2 border-[#1E1B18] p-4 text-left transition ${
               aiProvider === 'antigravity_cli'
                 ? 'bg-[#E9E2FF] shadow-[3px_3px_0px_#1E1B18]'
                 : 'bg-slop-canvas hover:bg-stone-50'
@@ -430,7 +434,7 @@ export function SettingsView({ settings, onUpdated }: SettingsViewProps) {
           <button
             type="button"
             onClick={() => handleSelectAiProvider('gemini_api')}
-            className={`rounded-2xl border-2 border-[#1E1B18] p-4 text-left transition ${
+            className={`min-w-0 rounded-2xl border-2 border-[#1E1B18] p-4 text-left transition ${
               aiProvider === 'gemini_api'
                 ? 'bg-[#E9E2FF] shadow-[3px_3px_0px_#1E1B18]'
                 : 'bg-slop-canvas hover:bg-stone-50'
@@ -454,9 +458,9 @@ export function SettingsView({ settings, onUpdated }: SettingsViewProps) {
         </div>
 
         {aiProvider === 'antigravity_cli' ? (
-          <div className="mt-4 grid gap-4 rounded-2xl border-2 border-[#1E1B18] bg-slop-canvas p-4 sm:grid-cols-2">
-            <div>
-              <div className="flex items-center justify-between">
+          <div className="mt-4 grid grid-cols-1 gap-4 rounded-2xl border-2 border-[#1E1B18] bg-slop-canvas p-4 sm:grid-cols-2">
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center justify-between gap-1.5">
                 <label className="block text-xs font-bold text-stone-700">
                   Antigravity Model (auto-saves)
                 </label>
@@ -464,7 +468,7 @@ export function SettingsView({ settings, onUpdated }: SettingsViewProps) {
                   type="button"
                   onClick={refreshAgyModels}
                   disabled={loadingModels}
-                  className="inline-flex items-center gap-1 text-[11px] font-bold text-violet-700 hover:underline disabled:opacity-50"
+                  className="inline-flex shrink-0 items-center gap-1 text-[11px] font-bold text-violet-700 hover:underline disabled:opacity-50"
                 >
                   <RefreshCw className={`h-3 w-3 ${loadingModels ? 'animate-spin' : ''}`} />
                   Refresh from agy
@@ -473,7 +477,7 @@ export function SettingsView({ settings, onUpdated }: SettingsViewProps) {
               <select
                 value={agyModel}
                 onChange={(e) => handleSelectAgyModel(e.target.value)}
-                className="mt-1.5 w-full rounded-xl border-2 border-[#1E1B18] bg-white px-3 py-2 text-sm font-medium focus:outline-none"
+                className="mt-1.5 w-full min-w-0 max-w-full rounded-xl border-2 border-[#1E1B18] bg-white px-3 py-2 text-sm font-medium focus:outline-none"
               >
                 {agyModels.map((m) => (
                   <option key={m.id} value={m.id}>
@@ -483,7 +487,7 @@ export function SettingsView({ settings, onUpdated }: SettingsViewProps) {
               </select>
             </div>
 
-            <div>
+            <div className="min-w-0">
               <label className="block text-xs font-bold text-stone-700">
                 <code>agy</code> Binary Path
               </label>
@@ -493,13 +497,13 @@ export function SettingsView({ settings, onUpdated }: SettingsViewProps) {
                 onChange={(e) => setAgyCliPath(e.target.value)}
                 onBlur={() => void persistInstant({ agyCliPath }, 'CLI path saved')}
                 placeholder="/Users/matt/.local/bin/agy"
-                className="mt-1.5 w-full rounded-xl border-2 border-[#1E1B18] bg-white px-3 py-2 font-mono-num text-sm focus:outline-none"
+                className="mt-1.5 w-full min-w-0 max-w-full rounded-xl border-2 border-[#1E1B18] bg-white px-3 py-2 font-mono-num text-sm focus:outline-none"
               />
             </div>
           </div>
         ) : (
-          <div className="mt-4 grid gap-4 rounded-2xl border-2 border-[#1E1B18] bg-slop-canvas p-4 sm:grid-cols-2">
-            <div>
+          <div className="mt-4 grid grid-cols-1 gap-4 rounded-2xl border-2 border-[#1E1B18] bg-slop-canvas p-4 sm:grid-cols-2">
+            <div className="min-w-0">
               <label className="block text-xs font-bold text-stone-700">Gemini API Key</label>
               <input
                 type="password"
@@ -508,16 +512,16 @@ export function SettingsView({ settings, onUpdated }: SettingsViewProps) {
                 placeholder={
                   settings.hasGeminiKey ? '•••••••• (saved — enter new to replace)' : 'AIza...'
                 }
-                className="mt-1.5 w-full rounded-xl border-2 border-[#1E1B18] bg-white px-3 py-2 text-sm focus:outline-none"
+                className="mt-1.5 w-full min-w-0 max-w-full rounded-xl border-2 border-[#1E1B18] bg-white px-3 py-2 text-sm focus:outline-none"
               />
             </div>
 
-            <div>
+            <div className="min-w-0">
               <label className="block text-xs font-bold text-stone-700">Gemini API Model</label>
               <select
                 value={geminiModel}
                 onChange={(e) => handleSelectGeminiModel(e.target.value)}
-                className="mt-1.5 w-full rounded-xl border-2 border-[#1E1B18] bg-white px-3 py-2 text-sm font-medium focus:outline-none"
+                className="mt-1.5 w-full min-w-0 max-w-full rounded-xl border-2 border-[#1E1B18] bg-white px-3 py-2 text-sm font-medium focus:outline-none"
               >
                 <option value="gemini-2.5-flash">gemini-2.5-flash</option>
                 <option value="gemini-2.5-pro">gemini-2.5-pro</option>
@@ -529,14 +533,14 @@ export function SettingsView({ settings, onUpdated }: SettingsViewProps) {
       </section>
 
       {/* 2. Personal Strava Source */}
-      <section className="slop-card rounded-2xl bg-white p-4 sm:rounded-3xl sm:p-6">
+      <section className="slop-card min-w-0 rounded-2xl bg-white p-4 sm:rounded-3xl sm:p-6">
         <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-[#FF5D1F]">
-          <Link2 className="h-4 w-4" />
+          <Link2 className="h-4 w-4 shrink-0" />
           Strava Data Source
         </div>
         <h2 className="mt-1 text-xl font-bold text-[#1E1B18]">How your runs are pulled</h2>
 
-        <div className="mt-4 grid gap-3 sm:grid-cols-2">
+        <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
           {(
             [
               {
@@ -560,7 +564,7 @@ export function SettingsView({ settings, onUpdated }: SettingsViewProps) {
                 key={opt.id}
                 type="button"
                 onClick={() => handleSelectDataSource(opt.id)}
-                className={`rounded-2xl border-2 border-[#1E1B18] p-4 text-left transition ${
+                className={`min-w-0 rounded-2xl border-2 border-[#1E1B18] p-4 text-left transition ${
                   selected
                     ? 'bg-[#FFF6C2] shadow-[3px_3px_0px_#1E1B18]'
                     : 'bg-slop-canvas hover:bg-stone-50'
@@ -584,9 +588,9 @@ export function SettingsView({ settings, onUpdated }: SettingsViewProps) {
         </div>
 
         {dataSource === 'strava_api' && (
-          <div className="mt-5 rounded-2xl border-2 border-[#1E1B18] bg-slop-canvas p-4 sm:p-5">
+          <div className="mt-5 min-w-0 rounded-2xl border-2 border-[#1E1B18] bg-slop-canvas p-4 sm:p-5">
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <div>
+              <div className="min-w-0">
                 <h3 className="font-display text-base font-bold text-[#1E1B18]">
                   Strava API Credentials
                 </h3>
@@ -608,15 +612,17 @@ export function SettingsView({ settings, onUpdated }: SettingsViewProps) {
                 </p>
               </div>
               {settings.stravaConnected ? (
-                <div className="flex items-center gap-2">
-                  <span className="inline-flex items-center gap-1.5 rounded-full border-[1.5px] border-[#1E1B18] bg-[#C9F9DF] px-3 py-1 text-xs font-bold text-[#1E1B18]">
-                    <CheckCircle2 className="h-3.5 w-3.5 text-emerald-700" />
-                    Connected{settings.stravaAthleteName ? ` (${settings.stravaAthleteName})` : ''}
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="inline-flex max-w-full items-center gap-1.5 rounded-full border-[1.5px] border-[#1E1B18] bg-[#C9F9DF] px-3 py-1 text-xs font-bold text-[#1E1B18]">
+                    <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-700" />
+                    <span className="truncate">
+                      Connected{settings.stravaAthleteName ? ` (${settings.stravaAthleteName})` : ''}
+                    </span>
                   </span>
                   <button
                     type="button"
                     onClick={handleDisconnectStrava}
-                    className="slop-btn inline-flex items-center gap-1 rounded-xl bg-white px-3 py-1.5 text-xs font-bold text-stone-700 hover:bg-[#FFC2E2]"
+                    className="slop-btn inline-flex shrink-0 items-center gap-1 rounded-xl bg-white px-3 py-1.5 text-xs font-bold text-stone-700 hover:bg-[#FFC2E2]"
                   >
                     <Unlink className="h-3.5 w-3.5" />
                     Clear
@@ -631,8 +637,8 @@ export function SettingsView({ settings, onUpdated }: SettingsViewProps) {
               )}
             </div>
 
-            <div className="mt-4 grid gap-3 sm:grid-cols-3 xl:grid-cols-1 2xl:grid-cols-3">
-              <div>
+            <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-3 xl:grid-cols-1 2xl:grid-cols-3">
+              <div className="min-w-0">
                 <label className="block text-xs font-bold text-stone-700">
                   Client ID {settings.stravaClientIdConfigured && '(saved ✓)'}
                 </label>
@@ -641,10 +647,10 @@ export function SettingsView({ settings, onUpdated }: SettingsViewProps) {
                   value={stravaClientId}
                   onChange={(e) => setStravaClientId(e.target.value)}
                   placeholder={settings.stravaClientIdConfigured ? '•••••••• (saved)' : 'e.g. 123456'}
-                  className="mt-1 w-full rounded-xl border-2 border-[#1E1B18] bg-white px-3 py-2 text-sm focus:outline-none"
+                  className="mt-1 w-full min-w-0 max-w-full rounded-xl border-2 border-[#1E1B18] bg-white px-3 py-2 text-sm focus:outline-none"
                 />
               </div>
-              <div>
+              <div className="min-w-0">
                 <label className="block text-xs font-bold text-stone-700">
                   Client Secret {settings.stravaClientIdConfigured && '(saved ✓)'}
                 </label>
@@ -653,10 +659,10 @@ export function SettingsView({ settings, onUpdated }: SettingsViewProps) {
                   value={stravaClientSecret}
                   onChange={(e) => setStravaClientSecret(e.target.value)}
                   placeholder={settings.stravaClientIdConfigured ? '•••••••• (saved)' : 'Paste secret'}
-                  className="mt-1 w-full rounded-xl border-2 border-[#1E1B18] bg-white px-3 py-2 text-sm focus:outline-none"
+                  className="mt-1 w-full min-w-0 max-w-full rounded-xl border-2 border-[#1E1B18] bg-white px-3 py-2 text-sm focus:outline-none"
                 />
               </div>
-              <div>
+              <div className="min-w-0">
                 <label className="block text-xs font-bold text-stone-700">
                   Refresh Token (optional, activity:read_all)
                 </label>
@@ -665,7 +671,7 @@ export function SettingsView({ settings, onUpdated }: SettingsViewProps) {
                   value={stravaRefreshToken}
                   onChange={(e) => setStravaRefreshToken(e.target.value)}
                   placeholder={settings.stravaConnected ? '•••••••• (saved)' : 'Use Authorize button →'}
-                  className="mt-1 w-full rounded-xl border-2 border-[#1E1B18] bg-white px-3 py-2 text-sm focus:outline-none"
+                  className="mt-1 w-full min-w-0 max-w-full rounded-xl border-2 border-[#1E1B18] bg-white px-3 py-2 text-sm focus:outline-none"
                 />
               </div>
             </div>
@@ -695,7 +701,7 @@ export function SettingsView({ settings, onUpdated }: SettingsViewProps) {
               <button
                 type="button"
                 onClick={handleCopyAuthUrl}
-                className="slop-btn inline-flex items-center gap-1.5 rounded-xl bg-white px-3.5 py-2 text-xs font-bold text-[#1E1B18]"
+                className="slop-btn inline-flex max-w-full items-center gap-1.5 rounded-xl bg-white px-3.5 py-2 text-left text-xs font-bold text-[#1E1B18]"
               >
                 {copiedAuthUrl ? (
                   <>
@@ -723,7 +729,7 @@ export function SettingsView({ settings, onUpdated }: SettingsViewProps) {
 
             {stravaTestResult && (
               <div
-                className={`mt-4 rounded-2xl border-2 border-[#1E1B18] p-3.5 text-xs ${
+                className={`mt-4 break-words rounded-2xl border-2 border-[#1E1B18] p-3.5 text-xs ${
                   stravaTestResult.ok ? 'bg-[#C9F9DF] text-[#1E1B18]' : 'bg-[#FFC2E2] text-[#1E1B18]'
                 }`}
               >
@@ -756,27 +762,27 @@ export function SettingsView({ settings, onUpdated }: SettingsViewProps) {
       </div>
 
       {/* 3. Personal Athlete Profile */}
-      <section className="slop-card rounded-2xl bg-white p-4 sm:rounded-3xl sm:p-6">
+      <section className="slop-card min-w-0 rounded-2xl bg-white p-4 sm:rounded-3xl sm:p-6">
         <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-stone-600">
-          <User className="h-4 w-4" />
+          <User className="h-4 w-4 shrink-0" />
           Training Profile
         </div>
         <h2 className="mt-1 text-xl font-bold text-[#1E1B18]">
           Preferences, philosophy &amp; equipment
         </h2>
 
-        <div className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          <div>
+        <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          <div className="min-w-0">
             <label className="block text-xs font-bold text-stone-700">Name</label>
             <input
               type="text"
               value={athlete.name}
               onChange={(e) => setAthlete({ ...athlete, name: e.target.value })}
-              className="mt-1 w-full rounded-xl border-2 border-[#1E1B18] bg-slop-canvas px-3 py-2 text-sm font-medium focus:bg-white focus:outline-none"
+              className="mt-1 w-full min-w-0 max-w-full rounded-xl border-2 border-[#1E1B18] bg-slop-canvas px-3 py-2 text-sm font-medium focus:bg-white focus:outline-none"
             />
           </div>
 
-          <div className="sm:col-span-2">
+          <div className="min-w-0 sm:col-span-2">
             <label className="block text-xs font-bold text-stone-700">
               General Goal <span className="font-normal text-stone-500">(optional — add specific races in the Races tab)</span>
             </label>
@@ -785,11 +791,11 @@ export function SettingsView({ settings, onUpdated }: SettingsViewProps) {
               value={athlete.goalEvent ?? ''}
               onChange={(e) => setAthlete({ ...athlete, goalEvent: e.target.value })}
               placeholder="Leave blank, or e.g. Build aerobic base, stay un-injured, have fun..."
-              className="mt-1 w-full rounded-xl border-2 border-[#1E1B18] bg-slop-canvas px-3 py-2 text-sm font-medium focus:bg-white focus:outline-none"
+              className="mt-1 w-full min-w-0 max-w-full rounded-xl border-2 border-[#1E1B18] bg-slop-canvas px-3 py-2 text-sm font-medium focus:bg-white focus:outline-none"
             />
           </div>
 
-          <div>
+          <div className="min-w-0">
             <label className="block text-xs font-bold text-stone-700">
               Run Days / Week <span className="font-normal text-stone-500">(optional)</span>
             </label>
@@ -801,7 +807,7 @@ export function SettingsView({ settings, onUpdated }: SettingsViewProps) {
                   runDaysPerWeek: e.target.value === '' ? null : Number(e.target.value),
                 })
               }
-              className="mt-1 w-full rounded-xl border-2 border-[#1E1B18] bg-slop-canvas px-3 py-2 text-sm font-medium focus:bg-white focus:outline-none"
+              className="mt-1 w-full min-w-0 max-w-full rounded-xl border-2 border-[#1E1B18] bg-slop-canvas px-3 py-2 text-sm font-medium focus:bg-white focus:outline-none"
             >
               <option value="">Coach&apos;s choice (flexible)</option>
               {[2, 3, 4, 5, 6, 7].map((n) => (
@@ -812,14 +818,14 @@ export function SettingsView({ settings, onUpdated }: SettingsViewProps) {
             </select>
           </div>
 
-          <div>
+          <div className="min-w-0">
             <label className="block text-xs font-bold text-stone-700">
               Preferred Long Run Day <span className="font-normal text-stone-500">(optional)</span>
             </label>
             <select
               value={athlete.preferredLongRunDay ?? ''}
               onChange={(e) => setAthlete({ ...athlete, preferredLongRunDay: e.target.value })}
-              className="mt-1 w-full rounded-xl border-2 border-[#1E1B18] bg-slop-canvas px-3 py-2 text-sm font-medium focus:bg-white focus:outline-none"
+              className="mt-1 w-full min-w-0 max-w-full rounded-xl border-2 border-[#1E1B18] bg-slop-canvas px-3 py-2 text-sm font-medium focus:bg-white focus:outline-none"
             >
               <option value="">No preference (coach decides)</option>
               {DAYS_OF_WEEK.map((d) => (
@@ -830,36 +836,36 @@ export function SettingsView({ settings, onUpdated }: SettingsViewProps) {
             </select>
           </div>
 
-          <div>
+          <div className="min-w-0">
             <label className="block text-xs font-bold text-stone-700">Pace Display Units</label>
             <select
               value={athlete.units}
               onChange={(e) => setAthlete({ ...athlete, units: e.target.value as 'mi' | 'km' })}
-              className="mt-1 w-full rounded-xl border-2 border-[#1E1B18] bg-slop-canvas px-3 py-2 text-sm font-medium focus:bg-white focus:outline-none"
+              className="mt-1 w-full min-w-0 max-w-full rounded-xl border-2 border-[#1E1B18] bg-slop-canvas px-3 py-2 text-sm font-medium focus:bg-white focus:outline-none"
             >
               <option value="mi">Miles (mi &amp; min/mi)</option>
               <option value="km">Kilometers (km &amp; min/km)</option>
             </select>
           </div>
 
-          <div className="rounded-2xl border-[1.5px] border-dashed border-[#1E1B18] bg-slop-highlight-soft/70 px-4 py-3 text-xs text-[#1E1B18] sm:col-span-2 lg:col-span-3">
+          <div className="min-w-0 rounded-2xl border-[1.5px] border-dashed border-[#1E1B18] bg-slop-highlight-soft/70 px-4 py-3 text-xs text-[#1E1B18] sm:col-span-2 lg:col-span-3">
             <span className="font-bold">Weekly Volume Target: </span>
             Dynamically prescribed in minutes by your Gemini coach each week based on your recent
             Strava load, readiness, and goal timeline.
           </div>
 
-          <div className="sm:col-span-2 lg:col-span-3">
+          <div className="min-w-0 sm:col-span-2 lg:col-span-3">
             <label className="block text-xs font-bold text-stone-700">Coaching Philosophy</label>
             <textarea
               rows={3}
               value={athlete.coachingPhilosophy}
               onChange={(e) => setAthlete({ ...athlete, coachingPhilosophy: e.target.value })}
               placeholder="e.g. Polarized 80/20 training, time-on-feet focus, aerobic base first, stay un-injured..."
-              className="mt-1 w-full rounded-xl border-2 border-[#1E1B18] bg-slop-canvas px-3 py-2 text-sm focus:bg-white focus:outline-none"
+              className="mt-1 w-full min-w-0 max-w-full rounded-xl border-2 border-[#1E1B18] bg-slop-canvas px-3 py-2 text-sm focus:bg-white focus:outline-none"
             />
           </div>
 
-          <div className="sm:col-span-2 lg:col-span-3">
+          <div className="min-w-0 sm:col-span-2 lg:col-span-3">
             <label className="block text-xs font-bold text-stone-700">
               Injuries, Niggles &amp; Schedule Constraints
             </label>
@@ -867,23 +873,23 @@ export function SettingsView({ settings, onUpdated }: SettingsViewProps) {
               rows={2}
               value={athlete.injuriesOrConstraints}
               onChange={(e) => setAthlete({ ...athlete, injuriesOrConstraints: e.target.value })}
-              className="mt-1 w-full rounded-xl border-2 border-[#1E1B18] bg-slop-canvas px-3 py-2 text-sm focus:bg-white focus:outline-none"
+              className="mt-1 w-full min-w-0 max-w-full rounded-xl border-2 border-[#1E1B18] bg-slop-canvas px-3 py-2 text-sm focus:bg-white focus:outline-none"
             />
           </div>
         </div>
 
         {/* Strength & Stability Preferences */}
-        <div className="mt-6 rounded-2xl border-2 border-[#1E1B18] bg-[#E9E2FF]/70 p-4 sm:p-5">
+        <div className="mt-6 min-w-0 rounded-2xl border-2 border-[#1E1B18] bg-[#E9E2FF]/70 p-4 sm:p-5">
           <div className="flex items-center gap-2 font-display text-base font-bold text-[#1E1B18]">
-            <Dumbbell className="h-4 w-4 text-violet-700" />
+            <Dumbbell className="h-4 w-4 shrink-0 text-violet-700" />
             Strength &amp; Stability
           </div>
           <p className="mt-1 text-xs font-medium text-stone-700">
             Coach will only prescribe exercises using the equipment you list here.
           </p>
 
-          <div className="mt-4 grid gap-4 sm:grid-cols-3">
-            <div>
+          <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-3">
+            <div className="min-w-0">
               <label className="block text-xs font-bold text-stone-700">
                 Strength Sessions / Week
               </label>
@@ -895,18 +901,18 @@ export function SettingsView({ settings, onUpdated }: SettingsViewProps) {
                 onChange={(e) =>
                   setAthlete({ ...athlete, strengthDaysPerWeek: Number(e.target.value) })
                 }
-                className="mt-1 w-full rounded-xl border-2 border-[#1E1B18] bg-white px-3 py-2 font-mono-num text-sm font-semibold focus:outline-none"
+                className="mt-1 w-full min-w-0 max-w-full rounded-xl border-2 border-[#1E1B18] bg-white px-3 py-2 font-mono-num text-sm font-semibold focus:outline-none"
               />
             </div>
 
-            <div className="sm:col-span-2">
+            <div className="min-w-0 sm:col-span-2">
               <label className="block text-xs font-bold text-stone-700">Available Equipment</label>
               <input
                 type="text"
                 value={athlete.strengthEquipment}
                 onChange={(e) => setAthlete({ ...athlete, strengthEquipment: e.target.value })}
                 placeholder="e.g. Adjustable dumbbells, kettlebell, mini-bands, slant board..."
-                className="mt-1 w-full rounded-xl border-2 border-[#1E1B18] bg-white px-3 py-2 text-sm focus:outline-none"
+                className="mt-1 w-full min-w-0 max-w-full rounded-xl border-2 border-[#1E1B18] bg-white px-3 py-2 text-sm focus:outline-none"
               />
               <div className="mt-2 flex flex-wrap gap-1.5">
                 {[
@@ -949,7 +955,7 @@ export function SettingsView({ settings, onUpdated }: SettingsViewProps) {
               </div>
             </div>
 
-            <div className="sm:col-span-3">
+            <div className="min-w-0 sm:col-span-3">
               <label className="block text-xs font-bold text-stone-700">
                 Strength &amp; Stability Focus / Preferences
               </label>
@@ -958,7 +964,7 @@ export function SettingsView({ settings, onUpdated }: SettingsViewProps) {
                 value={athlete.strengthNotes}
                 onChange={(e) => setAthlete({ ...athlete, strengthNotes: e.target.value })}
                 placeholder="e.g. Prefer 20-25 min post-run sessions on quality days; focus on single-leg balance, glute medius, eccentric calf raises, and core..."
-                className="mt-1 w-full rounded-xl border-2 border-[#1E1B18] bg-white px-3 py-2 text-sm focus:outline-none"
+                className="mt-1 w-full min-w-0 max-w-full rounded-xl border-2 border-[#1E1B18] bg-white px-3 py-2 text-sm focus:outline-none"
               />
             </div>
           </div>

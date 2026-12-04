@@ -51,7 +51,7 @@ export function HistoryView({
   return (
     <div className="space-y-4 sm:space-y-6">
       {trendData.length > 1 && (
-        <section className="slop-card rounded-2xl bg-white p-4 sm:rounded-3xl sm:p-6">
+        <section className="slop-card min-w-0 overflow-hidden rounded-2xl bg-white p-4 sm:rounded-3xl sm:p-6">
           <h2 className="text-xl font-bold text-[#1E1B18]">Volume &amp; Readiness Trend</h2>
           <p className="mt-0.5 text-xs font-medium text-stone-500">
             Weekly minutes and readiness across saved reviews
@@ -107,7 +107,7 @@ export function HistoryView({
             generate one.
           </div>
         ) : (
-          <div className="grid gap-4 xl:grid-cols-2">
+          <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
             {reports.map((rep) => {
               const loadMeta = LOAD_STATUS_META[rep.analysis.loadStatus] ?? LOAD_STATUS_META.optimal;
               const isSelected = rep.id === activeReportId;
@@ -119,7 +119,7 @@ export function HistoryView({
               return (
                 <div
                   key={rep.id}
-                  className={`slop-card-sm flex flex-wrap items-center justify-between gap-4 rounded-2xl p-4 transition sm:rounded-3xl sm:p-5 ${
+                  className={`slop-card-sm flex min-w-0 flex-wrap items-center justify-between gap-4 rounded-2xl p-4 transition sm:rounded-3xl sm:p-5 ${
                     isSelected ? 'bg-slop-highlight-soft' : 'bg-white'
                   }`}
                 >
@@ -140,19 +140,21 @@ export function HistoryView({
                       >
                         {loadMeta.label} ({rep.analysis.readinessScore})
                       </span>
-                      <span className="inline-flex items-center gap-1 rounded-full border border-[#1E1B18] bg-slop-canvas px-2 py-0.5 text-[10px] font-bold text-[#1E1B18]">
-                        <Sparkles className="h-2.5 w-2.5 text-slop-accent" />
-                        {rep.generatorMode === 'antigravity_cli'
-                          ? `${rep.modelUsed} · agy`
-                          : rep.generatorMode === 'gemini'
-                            ? rep.modelUsed
-                            : 'Preview'}
+                      <span className="inline-flex max-w-full items-center gap-1 rounded-full border border-[#1E1B18] bg-slop-canvas px-2 py-0.5 text-[10px] font-bold text-[#1E1B18]">
+                        <Sparkles className="h-2.5 w-2.5 shrink-0 text-slop-accent" />
+                        <span className="truncate">
+                          {rep.generatorMode === 'antigravity_cli'
+                            ? `${rep.modelUsed} · agy`
+                            : rep.generatorMode === 'gemini'
+                              ? rep.modelUsed
+                              : 'Preview'}
+                        </span>
                       </span>
                     </div>
-                    <h3 className="mt-1.5 text-lg font-bold text-[#1E1B18]">
+                    <h3 className="mt-1.5 break-words text-lg font-bold text-[#1E1B18]">
                       {rep.analysis.headline}
                     </h3>
-                    <p className="mt-1 text-xs font-medium text-stone-700">
+                    <p className="mt-1 break-words text-xs font-medium text-stone-700">
                       {rep.runsCount} runs • {totalMin} min
                       {weeklyAvgMin !== null ? ` (~${weeklyAvgMin} min/wk)` : ''} (
                       {formatDistance(rep.totalDistanceKm, units)}) reviewed → Next week target{' '}
@@ -166,7 +168,7 @@ export function HistoryView({
                     </p>
                   </div>
 
-                  <div className="flex items-center gap-2">
+                  <div className="flex shrink-0 items-center gap-2">
                     <button
                       onClick={() => onSelectReport(rep.id)}
                       className="slop-btn inline-flex items-center gap-1 rounded-xl bg-[#1E1B18] px-3.5 py-2 text-xs font-bold text-[#FFFDF4] hover:bg-stone-800"

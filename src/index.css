@@ -23,12 +23,30 @@
 }
 
 @layer base {
+  html,
+  body {
+    overflow-x: clip;
+  }
+
   body {
     font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
     background-color: var(--slop-canvas);
     background-image: radial-gradient(var(--slop-canvas-dot) 1.25px, transparent 1.25px);
     background-size: 22px 22px;
     transition: background-color 180ms ease;
+  }
+
+  input,
+  select,
+  textarea {
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  input[type='date'] {
+    -webkit-appearance: none;
+    appearance: none;
+    min-height: 2.5rem;
   }
 
   h1, h2, h3, .font-display {

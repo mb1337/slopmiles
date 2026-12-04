@@ -325,7 +325,7 @@ export function DashboardView({
             </span>
             <span className="text-stone-400">•</span>
             {syncError ? (
-              <span className="font-semibold text-rose-700">{syncError}</span>
+              <span className="min-w-0 break-words font-semibold text-rose-700">{syncError}</span>
             ) : isSyncingRuns ? (
               <span className="font-medium text-stone-600">Syncing latest Strava runs...</span>
             ) : liveSync ? (
@@ -367,9 +367,9 @@ export function DashboardView({
       {/* Banner if using local preview */}
       {report.generatorMode === 'demo_fallback' && (
         <div className="slop-card-sm flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-slop-highlight-soft px-3.5 py-3 text-xs text-[#1E1B18] sm:px-4 sm:text-sm">
-          <div className="flex items-center gap-2.5">
+          <div className="flex min-w-0 items-center gap-2.5">
             <Sparkles className="h-4 w-4 shrink-0 text-slop-accent" />
-            <span>
+            <span className="min-w-0 break-words">
               <strong>Preview Mode:</strong> Click <strong>Run Live Review</strong> to generate a
               live plan with <strong>{settings.agyModel}</strong>.
             </span>
@@ -387,11 +387,11 @@ export function DashboardView({
       {/* Top KPI Strip — Candy Sticker Cards */}
       <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
         <div
-          className="slop-card rounded-2xl p-3.5 sm:rounded-3xl sm:p-5"
+          className="slop-card min-w-0 rounded-2xl p-3.5 sm:rounded-3xl sm:p-5"
           style={{ backgroundColor: 'var(--slop-kpi-1)' }}
         >
           <div className="flex items-center justify-between gap-1 text-[11px] font-bold text-[#1E1B18] sm:text-xs">
-            <span>{isArchivedMultiWeek ? 'Avg Weekly Volume' : 'Weekly Volume'}</span>
+            <span className="min-w-0">{isArchivedMultiWeek ? 'Avg Weekly Volume' : 'Weekly Volume'}</span>
             <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg border-[1.5px] border-[#1E1B18] bg-white sm:h-7 sm:w-7 sm:rounded-xl">
               <Clock className="text-slop-accent h-3 w-3 sm:h-3.5 sm:w-3.5" />
             </span>
@@ -412,7 +412,7 @@ export function DashboardView({
               style={{ width: `${Math.min(100, targetPct)}%` }}
             />
           </div>
-          <p className="mt-2 text-[11px] font-semibold leading-snug text-stone-700">
+          <p className="mt-2 break-words text-[11px] font-semibold leading-snug text-stone-700">
             {isArchivedMultiWeek
               ? `${loggedMinutes} min total over ${reportSpanDays}d · Next wk target: ${formatMinutes(coachTargetMinutes)}`
               : coachTargetMinutes > 0
@@ -422,11 +422,11 @@ export function DashboardView({
         </div>
 
         <div
-          className="slop-card rounded-2xl p-3.5 sm:rounded-3xl sm:p-5"
+          className="slop-card min-w-0 rounded-2xl p-3.5 sm:rounded-3xl sm:p-5"
           style={{ backgroundColor: 'var(--slop-kpi-2)' }}
         >
           <div className="flex items-center justify-between gap-1 text-[11px] font-bold text-[#1E1B18] sm:text-xs">
-            <span>Weekly Distance</span>
+            <span className="min-w-0">Weekly Distance</span>
             <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg border-[1.5px] border-[#1E1B18] bg-white sm:h-7 sm:w-7 sm:rounded-xl">
               <Activity className="h-3 w-3 text-sky-600 sm:h-3.5 sm:w-3.5" />
             </span>
@@ -434,7 +434,7 @@ export function DashboardView({
           <div className="mt-2 font-mono-num text-xl font-bold text-[#1E1B18] sm:mt-2.5 sm:text-2xl xl:text-[26px]">
             {formatDistance(displayedStats.totalDistanceKm, units)}
           </div>
-          <p className="mt-2.5 text-[11px] font-medium leading-snug text-stone-700 sm:mt-3 sm:text-xs">
+          <p className="mt-2.5 break-words text-[11px] font-medium leading-snug text-stone-700 sm:mt-3 sm:text-xs">
             Across <strong className="text-[#1E1B18]">{displayedStats.runsCount} runs</strong> (
             {usingLiveRuns
               ? `last ${liveSync.lookbackDays}d`
@@ -444,11 +444,11 @@ export function DashboardView({
         </div>
 
         <div
-          className="slop-card rounded-2xl p-3.5 sm:rounded-3xl sm:p-5"
+          className="slop-card min-w-0 rounded-2xl p-3.5 sm:rounded-3xl sm:p-5"
           style={{ backgroundColor: 'var(--slop-kpi-3)' }}
         >
           <div className="flex items-center justify-between gap-1 text-[11px] font-bold text-[#1E1B18] sm:text-xs">
-            <span>Average Pace</span>
+            <span className="min-w-0">Average Pace</span>
             <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg border-[1.5px] border-[#1E1B18] bg-white sm:h-7 sm:w-7 sm:rounded-xl">
               <TrendingUp className="h-3 w-3 text-emerald-600 sm:h-3.5 sm:w-3.5" />
             </span>
@@ -456,7 +456,7 @@ export function DashboardView({
           <div className="mt-2 font-mono-num text-xl font-bold text-[#1E1B18] sm:mt-2.5 sm:text-2xl xl:text-[26px]">
             {formatPace(avgSpeedMps, units)}
           </div>
-          <p className="mt-2.5 text-[11px] font-medium leading-snug text-stone-700 sm:mt-3 sm:text-xs">
+          <p className="mt-2.5 break-words text-[11px] font-medium leading-snug text-stone-700 sm:mt-3 sm:text-xs">
             {nextRace ? (
               <>
                 Next: <strong className="text-[#1E1B18]">{nextRace.name}</strong>
@@ -473,11 +473,11 @@ export function DashboardView({
         </div>
 
         <div
-          className="slop-card rounded-2xl p-3.5 sm:rounded-3xl sm:p-5"
+          className="slop-card min-w-0 rounded-2xl p-3.5 sm:rounded-3xl sm:p-5"
           style={{ backgroundColor: 'var(--slop-kpi-4)' }}
         >
           <div className="flex items-center justify-between gap-1 text-[11px] font-bold text-[#1E1B18] sm:text-xs">
-            <span>Avg HR &amp; Elev</span>
+            <span className="min-w-0">Avg HR &amp; Elev</span>
             <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg border-[1.5px] border-[#1E1B18] bg-white sm:h-7 sm:w-7 sm:rounded-xl">
               <Heart className="h-3 w-3 text-rose-500 sm:h-3.5 sm:w-3.5" />
             </span>
@@ -487,7 +487,7 @@ export function DashboardView({
           </div>
           <p className="mt-2.5 flex items-center gap-1 text-[11px] font-medium leading-snug text-stone-700 sm:mt-3 sm:text-xs">
             <Mountain className="h-3.5 w-3.5 shrink-0 text-[#1E1B18]" />
-            <span>+{formatElevation(displayedStats.totalElevationMeters, units)} gain</span>
+            <span className="min-w-0 break-words">+{formatElevation(displayedStats.totalElevationMeters, units)} gain</span>
           </p>
         </div>
       </div>
@@ -495,9 +495,9 @@ export function DashboardView({
       {/* Upcoming Races Ticker (shown when races are on the calendar) */}
       {upcomingRaces.length > 0 && (
         <div className="slop-card-sm flex flex-wrap items-center justify-between gap-2.5 rounded-2xl bg-slop-highlight-soft px-3.5 py-2.5 text-xs sm:px-4 sm:py-3">
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
             <span className="inline-flex items-center gap-1 font-display text-sm font-bold text-[#1E1B18]">
-              <Flag className="h-3.5 w-3.5 text-slop-accent" />
+              <Flag className="h-3.5 w-3.5 shrink-0 text-slop-accent" />
               Upcoming Races:
             </span>
             {upcomingRaces.slice(0, 3).map((r) => {
@@ -509,9 +509,9 @@ export function DashboardView({
               return (
                 <span
                   key={r.id}
-                  className="inline-flex flex-wrap items-center gap-1.5 rounded-full border-[1.5px] border-[#1E1B18] bg-white px-2.5 py-0.5 font-bold text-[#1E1B18]"
+                  className="inline-flex max-w-full flex-wrap items-center gap-x-1.5 gap-y-0.5 rounded-2xl border-[1.5px] border-[#1E1B18] bg-white px-2.5 py-0.5 font-bold text-[#1E1B18]"
                 >
-                  <span>{r.name}</span>
+                  <span className="break-words">{r.name}</span>
                   <span className="text-slop-accent">({r.distance})</span>
                   <span className="font-mono-num text-[10px] text-stone-500">
                     {formatShortDate(r.date)} · {d === 0 ? 'TODAY' : `${d}d`}
@@ -523,7 +523,7 @@ export function DashboardView({
           <button
             type="button"
             onClick={onOpenRaces}
-            className="slop-btn rounded-xl bg-white px-3 py-1 text-xs font-bold text-[#1E1B18] hover:bg-slop-canvas"
+            className="slop-btn shrink-0 rounded-xl bg-white px-3 py-1 text-xs font-bold text-[#1E1B18] hover:bg-slop-canvas"
           >
             Race Calendar →
           </button>
@@ -531,15 +531,15 @@ export function DashboardView({
       )}
 
       {/* Primary Workspace: Weekly Review + Next Week's Plan side-by-side on wide desktop */}
-      <div className="grid gap-4 sm:gap-6 xl:grid-cols-12 xl:items-start">
+      <div className="grid grid-cols-1 gap-4 sm:gap-6 xl:grid-cols-12 xl:items-start">
         {/* Gemini Weekly Review Card */}
-        <section className="slop-card overflow-hidden rounded-2xl bg-white sm:rounded-3xl xl:col-span-5">
+        <section className="slop-card min-w-0 overflow-hidden rounded-2xl bg-white sm:rounded-3xl xl:col-span-5">
           <div className="border-b-2 border-[#1E1B18] bg-[#1E1B18] px-4 py-4 text-slop-canvas sm:px-6 sm:py-5">
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5 text-[11px] font-semibold text-stone-300 sm:text-xs">
-                  <span className="inline-flex items-center gap-1 rounded-full border border-slop-highlight bg-slop-highlight/15 px-2.5 py-0.5 text-slop-highlight">
-                    <Sparkles className="h-3 w-3" />
+                  <span className="inline-flex max-w-full items-center gap-1 break-words rounded-full border border-slop-highlight bg-slop-highlight/15 px-2.5 py-0.5 text-slop-highlight">
+                    <Sparkles className="h-3 w-3 shrink-0" />
                     {report.generatorMode === 'antigravity_cli'
                       ? `${report.modelUsed} · agy`
                       : report.generatorMode === 'gemini'
@@ -556,7 +556,7 @@ export function DashboardView({
                     {report.dataSource.replace('_', ' ')}
                   </span>
                 </div>
-                <h2 className="mt-2 text-lg font-bold tracking-tight sm:text-2xl">
+                <h2 className="mt-2 break-words text-lg font-bold tracking-tight sm:text-2xl">
                   {report.analysis.headline}
                 </h2>
               </div>
@@ -581,72 +581,72 @@ export function DashboardView({
                 />
               </div>
               <div className="min-w-0 flex-1 space-y-3">
-                <p className="text-sm leading-relaxed text-[#1E1B18] sm:text-[15px]">
+                <p className="break-words text-sm leading-relaxed text-[#1E1B18] sm:text-[15px]">
                   {report.analysis.executiveSummary}
                 </p>
               </div>
             </div>
 
-            <div className="mt-4 grid gap-3 sm:grid-cols-2">
-              <div className="rounded-2xl border-[1.5px] border-[#1E1B18] bg-slop-canvas p-3.5">
+            <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div className="min-w-0 rounded-2xl border-[1.5px] border-[#1E1B18] bg-slop-canvas p-3.5">
                 <div className="text-[11px] font-bold uppercase tracking-wider text-slop-accent">
                   Volume Assessment
                 </div>
-                <p className="mt-1 text-xs leading-relaxed text-stone-700">
+                <p className="mt-1 break-words text-xs leading-relaxed text-stone-700">
                   {report.analysis.weeklyVolumeAssessment}
                 </p>
               </div>
-              <div className="rounded-2xl border-[1.5px] border-[#1E1B18] bg-slop-canvas p-3.5">
+              <div className="min-w-0 rounded-2xl border-[1.5px] border-[#1E1B18] bg-slop-canvas p-3.5">
                 <div className="text-[11px] font-bold uppercase tracking-wider text-indigo-600">
                   Intensity Balance
                 </div>
-                <p className="mt-1 text-xs leading-relaxed text-stone-700">
+                <p className="mt-1 break-words text-xs leading-relaxed text-stone-700">
                   {report.analysis.intensityDistribution}
                 </p>
               </div>
             </div>
 
-            <div className="mt-4 grid gap-3 sm:mt-5 sm:gap-4 md:grid-cols-3 xl:grid-cols-2">
-              <div className="rounded-2xl border-2 border-[#1E1B18] bg-[#D5FCE6]/60 p-3.5 sm:p-4">
+            <div className="mt-4 grid grid-cols-1 gap-3 sm:mt-5 sm:gap-4 md:grid-cols-3 xl:grid-cols-2">
+              <div className="min-w-0 rounded-2xl border-2 border-[#1E1B18] bg-[#D5FCE6]/60 p-3.5 sm:p-4">
                 <h3 className="flex items-center gap-1.5 font-display text-sm font-bold text-[#1E1B18]">
-                  <CheckCircle2 className="h-4 w-4 text-emerald-700" />
+                  <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-700" />
                   Highlights
                 </h3>
                 <ul className="mt-2.5 space-y-2 text-xs leading-relaxed text-stone-800">
                   {report.analysis.highlights.map((item, idx) => (
                     <li key={idx} className="flex gap-2">
                       <span className="mt-1.5 h-2 w-2 shrink-0 rounded-full border border-[#1E1B18] bg-emerald-400" />
-                      <span>{item}</span>
+                      <span className="min-w-0 break-words">{item}</span>
                     </li>
                   ))}
                 </ul>
               </div>
 
-              <div className="rounded-2xl border-2 border-[#1E1B18] bg-[#FFF1A8]/65 p-3.5 sm:p-4">
+              <div className="min-w-0 rounded-2xl border-2 border-[#1E1B18] bg-[#FFF1A8]/65 p-3.5 sm:p-4">
                 <h3 className="flex items-center gap-1.5 font-display text-sm font-bold text-[#1E1B18]">
-                  <AlertTriangle className="h-4 w-4 text-amber-700" />
+                  <AlertTriangle className="h-4 w-4 shrink-0 text-amber-700" />
                   Watchouts
                 </h3>
                 <ul className="mt-2.5 space-y-2 text-xs leading-relaxed text-stone-800">
                   {report.analysis.watchouts.map((item, idx) => (
                     <li key={idx} className="flex gap-2">
                       <span className="mt-1.5 h-2 w-2 shrink-0 rounded-full border border-[#1E1B18] bg-amber-400" />
-                      <span>{item}</span>
+                      <span className="min-w-0 break-words">{item}</span>
                     </li>
                   ))}
                 </ul>
               </div>
 
-              <div className="rounded-2xl border-2 border-[#1E1B18] bg-[#E9E2FF]/70 p-3.5 sm:p-4 xl:col-span-2">
+              <div className="min-w-0 rounded-2xl border-2 border-[#1E1B18] bg-[#E9E2FF]/70 p-3.5 sm:p-4 xl:col-span-2">
                 <h3 className="flex items-center gap-1.5 font-display text-sm font-bold text-[#1E1B18]">
-                  <Flame className="h-4 w-4 text-violet-700" />
+                  <Flame className="h-4 w-4 shrink-0 text-violet-700" />
                   Recovery &amp; Fueling
                 </h3>
                 <ul className="mt-2.5 space-y-2 text-xs leading-relaxed text-stone-800">
                   {report.analysis.recoveryRecommendations.map((item, idx) => (
                     <li key={idx} className="flex gap-2">
                       <span className="mt-1.5 h-2 w-2 shrink-0 rounded-full border border-[#1E1B18] bg-violet-400" />
-                      <span>{item}</span>
+                      <span className="min-w-0 break-words">{item}</span>
                     </li>
                   ))}
                 </ul>
@@ -654,17 +654,17 @@ export function DashboardView({
             </div>
 
             <div className="mt-4 flex flex-col gap-1.5 rounded-2xl border-[1.5px] border-dashed border-[#1E1B18] bg-slop-canvas px-3.5 py-3 text-xs text-stone-700 sm:mt-5 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-3 sm:px-4">
-              <div>
+              <div className="min-w-0 break-words">
                 <span className="font-bold text-[#1E1B18]">Next Week&apos;s Focus: </span>
                 {report.analysis.nextWeekFocus}
               </div>
-              <div className="font-medium italic text-stone-600">“{report.analysis.coachSignoff}”</div>
+              <div className="min-w-0 break-words font-medium italic text-stone-600">“{report.analysis.coachSignoff}”</div>
             </div>
           </div>
         </section>
 
         {/* Next Week's Training Plan */}
-        <section className="slop-card rounded-2xl bg-white p-4 sm:rounded-3xl sm:p-6 xl:col-span-7">
+        <section className="slop-card min-w-0 rounded-2xl bg-white p-4 sm:rounded-3xl sm:p-6 xl:col-span-7">
           <div className="flex flex-col gap-3 border-b-2 border-[#1E1B18] pb-4 lg:flex-row lg:items-end lg:justify-between">
             <div className="min-w-0">
               <div className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-slop-accent">
@@ -675,7 +675,7 @@ export function DashboardView({
                 <h2 className="text-xl font-bold text-[#1E1B18] sm:text-2xl">
                   {formatShortDate(report.planStartDate)} – {formatShortDate(report.planEndDate)}
                 </h2>
-                <span className="inline-flex items-center rounded-full border-[1.5px] border-[#1E1B18] bg-slop-highlight px-2.5 py-0.5 font-mono-num text-[11px] font-bold text-[#1E1B18] sm:text-xs">
+                <span className="inline-flex max-w-full flex-wrap items-center rounded-2xl border-[1.5px] border-[#1E1B18] bg-slop-highlight px-2.5 py-0.5 font-mono-num text-[11px] font-bold text-[#1E1B18] sm:text-xs">
                   Target: {nextWeekTargetMinutes} min ({formatMinutes(nextWeekTargetMinutes)})
                   {report.analysis.nextWeekTargetDistanceKm > 0
                     ? ` · ~${formatDistance(report.analysis.nextWeekTargetDistanceKm, units)}`
@@ -684,7 +684,7 @@ export function DashboardView({
               </div>
             </div>
 
-            <div className="flex shrink-0 flex-wrap items-center gap-2 lg:flex-nowrap">
+            <div className="flex flex-wrap items-center gap-2 lg:shrink-0 lg:flex-nowrap">
               <span className="whitespace-nowrap rounded-xl border-[1.5px] border-[#1E1B18] bg-slop-canvas px-2.5 py-1.5 font-mono-num text-xs font-bold text-[#1E1B18]">
                 {completedCount}/{report.analysis.plan.length} done
               </span>
@@ -764,7 +764,7 @@ export function DashboardView({
                         onClick={() => setExpandedWorkoutId(isOpen ? null : workout.id)}
                         className="flex min-w-0 flex-1 items-center justify-between gap-2 text-left"
                       >
-                        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                        <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
                           <span className="font-display text-sm font-bold text-[#1E1B18]">
                             {workout.dayOfWeek}
                           </span>
@@ -791,11 +791,11 @@ export function DashboardView({
                     <button
                       type="button"
                       onClick={() => setExpandedWorkoutId(isOpen ? null : workout.id)}
-                      className="mt-2.5 block w-full text-left"
+                      className="mt-2.5 block w-full min-w-0 text-left"
                     >
                       <div className="flex flex-wrap items-center gap-1.5">
                         <span
-                          className={`text-[15px] font-bold leading-snug text-[#1E1B18] ${
+                          className={`break-words text-[15px] font-bold leading-snug text-[#1E1B18] ${
                             workout.completed ? 'line-through' : ''
                           }`}
                         >
@@ -809,7 +809,7 @@ export function DashboardView({
                       </div>
 
                       {workout.targetHrZone && (
-                        <div className="mt-0.5 text-xs font-medium text-stone-600">
+                        <div className="mt-0.5 break-words text-xs font-medium text-stone-600">
                           {workout.targetHrZone}
                         </div>
                       )}
@@ -828,7 +828,7 @@ export function DashboardView({
                           )}
                         </div>
                         {workout.targetPaceDescription && (
-                          <div className="mt-1 text-[11px] leading-snug text-stone-600">
+                          <div className="mt-1 break-words text-[11px] leading-snug text-stone-600">
                             {workout.targetPaceDescription}
                           </div>
                         )}
@@ -924,39 +924,39 @@ export function DashboardView({
                   </div>
 
                   {isOpen && (
-                    <div className="mt-3 grid gap-3 rounded-xl border-2 border-[#1E1B18] bg-slop-canvas p-3.5 text-xs sm:grid-cols-3 sm:rounded-2xl sm:p-4 md:ml-10">
-                      <div>
+                    <div className="mt-3 grid grid-cols-1 gap-3 rounded-xl border-2 border-[#1E1B18] bg-slop-canvas p-3.5 text-xs sm:grid-cols-3 sm:rounded-2xl sm:p-4 md:ml-10">
+                      <div className="min-w-0">
                         <div className="font-bold uppercase tracking-wider text-stone-500">
                           Warm-up
                         </div>
-                        <p className="mt-1 leading-relaxed text-stone-800">{workout.warmup}</p>
+                        <p className="mt-1 break-words leading-relaxed text-stone-800">{workout.warmup}</p>
                       </div>
-                      <div>
+                      <div className="min-w-0">
                         <div className="font-bold uppercase tracking-wider text-slop-accent">
                           Main Set
                         </div>
-                        <p className="mt-1 leading-relaxed font-medium text-[#1E1B18]">
+                        <p className="mt-1 break-words leading-relaxed font-medium text-[#1E1B18]">
                           {workout.mainSet}
                         </p>
                       </div>
-                      <div>
+                      <div className="min-w-0">
                         <div className="font-bold uppercase tracking-wider text-stone-500">
                           Cool-down
                         </div>
-                        <p className="mt-1 leading-relaxed text-stone-800">{workout.cooldown}</p>
+                        <p className="mt-1 break-words leading-relaxed text-stone-800">{workout.cooldown}</p>
                       </div>
                       {strengthAddon && (
-                        <div className="rounded-xl border-[1.5px] border-[#1E1B18] bg-[#E9E2FF] p-3 sm:col-span-3">
+                        <div className="min-w-0 rounded-xl border-[1.5px] border-[#1E1B18] bg-[#E9E2FF] p-3 sm:col-span-3">
                           <div className="flex items-center gap-1.5 font-bold uppercase tracking-wider text-[#1E1B18]">
-                            <Dumbbell className="h-3.5 w-3.5 text-violet-700" />
+                            <Dumbbell className="h-3.5 w-3.5 shrink-0 text-violet-700" />
                             Strength &amp; Stability
                           </div>
-                          <p className="mt-1 leading-relaxed text-[#1E1B18]">
+                          <p className="mt-1 break-words leading-relaxed text-[#1E1B18]">
                             {strengthAddon}
                           </p>
                         </div>
                       )}
-                      <div className="border-t border-dashed border-stone-300 pt-2.5 sm:col-span-3">
+                      <div className="min-w-0 break-words border-t border-dashed border-stone-300 pt-2.5 sm:col-span-3">
                         <span className="font-bold text-slop-accent">Coach Note: </span>
                         <span className="text-stone-700">{workout.rationale}</span>
                       </div>
@@ -970,8 +970,8 @@ export function DashboardView({
       </div>
 
       {/* Strava Runs + Mileage Chart */}
-      <div className="grid gap-4 sm:gap-6 lg:grid-cols-12">
-        <section className="slop-card rounded-2xl bg-white p-4 sm:rounded-3xl sm:p-6 lg:col-span-5">
+      <div className="grid grid-cols-1 gap-4 sm:gap-6 lg:grid-cols-12">
+        <section className="slop-card min-w-0 overflow-hidden rounded-2xl bg-white p-4 sm:rounded-3xl sm:p-6 lg:col-span-5">
           <h3 className="text-lg font-bold text-[#1E1B18]">Weekly Time on Feet</h3>
           <p className="mt-0.5 text-xs font-medium text-stone-500">
             Minutes per Strava run
@@ -1014,7 +1014,7 @@ export function DashboardView({
           </div>
         </section>
 
-        <section className="slop-card rounded-2xl bg-white p-4 sm:rounded-3xl sm:p-6 lg:col-span-7">
+        <section className="slop-card min-w-0 rounded-2xl bg-white p-4 sm:rounded-3xl sm:p-6 lg:col-span-7">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h3 className="text-lg font-bold text-[#1E1B18]">
@@ -1058,15 +1058,15 @@ export function DashboardView({
                       className="flex w-full items-center justify-between gap-2.5 text-left sm:gap-3"
                     >
                       <div className="min-w-0 flex-1">
-                        <div className="flex flex-wrap items-center gap-1.5 sm:flex-nowrap sm:gap-2">
-                          <span className="truncate text-sm font-bold text-[#1E1B18]">
+                        <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 sm:flex-nowrap sm:gap-2">
+                          <span className="min-w-0 max-w-full truncate text-sm font-bold text-[#1E1B18]">
                             {run.name}
                           </span>
                           <span className="shrink-0 rounded-full border border-[#1E1B18] bg-[#DDF4FF] px-2 py-0.5 text-[10px] font-bold text-[#1E1B18]">
                             {run.sportType}
                           </span>
                         </div>
-                        <div className="mt-0.5 text-xs font-medium text-stone-500">
+                        <div className="mt-0.5 break-words text-xs font-medium text-stone-500">
                           {formatShortDate(run.startDate)} • {formatDuration(run.movingTimeSeconds)} • +
                           {formatElevation(run.totalElevationGainMeters, units)}
                         </div>
@@ -1093,7 +1093,7 @@ export function DashboardView({
                     {isOpen && (
                       <div className="mt-3 rounded-2xl border-[1.5px] border-[#1E1B18] bg-slop-canvas p-3.5 text-xs">
                         {run.description && (
-                          <p className="mb-2.5 text-stone-800">
+                          <p className="mb-2.5 break-words text-stone-800">
                             <span className="font-bold text-[#1E1B18]">Run Note: </span>
                             {run.description}
                           </p>

@@ -270,12 +270,12 @@ export function CoachChatView({
       : settings.geminiModel;
 
   return (
-    <div className="grid items-start gap-4 sm:gap-6 lg:grid-cols-12">
+    <div className="grid grid-cols-1 items-start gap-4 sm:gap-6 lg:grid-cols-12">
       {/* Main Chat Column */}
-      <section className="slop-card flex h-[min(780px,calc(100dvh-10.5rem))] min-h-[420px] flex-col overflow-hidden rounded-2xl bg-white sm:min-h-[520px] sm:rounded-3xl lg:sticky lg:top-24 lg:col-span-7 xl:col-span-8">
+      <section className="slop-card flex h-[min(780px,calc(100dvh-10.5rem))] min-h-[420px] min-w-0 flex-col overflow-hidden rounded-2xl bg-white sm:min-h-[520px] sm:rounded-3xl lg:sticky lg:top-24 lg:col-span-7 xl:col-span-8">
         {/* Header */}
         <div className="flex shrink-0 flex-wrap items-center justify-between gap-2.5 border-b-2 border-[#1E1B18] bg-[#1E1B18] px-4 py-3.5 text-slop-canvas sm:gap-3 sm:px-5 sm:py-4">
-          <div className="flex items-center gap-3">
+          <div className="flex min-w-0 flex-1 items-center gap-3">
             <div className="h-10 w-10 shrink-0 overflow-hidden rounded-2xl border-2 border-slop-highlight bg-slop-highlight">
               <img
                 src={theme.mascotSrc}
@@ -283,12 +283,12 @@ export function CoachChatView({
                 className="h-full w-full scale-105 object-cover"
               />
             </div>
-            <div>
+            <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-center gap-2">
                 <h2 className="font-display text-lg font-bold tracking-tight">Coach Chat</h2>
-                <span className="inline-flex items-center gap-1 rounded-full border border-slop-highlight bg-slop-highlight/15 px-2 py-0.5 text-[10px] font-bold text-slop-highlight">
-                  <Sparkles className="h-2.5 w-2.5" />
-                  {activeModelBadge}
+                <span className="inline-flex max-w-full items-center gap-1 rounded-full border border-slop-highlight bg-slop-highlight/15 px-2 py-0.5 text-[10px] font-bold text-slop-highlight">
+                  <Sparkles className="h-2.5 w-2.5 shrink-0" />
+                  <span className="truncate">{activeModelBadge}</span>
                 </span>
               </div>
               <p className="text-[11px] font-medium text-stone-300">
@@ -313,8 +313,8 @@ export function CoachChatView({
         {/* Error notice */}
         {error && (
           <div className="flex shrink-0 items-center justify-between gap-3 border-b-2 border-[#1E1B18] bg-[#FFC2E2] px-4 py-2.5 text-xs font-bold text-[#1E1B18]">
-            <span>{error}</span>
-            <button type="button" onClick={() => setError(null)} className="underline">
+            <span className="min-w-0 flex-1 break-words">{error}</span>
+            <button type="button" onClick={() => setError(null)} className="shrink-0 underline">
               Dismiss
             </button>
           </div>
@@ -347,13 +347,13 @@ export function CoachChatView({
                 future plans.
               </p>
 
-              <div className="mt-5 grid w-full max-w-xl gap-2.5 sm:grid-cols-2">
+              <div className="mt-5 grid w-full max-w-xl grid-cols-1 gap-2.5 sm:grid-cols-2">
                 {STARTER_PROMPTS.map((prompt) => (
                   <button
                     key={prompt}
                     type="button"
                     onClick={() => void sendMessage(prompt)}
-                    className="slop-card-sm rounded-2xl bg-white p-3 text-left text-xs font-semibold text-[#1E1B18] transition hover:-translate-y-0.5 hover:bg-slop-highlight-soft"
+                    className="slop-card-sm min-w-0 break-words rounded-2xl bg-white p-3 text-left text-xs font-semibold text-[#1E1B18] transition hover:-translate-y-0.5 hover:bg-slop-highlight-soft"
                   >
                     “{prompt}”
                   </button>
@@ -374,13 +374,13 @@ export function CoachChatView({
                     className={`flex flex-col ${isUser ? 'items-end' : 'items-start'}`}
                   >
                     <div
-                      className={`max-w-[90%] sm:max-w-[82%] rounded-2xl border-2 border-[#1E1B18] px-4 py-3 text-sm leading-relaxed ${
+                      className={`min-w-0 max-w-[90%] break-words rounded-2xl border-2 border-[#1E1B18] px-4 py-3 text-sm leading-relaxed sm:max-w-[82%] ${
                         isUser
                           ? 'bg-slop-highlight-soft text-[#1E1B18] shadow-[3px_3px_0px_#1E1B18]'
                           : 'bg-white text-[#1E1B18] shadow-[3px_3px_0px_#1E1B18]'
                       }`}
                     >
-                      <div className="whitespace-pre-wrap">{msg.content}</div>
+                      <div className="whitespace-pre-wrap break-words">{msg.content}</div>
 
                       {/* Inline Action Cards for Assistant Turns */}
                       {!isUser && updatedWorkouts.length > 0 && (
@@ -456,7 +456,7 @@ export function CoachChatView({
                                   >
                                     {catMeta.label}
                                   </span>
-                                  <span className="text-stone-800">{mem.content}</span>
+                                  <span className="min-w-0 break-words text-stone-800">{mem.content}</span>
                                 </li>
                               );
                             })}
@@ -472,14 +472,14 @@ export function CoachChatView({
                       )}
                     </div>
 
-                    <div className="mt-1 flex items-center gap-1.5 px-1 text-[10px] font-semibold text-stone-500">
+                    <div className="mt-1 flex max-w-full flex-wrap items-center gap-x-1.5 gap-y-0.5 px-1 text-[10px] font-semibold text-stone-500">
                       <span>{isUser ? settings.athlete.name || 'You' : 'Coach'}</span>
                       <span>•</span>
                       <span>{formatDateTime(msg.createdAt)}</span>
                       {!isUser && msg.modelUsed && (
                         <>
                           <span>•</span>
-                          <span className="font-mono-num">{msg.modelUsed}</span>
+                          <span className="break-all font-mono-num">{msg.modelUsed}</span>
                         </>
                       )}
                     </div>
@@ -491,8 +491,8 @@ export function CoachChatView({
               {pendingUserText && (
                 <>
                   <div className="flex flex-col items-end">
-                    <div className="max-w-[82%] rounded-2xl border-2 border-[#1E1B18] bg-slop-highlight-soft px-4 py-3 text-sm leading-relaxed text-[#1E1B18] shadow-[3px_3px_0px_#1E1B18]">
-                      <div className="whitespace-pre-wrap">{pendingUserText}</div>
+                    <div className="min-w-0 max-w-[90%] break-words rounded-2xl border-2 border-[#1E1B18] bg-slop-highlight-soft px-4 py-3 text-sm leading-relaxed text-[#1E1B18] shadow-[3px_3px_0px_#1E1B18] sm:max-w-[82%]">
+                      <div className="whitespace-pre-wrap break-words">{pendingUserText}</div>
                     </div>
                     <div className="mt-1 px-1 text-[10px] font-semibold text-stone-500">
                       {settings.athlete.name || 'You'} • sending...
@@ -500,9 +500,9 @@ export function CoachChatView({
                   </div>
 
                   <div className="flex flex-col items-start">
-                    <div className="inline-flex items-center gap-2 rounded-2xl border-2 border-[#1E1B18] bg-white px-4 py-3 text-xs font-bold text-stone-700 shadow-[3px_3px_0px_#1E1B18]">
-                      <RefreshCw className="h-3.5 w-3.5 animate-spin text-slop-accent" />
-                      Coach is reviewing your week &amp; notes...
+                    <div className="inline-flex max-w-full items-center gap-2 rounded-2xl border-2 border-[#1E1B18] bg-white px-4 py-3 text-xs font-bold text-stone-700 shadow-[3px_3px_0px_#1E1B18]">
+                      <RefreshCw className="h-3.5 w-3.5 shrink-0 animate-spin text-slop-accent" />
+                      <span>Coach is reviewing your week &amp; notes...</span>
                     </div>
                   </div>
                 </>
@@ -533,7 +533,7 @@ export function CoachChatView({
               }}
               disabled={sending}
               placeholder="Tell your coach how you're feeling, ask to tweak a workout, or share a note to remember..."
-              className="flex-1 resize-none rounded-2xl border-2 border-[#1E1B18] bg-slop-canvas px-3 py-2 text-sm font-medium text-[#1E1B18] placeholder:text-stone-400 focus:bg-white focus:outline-none disabled:opacity-60 sm:px-3.5 sm:py-2.5"
+              className="min-w-0 flex-1 resize-none rounded-2xl border-2 border-[#1E1B18] bg-slop-canvas px-3 py-2 text-sm font-medium text-[#1E1B18] placeholder:text-stone-400 focus:bg-white focus:outline-none disabled:opacity-60 sm:px-3.5 sm:py-2.5"
             />
             <button
               type="submit"
@@ -556,13 +556,13 @@ export function CoachChatView({
       </section>
 
       {/* Right Context Sidebar */}
-      <div className="space-y-4 sm:space-y-6 lg:col-span-5 xl:col-span-4">
+      <div className="min-w-0 space-y-4 sm:space-y-6 lg:col-span-5 xl:col-span-4">
         {/* Remaining Workouts This Week */}
-        <section className="slop-card rounded-2xl bg-white p-4 sm:rounded-3xl sm:p-5">
+        <section className="slop-card min-w-0 rounded-2xl bg-white p-4 sm:rounded-3xl sm:p-5">
           <div className="flex items-start justify-between gap-2">
-            <div>
+            <div className="min-w-0">
               <div className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-slop-accent">
-                <Calendar className="h-3.5 w-3.5" />
+                <Calendar className="h-3.5 w-3.5 shrink-0" />
                 This Week&apos;s Plan
               </div>
               {report ? (
@@ -576,7 +576,7 @@ export function CoachChatView({
               )}
             </div>
             {report && (
-              <span className="rounded-full border-[1.5px] border-[#1E1B18] bg-slop-highlight px-2.5 py-0.5 font-mono-num text-[11px] font-bold text-[#1E1B18]">
+              <span className="shrink-0 rounded-full border-[1.5px] border-[#1E1B18] bg-slop-highlight px-2.5 py-0.5 font-mono-num text-[11px] font-bold text-[#1E1B18]">
                 {remainingCount} left
               </span>
             )}
@@ -599,7 +599,7 @@ export function CoachChatView({
             </div>
           ) : (
             <>
-              <div className="mt-1.5 flex items-center justify-between text-[11px] font-semibold text-stone-600">
+              <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px] font-semibold text-stone-600">
                 <span>
                   Target:{' '}
                   <strong className="font-mono-num text-[#1E1B18]">
@@ -694,7 +694,7 @@ export function CoachChatView({
                       </div>
 
                       {isOpen && (
-                        <div className="mt-2 space-y-1.5 rounded-xl border-[1.5px] border-[#1E1B18] bg-slop-canvas p-3 text-[11px] sm:ml-7">
+                        <div className="mt-2 space-y-1.5 break-words rounded-xl border-[1.5px] border-[#1E1B18] bg-slop-canvas p-3 text-[11px] sm:ml-7">
                           <div className="flex flex-wrap items-center gap-1.5 font-mono-num font-bold text-[#1E1B18]">
                             <span>{style.label}</span>
                             {workout.targetDistanceKm > 0 && (
@@ -728,11 +728,11 @@ export function CoachChatView({
         </section>
 
         {/* Coach's Notebook / Memories */}
-        <section className="slop-card rounded-2xl bg-slop-canvas p-4 sm:rounded-3xl sm:p-5">
-          <div className="flex items-center justify-between gap-2">
-            <div>
+        <section className="slop-card min-w-0 rounded-2xl bg-slop-canvas p-4 sm:rounded-3xl sm:p-5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="min-w-0">
               <div className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-violet-700">
-                <BookOpen className="h-3.5 w-3.5" />
+                <BookOpen className="h-3.5 w-3.5 shrink-0" />
                 Coach&apos;s Notebook
               </div>
               <h3 className="mt-0.5 font-display text-lg font-bold text-[#1E1B18]">
@@ -751,7 +751,7 @@ export function CoachChatView({
                   setShowAddMemory(true);
                 }
               }}
-              className="slop-btn inline-flex items-center gap-1 rounded-xl bg-white px-2.5 py-1.5 text-xs font-bold text-[#1E1B18] hover:bg-slop-highlight-soft"
+              className="slop-btn inline-flex shrink-0 items-center gap-1 rounded-xl bg-white px-2.5 py-1.5 text-xs font-bold text-[#1E1B18] hover:bg-slop-highlight-soft"
             >
               {showAddMemory ? <X className="h-3.5 w-3.5" /> : <Plus className="h-3.5 w-3.5" />}
               {showAddMemory ? 'Cancel' : 'Add Note'}
@@ -826,8 +826,8 @@ export function CoachChatView({
                     key={mem.id}
                     className="slop-card-sm rounded-2xl bg-white p-3 text-xs"
                   >
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-1.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex min-w-0 flex-wrap items-center gap-1.5">
                         <span
                           className={`rounded-full border border-[#1E1B18] px-2 py-0.5 text-[10px] font-bold ${catMeta.bg} ${catMeta.text}`}
                         >
@@ -838,7 +838,7 @@ export function CoachChatView({
                           {formatShortDate(mem.updatedAt)}
                         </span>
                       </div>
-                      <div className="flex items-center gap-1">
+                      <div className="flex shrink-0 items-center gap-1">
                         <button
                           type="button"
                           onClick={() => startEditMemory(mem)}
@@ -857,7 +857,7 @@ export function CoachChatView({
                         </button>
                       </div>
                     </div>
-                    <p className="mt-1.5 leading-relaxed font-medium text-[#1E1B18]">
+                    <p className="mt-1.5 break-words leading-relaxed font-medium text-[#1E1B18]">
                       {mem.content}
                     </p>
                   </div>
