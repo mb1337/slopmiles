@@ -3,6 +3,9 @@ import type {
   AiProviderMode,
   AppSettings,
   AthleteProfile,
+  CoachChatMessage,
+  CoachMemory,
+  CoachMemoryCategory,
   DataSourceMode,
   LiveRunsSyncState,
   RaceEvent,
@@ -132,4 +135,44 @@ export const api = {
     apiRequest<{ ok: boolean }>(`/api/reports/${id}`, { method: 'DELETE' }),
 
   getSchedulerStatus: () => apiRequest<SchedulerStatus>('/api/scheduler/status'),
+
+  getCoachChat: () =>
+    apiRequest<{ messages: CoachChatMessage[]; memories: CoachMemory[] }>('/api/coach/chat'),
+
+  sendCoachMessage: (payload: {
+    message: string;
+    reportId?: string;
+    allowDemoFallback?: boolean;
+  }) =>
+    apiRequest<{
+      userMessage: CoachChatMessage;
+      assistantMessage: CoachChatMessage;
+      updatedReport: WeeklyReportRecord | null;
+      memories: CoachMemory[];
+    }>('/api/coach/chat', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  clearCoachChat: () =>
+    apiRequest<{ ok: boolean }>('/api/coach/chat', { method: 'DELETE' }),
+
+  getCoachMemories: () => apiRequest<{ memories: CoachMemory[] }>('/api/coach/memories'),
+
+  createCoachMemory: (payload: { content: string; category: CoachMemoryCategory }) =>
+    apiRequest<{ memory: CoachMemory; memories: CoachMemory[] }>('/api/coach/memories', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  updateCoachMemory: (id: string, payload: { content: string; category: CoachMemoryCategory }) =>
+    apiRequest<{ memory: CoachMemory; memories: CoachMemory[] }>(`/api/coach/memories/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+
+  deleteCoachMemory: (id: string) =>
+    apiRequest<{ ok: boolean; memories: CoachMemory[] }>(`/api/coach/memories/${id}`, {
+      method: 'DELETE',
+    }),
 };

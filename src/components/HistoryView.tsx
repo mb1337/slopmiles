@@ -59,7 +59,7 @@ export function HistoryView({
           <div className="mt-4 h-56 w-full">
             <ResponsiveContainer width="100%" height="100%">
               <AreaChart data={trendData} margin={{ top: 8, right: 16, left: -16, bottom: 0 }}>
-                <CartesianGrid strokeDasharray="4 4" stroke="#E5DEC9" vertical={false} />
+                <CartesianGrid strokeDasharray="4 4" stroke={theme.canvasDot} vertical={false} />
                 <XAxis dataKey="label" tick={{ fontSize: 11, fill: '#57534E' }} axisLine={false} tickLine={false} />
                 <YAxis tick={{ fontSize: 11, fill: '#57534E' }} axisLine={false} tickLine={false} />
                 <Tooltip
@@ -119,7 +119,7 @@ export function HistoryView({
                 <div
                   key={rep.id}
                   className={`slop-card-sm flex flex-wrap items-center justify-between gap-4 rounded-3xl p-5 transition ${
-                    isSelected ? 'bg-[#FFF6C2]' : 'bg-white'
+                    isSelected ? 'bg-slop-highlight-soft' : 'bg-white'
                   }`}
                 >
                   <div className="min-w-0 flex-1">
@@ -139,8 +139,8 @@ export function HistoryView({
                       >
                         {loadMeta.label} ({rep.analysis.readinessScore})
                       </span>
-                      <span className="inline-flex items-center gap-1 rounded-full border border-[#1E1B18] bg-[#FFFDF4] px-2 py-0.5 text-[10px] font-bold text-[#1E1B18]">
-                        <Sparkles className="h-2.5 w-2.5 text-[#FF5D1F]" />
+                      <span className="inline-flex items-center gap-1 rounded-full border border-[#1E1B18] bg-slop-canvas px-2 py-0.5 text-[10px] font-bold text-[#1E1B18]">
+                        <Sparkles className="h-2.5 w-2.5 text-slop-accent" />
                         {rep.generatorMode === 'antigravity_cli'
                           ? `${rep.modelUsed} · agy`
                           : rep.generatorMode === 'gemini'

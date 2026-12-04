@@ -151,13 +151,15 @@ export async function runAgyStructuredPrompt<T>(options: {
   model: string;
   agyCliPath?: string | null;
   timeoutMs?: number;
+  schemaFilename?: string;
+  logLabel?: string;
 }): Promise<{ data: T; conversationId?: string; durationSeconds?: number }> {
   const agyBin = resolveAgyCliPath(options.agyCliPath) ?? 'agy';
   const dataDir = path.resolve(process.env.DATA_DIR || path.join(process.cwd(), 'data'));
   if (!fs.existsSync(dataDir)) {
     fs.mkdirSync(dataDir, { recursive: true });
   }
-  const schemaPath = path.join(dataDir, 'weekly-review.schema.json');
+  const schemaPath = path.join(dataDir, options.schemaFilename || 'weekly-review.schema.json');
   fs.writeFileSync(schemaPath, JSON.stringify(options.jsonSchema, null, 2), 'utf8');
 
   const args = [
@@ -174,7 +176,8 @@ export async function runAgyStructuredPrompt<T>(options: {
     options.prompt,
   ];
 
-  console.log(`[agy] Generating weekly coaching review with model=${options.model}...`);
+  const label = options.logLabel || 'weekly coaching review';
+  console.log(`[agy] Running ${label} with model=${options.model}...`);
   const { stdout, stderr, code } = await runCommandNoStdin(
     agyBin,
     args,
@@ -213,7 +216,7 @@ export async function runAgyStructuredPrompt<T>(options: {
   }
 
   console.log(
-    `[agy] Review generated successfully in ${envelope.duration_seconds?.toFixed(1) ?? '?'}s (conv=${envelope.conversation_id ?? 'n/a'})`
+    `[agy] ${label} completed in ${envelope.duration_seconds?.toFixed(1) ?? '?'}s (conv=${envelope.conversation_id ?? 'n/a'})`
   );
 
   return {

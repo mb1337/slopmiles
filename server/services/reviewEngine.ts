@@ -11,6 +11,7 @@ import {
   getDataSource,
   getLiveRunsCache,
   getScheduleConfig,
+  listCoachMemories,
   listRaces,
   listWeeklyReports,
   saveLiveRunsCache,
@@ -105,6 +106,7 @@ export async function runWeeklyReviewJob(options?: {
       });
     }
     const races = listRaces();
+    const memories = listCoachMemories();
 
     const { analysis, generatorMode, modelUsed } = await generateWeeklyCoachingReview(
       runs,
@@ -116,6 +118,7 @@ export async function runWeeklyReviewJob(options?: {
         schedule,
         lookbackDays,
         isInitialReview,
+        memories,
       }
     );
 

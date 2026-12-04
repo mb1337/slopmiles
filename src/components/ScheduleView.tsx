@@ -70,16 +70,16 @@ export function ScheduleView({
               <h2 className="text-xl font-bold text-[#1E1B18]">Weekly Auto-Review</h2>
               <p className="mt-0.5 text-xs font-medium text-stone-500">
                 Runs automatically via built-in{' '}
-                <code className="rounded bg-[#FFF5CC] px-1 font-bold text-[#1E1B18]">node-cron</code>{' '}
+                <code className="rounded bg-slop-highlight-soft px-1 font-bold text-[#1E1B18]">node-cron</code>{' '}
                 while the server is running.
               </p>
             </div>
-            <label className="inline-flex cursor-pointer items-center gap-2 rounded-full border-[1.5px] border-[#1E1B18] bg-[#FFFDF4] px-3 py-1">
+            <label className="inline-flex cursor-pointer items-center gap-2 rounded-full border-[1.5px] border-[#1E1B18] bg-slop-canvas px-3 py-1">
               <input
                 type="checkbox"
                 checked={form.enabled}
                 onChange={(e) => setForm({ ...form, enabled: e.target.checked })}
-                className="h-4 w-4 accent-[#FF5D1F]"
+                className="h-4 w-4 accent-slop-accent"
               />
               <span className="text-xs font-bold text-[#1E1B18]">
                 {form.enabled ? 'Enabled' : 'Paused'}
@@ -93,7 +93,7 @@ export function ScheduleView({
               <select
                 value={form.dayOfWeek}
                 onChange={(e) => setForm({ ...form, dayOfWeek: Number(e.target.value) })}
-                className="mt-1.5 w-full rounded-xl border-2 border-[#1E1B18] bg-[#FFFDF4] px-3 py-2 text-sm font-medium text-[#1E1B18] focus:bg-white focus:outline-none"
+                className="mt-1.5 w-full rounded-xl border-2 border-[#1E1B18] bg-slop-canvas px-3 py-2 text-sm font-medium text-[#1E1B18] focus:bg-white focus:outline-none"
               >
                 {DAYS_OF_WEEK.map((day, idx) => (
                   <option key={day} value={idx}>
@@ -116,7 +116,7 @@ export function ScheduleView({
                   max={23}
                   value={form.hour}
                   onChange={(e) => setForm({ ...form, hour: Number(e.target.value) })}
-                  className="mt-1.5 w-full rounded-xl border-2 border-[#1E1B18] bg-[#FFFDF4] px-3 py-2 font-mono-num text-sm font-semibold focus:bg-white focus:outline-none"
+                  className="mt-1.5 w-full rounded-xl border-2 border-[#1E1B18] bg-slop-canvas px-3 py-2 font-mono-num text-sm font-semibold focus:bg-white focus:outline-none"
                 />
               </div>
               <div>
@@ -127,7 +127,7 @@ export function ScheduleView({
                   max={59}
                   value={form.minute}
                   onChange={(e) => setForm({ ...form, minute: Number(e.target.value) })}
-                  className="mt-1.5 w-full rounded-xl border-2 border-[#1E1B18] bg-[#FFFDF4] px-3 py-2 font-mono-num text-sm font-semibold focus:bg-white focus:outline-none"
+                  className="mt-1.5 w-full rounded-xl border-2 border-[#1E1B18] bg-slop-canvas px-3 py-2 font-mono-num text-sm font-semibold focus:bg-white focus:outline-none"
                 />
               </div>
             </div>
@@ -137,7 +137,7 @@ export function ScheduleView({
               <select
                 value={form.lookbackDays}
                 onChange={(e) => setForm({ ...form, lookbackDays: Number(e.target.value) })}
-                className="mt-1.5 w-full rounded-xl border-2 border-[#1E1B18] bg-[#FFFDF4] px-3 py-2 text-sm font-medium focus:bg-white focus:outline-none"
+                className="mt-1.5 w-full rounded-xl border-2 border-[#1E1B18] bg-slop-canvas px-3 py-2 text-sm font-medium focus:bg-white focus:outline-none"
               >
                 <option value={7}>Last 7 days (standard weekly review)</option>
                 <option value={10}>Last 10 days</option>
@@ -152,7 +152,7 @@ export function ScheduleView({
               <select
                 value={form.initialLookbackDays}
                 onChange={(e) => setForm({ ...form, initialLookbackDays: Number(e.target.value) })}
-                className="mt-1.5 w-full rounded-xl border-2 border-[#1E1B18] bg-[#FFFDF4] px-3 py-2 text-sm font-medium focus:bg-white focus:outline-none"
+                className="mt-1.5 w-full rounded-xl border-2 border-[#1E1B18] bg-slop-canvas px-3 py-2 text-sm font-medium focus:bg-white focus:outline-none"
               >
                 <option value={7}>Last 7 days (1 week)</option>
                 <option value={14}>Last 14 days (2 weeks)</option>
@@ -180,7 +180,7 @@ export function ScheduleView({
                 value={form.timezone}
                 onChange={(e) => setForm({ ...form, timezone: e.target.value })}
                 placeholder="America/Chicago"
-                className="mt-1.5 w-full rounded-xl border-2 border-[#1E1B18] bg-[#FFFDF4] px-3 py-2 text-sm font-medium focus:bg-white focus:outline-none"
+                className="mt-1.5 w-full rounded-xl border-2 border-[#1E1B18] bg-slop-canvas px-3 py-2 text-sm font-medium focus:bg-white focus:outline-none"
               />
             </div>
           </div>
@@ -215,7 +215,7 @@ export function ScheduleView({
                 <dt className="font-semibold text-stone-700">State</dt>
                 <dd
                   className={`rounded-full border-[1.5px] border-[#1E1B18] px-2.5 py-0.5 font-bold ${
-                    scheduler?.enabled ? 'bg-[#FFD84D] text-[#1E1B18]' : 'bg-white text-stone-600'
+                    scheduler?.enabled ? 'bg-slop-highlight text-[#1E1B18]' : 'bg-white text-stone-600'
                   }`}
                 >
                   {scheduler?.enabled ? 'Active' : 'Paused'}
@@ -236,22 +236,22 @@ export function ScheduleView({
             </dl>
           </div>
 
-          <div className="slop-card rounded-3xl bg-[#1E1B18] p-5 text-[#FFFDF4]">
+          <div className="slop-card rounded-3xl bg-[#1E1B18] p-5 text-slop-canvas">
             <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2 text-xs font-bold text-[#FFD84D]">
+              <div className="flex items-center gap-2 text-xs font-bold text-slop-highlight">
                 <Terminal className="h-4 w-4" />
                 External Cron Webhook
               </div>
               <button
                 onClick={copyCurl}
-                className="inline-flex items-center gap-1 rounded-lg border border-[#FFD84D]/40 bg-white/10 px-2 py-1 text-[11px] font-bold text-[#FFD84D] hover:bg-white/20"
+                className="inline-flex items-center gap-1 rounded-lg border border-slop-highlight/40 bg-white/10 px-2 py-1 text-[11px] font-bold text-slop-highlight hover:bg-white/20"
               >
                 {copiedCurl ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
                 {copiedCurl ? 'Copied' : 'Copy'}
               </button>
             </div>
             <p className="mt-2 text-xs text-stone-300">
-              Trigger from macOS <code className="text-[#FFFDF4]">launchd</code> or any external cron:
+              Trigger from macOS <code className="text-slop-canvas">launchd</code> or any external cron:
             </p>
             <pre className="mt-2.5 overflow-x-auto rounded-xl border border-stone-700 bg-black/50 p-3 font-mono-num text-[11px] text-[#7CF2B8]">
               {curlSnippet}

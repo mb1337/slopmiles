@@ -188,3 +188,49 @@ export interface SchedulerStatus {
   isRunningNow: boolean;
   recentLogs: SchedulerLogEntry[];
 }
+
+export type CoachMemoryCategory =
+  | 'injury'
+  | 'schedule'
+  | 'preference'
+  | 'goal'
+  | 'general';
+
+export interface CoachMemory {
+  id: string;
+  content: string;
+  category: CoachMemoryCategory;
+  source: 'coach_chat' | 'manual';
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface WorkoutAdjustmentSummary {
+  date: string;
+  dayOfWeek: string;
+  previousTitle: string;
+  newTitle: string;
+  previousType: WorkoutType;
+  newType: WorkoutType;
+  previousDurationMinutes: number;
+  newDurationMinutes: number;
+  changeSummary: string;
+}
+
+export interface CoachChatActions {
+  planUpdated?: boolean;
+  updatedWorkouts?: WorkoutAdjustmentSummary[];
+  memoriesAdded?: CoachMemory[];
+  memoriesRemoved?: Array<{ id: string; content: string }>;
+}
+
+export interface CoachChatMessage {
+  id: string;
+  role: 'user' | 'assistant';
+  content: string;
+  createdAt: string;
+  modelUsed?: string;
+  generatorMode?: 'antigravity_cli' | 'gemini' | 'demo_fallback';
+  reportId?: string;
+  actions?: CoachChatActions;
+}

@@ -6,26 +6,34 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type {
   AiProviderMode,
+  CoachMemory,
+  CoachMemoryCategory,
   DataSourceMode,
   RaceEvent,
   ThemeColorId,
   WeeklyReportRecord,
 } from '../shared/types.js';
 import {
+  clearCoachChatMessages,
   closeDb,
+  deleteCoachMemory,
   deleteRace,
   deleteWeeklyReport,
   getAgyCliPath,
   getAppSettings,
+  getCoachMemoryById,
   getDataSource,
   getRaceById,
   getWeeklyReportById,
+  listCoachChatMessages,
+  listCoachMemories,
   listRaces,
   listWeeklyReports,
   saveAgyCliPath,
   saveAgyModel,
   saveAiProvider,
   saveAthleteProfile,
+  saveCoachMemory,
   saveDataSource,
   saveGeminiModel,
   saveLiveRunsCache,
@@ -36,7 +44,9 @@ import {
   saveThemeColor,
   updateWorkoutCompletion,
 } from './db.js';
+import { normalizeStrengthAddon } from '../shared/workoutUtils.js';
 import { listAgyModels } from './services/agyCli.js';
+import { runCoachChatTurn } from './services/coachChat.js';
 import {
   buildStravaAuthUrl,
   exchangeStravaCode,
@@ -381,7 +391,9 @@ function buildIcsForReport(report: WeeklyReportRecord): string {
       `Warmup: ${w.warmup}`,
       `Main Set: ${w.mainSet}`,
       `Cooldown: ${w.cooldown}`,
-      w.strengthAddon ? `Strength / Stability: ${w.strengthAddon}` : '',
+      normalizeStrengthAddon(w.strengthAddon)
+        ? `Strength / Stability: ${normalizeStrengthAddon(w.strengthAddon)}`
+        : '',
       `Coach Rationale: ${w.rationale}`,
     ]
       .filter(Boolean)
@@ -415,6 +427,113 @@ app.get('/api/reports/:id/export.ics', (req, res) => {
     `attachment; filename="slopmiles-plan-${report.planStartDate}.ics"`
   );
   res.send(buildIcsForReport(report));
+});
+
+// Coach Chat & Memories
+const VALID_MEMORY_CATEGORIES: CoachMemoryCategory[] = [
+  'injury',
+  'schedule',
+  'preference',
+  'goal',
+  'general',
+];
+
+app.get('/api/coach/chat', (_req, res) => {
+  res.json({
+    messages: listCoachChatMessages(80),
+    memories: listCoachMemories(),
+  });
+});
+
+app.post('/api/coach/chat', async (req, res) => {
+  try {
+    const body = req.body ?? {};
+    const message = typeof body.message === 'string' ? body.message.trim() : '';
+    if (!message) {
+      res.status(400).json({ error: 'Message is required.' });
+      return;
+    }
+    const reportId =
+      typeof body.reportId === 'string' && body.reportId.trim() ? body.reportId.trim() : undefined;
+    const allowDemoFallback = body.allowDemoFallback !== false;
+
+    const result = await runCoachChatTurn({
+      message,
+      reportId,
+      allowDemoFallback,
+    });
+    res.json(result);
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+app.delete('/api/coach/chat', (_req, res) => {
+  clearCoachChatMessages();
+  res.json({ ok: true });
+});
+
+app.get('/api/coach/memories', (_req, res) => {
+  res.json({ memories: listCoachMemories() });
+});
+
+app.post('/api/coach/memories', (req, res) => {
+  const body = req.body ?? {};
+  const content = typeof body.content === 'string' ? body.content.trim() : '';
+  if (!content) {
+    res.status(400).json({ error: 'Memory note content is required.' });
+    return;
+  }
+  const category: CoachMemoryCategory = VALID_MEMORY_CATEGORIES.includes(body.category)
+    ? body.category
+    : 'general';
+  const nowIso = new Date().toISOString();
+  const memory: CoachMemory = {
+    id: crypto.randomUUID(),
+    content,
+    category,
+    source: 'manual',
+    createdAt: nowIso,
+    updatedAt: nowIso,
+  };
+  saveCoachMemory(memory);
+  res.status(201).json({ memory, memories: listCoachMemories() });
+});
+
+app.put('/api/coach/memories/:id', (req, res) => {
+  const existing = getCoachMemoryById(req.params.id);
+  if (!existing) {
+    res.status(404).json({ error: 'Memory not found' });
+    return;
+  }
+  const body = req.body ?? {};
+  const content =
+    typeof body.content === 'string' ? body.content.trim() : existing.content;
+  if (!content) {
+    res.status(400).json({ error: 'Memory note content is required.' });
+    return;
+  }
+  const category: CoachMemoryCategory = VALID_MEMORY_CATEGORIES.includes(body.category)
+    ? body.category
+    : existing.category;
+
+  const updated: CoachMemory = {
+    ...existing,
+    content,
+    category,
+    updatedAt: new Date().toISOString(),
+  };
+  saveCoachMemory(updated);
+  res.json({ memory: updated, memories: listCoachMemories() });
+});
+
+app.delete('/api/coach/memories/:id', (req, res) => {
+  const deleted = deleteCoachMemory(req.params.id);
+  if (!deleted) {
+    res.status(404).json({ error: 'Memory not found' });
+    return;
+  }
+  res.json({ ok: true, memories: listCoachMemories() });
 });
 
 // Scheduler status

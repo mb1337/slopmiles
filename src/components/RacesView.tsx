@@ -189,7 +189,7 @@ export function RacesView({ races, onRacesChange }: RacesViewProps) {
         <section className="slop-card rounded-3xl bg-white p-6 lg:col-span-3">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <div className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-[#FF5D1F]">
+              <div className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-slop-accent">
                 <CalendarIcon className="h-3.5 w-3.5" />
                 Race Calendar
               </div>
@@ -201,7 +201,7 @@ export function RacesView({ races, onRacesChange }: RacesViewProps) {
                 type="button"
                 onClick={() => shiftMonth(-1)}
                 aria-label="Previous month"
-                className="slop-btn rounded-xl bg-white p-2 text-[#1E1B18] hover:bg-[#FFF5CC]"
+                className="slop-btn rounded-xl bg-white p-2 text-[#1E1B18] hover:bg-slop-highlight-soft"
               >
                 <ChevronLeft className="h-4 w-4" />
               </button>
@@ -211,7 +211,7 @@ export function RacesView({ races, onRacesChange }: RacesViewProps) {
                   setViewYear(now.getFullYear());
                   setViewMonth(now.getMonth());
                 }}
-                className="slop-btn rounded-xl bg-[#FFF6C2] px-3 py-1.5 text-xs font-bold text-[#1E1B18]"
+                className="slop-btn rounded-xl bg-slop-highlight-soft px-3 py-1.5 text-xs font-bold text-[#1E1B18]"
               >
                 Today
               </button>
@@ -219,7 +219,7 @@ export function RacesView({ races, onRacesChange }: RacesViewProps) {
                 type="button"
                 onClick={() => shiftMonth(1)}
                 aria-label="Next month"
-                className="slop-btn rounded-xl bg-white p-2 text-[#1E1B18] hover:bg-[#FFF5CC]"
+                className="slop-btn rounded-xl bg-white p-2 text-[#1E1B18] hover:bg-slop-highlight-soft"
               >
                 <ChevronRight className="h-4 w-4" />
               </button>
@@ -262,32 +262,32 @@ export function RacesView({ races, onRacesChange }: RacesViewProps) {
                   }}
                   className={`flex h-20 flex-col items-start justify-between rounded-2xl border-[1.5px] p-1.5 text-left transition ${
                     isSelected
-                      ? 'border-[#1E1B18] bg-[#FFF6C2] shadow-[2px_2px_0px_#1E1B18]'
+                      ? 'border-[#1E1B18] bg-slop-highlight-soft shadow-[2px_2px_0px_#1E1B18]'
                       : dayRaces.length > 0
                         ? 'border-[#1E1B18] bg-[#FFE0F0]/70 hover:bg-[#FFE0F0]'
                         : isToday
-                          ? 'border-[#FF5D1F] bg-[#FFFDF4]'
-                          : 'border-stone-200 bg-[#FFFDF4]/60 hover:border-[#1E1B18] hover:bg-white'
+                          ? 'border-slop-accent bg-slop-canvas'
+                          : 'border-stone-200 bg-slop-canvas/60 hover:border-[#1E1B18] hover:bg-white'
                   }`}
                 >
                   <div className="flex w-full items-center justify-between">
                     <span
                       className={`font-mono-num text-xs font-bold ${
                         isToday
-                          ? 'rounded-full bg-[#FF5D1F] px-1.5 py-0.5 text-[10px] text-white'
+                          ? 'rounded-full bg-slop-accent px-1.5 py-0.5 text-[10px] text-white'
                           : 'text-[#1E1B18]'
                       }`}
                     >
                       {cell.day}
                     </span>
-                    {dayRaces.length > 0 && <Flag className="h-3 w-3 text-[#FF5D1F]" />}
+                    {dayRaces.length > 0 && <Flag className="h-3 w-3 text-slop-accent" />}
                   </div>
 
                   <div className="w-full space-y-0.5 overflow-hidden">
                     {dayRaces.slice(0, 2).map((r) => (
                       <div
                         key={r.id}
-                        className="truncate rounded-md border border-[#1E1B18] bg-[#FFD84D] px-1 py-0.5 text-[10px] font-bold leading-tight text-[#1E1B18]"
+                        className="truncate rounded-md border border-[#1E1B18] bg-slop-highlight px-1 py-0.5 text-[10px] font-bold leading-tight text-[#1E1B18]"
                         title={`${r.name} (${r.distance})`}
                       >
                         {r.distance}
@@ -306,7 +306,7 @@ export function RacesView({ races, onRacesChange }: RacesViewProps) {
         </section>
 
         {/* Add / Edit Race Form */}
-        <section className="slop-card rounded-3xl bg-[#FFFDF4] p-6 lg:col-span-2">
+        <section className="slop-card rounded-3xl bg-slop-canvas p-6 lg:col-span-2">
           <div className="flex items-center justify-between">
             <h2 className="text-xl font-bold text-[#1E1B18]">
               {editingId ? 'Edit Race' : 'Add a Race'}
@@ -372,8 +372,8 @@ export function RacesView({ races, onRacesChange }: RacesViewProps) {
                     onClick={() => setDistance(preset)}
                     className={`rounded-full border-[1.5px] border-[#1E1B18] px-2.5 py-0.5 text-[11px] font-bold transition ${
                       distance === preset
-                        ? 'bg-[#FFD84D] text-[#1E1B18]'
-                        : 'bg-white text-stone-700 hover:bg-[#FFF6C2]'
+                        ? 'bg-slop-highlight text-[#1E1B18]'
+                        : 'bg-white text-stone-700 hover:bg-slop-highlight-soft'
                     }`}
                   >
                     {preset}
@@ -452,12 +452,12 @@ export function RacesView({ races, onRacesChange }: RacesViewProps) {
               return (
                 <div
                   key={race.id}
-                  className="slop-card-sm flex flex-col justify-between gap-3 rounded-2xl bg-[#FFFDF4] p-4"
+                  className="slop-card-sm flex flex-col justify-between gap-3 rounded-2xl bg-slop-canvas p-4"
                 >
                   <div>
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex flex-wrap items-center gap-2">
-                        <span className="rounded-full border-[1.5px] border-[#1E1B18] bg-[#FFD84D] px-2.5 py-0.5 text-xs font-bold text-[#1E1B18]">
+                        <span className="rounded-full border-[1.5px] border-[#1E1B18] bg-slop-highlight px-2.5 py-0.5 text-xs font-bold text-[#1E1B18]">
                           {race.distance}
                         </span>
                         <span className="rounded-full border-[1.5px] border-[#1E1B18] bg-[#C9F9DF] px-2.5 py-0.5 font-mono-num text-[11px] font-bold text-[#1E1B18]">
@@ -474,7 +474,7 @@ export function RacesView({ races, onRacesChange }: RacesViewProps) {
                     </h4>
 
                     {race.goalTime && (
-                      <div className="mt-1 text-xs font-bold text-[#FF5D1F]">
+                      <div className="mt-1 text-xs font-bold text-slop-accent">
                         Goal Time: <span className="font-mono-num">{race.goalTime}</span>
                       </div>
                     )}
@@ -488,7 +488,7 @@ export function RacesView({ races, onRacesChange }: RacesViewProps) {
                     <button
                       type="button"
                       onClick={() => startEditing(race)}
-                      className="slop-btn inline-flex items-center gap-1 rounded-xl bg-white px-2.5 py-1 text-xs font-bold text-[#1E1B18] hover:bg-[#FFF6C2]"
+                      className="slop-btn inline-flex items-center gap-1 rounded-xl bg-white px-2.5 py-1 text-xs font-bold text-[#1E1B18] hover:bg-slop-highlight-soft"
                     >
                       <Pencil className="h-3 w-3" />
                       Edit

@@ -5,6 +5,9 @@ import type {
   AiProviderMode,
   AppSettings,
   AthleteProfile,
+  CoachChatMessage,
+  CoachMemory,
+  CoachMemoryCategory,
   DataSourceMode,
   LiveRunsSyncState,
   RaceEvent,
@@ -12,7 +15,9 @@ import type {
   SchedulerLogEntry,
   ThemeColorId,
   WeeklyReportRecord,
+  WeeklyReviewAnalysis,
 } from '../shared/types.js';
+import { normalizeStrengthAddon } from '../shared/workoutUtils.js';
 import { isAgyCliInstalled, resolveAgyCliPath } from './services/agyCli.js';
 
 const DATA_DIR = path.resolve(process.env.DATA_DIR || path.join(process.cwd(), 'data'));
@@ -78,6 +83,26 @@ db.exec(`
     goal_time TEXT,
     notes TEXT,
     created_at TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS coach_memories (
+    id TEXT PRIMARY KEY,
+    content TEXT NOT NULL,
+    category TEXT NOT NULL,
+    source TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS coach_chat_messages (
+    id TEXT PRIMARY KEY,
+    role TEXT NOT NULL,
+    content TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    model_used TEXT,
+    generator_mode TEXT,
+    report_id TEXT,
+    actions_json TEXT
   );
 `);
 
@@ -362,6 +387,13 @@ interface ReportRow {
 }
 
 function rowToReport(row: ReportRow): WeeklyReportRecord {
+  const analysis = JSON.parse(row.analysis_json) as WeeklyReviewAnalysis;
+  if (Array.isArray(analysis.plan)) {
+    analysis.plan = analysis.plan.map((workout) => ({
+      ...workout,
+      strengthAddon: normalizeStrengthAddon(workout.strengthAddon),
+    }));
+  }
   return {
     id: row.id,
     createdAt: row.created_at,
@@ -379,7 +411,7 @@ function rowToReport(row: ReportRow): WeeklyReportRecord {
     totalElevationMeters: row.total_elevation_meters,
     avgHeartrate: row.avg_heartrate,
     runsSnapshot: JSON.parse(row.runs_snapshot_json),
-    analysis: JSON.parse(row.analysis_json),
+    analysis,
   };
 }
 
@@ -559,4 +591,129 @@ export function getRaceById(id: string): RaceEvent | null {
 export function deleteRace(id: string): boolean {
   const res = db.prepare('DELETE FROM races WHERE id = ?').run(id);
   return res.changes > 0;
+}
+
+// Coach Memories
+interface CoachMemoryRow {
+  id: string;
+  content: string;
+  category: CoachMemoryCategory;
+  source: 'coach_chat' | 'manual';
+  created_at: string;
+  updated_at: string;
+}
+
+function rowToCoachMemory(row: CoachMemoryRow): CoachMemory {
+  return {
+    id: row.id,
+    content: row.content,
+    category: row.category,
+    source: row.source,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+export function listCoachMemories(): CoachMemory[] {
+  const rows = db
+    .prepare('SELECT * FROM coach_memories ORDER BY updated_at DESC, created_at DESC')
+    .all() as unknown as CoachMemoryRow[];
+  return rows.map(rowToCoachMemory);
+}
+
+export function getCoachMemoryById(id: string): CoachMemory | null {
+  const row = db
+    .prepare('SELECT * FROM coach_memories WHERE id = ?')
+    .get(id) as unknown as CoachMemoryRow | undefined;
+  return row ? rowToCoachMemory(row) : null;
+}
+
+export function saveCoachMemory(memory: CoachMemory): CoachMemory {
+  db.prepare(
+    `INSERT INTO coach_memories (id, content, category, source, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?)
+     ON CONFLICT(id) DO UPDATE SET
+       content = excluded.content,
+       category = excluded.category,
+       updated_at = excluded.updated_at`
+  ).run(
+    memory.id,
+    memory.content.trim(),
+    memory.category,
+    memory.source,
+    memory.createdAt,
+    memory.updatedAt
+  );
+  return memory;
+}
+
+export function deleteCoachMemory(id: string): boolean {
+  const res = db.prepare('DELETE FROM coach_memories WHERE id = ?').run(id);
+  return res.changes > 0;
+}
+
+// Coach Chat Messages
+interface CoachChatMessageRow {
+  id: string;
+  role: 'user' | 'assistant';
+  content: string;
+  created_at: string;
+  model_used: string | null;
+  generator_mode: 'antigravity_cli' | 'gemini' | 'demo_fallback' | null;
+  report_id: string | null;
+  actions_json: string | null;
+}
+
+function rowToCoachChatMessage(row: CoachChatMessageRow): CoachChatMessage {
+  let actions: CoachChatMessage['actions'];
+  if (row.actions_json) {
+    try {
+      actions = JSON.parse(row.actions_json);
+    } catch {
+      actions = undefined;
+    }
+  }
+  return {
+    id: row.id,
+    role: row.role,
+    content: row.content,
+    createdAt: row.created_at,
+    modelUsed: row.model_used ?? undefined,
+    generatorMode: row.generator_mode ?? undefined,
+    reportId: row.report_id ?? undefined,
+    actions,
+  };
+}
+
+export function listCoachChatMessages(limit = 60): CoachChatMessage[] {
+  const rows = db
+    .prepare(
+      `SELECT * FROM (
+         SELECT * FROM coach_chat_messages ORDER BY created_at DESC LIMIT ?
+       ) ORDER BY created_at ASC`
+    )
+    .all(limit) as unknown as CoachChatMessageRow[];
+  return rows.map(rowToCoachChatMessage);
+}
+
+export function appendCoachChatMessage(message: CoachChatMessage): CoachChatMessage {
+  db.prepare(
+    `INSERT INTO coach_chat_messages (
+      id, role, content, created_at, model_used, generator_mode, report_id, actions_json
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+  ).run(
+    message.id,
+    message.role,
+    message.content,
+    message.createdAt,
+    message.modelUsed ?? null,
+    message.generatorMode ?? null,
+    message.reportId ?? null,
+    message.actions ? JSON.stringify(message.actions) : null
+  );
+  return message;
+}
+
+export function clearCoachChatMessages(): void {
+  db.prepare('DELETE FROM coach_chat_messages').run();
 }

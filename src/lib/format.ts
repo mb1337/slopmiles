@@ -92,7 +92,7 @@ export const WORKOUT_STYLES: Record<
     bg: 'bg-[#FFD84D]',
     text: 'text-[#1E1B18]',
     border: 'border-[#1E1B18]',
-    dot: 'bg-[#FF5D1F]',
+    dot: 'bg-amber-500',
   },
   intervals: {
     label: 'Intervals',

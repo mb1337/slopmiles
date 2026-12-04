@@ -1,5 +1,14 @@
 @import "tailwindcss";
 
+@theme inline {
+  --color-slop-accent: var(--slop-accent);
+  --color-slop-accent-hover: var(--slop-accent-hover);
+  --color-slop-highlight: var(--slop-highlight);
+  --color-slop-highlight-soft: var(--slop-highlight-soft);
+  --color-slop-canvas: var(--slop-canvas);
+  --color-slop-canvas-dot: var(--slop-canvas-dot);
+}
+
 :root {
   --slop-accent: #FF5D1F;
   --slop-accent-hover: #E84D12;
@@ -37,24 +46,10 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* Theme utility classes */
-.bg-slop-accent {
-  background-color: var(--slop-accent);
-}
-.bg-slop-accent:hover:not(:disabled) {
+/* Interactive accent button hover */
+button.bg-slop-accent:hover:not(:disabled),
+a.bg-slop-accent:hover {
   background-color: var(--slop-accent-hover);
-}
-.text-slop-accent {
-  color: var(--slop-accent);
-}
-.bg-slop-highlight {
-  background-color: var(--slop-highlight);
-}
-.bg-slop-highlight-soft {
-  background-color: var(--slop-highlight-soft);
-}
-.bg-slop-canvas {
-  background-color: var(--slop-canvas);
 }
 
 /* Tactile indie-zine sticker cards & buttons */

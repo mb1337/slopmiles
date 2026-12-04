@@ -2,6 +2,7 @@ import { GoogleGenAI, Type } from '@google/genai';
 import crypto from 'node:crypto';
 import type {
   AthleteProfile,
+  CoachMemory,
   PlannedWorkout,
   RaceEvent,
   ScheduleConfig,
@@ -10,6 +11,7 @@ import type {
   WeeklyReviewAnalysis,
   WorkoutType,
 } from '../../shared/types.js';
+import { normalizeStrengthAddon } from '../../shared/workoutUtils.js';
 import {
   getAgyCliPath,
   getAgyModel,
@@ -172,7 +174,7 @@ const weeklyReviewResponseSchema = {
           cooldown: { type: Type.STRING },
           strengthAddon: {
             type: Type.STRING,
-            description: 'Optional concrete strength/stability routine (exercises, sets, reps using only available equipment) paired with this day, or empty string if none.',
+            description: 'Optional concrete strength/stability routine (exercises, sets, reps using only available equipment) paired with a run day, or empty string "" if none (never write "None" or "N/A").',
           },
           rationale: {
             type: Type.STRING,
@@ -257,7 +259,8 @@ function buildPrompt(
   races: RaceEvent[],
   nextSevenDays: Array<{ dayOfWeek: string; date: string }>,
   lookbackDays = 7,
-  isInitialReview = false
+  isInitialReview = false,
+  memories: CoachMemory[] = []
 ): string {
   const unitLabel = athlete.units === 'mi' ? 'miles (mi) and min/mi' : 'kilometers (km) and min/km';
   const totalKm = runs.reduce((acc, r) => acc + r.distanceMeters / 1000, 0);
@@ -325,6 +328,13 @@ function buildPrompt(
           .join('\n')
       : 'No races currently scheduled on the Race Calendar.';
 
+  const memoriesFormatted =
+    memories.length > 0
+      ? memories
+          .map((m) => `- [${m.category.toUpperCase()} · ${m.updatedAt.slice(0, 10)}] ${m.content}`)
+          .join('\n')
+      : 'No saved coach memories yet.';
+
   const calendarList = nextSevenDays.map((d) => `${d.dayOfWeek} (${d.date})`).join(', ');
   const priorCoachTargetMin = previousReports[0]?.analysis?.nextWeekTargetMinutes;
   const goalSummary = athlete.goalEvent?.trim()
@@ -370,6 +380,9 @@ function buildPrompt(
 ## Race Calendar (Upcoming Races)
 ${racesFormatted}
 
+## Coach's Notebook (Saved Memories from Prior Conversations)
+${memoriesFormatted}
+
 ## Strength & Stability Training Preferences
 - Desired Strength/Stability Sessions per Week: ${athlete.strengthDaysPerWeek}
 - Available Equipment: ${athlete.strengthEquipment || 'Bodyweight only'}
@@ -386,9 +399,9 @@ ${runsFormatted}
 ${volumeRuleLine}
 3. **Honor the Race Calendar**: periodize training around upcoming races (specificity, peak, taper, race-week shakeout, and recovery). If a race falls on one of the next 7 dates, schedule \`workoutType: "race"\` on that exact date!
 4. Be concrete and data-grounded: reference specific run names, durations, paces, heart-rate drift, splits, and athlete notes.
-5. Respect any injury/tightness notes (e.g., calf tightness -> limit steep hill sprints, prioritize flatter surfaces and eccentric soleus/calf loading).
+5. Respect any injury/tightness notes AND any saved notes in the **Coach's Notebook** (e.g., calf tightness -> limit steep hill sprints, prioritize flatter surfaces and eccentric soleus/calf loading; travel or schedule notes -> adapt those days accordingly).
 6. ${athlete.preferredLongRunDay?.trim() ? `Place the long run on ${athlete.preferredLongRunDay.trim()} unless there is a compelling race or recovery reason.` : 'Place the long run on whichever day balances recovery and any upcoming races best.'}
-7. ${athlete.runDaysPerWeek ? `Schedule ${athlete.runDaysPerWeek} running days` : 'Choose the optimal number of running days for the athlete’s current readiness'}, and integrate ${athlete.strengthDaysPerWeek} concrete strength/stability sessions using **ONLY** the athlete's available equipment (${athlete.strengthEquipment || 'bodyweight'}). Either schedule dedicated 'strength' days on non-run days OR attach a concrete exercise routine (sets × reps) in the \`strengthAddon\` field on appropriate run days (never prescribe equipment they don't own). Set \`strengthAddon\` to "" on days without a strength routine.
+7. ${athlete.runDaysPerWeek ? `Schedule ${athlete.runDaysPerWeek} running days` : 'Choose the optimal number of running days for the athlete’s current readiness'}, and integrate ${athlete.strengthDaysPerWeek} concrete strength/stability sessions using **ONLY** the athlete's available equipment (${athlete.strengthEquipment || 'bodyweight'}). Either schedule dedicated 'strength' days on non-run days OR attach a concrete exercise routine (sets × reps) in the \`strengthAddon\` field on appropriate run days (never prescribe equipment they don't own). Set \`strengthAddon\` to an empty string \`""\` (never \`"None"\` or \`"N/A"\`) on days without a strength add-on, including dedicated \`strength\` days whose routine is already in \`mainSet\`.
 8. Produce exactly 7 plan items matching these exact upcoming dates in order: ${calendarList}.`;
 }
 
@@ -711,6 +724,7 @@ function normalizeParsedAnalysis(
     id: crypto.randomUUID(),
     date: nextSevenDays[idx]?.date ?? item.date,
     dayOfWeek: nextSevenDays[idx]?.dayOfWeek ?? item.dayOfWeek,
+    strengthAddon: normalizeStrengthAddon(item.strengthAddon),
     completed: false,
   }));
 
@@ -731,6 +745,7 @@ export async function generateWeeklyCoachingReview(
     schedule?: ScheduleConfig;
     lookbackDays?: number;
     isInitialReview?: boolean;
+    memories?: CoachMemory[];
   }
 ): Promise<GenerateReviewResult> {
   const provider = getAiProvider();
@@ -745,7 +760,8 @@ export async function generateWeeklyCoachingReview(
     races,
     nextSevenDays,
     lookbackDays,
-    isInitialReview
+    isInitialReview,
+    options?.memories ?? []
   );
 
   // 1. Primary personal mode: Antigravity CLI (Google AI Pro plan + Gemini 4 Neon)

@@ -405,13 +405,13 @@ export function SettingsView({ settings, onUpdated }: SettingsViewProps) {
             className={`rounded-2xl border-2 border-[#1E1B18] p-4 text-left transition ${
               aiProvider === 'antigravity_cli'
                 ? 'bg-[#E9E2FF] shadow-[3px_3px_0px_#1E1B18]'
-                : 'bg-[#FFFDF4] hover:bg-stone-50'
+                : 'bg-slop-canvas hover:bg-stone-50'
             }`}
           >
             <div className="flex items-center justify-between">
               <Terminal className="h-5 w-5 text-[#1E1B18]" />
               {aiProvider === 'antigravity_cli' && (
-                <span className="rounded-full border border-[#1E1B18] bg-[#FFD84D] px-2 py-0.5 text-[10px] font-bold text-[#1E1B18]">
+                <span className="rounded-full border border-[#1E1B18] bg-slop-highlight px-2 py-0.5 text-[10px] font-bold text-[#1E1B18]">
                   Active
                 </span>
               )}
@@ -431,13 +431,13 @@ export function SettingsView({ settings, onUpdated }: SettingsViewProps) {
             className={`rounded-2xl border-2 border-[#1E1B18] p-4 text-left transition ${
               aiProvider === 'gemini_api'
                 ? 'bg-[#E9E2FF] shadow-[3px_3px_0px_#1E1B18]'
-                : 'bg-[#FFFDF4] hover:bg-stone-50'
+                : 'bg-slop-canvas hover:bg-stone-50'
             }`}
           >
             <div className="flex items-center justify-between">
               <KeyRound className="h-5 w-5 text-[#1E1B18]" />
               {aiProvider === 'gemini_api' && (
-                <span className="rounded-full border border-[#1E1B18] bg-[#FFD84D] px-2 py-0.5 text-[10px] font-bold text-[#1E1B18]">
+                <span className="rounded-full border border-[#1E1B18] bg-slop-highlight px-2 py-0.5 text-[10px] font-bold text-[#1E1B18]">
                   Active
                 </span>
               )}
@@ -452,7 +452,7 @@ export function SettingsView({ settings, onUpdated }: SettingsViewProps) {
         </div>
 
         {aiProvider === 'antigravity_cli' ? (
-          <div className="mt-4 grid gap-4 rounded-2xl border-2 border-[#1E1B18] bg-[#FFFDF4] p-4 sm:grid-cols-2">
+          <div className="mt-4 grid gap-4 rounded-2xl border-2 border-[#1E1B18] bg-slop-canvas p-4 sm:grid-cols-2">
             <div>
               <div className="flex items-center justify-between">
                 <label className="block text-xs font-bold text-stone-700">
@@ -496,7 +496,7 @@ export function SettingsView({ settings, onUpdated }: SettingsViewProps) {
             </div>
           </div>
         ) : (
-          <div className="mt-4 grid gap-4 rounded-2xl border-2 border-[#1E1B18] bg-[#FFFDF4] p-4 sm:grid-cols-2">
+          <div className="mt-4 grid gap-4 rounded-2xl border-2 border-[#1E1B18] bg-slop-canvas p-4 sm:grid-cols-2">
             <div>
               <label className="block text-xs font-bold text-stone-700">Gemini API Key</label>
               <input
@@ -561,7 +561,7 @@ export function SettingsView({ settings, onUpdated }: SettingsViewProps) {
                 className={`rounded-2xl border-2 border-[#1E1B18] p-4 text-left transition ${
                   selected
                     ? 'bg-[#FFF6C2] shadow-[3px_3px_0px_#1E1B18]'
-                    : 'bg-[#FFFDF4] hover:bg-stone-50'
+                    : 'bg-slop-canvas hover:bg-stone-50'
                 }`}
               >
                 <div className="flex items-center justify-between">
@@ -582,7 +582,7 @@ export function SettingsView({ settings, onUpdated }: SettingsViewProps) {
         </div>
 
         {dataSource === 'strava_api' && (
-          <div className="mt-5 rounded-2xl border-2 border-[#1E1B18] bg-[#FFFDF4] p-5">
+          <div className="mt-5 rounded-2xl border-2 border-[#1E1B18] bg-slop-canvas p-5">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h3 className="font-display text-base font-bold text-[#1E1B18]">
@@ -684,7 +684,7 @@ export function SettingsView({ settings, onUpdated }: SettingsViewProps) {
               <button
                 type="button"
                 onClick={handleConnectStrava}
-                className="slop-btn inline-flex items-center gap-2 rounded-xl bg-[#FF5D1F] px-4 py-2 text-xs font-bold text-white"
+                className="slop-btn inline-flex items-center gap-2 rounded-xl bg-[#FF5D1F] px-4 py-2 text-xs font-bold text-white hover:bg-[#E84D12]"
               >
                 <ExternalLink className="h-3.5 w-3.5" />
                 Authorize with Strava
@@ -769,7 +769,7 @@ export function SettingsView({ settings, onUpdated }: SettingsViewProps) {
               type="text"
               value={athlete.name}
               onChange={(e) => setAthlete({ ...athlete, name: e.target.value })}
-              className="mt-1 w-full rounded-xl border-2 border-[#1E1B18] bg-[#FFFDF4] px-3 py-2 text-sm font-medium focus:bg-white focus:outline-none"
+              className="mt-1 w-full rounded-xl border-2 border-[#1E1B18] bg-slop-canvas px-3 py-2 text-sm font-medium focus:bg-white focus:outline-none"
             />
           </div>
 
@@ -782,7 +782,7 @@ export function SettingsView({ settings, onUpdated }: SettingsViewProps) {
               value={athlete.goalEvent ?? ''}
               onChange={(e) => setAthlete({ ...athlete, goalEvent: e.target.value })}
               placeholder="Leave blank, or e.g. Build aerobic base, stay un-injured, have fun..."
-              className="mt-1 w-full rounded-xl border-2 border-[#1E1B18] bg-[#FFFDF4] px-3 py-2 text-sm font-medium focus:bg-white focus:outline-none"
+              className="mt-1 w-full rounded-xl border-2 border-[#1E1B18] bg-slop-canvas px-3 py-2 text-sm font-medium focus:bg-white focus:outline-none"
             />
           </div>
 
@@ -798,7 +798,7 @@ export function SettingsView({ settings, onUpdated }: SettingsViewProps) {
                   runDaysPerWeek: e.target.value === '' ? null : Number(e.target.value),
                 })
               }
-              className="mt-1 w-full rounded-xl border-2 border-[#1E1B18] bg-[#FFFDF4] px-3 py-2 text-sm font-medium focus:bg-white focus:outline-none"
+              className="mt-1 w-full rounded-xl border-2 border-[#1E1B18] bg-slop-canvas px-3 py-2 text-sm font-medium focus:bg-white focus:outline-none"
             >
               <option value="">Coach&apos;s choice (flexible)</option>
               {[2, 3, 4, 5, 6, 7].map((n) => (
@@ -816,7 +816,7 @@ export function SettingsView({ settings, onUpdated }: SettingsViewProps) {
             <select
               value={athlete.preferredLongRunDay ?? ''}
               onChange={(e) => setAthlete({ ...athlete, preferredLongRunDay: e.target.value })}
-              className="mt-1 w-full rounded-xl border-2 border-[#1E1B18] bg-[#FFFDF4] px-3 py-2 text-sm font-medium focus:bg-white focus:outline-none"
+              className="mt-1 w-full rounded-xl border-2 border-[#1E1B18] bg-slop-canvas px-3 py-2 text-sm font-medium focus:bg-white focus:outline-none"
             >
               <option value="">No preference (coach decides)</option>
               {DAYS_OF_WEEK.map((d) => (
@@ -832,14 +832,14 @@ export function SettingsView({ settings, onUpdated }: SettingsViewProps) {
             <select
               value={athlete.units}
               onChange={(e) => setAthlete({ ...athlete, units: e.target.value as 'mi' | 'km' })}
-              className="mt-1 w-full rounded-xl border-2 border-[#1E1B18] bg-[#FFFDF4] px-3 py-2 text-sm font-medium focus:bg-white focus:outline-none"
+              className="mt-1 w-full rounded-xl border-2 border-[#1E1B18] bg-slop-canvas px-3 py-2 text-sm font-medium focus:bg-white focus:outline-none"
             >
               <option value="mi">Miles (mi &amp; min/mi)</option>
               <option value="km">Kilometers (km &amp; min/km)</option>
             </select>
           </div>
 
-          <div className="rounded-2xl border-[1.5px] border-dashed border-[#1E1B18] bg-[#FFF6C2]/70 px-4 py-3 text-xs text-[#1E1B18] sm:col-span-2 lg:col-span-3">
+          <div className="rounded-2xl border-[1.5px] border-dashed border-[#1E1B18] bg-slop-highlight-soft/70 px-4 py-3 text-xs text-[#1E1B18] sm:col-span-2 lg:col-span-3">
             <span className="font-bold">Weekly Volume Target: </span>
             Dynamically prescribed in minutes by your Gemini coach each week based on your recent
             Strava load, readiness, and goal timeline.
@@ -852,7 +852,7 @@ export function SettingsView({ settings, onUpdated }: SettingsViewProps) {
               value={athlete.coachingPhilosophy}
               onChange={(e) => setAthlete({ ...athlete, coachingPhilosophy: e.target.value })}
               placeholder="e.g. Polarized 80/20 training, time-on-feet focus, aerobic base first, stay un-injured..."
-              className="mt-1 w-full rounded-xl border-2 border-[#1E1B18] bg-[#FFFDF4] px-3 py-2 text-sm focus:bg-white focus:outline-none"
+              className="mt-1 w-full rounded-xl border-2 border-[#1E1B18] bg-slop-canvas px-3 py-2 text-sm focus:bg-white focus:outline-none"
             />
           </div>
 
@@ -864,7 +864,7 @@ export function SettingsView({ settings, onUpdated }: SettingsViewProps) {
               rows={2}
               value={athlete.injuriesOrConstraints}
               onChange={(e) => setAthlete({ ...athlete, injuriesOrConstraints: e.target.value })}
-              className="mt-1 w-full rounded-xl border-2 border-[#1E1B18] bg-[#FFFDF4] px-3 py-2 text-sm focus:bg-white focus:outline-none"
+              className="mt-1 w-full rounded-xl border-2 border-[#1E1B18] bg-slop-canvas px-3 py-2 text-sm focus:bg-white focus:outline-none"
             />
           </div>
         </div>
@@ -934,8 +934,8 @@ export function SettingsView({ settings, onUpdated }: SettingsViewProps) {
                       }}
                       className={`rounded-full border-[1.5px] border-[#1E1B18] px-2.5 py-0.5 text-[11px] font-bold transition ${
                         already
-                          ? 'bg-[#FFD84D] text-[#1E1B18]'
-                          : 'bg-white text-stone-700 hover:bg-[#FFF6C2]'
+                          ? 'bg-slop-highlight text-[#1E1B18]'
+                          : 'bg-white text-stone-700 hover:bg-slop-highlight-soft'
                       }`}
                     >
                       {already ? '✓ ' : '+ '}

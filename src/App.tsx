@@ -4,6 +4,7 @@ import {
   Flag,
   History,
   LayoutDashboard,
+  MessageCircle,
   RefreshCw,
   Settings,
   Sparkles,
@@ -20,13 +21,14 @@ import type {
 import { api } from './lib/api';
 import { getReportSpanDays } from './lib/format';
 import { applyThemeColor, getThemePalette } from './lib/themes';
+import { CoachChatView } from './components/CoachChatView';
 import { DashboardView } from './components/DashboardView';
 import { HistoryView } from './components/HistoryView';
 import { RacesView } from './components/RacesView';
 import { ScheduleView } from './components/ScheduleView';
 import { SettingsView } from './components/SettingsView';
 
-type TabKey = 'dashboard' | 'races' | 'history' | 'schedule' | 'settings';
+type TabKey = 'dashboard' | 'coach' | 'races' | 'history' | 'schedule' | 'settings';
 
 function SlopMascotLogo({ themeColor }: { themeColor?: ThemeColorId }) {
   const palette = getThemePalette(themeColor);
@@ -232,6 +234,7 @@ export default function App() {
             {(
               [
                 { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
+                { id: 'coach', label: 'Coach', icon: MessageCircle },
                 { id: 'races', label: 'Races', icon: Flag },
                 { id: 'history', label: 'History', icon: History },
                 { id: 'schedule', label: 'Schedule', icon: CalendarClock },
@@ -300,7 +303,7 @@ export default function App() {
 
         {loading || !settings ? (
           <div className="flex items-center justify-center py-24 text-sm font-semibold text-stone-600">
-            <RefreshCw className="mr-2 h-4 w-4 animate-spin text-[#FF5D1F]" />
+            <RefreshCw className="mr-2 h-4 w-4 animate-spin text-slop-accent" />
             Loading SlopMiles...
           </div>
         ) : (
@@ -318,8 +321,28 @@ export default function App() {
                 onSyncRunsNow={() => void syncLiveRuns(true)}
                 onReturnToLatest={() => setActiveReportId(reports[0]?.id ?? null)}
                 onOpenRaces={() => switchTab('races')}
+                onOpenCoach={() => switchTab('coach')}
                 onGenerateReview={handleGenerateReview}
                 onToggleWorkout={handleToggleWorkout}
+              />
+            )}
+
+            {tab === 'coach' && (
+              <CoachChatView
+                report={reports[0] ?? null}
+                settings={settings}
+                isGenerating={isGenerating}
+                onReportUpdated={(updated) => {
+                  setReports((prev) =>
+                    prev.map((r) => (r.id === updated.id ? updated : r))
+                  );
+                }}
+                onToggleWorkout={handleToggleWorkout}
+                onOpenDashboard={() => {
+                  if (reports[0]) setActiveReportId(reports[0].id);
+                  switchTab('dashboard');
+                }}
+                onGenerateReview={handleGenerateReview}
               />
             )}
 
