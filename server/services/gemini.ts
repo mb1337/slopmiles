@@ -215,17 +215,59 @@ const weeklyReviewResponseSchema = {
   ],
 };
 
+function formatWeeksLabel(days: number): string {
+  const weeks = days / 7;
+  if (Number.isInteger(weeks)) {
+    return `${weeks} ${weeks === 1 ? 'week' : 'weeks'}`;
+  }
+  return `~${weeks.toFixed(1)} weeks`;
+}
+
+function buildWeeklyBreakdownLines(runs: StravaRun[], lookbackDays: number): string {
+  const nowMs = Date.now();
+  const bucketCount = Math.max(1, Math.ceil(lookbackDays / 7));
+  const lines: string[] = [];
+
+  for (let i = 0; i < bucketCount; i++) {
+    const startDaysAgo = i * 7;
+    const endDaysAgo = Math.min(lookbackDays, (i + 1) * 7);
+    const upperMs = nowMs - startDaysAgo * 86400_000;
+    const lowerMs = nowMs - endDaysAgo * 86400_000;
+    const bucketRuns = runs.filter((r) => {
+      const t = new Date(r.startDate).getTime();
+      return t <= upperMs && (i === bucketCount - 1 ? t >= lowerMs - 86400_000 : t > lowerMs);
+    });
+    const min = Math.round(bucketRuns.reduce((acc, r) => acc + r.movingTimeSeconds, 0) / 60);
+    const km = bucketRuns.reduce((acc, r) => acc + r.distanceMeters / 1000, 0);
+    const mi = km / 1.609344;
+    const label =
+      i === 0 ? `Most recent ${endDaysAgo} days` : `${startDaysAgo + 1}–${endDaysAgo} days ago`;
+    lines.push(
+      `- ${label}: ${bucketRuns.length} ${bucketRuns.length === 1 ? 'run' : 'runs'} | ${min} min | ${km.toFixed(1)} km / ${mi.toFixed(1)} mi`
+    );
+  }
+
+  return lines.join('\n');
+}
+
 function buildPrompt(
   runs: StravaRun[],
   athlete: AthleteProfile,
   previousReports: WeeklyReportRecord[],
   races: RaceEvent[],
-  nextSevenDays: Array<{ dayOfWeek: string; date: string }>
+  nextSevenDays: Array<{ dayOfWeek: string; date: string }>,
+  lookbackDays = 7,
+  isInitialReview = false
 ): string {
   const unitLabel = athlete.units === 'mi' ? 'miles (mi) and min/mi' : 'kilometers (km) and min/km';
   const totalKm = runs.reduce((acc, r) => acc + r.distanceMeters / 1000, 0);
   const totalMinutes = Math.round(runs.reduce((acc, r) => acc + r.movingTimeSeconds, 0) / 60);
   const totalElev = runs.reduce((acc, r) => acc + r.totalElevationGainMeters, 0);
+  const isMultiWeek = lookbackDays > 7;
+  const weeksInWindow = Math.max(1, lookbackDays / 7);
+  const avgWeeklyMinutes = Math.round(totalMinutes / weeksInWindow);
+  const avgWeeklyKm = totalKm / weeksInWindow;
+  const weeksLabel = formatWeeksLabel(lookbackDays);
 
   const runsFormatted =
     runs.length === 0
@@ -296,12 +338,29 @@ function buildPrompt(
     ? athlete.preferredLongRunDay.trim()
     : 'No preference (Coach places the long run on whichever day fits best)';
 
-  return `You are an elite, evidence-based running coach (certified exercise physiologist) reviewing an athlete's weekly Strava running log and prescribing their next 7 days of training.
+  const introLine =
+    isInitialReview && isMultiWeek
+      ? `You are an elite, evidence-based running coach (certified exercise physiologist) conducting an athlete's **initial baseline review** across the past **${lookbackDays} days (${weeksLabel})** of Strava runs (no prior coaching reports exist yet) and prescribing their first 7 days of training.`
+      : `You are an elite, evidence-based running coach (certified exercise physiologist) reviewing an athlete's Strava running log over the past **${lookbackDays} days** and prescribing their next 7 days of training.`;
+
+  const volumeTargetLine = isMultiWeek
+    ? `**Set by YOU (the coach)** in minutes (time-on-feet) for a single 7-day week, based on the athlete's weekly baseline (~${avgWeeklyMinutes} min/week average across the last ${lookbackDays} days; ${totalMinutes} min cumulative total${priorCoachTargetMin ? `; prior coach target was ${priorCoachTargetMin} min` : ''}), week-by-week trend, readiness, upcoming race timeline, and injury signals.`
+    : `**Set by YOU (the coach)** in minutes (time-on-feet) based on the athlete's recent Strava volume (${totalMinutes} min logged this window${priorCoachTargetMin ? `; prior coach target was ${priorCoachTargetMin} min` : ''}), readiness, upcoming race timeline, and injury signals.`;
+
+  const weeklyBreakdownSection = isMultiWeek
+    ? `\n## Week-by-Week Baseline Breakdown (Last ${lookbackDays} Days · Avg ~${avgWeeklyMinutes} min/wk, ${avgWeeklyKm.toFixed(1)} km / ${(avgWeeklyKm / 1.609344).toFixed(1)} mi/wk)\n${buildWeeklyBreakdownLines(runs, lookbackDays)}\n`
+    : '';
+
+  const volumeRuleLine = isMultiWeek
+    ? `2. **You set the weekly volume target in minutes**: evaluate the athlete's **weekly baseline** (~${avgWeeklyMinutes} min/week average across the ${lookbackDays}-day window plus the week-by-week trend and most recent 7 days — do **NOT** treat the ${totalMinutes}-minute cumulative multi-week total as a single week's volume)${priorCoachTargetMin ? ` against your previous ${priorCoachTargetMin} min target` : ''} and prescribe the optimal \`nextWeekTargetMinutes\` for the upcoming 7-day week (building safely ~5-10% over sustainable recent weekly volume when absorbing well, consolidating or cutting back 10-20% when fatigued, injured, or tapering for a race). Ensure \`nextWeekTargetMinutes\` equals the sum of \`targetDurationMinutes\` across all running days.`
+    : `2. **You set the weekly volume target in minutes**: evaluate the logged ${totalMinutes} min${priorCoachTargetMin ? ` against your previous ${priorCoachTargetMin} min target` : ''} and prescribe the optimal \`nextWeekTargetMinutes\` (building safely ~5-10% when absorbing well, consolidating or cutting back 10-20% when fatigued, injured, or tapering for a race). Ensure \`nextWeekTargetMinutes\` equals the sum of \`targetDurationMinutes\` across all running days.`;
+
+  return `${introLine}
 
 ## Athlete Profile
 - Name: ${athlete.name}
 - General Training Goal: ${goalSummary}
-- Weekly Running Volume Target: **Set by YOU (the coach)** in minutes (time-on-feet) based on the athlete's recent Strava volume (${totalMinutes} min logged this window${priorCoachTargetMin ? `; prior coach target was ${priorCoachTargetMin} min` : ''}), readiness, upcoming race timeline, and injury signals.
+- Weekly Running Volume Target: ${volumeTargetLine}
 - Preferred Run Days/Week: ${runDaysLine}
 - Preferred Long Run Day: ${longRunDayLine}
 - Preferred Pace/Distance Display Units: ${unitLabel} (express pace targets in ${athlete.units}; keep numeric JSON targetDistanceKm as an approximate km estimate for reference)
@@ -318,13 +377,13 @@ ${racesFormatted}
 
 ## Recent Weekly History
 ${priorContext}
-
-## Strava Runs This Review Window (${runs.length} runs | ${totalMinutes} min total | ${totalKm.toFixed(1)} km / ${(totalKm / 1.609344).toFixed(1)} mi | +${Math.round(totalElev)}m elevation)
+${weeklyBreakdownSection}
+## Strava Runs This Review Window — Last ${lookbackDays} Days (${runs.length} runs | ${totalMinutes} min total | ${totalKm.toFixed(1)} km / ${(totalKm / 1.609344).toFixed(1)} mi | +${Math.round(totalElev)}m elevation)
 ${runsFormatted}
 
 ## Coaching Rules
 1. Follow the athlete's **Coaching Philosophy** faithfully in both your review and next week's structure.
-2. **You set the weekly volume target in minutes**: evaluate the logged ${totalMinutes} min${priorCoachTargetMin ? ` against your previous ${priorCoachTargetMin} min target` : ''} and prescribe the optimal \`nextWeekTargetMinutes\` (building safely ~5-10% when absorbing well, consolidating or cutting back 10-20% when fatigued, injured, or tapering for a race). Ensure \`nextWeekTargetMinutes\` equals the sum of \`targetDurationMinutes\` across all running days.
+${volumeRuleLine}
 3. **Honor the Race Calendar**: periodize training around upcoming races (specificity, peak, taper, race-week shakeout, and recovery). If a race falls on one of the next 7 dates, schedule \`workoutType: "race"\` on that exact date!
 4. Be concrete and data-grounded: reference specific run names, durations, paces, heart-rate drift, splits, and athlete notes.
 5. Respect any injury/tightness notes (e.g., calf tightness -> limit steep hill sprints, prioritize flatter surfaces and eccentric soleus/calf loading).
@@ -336,9 +395,15 @@ ${runsFormatted}
 function buildDeterministicPreviewAnalysis(
   runs: StravaRun[],
   athlete: AthleteProfile,
-  nextSevenDays: Array<{ dayOfWeek: string; date: string }>
+  nextSevenDays: Array<{ dayOfWeek: string; date: string }>,
+  lookbackDays = 7,
+  isInitialReview = false
 ): WeeklyReviewAnalysis {
   const totalMin = Math.round(runs.reduce((acc, r) => acc + r.movingTimeSeconds, 0) / 60);
+  const isMultiWeek = lookbackDays > 7;
+  const weeklyBaselineMin = isMultiWeek
+    ? Math.round(totalMin / (lookbackDays / 7))
+    : totalMin;
   const totalElev = runs.reduce((acc, r) => acc + r.totalElevationGainMeters, 0);
   const hrRuns = runs.filter((r) => r.averageHeartrate);
   const avgHr = hrRuns.length
@@ -350,7 +415,7 @@ function buildDeterministicPreviewAnalysis(
   );
 
   const unit = athlete.units;
-  const targetMin = Math.max(120, Math.round((Math.max(180, totalMin) * 1.04) / 5) * 5);
+  const targetMin = Math.max(120, Math.round((Math.max(180, weeklyBaselineMin) * 1.04) / 5) * 5);
 
   const longDay = athlete.preferredLongRunDay || 'Sunday';
   const equip = athlete.strengthEquipment || 'bodyweight';
@@ -499,11 +564,18 @@ function buildDeterministicPreviewAnalysis(
   const sumPlanKm = Math.round(plan.reduce((acc, p) => acc + p.targetDistanceKm, 0) * 10) / 10;
 
   return {
-    headline: `Solid ${totalMin}-minute aerobic week — build durability & strength`,
-    executiveSummary: `Preview summary: You logged ${runs.length} runs totaling ${totalMin} min (${Math.floor(totalMin / 60)}h ${totalMin % 60}m) with +${Math.round(totalElev)}m elevation${avgHr ? ` and avg HR ${avgHr} bpm` : ''}. Next week targets ${sumRunMin} running minutes paired with ${athlete.strengthDaysPerWeek} runner strength/stability sessions.`,
+    headline:
+      isInitialReview && isMultiWeek
+        ? `Initial ${formatWeeksLabel(lookbackDays)} baseline (~${weeklyBaselineMin} min/wk) — build durability`
+        : `Solid ${weeklyBaselineMin}-minute aerobic week — build durability & strength`,
+    executiveSummary: isMultiWeek
+      ? `Preview summary: Across the past ${lookbackDays} days (${formatWeeksLabel(lookbackDays)}), you logged ${runs.length} runs totaling ${totalMin} min (~${weeklyBaselineMin} min/week average) with +${Math.round(totalElev)}m elevation${avgHr ? ` and avg HR ${avgHr} bpm` : ''}. Next week targets ${sumRunMin} running minutes paired with ${athlete.strengthDaysPerWeek} runner strength/stability sessions.`
+      : `Preview summary: You logged ${runs.length} runs totaling ${totalMin} min (${Math.floor(totalMin / 60)}h ${totalMin % 60}m) with +${Math.round(totalElev)}m elevation${avgHr ? ` and avg HR ${avgHr} bpm` : ''}. Next week targets ${sumRunMin} running minutes paired with ${athlete.strengthDaysPerWeek} runner strength/stability sessions.`,
     readinessScore: 81,
-    loadStatus: totalMin > 340 ? 'building' : 'optimal',
-    weeklyVolumeAssessment: `Logged ${totalMin} min across ${runs.length} runs. Next week's coach-prescribed target is ${sumRunMin} running minutes.`,
+    loadStatus: weeklyBaselineMin > 340 ? 'building' : 'optimal',
+    weeklyVolumeAssessment: isMultiWeek
+      ? `Reviewed ${runs.length} runs over ${lookbackDays} days (${totalMin} min total, ~${weeklyBaselineMin} min/wk average). Next week's coach-prescribed target is ${sumRunMin} running minutes.`
+      : `Logged ${totalMin} min across ${runs.length} runs. Next week's coach-prescribed target is ${sumRunMin} running minutes.`,
     intensityDistribution:
       'Strong aerobic base with targeted threshold work; keep easy days strictly in Zone 2.',
     highlights: [
@@ -654,12 +726,27 @@ export async function generateWeeklyCoachingReview(
   athlete: AthleteProfile,
   previousReports: WeeklyReportRecord[],
   races: RaceEvent[] = [],
-  options?: { allowDemoFallback?: boolean; schedule?: ScheduleConfig }
+  options?: {
+    allowDemoFallback?: boolean;
+    schedule?: ScheduleConfig;
+    lookbackDays?: number;
+    isInitialReview?: boolean;
+  }
 ): Promise<GenerateReviewResult> {
   const provider = getAiProvider();
   const schedule = options?.schedule ?? getScheduleConfig();
+  const lookbackDays = options?.lookbackDays ?? schedule.lookbackDays ?? 7;
+  const isInitialReview = options?.isInitialReview ?? previousReports.length === 0;
   const nextSevenDays = getAlignedPlanWeekDates(schedule.dayOfWeek, schedule.timezone);
-  const prompt = buildPrompt(runs, athlete, previousReports, races, nextSevenDays);
+  const prompt = buildPrompt(
+    runs,
+    athlete,
+    previousReports,
+    races,
+    nextSevenDays,
+    lookbackDays,
+    isInitialReview
+  );
 
   // 1. Primary personal mode: Antigravity CLI (Google AI Pro plan + Gemini 4 Neon)
   if (provider === 'antigravity_cli') {
@@ -669,7 +756,13 @@ export async function generateWeeklyCoachingReview(
     if (!isAgyCliInstalled(agyCliPath)) {
       if (options?.allowDemoFallback) {
         return {
-          analysis: buildDeterministicPreviewAnalysis(runs, athlete, nextSevenDays),
+          analysis: buildDeterministicPreviewAnalysis(
+            runs,
+            athlete,
+            nextSevenDays,
+            lookbackDays,
+            isInitialReview
+          ),
           generatorMode: 'demo_fallback',
           modelUsed: 'local-preview (agy CLI not found)',
         };
@@ -704,7 +797,13 @@ export async function generateWeeklyCoachingReview(
   if (!key) {
     if (options?.allowDemoFallback) {
       return {
-        analysis: buildDeterministicPreviewAnalysis(runs, athlete, nextSevenDays),
+        analysis: buildDeterministicPreviewAnalysis(
+          runs,
+          athlete,
+          nextSevenDays,
+          lookbackDays,
+          isInitialReview
+        ),
         generatorMode: 'demo_fallback',
         modelUsed: 'local-preview (no GEMINI_API_KEY)',
       };

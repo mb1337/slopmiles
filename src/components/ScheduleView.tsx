@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   CalendarClock,
   Check,
@@ -26,10 +26,20 @@ export function ScheduleView({
   onSaveSchedule,
   onRunNow,
 }: ScheduleViewProps) {
-  const [form, setForm] = useState<ScheduleConfig>(settings.schedule);
+  const [form, setForm] = useState<ScheduleConfig>({
+    ...settings.schedule,
+    initialLookbackDays: settings.schedule.initialLookbackDays ?? 21,
+  });
   const [saving, setSaving] = useState(false);
   const [savedNotice, setSavedNotice] = useState(false);
   const [copiedCurl, setCopiedCurl] = useState(false);
+
+  useEffect(() => {
+    setForm({
+      ...settings.schedule,
+      initialLookbackDays: settings.schedule.initialLookbackDays ?? 21,
+    });
+  }, [settings.schedule]);
 
   const handleSave = async () => {
     setSaving(true);
@@ -123,7 +133,7 @@ export function ScheduleView({
             </div>
 
             <div>
-              <label className="block text-xs font-bold text-stone-700">Lookback Window</label>
+              <label className="block text-xs font-bold text-stone-700">Weekly Lookback Window</label>
               <select
                 value={form.lookbackDays}
                 onChange={(e) => setForm({ ...form, lookbackDays: Number(e.target.value) })}
@@ -136,6 +146,34 @@ export function ScheduleView({
             </div>
 
             <div>
+              <label className="block text-xs font-bold text-stone-700">
+                Initial Review Lookback
+              </label>
+              <select
+                value={form.initialLookbackDays}
+                onChange={(e) => setForm({ ...form, initialLookbackDays: Number(e.target.value) })}
+                className="mt-1.5 w-full rounded-xl border-2 border-[#1E1B18] bg-[#FFFDF4] px-3 py-2 text-sm font-medium focus:bg-white focus:outline-none"
+              >
+                <option value={7}>Last 7 days (1 week)</option>
+                <option value={14}>Last 14 days (2 weeks)</option>
+                <option value={21}>Last 21 days (3 weeks — default)</option>
+                <option value={28}>Last 28 days (4 weeks)</option>
+                <option value={35}>Last 35 days (5 weeks)</option>
+                <option value={42}>Last 42 days (6 weeks)</option>
+                <option value={56}>Last 56 days (8 weeks)</option>
+                <option value={84}>Last 84 days (12 weeks)</option>
+                {![7, 14, 21, 28, 35, 42, 56, 84].includes(form.initialLookbackDays) && (
+                  <option value={form.initialLookbackDays}>
+                    Last {form.initialLookbackDays} days (custom)
+                  </option>
+                )}
+              </select>
+              <p className="mt-1 text-[11px] font-medium text-stone-500">
+                Used automatically when there are no prior reviews yet.
+              </p>
+            </div>
+
+            <div className="sm:col-span-2">
               <label className="block text-xs font-bold text-stone-700">Timezone (IANA)</label>
               <input
                 type="text"

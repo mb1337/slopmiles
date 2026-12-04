@@ -74,18 +74,36 @@ export async function runWeeklyReviewJob(options?: {
   const triggerType = options?.triggerType ?? 'manual';
   const schedule = getScheduleConfig();
   const dataSource = options?.dataSourceOverride ?? getDataSource();
-  const lookbackDays = options?.lookbackDaysOverride ?? schedule.lookbackDays ?? 7;
+  const previousReports = listWeeklyReports(5, dataSource);
+  const isInitialReview = previousReports.length === 0;
+  const standardLookbackDays = schedule.lookbackDays ?? 7;
+  const initialLookbackDays = schedule.initialLookbackDays ?? 21;
+  const lookbackDays =
+    options?.lookbackDaysOverride ?? (isInitialReview ? initialLookbackDays : standardLookbackDays);
   const athlete = getAthleteProfile();
 
   try {
     const runs = await fetchRunsForSource(dataSource, lookbackDays);
-    saveLiveRunsCache({
-      source: dataSource,
-      lookbackDays,
-      fetchedAt: new Date().toISOString(),
-      runs,
-    });
-    const previousReports = listWeeklyReports(5);
+    if (lookbackDays >= standardLookbackDays) {
+      const cutoffMs = Date.now() - standardLookbackDays * 86400_000;
+      const liveCacheRuns =
+        lookbackDays === standardLookbackDays
+          ? runs
+          : runs.filter((r) => new Date(r.startDate).getTime() >= cutoffMs);
+      saveLiveRunsCache({
+        source: dataSource,
+        lookbackDays: standardLookbackDays,
+        fetchedAt: new Date().toISOString(),
+        runs: liveCacheRuns,
+      });
+    } else {
+      saveLiveRunsCache({
+        source: dataSource,
+        lookbackDays,
+        fetchedAt: new Date().toISOString(),
+        runs,
+      });
+    }
     const races = listRaces();
 
     const { analysis, generatorMode, modelUsed } = await generateWeeklyCoachingReview(
@@ -93,7 +111,12 @@ export async function runWeeklyReviewJob(options?: {
       athlete,
       previousReports,
       races,
-      { allowDemoFallback: options?.allowDemoFallback ?? true, schedule }
+      {
+        allowDemoFallback: options?.allowDemoFallback ?? true,
+        schedule,
+        lookbackDays,
+        isInitialReview,
+      }
     );
 
     const now = new Date();
@@ -142,7 +165,7 @@ export async function runWeeklyReviewJob(options?: {
       timestamp: new Date().toISOString(),
       triggerType,
       status: 'success',
-      message: `Generated weekly review (${runs.length} runs, ${totalDistanceKm.toFixed(1)} km) via ${dataSource} + ${modelUsed}`,
+      message: `Generated ${isInitialReview ? `initial ${lookbackDays}d baseline` : `weekly (${lookbackDays}d)`} review (${runs.length} runs, ${totalDistanceKm.toFixed(1)} km) via ${dataSource} + ${modelUsed}`,
       reportId: report.id,
     });
 

@@ -118,6 +118,7 @@ const DEFAULT_SCHEDULE: ScheduleConfig = {
   minute: 0,
   timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'America/Chicago',
   lookbackDays: 7,
+  initialLookbackDays: 21, // 3 weeks when there are no previous reviews
 };
 
 function getKv<T>(key: string): T | null {
@@ -208,12 +209,38 @@ export function saveAthleteProfile(patch: Partial<AthleteProfile>): AthleteProfi
   return next;
 }
 
+function normalizePositiveInt(value: unknown, fallback: number, min: number, max: number): number {
+  const num = Number(value);
+  if (!Number.isFinite(num)) return fallback;
+  return Math.max(min, Math.min(max, Math.round(num)));
+}
+
 export function getScheduleConfig(): ScheduleConfig {
-  return { ...DEFAULT_SCHEDULE, ...(getKv<Partial<ScheduleConfig>>('schedule_config') ?? {}) };
+  const raw = { ...DEFAULT_SCHEDULE, ...(getKv<Partial<ScheduleConfig>>('schedule_config') ?? {}) };
+  return {
+    ...raw,
+    lookbackDays: normalizePositiveInt(raw.lookbackDays, DEFAULT_SCHEDULE.lookbackDays, 1, 90),
+    initialLookbackDays: normalizePositiveInt(
+      raw.initialLookbackDays,
+      DEFAULT_SCHEDULE.initialLookbackDays,
+      1,
+      180
+    ),
+  };
 }
 
 export function saveScheduleConfig(patch: Partial<ScheduleConfig>): ScheduleConfig {
-  const next = { ...getScheduleConfig(), ...patch };
+  const merged = { ...getScheduleConfig(), ...patch };
+  const next: ScheduleConfig = {
+    ...merged,
+    lookbackDays: normalizePositiveInt(merged.lookbackDays, DEFAULT_SCHEDULE.lookbackDays, 1, 90),
+    initialLookbackDays: normalizePositiveInt(
+      merged.initialLookbackDays,
+      DEFAULT_SCHEDULE.initialLookbackDays,
+      1,
+      180
+    ),
+  };
   setKv('schedule_config', next);
   return next;
 }
@@ -388,10 +415,17 @@ export function saveWeeklyReport(report: WeeklyReportRecord): void {
   );
 }
 
-export function listWeeklyReports(limit = 20): WeeklyReportRecord[] {
-  const rows = db
-    .prepare('SELECT * FROM weekly_reports ORDER BY created_at DESC LIMIT ?')
-    .all(limit) as unknown as ReportRow[];
+export function listWeeklyReports(
+  limit = 20,
+  dataSource?: DataSourceMode
+): WeeklyReportRecord[] {
+  const rows = dataSource
+    ? (db
+        .prepare('SELECT * FROM weekly_reports WHERE data_source = ? ORDER BY created_at DESC LIMIT ?')
+        .all(dataSource, limit) as unknown as ReportRow[])
+    : (db
+        .prepare('SELECT * FROM weekly_reports ORDER BY created_at DESC LIMIT ?')
+        .all(limit) as unknown as ReportRow[]);
   return rows.map(rowToReport);
 }
 

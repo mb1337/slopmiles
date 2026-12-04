@@ -146,6 +146,7 @@ export interface ScheduleConfig {
   minute: number; // 0-59
   timezone: string;
   lookbackDays: number;
+  initialLookbackDays: number; // Used when there are no previous reviews (default 21 = 3 weeks)
 }
 
 export interface AgyModelInfo {

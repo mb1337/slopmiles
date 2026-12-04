@@ -45,6 +45,7 @@ import {
   formatMinutes,
   formatPace,
   formatShortDate,
+  getReportSpanDays,
   LOAD_STATUS_META,
   WORKOUT_STYLES,
 } from '../lib/format';
@@ -279,11 +280,16 @@ export function DashboardView({
   }
 
   const loadMeta = LOAD_STATUS_META[report.analysis.loadStatus] ?? LOAD_STATUS_META.optimal;
+  const reportSpanDays = getReportSpanDays(report.weekStartDate, report.weekEndDate);
+  const isArchivedMultiWeek = !usingLiveRuns && reportSpanDays > 7;
   const loggedMinutes = Math.round(displayedStats.totalMovingSeconds / 60);
+  const weeklyEquivalentMinutes = isArchivedMultiWeek
+    ? Math.round(loggedMinutes / (reportSpanDays / 7))
+    : loggedMinutes;
   const coachTargetMinutes = nextWeekTargetMinutes;
   const targetPct =
     coachTargetMinutes > 0
-      ? Math.min(150, Math.round((loggedMinutes / coachTargetMinutes) * 100))
+      ? Math.min(150, Math.round((weeklyEquivalentMinutes / coachTargetMinutes) * 100))
       : 0;
 
   return (
@@ -372,14 +378,14 @@ export function DashboardView({
           style={{ backgroundColor: 'var(--slop-kpi-1)' }}
         >
           <div className="flex items-center justify-between text-xs font-bold text-[#1E1B18]">
-            <span>Weekly Volume</span>
+            <span>{isArchivedMultiWeek ? 'Avg Weekly Volume' : 'Weekly Volume'}</span>
             <span className="flex h-7 w-7 items-center justify-center rounded-xl border-[1.5px] border-[#1E1B18] bg-white">
               <Clock className="text-slop-accent h-3.5 w-3.5" />
             </span>
           </div>
           <div className="mt-2.5 flex items-baseline gap-2">
             <span className="font-mono-num text-2xl font-bold text-[#1E1B18]">
-              {loggedMinutes} min
+              {weeklyEquivalentMinutes} min
             </span>
             {coachTargetMinutes > 0 && (
               <span className="font-mono-num text-xs font-semibold text-stone-600">
@@ -394,9 +400,11 @@ export function DashboardView({
             />
           </div>
           <p className="mt-2 text-[11px] font-semibold text-stone-700">
-            {coachTargetMinutes > 0
-              ? `${formatMinutes(loggedMinutes)} · Coach target: ${formatMinutes(coachTargetMinutes)} (${targetPct}%)`
-              : `${formatMinutes(loggedMinutes)} · Target set on next review`}
+            {isArchivedMultiWeek
+              ? `${loggedMinutes} min total over ${reportSpanDays}d · Next wk target: ${formatMinutes(coachTargetMinutes)}`
+              : coachTargetMinutes > 0
+                ? `${formatMinutes(loggedMinutes)} · Coach target: ${formatMinutes(coachTargetMinutes)} (${targetPct}%)`
+                : `${formatMinutes(loggedMinutes)} · Target set on next review`}
           </p>
         </div>
 
@@ -525,6 +533,14 @@ export function DashboardView({
                 </span>
                 <span>•</span>
                 <span>Reviewed {formatDateTime(report.createdAt)}</span>
+                {reportSpanDays > 7 && (
+                  <>
+                    <span>•</span>
+                    <span className="rounded-full border border-[#7CF2B8]/60 bg-[#7CF2B8]/15 px-2 py-0.5 text-[11px] font-bold text-[#7CF2B8]">
+                      {reportSpanDays}d baseline
+                    </span>
+                  </>
+                )}
                 <span>•</span>
                 <span className="uppercase tracking-wide text-stone-400">
                   {report.dataSource.replace('_', ' ')}

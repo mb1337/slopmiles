@@ -230,7 +230,7 @@ export async function fetchStravaRunsViaApi(
 
   const url = new URL(`${STRAVA_API_BASE}/athlete/activities`);
   url.searchParams.set('after', String(afterEpoch));
-  url.searchParams.set('per_page', '100');
+  url.searchParams.set('per_page', '200');
 
   const res = await fetch(url.toString(), {
     headers: {
@@ -249,10 +249,16 @@ export async function fetchStravaRunsViaApi(
   }
 
   const activities = (await res.json()) as RawStravaActivity[];
-  const runs = activities.filter((a) => {
-    const sport = a.sport_type || a.type || '';
-    return RUNNING_SPORT_TYPES.has(sport) || sport.toLowerCase().includes('run');
-  });
+  const runs = activities
+    .filter((a) => {
+      const sport = a.sport_type || a.type || '';
+      return RUNNING_SPORT_TYPES.has(sport) || sport.toLowerCase().includes('run');
+    })
+    .sort(
+      (a, b) =>
+        new Date(b.start_date || b.start_date_local || 0).getTime() -
+        new Date(a.start_date || a.start_date_local || 0).getTime()
+    );
 
   // Optionally enrich the top N recent runs with splits & description from GET /activities/{id}
   const enriched: StravaRun[] = [];

@@ -14,6 +14,7 @@ import {
   formatDistance,
   formatMinutes,
   formatShortDate,
+  getReportSpanDays,
   LOAD_STATUS_META,
 } from '../lib/format';
 import { getThemePalette } from '../lib/themes';
@@ -35,11 +36,17 @@ export function HistoryView({
 }: HistoryViewProps) {
   const units = settings.athlete.units;
   const theme = getThemePalette(settings.themeColor);
-  const trendData = [...reports].reverse().map((r) => ({
-    label: formatShortDate(r.weekEndDate),
-    minutes: Math.round(r.totalMovingSeconds / 60),
-    readiness: r.analysis.readinessScore,
-  }));
+  const trendData = [...reports].reverse().map((r) => {
+    const spanDays = getReportSpanDays(r.weekStartDate, r.weekEndDate);
+    const totalMinutes = Math.round(r.totalMovingSeconds / 60);
+    const weeklyMinutes =
+      spanDays > 7 ? Math.round(totalMinutes / (spanDays / 7)) : totalMinutes;
+    return {
+      label: formatShortDate(r.weekEndDate),
+      minutes: weeklyMinutes,
+      readiness: r.analysis.readinessScore,
+    };
+  });
 
   return (
     <div className="space-y-6">
@@ -103,6 +110,10 @@ export function HistoryView({
             {reports.map((rep) => {
               const loadMeta = LOAD_STATUS_META[rep.analysis.loadStatus] ?? LOAD_STATUS_META.optimal;
               const isSelected = rep.id === activeReportId;
+              const spanDays = getReportSpanDays(rep.weekStartDate, rep.weekEndDate);
+              const totalMin = Math.round(rep.totalMovingSeconds / 60);
+              const weeklyAvgMin =
+                spanDays > 7 ? Math.round(totalMin / (spanDays / 7)) : null;
 
               return (
                 <div
@@ -116,6 +127,11 @@ export function HistoryView({
                       <span className="font-bold text-[#1E1B18]">
                         {formatShortDate(rep.weekStartDate)} – {formatShortDate(rep.weekEndDate)}
                       </span>
+                      {spanDays > 7 && (
+                        <span className="rounded-full border border-[#1E1B18] bg-[#E9E2FF] px-2 py-0.5 text-[10px] font-bold text-[#1E1B18]">
+                          {spanDays}d {spanDays >= 14 ? 'baseline' : 'window'}
+                        </span>
+                      )}
                       <span>•</span>
                       <span>Generated {formatDateTime(rep.createdAt)}</span>
                       <span
@@ -136,7 +152,8 @@ export function HistoryView({
                       {rep.analysis.headline}
                     </h3>
                     <p className="mt-1 text-xs font-medium text-stone-700">
-                      {rep.runsCount} runs • {Math.round(rep.totalMovingSeconds / 60)} min (
+                      {rep.runsCount} runs • {totalMin} min
+                      {weeklyAvgMin !== null ? ` (~${weeklyAvgMin} min/wk)` : ''} (
                       {formatDistance(rep.totalDistanceKm, units)}) reviewed → Next week target{' '}
                       <strong>
                         {rep.analysis.nextWeekTargetMinutes
