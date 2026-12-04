@@ -25,7 +25,7 @@ if (!fs.existsSync(DATA_DIR)) {
   fs.mkdirSync(DATA_DIR, { recursive: true });
 }
 
-const DB_PATH = path.join(DATA_DIR, 'stridepulse.db');
+const DB_PATH = path.join(DATA_DIR, 'slopmiles.db');
 const db = new DatabaseSync(DB_PATH);
 
 export function closeDb(): void {

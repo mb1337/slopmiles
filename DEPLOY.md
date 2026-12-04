@@ -25,14 +25,6 @@ cd ~/slopmiles
 mkdir -p data agy-home
 ```
 
-> **Optional — Transfer Your Existing Local Data (Zero Strava Re-Auth!):**
-> To bring over your existing Strava tokens, Race Calendar, Training Profile, Theme Color, and Weekly Reviews from your Mac, copy `stridepulse.db` once before starting the container:
-> ```bash
-> # Run from your Mac:
-> scp /Users/matt/.gemini/antigravity/scratch/strava-weekly-coach/data/stridepulse.db \
->   ubuntu@YOUR_UBUNTU_IP:~/slopmiles/data/stridepulse.db
-> ```
-
 ---
 
 ## 3. Configure `.env` (Optional)
@@ -46,7 +38,7 @@ Edit `.env` if you want to adjust:
 - `TZ=America/Chicago` — sets the container timezone for the weekly cron schedule and review-day plan alignment.
 - `HOST_PORT=3001` — change to `80` if you want `http://YOUR_UBUNTU_IP/` with no port number.
 
-*(Everything else — Strava tokens, model choice, schedule, races, theme, profile — is persisted inside `./data/stridepulse.db`.)*
+*(Everything else — Strava tokens, model choice, schedule, races, theme, profile — is persisted inside `./data/slopmiles.db`.)*
 
 ---
 
@@ -127,5 +119,5 @@ git pull && docker compose up -d --build
 docker compose down
 
 # Back up your SQLite database
-cp ~/slopmiles/data/stridepulse.db ~/slopmiles-backup-$(date +%F).db
+cp ~/slopmiles/data/slopmiles.db ~/slopmiles-backup-$(date +%F).db
 ```

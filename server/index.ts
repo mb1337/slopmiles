@@ -557,22 +557,8 @@ if (fs.existsSync(clientDist)) {
 // Start cron scheduler & HTTP server
 refreshWeeklyScheduler();
 
-// Seed an initial demo report on first launch so the dashboard is immediately alive
-async function seedInitialReportIfEmpty() {
-  const existing = listWeeklyReports(1);
-  if (existing.length === 0) {
-    try {
-      await runManualOrWebhookReview('manual', { allowDemoFallback: true });
-      console.log('[startup] Seeded initial weekly coaching review.');
-    } catch (err) {
-      console.warn('[startup] Initial seed skipped:', err);
-    }
-  }
-}
-
 const server = app.listen(PORT, HOST, () => {
   console.log(`[api] SlopMiles server listening on http://${HOST}:${PORT}`);
-  void seedInitialReportIfEmpty();
 });
 
 let shuttingDown = false;
