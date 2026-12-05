@@ -189,6 +189,23 @@ export const api = {
       body: JSON.stringify(payload),
     }),
 
+  applyCoachProposal: (messageId: string) =>
+    apiRequest<{
+      message: CoachChatMessage;
+      updatedReport: WeeklyReportRecord | null;
+      races: RaceEvent[];
+    }>(`/api/coach/chat/messages/${encodeURIComponent(messageId)}/apply`, {
+      method: 'POST',
+    }),
+
+  discardCoachProposal: (messageId: string) =>
+    apiRequest<{ message: CoachChatMessage }>(
+      `/api/coach/chat/messages/${encodeURIComponent(messageId)}/discard`,
+      {
+        method: 'POST',
+      }
+    ),
+
   clearCoachChat: (sessionId?: string) =>
     apiRequest<{ ok: boolean; sessions: CoachChatSession[] }>(
       `/api/coach/chat${sessionId ? `?sessionId=${encodeURIComponent(sessionId)}` : ''}`,

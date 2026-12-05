@@ -52,7 +52,11 @@ import {
 } from './db.js';
 import { normalizeStrengthAddon } from '../shared/workoutUtils.js';
 import { listAgyModels } from './services/agyCli.js';
-import { runCoachChatTurn } from './services/coachChat.js';
+import {
+  applyCoachChatProposal,
+  discardCoachChatProposal,
+  runCoachChatTurn,
+} from './services/coachChat.js';
 import {
   buildStravaAuthUrl,
   exchangeStravaCode,
@@ -520,6 +524,24 @@ app.post('/api/coach/chat', async (req, res) => {
       reportId,
       allowDemoFallback,
     });
+    res.json(result);
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+app.post('/api/coach/chat/messages/:id/apply', (req, res) => {
+  try {
+    const result = applyCoachChatProposal(req.params.id);
+    res.json(result);
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+app.post('/api/coach/chat/messages/:id/discard', (req, res) => {
+  try {
+    const result = discardCoachChatProposal(req.params.id);
     res.json(result);
   } catch (err) {
     res.status(400).json({ error: err instanceof Error ? err.message : String(err) });

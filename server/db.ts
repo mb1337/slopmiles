@@ -6,6 +6,7 @@ import type {
   AiProviderMode,
   AppSettings,
   AthleteProfile,
+  CoachChatActions,
   CoachChatMessage,
   CoachChatSession,
   CoachMemory,
@@ -873,6 +874,24 @@ export function appendCoachChatMessage(message: CoachChatMessage): CoachChatMess
     );
   }
   return message;
+}
+
+export function getCoachChatMessageById(id: string): CoachChatMessage | null {
+  const row = db
+    .prepare('SELECT * FROM coach_chat_messages WHERE id = ?')
+    .get(id) as unknown as CoachChatMessageRow | undefined;
+  return row ? rowToCoachChatMessage(row) : null;
+}
+
+export function updateCoachChatMessageActions(
+  id: string,
+  actions: CoachChatActions | undefined
+): CoachChatMessage | null {
+  const res = db
+    .prepare('UPDATE coach_chat_messages SET actions_json = ? WHERE id = ?')
+    .run(actions ? JSON.stringify(actions) : null, id);
+  if (res.changes === 0) return null;
+  return getCoachChatMessageById(id);
 }
 
 export function clearCoachChatMessages(sessionId?: string): void {

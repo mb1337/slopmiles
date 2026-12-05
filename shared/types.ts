@@ -232,13 +232,62 @@ export interface RaceUpdateSummary {
   changeSummary: string;
 }
 
+export type ProposalStatus = 'pending' | 'applied' | 'discarded';
+
+export interface ProposedWorkoutPatch {
+  title: string;
+  workoutType: WorkoutType;
+  targetDistanceKm: number;
+  targetDurationMinutes: number;
+  targetPaceDescription: string;
+  targetHrZone: string;
+  warmup: string;
+  mainSet: string;
+  cooldown: string;
+  strengthAddon: string;
+  rationale: string;
+}
+
+export interface ProposedWorkoutChange extends WorkoutAdjustmentSummary {
+  patch: ProposedWorkoutPatch;
+}
+
+export interface ProposedRaceAddition {
+  tempId: string;
+  name: string;
+  date: string;
+  distance: string;
+  goalTime?: string;
+  notes?: string;
+}
+
+export interface ProposedRaceRemoval {
+  id: string;
+  name: string;
+  date: string;
+  distance: string;
+}
+
+export interface CoachChatProposal {
+  status: ProposalStatus;
+  reportId?: string;
+  decidedAt?: string;
+  workouts?: ProposedWorkoutChange[];
+  racesAdded?: ProposedRaceAddition[];
+  racesUpdated?: RaceUpdateSummary[];
+  racesRemoved?: ProposedRaceRemoval[];
+}
+
 export interface CoachChatActions {
   planUpdated?: boolean;
   updatedWorkouts?: WorkoutAdjustmentSummary[];
   memoriesAdded?: CoachMemory[];
+  memoriesUpdated?: CoachMemory[];
   memoriesRemoved?: Array<{ id: string; content: string }>;
   racesAdded?: RaceEvent[];
   racesUpdated?: RaceUpdateSummary[];
+  racesRemoved?: ProposedRaceRemoval[];
+  proposal?: CoachChatProposal;
 }
 
 export interface CoachChatSession {

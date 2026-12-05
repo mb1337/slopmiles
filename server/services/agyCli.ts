@@ -39,10 +39,12 @@ export function isAgyCliInstalled(configuredPath?: string | null): boolean {
 function runCommandNoStdin(
   bin: string,
   args: string[],
-  timeoutMs: number
+  timeoutMs: number,
+  cwd?: string
 ): Promise<{ stdout: string; stderr: string; code: number | null }> {
   return new Promise((resolve, reject) => {
     const child = spawn(bin, args, {
+      cwd,
       stdio: ['ignore', 'pipe', 'pipe'],
       env: { ...process.env, NO_COLOR: '1' },
     });
@@ -145,43 +147,35 @@ interface AgyPrintJsonEnvelope {
   };
 }
 
-export async function runAgyStructuredPrompt<T>(options: {
+export async function runAgyWorkspacePrompt(options: {
+  cwd: string;
   prompt: string;
-  jsonSchema: Record<string, unknown>;
   model: string;
   agyCliPath?: string | null;
   timeoutMs?: number;
-  schemaFilename?: string;
   logLabel?: string;
-}): Promise<{ data: T; conversationId?: string; durationSeconds?: number }> {
+}): Promise<{ response: string; conversationId?: string; durationSeconds?: number }> {
   const agyBin = resolveAgyCliPath(options.agyCliPath) ?? 'agy';
-  const dataDir = path.resolve(process.env.DATA_DIR || path.join(process.cwd(), 'data'));
-  if (!fs.existsSync(dataDir)) {
-    fs.mkdirSync(dataDir, { recursive: true });
-  }
-  const schemaPath = path.join(dataDir, options.schemaFilename || 'weekly-review.schema.json');
-  fs.writeFileSync(schemaPath, JSON.stringify(options.jsonSchema, null, 2), 'utf8');
-
   const args = [
     '--output-format',
     'json',
     '--disable-slash-commands',
+    '--dangerously-skip-permissions',
     '--print-timeout',
-    '240s',
+    '300s',
     '--model',
     options.model,
-    '--json-schema',
-    schemaPath,
     '-p',
     options.prompt,
   ];
 
-  const label = options.logLabel || 'weekly coaching review';
-  console.log(`[agy] Running ${label} with model=${options.model}...`);
+  const label = options.logLabel || 'coach workspace turn';
+  console.log(`[agy] Running ${label} with model=${options.model} in ${path.basename(options.cwd)}...`);
   const { stdout, stderr, code } = await runCommandNoStdin(
     agyBin,
     args,
-    options.timeoutMs ?? 270_000
+    options.timeoutMs ?? 330_000,
+    options.cwd
   );
 
   const trimmed = stdout.trim();
@@ -201,26 +195,12 @@ export async function runAgyStructuredPrompt<T>(options: {
     );
   }
 
-  let data: unknown = envelope.structured_output;
-  if (!data && envelope.response) {
-    const respTrim = envelope.response.trim();
-    const s = respTrim.indexOf('{');
-    const e = respTrim.lastIndexOf('}');
-    if (s !== -1 && e !== -1) {
-      data = JSON.parse(respTrim.slice(s, e + 1));
-    }
-  }
-
-  if (!data || typeof data !== 'object') {
-    throw new Error('Antigravity CLI returned no structured output matching the coaching schema.');
-  }
-
   console.log(
     `[agy] ${label} completed in ${envelope.duration_seconds?.toFixed(1) ?? '?'}s (conv=${envelope.conversation_id ?? 'n/a'})`
   );
 
   return {
-    data: data as T,
+    response: (envelope.response ?? '').trim(),
     conversationId: envelope.conversation_id,
     durationSeconds: envelope.duration_seconds,
   };

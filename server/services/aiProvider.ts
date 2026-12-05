@@ -8,23 +8,23 @@ import {
 import {
   getModelDisplayLabel,
   isAgyCliInstalled,
-  runAgyStructuredPrompt,
+  runAgyWorkspacePrompt,
 } from './agyCli.js';
 
 export type CoachTaskKind = 'weekly_review' | 'coach_chat';
 
-export interface StructuredPromptRequest {
+export interface WorkspacePromptRequest {
   task: CoachTaskKind;
+  cwd: string;
   prompt: string;
-  jsonSchema: Record<string, unknown>;
-  schemaFilename: string;
   logLabel: string;
+  timeoutMs?: number;
 }
 
-export type StructuredPromptOutcome<T> =
+export type WorkspacePromptOutcome =
   | {
       available: true;
-      data: T;
+      response: string;
       generatorMode: AiProviderMode;
       modelUsed: string;
     }
@@ -34,9 +34,9 @@ export type StructuredPromptOutcome<T> =
       unavailableError: string;
     };
 
-export async function runStructuredCoachPrompt<T>(
-  request: StructuredPromptRequest
-): Promise<StructuredPromptOutcome<T>> {
+export async function runWorkspaceCoachPrompt(
+  request: WorkspacePromptRequest
+): Promise<WorkspacePromptOutcome> {
   const provider = getAiProvider();
 
   switch (provider) {
@@ -53,18 +53,18 @@ export async function runStructuredCoachPrompt<T>(
         };
       }
 
-      const { data } = await runAgyStructuredPrompt<T>({
+      const { response } = await runAgyWorkspacePrompt({
+        cwd: request.cwd,
         prompt: request.prompt,
-        jsonSchema: request.jsonSchema,
         model,
         agyCliPath,
-        schemaFilename: request.schemaFilename,
+        timeoutMs: request.timeoutMs,
         logLabel: request.logLabel,
       });
 
       return {
         available: true,
-        data,
+        response,
         generatorMode: 'antigravity_cli',
         modelUsed: getModelDisplayLabel(model),
       };

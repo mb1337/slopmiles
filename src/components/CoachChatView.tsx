@@ -120,6 +120,8 @@ export function CoachChatView({
 
   const [expandedWorkoutId, setExpandedWorkoutId] = useState<string | null>(null);
   const [recentlyAdjustedDates, setRecentlyAdjustedDates] = useState<Set<string>>(new Set());
+  const [decidingMessageId, setDecidingMessageId] = useState<string | null>(null);
+  const [expandedProposalKeys, setExpandedProposalKeys] = useState<Set<string>>(new Set());
 
   const threadContainerRef = useRef<HTMLDivElement | null>(null);
   const hasInitialScrolledRef = useRef(false);
@@ -302,6 +304,53 @@ export function CoachChatView({
 
   const toggleAccordion = (section: SidebarAccordionSection) => {
     setActiveAccordion((prev) => (prev === section ? null : section));
+  };
+
+  const toggleProposalDetail = (key: string) => {
+    setExpandedProposalKeys((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  };
+
+  const handleApplyProposal = async (messageId: string) => {
+    if (decidingMessageId) return;
+    setError(null);
+    setDecidingMessageId(messageId);
+    try {
+      const res = await api.applyCoachProposal(messageId);
+      setMessages((prev) => prev.map((m) => (m.id === messageId ? res.message : m)));
+      if (Array.isArray(res.races)) {
+        onRacesUpdated(res.races);
+      }
+      if (res.updatedReport) {
+        onReportUpdated(res.updatedReport);
+        const adjusted = res.message.actions?.updatedWorkouts ?? [];
+        if (adjusted.length > 0) {
+          setRecentlyAdjustedDates(new Set(adjusted.map((u) => u.date)));
+        }
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setDecidingMessageId(null);
+    }
+  };
+
+  const handleDiscardProposal = async (messageId: string) => {
+    if (decidingMessageId) return;
+    setError(null);
+    setDecidingMessageId(messageId);
+    try {
+      const res = await api.discardCoachProposal(messageId);
+      setMessages((prev) => prev.map((m) => (m.id === messageId ? res.message : m)));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setDecidingMessageId(null);
+    }
   };
 
   const handleAddMemory = async (e: React.FormEvent) => {
@@ -1027,11 +1076,14 @@ export function CoachChatView({
               <>
                 {messages.map((msg) => {
                   const isUser = msg.role === 'user';
+                  const proposal = msg.actions?.proposal;
                   const updatedWorkouts = msg.actions?.updatedWorkouts ?? [];
                   const racesAdded = msg.actions?.racesAdded ?? [];
                   const racesUpdated = msg.actions?.racesUpdated ?? [];
                   const memoriesAdded = msg.actions?.memoriesAdded ?? [];
+                  const memoriesUpdated = msg.actions?.memoriesUpdated ?? [];
                   const memoriesRemoved = msg.actions?.memoriesRemoved ?? [];
+                  const isDeciding = decidingMessageId === msg.id;
 
                   return (
                     <div
@@ -1051,8 +1103,250 @@ export function CoachChatView({
                           <MarkdownContent content={msg.content} />
                         )}
 
-                        {/* Inline Workout Adjustments */}
-                        {!isUser && updatedWorkouts.length > 0 && (
+                        {/* Staged Plan & Race Proposal Card (Pending / Applied / Discarded) */}
+                        {!isUser && proposal && (
+                          <div
+                            className={`mt-3 rounded-2xl p-3 text-xs ${
+                              proposal.status === 'pending'
+                                ? 'bg-amber-50/95 text-amber-950 ring-1 ring-amber-200'
+                                : proposal.status === 'applied'
+                                  ? 'bg-emerald-50 text-emerald-950'
+                                  : 'bg-stone-100/90 text-stone-600'
+                            }`}
+                          >
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <span className="inline-flex items-center gap-1.5 font-display font-bold">
+                                <Calendar className="h-3.5 w-3.5" />
+                                {proposal.status === 'pending'
+                                  ? 'Proposed Changes'
+                                  : proposal.status === 'applied'
+                                    ? 'Changes Applied'
+                                    : 'Proposed Changes Discarded'}
+                              </span>
+
+                              {proposal.status === 'applied' && (
+                                <div className="flex items-center gap-1.5">
+                                  {(proposal.workouts?.length ?? 0) > 0 && (
+                                    <button
+                                      type="button"
+                                      onClick={onOpenDashboard}
+                                      className="inline-flex items-center gap-1 rounded-xl bg-white px-2 py-0.5 text-[11px] font-bold text-emerald-900 shadow-2xs"
+                                    >
+                                      Full Plan <ArrowRight className="h-3 w-3" />
+                                    </button>
+                                  )}
+                                  {((proposal.racesAdded?.length ?? 0) +
+                                    (proposal.racesUpdated?.length ?? 0) +
+                                    (proposal.racesRemoved?.length ?? 0)) > 0 && (
+                                    <button
+                                      type="button"
+                                      onClick={onOpenRaces}
+                                      className="inline-flex items-center gap-1 rounded-xl bg-white px-2 py-0.5 text-[11px] font-bold text-emerald-900 shadow-2xs"
+                                    >
+                                      Races <ArrowRight className="h-3 w-3" />
+                                    </button>
+                                  )}
+                                </div>
+                              )}
+                            </div>
+
+                            {proposal.status !== 'discarded' && (
+                              <div className="mt-2 space-y-2">
+                                {proposal.workouts && proposal.workouts.length > 0 && (
+                                  <ul className="space-y-1.5">
+                                    {proposal.workouts.map((u) => {
+                                      const newStyle =
+                                        WORKOUT_STYLES[u.newType] ?? WORKOUT_STYLES.easy;
+                                      const detailKey = `${msg.id}-${u.date}`;
+                                      const expanded = expandedProposalKeys.has(detailKey);
+                                      const strength = normalizeStrengthAddon(
+                                        u.patch.strengthAddon
+                                      );
+                                      return (
+                                        <li
+                                          key={detailKey}
+                                          className="rounded-xl bg-white/95 px-2.5 py-2"
+                                        >
+                                          <div className="flex items-start justify-between gap-2">
+                                            <div className="min-w-0 flex-1">
+                                              <div className="flex flex-wrap items-center gap-1.5 font-bold text-[#1F1D1A]">
+                                                <span>
+                                                  {u.dayOfWeek.slice(0, 3)} (
+                                                  {formatShortDate(u.date)})
+                                                </span>
+                                                <span className="text-stone-400">·</span>
+                                                <span className="text-stone-400 line-through">
+                                                  {u.previousTitle}
+                                                </span>
+                                                <span>→</span>
+                                                <span>{u.newTitle}</span>
+                                                <span
+                                                  className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${newStyle.bg} ${newStyle.text}`}
+                                                >
+                                                  {newStyle.label}
+                                                  {u.newDurationMinutes > 0
+                                                    ? ` · ${u.newDurationMinutes}m`
+                                                    : ''}
+                                                </span>
+                                              </div>
+                                              <p className="mt-0.5 text-[11px] text-stone-600">
+                                                {u.changeSummary}
+                                              </p>
+                                            </div>
+                                            <button
+                                              type="button"
+                                              onClick={() => toggleProposalDetail(detailKey)}
+                                              className="shrink-0 rounded-lg px-1.5 py-0.5 text-[10px] font-bold text-stone-500 hover:bg-black/[0.05] hover:text-[#1F1D1A]"
+                                            >
+                                              {expanded ? 'Hide' : 'Details'}
+                                            </button>
+                                          </div>
+
+                                          {expanded && (
+                                            <div className="mt-2 space-y-1.5 border-t border-black/[0.06] pt-2 text-[11px] text-stone-700">
+                                              {u.patch.targetPaceDescription && (
+                                                <div className="font-mono-num text-stone-600">
+                                                  {u.patch.targetPaceDescription}
+                                                  {u.patch.targetHrZone
+                                                    ? ` · ${u.patch.targetHrZone}`
+                                                    : ''}
+                                                </div>
+                                              )}
+                                              {u.patch.warmup && (
+                                                <div>
+                                                  <span className="font-bold text-stone-500">
+                                                    Warm-up:{' '}
+                                                  </span>
+                                                  <MarkdownContent content={u.patch.warmup} />
+                                                </div>
+                                              )}
+                                              {u.patch.mainSet && (
+                                                <div>
+                                                  <span className="font-bold text-stone-500">
+                                                    Main Set:{' '}
+                                                  </span>
+                                                  <MarkdownContent content={u.patch.mainSet} />
+                                                </div>
+                                              )}
+                                              {u.patch.cooldown && (
+                                                <div>
+                                                  <span className="font-bold text-stone-500">
+                                                    Cool-down:{' '}
+                                                  </span>
+                                                  <MarkdownContent content={u.patch.cooldown} />
+                                                </div>
+                                              )}
+                                              {strength && (
+                                                <div className="rounded-lg bg-violet-50 px-2 py-1 text-violet-950">
+                                                  <span className="font-bold">Strength: </span>
+                                                  <MarkdownContent content={strength} />
+                                                </div>
+                                              )}
+                                            </div>
+                                          )}
+                                        </li>
+                                      );
+                                    })}
+                                  </ul>
+                                )}
+
+                                {((proposal.racesAdded?.length ?? 0) > 0 ||
+                                  (proposal.racesUpdated?.length ?? 0) > 0 ||
+                                  (proposal.racesRemoved?.length ?? 0) > 0) && (
+                                  <ul className="space-y-1.5">
+                                    {(proposal.racesAdded ?? []).map((r) => (
+                                      <li
+                                        key={`${msg.id}-padd-${r.tempId}`}
+                                        className="rounded-xl bg-white/95 px-2.5 py-1.5"
+                                      >
+                                        <div className="flex flex-wrap items-center gap-1.5 font-bold text-[#1F1D1A]">
+                                          <Flag className="h-3 w-3 text-rose-600" />
+                                          <span className="rounded-full bg-emerald-100 px-1.5 py-0.5 text-[10px] text-emerald-800">
+                                            Add Race
+                                          </span>
+                                          <span>{r.name}</span>
+                                          <span className="font-mono-num text-[11px] text-stone-500">
+                                            · {r.distance} · {formatShortDate(r.date)}
+                                            {r.goalTime ? ` · ${r.goalTime}` : ''}
+                                          </span>
+                                        </div>
+                                        {r.notes && (
+                                          <p className="mt-0.5 text-[11px] text-stone-600">
+                                            {r.notes}
+                                          </p>
+                                        )}
+                                      </li>
+                                    ))}
+                                    {(proposal.racesUpdated ?? []).map((r) => (
+                                      <li
+                                        key={`${msg.id}-pupd-${r.id}`}
+                                        className="rounded-xl bg-white/95 px-2.5 py-1.5"
+                                      >
+                                        <div className="flex flex-wrap items-center gap-1.5 font-bold text-[#1F1D1A]">
+                                          <Flag className="h-3 w-3 text-rose-600" />
+                                          <span className="rounded-full bg-sky-100 px-1.5 py-0.5 text-[10px] text-sky-800">
+                                            Edit Race
+                                          </span>
+                                          <span>{r.name}</span>
+                                          <span className="font-mono-num text-[11px] text-stone-500">
+                                            · {formatShortDate(r.date)}
+                                          </span>
+                                        </div>
+                                        <p className="mt-0.5 text-[11px] text-stone-600">
+                                          {r.changeSummary}
+                                        </p>
+                                      </li>
+                                    ))}
+                                    {(proposal.racesRemoved ?? []).map((r) => (
+                                      <li
+                                        key={`${msg.id}-prem-${r.id}`}
+                                        className="rounded-xl bg-white/95 px-2.5 py-1.5"
+                                      >
+                                        <div className="flex flex-wrap items-center gap-1.5 font-bold text-[#1F1D1A]">
+                                          <Flag className="h-3 w-3 text-rose-600" />
+                                          <span className="rounded-full bg-rose-100 px-1.5 py-0.5 text-[10px] text-rose-800">
+                                            Remove Race
+                                          </span>
+                                          <span className="line-through text-stone-500">
+                                            {r.name}
+                                          </span>
+                                          <span className="font-mono-num text-[11px] text-stone-500">
+                                            · {r.distance} · {formatShortDate(r.date)}
+                                          </span>
+                                        </div>
+                                      </li>
+                                    ))}
+                                  </ul>
+                                )}
+                              </div>
+                            )}
+
+                            {proposal.status === 'pending' && (
+                              <div className="mt-3 flex flex-wrap items-center gap-2">
+                                <button
+                                  type="button"
+                                  disabled={isDeciding}
+                                  onClick={() => void handleApplyProposal(msg.id)}
+                                  className="slop-btn bg-slop-accent inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-bold text-white shadow-2xs disabled:opacity-50"
+                                >
+                                  <Check className="h-3.5 w-3.5 stroke-[2.8]" />
+                                  {isDeciding ? 'Applying...' : 'Apply Changes'}
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={isDeciding}
+                                  onClick={() => void handleDiscardProposal(msg.id)}
+                                  className="slop-btn rounded-xl bg-white px-3 py-1.5 text-xs font-bold text-stone-600 shadow-2xs hover:bg-stone-50 disabled:opacity-50"
+                                >
+                                  Discard
+                                </button>
+                              </div>
+                            )}
+                          </div>
+                        )}
+
+                        {/* Legacy Inline Workout Adjustments (pre-proposal messages) */}
+                        {!isUser && !proposal && updatedWorkouts.length > 0 && (
                           <div className="mt-3 rounded-2xl bg-emerald-50 p-3 text-xs text-emerald-950">
                             <div className="flex flex-wrap items-center justify-between gap-2">
                               <span className="inline-flex items-center gap-1.5 font-display font-bold">
@@ -1106,8 +1400,8 @@ export function CoachChatView({
                           </div>
                         )}
 
-                        {/* Inline Race Calendar Updates */}
-                        {!isUser && (racesAdded.length > 0 || racesUpdated.length > 0) && (
+                        {/* Legacy Inline Race Calendar Updates (pre-proposal messages) */}
+                        {!isUser && !proposal && (racesAdded.length > 0 || racesUpdated.length > 0) && (
                           <div className="mt-2.5 rounded-2xl bg-rose-50 p-3 text-xs text-rose-950">
                             <div className="flex flex-wrap items-center justify-between gap-2">
                               <span className="inline-flex items-center gap-1.5 font-display font-bold">
@@ -1162,30 +1456,46 @@ export function CoachChatView({
                           </div>
                         )}
 
-                        {/* Inline Memory Action Pills */}
-                        {!isUser && (memoriesAdded.length > 0 || memoriesRemoved.length > 0) && (
-                          <div className="mt-2.5 flex flex-wrap gap-1.5">
-                            {memoriesAdded.length > 0 && (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setActiveAccordion('notes');
-                                  setSidebarOpen(true);
-                                }}
-                                className="inline-flex items-center gap-1 rounded-xl bg-violet-100 px-2.5 py-1 text-[11px] font-bold text-violet-900 transition hover:bg-violet-200/80"
-                              >
-                                ✓ Saved {memoriesAdded.length}{' '}
-                                {memoriesAdded.length === 1 ? 'note' : 'notes'} to Field Notes
-                              </button>
-                            )}
-                            {memoriesRemoved.length > 0 && (
-                              <span className="inline-flex items-center rounded-xl bg-stone-100 px-2.5 py-1 text-[11px] font-semibold text-stone-600">
-                                Retired {memoriesRemoved.length}{' '}
-                                {memoriesRemoved.length === 1 ? 'note' : 'notes'}
-                              </span>
-                            )}
-                          </div>
-                        )}
+                        {/* Inline Memory Action Pills (auto-applied Field Notes) */}
+                        {!isUser &&
+                          (memoriesAdded.length > 0 ||
+                            memoriesUpdated.length > 0 ||
+                            memoriesRemoved.length > 0) && (
+                            <div className="mt-2.5 flex flex-wrap gap-1.5">
+                              {memoriesAdded.length > 0 && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setActiveAccordion('notes');
+                                    setSidebarOpen(true);
+                                  }}
+                                  className="inline-flex items-center gap-1 rounded-xl bg-violet-100 px-2.5 py-1 text-[11px] font-bold text-violet-900 transition hover:bg-violet-200/80"
+                                >
+                                  ✓ Saved {memoriesAdded.length}{' '}
+                                  {memoriesAdded.length === 1 ? 'note' : 'notes'} to Field Notes
+                                </button>
+                              )}
+                              {memoriesUpdated.length > 0 && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setActiveAccordion('notes');
+                                    setSidebarOpen(true);
+                                  }}
+                                  className="inline-flex items-center gap-1 rounded-xl bg-violet-100 px-2.5 py-1 text-[11px] font-bold text-violet-900 transition hover:bg-violet-200/80"
+                                >
+                                  Updated {memoriesUpdated.length}{' '}
+                                  {memoriesUpdated.length === 1 ? 'note' : 'notes'}
+                                </button>
+                              )}
+                              {memoriesRemoved.length > 0 && (
+                                <span className="inline-flex items-center rounded-xl bg-stone-100 px-2.5 py-1 text-[11px] font-semibold text-stone-600">
+                                  Retired {memoriesRemoved.length}{' '}
+                                  {memoriesRemoved.length === 1 ? 'note' : 'notes'}
+                                </span>
+                              )}
+                            </div>
+                          )}
                       </div>
 
                       <div className="mt-1 px-2 text-[10px] font-medium text-stone-400">
