@@ -250,6 +250,7 @@ export interface ProposedWorkoutPatch {
 
 export interface ProposedWorkoutChange extends WorkoutAdjustmentSummary {
   patch: ProposedWorkoutPatch;
+  expectedPrevious?: ProposedWorkoutPatch;
 }
 
 export interface ProposedRaceAddition {
@@ -268,6 +269,12 @@ export interface ProposedRaceRemoval {
   distance: string;
 }
 
+export interface ProposedNoteRemoval {
+  id: string;
+  content: string;
+  category: CoachMemoryCategory;
+}
+
 export interface CoachChatProposal {
   status: ProposalStatus;
   reportId?: string;
@@ -276,6 +283,22 @@ export interface CoachChatProposal {
   racesAdded?: ProposedRaceAddition[];
   racesUpdated?: RaceUpdateSummary[];
   racesRemoved?: ProposedRaceRemoval[];
+  notesRemoved?: ProposedNoteRemoval[];
+}
+
+export interface AuthSessionSummary {
+  id: string;
+  label: string;
+  createdAt: string;
+  lastSeenAt: string;
+  expiresAt: string;
+  current?: boolean;
+}
+
+export interface AuthStatusResponse {
+  authRequired: boolean;
+  authenticated: boolean;
+  session?: AuthSessionSummary | null;
 }
 
 export interface CoachChatActions {

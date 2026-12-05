@@ -1,4 +1,6 @@
 import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
 import type {
   AthleteProfile,
   CoachChatActions,
@@ -9,6 +11,7 @@ import type {
   CoachMemoryCategory,
   GeneratorMode,
   PlannedWorkout,
+  ProposedNoteRemoval,
   ProposedRaceAddition,
   ProposedRaceRemoval,
   ProposedWorkoutChange,
@@ -43,13 +46,15 @@ import {
   updateCoachChatMessageActions,
   updateCoachChatSession,
 } from '../db.js';
-import { runWorkspaceCoachPrompt } from './aiProvider.js';
+import { checkWorkspaceCoachAvailability, runWorkspaceCoachPrompt } from './aiProvider.js';
 import {
   type ChatWorkspaceChanges,
   createChatWorkspace,
   isValidIsoDate,
   VALID_MEMORY_CATEGORIES,
   VALID_WORKOUT_TYPES,
+  workoutPatchesDiffer,
+  workoutToComparablePatch,
 } from './coachWorkspace.js';
 import { getLocalDateIso } from './weeklyCoach.js';
 
@@ -57,6 +62,73 @@ function deriveSessionTitle(firstMessage: string): string {
   const cleaned = firstMessage.replace(/\s+/g, ' ').trim();
   if (!cleaned) return 'New Chat';
   return cleaned.length > 52 ? `${cleaned.slice(0, 49).trimEnd()}...` : cleaned;
+}
+
+const MAX_INLINE_HISTORY_MESSAGES = 8;
+const MAX_INLINE_HISTORY_CHARS = 8_000;
+const MAX_INLINE_MESSAGE_CHARS = 12_000;
+
+function formatChatMessageLine(m: CoachChatMessage, athleteName: string): string {
+  const speaker = m.role === 'user' ? athleteName || 'Athlete' : 'Coach';
+  const tags: string[] = [];
+  if (m.role === 'assistant' && m.actions) {
+    const p = m.actions.proposal;
+    if (p) {
+      const pItems: string[] = [];
+      if (p.workouts?.length) {
+        pItems.push(p.workouts.map((u) => `${u.date} -> ${u.newTitle}`).join('; '));
+      }
+      if (p.racesAdded?.length) {
+        pItems.push(p.racesAdded.map((r) => `+race ${r.name} ${r.date}`).join('; '));
+      }
+      if (p.racesUpdated?.length) {
+        pItems.push(p.racesUpdated.map((r) => `~race ${r.name}: ${r.changeSummary}`).join('; '));
+      }
+      if (p.racesRemoved?.length) {
+        pItems.push(p.racesRemoved.map((r) => `-race ${r.name}`).join('; '));
+      }
+      if (p.notesRemoved?.length) {
+        pItems.push(p.notesRemoved.map((n) => `-note "${n.content.slice(0, 60)}"`).join('; '));
+      }
+      if (pItems.length > 0) {
+        tags.push(`[Proposal (${p.status}): ${pItems.join(' | ')}]`);
+      }
+    } else {
+      if (m.actions.updatedWorkouts?.length) {
+        tags.push(
+          `[Adjusted: ${m.actions.updatedWorkouts.map((u) => `${u.date} -> ${u.newTitle}`).join('; ')}]`
+        );
+      }
+      if (m.actions.racesAdded?.length) {
+        tags.push(
+          `[Added race: ${m.actions.racesAdded.map((r) => `${r.name} ${r.date}`).join('; ')}]`
+        );
+      }
+      if (m.actions.racesUpdated?.length) {
+        tags.push(
+          `[Updated race: ${m.actions.racesUpdated.map((r) => `${r.name}: ${r.changeSummary}`).join('; ')}]`
+        );
+      }
+    }
+    if (m.actions.memoriesAdded?.length) {
+      tags.push(
+        `[Saved note: ${m.actions.memoriesAdded.map((mem) => mem.content).join('; ')}]`
+      );
+    }
+  }
+  return `${speaker} (${m.createdAt.slice(0, 16)}): ${m.content}${tags.length ? ` ${tags.join(' ')}` : ''}`;
+}
+
+function formatHistoryMarkdown(history: CoachChatMessage[], athleteName: string): string {
+  if (history.length === 0) return '';
+  const header = `# Chat Session History (${history.length} prior ${history.length === 1 ? 'message' : 'messages'})\n\n`;
+  return (
+    header +
+    history
+      .map((m, idx) => `### ${idx + 1}. ${formatChatMessageLine(m, athleteName)}`)
+      .join('\n\n') +
+    '\n'
+  );
 }
 
 function buildCoachChatPrompt(params: {
@@ -68,8 +140,19 @@ function buildCoachChatPrompt(params: {
   runsCount: number;
   history: CoachChatMessage[];
   userMessage: string;
+  userMessageInFile?: boolean;
 }): string {
-  const { todayIso, athlete, report, races, memoriesCount, runsCount, history, userMessage } = params;
+  const {
+    todayIso,
+    athlete,
+    report,
+    races,
+    memoriesCount,
+    runsCount,
+    history,
+    userMessage,
+    userMessageInFile,
+  } = params;
   const units = athlete.units;
   const unitLabel = units === 'mi' ? 'mi & min/mi' : 'km & min/km';
 
@@ -111,57 +194,23 @@ function buildCoachChatPrompt(params: {
     planSnapshot = `Plan ${report.planStartDate}..${report.planEndDate} | Readiness ${report.analysis.readinessScore} (${report.analysis.loadStatus}) | Focus: ${report.analysis.nextWeekFocus}\n${days}`;
   }
 
-  const historyText = history.length
-    ? history
-        .map((m) => {
-          const speaker = m.role === 'user' ? athlete.name || 'Athlete' : 'Coach';
-          const tags: string[] = [];
-          if (m.role === 'assistant' && m.actions) {
-            const p = m.actions.proposal;
-            if (p) {
-              const pItems: string[] = [];
-              if (p.workouts?.length) {
-                pItems.push(p.workouts.map((u) => `${u.date} -> ${u.newTitle}`).join('; '));
-              }
-              if (p.racesAdded?.length) {
-                pItems.push(p.racesAdded.map((r) => `+race ${r.name} ${r.date}`).join('; '));
-              }
-              if (p.racesUpdated?.length) {
-                pItems.push(p.racesUpdated.map((r) => `~race ${r.name}: ${r.changeSummary}`).join('; '));
-              }
-              if (p.racesRemoved?.length) {
-                pItems.push(p.racesRemoved.map((r) => `-race ${r.name}`).join('; '));
-              }
-              if (pItems.length > 0) {
-                tags.push(`[Proposal (${p.status}): ${pItems.join(' | ')}]`);
-              }
-            } else {
-              if (m.actions.updatedWorkouts?.length) {
-                tags.push(
-                  `[Adjusted: ${m.actions.updatedWorkouts.map((u) => `${u.date} -> ${u.newTitle}`).join('; ')}]`
-                );
-              }
-              if (m.actions.racesAdded?.length) {
-                tags.push(
-                  `[Added race: ${m.actions.racesAdded.map((r) => `${r.name} ${r.date}`).join('; ')}]`
-                );
-              }
-              if (m.actions.racesUpdated?.length) {
-                tags.push(
-                  `[Updated race: ${m.actions.racesUpdated.map((r) => `${r.name}: ${r.changeSummary}`).join('; ')}]`
-                );
-              }
-            }
-            if (m.actions.memoriesAdded?.length) {
-              tags.push(
-                `[Saved note: ${m.actions.memoriesAdded.map((mem) => mem.content).join('; ')}]`
-              );
-            }
-          }
-          return `${speaker} (${m.createdAt.slice(0, 16)}): ${m.content}${tags.length ? ` ${tags.join(' ')}` : ''}`;
-        })
-        .join('\n')
-    : '';
+  // Keep inline history compact so the CLI -p argument stays well under OS arg limits.
+  // Full transcript is always written to context/history.md when history.length > 0.
+  const recentLines: string[] = [];
+  let recentChars = 0;
+  const recentCandidates = history.slice(-MAX_INLINE_HISTORY_MESSAGES);
+  for (let i = recentCandidates.length - 1; i >= 0; i--) {
+    let line = formatChatMessageLine(recentCandidates[i], athlete.name);
+    if (line.length > 1500) {
+      line = `${line.slice(0, 1480)}... [truncated; see context/history.md]`;
+    }
+    if (recentChars + line.length > MAX_INLINE_HISTORY_CHARS && recentLines.length > 0) {
+      break;
+    }
+    recentLines.unshift(line);
+    recentChars += line.length;
+  }
+  const omittedCount = history.length - recentLines.length;
 
   const sections: string[] = [
     `You are the athlete's running coach in SlopMiles. Today is ${todayIso}. Read \`INSTRUCTIONS.md\` in this workspace before using tools or editing files.`,
@@ -169,16 +218,27 @@ function buildCoachChatPrompt(params: {
     `## Current Snapshot\n- ${nextRaceLine}\n- Field Notes in \`notes.json\`: ${memoriesCount}\n- Runs available via \`node tools/runs.mjs\`: ${runsCount}\n\n${planSnapshot}`,
   ];
 
-  if (historyText) {
-    sections.push(`## Session History\n${historyText}`);
+  if (recentLines.length > 0) {
+    const historyNote =
+      omittedCount > 0
+        ? `_(Showing last ${recentLines.length} of ${history.length} messages; read \`context/history.md\` if you need earlier context.)_\n`
+        : '';
+    sections.push(`## Recent Session History\n${historyNote}${recentLines.join('\n')}`);
   }
 
-  sections.push(`## Athlete Message\n${userMessage}`);
+  if (userMessageInFile) {
+    sections.push(
+      `## Athlete Message\n_(Long message written to \`context/message.md\` — read that file in full before replying.)_`
+    );
+  } else {
+    sections.push(`## Athlete Message\n${userMessage}`);
+  }
+
   sections.push(
     `## Action Rules
-- Use \`node tools/runs.mjs\` or \`node tools/reports.mjs\`, or read \`notes.json\`, \`races.json\`, \`plan/workouts/<date>.md\`, only when needed to answer accurately.
-- Edit \`notes.json\` for durable Field Notes (saved automatically).
-- Edit \`plan/schedule.json\`, \`plan/workouts/<date>.md\`, or \`races.json\` only when proposing plan or race changes (staged for the athlete to Apply or Discard). Never edit \`readOnly: true\` days.
+- Use \`node tools/runs.mjs\` or \`node tools/reports.mjs\`, or read \`notes.json\`, \`races.json\`, \`context/history.md\`, \`plan/workouts/<date>.md\`, only when needed to answer accurately.
+- Edit \`notes.json\` for durable Field Notes (additions/updates are saved automatically; removals are staged for approval — always preserve existing \`id\` fields).
+- Edit \`plan/schedule.json\`, \`plan/workouts/<date>.md\`, or \`races.json\` only when proposing plan or race changes (staged for the athlete to Apply or Discard). Never edit \`readOnly: true\` days. Always keep existing races and their \`id\`s in \`races.json\`.
 - If you edited any file, run \`node tools/validate.mjs\` before replying.
 - Respond directly in plain text matching the athlete's Coaching Style & Philosophy and preferred units (${units}), briefly summarizing any proposed changes or saved notes.`
   );
@@ -203,7 +263,7 @@ function buildFallbackCoachReply(params: {
     racesRemoved: [],
     notesAdded: [],
     notesUpdated: [],
-    noteIdsRemoved: [],
+    notesRemoved: [],
   };
 
   const mentionsFatigueOrPain =
@@ -325,6 +385,7 @@ function buildFallbackCoachReply(params: {
           strengthAddon: '',
           rationale: 'Proposed adjustment based on chat to manage fatigue.',
         },
+        expectedPrevious: workoutToComparablePatch(nextRun),
       });
     }
   }
@@ -393,16 +454,7 @@ function buildFallbackCoachReply(params: {
 function applyAutoNotes(changes: ChatWorkspaceChanges): {
   memoriesAdded: CoachMemory[];
   memoriesUpdated: CoachMemory[];
-  memoriesRemoved: Array<{ id: string; content: string }>;
 } {
-  const memoriesRemoved: Array<{ id: string; content: string }> = [];
-  for (const id of changes.noteIdsRemoved) {
-    const existing = getCoachMemoryById(id);
-    if (existing && deleteCoachMemory(existing.id)) {
-      memoriesRemoved.push({ id: existing.id, content: existing.content });
-    }
-  }
-
   const memoriesUpdated: CoachMemory[] = [];
   const nowIso = new Date().toISOString();
   for (const item of changes.notesUpdated) {
@@ -447,7 +499,7 @@ function applyAutoNotes(changes: ChatWorkspaceChanges): {
     memoriesAdded.push(mem);
   }
 
-  return { memoriesAdded, memoriesUpdated, memoriesRemoved };
+  return { memoriesAdded, memoriesUpdated };
 }
 
 export interface CoachChatTurnResult {
@@ -490,83 +542,111 @@ export async function runCoachChatTurn(options: {
     : [];
 
   const userCreatedAt = new Date().toISOString();
-
-  const workspace = createChatWorkspace({
-    todayIso,
-    athlete,
-    activeReport,
-    allReports,
-    liveRuns,
-    races,
-    memories: existingMemories,
-  });
+  const allowFallback = options.allowDemoFallback !== false;
 
   let replyText = '';
   let changes: ChatWorkspaceChanges;
   let generatorMode: GeneratorMode;
   let modelUsed: string;
 
-  try {
-    const totalContextRuns = new Set([
-      ...liveRuns.map((r) => r.id),
-      ...allReports.flatMap((rep) => (rep.runsSnapshot ?? []).map((r) => r.id)),
-    ]).size;
-
-    const prompt = buildCoachChatPrompt({
+  const availability = checkWorkspaceCoachAvailability('coach_chat');
+  if (!availability.available) {
+    if (allowFallback) {
+      const fallback = buildFallbackCoachReply({
+        userMessage: trimmedMessage,
+        todayIso,
+        athlete,
+        remainingWorkouts,
+        races,
+        memories: existingMemories,
+      });
+      replyText = fallback.reply;
+      changes = fallback.changes;
+      generatorMode = 'demo_fallback';
+      modelUsed = availability.previewModelLabel;
+    } else {
+      throw new Error(availability.unavailableError);
+    }
+  } else {
+    const workspace = createChatWorkspace({
       todayIso,
       athlete,
-      report: activeReport,
+      activeReport,
+      allReports,
+      liveRuns,
       races,
-      memoriesCount: existingMemories.length,
-      runsCount: totalContextRuns,
-      history,
-      userMessage: trimmedMessage,
+      memories: existingMemories,
+      historyMarkdown: formatHistoryMarkdown(history, athlete.name),
     });
 
-    const allowFallback = options.allowDemoFallback !== false;
-    const outcome = await runWorkspaceCoachPrompt({
-      task: 'coach_chat',
-      cwd: workspace.dir,
-      prompt,
-      logLabel: 'coach chat turn',
-    });
+    try {
+      const totalContextRuns = new Set([
+        ...liveRuns.map((r) => r.id),
+        ...allReports.flatMap((rep) => (rep.runsSnapshot ?? []).map((r) => r.id)),
+      ]).size;
 
-    if (!outcome.available) {
-      if (allowFallback) {
-        const fallback = buildFallbackCoachReply({
-          userMessage: trimmedMessage,
-          todayIso,
-          athlete,
-          remainingWorkouts,
-          races,
-          memories: existingMemories,
-        });
-        replyText = fallback.reply;
-        changes = fallback.changes;
-        generatorMode = 'demo_fallback';
-        modelUsed = outcome.previewModelLabel;
-      } else {
-        throw new Error(outcome.unavailableError);
+      const userMessageInFile = trimmedMessage.length > MAX_INLINE_MESSAGE_CHARS;
+      if (userMessageInFile) {
+        fs.writeFileSync(path.join(workspace.dir, 'context', 'message.md'), trimmedMessage, 'utf8');
       }
-    } else {
-      replyText = outcome.response;
-      changes = workspace.readChanges();
-      generatorMode = outcome.generatorMode;
-      modelUsed = outcome.modelUsed;
+
+      const prompt = buildCoachChatPrompt({
+        todayIso,
+        athlete,
+        report: activeReport,
+        races,
+        memoriesCount: existingMemories.length,
+        runsCount: totalContextRuns,
+        history,
+        userMessage: trimmedMessage,
+        userMessageInFile,
+      });
+
+      const outcome = await runWorkspaceCoachPrompt({
+        task: 'coach_chat',
+        cwd: workspace.dir,
+        prompt,
+        logLabel: 'coach chat turn',
+      });
+
+      if (!outcome.available) {
+        if (allowFallback) {
+          const fallback = buildFallbackCoachReply({
+            userMessage: trimmedMessage,
+            todayIso,
+            athlete,
+            remainingWorkouts,
+            races,
+            memories: existingMemories,
+          });
+          replyText = fallback.reply;
+          changes = fallback.changes;
+          generatorMode = 'demo_fallback';
+          modelUsed = outcome.previewModelLabel;
+        } else {
+          throw new Error(outcome.unavailableError);
+        }
+      } else {
+        replyText = outcome.response;
+        changes = workspace.readChanges();
+        generatorMode = outcome.generatorMode;
+        modelUsed = outcome.modelUsed;
+      }
+    } finally {
+      workspace.cleanup();
     }
-  } finally {
-    workspace.cleanup();
   }
 
-  // Auto-apply Field Notes changes immediately
-  const { memoriesAdded, memoriesUpdated, memoriesRemoved } = applyAutoNotes(changes);
+  // Auto-apply non-destructive Field Notes additions & updates; removals are staged below
+  const { memoriesAdded, memoriesUpdated } = applyAutoNotes(changes);
 
-  // Stage plan & race changes as a pending proposal for user approval
+  // Stage plan edits, race edits, and note removals as a pending proposal for user approval
   const hasProposal =
     changes.workouts.length > 0 ||
     changes.racesAdded.length > 0 ||
     changes.racesUpdated.length > 0 ||
-    changes.racesRemoved.length > 0;
+    changes.racesRemoved.length > 0 ||
+    changes.notesRemoved.length > 0;
 
   const proposal: CoachChatProposal | undefined = hasProposal
     ? {
@@ -576,18 +656,15 @@ export async function runCoachChatTurn(options: {
         racesAdded: changes.racesAdded.length > 0 ? changes.racesAdded : undefined,
         racesUpdated: changes.racesUpdated.length > 0 ? changes.racesUpdated : undefined,
         racesRemoved: changes.racesRemoved.length > 0 ? changes.racesRemoved : undefined,
+        notesRemoved: changes.notesRemoved.length > 0 ? changes.notesRemoved : undefined,
       }
     : undefined;
 
   const actions: CoachChatActions | undefined =
-    proposal ||
-    memoriesAdded.length > 0 ||
-    memoriesUpdated.length > 0 ||
-    memoriesRemoved.length > 0
+    proposal || memoriesAdded.length > 0 || memoriesUpdated.length > 0
       ? {
           memoriesAdded: memoriesAdded.length > 0 ? memoriesAdded : undefined,
           memoriesUpdated: memoriesUpdated.length > 0 ? memoriesUpdated : undefined,
-          memoriesRemoved: memoriesRemoved.length > 0 ? memoriesRemoved : undefined,
           proposal,
         }
       : undefined;
@@ -641,6 +718,7 @@ export function applyCoachChatProposal(messageId: string): {
   message: CoachChatMessage;
   updatedReport: WeeklyReportRecord | null;
   races: RaceEvent[];
+  memories: CoachMemory[];
 } {
   const existingMsg = getCoachChatMessageById(messageId);
   if (!existingMsg) {
@@ -657,84 +735,210 @@ export function applyCoachChatProposal(messageId: string): {
   const schedule = getScheduleConfig();
   const todayIso = getLocalDateIso(new Date(), schedule.timezone);
 
-  // 1. Apply workout updates onto current report (still guarding completed/past workouts)
+  // --- PRE-FLIGHT VALIDATION (validate everything before mutating DB) ---
+  let targetReport: WeeklyReportRecord | null = null;
+  if (proposal.workouts && proposal.workouts.length > 0) {
+    const latestReport = listWeeklyReports(1)[0] ?? null;
+    if (!latestReport) {
+      throw new Error('No active weekly plan exists to apply these workout changes.');
+    }
+    if (proposal.reportId && latestReport.id !== proposal.reportId) {
+      throw new Error(
+        'A newer weekly review has been generated since this proposal was created. Discard this proposal or ask Coach for updates to your current plan.'
+      );
+    }
+    targetReport = latestReport;
+
+    const planByDate = new Map(targetReport.analysis.plan.map((w) => [w.date, w]));
+    for (const change of proposal.workouts) {
+      const current = planByDate.get(change.date);
+      if (!current) {
+        throw new Error(
+          `Cannot apply: ${change.dayOfWeek} (${change.date}) is not in your current weekly plan.`
+        );
+      }
+      if (current.completed || current.date < todayIso) {
+        throw new Error(
+          `Cannot apply: ${change.dayOfWeek} (${change.date}) is already completed or in the past. You can discard this proposal.`
+        );
+      }
+      if (change.expectedPrevious) {
+        if (workoutPatchesDiffer(workoutToComparablePatch(current), change.expectedPrevious)) {
+          throw new Error(
+            `Cannot apply: ${change.dayOfWeek} (${change.date}) has been modified since this proposal was created. Discard this proposal or ask Coach for an updated one.`
+          );
+        }
+      } else if (
+        current.title.trim() !== change.previousTitle.trim() ||
+        current.workoutType !== change.previousType ||
+        current.targetDurationMinutes !== change.previousDurationMinutes
+      ) {
+        throw new Error(
+          `Cannot apply: ${change.dayOfWeek} (${change.date}) has been modified since this proposal was created. Discard this proposal or ask Coach for an updated one.`
+        );
+      }
+    }
+  }
+
+  const normalizeOpt = (val?: string | null) => val?.trim() || undefined;
+
+  if (proposal.racesUpdated?.length) {
+    for (const upd of proposal.racesUpdated) {
+      const existing = getRaceById(upd.id);
+      if (!existing) {
+        throw new Error(
+          `Cannot apply: race "${upd.previousName}" (${upd.previousDate}) no longer exists.`
+        );
+      }
+      if (
+        existing.name.trim() !== upd.previousName.trim() ||
+        existing.date !== upd.previousDate ||
+        existing.distance.trim() !== upd.previousDistance.trim() ||
+        normalizeOpt(existing.goalTime) !== normalizeOpt(upd.previousGoalTime) ||
+        normalizeOpt(existing.notes) !== normalizeOpt(upd.previousNotes)
+      ) {
+        throw new Error(
+          `Cannot apply: race "${upd.previousName}" has changed since this proposal was created.`
+        );
+      }
+    }
+  }
+
+  if (proposal.racesRemoved?.length) {
+    for (const rem of proposal.racesRemoved) {
+      const existing = getRaceById(rem.id);
+      if (!existing) {
+        throw new Error(
+          `Cannot apply: race "${rem.name}" (${rem.date}) was already removed.`
+        );
+      }
+      if (
+        existing.name.trim() !== rem.name.trim() ||
+        existing.date !== rem.date ||
+        existing.distance.trim() !== rem.distance.trim()
+      ) {
+        throw new Error(
+          `Cannot apply: race "${rem.name}" has been modified since this proposal was created.`
+        );
+      }
+    }
+  }
+
+  if (proposal.notesRemoved?.length) {
+    for (const rem of proposal.notesRemoved) {
+      const existing = getCoachMemoryById(rem.id);
+      if (!existing) {
+        throw new Error('Cannot apply: one of the Field Notes to retire was already removed.');
+      }
+      if (existing.content.trim() !== rem.content.trim()) {
+        throw new Error(
+          'Cannot apply: a Field Note staged for removal has been edited since this proposal was created.'
+        );
+      }
+    }
+  }
+
+  // Pre-compute eligible race additions so we can verify at least one change will apply
+  const raceKey = (r: { date: string; name: string; distance: string }) =>
+    [r.date, r.name.trim().toLowerCase(), r.distance.trim().toLowerCase()].join('|');
+  const existingRaceKeys = new Set(listRaces().map(raceKey));
+  const pendingRaceAdds: ProposedRaceAddition[] = [];
+  if (proposal.racesAdded?.length) {
+    for (const item of proposal.racesAdded) {
+      if (!isValidIsoDate(item.date) || !item.distance.trim()) continue;
+      const name = item.name.trim() || item.distance.trim();
+      const key = raceKey({ date: item.date, name, distance: item.distance });
+      if (existingRaceKeys.has(key)) continue;
+      existingRaceKeys.add(key);
+      pendingRaceAdds.push({ ...item, name });
+    }
+  }
+
+  const totalPlannedMutations =
+    (proposal.workouts?.length ?? 0) +
+    (proposal.racesRemoved?.length ?? 0) +
+    (proposal.racesUpdated?.length ?? 0) +
+    pendingRaceAdds.length +
+    (proposal.notesRemoved?.length ?? 0);
+
+  if (totalPlannedMutations === 0) {
+    throw new Error(
+      'No changes could be applied (they may already be in effect). You can discard this proposal.'
+    );
+  }
+
+  // --- APPLY MUTATIONS ---
+  // 1. Apply workout updates onto current report
   let updatedReport: WeeklyReportRecord | null = null;
   const appliedWorkoutSummaries: WorkoutAdjustmentSummary[] = [];
 
-  if (proposal.workouts && proposal.workouts.length > 0) {
-    const targetReport =
-      (proposal.reportId ? getWeeklyReportById(proposal.reportId) : null) ??
-      listWeeklyReports(1)[0] ??
-      null;
+  if (proposal.workouts && proposal.workouts.length > 0 && targetReport) {
+    const patchesByDate = new Map<string, ProposedWorkoutChange>(
+      proposal.workouts.map((w) => [w.date, w])
+    );
 
-    if (targetReport) {
-      const patchesByDate = new Map<string, ProposedWorkoutChange>(
-        proposal.workouts.map((w) => [w.date, w])
-      );
+    const nextPlan: PlannedWorkout[] = targetReport.analysis.plan.map((existing) => {
+      const change = patchesByDate.get(existing.date);
+      if (!change) {
+        return existing;
+      }
+      const p = change.patch;
+      const nextType: WorkoutType = VALID_WORKOUT_TYPES.includes(p.workoutType)
+        ? p.workoutType
+        : existing.workoutType;
+      const nextDuration =
+        nextType === 'rest' ? 0 : Math.max(0, Math.round(Number(p.targetDurationMinutes) || 0));
+      const nextDistKm = ['rest', 'strength', 'cross'].includes(nextType)
+        ? 0
+        : Math.max(0, Math.round((Number(p.targetDistanceKm) || 0) * 10) / 10);
 
-      const nextPlan: PlannedWorkout[] = targetReport.analysis.plan.map((existing) => {
-        const change = patchesByDate.get(existing.date);
-        if (!change || existing.completed || existing.date < todayIso) {
-          return existing;
-        }
-        const p = change.patch;
-        const nextType: WorkoutType = VALID_WORKOUT_TYPES.includes(p.workoutType)
-          ? p.workoutType
-          : existing.workoutType;
-        const nextDuration =
-          nextType === 'rest' ? 0 : Math.max(0, Math.round(Number(p.targetDurationMinutes) || 0));
-        const nextDistKm = ['rest', 'strength', 'cross'].includes(nextType)
-          ? 0
-          : Math.max(0, Math.round((Number(p.targetDistanceKm) || 0) * 10) / 10);
+      const nextWorkout: PlannedWorkout = {
+        ...existing,
+        title: p.title.trim() || existing.title,
+        workoutType: nextType,
+        targetDistanceKm: nextDistKm,
+        targetDurationMinutes: nextDuration,
+        targetPaceDescription: p.targetPaceDescription.trim(),
+        targetHrZone: p.targetHrZone.trim(),
+        warmup: p.warmup.trim(),
+        mainSet: p.mainSet.trim(),
+        cooldown: p.cooldown.trim(),
+        strengthAddon: normalizeStrengthAddon(p.strengthAddon),
+        rationale: p.rationale.trim(),
+      };
 
-        const nextWorkout: PlannedWorkout = {
-          ...existing,
-          title: p.title.trim() || existing.title,
-          workoutType: nextType,
-          targetDistanceKm: nextDistKm,
-          targetDurationMinutes: nextDuration,
-          targetPaceDescription: p.targetPaceDescription.trim(),
-          targetHrZone: p.targetHrZone.trim(),
-          warmup: p.warmup.trim(),
-          mainSet: p.mainSet.trim(),
-          cooldown: p.cooldown.trim(),
-          strengthAddon: normalizeStrengthAddon(p.strengthAddon),
-          rationale: p.rationale.trim(),
-        };
-
-        appliedWorkoutSummaries.push({
-          date: existing.date,
-          dayOfWeek: existing.dayOfWeek,
-          previousTitle: existing.title,
-          newTitle: nextWorkout.title,
-          previousType: existing.workoutType,
-          newType: nextWorkout.workoutType,
-          previousDurationMinutes: existing.targetDurationMinutes,
-          newDurationMinutes: nextWorkout.targetDurationMinutes,
-          changeSummary: change.changeSummary,
-        });
-
-        return nextWorkout;
+      appliedWorkoutSummaries.push({
+        date: existing.date,
+        dayOfWeek: existing.dayOfWeek,
+        previousTitle: existing.title,
+        newTitle: nextWorkout.title,
+        previousType: existing.workoutType,
+        newType: nextWorkout.workoutType,
+        previousDurationMinutes: existing.targetDurationMinutes,
+        newDurationMinutes: nextWorkout.targetDurationMinutes,
+        changeSummary: change.changeSummary,
       });
 
-      if (appliedWorkoutSummaries.length > 0) {
-        const sumRunMin = nextPlan
-          .filter((p) => !['rest', 'cross', 'strength'].includes(p.workoutType))
-          .reduce((acc, p) => acc + (p.targetDurationMinutes || 0), 0);
-        const sumDistKm =
-          Math.round(nextPlan.reduce((acc, p) => acc + (p.targetDistanceKm || 0), 0) * 10) / 10;
+      return nextWorkout;
+    });
 
-        updatedReport = {
-          ...targetReport,
-          analysis: {
-            ...targetReport.analysis,
-            plan: nextPlan,
-            nextWeekTargetMinutes: sumRunMin,
-            nextWeekTargetDistanceKm: sumDistKm,
-          },
-        };
-        saveWeeklyReport(updatedReport);
-      }
+    if (appliedWorkoutSummaries.length > 0) {
+      const sumRunMin = nextPlan
+        .filter((p) => !['rest', 'cross', 'strength'].includes(p.workoutType))
+        .reduce((acc, p) => acc + (p.targetDurationMinutes || 0), 0);
+      const sumDistKm =
+        Math.round(nextPlan.reduce((acc, p) => acc + (p.targetDistanceKm || 0), 0) * 10) / 10;
+
+      updatedReport = {
+        ...targetReport,
+        analysis: {
+          ...targetReport.analysis,
+          plan: nextPlan,
+          nextWeekTargetMinutes: sumRunMin,
+          nextWeekTargetDistanceKm: sumDistKm,
+        },
+      };
+      saveWeeklyReport(updatedReport);
     }
   }
 
@@ -769,22 +973,12 @@ export function applyCoachChatProposal(messageId: string): {
 
   // 4. Apply race additions
   const racesAdded: RaceEvent[] = [];
-  if (proposal.racesAdded?.length) {
-    const raceKey = (r: { date: string; name: string; distance: string }) =>
-      [r.date, r.name.trim().toLowerCase(), r.distance.trim().toLowerCase()].join('|');
-    const existingKeys = new Set(listRaces().map(raceKey));
+  if (pendingRaceAdds.length > 0) {
     const nowIso = new Date().toISOString();
-
-    for (const item of proposal.racesAdded) {
-      if (!isValidIsoDate(item.date) || !item.distance.trim()) continue;
-      const name = item.name.trim() || item.distance.trim();
-      const key = raceKey({ date: item.date, name, distance: item.distance });
-      if (existingKeys.has(key)) continue;
-      existingKeys.add(key);
-
+    for (const item of pendingRaceAdds) {
       const created: RaceEvent = {
         id: crypto.randomUUID(),
-        name,
+        name: item.name,
         date: item.date,
         distance: item.distance.trim(),
         goalTime: item.goalTime?.trim() || undefined,
@@ -796,6 +990,16 @@ export function applyCoachChatProposal(messageId: string): {
     }
   }
 
+  // 5. Apply staged Field Note removals
+  const memoriesRemoved: Array<{ id: string; content: string }> = [];
+  if (proposal.notesRemoved?.length) {
+    for (const rem of proposal.notesRemoved) {
+      if (deleteCoachMemory(rem.id)) {
+        memoriesRemoved.push({ id: rem.id, content: rem.content });
+      }
+    }
+  }
+
   const nextActions: CoachChatActions = {
     ...existingMsg.actions,
     planUpdated: appliedWorkoutSummaries.length > 0 ? true : existingMsg.actions?.planUpdated,
@@ -804,6 +1008,8 @@ export function applyCoachChatProposal(messageId: string): {
     racesAdded: racesAdded.length > 0 ? racesAdded : undefined,
     racesUpdated: racesUpdated.length > 0 ? racesUpdated : undefined,
     racesRemoved: racesRemoved.length > 0 ? racesRemoved : undefined,
+    memoriesRemoved:
+      memoriesRemoved.length > 0 ? memoriesRemoved : existingMsg.actions?.memoriesRemoved,
     proposal: {
       ...proposal,
       status: 'applied',
@@ -820,6 +1026,7 @@ export function applyCoachChatProposal(messageId: string): {
     message: updatedMsg,
     updatedReport,
     races: listRaces(),
+    memories: listCoachMemories(),
   };
 }
 

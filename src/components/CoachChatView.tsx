@@ -125,6 +125,7 @@ export function CoachChatView({
 
   const threadContainerRef = useRef<HTMLDivElement | null>(null);
   const hasInitialScrolledRef = useRef(false);
+  const sessionRequestIdRef = useRef(0);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const onRacesUpdatedRef = useRef(onRacesUpdated);
   onRacesUpdatedRef.current = onRacesUpdated;
@@ -238,7 +239,9 @@ export function CoachChatView({
 
   const handleStartNewSession = () => {
     if (sending) return;
+    sessionRequestIdRef.current += 1;
     setError(null);
+    setLoadingSession(false);
     setActiveSessionId(null);
     setMessages([]);
     setRecentlyAdjustedDates(new Set());
@@ -254,12 +257,14 @@ export function CoachChatView({
       if (window.innerWidth < 1024) setSidebarOpen(false);
       return;
     }
+    const requestId = ++sessionRequestIdRef.current;
     setError(null);
     setLoadingSession(true);
     setActiveSessionId(sessionId);
     hasInitialScrolledRef.current = false;
     try {
       const res = await api.getCoachChat(sessionId);
+      if (requestId !== sessionRequestIdRef.current) return;
       setSessions(res.sessions);
       setActiveSessionId(res.activeSessionId);
       setMessages(res.messages);
@@ -269,24 +274,30 @@ export function CoachChatView({
         setSidebarOpen(false);
       }
     } catch (err) {
+      if (requestId !== sessionRequestIdRef.current) return;
       setError(err instanceof Error ? err.message : String(err));
     } finally {
-      setLoadingSession(false);
+      if (requestId === sessionRequestIdRef.current) {
+        setLoadingSession(false);
+      }
     }
   };
 
   const handleDeleteSession = async (sessionId: string) => {
     if (sending || deletingSessionId) return;
+    const requestId = ++sessionRequestIdRef.current;
     setError(null);
     setDeletingSessionId(sessionId);
     try {
       const res = await api.deleteCoachSession(sessionId);
+      if (requestId !== sessionRequestIdRef.current) return;
       setSessions(res.sessions);
       if (activeSessionId === sessionId) {
         const nextSession = res.sessions[0] ?? null;
         if (nextSession) {
           hasInitialScrolledRef.current = false;
           const loaded = await api.getCoachChat(nextSession.id);
+          if (requestId !== sessionRequestIdRef.current) return;
           setActiveSessionId(loaded.activeSessionId);
           setMessages(loaded.messages);
         } else {
@@ -296,6 +307,7 @@ export function CoachChatView({
         setRecentlyAdjustedDates(new Set());
       }
     } catch (err) {
+      if (requestId !== sessionRequestIdRef.current) return;
       setError(err instanceof Error ? err.message : String(err));
     } finally {
       setDeletingSessionId(null);
@@ -324,6 +336,9 @@ export function CoachChatView({
       setMessages((prev) => prev.map((m) => (m.id === messageId ? res.message : m)));
       if (Array.isArray(res.races)) {
         onRacesUpdated(res.races);
+      }
+      if (Array.isArray(res.memories)) {
+        setMemories(res.memories);
       }
       if (res.updatedReport) {
         onReportUpdated(res.updatedReport);
@@ -1312,6 +1327,26 @@ export function CoachChatView({
                                           </span>
                                           <span className="font-mono-num text-[11px] text-stone-500">
                                             · {r.distance} · {formatShortDate(r.date)}
+                                          </span>
+                                        </div>
+                                      </li>
+                                    ))}
+                                  </ul>
+                                )}
+
+                                {(proposal.notesRemoved?.length ?? 0) > 0 && (
+                                  <ul className="space-y-1.5">
+                                    {(proposal.notesRemoved ?? []).map((n) => (
+                                      <li
+                                        key={`${msg.id}-pnrem-${n.id}`}
+                                        className="rounded-xl bg-white/95 px-2.5 py-1.5"
+                                      >
+                                        <div className="flex flex-wrap items-center gap-1.5 font-bold text-[#1F1D1A]">
+                                          <span className="rounded-full bg-rose-100 px-1.5 py-0.5 text-[10px] text-rose-800">
+                                            Retire Note
+                                          </span>
+                                          <span className="line-through text-stone-500">
+                                            {n.content}
                                           </span>
                                         </div>
                                       </li>

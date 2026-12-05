@@ -36,6 +36,42 @@ export function isAgyCliInstalled(configuredPath?: string | null): boolean {
   return resolveAgyCliPath(configuredPath) !== null;
 }
 
+const SAFE_CHILD_ENV_KEYS = [
+  'PATH',
+  'HOME',
+  'USER',
+  'LOGNAME',
+  'LANG',
+  'LC_ALL',
+  'TZ',
+  'TMPDIR',
+  'TERM',
+  'XDG_CONFIG_HOME',
+  'XDG_CACHE_HOME',
+  'XDG_DATA_HOME',
+  'XDG_RUNTIME_DIR',
+  'SSL_CERT_FILE',
+  'SSL_CERT_DIR',
+  'NODE_EXTRA_CA_CERTS',
+  'HTTP_PROXY',
+  'HTTPS_PROXY',
+  'NO_PROXY',
+  'http_proxy',
+  'https_proxy',
+  'no_proxy',
+] as const;
+
+function buildSafeChildEnv(): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { NO_COLOR: '1' };
+  for (const key of SAFE_CHILD_ENV_KEYS) {
+    const val = process.env[key];
+    if (val !== undefined) {
+      env[key] = val;
+    }
+  }
+  return env;
+}
+
 function runCommandNoStdin(
   bin: string,
   args: string[],
@@ -46,7 +82,7 @@ function runCommandNoStdin(
     const child = spawn(bin, args, {
       cwd,
       stdio: ['ignore', 'pipe', 'pipe'],
-      env: { ...process.env, NO_COLOR: '1' },
+      env: buildSafeChildEnv(),
     });
 
     let stdout = '';
@@ -156,18 +192,21 @@ export async function runAgyWorkspacePrompt(options: {
   logLabel?: string;
 }): Promise<{ response: string; conversationId?: string; durationSeconds?: number }> {
   const agyBin = resolveAgyCliPath(options.agyCliPath) ?? 'agy';
-  const args = [
-    '--output-format',
-    'json',
-    '--disable-slash-commands',
-    '--dangerously-skip-permissions',
-    '--print-timeout',
-    '300s',
-    '--model',
-    options.model,
-    '-p',
-    options.prompt,
-  ];
+  const useSandbox = !['false', '0'].includes((process.env.AGY_SANDBOX || '').trim().toLowerCase());
+  const skipPermissions = ['true', '1'].includes(
+    (process.env.AGY_DANGEROUSLY_SKIP_PERMISSIONS || '').trim().toLowerCase()
+  );
+
+  const args = ['--output-format', 'json', '--disable-slash-commands'];
+  if (useSandbox) {
+    args.push('--sandbox');
+  }
+  if (skipPermissions) {
+    args.push('--dangerously-skip-permissions');
+  } else {
+    args.push('--mode', 'auto');
+  }
+  args.push('--print-timeout', '300s', '--model', options.model, '-p', options.prompt);
 
   const label = options.logLabel || 'coach workspace turn';
   console.log(`[agy] Running ${label} with model=${options.model} in ${path.basename(options.cwd)}...`);

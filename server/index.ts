@@ -1,11 +1,11 @@
 import 'dotenv/config';
 import express from 'express';
-import cors from 'cors';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import type {
   AiProviderMode,
+  AuthSessionSummary,
   CoachMemory,
   CoachMemoryCategory,
   DataSourceMode,
@@ -14,9 +14,11 @@ import type {
   WeeklyReportRecord,
 } from '../shared/types.js';
 import {
-  clearCoachChatMessages,
   closeDb,
+  consumeAuthLoginCode,
   createCoachChatSession,
+  deleteAuthSessionById,
+  deleteAuthSessionByToken,
   deleteCoachChatSession,
   deleteCoachMemory,
   deleteRace,
@@ -28,11 +30,14 @@ import {
   getDataSource,
   getRaceById,
   getWeeklyReportById,
+  listAuthSessions,
   listCoachChatMessages,
   listCoachChatSessions,
   listCoachMemories,
   listRaces,
   listWeeklyReports,
+  purgeExpiredAuthRecords,
+  revokeOtherAuthSessions,
   saveAgyChatModel,
   saveAgyCliPath,
   saveAgyModel,
@@ -53,10 +58,25 @@ import {
 import { normalizeStrengthAddon } from '../shared/workoutUtils.js';
 import { listAgyModels } from './services/agyCli.js';
 import {
+  checkAuthRateLimit,
+  clearSessionCookie,
+  consumeStravaOAuthState,
+  createStravaOAuthState,
+  describeUserAgent,
+  getAuthenticatedSession,
+  getSessionTokenFromRequest,
+  isAllowedMutationOrigin,
+  isAuthDisabled,
+  safeSecretEqual,
+  SESSION_TTL_DAYS,
+  setSessionCookie,
+} from './services/auth.js';
+import {
   applyCoachChatProposal,
   discardCoachChatProposal,
   runCoachChatTurn,
 } from './services/coachChat.js';
+import { cleanupStaleWorkspaces } from './services/coachWorkspace.js';
 import {
   buildStravaAuthUrl,
   exchangeStravaCode,
@@ -84,14 +104,197 @@ function getRequestOrigin(req: express.Request): string {
   return DEFAULT_API_URL;
 }
 
+interface AuthenticatedRequest extends express.Request {
+  authSession?: AuthSessionSummary | null;
+}
+
 const app = express();
 app.set('trust proxy', true);
-app.use(cors());
 app.use(express.json({ limit: '2mb' }));
 
-// Health check
+// Health check (always public for Docker HEALTHCHECK)
 app.get('/api/health', (_req, res) => {
   res.json({ ok: true, time: new Date().toISOString() });
+});
+
+// One-time magic login link endpoint (auto-authenticates browser and redirects to /)
+app.get('/auth/login', (req, res) => {
+  // Never consume a one-time code on HEAD link-preview probes
+  if (req.method === 'HEAD') {
+    res.setHeader('Cache-Control', 'no-store');
+    res.status(200).end();
+    return;
+  }
+
+  res.setHeader('Cache-Control', 'no-store');
+  if (isAuthDisabled()) {
+    res.redirect(302, '/');
+    return;
+  }
+
+  const rate = checkAuthRateLimit(req.ip || '');
+  if (!rate.allowed) {
+    res.redirect(302, '/?auth_error=rate_limited');
+    return;
+  }
+
+  const code = typeof req.query.code === 'string' ? req.query.code.trim() : '';
+  if (!code) {
+    res.redirect(302, '/?auth_error=missing_code');
+    return;
+  }
+
+  const consumed = consumeAuthLoginCode(
+    code,
+    describeUserAgent(req.get('user-agent')),
+    SESSION_TTL_DAYS
+  );
+  if (!consumed) {
+    res.redirect(302, '/?auth_error=invalid_or_expired');
+    return;
+  }
+
+  setSessionCookie(req, res, consumed.sessionToken);
+  console.log(`[auth] New session authenticated via magic link (${consumed.session.label})`);
+  res.redirect(302, '/');
+});
+
+// Public auth status & manual code redemption
+app.get('/api/auth/status', (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  if (isAuthDisabled()) {
+    res.json({ authRequired: false, authenticated: true, session: null });
+    return;
+  }
+  const session = getAuthenticatedSession(req);
+  res.json({
+    authRequired: true,
+    authenticated: Boolean(session),
+    session,
+  });
+});
+
+app.post('/api/auth/redeem', (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  if (isAuthDisabled()) {
+    res.json({ ok: true, session: null });
+    return;
+  }
+  if (!isAllowedMutationOrigin(req)) {
+    res.status(403).json({ error: 'Cross-origin request blocked.' });
+    return;
+  }
+  const rate = checkAuthRateLimit(req.ip || '');
+  if (!rate.allowed) {
+    res.status(429).json({
+      error: `Too many login attempts. Try again in ${rate.retryAfterSeconds ?? 60} seconds.`,
+    });
+    return;
+  }
+  const rawCode = typeof req.body?.code === 'string' ? req.body.code.trim() : '';
+  if (!rawCode) {
+    res.status(400).json({ error: 'Login code is required.' });
+    return;
+  }
+
+  const consumed = consumeAuthLoginCode(
+    rawCode,
+    describeUserAgent(req.get('user-agent')),
+    SESSION_TTL_DAYS
+  );
+  if (!consumed) {
+    res.status(401).json({ error: 'Invalid, expired, or already-used login code.' });
+    return;
+  }
+
+  setSessionCookie(req, res, consumed.sessionToken);
+  console.log(`[auth] New session authenticated via manual code (${consumed.session.label})`);
+  res.json({ ok: true, session: consumed.session });
+});
+
+// External cron webhook (accepts CRON_SECRET bearer token or authenticated browser session)
+app.post('/api/cron/weekly-review', async (req, res) => {
+  if (!isAuthDisabled()) {
+    const expectedSecret = process.env.CRON_SECRET?.trim();
+    const authHeader = req.headers.authorization || '';
+    const bearerToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+    const hasValidCronSecret = Boolean(
+      expectedSecret && bearerToken && safeSecretEqual(bearerToken, expectedSecret)
+    );
+    const hasValidSession = Boolean(getAuthenticatedSession(req)) && isAllowedMutationOrigin(req);
+
+    if (!hasValidCronSecret && !hasValidSession) {
+      res.status(401).json({
+        error: expectedSecret
+          ? 'Unauthorized cron webhook token'
+          : 'Authentication required (set CRON_SECRET for external webhook access)',
+      });
+      return;
+    }
+  }
+
+  try {
+    const report = await runManualOrWebhookReview('webhook', { allowDemoFallback: false });
+    res.json({ ok: true, reportId: report.id, createdAt: report.createdAt });
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+// Protect all remaining /api/* routes behind session cookie auth
+app.use('/api', (req: AuthenticatedRequest, res, next) => {
+  if (isAuthDisabled()) {
+    req.authSession = null;
+    next();
+    return;
+  }
+  const session = getAuthenticatedSession(req);
+  if (!session) {
+    res.status(401).json({ error: 'Authentication required', code: 'AUTH_REQUIRED' });
+    return;
+  }
+  if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method) && !isAllowedMutationOrigin(req)) {
+    res.status(403).json({ error: 'Cross-origin request blocked.' });
+    return;
+  }
+  req.authSession = session;
+  next();
+});
+
+// Session management endpoints (authenticated)
+app.post('/api/auth/logout', (req, res) => {
+  const token = getSessionTokenFromRequest(req);
+  if (token) {
+    deleteAuthSessionByToken(token);
+  }
+  clearSessionCookie(req, res);
+  res.json({ ok: true });
+});
+
+app.get('/api/auth/sessions', (req: AuthenticatedRequest, res) => {
+  res.json({ sessions: listAuthSessions(req.authSession?.id) });
+});
+
+app.delete('/api/auth/sessions/:id', (req: AuthenticatedRequest, res) => {
+  const id = String(req.params.id);
+  const deleted = deleteAuthSessionById(id);
+  if (!deleted) {
+    res.status(404).json({ error: 'Session not found' });
+    return;
+  }
+  if (req.authSession?.id === id) {
+    clearSessionCookie(req, res);
+  }
+  res.json({ ok: true, sessions: listAuthSessions(req.authSession?.id) });
+});
+
+app.post('/api/auth/sessions/revoke-others', (req: AuthenticatedRequest, res) => {
+  if (!req.authSession?.id) {
+    res.json({ ok: true, revoked: 0, sessions: listAuthSessions() });
+    return;
+  }
+  const revoked = revokeOtherAuthSessions(req.authSession.id);
+  res.json({ ok: true, revoked, sessions: listAuthSessions(req.authSession.id) });
 });
 
 // App settings (never returns raw API keys)
@@ -159,18 +362,20 @@ app.put('/api/settings', (req, res) => {
 });
 
 // Strava OAuth
-app.get('/api/strava/auth-url', (req, res) => {
+app.get('/api/strava/auth-url', (req: AuthenticatedRequest, res) => {
   try {
     const callbackUrl = `${process.env.API_URL || getRequestOrigin(req)}/api/strava/callback`;
-    const url = buildStravaAuthUrl(callbackUrl);
+    const state = createStravaOAuthState(req.authSession?.id ?? null);
+    const url = buildStravaAuthUrl(callbackUrl, state);
     res.json({ url, callbackUrl });
   } catch (err) {
     res.status(400).json({ error: err instanceof Error ? err.message : String(err) });
   }
 });
 
-app.get('/api/strava/callback', async (req, res) => {
+app.get('/api/strava/callback', async (req: AuthenticatedRequest, res) => {
   const code = typeof req.query.code === 'string' ? req.query.code : null;
+  const state = typeof req.query.state === 'string' ? req.query.state : null;
   const error = typeof req.query.error === 'string' ? req.query.error : null;
   const redirectBase =
     process.env.APP_URL ||
@@ -180,6 +385,11 @@ app.get('/api/strava/callback', async (req, res) => {
 
   if (error || !code) {
     res.redirect(`${redirectBase}/?strava=error&reason=${encodeURIComponent(error || 'missing_code')}`);
+    return;
+  }
+
+  if (!consumeStravaOAuthState(state, req.authSession?.id ?? null)) {
+    res.redirect(`${redirectBase}/?strava=error&reason=${encodeURIComponent('invalid_oauth_state')}`);
     return;
   }
 
@@ -343,26 +553,6 @@ app.post('/api/reviews/generate', async (req, res) => {
     res.json({ report, scheduler: getSchedulerStatus() });
   } catch (err) {
     res.status(400).json({ error: err instanceof Error ? err.message : String(err) });
-  }
-});
-
-// External cron webhook (optional CRON_SECRET bearer token)
-app.post('/api/cron/weekly-review', async (req, res) => {
-  const expectedSecret = process.env.CRON_SECRET;
-  if (expectedSecret) {
-    const authHeader = req.headers.authorization || '';
-    const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7) : '';
-    if (token !== expectedSecret) {
-      res.status(401).json({ error: 'Unauthorized cron webhook token' });
-      return;
-    }
-  }
-
-  try {
-    const report = await runManualOrWebhookReview('webhook', { allowDemoFallback: false });
-    res.json({ ok: true, reportId: report.id, createdAt: report.createdAt });
-  } catch (err) {
-    res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
   }
 });
 
@@ -548,15 +738,6 @@ app.post('/api/coach/chat/messages/:id/discard', (req, res) => {
   }
 });
 
-app.delete('/api/coach/chat', (req, res) => {
-  const sessionId =
-    typeof req.query.sessionId === 'string' && req.query.sessionId.trim()
-      ? req.query.sessionId.trim()
-      : undefined;
-  clearCoachChatMessages(sessionId);
-  res.json({ ok: true, sessions: listCoachChatSessions() });
-});
-
 app.get('/api/coach/memories', (_req, res) => {
   res.json({ memories: listCoachMemories() });
 });
@@ -638,11 +819,20 @@ if (fs.existsSync(clientDist)) {
   });
 }
 
+// Clean up any leftover scratch workspaces & expired auth tokens on startup
+cleanupStaleWorkspaces();
+purgeExpiredAuthRecords();
+
 // Start cron scheduler & HTTP server
 refreshWeeklyScheduler();
 
 const server = app.listen(PORT, HOST, () => {
   console.log(`[api] SlopMiles server listening on http://${HOST}:${PORT}`);
+  if (isAuthDisabled()) {
+    console.warn('[auth] AUTH_DISABLED=true — website authentication is disabled.');
+  } else {
+    console.log('[auth] Website auth enabled. Generate a one-time login link with: npm run auth:link');
+  }
 });
 
 let shuttingDown = false;

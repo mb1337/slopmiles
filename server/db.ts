@@ -6,6 +6,7 @@ import type {
   AiProviderMode,
   AppSettings,
   AthleteProfile,
+  AuthSessionSummary,
   CoachChatActions,
   CoachChatMessage,
   CoachChatSession,
@@ -116,6 +117,25 @@ db.exec(`
     report_id TEXT,
     actions_json TEXT
   );
+
+  CREATE TABLE IF NOT EXISTS auth_login_codes (
+    code_hash TEXT PRIMARY KEY,
+    label TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    expires_at TEXT NOT NULL,
+    used_at TEXT
+  );
+
+  CREATE TABLE IF NOT EXISTS auth_sessions (
+    id TEXT PRIMARY KEY,
+    token_hash TEXT UNIQUE NOT NULL,
+    label TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    last_seen_at TEXT NOT NULL,
+    expires_at TEXT NOT NULL
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_auth_sessions_expires ON auth_sessions (expires_at);
 `);
 
 // Migrate existing coach_chat_messages table to support sessions cleanly
@@ -894,15 +914,166 @@ export function updateCoachChatMessageActions(
   return getCoachChatMessageById(id);
 }
 
-export function clearCoachChatMessages(sessionId?: string): void {
-  if (sessionId) {
-    db.prepare('DELETE FROM coach_chat_messages WHERE session_id = ?').run(sessionId);
-    db.prepare('UPDATE coach_chat_sessions SET updated_at = ? WHERE id = ?').run(
-      new Date().toISOString(),
-      sessionId
-    );
-    return;
+// Authentication: one-time magic login codes & persistent sessions
+function sha256Hex(raw: string): string {
+  return crypto.createHash('sha256').update(raw, 'utf8').digest('hex');
+}
+
+interface AuthSessionRow {
+  id: string;
+  token_hash: string;
+  label: string;
+  created_at: string;
+  last_seen_at: string;
+  expires_at: string;
+}
+
+function rowToAuthSession(row: AuthSessionRow, currentSessionId?: string): AuthSessionSummary {
+  return {
+    id: row.id,
+    label: row.label,
+    createdAt: row.created_at,
+    lastSeenAt: row.last_seen_at,
+    expiresAt: row.expires_at,
+    current: currentSessionId ? row.id === currentSessionId : undefined,
+  };
+}
+
+export function purgeExpiredAuthRecords(): void {
+  const nowIso = new Date().toISOString();
+  db.prepare('DELETE FROM auth_login_codes WHERE expires_at <= ? OR used_at IS NOT NULL').run(
+    nowIso
+  );
+  db.prepare('DELETE FROM auth_sessions WHERE expires_at <= ?').run(nowIso);
+}
+
+export function createAuthLoginCode(options?: {
+  ttlMinutes?: number;
+  label?: string;
+}): { code: string; expiresAt: string; label: string } {
+  const ttlMinutes = Math.max(1, Math.min(24 * 60, Math.round(options?.ttlMinutes ?? 15)));
+  const label = (options?.label ?? '').replace(/\s+/g, ' ').trim().slice(0, 80);
+  const now = Date.now();
+  const createdAt = new Date(now).toISOString();
+  const expiresAt = new Date(now + ttlMinutes * 60_000).toISOString();
+  const code = crypto.randomBytes(24).toString('base64url');
+  const codeHash = sha256Hex(code);
+
+  // Clean out expired codes opportunistically
+  db.prepare('DELETE FROM auth_login_codes WHERE expires_at <= ?').run(createdAt);
+
+  db.prepare(
+    `INSERT INTO auth_login_codes (code_hash, label, created_at, expires_at, used_at)
+     VALUES (?, ?, ?, ?, NULL)`
+  ).run(codeHash, label, createdAt, expiresAt);
+
+  return { code, expiresAt, label };
+}
+
+export function consumeAuthLoginCode(
+  rawCode: string,
+  fallbackSessionLabel: string,
+  sessionTtlDays = 90
+): { sessionToken: string; session: AuthSessionSummary } | null {
+  const trimmed = rawCode.trim();
+  if (!trimmed || trimmed.length > 256) return null;
+
+  const now = Date.now();
+  const nowIso = new Date(now).toISOString();
+  const codeHash = sha256Hex(trimmed);
+
+  // Atomic single-use redemption: only succeeds if unused and unexpired
+  const updateRes = db
+    .prepare(
+      `UPDATE auth_login_codes
+       SET used_at = ?
+       WHERE code_hash = ? AND used_at IS NULL AND expires_at > ?`
+    )
+    .run(nowIso, codeHash, nowIso);
+
+  if (updateRes.changes !== 1) {
+    return null;
   }
-  db.prepare('DELETE FROM coach_chat_messages').run();
-  db.prepare('DELETE FROM coach_chat_sessions').run();
+
+  const codeRow = db
+    .prepare('SELECT label FROM auth_login_codes WHERE code_hash = ?')
+    .get(codeHash) as unknown as { label: string } | undefined;
+
+  const sessionId = crypto.randomUUID();
+  const sessionToken = crypto.randomBytes(32).toString('base64url');
+  const tokenHash = sha256Hex(sessionToken);
+  const label = (codeRow?.label?.trim() || fallbackSessionLabel || 'Web Browser').slice(0, 80);
+  const expiresAt = new Date(now + sessionTtlDays * 86400_000).toISOString();
+
+  db.prepare(
+    `INSERT INTO auth_sessions (id, token_hash, label, created_at, last_seen_at, expires_at)
+     VALUES (?, ?, ?, ?, ?, ?)`
+  ).run(sessionId, tokenHash, label, nowIso, nowIso, expiresAt);
+
+  return {
+    sessionToken,
+    session: {
+      id: sessionId,
+      label,
+      createdAt: nowIso,
+      lastSeenAt: nowIso,
+      expiresAt,
+      current: true,
+    },
+  };
+}
+
+export function getAuthSessionByToken(rawToken: string): AuthSessionSummary | null {
+  const trimmed = rawToken.trim();
+  if (!trimmed || trimmed.length > 256) return null;
+
+  const now = Date.now();
+  const nowIso = new Date(now).toISOString();
+  const tokenHash = sha256Hex(trimmed);
+
+  const row = db
+    .prepare('SELECT * FROM auth_sessions WHERE token_hash = ? AND expires_at > ?')
+    .get(tokenHash, nowIso) as unknown as AuthSessionRow | undefined;
+
+  if (!row) return null;
+
+  // Throttle last_seen_at writes to once every 5 minutes
+  const lastSeenMs = new Date(row.last_seen_at).getTime();
+  if (!Number.isFinite(lastSeenMs) || now - lastSeenMs > 5 * 60_000) {
+    db.prepare('UPDATE auth_sessions SET last_seen_at = ? WHERE id = ?').run(nowIso, row.id);
+    row.last_seen_at = nowIso;
+  }
+
+  return rowToAuthSession(row, row.id);
+}
+
+export function listAuthSessions(currentSessionId?: string): AuthSessionSummary[] {
+  const nowIso = new Date().toISOString();
+  db.prepare('DELETE FROM auth_sessions WHERE expires_at <= ?').run(nowIso);
+  const rows = db
+    .prepare('SELECT * FROM auth_sessions ORDER BY last_seen_at DESC, created_at DESC')
+    .all() as unknown as AuthSessionRow[];
+  return rows.map((r) => rowToAuthSession(r, currentSessionId));
+}
+
+export function deleteAuthSessionById(id: string): boolean {
+  const res = db.prepare('DELETE FROM auth_sessions WHERE id = ?').run(id);
+  return res.changes > 0;
+}
+
+export function deleteAuthSessionByToken(rawToken: string): boolean {
+  const trimmed = rawToken.trim();
+  if (!trimmed) return false;
+  const res = db.prepare('DELETE FROM auth_sessions WHERE token_hash = ?').run(sha256Hex(trimmed));
+  return res.changes > 0;
+}
+
+export function revokeOtherAuthSessions(currentSessionId: string): number {
+  const res = db.prepare('DELETE FROM auth_sessions WHERE id != ?').run(currentSessionId);
+  return Number(res.changes) || 0;
+}
+
+export function revokeAllAuthSessions(): number {
+  const res = db.prepare('DELETE FROM auth_sessions').run();
+  return Number(res.changes) || 0;
 }

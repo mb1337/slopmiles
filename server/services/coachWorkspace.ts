@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import type {
   AthleteProfile,
@@ -7,9 +8,11 @@ import type {
   CoachMemoryCategory,
   LoadStatus,
   PlannedWorkout,
+  ProposedNoteRemoval,
   ProposedRaceAddition,
   ProposedRaceRemoval,
   ProposedWorkoutChange,
+  ProposedWorkoutPatch,
   RaceEvent,
   RaceUpdateSummary,
   StravaRun,
@@ -110,20 +113,22 @@ export function parseWorkoutMarkdown(markdown: string): WorkoutMarkdownSections 
       const normalized = headingMatch[1].toLowerCase().replace(/[^a-z]/g, '');
       if (normalized === 'warmup') {
         currentKey = 'warmup';
+        continue;
       } else if (normalized === 'mainset' || normalized === 'main') {
         currentKey = 'mainSet';
+        continue;
       } else if (normalized === 'cooldown') {
         currentKey = 'cooldown';
+        continue;
       } else if (
         normalized === 'strengthaddon' ||
         normalized === 'strength' ||
         normalized === 'strengthstability'
       ) {
         currentKey = 'strengthAddon';
-      } else {
-        currentKey = null;
+        continue;
       }
-      continue;
+      // Unrecognized ## heading inside a workout section: preserve as content
     }
     if (currentKey) {
       buffers[currentKey].push(line);
@@ -173,12 +178,36 @@ interface ContextRunEntry extends StravaRun {
 }
 
 function getWorkspacesRoot(): string {
-  const dataDir = path.resolve(process.env.DATA_DIR || path.join(process.cwd(), 'data'));
-  const root = path.join(dataDir, 'workspaces');
+  const root = path.join(os.tmpdir(), 'slopmiles-workspaces');
   if (!fs.existsSync(root)) {
-    fs.mkdirSync(root, { recursive: true });
+    fs.mkdirSync(root, { recursive: true, mode: 0o700 });
   }
   return root;
+}
+
+export function cleanupStaleWorkspaces(): void {
+  const rootsToClean = [
+    path.join(os.tmpdir(), 'slopmiles-workspaces'),
+    path.join(path.resolve(process.env.DATA_DIR || path.join(process.cwd(), 'data')), 'workspaces'),
+  ];
+  for (const root of rootsToClean) {
+    if (!fs.existsSync(root)) continue;
+    try {
+      for (const entry of fs.readdirSync(root)) {
+        if (entry.startsWith('chat-') || entry.startsWith('review-')) {
+          fs.rmSync(path.join(root, entry), { recursive: true, force: true });
+        }
+      }
+      // Remove legacy DATA_DIR/workspaces if now empty
+      if (root.endsWith(path.join('data', 'workspaces')) || root !== rootsToClean[0]) {
+        if (fs.readdirSync(root).length === 0) {
+          fs.rmdirSync(root);
+        }
+      }
+    } catch (err) {
+      console.warn(`[coach-workspace] Failed to clean stale workspaces in ${root}:`, err);
+    }
+  }
 }
 
 function buildContextRuns(
@@ -244,8 +273,9 @@ function writeCommonTools(workspaceDir: string, mode: 'chat' | 'review'): void {
   const runsTool = `#!/usr/bin/env node
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const profile = JSON.parse(fs.readFileSync(path.join(root, 'profile.json'), 'utf8'));
 const runs = JSON.parse(fs.readFileSync(path.join(root, 'context', 'runs.json'), 'utf8'));
 const units = profile.units === 'km' ? 'km' : 'mi';
@@ -361,8 +391,9 @@ for (const r of slice) {
   const reportsTool = `#!/usr/bin/env node
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const reports = JSON.parse(fs.readFileSync(path.join(root, 'context', 'reports.json'), 'utf8'));
 
 const args = process.argv.slice(2);
@@ -413,8 +444,9 @@ for (const r of slice) {
       ? `#!/usr/bin/env node
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const VALID_TYPES = new Set(['easy','recovery','tempo','intervals','long','hills','race','strength','cross','rest']);
 const VALID_CATS = new Set(['injury','schedule','preference','goal','general']);
 const ISO_RE = /^\\d{4}-\\d{2}-\\d{2}$/;
@@ -493,8 +525,9 @@ console.log('VALIDATION OK');
       : `#!/usr/bin/env node
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const VALID_TYPES = new Set(['easy','recovery','tempo','intervals','long','hills','race','strength','cross','rest']);
 const VALID_LOAD = new Set(['undertrained','optimal','building','fatigued','overreaching']);
 const errors = [];
@@ -515,10 +548,10 @@ if (review) {
       errors.push(\`output/review.json: \${field} must be a non-empty string\`);
     }
   }
-  if (typeof review.readinessScore !== 'number' || review.readinessScore < 0 || review.readinessScore > 100) {
+  if (typeof review.readinessScore !== 'number' || !Number.isInteger(review.readinessScore) || review.readinessScore < 0 || review.readinessScore > 100) {
     errors.push('output/review.json: readinessScore must be an integer 0..100');
   }
-  if (!VALID_LOAD.has(review.loadStatus)) {
+  if (typeof review.loadStatus !== 'string' || !VALID_LOAD.has(review.loadStatus)) {
     errors.push(\`output/review.json: invalid loadStatus "\${review.loadStatus}"\`);
   }
   for (const arrField of ['highlights','watchouts','recoveryRecommendations']) {
@@ -613,19 +646,42 @@ function buildWorkoutChangeSummary(prev: PlannedWorkout, next: PlannedWorkout): 
   return `Updated ${next.title}`;
 }
 
-function workoutsDiffer(a: PlannedWorkout, b: PlannedWorkout): boolean {
+function normalizeTextField(value?: string | null): string {
+  return (value ?? '').replace(/\r\n/g, '\n').trim();
+}
+
+export function workoutToComparablePatch(w: PlannedWorkout): ProposedWorkoutPatch {
+  return {
+    title: normalizeTextField(w.title),
+    workoutType: w.workoutType,
+    targetDistanceKm: Math.round((Number(w.targetDistanceKm) || 0) * 10) / 10,
+    targetDurationMinutes: Math.round(Number(w.targetDurationMinutes) || 0),
+    targetPaceDescription: normalizeTextField(w.targetPaceDescription),
+    targetHrZone: normalizeTextField(w.targetHrZone),
+    warmup: normalizeTextField(w.warmup),
+    mainSet: normalizeTextField(w.mainSet),
+    cooldown: normalizeTextField(w.cooldown),
+    strengthAddon: normalizeStrengthAddon(w.strengthAddon) ?? '',
+    rationale: normalizeTextField(w.rationale),
+  };
+}
+
+export function workoutPatchesDiffer(a: ProposedWorkoutPatch, b: ProposedWorkoutPatch): boolean {
   return (
-    a.title !== b.title ||
+    normalizeTextField(a.title) !== normalizeTextField(b.title) ||
     a.workoutType !== b.workoutType ||
-    a.targetDistanceKm !== b.targetDistanceKm ||
-    a.targetDurationMinutes !== b.targetDurationMinutes ||
-    a.targetPaceDescription !== b.targetPaceDescription ||
-    a.targetHrZone !== b.targetHrZone ||
-    a.warmup !== b.warmup ||
-    a.mainSet !== b.mainSet ||
-    a.cooldown !== b.cooldown ||
-    (a.strengthAddon ?? '') !== (b.strengthAddon ?? '') ||
-    a.rationale !== b.rationale
+    Math.round((Number(a.targetDistanceKm) || 0) * 10) / 10 !==
+      Math.round((Number(b.targetDistanceKm) || 0) * 10) / 10 ||
+    Math.round(Number(a.targetDurationMinutes) || 0) !==
+      Math.round(Number(b.targetDurationMinutes) || 0) ||
+    normalizeTextField(a.targetPaceDescription) !== normalizeTextField(b.targetPaceDescription) ||
+    normalizeTextField(a.targetHrZone) !== normalizeTextField(b.targetHrZone) ||
+    normalizeTextField(a.warmup) !== normalizeTextField(b.warmup) ||
+    normalizeTextField(a.mainSet) !== normalizeTextField(b.mainSet) ||
+    normalizeTextField(a.cooldown) !== normalizeTextField(b.cooldown) ||
+    (normalizeStrengthAddon(a.strengthAddon) ?? '') !==
+      (normalizeStrengthAddon(b.strengthAddon) ?? '') ||
+    normalizeTextField(a.rationale) !== normalizeTextField(b.rationale)
   );
 }
 
@@ -636,7 +692,7 @@ export interface ChatWorkspaceChanges {
   racesRemoved: ProposedRaceRemoval[];
   notesAdded: Array<{ category: CoachMemoryCategory; content: string }>;
   notesUpdated: Array<{ id: string; category: CoachMemoryCategory; content: string }>;
-  noteIdsRemoved: string[];
+  notesRemoved: ProposedNoteRemoval[];
 }
 
 export function createChatWorkspace(params: {
@@ -647,15 +703,19 @@ export function createChatWorkspace(params: {
   liveRuns: StravaRun[];
   races: RaceEvent[];
   memories: CoachMemory[];
+  historyMarkdown?: string;
 }): {
   dir: string;
   cleanup: () => void;
   readChanges: () => ChatWorkspaceChanges;
 } {
   const dir = path.join(getWorkspacesRoot(), `chat-${crypto.randomUUID()}`);
-  fs.mkdirSync(path.join(dir, 'context'), { recursive: true });
+  fs.mkdirSync(path.join(dir, 'context'), { recursive: true, mode: 0o700 });
 
   fs.writeFileSync(path.join(dir, 'profile.json'), JSON.stringify(params.athlete, null, 2), 'utf8');
+  if (params.historyMarkdown?.trim()) {
+    fs.writeFileSync(path.join(dir, 'context', 'history.md'), params.historyMarkdown, 'utf8');
+  }
 
   const initialNotes: WorkspaceNoteEntry[] = params.memories.map((m) => ({
     id: m.id,
@@ -675,7 +735,10 @@ export function createChatWorkspace(params: {
   }));
   fs.writeFileSync(path.join(dir, 'races.json'), JSON.stringify(initialRaces, null, 2), 'utf8');
 
-  const editableByDate = new Map<string, PlannedWorkout>();
+  const editableByDate = new Map<
+    string,
+    { original: PlannedWorkout; baselinePatch: ProposedWorkoutPatch }
+  >();
   if (params.activeReport) {
     const planDir = path.join(dir, 'plan');
     const workoutsDir = path.join(planDir, 'workouts');
@@ -703,18 +766,23 @@ export function createChatWorkspace(params: {
     const scheduleEntries: WorkspaceScheduleEntry[] = params.activeReport.analysis.plan.map((w) => {
       const isEditable = !w.completed && w.date >= params.todayIso;
       if (isEditable) {
-        editableByDate.set(w.date, w);
+        const serializedMd = serializeWorkoutMarkdown({
+          warmup: w.warmup,
+          mainSet: w.mainSet,
+          cooldown: w.cooldown,
+          strengthAddon: w.strengthAddon,
+        });
+        const roundTrippedMd = parseWorkoutMarkdown(serializedMd);
+        const baselinePatch: ProposedWorkoutPatch = {
+          ...workoutToComparablePatch(w),
+          warmup: roundTrippedMd.warmup,
+          mainSet: roundTrippedMd.mainSet,
+          cooldown: roundTrippedMd.cooldown,
+          strengthAddon: roundTrippedMd.strengthAddon,
+        };
+        editableByDate.set(w.date, { original: w, baselinePatch });
         const relFile = `workouts/${w.date}.md`;
-        fs.writeFileSync(
-          path.join(planDir, relFile),
-          serializeWorkoutMarkdown({
-            warmup: w.warmup,
-            mainSet: w.mainSet,
-            cooldown: w.cooldown,
-            strengthAddon: w.strengthAddon,
-          }),
-          'utf8'
-        );
+        fs.writeFileSync(path.join(planDir, relFile), serializedMd, 'utf8');
         return {
           date: w.date,
           dayOfWeek: w.dayOfWeek,
@@ -779,8 +847,9 @@ Run these with Node only when you need deeper history:
 
 ## Workspace Files
 - \`profile.json\` (read-only): athlete settings and \`coachingPhilosophy\`.
-- \`notes.json\` (editable, **auto-applied**): Field Notes array \`[{ id?, category, content }]\`. Categories: \`injury | schedule | preference | goal | general\`. Omit \`id\` when adding a new note; remove an entry to retire an outdated note. Include date \`${params.todayIso}\` for injuries/niggles.
-- \`races.json\` (editable, **staged for user approval**): Race Calendar array \`[{ id?, name, date, distance, goalTime, notes }]\`. Add only when given a concrete \`YYYY-MM-DD\` date and distance (never invent dates); omit \`id\` for new races. Keep \`id\` when editing an existing race.
+- \`context/history.md\` (read-only, present when prior messages exist): full transcript of this chat session.
+- \`notes.json\` (editable): Field Notes array \`[{ id?, category, content }]\`. Categories: \`injury | schedule | preference | goal | general\`. Adding or editing notes is **auto-applied**; removing notes is **staged for user approval**. Always keep every existing note's \`id\`; omit \`id\` only for brand-new notes. Include date \`${params.todayIso}\` for injuries/niggles.
+- \`races.json\` (editable, **staged for user approval**): Race Calendar array \`[{ id?, name, date, distance, goalTime, notes }]\`. Add only when given a concrete \`YYYY-MM-DD\` date and distance (never invent dates); omit \`id\` for new races. Always preserve all existing races and their \`id\`s unless the athlete asked to remove one.
 - \`plan/schedule.json\` & \`plan/workouts/<date>.md\` (editable, **staged for user approval**):
   - Only edit days where \`readOnly: false\`. Never modify \`readOnly: true\` days.
   - Edit metadata (\`title\`, \`workoutType\`, \`targetDurationMinutes\`, \`targetDistanceKm\`, \`targetPaceDescription\`, \`targetHrZone\`, \`rationale\`) in \`plan/schedule.json\`.
@@ -789,8 +858,8 @@ Run these with Node only when you need deeper history:
 
 ## Behavior
 - Follow \`coachingPhilosophy\` in \`profile.json\` for tone and coaching decisions.
-- Plan and race edits you make in this workspace are shown to the user as a proposal to **Apply** or **Discard**; Field Notes edits are saved automatically.
-- Your final plain-text response is sent directly to the athlete in chat—mention any proposed plan/race changes or saved notes clearly.
+- Plan edits, race edits, and note removals you make in this workspace are shown to the user as a proposal to **Apply** or **Discard**; new and updated Field Notes are saved automatically.
+- Your final plain-text response is sent directly to the athlete in chat—mention any proposed plan/race/note changes or saved notes clearly.
 `;
 
   fs.writeFileSync(path.join(dir, 'INSTRUCTIONS.md'), instructions, 'utf8');
@@ -810,7 +879,7 @@ Run these with Node only when you need deeper history:
     const racesRemoved: ProposedRaceRemoval[] = [];
     const notesAdded: Array<{ category: CoachMemoryCategory; content: string }> = [];
     const notesUpdated: Array<{ id: string; category: CoachMemoryCategory; content: string }> = [];
-    const noteIdsRemoved: string[] = [];
+    const notesRemoved: ProposedNoteRemoval[] = [];
 
     // 1. Diff plan changes (only editable dates)
     const schedPath = path.join(dir, 'plan', 'schedule.json');
@@ -822,17 +891,18 @@ Run these with Node only when you need deeper history:
             if (!raw || typeof raw !== 'object') continue;
             const entry = raw as Partial<WorkspaceScheduleEntry>;
             if (typeof entry.date !== 'string') continue;
-            const original = editableByDate.get(entry.date);
-            if (!original) continue; // ignore locked/past/unknown dates
+            const record = editableByDate.get(entry.date);
+            if (!record) continue; // ignore locked/past/unknown dates
+            const { original, baselinePatch } = record;
 
             const mdPath = path.join(dir, 'plan', 'workouts', `${entry.date}.md`);
             const mdSections = fs.existsSync(mdPath)
               ? parseWorkoutMarkdown(fs.readFileSync(mdPath, 'utf8'))
               : {
-                  warmup: original.warmup,
-                  mainSet: original.mainSet,
-                  cooldown: original.cooldown,
-                  strengthAddon: original.strengthAddon ?? '',
+                  warmup: baselinePatch.warmup,
+                  mainSet: baselinePatch.mainSet,
+                  cooldown: baselinePatch.cooldown,
+                  strengthAddon: baselinePatch.strengthAddon,
                 };
 
             const nextType: WorkoutType = VALID_WORKOUT_TYPES.includes(
@@ -864,34 +934,37 @@ Run these with Node only when you need deeper history:
                   ) / 10
                 );
 
-            const nextWorkout: PlannedWorkout = {
-              ...original,
+            const nextPatch: ProposedWorkoutPatch = {
               title:
                 typeof entry.title === 'string' && entry.title.trim()
-                  ? entry.title.trim()
-                  : original.title,
+                  ? normalizeTextField(entry.title)
+                  : baselinePatch.title,
               workoutType: nextType,
               targetDistanceKm: nextDistKm,
               targetDurationMinutes: nextDuration,
               targetPaceDescription:
                 typeof entry.targetPaceDescription === 'string'
-                  ? entry.targetPaceDescription.trim()
-                  : original.targetPaceDescription,
+                  ? normalizeTextField(entry.targetPaceDescription)
+                  : baselinePatch.targetPaceDescription,
               targetHrZone:
                 typeof entry.targetHrZone === 'string'
-                  ? entry.targetHrZone.trim()
-                  : original.targetHrZone,
+                  ? normalizeTextField(entry.targetHrZone)
+                  : baselinePatch.targetHrZone,
               warmup: mdSections.warmup,
               mainSet: mdSections.mainSet,
               cooldown: mdSections.cooldown,
               strengthAddon: normalizeStrengthAddon(mdSections.strengthAddon) ?? '',
               rationale:
                 typeof entry.rationale === 'string'
-                  ? entry.rationale.trim()
-                  : original.rationale,
+                  ? normalizeTextField(entry.rationale)
+                  : baselinePatch.rationale,
             };
 
-            if (workoutsDiffer(original, nextWorkout)) {
+            if (workoutPatchesDiffer(baselinePatch, nextPatch)) {
+              const nextWorkout: PlannedWorkout = {
+                ...original,
+                ...nextPatch,
+              };
               workouts.push({
                 date: original.date,
                 dayOfWeek: original.dayOfWeek,
@@ -902,19 +975,8 @@ Run these with Node only when you need deeper history:
                 previousDurationMinutes: original.targetDurationMinutes,
                 newDurationMinutes: nextWorkout.targetDurationMinutes,
                 changeSummary: buildWorkoutChangeSummary(original, nextWorkout),
-                patch: {
-                  title: nextWorkout.title,
-                  workoutType: nextWorkout.workoutType,
-                  targetDistanceKm: nextWorkout.targetDistanceKm,
-                  targetDurationMinutes: nextWorkout.targetDurationMinutes,
-                  targetPaceDescription: nextWorkout.targetPaceDescription,
-                  targetHrZone: nextWorkout.targetHrZone,
-                  warmup: nextWorkout.warmup,
-                  mainSet: nextWorkout.mainSet,
-                  cooldown: nextWorkout.cooldown,
-                  strengthAddon: nextWorkout.strengthAddon ?? '',
-                  rationale: nextWorkout.rationale,
-                },
+                patch: nextPatch,
+                expectedPrevious: workoutToComparablePatch(original),
               });
             }
           }
@@ -924,7 +986,7 @@ Run these with Node only when you need deeper history:
       }
     }
 
-    // 2. Diff races.json
+    // 2. Diff races.json (reconcile dropped ids so omitted ids don't trigger remove + re-add)
     const racesPath = path.join(dir, 'races.json');
     if (fs.existsSync(racesPath)) {
       try {
@@ -932,60 +994,92 @@ Run these with Node only when you need deeper history:
         if (Array.isArray(editedRaces)) {
           const existingById = new Map(params.races.map((r) => [r.id, r]));
           const seenIds = new Set<string>();
+          const unmatchedEntries: Array<Partial<WorkspaceRaceEntry>> = [];
 
+          const recordMatchedRace = (existing: RaceEvent, r: Partial<WorkspaceRaceEntry>) => {
+            seenIds.add(existing.id);
+            const date = typeof r.date === 'string' ? r.date.trim() : '';
+            const distance = typeof r.distance === 'string' ? r.distance.trim() : '';
+            const nextDate = isValidIsoDate(date) ? date : existing.date;
+            const nextDistance = distance || existing.distance;
+            const nextName =
+              (typeof r.name === 'string' && r.name.trim()) ||
+              (nextDistance !== existing.distance ? nextDistance : existing.name);
+            const nextGoalTime =
+              typeof r.goalTime === 'string' ? r.goalTime.trim() || undefined : existing.goalTime;
+            const nextNotes =
+              typeof r.notes === 'string' ? r.notes.trim() || undefined : existing.notes;
+
+            const changed =
+              nextName !== existing.name ||
+              nextDate !== existing.date ||
+              nextDistance !== existing.distance ||
+              nextGoalTime !== existing.goalTime ||
+              nextNotes !== existing.notes;
+
+            if (changed) {
+              const updated: RaceEvent = {
+                ...existing,
+                name: nextName,
+                date: nextDate,
+                distance: nextDistance,
+                goalTime: nextGoalTime,
+                notes: nextNotes,
+              };
+              racesUpdated.push({
+                id: updated.id,
+                name: updated.name,
+                date: updated.date,
+                distance: updated.distance,
+                goalTime: updated.goalTime,
+                notes: updated.notes,
+                previousName: existing.name,
+                previousDate: existing.date,
+                previousDistance: existing.distance,
+                previousGoalTime: existing.goalTime,
+                previousNotes: existing.notes,
+                changeSummary: buildRaceChangeSummary(existing, updated),
+              });
+            }
+          };
+
+          // Pass 1: match entries with an existing id
           for (const raw of editedRaces) {
             if (!raw || typeof raw !== 'object') continue;
             const r = raw as Partial<WorkspaceRaceEntry>;
+            const id = typeof r.id === 'string' ? r.id.trim() : '';
+            if (id && existingById.has(id) && !seenIds.has(id)) {
+              recordMatchedRace(existingById.get(id)!, r);
+            } else {
+              unmatchedEntries.push(r);
+            }
+          }
+
+          // Pass 2: reconcile entries whose id was dropped against remaining existing races
+          for (const r of unmatchedEntries) {
             const date = typeof r.date === 'string' ? r.date.trim() : '';
             const distance = typeof r.distance === 'string' ? r.distance.trim() : '';
-            const id = typeof r.id === 'string' ? r.id.trim() : '';
+            if (!isValidIsoDate(date) || !distance) continue;
+            const name = (typeof r.name === 'string' && r.name.trim()) || distance;
 
-            if (id && existingById.has(id)) {
-              seenIds.add(id);
-              const existing = existingById.get(id)!;
-              const nextDate = isValidIsoDate(date) ? date : existing.date;
-              const nextDistance = distance || existing.distance;
-              const nextName =
-                (typeof r.name === 'string' && r.name.trim()) ||
-                (nextDistance !== existing.distance ? nextDistance : existing.name);
-              const nextGoalTime =
-                typeof r.goalTime === 'string' ? r.goalTime.trim() || undefined : existing.goalTime;
-              const nextNotes =
-                typeof r.notes === 'string' ? r.notes.trim() || undefined : existing.notes;
+            const remaining = params.races.filter((ex) => !seenIds.has(ex.id));
+            const exactMatch = remaining.find(
+              (ex) =>
+                ex.date === date &&
+                ex.name.trim().toLowerCase() === name.toLowerCase() &&
+                ex.distance.trim().toLowerCase() === distance.toLowerCase()
+            );
+            const dateDistMatches = remaining.filter(
+              (ex) =>
+                ex.date === date &&
+                ex.distance.trim().toLowerCase() === distance.toLowerCase()
+            );
+            const reconciled =
+              exactMatch ?? (dateDistMatches.length === 1 ? dateDistMatches[0] : undefined);
 
-              const changed =
-                nextName !== existing.name ||
-                nextDate !== existing.date ||
-                nextDistance !== existing.distance ||
-                nextGoalTime !== existing.goalTime ||
-                nextNotes !== existing.notes;
-
-              if (changed) {
-                const updated: RaceEvent = {
-                  ...existing,
-                  name: nextName,
-                  date: nextDate,
-                  distance: nextDistance,
-                  goalTime: nextGoalTime,
-                  notes: nextNotes,
-                };
-                racesUpdated.push({
-                  id: updated.id,
-                  name: updated.name,
-                  date: updated.date,
-                  distance: updated.distance,
-                  goalTime: updated.goalTime,
-                  notes: updated.notes,
-                  previousName: existing.name,
-                  previousDate: existing.date,
-                  previousDistance: existing.distance,
-                  previousGoalTime: existing.goalTime,
-                  previousNotes: existing.notes,
-                  changeSummary: buildRaceChangeSummary(existing, updated),
-                });
-              }
-            } else if (isValidIsoDate(date) && distance) {
-              const name = (typeof r.name === 'string' && r.name.trim()) || distance;
+            if (reconciled) {
+              recordMatchedRace(reconciled, r);
+            } else {
               const goalTime =
                 typeof r.goalTime === 'string' ? r.goalTime.trim() || undefined : undefined;
               const notes = typeof r.notes === 'string' ? r.notes.trim() || undefined : undefined;
@@ -1016,7 +1110,7 @@ Run these with Node only when you need deeper history:
       }
     }
 
-    // 3. Diff notes.json (auto-applied)
+    // 3. Diff notes.json (additions/updates auto-applied; removals staged; reconcile dropped ids)
     const notesPath = path.join(dir, 'notes.json');
     if (fs.existsSync(notesPath)) {
       try {
@@ -1024,7 +1118,9 @@ Run these with Node only when you need deeper history:
         if (Array.isArray(editedNotes)) {
           const existingById = new Map(params.memories.map((m) => [m.id, m]));
           const seenIds = new Set<string>();
+          const unmatchedNotes: Array<{ category: CoachMemoryCategory; content: string }> = [];
 
+          // Pass 1: match entries with an existing id
           for (const raw of editedNotes) {
             if (!raw || typeof raw !== 'object') continue;
             const n = raw as Partial<WorkspaceNoteEntry>;
@@ -1037,20 +1133,44 @@ Run these with Node only when you need deeper history:
               : 'general';
             const id = typeof n.id === 'string' ? n.id.trim() : '';
 
-            if (id && existingById.has(id)) {
+            if (id && existingById.has(id) && !seenIds.has(id)) {
               seenIds.add(id);
               const existing = existingById.get(id)!;
-              if (existing.content !== content || existing.category !== category) {
+              if (existing.content.trim() !== content || existing.category !== category) {
                 notesUpdated.push({ id, category, content });
               }
             } else {
-              notesAdded.push({ category, content });
+              unmatchedNotes.push({ category, content });
+            }
+          }
+
+          // Pass 2: reconcile entries whose id was dropped by normalized content
+          for (const entry of unmatchedNotes) {
+            const norm = entry.content.toLowerCase();
+            const reconciled = params.memories.find(
+              (ex) => !seenIds.has(ex.id) && ex.content.trim().toLowerCase() === norm
+            );
+            if (reconciled) {
+              seenIds.add(reconciled.id);
+              if (reconciled.category !== entry.category) {
+                notesUpdated.push({
+                  id: reconciled.id,
+                  category: entry.category,
+                  content: entry.content,
+                });
+              }
+            } else {
+              notesAdded.push(entry);
             }
           }
 
           for (const existing of params.memories) {
             if (!seenIds.has(existing.id)) {
-              noteIdsRemoved.push(existing.id);
+              notesRemoved.push({
+                id: existing.id,
+                content: existing.content,
+                category: existing.category,
+              });
             }
           }
         }
@@ -1066,7 +1186,7 @@ Run these with Node only when you need deeper history:
       racesRemoved,
       notesAdded,
       notesUpdated,
-      noteIdsRemoved,
+      notesRemoved,
     };
   };
 
@@ -1089,8 +1209,8 @@ export function createWeeklyReviewWorkspace(params: {
   readAnalysis: () => WeeklyReviewAnalysis;
 } {
   const dir = path.join(getWorkspacesRoot(), `review-${crypto.randomUUID()}`);
-  fs.mkdirSync(path.join(dir, 'context'), { recursive: true });
-  fs.mkdirSync(path.join(dir, 'output', 'workouts'), { recursive: true });
+  fs.mkdirSync(path.join(dir, 'context'), { recursive: true, mode: 0o700 });
+  fs.mkdirSync(path.join(dir, 'output', 'workouts'), { recursive: true, mode: 0o700 });
 
   fs.writeFileSync(path.join(dir, 'profile.json'), JSON.stringify(params.athlete, null, 2), 'utf8');
   fs.writeFileSync(
@@ -1135,12 +1255,12 @@ export function createWeeklyReviewWorkspace(params: {
     'utf8'
   );
 
-  // Pre-seed output templates
+  // Pre-seed output templates (leave required fields unset so validation catches unfilled output)
   const reviewTemplate = {
     headline: '',
     executiveSummary: '',
-    readinessScore: 75,
-    loadStatus: 'optimal',
+    readinessScore: null as number | null,
+    loadStatus: '',
     weeklyVolumeAssessment: '',
     intensityDistribution: '',
     highlights: [],
@@ -1292,9 +1412,40 @@ Units: ${params.athlete.units} (use ${params.athlete.units} in text/paces; keep 
 
     const headline = (reviewRaw.headline ?? '').trim();
     const executiveSummary = (reviewRaw.executiveSummary ?? '').trim();
+    const weeklyVolumeAssessment = (reviewRaw.weeklyVolumeAssessment ?? '').trim();
+    const intensityDistribution = (reviewRaw.intensityDistribution ?? '').trim();
+    const nextWeekFocus = (reviewRaw.nextWeekFocus ?? '').trim();
+    const coachSignoff = (reviewRaw.coachSignoff ?? '').trim();
     if (!headline || !executiveSummary) {
       throw new Error('Coach output/review.json is missing required review summary fields.');
     }
+    if (!weeklyVolumeAssessment || !intensityDistribution || !nextWeekFocus || !coachSignoff) {
+      throw new Error(
+        'Coach output/review.json is missing required coaching narrative fields (volume, intensity, focus, or signoff).'
+      );
+    }
+
+    if (
+      typeof reviewRaw.readinessScore !== 'number' ||
+      !Number.isFinite(reviewRaw.readinessScore) ||
+      reviewRaw.readinessScore < 0 ||
+      reviewRaw.readinessScore > 100
+    ) {
+      throw new Error(
+        'Coach output/review.json has a missing or invalid readinessScore (expected integer 0..100).'
+      );
+    }
+    const readinessScore = Math.max(0, Math.min(100, Math.round(reviewRaw.readinessScore)));
+
+    if (
+      typeof reviewRaw.loadStatus !== 'string' ||
+      !VALID_LOAD_STATUSES.includes(reviewRaw.loadStatus as LoadStatus)
+    ) {
+      throw new Error(
+        `Coach output/review.json has a missing or invalid loadStatus ("${String(reviewRaw.loadStatus ?? '')}").`
+      );
+    }
+    const loadStatus = reviewRaw.loadStatus as LoadStatus;
 
     const computedRunMinutes = plan
       .filter((p) => !['rest', 'cross', 'strength'].includes(p.workoutType))
@@ -1302,19 +1453,13 @@ Units: ${params.athlete.units} (use ${params.athlete.units} in text/paces; keep 
     const computedDistKm =
       Math.round(plan.reduce((acc, p) => acc + p.targetDistanceKm, 0) * 10) / 10;
 
-    const loadStatus: LoadStatus = VALID_LOAD_STATUSES.includes(
-      reviewRaw.loadStatus as LoadStatus
-    )
-      ? (reviewRaw.loadStatus as LoadStatus)
-      : 'optimal';
-
     return {
       headline,
       executiveSummary,
-      readinessScore: Math.max(0, Math.min(100, Math.round(Number(reviewRaw.readinessScore) || 75))),
+      readinessScore,
       loadStatus,
-      weeklyVolumeAssessment: (reviewRaw.weeklyVolumeAssessment ?? '').trim(),
-      intensityDistribution: (reviewRaw.intensityDistribution ?? '').trim(),
+      weeklyVolumeAssessment,
+      intensityDistribution,
       highlights: Array.isArray(reviewRaw.highlights)
         ? reviewRaw.highlights.map(String).filter(Boolean)
         : [],
@@ -1324,14 +1469,14 @@ Units: ${params.athlete.units} (use ${params.athlete.units} in text/paces; keep 
       recoveryRecommendations: Array.isArray(reviewRaw.recoveryRecommendations)
         ? reviewRaw.recoveryRecommendations.map(String).filter(Boolean)
         : [],
-      nextWeekFocus: (reviewRaw.nextWeekFocus ?? '').trim(),
+      nextWeekFocus,
       nextWeekTargetMinutes: computedRunMinutes,
       nextWeekTargetDistanceKm:
         typeof reviewRaw.nextWeekTargetDistanceKm === 'number' &&
         reviewRaw.nextWeekTargetDistanceKm > 0
           ? Math.round(reviewRaw.nextWeekTargetDistanceKm * 10) / 10
           : computedDistKm,
-      coachSignoff: (reviewRaw.coachSignoff ?? '').trim(),
+      coachSignoff,
       plan,
     };
   };

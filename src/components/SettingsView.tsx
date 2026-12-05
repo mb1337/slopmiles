@@ -6,15 +6,19 @@ import {
   Database,
   Dumbbell,
   ExternalLink,
+  LogOut,
   Plug,
   RefreshCw,
+  ShieldCheck,
   Terminal,
+  Trash2,
   Unlink,
 } from 'lucide-react';
 import type {
   AiProviderMode,
   AppSettings,
   AthleteProfile,
+  AuthSessionSummary,
   DataSourceMode,
   ScheduleConfig,
   SchedulerStatus,
@@ -31,11 +35,13 @@ interface SettingsViewProps {
   settings: AppSettings;
   scheduler: SchedulerStatus | null;
   isGenerating: boolean;
+  authRequired: boolean;
   activeTab: SettingsTab;
   onTabChange: (next: SettingsTab) => void;
   onUpdated: (next: AppSettings) => void;
   onSaveSchedule: (schedule: ScheduleConfig) => Promise<void>;
   onRunNow: () => void;
+  onLogout: () => Promise<void>;
 }
 
 type ProfileSaveStatus = 'idle' | 'saving' | 'saved' | 'error';
@@ -46,11 +52,13 @@ export function SettingsView({
   settings,
   scheduler,
   isGenerating,
+  authRequired,
   activeTab,
   onTabChange,
   onUpdated,
   onSaveSchedule,
   onRunNow,
+  onLogout,
 }: SettingsViewProps) {
 
   const [aiProvider, setAiProvider] = useState<AiProviderMode>(settings.aiProvider);
@@ -69,6 +77,10 @@ export function SettingsView({
   const [toast, setToast] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [copiedAuthUrl, setCopiedAuthUrl] = useState(false);
   const [testingStrava, setTestingStrava] = useState(false);
+  const [sessions, setSessions] = useState<AuthSessionSummary[]>([]);
+  const [loadingSessions, setLoadingSessions] = useState(false);
+  const [revokingSessionId, setRevokingSessionId] = useState<string | null>(null);
+  const [revokingOthers, setRevokingOthers] = useState(false);
   const [stravaTestResult, setStravaTestResult] = useState<{
     ok: boolean;
     athleteName?: string;
@@ -122,6 +134,59 @@ export function SettingsView({
   useEffect(() => {
     setDataSource(settings.dataSource);
   }, [settings.dataSource]);
+
+  useEffect(() => {
+    if (!authRequired || activeTab !== 'general') return;
+    let active = true;
+    setLoadingSessions(true);
+    api
+      .getAuthSessions()
+      .then((res) => {
+        if (active) setSessions(res.sessions);
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        if (active) setLoadingSessions(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [authRequired, activeTab]);
+
+  const handleRevokeSession = async (id: string, isCurrent?: boolean) => {
+    setRevokingSessionId(id);
+    try {
+      const res = await api.revokeAuthSession(id);
+      if (isCurrent) {
+        await onLogout();
+        return;
+      }
+      setSessions(res.sessions);
+      showToast('ok', 'Session revoked.');
+    } catch (err) {
+      showToast('err', err instanceof Error ? err.message : String(err));
+    } finally {
+      setRevokingSessionId(null);
+    }
+  };
+
+  const handleRevokeOtherSessions = async () => {
+    setRevokingOthers(true);
+    try {
+      const res = await api.revokeOtherAuthSessions();
+      setSessions(res.sessions);
+      showToast(
+        'ok',
+        res.revoked > 0
+          ? `Signed out ${res.revoked} other ${res.revoked === 1 ? 'device' : 'devices'}.`
+          : 'No other devices were signed in.'
+      );
+    } catch (err) {
+      showToast('err', err instanceof Error ? err.message : String(err));
+    } finally {
+      setRevokingOthers(false);
+    }
+  };
 
   useEffect(() => {
     const incomingJson = JSON.stringify(settings.athlete);
@@ -749,6 +814,88 @@ export function SettingsView({
               </div>
             </div>
           </section>
+
+          {authRequired && (
+            <section className="slop-surface rounded-3xl p-5 sm:p-6">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-2">
+                  <ShieldCheck className="h-5 w-5 text-slop-accent" />
+                  <h2 className="font-display text-lg font-bold text-[#1F1D1A]">
+                    Access &amp; Signed-In Devices
+                  </h2>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  {sessions.filter((s) => !s.current).length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => void handleRevokeOtherSessions()}
+                      disabled={revokingOthers}
+                      className="slop-btn rounded-2xl bg-[#FAF7F0] px-3 py-1.5 text-xs font-bold text-stone-700 ring-1 ring-black/[0.08] transition hover:bg-[#F1ECE2] disabled:opacity-50"
+                    >
+                      {revokingOthers ? 'Signing out...' : 'Sign Out Other Devices'}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => void onLogout()}
+                    className="slop-btn inline-flex items-center gap-1.5 rounded-2xl bg-rose-50 px-3.5 py-1.5 text-xs font-bold text-rose-800 transition hover:bg-rose-100"
+                  >
+                    <LogOut className="h-3.5 w-3.5" />
+                    Sign Out
+                  </button>
+                </div>
+              </div>
+
+              <p className="mt-2 text-xs text-stone-500">
+                To sign in another browser or phone, run{' '}
+                <code className="rounded bg-black/[0.05] px-1.5 py-0.5 font-mono text-[11px] font-semibold text-[#1F1D1A]">
+                  npm run auth:link
+                </code>{' '}
+                on your SlopMiles host and open the one-time link.
+              </p>
+
+              <div className="mt-4 space-y-2">
+                {loadingSessions ? (
+                  <div className="text-xs font-medium text-stone-400">Loading sessions...</div>
+                ) : sessions.length === 0 ? (
+                  <div className="text-xs text-stone-500">No active sessions found.</div>
+                ) : (
+                  sessions.map((s) => (
+                    <div
+                      key={s.id}
+                      className="flex items-center justify-between gap-3 rounded-2xl bg-[#FAF7F0] px-3.5 py-2.5 text-xs"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-2 font-bold text-[#1F1D1A]">
+                          <span className="truncate">{s.label}</span>
+                          {s.current && (
+                            <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800">
+                              This device
+                            </span>
+                          )}
+                        </div>
+                        <div className="font-mono-num mt-0.5 text-[11px] text-stone-500">
+                          Signed in {formatShortDate(s.createdAt)} · Last active{' '}
+                          {formatShortDate(s.lastSeenAt)} · Expires {formatShortDate(s.expiresAt)}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => void handleRevokeSession(s.id, s.current)}
+                        disabled={revokingSessionId === s.id}
+                        title={s.current ? 'Sign out this device' : 'Revoke session'}
+                        className="inline-flex shrink-0 items-center gap-1 rounded-xl bg-white px-2.5 py-1.5 text-[11px] font-bold text-stone-600 shadow-2xs transition hover:bg-rose-50 hover:text-rose-700 disabled:opacity-50"
+                      >
+                        <Trash2 className="h-3 w-3" />
+                        {s.current ? 'Sign out' : 'Revoke'}
+                      </button>
+                    </div>
+                  ))
+                )}
+              </div>
+            </section>
+          )}
         </div>
       )}
 

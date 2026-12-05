@@ -3,6 +3,8 @@ import type {
   AiProviderMode,
   AppSettings,
   AthleteProfile,
+  AuthSessionSummary,
+  AuthStatusResponse,
   CoachChatMessage,
   CoachChatSession,
   CoachMemory,
@@ -16,19 +18,61 @@ import type {
   WeeklyReportRecord,
 } from '../../shared/types';
 
+let onAuthRequiredCallback: (() => void) | null = null;
+
+export function setOnAuthRequired(cb: (() => void) | null): void {
+  onAuthRequiredCallback = cb;
+}
+
+export class AuthRequiredError extends Error {
+  constructor(message = 'Authentication required') {
+    super(message);
+    this.name = 'AuthRequiredError';
+  }
+}
+
 async function apiRequest<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, {
+    credentials: 'same-origin',
     headers: { 'Content-Type': 'application/json', ...(init?.headers ?? {}) },
     ...init,
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
+    if (res.status === 401 && data.code === 'AUTH_REQUIRED') {
+      onAuthRequiredCallback?.();
+      throw new AuthRequiredError(data.error || 'Authentication required');
+    }
     throw new Error(data.error || `Request failed (${res.status})`);
   }
   return data as T;
 }
 
 export const api = {
+  getAuthStatus: () => apiRequest<AuthStatusResponse>('/api/auth/status'),
+
+  redeemAuthCode: (code: string) =>
+    apiRequest<{ ok: boolean; session: AuthSessionSummary | null }>('/api/auth/redeem', {
+      method: 'POST',
+      body: JSON.stringify({ code }),
+    }),
+
+  logout: () => apiRequest<{ ok: boolean }>('/api/auth/logout', { method: 'POST' }),
+
+  getAuthSessions: () => apiRequest<{ sessions: AuthSessionSummary[] }>('/api/auth/sessions'),
+
+  revokeAuthSession: (id: string) =>
+    apiRequest<{ ok: boolean; sessions: AuthSessionSummary[] }>(
+      `/api/auth/sessions/${encodeURIComponent(id)}`,
+      { method: 'DELETE' }
+    ),
+
+  revokeOtherAuthSessions: () =>
+    apiRequest<{ ok: boolean; revoked: number; sessions: AuthSessionSummary[] }>(
+      '/api/auth/sessions/revoke-others',
+      { method: 'POST' }
+    ),
+
   getSettings: () => apiRequest<AppSettings>('/api/settings'),
 
   updateSettings: (
@@ -149,21 +193,6 @@ export const api = {
       races: RaceEvent[];
     }>(`/api/coach/chat${sessionId ? `?sessionId=${encodeURIComponent(sessionId)}` : ''}`),
 
-  createCoachSession: (title?: string) =>
-    apiRequest<{ session: CoachChatSession; sessions: CoachChatSession[] }>('/api/coach/sessions', {
-      method: 'POST',
-      body: JSON.stringify(title ? { title } : {}),
-    }),
-
-  renameCoachSession: (id: string, title: string) =>
-    apiRequest<{ session: CoachChatSession; sessions: CoachChatSession[] }>(
-      `/api/coach/sessions/${encodeURIComponent(id)}`,
-      {
-        method: 'PATCH',
-        body: JSON.stringify({ title }),
-      }
-    ),
-
   deleteCoachSession: (id: string) =>
     apiRequest<{ ok: boolean; sessions: CoachChatSession[] }>(
       `/api/coach/sessions/${encodeURIComponent(id)}`,
@@ -194,6 +223,7 @@ export const api = {
       message: CoachChatMessage;
       updatedReport: WeeklyReportRecord | null;
       races: RaceEvent[];
+      memories: CoachMemory[];
     }>(`/api/coach/chat/messages/${encodeURIComponent(messageId)}/apply`, {
       method: 'POST',
     }),
@@ -204,12 +234,6 @@ export const api = {
       {
         method: 'POST',
       }
-    ),
-
-  clearCoachChat: (sessionId?: string) =>
-    apiRequest<{ ok: boolean; sessions: CoachChatSession[] }>(
-      `/api/coach/chat${sessionId ? `?sessionId=${encodeURIComponent(sessionId)}` : ''}`,
-      { method: 'DELETE' }
     ),
 
   getCoachMemories: () => apiRequest<{ memories: CoachMemory[] }>('/api/coach/memories'),

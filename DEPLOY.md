@@ -80,7 +80,25 @@ docker compose exec slopmiles agy models
 
 ---
 
-## 6. Access on Your Local Network & Restrict Firewall
+## 6. Sign In with a One-Time Magic Link
+
+SlopMiles requires authentication by default. Generate a single-use login link from the server terminal:
+
+```bash
+docker compose exec slopmiles npm run auth:link
+```
+
+Or pass your server's LAN URL (or set `APP_URL=http://YOUR_UBUNTU_IP:3001` in `.env`) so the printed link is directly clickable:
+
+```bash
+docker compose exec slopmiles npm run auth:link -- --url http://YOUR_UBUNTU_IP:3001
+```
+
+Open the link on your laptop or phone to sign in automatically (sessions stay signed in for 90 days and can be viewed or revoked in **Settings → General**, or via `--list-sessions` / `--revoke-all`).
+
+---
+
+## 7. Access on Your Local Network & Restrict Firewall
 
 Open **SlopMiles** from any laptop or phone on your LAN:
 

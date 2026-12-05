@@ -34,16 +34,29 @@ export type WorkspacePromptOutcome =
       unavailableError: string;
     };
 
-export async function runWorkspaceCoachPrompt(
-  request: WorkspacePromptRequest
-): Promise<WorkspacePromptOutcome> {
+export type WorkspaceCoachAvailability =
+  | {
+      available: true;
+      generatorMode: AiProviderMode;
+      model: string;
+      modelUsed: string;
+      agyCliPath: string;
+    }
+  | {
+      available: false;
+      previewModelLabel: string;
+      unavailableError: string;
+    };
+
+export function checkWorkspaceCoachAvailability(
+  task: CoachTaskKind
+): WorkspaceCoachAvailability {
   const provider = getAiProvider();
 
   switch (provider) {
     case 'antigravity_cli': {
       const agyCliPath = getAgyCliPath();
-      const model =
-        request.task === 'coach_chat' ? getAgyChatModel() : getAgyModel();
+      const model = task === 'coach_chat' ? getAgyChatModel() : getAgyModel();
 
       if (!isAgyCliInstalled(agyCliPath)) {
         return {
@@ -53,21 +66,38 @@ export async function runWorkspaceCoachPrompt(
         };
       }
 
-      const { response } = await runAgyWorkspacePrompt({
-        cwd: request.cwd,
-        prompt: request.prompt,
-        model,
-        agyCliPath,
-        timeoutMs: request.timeoutMs,
-        logLabel: request.logLabel,
-      });
-
       return {
         available: true,
-        response,
         generatorMode: 'antigravity_cli',
+        model,
         modelUsed: getModelDisplayLabel(model),
+        agyCliPath,
       };
     }
   }
+}
+
+export async function runWorkspaceCoachPrompt(
+  request: WorkspacePromptRequest
+): Promise<WorkspacePromptOutcome> {
+  const availability = checkWorkspaceCoachAvailability(request.task);
+  if (!availability.available) {
+    return availability;
+  }
+
+  const { response } = await runAgyWorkspacePrompt({
+    cwd: request.cwd,
+    prompt: request.prompt,
+    model: availability.model,
+    agyCliPath: availability.agyCliPath,
+    timeoutMs: request.timeoutMs,
+    logLabel: request.logLabel,
+  });
+
+  return {
+    available: true,
+    response,
+    generatorMode: availability.generatorMode,
+    modelUsed: availability.modelUsed,
+  };
 }

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { RefreshCw, X } from 'lucide-react';
+import { LogOut, RefreshCw, X } from 'lucide-react';
 import type {
   AppSettings,
   LiveRunsSyncState,
@@ -9,7 +9,7 @@ import type {
   ThemeColorId,
   WeeklyReportRecord,
 } from '../shared/types';
-import { api } from './lib/api';
+import { api, AuthRequiredError, setOnAuthRequired } from './lib/api';
 import {
   formatShortDate,
   formatTimeAgo,
@@ -27,6 +27,7 @@ import {
 import { CoachChatView } from './components/CoachChatView';
 import { DashboardView } from './components/DashboardView';
 import { HistoryView } from './components/HistoryView';
+import { LoginView } from './components/LoginView';
 import { RacesView } from './components/RacesView';
 import { SettingsView, type SettingsTab } from './components/SettingsView';
 import { WeeklyReviewLoadingBanner } from './components/WeeklyReviewLoadingBanner';
@@ -121,6 +122,11 @@ export default function App() {
   );
   const tab = route.tab;
   const settingsTab = route.settingsTab;
+  const [authState, setAuthState] = useState<'checking' | 'authenticated' | 'unauthenticated'>(
+    'checking'
+  );
+  const [authRequired, setAuthRequired] = useState(true);
+  const [authError, setAuthError] = useState<string | null>(null);
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [reports, setReports] = useState<WeeklyReportRecord[]>([]);
   const [races, setRaces] = useState<RaceEvent[]>([]);
@@ -141,6 +147,7 @@ export default function App() {
       const state = await api.getLiveRuns(force);
       setLiveSync(state);
     } catch (err) {
+      if (err instanceof AuthRequiredError) return;
       setSyncError(err instanceof Error ? err.message : String(err));
     } finally {
       setIsSyncingRuns(false);
@@ -148,6 +155,7 @@ export default function App() {
   }, []);
 
   const loadAll = useCallback(async () => {
+    setLoading(true);
     try {
       const [s, r, sched, racesRes] = await Promise.all([
         api.getSettings(),
@@ -162,25 +170,93 @@ export default function App() {
       setRaces(racesRes.races);
       setActiveReportId((prev) => prev ?? r.reports[0]?.id ?? null);
     } catch (err) {
+      if (err instanceof AuthRequiredError) return;
       setErrorBanner(err instanceof Error ? err.message : String(err));
     } finally {
       setLoading(false);
     }
   }, []);
 
+  const clearAuthenticatedState = useCallback(() => {
+    setSettings(null);
+    setReports([]);
+    setRaces([]);
+    setActiveReportId(null);
+    setScheduler(null);
+    setLiveSync(null);
+    setErrorBanner(null);
+    setInfoBanner(null);
+    setLoading(false);
+  }, []);
+
   useEffect(() => {
-    void loadAll();
+    setOnAuthRequired(() => {
+      clearAuthenticatedState();
+      setAuthState('unauthenticated');
+    });
+    return () => setOnAuthRequired(null);
+  }, [clearAuthenticatedState]);
+
+  useEffect(() => {
     const params = new URLSearchParams(window.location.search);
-    const stravaStatus = params.get('strava');
-    if (stravaStatus === 'connected') {
-      setInfoBanner('Strava connected! Syncing your latest runs...');
-      window.history.replaceState({}, '', '/');
-      void syncLiveRuns(true);
-    } else if (stravaStatus === 'error') {
-      setErrorBanner(`Strava OAuth error: ${params.get('reason') || 'unknown error'}`);
-      window.history.replaceState({}, '', '/');
+    const authErrParam = params.get('auth_error');
+    if (authErrParam) {
+      const msg =
+        authErrParam === 'rate_limited'
+          ? 'Too many login attempts. Please wait a few minutes and try again.'
+          : authErrParam === 'missing_code'
+            ? 'Login link is missing its one-time code.'
+            : 'That login link is invalid, expired, or has already been used. Generate a new one from the CLI.';
+      setAuthError(msg);
+      window.history.replaceState({}, '', window.location.pathname);
     }
+
+    let active = true;
+    api
+      .getAuthStatus()
+      .then((status) => {
+        if (!active) return;
+        setAuthRequired(status.authRequired);
+        if (!status.authenticated) {
+          setAuthState('unauthenticated');
+          setLoading(false);
+          return;
+        }
+        setAuthState('authenticated');
+        void loadAll();
+
+        const stravaStatus = params.get('strava');
+        if (stravaStatus === 'connected') {
+          setInfoBanner('Strava connected! Syncing your latest runs...');
+          window.history.replaceState({}, '', '/');
+          void syncLiveRuns(true);
+        } else if (stravaStatus === 'error') {
+          setErrorBanner(`Strava OAuth error: ${params.get('reason') || 'unknown error'}`);
+          window.history.replaceState({}, '', '/');
+        }
+      })
+      .catch((err) => {
+        if (!active) return;
+        setAuthError(err instanceof Error ? err.message : String(err));
+        setAuthState('unauthenticated');
+        setLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
   }, [loadAll, syncLiveRuns]);
+
+  const handleLogout = useCallback(async () => {
+    try {
+      await api.logout();
+    } catch {
+      // ignore error and clear local state anyway
+    }
+    clearAuthenticatedState();
+    setAuthError(null);
+    setAuthState('unauthenticated');
+  }, [clearAuthenticatedState]);
 
   useEffect(() => {
     const handlePopState = () => {
@@ -192,10 +268,10 @@ export default function App() {
 
   // Auto-pull latest Strava data when navigating to Dashboard if >15 min stale
   useEffect(() => {
-    if (tab === 'dashboard' && !loading) {
+    if (authState === 'authenticated' && tab === 'dashboard' && !loading) {
       void syncLiveRuns(false);
     }
-  }, [tab, loading, syncLiveRuns]);
+  }, [authState, tab, loading, syncLiveRuns]);
 
   const activeReport = useMemo(() => {
     if (reports.length === 0) return null;
@@ -340,6 +416,28 @@ export default function App() {
 
   const isCoachFullScreen = tab === 'coach' && !loading && Boolean(settings);
 
+  if (authState === 'checking') {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-slop-canvas text-sm font-semibold text-stone-500">
+        <RefreshCw className="mr-2 h-4 w-4 animate-spin text-slop-accent" />
+        Loading SlopMiles...
+      </div>
+    );
+  }
+
+  if (authState === 'unauthenticated') {
+    return (
+      <LoginView
+        initialError={authError}
+        onAuthenticated={() => {
+          setAuthError(null);
+          setAuthState('authenticated');
+          void loadAll();
+        }}
+      />
+    );
+  }
+
   return (
     <div className="min-h-screen bg-slop-canvas text-[#1F1D1A]">
       <div className="flex min-h-screen w-full flex-col lg:flex-row">
@@ -426,6 +524,17 @@ export default function App() {
                 Sync
               </span>
             </button>
+
+            {authRequired && (
+              <button
+                type="button"
+                onClick={() => void handleLogout()}
+                className="flex w-full items-center justify-center gap-1.5 rounded-2xl px-3 py-2 text-xs font-semibold text-stone-500 transition hover:bg-black/[0.04] hover:text-[#1F1D1A]"
+              >
+                <LogOut className="h-3.5 w-3.5" />
+                Sign out
+              </button>
+            )}
           </div>
         </aside>
 
@@ -564,11 +673,13 @@ export default function App() {
                   settings={settings}
                   scheduler={scheduler}
                   isGenerating={isGenerating}
+                  authRequired={authRequired}
                   activeTab={settingsTab}
                   onTabChange={switchSettingsTab}
                   onUpdated={(next) => setSettings(next)}
                   onSaveSchedule={handleSaveSchedule}
                   onRunNow={handleGenerateReview}
+                  onLogout={handleLogout}
                 />
               )}
             </>

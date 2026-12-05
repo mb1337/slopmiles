@@ -29,7 +29,13 @@ cp .env.example .env
 npm run dev
 ```
 
-Open `http://localhost:5173`.
+Generate a one-time magic login link in another terminal:
+
+```bash
+npm run auth:link
+```
+
+Open the printed login URL (or open `http://localhost:5173` and paste the manual code). Useful CLI flags: `--url <base-url>`, `--ttl <minutes>`, `--label "My iPhone"`, `--list-sessions`, `--revoke-all`. Set `AUTH_DISABLED=true` in `.env` if you want to skip login during local development.
 
 - **AI Coach**: Uses your local Antigravity CLI (`agy`) signed into your Google AI Pro plan. Pick your review and chat models directly in **Chat** and **Settings → Auto-Review**, or configure the `agy` path in **Settings → Strava & AI**.
 - **Strava API Setup**:

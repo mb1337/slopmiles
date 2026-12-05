@@ -12,7 +12,7 @@ import type {
   WorkoutType,
 } from '../../shared/types.js';
 import { getScheduleConfig } from '../db.js';
-import { runWorkspaceCoachPrompt } from './aiProvider.js';
+import { checkWorkspaceCoachAvailability, runWorkspaceCoachPrompt } from './aiProvider.js';
 import { createWeeklyReviewWorkspace } from './coachWorkspace.js';
 
 function formatDist(meters: number, units: 'mi' | 'km'): string {
@@ -353,6 +353,24 @@ export async function generateWeeklyCoachingReview(
   const todayIso = getLocalDateIso(new Date(), schedule.timezone);
   const nextSevenDays = getAlignedPlanWeekDates(schedule.dayOfWeek, schedule.timezone);
   const memories = options?.memories ?? [];
+
+  const availability = checkWorkspaceCoachAvailability('weekly_review');
+  if (!availability.available) {
+    if (options?.allowDemoFallback) {
+      return {
+        analysis: buildDeterministicPreviewAnalysis(
+          runs,
+          athlete,
+          nextSevenDays,
+          lookbackDays,
+          isInitialReview
+        ),
+        generatorMode: 'demo_fallback',
+        modelUsed: availability.previewModelLabel,
+      };
+    }
+    throw new Error(availability.unavailableError);
+  }
 
   const workspace = createWeeklyReviewWorkspace({
     todayIso,
