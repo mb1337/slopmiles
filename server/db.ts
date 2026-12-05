@@ -9,6 +9,7 @@ import type {
   CoachMemory,
   CoachMemoryCategory,
   DataSourceMode,
+  GeneratorMode,
   LiveRunsSyncState,
   RaceEvent,
   ScheduleConfig,
@@ -116,7 +117,6 @@ export interface StravaTokenRecord {
 }
 
 export interface StoredSecrets {
-  geminiApiKey?: string;
   stravaClientId?: string;
   stravaClientSecret?: string;
 }
@@ -174,9 +174,6 @@ export function getSecrets(): StoredSecrets {
 export function saveSecrets(patch: Partial<StoredSecrets>): void {
   const current = getSecrets();
   const next: StoredSecrets = { ...current };
-  if (patch.geminiApiKey !== undefined) {
-    next.geminiApiKey = patch.geminiApiKey.trim() || undefined;
-  }
   if (patch.stravaClientId !== undefined) {
     next.stravaClientId = patch.stravaClientId.trim() || undefined;
   }
@@ -184,13 +181,6 @@ export function saveSecrets(patch: Partial<StoredSecrets>): void {
     next.stravaClientSecret = patch.stravaClientSecret.trim() || undefined;
   }
   setKv('secrets', next);
-}
-
-export function getEffectiveGeminiKey(): { key: string | null; source: 'env' | 'db' | 'none' } {
-  const secrets = getSecrets();
-  if (secrets.geminiApiKey) return { key: secrets.geminiApiKey, source: 'db' };
-  if (process.env.GEMINI_API_KEY) return { key: process.env.GEMINI_API_KEY, source: 'env' };
-  return { key: null, source: 'none' };
 }
 
 export function getEffectiveStravaClient(): { clientId: string | null; clientSecret: string | null } {
@@ -300,10 +290,14 @@ export function saveThemeColor(theme: ThemeColorId): void {
   setKv('theme_color', theme);
 }
 
+export const SUPPORTED_AI_PROVIDERS: readonly AiProviderMode[] = ['antigravity_cli'];
+
 export function getAiProvider(): AiProviderMode {
-  const stored = getKv<AiProviderMode>('ai_provider');
-  if (stored) return stored;
-  return isAgyCliInstalled() ? 'antigravity_cli' : 'gemini_api';
+  const stored = getKv<string>('ai_provider');
+  if (stored && (SUPPORTED_AI_PROVIDERS as readonly string[]).includes(stored)) {
+    return stored as AiProviderMode;
+  }
+  return 'antigravity_cli';
 }
 
 export function saveAiProvider(mode: AiProviderMode): void {
@@ -344,27 +338,7 @@ export function saveAgyCliPath(cliPath: string): void {
   setKv('agy_cli_path', cliPath.trim());
 }
 
-export function getGeminiModel(): string {
-  return getKv<string>('gemini_model') || process.env.GEMINI_MODEL || 'gemini-2.5-flash';
-}
-
-export function saveGeminiModel(model: string): void {
-  if (getKv<string>('gemini_chat_model') === null) {
-    setKv('gemini_chat_model', getGeminiModel());
-  }
-  setKv('gemini_model', model);
-}
-
-export function getGeminiChatModel(): string {
-  return getKv<string>('gemini_chat_model') || process.env.GEMINI_CHAT_MODEL || getGeminiModel();
-}
-
-export function saveGeminiChatModel(model: string): void {
-  setKv('gemini_chat_model', model);
-}
-
 export function getAppSettings(): AppSettings {
-  const gemini = getEffectiveGeminiKey();
   const stravaClient = getEffectiveStravaClient();
   const stravaTokens = getStravaTokens();
   const agyCliPath = getAgyCliPath();
@@ -377,10 +351,6 @@ export function getAppSettings(): AppSettings {
     agyChatModel: getAgyChatModel(),
     agyCliPath,
     agyCliAvailable: isAgyCliInstalled(agyCliPath),
-    geminiModel: getGeminiModel(),
-    geminiChatModel: getGeminiChatModel(),
-    hasGeminiKey: Boolean(gemini.key),
-    geminiKeySource: gemini.source,
     stravaConnected: Boolean(stravaTokens?.refreshToken),
     stravaAthleteName: stravaTokens?.athleteName ?? null,
     stravaClientIdConfigured: Boolean(stravaClient.clientId && stravaClient.clientSecret),
@@ -398,7 +368,7 @@ interface ReportRow {
   plan_start_date: string;
   plan_end_date: string;
   data_source: DataSourceMode;
-  generator_mode: 'antigravity_cli' | 'gemini' | 'demo_fallback';
+  generator_mode: GeneratorMode;
   model_used: string;
   trigger_type: 'manual' | 'scheduled' | 'webhook';
   runs_count: number;
@@ -683,7 +653,7 @@ interface CoachChatMessageRow {
   content: string;
   created_at: string;
   model_used: string | null;
-  generator_mode: 'antigravity_cli' | 'gemini' | 'demo_fallback' | null;
+  generator_mode: GeneratorMode | null;
   report_id: string | null;
   actions_json: string | null;
 }

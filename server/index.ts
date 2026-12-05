@@ -36,14 +36,13 @@ import {
   saveAthleteProfile,
   saveCoachMemory,
   saveDataSource,
-  saveGeminiChatModel,
-  saveGeminiModel,
   saveLiveRunsCache,
   saveRace,
   saveScheduleConfig,
   saveSecrets,
   saveStravaTokens,
   saveThemeColor,
+  SUPPORTED_AI_PROVIDERS,
   updateWorkoutCompletion,
 } from './db.js';
 import { normalizeStrengthAddon } from '../shared/workoutUtils.js';
@@ -100,7 +99,10 @@ app.put('/api/settings', (req, res) => {
       }
       saveDataSource(body.dataSource as DataSourceMode);
     }
-    if (body.aiProvider && ['antigravity_cli', 'gemini_api'].includes(body.aiProvider)) {
+    if (
+      typeof body.aiProvider === 'string' &&
+      (SUPPORTED_AI_PROVIDERS as readonly string[]).includes(body.aiProvider)
+    ) {
       saveAiProvider(body.aiProvider as AiProviderMode);
     }
     if (
@@ -117,12 +119,6 @@ app.put('/api/settings', (req, res) => {
     }
     if (typeof body.agyCliPath === 'string' && body.agyCliPath.trim()) {
       saveAgyCliPath(body.agyCliPath.trim());
-    }
-    if (typeof body.geminiModel === 'string' && body.geminiModel.trim()) {
-      saveGeminiModel(body.geminiModel.trim());
-    }
-    if (typeof body.geminiChatModel === 'string' && body.geminiChatModel.trim()) {
-      saveGeminiChatModel(body.geminiChatModel.trim());
     }
     if (body.athlete && typeof body.athlete === 'object') {
       saveAthleteProfile(body.athlete);

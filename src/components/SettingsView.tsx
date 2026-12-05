@@ -6,7 +6,6 @@ import {
   Database,
   Dumbbell,
   ExternalLink,
-  KeyRound,
   Plug,
   RefreshCw,
   Terminal,
@@ -59,7 +58,6 @@ export function SettingsView({
   const [modelsLive, setModelsLive] = useState<boolean | null>(null);
 
   const [dataSource, setDataSource] = useState<DataSourceMode>(settings.dataSource);
-  const [geminiApiKey, setGeminiApiKey] = useState('');
   const [stravaClientId, setStravaClientId] = useState('');
   const [stravaClientSecret, setStravaClientSecret] = useState('');
   const [stravaRefreshToken, setStravaRefreshToken] = useState('');
@@ -376,26 +374,6 @@ export function SettingsView({
     }
   };
 
-  const handleSaveGeminiKey = async () => {
-    const trimmed = geminiApiKey.trim();
-    if (!trimmed) return;
-    setSaving(true);
-    try {
-      const res = await api.updateSettings({
-        aiProvider: 'gemini_api',
-        secrets: { geminiApiKey: trimmed },
-      });
-      onUpdated(res.settings);
-      setAiProvider('gemini_api');
-      setGeminiApiKey('');
-      showToast('ok', 'Gemini API key saved.');
-    } catch (err) {
-      showToast('err', err instanceof Error ? err.message : String(err));
-    } finally {
-      setSaving(false);
-    }
-  };
-
   const handleConnectStrava = async () => {
     try {
       await saveTypedStravaCredentialsIfAny();
@@ -646,16 +624,16 @@ export function SettingsView({
 
               <div className="min-w-0 sm:col-span-2 lg:col-span-3">
                 <label className="block text-xs font-bold text-stone-600">
-                  Coaching Philosophy
+                  Coaching Style &amp; Philosophy
                 </label>
                 <textarea
-                  rows={2}
+                  rows={3}
                   value={athlete.coachingPhilosophy}
                   onChange={(e) =>
                     updateAthlete({ coachingPhilosophy: e.target.value }, 'debounced')
                   }
                   onBlur={() => void flushAthleteSave()}
-                  placeholder="Polarized 80/20, aerobic base first..."
+                  placeholder="Describe your training methodology and preferred coaching tone (e.g. polarized 80/20, time-on-feet progression, direct and data-focused)..."
                   className="slop-input mt-1 w-full rounded-2xl px-3 py-2 text-sm"
                 />
               </div>
@@ -797,30 +775,17 @@ export function SettingsView({
               <h2 className="font-display text-lg font-bold text-[#1F1D1A]">AI Provider</h2>
               <span
                 className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-bold ${
-                  aiProvider === 'antigravity_cli'
-                    ? settings.agyCliAvailable
-                      ? 'bg-emerald-100 text-emerald-900'
-                      : 'bg-amber-100 text-amber-900'
-                    : settings.hasGeminiKey
-                      ? 'bg-emerald-100 text-emerald-900'
-                      : 'bg-amber-100 text-amber-900'
+                  settings.agyCliAvailable
+                    ? 'bg-emerald-100 text-emerald-900'
+                    : 'bg-amber-100 text-amber-900'
                 }`}
               >
-                {aiProvider === 'antigravity_cli' ? (
-                  <>
-                    <Terminal className="h-3.5 w-3.5" />
-                    {settings.agyCliAvailable
-                      ? modelsLive
-                        ? 'agy signed in'
-                        : 'agy detected'
-                      : 'agy not found'}
-                  </>
-                ) : (
-                  <>
-                    <KeyRound className="h-3.5 w-3.5" />
-                    {settings.hasGeminiKey ? `API key (${settings.geminiKeySource})` : 'No API key'}
-                  </>
-                )}
+                <Terminal className="h-3.5 w-3.5" />
+                {settings.agyCliAvailable
+                  ? modelsLive
+                    ? 'agy signed in'
+                    : 'agy detected'
+                  : 'agy not found'}
               </span>
             </div>
 
@@ -846,95 +811,34 @@ export function SettingsView({
                   Antigravity CLI (<code>agy</code>)
                 </div>
               </button>
-
-              <button
-                type="button"
-                onClick={() => handleSelectAiProvider('gemini_api')}
-                className={`rounded-2xl p-4 text-left transition ${
-                  aiProvider === 'gemini_api'
-                    ? 'bg-slop-soft-tint ring-2 ring-slop-accent'
-                    : 'bg-slop-canvas hover:bg-black/[0.04]'
-                }`}
-              >
-                <div className="flex items-center justify-between">
-                  <KeyRound className="h-5 w-5 text-[#1F1D1A]" />
-                  {aiProvider === 'gemini_api' && (
-                    <span className="bg-slop-accent rounded-full px-2 py-0.5 text-[10px] font-bold text-white">
-                      Active
-                    </span>
-                  )}
-                </div>
-                <div className="font-display mt-2 text-base font-bold text-[#1F1D1A]">
-                  Gemini Developer API
-                </div>
-              </button>
             </div>
 
-            {aiProvider === 'antigravity_cli' ? (
-              <div className="mt-4 rounded-2xl bg-slop-canvas p-4">
-                <div className="min-w-0">
-                  <label className="block text-xs font-bold text-stone-600">
-                    <code>agy</code> Binary Path
-                  </label>
-                  <input
-                    type="text"
-                    value={agyCliPath}
-                    onChange={(e) => setAgyCliPath(e.target.value)}
-                    onBlur={() => void persistInstant({ agyCliPath }, 'CLI path saved')}
-                    placeholder="/Users/matt/.local/bin/agy"
-                    className="mt-1.5 w-full rounded-2xl border border-black/10 bg-white px-3 py-2 font-mono-num text-sm focus:border-slop-accent focus:outline-none"
-                  />
-                </div>
-                <p className="mt-2.5 text-[11px] text-stone-500">
-                  Choose models directly in <strong>Chat</strong> and{' '}
-                  <button
-                    type="button"
-                    onClick={() => handleSelectTab('auto_review')}
-                    className="font-bold text-slop-accent hover:underline"
-                  >
-                    Auto-Review
-                  </button>
-                  .
-                </p>
+            <div className="mt-4 rounded-2xl bg-slop-canvas p-4">
+              <div className="min-w-0">
+                <label className="block text-xs font-bold text-stone-600">
+                  <code>agy</code> Binary Path
+                </label>
+                <input
+                  type="text"
+                  value={agyCliPath}
+                  onChange={(e) => setAgyCliPath(e.target.value)}
+                  onBlur={() => void persistInstant({ agyCliPath }, 'CLI path saved')}
+                  placeholder="/usr/local/bin/agy"
+                  className="mt-1.5 w-full rounded-2xl border border-black/10 bg-white px-3 py-2 font-mono-num text-sm focus:border-slop-accent focus:outline-none"
+                />
               </div>
-            ) : (
-              <div className="mt-4 space-y-3 rounded-2xl bg-slop-canvas p-4">
-                <div className="min-w-0">
-                  <label className="block text-xs font-bold text-stone-600">Gemini API Key</label>
-                  <input
-                    type="password"
-                    value={geminiApiKey}
-                    onChange={(e) => setGeminiApiKey(e.target.value)}
-                    placeholder={settings.hasGeminiKey ? '•••••••• (saved)' : 'AIza...'}
-                    className="mt-1.5 w-full rounded-2xl border border-black/10 bg-white px-3 py-2 text-sm focus:border-slop-accent focus:outline-none"
-                  />
-                </div>
-
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <p className="text-[11px] text-stone-500">
-                    Choose models directly in <strong>Chat</strong> and{' '}
-                    <button
-                      type="button"
-                      onClick={() => handleSelectTab('auto_review')}
-                      className="font-bold text-slop-accent hover:underline"
-                    >
-                      Auto-Review
-                    </button>
-                    .
-                  </p>
-                  {geminiApiKey.trim() && (
-                    <button
-                      type="button"
-                      onClick={handleSaveGeminiKey}
-                      disabled={saving}
-                      className="slop-btn bg-slop-accent rounded-2xl px-4 py-2 text-xs font-bold text-white"
-                    >
-                      Save API Key
-                    </button>
-                  )}
-                </div>
-              </div>
-            )}
+              <p className="mt-2.5 text-[11px] text-stone-500">
+                Choose models directly in <strong>Chat</strong> and{' '}
+                <button
+                  type="button"
+                  onClick={() => handleSelectTab('auto_review')}
+                  className="font-bold text-slop-accent hover:underline"
+                >
+                  Auto-Review
+                </button>
+                .
+              </p>
+            </div>
           </section>
 
           {/* Strava Data Source */}

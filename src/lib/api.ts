@@ -38,12 +38,9 @@ export const api = {
       agyModel?: string;
       agyChatModel?: string;
       agyCliPath?: string;
-      geminiModel?: string;
-      geminiChatModel?: string;
       athlete?: Partial<AthleteProfile>;
       schedule?: Partial<ScheduleConfig>;
       secrets?: {
-        geminiApiKey?: string;
         stravaClientId?: string;
         stravaClientSecret?: string;
         stravaRefreshToken?: string;

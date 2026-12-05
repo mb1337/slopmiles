@@ -34,7 +34,7 @@ import {
   COACH_CHAT_LOADING_MESSAGES,
   useRotatingLoadingMessage,
 } from '../lib/loadingMessages';
-import { DEFAULT_AGY_MODELS, GEMINI_API_MODELS } from '../lib/models';
+import { DEFAULT_AGY_MODELS } from '../lib/models';
 import { getThemePalette } from '../lib/themes';
 import { MarkdownContent } from './MarkdownContent';
 import { FieldNotesIcon } from './NavIcons';
@@ -286,7 +286,7 @@ export function CoachChatView({
   };
 
   useEffect(() => {
-    if (settings.aiProvider === 'antigravity_cli' && settings.agyCliAvailable) {
+    if (settings.agyCliAvailable) {
       void api
         .listAgyModels()
         .then((res) => {
@@ -294,22 +294,16 @@ export function CoachChatView({
         })
         .catch(() => undefined);
     }
-  }, [settings.aiProvider, settings.agyCliAvailable]);
+  }, [settings.agyCliAvailable]);
 
-  const activeChatModel =
-    settings.aiProvider === 'antigravity_cli' ? settings.agyChatModel : settings.geminiChatModel;
-  const availableChatModels =
-    settings.aiProvider === 'antigravity_cli' ? agyModels : GEMINI_API_MODELS;
+  const activeChatModel = settings.agyChatModel;
+  const availableChatModels = agyModels;
 
   const handleSelectChatModel = async (nextModel: string) => {
     setSavingModel(true);
     setError(null);
     try {
-      const patch =
-        settings.aiProvider === 'antigravity_cli'
-          ? { agyChatModel: nextModel }
-          : { geminiChatModel: nextModel };
-      const res = await api.updateSettings(patch);
+      const res = await api.updateSettings({ agyChatModel: nextModel });
       onSettingsUpdated(res.settings);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -715,7 +709,7 @@ export function CoachChatView({
                   )}
                   {availableChatModels.map((m) => (
                     <option key={m.id} value={m.id}>
-                      {settings.aiProvider === 'antigravity_cli' ? m.label : m.id}
+                      {m.label}
                     </option>
                   ))}
                 </select>

@@ -15,7 +15,7 @@ import type {
 } from '../../shared/types';
 import { api } from '../lib/api';
 import { DAYS_OF_WEEK, formatDateTime } from '../lib/format';
-import { DEFAULT_AGY_MODELS, GEMINI_API_MODELS } from '../lib/models';
+import { DEFAULT_AGY_MODELS } from '../lib/models';
 
 interface ScheduleViewProps {
   settings: AppSettings;
@@ -53,7 +53,7 @@ export function ScheduleView({
   }, [settings.schedule]);
 
   useEffect(() => {
-    if (settings.aiProvider === 'antigravity_cli' && settings.agyCliAvailable) {
+    if (settings.agyCliAvailable) {
       void api
         .listAgyModels()
         .then((res) => {
@@ -61,21 +61,15 @@ export function ScheduleView({
         })
         .catch(() => undefined);
     }
-  }, [settings.aiProvider, settings.agyCliAvailable]);
+  }, [settings.agyCliAvailable]);
 
-  const activeReviewModel =
-    settings.aiProvider === 'antigravity_cli' ? settings.agyModel : settings.geminiModel;
-  const availableModels =
-    settings.aiProvider === 'antigravity_cli' ? agyModels : GEMINI_API_MODELS;
+  const activeReviewModel = settings.agyModel;
+  const availableModels = agyModels;
 
   const handleSelectReviewModel = async (nextModel: string) => {
     setModelError(null);
     try {
-      const patch =
-        settings.aiProvider === 'antigravity_cli'
-          ? { agyModel: nextModel }
-          : { geminiModel: nextModel };
-      const res = await api.updateSettings(patch);
+      const res = await api.updateSettings({ agyModel: nextModel });
       onUpdated(res.settings);
       setModelSavedNotice(true);
       setTimeout(() => setModelSavedNotice(false), 2000);
@@ -157,17 +151,15 @@ export function ScheduleView({
                     </span>
                   )}
                 </label>
-                {settings.aiProvider === 'antigravity_cli' && (
-                  <button
-                    type="button"
-                    onClick={() => void handleRefreshAgyModels()}
-                    disabled={loadingModels}
-                    className="inline-flex items-center gap-1 text-[11px] font-bold text-slop-accent hover:underline disabled:opacity-50"
-                  >
-                    <RefreshCw className={`h-3 w-3 ${loadingModels ? 'animate-spin' : ''}`} />
-                    Refresh
-                  </button>
-                )}
+                <button
+                  type="button"
+                  onClick={() => void handleRefreshAgyModels()}
+                  disabled={loadingModels}
+                  className="inline-flex items-center gap-1 text-[11px] font-bold text-slop-accent hover:underline disabled:opacity-50"
+                >
+                  <RefreshCw className={`h-3 w-3 ${loadingModels ? 'animate-spin' : ''}`} />
+                  Refresh
+                </button>
               </div>
               <select
                 value={activeReviewModel}
@@ -179,7 +171,7 @@ export function ScheduleView({
                 )}
                 {availableModels.map((m) => (
                   <option key={m.id} value={m.id}>
-                    {settings.aiProvider === 'antigravity_cli' ? `${m.label} (${m.id})` : m.id}
+                    {`${m.label} (${m.id})`}
                   </option>
                 ))}
               </select>

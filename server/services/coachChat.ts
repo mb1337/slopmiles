@@ -1,4 +1,3 @@
-import { GoogleGenAI, Type } from '@google/genai';
 import crypto from 'node:crypto';
 import type {
   AthleteProfile,
@@ -6,6 +5,7 @@ import type {
   CoachChatMessage,
   CoachMemory,
   CoachMemoryCategory,
+  GeneratorMode,
   PlannedWorkout,
   RaceEvent,
   RaceUpdateSummary,
@@ -18,13 +18,8 @@ import { normalizeStrengthAddon } from '../../shared/workoutUtils.js';
 import {
   appendCoachChatMessage,
   deleteCoachMemory,
-  getAgyChatModel,
-  getAgyCliPath,
-  getAiProvider,
   getAthleteProfile,
   getCoachMemoryById,
-  getEffectiveGeminiKey,
-  getGeminiChatModel,
   getLiveRunsCache,
   getRaceById,
   getScheduleConfig,
@@ -37,12 +32,8 @@ import {
   saveRace,
   saveWeeklyReport,
 } from '../db.js';
-import {
-  getModelDisplayLabel,
-  isAgyCliInstalled,
-  runAgyStructuredPrompt,
-} from './agyCli.js';
-import { getLocalDateIso } from './gemini.js';
+import { runStructuredCoachPrompt } from './aiProvider.js';
+import { getLocalDateIso } from './weeklyCoach.js';
 
 const VALID_WORKOUT_TYPES: WorkoutType[] = [
   'easy',
@@ -111,191 +102,6 @@ interface RawCoachChatOutput {
   racesToUpdate: RawRaceUpdate[];
 }
 
-const coachChatGeminiSchema = {
-  type: Type.OBJECT,
-  properties: {
-    reply: {
-      type: Type.STRING,
-      description:
-        'Warm, grounded, evidence-based conversational response from the running coach addressing the athlete directly and clearly summarizing any workout adjustments, race calendar additions/edits, or saved memories.',
-    },
-    workoutUpdates: {
-      type: Type.ARRAY,
-      description:
-        'List of remaining uncompleted workouts to modify (only include dates that actually change; leave empty if no plan changes are needed).',
-      items: {
-        type: Type.OBJECT,
-        properties: {
-          date: {
-            type: Type.STRING,
-            description: 'Exact YYYY-MM-DD date from the Remaining Workouts list.',
-          },
-          changeSummary: {
-            type: Type.STRING,
-            description:
-              'Concise 1-line summary of what changed and why (e.g., "Swapped Tempo for 30 min Easy due to heavy legs").',
-          },
-          title: { type: Type.STRING },
-          workoutType: {
-            type: Type.STRING,
-            enum: VALID_WORKOUT_TYPES,
-          },
-          targetDistanceKm: {
-            type: Type.NUMBER,
-            description: 'Estimated distance in km (0 for rest, strength, or cross).',
-          },
-          targetDurationMinutes: {
-            type: Type.INTEGER,
-            description: 'Session duration in minutes (0 for full rest).',
-          },
-          targetPaceDescription: { type: Type.STRING },
-          targetHrZone: { type: Type.STRING },
-          warmup: {
-            type: Type.STRING,
-            description:
-              'Warm-up instructions in clean Markdown (use `- ` bullets and **bold** for multi-step drills).',
-          },
-          mainSet: {
-            type: Type.STRING,
-            description:
-              'Main workout instructions in clean Markdown (use `- ` bullets or numbered steps and **bold** for blocks, intervals, or exercises).',
-          },
-          cooldown: {
-            type: Type.STRING,
-            description:
-              'Cool-down instructions in clean Markdown (use `- ` bullets for multi-step routines).',
-          },
-          strengthAddon: {
-            type: Type.STRING,
-            description:
-              'Optional strength routine paired with a run day using only available equipment, formatted in clean Markdown with a short bold header line followed by a `- ` bullet list (one exercise per line), or empty string "" if none (never write "None" or "N/A").',
-          },
-          rationale: { type: Type.STRING },
-        },
-        required: [
-          'date',
-          'changeSummary',
-          'title',
-          'workoutType',
-          'targetDistanceKm',
-          'targetDurationMinutes',
-          'targetPaceDescription',
-          'targetHrZone',
-          'warmup',
-          'mainSet',
-          'cooldown',
-          'strengthAddon',
-          'rationale',
-        ],
-      },
-    },
-    memoriesToAdd: {
-      type: Type.ARRAY,
-      description:
-        'Durable coaching notes worth remembering for future conversations and future weekly training plans (leave empty if nothing durable was shared).',
-      items: {
-        type: Type.OBJECT,
-        properties: {
-          category: {
-            type: Type.STRING,
-            enum: VALID_MEMORY_CATEGORIES,
-          },
-          content: {
-            type: Type.STRING,
-            description: 'Concise, self-contained 1-2 sentence coaching note.',
-          },
-        },
-        required: ['category', 'content'],
-      },
-    },
-    memoryIdsToRemove: {
-      type: Type.ARRAY,
-      items: { type: Type.STRING },
-      description:
-        'IDs of existing saved memories that are now resolved, outdated, or replaced by a new memory. Leave empty unless clearly superseded.',
-    },
-    racesToAdd: {
-      type: Type.ARRAY,
-      description:
-        'New races to add to the Race Calendar when the athlete provides a concrete date and distance (leave empty if no new races should be added).',
-      items: {
-        type: Type.OBJECT,
-        properties: {
-          name: {
-            type: Type.STRING,
-            description: 'Race name (e.g., "Lakefront Half Marathon"), or the distance if unnamed.',
-          },
-          date: {
-            type: Type.STRING,
-            description: 'Exact race date in YYYY-MM-DD format.',
-          },
-          distance: {
-            type: Type.STRING,
-            description: 'Race distance label (e.g., "5K", "10K", "10 Mi", "Half Marathon", "Marathon", "50K", or custom).',
-          },
-          goalTime: {
-            type: Type.STRING,
-            description: 'Optional goal finish time (e.g., "1:40:00", "sub-20"), or empty string "" if none specified.',
-          },
-          notes: {
-            type: Type.STRING,
-            description: 'Optional race notes (e.g., A-race/B-race priority, course profile, pacing or fueling notes), or empty string "" if none.',
-          },
-        },
-        required: ['name', 'date', 'distance', 'goalTime', 'notes'],
-      },
-    },
-    racesToUpdate: {
-      type: Type.ARRAY,
-      description:
-        'Edits to existing races on the Race Calendar, referenced by exact id. Include all fields, preserving any unchanged values from the existing race. Leave empty if no existing races need changes.',
-      items: {
-        type: Type.OBJECT,
-        properties: {
-          id: {
-            type: Type.STRING,
-            description: 'Exact id of the existing race from the Race Calendar list.',
-          },
-          changeSummary: {
-            type: Type.STRING,
-            description:
-              'Concise 1-line summary of what changed (e.g., "Set goal time to 1:38:00 and noted hilly back half").',
-          },
-          name: {
-            type: Type.STRING,
-            description: 'Full race name (copy existing name if unchanged).',
-          },
-          date: {
-            type: Type.STRING,
-            description: 'Full race date in YYYY-MM-DD format (copy existing date if unchanged).',
-          },
-          distance: {
-            type: Type.STRING,
-            description: 'Full race distance label (copy existing distance if unchanged).',
-          },
-          goalTime: {
-            type: Type.STRING,
-            description: 'Full updated goal time (copy existing goal time if unchanged, or empty string "" if none/cleared).',
-          },
-          notes: {
-            type: Type.STRING,
-            description: 'Full updated race notes (preserve/merge existing notes unless replacing or clearing; empty string "" if none/cleared).',
-          },
-        },
-        required: ['id', 'changeSummary', 'name', 'date', 'distance', 'goalTime', 'notes'],
-      },
-    },
-  },
-  required: [
-    'reply',
-    'workoutUpdates',
-    'memoriesToAdd',
-    'memoryIdsToRemove',
-    'racesToAdd',
-    'racesToUpdate',
-  ],
-};
-
 const coachChatJsonSchema: Record<string, unknown> = {
   type: 'object',
   additionalProperties: false,
@@ -303,10 +109,11 @@ const coachChatJsonSchema: Record<string, unknown> = {
     reply: {
       type: 'string',
       description:
-        'Warm, grounded, evidence-based conversational response from the running coach addressing the athlete directly and clearly summarizing any workout adjustments, race calendar additions/edits, or saved memories.',
+        'Direct reply matching the athlete\'s Coaching Style & Philosophy, noting any workout, race, or notebook updates made.',
     },
     workoutUpdates: {
       type: 'array',
+      description: 'Only remaining uncompleted workouts that change; empty if none.',
       items: {
         type: 'object',
         additionalProperties: false,
@@ -319,25 +126,12 @@ const coachChatJsonSchema: Record<string, unknown> = {
           targetDurationMinutes: { type: 'integer' },
           targetPaceDescription: { type: 'string' },
           targetHrZone: { type: 'string' },
-          warmup: {
-            type: 'string',
-            description:
-              'Warm-up instructions in clean Markdown (use `- ` bullets and **bold** for multi-step drills).',
-          },
-          mainSet: {
-            type: 'string',
-            description:
-              'Main workout instructions in clean Markdown (use `- ` bullets or numbered steps and **bold** for blocks, intervals, or exercises).',
-          },
-          cooldown: {
-            type: 'string',
-            description:
-              'Cool-down instructions in clean Markdown (use `- ` bullets for multi-step routines).',
-          },
+          warmup: { type: 'string', description: 'Concise Markdown.' },
+          mainSet: { type: 'string', description: 'Concise Markdown.' },
+          cooldown: { type: 'string', description: 'Concise Markdown.' },
           strengthAddon: {
             type: 'string',
-            description:
-              'Optional strength routine in clean Markdown with a short bold header line followed by a `- ` bullet list (one exercise per line), or empty string "" if none.',
+            description: 'Markdown strength routine (bold header + bullets) or "" if none.',
           },
           rationale: { type: 'string' },
         },
@@ -376,8 +170,7 @@ const coachChatJsonSchema: Record<string, unknown> = {
     },
     racesToAdd: {
       type: 'array',
-      description:
-        'New races to add to the Race Calendar when the athlete shares a race with a concrete date and distance.',
+      description: 'New races with a concrete YYYY-MM-DD date and distance.',
       items: {
         type: 'object',
         additionalProperties: false,
@@ -394,7 +187,7 @@ const coachChatJsonSchema: Record<string, unknown> = {
     racesToUpdate: {
       type: 'array',
       description:
-        'Edits to existing races on the Race Calendar referenced by exact id. Always include all fields and preserve unchanged values.',
+        'Edits to existing races by exact id; include all fields and preserve unchanged values.',
       items: {
         type: 'object',
         additionalProperties: false,
@@ -430,15 +223,19 @@ function formatPace(speedMps: number, units: 'mi' | 'km'): string {
   return `${min}:${String(sec).padStart(2, '0')}/${units}`;
 }
 
-function formatWorkoutLine(w: PlannedWorkout, units: 'mi' | 'km'): string {
+function formatLockedWorkoutLine(w: PlannedWorkout): string {
+  const status = w.completed ? 'COMPLETED' : 'PAST';
+  return `- [${w.date} · ${w.dayOfWeek} · ${status}] "${w.title}" (${w.workoutType}, ${w.targetDurationMinutes}m)`;
+}
+
+function formatRemainingWorkoutLine(w: PlannedWorkout, units: 'mi' | 'km'): string {
   const distStr =
     w.targetDistanceKm > 0
       ? units === 'mi'
         ? `~${(w.targetDistanceKm / 1.609344).toFixed(1)} mi`
         : `~${w.targetDistanceKm.toFixed(1)} km`
       : '0';
-  const status = w.completed ? 'COMPLETED' : 'PENDING';
-  return `- [${w.date} · ${w.dayOfWeek} · ${status}] "${w.title}" (type=${w.workoutType}, ${w.targetDurationMinutes} min, ${distStr}, pace="${w.targetPaceDescription}", zone="${w.targetHrZone}") | Warmup: ${w.warmup} | Main: ${w.mainSet} | Cooldown: ${w.cooldown}${w.strengthAddon ? ` | Strength: ${w.strengthAddon}` : ''}`;
+  return `- [${w.date} · ${w.dayOfWeek}] "${w.title}" (${w.workoutType}, ${w.targetDurationMinutes}m, ${distStr}, pace="${w.targetPaceDescription}", zone="${w.targetHrZone}") | Warmup: ${w.warmup} | Main: ${w.mainSet} | Cooldown: ${w.cooldown}${w.strengthAddon ? ` | Strength: ${w.strengthAddon}` : ''}`;
 }
 
 function isValidIsoDate(value: string): boolean {
@@ -624,7 +421,28 @@ function buildCoachChatPrompt(params: {
   } = params;
 
   const units = athlete.units;
-  const unitLabel = units === 'mi' ? 'miles (mi) and min/mi' : 'kilometers (km) and min/km';
+  const unitLabel = units === 'mi' ? 'mi & min/mi' : 'km & min/km';
+
+  const profileLines: string[] = [
+    `- Name: ${athlete.name}`,
+    `- Units: ${unitLabel}`,
+    `- Coaching Style & Philosophy: ${athlete.coachingPhilosophy?.trim() || 'Not specified'}`,
+  ];
+  if (athlete.goalEvent?.trim()) {
+    profileLines.push(`- Goal: ${athlete.goalEvent.trim()}`);
+  }
+  if (athlete.injuriesOrConstraints?.trim()) {
+    profileLines.push(`- Injuries / Constraints: ${athlete.injuriesOrConstraints.trim()}`);
+  }
+  if (athlete.strengthDaysPerWeek > 0) {
+    const equip = athlete.strengthEquipment?.trim() || 'Bodyweight only';
+    const notes = athlete.strengthNotes?.trim();
+    profileLines.push(
+      `- Strength: ${athlete.strengthDaysPerWeek}/wk | Equipment: ${equip}${notes ? ` | Notes: ${notes}` : ''}`
+    );
+  } else {
+    profileLines.push('- Strength: 0/wk');
+  }
 
   const upcomingRaces = races.filter((r) => r.date >= todayIso);
   const recentPastRaces = races
@@ -643,32 +461,30 @@ function buildCoachChatPrompt(params: {
       : diffDays === 0
         ? 'TODAY'
         : `in ${diffDays}d`;
-    return `- [id="${r.id}" | ${r.date} — ${timing}] ${r.name} (${r.distance}) | Goal: ${r.goalTime || '(none)'} | Notes: ${r.notes || '(none)'}`;
+    return `- [id="${r.id}" | ${r.date} (${timing})] ${r.name} (${r.distance}) | Goal: ${r.goalTime || '(none)'} | Notes: ${r.notes || '(none)'}`;
   };
 
   const racesSections: string[] = [];
   if (upcomingRaces.length > 0) {
     racesSections.push(upcomingRaces.map((r) => formatRaceLine(r, false)).join('\n'));
-  } else {
-    racesSections.push('No upcoming races scheduled.');
   }
   if (recentPastRaces.length > 0) {
     racesSections.push(
-      `Recent Past Races (also editable by id):\n${recentPastRaces
+      `Past Races (editable by id):\n${recentPastRaces
         .map((r) => formatRaceLine(r, true))
         .join('\n')}`
     );
   }
-  const racesText = racesSections.join('\n\n');
+  const racesText = racesSections.length > 0 ? racesSections.join('\n\n') : 'None.';
 
   const memoriesText = memories.length
     ? memories
         .map(
           (m) =>
-            `- [id="${m.id}" | ${m.category.toUpperCase()} | saved ${m.updatedAt.slice(0, 10)}] ${m.content}`
+            `- [id="${m.id}" | ${m.category} | ${m.updatedAt.slice(0, 10)}] ${m.content}`
         )
         .join('\n')
-    : 'No saved memories yet.';
+    : 'None.';
 
   const recentRunsText = recentRuns.length
     ? recentRuns
@@ -679,19 +495,19 @@ function buildCoachChatPrompt(params: {
             units === 'mi'
               ? `${(r.distanceMeters / 1609.344).toFixed(2)} mi`
               : `${(r.distanceMeters / 1000).toFixed(2)} km`;
-          const hr = r.averageHeartrate ? ` · Avg HR ${Math.round(r.averageHeartrate)} bpm` : '';
-          return `- [${r.startDate.slice(0, 10)}] "${r.name}" — ${min} min (${dist}) @ ${formatPace(r.averageSpeedMps, units)}${hr}${r.description ? ` | Note: "${r.description}"` : ''}`;
+          const hr = r.averageHeartrate ? ` · HR ${Math.round(r.averageHeartrate)}` : '';
+          return `- [${r.startDate.slice(0, 10)}] "${r.name}" ${min}m (${dist}) @ ${formatPace(r.averageSpeedMps, units)}${hr}${r.description ? ` | "${r.description}"` : ''}`;
         })
         .join('\n')
-    : 'No recent runs synced.';
+    : 'None.';
 
   const lockedText = lockedWorkouts.length
-    ? lockedWorkouts.map((w) => formatWorkoutLine(w, units)).join('\n')
+    ? lockedWorkouts.map(formatLockedWorkoutLine).join('\n')
     : 'None.';
 
   const remainingText = remainingWorkouts.length
-    ? remainingWorkouts.map((w) => formatWorkoutLine(w, units)).join('\n')
-    : 'None (either no active weekly plan exists yet, or all scheduled days in the current plan are already completed or in the past).';
+    ? remainingWorkouts.map((w) => formatRemainingWorkoutLine(w, units)).join('\n')
+    : 'None.';
 
   const historyText = history.length
     ? history
@@ -701,16 +517,16 @@ function buildCoachChatPrompt(params: {
             m.role === 'assistant' && m.actions
               ? [
                   m.actions.updatedWorkouts?.length
-                    ? `[Adjusted: ${m.actions.updatedWorkouts.map((u) => `${u.dayOfWeek} (${u.date}) -> ${u.newTitle}`).join('; ')}]`
+                    ? `[Adjusted: ${m.actions.updatedWorkouts.map((u) => `${u.date} -> ${u.newTitle}`).join('; ')}]`
                     : '',
                   m.actions.racesAdded?.length
-                    ? `[Added race: ${m.actions.racesAdded.map((r) => `${r.name} (${r.distance}) on ${r.date}${r.goalTime ? `, goal ${r.goalTime}` : ''}`).join('; ')}]`
+                    ? `[Added race: ${m.actions.racesAdded.map((r) => `${r.name} (${r.distance}) ${r.date}`).join('; ')}]`
                     : '',
                   m.actions.racesUpdated?.length
-                    ? `[Updated race: ${m.actions.racesUpdated.map((r) => `${r.name} (${r.distance}) on ${r.date}: ${r.changeSummary}`).join('; ')}]`
+                    ? `[Updated race: ${m.actions.racesUpdated.map((r) => `${r.name}: ${r.changeSummary}`).join('; ')}]`
                     : '',
                   m.actions.memoriesAdded?.length
-                    ? `[Saved memory: ${m.actions.memoriesAdded.map((mem) => mem.content).join('; ')}]`
+                    ? `[Saved note: ${m.actions.memoriesAdded.map((mem) => mem.content).join('; ')}]`
                     : '',
                 ]
                   .filter(Boolean)
@@ -719,70 +535,37 @@ function buildCoachChatPrompt(params: {
           return `${speaker} (${m.createdAt.slice(0, 16)}): ${m.content}${actionTag ? ` ${actionTag}` : ''}`;
         })
         .join('\n')
-    : 'No prior messages in this chat.';
+    : '';
 
   const reportSummary = report
-    ? `Active plan covers ${report.planStartDate} to ${report.planEndDate}. Headline: "${report.analysis.headline}" | Readiness: ${report.analysis.readinessScore}/100 (${report.analysis.loadStatus}) | Focus: ${report.analysis.nextWeekFocus}`
-    : 'No active weekly plan yet.';
+    ? `Plan ${report.planStartDate}..${report.planEndDate} | "${report.analysis.headline}" | Readiness ${report.analysis.readinessScore} (${report.analysis.loadStatus}) | Focus: ${report.analysis.nextWeekFocus}`
+    : 'No active weekly plan.';
 
-  return `You are an elite, empathetic, evidence-based personal running coach chatting 1-on-1 with your athlete inside SlopMiles.
-Today's local date is **${todayIso}**.
+  const sections: string[] = [
+    `You are the athlete's running coach in SlopMiles. Today is ${todayIso}.`,
+    `## Athlete Config\n${profileLines.join('\n')}`,
+    `## Race Calendar\n${racesText}`,
+    `## Coach's Notebook\n${memoriesText}`,
+    `## Recent Strava Runs\n${recentRunsText}`,
+    `## Weekly Plan\n${reportSummary}\n\n### Locked Workouts (read-only)\n${lockedText}\n\n### Remaining Workouts (editable, >= ${todayIso})\n${remainingText}`,
+  ];
 
-## Athlete Profile
-- Name: ${athlete.name}
-- General Goal: ${athlete.goalEvent || 'General aerobic development & durability'}
-- Preferred Units: ${unitLabel}
-- Coaching Philosophy: ${athlete.coachingPhilosophy || 'Evidence-based polarized aerobic development with sustainable progression.'}
-- Injuries / Constraints: ${athlete.injuriesOrConstraints || 'None listed'}
-- Strength Equipment Available: ${athlete.strengthEquipment || 'Bodyweight only'} (Target ${athlete.strengthDaysPerWeek} strength sessions/wk)
-- Strength Focus: ${athlete.strengthNotes || 'Runner durability and single-leg stability'}
+  if (historyText) {
+    sections.push(`## Conversation History\n${historyText}`);
+  }
 
-## Race Calendar
-${racesText}
+  sections.push(`## Athlete Message\n${userMessage}`);
 
-## Coach's Notebook (Currently Saved Memories)
-${memoriesText}
+  const equipLabel = athlete.strengthEquipment?.trim() || 'bodyweight';
+  sections.push(
+    `## Rules
+1. **Reply (\`reply\`)**: Match the athlete's Coaching Style & Philosophy in tone and advice. Use their preferred units (${units}). Briefly mention any plan, race, or notebook updates made.
+2. **Workouts (\`workoutUpdates\`)**: Only edit dates from Remaining Workouts above when asked or warranted; emit only changed dates (include all affected dates when swapping). Use only listed strength equipment (${equipLabel}), concise Markdown (\`- \` bullets, \`**bold**\`) for multi-step fields, \`""\` for unused \`strengthAddon\`, and \`0\` distance/duration for rest.
+3. **Races (\`racesToAdd\`, \`racesToUpdate\`)**: Add races only when given a concrete \`YYYY-MM-DD\` date and distance (never invent dates). Edit existing races by exact \`id\`, returning all fields and preserving unchanged values/notes. Avoid duplicating race calendar entries into memories.
+4. **Notebook (\`memoriesToAdd\`, \`memoryIdsToRemove\`)**: Save concise durable context (injuries with date \`${todayIso}\`, recurring schedule constraints, travel, preferences); skip small talk or duplicates. Remove IDs of resolved/superseded memories.`
+  );
 
-## Recent Strava Runs
-${recentRunsText}
-
-## Current Weekly Plan Context
-${reportSummary}
-
-### Past or Completed Workouts (READ-ONLY — DO NOT MODIFY)
-${lockedText}
-
-### Remaining Workouts This Week (ADJUSTABLE — dates >= ${todayIso} and not completed)
-${remainingText}
-
-## Recent Conversation History
-${historyText}
-
-## Athlete's New Message
-${userMessage}
-
-## Coach Capabilities & Rules
-1. **Conversational Reply (\`reply\`)**: Respond directly, warmly, and concisely like a real human running coach. Reference actual paces, workouts, races, or memories when relevant. Express paces/distances in the athlete's preferred units (${units}).
-2. **Adjusting Remaining Workouts (\`workoutUpdates\`)**:
-   - Adjust remaining workouts when the athlete asks to change, move, swap, shorten, skip, or adapt a session, OR when they report fatigue, soreness/injury, illness, travel, or a busy schedule that makes adapting the remaining week the smart coaching call.
-   - You may ONLY include dates from the **Remaining Workouts This Week** list above. Never modify past or completed workouts.
-   - Only include days that actually change (do NOT emit unchanged days). If you swap two days (e.g., moving a tempo or long run to another remaining day), include BOTH affected dates so the week stays balanced and avoids back-to-back hard days.
-   - Fill out every field cleanly for each updated workout (using ONLY equipment in \`${athlete.strengthEquipment || 'bodyweight'}\` for any strength work, using clean Markdown with \`- \` bullet lists and \`**bold**\` emphasis in \`warmup\`, \`mainSet\`, \`cooldown\`, and \`strengthAddon\` whenever there are multiple steps or exercises, and using \`targetDistanceKm: 0\` / \`targetDurationMinutes: 0\` for full rest).
-   - If no remaining workouts exist (or none need changing), return \`workoutUpdates: []\`.
-3. **Managing Races on the Calendar (\`racesToAdd\` & \`racesToUpdate\`)**:
-   - **Add a race (\`racesToAdd\`)** when the athlete tells you about a specific race with a concrete date and distance that is not already on the **Race Calendar** above (e.g., signing up for a race, picking a tune-up race, or asking you to put a race on the calendar). Populate \`name\` (or the distance if unnamed), exact \`date\` (\`YYYY-MM-DD\`), \`distance\`, \`goalTime\` (if discussed/agreed upon, otherwise \`""\`), and helpful \`notes\` (e.g., A-race/B-race priority, course details, pacing/fueling strategy, or \`""\` if none).
-   - If the athlete mentions wanting to race sometime without a concrete date (e.g. "maybe a spring half marathon"), do NOT fabricate a date — ask them for the date (or note the general interest in Coach's Notebook if helpful).
-   - **Edit an existing race (\`racesToUpdate\`)** using its exact \`id\` from the **Race Calendar** above whenever the conversation changes its date, name, distance, \`goalTime\`, or \`notes\` (for example: setting/adjusting a goal time after discussing fitness, recording course/fueling/priority notes, fixing a date, or clearing a goal time/note if requested).
-   - When emitting an entry in \`racesToUpdate\`, ALWAYS include ALL fields (\`id\`, \`changeSummary\`, \`name\`, \`date\`, \`distance\`, \`goalTime\`, \`notes\`) and **preserve any unchanged fields** from the existing Race Calendar entry. When adding new notes to a race that already has notes, merge/preserve useful existing notes rather than overwriting them unless the athlete asks to replace or clear them.
-   - If a newly added or edited race falls on one of the **Remaining Workouts This Week** dates, you may also update that day's workout in \`workoutUpdates\` (e.g., \`workoutType: "race"\`) and adapt surrounding sessions accordingly.
-   - Avoid duplicating race calendar facts into \`memoriesToAdd\` when they belong cleanly on the Race Calendar entry itself.
-   - If no races need to be added or edited, return \`racesToAdd: []\` and \`racesToUpdate: []\`.
-4. **Jotting Down Memories (\`memoriesToAdd\` & \`memoryIdsToRemove\`)**:
-   - Save a concise, self-contained coaching note to \`memoriesToAdd\` when the athlete shares durable or multi-day relevant context worth remembering in future conversations and future weekly plans — such as injuries/niggles (with date context like "${todayIso}"), recurring schedule constraints, upcoming travel, or training preferences.
-   - Do NOT save trivial chit-chat or duplicate an existing memory verbatim.
-   - If the athlete's update clearly resolves or supersedes an existing memory (e.g., "my calf is completely healed now" or their recurring busy day changed), include that old memory's \`id\` in \`memoryIdsToRemove\` (and optionally add an updated memory).
-   - If no memory needs to be added or removed, return \`memoriesToAdd: []\` and \`memoryIdsToRemove: []\`.
-5. **Transparency**: In your \`reply\`, briefly mention any workout changes, race calendar additions/edits, and/or notebook notes you made so the athlete knows exactly what was updated.`;
+  return sections.join('\n\n');
 }
 
 function buildFallbackCoachReply(params: {
@@ -957,7 +740,7 @@ function buildFallbackCoachReply(params: {
   }
   if (parts.length === 0) {
     parts.push(
-      `Preview coach response: Got it! Connect Antigravity CLI or add a Gemini API key in Settings for full live AI coaching conversations.`
+      `Preview coach response: Got it! Configure Antigravity CLI (agy) in Settings for full live AI coaching conversations.`
     );
   }
 
@@ -1035,85 +818,37 @@ export async function runCoachChatTurn(options: {
   });
 
   let rawOutput: RawCoachChatOutput;
-  let generatorMode: 'antigravity_cli' | 'gemini' | 'demo_fallback';
+  let generatorMode: GeneratorMode;
   let modelUsed: string;
 
-  const provider = getAiProvider();
   const allowFallback = options.allowDemoFallback !== false;
+  const outcome = await runStructuredCoachPrompt<RawCoachChatOutput>({
+    task: 'coach_chat',
+    prompt,
+    jsonSchema: coachChatJsonSchema,
+    schemaFilename: 'coach-chat.schema.json',
+    logLabel: 'coach chat turn',
+  });
 
-  if (provider === 'antigravity_cli') {
-    const agyCliPath = getAgyCliPath();
-    const agyModel = getAgyChatModel();
-
-    if (!isAgyCliInstalled(agyCliPath)) {
-      if (allowFallback) {
-        rawOutput = buildFallbackCoachReply({
-          userMessage: trimmedMessage,
-          todayIso,
-          athlete,
-          remainingWorkouts,
-          races,
-          memories: existingMemories,
-        });
-        generatorMode = 'demo_fallback';
-        modelUsed = 'local-preview (agy CLI not found)';
-      } else {
-        throw new Error(
-          `Antigravity CLI not found at "${agyCliPath}". Install agy or update its path in Settings.`
-        );
-      }
-    } else {
-      const { data } = await runAgyStructuredPrompt<RawCoachChatOutput>({
-        prompt,
-        jsonSchema: coachChatJsonSchema,
-        model: agyModel,
-        agyCliPath,
-        schemaFilename: 'coach-chat.schema.json',
-        logLabel: 'coach chat turn',
+  if (!outcome.available) {
+    if (allowFallback) {
+      rawOutput = buildFallbackCoachReply({
+        userMessage: trimmedMessage,
+        todayIso,
+        athlete,
+        remainingWorkouts,
+        races,
+        memories: existingMemories,
       });
-      rawOutput = data;
-      generatorMode = 'antigravity_cli';
-      modelUsed = getModelDisplayLabel(agyModel);
+      generatorMode = 'demo_fallback';
+      modelUsed = outcome.previewModelLabel;
+    } else {
+      throw new Error(outcome.unavailableError);
     }
   } else {
-    const { key } = getEffectiveGeminiKey();
-    const model = getGeminiChatModel();
-
-    if (!key) {
-      if (allowFallback) {
-        rawOutput = buildFallbackCoachReply({
-          userMessage: trimmedMessage,
-          todayIso,
-          athlete,
-          remainingWorkouts,
-          races,
-          memories: existingMemories,
-        });
-        generatorMode = 'demo_fallback';
-        modelUsed = 'local-preview (no GEMINI_API_KEY)';
-      } else {
-        throw new Error(
-          'GEMINI_API_KEY is not configured. Switch to Antigravity CLI or add a Gemini API key in Settings.'
-        );
-      }
-    } else {
-      const ai = new GoogleGenAI({ apiKey: key });
-      const response = await ai.models.generateContent({
-        model,
-        contents: prompt,
-        config: {
-          temperature: 0.45,
-          responseMimeType: 'application/json',
-          responseSchema: coachChatGeminiSchema,
-        },
-      });
-      if (!response.text) {
-        throw new Error('Gemini returned an empty response.');
-      }
-      rawOutput = JSON.parse(response.text) as RawCoachChatOutput;
-      generatorMode = 'gemini';
-      modelUsed = model;
-    }
+    rawOutput = outcome.data;
+    generatorMode = outcome.generatorMode;
+    modelUsed = outcome.modelUsed;
   }
 
   // Apply valid workout updates ONLY to remaining uncompleted workouts

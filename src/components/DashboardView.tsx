@@ -251,8 +251,7 @@ export function DashboardView({
     coachTargetMinutes > 0
       ? Math.min(150, Math.round((weeklyEquivalentMinutes / coachTargetMinutes) * 100))
       : 0;
-  const activeReviewModel =
-    settings.aiProvider === 'antigravity_cli' ? settings.agyModel : settings.geminiModel;
+  const activeReviewModel = settings.agyModel;
 
   const spotlightWorkout = spotlightIndex >= 0 ? plan[spotlightIndex] : null;
   const spotlightStyle = spotlightWorkout

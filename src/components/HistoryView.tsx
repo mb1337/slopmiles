@@ -259,8 +259,7 @@ export function HistoryView({ reports, settings, onDeleteReport }: HistoryViewPr
                 <span className="inline-flex max-w-full items-center gap-1 rounded-full bg-black/[0.05] px-2.5 py-0.5 text-[10px] font-bold text-stone-600">
                   <Sparkles className="h-2.5 w-2.5 shrink-0 text-slop-accent" />
                   <span className="truncate">
-                    {selectedReport.generatorMode === 'antigravity_cli' ||
-                    selectedReport.generatorMode === 'gemini'
+                    {selectedReport.generatorMode !== 'demo_fallback'
                       ? selectedReport.modelUsed
                       : 'Preview'}
                   </span>

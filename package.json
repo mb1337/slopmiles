@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "SlopMiles — Personal weekly Strava running review and AI training plan generator powered by Gemini and Strava API v3",
+  "description": "SlopMiles — Personal weekly Strava running review and AI training plan generator",
   "scripts": {
     "dev": "concurrently -n API,WEB -c orange,cyan \"npm run dev:server\" \"npm run dev:client\"",
     "dev:server": "tsx watch server/index.ts",
@@ -15,7 +15,6 @@
     "typecheck": "tsc --noEmit && tsc -p tsconfig.server.json --noEmit"
   },
   "dependencies": {
-    "@google/genai": "^1.0.0",
     "cors": "^2.8.5",
     "dotenv": "^16.5.0",
     "express": "^5.1.0",

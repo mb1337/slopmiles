@@ -28,11 +28,7 @@ export function WeeklyReviewLoadingBanner({ settings }: WeeklyReviewLoadingBanne
   }, []);
 
   const palette = getThemePalette(settings?.themeColor);
-  const activeModel = settings
-    ? settings.aiProvider === 'antigravity_cli'
-      ? settings.agyModel
-      : settings.geminiModel
-    : null;
+  const activeModel = settings?.agyModel ?? null;
 
   return (
     <div

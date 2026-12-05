@@ -1,5 +1,7 @@
 export type DataSourceMode = 'demo' | 'strava_api';
-export type AiProviderMode = 'antigravity_cli' | 'gemini_api';
+// Extensible for future CLI/agent providers (e.g. 'codex' | 'claude_code')
+export type AiProviderMode = 'antigravity_cli';
+export type GeneratorMode = AiProviderMode | 'demo_fallback';
 export type ThemeColorId = 'tangerine' | 'cobalt' | 'matcha' | 'berry' | 'grape' | 'slate';
 export type UnitPreference = 'mi' | 'km';
 export type WorkoutType =
@@ -96,7 +98,7 @@ export interface WeeklyReportRecord {
   planStartDate: string; // Next week plan start YYYY-MM-DD
   planEndDate: string; // Next week plan end YYYY-MM-DD
   dataSource: DataSourceMode;
-  generatorMode: 'antigravity_cli' | 'gemini' | 'demo_fallback';
+  generatorMode: GeneratorMode;
   modelUsed: string;
   triggerType: 'manual' | 'scheduled' | 'webhook';
   runsCount: number;
@@ -162,10 +164,6 @@ export interface AppSettings {
   agyChatModel: string;
   agyCliPath: string;
   agyCliAvailable: boolean;
-  geminiModel: string;
-  geminiChatModel: string;
-  hasGeminiKey: boolean;
-  geminiKeySource: 'env' | 'db' | 'none';
   stravaConnected: boolean;
   stravaAthleteName: string | null;
   stravaClientIdConfigured: boolean;
@@ -249,7 +247,7 @@ export interface CoachChatMessage {
   content: string;
   createdAt: string;
   modelUsed?: string;
-  generatorMode?: 'antigravity_cli' | 'gemini' | 'demo_fallback';
+  generatorMode?: GeneratorMode;
   reportId?: string;
   actions?: CoachChatActions;
 }

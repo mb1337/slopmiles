@@ -19,7 +19,7 @@ import {
 } from '../db.js';
 import { getDemoRuns } from './demoData.js';
 import { fetchStravaRunsViaApi } from './strava.js';
-import { generateWeeklyCoachingReview, getLocalDateIso } from './gemini.js';
+import { generateWeeklyCoachingReview, getLocalDateIso } from './weeklyCoach.js';
 
 const FIFTEEN_MINUTES_MS = 15 * 60 * 1000;
 
