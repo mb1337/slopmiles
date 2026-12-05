@@ -6,6 +6,7 @@ services:
       args:
         INSTALL_AGY: ${INSTALL_AGY:-true}
     container_name: slopmiles
+    init: true
     restart: unless-stopped
     ports:
       # Accessible on your local network at http://<ubuntu-server-ip>:${HOST_PORT:-3001}
