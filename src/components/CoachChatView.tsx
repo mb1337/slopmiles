@@ -116,6 +116,7 @@ export function CoachChatView({
   const [error, setError] = useState<string | null>(null);
   const [agyModels, setAgyModels] = useState<AgyModelInfo[]>(DEFAULT_AGY_MODELS);
   const [savingModel, setSavingModel] = useState(false);
+  const [modelMenuOpen, setModelMenuOpen] = useState(false);
 
   // Push-over sidebar state (accordion: Sessions, Field Notes, Remaining This Week)
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -141,6 +142,7 @@ export function CoachChatView({
   const hasInitialScrolledRef = useRef(false);
   const sessionRequestIdRef = useRef(0);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const modelMenuRef = useRef<HTMLDivElement | null>(null);
   const onRacesUpdatedRef = useRef(onRacesUpdated);
   onRacesUpdatedRef.current = onRacesUpdated;
 
@@ -460,8 +462,32 @@ export function CoachChatView({
 
   const activeChatModel = settings.agyChatModel;
   const availableChatModels = agyModels;
+  const activeChatModelLabel = useMemo(() => {
+    const match = availableChatModels.find((m) => m.id === activeChatModel);
+    return match?.label ?? activeChatModel ?? 'Model';
+  }, [availableChatModels, activeChatModel]);
+
+  useEffect(() => {
+    if (!modelMenuOpen) return;
+    const handlePointerDown = (e: PointerEvent) => {
+      if (modelMenuRef.current && !modelMenuRef.current.contains(e.target as Node)) {
+        setModelMenuOpen(false);
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setModelMenuOpen(false);
+    };
+    document.addEventListener('pointerdown', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [modelMenuOpen]);
 
   const handleSelectChatModel = async (nextModel: string) => {
+    setModelMenuOpen(false);
+    if (nextModel === activeChatModel) return;
     setSavingModel(true);
     setError(null);
     try {
@@ -645,7 +671,7 @@ export function CoachChatView({
                     value={newMemoryText}
                     onChange={(e) => setNewMemoryText(e.target.value)}
                     placeholder="Jot a note for Coach..."
-                    className="slop-input h-9 min-h-0 min-w-0 flex-1 rounded-xl px-3 text-xs font-medium text-[#1F1D1A] placeholder:text-stone-400"
+                    className="slop-input h-9 min-h-0 min-w-0 flex-1 rounded-xl px-3 text-base font-medium text-[#1F1D1A] placeholder:text-stone-400 sm:text-xs"
                   />
                   <button
                     type="submit"
@@ -784,7 +810,7 @@ export function CoachChatView({
                               rows={2}
                               value={editingMemoryText}
                               onChange={(e) => setEditingMemoryText(e.target.value)}
-                              className="slop-input w-full rounded-xl px-2.5 py-1.5 text-xs text-[#1F1D1A]"
+                              className="slop-input w-full rounded-xl px-2.5 py-1.5 text-base text-[#1F1D1A] sm:text-xs"
                             />
                             <div className="flex flex-wrap items-center justify-between gap-2">
                               <div className="flex flex-wrap gap-1">
@@ -1002,10 +1028,10 @@ export function CoachChatView({
       {/* ==================== MAIN FULL-SCREEN CHAT COLUMN ==================== */}
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
         {/* Clean Chat Header */}
-        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-black/[0.06] bg-white px-4 py-3 sm:px-6">
-          <div className="flex min-w-0 items-center gap-2.5">
+        <div className="relative z-20 flex shrink-0 items-center justify-between gap-2 border-b border-black/[0.06] bg-white px-4 py-2.5 sm:px-6 sm:py-3">
+          <div className="flex min-w-0 flex-1 items-center gap-2.5">
             <div
-              className="h-9 w-9 shrink-0 overflow-hidden rounded-2xl shadow-2xs"
+              className="hidden h-9 w-9 shrink-0 overflow-hidden rounded-2xl shadow-2xs lg:block"
               style={{ backgroundColor: theme.highlight }}
             >
               <img
@@ -1014,47 +1040,89 @@ export function CoachChatView({
                 className="h-full w-full scale-105 object-cover"
               />
             </div>
-            <div className="min-w-0">
-              <div className="flex flex-wrap items-center gap-2">
-                <h1 className="font-display text-base font-bold text-[#1F1D1A] sm:text-lg">
-                  Chat
-                </h1>
-                <select
-                  aria-label="Chat model"
-                  value={activeChatModel}
-                  disabled={savingModel || sending}
-                  onChange={(e) => void handleSelectChatModel(e.target.value)}
-                  className="!min-h-0 h-7 max-w-[180px] truncate rounded-xl border border-black/10 bg-[#FAF7F0] py-0 pl-2.5 pr-7 font-mono-num text-[11px] font-semibold text-stone-700 transition hover:bg-[#F1ECE2] focus:border-slop-accent focus:outline-none disabled:opacity-60 sm:max-w-[260px]"
+
+            <h1 className="sr-only font-display text-lg font-bold text-[#1F1D1A] sm:not-sr-only sm:shrink-0">
+              Chat
+            </h1>
+
+            <div ref={modelMenuRef} className="relative min-w-0 max-w-full sm:max-w-[260px]">
+              <button
+                type="button"
+                aria-label="Chat model"
+                aria-haspopup="listbox"
+                aria-expanded={modelMenuOpen}
+                disabled={savingModel || sending}
+                onClick={() => setModelMenuOpen((prev) => !prev)}
+                className="inline-flex h-9 max-w-full items-center gap-1.5 rounded-xl border border-black/[0.08] bg-[#FAF7F0] px-3 text-xs font-semibold text-stone-700 transition hover:bg-[#F1ECE2] focus:border-slop-accent focus:outline-none disabled:opacity-60"
+              >
+                <span className="truncate">{activeChatModelLabel}</span>
+                <ChevronDown
+                  className={`h-3.5 w-3.5 shrink-0 text-stone-500 transition-transform duration-150 ${
+                    modelMenuOpen ? 'rotate-180' : ''
+                  }`}
+                />
+              </button>
+
+              {modelMenuOpen && (
+                <div
+                  role="listbox"
+                  aria-label="Select chat model"
+                  className="absolute left-0 top-full z-30 mt-1.5 max-h-64 min-w-[230px] max-w-[calc(100vw-2rem)] overflow-y-auto rounded-2xl border border-black/[0.08] bg-white p-1.5 shadow-lg"
                 >
                   {!availableChatModels.some((m) => m.id === activeChatModel) && activeChatModel && (
-                    <option value={activeChatModel}>{activeChatModel}</option>
+                    <button
+                      type="button"
+                      role="option"
+                      aria-selected={true}
+                      onClick={() => void handleSelectChatModel(activeChatModel)}
+                      className="bg-slop-soft-tint text-slop-accent flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-left text-xs font-bold"
+                    >
+                      <span className="truncate">{activeChatModel}</span>
+                      <Check className="h-3.5 w-3.5 shrink-0" />
+                    </button>
                   )}
-                  {availableChatModels.map((m) => (
-                    <option key={m.id} value={m.id}>
-                      {m.label}
-                    </option>
-                  ))}
-                </select>
-              </div>
+                  {availableChatModels.map((m) => {
+                    const selected = m.id === activeChatModel;
+                    return (
+                      <button
+                        key={m.id}
+                        type="button"
+                        role="option"
+                        aria-selected={selected}
+                        onClick={() => void handleSelectChatModel(m.id)}
+                        className={`flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-left text-xs transition ${
+                          selected
+                            ? 'bg-slop-soft-tint text-slop-accent font-bold'
+                            : 'font-medium text-stone-700 hover:bg-[#FAF7F0] hover:text-[#1F1D1A]'
+                        }`}
+                      >
+                        <span className="truncate">{m.label}</span>
+                        {selected && <Check className="h-3.5 w-3.5 shrink-0" />}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           </div>
 
-          <div className="flex shrink-0 items-center gap-2">
+          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
             <button
               type="button"
               onClick={handleStartNewSession}
               disabled={sending || (activeSessionId === null && messages.length === 0)}
+              aria-label="New session"
               title="New session"
-              className="slop-btn inline-flex items-center gap-1.5 rounded-2xl border border-black/[0.08] bg-[#FAF7F0] px-3 py-1.5 text-xs font-bold text-[#1F1D1A] transition hover:bg-[#F1ECE2] disabled:opacity-45"
+              className="slop-btn inline-flex h-9 w-9 shrink-0 items-center justify-center gap-1.5 rounded-xl border border-black/[0.08] bg-[#FAF7F0] text-xs font-bold text-[#1F1D1A] transition hover:bg-[#F1ECE2] disabled:opacity-45 sm:w-auto sm:px-3"
             >
-              <Plus className="h-3.5 w-3.5 stroke-[2.5] text-slop-accent" />
+              <Plus className="h-4 w-4 stroke-[2.5] text-slop-accent sm:h-3.5 sm:w-3.5" />
               <span className="hidden sm:inline">New</span>
             </button>
 
             <button
               type="button"
               onClick={() => setSidebarOpen((prev) => !prev)}
-              className={`slop-btn inline-flex items-center gap-2 rounded-2xl border px-3 py-1.5 text-xs font-bold text-[#1F1D1A] transition ${
+              className={`slop-btn inline-flex h-9 shrink-0 items-center gap-1.5 rounded-xl border px-2.5 text-xs font-bold text-[#1F1D1A] transition sm:gap-2 sm:px-3 ${
                 sidebarOpen
                   ? 'border-slop-accent bg-slop-soft-tint'
                   : 'border-black/[0.08] bg-[#FAF7F0] hover:bg-[#F1ECE2]'
@@ -1063,7 +1131,7 @@ export function CoachChatView({
               <FieldNotesIcon />
               <span className="hidden sm:inline">Sessions &amp; Notes</span>
               <span className="sm:hidden">Panel</span>
-              <span className="font-mono-num bg-slop-accent rounded-full px-1.5 py-0.5 text-[10px] font-bold text-white">
+              <span className="font-mono-num bg-slop-accent inline-flex h-5 min-w-5 items-center justify-center rounded-full px-1.5 text-[10px] font-bold leading-none text-white">
                 {memories.length}
               </span>
             </button>
@@ -1816,12 +1884,13 @@ export function CoachChatView({
               }}
               disabled={sending}
               placeholder="Message Coach..."
-              className="slop-input min-h-[44px] max-h-32 min-w-0 flex-1 resize-none rounded-2xl px-4 py-2.5 text-sm font-medium text-[#1F1D1A] placeholder:text-stone-400 disabled:opacity-60"
+              className="slop-input min-h-[44px] max-h-32 min-w-0 flex-1 resize-none rounded-2xl px-4 py-2.5 text-base leading-snug font-medium text-[#1F1D1A] placeholder:text-stone-400 disabled:opacity-60 sm:text-sm sm:leading-normal"
             />
             <button
               type="submit"
               disabled={sending || !draft.trim()}
-              className="slop-btn bg-slop-accent inline-flex h-11 shrink-0 items-center gap-1.5 rounded-2xl px-4 text-xs font-bold text-white shadow-2xs disabled:opacity-45 sm:px-5"
+              aria-label={sending ? 'Sending message' : 'Send message'}
+              className="slop-btn bg-slop-accent inline-flex h-11 w-11 shrink-0 items-center justify-center gap-1.5 rounded-2xl text-xs font-bold text-white shadow-2xs disabled:opacity-45 sm:w-auto sm:px-5"
             >
               {sending ? (
                 <RefreshCw className="h-4 w-4 animate-spin" />

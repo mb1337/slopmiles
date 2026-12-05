@@ -177,3 +177,12 @@ a.bg-slop-accent:hover {
     transition: none;
   }
 }
+
+/* Prevent iOS Safari automatic viewport zoom when focusing form controls (< 16px) */
+@media (max-width: 639px), (hover: none) and (pointer: coarse) {
+  input:not([type='checkbox']):not([type='radio']),
+  textarea,
+  select {
+    font-size: 16px;
+  }
+}
