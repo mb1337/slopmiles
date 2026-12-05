@@ -1,34 +1,14 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
-  Activity,
-  AlertTriangle,
-  Calendar,
   Check,
-  CheckCircle2,
-  ChevronDown,
-  ChevronUp,
-  Clock,
+  ChevronLeft,
+  ChevronRight,
   Copy,
   Download,
   Dumbbell,
-  Flag,
-  Flame,
-  Heart,
-  MessageCircle,
-  Mountain,
   RefreshCw,
   Sparkles,
-  TrendingUp,
 } from 'lucide-react';
-import {
-  Bar,
-  BarChart,
-  CartesianGrid,
-  ResponsiveContainer,
-  Tooltip,
-  XAxis,
-  YAxis,
-} from 'recharts';
 import type {
   AppSettings,
   LiveRunsSyncState,
@@ -38,7 +18,6 @@ import type {
   WeeklyReportRecord,
 } from '../../shared/types';
 import {
-  formatDateTime,
   formatDistance,
   formatDistanceFromMeters,
   formatDuration,
@@ -47,6 +26,7 @@ import {
   formatPace,
   formatShortDate,
   getReportSpanDays,
+  getTodayIsoInTimezone,
   LOAD_STATUS_META,
   WORKOUT_STYLES,
 } from '../lib/format';
@@ -70,64 +50,61 @@ interface DashboardViewProps {
   onToggleWorkout: (reportId: string, workoutId: string, completed: boolean) => void;
 }
 
-function formatTimeAgo(iso: string): string {
-  const diffSec = Math.max(0, Math.floor((Date.now() - new Date(iso).getTime()) / 1000));
-  if (diffSec < 45) return 'just now';
-  const diffMin = Math.floor(diffSec / 60);
-  if (diffMin < 60) return `${diffMin}m ago`;
-  const diffHr = Math.floor(diffMin / 60);
-  if (diffHr < 24) return `${diffHr}h ago`;
-  return formatDateTime(iso);
-}
+type ReviewTab = 'summary' | 'highlights' | 'recovery';
 
-function ReadinessRing({
+function CompactReadinessRing({
   score,
   accentColor,
-  trackColor,
 }: {
   score: number;
   accentColor: string;
-  trackColor: string;
 }) {
-  const radius = 38;
+  const radius = 22;
   const circumference = 2 * Math.PI * radius;
   const clamped = Math.max(0, Math.min(100, score));
   const offset = circumference - (clamped / 100) * circumference;
   const strokeColor =
-    clamped >= 80 ? '#10b981' : clamped >= 65 ? accentColor : clamped >= 45 ? '#f59e0b' : '#ec4899';
+    clamped >= 80
+      ? '#10b981'
+      : clamped >= 65
+        ? accentColor
+        : clamped >= 45
+          ? '#f59e0b'
+          : '#f43f5e';
 
   return (
-    <div className="slop-card-sm relative flex h-28 w-28 shrink-0 -rotate-2 items-center justify-center rounded-3xl bg-slop-canvas">
-      <svg className="h-24 w-24 -rotate-90" viewBox="0 0 92 92">
+    <div className="relative flex h-14 w-14 shrink-0 items-center justify-center">
+      <svg className="h-14 w-14 -rotate-90" viewBox="0 0 56 56">
+        <circle cx="28" cy="28" r={radius} fill="none" stroke="#F1ECE2" strokeWidth="5.5" />
         <circle
-          cx="46"
-          cy="46"
-          r={radius}
-          fill="none"
-          stroke={trackColor}
-          strokeWidth="9"
-        />
-        <circle
-          cx="46"
-          cy="46"
+          cx="28"
+          cy="28"
           r={radius}
           fill="none"
           stroke={strokeColor}
-          strokeWidth="9"
+          strokeWidth="5.5"
           strokeLinecap="round"
           strokeDasharray={circumference}
           strokeDashoffset={offset}
           className="transition-all duration-700"
         />
       </svg>
-      <div className="absolute inset-0 flex flex-col items-center justify-center">
-        <span className="font-mono-num text-2xl font-bold text-[#1E1B18]">{clamped}</span>
-        <span className="text-[10px] font-bold uppercase tracking-wider text-stone-500">
-          Readiness
-        </span>
-      </div>
+      <span className="font-mono-num absolute text-base font-bold text-[#1F1D1A]">{clamped}</span>
     </div>
   );
+}
+
+function getRunSparkBars(run: StravaRun): number[] {
+  if (run.splits && run.splits.length >= 2) {
+    const speeds = run.splits.slice(0, 8).map((s) => s.averageSpeedMps || 0);
+    const min = Math.min(...speeds);
+    const max = Math.max(...speeds);
+    const span = Math.max(0.15, max - min);
+    return speeds.map((sp) => Math.round(32 + ((sp - min) / span) * 64));
+  }
+  // Fallback subtle bar rhythm proportional to moving time
+  const base = Math.min(92, Math.max(38, Math.round((run.movingTimeSeconds / 5400) * 85)));
+  return [Math.max(28, base - 14), Math.max(32, base - 4), base, Math.max(34, base - 8)];
 }
 
 export function DashboardView({
@@ -135,34 +112,37 @@ export function DashboardView({
   settings,
   races,
   liveSync,
-  isSyncingRuns,
-  syncError,
   isViewingLatest,
   isGenerating,
-  onSyncRunsNow,
   onReturnToLatest,
   onOpenRaces,
-  onOpenCoach,
   onGenerateReview,
   onToggleWorkout,
 }: DashboardViewProps) {
-  const [expandedWorkoutId, setExpandedWorkoutId] = useState<string | null>(null);
+  const [selectedDayIndex, setSelectedDayIndex] = useState(0);
+  const [mobilePlanMode, setMobilePlanMode] = useState<'day' | 'all'>('day');
+  const [reviewTab, setReviewTab] = useState<ReviewTab>('summary');
   const [expandedRunId, setExpandedRunId] = useState<string | null>(null);
   const [copiedMarkdown, setCopiedMarkdown] = useState(false);
 
-  const todayIso = new Date().toISOString().slice(0, 10);
-  const upcomingRaces = useMemo(
-    () => races.filter((r) => r.date >= todayIso),
-    [races, todayIso]
+  const todayIso = useMemo(
+    () => getTodayIsoInTimezone(settings.schedule.timezone),
+    [settings.schedule.timezone]
   );
-  const nextRace = upcomingRaces[0] ?? null;
-  const nextRaceDays = nextRace
-    ? Math.round(
-        (new Date(`${nextRace.date}T12:00:00Z`).getTime() -
-          new Date(`${todayIso}T12:00:00Z`).getTime()) /
-          86400_000
-      )
-    : null;
+
+  const nextRace = useMemo(() => {
+    const upcoming = races.filter((r) => r.date >= todayIso);
+    return upcoming[0] ?? null;
+  }, [races, todayIso]);
+
+  const nextRaceDays = useMemo(() => {
+    if (!nextRace) return null;
+    return Math.round(
+      (new Date(`${nextRace.date}T12:00:00Z`).getTime() -
+        new Date(`${todayIso}T12:00:00Z`).getTime()) /
+        86400_000
+    );
+  }, [nextRace, todayIso]);
 
   const units = settings.athlete.units;
   const theme = getThemePalette(settings.themeColor);
@@ -170,6 +150,31 @@ export function DashboardView({
   const displayedRuns: StravaRun[] = usingLiveRuns
     ? liveSync.runs
     : (report?.runsSnapshot ?? []);
+
+  const plan = report?.analysis.plan ?? [];
+
+  // Auto-select today's workout (or first incomplete workout) whenever the active report changes
+  useEffect(() => {
+    if (plan.length === 0) {
+      setSelectedDayIndex(0);
+      return;
+    }
+    const todayIdx = plan.findIndex((w) => w.date === todayIso);
+    if (todayIdx >= 0) {
+      setSelectedDayIndex(todayIdx);
+      return;
+    }
+    const nextOpenIdx = plan.findIndex((w) => !w.completed);
+    setSelectedDayIndex(nextOpenIdx >= 0 ? nextOpenIdx : 0);
+  }, [report?.id, plan.length, todayIso]);
+
+  const spotlightIndex = useMemo(() => {
+    if (plan.length === 0) return -1;
+    const todayIdx = plan.findIndex((w) => w.date === todayIso);
+    if (todayIdx >= 0) return todayIdx;
+    const nextOpenIdx = plan.findIndex((w) => !w.completed);
+    return nextOpenIdx >= 0 ? nextOpenIdx : 0;
+  }, [plan, todayIso]);
 
   const displayedStats = useMemo(() => {
     if (usingLiveRuns) {
@@ -208,26 +213,6 @@ export function DashboardView({
     return (displayedStats.totalDistanceKm * 1000) / displayedStats.totalMovingSeconds;
   }, [displayedStats]);
 
-  const chartData = useMemo(() => {
-    const sorted = [...displayedRuns].sort(
-      (a, b) => new Date(a.startDate).getTime() - new Date(b.startDate).getTime()
-    );
-    return sorted.map((run) => {
-      const minutes = Math.round(run.movingTimeSeconds / 60);
-      const dist =
-        units === 'mi'
-          ? Number((run.distanceMeters / 1609.344).toFixed(2))
-          : Number((run.distanceMeters / 1000).toFixed(2));
-      return {
-        label: formatShortDate(run.startDate),
-        name: run.name,
-        minutes,
-        distance: dist,
-        hr: run.averageHeartrate ? Math.round(run.averageHeartrate) : null,
-      };
-    });
-  }, [displayedRuns, units]);
-
   const nextWeekTargetMinutes = useMemo(() => {
     if (!report) return 0;
     if (
@@ -241,10 +226,11 @@ export function DashboardView({
       .reduce((acc, w) => acc + (w.targetDurationMinutes || 0), 0);
   }, [report]);
 
-  const completedCount = useMemo(() => {
-    if (!report) return 0;
-    return report.analysis.plan.filter((w) => w.completed).length;
-  }, [report]);
+  const completedCount = useMemo(() => plan.filter((w) => w.completed).length, [plan]);
+
+  const maxPlanDuration = useMemo(() => {
+    return Math.max(45, ...plan.map((w) => w.targetDurationMinutes || 0));
+  }, [plan]);
 
   const copyPlanAsMarkdown = async () => {
     if (!report) return;
@@ -255,7 +241,8 @@ export function DashboardView({
       '',
       ...report.analysis.plan.map((w: PlannedWorkout) => {
         const dur = w.targetDurationMinutes > 0 ? `${w.targetDurationMinutes} min` : 'Rest';
-        const dist = w.targetDistanceKm > 0 ? ` · ~${formatDistance(w.targetDistanceKm, units)}` : '';
+        const dist =
+          w.targetDistanceKm > 0 ? ` · ~${formatDistance(w.targetDistanceKm, units)}` : '';
         const strengthAddon = normalizeStrengthAddon(w.strengthAddon);
         const strengthLine = strengthAddon ? `\n  - Strength & Stability: ${strengthAddon}` : '';
         return `- **${w.dayOfWeek} (${w.date}) — ${w.title}** [${w.workoutType.toUpperCase()} · ${dur}${dist} · ${w.targetPaceDescription}]\n  - Warmup: ${w.warmup}\n  - Main Set: ${w.mainSet}\n  - Cooldown: ${w.cooldown}${strengthLine}`;
@@ -268,22 +255,28 @@ export function DashboardView({
 
   if (!report) {
     return (
-      <div className="slop-card rounded-2xl bg-white p-6 text-center sm:rounded-3xl sm:p-12">
-        <div className="slop-card-sm bg-slop-highlight mx-auto mb-4 h-20 w-20 -rotate-3 overflow-hidden rounded-3xl sm:h-24 sm:w-24">
+      <div className="slop-surface mx-auto max-w-xl rounded-3xl p-8 text-center sm:p-12">
+        <div
+          className="mx-auto mb-5 h-20 w-20 overflow-hidden rounded-3xl shadow-sm sm:h-24 sm:w-24"
+          style={{ backgroundColor: theme.highlight }}
+        >
           <img
             src={theme.mascotSrc}
-            alt="SlopMiles winged sneaker mascot"
+            alt="SlopMiles mascot"
             className="h-full w-full scale-105 object-cover"
           />
         </div>
-        <h2 className="text-2xl font-bold text-[#1E1B18] sm:text-3xl">No weekly plan yet</h2>
-        <p className="mx-auto mt-2 max-w-md text-sm text-stone-600">
-          Pull your recent Strava runs and let Gemini build your next 7-day training plan.
+        <h1 className="font-display text-2xl font-bold text-[#1F1D1A] sm:text-3xl">
+          No weekly plan yet
+        </h1>
+        <p className="mx-auto mt-2 max-w-sm text-sm text-stone-500">
+          Pull your recent runs to build your next 7-day plan.
         </p>
         <button
+          type="button"
           onClick={onGenerateReview}
           disabled={isGenerating}
-          className="slop-btn bg-slop-accent mt-6 inline-flex items-center gap-2 rounded-2xl px-5 py-3 text-sm font-bold text-white disabled:opacity-60"
+          className="slop-btn bg-slop-accent mt-6 inline-flex items-center gap-2 rounded-2xl px-5 py-3 text-sm font-bold text-white shadow-sm disabled:opacity-60"
         >
           <RefreshCw className={`h-4 w-4 ${isGenerating ? 'animate-spin' : ''}`} />
           {isGenerating ? 'Generating...' : 'Run Weekly Review'}
@@ -305,79 +298,92 @@ export function DashboardView({
       ? Math.min(150, Math.round((weeklyEquivalentMinutes / coachTargetMinutes) * 100))
       : 0;
 
+  const spotlightWorkout = spotlightIndex >= 0 ? plan[spotlightIndex] : null;
+  const spotlightStyle = spotlightWorkout
+    ? (WORKOUT_STYLES[spotlightWorkout.workoutType] ?? WORKOUT_STYLES.easy)
+    : WORKOUT_STYLES.easy;
+  const spotlightStrength = spotlightWorkout
+    ? normalizeStrengthAddon(spotlightWorkout.strengthAddon)
+    : null;
+  const spotlightIsToday = spotlightWorkout?.date === todayIso;
+
+  const clampedSelectedIdx = Math.min(Math.max(0, selectedDayIndex), Math.max(0, plan.length - 1));
+  const selectedWorkout = plan[clampedSelectedIdx] ?? null;
+  const selectedStyle = selectedWorkout
+    ? (WORKOUT_STYLES[selectedWorkout.workoutType] ?? WORKOUT_STYLES.easy)
+    : WORKOUT_STYLES.easy;
+  const selectedStrength = selectedWorkout
+    ? normalizeStrengthAddon(selectedWorkout.strengthAddon)
+    : null;
+
+  const stepSelectedDay = (delta: number) => {
+    if (plan.length === 0) return;
+    setSelectedDayIndex((prev) => (prev + delta + plan.length) % plan.length);
+  };
+
   return (
-    <div className="space-y-4 sm:space-y-6">
-      {/* Live Strava Sync Bar (or Archive Notice) */}
-      {isViewingLatest ? (
-        <div className="slop-card-sm flex flex-wrap items-center justify-between gap-2.5 rounded-2xl bg-white px-3.5 py-2.5 text-xs sm:px-4">
-          <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-stone-700">
-            <span
-              className={`h-2.5 w-2.5 shrink-0 rounded-full border border-[#1E1B18] ${
-                syncError
-                  ? 'bg-rose-500'
-                  : isSyncingRuns
-                    ? 'animate-pulse bg-slop-accent'
-                    : 'bg-[#7CF2B8]'
-              }`}
-            />
-            <span className="font-display text-sm font-bold text-[#1E1B18]">
-              {settings.dataSource === 'strava_api' ? 'Strava Feed' : 'Demo Feed'}
-            </span>
-            <span className="text-stone-400">•</span>
-            {syncError ? (
-              <span className="min-w-0 break-words font-semibold text-rose-700">{syncError}</span>
-            ) : isSyncingRuns ? (
-              <span className="font-medium text-stone-600">Syncing latest Strava runs...</span>
-            ) : liveSync ? (
-              <span className="text-stone-600">
-                Last {liveSync.lookbackDays}d · Synced <strong>{formatTimeAgo(liveSync.fetchedAt)}</strong>{' '}
-                <span className="hidden text-stone-400 sm:inline">(auto-refreshes every 15m)</span>
+    <div className="space-y-5 sm:space-y-6">
+      {/* Page Header */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="font-display text-2xl font-bold text-[#1F1D1A] sm:text-3xl">
+            {isViewingLatest ? 'This Week' : 'Archived Week'}
+          </h1>
+          <p className="mt-0.5 text-xs font-medium text-stone-500">
+            {formatShortDate(report.planStartDate)} – {formatShortDate(report.planEndDate)}
+            {reportSpanDays > 7 ? ` · ${reportSpanDays}d baseline` : ''}
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          {nextRace && (
+            <button
+              type="button"
+              onClick={onOpenRaces}
+              className="slop-btn inline-flex items-center gap-1.5 rounded-2xl bg-slop-soft-tint px-3 py-2 text-xs font-bold text-slop-accent lg:hidden"
+            >
+              <span className="max-w-[130px] truncate">{nextRace.name}</span>
+              <span className="font-mono-num rounded-full bg-white px-1.5 py-0.5 text-[10px] text-[#1F1D1A]">
+                {nextRaceDays === 0 ? 'Today' : `${nextRaceDays}d`}
               </span>
-            ) : (
-              <span className="text-stone-500">Syncing...</span>
-            )}
-          </div>
-
+            </button>
+          )}
+          {!isViewingLatest && (
+            <button
+              type="button"
+              onClick={onReturnToLatest}
+              className="slop-btn rounded-2xl bg-white px-3.5 py-2 text-xs font-bold text-[#1F1D1A] shadow-2xs"
+            >
+              Current Week
+            </button>
+          )}
           <button
             type="button"
-            onClick={onSyncRunsNow}
-            disabled={isSyncingRuns}
-            className="slop-btn bg-slop-highlight inline-flex shrink-0 items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-bold text-[#1E1B18] disabled:opacity-60"
-          >
-            <RefreshCw className={`h-3.5 w-3.5 ${isSyncingRuns ? 'animate-spin' : ''}`} />
-            {isSyncingRuns ? 'Syncing...' : 'Sync Strava'}
-          </button>
-        </div>
-      ) : (
-        <div className="slop-card-sm flex flex-wrap items-center justify-between gap-2.5 rounded-2xl bg-[#DDD6FE] px-3.5 py-2.5 text-xs font-semibold text-[#1E1B18] sm:px-4">
-          <span>
-            Viewing archived week ({formatShortDate(report.weekStartDate)} –{' '}
-            {formatShortDate(report.weekEndDate)}).
-          </span>
-          <button
-            type="button"
-            onClick={onReturnToLatest}
-            className="slop-btn rounded-xl bg-white px-3 py-1 font-bold text-[#1E1B18]"
-          >
-            Back to Current Week
-          </button>
-        </div>
-      )}
-
-      {/* Banner if using local preview */}
-      {report.generatorMode === 'demo_fallback' && (
-        <div className="slop-card-sm flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-slop-highlight-soft px-3.5 py-3 text-xs text-[#1E1B18] sm:px-4 sm:text-sm">
-          <div className="flex min-w-0 items-center gap-2.5">
-            <Sparkles className="h-4 w-4 shrink-0 text-slop-accent" />
-            <span className="min-w-0 break-words">
-              <strong>Preview Mode:</strong> Click <strong>Run Live Review</strong> to generate a
-              live plan with <strong>{settings.agyModel}</strong>.
-            </span>
-          </div>
-          <button
             onClick={onGenerateReview}
             disabled={isGenerating}
-            className="slop-btn bg-slop-accent inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-bold text-white disabled:opacity-60"
+            className="slop-btn inline-flex items-center gap-1.5 rounded-2xl bg-white px-3.5 py-2 text-xs font-bold text-[#1F1D1A] shadow-2xs hover:shadow-sm disabled:opacity-60"
+          >
+            <Sparkles className={`h-3.5 w-3.5 text-slop-accent ${isGenerating ? 'animate-spin' : ''}`} />
+            {isGenerating ? 'Generating...' : 'New Review'}
+          </button>
+        </div>
+      </div>
+
+      {/* Preview Mode Banner */}
+      {report.generatorMode === 'demo_fallback' && (
+        <div className="slop-surface flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-slop-highlight-soft px-4 py-3 text-xs text-[#1F1D1A] sm:text-sm">
+          <div className="flex min-w-0 items-center gap-2">
+            <Sparkles className="h-4 w-4 shrink-0 text-slop-accent" />
+            <span className="min-w-0 break-words">
+              <strong>Preview Mode:</strong> Run a live review with{' '}
+              <strong>{settings.agyModel}</strong>.
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={onGenerateReview}
+            disabled={isGenerating}
+            className="slop-btn bg-slop-accent inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-bold text-white disabled:opacity-60"
           >
             {isGenerating && <RefreshCw className="h-3.5 w-3.5 animate-spin" />}
             {isGenerating ? 'Generating...' : 'Run Live Review'}
@@ -385,762 +391,895 @@ export function DashboardView({
         </div>
       )}
 
-      {/* Top KPI Strip — Candy Sticker Cards */}
-      <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
-        <div
-          className="slop-card min-w-0 rounded-2xl p-3.5 sm:rounded-3xl sm:p-5"
-          style={{ backgroundColor: 'var(--slop-kpi-1)' }}
+      {/* ==================== TOP ROW: TODAY'S RUN + UNIFIED WEEKLY VOLUME ==================== */}
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-12 lg:gap-5">
+        {/* Today's / Next Workout Spotlight */}
+        {spotlightWorkout && (
+          <section className="slop-surface flex flex-col justify-between rounded-3xl p-5 sm:p-6 lg:col-span-7">
+            <div className="flex items-start justify-between gap-4">
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="rounded-full bg-slop-soft-tint px-2.5 py-0.5 text-[11px] font-bold text-slop-accent">
+                    {spotlightIsToday
+                      ? `Today · ${spotlightWorkout.dayOfWeek.slice(0, 3)}`
+                      : `${spotlightWorkout.dayOfWeek.slice(0, 3)} · ${formatShortDate(spotlightWorkout.date)}`}
+                  </span>
+                  <span
+                    className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${spotlightStyle.bg} ${spotlightStyle.text}`}
+                  >
+                    {spotlightStyle.label}
+                  </span>
+                  {spotlightStrength && (
+                    <span className="inline-flex items-center gap-1 rounded-full bg-violet-100 px-2.5 py-0.5 text-[11px] font-bold text-violet-900">
+                      <Dumbbell className="h-3 w-3" />
+                      Strength
+                    </span>
+                  )}
+                </div>
+
+                <h2
+                  className={`font-display mt-2.5 text-xl font-bold text-[#1F1D1A] sm:text-2xl ${
+                    spotlightWorkout.completed ? 'line-through opacity-55' : ''
+                  }`}
+                >
+                  {spotlightWorkout.title}
+                </h2>
+
+                <p className="mt-1.5 line-clamp-2 text-xs leading-relaxed text-stone-600 sm:text-sm">
+                  {spotlightWorkout.mainSet}
+                </p>
+              </div>
+
+              <div
+                className="hidden h-16 w-16 shrink-0 overflow-hidden rounded-3xl shadow-xs sm:block"
+                style={{ backgroundColor: theme.highlight }}
+              >
+                <img
+                  src={theme.mascotSrc}
+                  alt="SlopMiles mascot"
+                  className="h-full w-full scale-105 object-cover"
+                />
+              </div>
+            </div>
+
+            <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-black/[0.06] pt-3.5">
+              <div className="font-mono-num flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs font-semibold text-stone-600">
+                <span className="font-bold text-[#1F1D1A]">
+                  {spotlightWorkout.targetDurationMinutes > 0
+                    ? `${spotlightWorkout.targetDurationMinutes} min`
+                    : 'Rest'}
+                </span>
+                {spotlightWorkout.targetDistanceKm > 0 && (
+                  <span>· ~{formatDistance(spotlightWorkout.targetDistanceKm, units)}</span>
+                )}
+                {spotlightWorkout.targetPaceDescription && (
+                  <span className="hidden sm:inline">· {spotlightWorkout.targetPaceDescription}</span>
+                )}
+              </div>
+
+              <button
+                type="button"
+                onClick={() =>
+                  onToggleWorkout(report.id, spotlightWorkout.id, !spotlightWorkout.completed)
+                }
+                className={`slop-btn inline-flex items-center gap-1.5 rounded-2xl px-4 py-2 text-xs font-bold text-white shadow-xs ${
+                  spotlightWorkout.completed ? 'bg-emerald-500' : 'bg-slop-accent'
+                }`}
+              >
+                <Check className="h-3.5 w-3.5 stroke-[2.8]" />
+                {spotlightWorkout.completed
+                  ? 'Completed'
+                  : spotlightWorkout.workoutType === 'rest'
+                    ? 'Mark Complete'
+                    : 'Complete Run'}
+              </button>
+            </div>
+          </section>
+        )}
+
+        {/* Unified Weekly Volume & Stats Card */}
+        <section
+          className={`slop-surface flex flex-col justify-between rounded-3xl p-5 sm:p-6 ${
+            spotlightWorkout ? 'lg:col-span-5' : 'lg:col-span-12'
+          }`}
         >
-          <div className="flex items-center justify-between gap-1 text-[11px] font-bold text-[#1E1B18] sm:text-xs">
-            <span className="min-w-0">{isArchivedMultiWeek ? 'Avg Weekly Volume' : 'Weekly Volume'}</span>
-            <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg border-[1.5px] border-[#1E1B18] bg-white sm:h-7 sm:w-7 sm:rounded-xl">
-              <Clock className="text-slop-accent h-3 w-3 sm:h-3.5 sm:w-3.5" />
-            </span>
-          </div>
-          <div className="mt-2 flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5 sm:mt-2.5">
-            <span className="font-mono-num text-xl font-bold text-[#1E1B18] sm:text-2xl xl:text-[26px]">
-              {weeklyEquivalentMinutes} min
-            </span>
-            {coachTargetMinutes > 0 && (
-              <span className="font-mono-num text-[11px] font-semibold text-stone-600 sm:text-xs">
-                / {coachTargetMinutes} min
+          <div>
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-bold text-stone-400">
+                {isArchivedMultiWeek ? 'Avg Weekly Volume' : 'Weekly Volume'}
               </span>
-            )}
-          </div>
-          <div className="mt-2.5 h-2 w-full overflow-hidden rounded-full border-[1.5px] border-[#1E1B18] bg-white sm:mt-3 sm:h-2.5">
-            <div
-              className="bg-slop-accent h-full rounded-full transition-all duration-500"
-              style={{ width: `${Math.min(100, targetPct)}%` }}
-            />
-          </div>
-          <p className="mt-2 break-words text-[11px] font-semibold leading-snug text-stone-700">
-            {isArchivedMultiWeek
-              ? `${loggedMinutes} min total over ${reportSpanDays}d · Next wk target: ${formatMinutes(coachTargetMinutes)}`
-              : coachTargetMinutes > 0
-                ? `${formatMinutes(loggedMinutes)} · Target: ${formatMinutes(coachTargetMinutes)} (${targetPct}%)`
-                : `${formatMinutes(loggedMinutes)} · Target set on next review`}
-          </p>
-        </div>
+              {coachTargetMinutes > 0 && (
+                <span className="font-mono-num text-xs font-bold text-slop-accent">
+                  {targetPct}% of {coachTargetMinutes}m
+                </span>
+              )}
+            </div>
 
-        <div
-          className="slop-card min-w-0 rounded-2xl p-3.5 sm:rounded-3xl sm:p-5"
-          style={{ backgroundColor: 'var(--slop-kpi-2)' }}
-        >
-          <div className="flex items-center justify-between gap-1 text-[11px] font-bold text-[#1E1B18] sm:text-xs">
-            <span className="min-w-0">Weekly Distance</span>
-            <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg border-[1.5px] border-[#1E1B18] bg-white sm:h-7 sm:w-7 sm:rounded-xl">
-              <Activity className="h-3 w-3 text-sky-600 sm:h-3.5 sm:w-3.5" />
-            </span>
-          </div>
-          <div className="mt-2 font-mono-num text-xl font-bold text-[#1E1B18] sm:mt-2.5 sm:text-2xl xl:text-[26px]">
-            {formatDistance(displayedStats.totalDistanceKm, units)}
-          </div>
-          <p className="mt-2.5 break-words text-[11px] font-medium leading-snug text-stone-700 sm:mt-3 sm:text-xs">
-            Across <strong className="text-[#1E1B18]">{displayedStats.runsCount} runs</strong> (
-            {usingLiveRuns
-              ? `last ${liveSync.lookbackDays}d`
-              : `${formatShortDate(report.weekStartDate)} – ${formatShortDate(report.weekEndDate)}`}
-            )
-          </p>
-        </div>
+            <div className="mt-1.5 flex flex-wrap items-baseline gap-2">
+              <span className="font-mono-num text-3xl font-bold text-[#1F1D1A]">
+                {weeklyEquivalentMinutes}{' '}
+                <span className="text-sm font-semibold text-stone-400">min</span>
+              </span>
+              <span className="text-xs font-medium text-stone-500">
+                ({formatMinutes(loggedMinutes)}
+                {isArchivedMultiWeek ? ` / ${reportSpanDays}d` : ''})
+              </span>
+            </div>
 
-        <div
-          className="slop-card min-w-0 rounded-2xl p-3.5 sm:rounded-3xl sm:p-5"
-          style={{ backgroundColor: 'var(--slop-kpi-3)' }}
-        >
-          <div className="flex items-center justify-between gap-1 text-[11px] font-bold text-[#1E1B18] sm:text-xs">
-            <span className="min-w-0">Average Pace</span>
-            <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg border-[1.5px] border-[#1E1B18] bg-white sm:h-7 sm:w-7 sm:rounded-xl">
-              <TrendingUp className="h-3 w-3 text-emerald-600 sm:h-3.5 sm:w-3.5" />
-            </span>
+            <div className="mt-3 h-2.5 w-full overflow-hidden rounded-full bg-[#EFECE3]">
+              <div
+                className="bg-slop-accent h-full rounded-full transition-all duration-500"
+                style={{ width: `${Math.min(100, targetPct)}%` }}
+              />
+            </div>
           </div>
-          <div className="mt-2 font-mono-num text-xl font-bold text-[#1E1B18] sm:mt-2.5 sm:text-2xl xl:text-[26px]">
-            {formatPace(avgSpeedMps, units)}
-          </div>
-          <p className="mt-2.5 break-words text-[11px] font-medium leading-snug text-stone-700 sm:mt-3 sm:text-xs">
-            {nextRace ? (
-              <>
-                Next: <strong className="text-[#1E1B18]">{nextRace.name}</strong>
-                {nextRaceDays !== null ? ` (${nextRaceDays === 0 ? 'today' : `${nextRaceDays}d`})` : ''}
-              </>
-            ) : settings.athlete.goalEvent?.trim() ? (
-              <>
-                Goal: <strong className="text-[#1E1B18]">{settings.athlete.goalEvent}</strong>
-              </>
-            ) : (
-              'Base building'
-            )}
-          </p>
-        </div>
 
-        <div
-          className="slop-card min-w-0 rounded-2xl p-3.5 sm:rounded-3xl sm:p-5"
-          style={{ backgroundColor: 'var(--slop-kpi-4)' }}
-        >
-          <div className="flex items-center justify-between gap-1 text-[11px] font-bold text-[#1E1B18] sm:text-xs">
-            <span className="min-w-0">Avg HR &amp; Elev</span>
-            <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg border-[1.5px] border-[#1E1B18] bg-white sm:h-7 sm:w-7 sm:rounded-xl">
-              <Heart className="h-3 w-3 text-rose-500 sm:h-3.5 sm:w-3.5" />
-            </span>
+          <div className="mt-4 grid grid-cols-3 gap-2 border-t border-black/[0.06] pt-3.5 text-xs">
+            <div className="min-w-0">
+              <div className="text-[11px] text-stone-400">Distance</div>
+              <div className="font-mono-num mt-0.5 truncate text-sm font-bold text-[#1F1D1A]">
+                {formatDistance(displayedStats.totalDistanceKm, units)}
+              </div>
+              <div className="text-[10px] text-stone-500">
+                {displayedStats.runsCount} {displayedStats.runsCount === 1 ? 'run' : 'runs'}
+              </div>
+            </div>
+            <div className="min-w-0">
+              <div className="text-[11px] text-stone-400">Avg Pace</div>
+              <div className="font-mono-num mt-0.5 truncate text-sm font-bold text-[#1F1D1A]">
+                {formatPace(avgSpeedMps, units)}
+              </div>
+              <div className="text-[10px] text-stone-500">
+                {usingLiveRuns ? `last ${liveSync.lookbackDays}d` : 'reviewed'}
+              </div>
+            </div>
+            <div className="min-w-0">
+              <div className="text-[11px] text-stone-400">Avg HR</div>
+              <div className="font-mono-num mt-0.5 truncate text-sm font-bold text-[#1F1D1A]">
+                {displayedStats.avgHeartrate ? `${Math.round(displayedStats.avgHeartrate)} bpm` : '—'}
+              </div>
+              <div className="truncate text-[10px] text-stone-500">
+                +{formatElevation(displayedStats.totalElevationMeters, units)}
+              </div>
+            </div>
           </div>
-          <div className="mt-2 font-mono-num text-xl font-bold text-[#1E1B18] sm:mt-2.5 sm:text-2xl xl:text-[26px]">
-            {displayedStats.avgHeartrate ? `${Math.round(displayedStats.avgHeartrate)} bpm` : '—'}
-          </div>
-          <p className="mt-2.5 flex items-center gap-1 text-[11px] font-medium leading-snug text-stone-700 sm:mt-3 sm:text-xs">
-            <Mountain className="h-3.5 w-3.5 shrink-0 text-[#1E1B18]" />
-            <span className="min-w-0 break-words">+{formatElevation(displayedStats.totalElevationMeters, units)} gain</span>
-          </p>
-        </div>
+        </section>
       </div>
 
-      {/* Upcoming Races Ticker (shown when races are on the calendar) */}
-      {upcomingRaces.length > 0 && (
-        <div className="slop-card-sm flex flex-wrap items-center justify-between gap-2.5 rounded-2xl bg-slop-highlight-soft px-3.5 py-2.5 text-xs sm:px-4 sm:py-3">
-          <div className="flex min-w-0 flex-wrap items-center gap-2">
-            <span className="inline-flex items-center gap-1 font-display text-sm font-bold text-[#1E1B18]">
-              <Flag className="h-3.5 w-3.5 shrink-0 text-slop-accent" />
-              Upcoming Races:
-            </span>
-            {upcomingRaces.slice(0, 3).map((r) => {
-              const d = Math.round(
-                (new Date(`${r.date}T12:00:00Z`).getTime() -
-                  new Date(`${todayIso}T12:00:00Z`).getTime()) /
-                  86400_000
-              );
-              return (
-                <span
-                  key={r.id}
-                  className="inline-flex max-w-full flex-wrap items-center gap-x-1.5 gap-y-0.5 rounded-2xl border-[1.5px] border-[#1E1B18] bg-white px-2.5 py-0.5 font-bold text-[#1E1B18]"
+      {/* ==================== THIS WEEK'S PLAN (MOBILE-FIRST + DESKTOP EFFORT WAVE) ==================== */}
+      <section className="slop-surface rounded-3xl p-4 sm:p-6">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <div className="flex items-center gap-2">
+              <h2 className="font-display text-lg font-bold text-[#1F1D1A] sm:text-xl">
+                This Week&apos;s Plan
+              </h2>
+              <span className="font-mono-num rounded-full bg-black/[0.05] px-2.5 py-0.5 text-[11px] font-bold text-stone-600">
+                {completedCount}/{plan.length}
+              </span>
+            </div>
+            <p className="mt-0.5 text-xs text-stone-500">
+              {formatShortDate(report.planStartDate)} – {formatShortDate(report.planEndDate)} ·
+              Target {nextWeekTargetMinutes}m ({formatMinutes(nextWeekTargetMinutes)})
+            </p>
+          </div>
+
+          <div className="flex items-center gap-2">
+            {/* Mobile Day | All 7 Toggle */}
+            <div className="flex rounded-xl bg-black/[0.05] p-0.5 text-[11px] font-bold lg:hidden">
+              <button
+                type="button"
+                onClick={() => setMobilePlanMode('day')}
+                className={`rounded-lg px-2.5 py-1 transition ${
+                  mobilePlanMode === 'day'
+                    ? 'bg-white text-[#1F1D1A] shadow-2xs'
+                    : 'text-stone-500'
+                }`}
+              >
+                Day
+              </button>
+              <button
+                type="button"
+                onClick={() => setMobilePlanMode('all')}
+                className={`rounded-lg px-2.5 py-1 transition ${
+                  mobilePlanMode === 'all'
+                    ? 'bg-white text-[#1F1D1A] shadow-2xs'
+                    : 'text-stone-500'
+                }`}
+              >
+                All {plan.length}
+              </button>
+            </div>
+
+            <button
+              type="button"
+              onClick={copyPlanAsMarkdown}
+              className="slop-btn hidden items-center gap-1.5 rounded-xl bg-black/[0.05] px-3 py-1.5 text-xs font-bold text-stone-700 hover:bg-black/[0.09] sm:inline-flex"
+            >
+              {copiedMarkdown ? (
+                <>
+                  <Check className="h-3.5 w-3.5 text-emerald-600" />
+                  Copied
+                </>
+              ) : (
+                <>
+                  <Copy className="h-3.5 w-3.5" />
+                  Copy MD
+                </>
+              )}
+            </button>
+            <a
+              href={`/api/reports/${report.id}/export.ics`}
+              className="slop-btn inline-flex items-center gap-1.5 rounded-xl bg-[#1F1D1A] px-3 py-1.5 text-xs font-bold text-white hover:bg-stone-800"
+            >
+              <Download className="h-3.5 w-3.5" />
+              <span>.ics</span>
+            </a>
+          </div>
+        </div>
+
+        {/* MOBILE VIEW (< lg) */}
+        <div className="mt-4 lg:hidden">
+          {mobilePlanMode === 'day' ? (
+            <>
+              {/* Single-row 7-day thumb-friendly strip */}
+              <div
+                className="grid gap-1"
+                style={{ gridTemplateColumns: `repeat(${Math.max(1, plan.length)}, minmax(0, 1fr))` }}
+              >
+                {plan.map((w, idx) => {
+                  const active = idx === clampedSelectedIdx;
+                  const style = WORKOUT_STYLES[w.workoutType] ?? WORKOUT_STYLES.easy;
+                  const dayNum = w.date.slice(8, 10).replace(/^0/, '');
+                  const isToday = w.date === todayIso;
+                  return (
+                    <button
+                      key={w.id}
+                      type="button"
+                      onClick={() => setSelectedDayIndex(idx)}
+                      className={`flex flex-col items-center rounded-2xl py-2 transition ${
+                        active
+                          ? 'bg-slop-accent text-white shadow-sm'
+                          : 'bg-slop-canvas text-[#1F1D1A]'
+                      }`}
+                    >
+                      <span
+                        className={`text-[10px] font-bold ${
+                          active
+                            ? 'text-white/85'
+                            : isToday
+                              ? 'text-slop-accent'
+                              : 'text-stone-500'
+                        }`}
+                      >
+                        {w.dayOfWeek.slice(0, 1)}
+                      </span>
+                      <span className="font-mono-num mt-0.5 text-xs font-bold">{dayNum}</span>
+                      <span className="mt-1 flex h-2.5 items-center justify-center">
+                        {w.completed ? (
+                          <Check
+                            className={`h-3 w-3 stroke-[3] ${
+                              active ? 'text-white' : 'text-emerald-600'
+                            }`}
+                          />
+                        ) : (
+                          <span
+                            className="h-1.5 w-1.5 rounded-full"
+                            style={{ backgroundColor: active ? '#FFFFFF' : style.hex }}
+                          />
+                        )}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Focused Day Detail Card directly beneath */}
+              {selectedWorkout && (
+                <div
+                  key={selectedWorkout.id}
+                  className="slop-msg-in mt-3 rounded-2xl bg-slop-canvas p-4"
                 >
-                  <span className="break-words">{r.name}</span>
-                  <span className="text-slop-accent">({r.distance})</span>
-                  <span className="font-mono-num text-[10px] text-stone-500">
-                    {formatShortDate(r.date)} · {d === 0 ? 'TODAY' : `${d}d`}
-                  </span>
-                </span>
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                      <span className="font-display text-sm font-bold text-[#1F1D1A]">
+                        {selectedWorkout.dayOfWeek.slice(0, 3)},{' '}
+                        {formatShortDate(selectedWorkout.date)}
+                      </span>
+                      {selectedWorkout.date === todayIso && (
+                        <span className="bg-slop-accent rounded-full px-2 py-0.5 text-[10px] font-bold text-white">
+                          Today
+                        </span>
+                      )}
+                      <span
+                        className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${selectedStyle.bg} ${selectedStyle.text}`}
+                      >
+                        {selectedStyle.label}
+                      </span>
+                    </div>
+
+                    <div className="flex shrink-0 items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => stepSelectedDay(-1)}
+                        aria-label="Previous day"
+                        className="flex h-7 w-7 items-center justify-center rounded-xl bg-white text-stone-600 shadow-2xs"
+                      >
+                        <ChevronLeft className="h-4 w-4" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => stepSelectedDay(1)}
+                        aria-label="Next day"
+                        className="flex h-7 w-7 items-center justify-center rounded-xl bg-white text-stone-600 shadow-2xs"
+                      >
+                        <ChevronRight className="h-4 w-4" />
+                      </button>
+                    </div>
+                  </div>
+
+                  <h3
+                    className={`font-display mt-2 text-base font-bold text-[#1F1D1A] ${
+                      selectedWorkout.completed ? 'line-through opacity-55' : ''
+                    }`}
+                  >
+                    {selectedWorkout.title}
+                  </h3>
+                  <div className="font-mono-num mt-1 text-xs font-semibold text-stone-600">
+                    {selectedWorkout.targetDurationMinutes > 0
+                      ? `${selectedWorkout.targetDurationMinutes} min`
+                      : 'Rest'}
+                    {selectedWorkout.targetDistanceKm > 0
+                      ? ` · ~${formatDistance(selectedWorkout.targetDistanceKm, units)}`
+                      : ''}
+                    {selectedWorkout.targetPaceDescription
+                      ? ` · ${selectedWorkout.targetPaceDescription}`
+                      : ''}
+                  </div>
+                  {selectedWorkout.targetHrZone && (
+                    <div className="mt-0.5 text-[11px] text-stone-500">
+                      {selectedWorkout.targetHrZone}
+                    </div>
+                  )}
+
+                  <div className="mt-3 space-y-2 rounded-2xl bg-white p-3.5 text-xs">
+                    <div>
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-stone-400">
+                        Warm-up:{' '}
+                      </span>
+                      <span className="text-stone-700">{selectedWorkout.warmup}</span>
+                    </div>
+                    <div>
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-slop-accent">
+                        Main Set:{' '}
+                      </span>
+                      <span className="font-semibold text-[#1F1D1A]">
+                        {selectedWorkout.mainSet}
+                      </span>
+                    </div>
+                    <div>
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-stone-400">
+                        Cool-down:{' '}
+                      </span>
+                      <span className="text-stone-700">{selectedWorkout.cooldown}</span>
+                    </div>
+                    {selectedStrength && (
+                      <div className="rounded-xl bg-violet-50 px-3 py-2 text-violet-950">
+                        <strong className="inline-flex items-center gap-1">
+                          <Dumbbell className="h-3 w-3" /> Strength:
+                        </strong>{' '}
+                        {selectedStrength}
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="mt-3 flex items-center justify-between gap-3">
+                    <p className="min-w-0 flex-1 text-[11px] italic text-stone-500">
+                      {selectedWorkout.rationale}
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onToggleWorkout(report.id, selectedWorkout.id, !selectedWorkout.completed)
+                      }
+                      className={`slop-btn shrink-0 rounded-xl px-3.5 py-2 text-xs font-bold ${
+                        selectedWorkout.completed
+                          ? 'bg-emerald-100 text-emerald-900'
+                          : 'bg-slop-accent text-white'
+                      }`}
+                    >
+                      {selectedWorkout.completed ? '✓ Done' : 'Check Off'}
+                    </button>
+                  </div>
+                </div>
+              )}
+            </>
+          ) : (
+            /* Mobile Compact All-7 Vertical List */
+            <div className="slop-msg-in divide-y divide-black/[0.06]">
+              {plan.map((w, idx) => {
+                const style = WORKOUT_STYLES[w.workoutType] ?? WORKOUT_STYLES.easy;
+                const isToday = w.date === todayIso;
+                return (
+                  <div key={w.id} className="flex items-center justify-between gap-2.5 py-3">
+                    <button
+                      type="button"
+                      onClick={() => onToggleWorkout(report.id, w.id, !w.completed)}
+                      aria-label={`Mark ${w.title} complete`}
+                      className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-lg border transition ${
+                        w.completed
+                          ? 'border-emerald-500 bg-emerald-500 text-white'
+                          : 'border-stone-300 bg-white text-transparent'
+                      }`}
+                    >
+                      <Check className="h-3.5 w-3.5 stroke-[3]" />
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedDayIndex(idx);
+                        setMobilePlanMode('day');
+                      }}
+                      className="min-w-0 flex-1 text-left"
+                    >
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="font-mono-num text-[11px] font-bold text-stone-400">
+                          {w.dayOfWeek.slice(0, 3)} {formatShortDate(w.date)}
+                        </span>
+                        <span
+                          className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${style.bg} ${style.text}`}
+                        >
+                          {style.label}
+                        </span>
+                        {isToday && (
+                          <span className="text-[10px] font-bold text-slop-accent">• Today</span>
+                        )}
+                      </div>
+                      <div
+                        className={`mt-0.5 truncate text-xs font-bold text-[#1F1D1A] ${
+                          w.completed ? 'line-through opacity-55' : ''
+                        }`}
+                      >
+                        {w.title}
+                      </div>
+                    </button>
+
+                    <span className="font-mono-num shrink-0 text-xs font-bold text-stone-600">
+                      {w.targetDurationMinutes > 0 ? `${w.targetDurationMinutes}m` : 'Rest'}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+
+        {/* DESKTOP VIEW (lg+): Visual Effort Wave + Focused Detail Panel */}
+        <div className="mt-5 hidden lg:block">
+          <div
+            className="grid gap-2.5"
+            style={{ gridTemplateColumns: `repeat(${Math.max(1, plan.length)}, minmax(0, 1fr))` }}
+          >
+            {plan.map((w, idx) => {
+              const active = idx === clampedSelectedIdx;
+              const style = WORKOUT_STYLES[w.workoutType] ?? WORKOUT_STYLES.easy;
+              const isToday = w.date === todayIso;
+              const dayNum = w.date.slice(8, 10).replace(/^0/, '');
+              const barHeight =
+                w.targetDurationMinutes <= 0
+                  ? 10
+                  : Math.max(
+                      24,
+                      Math.round((w.targetDurationMinutes / maxPlanDuration) * 86)
+                    );
+
+              return (
+                <button
+                  key={w.id}
+                  type="button"
+                  onClick={() => setSelectedDayIndex(idx)}
+                  className={`flex flex-col justify-between rounded-3xl p-3.5 text-left transition ${
+                    active
+                      ? 'bg-white shadow-md ring-2 ring-slop-accent'
+                      : 'bg-slop-canvas/75 hover:bg-white hover:shadow-xs'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-1">
+                    <span
+                      className={`font-display text-xs font-bold ${
+                        isToday ? 'text-slop-accent' : 'text-[#1F1D1A]'
+                      }`}
+                    >
+                      {w.dayOfWeek.slice(0, 3)}
+                      {isToday ? ' ★' : ''}
+                    </span>
+                    {w.completed ? (
+                      <span className="flex h-4 w-4 items-center justify-center rounded-full bg-emerald-500 text-white">
+                        <Check className="h-2.5 w-2.5 stroke-[3]" />
+                      </span>
+                    ) : (
+                      <span className="font-mono-num text-[11px] text-stone-400">{dayNum}</span>
+                    )}
+                  </div>
+
+                  <div className="my-3 flex h-24 items-end">
+                    <div
+                      className="w-full rounded-2xl transition-all duration-300"
+                      style={{
+                        height: `${barHeight}px`,
+                        backgroundColor:
+                          w.targetDurationMinutes <= 0 ? '#E8E3D9' : style.tintHex,
+                        borderBottom: `4px solid ${style.hex}`,
+                      }}
+                    />
+                  </div>
+
+                  <div>
+                    <div
+                      className={`truncate text-xs font-bold text-[#1F1D1A] ${
+                        w.completed ? 'line-through opacity-55' : ''
+                      }`}
+                    >
+                      {style.label}
+                    </div>
+                    <div className="font-mono-num text-[11px] font-semibold text-stone-500">
+                      {w.targetDurationMinutes > 0 ? `${w.targetDurationMinutes} min` : 'Rest'}
+                    </div>
+                  </div>
+                </button>
               );
             })}
           </div>
-          <button
-            type="button"
-            onClick={onOpenRaces}
-            className="slop-btn shrink-0 rounded-xl bg-white px-3 py-1 text-xs font-bold text-[#1E1B18] hover:bg-slop-canvas"
-          >
-            Race Calendar →
-          </button>
-        </div>
-      )}
 
-      {/* Primary Workspace: Weekly Review + Next Week's Plan side-by-side on wide desktop */}
-      <div className="grid grid-cols-1 gap-4 sm:gap-6 xl:grid-cols-12 xl:items-start">
-        {/* Gemini Weekly Review Card */}
-        <section className="slop-card min-w-0 overflow-hidden rounded-2xl bg-white sm:rounded-3xl xl:col-span-5">
-          <div className="border-b-2 border-[#1E1B18] bg-[#1E1B18] px-4 py-4 text-slop-canvas sm:px-6 sm:py-5">
-            <div className="flex flex-wrap items-start justify-between gap-3">
-              <div className="min-w-0 flex-1">
-                <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5 text-[11px] font-semibold text-stone-300 sm:text-xs">
-                  <span className="inline-flex max-w-full items-center gap-1 break-words rounded-full border border-slop-highlight bg-slop-highlight/15 px-2.5 py-0.5 text-slop-highlight">
-                    <Sparkles className="h-3 w-3 shrink-0" />
-                    {report.generatorMode === 'antigravity_cli'
-                      ? `${report.modelUsed} · agy`
-                      : report.generatorMode === 'gemini'
-                        ? `Gemini (${report.modelUsed})`
-                        : 'Local Preview'}
-                  </span>
-                  <span>{formatDateTime(report.createdAt)}</span>
-                  {reportSpanDays > 7 && (
-                    <span className="rounded-full border border-[#7CF2B8]/60 bg-[#7CF2B8]/15 px-2 py-0.5 text-[11px] font-bold text-[#7CF2B8]">
-                      {reportSpanDays}d baseline
+          {selectedWorkout && (
+            <div
+              key={selectedWorkout.id}
+              className="slop-msg-in mt-5 rounded-3xl bg-slop-canvas p-5"
+            >
+              <div className="flex items-start justify-between gap-4">
+                <div className="min-w-0 space-y-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-display text-base font-bold text-[#1F1D1A]">
+                      {selectedWorkout.dayOfWeek}, {formatShortDate(selectedWorkout.date)}
                     </span>
+                    <span
+                      className={`rounded-full px-2.5 py-0.5 text-xs font-bold ${selectedStyle.bg} ${selectedStyle.text}`}
+                    >
+                      {selectedStyle.label}
+                    </span>
+                    <span className="font-mono-num text-xs text-stone-500">
+                      {selectedWorkout.targetDurationMinutes > 0
+                        ? `${selectedWorkout.targetDurationMinutes} min`
+                        : 'Rest'}
+                      {selectedWorkout.targetDistanceKm > 0
+                        ? ` · ~${formatDistance(selectedWorkout.targetDistanceKm, units)}`
+                        : ''}
+                      {selectedWorkout.targetPaceDescription
+                        ? ` · ${selectedWorkout.targetPaceDescription}`
+                        : ''}
+                    </span>
+                  </div>
+                  <h3 className="font-display text-lg font-bold text-[#1F1D1A]">
+                    {selectedWorkout.title}
+                  </h3>
+                  {selectedWorkout.targetHrZone && (
+                    <div className="text-xs text-stone-500">{selectedWorkout.targetHrZone}</div>
                   )}
-                  <span className="hidden uppercase tracking-wide text-stone-400 sm:inline">
-                    {report.dataSource.replace('_', ' ')}
-                  </span>
                 </div>
-                <h2 className="mt-2 break-words text-lg font-bold tracking-tight sm:text-2xl">
-                  {report.analysis.headline}
-                </h2>
+
+                <button
+                  type="button"
+                  onClick={() =>
+                    onToggleWorkout(report.id, selectedWorkout.id, !selectedWorkout.completed)
+                  }
+                  className={`slop-btn shrink-0 rounded-2xl px-4 py-2 text-xs font-bold ${
+                    selectedWorkout.completed
+                      ? 'bg-emerald-100 text-emerald-900'
+                      : 'bg-[#1F1D1A] text-white'
+                  }`}
+                >
+                  {selectedWorkout.completed ? '✓ Completed' : 'Mark Complete'}
+                </button>
               </div>
 
-              <div className="flex shrink-0 items-center gap-2">
+              <div className="mt-4 grid grid-cols-3 gap-3 text-xs">
+                <div className="rounded-2xl bg-white p-3.5">
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-stone-400">
+                    Warm-up
+                  </div>
+                  <p className="mt-1 leading-relaxed text-stone-700">{selectedWorkout.warmup}</p>
+                </div>
+                <div className="rounded-2xl bg-white p-3.5">
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-slop-accent">
+                    Main Set
+                  </div>
+                  <p className="mt-1 font-semibold leading-relaxed text-[#1F1D1A]">
+                    {selectedWorkout.mainSet}
+                  </p>
+                </div>
+                <div className="rounded-2xl bg-white p-3.5">
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-stone-400">
+                    Cool-down
+                  </div>
+                  <p className="mt-1 leading-relaxed text-stone-700">{selectedWorkout.cooldown}</p>
+                </div>
+              </div>
+
+              {selectedStrength && (
+                <div className="mt-3 rounded-2xl bg-violet-50 px-4 py-2.5 text-xs text-violet-950">
+                  <strong className="inline-flex items-center gap-1.5">
+                    <Dumbbell className="h-3.5 w-3.5" /> Strength &amp; Stability:
+                  </strong>{' '}
+                  {selectedStrength}
+                </div>
+              )}
+
+              <p className="mt-3 text-xs italic text-stone-500">{selectedWorkout.rationale}</p>
+            </div>
+          )}
+        </div>
+      </section>
+
+      {/* ==================== LOWER ROW: COACH'S REVIEW (WITH READINESS) + STRAVA RUNS ==================== */}
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-12 lg:gap-5">
+        {/* Coach's Review Card (Readiness tucked right in header + tabbed digest) */}
+        <section className="slop-surface flex flex-col justify-between rounded-3xl p-5 sm:p-6 lg:col-span-5">
+          <div>
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-slop-accent">
+                    Coach&apos;s Review
+                  </span>
+                  <span className="rounded-full bg-black/[0.05] px-2 py-0.5 text-[10px] font-bold text-stone-600">
+                    {report.generatorMode === 'antigravity_cli' ||
+                    report.generatorMode === 'gemini'
+                      ? report.modelUsed
+                      : 'Preview'}
+                  </span>
+                </div>
+                <h3 className="font-display mt-2 break-words text-lg font-bold leading-snug text-[#1F1D1A] sm:text-xl">
+                  {report.analysis.headline}
+                </h3>
+              </div>
+
+              {/* Readiness Ring tucked cleanly into Coach's Review */}
+              <div className="flex shrink-0 flex-col items-center">
+                <CompactReadinessRing
+                  score={report.analysis.readinessScore}
+                  accentColor={theme.accent}
+                />
                 <span
-                  className={`slop-pill rounded-full px-3 py-1 text-xs font-bold ${loadMeta.bg} ${loadMeta.color}`}
+                  className={`mt-1 rounded-full px-2 py-0.5 text-[10px] font-bold ${loadMeta.bg} ${loadMeta.color}`}
                 >
                   {loadMeta.label}
                 </span>
               </div>
             </div>
-          </div>
 
-          <div className="p-4 sm:p-6">
-            <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:gap-5">
-              <div className="mx-auto sm:mx-0">
-                <ReadinessRing
-                  score={report.analysis.readinessScore}
-                  accentColor={theme.accent}
-                  trackColor={theme.canvasDot}
-                />
-              </div>
-              <div className="min-w-0 flex-1 space-y-3">
-                <p className="break-words text-sm leading-relaxed text-[#1E1B18] sm:text-[15px]">
-                  {report.analysis.executiveSummary}
-                </p>
-              </div>
-            </div>
-
-            <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <div className="min-w-0 rounded-2xl border-[1.5px] border-[#1E1B18] bg-slop-canvas p-3.5">
-                <div className="text-[11px] font-bold uppercase tracking-wider text-slop-accent">
-                  Volume Assessment
-                </div>
-                <p className="mt-1 break-words text-xs leading-relaxed text-stone-700">
-                  {report.analysis.weeklyVolumeAssessment}
-                </p>
-              </div>
-              <div className="min-w-0 rounded-2xl border-[1.5px] border-[#1E1B18] bg-slop-canvas p-3.5">
-                <div className="text-[11px] font-bold uppercase tracking-wider text-indigo-600">
-                  Intensity Balance
-                </div>
-                <p className="mt-1 break-words text-xs leading-relaxed text-stone-700">
-                  {report.analysis.intensityDistribution}
-                </p>
-              </div>
-            </div>
-
-            <div className="mt-4 grid grid-cols-1 gap-3 sm:mt-5 sm:gap-4 md:grid-cols-3 xl:grid-cols-2">
-              <div className="min-w-0 rounded-2xl border-2 border-[#1E1B18] bg-[#D5FCE6]/60 p-3.5 sm:p-4">
-                <h3 className="flex items-center gap-1.5 font-display text-sm font-bold text-[#1E1B18]">
-                  <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-700" />
-                  Highlights
-                </h3>
-                <ul className="mt-2.5 space-y-2 text-xs leading-relaxed text-stone-800">
-                  {report.analysis.highlights.map((item, idx) => (
-                    <li key={idx} className="flex gap-2">
-                      <span className="mt-1.5 h-2 w-2 shrink-0 rounded-full border border-[#1E1B18] bg-emerald-400" />
-                      <span className="min-w-0 break-words">{item}</span>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-
-              <div className="min-w-0 rounded-2xl border-2 border-[#1E1B18] bg-[#FFF1A8]/65 p-3.5 sm:p-4">
-                <h3 className="flex items-center gap-1.5 font-display text-sm font-bold text-[#1E1B18]">
-                  <AlertTriangle className="h-4 w-4 shrink-0 text-amber-700" />
-                  Watchouts
-                </h3>
-                <ul className="mt-2.5 space-y-2 text-xs leading-relaxed text-stone-800">
-                  {report.analysis.watchouts.map((item, idx) => (
-                    <li key={idx} className="flex gap-2">
-                      <span className="mt-1.5 h-2 w-2 shrink-0 rounded-full border border-[#1E1B18] bg-amber-400" />
-                      <span className="min-w-0 break-words">{item}</span>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-
-              <div className="min-w-0 rounded-2xl border-2 border-[#1E1B18] bg-[#E9E2FF]/70 p-3.5 sm:p-4 xl:col-span-2">
-                <h3 className="flex items-center gap-1.5 font-display text-sm font-bold text-[#1E1B18]">
-                  <Flame className="h-4 w-4 shrink-0 text-violet-700" />
-                  Recovery &amp; Fueling
-                </h3>
-                <ul className="mt-2.5 space-y-2 text-xs leading-relaxed text-stone-800">
-                  {report.analysis.recoveryRecommendations.map((item, idx) => (
-                    <li key={idx} className="flex gap-2">
-                      <span className="mt-1.5 h-2 w-2 shrink-0 rounded-full border border-[#1E1B18] bg-violet-400" />
-                      <span className="min-w-0 break-words">{item}</span>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            </div>
-
-            <div className="mt-4 flex flex-col gap-1.5 rounded-2xl border-[1.5px] border-dashed border-[#1E1B18] bg-slop-canvas px-3.5 py-3 text-xs text-stone-700 sm:mt-5 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-3 sm:px-4">
-              <div className="min-w-0 break-words">
-                <span className="font-bold text-[#1E1B18]">Next Week&apos;s Focus: </span>
-                {report.analysis.nextWeekFocus}
-              </div>
-              <div className="min-w-0 break-words font-medium italic text-stone-600">“{report.analysis.coachSignoff}”</div>
-            </div>
-          </div>
-        </section>
-
-        {/* Next Week's Training Plan */}
-        <section className="slop-card min-w-0 rounded-2xl bg-white p-4 sm:rounded-3xl sm:p-6 xl:col-span-7">
-          <div className="flex flex-col gap-3 border-b-2 border-[#1E1B18] pb-4 lg:flex-row lg:items-end lg:justify-between">
-            <div className="min-w-0">
-              <div className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-slop-accent">
-                <Calendar className="h-3.5 w-3.5" />
-                Next Week&apos;s Plan
-              </div>
-              <div className="mt-1 flex flex-wrap items-center gap-2">
-                <h2 className="text-xl font-bold text-[#1E1B18] sm:text-2xl">
-                  {formatShortDate(report.planStartDate)} – {formatShortDate(report.planEndDate)}
-                </h2>
-                <span className="inline-flex max-w-full flex-wrap items-center rounded-2xl border-[1.5px] border-[#1E1B18] bg-slop-highlight px-2.5 py-0.5 font-mono-num text-[11px] font-bold text-[#1E1B18] sm:text-xs">
-                  Target: {nextWeekTargetMinutes} min ({formatMinutes(nextWeekTargetMinutes)})
-                  {report.analysis.nextWeekTargetDistanceKm > 0
-                    ? ` · ~${formatDistance(report.analysis.nextWeekTargetDistanceKm, units)}`
-                    : ''}
-                </span>
-              </div>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2 lg:shrink-0 lg:flex-nowrap">
-              <span className="whitespace-nowrap rounded-xl border-[1.5px] border-[#1E1B18] bg-slop-canvas px-2.5 py-1.5 font-mono-num text-xs font-bold text-[#1E1B18]">
-                {completedCount}/{report.analysis.plan.length} done
-              </span>
-              {isViewingLatest && (
+            {/* Clean Segmented Tabs inside Coach's Review */}
+            <div className="mt-4 grid grid-cols-3 rounded-2xl bg-black/[0.045] p-1 text-[11px] font-bold">
+              {(
+                [
+                  { id: 'summary', label: 'Summary' },
+                  { id: 'highlights', label: 'Wins & Risks' },
+                  { id: 'recovery', label: 'Recovery' },
+                ] as const
+              ).map((t) => (
                 <button
+                  key={t.id}
                   type="button"
-                  onClick={onOpenCoach}
-                  className="slop-btn bg-slop-highlight inline-flex items-center gap-1.5 whitespace-nowrap rounded-xl px-2.5 py-1.5 text-xs font-bold text-[#1E1B18] sm:px-3"
+                  onClick={() => setReviewTab(t.id)}
+                  className={`rounded-xl py-1.5 transition ${
+                    reviewTab === t.id
+                      ? 'bg-white text-[#1F1D1A] shadow-2xs'
+                      : 'text-stone-500 hover:text-[#1F1D1A]'
+                  }`}
                 >
-                  <MessageCircle className="h-3.5 w-3.5" />
-                  <span className="sm:hidden">Coach</span>
-                  <span className="hidden sm:inline">Chat with Coach</span>
+                  {t.label}
                 </button>
+              ))}
+            </div>
+
+            <div key={reviewTab} className="slop-msg-in mt-4 space-y-3 text-xs">
+              {reviewTab === 'summary' && (
+                <>
+                  <p className="leading-relaxed text-stone-700 sm:text-[13px]">
+                    {report.analysis.executiveSummary}
+                  </p>
+                  <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                    <div className="rounded-2xl bg-slop-canvas p-3">
+                      <div className="text-[10px] font-bold uppercase tracking-wider text-slop-accent">
+                        Volume
+                      </div>
+                      <p className="mt-1 leading-relaxed text-stone-600">
+                        {report.analysis.weeklyVolumeAssessment}
+                      </p>
+                    </div>
+                    <div className="rounded-2xl bg-slop-canvas p-3">
+                      <div className="text-[10px] font-bold uppercase tracking-wider text-indigo-600">
+                        Intensity
+                      </div>
+                      <p className="mt-1 leading-relaxed text-stone-600">
+                        {report.analysis.intensityDistribution}
+                      </p>
+                    </div>
+                  </div>
+                </>
               )}
-              <button
-                type="button"
-                onClick={copyPlanAsMarkdown}
-                className="slop-btn inline-flex items-center gap-1.5 whitespace-nowrap rounded-xl bg-white px-2.5 py-1.5 text-xs font-bold text-[#1E1B18] hover:bg-slop-canvas sm:px-3"
-              >
-                {copiedMarkdown ? (
-                  <>
-                    <Check className="h-3.5 w-3.5 text-emerald-600" />
-                    Copied
-                  </>
-                ) : (
-                  <>
-                    <Copy className="h-3.5 w-3.5" />
-                    <span className="sm:hidden">Copy</span>
-                    <span className="hidden sm:inline">Copy Markdown</span>
-                  </>
-                )}
-              </button>
-              <a
-                href={`/api/reports/${report.id}/export.ics`}
-                className="slop-btn inline-flex items-center gap-1.5 whitespace-nowrap rounded-xl bg-[#1E1B18] px-2.5 py-1.5 text-xs font-bold text-[#FFFDF4] hover:bg-stone-800 sm:px-3"
-              >
-                <Download className="h-3.5 w-3.5" />
-                <span className="sm:hidden">.ics</span>
-                <span className="hidden sm:inline">Export .ics</span>
-              </a>
+
+              {reviewTab === 'highlights' && (
+                <div className="space-y-2.5">
+                  <div className="rounded-2xl bg-emerald-50/90 p-3.5 text-emerald-950">
+                    <div className="font-bold">Highlights</div>
+                    <ul className="mt-1.5 space-y-1.5 text-stone-700">
+                      {report.analysis.highlights.map((item, idx) => (
+                        <li key={idx} className="flex gap-2">
+                          <span className="font-bold text-emerald-600">✓</span>
+                          <span className="min-w-0 break-words">{item}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+
+                  <div className="rounded-2xl bg-amber-50/90 p-3.5 text-amber-950">
+                    <div className="font-bold">Watchouts</div>
+                    <ul className="mt-1.5 space-y-1.5 text-stone-700">
+                      {report.analysis.watchouts.map((item, idx) => (
+                        <li key={idx} className="flex gap-2">
+                          <span className="font-bold text-amber-600">!</span>
+                          <span className="min-w-0 break-words">{item}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                </div>
+              )}
+
+              {reviewTab === 'recovery' && (
+                <div className="rounded-2xl bg-violet-50/85 p-3.5 text-violet-950">
+                  <div className="font-bold">Recovery &amp; Fueling</div>
+                  <ul className="mt-1.5 space-y-1.5 text-stone-700">
+                    {report.analysis.recoveryRecommendations.map((item, idx) => (
+                      <li key={idx} className="flex gap-2">
+                        <span className="font-bold text-violet-600">•</span>
+                        <span className="min-w-0 break-words">{item}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
             </div>
           </div>
 
-          <div className="mt-4 space-y-3 md:space-y-0 md:divide-y-2 md:divide-dashed md:divide-stone-200">
-            {report.analysis.plan.map((workout) => {
-              const style = WORKOUT_STYLES[workout.workoutType] ?? WORKOUT_STYLES.easy;
-              const isOpen = expandedWorkoutId === workout.id;
-              const strengthAddon = normalizeStrengthAddon(workout.strengthAddon);
-
-              return (
-                <div
-                  key={workout.id}
-                  className={`rounded-2xl border-2 border-[#1E1B18] p-3.5 transition md:rounded-none md:border-0 md:bg-transparent md:px-0 md:py-4 md:shadow-none ${
-                    isOpen
-                      ? 'bg-white shadow-[3px_3px_0px_#1E1B18]'
-                      : 'bg-slop-canvas/55'
-                  } ${workout.completed ? 'opacity-65' : ''}`}
-                >
-                  {/* Mobile Card Layout (< md) */}
-                  <div className="md:hidden">
-                    <div className="flex items-center gap-2.5">
-                      <button
-                        type="button"
-                        onClick={() => onToggleWorkout(report.id, workout.id, !workout.completed)}
-                        aria-label={`Mark ${workout.title} complete`}
-                        className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-xl border-2 border-[#1E1B18] transition ${
-                          workout.completed
-                            ? 'bg-[#7CF2B8] text-[#1E1B18]'
-                            : 'bg-white text-transparent hover:bg-slop-highlight-soft'
-                        }`}
-                      >
-                        <Check className="h-4 w-4 stroke-[3]" />
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => setExpandedWorkoutId(isOpen ? null : workout.id)}
-                        className="flex min-w-0 flex-1 items-center justify-between gap-2 text-left"
-                      >
-                        <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-                          <span className="font-display text-sm font-bold text-[#1E1B18]">
-                            {workout.dayOfWeek}
-                          </span>
-                          <span className="font-mono-num text-[11px] font-semibold text-stone-500">
-                            {formatShortDate(workout.date)}
-                          </span>
-                          <span
-                            className={`inline-flex items-center gap-1 rounded-full border-[1.5px] px-2.5 py-0.5 text-[10px] font-bold ${style.bg} ${style.text} ${style.border}`}
-                          >
-                            <span className={`h-1.5 w-1.5 rounded-full border border-[#1E1B18] ${style.dot}`} />
-                            {style.label}
-                          </span>
-                        </div>
-
-                        <span
-                          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-xl border-[1.5px] border-[#1E1B18] bg-white text-[#1E1B18]"
-                          aria-hidden="true"
-                        >
-                          {isOpen ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
-                        </span>
-                      </button>
-                    </div>
-
-                    <button
-                      type="button"
-                      onClick={() => setExpandedWorkoutId(isOpen ? null : workout.id)}
-                      className="mt-2.5 block w-full min-w-0 text-left"
-                    >
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <span
-                          className={`break-words text-[15px] font-bold leading-snug text-[#1E1B18] ${
-                            workout.completed ? 'line-through' : ''
-                          }`}
-                        >
-                          {workout.title}
-                        </span>
-                        {strengthAddon && (
-                          <span className="inline-flex items-center gap-1 rounded-full border-[1.5px] border-[#1E1B18] bg-[#DDD6FE] px-2 py-0.5 text-[10px] font-bold text-[#1E1B18]">
-                            <Dumbbell className="h-2.5 w-2.5" />+ Strength
-                          </span>
-                        )}
-                      </div>
-
-                      {workout.targetHrZone && (
-                        <div className="mt-0.5 break-words text-xs font-medium text-stone-600">
-                          {workout.targetHrZone}
-                        </div>
-                      )}
-
-                      <div className="mt-2.5 rounded-xl border-[1.5px] border-[#1E1B18]/20 bg-white px-3 py-2 font-mono-num text-xs">
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <span className="font-bold text-[#1E1B18]">
-                            {workout.targetDurationMinutes > 0
-                              ? `${workout.targetDurationMinutes} min`
-                              : 'Rest'}
-                          </span>
-                          {workout.targetDistanceKm > 0 && (
-                            <span className="rounded-md bg-slop-canvas px-1.5 py-0.5 text-[11px] font-semibold text-stone-700">
-                              ~{formatDistance(workout.targetDistanceKm, units)}
-                            </span>
-                          )}
-                        </div>
-                        {workout.targetPaceDescription && (
-                          <div className="mt-1 break-words text-[11px] leading-snug text-stone-600">
-                            {workout.targetPaceDescription}
-                          </div>
-                        )}
-                      </div>
-                    </button>
-                  </div>
-
-                  {/* Desktop Structured Row Layout (md+) */}
-                  <div className="hidden md:grid md:grid-cols-[auto_5.75rem_7.25rem_minmax(0,1fr)_auto_auto] md:items-center md:gap-3">
-                    <button
-                      type="button"
-                      onClick={() => onToggleWorkout(report.id, workout.id, !workout.completed)}
-                      aria-label={`Mark ${workout.title} complete`}
-                      className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-xl border-2 border-[#1E1B18] transition ${
-                        workout.completed
-                          ? 'bg-[#7CF2B8] text-[#1E1B18]'
-                          : 'bg-white text-transparent hover:bg-slop-highlight-soft'
-                      }`}
-                    >
-                      <Check className="h-4 w-4 stroke-[3]" />
-                    </button>
-
-                    <div
-                      onClick={() => setExpandedWorkoutId(isOpen ? null : workout.id)}
-                      className="cursor-pointer"
-                    >
-                      <div className="font-display text-sm font-bold text-[#1E1B18]">
-                        {workout.dayOfWeek}
-                      </div>
-                      <div className="font-mono-num text-[11px] font-semibold text-stone-500">
-                        {formatShortDate(workout.date)}
-                      </div>
-                    </div>
-
-                    <div
-                      onClick={() => setExpandedWorkoutId(isOpen ? null : workout.id)}
-                      className="cursor-pointer"
-                    >
-                      <span
-                        className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border-[1.5px] px-2.5 py-0.5 text-[11px] font-bold ${style.bg} ${style.text} ${style.border}`}
-                      >
-                        <span className={`h-2 w-2 rounded-full border border-[#1E1B18] ${style.dot}`} />
-                        {style.label}
-                      </span>
-                    </div>
-
-                    <div
-                      onClick={() => setExpandedWorkoutId(isOpen ? null : workout.id)}
-                      className="min-w-0 cursor-pointer"
-                    >
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <span
-                          className={`text-sm font-bold text-[#1E1B18] ${
-                            workout.completed ? 'line-through' : ''
-                          }`}
-                        >
-                          {workout.title}
-                        </span>
-                        {strengthAddon && (
-                          <span className="inline-flex items-center gap-1 rounded-full border-[1.5px] border-[#1E1B18] bg-[#DDD6FE] px-2 py-0.5 text-[10px] font-bold text-[#1E1B18]">
-                            <Dumbbell className="h-2.5 w-2.5" />+ Strength
-                          </span>
-                        )}
-                      </div>
-                      <div className="text-xs font-medium text-stone-500">{workout.targetHrZone}</div>
-                    </div>
-
-                    <div
-                      onClick={() => setExpandedWorkoutId(isOpen ? null : workout.id)}
-                      className="max-w-[13rem] cursor-pointer text-right"
-                    >
-                      <div className="font-mono-num text-sm font-bold text-[#1E1B18]">
-                        {workout.targetDurationMinutes > 0
-                          ? `${workout.targetDurationMinutes} min`
-                          : 'Rest'}
-                      </div>
-                      <div className="font-mono-num text-[11px] text-stone-500">
-                        {workout.targetDistanceKm > 0
-                          ? `~${formatDistance(workout.targetDistanceKm, units)} · `
-                          : ''}
-                        {workout.targetPaceDescription}
-                      </div>
-                    </div>
-
-                    <button
-                      type="button"
-                      onClick={() => setExpandedWorkoutId(isOpen ? null : workout.id)}
-                      className="rounded-xl border-[1.5px] border-[#1E1B18] bg-slop-canvas p-1.5 text-[#1E1B18] transition hover:bg-slop-highlight"
-                      aria-label="Toggle workout details"
-                    >
-                      {isOpen ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
-                    </button>
-                  </div>
-
-                  {isOpen && (
-                    <div className="mt-3 grid grid-cols-1 gap-3 rounded-xl border-2 border-[#1E1B18] bg-slop-canvas p-3.5 text-xs sm:grid-cols-3 sm:rounded-2xl sm:p-4 md:ml-10">
-                      <div className="min-w-0">
-                        <div className="font-bold uppercase tracking-wider text-stone-500">
-                          Warm-up
-                        </div>
-                        <p className="mt-1 break-words leading-relaxed text-stone-800">{workout.warmup}</p>
-                      </div>
-                      <div className="min-w-0">
-                        <div className="font-bold uppercase tracking-wider text-slop-accent">
-                          Main Set
-                        </div>
-                        <p className="mt-1 break-words leading-relaxed font-medium text-[#1E1B18]">
-                          {workout.mainSet}
-                        </p>
-                      </div>
-                      <div className="min-w-0">
-                        <div className="font-bold uppercase tracking-wider text-stone-500">
-                          Cool-down
-                        </div>
-                        <p className="mt-1 break-words leading-relaxed text-stone-800">{workout.cooldown}</p>
-                      </div>
-                      {strengthAddon && (
-                        <div className="min-w-0 rounded-xl border-[1.5px] border-[#1E1B18] bg-[#E9E2FF] p-3 sm:col-span-3">
-                          <div className="flex items-center gap-1.5 font-bold uppercase tracking-wider text-[#1E1B18]">
-                            <Dumbbell className="h-3.5 w-3.5 shrink-0 text-violet-700" />
-                            Strength &amp; Stability
-                          </div>
-                          <p className="mt-1 break-words leading-relaxed text-[#1E1B18]">
-                            {strengthAddon}
-                          </p>
-                        </div>
-                      )}
-                      <div className="min-w-0 break-words border-t border-dashed border-stone-300 pt-2.5 sm:col-span-3">
-                        <span className="font-bold text-slop-accent">Coach Note: </span>
-                        <span className="text-stone-700">{workout.rationale}</span>
-                      </div>
-                    </div>
-                  )}
-                </div>
-              );
-            })}
-          </div>
-        </section>
-      </div>
-
-      {/* Strava Runs + Mileage Chart */}
-      <div className="grid grid-cols-1 gap-4 sm:gap-6 lg:grid-cols-12">
-        <section className="slop-card min-w-0 overflow-hidden rounded-2xl bg-white p-4 sm:rounded-3xl sm:p-6 lg:col-span-5">
-          <h3 className="text-lg font-bold text-[#1E1B18]">Weekly Time on Feet</h3>
-          <p className="mt-0.5 text-xs font-medium text-stone-500">
-            Minutes per Strava run
-          </p>
-          <div className="mt-4 h-56 w-full sm:h-64">
-            {chartData.length > 0 ? (
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={chartData} margin={{ top: 8, right: 8, left: -18, bottom: 0 }}>
-                  <CartesianGrid strokeDasharray="4 4" stroke={theme.canvasDot} vertical={false} />
-                  <XAxis dataKey="label" tick={{ fontSize: 11, fill: '#57534E' }} axisLine={false} tickLine={false} />
-                  <YAxis tick={{ fontSize: 11, fill: '#57534E' }} axisLine={false} tickLine={false} />
-                  <Tooltip
-                    cursor={{ fill: theme.highlightSoft }}
-                    contentStyle={{
-                      borderRadius: 14,
-                      border: '2px solid #1E1B18',
-                      boxShadow: '3px 3px 0px #1E1B18',
-                      fontSize: 12,
-                    }}
-                    formatter={(value: number, _name: string, props: { payload?: { distance?: number } }) => [
-                      `${value} min${props?.payload?.distance ? ` (${props.payload.distance} ${units})` : ''}`,
-                      'Duration',
-                    ]}
-                  />
-                  <Bar
-                    dataKey="minutes"
-                    fill={theme.accent}
-                    stroke="#1E1B18"
-                    strokeWidth={2}
-                    radius={[10, 10, 0, 0]}
-                    maxBarSize={42}
-                  />
-                </BarChart>
-              </ResponsiveContainer>
-            ) : (
-              <div className="flex h-full items-center justify-center text-xs font-medium text-stone-400">
-                No runs logged in this window yet.
-              </div>
+          <div className="mt-4 border-t border-black/[0.06] pt-3 text-xs">
+            <div className="text-stone-700">
+              <strong className="text-[#1F1D1A]">Focus: </strong>
+              {report.analysis.nextWeekFocus}
+            </div>
+            {report.analysis.coachSignoff && (
+              <p className="mt-1 italic text-stone-500">“{report.analysis.coachSignoff}”</p>
             )}
           </div>
         </section>
 
-        <section className="slop-card min-w-0 rounded-2xl bg-white p-4 sm:rounded-3xl sm:p-6 lg:col-span-7">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <h3 className="text-lg font-bold text-[#1E1B18]">
-                {usingLiveRuns ? 'Latest Strava Runs' : 'Strava Runs Reviewed'}
-              </h3>
-              <p className="mt-0.5 text-xs font-medium text-stone-500">
-                Tap a run to inspect splits and notes
-              </p>
-            </div>
-            <div className="flex items-center gap-2">
-              <span className="rounded-full border-[1.5px] border-[#1E1B18] bg-slop-highlight-soft px-2.5 py-0.5 text-xs font-bold text-[#1E1B18]">
-                {displayedRuns.length} activities
-              </span>
-              {isViewingLatest && (
-                <button
-                  type="button"
-                  onClick={onSyncRunsNow}
-                  disabled={isSyncingRuns}
-                  className="slop-btn inline-flex items-center gap-1 rounded-xl bg-white px-2.5 py-1 text-xs font-bold text-[#1E1B18] hover:bg-slop-highlight-soft disabled:opacity-60"
-                >
-                  <RefreshCw className={`h-3 w-3 ${isSyncingRuns ? 'animate-spin' : ''}`} />
-                  Refresh
-                </button>
-              )}
-            </div>
+        {/* Latest Strava Runs with Mini Sparkbars */}
+        <section className="slop-surface rounded-3xl p-5 sm:p-6 lg:col-span-7">
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="font-display text-lg font-bold text-[#1F1D1A] sm:text-xl">
+              {usingLiveRuns ? 'Latest Strava Runs' : 'Runs Reviewed'}
+            </h3>
+            <span className="font-mono-num text-xs font-bold text-stone-400">
+              {displayedRuns.length} {displayedRuns.length === 1 ? 'run' : 'runs'}
+            </span>
           </div>
 
-          <div className="mt-4 divide-y-2 divide-dashed divide-stone-200">
-            {displayedRuns.length === 0 ? (
-              <p className="py-8 text-center text-xs font-medium text-stone-400">
-                No runs logged in this {liveSync?.lookbackDays ?? 7}-day window yet.
-              </p>
-            ) : (
-              displayedRuns.map((run: StravaRun) => {
+          {displayedRuns.length === 0 ? (
+            <div className="mt-6 rounded-2xl border border-dashed border-black/10 bg-slop-canvas/60 py-10 text-center text-xs text-stone-500">
+              No runs logged in this {liveSync?.lookbackDays ?? 7}-day window.
+            </div>
+          ) : (
+            <div className="mt-4 space-y-2.5">
+              {displayedRuns.map((run) => {
                 const isOpen = expandedRunId === run.id;
+                const bars = getRunSparkBars(run);
+
                 return (
-                  <div key={run.id} className="py-3">
+                  <div
+                    key={run.id}
+                    className="rounded-2xl bg-slop-canvas/85 p-3.5 transition hover:bg-slop-canvas"
+                  >
                     <button
                       type="button"
                       onClick={() => setExpandedRunId(isOpen ? null : run.id)}
-                      className="flex w-full items-center justify-between gap-2.5 text-left sm:gap-3"
+                      className="flex w-full items-center justify-between gap-3 text-left"
                     >
                       <div className="min-w-0 flex-1">
-                        <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 sm:flex-nowrap sm:gap-2">
-                          <span className="min-w-0 max-w-full truncate text-sm font-bold text-[#1E1B18]">
+                        <div className="flex items-center gap-2">
+                          <span className="truncate text-sm font-bold text-[#1F1D1A]">
                             {run.name}
                           </span>
-                          <span className="shrink-0 rounded-full border border-[#1E1B18] bg-[#DDF4FF] px-2 py-0.5 text-[10px] font-bold text-[#1E1B18]">
-                            {run.sportType}
-                          </span>
+                          {run.sportType && run.sportType !== 'Run' && (
+                            <span className="shrink-0 rounded-full bg-white px-2 py-0.5 text-[10px] font-bold text-stone-600">
+                              {run.sportType}
+                            </span>
+                          )}
                         </div>
-                        <div className="mt-0.5 break-words text-xs font-medium text-stone-500">
-                          {formatShortDate(run.startDate)} • {formatDuration(run.movingTimeSeconds)} • +
-                          {formatElevation(run.totalElevationGainMeters, units)}
+                        <div className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-xs text-stone-500">
+                          <span>{formatShortDate(run.startDate)}</span>
+                          <span className="font-mono-num font-semibold text-stone-700">
+                            {formatDistanceFromMeters(run.distanceMeters, units)}
+                          </span>
+                          <span className="font-mono-num">{formatDuration(run.movingTimeSeconds)}</span>
+                          <span className="font-mono-num">
+                            {formatPace(run.averageSpeedMps, units)}
+                          </span>
+                          {run.averageHeartrate && (
+                            <span className="font-mono-num">
+                              {Math.round(run.averageHeartrate)} bpm
+                            </span>
+                          )}
                         </div>
                       </div>
 
-                      <div className="flex shrink-0 items-center gap-2 text-right sm:gap-4">
-                        <div>
-                          <div className="font-mono-num text-sm font-bold text-[#1E1B18]">
-                            {formatDistanceFromMeters(run.distanceMeters, units)}
-                          </div>
-                          <div className="font-mono-num text-[11px] text-stone-500">
-                            {formatPace(run.averageSpeedMps, units)}
-                            {run.averageHeartrate ? ` · ${Math.round(run.averageHeartrate)} bpm` : ''}
-                          </div>
-                        </div>
-                        {isOpen ? (
-                          <ChevronUp className="h-4 w-4 shrink-0 text-[#1E1B18]" />
-                        ) : (
-                          <ChevronDown className="h-4 w-4 shrink-0 text-[#1E1B18]" />
-                        )}
+                      {/* Mini Effort Sparkbars */}
+                      <div className="flex h-7 shrink-0 items-end gap-1" aria-hidden="true">
+                        {bars.map((h, i) => (
+                          <span
+                            key={i}
+                            className="w-1.5 rounded-full"
+                            style={{
+                              height: `${h}%`,
+                              backgroundColor: theme.accent,
+                              opacity: 0.35 + h / 160,
+                            }}
+                          />
+                        ))}
                       </div>
                     </button>
 
                     {isOpen && (
-                      <div className="mt-3 rounded-2xl border-[1.5px] border-[#1E1B18] bg-slop-canvas p-3.5 text-xs">
+                      <div className="slop-msg-in mt-3 space-y-2.5 border-t border-black/[0.06] pt-3 text-xs">
                         {run.description && (
-                          <p className="mb-2.5 break-words text-stone-800">
-                            <span className="font-bold text-[#1E1B18]">Run Note: </span>
-                            {run.description}
-                          </p>
+                          <p className="break-words italic text-stone-600">“{run.description}”</p>
                         )}
-                        <div className="flex flex-wrap gap-3 font-medium text-stone-700">
-                          {run.maxHeartrate && (
-                            <span>Max HR: {Math.round(run.maxHeartrate)} bpm</span>
-                          )}
+
+                        <div className="flex flex-wrap gap-3 font-mono-num text-[11px] font-semibold text-stone-600">
+                          <span>+{formatElevation(run.totalElevationGainMeters, units)}</span>
+                          {run.maxHeartrate && <span>Max {Math.round(run.maxHeartrate)} bpm</span>}
                           {run.averageCadence && (
-                            <span>Cadence: {Math.round(run.averageCadence * 2)} spm</span>
+                            <span>{Math.round(run.averageCadence * 2)} spm</span>
                           )}
-                          {run.sufferScore && <span>Relative Effort: {run.sufferScore}</span>}
-                          {run.perceivedExertion && <span>RPE: {run.perceivedExertion}/10</span>}
+                          {run.sufferScore && <span>Effort {run.sufferScore}</span>}
+                          {run.perceivedExertion && <span>RPE {run.perceivedExertion}/10</span>}
                         </div>
+
                         {run.splits && run.splits.length > 0 && (
-                          <div className="mt-3 overflow-x-auto">
-                            <div className="mb-1.5 text-[10px] font-bold uppercase tracking-wider text-stone-500">
-                              Splits
-                            </div>
-                            <div className="flex flex-wrap gap-2">
-                              {run.splits.map((s) => (
-                                <div
-                                  key={s.splitNumber}
-                                  className="rounded-xl border-[1.5px] border-[#1E1B18] bg-white px-2.5 py-1 font-mono-num text-[11px]"
-                                >
-                                  <span className="text-stone-400">#{s.splitNumber}</span>{' '}
-                                  <span className="font-bold text-[#1E1B18]">
-                                    {formatPace(s.averageSpeedMps, units)}
+                          <div className="flex flex-wrap gap-1.5">
+                            {run.splits.map((s) => (
+                              <span
+                                key={s.splitNumber}
+                                className="font-mono-num rounded-xl bg-white px-2.5 py-1 text-[11px] font-semibold text-[#1F1D1A] shadow-2xs"
+                              >
+                                <span className="text-stone-400">#{s.splitNumber}</span>{' '}
+                                {formatPace(s.averageSpeedMps, units)}
+                                {s.averageHeartrate && (
+                                  <span className="ml-1 text-rose-600">
+                                    {Math.round(s.averageHeartrate)}♥
                                   </span>
-                                  {s.averageHeartrate && (
-                                    <span className="ml-1 font-semibold text-rose-600">
-                                      {Math.round(s.averageHeartrate)}♥
-                                    </span>
-                                  )}
-                                </div>
-                              ))}
-                            </div>
+                                )}
+                              </span>
+                            ))}
                           </div>
                         )}
                       </div>
                     )}
                   </div>
                 );
-              })
-            )}
-          </div>
+              })}
+            </div>
+          )}
         </section>
       </div>
     </div>

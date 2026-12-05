@@ -6,6 +6,8 @@ export interface ThemePalette {
   mascotSrc: string;
   accent: string;
   accentHover: string;
+  accentSoft: string;
+  softTint: string;
   highlight: string;
   highlightSoft: string;
   canvas: string;
@@ -23,14 +25,16 @@ export const THEME_PALETTES: Record<ThemeColorId, ThemePalette> = {
     mascotSrc: '/mascot-tangerine.png',
     accent: '#FF5D1F',
     accentHover: '#E84D12',
-    highlight: '#FFD84D',
-    highlightSoft: '#FFF6C2',
-    canvas: '#FFFDF4',
-    canvasDot: '#E8DEC8',
-    kpi1: '#FFF6C2',
-    kpi2: '#DDF4FF',
-    kpi3: '#D5FCE6',
-    kpi4: '#FFE0F0',
+    accentSoft: '#FFE8DC',
+    softTint: '#FFF1E8',
+    highlight: '#FFE082',
+    highlightSoft: '#FFF6D6',
+    canvas: '#F5F2EB',
+    canvasDot: '#E2DBD0',
+    kpi1: '#FFF6D6',
+    kpi2: '#E4F4FF',
+    kpi3: '#E7FBEF',
+    kpi4: '#FFE8F3',
   },
   cobalt: {
     id: 'cobalt',
@@ -38,10 +42,12 @@ export const THEME_PALETTES: Record<ThemeColorId, ThemePalette> = {
     mascotSrc: '/mascot-cobalt.png',
     accent: '#2563EB',
     accentHover: '#1D4ED8',
-    highlight: '#93C5FD',
-    highlightSoft: '#DBEAFE',
-    canvas: '#F5F9FF',
-    canvasDot: '#CFDDF5',
+    accentSoft: '#DBEAFE',
+    softTint: '#EBF2FF',
+    highlight: '#BFDBFE',
+    highlightSoft: '#EFF6FF',
+    canvas: '#F1F5FA',
+    canvasDot: '#D2DFF2',
     kpi1: '#DBEAFE',
     kpi2: '#E0E7FF',
     kpi3: '#CCFBF1',
@@ -53,10 +59,12 @@ export const THEME_PALETTES: Record<ThemeColorId, ThemePalette> = {
     mascotSrc: '/mascot-matcha.png',
     accent: '#059669',
     accentHover: '#047857',
+    accentSoft: '#D1FAE5',
+    softTint: '#E7F9F0',
     highlight: '#A7F3D0',
-    highlightSoft: '#D1FAE5',
-    canvas: '#F6FCF8',
-    canvasDot: '#CBE8D6',
+    highlightSoft: '#ECFDF5',
+    canvas: '#F1F7F3',
+    canvasDot: '#CFE5D8',
     kpi1: '#D1FAE5',
     kpi2: '#ECFCCB',
     kpi3: '#E0F2FE',
@@ -68,10 +76,12 @@ export const THEME_PALETTES: Record<ThemeColorId, ThemePalette> = {
     mascotSrc: '/mascot-berry.png',
     accent: '#E11D48',
     accentHover: '#BE123C',
+    accentSoft: '#FCE7F3',
+    softTint: '#FFF0F5',
     highlight: '#FBCFE8',
-    highlightSoft: '#FCE7F3',
-    canvas: '#FFF7FA',
-    canvasDot: '#F0D0DD',
+    highlightSoft: '#FDF2F8',
+    canvas: '#F9F2F5',
+    canvasDot: '#ECD3DF',
     kpi1: '#FCE7F3',
     kpi2: '#FFE4E6',
     kpi3: '#FEF3C7',
@@ -83,10 +93,12 @@ export const THEME_PALETTES: Record<ThemeColorId, ThemePalette> = {
     mascotSrc: '/mascot-grape.png',
     accent: '#7C3AED',
     accentHover: '#6D28D9',
+    accentSoft: '#EDE9FE',
+    softTint: '#F2EEFF',
     highlight: '#DDD6FE',
-    highlightSoft: '#EDE9FE',
-    canvas: '#FAF8FF',
-    canvasDot: '#DDD5F3',
+    highlightSoft: '#F5F3FF',
+    canvas: '#F5F3FA',
+    canvasDot: '#DDD6F0',
     kpi1: '#EDE9FE',
     kpi2: '#FCE7F3',
     kpi3: '#CCFBF1',
@@ -98,10 +110,12 @@ export const THEME_PALETTES: Record<ThemeColorId, ThemePalette> = {
     mascotSrc: '/mascot-slate.png',
     accent: '#1E293B',
     accentHover: '#0F172A',
-    highlight: '#E2E8F0',
+    accentSoft: '#E2E8F0',
+    softTint: '#E8EDF3',
+    highlight: '#CBD5E1',
     highlightSoft: '#F1F5F9',
-    canvas: '#F8FAFC',
-    canvasDot: '#CBD5E1',
+    canvas: '#F2F4F7',
+    canvasDot: '#D2DBE5',
     kpi1: '#F1F5F9',
     kpi2: '#E2E8F0',
     kpi3: '#ECFDF5',
@@ -125,6 +139,8 @@ export function applyThemeColor(id: ThemeColorId): ThemePalette {
   const root = document.documentElement;
   root.style.setProperty('--slop-accent', palette.accent);
   root.style.setProperty('--slop-accent-hover', palette.accentHover);
+  root.style.setProperty('--slop-accent-soft', palette.accentSoft);
+  root.style.setProperty('--slop-soft-tint', palette.softTint);
   root.style.setProperty('--slop-highlight', palette.highlight);
   root.style.setProperty('--slop-highlight-soft', palette.highlightSoft);
   root.style.setProperty('--slop-canvas', palette.canvas);

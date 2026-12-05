@@ -3,6 +3,8 @@
 @theme inline {
   --color-slop-accent: var(--slop-accent);
   --color-slop-accent-hover: var(--slop-accent-hover);
+  --color-slop-accent-soft: var(--slop-accent-soft);
+  --color-slop-soft-tint: var(--slop-soft-tint);
   --color-slop-highlight: var(--slop-highlight);
   --color-slop-highlight-soft: var(--slop-highlight-soft);
   --color-slop-canvas: var(--slop-canvas);
@@ -12,14 +14,16 @@
 :root {
   --slop-accent: #FF5D1F;
   --slop-accent-hover: #E84D12;
-  --slop-highlight: #FFD84D;
-  --slop-highlight-soft: #FFF6C2;
-  --slop-canvas: #FFFDF4;
-  --slop-canvas-dot: #E8DEC8;
-  --slop-kpi-1: #FFF6C2;
-  --slop-kpi-2: #DDF4FF;
-  --slop-kpi-3: #D5FCE6;
-  --slop-kpi-4: #FFE0F0;
+  --slop-accent-soft: #FFE8DC;
+  --slop-soft-tint: #FFF1E8;
+  --slop-highlight: #FFE082;
+  --slop-highlight-soft: #FFF6D6;
+  --slop-canvas: #F5F2EB;
+  --slop-canvas-dot: #E2DBD0;
+  --slop-kpi-1: #FFF6D6;
+  --slop-kpi-2: #E4F4FF;
+  --slop-kpi-3: #E7FBEF;
+  --slop-kpi-4: #FFE8F3;
 }
 
 @layer base {
@@ -31,8 +35,7 @@
   body {
     font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
     background-color: var(--slop-canvas);
-    background-image: radial-gradient(var(--slop-canvas-dot) 1.25px, transparent 1.25px);
-    background-size: 22px 22px;
+    color: #1F1D1A;
     transition: background-color 180ms ease;
   }
 
@@ -43,15 +46,48 @@
     max-width: 100%;
   }
 
+  select {
+    -webkit-appearance: none;
+    -moz-appearance: none;
+    appearance: none;
+    min-height: 2.625rem;
+    line-height: 1.35;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%2357534E' stroke-width='2.25' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+    background-repeat: no-repeat;
+    background-position: right 0.8rem center;
+    background-size: 1rem 1rem;
+    cursor: pointer;
+  }
+
+  select::picker-icon {
+    display: none;
+  }
+
   input[type='date'] {
     -webkit-appearance: none;
     appearance: none;
-    min-height: 2.5rem;
+    min-height: 2.625rem;
+    line-height: 1.35;
   }
 
-  h1, h2, h3, .font-display {
-    font-family: 'Fredoka', 'Plus Jakarta Sans', sans-serif;
-    letter-spacing: -0.01em;
+  input[type='date']::-webkit-date-and-time-value {
+    text-align: left;
+  }
+
+  input[type='text'],
+  input[type='password'],
+  input[type='number'] {
+    -webkit-appearance: none;
+    appearance: none;
+    min-height: 2.625rem;
+  }
+
+  h1,
+  h2,
+  h3,
+  .font-display {
+    font-family: 'Fredoka', ui-rounded, 'SF Pro Rounded', 'Plus Jakarta Sans', sans-serif;
+    letter-spacing: -0.015em;
   }
 
   .font-mono-num {
@@ -70,36 +106,54 @@ a.bg-slop-accent:hover {
   background-color: var(--slop-accent-hover);
 }
 
-/* Tactile indie-zine sticker cards & buttons */
-.slop-card {
-  border: 2px solid #1E1B18;
-  box-shadow: 4px 4px 0px #1E1B18;
+@layer components {
+  /* Calm, warm floating surfaces */
+  .slop-surface {
+    background-color: #FFFFFF;
+    border: 1px solid rgba(31, 29, 26, 0.06);
+    box-shadow: 0 1px 2px rgba(31, 29, 26, 0.04), 0 10px 26px -12px rgba(31, 29, 26, 0.08);
+  }
+
+  .slop-surface-subtle {
+    background-color: rgba(255, 255, 255, 0.72);
+    border: 1px solid rgba(31, 29, 26, 0.06);
+  }
 }
 
-.slop-card-sm {
-  border: 2px solid #1E1B18;
-  box-shadow: 3px 3px 0px #1E1B18;
-}
-
+/* Playful tactile buttons */
 .slop-btn {
-  border: 2px solid #1E1B18;
-  box-shadow: 3px 3px 0px #1E1B18;
-  transition: transform 120ms ease, box-shadow 120ms ease, background-color 120ms ease;
+  transition: transform 130ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 130ms ease,
+    background-color 130ms ease,
+    border-color 130ms ease;
 }
 
 .slop-btn:hover:not(:disabled) {
-  transform: translate(1px, 1px);
-  box-shadow: 2px 2px 0px #1E1B18;
+  transform: translateY(-1px);
 }
 
 .slop-btn:active:not(:disabled) {
-  transform: translate(3px, 3px);
-  box-shadow: 0px 0px 0px #1E1B18;
+  transform: translateY(1px) scale(0.985);
 }
 
-.slop-pill {
-  border: 1.5px solid #1E1B18;
-  box-shadow: 2px 2px 0px #1E1B18;
+/* Push-over Field Notes right sidebar transition */
+.slop-push-sidebar {
+  transition: width 260ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 200ms ease;
+}
+
+/* Clean form input base */
+.slop-input {
+  border: 1px solid rgba(31, 29, 26, 0.12);
+  background-color: var(--slop-canvas);
+  transition: background-color 140ms ease, border-color 140ms ease, box-shadow 140ms ease;
+}
+
+.slop-input:focus {
+  background-color: #FFFFFF;
+  border-color: var(--slop-accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--slop-accent) 16%, transparent);
+  outline: none;
 }
 
 @keyframes slop-msg-in {
@@ -113,27 +167,14 @@ a.bg-slop-accent:hover {
   }
 }
 
-@keyframes slop-jog {
-  0%,
-  100% {
-    transform: translateY(0) rotate(-4deg);
-  }
-  50% {
-    transform: translateY(-3px) rotate(4deg);
-  }
-}
-
 .slop-msg-in {
-  animation: slop-msg-in 240ms ease-out both;
-}
-
-.slop-jog {
-  animation: slop-jog 0.9s ease-in-out infinite;
+  animation: slop-msg-in 200ms ease-out both;
 }
 
 @media (prefers-reduced-motion: reduce) {
   .slop-msg-in,
-  .slop-jog {
+  .slop-push-sidebar {
     animation: none;
+    transition: none;
   }
 }

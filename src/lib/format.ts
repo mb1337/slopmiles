@@ -69,79 +69,130 @@ export function formatDateTime(iso: string): string {
   });
 }
 
+export function formatTimeAgo(iso: string): string {
+  const diffSec = Math.max(0, Math.floor((Date.now() - new Date(iso).getTime()) / 1000));
+  if (diffSec < 45) return 'just now';
+  const diffMin = Math.floor(diffSec / 60);
+  if (diffMin < 60) return `${diffMin}m ago`;
+  const diffHr = Math.floor(diffMin / 60);
+  if (diffHr < 24) return `${diffHr}h ago`;
+  return formatDateTime(iso);
+}
+
+export function getTodayIsoInTimezone(timezone?: string): string {
+  try {
+    return new Intl.DateTimeFormat('en-CA', {
+      timeZone: timezone || undefined,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(new Date());
+  } catch {
+    return new Date().toISOString().slice(0, 10);
+  }
+}
+
 export const WORKOUT_STYLES: Record<
   WorkoutType,
-  { label: string; bg: string; text: string; border: string; dot: string }
+  {
+    label: string;
+    bg: string;
+    text: string;
+    border: string;
+    dot: string;
+    hex: string;
+    tintHex: string;
+  }
 > = {
   easy: {
     label: 'Easy',
-    bg: 'bg-[#C9F9DF]',
-    text: 'text-[#1E1B18]',
-    border: 'border-[#1E1B18]',
+    bg: 'bg-emerald-50',
+    text: 'text-emerald-800',
+    border: 'border-emerald-200',
     dot: 'bg-emerald-500',
+    hex: '#10B981',
+    tintHex: '#E7FBEF',
   },
   recovery: {
     label: 'Recovery',
-    bg: 'bg-[#CCFBF1]',
-    text: 'text-[#1E1B18]',
-    border: 'border-[#1E1B18]',
+    bg: 'bg-teal-50',
+    text: 'text-teal-800',
+    border: 'border-teal-200',
     dot: 'bg-teal-500',
+    hex: '#14B8A6',
+    tintHex: '#E6FBF8',
   },
   tempo: {
     label: 'Tempo',
-    bg: 'bg-[#FFD84D]',
-    text: 'text-[#1E1B18]',
-    border: 'border-[#1E1B18]',
+    bg: 'bg-amber-50',
+    text: 'text-amber-900',
+    border: 'border-amber-200',
     dot: 'bg-amber-500',
+    hex: '#F59E0B',
+    tintHex: '#FFF6D8',
   },
   intervals: {
     label: 'Intervals',
-    bg: 'bg-[#FFC2E2]',
-    text: 'text-[#1E1B18]',
-    border: 'border-[#1E1B18]',
+    bg: 'bg-rose-50',
+    text: 'text-rose-800',
+    border: 'border-rose-200',
     dot: 'bg-rose-500',
+    hex: '#F43F5E',
+    tintHex: '#FFE8F0',
   },
   hills: {
     label: 'Hills',
-    bg: 'bg-[#FED7AA]',
-    text: 'text-[#1E1B18]',
-    border: 'border-[#1E1B18]',
-    dot: 'bg-amber-600',
+    bg: 'bg-orange-50',
+    text: 'text-orange-900',
+    border: 'border-orange-200',
+    dot: 'bg-orange-500',
+    hex: '#EA580C',
+    tintHex: '#FFEDD8',
   },
   long: {
     label: 'Long Run',
-    bg: 'bg-[#BAE6FD]',
-    text: 'text-[#1E1B18]',
-    border: 'border-[#1E1B18]',
+    bg: 'bg-sky-50',
+    text: 'text-sky-900',
+    border: 'border-sky-200',
     dot: 'bg-sky-600',
+    hex: '#0284C7',
+    tintHex: '#E4F4FF',
   },
   race: {
     label: 'Race Day',
-    bg: 'bg-[#F5D0FE]',
-    text: 'text-[#1E1B18]',
-    border: 'border-[#1E1B18]',
+    bg: 'bg-fuchsia-50',
+    text: 'text-fuchsia-900',
+    border: 'border-fuchsia-200',
     dot: 'bg-fuchsia-600',
+    hex: '#C026D3',
+    tintHex: '#FAE8FF',
   },
   strength: {
     label: 'Strength',
-    bg: 'bg-[#DDD6FE]',
-    text: 'text-[#1E1B18]',
-    border: 'border-[#1E1B18]',
+    bg: 'bg-violet-50',
+    text: 'text-violet-900',
+    border: 'border-violet-200',
     dot: 'bg-violet-600',
+    hex: '#7C3AED',
+    tintHex: '#EFEAFF',
   },
   cross: {
     label: 'Cross-Train',
-    bg: 'bg-[#E0F2FE]',
-    text: 'text-[#1E1B18]',
-    border: 'border-[#1E1B18]',
-    dot: 'bg-sky-500',
+    bg: 'bg-cyan-50',
+    text: 'text-cyan-900',
+    border: 'border-cyan-200',
+    dot: 'bg-cyan-500',
+    hex: '#0891B2',
+    tintHex: '#E0F7FA',
   },
   rest: {
     label: 'Rest',
-    bg: 'bg-[#F3EFE2]',
-    text: 'text-[#57534E]',
-    border: 'border-[#1E1B18]',
+    bg: 'bg-stone-100',
+    text: 'text-stone-600',
+    border: 'border-stone-200',
     dot: 'bg-stone-400',
+    hex: '#A8A29E',
+    tintHex: '#F2EFE9',
   },
 };
 
@@ -151,33 +202,33 @@ export const LOAD_STATUS_META: Record<
 > = {
   undertrained: {
     label: 'Fresh',
-    color: 'text-[#1E1B18]',
-    bg: 'bg-[#BAE6FD]',
-    border: 'border-[#1E1B18]',
+    color: 'text-sky-900',
+    bg: 'bg-sky-100',
+    border: 'border-sky-200',
   },
   optimal: {
     label: 'Dialed In',
-    color: 'text-[#1E1B18]',
-    bg: 'bg-[#C9F9DF]',
-    border: 'border-[#1E1B18]',
+    color: 'text-emerald-900',
+    bg: 'bg-emerald-100',
+    border: 'border-emerald-200',
   },
   building: {
     label: 'Building',
-    color: 'text-[#1E1B18]',
-    bg: 'bg-[#FFD84D]',
-    border: 'border-[#1E1B18]',
+    color: 'text-amber-900',
+    bg: 'bg-amber-100',
+    border: 'border-amber-200',
   },
   fatigued: {
     label: 'Heavy Legs',
-    color: 'text-[#1E1B18]',
-    bg: 'bg-[#FED7AA]',
-    border: 'border-[#1E1B18]',
+    color: 'text-orange-900',
+    bg: 'bg-orange-100',
+    border: 'border-orange-200',
   },
   overreaching: {
     label: 'Overcooked',
-    color: 'text-[#1E1B18]',
-    bg: 'bg-[#FFC2E2]',
-    border: 'border-[#1E1B18]',
+    color: 'text-rose-900',
+    bg: 'bg-rose-100',
+    border: 'border-rose-200',
   },
 };
 
