@@ -264,6 +264,7 @@ export function DashboardView({
   const spotlightIsToday = spotlightWorkout?.date === todayIso;
 
   const clampedSelectedIdx = Math.min(Math.max(0, selectedDayIndex), Math.max(0, plan.length - 1));
+  const hasAnyRunHr = displayedRuns.some((r) => Boolean(r.averageHeartrate));
   const selectedWorkout = plan[clampedSelectedIdx] ?? null;
   const selectedStyle = selectedWorkout
     ? (WORKOUT_STYLES[selectedWorkout.workoutType] ?? WORKOUT_STYLES.easy)
@@ -1068,7 +1069,7 @@ export function DashboardView({
             No runs logged in this {liveSync?.lookbackDays ?? 7}-day window.
           </div>
         ) : (
-          <div className="mt-4 grid grid-cols-1 gap-2.5 lg:grid-cols-2 lg:items-start">
+          <div className="mt-4 flex flex-col gap-2">
             {displayedRuns.map((run) => {
               const isOpen = expandedRunId === run.id;
               const bars = getRunSparkBars(run);
@@ -1076,15 +1077,18 @@ export function DashboardView({
               return (
                 <div
                   key={run.id}
-                  className="rounded-2xl bg-slop-canvas/85 p-3.5 transition hover:bg-slop-canvas"
+                  className="rounded-2xl bg-slop-canvas/85 px-3.5 py-3 transition hover:bg-slop-canvas"
                 >
                   <button
                     type="button"
                     onClick={() => setExpandedRunId(isOpen ? null : run.id)}
                     className="flex w-full items-center justify-between gap-3 text-left"
                   >
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-2">
+                    <div className="flex min-w-0 flex-1 flex-col gap-1 md:flex-row md:items-center md:gap-4">
+                      <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                        <span className="shrink-0 whitespace-nowrap font-mono-num text-xs font-medium text-stone-500 md:w-14">
+                          {formatShortDate(run.startDate)}
+                        </span>
                         <span className="truncate text-sm font-bold text-[#1F1D1A]">
                           {run.name}
                         </span>
@@ -1094,25 +1098,34 @@ export function DashboardView({
                           </span>
                         )}
                       </div>
-                      <div className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-xs text-stone-500">
-                        <span>{formatShortDate(run.startDate)}</span>
-                        <span className="font-mono-num font-semibold text-stone-700">
+
+                      <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-stone-500 md:flex-nowrap md:gap-x-4">
+                        <span className="whitespace-nowrap font-mono-num font-semibold text-stone-700 md:w-16 md:text-right">
                           {formatDistanceFromMeters(run.distanceMeters, units)}
                         </span>
-                        <span className="font-mono-num">{formatDuration(run.movingTimeSeconds)}</span>
-                        <span className="font-mono-num">
+                        <span className="whitespace-nowrap font-mono-num md:w-16 md:text-right">
+                          {formatDuration(run.movingTimeSeconds)}
+                        </span>
+                        <span className="whitespace-nowrap font-mono-num md:w-[4.75rem] md:text-right">
                           {formatPace(run.averageSpeedMps, units)}
                         </span>
-                        {run.averageHeartrate && (
-                          <span className="font-mono-num">
-                            {Math.round(run.averageHeartrate)} bpm
+                        {hasAnyRunHr && (
+                          <span
+                            className={`whitespace-nowrap font-mono-num md:w-16 md:text-right ${
+                              run.averageHeartrate ? '' : 'hidden md:inline'
+                            }`}
+                          >
+                            {run.averageHeartrate ? `${Math.round(run.averageHeartrate)} bpm` : ''}
                           </span>
                         )}
                       </div>
                     </div>
 
                     {/* Mini Effort Sparkbars */}
-                    <div className="flex h-7 shrink-0 items-end gap-1" aria-hidden="true">
+                    <div
+                      className="flex h-7 w-[76px] shrink-0 items-end justify-end gap-1"
+                      aria-hidden="true"
+                    >
                       {bars.map((h, i) => (
                         <span
                           key={i}

@@ -28,10 +28,57 @@ import { CoachChatView } from './components/CoachChatView';
 import { DashboardView } from './components/DashboardView';
 import { HistoryView } from './components/HistoryView';
 import { RacesView } from './components/RacesView';
-import { SettingsView } from './components/SettingsView';
+import { SettingsView, type SettingsTab } from './components/SettingsView';
 import { WeeklyReviewLoadingBanner } from './components/WeeklyReviewLoadingBanner';
 
 type TabKey = 'dashboard' | 'coach' | 'races' | 'reviews' | 'settings';
+
+interface AppRoute {
+  tab: TabKey;
+  settingsTab: SettingsTab;
+}
+
+function parseRouteFromPathname(pathname: string): AppRoute {
+  const segments = pathname
+    .replace(/^\/+|\/+$/g, '')
+    .toLowerCase()
+    .split('/')
+    .filter(Boolean);
+  const first = segments[0] ?? '';
+
+  if (first === 'reviews') return { tab: 'reviews', settingsTab: 'general' };
+  if (first === 'chat' || first === 'coach') return { tab: 'coach', settingsTab: 'general' };
+  if (first === 'races') return { tab: 'races', settingsTab: 'general' };
+  if (first === 'settings') {
+    const second = segments[1] ?? '';
+    if (second === 'auto-review' || second === 'auto_review') {
+      return { tab: 'settings', settingsTab: 'auto_review' };
+    }
+    if (second === 'connections') {
+      return { tab: 'settings', settingsTab: 'connections' };
+    }
+    return { tab: 'settings', settingsTab: 'general' };
+  }
+  return { tab: 'dashboard', settingsTab: 'general' };
+}
+
+function routeToPathname(route: AppRoute): string {
+  switch (route.tab) {
+    case 'reviews':
+      return '/reviews';
+    case 'coach':
+      return '/chat';
+    case 'races':
+      return '/races';
+    case 'settings':
+      if (route.settingsTab === 'auto_review') return '/settings/auto-review';
+      if (route.settingsTab === 'connections') return '/settings/connections';
+      return '/settings';
+    case 'dashboard':
+    default:
+      return '/';
+  }
+}
 
 function SlopMascotLogo({
   themeColor,
@@ -69,7 +116,11 @@ const NAV_ITEMS: ReadonlyArray<{
 ];
 
 export default function App() {
-  const [tab, setTab] = useState<TabKey>('dashboard');
+  const [route, setRoute] = useState<AppRoute>(() =>
+    parseRouteFromPathname(window.location.pathname)
+  );
+  const tab = route.tab;
+  const settingsTab = route.settingsTab;
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [reports, setReports] = useState<WeeklyReportRecord[]>([]);
   const [races, setRaces] = useState<RaceEvent[]>([]);
@@ -131,6 +182,14 @@ export default function App() {
     }
   }, [loadAll, syncLiveRuns]);
 
+  useEffect(() => {
+    const handlePopState = () => {
+      setRoute(parseRouteFromPathname(window.location.pathname));
+    };
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, []);
+
   // Auto-pull latest Strava data when navigating to Dashboard if >15 min stale
   useEffect(() => {
     if (tab === 'dashboard' && !loading) {
@@ -167,10 +226,36 @@ export default function App() {
     );
   }, [nextRace, todayIso]);
 
-  const switchTab = (next: TabKey) => {
-    setTab(next);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
-  };
+  const navigate = useCallback((next: AppRoute, options?: { scrollToTop?: boolean }) => {
+    setRoute(next);
+    const nextPath = routeToPathname(next);
+    if (window.location.pathname !== nextPath) {
+      window.history.pushState({}, '', nextPath);
+    }
+    if (options?.scrollToTop) {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  }, []);
+
+  const switchTab = useCallback(
+    (next: TabKey) => {
+      navigate(
+        {
+          tab: next,
+          settingsTab: next === 'settings' ? settingsTab : 'general',
+        },
+        { scrollToTop: true }
+      );
+    },
+    [navigate, settingsTab]
+  );
+
+  const switchSettingsTab = useCallback(
+    (next: SettingsTab) => {
+      navigate({ tab: 'settings', settingsTab: next });
+    },
+    [navigate]
+  );
 
   const handleGenerateReview = async () => {
     setErrorBanner(null);
@@ -185,7 +270,7 @@ export default function App() {
       setActiveReportId(res.report.id);
       setScheduler(res.scheduler);
       void syncLiveRuns(false);
-      setTab('dashboard');
+      navigate({ tab: 'dashboard', settingsTab: 'general' });
       const spanDays = getReportSpanDays(res.report.weekStartDate, res.report.weekEndDate);
       const isBaseline = settings && spanDays > (settings.schedule.lookbackDays ?? 7);
       const planLabel = isBaseline ? `Initial ${spanDays}-day baseline plan` : 'New weekly plan';
@@ -479,6 +564,8 @@ export default function App() {
                   settings={settings}
                   scheduler={scheduler}
                   isGenerating={isGenerating}
+                  activeTab={settingsTab}
+                  onTabChange={switchSettingsTab}
                   onUpdated={(next) => setSettings(next)}
                   onSaveSchedule={handleSaveSchedule}
                   onRunNow={handleGenerateReview}

@@ -30,27 +30,31 @@ async function apiRequest<T>(url: string, init?: RequestInit): Promise<T> {
 export const api = {
   getSettings: () => apiRequest<AppSettings>('/api/settings'),
 
-  updateSettings: (payload: {
-    dataSource?: DataSourceMode;
-    aiProvider?: AiProviderMode;
-    themeColor?: ThemeColorId;
-    agyModel?: string;
-    agyChatModel?: string;
-    agyCliPath?: string;
-    geminiModel?: string;
-    geminiChatModel?: string;
-    athlete?: Partial<AthleteProfile>;
-    schedule?: Partial<ScheduleConfig>;
-    secrets?: {
-      geminiApiKey?: string;
-      stravaClientId?: string;
-      stravaClientSecret?: string;
-      stravaRefreshToken?: string;
-    };
-  }) =>
+  updateSettings: (
+    payload: {
+      dataSource?: DataSourceMode;
+      aiProvider?: AiProviderMode;
+      themeColor?: ThemeColorId;
+      agyModel?: string;
+      agyChatModel?: string;
+      agyCliPath?: string;
+      geminiModel?: string;
+      geminiChatModel?: string;
+      athlete?: Partial<AthleteProfile>;
+      schedule?: Partial<ScheduleConfig>;
+      secrets?: {
+        geminiApiKey?: string;
+        stravaClientId?: string;
+        stravaClientSecret?: string;
+        stravaRefreshToken?: string;
+      };
+    },
+    options?: { keepalive?: boolean }
+  ) =>
     apiRequest<{ settings: AppSettings; scheduler: SchedulerStatus }>('/api/settings', {
       method: 'PUT',
       body: JSON.stringify(payload),
+      keepalive: options?.keepalive,
     }),
 
   listAgyModels: () =>

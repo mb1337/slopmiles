@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Check,
   CheckCircle2,
@@ -26,26 +26,33 @@ import { DAYS_OF_WEEK, formatDistanceFromMeters, formatShortDate } from '../lib/
 import { applyThemeColor, THEME_LIST } from '../lib/themes';
 import { ScheduleView } from './ScheduleView';
 
+export type SettingsTab = 'general' | 'auto_review' | 'connections';
+
 interface SettingsViewProps {
   settings: AppSettings;
   scheduler: SchedulerStatus | null;
   isGenerating: boolean;
+  activeTab: SettingsTab;
+  onTabChange: (next: SettingsTab) => void;
   onUpdated: (next: AppSettings) => void;
   onSaveSchedule: (schedule: ScheduleConfig) => Promise<void>;
   onRunNow: () => void;
 }
 
-type SettingsTab = 'general' | 'auto_review' | 'connections';
+type ProfileSaveStatus = 'idle' | 'saving' | 'saved' | 'error';
+
+const PROFILE_AUTOSAVE_DEBOUNCE_MS = 500;
 
 export function SettingsView({
   settings,
   scheduler,
   isGenerating,
+  activeTab,
+  onTabChange,
   onUpdated,
   onSaveSchedule,
   onRunNow,
 }: SettingsViewProps) {
-  const [activeTab, setActiveTab] = useState<SettingsTab>('general');
 
   const [aiProvider, setAiProvider] = useState<AiProviderMode>(settings.aiProvider);
   const [agyCliPath, setAgyCliPath] = useState(settings.agyCliPath);
@@ -59,6 +66,7 @@ export function SettingsView({
   const [athlete, setAthlete] = useState<AthleteProfile>(settings.athlete);
 
   const [saving, setSaving] = useState(false);
+  const [profileSaveStatus, setProfileSaveStatus] = useState<ProfileSaveStatus>('idle');
   const [autoSavedLabel, setAutoSavedLabel] = useState<string | null>(null);
   const [toast, setToast] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [copiedAuthUrl, setCopiedAuthUrl] = useState(false);
@@ -77,22 +85,219 @@ export function SettingsView({
     error?: string;
   } | null>(null);
 
+  const isMountedRef = useRef(true);
+  const onUpdatedRef = useRef(onUpdated);
+  onUpdatedRef.current = onUpdated;
+
+  const athleteRef = useRef<AthleteProfile>(settings.athlete);
+  const lastSyncedPropAthleteJsonRef = useRef<string>(JSON.stringify(settings.athlete));
+  const athleteEditVersionRef = useRef(0);
+  const athleteSavedVersionRef = useRef(0);
+  const athleteInFlightVersionRef = useRef(0);
+  const athleteSavingRef = useRef(false);
+  const athleteFlushRequestedRef = useRef(false);
+  const athleteDebounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const profileSavedBadgeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const autoSavedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const showToast = useCallback((type: 'ok' | 'err', text: string) => {
+    setToast({ type, text });
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = setTimeout(() => setToast(null), 4500);
+  }, []);
+
+  const flashAutoSaved = useCallback((label: string) => {
+    setAutoSavedLabel(label);
+    if (autoSavedTimerRef.current) clearTimeout(autoSavedTimerRef.current);
+    autoSavedTimerRef.current = setTimeout(() => setAutoSavedLabel(null), 2200);
+  }, []);
+
   useEffect(() => {
     setAiProvider(settings.aiProvider);
+  }, [settings.aiProvider]);
+
+  useEffect(() => {
     setAgyCliPath(settings.agyCliPath);
+  }, [settings.agyCliPath]);
+
+  useEffect(() => {
     setDataSource(settings.dataSource);
+  }, [settings.dataSource]);
+
+  useEffect(() => {
+    const incomingJson = JSON.stringify(settings.athlete);
+    if (incomingJson === lastSyncedPropAthleteJsonRef.current) {
+      return;
+    }
+    lastSyncedPropAthleteJsonRef.current = incomingJson;
+    if (
+      athleteEditVersionRef.current > athleteSavedVersionRef.current ||
+      athleteSavingRef.current
+    ) {
+      return;
+    }
+    athleteRef.current = settings.athlete;
     setAthlete(settings.athlete);
-  }, [settings]);
+  }, [settings.athlete]);
 
-  const showToast = (type: 'ok' | 'err', text: string) => {
-    setToast({ type, text });
-    setTimeout(() => setToast(null), 4500);
+  const flushAthleteSave = useCallback(
+    async (options?: { keepalive?: boolean; forceSendOnUnload?: boolean }) => {
+      if (athleteDebounceTimerRef.current) {
+        clearTimeout(athleteDebounceTimerRef.current);
+        athleteDebounceTimerRef.current = null;
+      }
+
+      if (athleteEditVersionRef.current <= athleteSavedVersionRef.current) {
+        return;
+      }
+
+      if (athleteSavingRef.current) {
+        athleteFlushRequestedRef.current = true;
+        if (
+          options?.forceSendOnUnload &&
+          athleteEditVersionRef.current > athleteInFlightVersionRef.current
+        ) {
+          const snapshot = athleteRef.current;
+          void api
+            .updateSettings({ athlete: snapshot }, { keepalive: true })
+            .catch(() => undefined);
+        }
+        return;
+      }
+
+      if (JSON.stringify(athleteRef.current) === lastSyncedPropAthleteJsonRef.current) {
+        athleteSavedVersionRef.current = athleteEditVersionRef.current;
+        if (isMountedRef.current) {
+          setProfileSaveStatus('idle');
+        }
+        return;
+      }
+
+      athleteSavingRef.current = true;
+      if (profileSavedBadgeTimerRef.current) {
+        clearTimeout(profileSavedBadgeTimerRef.current);
+        profileSavedBadgeTimerRef.current = null;
+      }
+      if (isMountedRef.current) {
+        setProfileSaveStatus('saving');
+      }
+
+      let persistedAny = false;
+      try {
+        while (athleteEditVersionRef.current > athleteSavedVersionRef.current) {
+          athleteFlushRequestedRef.current = false;
+          const targetVersion = athleteEditVersionRef.current;
+          const snapshot = athleteRef.current;
+          const snapshotJson = JSON.stringify(snapshot);
+
+          if (snapshotJson === lastSyncedPropAthleteJsonRef.current) {
+            athleteSavedVersionRef.current = targetVersion;
+            continue;
+          }
+
+          athleteInFlightVersionRef.current = targetVersion;
+          const res = await api.updateSettings(
+            { athlete: snapshot },
+            options?.keepalive ? { keepalive: true } : undefined
+          );
+
+          persistedAny = true;
+          athleteSavedVersionRef.current = targetVersion;
+          lastSyncedPropAthleteJsonRef.current = JSON.stringify(res.settings.athlete);
+          onUpdatedRef.current(res.settings);
+
+          if (
+            athleteEditVersionRef.current > athleteSavedVersionRef.current &&
+            athleteDebounceTimerRef.current !== null &&
+            !athleteFlushRequestedRef.current
+          ) {
+            break;
+          }
+        }
+
+        if (isMountedRef.current) {
+          if (athleteEditVersionRef.current === athleteSavedVersionRef.current && persistedAny) {
+            setProfileSaveStatus('saved');
+            profileSavedBadgeTimerRef.current = setTimeout(() => {
+              setProfileSaveStatus((curr) => (curr === 'saved' ? 'idle' : curr));
+            }, 2200);
+          } else {
+            setProfileSaveStatus('idle');
+          }
+        }
+      } catch (err) {
+        if (isMountedRef.current) {
+          setProfileSaveStatus('error');
+          showToast('err', err instanceof Error ? err.message : String(err));
+        }
+      } finally {
+        athleteSavingRef.current = false;
+      }
+    },
+    [showToast]
+  );
+
+  const updateAthlete = useCallback(
+    (patch: Partial<AthleteProfile>, mode: 'debounced' | 'immediate') => {
+      const next: AthleteProfile = { ...athleteRef.current, ...patch };
+      athleteRef.current = next;
+      athleteEditVersionRef.current += 1;
+      setAthlete(next);
+
+      if (profileSavedBadgeTimerRef.current) {
+        clearTimeout(profileSavedBadgeTimerRef.current);
+        profileSavedBadgeTimerRef.current = null;
+      }
+
+      if (mode === 'immediate') {
+        void flushAthleteSave();
+        return;
+      }
+
+      if (athleteDebounceTimerRef.current) {
+        clearTimeout(athleteDebounceTimerRef.current);
+      }
+      athleteDebounceTimerRef.current = setTimeout(() => {
+        athleteDebounceTimerRef.current = null;
+        void flushAthleteSave();
+      }, PROFILE_AUTOSAVE_DEBOUNCE_MS);
+    },
+    [flushAthleteSave]
+  );
+
+  useEffect(() => {
+    if (activeTab !== 'general') {
+      void flushAthleteSave();
+    }
+  }, [activeTab, flushAthleteSave]);
+
+  const handleSelectTab = (next: SettingsTab) => {
+    if (activeTab === 'general' && next !== 'general') {
+      void flushAthleteSave();
+    }
+    onTabChange(next);
   };
 
-  const flashAutoSaved = (label: string) => {
-    setAutoSavedLabel(label);
-    setTimeout(() => setAutoSavedLabel(null), 2200);
-  };
+  useEffect(() => {
+    isMountedRef.current = true;
+    const handlePageHide = () => {
+      if (athleteEditVersionRef.current > athleteSavedVersionRef.current) {
+        void flushAthleteSave({ keepalive: true, forceSendOnUnload: true });
+      }
+    };
+    window.addEventListener('pagehide', handlePageHide);
+    return () => {
+      isMountedRef.current = false;
+      window.removeEventListener('pagehide', handlePageHide);
+      if (profileSavedBadgeTimerRef.current) clearTimeout(profileSavedBadgeTimerRef.current);
+      if (autoSavedTimerRef.current) clearTimeout(autoSavedTimerRef.current);
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+      if (athleteEditVersionRef.current > athleteSavedVersionRef.current) {
+        void flushAthleteSave({ keepalive: true });
+      }
+    };
+  }, [flushAthleteSave]);
 
   const persistInstant = async (
     patch: Parameters<typeof api.updateSettings>[0],
@@ -171,34 +376,19 @@ export function SettingsView({
     }
   };
 
-  const handleSaveAll = async () => {
+  const handleSaveGeminiKey = async () => {
+    const trimmed = geminiApiKey.trim();
+    if (!trimmed) return;
     setSaving(true);
     try {
-      const secrets: {
-        geminiApiKey?: string;
-        stravaClientId?: string;
-        stravaClientSecret?: string;
-        stravaRefreshToken?: string;
-      } = {};
-      if (geminiApiKey.trim()) secrets.geminiApiKey = geminiApiKey.trim();
-      if (stravaClientId.trim()) secrets.stravaClientId = stravaClientId.trim();
-      if (stravaClientSecret.trim()) secrets.stravaClientSecret = stravaClientSecret.trim();
-      if (stravaRefreshToken.trim()) secrets.stravaRefreshToken = stravaRefreshToken.trim();
-
       const res = await api.updateSettings({
-        dataSource,
-        aiProvider,
-        agyCliPath,
-        athlete,
-        secrets: Object.keys(secrets).length > 0 ? secrets : undefined,
+        aiProvider: 'gemini_api',
+        secrets: { geminiApiKey: trimmed },
       });
-
       onUpdated(res.settings);
+      setAiProvider('gemini_api');
       setGeminiApiKey('');
-      setStravaClientId('');
-      setStravaClientSecret('');
-      setStravaRefreshToken('');
-      showToast('ok', 'Settings saved.');
+      showToast('ok', 'Gemini API key saved.');
     } catch (err) {
       showToast('err', err instanceof Error ? err.message : String(err));
     } finally {
@@ -281,7 +471,7 @@ export function SettingsView({
           <button
             key={tb.id}
             type="button"
-            onClick={() => setActiveTab(tb.id)}
+            onClick={() => handleSelectTab(tb.id)}
             className={`flex-1 whitespace-nowrap rounded-xl px-4 py-2 transition ${
               activeTab === tb.id
                 ? 'bg-white text-[#1F1D1A] shadow-2xs'
@@ -352,7 +542,30 @@ export function SettingsView({
 
           {/* Athlete Profile */}
           <section className="slop-surface rounded-3xl p-5 sm:p-6">
-            <h2 className="font-display text-lg font-bold text-[#1F1D1A]">Training Profile</h2>
+            <div className="flex min-h-[28px] flex-wrap items-center justify-between gap-2">
+              <h2 className="font-display text-lg font-bold text-[#1F1D1A]">Training Profile</h2>
+              {profileSaveStatus === 'saving' && (
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-slop-canvas px-3 py-1 text-xs font-bold text-stone-600">
+                  <RefreshCw className="h-3 w-3 animate-spin" />
+                  Saving...
+                </span>
+              )}
+              {profileSaveStatus === 'saved' && (
+                <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-3 py-1 text-xs font-bold text-emerald-900">
+                  <Check className="h-3 w-3" />
+                  Saved
+                </span>
+              )}
+              {profileSaveStatus === 'error' && (
+                <button
+                  type="button"
+                  onClick={() => void flushAthleteSave()}
+                  className="inline-flex items-center gap-1.5 rounded-full bg-rose-100 px-3 py-1 text-xs font-bold text-rose-900 transition hover:bg-rose-200"
+                >
+                  Save failed · Retry
+                </button>
+              )}
+            </div>
 
             <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
               <div className="min-w-0">
@@ -360,7 +573,8 @@ export function SettingsView({
                 <input
                   type="text"
                   value={athlete.name}
-                  onChange={(e) => setAthlete({ ...athlete, name: e.target.value })}
+                  onChange={(e) => updateAthlete({ name: e.target.value }, 'debounced')}
+                  onBlur={() => void flushAthleteSave()}
                   className="slop-input mt-1 w-full rounded-2xl px-3 py-2 text-sm font-medium"
                 />
               </div>
@@ -370,7 +584,8 @@ export function SettingsView({
                 <input
                   type="text"
                   value={athlete.goalEvent ?? ''}
-                  onChange={(e) => setAthlete({ ...athlete, goalEvent: e.target.value })}
+                  onChange={(e) => updateAthlete({ goalEvent: e.target.value }, 'debounced')}
+                  onBlur={() => void flushAthleteSave()}
                   placeholder="Build aerobic base, stay un-injured..."
                   className="slop-input mt-1 w-full rounded-2xl px-3 py-2 text-sm font-medium"
                 />
@@ -381,10 +596,10 @@ export function SettingsView({
                 <select
                   value={athlete.runDaysPerWeek ?? ''}
                   onChange={(e) =>
-                    setAthlete({
-                      ...athlete,
-                      runDaysPerWeek: e.target.value === '' ? null : Number(e.target.value),
-                    })
+                    updateAthlete(
+                      { runDaysPerWeek: e.target.value === '' ? null : Number(e.target.value) },
+                      'immediate'
+                    )
                   }
                   className="slop-input appearance-none mt-1 w-full rounded-2xl py-2 pl-3.5 pr-9 text-sm font-medium text-[#1F1D1A]"
                 >
@@ -402,7 +617,7 @@ export function SettingsView({
                 <select
                   value={athlete.preferredLongRunDay ?? ''}
                   onChange={(e) =>
-                    setAthlete({ ...athlete, preferredLongRunDay: e.target.value })
+                    updateAthlete({ preferredLongRunDay: e.target.value }, 'immediate')
                   }
                   className="slop-input appearance-none mt-1 w-full rounded-2xl py-2 pl-3.5 pr-9 text-sm font-medium text-[#1F1D1A]"
                 >
@@ -420,7 +635,7 @@ export function SettingsView({
                 <select
                   value={athlete.units}
                   onChange={(e) =>
-                    setAthlete({ ...athlete, units: e.target.value as 'mi' | 'km' })
+                    updateAthlete({ units: e.target.value as 'mi' | 'km' }, 'immediate')
                   }
                   className="slop-input appearance-none mt-1 w-full rounded-2xl py-2 pl-3.5 pr-9 text-sm font-medium text-[#1F1D1A]"
                 >
@@ -436,7 +651,10 @@ export function SettingsView({
                 <textarea
                   rows={2}
                   value={athlete.coachingPhilosophy}
-                  onChange={(e) => setAthlete({ ...athlete, coachingPhilosophy: e.target.value })}
+                  onChange={(e) =>
+                    updateAthlete({ coachingPhilosophy: e.target.value }, 'debounced')
+                  }
+                  onBlur={() => void flushAthleteSave()}
                   placeholder="Polarized 80/20, aerobic base first..."
                   className="slop-input mt-1 w-full rounded-2xl px-3 py-2 text-sm"
                 />
@@ -450,8 +668,9 @@ export function SettingsView({
                   rows={2}
                   value={athlete.injuriesOrConstraints}
                   onChange={(e) =>
-                    setAthlete({ ...athlete, injuriesOrConstraints: e.target.value })
+                    updateAthlete({ injuriesOrConstraints: e.target.value }, 'debounced')
                   }
+                  onBlur={() => void flushAthleteSave()}
                   className="slop-input mt-1 w-full rounded-2xl px-3 py-2 text-sm"
                 />
               </div>
@@ -474,9 +693,14 @@ export function SettingsView({
                     min={0}
                     max={7}
                     value={athlete.strengthDaysPerWeek}
-                    onChange={(e) =>
-                      setAthlete({ ...athlete, strengthDaysPerWeek: Number(e.target.value) })
-                    }
+                    onChange={(e) => {
+                      const parsed = Number(e.target.value);
+                      const clamped = Number.isFinite(parsed)
+                        ? Math.max(0, Math.min(7, Math.round(parsed)))
+                        : 0;
+                      updateAthlete({ strengthDaysPerWeek: clamped }, 'debounced');
+                    }}
+                    onBlur={() => void flushAthleteSave()}
                     className="mt-1 w-full rounded-2xl border border-black/10 bg-white px-3 py-2 font-mono-num text-sm font-semibold focus:border-slop-accent focus:outline-none"
                   />
                 </div>
@@ -487,8 +711,9 @@ export function SettingsView({
                     type="text"
                     value={athlete.strengthEquipment}
                     onChange={(e) =>
-                      setAthlete({ ...athlete, strengthEquipment: e.target.value })
+                      updateAthlete({ strengthEquipment: e.target.value }, 'debounced')
                     }
+                    onBlur={() => void flushAthleteSave()}
                     placeholder="Dumbbells, kettlebell, bands..."
                     className="mt-1 w-full rounded-2xl border border-black/10 bg-white px-3 py-2 text-sm focus:border-slop-accent focus:outline-none"
                   />
@@ -514,10 +739,9 @@ export function SettingsView({
                           type="button"
                           onClick={() => {
                             if (already) return;
-                            const next = athlete.strengthEquipment.trim()
-                              ? `${athlete.strengthEquipment.trim()}, ${item}`
-                              : item;
-                            setAthlete({ ...athlete, strengthEquipment: next });
+                            const current = athleteRef.current.strengthEquipment.trim();
+                            const next = current ? `${current}, ${item}` : item;
+                            updateAthlete({ strengthEquipment: next }, 'immediate');
                           }}
                           className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold transition ${
                             already
@@ -538,24 +762,13 @@ export function SettingsView({
                   <textarea
                     rows={2}
                     value={athlete.strengthNotes}
-                    onChange={(e) => setAthlete({ ...athlete, strengthNotes: e.target.value })}
+                    onChange={(e) => updateAthlete({ strengthNotes: e.target.value }, 'debounced')}
+                    onBlur={() => void flushAthleteSave()}
                     placeholder="20 min post-run sessions, glute medius, eccentric calf raises..."
                     className="mt-1 w-full rounded-2xl border border-black/10 bg-white px-3 py-2 text-sm focus:border-slop-accent focus:outline-none"
                   />
                 </div>
               </div>
-            </div>
-
-            <div className="mt-6 flex justify-end border-t border-black/[0.06] pt-4">
-              <button
-                type="button"
-                onClick={handleSaveAll}
-                disabled={saving}
-                className="slop-btn bg-slop-accent inline-flex items-center gap-2 rounded-2xl px-5 py-2.5 text-sm font-bold text-white shadow-xs disabled:opacity-60"
-              >
-                <Check className="h-4 w-4" />
-                {saving ? 'Saving...' : 'Save Profile'}
-              </button>
             </div>
           </section>
         </div>
@@ -676,7 +889,7 @@ export function SettingsView({
                   Choose models directly in <strong>Chat</strong> and{' '}
                   <button
                     type="button"
-                    onClick={() => setActiveTab('auto_review')}
+                    onClick={() => handleSelectTab('auto_review')}
                     className="font-bold text-slop-accent hover:underline"
                   >
                     Auto-Review
@@ -702,7 +915,7 @@ export function SettingsView({
                     Choose models directly in <strong>Chat</strong> and{' '}
                     <button
                       type="button"
-                      onClick={() => setActiveTab('auto_review')}
+                      onClick={() => handleSelectTab('auto_review')}
                       className="font-bold text-slop-accent hover:underline"
                     >
                       Auto-Review
@@ -712,7 +925,7 @@ export function SettingsView({
                   {geminiApiKey.trim() && (
                     <button
                       type="button"
-                      onClick={handleSaveAll}
+                      onClick={handleSaveGeminiKey}
                       disabled={saving}
                       className="slop-btn bg-slop-accent rounded-2xl px-4 py-2 text-xs font-bold text-white"
                     >
