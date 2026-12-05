@@ -27,9 +27,8 @@
 }
 
 @layer base {
-  html,
-  body {
-    overflow-x: clip;
+  html {
+    background-color: var(--slop-canvas);
   }
 
   body {

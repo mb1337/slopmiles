@@ -249,7 +249,7 @@ export function HistoryView({ reports, settings, onDeleteReport }: HistoryViewPr
           className="slop-surface slop-msg-in rounded-3xl p-5 sm:p-7"
         >
           {/* Header + Readiness */}
-          <div className="flex flex-wrap items-start justify-between gap-4">
+          <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
             <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-center gap-2">
                 <span className="rounded-full bg-slop-soft-tint px-2.5 py-0.5 text-[11px] font-bold uppercase tracking-wider text-slop-accent">
@@ -278,17 +278,19 @@ export function HistoryView({ reports, settings, onDeleteReport }: HistoryViewPr
               </p>
             </div>
 
-            <div className="flex shrink-0 flex-col items-center rounded-2xl bg-slop-canvas/75 px-4 py-3">
+            <div className="flex shrink-0 items-center gap-3 rounded-2xl bg-slop-canvas/75 px-4 py-3 sm:flex-col sm:gap-0">
               <ReadinessRing
                 score={selectedReport.analysis.readinessScore}
                 accentColor={theme.accent}
               />
-              <span
-                className={`mt-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-bold ${selectedLoadMeta.bg} ${selectedLoadMeta.color}`}
-              >
-                {selectedLoadMeta.label}
-              </span>
-              <span className="mt-0.5 text-[10px] font-medium text-stone-400">Readiness</span>
+              <div className="flex flex-col items-start sm:mt-1.5 sm:items-center">
+                <span
+                  className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${selectedLoadMeta.bg} ${selectedLoadMeta.color}`}
+                >
+                  {selectedLoadMeta.label}
+                </span>
+                <span className="mt-0.5 text-[10px] font-medium text-stone-400">Readiness</span>
+              </div>
             </div>
           </div>
 

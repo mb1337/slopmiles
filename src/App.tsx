@@ -454,8 +454,8 @@ export default function App() {
   }
 
   return (
-    <div className="min-h-screen bg-slop-canvas text-[#1F1D1A]">
-      <div className="flex min-h-screen w-full flex-col lg:flex-row">
+    <div className="min-h-dvh bg-slop-canvas text-[#1F1D1A]">
+      <div className="flex min-h-dvh w-full flex-col lg:flex-row">
         {/* ==================== DESKTOP PERSISTENT SIDEBAR RAIL ==================== */}
         <aside className="sticky top-0 hidden h-screen w-64 shrink-0 flex-col justify-between border-r border-black/[0.06] bg-white/75 px-4 py-6 backdrop-blur-sm lg:flex">
           <div className="space-y-7">
@@ -554,7 +554,7 @@ export default function App() {
         </aside>
 
         {/* ==================== MOBILE SLIM TOP HEADER (< lg) ==================== */}
-        <header className="sticky top-0 z-30 flex h-[54px] shrink-0 items-center justify-between border-b border-black/[0.06] bg-white/95 px-4 backdrop-blur-md lg:hidden">
+        <header className="sticky top-0 z-30 flex h-[calc(54px+env(safe-area-inset-top))] shrink-0 items-center justify-between border-b border-black/[0.06] bg-white px-4 pt-[env(safe-area-inset-top)] lg:hidden">
           <button
             type="button"
             onClick={() => switchTab('dashboard')}
@@ -582,8 +582,8 @@ export default function App() {
         <main
           className={
             isCoachFullScreen
-              ? 'fixed inset-x-0 top-[54px] bottom-[calc(58px+env(safe-area-inset-bottom))] z-10 flex flex-col overflow-hidden lg:static lg:h-screen lg:min-w-0 lg:flex-1'
-              : 'min-w-0 flex-1 px-4 pb-24 pt-4 sm:px-6 sm:pt-6 lg:px-8 lg:pb-10 lg:pt-8'
+              ? 'fixed inset-x-0 top-[calc(54px+env(safe-area-inset-top))] bottom-[calc(58px+env(safe-area-inset-bottom))] z-10 flex flex-col overflow-hidden lg:static lg:h-screen lg:min-w-0 lg:flex-1'
+              : 'min-w-0 flex-1 overflow-x-clip px-4 pb-[calc(5.5rem+env(safe-area-inset-bottom))] pt-4 sm:px-6 sm:pt-6 lg:px-8 lg:pb-10 lg:pt-8'
           }
         >
           <div className={isCoachFullScreen ? 'flex min-h-0 flex-1 flex-col overflow-hidden' : 'mx-auto w-full max-w-[1440px]'}>
@@ -713,25 +713,27 @@ export default function App() {
         {/* ==================== MOBILE FIXED BOTTOM TAB BAR (< lg) ==================== */}
         <nav
           aria-label="Mobile navigation"
-          className="fixed bottom-0 left-0 right-0 z-30 grid h-[calc(58px+env(safe-area-inset-bottom))] grid-cols-5 items-center border-t border-black/[0.08] bg-white/95 px-1.5 pb-[env(safe-area-inset-bottom)] backdrop-blur-md lg:hidden"
+          className="fixed inset-x-0 bottom-0 z-30 border-t border-black/[0.08] bg-white px-1.5 pb-[env(safe-area-inset-bottom)] after:pointer-events-none after:absolute after:inset-x-0 after:top-full after:h-24 after:bg-white lg:hidden"
         >
-          {NAV_ITEMS.map((item) => {
-            const active = tab === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => switchTab(item.id)}
-                aria-current={active ? 'page' : undefined}
-                className={`flex flex-col items-center justify-center gap-0.5 rounded-2xl py-1 transition ${
-                  active ? 'bg-slop-soft-tint text-slop-accent' : 'text-stone-500'
-                }`}
-              >
-                {item.renderIcon(active)}
-                <span className="text-[10px] font-bold leading-none">{item.label}</span>
-              </button>
-            );
-          })}
+          <div className="grid h-[58px] grid-cols-5 items-center">
+            {NAV_ITEMS.map((item) => {
+              const active = tab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => switchTab(item.id)}
+                  aria-current={active ? 'page' : undefined}
+                  className={`flex flex-col items-center justify-center gap-0.5 rounded-2xl py-1 transition ${
+                    active ? 'bg-slop-soft-tint text-slop-accent' : 'text-stone-500'
+                  }`}
+                >
+                  {item.renderIcon(active)}
+                  <span className="text-[10px] font-bold leading-none">{item.label}</span>
+                </button>
+              );
+            })}
+          </div>
         </nav>
       </div>
     </div>

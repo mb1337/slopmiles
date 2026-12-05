@@ -418,10 +418,10 @@ export function DashboardView({
       {spotlightWorkout && (
         <section className="slop-surface rounded-3xl p-5 sm:p-7">
           {/* Header Row */}
-          <div className="flex flex-wrap items-start justify-between gap-4">
+          <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
             <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-center gap-2">
-                <span className="rounded-full bg-slop-soft-tint px-3 py-1 text-xs font-bold text-slop-accent">
+                <span className="whitespace-nowrap rounded-full bg-slop-soft-tint px-3 py-1 text-xs font-bold text-slop-accent">
                   {spotlightIsToday
                     ? `Today · ${spotlightWorkout.dayOfWeek}, ${formatShortDate(spotlightWorkout.date)}`
                     : `Up Next · ${spotlightWorkout.dayOfWeek}, ${formatShortDate(spotlightWorkout.date)}`}
@@ -489,7 +489,7 @@ export function DashboardView({
                 onClick={() =>
                   onToggleWorkout(report.id, spotlightWorkout.id, !spotlightWorkout.completed)
                 }
-                className={`slop-btn inline-flex items-center gap-2 rounded-2xl px-5 py-3 text-xs font-bold text-white shadow-xs sm:text-sm ${
+                className={`slop-btn inline-flex w-full items-center justify-center gap-2 rounded-2xl px-5 py-3 text-xs font-bold text-white shadow-xs sm:w-auto sm:text-sm ${
                   spotlightWorkout.completed ? 'bg-emerald-500' : 'bg-slop-accent'
                 }`}
               >
@@ -802,7 +802,7 @@ export function DashboardView({
                     )}
                   </div>
 
-                  <div className="mt-3 flex items-center justify-between gap-3">
+                  <div className="mt-3 flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between sm:gap-3">
                     <p className="min-w-0 flex-1 text-[11px] italic text-stone-500">
                       {selectedWorkout.rationale}
                     </p>
@@ -811,7 +811,7 @@ export function DashboardView({
                       onClick={() =>
                         onToggleWorkout(report.id, selectedWorkout.id, !selectedWorkout.completed)
                       }
-                      className={`slop-btn shrink-0 rounded-xl px-3.5 py-2 text-xs font-bold ${
+                      className={`slop-btn w-full shrink-0 rounded-xl px-3.5 py-2 text-center text-xs font-bold sm:w-auto ${
                         selectedWorkout.completed
                           ? 'bg-emerald-100 text-emerald-900'
                           : 'bg-slop-accent text-white'

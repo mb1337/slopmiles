@@ -1783,14 +1783,16 @@ export function CoachChatView({
       {/* ==================== MOBILE SLIDE-OVER SHEET (< lg) ==================== */}
       <div
         className={`fixed inset-0 z-40 bg-black/25 backdrop-blur-[1px] transition-opacity duration-200 lg:hidden ${
-          sidebarOpen ? 'pointer-events-auto opacity-100' : 'pointer-events-none opacity-0'
+          sidebarOpen
+            ? 'pointer-events-auto visible opacity-100'
+            : 'pointer-events-none invisible opacity-0'
         }`}
         onClick={() => setSidebarOpen(false)}
       />
       <aside
         aria-label="Sessions and Field Notes"
-        className={`fixed bottom-0 right-0 top-0 z-50 w-[90%] max-w-[360px] border-l border-black/10 shadow-2xl transition-transform duration-250 lg:hidden ${
-          sidebarOpen ? 'translate-x-0' : 'translate-x-full'
+        className={`fixed bottom-0 right-0 top-0 z-50 w-[90%] max-w-[360px] border-l border-black/10 bg-[#FAF7F0] pb-[env(safe-area-inset-bottom)] pt-[env(safe-area-inset-top)] shadow-2xl transition-transform duration-250 lg:hidden ${
+          sidebarOpen ? 'visible translate-x-0' : 'invisible translate-x-full'
         }`}
       >
         {renderSidebarContent()}
