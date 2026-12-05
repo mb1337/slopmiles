@@ -171,6 +171,9 @@ export function HistoryView({ reports, settings, onDeleteReport }: HistoryViewPr
             <p className="mt-0.5 text-xs font-medium text-stone-500">
               {currentIndex === 0 ? 'Latest review' : `Review ${reports.length - currentIndex} of ${reports.length}`}{' '}
               · {formatDateTime(selectedReport.createdAt)}
+              {selectedReport.amendedAt
+                ? ` · Amended ${formatDateTime(selectedReport.amendedAt)}`
+                : ''}
             </p>
           )}
         </div>

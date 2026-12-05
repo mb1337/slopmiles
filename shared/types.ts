@@ -139,6 +139,7 @@ export interface WeeklyReviewAnalysis {
 export interface WeeklyReportRecord {
   id: string;
   createdAt: string;
+  amendedAt?: string;
   weekStartDate: string; // Reviewed week start YYYY-MM-DD
   weekEndDate: string; // Reviewed week end YYYY-MM-DD
   planStartDate: string; // Next week plan start YYYY-MM-DD
@@ -343,6 +344,18 @@ export interface ProposedRunCorrectionRemoval {
   original?: RunCorrectionOriginal;
 }
 
+export interface ProposedReviewAmendment {
+  reportId: string;
+  weekStartDate: string;
+  weekEndDate: string;
+  planStartDate: string;
+  planEndDate: string;
+  reason: string;
+  amendedAt?: string;
+  extendedWeekEndDate?: string;
+  summary?: string;
+}
+
 export interface CoachChatProposal {
   status: ProposalStatus;
   reportId?: string;
@@ -354,6 +367,7 @@ export interface CoachChatProposal {
   notesRemoved?: ProposedNoteRemoval[];
   runCorrections?: ProposedRunCorrection[];
   runCorrectionsRemoved?: ProposedRunCorrectionRemoval[];
+  reviewAmendment?: ProposedReviewAmendment;
 }
 
 export interface AuthSessionSummary {
@@ -382,6 +396,7 @@ export interface CoachChatActions {
   racesRemoved?: ProposedRaceRemoval[];
   runCorrectionsApplied?: ProposedRunCorrection[];
   runCorrectionsRemoved?: ProposedRunCorrectionRemoval[];
+  reviewAmended?: ProposedReviewAmendment;
   proposal?: CoachChatProposal;
 }
 

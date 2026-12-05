@@ -15,6 +15,7 @@ import type {
   ProposedNoteRemoval,
   ProposedRaceAddition,
   ProposedRaceRemoval,
+  ProposedReviewAmendment,
   ProposedRunCorrection,
   ProposedRunCorrectionRemoval,
   ProposedWorkoutChange,
@@ -72,7 +73,11 @@ import {
   workoutPatchesDiffer,
   workoutToComparablePatch,
 } from './coachWorkspace.js';
-import { getLiveRunsWithCorrections, syncLiveRuns } from './reviewEngine.js';
+import { getLiveRunsWithCorrections, syncLiveRuns, type amendWeeklyReviewReport } from './reviewEngine.js';
+import {
+  maybeTriggerAutoAmendmentForPreviousWeek,
+  runChatReviewAmendment,
+} from './scheduler.js';
 import { getLocalDateIso } from './weeklyCoach.js';
 
 function deriveSessionTitle(firstMessage: string): string {
@@ -116,6 +121,9 @@ function formatChatMessageLine(m: CoachChatMessage, athleteName: string): string
         pItems.push(
           p.runCorrectionsRemoved.map((c) => `revert run ${c.runName}`).join('; ')
         );
+      }
+      if (p.reviewAmendment) {
+        pItems.push(`amend review (${p.reviewAmendment.reason})`);
       }
       if (pItems.length > 0) {
         tags.push(`[Proposal (${p.status}): ${pItems.join(' | ')}]`);
@@ -268,7 +276,11 @@ function buildCoachChatPrompt(params: {
 - Use \`node tools/runs.mjs\` or \`node tools/reports.mjs\`, or read \`notes.json\`, \`races.json\`, \`context/history.md\`, \`plan/workouts/<date>.md\`, only when needed to answer accurately.
 - Edit \`notes.json\` for durable Field Notes (additions/updates are saved automatically; removals are staged for approval — always preserve existing \`id\` fields).
 - Edit \`plan/schedule.json\`, \`plan/workouts/<date>.md\`, or \`races.json\` only when proposing plan or race changes (staged for the athlete to Apply or Discard). Never edit \`readOnly: true\` days. Always keep existing races and their \`id\`s in \`races.json\`.
-- Edit \`run_corrections.json\` ONLY when the athlete explicitly asks to correct a synced workout (e.g., forgot to start watch, inaccurate treadmill distance, bad HR reading) or revert a correction (staged for Apply or Discard; original synced data is always preserved). Look up the exact \`runId\` via \`node tools/runs.mjs\` first and keep all existing entries unless updating/reverting one.
+- Edit \`run_corrections.json\` ONLY when the athlete explicitly asks to correct a synced workout (e.g., forgot to start watch, inaccurate treadmill distance, bad HR reading) or revert a correction (staged for Apply or Discard; original synced data is always preserved). Look up the exact \`runId\` via \`node tools/runs.mjs\` first and keep all existing entries unless updating/reverting one.${
+      report
+        ? `\n- Edit \`amend_review.json\` (\`{ "amend": true, "reason": "<concise summary>" }\`) ONLY when the athlete asks to amend/refresh/re-evaluate the active review (${report.weekStartDate}–${report.weekEndDate}) with newly logged runs or updated coaching data (staged for Apply or Discard). Do not use this for simple single-day workout tweaks.`
+        : ''
+    }
 - If you edited any file, run \`node tools/validate.mjs\` before replying.
 - Respond directly in plain text matching the athlete's Coaching Style & Philosophy and preferred units (${units}), briefly summarizing any proposed changes or saved notes.`
   );
@@ -280,6 +292,7 @@ function buildFallbackCoachReply(params: {
   userMessage: string;
   todayIso: string;
   athlete: AthleteProfile;
+  activeReport: WeeklyReportRecord | null;
   remainingWorkouts: PlannedWorkout[];
   races: RaceEvent[];
   memories: CoachMemory[];
@@ -299,6 +312,22 @@ function buildFallbackCoachReply(params: {
     runCorrections: [],
     runCorrectionsRemoved: [],
   };
+
+  const mentionsAmendReview =
+    Boolean(params.activeReport) &&
+    /\b(amend|update|refresh|re-?run|re-?evaluate)\b.*\b(initial\s+)?review\b|\breview\b.*\b(amend|new\s+runs?|extra\s+data|latest\s+runs?)\b/.test(
+      lower
+    );
+  if (mentionsAmendReview && params.activeReport) {
+    changes.reviewAmendment = {
+      reportId: params.activeReport.id,
+      weekStartDate: params.activeReport.weekStartDate,
+      weekEndDate: params.activeReport.weekEndDate,
+      planStartDate: params.activeReport.planStartDate,
+      planEndDate: params.activeReport.planEndDate,
+      reason: params.userMessage.trim().slice(0, 160),
+    };
+  }
 
   const mentionsRunCorrection =
     /\b(treadmill|forgot to start|forgot my watch|missed the first|inaccurate distance|wrong distance|watch was off|correct (my|the|that|today'?s?|yesterday'?s?)|fix (my|the|that|today'?s?|yesterday'?s?) (run|workout))\b/.test(
@@ -534,6 +563,11 @@ function buildFallbackCoachReply(params: {
       `Preview coach response: I staged a correction for "${corr.runName}" (${corr.changeSummary}) while keeping the original synced Strava data intact — apply it below if it looks right.`
     );
   }
+  if (changes.reviewAmendment) {
+    parts.push(
+      `Preview coach response: I staged amending your active review (${changes.reviewAmendment.weekStartDate}–${changes.reviewAmendment.weekEndDate}) with any new runs and updated coaching data — click Apply below to run the amendment.`
+    );
+  }
   if (parts.length === 0) {
     parts.push(
       `Preview coach response: Configure Antigravity CLI (agy) in Settings for full live AI coaching conversations.`
@@ -634,6 +668,12 @@ export async function runCoachChatTurn(options: {
   let cachedLive = getLiveRunsCache();
   if (!cachedLive) {
     cachedLive = await syncLiveRuns({ force: false }).catch(() => null);
+    if (cachedLive && !cachedLive.fromCache) {
+      maybeTriggerAutoAmendmentForPreviousWeek({
+        dataSource: cachedLive.source,
+        rawRecentRuns: cachedLive.runs,
+      });
+    }
   }
   const liveRuns = cachedLive?.runs ?? activeReport?.runsSnapshot ?? [];
 
@@ -656,6 +696,7 @@ export async function runCoachChatTurn(options: {
         userMessage: trimmedMessage,
         todayIso,
         athlete,
+        activeReport,
         remainingWorkouts,
         races,
         memories: existingMemories,
@@ -719,6 +760,7 @@ export async function runCoachChatTurn(options: {
             userMessage: trimmedMessage,
             todayIso,
             athlete,
+            activeReport,
             remainingWorkouts,
             races,
             memories: existingMemories,
@@ -754,7 +796,8 @@ export async function runCoachChatTurn(options: {
     changes.racesRemoved.length > 0 ||
     changes.notesRemoved.length > 0 ||
     changes.runCorrections.length > 0 ||
-    changes.runCorrectionsRemoved.length > 0;
+    changes.runCorrectionsRemoved.length > 0 ||
+    Boolean(changes.reviewAmendment);
 
   const proposal: CoachChatProposal | undefined = hasProposal
     ? {
@@ -768,6 +811,7 @@ export async function runCoachChatTurn(options: {
         runCorrections: changes.runCorrections.length > 0 ? changes.runCorrections : undefined,
         runCorrectionsRemoved:
           changes.runCorrectionsRemoved.length > 0 ? changes.runCorrectionsRemoved : undefined,
+        reviewAmendment: changes.reviewAmendment,
       }
     : undefined;
 
@@ -825,13 +869,21 @@ export async function runCoachChatTurn(options: {
   };
 }
 
-export function applyCoachChatProposal(messageId: string): {
+export async function applyCoachChatProposal(
+  messageId: string,
+  options?: {
+    allowDemoFallback?: boolean;
+    now?: Date;
+    fetchRunsOverride?: Parameters<typeof amendWeeklyReviewReport>[0]['fetchRunsOverride'];
+  }
+): Promise<{
   message: CoachChatMessage;
   updatedReport: WeeklyReportRecord | null;
   races: RaceEvent[];
   memories: CoachMemory[];
   liveSync: LiveRunsSyncState | null;
-} {
+  autoAmendmentStarted?: boolean;
+}> {
   const existingMsg = getCoachChatMessageById(messageId);
   if (!existingMsg) {
     throw new Error('Chat message not found.');
@@ -889,6 +941,19 @@ export function applyCoachChatProposal(messageId: string): {
           `Cannot apply: ${change.dayOfWeek} (${change.date}) has been modified since this proposal was created. Discard this proposal or ask Coach for an updated one.`
         );
       }
+    }
+  }
+
+  if (proposal.reviewAmendment) {
+    const amendReport = getWeeklyReportById(proposal.reviewAmendment.reportId);
+    if (!amendReport) {
+      throw new Error('The review targeted for amendment no longer exists.');
+    }
+    const latestForSource = listWeeklyReports(1, amendReport.dataSource)[0] ?? null;
+    if (latestForSource && latestForSource.id !== amendReport.id) {
+      throw new Error(
+        'A newer weekly review has been generated since this proposal was created. Discard this proposal or ask Coach to amend your current review.'
+      );
     }
   }
 
@@ -1014,7 +1079,8 @@ export function applyCoachChatProposal(messageId: string): {
     pendingRaceAdds.length +
     (proposal.notesRemoved?.length ?? 0) +
     (proposal.runCorrections?.length ?? 0) +
-    (proposal.runCorrectionsRemoved?.length ?? 0);
+    (proposal.runCorrectionsRemoved?.length ?? 0) +
+    (proposal.reviewAmendment ? 1 : 0);
 
   if (totalPlannedMutations === 0) {
     throw new Error(
@@ -1185,9 +1251,38 @@ export function applyCoachChatProposal(messageId: string): {
     }
   }
 
+  // 7. Apply staged review amendment last so it incorporates newly applied corrections, races, and notes
+  let reviewAmended: ProposedReviewAmendment | undefined;
+  let autoAmendmentStarted = false;
+  if (proposal.reviewAmendment) {
+    const amendOutcome = await runChatReviewAmendment({
+      reportId: proposal.reviewAmendment.reportId,
+      reason: proposal.reviewAmendment.reason,
+      allowDemoFallback: options?.allowDemoFallback ?? true,
+      now: options?.now,
+      fetchRunsOverride: options?.fetchRunsOverride,
+    });
+    updatedReport = amendOutcome.report;
+    reviewAmended = {
+      ...proposal.reviewAmendment,
+      amendedAt: amendOutcome.report.amendedAt,
+      extendedWeekEndDate: amendOutcome.report.weekEndDate,
+      summary: amendOutcome.summary,
+    };
+  } else if (runCorrectionsApplied.length > 0 || runCorrectionsRemoved.length > 0) {
+    const autoAmend = maybeTriggerAutoAmendmentForPreviousWeek({
+      now: options?.now,
+      fetchRunsOverride: options?.fetchRunsOverride,
+    });
+    autoAmendmentStarted = autoAmend.triggered;
+  }
+
   const nextActions: CoachChatActions = {
     ...existingMsg.actions,
-    planUpdated: appliedWorkoutSummaries.length > 0 ? true : existingMsg.actions?.planUpdated,
+    planUpdated:
+      appliedWorkoutSummaries.length > 0 || Boolean(reviewAmended)
+        ? true
+        : existingMsg.actions?.planUpdated,
     updatedWorkouts:
       appliedWorkoutSummaries.length > 0 ? appliedWorkoutSummaries : undefined,
     racesAdded: racesAdded.length > 0 ? racesAdded : undefined,
@@ -1199,8 +1294,10 @@ export function applyCoachChatProposal(messageId: string): {
       runCorrectionsApplied.length > 0 ? runCorrectionsApplied : undefined,
     runCorrectionsRemoved:
       runCorrectionsRemoved.length > 0 ? runCorrectionsRemoved : undefined,
+    reviewAmended,
     proposal: {
       ...proposal,
+      ...(reviewAmended ? { reviewAmendment: reviewAmended } : {}),
       status: 'applied',
       decidedAt: new Date().toISOString(),
     },
@@ -1217,6 +1314,7 @@ export function applyCoachChatProposal(messageId: string): {
     races: listRaces(),
     memories: listCoachMemories(),
     liveSync: getLiveRunsWithCorrections(),
+    ...(autoAmendmentStarted ? { autoAmendmentStarted: true } : {}),
   };
 }
 

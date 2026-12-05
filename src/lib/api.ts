@@ -124,7 +124,9 @@ export const api = {
     apiRequest<{ settings: AppSettings }>('/api/strava/disconnect', { method: 'POST' }),
 
   getLiveRuns: (force = false) =>
-    apiRequest<LiveRunsSyncState>(`/api/runs/live${force ? '?force=true' : ''}`),
+    apiRequest<LiveRunsSyncState & { autoAmendmentStarted?: boolean }>(
+      `/api/runs/live${force ? '?force=true' : ''}`
+    ),
 
   getRunCorrections: () =>
     apiRequest<{ corrections: RunCorrection[] }>('/api/run-corrections'),
@@ -134,6 +136,7 @@ export const api = {
       ok: boolean;
       corrections: RunCorrection[];
       liveSync: LiveRunsSyncState | null;
+      autoAmendmentStarted?: boolean;
     }>(`/api/run-corrections/${encodeURIComponent(runId)}`, {
       method: 'DELETE',
     }),
@@ -238,6 +241,7 @@ export const api = {
       races: RaceEvent[];
       memories: CoachMemory[];
       liveSync: LiveRunsSyncState | null;
+      autoAmendmentStarted?: boolean;
     }>(`/api/coach/chat/messages/${encodeURIComponent(messageId)}/apply`, {
       method: 'POST',
     }),

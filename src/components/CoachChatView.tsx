@@ -59,8 +59,10 @@ interface CoachChatViewProps {
   onReportUpdated: (report: WeeklyReportRecord) => void;
   onRacesUpdated: (races: RaceEvent[]) => void;
   onLiveSyncUpdated?: (liveSync: LiveRunsSyncState | null) => void;
+  onAutoAmendmentStarted?: () => void;
   onToggleWorkout: (reportId: string, workoutId: string, completed: boolean) => void;
   onOpenDashboard: () => void;
+  onOpenReviews?: () => void;
   onOpenRaces: () => void;
   onGenerateReview: () => void;
 }
@@ -95,8 +97,10 @@ export function CoachChatView({
   onReportUpdated,
   onRacesUpdated,
   onLiveSyncUpdated,
+  onAutoAmendmentStarted,
   onToggleWorkout,
   onOpenDashboard,
+  onOpenReviews,
   onOpenRaces,
   onGenerateReview,
 }: CoachChatViewProps) {
@@ -359,9 +363,13 @@ export function CoachChatView({
       }
       if (
         (res.message.actions?.runCorrectionsApplied?.length ?? 0) > 0 ||
-        (res.message.actions?.runCorrectionsRemoved?.length ?? 0) > 0
+        (res.message.actions?.runCorrectionsRemoved?.length ?? 0) > 0 ||
+        Boolean(res.message.actions?.reviewAmended)
       ) {
         onLiveSyncUpdated?.(res.liveSync ?? null);
+      }
+      if (res.autoAmendmentStarted) {
+        onAutoAmendmentStarted?.();
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -1157,7 +1165,8 @@ export function CoachChatView({
 
                               {proposal.status === 'applied' && (
                                 <div className="flex items-center gap-1.5">
-                                  {(proposal.workouts?.length ?? 0) > 0 && (
+                                  {((proposal.workouts?.length ?? 0) > 0 ||
+                                    Boolean(proposal.reviewAmendment)) && (
                                     <button
                                       type="button"
                                       onClick={onOpenDashboard}
@@ -1166,7 +1175,17 @@ export function CoachChatView({
                                       Full Plan <ArrowRight className="h-3 w-3" />
                                     </button>
                                   )}
+                                  {proposal.reviewAmendment && onOpenReviews && (
+                                    <button
+                                      type="button"
+                                      onClick={onOpenReviews}
+                                      className="inline-flex items-center gap-1 rounded-xl bg-white px-2 py-0.5 text-[11px] font-bold text-emerald-900 shadow-2xs"
+                                    >
+                                      Review <ArrowRight className="h-3 w-3" />
+                                    </button>
+                                  )}
                                   {(proposal.workouts?.length ?? 0) === 0 &&
+                                    !proposal.reviewAmendment &&
                                     ((proposal.runCorrections?.length ?? 0) > 0 ||
                                       (proposal.runCorrectionsRemoved?.length ?? 0) > 0) && (
                                       <button
@@ -1498,6 +1517,37 @@ export function CoachChatView({
                                     ))}
                                   </ul>
                                 )}
+
+                                {proposal.reviewAmendment && (
+                                  <div className="rounded-xl bg-white/95 px-2.5 py-2">
+                                    <div className="flex flex-wrap items-center gap-1.5 font-bold text-[#1F1D1A]">
+                                      <span className="rounded-full bg-slop-soft-tint px-1.5 py-0.5 text-[10px] text-slop-accent">
+                                        Amend Review
+                                      </span>
+                                      <span className="font-mono-num text-[11px] text-stone-700">
+                                        {formatShortDate(proposal.reviewAmendment.weekStartDate)} –{' '}
+                                        {formatShortDate(
+                                          proposal.reviewAmendment.extendedWeekEndDate ??
+                                            proposal.reviewAmendment.weekEndDate
+                                        )}
+                                      </span>
+                                      <span className="text-[11px] font-normal text-stone-400">
+                                        · Plan {formatShortDate(proposal.reviewAmendment.planStartDate)}{' '}
+                                        – {formatShortDate(proposal.reviewAmendment.planEndDate)}
+                                      </span>
+                                    </div>
+                                    <p className="mt-1 text-[11px] text-stone-700">
+                                      {proposal.reviewAmendment.summary ??
+                                        proposal.reviewAmendment.reason}
+                                    </p>
+                                    {proposal.status === 'pending' && (
+                                      <p className="mt-0.5 text-[10px] text-stone-500">
+                                        Syncs latest runs and amends this review &amp; plan in place
+                                        with any extra data added since.
+                                      </p>
+                                    )}
+                                  </div>
+                                )}
                               </div>
                             )}
 
@@ -1509,8 +1559,25 @@ export function CoachChatView({
                                   onClick={() => void handleApplyProposal(msg.id)}
                                   className="slop-btn bg-slop-accent inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-bold text-white shadow-2xs disabled:opacity-50"
                                 >
-                                  <Check className="h-3.5 w-3.5 stroke-[2.8]" />
-                                  {isDeciding ? 'Applying...' : 'Apply Changes'}
+                                  {isDeciding && proposal.reviewAmendment ? (
+                                    <RefreshCw className="h-3.5 w-3.5 animate-spin" />
+                                  ) : (
+                                    <Check className="h-3.5 w-3.5 stroke-[2.8]" />
+                                  )}
+                                  {isDeciding
+                                    ? proposal.reviewAmendment
+                                      ? 'Amending review...'
+                                      : 'Applying...'
+                                    : proposal.reviewAmendment &&
+                                        !(proposal.workouts?.length) &&
+                                        !(proposal.racesAdded?.length) &&
+                                        !(proposal.racesUpdated?.length) &&
+                                        !(proposal.racesRemoved?.length) &&
+                                        !(proposal.notesRemoved?.length) &&
+                                        !(proposal.runCorrections?.length) &&
+                                        !(proposal.runCorrectionsRemoved?.length)
+                                      ? 'Amend Review'
+                                      : 'Apply Changes'}
                                 </button>
                                 <button
                                   type="button"

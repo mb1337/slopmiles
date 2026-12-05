@@ -137,22 +137,34 @@ export default function App() {
   const [syncError, setSyncError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [isGenerating, setIsGenerating] = useState(false);
+  const [isAutoAmending, setIsAutoAmending] = useState(false);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
   const [infoBanner, setInfoBanner] = useState<string | null>(null);
 
-  const syncLiveRuns = useCallback(async (force = false) => {
-    setIsSyncingRuns(true);
-    setSyncError(null);
-    try {
-      const state = await api.getLiveRuns(force);
-      setLiveSync(state);
-    } catch (err) {
-      if (err instanceof AuthRequiredError) return;
-      setSyncError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setIsSyncingRuns(false);
-    }
+  const notifyAutoAmendmentStarted = useCallback(() => {
+    setIsAutoAmending(true);
+    setInfoBanner("Previous week's run data changed — amending your review in the background...");
   }, []);
+
+  const syncLiveRuns = useCallback(
+    async (force = false) => {
+      setIsSyncingRuns(true);
+      setSyncError(null);
+      try {
+        const state = await api.getLiveRuns(force);
+        setLiveSync(state);
+        if (state.autoAmendmentStarted) {
+          notifyAutoAmendmentStarted();
+        }
+      } catch (err) {
+        if (err instanceof AuthRequiredError) return;
+        setSyncError(err instanceof Error ? err.message : String(err));
+      } finally {
+        setIsSyncingRuns(false);
+      }
+    },
+    [notifyAutoAmendmentStarted]
+  );
 
   const loadAll = useCallback(async () => {
     setLoading(true);
@@ -186,6 +198,7 @@ export default function App() {
     setLiveSync(null);
     setErrorBanner(null);
     setInfoBanner(null);
+    setIsAutoAmending(false);
     setLoading(false);
   }, []);
 
@@ -272,6 +285,41 @@ export default function App() {
       void syncLiveRuns(false);
     }
   }, [authState, tab, loading, syncLiveRuns]);
+
+  // Poll scheduler status while a background auto-amendment is running and refresh reports when done
+  useEffect(() => {
+    if (authState !== 'authenticated' || !isAutoAmending) return;
+    let cancelled = false;
+    const poll = async () => {
+      try {
+        const sched = await api.getSchedulerStatus();
+        if (cancelled) return;
+        setScheduler(sched);
+        if (!sched.isRunningNow) {
+          const r = await api.getReports();
+          if (cancelled) return;
+          setReports(r.reports);
+          setIsAutoAmending(false);
+          const latestLog = sched.recentLogs[0];
+          if (latestLog?.status === 'error') {
+            setErrorBanner(`Auto-amendment failed: ${latestLog.message}`);
+            setInfoBanner(null);
+          } else {
+            setInfoBanner('Review amended with updated previous-week data.');
+          }
+        }
+      } catch (err) {
+        if (err instanceof AuthRequiredError) return;
+      }
+    };
+    const interval = window.setInterval(() => {
+      void poll();
+    }, 3000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(interval);
+    };
+  }, [authState, isAutoAmending]);
 
   const activeReport = useMemo(() => {
     if (reports.length === 0) return null;
@@ -405,7 +453,11 @@ export default function App() {
       } else {
         void syncLiveRuns(false);
       }
-      setInfoBanner('Workout reverted to original synced data.');
+      if (res.autoAmendmentStarted) {
+        notifyAutoAmendmentStarted();
+      } else {
+        setInfoBanner('Workout reverted to original synced data.');
+      }
     } catch (err) {
       setErrorBanner(err instanceof Error ? err.message : String(err));
     }
@@ -669,11 +721,13 @@ export default function App() {
                       void syncLiveRuns(false);
                     }
                   }}
+                  onAutoAmendmentStarted={notifyAutoAmendmentStarted}
                   onToggleWorkout={handleToggleWorkout}
                   onOpenDashboard={() => {
                     if (reports[0]) setActiveReportId(reports[0].id);
                     switchTab('dashboard');
                   }}
+                  onOpenReviews={() => switchTab('reviews')}
                   onOpenRaces={() => switchTab('races')}
                   onGenerateReview={handleGenerateReview}
                 />

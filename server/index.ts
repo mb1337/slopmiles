@@ -87,6 +87,7 @@ import {
 import { getLiveRunsWithCorrections, syncLiveRuns } from './services/reviewEngine.js';
 import {
   getSchedulerStatus,
+  maybeTriggerAutoAmendmentForPreviousWeek,
   refreshWeeklyScheduler,
   runManualOrWebhookReview,
   stopWeeklyScheduler,
@@ -237,7 +238,12 @@ app.post('/api/cron/weekly-review', async (req, res) => {
 
   try {
     const report = await runManualOrWebhookReview('webhook', { allowDemoFallback: false });
-    res.json({ ok: true, reportId: report.id, createdAt: report.createdAt });
+    res.json({
+      ok: true,
+      reportId: report.id,
+      createdAt: report.createdAt,
+      amendedAt: report.amendedAt ?? null,
+    });
   } catch (err) {
     res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
   }
@@ -440,7 +446,16 @@ app.get('/api/runs/live', async (req, res) => {
     const force = req.query.force === 'true' || req.query.force === '1';
     const lookbackDaysOverride = req.query.days ? Number(req.query.days) : undefined;
     const state = await syncLiveRuns({ force, lookbackDaysOverride });
-    res.json(state);
+    const autoAmend = !state.fromCache
+      ? maybeTriggerAutoAmendmentForPreviousWeek({
+          dataSource: state.source,
+          rawRecentRuns: state.runs,
+        })
+      : { triggered: false };
+    res.json({
+      ...state,
+      ...(autoAmend.triggered ? { autoAmendmentStarted: true } : {}),
+    });
   } catch (err) {
     res.status(400).json({ error: err instanceof Error ? err.message : String(err) });
   }
@@ -457,10 +472,12 @@ app.delete('/api/run-corrections/:runId', (req, res) => {
     res.status(404).json({ error: 'Run correction not found' });
     return;
   }
+  const autoAmend = maybeTriggerAutoAmendmentForPreviousWeek();
   res.json({
     ok: true,
     corrections: listRunCorrections(),
     liveSync: getLiveRunsWithCorrections(),
+    ...(autoAmend.triggered ? { autoAmendmentStarted: true } : {}),
   });
 });
 
@@ -740,9 +757,9 @@ app.post('/api/coach/chat', async (req, res) => {
   }
 });
 
-app.post('/api/coach/chat/messages/:id/apply', (req, res) => {
+app.post('/api/coach/chat/messages/:id/apply', async (req, res) => {
   try {
-    const result = applyCoachChatProposal(req.params.id);
+    const result = await applyCoachChatProposal(req.params.id);
     res.json(result);
   } catch (err) {
     res.status(400).json({ error: err instanceof Error ? err.message : String(err) });

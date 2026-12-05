@@ -57,6 +57,7 @@ db.exec(`
   CREATE TABLE IF NOT EXISTS weekly_reports (
     id TEXT PRIMARY KEY,
     created_at TEXT NOT NULL,
+    amended_at TEXT,
     week_start_date TEXT NOT NULL,
     week_end_date TEXT NOT NULL,
     plan_start_date TEXT NOT NULL,
@@ -198,6 +199,17 @@ function migrateCoachChatSessions(): void {
 
 migrateCoachChatSessions();
 
+function migrateWeeklyReports(): void {
+  const columns = db
+    .prepare('PRAGMA table_info(weekly_reports)')
+    .all() as unknown as Array<{ name: string }>;
+  if (!columns.some((c) => c.name === 'amended_at')) {
+    db.exec('ALTER TABLE weekly_reports ADD COLUMN amended_at TEXT;');
+  }
+}
+
+migrateWeeklyReports();
+
 export interface StravaTokenRecord {
   accessToken: string;
   refreshToken: string;
@@ -256,6 +268,17 @@ function setKv(key: string, value: unknown): void {
      VALUES (?, ?, ?)
      ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`
   ).run(key, JSON.stringify(value), now);
+}
+
+export function getKvUpdatedAt(key: string): string | null {
+  const row = db.prepare('SELECT updated_at FROM kv_store WHERE key = ?').get(key) as
+    | { updated_at: string }
+    | undefined;
+  return row?.updated_at ?? null;
+}
+
+function touchCoachContextUpdatedAt(): void {
+  setKv('coach_context_updated_at', new Date().toISOString());
 }
 
 export function getSecrets(): StoredSecrets {
@@ -454,6 +477,7 @@ export function getAppSettings(): AppSettings {
 interface ReportRow {
   id: string;
   created_at: string;
+  amended_at?: string | null;
   week_start_date: string;
   week_end_date: string;
   plan_start_date: string;
@@ -482,6 +506,7 @@ function rowToReport(row: ReportRow): WeeklyReportRecord {
   return {
     id: row.id,
     createdAt: row.created_at,
+    amendedAt: row.amended_at ?? undefined,
     weekStartDate: row.week_start_date,
     weekEndDate: row.week_end_date,
     planStartDate: row.plan_start_date,
@@ -503,17 +528,30 @@ function rowToReport(row: ReportRow): WeeklyReportRecord {
 export function saveWeeklyReport(report: WeeklyReportRecord): void {
   db.prepare(
     `INSERT INTO weekly_reports (
-      id, created_at, week_start_date, week_end_date, plan_start_date, plan_end_date,
+      id, created_at, amended_at, week_start_date, week_end_date, plan_start_date, plan_end_date,
       data_source, generator_mode, model_used, trigger_type,
       runs_count, total_distance_km, total_moving_seconds, total_elevation_meters, avg_heartrate,
       runs_snapshot_json, analysis_json
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(id) DO UPDATE SET
-      analysis_json = excluded.analysis_json,
-      runs_snapshot_json = excluded.runs_snapshot_json`
+      amended_at = excluded.amended_at,
+      week_start_date = excluded.week_start_date,
+      week_end_date = excluded.week_end_date,
+      plan_start_date = excluded.plan_start_date,
+      plan_end_date = excluded.plan_end_date,
+      generator_mode = excluded.generator_mode,
+      model_used = excluded.model_used,
+      runs_count = excluded.runs_count,
+      total_distance_km = excluded.total_distance_km,
+      total_moving_seconds = excluded.total_moving_seconds,
+      total_elevation_meters = excluded.total_elevation_meters,
+      avg_heartrate = excluded.avg_heartrate,
+      runs_snapshot_json = excluded.runs_snapshot_json,
+      analysis_json = excluded.analysis_json`
   ).run(
     report.id,
     report.createdAt,
+    report.amendedAt ?? null,
     report.weekStartDate,
     report.weekEndDate,
     report.planStartDate,
@@ -663,6 +701,7 @@ export function saveRace(race: RaceEvent): RaceEvent {
     race.notes?.trim() || null,
     race.createdAt
   );
+  touchCoachContextUpdatedAt();
   return race;
 }
 
@@ -675,6 +714,9 @@ export function getRaceById(id: string): RaceEvent | null {
 
 export function deleteRace(id: string): boolean {
   const res = db.prepare('DELETE FROM races WHERE id = ?').run(id);
+  if (res.changes > 0) {
+    touchCoachContextUpdatedAt();
+  }
   return res.changes > 0;
 }
 
@@ -729,11 +771,15 @@ export function saveCoachMemory(memory: CoachMemory): CoachMemory {
     memory.createdAt,
     memory.updatedAt
   );
+  touchCoachContextUpdatedAt();
   return memory;
 }
 
 export function deleteCoachMemory(id: string): boolean {
   const res = db.prepare('DELETE FROM coach_memories WHERE id = ?').run(id);
+  if (res.changes > 0) {
+    touchCoachContextUpdatedAt();
+  }
   return res.changes > 0;
 }
 

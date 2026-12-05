@@ -14,7 +14,10 @@ import type {
 } from '../../shared/types.js';
 import { getScheduleConfig } from '../db.js';
 import { checkWorkspaceCoachAvailability, runWorkspaceCoachPrompt } from './aiProvider.js';
-import { createWeeklyReviewWorkspace } from './coachWorkspace.js';
+import {
+  createWeeklyReviewWorkspace,
+  type ReviewAmendmentContext,
+} from './coachWorkspace.js';
 
 function formatDist(meters: number, units: 'mi' | 'km'): string {
   return units === 'mi'
@@ -69,6 +72,49 @@ function formatWeeksLabel(days: number): string {
   return `~${weeks.toFixed(1)} weeks`;
 }
 
+function summarizeAmendmentChanges(
+  amendment: ReviewAmendmentContext,
+  units: 'mi' | 'km'
+): string {
+  const parts: string[] = [];
+  if (amendment.addedRuns.length > 0) {
+    const addedMin = Math.round(
+      amendment.addedRuns.reduce((acc, r) => acc + r.movingTimeSeconds, 0) / 60
+    );
+    const addedMeters = amendment.addedRuns.reduce((acc, r) => acc + r.distanceMeters, 0);
+    parts.push(
+      `${amendment.addedRuns.length} new ${amendment.addedRuns.length === 1 ? 'run' : 'runs'} (${addedMin}m, ${formatDist(addedMeters, units)})`
+    );
+  }
+  if (amendment.updatedRuns.length > 0) {
+    parts.push(
+      `${amendment.updatedRuns.length} updated ${amendment.updatedRuns.length === 1 ? 'run' : 'runs'}`
+    );
+  }
+  if (amendment.addedOrUpdatedCorrections.length > 0) {
+    parts.push(
+      `${amendment.addedOrUpdatedCorrections.length} run ${amendment.addedOrUpdatedCorrections.length === 1 ? 'correction' : 'corrections'}`
+    );
+  }
+  if (amendment.addedOrUpdatedMemories.length > 0) {
+    parts.push(
+      `${amendment.addedOrUpdatedMemories.length} new/updated ${amendment.addedOrUpdatedMemories.length === 1 ? 'note' : 'notes'}`
+    );
+  }
+  if (amendment.addedRaces.length > 0) {
+    parts.push(
+      `${amendment.addedRaces.length} new ${amendment.addedRaces.length === 1 ? 'race' : 'races'}`
+    );
+  }
+  if (amendment.athleteProfileUpdated) {
+    parts.push('updated athlete profile');
+  }
+  if (amendment.otherContextUpdated && amendment.addedRaces.length === 0 && amendment.addedOrUpdatedMemories.length === 0) {
+    parts.push('updated races/notes');
+  }
+  return parts.length > 0 ? parts.join(', ') : 'updated coaching context';
+}
+
 function buildWeeklyReviewPrompt(params: {
   todayIso: string;
   runs: StravaRun[];
@@ -79,6 +125,7 @@ function buildWeeklyReviewPrompt(params: {
   nextSevenDays: Array<{ dayOfWeek: string; date: string }>;
   lookbackDays: number;
   isInitialReview: boolean;
+  amendment?: ReviewAmendmentContext;
 }): string {
   const {
     todayIso,
@@ -90,6 +137,7 @@ function buildWeeklyReviewPrompt(params: {
     nextSevenDays,
     lookbackDays,
     isInitialReview,
+    amendment,
   } = params;
 
   const units = athlete.units;
@@ -100,6 +148,34 @@ function buildWeeklyReviewPrompt(params: {
   const avgWeeklyMinutes = Math.round(totalMinutes / Math.max(1, lookbackDays / 7));
   const weeksLabel = formatWeeksLabel(lookbackDays);
   const calendarList = nextSevenDays.map((d) => `${d.dayOfWeek} (${d.date})`).join(', ');
+
+  if (amendment) {
+    const deltaSummary = summarizeAmendmentChanges(amendment, units);
+    const hasRunChanges = amendment.addedRuns.length > 0 || amendment.updatedRuns.length > 0;
+    const reviewLabel = isInitialReview ? 'initial baseline review' : 'weekly review';
+    const triggerLabel = amendment.autoTriggered
+      ? `an **automatic amendment** (${amendment.chatReason || 'previous week data changed'})`
+      : amendment.chatReason
+        ? `an amendment (requested via Coach Chat: "${amendment.chatReason}")`
+        : 'a **scheduled amendment**';
+    return `You are a running coach conducting ${triggerLabel} to the athlete's ${reviewLabel} (originally from ${amendment.baseReport.weekEndDate} for the plan week ${calendarList}). Today is ${todayIso}.
+
+## What Changed Since the Prior Review
+- Added/changed since ${amendment.sinceIso}: ${deltaSummary}${amendment.chatReason ? `\n- Athlete request: ${amendment.chatReason}` : ''}
+- Extended review window: ${amendment.baseReport.weekStartDate} through ${amendment.extendedWeekEndDate} (${lookbackDays} days / ${weeksLabel})
+- Full window totals: ${runs.length} runs | ${totalMinutes}m${isMultiWeek ? ` (~${avgWeeklyMinutes}m/wk avg — plan for a single 7-day week)` : ''} | ${formatDist(totalMeters, units)} | +${totalElev}m
+- Input files: \`profile.json\`, \`races.json\` (${upcomingRacesCount} upcoming), \`notes.json\` (${memoriesCount} notes), \`context/amendment.json\`
+
+## Workspace Overview
+Read \`INSTRUCTIONS.md\` first. \`output/review.json\`, \`output/schedule.json\`, and all 7 files in \`output/workouts/<date>.md\` are **already pre-populated** with the existing review and plan.
+
+## Task
+1. Read \`INSTRUCTIONS.md\`, \`context/amendment.json\`, and \`profile.json\` (plus \`races.json\` and \`notes.json\` if non-empty).
+2. ${hasRunChanges ? 'Inspect the newly added/updated runs with `node tools/runs.mjs --new --splits` and check updated window totals with `node tools/runs.mjs --summary`.' : 'Review updated window totals with `node tools/runs.mjs --summary` and `node tools/runs.mjs --window --splits`.'}
+3. Amend \`output/review.json\` so the review accurately incorporates the extra data across ${amendment.baseReport.weekStartDate}–${amendment.extendedWeekEndDate}.
+4. Amend \`output/schedule.json\` and \`output/workouts/<date>.md\` **only where the extra data or athlete request warrants adjustment** (never modify \`readOnly: true\` past/completed days; keep workouts that still fit unchanged).
+5. Run \`node tools/validate.mjs\` and fix any errors before finishing.`;
+  }
 
   return `You are a running coach conducting ${
     isInitialReview && isMultiWeek
@@ -125,7 +201,8 @@ function buildDeterministicPreviewAnalysis(
   athlete: AthleteProfile,
   nextSevenDays: Array<{ dayOfWeek: string; date: string }>,
   lookbackDays = 7,
-  isInitialReview = false
+  isInitialReview = false,
+  amendment?: ReviewAmendmentContext
 ): WeeklyReviewAnalysis {
   const totalMin = Math.round(runs.reduce((acc, r) => acc + r.movingTimeSeconds, 0) / 60);
   const isMultiWeek = lookbackDays > 7;
@@ -236,8 +313,21 @@ function buildDeterministicPreviewAnalysis(
     },
   ];
 
+  const existingPlanByDate = new Map<string, PlannedWorkout>(
+    (amendment?.baseReport.analysis.plan ?? []).map((w) => [w.date, w])
+  );
+
   let nonLongIndex = 0;
   const plan: PlannedWorkout[] = nextSevenDays.map((day) => {
+    const existing = existingPlanByDate.get(day.date);
+    if (existing) {
+      return {
+        ...existing,
+        dayOfWeek: day.dayOfWeek,
+        date: day.date,
+      };
+    }
+
     if (day.dayOfWeek === longDay) {
       const durMin = Math.round((targetMin * 0.35) / 5) * 5;
       const distKm = Math.round((durMin / 5.7) * 10) / 10;
@@ -290,15 +380,21 @@ function buildDeterministicPreviewAnalysis(
     .filter((p) => !['rest', 'cross', 'strength'].includes(p.workoutType))
     .reduce((acc, p) => acc + p.targetDurationMinutes, 0);
   const sumPlanKm = Math.round(plan.reduce((acc, p) => acc + p.targetDistanceKm, 0) * 10) / 10;
+  const amendmentDelta = amendment ? summarizeAmendmentChanges(amendment, unit) : null;
 
   return {
-    headline:
-      isInitialReview && isMultiWeek
+    headline: amendment
+      ? isInitialReview
+        ? `Amended initial ${formatWeeksLabel(lookbackDays)} baseline (~${weeklyBaselineMin} min/wk)`
+        : `Amended ${weeklyBaselineMin}-minute weekly review`
+      : isInitialReview && isMultiWeek
         ? `Initial ${formatWeeksLabel(lookbackDays)} baseline (~${weeklyBaselineMin} min/wk)`
         : `Preview ${weeklyBaselineMin}-minute week`,
-    executiveSummary: isMultiWeek
-      ? `Preview summary: Across the past ${lookbackDays} days (${formatWeeksLabel(lookbackDays)}), you logged ${runs.length} runs totaling ${totalMin} min (~${weeklyBaselineMin} min/week average) with +${Math.round(totalElev)}m elevation${avgHr ? ` and avg HR ${avgHr} bpm` : ''}. Next week targets ${sumRunMin} running minutes.`
-      : `Preview summary: You logged ${runs.length} runs totaling ${totalMin} min (${Math.floor(totalMin / 60)}h ${totalMin % 60}m) with +${Math.round(totalElev)}m elevation${avgHr ? ` and avg HR ${avgHr} bpm` : ''}. Next week targets ${sumRunMin} running minutes.`,
+    executiveSummary: amendment
+      ? `Preview summary (amended with ${amendmentDelta}): Across ${amendment.baseReport.weekStartDate}–${amendment.extendedWeekEndDate} (${lookbackDays} days), you logged ${runs.length} runs totaling ${totalMin} min (~${weeklyBaselineMin} min/week average) with +${Math.round(totalElev)}m elevation${avgHr ? ` and avg HR ${avgHr} bpm` : ''}. Next week targets ${sumRunMin} running minutes.`
+      : isMultiWeek
+        ? `Preview summary: Across the past ${lookbackDays} days (${formatWeeksLabel(lookbackDays)}), you logged ${runs.length} runs totaling ${totalMin} min (~${weeklyBaselineMin} min/week average) with +${Math.round(totalElev)}m elevation${avgHr ? ` and avg HR ${avgHr} bpm` : ''}. Next week targets ${sumRunMin} running minutes.`
+        : `Preview summary: You logged ${runs.length} runs totaling ${totalMin} min (${Math.floor(totalMin / 60)}h ${totalMin % 60}m) with +${Math.round(totalElev)}m elevation${avgHr ? ` and avg HR ${avgHr} bpm` : ''}. Next week targets ${sumRunMin} running minutes.`,
     readinessScore: 81,
     loadStatus: weeklyBaselineMin > 340 ? 'building' : 'optimal',
     weeklyVolumeAssessment: isMultiWeek
@@ -347,13 +443,23 @@ export async function generateWeeklyCoachingReview(
     isInitialReview?: boolean;
     memories?: CoachMemory[];
     runCorrections?: RunCorrection[];
+    now?: Date;
+    amendment?: ReviewAmendmentContext;
   }
 ): Promise<GenerateReviewResult> {
   const schedule = options?.schedule ?? getScheduleConfig();
   const lookbackDays = options?.lookbackDays ?? schedule.lookbackDays ?? 7;
   const isInitialReview = options?.isInitialReview ?? previousReports.length === 0;
-  const todayIso = getLocalDateIso(new Date(), schedule.timezone);
-  const nextSevenDays = getAlignedPlanWeekDates(schedule.dayOfWeek, schedule.timezone);
+  const now = options?.now ?? new Date();
+  const todayIso = getLocalDateIso(now, schedule.timezone);
+  const amendment = options?.amendment;
+  const nextSevenDays =
+    amendment && amendment.baseReport.analysis.plan.length === 7
+      ? amendment.baseReport.analysis.plan.map((w) => ({
+          dayOfWeek: w.dayOfWeek,
+          date: w.date,
+        }))
+      : getAlignedPlanWeekDates(schedule.dayOfWeek, schedule.timezone, now);
   const memories = options?.memories ?? [];
   const runCorrections = options?.runCorrections ?? [];
 
@@ -366,7 +472,8 @@ export async function generateWeeklyCoachingReview(
           athlete,
           nextSevenDays,
           lookbackDays,
-          isInitialReview
+          isInitialReview,
+          amendment
         ),
         generatorMode: 'demo_fallback',
         modelUsed: availability.previewModelLabel,
@@ -386,6 +493,7 @@ export async function generateWeeklyCoachingReview(
     memories,
     runCorrections,
     nextSevenDays,
+    amendment,
   });
 
   try {
@@ -400,13 +508,20 @@ export async function generateWeeklyCoachingReview(
       nextSevenDays,
       lookbackDays,
       isInitialReview,
+      amendment,
     });
 
     const outcome = await runWorkspaceCoachPrompt({
       task: 'weekly_review',
       cwd: workspace.dir,
       prompt,
-      logLabel: 'weekly coaching review',
+      logLabel: amendment
+        ? amendment.autoTriggered
+          ? 'automatic review amendment'
+          : amendment.chatReason
+            ? 'chat-triggered review amendment'
+            : 'initial review amendment'
+        : 'weekly coaching review',
     });
 
     if (!outcome.available) {
@@ -417,7 +532,8 @@ export async function generateWeeklyCoachingReview(
             athlete,
             nextSevenDays,
             lookbackDays,
-            isInitialReview
+            isInitialReview,
+            amendment
           ),
           generatorMode: 'demo_fallback',
           modelUsed: outcome.previewModelLabel,
