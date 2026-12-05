@@ -29,12 +29,14 @@ import {
   listCoachMemories,
   listRaces,
   listWeeklyReports,
+  saveAgyChatModel,
   saveAgyCliPath,
   saveAgyModel,
   saveAiProvider,
   saveAthleteProfile,
   saveCoachMemory,
   saveDataSource,
+  saveGeminiChatModel,
   saveGeminiModel,
   saveLiveRunsCache,
   saveRace,
@@ -110,11 +112,17 @@ app.put('/api/settings', (req, res) => {
     if (typeof body.agyModel === 'string' && body.agyModel.trim()) {
       saveAgyModel(body.agyModel.trim());
     }
+    if (typeof body.agyChatModel === 'string' && body.agyChatModel.trim()) {
+      saveAgyChatModel(body.agyChatModel.trim());
+    }
     if (typeof body.agyCliPath === 'string' && body.agyCliPath.trim()) {
       saveAgyCliPath(body.agyCliPath.trim());
     }
     if (typeof body.geminiModel === 'string' && body.geminiModel.trim()) {
       saveGeminiModel(body.geminiModel.trim());
+    }
+    if (typeof body.geminiChatModel === 'string' && body.geminiChatModel.trim()) {
+      saveGeminiChatModel(body.geminiChatModel.trim());
     }
     if (body.athlete && typeof body.athlete === 'object') {
       saveAthleteProfile(body.athlete);
@@ -397,7 +405,10 @@ function buildIcsForReport(report: WeeklyReportRecord): string {
       `Coach Rationale: ${w.rationale}`,
     ]
       .filter(Boolean)
-      .join('\\n')
+      .join('\n')
+      .replace(/\\/g, '\\\\')
+      .replace(/\r?\n/g, '\\n')
+      .replace(/;/g, '\\;')
       .replace(/,/g, '\\,');
 
     lines.push(

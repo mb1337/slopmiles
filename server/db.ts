@@ -315,7 +315,18 @@ export function getAgyModel(): string {
 }
 
 export function saveAgyModel(model: string): void {
+  if (getKv<string>('agy_chat_model') === null) {
+    setKv('agy_chat_model', getAgyModel());
+  }
   setKv('agy_model', model);
+}
+
+export function getAgyChatModel(): string {
+  return getKv<string>('agy_chat_model') || process.env.AGY_CHAT_MODEL || getAgyModel();
+}
+
+export function saveAgyChatModel(model: string): void {
+  setKv('agy_chat_model', model);
 }
 
 export function getAgyCliPath(): string {
@@ -338,7 +349,18 @@ export function getGeminiModel(): string {
 }
 
 export function saveGeminiModel(model: string): void {
+  if (getKv<string>('gemini_chat_model') === null) {
+    setKv('gemini_chat_model', getGeminiModel());
+  }
   setKv('gemini_model', model);
+}
+
+export function getGeminiChatModel(): string {
+  return getKv<string>('gemini_chat_model') || process.env.GEMINI_CHAT_MODEL || getGeminiModel();
+}
+
+export function saveGeminiChatModel(model: string): void {
+  setKv('gemini_chat_model', model);
 }
 
 export function getAppSettings(): AppSettings {
@@ -352,9 +374,11 @@ export function getAppSettings(): AppSettings {
     aiProvider: getAiProvider(),
     themeColor: getThemeColor(),
     agyModel: getAgyModel(),
+    agyChatModel: getAgyChatModel(),
     agyCliPath,
     agyCliAvailable: isAgyCliInstalled(agyCliPath),
     geminiModel: getGeminiModel(),
+    geminiChatModel: getGeminiChatModel(),
     hasGeminiKey: Boolean(gemini.key),
     geminiKeySource: gemini.source,
     stravaConnected: Boolean(stravaTokens?.refreshToken),

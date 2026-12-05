@@ -31,7 +31,7 @@ import { RacesView } from './components/RacesView';
 import { SettingsView } from './components/SettingsView';
 import { WeeklyReviewLoadingBanner } from './components/WeeklyReviewLoadingBanner';
 
-type TabKey = 'dashboard' | 'coach' | 'races' | 'history' | 'settings';
+type TabKey = 'dashboard' | 'coach' | 'races' | 'reviews' | 'settings';
 
 function SlopMascotLogo({
   themeColor,
@@ -62,9 +62,9 @@ const NAV_ITEMS: ReadonlyArray<{
   renderIcon: (active: boolean) => React.ReactNode;
 }> = [
   { id: 'dashboard', label: 'Home', renderIcon: (a) => <TrackHomeIcon active={a} /> },
-  { id: 'coach', label: 'Coach', renderIcon: (a) => <CoachWhistleIcon active={a} /> },
+  { id: 'reviews', label: 'Reviews', renderIcon: (a) => <HistoryMedalIcon active={a} /> },
+  { id: 'coach', label: 'Chat', renderIcon: (a) => <CoachWhistleIcon active={a} /> },
   { id: 'races', label: 'Races', renderIcon: (a) => <RacePennantIcon active={a} /> },
-  { id: 'history', label: 'History', renderIcon: (a) => <HistoryMedalIcon active={a} /> },
   { id: 'settings', label: 'Settings', renderIcon: (a) => <SettingsDialIcon active={a} /> },
 ];
 
@@ -445,6 +445,7 @@ export default function App() {
                   races={races}
                   settings={settings}
                   isGenerating={isGenerating}
+                  onSettingsUpdated={(next) => setSettings(next)}
                   onReportUpdated={(updated) => {
                     setReports((prev) =>
                       prev.map((r) => (r.id === updated.id ? updated : r))
@@ -465,15 +466,10 @@ export default function App() {
                 <RacesView races={races} onRacesChange={(next) => setRaces(next)} />
               )}
 
-              {tab === 'history' && (
+              {tab === 'reviews' && (
                 <HistoryView
                   reports={reports}
-                  activeReportId={activeReport?.id ?? null}
                   settings={settings}
-                  onSelectReport={(id) => {
-                    setActiveReportId(id);
-                    switchTab('dashboard');
-                  }}
                   onDeleteReport={handleDeleteReport}
                 />
               )}

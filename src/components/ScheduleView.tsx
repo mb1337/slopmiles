@@ -3,19 +3,25 @@ import {
   CalendarClock,
   Check,
   CheckCircle2,
-  Copy,
   Play,
   RefreshCw,
-  Terminal,
   XCircle,
 } from 'lucide-react';
-import type { AppSettings, ScheduleConfig, SchedulerStatus } from '../../shared/types';
+import type {
+  AgyModelInfo,
+  AppSettings,
+  ScheduleConfig,
+  SchedulerStatus,
+} from '../../shared/types';
+import { api } from '../lib/api';
 import { DAYS_OF_WEEK, formatDateTime } from '../lib/format';
+import { DEFAULT_AGY_MODELS, GEMINI_API_MODELS } from '../lib/models';
 
 interface ScheduleViewProps {
   settings: AppSettings;
   scheduler: SchedulerStatus | null;
   isGenerating: boolean;
+  onUpdated: (next: AppSettings) => void;
   onSaveSchedule: (schedule: ScheduleConfig) => Promise<void>;
   onRunNow: () => void;
 }
@@ -24,6 +30,7 @@ export function ScheduleView({
   settings,
   scheduler,
   isGenerating,
+  onUpdated,
   onSaveSchedule,
   onRunNow,
 }: ScheduleViewProps) {
@@ -31,9 +38,12 @@ export function ScheduleView({
     ...settings.schedule,
     initialLookbackDays: settings.schedule.initialLookbackDays ?? 21,
   });
+  const [agyModels, setAgyModels] = useState<AgyModelInfo[]>(DEFAULT_AGY_MODELS);
+  const [loadingModels, setLoadingModels] = useState(false);
+  const [modelSavedNotice, setModelSavedNotice] = useState(false);
+  const [modelError, setModelError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [savedNotice, setSavedNotice] = useState(false);
-  const [copiedCurl, setCopiedCurl] = useState(false);
 
   useEffect(() => {
     setForm({
@@ -41,6 +51,56 @@ export function ScheduleView({
       initialLookbackDays: settings.schedule.initialLookbackDays ?? 21,
     });
   }, [settings.schedule]);
+
+  useEffect(() => {
+    if (settings.aiProvider === 'antigravity_cli' && settings.agyCliAvailable) {
+      void api
+        .listAgyModels()
+        .then((res) => {
+          if (res.models.length > 0) setAgyModels(res.models);
+        })
+        .catch(() => undefined);
+    }
+  }, [settings.aiProvider, settings.agyCliAvailable]);
+
+  const activeReviewModel =
+    settings.aiProvider === 'antigravity_cli' ? settings.agyModel : settings.geminiModel;
+  const availableModels =
+    settings.aiProvider === 'antigravity_cli' ? agyModels : GEMINI_API_MODELS;
+
+  const handleSelectReviewModel = async (nextModel: string) => {
+    setModelError(null);
+    try {
+      const patch =
+        settings.aiProvider === 'antigravity_cli'
+          ? { agyModel: nextModel }
+          : { geminiModel: nextModel };
+      const res = await api.updateSettings(patch);
+      onUpdated(res.settings);
+      setModelSavedNotice(true);
+      setTimeout(() => setModelSavedNotice(false), 2000);
+    } catch (err) {
+      setModelError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handleRefreshAgyModels = async () => {
+    setLoadingModels(true);
+    setModelError(null);
+    try {
+      const res = await api.listAgyModels();
+      if (res.models.length > 0) {
+        setAgyModels(res.models);
+      }
+      if (!res.live && res.error) {
+        setModelError(`Could not fetch live agy models: ${res.error}`);
+      }
+    } catch (err) {
+      setModelError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setLoadingModels(false);
+    }
+  };
 
   const handleSave = async () => {
     setSaving(true);
@@ -51,14 +111,6 @@ export function ScheduleView({
     } finally {
       setSaving(false);
     }
-  };
-
-  const curlSnippet = `curl -X POST http://localhost:3001/api/cron/weekly-review \\\n  -H "Authorization: Bearer $CRON_SECRET"`;
-
-  const copyCurl = async () => {
-    await navigator.clipboard.writeText(curlSnippet);
-    setCopiedCurl(true);
-    setTimeout(() => setCopiedCurl(false), 2000);
   };
 
   return (
@@ -93,6 +145,49 @@ export function ScheduleView({
           </div>
 
           <div className="mt-5 grid grid-cols-1 gap-4 sm:grid-cols-2">
+            {/* Weekly Review Model */}
+            <div className="min-w-0 sm:col-span-2">
+              <div className="flex items-center justify-between gap-2">
+                <label className="text-xs font-bold text-stone-600">
+                  Weekly Review Model
+                  {modelSavedNotice && (
+                    <span className="ml-2 inline-flex items-center gap-0.5 text-[11px] font-bold text-emerald-700">
+                      <Check className="h-3 w-3" />
+                      Saved
+                    </span>
+                  )}
+                </label>
+                {settings.aiProvider === 'antigravity_cli' && (
+                  <button
+                    type="button"
+                    onClick={() => void handleRefreshAgyModels()}
+                    disabled={loadingModels}
+                    className="inline-flex items-center gap-1 text-[11px] font-bold text-slop-accent hover:underline disabled:opacity-50"
+                  >
+                    <RefreshCw className={`h-3 w-3 ${loadingModels ? 'animate-spin' : ''}`} />
+                    Refresh
+                  </button>
+                )}
+              </div>
+              <select
+                value={activeReviewModel}
+                onChange={(e) => void handleSelectReviewModel(e.target.value)}
+                className="slop-input appearance-none mt-1.5 w-full rounded-2xl py-2 pl-3.5 pr-9 text-sm font-medium text-[#1F1D1A]"
+              >
+                {!availableModels.some((m) => m.id === activeReviewModel) && activeReviewModel && (
+                  <option value={activeReviewModel}>{activeReviewModel}</option>
+                )}
+                {availableModels.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {settings.aiProvider === 'antigravity_cli' ? `${m.label} (${m.id})` : m.id}
+                  </option>
+                ))}
+              </select>
+              {modelError && (
+                <p className="mt-1 text-[11px] font-semibold text-rose-700">{modelError}</p>
+              )}
+            </div>
+
             <div className="min-w-0">
               <label className="block text-xs font-bold text-stone-600">Review Day</label>
               <select
@@ -212,7 +307,7 @@ export function ScheduleView({
           </div>
         </section>
 
-        {/* Status + Webhook */}
+        {/* Status */}
         <section className="min-w-0 space-y-4 lg:col-span-5 xl:col-span-4">
           <div className="slop-surface min-w-0 rounded-3xl p-5">
             <h3 className="font-display text-base font-bold text-[#1F1D1A]">Status</h3>
@@ -242,26 +337,6 @@ export function ScheduleView({
                 </dd>
               </div>
             </dl>
-          </div>
-
-          <div className="min-w-0 overflow-hidden rounded-3xl border border-black/10 bg-[#1F1D1A] p-5 text-stone-100 shadow-sm">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2 text-xs font-bold text-amber-300">
-                <Terminal className="h-4 w-4 shrink-0" />
-                Webhook
-              </div>
-              <button
-                type="button"
-                onClick={copyCurl}
-                className="inline-flex shrink-0 items-center gap-1 rounded-xl bg-white/12 px-2.5 py-1 text-[11px] font-bold text-white transition hover:bg-white/20"
-              >
-                {copiedCurl ? <Check className="h-3 w-3 text-emerald-300" /> : <Copy className="h-3 w-3" />}
-                {copiedCurl ? 'Copied' : 'Copy'}
-              </button>
-            </div>
-            <pre className="mt-3 max-w-full overflow-x-auto whitespace-pre-wrap break-all rounded-2xl bg-black/45 p-3.5 font-mono-num text-[11px] leading-relaxed text-emerald-300">
-              {curlSnippet}
-            </pre>
           </div>
         </section>
       </div>

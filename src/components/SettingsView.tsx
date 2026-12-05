@@ -13,7 +13,6 @@ import {
   Unlink,
 } from 'lucide-react';
 import type {
-  AgyModelInfo,
   AiProviderMode,
   AppSettings,
   AthleteProfile,
@@ -38,16 +37,6 @@ interface SettingsViewProps {
 
 type SettingsTab = 'general' | 'auto_review' | 'connections';
 
-const DEFAULT_AGY_MODELS: AgyModelInfo[] = [
-  { id: 'gemini-4-neon-high', label: 'Gemini 4 Neon (High)' },
-  { id: 'gemini-4-neon-xhigh', label: 'Gemini 4 Neon (XHigh)' },
-  { id: 'gemini-4-neon-medium', label: 'Gemini 4 Neon (Medium)' },
-  { id: 'gemini-4-neon-low', label: 'Gemini 4 Neon (Low)' },
-  { id: 'gemini-4-carbon-high', label: 'Gemini 4 Carbon (High)' },
-  { id: 'gemini-4-carbon-medium', label: 'Gemini 4 Carbon (Medium)' },
-  { id: 'gemini-4-hydrogen-high', label: 'Gemini 4 Hydrogen (High)' },
-];
-
 export function SettingsView({
   settings,
   scheduler,
@@ -59,14 +48,10 @@ export function SettingsView({
   const [activeTab, setActiveTab] = useState<SettingsTab>('general');
 
   const [aiProvider, setAiProvider] = useState<AiProviderMode>(settings.aiProvider);
-  const [agyModel, setAgyModel] = useState(settings.agyModel);
   const [agyCliPath, setAgyCliPath] = useState(settings.agyCliPath);
-  const [agyModels, setAgyModels] = useState<AgyModelInfo[]>(DEFAULT_AGY_MODELS);
-  const [loadingModels, setLoadingModels] = useState(false);
   const [modelsLive, setModelsLive] = useState<boolean | null>(null);
 
   const [dataSource, setDataSource] = useState<DataSourceMode>(settings.dataSource);
-  const [geminiModel, setGeminiModel] = useState(settings.geminiModel);
   const [geminiApiKey, setGeminiApiKey] = useState('');
   const [stravaClientId, setStravaClientId] = useState('');
   const [stravaClientSecret, setStravaClientSecret] = useState('');
@@ -94,10 +79,8 @@ export function SettingsView({
 
   useEffect(() => {
     setAiProvider(settings.aiProvider);
-    setAgyModel(settings.agyModel);
     setAgyCliPath(settings.agyCliPath);
     setDataSource(settings.dataSource);
-    setGeminiModel(settings.geminiModel);
     setAthlete(settings.athlete);
   }, [settings]);
 
@@ -129,16 +112,6 @@ export function SettingsView({
     void persistInstant({ aiProvider: next }, 'Saved');
   };
 
-  const handleSelectAgyModel = (next: string) => {
-    setAgyModel(next);
-    void persistInstant({ agyModel: next }, 'Saved');
-  };
-
-  const handleSelectGeminiModel = (next: string) => {
-    setGeminiModel(next);
-    void persistInstant({ geminiModel: next }, 'Saved');
-  };
-
   const handleSelectDataSource = (next: DataSourceMode) => {
     setDataSource(next);
     void persistInstant({ dataSource: next }, 'Saved');
@@ -149,31 +122,11 @@ export function SettingsView({
     void persistInstant({ themeColor: next }, 'Theme saved');
   };
 
-  const refreshAgyModels = async () => {
-    setLoadingModels(true);
-    try {
-      const res = await api.listAgyModels();
-      if (res.models.length > 0) {
-        setAgyModels(res.models);
-      }
-      setModelsLive(res.live);
-      if (!res.live && res.error) {
-        showToast('err', `Could not fetch live agy models: ${res.error}`);
-      }
-    } catch (err) {
-      setModelsLive(false);
-      showToast('err', err instanceof Error ? err.message : String(err));
-    } finally {
-      setLoadingModels(false);
-    }
-  };
-
   useEffect(() => {
     if (settings.agyCliAvailable) {
       void api
         .listAgyModels()
         .then((res) => {
-          if (res.models.length > 0) setAgyModels(res.models);
           setModelsLive(res.live);
         })
         .catch(() => undefined);
@@ -235,9 +188,7 @@ export function SettingsView({
       const res = await api.updateSettings({
         dataSource,
         aiProvider,
-        agyModel,
         agyCliPath,
-        geminiModel,
         athlete,
         secrets: Object.keys(secrets).length > 0 ? secrets : undefined,
       });
@@ -617,6 +568,7 @@ export function SettingsView({
             settings={settings}
             scheduler={scheduler}
             isGenerating={isGenerating}
+            onUpdated={onUpdated}
             onSaveSchedule={onSaveSchedule}
             onRunNow={onRunNow}
           />
@@ -706,33 +658,7 @@ export function SettingsView({
             </div>
 
             {aiProvider === 'antigravity_cli' ? (
-              <div className="mt-4 grid grid-cols-1 gap-4 rounded-2xl bg-slop-canvas p-4 sm:grid-cols-2">
-                <div className="min-w-0">
-                  <div className="flex items-center justify-between gap-2">
-                    <label className="text-xs font-bold text-stone-600">Model</label>
-                    <button
-                      type="button"
-                      onClick={refreshAgyModels}
-                      disabled={loadingModels}
-                      className="inline-flex items-center gap-1 text-[11px] font-bold text-slop-accent hover:underline disabled:opacity-50"
-                    >
-                      <RefreshCw className={`h-3 w-3 ${loadingModels ? 'animate-spin' : ''}`} />
-                      Refresh
-                    </button>
-                  </div>
-                  <select
-                    value={agyModel}
-                    onChange={(e) => handleSelectAgyModel(e.target.value)}
-                    className="appearance-none mt-1.5 w-full rounded-2xl border border-black/10 bg-white py-2 pl-3.5 pr-9 text-sm font-medium text-[#1F1D1A] focus:border-slop-accent focus:outline-none"
-                  >
-                    {agyModels.map((m) => (
-                      <option key={m.id} value={m.id}>
-                        {m.label} ({m.id})
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
+              <div className="mt-4 rounded-2xl bg-slop-canvas p-4">
                 <div className="min-w-0">
                   <label className="block text-xs font-bold text-stone-600">
                     <code>agy</code> Binary Path
@@ -746,9 +672,20 @@ export function SettingsView({
                     className="mt-1.5 w-full rounded-2xl border border-black/10 bg-white px-3 py-2 font-mono-num text-sm focus:border-slop-accent focus:outline-none"
                   />
                 </div>
+                <p className="mt-2.5 text-[11px] text-stone-500">
+                  Choose models directly in <strong>Chat</strong> and{' '}
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('auto_review')}
+                    className="font-bold text-slop-accent hover:underline"
+                  >
+                    Auto-Review
+                  </button>
+                  .
+                </p>
               </div>
             ) : (
-              <div className="mt-4 grid grid-cols-1 gap-4 rounded-2xl bg-slop-canvas p-4 sm:grid-cols-2">
+              <div className="mt-4 space-y-3 rounded-2xl bg-slop-canvas p-4">
                 <div className="min-w-0">
                   <label className="block text-xs font-bold text-stone-600">Gemini API Key</label>
                   <input
@@ -760,21 +697,19 @@ export function SettingsView({
                   />
                 </div>
 
-                <div className="min-w-0">
-                  <label className="block text-xs font-bold text-stone-600">Model</label>
-                  <select
-                    value={geminiModel}
-                    onChange={(e) => handleSelectGeminiModel(e.target.value)}
-                    className="appearance-none mt-1.5 w-full rounded-2xl border border-black/10 bg-white py-2 pl-3.5 pr-9 text-sm font-medium text-[#1F1D1A] focus:border-slop-accent focus:outline-none"
-                  >
-                    <option value="gemini-2.5-flash">gemini-2.5-flash</option>
-                    <option value="gemini-2.5-pro">gemini-2.5-pro</option>
-                    <option value="gemini-2.5-flash-lite">gemini-2.5-flash-lite</option>
-                  </select>
-                </div>
-
-                {geminiApiKey.trim() && (
-                  <div className="sm:col-span-2 flex justify-end">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-[11px] text-stone-500">
+                    Choose models directly in <strong>Chat</strong> and{' '}
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('auto_review')}
+                      className="font-bold text-slop-accent hover:underline"
+                    >
+                      Auto-Review
+                    </button>
+                    .
+                  </p>
+                  {geminiApiKey.trim() && (
                     <button
                       type="button"
                       onClick={handleSaveAll}
@@ -783,8 +718,8 @@ export function SettingsView({
                     >
                       Save API Key
                     </button>
-                  </div>
-                )}
+                  )}
+                </div>
               </div>
             )}
           </section>

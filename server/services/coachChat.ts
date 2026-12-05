@@ -18,13 +18,13 @@ import { normalizeStrengthAddon } from '../../shared/workoutUtils.js';
 import {
   appendCoachChatMessage,
   deleteCoachMemory,
+  getAgyChatModel,
   getAgyCliPath,
-  getAgyModel,
   getAiProvider,
   getAthleteProfile,
   getCoachMemoryById,
   getEffectiveGeminiKey,
-  getGeminiModel,
+  getGeminiChatModel,
   getLiveRunsCache,
   getRaceById,
   getScheduleConfig,
@@ -150,13 +150,25 @@ const coachChatGeminiSchema = {
           },
           targetPaceDescription: { type: Type.STRING },
           targetHrZone: { type: Type.STRING },
-          warmup: { type: Type.STRING },
-          mainSet: { type: Type.STRING },
-          cooldown: { type: Type.STRING },
+          warmup: {
+            type: Type.STRING,
+            description:
+              'Warm-up instructions in clean Markdown (use `- ` bullets and **bold** for multi-step drills).',
+          },
+          mainSet: {
+            type: Type.STRING,
+            description:
+              'Main workout instructions in clean Markdown (use `- ` bullets or numbered steps and **bold** for blocks, intervals, or exercises).',
+          },
+          cooldown: {
+            type: Type.STRING,
+            description:
+              'Cool-down instructions in clean Markdown (use `- ` bullets for multi-step routines).',
+          },
           strengthAddon: {
             type: Type.STRING,
             description:
-              'Optional strength routine paired with a run day using only available equipment, or empty string "" if none (never write "None" or "N/A").',
+              'Optional strength routine paired with a run day using only available equipment, formatted in clean Markdown with a short bold header line followed by a `- ` bullet list (one exercise per line), or empty string "" if none (never write "None" or "N/A").',
           },
           rationale: { type: Type.STRING },
         },
@@ -307,10 +319,26 @@ const coachChatJsonSchema: Record<string, unknown> = {
           targetDurationMinutes: { type: 'integer' },
           targetPaceDescription: { type: 'string' },
           targetHrZone: { type: 'string' },
-          warmup: { type: 'string' },
-          mainSet: { type: 'string' },
-          cooldown: { type: 'string' },
-          strengthAddon: { type: 'string' },
+          warmup: {
+            type: 'string',
+            description:
+              'Warm-up instructions in clean Markdown (use `- ` bullets and **bold** for multi-step drills).',
+          },
+          mainSet: {
+            type: 'string',
+            description:
+              'Main workout instructions in clean Markdown (use `- ` bullets or numbered steps and **bold** for blocks, intervals, or exercises).',
+          },
+          cooldown: {
+            type: 'string',
+            description:
+              'Cool-down instructions in clean Markdown (use `- ` bullets for multi-step routines).',
+          },
+          strengthAddon: {
+            type: 'string',
+            description:
+              'Optional strength routine in clean Markdown with a short bold header line followed by a `- ` bullet list (one exercise per line), or empty string "" if none.',
+          },
           rationale: { type: 'string' },
         },
         required: [
@@ -739,7 +767,7 @@ ${userMessage}
    - Adjust remaining workouts when the athlete asks to change, move, swap, shorten, skip, or adapt a session, OR when they report fatigue, soreness/injury, illness, travel, or a busy schedule that makes adapting the remaining week the smart coaching call.
    - You may ONLY include dates from the **Remaining Workouts This Week** list above. Never modify past or completed workouts.
    - Only include days that actually change (do NOT emit unchanged days). If you swap two days (e.g., moving a tempo or long run to another remaining day), include BOTH affected dates so the week stays balanced and avoids back-to-back hard days.
-   - Fill out every field cleanly for each updated workout (using ONLY equipment in \`${athlete.strengthEquipment || 'bodyweight'}\` for any strength work, and \`targetDistanceKm: 0\` / \`targetDurationMinutes: 0\` for full rest).
+   - Fill out every field cleanly for each updated workout (using ONLY equipment in \`${athlete.strengthEquipment || 'bodyweight'}\` for any strength work, using clean Markdown with \`- \` bullet lists and \`**bold**\` emphasis in \`warmup\`, \`mainSet\`, \`cooldown\`, and \`strengthAddon\` whenever there are multiple steps or exercises, and using \`targetDistanceKm: 0\` / \`targetDurationMinutes: 0\` for full rest).
    - If no remaining workouts exist (or none need changing), return \`workoutUpdates: []\`.
 3. **Managing Races on the Calendar (\`racesToAdd\` & \`racesToUpdate\`)**:
    - **Add a race (\`racesToAdd\`)** when the athlete tells you about a specific race with a concrete date and distance that is not already on the **Race Calendar** above (e.g., signing up for a race, picking a tune-up race, or asking you to put a race on the calendar). Populate \`name\` (or the distance if unnamed), exact \`date\` (\`YYYY-MM-DD\`), \`distance\`, \`goalTime\` (if discussed/agreed upon, otherwise \`""\`), and helpful \`notes\` (e.g., A-race/B-race priority, course details, pacing/fueling strategy, or \`""\` if none).
@@ -1015,7 +1043,7 @@ export async function runCoachChatTurn(options: {
 
   if (provider === 'antigravity_cli') {
     const agyCliPath = getAgyCliPath();
-    const agyModel = getAgyModel();
+    const agyModel = getAgyChatModel();
 
     if (!isAgyCliInstalled(agyCliPath)) {
       if (allowFallback) {
@@ -1049,7 +1077,7 @@ export async function runCoachChatTurn(options: {
     }
   } else {
     const { key } = getEffectiveGeminiKey();
-    const model = getGeminiModel();
+    const model = getGeminiChatModel();
 
     if (!key) {
       if (allowFallback) {

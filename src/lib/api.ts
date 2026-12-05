@@ -35,8 +35,10 @@ export const api = {
     aiProvider?: AiProviderMode;
     themeColor?: ThemeColorId;
     agyModel?: string;
+    agyChatModel?: string;
     agyCliPath?: string;
     geminiModel?: string;
+    geminiChatModel?: string;
     athlete?: Partial<AthleteProfile>;
     schedule?: Partial<ScheduleConfig>;
     secrets?: {

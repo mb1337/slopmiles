@@ -159,9 +159,11 @@ export interface AppSettings {
   aiProvider: AiProviderMode;
   themeColor: ThemeColorId;
   agyModel: string;
+  agyChatModel: string;
   agyCliPath: string;
   agyCliAvailable: boolean;
   geminiModel: string;
+  geminiChatModel: string;
   hasGeminiKey: boolean;
   geminiKeySource: 'env' | 'db' | 'none';
   stravaConnected: boolean;

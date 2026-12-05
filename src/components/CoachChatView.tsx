@@ -13,6 +13,7 @@ import {
   X,
 } from 'lucide-react';
 import type {
+  AgyModelInfo,
   AppSettings,
   CoachChatMessage,
   CoachMemory,
@@ -33,7 +34,9 @@ import {
   COACH_CHAT_LOADING_MESSAGES,
   useRotatingLoadingMessage,
 } from '../lib/loadingMessages';
+import { DEFAULT_AGY_MODELS, GEMINI_API_MODELS } from '../lib/models';
 import { getThemePalette } from '../lib/themes';
+import { MarkdownContent } from './MarkdownContent';
 import { FieldNotesIcon } from './NavIcons';
 
 interface CoachChatViewProps {
@@ -41,6 +44,7 @@ interface CoachChatViewProps {
   races: RaceEvent[];
   settings: AppSettings;
   isGenerating: boolean;
+  onSettingsUpdated: (next: AppSettings) => void;
   onReportUpdated: (report: WeeklyReportRecord) => void;
   onRacesUpdated: (races: RaceEvent[]) => void;
   onToggleWorkout: (reportId: string, workoutId: string, completed: boolean) => void;
@@ -73,6 +77,7 @@ export function CoachChatView({
   races,
   settings,
   isGenerating,
+  onSettingsUpdated,
   onReportUpdated,
   onRacesUpdated,
   onToggleWorkout,
@@ -87,6 +92,8 @@ export function CoachChatView({
   const [pendingUserText, setPendingUserText] = useState<string | null>(null);
   const [draft, setDraft] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const [agyModels, setAgyModels] = useState<AgyModelInfo[]>(DEFAULT_AGY_MODELS);
+  const [savingModel, setSavingModel] = useState(false);
 
   // Field Notes push-over sidebar state
   const [notesOpen, setNotesOpen] = useState(false);
@@ -278,8 +285,38 @@ export function CoachChatView({
     }
   };
 
-  const activeModelLabel =
-    settings.aiProvider === 'antigravity_cli' ? settings.agyModel : settings.geminiModel;
+  useEffect(() => {
+    if (settings.aiProvider === 'antigravity_cli' && settings.agyCliAvailable) {
+      void api
+        .listAgyModels()
+        .then((res) => {
+          if (res.models.length > 0) setAgyModels(res.models);
+        })
+        .catch(() => undefined);
+    }
+  }, [settings.aiProvider, settings.agyCliAvailable]);
+
+  const activeChatModel =
+    settings.aiProvider === 'antigravity_cli' ? settings.agyChatModel : settings.geminiChatModel;
+  const availableChatModels =
+    settings.aiProvider === 'antigravity_cli' ? agyModels : GEMINI_API_MODELS;
+
+  const handleSelectChatModel = async (nextModel: string) => {
+    setSavingModel(true);
+    setError(null);
+    try {
+      const patch =
+        settings.aiProvider === 'antigravity_cli'
+          ? { agyChatModel: nextModel }
+          : { geminiChatModel: nextModel };
+      const res = await api.updateSettings(patch);
+      onSettingsUpdated(res.settings);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setSavingModel(false);
+    }
+  };
 
   const renderFieldNotesContent = () => (
     <div className="flex h-full flex-col bg-[#FAF7F0]">
@@ -605,12 +642,12 @@ export function CoachChatView({
                               : ''}{' '}
                             · {workout.targetPaceDescription}
                           </div>
-                          <p>{workout.mainSet}</p>
+                          <MarkdownContent content={workout.mainSet} />
                           {strengthAddon && (
-                            <p className="flex items-center gap-1 text-violet-900">
-                              <Dumbbell className="h-3 w-3 shrink-0" />
-                              {strengthAddon}
-                            </p>
+                            <div className="flex items-start gap-1 text-violet-900">
+                              <Dumbbell className="mt-0.5 h-3 w-3 shrink-0" />
+                              <MarkdownContent content={strengthAddon} className="min-w-0 flex-1" />
+                            </div>
                           )}
                         </div>
                       )}
@@ -662,12 +699,27 @@ export function CoachChatView({
               />
             </div>
             <div className="min-w-0">
-              <h1 className="font-display truncate text-base font-bold text-[#1F1D1A] sm:text-lg">
-                Coach
-              </h1>
-              <p className="truncate font-mono-num text-[11px] text-stone-400">
-                {activeModelLabel}
-              </p>
+              <div className="flex flex-wrap items-center gap-2">
+                <h1 className="font-display text-base font-bold text-[#1F1D1A] sm:text-lg">
+                  Chat
+                </h1>
+                <select
+                  aria-label="Chat model"
+                  value={activeChatModel}
+                  disabled={savingModel || sending}
+                  onChange={(e) => void handleSelectChatModel(e.target.value)}
+                  className="!min-h-0 h-7 max-w-[180px] truncate rounded-xl border border-black/10 bg-[#FAF7F0] py-0 pl-2.5 pr-7 font-mono-num text-[11px] font-semibold text-stone-700 transition hover:bg-[#F1ECE2] focus:border-slop-accent focus:outline-none disabled:opacity-60 sm:max-w-[260px]"
+                >
+                  {!availableChatModels.some((m) => m.id === activeChatModel) && activeChatModel && (
+                    <option value={activeChatModel}>{activeChatModel}</option>
+                  )}
+                  {availableChatModels.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {settings.aiProvider === 'antigravity_cli' ? m.label : m.id}
+                    </option>
+                  ))}
+                </select>
+              </div>
             </div>
           </div>
 
@@ -766,7 +818,11 @@ export function CoachChatView({
                             : 'bg-white text-[#1F1D1A]'
                         }`}
                       >
-                        <div className="whitespace-pre-wrap break-words">{msg.content}</div>
+                        {isUser ? (
+                          <div className="whitespace-pre-wrap break-words">{msg.content}</div>
+                        ) : (
+                          <MarkdownContent content={msg.content} />
+                        )}
 
                         {/* Inline Workout Adjustments */}
                         {!isUser && updatedWorkouts.length > 0 && (

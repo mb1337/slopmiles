@@ -169,12 +169,25 @@ const weeklyReviewResponseSchema = {
             type: Type.STRING,
             description: 'Target heart rate zone or RPE description (e.g., Zone 2 / RPE 3-4).',
           },
-          warmup: { type: Type.STRING },
-          mainSet: { type: Type.STRING },
-          cooldown: { type: Type.STRING },
+          warmup: {
+            type: Type.STRING,
+            description:
+              'Warm-up instructions in clean Markdown (use concise bullet points `- ` and **bold** emphasis for multi-step drills).',
+          },
+          mainSet: {
+            type: Type.STRING,
+            description:
+              'Main workout instructions in clean Markdown (use `- ` bullets or numbered steps and **bold** for key paces/exercises/blocks).',
+          },
+          cooldown: {
+            type: Type.STRING,
+            description:
+              'Cool-down instructions in clean Markdown (use concise bullet points `- ` when there are multiple steps).',
+          },
           strengthAddon: {
             type: Type.STRING,
-            description: 'Optional concrete strength/stability routine (exercises, sets, reps using only available equipment) paired with a run day, or empty string "" if none (never write "None" or "N/A").',
+            description:
+              'Optional strength/stability routine paired with a run day using only available equipment, formatted in clean Markdown with a short bold header line followed by a bullet list of exercises (e.g. "**20 min** (Dumbbells, bands)\\n- **Bulgarian split squats:** 3x10/side\\n- **Eccentric calf raises:** 3x15/side"), or empty string "" if none (never write "None" or "N/A").',
           },
           rationale: {
             type: Type.STRING,
@@ -401,7 +414,7 @@ ${volumeRuleLine}
 4. Be concrete and data-grounded: reference specific run names, durations, paces, heart-rate drift, splits, and athlete notes.
 5. Respect any injury/tightness notes AND any saved notes in the **Coach's Notebook** (e.g., calf tightness -> limit steep hill sprints, prioritize flatter surfaces and eccentric soleus/calf loading; travel or schedule notes -> adapt those days accordingly).
 6. ${athlete.preferredLongRunDay?.trim() ? `Place the long run on ${athlete.preferredLongRunDay.trim()} unless there is a compelling race or recovery reason.` : 'Place the long run on whichever day balances recovery and any upcoming races best.'}
-7. ${athlete.runDaysPerWeek ? `Schedule ${athlete.runDaysPerWeek} running days` : 'Choose the optimal number of running days for the athlete’s current readiness'}, and integrate ${athlete.strengthDaysPerWeek} concrete strength/stability sessions using **ONLY** the athlete's available equipment (${athlete.strengthEquipment || 'bodyweight'}). Either schedule dedicated 'strength' days on non-run days OR attach a concrete exercise routine (sets × reps) in the \`strengthAddon\` field on appropriate run days (never prescribe equipment they don't own). Set \`strengthAddon\` to an empty string \`""\` (never \`"None"\` or \`"N/A"\`) on days without a strength add-on, including dedicated \`strength\` days whose routine is already in \`mainSet\`.
+7. ${athlete.runDaysPerWeek ? `Schedule ${athlete.runDaysPerWeek} running days` : 'Choose the optimal number of running days for the athlete’s current readiness'}, and integrate ${athlete.strengthDaysPerWeek} concrete strength/stability sessions using **ONLY** the athlete's available equipment (${athlete.strengthEquipment || 'bodyweight'}). Either schedule dedicated 'strength' days on non-run days OR attach a concrete exercise routine (sets × reps) in the \`strengthAddon\` field on appropriate run days (never prescribe equipment they don't own). Use **clean Markdown** in \`warmup\`, \`mainSet\`, \`cooldown\`, and \`strengthAddon\` (the UI renders Markdown: \`- \` bullets, numbered steps \`1. \`, and \`**bold**\` emphasis). For every strength routine (both \`strengthAddon\` and \`mainSet\` on dedicated \`strength\` days), start with a short header line (duration/equipment) followed by a Markdown bullet list with one exercise per line (e.g., \`- **Eccentric calf raises:** 3x15/side\`) rather than one semicolon-separated line. Likewise, use Markdown bullets when \`warmup\`, \`mainSet\`, or \`cooldown\` has multiple distinct steps, intervals, or drills. Set \`strengthAddon\` to an empty string \`""\` (never \`"None"\` or \`"N/A"\`) on days without a strength add-on, including dedicated \`strength\` days whose routine is already in \`mainSet\`.
 8. Produce exactly 7 plan items matching these exact upcoming dates in order: ${calendarList}.`;
 }
 
@@ -466,7 +479,7 @@ function buildDeterministicPreviewAnalysis(
       warmup: '15 min easy + 4 x 15s accelerations',
       mainSet: '3 x 10 min at controlled threshold effort with 2 min easy jog recoveries.',
       cooldown: '10 min easy jog',
-      strengthAddon: `20 min post-run runner strength (${equip}): 3x10 Bulgarian split squats, 3x15 eccentric bent-knee calf raises, 3x30s side planks.`,
+      strengthAddon: `**20 min post-run runner strength** (${equip})\n- **Bulgarian split squats:** 3x10/side\n- **Eccentric bent-knee calf raises:** 3x15/side\n- **Side planks:** 3x30s/side`,
       rationale: 'Develops lactate clearance while keeping quality & strength stacked on one hard day.',
     },
     {
@@ -476,8 +489,8 @@ function buildDeterministicPreviewAnalysis(
       fixedMin: 30,
       pace: 'Controlled Tempo',
       zone: 'Strength / RPE 6',
-      warmup: '5 min hip circles, glute bridges, ankle rocks',
-      mainSet: `Using ${equip}: 3x10 single-leg Romanian deadlifts, 3x12 step-ups, 3x15 banded monster walks, 3x15 slow soleus calf raises, 3x30s dead bugs.`,
+      warmup: '- 5 min hip circles\n- Glute bridges & ankle rocks',
+      mainSet: `Using ${equip}:\n- **Single-leg Romanian deadlifts:** 3x10/side\n- **Step-ups:** 3x12/side\n- **Banded monster walks:** 3x15/side\n- **Slow soleus calf raises:** 3x15/side\n- **Dead bugs:** 3x30s`,
       cooldown: '5 min foam rolling & hip flexor stretch',
       strengthAddon: '',
       rationale: 'Builds single-leg stability and calf/Achilles durability without running impact.',
@@ -665,10 +678,26 @@ const weeklyReviewJsonSchema: Record<string, unknown> = {
           targetDurationMinutes: { type: 'integer' },
           targetPaceDescription: { type: 'string' },
           targetHrZone: { type: 'string' },
-          warmup: { type: 'string' },
-          mainSet: { type: 'string' },
-          cooldown: { type: 'string' },
-          strengthAddon: { type: 'string' },
+          warmup: {
+            type: 'string',
+            description:
+              'Warm-up instructions in clean Markdown (use `- ` bullets and **bold** for multi-step drills).',
+          },
+          mainSet: {
+            type: 'string',
+            description:
+              'Main workout instructions in clean Markdown (use `- ` bullets or numbered steps and **bold** for blocks, intervals, or exercises).',
+          },
+          cooldown: {
+            type: 'string',
+            description:
+              'Cool-down instructions in clean Markdown (use `- ` bullets for multi-step routines).',
+          },
+          strengthAddon: {
+            type: 'string',
+            description:
+              'Optional strength/stability routine in clean Markdown with a short bold header line followed by a `- ` bullet list (one exercise per line), or empty string "" if none (never "None" or "N/A").',
+          },
           rationale: { type: 'string' },
         },
         required: [
