@@ -8,8 +8,10 @@ import {
   Dumbbell,
   Flag,
   MessageSquare,
+  Pencil,
   Plus,
   RefreshCw,
+  RotateCcw,
   Send,
   Trash2,
   X,
@@ -21,13 +23,19 @@ import type {
   CoachChatSession,
   CoachMemory,
   CoachMemoryCategory,
+  LiveRunsSyncState,
   RaceEvent,
   WeeklyReportRecord,
 } from '../../shared/types';
+import { computeEffectiveRunValues } from '../../shared/runCorrections';
 import { api } from '../lib/api';
 import {
   formatDateTime,
   formatDistance,
+  formatDistanceFromMeters,
+  formatDuration,
+  formatElevation,
+  formatPace,
   formatShortDate,
   getTodayIsoInTimezone,
   WORKOUT_STYLES,
@@ -50,6 +58,7 @@ interface CoachChatViewProps {
   onSettingsUpdated: (next: AppSettings) => void;
   onReportUpdated: (report: WeeklyReportRecord) => void;
   onRacesUpdated: (races: RaceEvent[]) => void;
+  onLiveSyncUpdated?: (liveSync: LiveRunsSyncState | null) => void;
   onToggleWorkout: (reportId: string, workoutId: string, completed: boolean) => void;
   onOpenDashboard: () => void;
   onOpenRaces: () => void;
@@ -85,6 +94,7 @@ export function CoachChatView({
   onSettingsUpdated,
   onReportUpdated,
   onRacesUpdated,
+  onLiveSyncUpdated,
   onToggleWorkout,
   onOpenDashboard,
   onOpenRaces,
@@ -346,6 +356,12 @@ export function CoachChatView({
         if (adjusted.length > 0) {
           setRecentlyAdjustedDates(new Set(adjusted.map((u) => u.date)));
         }
+      }
+      if (
+        (res.message.actions?.runCorrectionsApplied?.length ?? 0) > 0 ||
+        (res.message.actions?.runCorrectionsRemoved?.length ?? 0) > 0
+      ) {
+        onLiveSyncUpdated?.(res.liveSync ?? null);
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -1150,6 +1166,17 @@ export function CoachChatView({
                                       Full Plan <ArrowRight className="h-3 w-3" />
                                     </button>
                                   )}
+                                  {(proposal.workouts?.length ?? 0) === 0 &&
+                                    ((proposal.runCorrections?.length ?? 0) > 0 ||
+                                      (proposal.runCorrectionsRemoved?.length ?? 0) > 0) && (
+                                      <button
+                                        type="button"
+                                        onClick={onOpenDashboard}
+                                        className="inline-flex items-center gap-1 rounded-xl bg-white px-2 py-0.5 text-[11px] font-bold text-emerald-900 shadow-2xs"
+                                      >
+                                        View Runs <ArrowRight className="h-3 w-3" />
+                                      </button>
+                                    )}
                                   {((proposal.racesAdded?.length ?? 0) +
                                     (proposal.racesUpdated?.length ?? 0) +
                                     (proposal.racesRemoved?.length ?? 0)) > 0 && (
@@ -1349,6 +1376,124 @@ export function CoachChatView({
                                             {n.content}
                                           </span>
                                         </div>
+                                      </li>
+                                    ))}
+                                  </ul>
+                                )}
+
+                                {((proposal.runCorrections?.length ?? 0) > 0 ||
+                                  (proposal.runCorrectionsRemoved?.length ?? 0) > 0) && (
+                                  <ul className="space-y-1.5">
+                                    {(proposal.runCorrections ?? []).map((c) => {
+                                      const detailKey = `${msg.id}-rcorr-${c.runId}`;
+                                      const expanded = expandedProposalKeys.has(detailKey);
+                                      const after = computeEffectiveRunValues(
+                                        c.original,
+                                        c.overrides
+                                      );
+                                      return (
+                                        <li
+                                          key={detailKey}
+                                          className="rounded-xl bg-white/95 px-2.5 py-2"
+                                        >
+                                          <div className="flex items-start justify-between gap-2">
+                                            <div className="min-w-0 flex-1">
+                                              <div className="flex flex-wrap items-center gap-1.5 font-bold text-[#1F1D1A]">
+                                                <Pencil className="h-3 w-3 shrink-0 text-amber-600" />
+                                                <span className="rounded-full bg-amber-100 px-1.5 py-0.5 text-[10px] text-amber-900">
+                                                  {c.isUpdate ? 'Update Correction' : 'Correct Run'}
+                                                </span>
+                                                <span className="truncate">{c.runName}</span>
+                                                <span className="font-mono-num text-[11px] text-stone-500">
+                                                  · {formatShortDate(c.runDate)}
+                                                </span>
+                                              </div>
+                                              <p className="font-mono-num mt-0.5 text-[11px] font-semibold text-stone-700">
+                                                {c.changeSummary}
+                                              </p>
+                                              <p className="mt-0.5 text-[11px] italic text-stone-500">
+                                                “{c.reason}”
+                                              </p>
+                                            </div>
+                                            <button
+                                              type="button"
+                                              onClick={() => toggleProposalDetail(detailKey)}
+                                              className="shrink-0 rounded-lg px-1.5 py-0.5 text-[10px] font-bold text-stone-500 hover:bg-black/[0.05] hover:text-[#1F1D1A]"
+                                            >
+                                              {expanded ? 'Hide' : 'Details'}
+                                            </button>
+                                          </div>
+
+                                          {expanded && (
+                                            <div className="mt-2 space-y-1.5 border-t border-black/[0.06] pt-2 text-[11px] text-stone-700">
+                                              <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+                                                <div className="rounded-lg bg-stone-50 px-2.5 py-1.5">
+                                                  <div className="text-[10px] font-bold uppercase tracking-wider text-stone-400">
+                                                    Original (Synced)
+                                                  </div>
+                                                  <div className="font-mono-num mt-0.5 text-stone-600">
+                                                    {formatDistanceFromMeters(
+                                                      c.original.distanceMeters,
+                                                      units
+                                                    )}{' '}
+                                                    · {formatDuration(c.original.movingTimeSeconds)}{' '}
+                                                    · {formatPace(c.original.averageSpeedMps, units)}
+                                                    {c.original.averageHeartrate
+                                                      ? ` · ${Math.round(c.original.averageHeartrate)} bpm`
+                                                      : ''}
+                                                    {c.original.totalElevationGainMeters > 0
+                                                      ? ` · +${formatElevation(c.original.totalElevationGainMeters, units)}`
+                                                      : ''}
+                                                  </div>
+                                                </div>
+                                                <div className="rounded-lg bg-emerald-50/75 px-2.5 py-1.5">
+                                                  <div className="text-[10px] font-bold uppercase tracking-wider text-emerald-700">
+                                                    Corrected
+                                                  </div>
+                                                  <div className="font-mono-num mt-0.5 font-semibold text-[#1F1D1A]">
+                                                    {formatDistanceFromMeters(
+                                                      after.distanceMeters,
+                                                      units
+                                                    )}{' '}
+                                                    · {formatDuration(after.movingTimeSeconds)} ·{' '}
+                                                    {formatPace(after.averageSpeedMps, units)}
+                                                    {after.averageHeartrate
+                                                      ? ` · ${Math.round(after.averageHeartrate)} bpm`
+                                                      : ''}
+                                                    {after.totalElevationGainMeters > 0
+                                                      ? ` · +${formatElevation(after.totalElevationGainMeters, units)}`
+                                                      : ''}
+                                                  </div>
+                                                </div>
+                                              </div>
+                                              <p className="text-[10px] text-stone-500">
+                                                Original synced data is preserved and can be reverted anytime.
+                                              </p>
+                                            </div>
+                                          )}
+                                        </li>
+                                      );
+                                    })}
+
+                                    {(proposal.runCorrectionsRemoved ?? []).map((rem) => (
+                                      <li
+                                        key={`${msg.id}-prrem-${rem.runId}`}
+                                        className="rounded-xl bg-white/95 px-2.5 py-2"
+                                      >
+                                        <div className="flex flex-wrap items-center gap-1.5 font-bold text-[#1F1D1A]">
+                                          <RotateCcw className="h-3 w-3 shrink-0 text-rose-600" />
+                                          <span className="rounded-full bg-rose-100 px-1.5 py-0.5 text-[10px] text-rose-800">
+                                            Revert Run
+                                          </span>
+                                          <span className="truncate">{rem.runName}</span>
+                                          <span className="font-mono-num text-[11px] text-stone-500">
+                                            · {formatShortDate(rem.runDate)}
+                                          </span>
+                                        </div>
+                                        <p className="mt-0.5 text-[11px] text-stone-600">
+                                          Restores original synced metrics
+                                          {rem.previousReason ? ` (was: “${rem.previousReason}”)` : ''}.
+                                        </p>
                                       </li>
                                     ))}
                                   </ul>

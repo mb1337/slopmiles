@@ -396,6 +396,21 @@ export default function App() {
     setScheduler(res.scheduler);
   };
 
+  const handleRevertRunCorrection = async (runId: string) => {
+    setErrorBanner(null);
+    try {
+      const res = await api.deleteRunCorrection(runId);
+      if (res.liveSync) {
+        setLiveSync(res.liveSync);
+      } else {
+        void syncLiveRuns(false);
+      }
+      setInfoBanner('Workout reverted to original synced data.');
+    } catch (err) {
+      setErrorBanner(err instanceof Error ? err.message : String(err));
+    }
+  };
+
   const syncStatusDot = syncError
     ? 'bg-rose-500'
     : isSyncingRuns
@@ -630,6 +645,7 @@ export default function App() {
                   onOpenCoach={() => switchTab('coach')}
                   onGenerateReview={handleGenerateReview}
                   onToggleWorkout={handleToggleWorkout}
+                  onRevertRunCorrection={handleRevertRunCorrection}
                 />
               )}
 
@@ -646,6 +662,13 @@ export default function App() {
                     );
                   }}
                   onRacesUpdated={(next) => setRaces(next)}
+                  onLiveSyncUpdated={(next) => {
+                    if (next) {
+                      setLiveSync(next);
+                    } else {
+                      void syncLiveRuns(false);
+                    }
+                  }}
                   onToggleWorkout={handleToggleWorkout}
                   onOpenDashboard={() => {
                     if (reports[0]) setActiveReportId(reports[0].id);

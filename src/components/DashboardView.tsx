@@ -6,7 +6,9 @@ import {
   Copy,
   Download,
   Dumbbell,
+  Pencil,
   RefreshCw,
+  RotateCcw,
   Sparkles,
 } from 'lucide-react';
 import type {
@@ -48,6 +50,7 @@ interface DashboardViewProps {
   onOpenCoach: () => void;
   onGenerateReview: () => void;
   onToggleWorkout: (reportId: string, workoutId: string, completed: boolean) => void;
+  onRevertRunCorrection?: (runId: string) => Promise<void>;
 }
 
 function getRunSparkBars(run: StravaRun): number[] {
@@ -74,10 +77,12 @@ export function DashboardView({
   onOpenRaces,
   onGenerateReview,
   onToggleWorkout,
+  onRevertRunCorrection,
 }: DashboardViewProps) {
   const [selectedDayIndex, setSelectedDayIndex] = useState(0);
   const [mobilePlanMode, setMobilePlanMode] = useState<'day' | 'all'>('day');
   const [expandedRunId, setExpandedRunId] = useState<string | null>(null);
+  const [revertingRunId, setRevertingRunId] = useState<string | null>(null);
   const [copiedMarkdown, setCopiedMarkdown] = useState(false);
 
   const todayIso = useMemo(
@@ -1091,6 +1096,15 @@ export function DashboardView({
                         <span className="truncate text-sm font-bold text-[#1F1D1A]">
                           {run.name}
                         </span>
+                        {run.correction && (
+                          <span
+                            title={`Corrected: ${run.correction.reason}`}
+                            className="inline-flex shrink-0 items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-900"
+                          >
+                            <Pencil className="h-2.5 w-2.5" />
+                            Corrected
+                          </span>
+                        )}
                         {run.sportType && run.sportType !== 'Run' && (
                           <span className="shrink-0 rounded-full bg-white px-2 py-0.5 text-[10px] font-bold text-stone-600">
                             {run.sportType}
@@ -1141,6 +1155,74 @@ export function DashboardView({
 
                   {isOpen && (
                     <div className="slop-msg-in mt-3 space-y-2.5 border-t border-black/[0.06] pt-3 text-xs">
+                      {run.correction && (
+                        <div className="rounded-xl bg-amber-50/90 px-3 py-2.5 text-amber-950 ring-1 ring-amber-200/80">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="inline-flex items-center gap-1.5 text-[11px] font-bold">
+                              <Pencil className="h-3 w-3 text-amber-700" />
+                              Corrected Workout
+                            </span>
+                            {usingLiveRuns && onRevertRunCorrection && (
+                              <button
+                                type="button"
+                                disabled={revertingRunId === run.id}
+                                onClick={async () => {
+                                  setRevertingRunId(run.id);
+                                  try {
+                                    await onRevertRunCorrection(run.id);
+                                  } finally {
+                                    setRevertingRunId(null);
+                                  }
+                                }}
+                                className="inline-flex items-center gap-1 rounded-lg bg-white px-2 py-1 text-[11px] font-bold text-stone-700 shadow-2xs transition hover:bg-rose-50 hover:text-rose-700 disabled:opacity-50"
+                              >
+                                <RotateCcw className="h-3 w-3" />
+                                {revertingRunId === run.id ? 'Reverting...' : 'Revert to original'}
+                              </button>
+                            )}
+                          </div>
+                          <p className="mt-1 text-[11px] leading-snug text-amber-950/90">
+                            {run.correction.reason}
+                          </p>
+                          <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-stone-600">
+                            <span className="font-bold text-stone-500">Original synced:</span>
+                            <span className="font-mono-num">
+                              {formatDistanceFromMeters(run.correction.original.distanceMeters, units)}
+                            </span>
+                            <span>·</span>
+                            <span className="font-mono-num">
+                              {formatDuration(run.correction.original.movingTimeSeconds)}
+                            </span>
+                            <span>·</span>
+                            <span className="font-mono-num">
+                              {formatPace(run.correction.original.averageSpeedMps, units)}
+                            </span>
+                            {run.correction.original.averageHeartrate && (
+                              <>
+                                <span>·</span>
+                                <span className="font-mono-num">
+                                  {Math.round(run.correction.original.averageHeartrate)} bpm
+                                </span>
+                              </>
+                            )}
+                            {run.correction.original.totalElevationGainMeters > 0 && (
+                              <>
+                                <span>·</span>
+                                <span className="font-mono-num">
+                                  +{formatElevation(run.correction.original.totalElevationGainMeters, units)}
+                                </span>
+                              </>
+                            )}
+                            {run.correction.original.name !== run.name && (
+                              <>
+                                <span>·</span>
+                                <span className="italic">“{run.correction.original.name}”</span>
+                              </>
+                            )}
+                          </div>
+                        </div>
+                      )}
+
                       {run.description && (
                         <p className="break-words italic text-stone-600">“{run.description}”</p>
                       )}
@@ -1156,21 +1238,30 @@ export function DashboardView({
                       </div>
 
                       {run.splits && run.splits.length > 0 && (
-                        <div className="flex flex-wrap gap-1.5">
-                          {run.splits.map((s) => (
-                            <span
-                              key={s.splitNumber}
-                              className="font-mono-num rounded-xl bg-white px-2.5 py-1 text-[11px] font-semibold text-[#1F1D1A] shadow-2xs"
-                            >
-                              <span className="text-stone-400">#{s.splitNumber}</span>{' '}
-                              {formatPace(s.averageSpeedMps, units)}
-                              {s.averageHeartrate && (
-                                <span className="ml-1 text-rose-600">
-                                  {Math.round(s.averageHeartrate)}♥
-                                </span>
-                              )}
-                            </span>
-                          ))}
+                        <div className="space-y-1">
+                          {run.correction &&
+                            (run.correction.overrides.distanceMeters !== undefined ||
+                              run.correction.overrides.movingTimeSeconds !== undefined) && (
+                              <div className="text-[10px] font-semibold text-stone-400">
+                                Original watch splits
+                              </div>
+                            )}
+                          <div className="flex flex-wrap gap-1.5">
+                            {run.splits.map((s) => (
+                              <span
+                                key={s.splitNumber}
+                                className="font-mono-num rounded-xl bg-white px-2.5 py-1 text-[11px] font-semibold text-[#1F1D1A] shadow-2xs"
+                              >
+                                <span className="text-stone-400">#{s.splitNumber}</span>{' '}
+                                {formatPace(s.averageSpeedMps, units)}
+                                {s.averageHeartrate && (
+                                  <span className="ml-1 text-rose-600">
+                                    {Math.round(s.averageHeartrate)}♥
+                                  </span>
+                                )}
+                              </span>
+                            ))}
+                          </div>
                         </div>
                       )}
                     </div>

@@ -12,6 +12,7 @@ import type {
   DataSourceMode,
   LiveRunsSyncState,
   RaceEvent,
+  RunCorrection,
   ScheduleConfig,
   SchedulerStatus,
   ThemeColorId,
@@ -125,6 +126,18 @@ export const api = {
   getLiveRuns: (force = false) =>
     apiRequest<LiveRunsSyncState>(`/api/runs/live${force ? '?force=true' : ''}`),
 
+  getRunCorrections: () =>
+    apiRequest<{ corrections: RunCorrection[] }>('/api/run-corrections'),
+
+  deleteRunCorrection: (runId: string) =>
+    apiRequest<{
+      ok: boolean;
+      corrections: RunCorrection[];
+      liveSync: LiveRunsSyncState | null;
+    }>(`/api/run-corrections/${encodeURIComponent(runId)}`, {
+      method: 'DELETE',
+    }),
+
   getRaces: () => apiRequest<{ races: RaceEvent[] }>('/api/races'),
 
   createRace: (payload: {
@@ -224,6 +237,7 @@ export const api = {
       updatedReport: WeeklyReportRecord | null;
       races: RaceEvent[];
       memories: CoachMemory[];
+      liveSync: LiveRunsSyncState | null;
     }>(`/api/coach/chat/messages/${encodeURIComponent(messageId)}/apply`, {
       method: 'POST',
     }),

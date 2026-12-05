@@ -32,6 +32,51 @@ export interface RunSplit {
   averageHeartrate?: number;
 }
 
+export interface RunCorrectionFields {
+  name?: string;
+  sportType?: string;
+  distanceMeters?: number;
+  movingTimeSeconds?: number;
+  elapsedTimeSeconds?: number;
+  totalElevationGainMeters?: number;
+  averageHeartrate?: number | null;
+  maxHeartrate?: number | null;
+  perceivedExertion?: number | null;
+  description?: string;
+}
+
+export interface RunCorrectionOriginal {
+  name: string;
+  sportType: string;
+  distanceMeters: number;
+  movingTimeSeconds: number;
+  elapsedTimeSeconds: number;
+  totalElevationGainMeters: number;
+  averageSpeedMps: number;
+  averageHeartrate?: number;
+  maxHeartrate?: number;
+  perceivedExertion?: number;
+  description?: string;
+}
+
+export interface RunCorrection {
+  runId: string;
+  reason: string;
+  overrides: RunCorrectionFields;
+  originalSnapshot?: RunCorrectionOriginal;
+  source: 'coach_chat' | 'manual';
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface StravaRunCorrectionInfo {
+  reason: string;
+  correctedAt: string;
+  source: 'coach_chat' | 'manual';
+  overrides: RunCorrectionFields;
+  original: RunCorrectionOriginal;
+}
+
 export interface StravaRun {
   id: string;
   name: string;
@@ -52,6 +97,7 @@ export interface StravaRun {
   perceivedExertion?: number;
   splits?: RunSplit[];
   source: DataSourceMode;
+  correction?: StravaRunCorrectionInfo;
 }
 
 export interface PlannedWorkout {
@@ -275,6 +321,28 @@ export interface ProposedNoteRemoval {
   category: CoachMemoryCategory;
 }
 
+export interface ProposedRunCorrection {
+  runId: string;
+  runName: string;
+  runDate: string;
+  reason: string;
+  overrides: RunCorrectionFields;
+  original: RunCorrectionOriginal;
+  previousOverrides?: RunCorrectionFields;
+  previousReason?: string;
+  isUpdate?: boolean;
+  changeSummary: string;
+}
+
+export interface ProposedRunCorrectionRemoval {
+  runId: string;
+  runName: string;
+  runDate: string;
+  previousReason: string;
+  previousOverrides: RunCorrectionFields;
+  original?: RunCorrectionOriginal;
+}
+
 export interface CoachChatProposal {
   status: ProposalStatus;
   reportId?: string;
@@ -284,6 +352,8 @@ export interface CoachChatProposal {
   racesUpdated?: RaceUpdateSummary[];
   racesRemoved?: ProposedRaceRemoval[];
   notesRemoved?: ProposedNoteRemoval[];
+  runCorrections?: ProposedRunCorrection[];
+  runCorrectionsRemoved?: ProposedRunCorrectionRemoval[];
 }
 
 export interface AuthSessionSummary {
@@ -310,6 +380,8 @@ export interface CoachChatActions {
   racesAdded?: RaceEvent[];
   racesUpdated?: RaceUpdateSummary[];
   racesRemoved?: ProposedRaceRemoval[];
+  runCorrectionsApplied?: ProposedRunCorrection[];
+  runCorrectionsRemoved?: ProposedRunCorrectionRemoval[];
   proposal?: CoachChatProposal;
 }
 

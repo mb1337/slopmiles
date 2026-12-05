@@ -5,6 +5,7 @@ import type {
   GeneratorMode,
   PlannedWorkout,
   RaceEvent,
+  RunCorrection,
   ScheduleConfig,
   StravaRun,
   WeeklyReportRecord,
@@ -345,6 +346,7 @@ export async function generateWeeklyCoachingReview(
     lookbackDays?: number;
     isInitialReview?: boolean;
     memories?: CoachMemory[];
+    runCorrections?: RunCorrection[];
   }
 ): Promise<GenerateReviewResult> {
   const schedule = options?.schedule ?? getScheduleConfig();
@@ -353,6 +355,7 @@ export async function generateWeeklyCoachingReview(
   const todayIso = getLocalDateIso(new Date(), schedule.timezone);
   const nextSevenDays = getAlignedPlanWeekDates(schedule.dayOfWeek, schedule.timezone);
   const memories = options?.memories ?? [];
+  const runCorrections = options?.runCorrections ?? [];
 
   const availability = checkWorkspaceCoachAvailability('weekly_review');
   if (!availability.available) {
@@ -381,6 +384,7 @@ export async function generateWeeklyCoachingReview(
     previousReports,
     races,
     memories,
+    runCorrections,
     nextSevenDays,
   });
 

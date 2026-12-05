@@ -22,6 +22,7 @@ import {
   deleteCoachChatSession,
   deleteCoachMemory,
   deleteRace,
+  deleteRunCorrection,
   deleteWeeklyReport,
   getAgyCliPath,
   getAppSettings,
@@ -35,6 +36,7 @@ import {
   listCoachChatSessions,
   listCoachMemories,
   listRaces,
+  listRunCorrections,
   listWeeklyReports,
   purgeExpiredAuthRecords,
   revokeOtherAuthSessions,
@@ -82,7 +84,7 @@ import {
   exchangeStravaCode,
   testStravaConnection,
 } from './services/strava.js';
-import { syncLiveRuns } from './services/reviewEngine.js';
+import { getLiveRunsWithCorrections, syncLiveRuns } from './services/reviewEngine.js';
 import {
   getSchedulerStatus,
   refreshWeeklyScheduler,
@@ -442,6 +444,24 @@ app.get('/api/runs/live', async (req, res) => {
   } catch (err) {
     res.status(400).json({ error: err instanceof Error ? err.message : String(err) });
   }
+});
+
+// Synced Run Corrections (non-destructive overlays keeping original Strava data)
+app.get('/api/run-corrections', (_req, res) => {
+  res.json({ corrections: listRunCorrections() });
+});
+
+app.delete('/api/run-corrections/:runId', (req, res) => {
+  const deleted = deleteRunCorrection(req.params.runId);
+  if (!deleted) {
+    res.status(404).json({ error: 'Run correction not found' });
+    return;
+  }
+  res.json({
+    ok: true,
+    corrections: listRunCorrections(),
+    liveSync: getLiveRunsWithCorrections(),
+  });
 });
 
 // Race Calendar CRUD

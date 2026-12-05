@@ -157,6 +157,9 @@ export function HistoryView({ reports, settings, onDeleteReport }: HistoryViewPr
       ? Math.round(selectedTotalMin / (selectedSpanDays / 7))
       : null;
   const selectedTargetMin = selectedReport ? getPlanTargetMinutes(selectedReport) : 0;
+  const selectedCorrectedCount = selectedReport
+    ? selectedReport.runsSnapshot.filter((r) => Boolean(r.correction)).length
+    : 0;
 
   return (
     <div className="space-y-5 sm:space-y-6">
@@ -310,6 +313,7 @@ export function HistoryView({ reports, settings, onDeleteReport }: HistoryViewPr
               </div>
               <div className="text-[10px] text-stone-500">
                 {selectedReport.runsCount} {selectedReport.runsCount === 1 ? 'run' : 'runs'}
+                {selectedCorrectedCount > 0 ? ` · ${selectedCorrectedCount} corrected` : ''}
               </div>
             </div>
             <div className="min-w-0">

@@ -11,15 +11,26 @@ import type {
   ProposedNoteRemoval,
   ProposedRaceAddition,
   ProposedRaceRemoval,
+  ProposedRunCorrection,
+  ProposedRunCorrectionRemoval,
   ProposedWorkoutChange,
   ProposedWorkoutPatch,
   RaceEvent,
   RaceUpdateSummary,
+  RunCorrection,
   StravaRun,
   WeeklyReportRecord,
   WeeklyReviewAnalysis,
   WorkoutType,
 } from '../../shared/types.js';
+import {
+  applyRunCorrections,
+  buildRunCorrectionChangeSummary,
+  getBaseRunValues,
+  hasRunCorrectionOverrides,
+  runCorrectionOverridesEqual,
+  sanitizeRunCorrectionFields,
+} from '../../shared/runCorrections.js';
 import { normalizeStrengthAddon } from '../../shared/workoutUtils.js';
 
 export const VALID_WORKOUT_TYPES: readonly WorkoutType[] = [
@@ -212,22 +223,28 @@ export function cleanupStaleWorkspaces(): void {
 
 function buildContextRuns(
   primaryRuns: StravaRun[],
-  reports: WeeklyReportRecord[]
+  reports: WeeklyReportRecord[],
+  runCorrections: RunCorrection[] = []
 ): ContextRunEntry[] {
-  const byId = new Map<string, ContextRunEntry>();
+  const byId = new Map<string, { run: StravaRun; inReviewWindow: boolean }>();
   for (const run of primaryRuns) {
-    byId.set(run.id, { ...run, inReviewWindow: true });
+    byId.set(run.id, { run, inReviewWindow: true });
   }
   for (const report of reports) {
     for (const run of report.runsSnapshot ?? []) {
       if (!byId.has(run.id)) {
-        byId.set(run.id, { ...run, inReviewWindow: false });
+        byId.set(run.id, { run, inReviewWindow: false });
       }
     }
   }
-  return Array.from(byId.values()).sort(
-    (a, b) => new Date(b.startDate).getTime() - new Date(a.startDate).getTime()
+  const entries = Array.from(byId.values());
+  const effectiveRuns = applyRunCorrections(
+    entries.map((e) => e.run),
+    runCorrections
   );
+  return effectiveRuns
+    .map((run, idx) => ({ ...run, inReviewWindow: entries[idx].inReviewWindow }))
+    .sort((a, b) => new Date(b.startDate).getTime() - new Date(a.startDate).getTime());
 }
 
 function buildContextReports(reports: WeeklyReportRecord[]) {
@@ -266,7 +283,11 @@ function buildContextReports(reports: WeeklyReportRecord[]) {
   }));
 }
 
-function writeCommonTools(workspaceDir: string, mode: 'chat' | 'review'): void {
+function writeCommonTools(
+  workspaceDir: string,
+  mode: 'chat' | 'review',
+  initialCorrectionRunIds: string[] = []
+): void {
   const toolsDir = path.join(workspaceDir, 'tools');
   fs.mkdirSync(toolsDir, { recursive: true });
 
@@ -373,9 +394,32 @@ for (const r of slice) {
     : '';
   const cadence = r.averageCadence ? \` | Cadence \${Math.round(r.averageCadence * 2)} spm\` : '';
   const suffer = r.sufferScore ? \` | Suffer \${r.sufferScore}\` : '';
+  const flags = [r.inReviewWindow ? 'window' : '', r.correction ? 'CORRECTED' : ''].filter(Boolean).join(', ');
   console.log(
-    \`[\${r.startDate.slice(0, 10)}] (id=\${r.id}\${r.inReviewWindow ? ', window' : ''}) "\${r.name}" (\${r.sportType}) \${min}m, \${fmtDist(r.distanceMeters)} @ \${fmtPace(r.averageSpeedMps)}, +\${Math.round(r.totalElevationGainMeters)}m\${hr}\${cadence}\${suffer}\`
+    \`[\${r.startDate.slice(0, 10)}] (id=\${r.id}\${flags ? \`, \${flags}\` : ''}) "\${r.name}" (\${r.sportType}) \${min}m, \${fmtDist(r.distanceMeters)} @ \${fmtPace(r.averageSpeedMps)}, +\${Math.round(r.totalElevationGainMeters)}m\${hr}\${cadence}\${suffer}\`
   );
+  if (r.correction) {
+    const orig = r.correction.original;
+    const origMin = Math.round(orig.movingTimeSeconds / 60);
+    const origHr = orig.averageHeartrate
+      ? \` | HR \${Math.round(orig.averageHeartrate)}\${orig.maxHeartrate ? \`/\${Math.round(orig.maxHeartrate)}\` : ''}\`
+      : '';
+    console.log(\`  Correction: \${r.correction.reason}\`);
+    console.log(
+      \`  Original (synced): \${origMin}m, \${fmtDist(orig.distanceMeters)} @ \${fmtPace(orig.averageSpeedMps)}, +\${Math.round(orig.totalElevationGainMeters)}m\${origHr}\`
+    );
+  }
+  if (idOpt) {
+    console.log(
+      \`  Exact: distanceMeters=\${Math.round(r.distanceMeters)}, movingTimeSeconds=\${Math.round(r.movingTimeSeconds)}, elapsedTimeSeconds=\${Math.round(r.elapsedTimeSeconds)}, totalElevationGainMeters=\${Math.round(r.totalElevationGainMeters)}\`
+    );
+    if (r.correction?.original) {
+      const orig = r.correction.original;
+      console.log(
+        \`  Exact Original: distanceMeters=\${Math.round(orig.distanceMeters)}, movingTimeSeconds=\${Math.round(orig.movingTimeSeconds)}, elapsedTimeSeconds=\${Math.round(orig.elapsedTimeSeconds)}, totalElevationGainMeters=\${Math.round(orig.totalElevationGainMeters)}\`
+      );
+    }
+  }
   if (r.description) {
     console.log(\`  Notes: \${r.description}\`);
   }
@@ -383,7 +427,13 @@ for (const r of slice) {
     const parts = r.splits.map(
       (s) => \`#\${s.splitNumber}:\${fmtPace(s.averageSpeedMps)}\${s.averageHeartrate ? \`@\${Math.round(s.averageHeartrate)}\` : ''}\${typeof s.elevationDiffMeters === 'number' ? \`(\${s.elevationDiffMeters >= 0 ? '+' : ''}\${Math.round(s.elevationDiffMeters)}m)\` : ''}\`
     );
-    console.log(\`  Splits: \${parts.join(', ')}\`);
+    const splitsLabel =
+      r.correction &&
+      (r.correction.overrides?.distanceMeters !== undefined ||
+        r.correction.overrides?.movingTimeSeconds !== undefined)
+        ? 'Splits (raw watch)'
+        : 'Splits';
+    console.log(\`  \${splitsLabel}: \${parts.join(', ')}\`);
   }
 }
 `;
@@ -510,6 +560,107 @@ if (fs.existsSync(schedPath)) {
           if (!fs.existsSync(mdPath)) {
             errors.push(\`plan/\${w.workoutFile}: file missing\`);
           }
+        }
+      });
+    }
+  }
+}
+
+const corrPath = path.join(root, 'run_corrections.json');
+if (fs.existsSync(corrPath)) {
+  const corrections = readJson('run_corrections.json');
+  const runsCtx = readJson('context/runs.json') || [];
+  const validRunIds = new Set([
+    ...${JSON.stringify(initialCorrectionRunIds)},
+    ...(Array.isArray(runsCtx) ? runsCtx.map((r) => String(r.id)) : []),
+  ]);
+  const ALLOWED_CORR_KEYS = new Set([
+    'runId',
+    'reason',
+    'name',
+    'sportType',
+    'distanceMeters',
+    'movingTimeSeconds',
+    'elapsedTimeSeconds',
+    'totalElevationGainMeters',
+    'averageHeartrate',
+    'maxHeartrate',
+    'perceivedExertion',
+    'description',
+  ]);
+  const OVERRIDE_KEYS = [
+    'name',
+    'sportType',
+    'distanceMeters',
+    'movingTimeSeconds',
+    'elapsedTimeSeconds',
+    'totalElevationGainMeters',
+    'averageHeartrate',
+    'maxHeartrate',
+    'perceivedExertion',
+    'description',
+  ];
+  if (corrections !== null) {
+    if (!Array.isArray(corrections)) errors.push('run_corrections.json: must be an array');
+    else {
+      const seenRunIds = new Set();
+      corrections.forEach((c, i) => {
+        if (!c || typeof c !== 'object') {
+          errors.push(\`run_corrections.json[\${i}]: must be an object\`);
+          return;
+        }
+        const runId = typeof c.runId === 'string' ? c.runId.trim() : '';
+        if (!runId) {
+          errors.push(\`run_corrections.json[\${i}]: runId is required\`);
+        } else {
+          if (seenRunIds.has(runId)) {
+            errors.push(\`run_corrections.json[\${i}]: duplicate runId "\${runId}"\`);
+          }
+          seenRunIds.add(runId);
+          if (!validRunIds.has(runId)) {
+            errors.push(\`run_corrections.json[\${i}]: unknown runId "\${runId}" (look up exact id via node tools/runs.mjs)\`);
+          }
+        }
+        if (typeof c.reason !== 'string' || !c.reason.trim()) {
+          errors.push(\`run_corrections.json[\${i}]: non-empty reason is required\`);
+        }
+        for (const key of Object.keys(c)) {
+          if (!ALLOWED_CORR_KEYS.has(key)) {
+            if (key === 'distanceKm' || key === 'distanceMiles' || key === 'distance') {
+              errors.push(\`run_corrections.json[\${i}]: use "distanceMeters" instead of "\${key}" (1 mi = 1609.344 m, 1 km = 1000 m)\`);
+            } else if (key === 'movingTimeMinutes' || key === 'durationMinutes' || key === 'duration') {
+              errors.push(\`run_corrections.json[\${i}]: use "movingTimeSeconds" instead of "\${key}" (1 min = 60 s)\`);
+            } else if (key === 'averageSpeedMps' || key === 'pace') {
+              errors.push(\`run_corrections.json[\${i}]: omit "\${key}" (averageSpeedMps is recomputed automatically from distanceMeters & movingTimeSeconds)\`);
+            } else {
+              errors.push(\`run_corrections.json[\${i}]: unknown field "\${key}"\`);
+            }
+          }
+        }
+        const hasAnyOverride = OVERRIDE_KEYS.some((k) => c[k] !== undefined);
+        if (!hasAnyOverride) {
+          errors.push(\`run_corrections.json[\${i}]: must include at least one corrected field (e.g. distanceMeters, movingTimeSeconds)\`);
+        }
+        if (c.distanceMeters !== undefined && (typeof c.distanceMeters !== 'number' || !Number.isFinite(c.distanceMeters) || c.distanceMeters < 0)) {
+          errors.push(\`run_corrections.json[\${i}]: distanceMeters must be a number >= 0\`);
+        }
+        if (c.movingTimeSeconds !== undefined && (typeof c.movingTimeSeconds !== 'number' || !Number.isFinite(c.movingTimeSeconds) || c.movingTimeSeconds <= 0)) {
+          errors.push(\`run_corrections.json[\${i}]: movingTimeSeconds must be a number > 0\`);
+        }
+        if (c.elapsedTimeSeconds !== undefined && (typeof c.elapsedTimeSeconds !== 'number' || !Number.isFinite(c.elapsedTimeSeconds) || c.elapsedTimeSeconds <= 0)) {
+          errors.push(\`run_corrections.json[\${i}]: elapsedTimeSeconds must be a number > 0\`);
+        }
+        if (c.totalElevationGainMeters !== undefined && (typeof c.totalElevationGainMeters !== 'number' || !Number.isFinite(c.totalElevationGainMeters) || c.totalElevationGainMeters < 0)) {
+          errors.push(\`run_corrections.json[\${i}]: totalElevationGainMeters must be a number >= 0\`);
+        }
+        if (c.averageHeartrate !== undefined && c.averageHeartrate !== null && (typeof c.averageHeartrate !== 'number' || c.averageHeartrate < 30 || c.averageHeartrate > 250)) {
+          errors.push(\`run_corrections.json[\${i}]: averageHeartrate must be null or 30..250\`);
+        }
+        if (c.maxHeartrate !== undefined && c.maxHeartrate !== null && (typeof c.maxHeartrate !== 'number' || c.maxHeartrate < 30 || c.maxHeartrate > 250)) {
+          errors.push(\`run_corrections.json[\${i}]: maxHeartrate must be null or 30..250\`);
+        }
+        if (c.perceivedExertion !== undefined && c.perceivedExertion !== null && (typeof c.perceivedExertion !== 'number' || c.perceivedExertion < 1 || c.perceivedExertion > 10)) {
+          errors.push(\`run_corrections.json[\${i}]: perceivedExertion must be null or 1..10\`);
         }
       });
     }
@@ -693,6 +844,8 @@ export interface ChatWorkspaceChanges {
   notesAdded: Array<{ category: CoachMemoryCategory; content: string }>;
   notesUpdated: Array<{ id: string; category: CoachMemoryCategory; content: string }>;
   notesRemoved: ProposedNoteRemoval[];
+  runCorrections: ProposedRunCorrection[];
+  runCorrectionsRemoved: ProposedRunCorrectionRemoval[];
 }
 
 export function createChatWorkspace(params: {
@@ -703,12 +856,14 @@ export function createChatWorkspace(params: {
   liveRuns: StravaRun[];
   races: RaceEvent[];
   memories: CoachMemory[];
+  runCorrections?: RunCorrection[];
   historyMarkdown?: string;
 }): {
   dir: string;
   cleanup: () => void;
   readChanges: () => ChatWorkspaceChanges;
 } {
+  const existingRunCorrections = params.runCorrections ?? [];
   const dir = path.join(getWorkspacesRoot(), `chat-${crypto.randomUUID()}`);
   fs.mkdirSync(path.join(dir, 'context'), { recursive: true, mode: 0o700 });
 
@@ -820,7 +975,8 @@ export function createChatWorkspace(params: {
     );
   }
 
-  const contextRuns = buildContextRuns(params.liveRuns, params.allReports);
+  const contextRuns = buildContextRuns(params.liveRuns, params.allReports, existingRunCorrections);
+  const contextRunsById = new Map(contextRuns.map((r) => [r.id, r]));
   fs.writeFileSync(
     path.join(dir, 'context', 'runs.json'),
     JSON.stringify(contextRuns, null, 2),
@@ -832,7 +988,22 @@ export function createChatWorkspace(params: {
     'utf8'
   );
 
-  writeCommonTools(dir, 'chat');
+  const initialRunCorrectionEntries = existingRunCorrections.map((c) => ({
+    runId: c.runId,
+    reason: c.reason,
+    ...c.overrides,
+  }));
+  fs.writeFileSync(
+    path.join(dir, 'run_corrections.json'),
+    JSON.stringify(initialRunCorrectionEntries, null, 2),
+    'utf8'
+  );
+
+  writeCommonTools(
+    dir,
+    'chat',
+    existingRunCorrections.map((c) => c.runId)
+  );
 
   const instructions = `# Coach Chat Workspace
 
@@ -850,6 +1021,13 @@ Run these with Node only when you need deeper history:
 - \`context/history.md\` (read-only, present when prior messages exist): full transcript of this chat session.
 - \`notes.json\` (editable): Field Notes array \`[{ id?, category, content }]\`. Categories: \`injury | schedule | preference | goal | general\`. Adding or editing notes is **auto-applied**; removing notes is **staged for user approval**. Always keep every existing note's \`id\`; omit \`id\` only for brand-new notes. Include date \`${params.todayIso}\` for injuries/niggles.
 - \`races.json\` (editable, **staged for user approval**): Race Calendar array \`[{ id?, name, date, distance, goalTime, notes }]\`. Add only when given a concrete \`YYYY-MM-DD\` date and distance (never invent dates); omit \`id\` for new races. Always preserve all existing races and their \`id\`s unless the athlete asked to remove one.
+- \`run_corrections.json\` (editable, **staged for user approval**): Non-destructive corrections overlaid onto synced Strava runs (**original synced data is always preserved**).
+  - **ONLY edit \`run_corrections.json\` when the athlete explicitly asks to correct/fix a synced workout** (e.g., forgot to start watch, inaccurate treadmill distance, bad HR reading) **or revert a previous correction**. Never edit synced runs unprompted.
+  - First look up the exact run with \`node tools/runs.mjs --days 14\` and \`node tools/runs.mjs --id <ID>\` to verify its \`runId\` and exact synced values.
+  - Entry schema: \`{ "runId": "<exact id>", "reason": "<concise explanation>", ...overrideFields }\`.
+  - Allowed override fields (include **only** the fields being corrected): \`distanceMeters\` (1 mi = 1609.344 m, 1 km = 1000 m), \`movingTimeSeconds\` (1 min = 60 s), \`elapsedTimeSeconds\`, \`totalElevationGainMeters\`, \`averageHeartrate\` (30–250 or \`null\` to ignore bad HR), \`maxHeartrate\` (30–250 or \`null\`), \`perceivedExertion\` (1–10 or \`null\`), \`name\`, \`sportType\`, \`description\`.
+  - \`averageSpeedMps\` (pace) is recomputed automatically from corrected distance & moving time—do not include it.
+  - Always preserve existing entries in \`run_corrections.json\` unless the athlete asks to update or remove (revert) one.
 - \`plan/schedule.json\` & \`plan/workouts/<date>.md\` (editable, **staged for user approval**):
   - Only edit days where \`readOnly: false\`. Never modify \`readOnly: true\` days.
   - Edit metadata (\`title\`, \`workoutType\`, \`targetDurationMinutes\`, \`targetDistanceKm\`, \`targetPaceDescription\`, \`targetHrZone\`, \`rationale\`) in \`plan/schedule.json\`.
@@ -858,8 +1036,8 @@ Run these with Node only when you need deeper history:
 
 ## Behavior
 - Follow \`coachingPhilosophy\` in \`profile.json\` for tone and coaching decisions.
-- Plan edits, race edits, and note removals you make in this workspace are shown to the user as a proposal to **Apply** or **Discard**; new and updated Field Notes are saved automatically.
-- Your final plain-text response is sent directly to the athlete in chat—mention any proposed plan/race/note changes or saved notes clearly.
+- Plan edits, race edits, synced run corrections/reverts, and note removals you make in this workspace are shown to the user as a proposal to **Apply** or **Discard**; new and updated Field Notes are saved automatically.
+- Your final plain-text response is sent directly to the athlete in chat—mention any proposed plan/race/run-correction/note changes or saved notes clearly.
 `;
 
   fs.writeFileSync(path.join(dir, 'INSTRUCTIONS.md'), instructions, 'utf8');
@@ -880,6 +1058,8 @@ Run these with Node only when you need deeper history:
     const notesAdded: Array<{ category: CoachMemoryCategory; content: string }> = [];
     const notesUpdated: Array<{ id: string; category: CoachMemoryCategory; content: string }> = [];
     const notesRemoved: ProposedNoteRemoval[] = [];
+    const runCorrections: ProposedRunCorrection[] = [];
+    const runCorrectionsRemoved: ProposedRunCorrectionRemoval[] = [];
 
     // 1. Diff plan changes (only editable dates)
     const schedPath = path.join(dir, 'plan', 'schedule.json');
@@ -1179,6 +1359,104 @@ Run these with Node only when you need deeper history:
       }
     }
 
+    // 4. Diff run_corrections.json (additions, updates, and removals staged for user approval)
+    const corrPath = path.join(dir, 'run_corrections.json');
+    if (fs.existsSync(corrPath)) {
+      try {
+        const editedCorrections = JSON.parse(fs.readFileSync(corrPath, 'utf8')) as unknown;
+        if (Array.isArray(editedCorrections)) {
+          const existingByRunId = new Map(existingRunCorrections.map((c) => [c.runId, c]));
+          const seenRunIds = new Set<string>();
+
+          for (const raw of editedCorrections) {
+            if (!raw || typeof raw !== 'object') continue;
+            const entry = raw as Record<string, unknown>;
+            const runId = typeof entry.runId === 'string' ? entry.runId.trim() : '';
+            const reason = typeof entry.reason === 'string' ? entry.reason.trim() : '';
+            if (!runId || !reason || seenRunIds.has(runId)) continue;
+
+            const contextRun = contextRunsById.get(runId);
+            const existing = existingByRunId.get(runId);
+            if (!contextRun && !existing) continue;
+
+            const original = contextRun
+              ? getBaseRunValues(contextRun)
+              : existing?.originalSnapshot;
+            if (!original) continue;
+
+            const overrides = sanitizeRunCorrectionFields(entry, original);
+            if (!hasRunCorrectionOverrides(overrides)) {
+              // If all overrides match original values, treat as no-op (or revert if previously corrected)
+              continue;
+            }
+
+            seenRunIds.add(runId);
+            const runName = contextRun ? original.name : original.name;
+            const runDate = contextRun ? contextRun.startDate : existing?.createdAt ?? params.todayIso;
+
+            if (existing) {
+              const changed =
+                !runCorrectionOverridesEqual(existing.overrides, overrides) ||
+                existing.reason.trim() !== reason;
+              if (changed) {
+                runCorrections.push({
+                  runId,
+                  runName,
+                  runDate,
+                  reason,
+                  overrides,
+                  original,
+                  previousOverrides: existing.overrides,
+                  previousReason: existing.reason,
+                  isUpdate: true,
+                  changeSummary: buildRunCorrectionChangeSummary(
+                    original,
+                    overrides,
+                    params.athlete.units,
+                    existing.overrides
+                  ),
+                });
+              }
+            } else {
+              runCorrections.push({
+                runId,
+                runName,
+                runDate,
+                reason,
+                overrides,
+                original,
+                isUpdate: false,
+                changeSummary: buildRunCorrectionChangeSummary(
+                  original,
+                  overrides,
+                  params.athlete.units
+                ),
+              });
+            }
+          }
+
+          for (const existing of existingRunCorrections) {
+            if (!seenRunIds.has(existing.runId)) {
+              const contextRun = contextRunsById.get(existing.runId);
+              const original = contextRun
+                ? getBaseRunValues(contextRun)
+                : existing.originalSnapshot;
+              runCorrectionsRemoved.push({
+                runId: existing.runId,
+                runName: original?.name ?? `Run ${existing.runId}`,
+                runDate: contextRun?.startDate ?? existing.createdAt,
+                previousReason: existing.reason,
+                previousOverrides: existing.overrides,
+                original,
+              });
+            }
+          }
+        }
+      } catch (err) {
+        console.warn('[coach-workspace] Failed to parse edited run_corrections.json:', err);
+      }
+    }
+
     return {
       workouts,
       racesAdded,
@@ -1187,6 +1465,8 @@ Run these with Node only when you need deeper history:
       notesAdded,
       notesUpdated,
       notesRemoved,
+      runCorrections,
+      runCorrectionsRemoved,
     };
   };
 
@@ -1202,6 +1482,7 @@ export function createWeeklyReviewWorkspace(params: {
   previousReports: WeeklyReportRecord[];
   races: RaceEvent[];
   memories: CoachMemory[];
+  runCorrections?: RunCorrection[];
   nextSevenDays: Array<{ dayOfWeek: string; date: string }>;
 }): {
   dir: string;
@@ -1243,7 +1524,11 @@ export function createWeeklyReviewWorkspace(params: {
     'utf8'
   );
 
-  const contextRuns = buildContextRuns(params.runs, params.previousReports);
+  const contextRuns = buildContextRuns(
+    params.runs,
+    params.previousReports,
+    params.runCorrections ?? []
+  );
   fs.writeFileSync(
     path.join(dir, 'context', 'runs.json'),
     JSON.stringify(contextRuns, null, 2),
@@ -1342,7 +1627,7 @@ Units: ${params.athlete.units} (use ${params.athlete.units} in text/paces; keep 
 ## Requirements
 - Follow \`coachingPhilosophy\` in \`profile.json\` for tone and training design. Respect all constraints, injuries, races, and Field Notes.
 - ${strengthRule}
-- Ground the review in the logged runs.
+- Ground the review in the logged runs. Runs marked \`CORRECTED\` reflect athlete-confirmed corrections (e.g., treadmill calibration or missed watch start) while preserving original synced data; treat corrected totals as authoritative and note that \`Splits (raw watch)\` reflect the uncorrected watch recording.
 - Run \`node tools/validate.mjs\` before finishing and fix any reported issues.
 `;
 

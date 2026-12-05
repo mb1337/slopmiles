@@ -16,6 +16,9 @@ import type {
   GeneratorMode,
   LiveRunsSyncState,
   RaceEvent,
+  RunCorrection,
+  RunCorrectionFields,
+  RunCorrectionOriginal,
   ScheduleConfig,
   SchedulerLogEntry,
   ThemeColorId,
@@ -133,6 +136,16 @@ db.exec(`
     created_at TEXT NOT NULL,
     last_seen_at TEXT NOT NULL,
     expires_at TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS run_corrections (
+    run_id TEXT PRIMARY KEY,
+    reason TEXT NOT NULL,
+    overrides_json TEXT NOT NULL,
+    original_snapshot_json TEXT,
+    source TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
   );
 
   CREATE INDEX IF NOT EXISTS idx_auth_sessions_expires ON auth_sessions (expires_at);
@@ -721,6 +734,92 @@ export function saveCoachMemory(memory: CoachMemory): CoachMemory {
 
 export function deleteCoachMemory(id: string): boolean {
   const res = db.prepare('DELETE FROM coach_memories WHERE id = ?').run(id);
+  return res.changes > 0;
+}
+
+// Synced Run Corrections (non-destructive overlays preserving original synced data)
+interface RunCorrectionRow {
+  run_id: string;
+  reason: string;
+  overrides_json: string;
+  original_snapshot_json: string | null;
+  source: 'coach_chat' | 'manual';
+  created_at: string;
+  updated_at: string;
+}
+
+function rowToRunCorrection(row: RunCorrectionRow): RunCorrection {
+  let overrides: RunCorrectionFields = {};
+  try {
+    overrides = JSON.parse(row.overrides_json) as RunCorrectionFields;
+  } catch {
+    overrides = {};
+  }
+  let originalSnapshot: RunCorrectionOriginal | undefined;
+  if (row.original_snapshot_json) {
+    try {
+      originalSnapshot = JSON.parse(row.original_snapshot_json) as RunCorrectionOriginal;
+    } catch {
+      originalSnapshot = undefined;
+    }
+  }
+  return {
+    runId: row.run_id,
+    reason: row.reason,
+    overrides,
+    originalSnapshot,
+    source: row.source === 'manual' ? 'manual' : 'coach_chat',
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+export function listRunCorrections(): RunCorrection[] {
+  const rows = db
+    .prepare('SELECT * FROM run_corrections ORDER BY updated_at DESC, created_at DESC')
+    .all() as unknown as RunCorrectionRow[];
+  return rows.map(rowToRunCorrection);
+}
+
+export function getRunCorrectionByRunId(runId: string): RunCorrection | null {
+  const row = db
+    .prepare('SELECT * FROM run_corrections WHERE run_id = ?')
+    .get(runId) as unknown as RunCorrectionRow | undefined;
+  return row ? rowToRunCorrection(row) : null;
+}
+
+export function saveRunCorrection(correction: RunCorrection): RunCorrection {
+  const existing = getRunCorrectionByRunId(correction.runId);
+  const originalSnapshot = existing?.originalSnapshot ?? correction.originalSnapshot ?? null;
+  const createdAt = existing?.createdAt ?? correction.createdAt;
+  db.prepare(
+    `INSERT INTO run_corrections (
+      run_id, reason, overrides_json, original_snapshot_json, source, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(run_id) DO UPDATE SET
+      reason = excluded.reason,
+      overrides_json = excluded.overrides_json,
+      original_snapshot_json = COALESCE(run_corrections.original_snapshot_json, excluded.original_snapshot_json),
+      source = excluded.source,
+      updated_at = excluded.updated_at`
+  ).run(
+    correction.runId,
+    correction.reason.trim(),
+    JSON.stringify(correction.overrides),
+    originalSnapshot ? JSON.stringify(originalSnapshot) : null,
+    correction.source,
+    createdAt,
+    correction.updatedAt
+  );
+  return getRunCorrectionByRunId(correction.runId) ?? {
+    ...correction,
+    createdAt,
+    originalSnapshot: originalSnapshot ?? undefined,
+  };
+}
+
+export function deleteRunCorrection(runId: string): boolean {
+  const res = db.prepare('DELETE FROM run_corrections WHERE run_id = ?').run(runId);
   return res.changes > 0;
 }
 

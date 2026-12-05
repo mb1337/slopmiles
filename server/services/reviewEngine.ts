@@ -5,6 +5,7 @@ import type {
   StravaRun,
   WeeklyReportRecord,
 } from '../../shared/types.js';
+import { applyRunCorrections, stripRunCorrection } from '../../shared/runCorrections.js';
 import {
   appendSchedulerLog,
   getAthleteProfile,
@@ -13,6 +14,7 @@ import {
   getScheduleConfig,
   listCoachMemories,
   listRaces,
+  listRunCorrections,
   listWeeklyReports,
   saveLiveRunsCache,
   saveWeeklyReport,
@@ -33,6 +35,17 @@ export async function fetchRunsForSource(
   return getDemoRuns(lookbackDays);
 }
 
+export function getLiveRunsWithCorrections(): LiveRunsSyncState | null {
+  const cached = getLiveRunsCache();
+  if (!cached) return null;
+  const corrections = listRunCorrections();
+  return {
+    ...cached,
+    runs: applyRunCorrections(cached.runs, corrections),
+    fromCache: true,
+  };
+}
+
 export async function syncLiveRuns(options?: {
   force?: boolean;
   maxAgeMs?: number;
@@ -41,6 +54,7 @@ export async function syncLiveRuns(options?: {
   const source = getDataSource();
   const lookbackDays = options?.lookbackDaysOverride ?? getScheduleConfig().lookbackDays ?? 7;
   const maxAgeMs = options?.maxAgeMs ?? FIFTEEN_MINUTES_MS;
+  const corrections = listRunCorrections();
 
   if (!options?.force) {
     const cached = getLiveRunsCache();
@@ -50,20 +64,27 @@ export async function syncLiveRuns(options?: {
       cached.lookbackDays === lookbackDays &&
       Date.now() - new Date(cached.fetchedAt).getTime() < maxAgeMs
     ) {
-      return { ...cached, fromCache: true };
+      return {
+        ...cached,
+        runs: applyRunCorrections(cached.runs, corrections),
+        fromCache: true,
+      };
     }
   }
 
-  const runs = await fetchRunsForSource(source, lookbackDays);
-  const fresh: LiveRunsSyncState = {
+  const rawRuns = (await fetchRunsForSource(source, lookbackDays)).map(stripRunCorrection);
+  const freshRaw: LiveRunsSyncState = {
     source,
     lookbackDays,
     fetchedAt: new Date().toISOString(),
-    runs,
+    runs: rawRuns,
     fromCache: false,
   };
-  saveLiveRunsCache(fresh);
-  return fresh;
+  saveLiveRunsCache(freshRaw);
+  return {
+    ...freshRaw,
+    runs: applyRunCorrections(rawRuns, corrections),
+  };
 }
 
 export async function runWeeklyReviewJob(options?: {
@@ -84,13 +105,13 @@ export async function runWeeklyReviewJob(options?: {
   const athlete = getAthleteProfile();
 
   try {
-    const runs = await fetchRunsForSource(dataSource, lookbackDays);
+    const rawRuns = (await fetchRunsForSource(dataSource, lookbackDays)).map(stripRunCorrection);
     if (lookbackDays >= standardLookbackDays) {
       const cutoffMs = Date.now() - standardLookbackDays * 86400_000;
       const liveCacheRuns =
         lookbackDays === standardLookbackDays
-          ? runs
-          : runs.filter((r) => new Date(r.startDate).getTime() >= cutoffMs);
+          ? rawRuns
+          : rawRuns.filter((r) => new Date(r.startDate).getTime() >= cutoffMs);
       saveLiveRunsCache({
         source: dataSource,
         lookbackDays: standardLookbackDays,
@@ -102,9 +123,11 @@ export async function runWeeklyReviewJob(options?: {
         source: dataSource,
         lookbackDays,
         fetchedAt: new Date().toISOString(),
-        runs,
+        runs: rawRuns,
       });
     }
+    const runCorrections = listRunCorrections();
+    const runs = applyRunCorrections(rawRuns, runCorrections);
     const races = listRaces();
     const memories = listCoachMemories();
 
@@ -119,6 +142,7 @@ export async function runWeeklyReviewJob(options?: {
         lookbackDays,
         isInitialReview,
         memories,
+        runCorrections,
       }
     );
 
