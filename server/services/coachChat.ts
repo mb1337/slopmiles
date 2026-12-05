@@ -3,6 +3,7 @@ import type {
   AthleteProfile,
   CoachChatActions,
   CoachChatMessage,
+  CoachChatSession,
   CoachMemory,
   CoachMemoryCategory,
   GeneratorMode,
@@ -17,20 +18,24 @@ import type {
 import { normalizeStrengthAddon } from '../../shared/workoutUtils.js';
 import {
   appendCoachChatMessage,
+  createCoachChatSession,
   deleteCoachMemory,
   getAthleteProfile,
+  getCoachChatSessionById,
   getCoachMemoryById,
   getLiveRunsCache,
   getRaceById,
   getScheduleConfig,
   getWeeklyReportById,
   listCoachChatMessages,
+  listCoachChatSessions,
   listCoachMemories,
   listRaces,
   listWeeklyReports,
   saveCoachMemory,
   saveRace,
   saveWeeklyReport,
+  updateCoachChatSession,
 } from '../db.js';
 import { runStructuredCoachPrompt } from './aiProvider.js';
 import { getLocalDateIso } from './weeklyCoach.js';
@@ -758,7 +763,15 @@ function buildFallbackCoachReply(params: {
   };
 }
 
+function deriveSessionTitle(firstMessage: string): string {
+  const cleaned = firstMessage.replace(/\s+/g, ' ').trim();
+  if (!cleaned) return 'New Chat';
+  return cleaned.length > 52 ? `${cleaned.slice(0, 49).trimEnd()}...` : cleaned;
+}
+
 export interface CoachChatTurnResult {
+  session: CoachChatSession;
+  sessions: CoachChatSession[];
   userMessage: CoachChatMessage;
   assistantMessage: CoachChatMessage;
   updatedReport: WeeklyReportRecord | null;
@@ -768,6 +781,7 @@ export interface CoachChatTurnResult {
 
 export async function runCoachChatTurn(options: {
   message: string;
+  sessionId?: string;
   reportId?: string;
   allowDemoFallback?: boolean;
 }): Promise<CoachChatTurnResult> {
@@ -776,12 +790,14 @@ export async function runCoachChatTurn(options: {
     throw new Error('Message cannot be empty.');
   }
 
+  let session = options.sessionId ? getCoachChatSessionById(options.sessionId) : null;
+  const history = session ? listCoachChatMessages(session.id) : [];
+
   const schedule = getScheduleConfig();
   const todayIso = getLocalDateIso(new Date(), schedule.timezone);
   const athlete = getAthleteProfile();
   const races = listRaces();
   const existingMemories = listCoachMemories();
-  const history = listCoachChatMessages(20);
 
   const activeReport =
     (options.reportId ? getWeeklyReportById(options.reportId) : null) ??
@@ -1006,8 +1022,15 @@ export async function runCoachChatTurn(options: {
         }
       : undefined;
 
+  if (!session) {
+    session = createCoachChatSession(deriveSessionTitle(trimmedMessage));
+  } else if (history.length === 0 && session.title === 'New Chat') {
+    session = updateCoachChatSession(session.id, { title: deriveSessionTitle(trimmedMessage) }) ?? session;
+  }
+
   const userMessage: CoachChatMessage = appendCoachChatMessage({
     id: crypto.randomUUID(),
+    sessionId: session.id,
     role: 'user',
     content: trimmedMessage,
     createdAt: userCreatedAt,
@@ -1016,6 +1039,7 @@ export async function runCoachChatTurn(options: {
 
   const assistantMessage: CoachChatMessage = appendCoachChatMessage({
     id: crypto.randomUUID(),
+    sessionId: session.id,
     role: 'assistant',
     content: (rawOutput.reply || 'Got it — let me know how else I can help with your training!').trim(),
     createdAt: new Date().toISOString(),
@@ -1025,7 +1049,11 @@ export async function runCoachChatTurn(options: {
     actions,
   });
 
+  const updatedSession = getCoachChatSessionById(session.id) ?? session;
+
   return {
+    session: updatedSession,
+    sessions: listCoachChatSessions(),
     userMessage,
     assistantMessage,
     updatedReport,

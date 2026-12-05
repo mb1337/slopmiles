@@ -241,8 +241,18 @@ export interface CoachChatActions {
   racesUpdated?: RaceUpdateSummary[];
 }
 
+export interface CoachChatSession {
+  id: string;
+  title: string;
+  createdAt: string;
+  updatedAt: string;
+  messageCount: number;
+  lastMessagePreview?: string;
+}
+
 export interface CoachChatMessage {
   id: string;
+  sessionId?: string;
   role: 'user' | 'assistant';
   content: string;
   createdAt: string;

@@ -16,16 +16,20 @@ import type {
 import {
   clearCoachChatMessages,
   closeDb,
+  createCoachChatSession,
+  deleteCoachChatSession,
   deleteCoachMemory,
   deleteRace,
   deleteWeeklyReport,
   getAgyCliPath,
   getAppSettings,
+  getCoachChatSessionById,
   getCoachMemoryById,
   getDataSource,
   getRaceById,
   getWeeklyReportById,
   listCoachChatMessages,
+  listCoachChatSessions,
   listCoachMemories,
   listRaces,
   listWeeklyReports,
@@ -43,6 +47,7 @@ import {
   saveStravaTokens,
   saveThemeColor,
   SUPPORTED_AI_PROVIDERS,
+  updateCoachChatSession,
   updateWorkoutCompletion,
 } from './db.js';
 import { normalizeStrengthAddon } from '../shared/workoutUtils.js';
@@ -445,12 +450,52 @@ const VALID_MEMORY_CATEGORIES: CoachMemoryCategory[] = [
   'general',
 ];
 
-app.get('/api/coach/chat', (_req, res) => {
+app.get('/api/coach/chat', (req, res) => {
+  const sessions = listCoachChatSessions();
+  const requestedId =
+    typeof req.query.sessionId === 'string' && req.query.sessionId.trim()
+      ? req.query.sessionId.trim()
+      : null;
+  const activeSession =
+    (requestedId ? sessions.find((s) => s.id === requestedId) : null) ?? sessions[0] ?? null;
+
   res.json({
-    messages: listCoachChatMessages(80),
+    sessions,
+    activeSessionId: activeSession?.id ?? null,
+    messages: activeSession ? listCoachChatMessages(activeSession.id) : [],
     memories: listCoachMemories(),
     races: listRaces(),
   });
+});
+
+app.post('/api/coach/sessions', (req, res) => {
+  const title = typeof req.body?.title === 'string' ? req.body.title.trim() : undefined;
+  const session = createCoachChatSession(title);
+  res.status(201).json({ session, sessions: listCoachChatSessions() });
+});
+
+app.patch('/api/coach/sessions/:id', (req, res) => {
+  const existing = getCoachChatSessionById(req.params.id);
+  if (!existing) {
+    res.status(404).json({ error: 'Chat session not found' });
+    return;
+  }
+  const title = typeof req.body?.title === 'string' ? req.body.title.trim() : '';
+  if (!title) {
+    res.status(400).json({ error: 'Session title is required.' });
+    return;
+  }
+  const session = updateCoachChatSession(existing.id, { title, updatedAt: existing.updatedAt });
+  res.json({ session, sessions: listCoachChatSessions() });
+});
+
+app.delete('/api/coach/sessions/:id', (req, res) => {
+  const deleted = deleteCoachChatSession(req.params.id);
+  if (!deleted) {
+    res.status(404).json({ error: 'Chat session not found' });
+    return;
+  }
+  res.json({ ok: true, sessions: listCoachChatSessions() });
 });
 
 app.post('/api/coach/chat', async (req, res) => {
@@ -461,12 +506,17 @@ app.post('/api/coach/chat', async (req, res) => {
       res.status(400).json({ error: 'Message is required.' });
       return;
     }
+    const sessionId =
+      typeof body.sessionId === 'string' && body.sessionId.trim()
+        ? body.sessionId.trim()
+        : undefined;
     const reportId =
       typeof body.reportId === 'string' && body.reportId.trim() ? body.reportId.trim() : undefined;
     const allowDemoFallback = body.allowDemoFallback !== false;
 
     const result = await runCoachChatTurn({
       message,
+      sessionId,
       reportId,
       allowDemoFallback,
     });
@@ -476,9 +526,13 @@ app.post('/api/coach/chat', async (req, res) => {
   }
 });
 
-app.delete('/api/coach/chat', (_req, res) => {
-  clearCoachChatMessages();
-  res.json({ ok: true });
+app.delete('/api/coach/chat', (req, res) => {
+  const sessionId =
+    typeof req.query.sessionId === 'string' && req.query.sessionId.trim()
+      ? req.query.sessionId.trim()
+      : undefined;
+  clearCoachChatMessages(sessionId);
+  res.json({ ok: true, sessions: listCoachChatSessions() });
 });
 
 app.get('/api/coach/memories', (_req, res) => {

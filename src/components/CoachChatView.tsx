@@ -7,6 +7,8 @@ import {
   ChevronRight,
   Dumbbell,
   Flag,
+  MessageSquare,
+  Plus,
   RefreshCw,
   Send,
   Trash2,
@@ -16,6 +18,7 @@ import type {
   AgyModelInfo,
   AppSettings,
   CoachChatMessage,
+  CoachChatSession,
   CoachMemory,
   CoachMemoryCategory,
   RaceEvent,
@@ -72,6 +75,8 @@ const MEMORY_CATEGORY_ORDER: CoachMemoryCategory[] = [
   'general',
 ];
 
+type SidebarAccordionSection = 'sessions' | 'notes' | 'week';
+
 export function CoachChatView({
   report,
   races,
@@ -85,9 +90,12 @@ export function CoachChatView({
   onOpenRaces,
   onGenerateReview,
 }: CoachChatViewProps) {
+  const [sessions, setSessions] = useState<CoachChatSession[]>([]);
+  const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
   const [messages, setMessages] = useState<CoachChatMessage[]>([]);
   const [memories, setMemories] = useState<CoachMemory[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadingSession, setLoadingSession] = useState(false);
   const [sending, setSending] = useState(false);
   const [pendingUserText, setPendingUserText] = useState<string | null>(null);
   const [draft, setDraft] = useState('');
@@ -95,8 +103,12 @@ export function CoachChatView({
   const [agyModels, setAgyModels] = useState<AgyModelInfo[]>(DEFAULT_AGY_MODELS);
   const [savingModel, setSavingModel] = useState(false);
 
-  // Field Notes push-over sidebar state
-  const [notesOpen, setNotesOpen] = useState(false);
+  // Push-over sidebar state (accordion: Sessions, Field Notes, Remaining This Week)
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [activeAccordion, setActiveAccordion] = useState<SidebarAccordionSection | null>(
+    'sessions'
+  );
+  const [deletingSessionId, setDeletingSessionId] = useState<string | null>(null);
   const [memoryFilter, setMemoryFilter] = useState<'all' | CoachMemoryCategory>('all');
   const [newMemoryText, setNewMemoryText] = useState('');
   const [newMemoryCat, setNewMemoryCat] = useState<CoachMemoryCategory>('general');
@@ -106,8 +118,6 @@ export function CoachChatView({
   const [editingMemoryCat, setEditingMemoryCat] = useState<CoachMemoryCategory>('general');
   const [savingEditMemory, setSavingEditMemory] = useState(false);
 
-  // Collapsible adjustable workouts peek at bottom of Field Notes
-  const [showWeekPeek, setShowWeekPeek] = useState(false);
   const [expandedWorkoutId, setExpandedWorkoutId] = useState<string | null>(null);
   const [recentlyAdjustedDates, setRecentlyAdjustedDates] = useState<Set<string>>(new Set());
 
@@ -142,6 +152,8 @@ export function CoachChatView({
       .getCoachChat()
       .then((res) => {
         if (!active) return;
+        setSessions(res.sessions);
+        setActiveSessionId(res.activeSessionId);
         setMessages(res.messages);
         setMemories(res.memories);
         if (Array.isArray(res.races)) {
@@ -161,7 +173,7 @@ export function CoachChatView({
   }, []);
 
   useLayoutEffect(() => {
-    if (loading) return;
+    if (loading || loadingSession) return;
     const el = threadContainerRef.current;
     if (!el) return;
     if (!hasInitialScrolledRef.current) {
@@ -170,7 +182,7 @@ export function CoachChatView({
       return;
     }
     el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
-  }, [loading, messages.length, pendingUserText, sending]);
+  }, [loading, loadingSession, messages.length, pendingUserText, sending]);
 
   const adjustableWorkouts = useMemo(() => {
     if (!report) return [];
@@ -194,9 +206,12 @@ export function CoachChatView({
     try {
       const res = await api.sendCoachMessage({
         message: text,
+        sessionId: activeSessionId ?? undefined,
         reportId: report?.id,
         allowDemoFallback: true,
       });
+      setActiveSessionId(res.session.id);
+      setSessions(res.sessions);
       setMessages((prev) => [...prev, res.userMessage, res.assistantMessage]);
       setMemories(res.memories);
       if (Array.isArray(res.races)) {
@@ -219,15 +234,74 @@ export function CoachChatView({
     }
   };
 
-  const handleClearChat = async () => {
-    if (sending || messages.length === 0) return;
+  const handleStartNewSession = () => {
+    if (sending) return;
+    setError(null);
+    setActiveSessionId(null);
+    setMessages([]);
+    setRecentlyAdjustedDates(new Set());
+    hasInitialScrolledRef.current = false;
+    if (window.innerWidth < 1024) {
+      setSidebarOpen(false);
+    }
+    textareaRef.current?.focus();
+  };
+
+  const handleSelectSession = async (sessionId: string) => {
+    if (sending || sessionId === activeSessionId) {
+      if (window.innerWidth < 1024) setSidebarOpen(false);
+      return;
+    }
+    setError(null);
+    setLoadingSession(true);
+    setActiveSessionId(sessionId);
+    hasInitialScrolledRef.current = false;
     try {
-      await api.clearCoachChat();
-      setMessages([]);
+      const res = await api.getCoachChat(sessionId);
+      setSessions(res.sessions);
+      setActiveSessionId(res.activeSessionId);
+      setMessages(res.messages);
+      setMemories(res.memories);
       setRecentlyAdjustedDates(new Set());
+      if (window.innerWidth < 1024) {
+        setSidebarOpen(false);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setLoadingSession(false);
     }
+  };
+
+  const handleDeleteSession = async (sessionId: string) => {
+    if (sending || deletingSessionId) return;
+    setError(null);
+    setDeletingSessionId(sessionId);
+    try {
+      const res = await api.deleteCoachSession(sessionId);
+      setSessions(res.sessions);
+      if (activeSessionId === sessionId) {
+        const nextSession = res.sessions[0] ?? null;
+        if (nextSession) {
+          hasInitialScrolledRef.current = false;
+          const loaded = await api.getCoachChat(nextSession.id);
+          setActiveSessionId(loaded.activeSessionId);
+          setMessages(loaded.messages);
+        } else {
+          setActiveSessionId(null);
+          setMessages([]);
+        }
+        setRecentlyAdjustedDates(new Set());
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setDeletingSessionId(null);
+    }
+  };
+
+  const toggleAccordion = (section: SidebarAccordionSection) => {
+    setActiveAccordion((prev) => (prev === section ? null : section));
   };
 
   const handleAddMemory = async (e: React.FormEvent) => {
@@ -312,368 +386,528 @@ export function CoachChatView({
     }
   };
 
-  const renderFieldNotesContent = () => (
-    <div className="flex h-full flex-col bg-[#FAF7F0]">
-      {/* Header */}
-      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-black/[0.06] bg-white px-5 py-4">
-        <h2 className="font-display text-base font-bold text-[#1F1D1A]">Coach&apos;s Field Notes</h2>
-        <button
-          type="button"
-          onClick={() => setNotesOpen(false)}
-          aria-label="Close field notes"
-          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-black/[0.05] text-stone-600 transition hover:bg-black/10"
-        >
-          <X className="h-4 w-4" />
-        </button>
-      </div>
+  const renderSidebarContent = () => {
+    const sessionsExpanded = activeAccordion === 'sessions';
+    const notesExpanded = activeAccordion === 'notes';
+    const weekExpanded = activeAccordion === 'week';
 
-      {/* Inline Quick-Jot Composer */}
-      <form
-        onSubmit={handleAddMemory}
-        className="shrink-0 border-b border-black/[0.06] bg-white/85 px-5 py-3.5"
-      >
-        <div className="flex items-center gap-2">
-          <input
-            type="text"
-            value={newMemoryText}
-            onChange={(e) => setNewMemoryText(e.target.value)}
-            placeholder="Jot a note for Coach..."
-            className="slop-input h-9 min-h-0 min-w-0 flex-1 rounded-xl px-3 text-xs font-medium text-[#1F1D1A] placeholder:text-stone-400"
-          />
+    return (
+      <div className="flex h-full flex-col bg-[#FAF7F0]">
+        {/* Header */}
+        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-black/[0.06] bg-white px-5 py-4">
+          <h2 className="font-display text-base font-bold text-[#1F1D1A]">Sessions &amp; Notes</h2>
           <button
-            type="submit"
-            disabled={savingNewMemory || !newMemoryText.trim()}
-            className="slop-btn bg-slop-accent h-9 shrink-0 rounded-xl px-3.5 text-xs font-bold text-white disabled:opacity-45"
+            type="button"
+            onClick={() => setSidebarOpen(false)}
+            aria-label="Close sidebar"
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-black/[0.05] text-stone-600 transition hover:bg-black/10"
           >
-            Add
+            <X className="h-4 w-4" />
           </button>
         </div>
 
-        <div className="mt-2 flex flex-wrap items-center gap-1">
-          {MEMORY_CATEGORY_ORDER.map((cat) => {
-            const meta = MEMORY_CATEGORY_META[cat];
-            const active = newMemoryCat === cat;
-            return (
-              <button
-                key={cat}
-                type="button"
-                onClick={() => setNewMemoryCat(cat)}
-                className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold transition ${
-                  active
-                    ? 'bg-white text-[#1F1D1A] shadow-2xs ring-1 ring-black/15'
-                    : 'text-stone-500 hover:bg-black/[0.04]'
-                }`}
-              >
-                <span
-                  className="h-1.5 w-1.5 rounded-full"
-                  style={{ backgroundColor: meta.spine }}
-                />
-                {meta.label}
-              </button>
-            );
-          })}
-        </div>
-      </form>
-
-      {/* Filter Pills + Crisp Index-Card Memory List */}
-      <div className="flex-1 space-y-3 overflow-y-auto px-5 py-4">
-        {memories.length > 0 && (
-          <div className="flex items-center gap-1 overflow-x-auto pb-0.5">
+        {/* ==================== ACCORDION 1: SESSIONS ==================== */}
+        <div
+          className={`flex flex-col border-b border-black/[0.06] ${
+            sessionsExpanded ? 'min-h-0 flex-1 overflow-hidden' : 'shrink-0'
+          }`}
+        >
+          <div className="flex shrink-0 items-center justify-between gap-2 bg-white px-4 py-3">
             <button
               type="button"
-              onClick={() => setMemoryFilter('all')}
-              className={`shrink-0 rounded-full px-2.5 py-1 text-[11px] font-bold transition ${
-                memoryFilter === 'all'
-                  ? 'bg-[#1F1D1A] text-white'
-                  : 'bg-white text-stone-600 hover:bg-black/[0.05]'
-              }`}
+              onClick={() => toggleAccordion('sessions')}
+              aria-expanded={sessionsExpanded}
+              className="flex min-w-0 flex-1 items-center gap-2 text-left text-xs font-bold text-[#1F1D1A]"
             >
-              All ({memories.length})
+              {sessionsExpanded ? (
+                <ChevronDown className="h-4 w-4 shrink-0 text-stone-400" />
+              ) : (
+                <ChevronRight className="h-4 w-4 shrink-0 text-stone-400" />
+              )}
+              <MessageSquare className="h-3.5 w-3.5 shrink-0 text-slop-accent" />
+              <span className="truncate">Sessions</span>
+              <span className="font-mono-num rounded-full bg-black/[0.06] px-1.5 py-0.5 text-[10px] font-bold text-stone-600">
+                {sessions.length}
+              </span>
             </button>
-            {MEMORY_CATEGORY_ORDER.map((cat) => {
-              const count = memories.filter((m) => m.category === cat).length;
-              if (count === 0) return null;
-              const meta = MEMORY_CATEGORY_META[cat];
-              return (
-                <button
-                  key={cat}
-                  type="button"
-                  onClick={() => setMemoryFilter(cat)}
-                  className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-bold transition ${
-                    memoryFilter === cat
-                      ? 'bg-[#1F1D1A] text-white'
-                      : 'bg-white text-stone-600 hover:bg-black/[0.05]'
-                  }`}
-                >
-                  <span
-                    className="h-1.5 w-1.5 rounded-full"
-                    style={{ backgroundColor: meta.spine }}
-                  />
-                  {meta.label}
-                </button>
-              );
-            })}
+
+            <button
+              type="button"
+              onClick={handleStartNewSession}
+              disabled={sending}
+              className="slop-btn bg-slop-soft-tint text-slop-accent inline-flex shrink-0 items-center gap-1 rounded-xl px-2.5 py-1 text-[11px] font-bold transition hover:brightness-95 disabled:opacity-45"
+            >
+              <Plus className="h-3 w-3 stroke-[2.5]" />
+              New
+            </button>
           </div>
-        )}
 
-        {visibleMemories.length === 0 ? (
-          <div className="rounded-2xl border border-dashed border-black/15 bg-white/60 p-6 text-center text-xs text-stone-500">
-            No field notes yet.
-          </div>
-        ) : (
-          visibleMemories.map((mem) => {
-            const meta = MEMORY_CATEGORY_META[mem.category] ?? MEMORY_CATEGORY_META.general;
-            const isEditing = editingMemoryId === mem.id;
-
-            return (
-              <article
-                key={mem.id}
-                className="relative overflow-hidden rounded-2xl border border-black/[0.05] bg-white p-3.5 pl-4 shadow-[0_1px_3px_rgba(0,0,0,0.04)]"
-              >
-                <div
-                  className="absolute bottom-2.5 left-0 top-2.5 w-1 rounded-r-full"
-                  style={{ backgroundColor: meta.spine }}
-                />
-
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex min-w-0 items-center gap-1.5">
-                    <span
-                      className="rounded-md px-1.5 py-0.5 text-[10px] font-bold"
-                      style={{ backgroundColor: meta.soft, color: meta.text }}
-                    >
-                      {meta.label}
-                    </span>
-                    <span className="font-mono-num text-[10px] text-stone-400">
-                      {formatShortDate(mem.updatedAt)}
+          {sessionsExpanded && (
+            <div className="min-h-0 flex-1 space-y-2 overflow-y-auto px-4 py-3">
+              {activeSessionId === null && (
+                <div className="rounded-2xl bg-white p-3 text-xs ring-1 ring-slop-accent shadow-2xs">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-bold text-[#1F1D1A]">New Session</span>
+                    <span className="bg-slop-soft-tint text-slop-accent rounded-full px-2 py-0.5 text-[10px] font-bold">
+                      Draft
                     </span>
                   </div>
-
-                  {!isEditing && (
-                    <div className="flex shrink-0 items-center gap-1">
-                      <button
-                        type="button"
-                        onClick={() => startEditMemory(mem)}
-                        className="rounded-lg px-1.5 py-0.5 text-[11px] font-semibold text-stone-400 transition hover:bg-black/[0.05] hover:text-[#1F1D1A]"
-                      >
-                        Edit
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => void handleRetireMemory(mem.id)}
-                        className="rounded-lg px-1.5 py-0.5 text-[11px] font-semibold text-stone-400 transition hover:bg-rose-50 hover:text-rose-700"
-                      >
-                        Retire
-                      </button>
-                    </div>
-                  )}
-                </div>
-
-                {isEditing ? (
-                  <form
-                    onSubmit={(e) => void handleSaveEditMemory(e, mem.id)}
-                    className="mt-2 space-y-2"
-                  >
-                    <textarea
-                      rows={2}
-                      value={editingMemoryText}
-                      onChange={(e) => setEditingMemoryText(e.target.value)}
-                      className="slop-input w-full rounded-xl px-2.5 py-1.5 text-xs text-[#1F1D1A]"
-                    />
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex flex-wrap gap-1">
-                        {MEMORY_CATEGORY_ORDER.map((cat) => {
-                          const cMeta = MEMORY_CATEGORY_META[cat];
-                          return (
-                            <button
-                              key={cat}
-                              type="button"
-                              onClick={() => setEditingMemoryCat(cat)}
-                              className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
-                                editingMemoryCat === cat
-                                  ? 'bg-[#1F1D1A] text-white'
-                                  : 'bg-black/[0.05] text-stone-600'
-                              }`}
-                            >
-                              {cMeta.label}
-                            </button>
-                          );
-                        })}
-                      </div>
-                      <div className="flex items-center gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => setEditingMemoryId(null)}
-                          className="rounded-lg px-2 py-1 text-[11px] font-semibold text-stone-500 hover:bg-black/[0.05]"
-                        >
-                          Cancel
-                        </button>
-                        <button
-                          type="submit"
-                          disabled={savingEditMemory || !editingMemoryText.trim()}
-                          className="bg-slop-accent rounded-lg px-2.5 py-1 text-[11px] font-bold text-white disabled:opacity-50"
-                        >
-                          Save
-                        </button>
-                      </div>
-                    </div>
-                  </form>
-                ) : (
-                  <p className="mt-1.5 break-words text-xs leading-relaxed text-[#1F1D1A]">
-                    {mem.content}
+                  <p className="mt-1 text-[11px] text-stone-500">
+                    Send a message to start this conversation.
                   </p>
-                )}
-              </article>
-            );
-          })
-        )}
-      </div>
+                </div>
+              )}
 
-      {/* Lightweight Collapsible Footer Peek for Remaining Workouts */}
-      <div className="shrink-0 border-t border-black/[0.06] bg-white">
-        <button
-          type="button"
-          onClick={() => setShowWeekPeek((prev) => !prev)}
-          className="flex w-full items-center justify-between px-5 py-3 text-left text-xs font-bold text-stone-700 hover:bg-black/[0.02]"
-        >
-          <span>
-            {report
-              ? `Remaining This Week (${adjustableWorkouts.length})`
-              : 'No Active Weekly Plan'}
-          </span>
-          {showWeekPeek ? (
-            <ChevronDown className="h-4 w-4 text-stone-400" />
-          ) : (
-            <ChevronRight className="h-4 w-4 text-stone-400" />
-          )}
-        </button>
-
-        {showWeekPeek && (
-          <div className="slop-msg-in max-h-56 overflow-y-auto border-t border-black/[0.05] px-5 py-3">
-            {!report ? (
-              <button
-                type="button"
-                onClick={onGenerateReview}
-                disabled={isGenerating}
-                className="slop-btn bg-slop-accent w-full rounded-xl py-2 text-xs font-bold text-white disabled:opacity-60"
-              >
-                {isGenerating ? 'Generating...' : 'Run Weekly Review'}
-              </button>
-            ) : (
-              <div className="space-y-2">
-                {report.analysis.plan.map((workout) => {
-                  const style = WORKOUT_STYLES[workout.workoutType] ?? WORKOUT_STYLES.easy;
-                  const isPast = workout.date < todayIso;
-                  const isLocked = Boolean(workout.completed || isPast);
-                  const isAdjusted = recentlyAdjustedDates.has(workout.date);
-                  const isOpen = expandedWorkoutId === workout.id;
-                  const strengthAddon = normalizeStrengthAddon(workout.strengthAddon);
-
+              {sessions.length === 0 ? (
+                <div className="rounded-2xl border border-dashed border-black/15 bg-white/60 p-5 text-center text-xs text-stone-500">
+                  No past sessions yet.
+                </div>
+              ) : (
+                sessions.map((sess) => {
+                  const isActive = sess.id === activeSessionId;
+                  const isDeleting = deletingSessionId === sess.id;
                   return (
                     <div
-                      key={workout.id}
-                      className={`rounded-xl bg-[#FAF7F0] p-2.5 text-xs ${
-                        isLocked ? 'opacity-55' : ''
+                      key={sess.id}
+                      className={`group flex items-start gap-2 rounded-2xl p-3 transition ${
+                        isActive
+                          ? 'bg-white shadow-2xs ring-1 ring-slop-accent'
+                          : 'border border-black/[0.05] bg-white/80 hover:bg-white'
                       }`}
                     >
-                      <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => void handleSelectSession(sess.id)}
+                        disabled={sending || isDeleting}
+                        className="min-w-0 flex-1 text-left"
+                      >
+                        <div className="flex items-center gap-1.5">
+                          <span className="truncate text-xs font-bold text-[#1F1D1A]">
+                            {sess.title}
+                          </span>
+                        </div>
+                        {sess.lastMessagePreview && (
+                          <p className="mt-0.5 line-clamp-2 break-words text-[11px] leading-snug text-stone-500">
+                            {sess.lastMessagePreview}
+                          </p>
+                        )}
+                        <div className="font-mono-num mt-1.5 flex items-center gap-2 text-[10px] font-medium text-stone-400">
+                          <span>{formatShortDate(sess.updatedAt)}</span>
+                          <span>·</span>
+                          <span>
+                            {sess.messageCount} {sess.messageCount === 1 ? 'msg' : 'msgs'}
+                          </span>
+                        </div>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => void handleDeleteSession(sess.id)}
+                        disabled={sending || isDeleting}
+                        aria-label={`Delete session ${sess.title}`}
+                        title="Delete session"
+                        className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-stone-400 transition hover:bg-rose-50 hover:text-rose-700 disabled:opacity-40"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          )}
+        </div>
+
+        {/* ==================== ACCORDION 2: FIELD NOTES ==================== */}
+        <div
+          className={`flex flex-col border-b border-black/[0.06] ${
+            notesExpanded ? 'min-h-0 flex-1 overflow-hidden' : 'shrink-0'
+          }`}
+        >
+          <button
+            type="button"
+            onClick={() => toggleAccordion('notes')}
+            aria-expanded={notesExpanded}
+            className="flex w-full shrink-0 items-center justify-between gap-2 bg-white px-4 py-3 text-left text-xs font-bold text-[#1F1D1A] hover:bg-black/[0.015]"
+          >
+            <span className="flex min-w-0 items-center gap-2">
+              {notesExpanded ? (
+                <ChevronDown className="h-4 w-4 shrink-0 text-stone-400" />
+              ) : (
+                <ChevronRight className="h-4 w-4 shrink-0 text-stone-400" />
+              )}
+              <FieldNotesIcon />
+              <span className="truncate">Field Notes</span>
+              <span className="font-mono-num rounded-full bg-black/[0.06] px-1.5 py-0.5 text-[10px] font-bold text-stone-600">
+                {memories.length}
+              </span>
+            </span>
+          </button>
+
+          {notesExpanded && (
+            <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+              {/* Inline Quick-Jot Composer */}
+              <form
+                onSubmit={handleAddMemory}
+                className="shrink-0 border-b border-black/[0.06] bg-white/85 px-4 py-3"
+              >
+                <div className="flex items-center gap-2">
+                  <input
+                    type="text"
+                    value={newMemoryText}
+                    onChange={(e) => setNewMemoryText(e.target.value)}
+                    placeholder="Jot a note for Coach..."
+                    className="slop-input h-9 min-h-0 min-w-0 flex-1 rounded-xl px-3 text-xs font-medium text-[#1F1D1A] placeholder:text-stone-400"
+                  />
+                  <button
+                    type="submit"
+                    disabled={savingNewMemory || !newMemoryText.trim()}
+                    className="slop-btn bg-slop-accent h-9 shrink-0 rounded-xl px-3.5 text-xs font-bold text-white disabled:opacity-45"
+                  >
+                    Add
+                  </button>
+                </div>
+
+                <div className="mt-2 flex flex-wrap items-center gap-1">
+                  {MEMORY_CATEGORY_ORDER.map((cat) => {
+                    const meta = MEMORY_CATEGORY_META[cat];
+                    const active = newMemoryCat === cat;
+                    return (
+                      <button
+                        key={cat}
+                        type="button"
+                        onClick={() => setNewMemoryCat(cat)}
+                        className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold transition ${
+                          active
+                            ? 'bg-white text-[#1F1D1A] shadow-2xs ring-1 ring-black/15'
+                            : 'text-stone-500 hover:bg-black/[0.04]'
+                        }`}
+                      >
+                        <span
+                          className="h-1.5 w-1.5 rounded-full"
+                          style={{ backgroundColor: meta.spine }}
+                        />
+                        {meta.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </form>
+
+              {/* Filter Pills + Crisp Index-Card Memory List */}
+              <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-4 py-3">
+                {memories.length > 0 && (
+                  <div className="flex items-center gap-1 overflow-x-auto pb-0.5">
+                    <button
+                      type="button"
+                      onClick={() => setMemoryFilter('all')}
+                      className={`shrink-0 rounded-full px-2.5 py-1 text-[11px] font-bold transition ${
+                        memoryFilter === 'all'
+                          ? 'bg-[#1F1D1A] text-white'
+                          : 'bg-white text-stone-600 hover:bg-black/[0.05]'
+                      }`}
+                    >
+                      All ({memories.length})
+                    </button>
+                    {MEMORY_CATEGORY_ORDER.map((cat) => {
+                      const count = memories.filter((m) => m.category === cat).length;
+                      if (count === 0) return null;
+                      const meta = MEMORY_CATEGORY_META[cat];
+                      return (
                         <button
+                          key={cat}
                           type="button"
-                          onClick={() =>
-                            onToggleWorkout(report.id, workout.id, !workout.completed)
-                          }
-                          aria-label={`Mark ${workout.title} complete`}
-                          className={`flex h-4 w-4 shrink-0 items-center justify-center rounded border ${
-                            workout.completed
-                              ? 'border-emerald-500 bg-emerald-500 text-white'
-                              : 'border-stone-300 bg-white text-transparent'
+                          onClick={() => setMemoryFilter(cat)}
+                          className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-bold transition ${
+                            memoryFilter === cat
+                              ? 'bg-[#1F1D1A] text-white'
+                              : 'bg-white text-stone-600 hover:bg-black/[0.05]'
                           }`}
                         >
-                          <Check className="h-2.5 w-2.5 stroke-[3]" />
+                          <span
+                            className="h-1.5 w-1.5 rounded-full"
+                            style={{ backgroundColor: meta.spine }}
+                          />
+                          {meta.label}
                         </button>
+                      );
+                    })}
+                  </div>
+                )}
 
-                        <button
-                          type="button"
-                          onClick={() => setExpandedWorkoutId(isOpen ? null : workout.id)}
-                          className="flex min-w-0 flex-1 items-center justify-between gap-2 text-left"
-                        >
-                          <div className="min-w-0 flex-1">
-                            <div className="flex items-center gap-1.5">
-                              <span
-                                className="h-1.5 w-1.5 shrink-0 rounded-full"
-                                style={{ backgroundColor: style.hex }}
-                              />
-                              <span className="font-mono-num text-[10px] font-bold text-stone-500">
-                                {workout.dayOfWeek.slice(0, 3)}
-                              </span>
-                              <span
-                                className={`truncate font-bold text-[#1F1D1A] ${
-                                  workout.completed ? 'line-through' : ''
-                                }`}
+                {visibleMemories.length === 0 ? (
+                  <div className="rounded-2xl border border-dashed border-black/15 bg-white/60 p-6 text-center text-xs text-stone-500">
+                    No field notes yet.
+                  </div>
+                ) : (
+                  visibleMemories.map((mem) => {
+                    const meta = MEMORY_CATEGORY_META[mem.category] ?? MEMORY_CATEGORY_META.general;
+                    const isEditing = editingMemoryId === mem.id;
+
+                    return (
+                      <article
+                        key={mem.id}
+                        className="relative overflow-hidden rounded-2xl border border-black/[0.05] bg-white p-3.5 pl-4 shadow-[0_1px_3px_rgba(0,0,0,0.04)]"
+                      >
+                        <div
+                          className="absolute bottom-2.5 left-0 top-2.5 w-1 rounded-r-full"
+                          style={{ backgroundColor: meta.spine }}
+                        />
+
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex min-w-0 items-center gap-1.5">
+                            <span
+                              className="rounded-md px-1.5 py-0.5 text-[10px] font-bold"
+                              style={{ backgroundColor: meta.soft, color: meta.text }}
+                            >
+                              {meta.label}
+                            </span>
+                            <span className="font-mono-num text-[10px] text-stone-400">
+                              {formatShortDate(mem.updatedAt)}
+                            </span>
+                          </div>
+
+                          {!isEditing && (
+                            <div className="flex shrink-0 items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => startEditMemory(mem)}
+                                className="rounded-lg px-1.5 py-0.5 text-[11px] font-semibold text-stone-400 transition hover:bg-black/[0.05] hover:text-[#1F1D1A]"
                               >
-                                {workout.title}
-                              </span>
-                              {isAdjusted && (
-                                <span className="rounded bg-emerald-100 px-1 text-[9px] font-bold text-emerald-800">
-                                  Updated
-                                </span>
-                              )}
-                            </div>
-                          </div>
-                          <span className="font-mono-num shrink-0 text-[10px] font-bold text-stone-500">
-                            {workout.targetDurationMinutes > 0
-                              ? `${workout.targetDurationMinutes}m`
-                              : 'Rest'}
-                          </span>
-                        </button>
-                      </div>
-
-                      {isOpen && (
-                        <div className="mt-2 space-y-1 border-t border-black/[0.06] pt-2 text-[11px] text-stone-600">
-                          <div className="font-mono-num font-semibold text-[#1F1D1A]">
-                            {style.label}
-                            {workout.targetDistanceKm > 0
-                              ? ` · ~${formatDistance(workout.targetDistanceKm, units)}`
-                              : ''}{' '}
-                            · {workout.targetPaceDescription}
-                          </div>
-                          <MarkdownContent content={workout.mainSet} />
-                          {strengthAddon && (
-                            <div className="flex items-start gap-1 text-violet-900">
-                              <Dumbbell className="mt-0.5 h-3 w-3 shrink-0" />
-                              <MarkdownContent content={strengthAddon} className="min-w-0 flex-1" />
+                                Edit
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => void handleRetireMemory(mem.id)}
+                                className="rounded-lg px-1.5 py-0.5 text-[11px] font-semibold text-stone-400 transition hover:bg-rose-50 hover:text-rose-700"
+                              >
+                                Retire
+                              </button>
                             </div>
                           )}
                         </div>
-                      )}
-                    </div>
-                  );
-                })}
 
-                <div className="flex items-center justify-between pt-1 text-[11px] font-bold">
-                  <button
-                    type="button"
-                    onClick={onOpenDashboard}
-                    className="text-slop-accent hover:underline"
-                  >
-                    Full Plan →
-                  </button>
-                  {upcomingRacesCount > 0 && (
+                        {isEditing ? (
+                          <form
+                            onSubmit={(e) => void handleSaveEditMemory(e, mem.id)}
+                            className="mt-2 space-y-2"
+                          >
+                            <textarea
+                              rows={2}
+                              value={editingMemoryText}
+                              onChange={(e) => setEditingMemoryText(e.target.value)}
+                              className="slop-input w-full rounded-xl px-2.5 py-1.5 text-xs text-[#1F1D1A]"
+                            />
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div className="flex flex-wrap gap-1">
+                                {MEMORY_CATEGORY_ORDER.map((cat) => {
+                                  const cMeta = MEMORY_CATEGORY_META[cat];
+                                  return (
+                                    <button
+                                      key={cat}
+                                      type="button"
+                                      onClick={() => setEditingMemoryCat(cat)}
+                                      className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                                        editingMemoryCat === cat
+                                          ? 'bg-[#1F1D1A] text-white'
+                                          : 'bg-black/[0.05] text-stone-600'
+                                      }`}
+                                    >
+                                      {cMeta.label}
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                              <div className="flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => setEditingMemoryId(null)}
+                                  className="rounded-lg px-2 py-1 text-[11px] font-semibold text-stone-500 hover:bg-black/[0.05]"
+                                >
+                                  Cancel
+                                </button>
+                                <button
+                                  type="submit"
+                                  disabled={savingEditMemory || !editingMemoryText.trim()}
+                                  className="bg-slop-accent rounded-lg px-2.5 py-1 text-[11px] font-bold text-white disabled:opacity-50"
+                                >
+                                  Save
+                                </button>
+                              </div>
+                            </div>
+                          </form>
+                        ) : (
+                          <p className="mt-1.5 break-words text-xs leading-relaxed text-[#1F1D1A]">
+                            {mem.content}
+                          </p>
+                        )}
+                      </article>
+                    );
+                  })
+                )}
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* ==================== ACCORDION 3: REMAINING THIS WEEK ==================== */}
+        <div
+          className={`flex flex-col ${
+            weekExpanded ? 'min-h-0 flex-1 overflow-hidden' : 'shrink-0'
+          }`}
+        >
+          <button
+            type="button"
+            onClick={() => toggleAccordion('week')}
+            aria-expanded={weekExpanded}
+            className="flex w-full shrink-0 items-center justify-between gap-2 bg-white px-4 py-3 text-left text-xs font-bold text-[#1F1D1A] hover:bg-black/[0.015]"
+          >
+            <span className="flex min-w-0 items-center gap-2">
+              {weekExpanded ? (
+                <ChevronDown className="h-4 w-4 shrink-0 text-stone-400" />
+              ) : (
+                <ChevronRight className="h-4 w-4 shrink-0 text-stone-400" />
+              )}
+              <Calendar className="h-3.5 w-3.5 shrink-0 text-stone-500" />
+              <span className="truncate">
+                {report ? `Remaining This Week` : 'No Active Weekly Plan'}
+              </span>
+              {report && (
+                <span className="font-mono-num rounded-full bg-black/[0.06] px-1.5 py-0.5 text-[10px] font-bold text-stone-600">
+                  {adjustableWorkouts.length}
+                </span>
+              )}
+            </span>
+          </button>
+
+          {weekExpanded && (
+            <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3">
+              {!report ? (
+                <button
+                  type="button"
+                  onClick={onGenerateReview}
+                  disabled={isGenerating}
+                  className="slop-btn bg-slop-accent w-full rounded-xl py-2 text-xs font-bold text-white disabled:opacity-60"
+                >
+                  {isGenerating ? 'Generating...' : 'Run Weekly Review'}
+                </button>
+              ) : (
+                <div className="space-y-2">
+                  {report.analysis.plan.map((workout) => {
+                    const style = WORKOUT_STYLES[workout.workoutType] ?? WORKOUT_STYLES.easy;
+                    const isPast = workout.date < todayIso;
+                    const isLocked = Boolean(workout.completed || isPast);
+                    const isAdjusted = recentlyAdjustedDates.has(workout.date);
+                    const isOpen = expandedWorkoutId === workout.id;
+                    const strengthAddon = normalizeStrengthAddon(workout.strengthAddon);
+
+                    return (
+                      <div
+                        key={workout.id}
+                        className={`rounded-xl bg-white p-2.5 text-xs shadow-2xs ${
+                          isLocked ? 'opacity-55' : ''
+                        }`}
+                      >
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onToggleWorkout(report.id, workout.id, !workout.completed)
+                            }
+                            aria-label={`Mark ${workout.title} complete`}
+                            className={`flex h-4 w-4 shrink-0 items-center justify-center rounded border ${
+                              workout.completed
+                                ? 'border-emerald-500 bg-emerald-500 text-white'
+                                : 'border-stone-300 bg-white text-transparent'
+                            }`}
+                          >
+                            <Check className="h-2.5 w-2.5 stroke-[3]" />
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => setExpandedWorkoutId(isOpen ? null : workout.id)}
+                            className="flex min-w-0 flex-1 items-center justify-between gap-2 text-left"
+                          >
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center gap-1.5">
+                                <span
+                                  className="h-1.5 w-1.5 shrink-0 rounded-full"
+                                  style={{ backgroundColor: style.hex }}
+                                />
+                                <span className="font-mono-num text-[10px] font-bold text-stone-500">
+                                  {workout.dayOfWeek.slice(0, 3)}
+                                </span>
+                                <span
+                                  className={`truncate font-bold text-[#1F1D1A] ${
+                                    workout.completed ? 'line-through' : ''
+                                  }`}
+                                >
+                                  {workout.title}
+                                </span>
+                                {isAdjusted && (
+                                  <span className="rounded bg-emerald-100 px-1 text-[9px] font-bold text-emerald-800">
+                                    Updated
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+                            <span className="font-mono-num shrink-0 text-[10px] font-bold text-stone-500">
+                              {workout.targetDurationMinutes > 0
+                                ? `${workout.targetDurationMinutes}m`
+                                : 'Rest'}
+                            </span>
+                          </button>
+                        </div>
+
+                        {isOpen && (
+                          <div className="mt-2 space-y-1 border-t border-black/[0.06] pt-2 text-[11px] text-stone-600">
+                            <div className="font-mono-num font-semibold text-[#1F1D1A]">
+                              {style.label}
+                              {workout.targetDistanceKm > 0
+                                ? ` · ~${formatDistance(workout.targetDistanceKm, units)}`
+                                : ''}{' '}
+                              · {workout.targetPaceDescription}
+                            </div>
+                            <MarkdownContent content={workout.mainSet} />
+                            {strengthAddon && (
+                              <div className="flex items-start gap-1 text-violet-900">
+                                <Dumbbell className="mt-0.5 h-3 w-3 shrink-0" />
+                                <MarkdownContent content={strengthAddon} className="min-w-0 flex-1" />
+                              </div>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+
+                  <div className="flex items-center justify-between pt-1 text-[11px] font-bold">
                     <button
                       type="button"
-                      onClick={onOpenRaces}
-                      className="text-stone-500 hover:text-[#1F1D1A]"
+                      onClick={onOpenDashboard}
+                      className="text-slop-accent hover:underline"
                     >
-                      {upcomingRacesCount} Upcoming {upcomingRacesCount === 1 ? 'Race' : 'Races'} →
+                      Full Plan →
                     </button>
-                  )}
+                    {upcomingRacesCount > 0 && (
+                      <button
+                        type="button"
+                        onClick={onOpenRaces}
+                        className="text-stone-500 hover:text-[#1F1D1A]"
+                      >
+                        {upcomingRacesCount} Upcoming {upcomingRacesCount === 1 ? 'Race' : 'Races'} →
+                      </button>
+                    )}
+                  </div>
                 </div>
-              </div>
-            )}
-          </div>
-        )}
+              )}
+            </div>
+          )}
+        </div>
       </div>
-    </div>
-  );
+    );
+  };
 
   return (
     <div className="relative flex min-h-0 flex-1 flex-row overflow-hidden bg-white">
@@ -718,30 +952,29 @@ export function CoachChatView({
           </div>
 
           <div className="flex shrink-0 items-center gap-2">
-            {messages.length > 0 && (
-              <button
-                type="button"
-                onClick={handleClearChat}
-                disabled={sending}
-                aria-label="Clear chat"
-                title="Clear chat"
-                className="flex h-8 w-8 items-center justify-center rounded-xl text-stone-400 transition hover:bg-black/[0.05] hover:text-stone-700 disabled:opacity-40"
-              >
-                <Trash2 className="h-4 w-4" />
-              </button>
-            )}
+            <button
+              type="button"
+              onClick={handleStartNewSession}
+              disabled={sending || (activeSessionId === null && messages.length === 0)}
+              title="New session"
+              className="slop-btn inline-flex items-center gap-1.5 rounded-2xl border border-black/[0.08] bg-[#FAF7F0] px-3 py-1.5 text-xs font-bold text-[#1F1D1A] transition hover:bg-[#F1ECE2] disabled:opacity-45"
+            >
+              <Plus className="h-3.5 w-3.5 stroke-[2.5] text-slop-accent" />
+              <span className="hidden sm:inline">New</span>
+            </button>
 
             <button
               type="button"
-              onClick={() => setNotesOpen((prev) => !prev)}
+              onClick={() => setSidebarOpen((prev) => !prev)}
               className={`slop-btn inline-flex items-center gap-2 rounded-2xl border px-3 py-1.5 text-xs font-bold text-[#1F1D1A] transition ${
-                notesOpen
+                sidebarOpen
                   ? 'border-slop-accent bg-slop-soft-tint'
                   : 'border-black/[0.08] bg-[#FAF7F0] hover:bg-[#F1ECE2]'
               }`}
             >
               <FieldNotesIcon />
-              <span>Field Notes</span>
+              <span className="hidden sm:inline">Sessions &amp; Notes</span>
+              <span className="sm:hidden">Panel</span>
               <span className="font-mono-num bg-slop-accent rounded-full px-1.5 py-0.5 text-[10px] font-bold text-white">
                 {memories.length}
               </span>
@@ -769,7 +1002,7 @@ export function CoachChatView({
           className="min-h-0 flex-1 overflow-y-auto bg-slop-canvas px-4 py-5 sm:px-6"
         >
           <div className="mx-auto max-w-3xl space-y-4">
-            {loading ? (
+            {loading || loadingSession ? (
               <div className="flex h-64 items-center justify-center text-xs font-semibold text-stone-500">
                 <RefreshCw className="mr-2 h-4 w-4 animate-spin text-slop-accent" />
                 Loading conversation...
@@ -935,7 +1168,10 @@ export function CoachChatView({
                             {memoriesAdded.length > 0 && (
                               <button
                                 type="button"
-                                onClick={() => setNotesOpen(true)}
+                                onClick={() => {
+                                  setActiveAccordion('notes');
+                                  setSidebarOpen(true);
+                                }}
                                 className="inline-flex items-center gap-1 rounded-xl bg-violet-100 px-2.5 py-1 text-[11px] font-bold text-violet-900 transition hover:bg-violet-200/80"
                               >
                                 ✓ Saved {memoriesAdded.length}{' '}
@@ -1043,31 +1279,31 @@ export function CoachChatView({
 
       {/* ==================== DESKTOP PUSH-OVER RIGHT SIDEBAR (lg+) ==================== */}
       <aside
-        aria-label="Coach's Field Notes"
+        aria-label="Sessions and Field Notes"
         className="slop-push-sidebar hidden shrink-0 overflow-hidden border-black/[0.08] lg:block"
         style={{
-          width: notesOpen ? '384px' : '0px',
-          opacity: notesOpen ? 1 : 0,
-          borderLeftWidth: notesOpen ? '1px' : '0px',
+          width: sidebarOpen ? '384px' : '0px',
+          opacity: sidebarOpen ? 1 : 0,
+          borderLeftWidth: sidebarOpen ? '1px' : '0px',
         }}
       >
-        <div className="h-full w-[384px]">{renderFieldNotesContent()}</div>
+        <div className="h-full w-[384px]">{renderSidebarContent()}</div>
       </aside>
 
       {/* ==================== MOBILE SLIDE-OVER SHEET (< lg) ==================== */}
       <div
         className={`fixed inset-0 z-40 bg-black/25 backdrop-blur-[1px] transition-opacity duration-200 lg:hidden ${
-          notesOpen ? 'pointer-events-auto opacity-100' : 'pointer-events-none opacity-0'
+          sidebarOpen ? 'pointer-events-auto opacity-100' : 'pointer-events-none opacity-0'
         }`}
-        onClick={() => setNotesOpen(false)}
+        onClick={() => setSidebarOpen(false)}
       />
       <aside
-        aria-label="Coach's Field Notes"
+        aria-label="Sessions and Field Notes"
         className={`fixed bottom-0 right-0 top-0 z-50 w-[90%] max-w-[360px] border-l border-black/10 shadow-2xl transition-transform duration-250 lg:hidden ${
-          notesOpen ? 'translate-x-0' : 'translate-x-full'
+          sidebarOpen ? 'translate-x-0' : 'translate-x-full'
         }`}
       >
-        {renderFieldNotesContent()}
+        {renderSidebarContent()}
       </aside>
     </div>
   );

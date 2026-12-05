@@ -4,6 +4,7 @@ import type {
   AppSettings,
   AthleteProfile,
   CoachChatMessage,
+  CoachChatSession,
   CoachMemory,
   CoachMemoryCategory,
   DataSourceMode,
@@ -139,17 +140,45 @@ export const api = {
 
   getSchedulerStatus: () => apiRequest<SchedulerStatus>('/api/scheduler/status'),
 
-  getCoachChat: () =>
-    apiRequest<{ messages: CoachChatMessage[]; memories: CoachMemory[]; races: RaceEvent[] }>(
-      '/api/coach/chat'
+  getCoachChat: (sessionId?: string) =>
+    apiRequest<{
+      sessions: CoachChatSession[];
+      activeSessionId: string | null;
+      messages: CoachChatMessage[];
+      memories: CoachMemory[];
+      races: RaceEvent[];
+    }>(`/api/coach/chat${sessionId ? `?sessionId=${encodeURIComponent(sessionId)}` : ''}`),
+
+  createCoachSession: (title?: string) =>
+    apiRequest<{ session: CoachChatSession; sessions: CoachChatSession[] }>('/api/coach/sessions', {
+      method: 'POST',
+      body: JSON.stringify(title ? { title } : {}),
+    }),
+
+  renameCoachSession: (id: string, title: string) =>
+    apiRequest<{ session: CoachChatSession; sessions: CoachChatSession[] }>(
+      `/api/coach/sessions/${encodeURIComponent(id)}`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify({ title }),
+      }
+    ),
+
+  deleteCoachSession: (id: string) =>
+    apiRequest<{ ok: boolean; sessions: CoachChatSession[] }>(
+      `/api/coach/sessions/${encodeURIComponent(id)}`,
+      { method: 'DELETE' }
     ),
 
   sendCoachMessage: (payload: {
     message: string;
+    sessionId?: string;
     reportId?: string;
     allowDemoFallback?: boolean;
   }) =>
     apiRequest<{
+      session: CoachChatSession;
+      sessions: CoachChatSession[];
       userMessage: CoachChatMessage;
       assistantMessage: CoachChatMessage;
       updatedReport: WeeklyReportRecord | null;
@@ -160,8 +189,11 @@ export const api = {
       body: JSON.stringify(payload),
     }),
 
-  clearCoachChat: () =>
-    apiRequest<{ ok: boolean }>('/api/coach/chat', { method: 'DELETE' }),
+  clearCoachChat: (sessionId?: string) =>
+    apiRequest<{ ok: boolean; sessions: CoachChatSession[] }>(
+      `/api/coach/chat${sessionId ? `?sessionId=${encodeURIComponent(sessionId)}` : ''}`,
+      { method: 'DELETE' }
+    ),
 
   getCoachMemories: () => apiRequest<{ memories: CoachMemory[] }>('/api/coach/memories'),
 

@@ -1,4 +1,5 @@
 import { DatabaseSync } from 'node:sqlite';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import type {
@@ -6,6 +7,7 @@ import type {
   AppSettings,
   AthleteProfile,
   CoachChatMessage,
+  CoachChatSession,
   CoachMemory,
   CoachMemoryCategory,
   DataSourceMode,
@@ -95,8 +97,16 @@ db.exec(`
     updated_at TEXT NOT NULL
   );
 
+  CREATE TABLE IF NOT EXISTS coach_chat_sessions (
+    id TEXT PRIMARY KEY,
+    title TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+
   CREATE TABLE IF NOT EXISTS coach_chat_messages (
     id TEXT PRIMARY KEY,
+    session_id TEXT,
     role TEXT NOT NULL,
     content TEXT NOT NULL,
     created_at TEXT NOT NULL,
@@ -106,6 +116,53 @@ db.exec(`
     actions_json TEXT
   );
 `);
+
+// Migrate existing coach_chat_messages table to support sessions cleanly
+function migrateCoachChatSessions(): void {
+  const columns = db
+    .prepare('PRAGMA table_info(coach_chat_messages)')
+    .all() as unknown as Array<{ name: string }>;
+  if (!columns.some((c) => c.name === 'session_id')) {
+    db.exec('ALTER TABLE coach_chat_messages ADD COLUMN session_id TEXT;');
+  }
+  db.exec(
+    'CREATE INDEX IF NOT EXISTS idx_coach_chat_messages_session ON coach_chat_messages (session_id, created_at);'
+  );
+
+  const orphanSummary = db
+    .prepare(
+      `SELECT COUNT(*) AS cnt, MIN(created_at) AS first_at, MAX(created_at) AS last_at
+       FROM coach_chat_messages
+       WHERE session_id IS NULL`
+    )
+    .get() as unknown as { cnt: number; first_at: string | null; last_at: string | null };
+
+  if (orphanSummary && orphanSummary.cnt > 0) {
+    const firstUser = db
+      .prepare(
+        `SELECT content FROM coach_chat_messages
+         WHERE session_id IS NULL AND role = 'user'
+         ORDER BY created_at ASC LIMIT 1`
+      )
+      .get() as unknown as { content: string } | undefined;
+
+    const nowIso = new Date().toISOString();
+    const sessionId = crypto.randomUUID();
+    const rawTitle = firstUser?.content?.replace(/\s+/g, ' ').trim() || 'Previous Chat';
+    const title = rawTitle.length > 52 ? `${rawTitle.slice(0, 49).trimEnd()}...` : rawTitle;
+
+    db.prepare(
+      `INSERT INTO coach_chat_sessions (id, title, created_at, updated_at)
+       VALUES (?, ?, ?, ?)`
+    ).run(sessionId, title, orphanSummary.first_at || nowIso, orphanSummary.last_at || nowIso);
+
+    db.prepare('UPDATE coach_chat_messages SET session_id = ? WHERE session_id IS NULL').run(
+      sessionId
+    );
+  }
+}
+
+migrateCoachChatSessions();
 
 export interface StravaTokenRecord {
   accessToken: string;
@@ -646,9 +703,111 @@ export function deleteCoachMemory(id: string): boolean {
   return res.changes > 0;
 }
 
-// Coach Chat Messages
+// Coach Chat Sessions & Messages
+interface CoachChatSessionRow {
+  id: string;
+  title: string;
+  created_at: string;
+  updated_at: string;
+  message_count: number;
+  last_message: string | null;
+}
+
+function rowToCoachChatSession(row: CoachChatSessionRow): CoachChatSession {
+  const cleanedPreview = row.last_message?.replace(/\s+/g, ' ').trim();
+  return {
+    id: row.id,
+    title: row.title,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+    messageCount: Number(row.message_count) || 0,
+    lastMessagePreview: cleanedPreview
+      ? cleanedPreview.length > 90
+        ? `${cleanedPreview.slice(0, 87).trimEnd()}...`
+        : cleanedPreview
+      : undefined,
+  };
+}
+
+export function listCoachChatSessions(): CoachChatSession[] {
+  const rows = db
+    .prepare(
+      `SELECT
+         s.id,
+         s.title,
+         s.created_at,
+         s.updated_at,
+         (SELECT COUNT(*) FROM coach_chat_messages m WHERE m.session_id = s.id) AS message_count,
+         (SELECT m.content FROM coach_chat_messages m WHERE m.session_id = s.id ORDER BY m.created_at DESC LIMIT 1) AS last_message
+       FROM coach_chat_sessions s
+       ORDER BY s.updated_at DESC, s.created_at DESC`
+    )
+    .all() as unknown as CoachChatSessionRow[];
+  return rows.map(rowToCoachChatSession);
+}
+
+export function getCoachChatSessionById(id: string): CoachChatSession | null {
+  const row = db
+    .prepare(
+      `SELECT
+         s.id,
+         s.title,
+         s.created_at,
+         s.updated_at,
+         (SELECT COUNT(*) FROM coach_chat_messages m WHERE m.session_id = s.id) AS message_count,
+         (SELECT m.content FROM coach_chat_messages m WHERE m.session_id = s.id ORDER BY m.created_at DESC LIMIT 1) AS last_message
+       FROM coach_chat_sessions s
+       WHERE s.id = ?`
+    )
+    .get(id) as unknown as CoachChatSessionRow | undefined;
+  return row ? rowToCoachChatSession(row) : null;
+}
+
+export function createCoachChatSession(title = 'New Chat'): CoachChatSession {
+  const nowIso = new Date().toISOString();
+  const id = crypto.randomUUID();
+  const cleanTitle = title.replace(/\s+/g, ' ').trim() || 'New Chat';
+  db.prepare(
+    `INSERT INTO coach_chat_sessions (id, title, created_at, updated_at)
+     VALUES (?, ?, ?, ?)`
+  ).run(id, cleanTitle, nowIso, nowIso);
+  return {
+    id,
+    title: cleanTitle,
+    createdAt: nowIso,
+    updatedAt: nowIso,
+    messageCount: 0,
+  };
+}
+
+export function updateCoachChatSession(
+  id: string,
+  patch: { title?: string; updatedAt?: string }
+): CoachChatSession | null {
+  const existing = getCoachChatSessionById(id);
+  if (!existing) return null;
+  const nextTitle =
+    patch.title !== undefined
+      ? patch.title.replace(/\s+/g, ' ').trim() || existing.title
+      : existing.title;
+  const nextUpdatedAt = patch.updatedAt ?? new Date().toISOString();
+  db.prepare('UPDATE coach_chat_sessions SET title = ?, updated_at = ? WHERE id = ?').run(
+    nextTitle,
+    nextUpdatedAt,
+    id
+  );
+  return getCoachChatSessionById(id);
+}
+
+export function deleteCoachChatSession(id: string): boolean {
+  db.prepare('DELETE FROM coach_chat_messages WHERE session_id = ?').run(id);
+  const res = db.prepare('DELETE FROM coach_chat_sessions WHERE id = ?').run(id);
+  return res.changes > 0;
+}
+
 interface CoachChatMessageRow {
   id: string;
+  session_id: string | null;
   role: 'user' | 'assistant';
   content: string;
   created_at: string;
@@ -669,6 +828,7 @@ function rowToCoachChatMessage(row: CoachChatMessageRow): CoachChatMessage {
   }
   return {
     id: row.id,
+    sessionId: row.session_id ?? undefined,
     role: row.role,
     content: row.content,
     createdAt: row.created_at,
@@ -679,24 +839,25 @@ function rowToCoachChatMessage(row: CoachChatMessageRow): CoachChatMessage {
   };
 }
 
-export function listCoachChatMessages(limit = 60): CoachChatMessage[] {
+export function listCoachChatMessages(sessionId: string): CoachChatMessage[] {
   const rows = db
     .prepare(
-      `SELECT * FROM (
-         SELECT * FROM coach_chat_messages ORDER BY created_at DESC LIMIT ?
-       ) ORDER BY created_at ASC`
+      `SELECT * FROM coach_chat_messages
+       WHERE session_id = ?
+       ORDER BY created_at ASC`
     )
-    .all(limit) as unknown as CoachChatMessageRow[];
+    .all(sessionId) as unknown as CoachChatMessageRow[];
   return rows.map(rowToCoachChatMessage);
 }
 
 export function appendCoachChatMessage(message: CoachChatMessage): CoachChatMessage {
   db.prepare(
     `INSERT INTO coach_chat_messages (
-      id, role, content, created_at, model_used, generator_mode, report_id, actions_json
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+      id, session_id, role, content, created_at, model_used, generator_mode, report_id, actions_json
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
   ).run(
     message.id,
+    message.sessionId ?? null,
     message.role,
     message.content,
     message.createdAt,
@@ -705,9 +866,24 @@ export function appendCoachChatMessage(message: CoachChatMessage): CoachChatMess
     message.reportId ?? null,
     message.actions ? JSON.stringify(message.actions) : null
   );
+  if (message.sessionId) {
+    db.prepare('UPDATE coach_chat_sessions SET updated_at = ? WHERE id = ?').run(
+      message.createdAt,
+      message.sessionId
+    );
+  }
   return message;
 }
 
-export function clearCoachChatMessages(): void {
+export function clearCoachChatMessages(sessionId?: string): void {
+  if (sessionId) {
+    db.prepare('DELETE FROM coach_chat_messages WHERE session_id = ?').run(sessionId);
+    db.prepare('UPDATE coach_chat_sessions SET updated_at = ? WHERE id = ?').run(
+      new Date().toISOString(),
+      sessionId
+    );
+    return;
+  }
   db.prepare('DELETE FROM coach_chat_messages').run();
+  db.prepare('DELETE FROM coach_chat_sessions').run();
 }
