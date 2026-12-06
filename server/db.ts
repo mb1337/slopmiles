@@ -636,7 +636,8 @@ export function updateWorkoutCompletion(
 
     if (patch.strengthCompleted !== undefined) {
       if (next.workoutType === 'strength') {
-        next.strengthCompleted = patch.strengthCompleted;
+        // Dedicated strength days use `completed` as the single source of truth.
+        delete next.strengthCompleted;
         if (patch.completed === undefined) {
           next.completed = patch.strengthCompleted;
           if (patch.strengthCompleted) {
@@ -648,6 +649,8 @@ export function updateWorkoutCompletion(
       } else {
         next.strengthCompleted = patch.strengthCompleted;
       }
+    } else if (next.workoutType === 'strength') {
+      delete next.strengthCompleted;
     }
 
     if (patch.athleteNotes !== undefined) {

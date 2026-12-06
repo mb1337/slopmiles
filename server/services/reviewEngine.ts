@@ -78,6 +78,8 @@ export function syncMatchedRunsToReports(options?: {
     if (!live || live.source !== dataSource) return [];
     runs = live.runs;
   }
+  // Intentional: when no runs are in the sync window, skip matching so older matched
+  // runs outside the lookback window (indistinguishable from deleted runs) are preserved.
   if (runs.length === 0) return [];
 
   const timezone = options?.timezone ?? getScheduleConfig().timezone;

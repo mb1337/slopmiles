@@ -81,7 +81,8 @@ export interface StravaRun {
   id: string;
   name: string;
   sportType: string;
-  startDate: string; // ISO string
+  startDate: string; // ISO string (UTC)
+  startDateLocal?: string; // Local wall-clock ISO string from Strava (date where run occurred)
   distanceMeters: number;
   movingTimeSeconds: number;
   elapsedTimeSeconds: number;

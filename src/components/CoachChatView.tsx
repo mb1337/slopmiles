@@ -1088,9 +1088,7 @@ export function CoachChatView({
                     const isAdjusted = recentlyAdjustedDates.has(workout.date);
                     const isOpen = expandedWorkoutId === workout.id;
                     const hasAddon = hasSeparateStrengthAddon(workout);
-                    const strengthAddon = hasAddon
-                      ? normalizeStrengthAddon(workout.strengthAddon)
-                      : '';
+                    const strengthAddon = normalizeStrengthAddon(workout.strengthAddon);
                     const fullyDone = isWorkoutFullyComplete(workout);
 
                     return (
@@ -1221,7 +1219,7 @@ export function CoachChatView({
                             {strengthAddon && (
                               <div
                                 className={`rounded-lg p-2 ${
-                                  workout.strengthCompleted
+                                  hasAddon && workout.strengthCompleted
                                     ? 'bg-emerald-50 text-emerald-950'
                                     : 'bg-violet-50 text-violet-950'
                                 }`}
@@ -1231,29 +1229,31 @@ export function CoachChatView({
                                     <Dumbbell className="h-3 w-3 shrink-0" />
                                     Strength
                                   </span>
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      onToggleStrength(
-                                        report.id,
-                                        workout.id,
-                                        !workout.strengthCompleted
-                                      )
-                                    }
-                                    className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[10px] font-bold transition ${
-                                      workout.strengthCompleted
-                                        ? 'bg-emerald-600 text-white'
-                                        : 'bg-violet-600 text-white hover:bg-violet-700'
-                                    }`}
-                                  >
-                                    <Check className="h-2.5 w-2.5 stroke-[3]" />
-                                    {workout.strengthCompleted ? 'Done' : 'Mark Complete'}
-                                  </button>
+                                  {hasAddon && (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        onToggleStrength(
+                                          report.id,
+                                          workout.id,
+                                          !workout.strengthCompleted
+                                        )
+                                      }
+                                      className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[10px] font-bold transition ${
+                                        workout.strengthCompleted
+                                          ? 'bg-emerald-600 text-white'
+                                          : 'bg-violet-600 text-white hover:bg-violet-700'
+                                      }`}
+                                    >
+                                      <Check className="h-2.5 w-2.5 stroke-[3]" />
+                                      {workout.strengthCompleted ? 'Done' : 'Mark Complete'}
+                                    </button>
+                                  )}
                                 </div>
                                 <MarkdownContent
                                   content={strengthAddon}
                                   className={`mt-1 min-w-0 flex-1 ${
-                                    workout.strengthCompleted ? 'opacity-70' : ''
+                                    hasAddon && workout.strengthCompleted ? 'opacity-70' : ''
                                   }`}
                                 />
                               </div>

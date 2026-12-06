@@ -1155,7 +1155,7 @@ export async function applyCoachChatProposal(
           nextWorkout.completed = false;
         }
       }
-      if (nextType !== 'strength' && !nextStrengthAddon) {
+      if (nextType === 'strength' || !nextStrengthAddon) {
         delete nextWorkout.strengthCompleted;
       }
 

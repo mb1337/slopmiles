@@ -566,7 +566,6 @@ app.delete('/api/races/:id', (req, res) => {
 
 // Reports & Coaching Plans
 app.get('/api/reports', (_req, res) => {
-  syncMatchedRunsToReports();
   res.json({ reports: listWeeklyReports(30) });
 });
 

@@ -5,17 +5,10 @@ import {
   type StravaTokenRecord,
 } from '../db.js';
 import type { RunSplit, StravaRun } from '../../shared/types.js';
+import { isRunningSportType } from '../../shared/workoutUtils.js';
 
 const STRAVA_API_BASE = 'https://www.strava.com/api/v3';
 const STRAVA_OAUTH_BASE = 'https://www.strava.com/oauth';
-
-const RUNNING_SPORT_TYPES = new Set([
-  'Run',
-  'TrailRun',
-  'VirtualRun',
-  'TrackRun',
-  'Treadmill',
-]);
 
 export function buildStravaAuthUrl(redirectUri: string, state = 'slopmiles'): string {
   const { clientId } = getEffectiveStravaClient();
@@ -201,6 +194,7 @@ export function normalizeStravaActivity(raw: RawStravaActivity): StravaRun {
     name: raw.name || 'Untitled Run',
     sportType: raw.sport_type || raw.type || 'Run',
     startDate: raw.start_date || raw.start_date_local || new Date().toISOString(),
+    ...(raw.start_date_local ? { startDateLocal: raw.start_date_local } : {}),
     distanceMeters: Number(raw.distance ?? 0),
     movingTimeSeconds: Number(raw.moving_time ?? 0),
     elapsedTimeSeconds: Number(raw.elapsed_time ?? raw.moving_time ?? 0),
@@ -250,10 +244,7 @@ export async function fetchStravaRunsViaApi(
 
   const activities = (await res.json()) as RawStravaActivity[];
   const runs = activities
-    .filter((a) => {
-      const sport = a.sport_type || a.type || '';
-      return RUNNING_SPORT_TYPES.has(sport) || sport.toLowerCase().includes('run');
-    })
+    .filter((a) => isRunningSportType(a.sport_type || a.type))
     .sort(
       (a, b) =>
         new Date(b.start_date || b.start_date_local || 0).getTime() -

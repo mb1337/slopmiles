@@ -1931,6 +1931,8 @@ Units: ${params.athlete.units} (use ${params.athlete.units} in text/paces; keep 
 
       const normalizedStrengthAddon = normalizeStrengthAddon(mdSections.strengthAddon) ?? '';
       const preserveRunMatch = isRunWorkoutType(workoutType);
+      const resetSyncedCompletion =
+        !preserveRunMatch && existingWorkout?.completionSource === 'synced_run';
 
       return {
         id: existingWorkout?.id ?? crypto.randomUUID(),
@@ -1947,8 +1949,10 @@ Units: ${params.athlete.units} (use ${params.athlete.units} in text/paces; keep 
         cooldown: mdSections.cooldown,
         strengthAddon: normalizedStrengthAddon,
         rationale: (entry.rationale ?? '').trim(),
-        completed: existingWorkout?.completed ?? false,
-        ...(existingWorkout?.completionSource && (preserveRunMatch || existingWorkout.completionSource === 'manual')
+        completed: resetSyncedCompletion ? false : (existingWorkout?.completed ?? false),
+        ...(!resetSyncedCompletion &&
+        existingWorkout?.completionSource &&
+        (preserveRunMatch || existingWorkout.completionSource === 'manual')
           ? { completionSource: existingWorkout.completionSource }
           : {}),
         ...(preserveRunMatch && existingWorkout?.matchedRun
@@ -1957,10 +1961,10 @@ Units: ${params.athlete.units} (use ${params.athlete.units} in text/paces; keep 
         ...(existingWorkout?.dismissedMatchedRunIds?.length
           ? { dismissedMatchedRunIds: existingWorkout.dismissedMatchedRunIds }
           : {}),
-        ...(workoutType === 'strength' || normalizedStrengthAddon
-          ? existingWorkout?.strengthCompleted !== undefined
-            ? { strengthCompleted: existingWorkout.strengthCompleted }
-            : {}
+        ...(workoutType !== 'strength' &&
+        normalizedStrengthAddon &&
+        existingWorkout?.strengthCompleted !== undefined
+          ? { strengthCompleted: existingWorkout.strengthCompleted }
           : {}),
         ...(existingWorkout?.athleteNotes !== undefined
           ? { athleteNotes: existingWorkout.athleteNotes }

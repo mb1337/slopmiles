@@ -116,7 +116,7 @@ function MatchedRunBanner({
             <span>{formatPace(matchedRun.averageSpeedMps, units)}</span>
           </>
         )}
-        {matchedRun.averageHeartrate && (
+        {typeof matchedRun.averageHeartrate === 'number' && matchedRun.averageHeartrate > 0 && (
           <>
             <span className="text-emerald-400">·</span>
             <span>{Math.round(matchedRun.averageHeartrate)} bpm</span>
@@ -131,11 +131,13 @@ function StrengthAddonCard({
   content,
   completed,
   onToggle,
+  showToggle = true,
   size = 'md',
 }: {
   content: string;
   completed: boolean;
-  onToggle: () => void;
+  onToggle?: () => void;
+  showToggle?: boolean;
   size?: 'sm' | 'md' | 'lg';
 }) {
   const containerPad =
@@ -148,7 +150,7 @@ function StrengthAddonCard({
   return (
     <div
       className={`${containerPad} leading-relaxed transition ${
-        completed
+        showToggle && completed
           ? 'bg-emerald-50/75 text-emerald-950 ring-1 ring-emerald-200/70'
           : 'bg-violet-50 text-violet-950'
       }`}
@@ -157,30 +159,32 @@ function StrengthAddonCard({
         <div
           className={`inline-flex items-center gap-1.5 font-bold uppercase tracking-wider ${
             size === 'lg' ? 'text-xs' : 'text-[11px]'
-          } ${completed ? 'text-emerald-800' : 'text-violet-800'}`}
+          } ${showToggle && completed ? 'text-emerald-800' : 'text-violet-800'}`}
         >
           <Dumbbell className="h-3.5 w-3.5" />
           <span>Strength &amp; Stability</span>
         </div>
-        <button
-          type="button"
-          onClick={onToggle}
-          className={`slop-btn inline-flex items-center gap-1.5 rounded-xl font-bold transition ${
-            size === 'lg' ? 'px-3 py-1.5 text-xs' : 'px-2.5 py-1 text-[11px]'
-          } ${
-            completed
-              ? 'bg-emerald-600 text-white'
-              : 'bg-violet-600 text-white hover:bg-violet-700'
-          }`}
-        >
-          <Check className="h-3 w-3 stroke-[3]" />
-          {completed ? 'Strength Completed' : 'Mark Complete'}
-        </button>
+        {showToggle && onToggle && (
+          <button
+            type="button"
+            onClick={onToggle}
+            className={`slop-btn inline-flex items-center gap-1.5 rounded-xl font-bold transition ${
+              size === 'lg' ? 'px-3 py-1.5 text-xs' : 'px-2.5 py-1 text-[11px]'
+            } ${
+              completed
+                ? 'bg-emerald-600 text-white'
+                : 'bg-violet-600 text-white hover:bg-violet-700'
+            }`}
+          >
+            <Check className="h-3 w-3 stroke-[3]" />
+            {completed ? 'Strength Completed' : 'Mark Complete'}
+          </button>
+        )}
       </div>
       <MarkdownContent
         content={content}
         className={`mt-1.5 leading-relaxed ${size === 'lg' ? 'text-sm' : ''} ${
-          completed ? 'opacity-70' : ''
+          showToggle && completed ? 'opacity-70' : ''
         }`}
       />
     </div>
@@ -422,10 +426,12 @@ export function DashboardView({
   const spotlightStyle = spotlightWorkout
     ? (WORKOUT_STYLES[spotlightWorkout.workoutType] ?? WORKOUT_STYLES.easy)
     : WORKOUT_STYLES.easy;
-  const spotlightStrength =
-    spotlightWorkout && hasSeparateStrengthAddon(spotlightWorkout)
-      ? normalizeStrengthAddon(spotlightWorkout.strengthAddon)
-      : null;
+  const spotlightStrength = spotlightWorkout
+    ? normalizeStrengthAddon(spotlightWorkout.strengthAddon)
+    : null;
+  const spotlightHasSeparateStrength = spotlightWorkout
+    ? hasSeparateStrengthAddon(spotlightWorkout)
+    : false;
   const spotlightIsToday = spotlightWorkout?.date === todayIso;
 
   const clampedSelectedIdx = Math.min(Math.max(0, selectedDayIndex), Math.max(0, plan.length - 1));
@@ -434,10 +440,12 @@ export function DashboardView({
   const selectedStyle = selectedWorkout
     ? (WORKOUT_STYLES[selectedWorkout.workoutType] ?? WORKOUT_STYLES.easy)
     : WORKOUT_STYLES.easy;
-  const selectedStrength =
-    selectedWorkout && hasSeparateStrengthAddon(selectedWorkout)
-      ? normalizeStrengthAddon(selectedWorkout.strengthAddon)
-      : null;
+  const selectedStrength = selectedWorkout
+    ? normalizeStrengthAddon(selectedWorkout.strengthAddon)
+    : null;
+  const selectedHasSeparateStrength = selectedWorkout
+    ? hasSeparateStrengthAddon(selectedWorkout)
+    : false;
 
   const stepSelectedDay = (delta: number) => {
     if (plan.length === 0) return;
@@ -599,7 +607,7 @@ export function DashboardView({
                     Synced Run
                   </span>
                 )}
-                {spotlightStrength && (
+                {spotlightHasSeparateStrength && (
                   <span
                     className={`inline-flex items-center gap-1 rounded-full px-3 py-1 text-xs font-bold ${
                       spotlightWorkout.strengthCompleted
@@ -736,6 +744,7 @@ export function DashboardView({
             <StrengthAddonCard
               content={spotlightStrength}
               completed={Boolean(spotlightWorkout.strengthCompleted)}
+              showToggle={spotlightHasSeparateStrength}
               onToggle={() =>
                 onToggleStrength(
                   report.id,
@@ -773,8 +782,11 @@ export function DashboardView({
               <h2 className="font-display text-lg font-bold text-[#1F1D1A] sm:text-xl">
                 This Week&apos;s Plan
               </h2>
-              <span className="font-mono-num rounded-full bg-black/[0.05] px-2.5 py-0.5 text-[11px] font-bold text-stone-600">
-                {completedCount}/{plan.length}
+              <span
+                title="Plan days completed (runs, rest, cross-train, and dedicated strength days)"
+                className="font-mono-num rounded-full bg-black/[0.05] px-2.5 py-0.5 text-[11px] font-bold text-stone-600"
+              >
+                {completedCount}/{plan.length} days
               </span>
               {strengthProgress.total > 0 && (
                 <span
@@ -1034,6 +1046,7 @@ export function DashboardView({
                       <StrengthAddonCard
                         content={selectedStrength}
                         completed={Boolean(selectedWorkout.strengthCompleted)}
+                        showToggle={selectedHasSeparateStrength}
                         onToggle={() =>
                           onToggleStrength(
                             report.id,
@@ -1407,6 +1420,7 @@ export function DashboardView({
                 <StrengthAddonCard
                   content={selectedStrength}
                   completed={Boolean(selectedWorkout.strengthCompleted)}
+                  showToggle={selectedHasSeparateStrength}
                   onToggle={() =>
                     onToggleStrength(
                       report.id,
