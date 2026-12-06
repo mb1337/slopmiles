@@ -107,7 +107,8 @@ db.exec(`
     id TEXT PRIMARY KEY,
     title TEXT NOT NULL,
     created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL
+    updated_at TEXT NOT NULL,
+    archived_at TEXT
   );
 
   CREATE TABLE IF NOT EXISTS coach_chat_messages (
@@ -152,8 +153,15 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_auth_sessions_expires ON auth_sessions (expires_at);
 `);
 
-// Migrate existing coach_chat_messages table to support sessions cleanly
+// Migrate existing coach_chat_sessions & coach_chat_messages tables cleanly
 function migrateCoachChatSessions(): void {
+  const sessionColumns = db
+    .prepare('PRAGMA table_info(coach_chat_sessions)')
+    .all() as unknown as Array<{ name: string }>;
+  if (!sessionColumns.some((c) => c.name === 'archived_at')) {
+    db.exec('ALTER TABLE coach_chat_sessions ADD COLUMN archived_at TEXT;');
+  }
+
   const columns = db
     .prepare('PRAGMA table_info(coach_chat_messages)')
     .all() as unknown as Array<{ name: string }>;
@@ -875,6 +883,7 @@ interface CoachChatSessionRow {
   title: string;
   created_at: string;
   updated_at: string;
+  archived_at: string | null;
   message_count: number;
   last_message: string | null;
 }
@@ -886,6 +895,7 @@ function rowToCoachChatSession(row: CoachChatSessionRow): CoachChatSession {
     title: row.title,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
+    archivedAt: row.archived_at ?? undefined,
     messageCount: Number(row.message_count) || 0,
     lastMessagePreview: cleanedPreview
       ? cleanedPreview.length > 90
@@ -903,6 +913,7 @@ export function listCoachChatSessions(): CoachChatSession[] {
          s.title,
          s.created_at,
          s.updated_at,
+         s.archived_at,
          (SELECT COUNT(*) FROM coach_chat_messages m WHERE m.session_id = s.id) AS message_count,
          (SELECT m.content FROM coach_chat_messages m WHERE m.session_id = s.id ORDER BY m.created_at DESC LIMIT 1) AS last_message
        FROM coach_chat_sessions s
@@ -920,6 +931,7 @@ export function getCoachChatSessionById(id: string): CoachChatSession | null {
          s.title,
          s.created_at,
          s.updated_at,
+         s.archived_at,
          (SELECT COUNT(*) FROM coach_chat_messages m WHERE m.session_id = s.id) AS message_count,
          (SELECT m.content FROM coach_chat_messages m WHERE m.session_id = s.id ORDER BY m.created_at DESC LIMIT 1) AS last_message
        FROM coach_chat_sessions s
@@ -948,7 +960,7 @@ export function createCoachChatSession(title = 'New Chat'): CoachChatSession {
 
 export function updateCoachChatSession(
   id: string,
-  patch: { title?: string; updatedAt?: string }
+  patch: { title?: string; updatedAt?: string; archivedAt?: string | null }
 ): CoachChatSession | null {
   const existing = getCoachChatSessionById(id);
   if (!existing) return null;
@@ -957,11 +969,11 @@ export function updateCoachChatSession(
       ? patch.title.replace(/\s+/g, ' ').trim() || existing.title
       : existing.title;
   const nextUpdatedAt = patch.updatedAt ?? new Date().toISOString();
-  db.prepare('UPDATE coach_chat_sessions SET title = ?, updated_at = ? WHERE id = ?').run(
-    nextTitle,
-    nextUpdatedAt,
-    id
-  );
+  const nextArchivedAt =
+    patch.archivedAt !== undefined ? patch.archivedAt : (existing.archivedAt ?? null);
+  db.prepare(
+    'UPDATE coach_chat_sessions SET title = ?, updated_at = ?, archived_at = ? WHERE id = ?'
+  ).run(nextTitle, nextUpdatedAt, nextArchivedAt, id);
   return getCoachChatSessionById(id);
 }
 
@@ -1033,10 +1045,9 @@ export function appendCoachChatMessage(message: CoachChatMessage): CoachChatMess
     message.actions ? JSON.stringify(message.actions) : null
   );
   if (message.sessionId) {
-    db.prepare('UPDATE coach_chat_sessions SET updated_at = ? WHERE id = ?').run(
-      message.createdAt,
-      message.sessionId
-    );
+    db.prepare(
+      'UPDATE coach_chat_sessions SET updated_at = ?, archived_at = NULL WHERE id = ?'
+    ).run(message.createdAt, message.sessionId);
   }
   return message;
 }

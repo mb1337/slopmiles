@@ -405,6 +405,7 @@ export interface CoachChatSession {
   title: string;
   createdAt: string;
   updatedAt: string;
+  archivedAt?: string;
   messageCount: number;
   lastMessagePreview?: string;
 }

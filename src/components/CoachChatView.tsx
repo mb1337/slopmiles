@@ -1,5 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
+  Archive,
+  ArchiveRestore,
   ArrowRight,
   Calendar,
   Check,
@@ -27,6 +29,7 @@ import type {
   RaceEvent,
   WeeklyReportRecord,
 } from '../../shared/types';
+import { CHAT_SESSION_INACTIVITY_MS, resolveDefaultChatSession } from '../../shared/chatSessions';
 import { computeEffectiveRunValues } from '../../shared/runCorrections';
 import { api } from '../lib/api';
 import {
@@ -123,6 +126,8 @@ export function CoachChatView({
   const [activeAccordion, setActiveAccordion] = useState<SidebarAccordionSection | null>(
     'sessions'
   );
+  const [sessionTab, setSessionTab] = useState<'active' | 'archived'>('active');
+  const [archivingSessionId, setArchivingSessionId] = useState<string | null>(null);
   const [deletingSessionId, setDeletingSessionId] = useState<string | null>(null);
   const [memoryFilter, setMemoryFilter] = useState<'all' | CoachMemoryCategory>('all');
   const [newMemoryText, setNewMemoryText] = useState('');
@@ -141,6 +146,11 @@ export function CoachChatView({
   const threadContainerRef = useRef<HTMLDivElement | null>(null);
   const hasInitialScrolledRef = useRef(false);
   const sessionRequestIdRef = useRef(0);
+  const sessionFocusTimeRef = useRef<number | null>(null);
+  const draftRef = useRef(draft);
+  draftRef.current = draft;
+  const sessionsRef = useRef(sessions);
+  sessionsRef.current = sessions;
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const modelMenuRef = useRef<HTMLDivElement | null>(null);
   const onRacesUpdatedRef = useRef(onRacesUpdated);
@@ -171,6 +181,7 @@ export function CoachChatView({
       .getCoachChat()
       .then((res) => {
         if (!active) return;
+        sessionFocusTimeRef.current = null;
         setSessions(res.sessions);
         setActiveSessionId(res.activeSessionId);
         setMessages(res.messages);
@@ -203,6 +214,68 @@ export function CoachChatView({
     el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
   }, [loading, loadingSession, messages.length, pendingUserText, sending]);
 
+  const activeSessions = useMemo(
+    () => sessions.filter((s) => !s.archivedAt),
+    [sessions]
+  );
+
+  const archivedSessions = useMemo(
+    () => sessions.filter((s) => Boolean(s.archivedAt)),
+    [sessions]
+  );
+
+  const visibleSessions = sessionTab === 'archived' ? archivedSessions : activeSessions;
+
+  const activeSession = useMemo(
+    () => (activeSessionId ? sessions.find((s) => s.id === activeSessionId) ?? null : null),
+    [sessions, activeSessionId]
+  );
+
+  useEffect(() => {
+    if (sessionTab === 'archived' && archivedSessions.length === 0) {
+      setSessionTab('active');
+    }
+  }, [sessionTab, archivedSessions.length]);
+
+  useEffect(() => {
+    if (!activeSessionId || loading || loadingSession || sending || decidingMessageId) return;
+
+    const checkInactivity = () => {
+      if (draftRef.current.trim().length > 0) return;
+      const currentSession = sessionsRef.current.find((s) => s.id === activeSessionId);
+      if (!currentSession) return;
+      const updatedMs = new Date(currentSession.updatedAt).getTime();
+      const lastActivityMs = Math.max(
+        Number.isFinite(updatedMs) ? updatedMs : 0,
+        sessionFocusTimeRef.current ?? 0
+      );
+      if (Date.now() - lastActivityMs >= CHAT_SESSION_INACTIVITY_MS) {
+        sessionRequestIdRef.current += 1;
+        sessionFocusTimeRef.current = null;
+        setActiveSessionId(null);
+        setMessages([]);
+        setRecentlyAdjustedDates(new Set());
+        hasInitialScrolledRef.current = false;
+      }
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        checkInactivity();
+      }
+    };
+
+    const intervalId = window.setInterval(checkInactivity, 60_000);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    window.addEventListener('focus', checkInactivity);
+
+    return () => {
+      window.clearInterval(intervalId);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('focus', checkInactivity);
+    };
+  }, [activeSessionId, loading, loadingSession, sending, decidingMessageId]);
+
   const adjustableWorkouts = useMemo(() => {
     if (!report) return [];
     return report.analysis.plan.filter((w) => !w.completed && w.date >= todayIso);
@@ -229,6 +302,7 @@ export function CoachChatView({
         reportId: report?.id,
         allowDemoFallback: true,
       });
+      sessionFocusTimeRef.current = null;
       setActiveSessionId(res.session.id);
       setSessions(res.sessions);
       setMessages((prev) => [...prev, res.userMessage, res.assistantMessage]);
@@ -256,8 +330,10 @@ export function CoachChatView({
   const handleStartNewSession = () => {
     if (sending) return;
     sessionRequestIdRef.current += 1;
+    sessionFocusTimeRef.current = null;
     setError(null);
     setLoadingSession(false);
+    setSessionTab('active');
     setActiveSessionId(null);
     setMessages([]);
     setRecentlyAdjustedDates(new Set());
@@ -274,6 +350,7 @@ export function CoachChatView({
       return;
     }
     const requestId = ++sessionRequestIdRef.current;
+    sessionFocusTimeRef.current = Date.now();
     setError(null);
     setLoadingSession(true);
     setActiveSessionId(sessionId);
@@ -299,8 +376,32 @@ export function CoachChatView({
     }
   };
 
+  const handleArchiveSession = async (sessionId: string, archived: boolean) => {
+    if (sending || archivingSessionId || deletingSessionId) return;
+    const requestId = ++sessionRequestIdRef.current;
+    setError(null);
+    setArchivingSessionId(sessionId);
+    try {
+      const res = await api.updateCoachSession(sessionId, { archived });
+      if (requestId !== sessionRequestIdRef.current) return;
+      setSessions(res.sessions);
+      if (archived && activeSessionId === sessionId) {
+        sessionFocusTimeRef.current = null;
+        setActiveSessionId(null);
+        setMessages([]);
+        setRecentlyAdjustedDates(new Set());
+        hasInitialScrolledRef.current = false;
+      }
+    } catch (err) {
+      if (requestId !== sessionRequestIdRef.current) return;
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setArchivingSessionId(null);
+    }
+  };
+
   const handleDeleteSession = async (sessionId: string) => {
-    if (sending || deletingSessionId) return;
+    if (sending || deletingSessionId || archivingSessionId) return;
     const requestId = ++sessionRequestIdRef.current;
     setError(null);
     setDeletingSessionId(sessionId);
@@ -309,7 +410,8 @@ export function CoachChatView({
       if (requestId !== sessionRequestIdRef.current) return;
       setSessions(res.sessions);
       if (activeSessionId === sessionId) {
-        const nextSession = res.sessions[0] ?? null;
+        sessionFocusTimeRef.current = null;
+        const nextSession = resolveDefaultChatSession(res.sessions);
         if (nextSession) {
           hasInitialScrolledRef.current = false;
           const loaded = await api.getCoachChat(nextSession.id);
@@ -349,6 +451,7 @@ export function CoachChatView({
     setDecidingMessageId(messageId);
     try {
       const res = await api.applyCoachProposal(messageId);
+      sessionFocusTimeRef.current = Date.now();
       setMessages((prev) => prev.map((m) => (m.id === messageId ? res.message : m)));
       if (Array.isArray(res.races)) {
         onRacesUpdated(res.races);
@@ -386,6 +489,7 @@ export function CoachChatView({
     setDecidingMessageId(messageId);
     try {
       const res = await api.discardCoachProposal(messageId);
+      sessionFocusTimeRef.current = Date.now();
       setMessages((prev) => prev.map((m) => (m.id === messageId ? res.message : m)));
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -541,7 +645,7 @@ export function CoachChatView({
               <MessageSquare className="h-3.5 w-3.5 shrink-0 text-slop-accent" />
               <span className="truncate">Sessions</span>
               <span className="font-mono-num rounded-full bg-black/[0.06] px-1.5 py-0.5 text-[10px] font-bold text-stone-600">
-                {sessions.length}
+                {activeSessions.length}
               </span>
             </button>
 
@@ -558,7 +662,35 @@ export function CoachChatView({
 
           {sessionsExpanded && (
             <div className="min-h-0 flex-1 space-y-2 overflow-y-auto px-4 py-3">
-              {activeSessionId === null && (
+              {archivedSessions.length > 0 && (
+                <div className="flex items-center gap-1 pb-0.5">
+                  <button
+                    type="button"
+                    onClick={() => setSessionTab('active')}
+                    className={`shrink-0 rounded-full px-2.5 py-1 text-[11px] font-bold transition ${
+                      sessionTab === 'active'
+                        ? 'bg-[#1F1D1A] text-white'
+                        : 'bg-white text-stone-600 hover:bg-black/[0.05]'
+                    }`}
+                  >
+                    Active ({activeSessions.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSessionTab('archived')}
+                    className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-bold transition ${
+                      sessionTab === 'archived'
+                        ? 'bg-[#1F1D1A] text-white'
+                        : 'bg-white text-stone-600 hover:bg-black/[0.05]'
+                    }`}
+                  >
+                    <Archive className="h-3 w-3" />
+                    Archived ({archivedSessions.length})
+                  </button>
+                </div>
+              )}
+
+              {sessionTab === 'active' && activeSessionId === null && (
                 <div className="rounded-2xl bg-white p-3 text-xs ring-1 ring-slop-accent shadow-2xs">
                   <div className="flex items-center justify-between gap-2">
                     <span className="font-bold text-[#1F1D1A]">New Session</span>
@@ -572,14 +704,20 @@ export function CoachChatView({
                 </div>
               )}
 
-              {sessions.length === 0 ? (
+              {visibleSessions.length === 0 ? (
                 <div className="rounded-2xl border border-dashed border-black/15 bg-white/60 p-5 text-center text-xs text-stone-500">
-                  No past sessions yet.
+                  {sessionTab === 'archived'
+                    ? 'No archived sessions.'
+                    : archivedSessions.length > 0
+                      ? 'No active sessions. Check Archived for older chats.'
+                      : 'No past sessions yet.'}
                 </div>
               ) : (
-                sessions.map((sess) => {
+                visibleSessions.map((sess) => {
                   const isActive = sess.id === activeSessionId;
-                  const isDeleting = deletingSessionId === sess.id;
+                  const isArchived = Boolean(sess.archivedAt);
+                  const isBusy =
+                    deletingSessionId === sess.id || archivingSessionId === sess.id;
                   return (
                     <div
                       key={sess.id}
@@ -592,7 +730,7 @@ export function CoachChatView({
                       <button
                         type="button"
                         onClick={() => void handleSelectSession(sess.id)}
-                        disabled={sending || isDeleting}
+                        disabled={sending || isBusy}
                         className="min-w-0 flex-1 text-left"
                       >
                         <div className="flex items-center gap-1.5">
@@ -614,16 +752,45 @@ export function CoachChatView({
                         </div>
                       </button>
 
-                      <button
-                        type="button"
-                        onClick={() => void handleDeleteSession(sess.id)}
-                        disabled={sending || isDeleting}
-                        aria-label={`Delete session ${sess.title}`}
-                        title="Delete session"
-                        className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-stone-400 transition hover:bg-rose-50 hover:text-rose-700 disabled:opacity-40"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
+                      <div className="flex shrink-0 items-center gap-0.5">
+                        <button
+                          type="button"
+                          onClick={() => void handleArchiveSession(sess.id, !isArchived)}
+                          disabled={
+                            sending || Boolean(archivingSessionId) || Boolean(deletingSessionId)
+                          }
+                          aria-label={
+                            isArchived
+                              ? `Unarchive session ${sess.title}`
+                              : `Archive session ${sess.title}`
+                          }
+                          title={isArchived ? 'Unarchive session' : 'Archive session'}
+                          className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-stone-400 transition disabled:opacity-40 ${
+                            isArchived
+                              ? 'hover:bg-emerald-50 hover:text-emerald-700'
+                              : 'hover:bg-amber-50 hover:text-amber-700'
+                          }`}
+                        >
+                          {isArchived ? (
+                            <ArchiveRestore className="h-3.5 w-3.5" />
+                          ) : (
+                            <Archive className="h-3.5 w-3.5" />
+                          )}
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => void handleDeleteSession(sess.id)}
+                          disabled={
+                            sending || Boolean(deletingSessionId) || Boolean(archivingSessionId)
+                          }
+                          aria-label={`Delete session ${sess.title}`}
+                          title="Delete session"
+                          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-stone-400 transition hover:bg-rose-50 hover:text-rose-700 disabled:opacity-40"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
                     </div>
                   );
                 })
@@ -1107,6 +1274,19 @@ export function CoachChatView({
           </div>
 
           <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+            {activeSession && !activeSession.archivedAt && (
+              <button
+                type="button"
+                onClick={() => void handleArchiveSession(activeSession.id, true)}
+                disabled={sending || Boolean(archivingSessionId) || Boolean(deletingSessionId)}
+                aria-label="Archive current session"
+                title="Archive session"
+                className="slop-btn inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-black/[0.08] bg-[#FAF7F0] text-stone-600 transition hover:bg-[#F1ECE2] hover:text-[#1F1D1A] disabled:opacity-45"
+              >
+                <Archive className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
+              </button>
+            )}
+
             <button
               type="button"
               onClick={handleStartNewSession}
@@ -1137,6 +1317,25 @@ export function CoachChatView({
             </button>
           </div>
         </div>
+
+        {/* Archived session banner */}
+        {activeSession?.archivedAt && (
+          <div className="flex shrink-0 items-center justify-between gap-3 border-b border-black/[0.06] bg-[#FAF7F0] px-4 py-2 text-xs text-stone-600 sm:px-6">
+            <span className="inline-flex min-w-0 items-center gap-1.5 font-medium">
+              <Archive className="h-3.5 w-3.5 shrink-0 text-stone-400" />
+              <span className="truncate">Archived session · Send a message to restore it.</span>
+            </span>
+            <button
+              type="button"
+              onClick={() => void handleArchiveSession(activeSession.id, false)}
+              disabled={sending || Boolean(archivingSessionId)}
+              className="slop-btn inline-flex shrink-0 items-center gap-1 rounded-lg bg-white px-2.5 py-1 text-[11px] font-bold text-[#1F1D1A] shadow-2xs ring-1 ring-black/[0.08] transition hover:bg-stone-50 disabled:opacity-45"
+            >
+              <ArchiveRestore className="h-3 w-3 text-slop-accent" />
+              Unarchive
+            </button>
+          </div>
+        )}
 
         {/* Error notice */}
         {error && (

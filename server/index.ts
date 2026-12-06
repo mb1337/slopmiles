@@ -57,6 +57,7 @@ import {
   updateCoachChatSession,
   updateWorkoutCompletion,
 } from './db.js';
+import { resolveDefaultChatSession } from '../shared/chatSessions.js';
 import { normalizeStrengthAddon } from '../shared/workoutUtils.js';
 import { listAgyModels } from './services/agyCli.js';
 import {
@@ -688,7 +689,8 @@ app.get('/api/coach/chat', (req, res) => {
       ? req.query.sessionId.trim()
       : null;
   const activeSession =
-    (requestedId ? sessions.find((s) => s.id === requestedId) : null) ?? sessions[0] ?? null;
+    (requestedId ? sessions.find((s) => s.id === requestedId) : null) ??
+    resolveDefaultChatSession(sessions);
 
   res.json({
     sessions,
@@ -711,12 +713,32 @@ app.patch('/api/coach/sessions/:id', (req, res) => {
     res.status(404).json({ error: 'Chat session not found' });
     return;
   }
-  const title = typeof req.body?.title === 'string' ? req.body.title.trim() : '';
-  if (!title) {
-    res.status(400).json({ error: 'Session title is required.' });
+  const hasTitle = req.body?.title !== undefined;
+  const hasArchived = typeof req.body?.archived === 'boolean';
+  if (!hasTitle && !hasArchived) {
+    res.status(400).json({ error: 'Provide title or archived state to update.' });
     return;
   }
-  const session = updateCoachChatSession(existing.id, { title, updatedAt: existing.updatedAt });
+  let nextTitle: string | undefined;
+  if (hasTitle) {
+    const title = typeof req.body?.title === 'string' ? req.body.title.trim() : '';
+    if (!title) {
+      res.status(400).json({ error: 'Session title is required.' });
+      return;
+    }
+    nextTitle = title;
+  }
+  const nextArchivedAt = hasArchived
+    ? req.body.archived
+      ? (existing.archivedAt ?? new Date().toISOString())
+      : null
+    : undefined;
+
+  const session = updateCoachChatSession(existing.id, {
+    title: nextTitle,
+    archivedAt: nextArchivedAt,
+    updatedAt: existing.updatedAt,
+  });
   res.json({ session, sessions: listCoachChatSessions() });
 });
 

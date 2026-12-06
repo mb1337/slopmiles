@@ -209,6 +209,15 @@ export const api = {
       races: RaceEvent[];
     }>(`/api/coach/chat${sessionId ? `?sessionId=${encodeURIComponent(sessionId)}` : ''}`),
 
+  updateCoachSession: (id: string, payload: { title?: string; archived?: boolean }) =>
+    apiRequest<{ session: CoachChatSession; sessions: CoachChatSession[] }>(
+      `/api/coach/sessions/${encodeURIComponent(id)}`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify(payload),
+      }
+    ),
+
   deleteCoachSession: (id: string) =>
     apiRequest<{ ok: boolean; sessions: CoachChatSession[] }>(
       `/api/coach/sessions/${encodeURIComponent(id)}`,
