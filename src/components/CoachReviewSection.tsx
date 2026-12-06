@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { RefreshCw, Sparkles, Trash2 } from 'lucide-react';
+import { Check, Copy, RefreshCw, Sparkles, Trash2 } from 'lucide-react';
 import {
   Area,
   AreaChart,
@@ -10,17 +10,10 @@ import {
   YAxis,
 } from 'recharts';
 import type { AppSettings, WeeklyReportRecord } from '../../shared/types';
-import { getPlanTargetMinutes, type TrainingWeek } from '../../shared/trainingWeeks';
-import {
-  formatDateTime,
-  formatDistance,
-  formatElevation,
-  formatMinutes,
-  formatShortDate,
-  getReportSpanDays,
-  LOAD_STATUS_META,
-} from '../lib/format';
+import type { TrainingWeek } from '../../shared/trainingWeeks';
+import { formatDateTime, formatShortDate, getReportSpanDays } from '../lib/format';
 import { getThemePalette, useResolvedThemeMode } from '../lib/themes';
+import { MarkdownContent } from './MarkdownContent';
 
 interface CoachReviewSectionProps {
   selectedWeek: TrainingWeek;
@@ -31,48 +24,6 @@ interface CoachReviewSectionProps {
   onGenerateReview: () => void;
   onDeleteReport: (id: string) => void;
   onSelectWeek: (weekId: string) => void;
-}
-
-function ReadinessRing({
-  score,
-  accentColor,
-}: {
-  score: number;
-  accentColor: string;
-}) {
-  const radius = 26;
-  const circumference = 2 * Math.PI * radius;
-  const clamped = Math.max(0, Math.min(100, score));
-  const offset = circumference - (clamped / 100) * circumference;
-  const strokeColor =
-    clamped >= 80
-      ? '#10b981'
-      : clamped >= 65
-        ? accentColor
-        : clamped >= 45
-          ? '#f59e0b'
-          : '#f43f5e';
-
-  return (
-    <div className="relative flex h-16 w-16 shrink-0 items-center justify-center">
-      <svg className="h-16 w-16 -rotate-90" viewBox="0 0 64 64">
-        <circle cx="32" cy="32" r={radius} fill="none" stroke="var(--slop-track)" strokeWidth="6" />
-        <circle
-          cx="32"
-          cy="32"
-          r={radius}
-          fill="none"
-          stroke={strokeColor}
-          strokeWidth="6"
-          strokeLinecap="round"
-          strokeDasharray={circumference}
-          strokeDashoffset={offset}
-          className="transition-all duration-700"
-        />
-      </svg>
-      <span className="font-mono-num absolute text-lg font-bold text-slop-ink">{clamped}</span>
-    </div>
-  );
 }
 
 export function CoachReviewSection({
@@ -86,18 +37,19 @@ export function CoachReviewSection({
   onSelectWeek,
 }: CoachReviewSectionProps) {
   const [confirmingDeleteId, setConfirmingDeleteId] = useState<string | null>(null);
+  const [copiedReview, setCopiedReview] = useState(false);
   const activeReport = selectedWeek.reviewReport;
   const activeRelationship = selectedWeek.reviewRelationship;
-  const units = settings.athlete.units;
   const resolvedMode = useResolvedThemeMode();
   const isDark = resolvedMode === 'dark';
   const theme = getThemePalette(settings.themeColor, resolvedMode);
 
   useEffect(() => {
     setConfirmingDeleteId(null);
+    setCopiedReview(false);
   }, [selectedWeek.id, activeReport?.id]);
 
-  // Build evenly-spaced weekly volume + readiness trend (oldest -> newest, keeping zero-run gap weeks)
+  // Build evenly-spaced weekly volume trend (oldest -> newest, keeping zero-run gap weeks)
   const trendData = useMemo(() => {
     const orderedNonFuture = [...weeks]
       .reverse()
@@ -120,7 +72,6 @@ export function CoachReviewSection({
           weekId: null as string | null,
           label: formatShortDate(r.weekEndDate),
           minutes: weeklyMinutes,
-          readiness: r.analysis.readinessScore,
         };
       });
     }
@@ -129,14 +80,8 @@ export function CoachReviewSection({
       weekId: w.id,
       label: formatShortDate(w.startDate),
       minutes: Math.round(w.stats.totalMovingSeconds / 60),
-      readiness: w.reviewReport?.analysis.readinessScore ?? undefined,
     }));
   }, [weeks, reports]);
-
-  const hasReadinessTrend = useMemo(
-    () => trendData.some((d) => typeof d.readiness === 'number'),
-    [trendData]
-  );
 
   const showEmptyGenerateCta = !activeReport && reports.length === 0;
   if (!activeReport && !showEmptyGenerateCta && trendData.length <= 1) {
@@ -146,23 +91,12 @@ export function CoachReviewSection({
   const relationshipBadge =
     activeRelationship === 'baseline_overlap' ? 'Baseline Review' : "Coach's Review";
 
-  const selectedLoadMeta = activeReport
-    ? (LOAD_STATUS_META[activeReport.analysis.loadStatus] ?? LOAD_STATUS_META.optimal)
-    : LOAD_STATUS_META.optimal;
-  const selectedSpanDays = activeReport
-    ? getReportSpanDays(activeReport.weekStartDate, activeReport.weekEndDate)
-    : 7;
-  const selectedTotalMin = activeReport
-    ? Math.round(activeReport.totalMovingSeconds / 60)
-    : 0;
-  const selectedWeeklyAvgMin =
-    activeReport && selectedSpanDays > 7
-      ? Math.round(selectedTotalMin / (selectedSpanDays / 7))
-      : null;
-  const selectedTargetMin = activeReport ? getPlanTargetMinutes(activeReport) : 0;
-  const selectedCorrectedCount = activeReport
-    ? activeReport.runsSnapshot.filter((r) => Boolean(r.correction)).length
-    : 0;
+  const handleCopyReview = async () => {
+    if (!activeReport?.analysis.reviewMarkdown) return;
+    await navigator.clipboard.writeText(activeReport.analysis.reviewMarkdown);
+    setCopiedReview(true);
+    window.setTimeout(() => setCopiedReview(false), 2000);
+  };
 
   return (
     <div id="coach-review-section" className="scroll-mt-20 space-y-5 sm:space-y-6">
@@ -198,9 +132,9 @@ export function CoachReviewSection({
           key={`${selectedWeek.id}:${activeReport.id}`}
           className="slop-surface slop-msg-in rounded-3xl p-5 sm:p-7"
         >
-          {/* Header + Readiness */}
-          <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
-            <div className="min-w-0 flex-1">
+          {/* Compact Metadata Header */}
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+            <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
                 <span className="rounded-full bg-slop-soft-tint px-2.5 py-0.5 text-[11px] font-bold uppercase tracking-wider text-slop-accent">
                   {relationshipBadge}
@@ -218,16 +152,7 @@ export function CoachReviewSection({
                   </span>
                 </span>
               </div>
-
-              <h2 className="font-display mt-3 break-words text-xl font-bold leading-snug text-slop-ink sm:text-2xl">
-                {activeReport.analysis.headline}
-              </h2>
-
-              <p className="mt-2.5 text-sm leading-relaxed text-stone-700 dark:text-stone-300">
-                {activeReport.analysis.executiveSummary}
-              </p>
-
-              <p className="mt-2 text-[11px] font-medium text-stone-400 dark:text-stone-500">
+              <p className="mt-1.5 text-[11px] font-medium text-stone-400 dark:text-stone-500">
                 Generated {formatDateTime(activeReport.createdAt)}
                 {activeReport.amendedAt
                   ? ` · Amended ${formatDateTime(activeReport.amendedAt)}`
@@ -235,22 +160,7 @@ export function CoachReviewSection({
               </p>
             </div>
 
-            <div className="flex shrink-0 items-center justify-between gap-3 sm:flex-col sm:items-end">
-              <div className="flex items-center gap-3 rounded-2xl bg-slop-canvas/75 px-4 py-3 sm:flex-col sm:gap-0">
-                <ReadinessRing
-                  score={activeReport.analysis.readinessScore}
-                  accentColor={theme.accent}
-                />
-                <div className="flex flex-col items-start sm:mt-1.5 sm:items-center">
-                  <span
-                    className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${selectedLoadMeta.bg} ${selectedLoadMeta.color}`}
-                  >
-                    {selectedLoadMeta.label}
-                  </span>
-                  <span className="mt-0.5 text-[10px] font-medium text-stone-400 dark:text-stone-500">Readiness</span>
-                </div>
-              </div>
-
+            <div className="flex shrink-0 items-center gap-2">
               {confirmingDeleteId === activeReport.id ? (
                 <div className="flex flex-col items-end gap-1.5 rounded-2xl bg-rose-50 px-3 py-2 text-right ring-1 ring-rose-200/80 dark:bg-rose-950/60 dark:ring-rose-500/30">
                   <span className="text-[11px] font-semibold text-rose-900 dark:text-rose-200">
@@ -278,152 +188,58 @@ export function CoachReviewSection({
                   </div>
                 </div>
               ) : (
-                <button
-                  type="button"
-                  onClick={() => setConfirmingDeleteId(activeReport.id)}
-                  aria-label="Delete review and plan"
-                  title="Delete review and associated plan"
-                  className="slop-btn inline-flex items-center gap-1.5 rounded-xl bg-slop-canvas px-3 py-2 text-[11px] font-bold text-stone-500 hover:bg-rose-50 hover:text-rose-700 dark:text-stone-400 dark:hover:bg-rose-500/20 dark:hover:text-rose-300"
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                  <span>Delete</span>
-                </button>
+                <>
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyReview()}
+                    aria-label="Copy review as Markdown"
+                    title="Copy review as Markdown"
+                    className="slop-btn inline-flex items-center gap-1.5 rounded-xl bg-slop-canvas px-3 py-2 text-[11px] font-bold text-stone-600 hover:text-slop-ink dark:text-stone-300"
+                  >
+                    {copiedReview ? (
+                      <>
+                        <Check className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
+                        <span>Copied</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="h-3.5 w-3.5" />
+                        <span>Copy</span>
+                      </>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmingDeleteId(activeReport.id)}
+                    aria-label="Delete review and plan"
+                    title="Delete review and associated plan"
+                    className="slop-btn inline-flex items-center gap-1.5 rounded-xl bg-slop-canvas px-3 py-2 text-[11px] font-bold text-stone-500 hover:bg-rose-50 hover:text-rose-700 dark:text-stone-400 dark:hover:bg-rose-500/20 dark:hover:text-rose-300"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    <span>Delete</span>
+                  </button>
+                </>
               )}
             </div>
           </div>
 
-          {/* Reviewed Week Snapshot Metrics */}
-          <div className="mt-5 grid grid-cols-2 gap-2.5 rounded-2xl bg-slop-canvas/75 p-3.5 text-xs sm:grid-cols-4">
-            <div className="min-w-0">
-              <div className="text-[11px] text-stone-400 dark:text-stone-500">Reviewed Volume</div>
-              <div className="font-mono-num mt-0.5 font-bold text-slop-ink">
-                {selectedTotalMin} min{' '}
-                <span className="font-normal text-stone-500 dark:text-stone-400">
-                  ({formatMinutes(selectedTotalMin)})
-                </span>
-              </div>
-              {selectedWeeklyAvgMin !== null && (
-                <div className="text-[10px] text-stone-500 dark:text-stone-400">~{selectedWeeklyAvgMin}m/wk avg</div>
-              )}
-            </div>
-            <div className="min-w-0">
-              <div className="text-[11px] text-stone-400 dark:text-stone-500">Distance &amp; Runs</div>
-              <div className="font-mono-num mt-0.5 font-bold text-slop-ink">
-                {formatDistance(activeReport.totalDistanceKm, units)}
-              </div>
-              <div className="text-[10px] text-stone-500 dark:text-stone-400">
-                {activeReport.runsCount} {activeReport.runsCount === 1 ? 'run' : 'runs'}
-                {selectedCorrectedCount > 0 ? ` · ${selectedCorrectedCount} corrected` : ''}
-              </div>
-            </div>
-            <div className="min-w-0">
-              <div className="text-[11px] text-stone-400 dark:text-stone-500">Avg HR &amp; Elevation</div>
-              <div className="font-mono-num mt-0.5 font-bold text-slop-ink">
-                {activeReport.avgHeartrate
-                  ? `${Math.round(activeReport.avgHeartrate)} bpm`
-                  : '—'}
-              </div>
-              <div className="text-[10px] text-stone-500 dark:text-stone-400">
-                +{formatElevation(activeReport.totalElevationMeters, units)}
-              </div>
-            </div>
-            <div className="min-w-0">
-              <div className="text-[11px] text-stone-400 dark:text-stone-500">Plan Target</div>
-              <div className="font-mono-num mt-0.5 font-bold text-slop-accent">
-                {selectedTargetMin} min{' '}
-                <span className="font-normal text-stone-500 dark:text-stone-400">
-                  ({formatMinutes(selectedTargetMin)})
-                </span>
-              </div>
-              <div className="text-[10px] text-stone-500 dark:text-stone-400">
-                {formatShortDate(activeReport.planStartDate)} –{' '}
-                {formatShortDate(activeReport.planEndDate)}
-              </div>
-            </div>
-          </div>
-
-          {/* Volume & Intensity Breakdown */}
-          <div className="mt-5 grid grid-cols-1 gap-3 md:grid-cols-2">
-            <div className="rounded-2xl bg-slop-canvas p-4">
-              <div className="text-[11px] font-bold uppercase tracking-wider text-slop-accent">
-                Volume Assessment
-              </div>
-              <p className="mt-1.5 text-xs leading-relaxed text-stone-700 dark:text-stone-300 sm:text-sm">
-                {activeReport.analysis.weeklyVolumeAssessment}
-              </p>
-            </div>
-            <div className="rounded-2xl bg-slop-canvas p-4">
-              <div className="text-[11px] font-bold uppercase tracking-wider text-indigo-600 dark:text-indigo-400">
-                Intensity Distribution
-              </div>
-              <p className="mt-1.5 text-xs leading-relaxed text-stone-700 dark:text-stone-300 sm:text-sm">
-                {activeReport.analysis.intensityDistribution}
-              </p>
-            </div>
-          </div>
-
-          {/* Highlights, Watchouts & Recovery */}
-          <div className="mt-4 grid grid-cols-1 gap-3 lg:grid-cols-3">
-            <div className="rounded-2xl bg-emerald-50/90 p-4 text-xs text-emerald-950 dark:bg-emerald-950/35 dark:text-emerald-200 dark:ring-1 dark:ring-emerald-500/20 sm:text-sm">
-              <div className="font-display text-sm font-bold text-emerald-950 dark:text-emerald-200">Highlights</div>
-              <ul className="mt-2 space-y-2 text-xs leading-relaxed text-stone-700 dark:text-stone-300">
-                {activeReport.analysis.highlights.map((item, idx) => (
-                  <li key={idx} className="flex gap-2">
-                    <span className="shrink-0 font-bold text-emerald-600 dark:text-emerald-400">✓</span>
-                    <span className="min-w-0 break-words">{item}</span>
-                  </li>
-                ))}
-              </ul>
-            </div>
-
-            <div className="rounded-2xl bg-amber-50/90 p-4 text-xs text-amber-950 dark:bg-amber-950/35 dark:text-amber-200 dark:ring-1 dark:ring-amber-500/20 sm:text-sm">
-              <div className="font-display text-sm font-bold text-amber-950 dark:text-amber-200">Watchouts</div>
-              <ul className="mt-2 space-y-2 text-xs leading-relaxed text-stone-700 dark:text-stone-300">
-                {activeReport.analysis.watchouts.map((item, idx) => (
-                  <li key={idx} className="flex gap-2">
-                    <span className="shrink-0 font-bold text-amber-600 dark:text-amber-400">!</span>
-                    <span className="min-w-0 break-words">{item}</span>
-                  </li>
-                ))}
-              </ul>
-            </div>
-
-            <div className="rounded-2xl bg-violet-50/85 p-4 text-xs text-violet-950 dark:bg-violet-950/35 dark:text-violet-200 dark:ring-1 dark:ring-violet-500/20 sm:text-sm">
-              <div className="font-display text-sm font-bold text-violet-950 dark:text-violet-200">
-                Recovery &amp; Fueling
-              </div>
-              <ul className="mt-2 space-y-2 text-xs leading-relaxed text-stone-700 dark:text-stone-300">
-                {activeReport.analysis.recoveryRecommendations.map((item, idx) => (
-                  <li key={idx} className="flex gap-2">
-                    <span className="shrink-0 font-bold text-violet-600 dark:text-violet-400">•</span>
-                    <span className="min-w-0 break-words">{item}</span>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          </div>
-
-          {/* Focus & Signoff Footer */}
-          <div className="mt-5 rounded-2xl bg-slop-soft-tint/70 px-4 py-3.5 text-xs sm:text-sm">
-            <div className="text-stone-800 dark:text-stone-200">
-              <strong className="text-slop-ink">Next Week Focus: </strong>
-              {activeReport.analysis.nextWeekFocus}
-            </div>
-            {activeReport.analysis.coachSignoff && (
-              <p className="mt-1 italic text-stone-600 dark:text-stone-400">“{activeReport.analysis.coachSignoff}”</p>
-            )}
+          {/* Single Markdown Weekly Review */}
+          <div className="mt-4 border-t border-black/[0.06] pt-5 dark:border-white/[0.08]">
+            <MarkdownContent
+              content={activeReport.analysis.reviewMarkdown}
+              variant="article"
+              className="text-sm text-stone-700 dark:text-stone-300"
+            />
           </div>
         </section>
       )}
 
-      {/* ==================== VOLUME & READINESS TREND ==================== */}
+      {/* ==================== WEEKLY VOLUME TREND ==================== */}
       {trendData.length > 1 && (
         <section className="slop-surface min-w-0 overflow-hidden rounded-3xl p-5 sm:p-6">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <h2 className="font-display text-lg font-bold text-slop-ink">
-                Volume &amp; Readiness
-              </h2>
+              <h2 className="font-display text-lg font-bold text-slop-ink">Weekly Volume</h2>
               <p className="text-[11px] text-stone-400 dark:text-stone-500">
                 Tap a week on the chart to jump there
               </p>
@@ -436,7 +252,7 @@ export function CoachReviewSection({
             <ResponsiveContainer width="100%" height="100%">
               <AreaChart
                 data={trendData}
-                margin={{ top: 8, right: hasReadinessTrend ? 4 : 12, left: -18, bottom: 0 }}
+                margin={{ top: 8, right: 12, left: -18, bottom: 0 }}
                 onClick={(state) => {
                   const idx =
                     typeof state?.activeTooltipIndex === 'number'
@@ -456,23 +272,10 @@ export function CoachReviewSection({
                   tickLine={false}
                 />
                 <YAxis
-                  yAxisId="volume"
                   tick={{ fontSize: 11, fill: isDark ? '#A8A29E' : '#78716C' }}
                   axisLine={false}
                   tickLine={false}
                 />
-                {hasReadinessTrend && (
-                  <YAxis
-                    yAxisId="readiness"
-                    orientation="right"
-                    domain={[0, 100]}
-                    ticks={[0, 50, 100]}
-                    width={32}
-                    tick={{ fontSize: 10, fill: isDark ? '#34D399' : '#10b981' }}
-                    axisLine={false}
-                    tickLine={false}
-                  />
-                )}
                 <Tooltip
                   contentStyle={{
                     borderRadius: 16,
@@ -493,7 +296,6 @@ export function CoachReviewSection({
                   }}
                 />
                 <Area
-                  yAxisId="volume"
                   type="monotone"
                   dataKey="minutes"
                   name="Volume (min)"
@@ -502,19 +304,6 @@ export function CoachReviewSection({
                   fillOpacity={isDark ? 0.55 : 0.65}
                   strokeWidth={2.5}
                 />
-                {hasReadinessTrend && (
-                  <Area
-                    yAxisId="readiness"
-                    type="monotone"
-                    dataKey="readiness"
-                    name="Readiness"
-                    stroke={isDark ? '#34D399' : '#10b981'}
-                    fill={isDark ? '#064E3B' : '#D1FAE5'}
-                    fillOpacity={isDark ? 0.35 : 0.25}
-                    strokeWidth={2}
-                    connectNulls
-                  />
-                )}
               </AreaChart>
             </ResponsiveContainer>
           </div>

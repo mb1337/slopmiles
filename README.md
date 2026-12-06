@@ -15,7 +15,7 @@ A personal full-stack web app that automatically reviews your weekly Strava runs
   - 7-day plans automatically align to start the day after your configured **Review Day** (e.g., Sunday review → Monday–Sunday plan), calculated in your configured timezone.
   - Interactive monthly **Races** calendar (date, distance, optional race name, goal time, and notes) with Dashboard countdown ticker and race-aware planning.
 - **Interactive Dashboard, Exports & Themes**:
-  - Workout completion checklist, Markdown copy, `.ics` calendar export, multi-week volume & readiness history, and 6 switchable theme colors with matching mascot & favicon.
+  - Workout completion checklist, Markdown copy, `.ics` calendar export, multi-week volume history, and 6 switchable theme colors with matching mascot & favicon.
 - **Weekly Automation & Docker Deployment**:
   - Built-in `node-cron` weekly scheduler + external webhook (`POST /api/cron/weekly-review`).
   - Zero-dependency local SQLite persistence (`node:sqlite`).

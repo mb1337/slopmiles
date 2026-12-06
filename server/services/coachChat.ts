@@ -34,6 +34,7 @@ import {
   runCorrectionOverridesEqual,
   sanitizeRunCorrectionFields,
 } from '../../shared/runCorrections.js';
+import { getPlanTargetMinutes } from '../../shared/trainingWeeks.js';
 import {
   hasSeparateStrengthAddon,
   isRunWorkoutType,
@@ -247,7 +248,7 @@ function buildCoachChatPrompt(params: {
         return `- [${w.date} ${w.dayOfWeek.slice(0, 3)} · ${baseState}${strengthTag}] ${w.title} (${w.workoutType}, ${w.targetDurationMinutes}m)`;
       })
       .join('\n');
-    planSnapshot = `Plan ${report.planStartDate}..${report.planEndDate} | Readiness ${report.analysis.readinessScore} (${report.analysis.loadStatus}) | Focus: ${report.analysis.nextWeekFocus}\n${days}`;
+    planSnapshot = `Plan ${report.planStartDate}..${report.planEndDate} | Target ${getPlanTargetMinutes(report)}m\n${days}`;
   }
 
   // Keep inline history compact so the CLI -p argument stays well under OS arg limits.
@@ -292,7 +293,7 @@ function buildCoachChatPrompt(params: {
 
   sections.push(
     `## Action Rules
-- Use \`node tools/runs.mjs\` or \`node tools/reports.mjs\`, or read \`notes.json\`, \`races.json\`, \`context/history.md\`, \`plan/workouts/<date>.md\`, only when needed to answer accurately.
+- Use \`node tools/runs.mjs\` or \`node tools/reports.mjs\`, or read \`notes.json\`, \`races.json\`, \`context/history.md\`, \`plan/review.md\`, \`plan/workouts/<date>.md\`, only when needed to answer accurately.
 - Edit \`notes.json\` for durable Field Notes (additions/updates are saved automatically; removals are staged for approval — always preserve existing \`id\` fields).
 - Edit \`plan/schedule.json\`, \`plan/workouts/<date>.md\`, or \`races.json\` only when proposing plan or race changes (staged for the athlete to Apply or Discard). Never edit \`readOnly: true\` days. Always keep existing races and their \`id\`s in \`races.json\`.
 - Edit \`run_corrections.json\` ONLY when the athlete explicitly asks to correct a synced workout (e.g., forgot to start watch, inaccurate treadmill distance, bad HR reading) or revert a correction (staged for Apply or Discard; original synced data is always preserved). Look up the exact \`runId\` via \`node tools/runs.mjs\` first and keep all existing entries unless updating/reverting one.${

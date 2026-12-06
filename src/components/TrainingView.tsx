@@ -328,8 +328,7 @@ export function TrainingView({
     const targetMin = selectedWeek?.stats.targetMinutes ?? 0;
     const lines = [
       `# SlopMiles Weekly Plan (${planReport.planStartDate} to ${planReport.planEndDate})`,
-      `> **Coach Summary:** ${planReport.analysis.headline}`,
-      `> **Next Week Focus:** ${planReport.analysis.nextWeekFocus} | **Target Volume:** ${targetMin} min (${formatMinutes(targetMin)})`,
+      `> **Target Volume:** ${targetMin} min (${formatMinutes(targetMin)})`,
       '',
       ...planReport.analysis.plan.map((w: PlannedWorkout) => {
         const dur = w.targetDurationMinutes > 0 ? `${w.targetDurationMinutes} min` : 'Rest';

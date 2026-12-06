@@ -17,13 +17,6 @@ export type WorkoutType =
   | 'cross'
   | 'rest';
 
-export type LoadStatus =
-  | 'undertrained'
-  | 'optimal'
-  | 'building'
-  | 'fatigued'
-  | 'overreaching';
-
 export interface RunSplit {
   splitNumber: number;
   distanceMeters: number;
@@ -139,19 +132,9 @@ export interface PlannedWorkout {
 }
 
 export interface WeeklyReviewAnalysis {
-  headline: string;
-  executiveSummary: string;
-  readinessScore: number; // 0-100
-  loadStatus: LoadStatus;
-  weeklyVolumeAssessment: string;
-  intensityDistribution: string;
-  highlights: string[];
-  watchouts: string[];
-  recoveryRecommendations: string[];
-  nextWeekFocus: string;
+  reviewMarkdown: string;
   nextWeekTargetMinutes?: number;
-  nextWeekTargetDistanceKm: number;
-  coachSignoff: string;
+  nextWeekTargetDistanceKm?: number;
   plan: PlannedWorkout[];
 }
 

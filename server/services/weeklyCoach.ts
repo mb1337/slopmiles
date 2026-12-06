@@ -167,12 +167,12 @@ function buildWeeklyReviewPrompt(params: {
 - Input files: \`profile.json\`, \`races.json\` (${upcomingRacesCount} upcoming), \`notes.json\` (${memoriesCount} notes), \`context/amendment.json\`
 
 ## Workspace Overview
-Read \`INSTRUCTIONS.md\` first. \`output/review.json\`, \`output/schedule.json\`, and all 7 files in \`output/workouts/<date>.md\` are **already pre-populated** with the existing review and plan.
+Read \`INSTRUCTIONS.md\` first. \`output/review.md\`, \`output/schedule.json\`, and all 7 files in \`output/workouts/<date>.md\` are **already pre-populated** with the existing review and plan.
 
 ## Task
 1. Read \`INSTRUCTIONS.md\`, \`context/amendment.json\`, and \`profile.json\` (plus \`races.json\` and \`notes.json\` if non-empty).
 2. ${hasRunChanges ? 'Inspect the newly added/updated runs with `node tools/runs.mjs --new --splits` and check updated window totals with `node tools/runs.mjs --summary`.' : 'Review updated window totals with `node tools/runs.mjs --summary` and `node tools/runs.mjs --window --splits`.'}
-3. Amend \`output/review.json\` so the review accurately incorporates the extra data across ${amendment.baseReport.weekStartDate}–${amendment.extendedWeekEndDate}.
+3. Amend \`output/review.md\` so the review accurately incorporates the extra data across ${amendment.baseReport.weekStartDate}–${amendment.extendedWeekEndDate}.
 4. Amend \`output/schedule.json\` and \`output/workouts/<date>.md\` **only where the extra data or athlete request warrants adjustment** (never modify \`readOnly: true\` past/completed days; keep workouts that still fit unchanged).
 5. Run \`node tools/validate.mjs\` and fix any errors before finishing.`;
   }
@@ -192,7 +192,7 @@ Read \`INSTRUCTIONS.md\` first.
 ## Task
 1. Read \`INSTRUCTIONS.md\` and \`profile.json\` (follow \`coachingPhilosophy\` for tone and training design), plus \`races.json\` and \`notes.json\` if non-empty.
 2. Inspect the reviewed runs with \`node tools/runs.mjs --window --splits\`${isMultiWeek ? ' and `node tools/runs.mjs --summary`' : ''}${previousReportsCount > 0 ? ', and review recent context with `node tools/reports.mjs --limit 3`' : ''}.
-3. Fill \`output/review.json\`, \`output/schedule.json\`, and all 7 Markdown files in \`output/workouts/<date>.md\`.
+3. Fill \`output/review.md\`, \`output/schedule.json\`, and all 7 Markdown files in \`output/workouts/<date>.md\`.
 4. Run \`node tools/validate.mjs\` and fix any errors before finishing.`;
 }
 
@@ -380,47 +380,57 @@ function buildDeterministicPreviewAnalysis(
     .filter((p) => !['rest', 'cross', 'strength'].includes(p.workoutType))
     .reduce((acc, p) => acc + p.targetDurationMinutes, 0);
   const sumPlanKm = Math.round(plan.reduce((acc, p) => acc + p.targetDistanceKm, 0) * 10) / 10;
+  const totalMeters = runs.reduce((acc, r) => acc + r.distanceMeters, 0);
   const amendmentDelta = amendment ? summarizeAmendmentChanges(amendment, unit) : null;
 
+  const title = amendment
+    ? isInitialReview
+      ? `Amended Initial ${formatWeeksLabel(lookbackDays)} Baseline (~${weeklyBaselineMin} min/wk)`
+      : `Amended ${weeklyBaselineMin}-Minute Weekly Review`
+    : isInitialReview && isMultiWeek
+      ? `Initial ${formatWeeksLabel(lookbackDays)} Baseline (~${weeklyBaselineMin} min/wk)`
+      : `Preview ${weeklyBaselineMin}-Minute Week`;
+
+  const summaryParagraph = amendment
+    ? `Preview summary (amended with ${amendmentDelta}): Across ${amendment.baseReport.weekStartDate}–${amendment.extendedWeekEndDate} (${lookbackDays} days), you logged **${runs.length} runs** totaling **${totalMin} min** (~${weeklyBaselineMin} min/week average, ${formatDist(totalMeters, unit)}) with +${Math.round(totalElev)}m elevation${avgHr ? ` and avg HR ${avgHr} bpm` : ''}. Next week targets **${sumRunMin} running minutes**.`
+    : isMultiWeek
+      ? `Preview summary: Across the past ${lookbackDays} days (${formatWeeksLabel(lookbackDays)}), you logged **${runs.length} runs** totaling **${totalMin} min** (~${weeklyBaselineMin} min/week average, ${formatDist(totalMeters, unit)}) with +${Math.round(totalElev)}m elevation${avgHr ? ` and avg HR ${avgHr} bpm` : ''}. Next week targets **${sumRunMin} running minutes**.`
+      : `Preview summary: You logged **${runs.length} runs** totaling **${totalMin} min** (${Math.floor(totalMin / 60)}h ${totalMin % 60}m, ${formatDist(totalMeters, unit)}) with +${Math.round(totalElev)}m elevation${avgHr ? ` and avg HR ${avgHr} bpm` : ''}. Next week targets **${sumRunMin} running minutes**.`;
+
+  const highlights = [
+    `Logged ${runs.length} runs (${totalMin} min, ${formatDist(totalMeters, unit)} total).`,
+    longestRun
+      ? `Longest session: **${longestRun.name}** (${Math.round(longestRun.movingTimeSeconds / 60)} min).`
+      : 'Maintained steady rhythm across scheduled sessions.',
+    `Accumulated +${Math.round(totalElev)}m of elevation gain.`,
+  ];
+
+  const watchouts = [
+    athlete.injuriesOrConstraints
+      ? `Monitor constraint: ${athlete.injuriesOrConstraints}`
+      : 'Verify Antigravity CLI (`agy`) in Settings to generate a live AI review.',
+    'Prioritize sleep, hydration, and fueling around key sessions.',
+  ];
+
+  const reviewMarkdown = [
+    `# ${title}`,
+    '',
+    summaryParagraph,
+    '',
+    '## Highlights',
+    ...highlights.map((item) => `- ${item}`),
+    '',
+    '## Watchouts & Next Week',
+    ...watchouts.map((item) => `- ${item}`),
+    `- **Next week target:** ${sumRunMin} running minutes focused on consistent execution.`,
+    '',
+    '*Preview plan ready — run a live review once `agy` is available.*',
+  ].join('\n');
+
   return {
-    headline: amendment
-      ? isInitialReview
-        ? `Amended initial ${formatWeeksLabel(lookbackDays)} baseline (~${weeklyBaselineMin} min/wk)`
-        : `Amended ${weeklyBaselineMin}-minute weekly review`
-      : isInitialReview && isMultiWeek
-        ? `Initial ${formatWeeksLabel(lookbackDays)} baseline (~${weeklyBaselineMin} min/wk)`
-        : `Preview ${weeklyBaselineMin}-minute week`,
-    executiveSummary: amendment
-      ? `Preview summary (amended with ${amendmentDelta}): Across ${amendment.baseReport.weekStartDate}–${amendment.extendedWeekEndDate} (${lookbackDays} days), you logged ${runs.length} runs totaling ${totalMin} min (~${weeklyBaselineMin} min/week average) with +${Math.round(totalElev)}m elevation${avgHr ? ` and avg HR ${avgHr} bpm` : ''}. Next week targets ${sumRunMin} running minutes.`
-      : isMultiWeek
-        ? `Preview summary: Across the past ${lookbackDays} days (${formatWeeksLabel(lookbackDays)}), you logged ${runs.length} runs totaling ${totalMin} min (~${weeklyBaselineMin} min/week average) with +${Math.round(totalElev)}m elevation${avgHr ? ` and avg HR ${avgHr} bpm` : ''}. Next week targets ${sumRunMin} running minutes.`
-        : `Preview summary: You logged ${runs.length} runs totaling ${totalMin} min (${Math.floor(totalMin / 60)}h ${totalMin % 60}m) with +${Math.round(totalElev)}m elevation${avgHr ? ` and avg HR ${avgHr} bpm` : ''}. Next week targets ${sumRunMin} running minutes.`,
-    readinessScore: 81,
-    loadStatus: weeklyBaselineMin > 340 ? 'building' : 'optimal',
-    weeklyVolumeAssessment: isMultiWeek
-      ? `Reviewed ${runs.length} runs over ${lookbackDays} days (${totalMin} min total, ~${weeklyBaselineMin} min/wk average). Next week's target is ${sumRunMin} running minutes.`
-      : `Logged ${totalMin} min across ${runs.length} runs. Next week's target is ${sumRunMin} running minutes.`,
-    intensityDistribution: 'Preview breakdown (run a live review with agy for full analysis).',
-    highlights: [
-      `Logged ${runs.length} runs (${totalMin} min total).`,
-      longestRun
-        ? `Longest session: "${longestRun.name}" (${Math.round(longestRun.movingTimeSeconds / 60)} min).`
-        : 'Maintained steady rhythm across scheduled sessions.',
-      `Accumulated +${Math.round(totalElev)}m of elevation gain.`,
-    ],
-    watchouts: [
-      athlete.injuriesOrConstraints
-        ? `Monitor constraint: ${athlete.injuriesOrConstraints}`
-        : 'Verify Antigravity CLI (agy) in Settings to generate a live AI review.',
-    ],
-    recoveryRecommendations: [
-      'Prioritize sleep and hydration around key sessions.',
-      'Fuel longer sessions appropriately.',
-    ],
-    nextWeekFocus: 'Consistent execution toward next week targets',
+    reviewMarkdown,
     nextWeekTargetMinutes: sumRunMin,
     nextWeekTargetDistanceKm: sumPlanKm,
-    coachSignoff: 'Preview plan ready — run a live review once agy is available.',
     plan,
   };
 }

@@ -3,6 +3,7 @@ import { Fragment, type ReactNode } from 'react';
 interface MarkdownContentProps {
   content: string;
   className?: string;
+  variant?: 'compact' | 'article';
 }
 
 const INLINE_TOKEN_PATTERN =
@@ -39,7 +40,7 @@ function renderInline(text: string, keyPrefix: string, depth = 0): ReactNode[] {
       (token.startsWith('__') && token.endsWith('__'))
     ) {
       nodes.push(
-        <strong key={key} className="font-bold">
+        <strong key={key} className="font-bold text-slop-ink">
           {renderInline(token.slice(2, -2), `${key}b`, depth + 1)}
         </strong>
       );
@@ -70,14 +71,32 @@ function renderInline(text: string, keyPrefix: string, depth = 0): ReactNode[] {
 }
 
 type Block =
-  | { type: 'heading'; text: string }
+  | { type: 'heading'; level: number; text: string }
+  | { type: 'hr' }
+  | { type: 'blockquote'; lines: string[] }
+  | { type: 'table'; headers: string[]; rows: string[][] }
   | { type: 'ul'; items: string[] }
   | { type: 'ol'; items: string[] }
   | { type: 'paragraph'; lines: string[] };
 
-const HEADING_RE = /^#{1,4}\s+(.+)$/;
+const HEADING_RE = /^(#{1,4})\s+(.+)$/;
+const HR_RE = /^(?:[-*_]\s*){3,}$/;
+const BLOCKQUOTE_RE = /^>\s?(.*)$/;
 const UL_ITEM_RE = /^\s*(?:[-*•])\s+(.+)$/;
 const OL_ITEM_RE = /^\s*\d+[.)]\s+(.+)$/;
+const TABLE_SEP_RE = /^\|?(?:\s*:?-{3,}:?\s*\|)+\s*:?-{3,}:?\s*\|?$/;
+
+function splitTableRow(line: string): string[] {
+  const trimmed = line.trim().replace(/^\|/, '').replace(/\|$/, '');
+  return trimmed.split('|').map((cell) => cell.trim());
+}
+
+function isTableStart(lines: string[], idx: number): boolean {
+  if (idx + 1 >= lines.length) return false;
+  const header = lines[idx].trim();
+  const sep = lines[idx + 1].trim();
+  return header.includes('|') && TABLE_SEP_RE.test(sep);
+}
 
 function parseBlocks(raw: string): Block[] {
   const lines = raw.replace(/\r\n?/g, '\n').split('\n');
@@ -94,10 +113,48 @@ function parseBlocks(raw: string): Block[] {
       continue;
     }
 
+    if (HR_RE.test(trimmed)) {
+      blocks.push({ type: 'hr' });
+      i++;
+      continue;
+    }
+
     const headingMatch = trimmed.match(HEADING_RE);
     if (headingMatch) {
-      blocks.push({ type: 'heading', text: headingMatch[1].trim() });
+      blocks.push({
+        type: 'heading',
+        level: headingMatch[1].length,
+        text: headingMatch[2].trim(),
+      });
       i++;
+      continue;
+    }
+
+    if (BLOCKQUOTE_RE.test(trimmed)) {
+      const quoteLines: string[] = [];
+      while (i < lines.length) {
+        const m = lines[i].trim().match(BLOCKQUOTE_RE);
+        if (!m) break;
+        if (m[1].trim()) quoteLines.push(m[1].trim());
+        i++;
+      }
+      if (quoteLines.length > 0) {
+        blocks.push({ type: 'blockquote', lines: quoteLines });
+      }
+      continue;
+    }
+
+    if (isTableStart(lines, i)) {
+      const headers = splitTableRow(lines[i]);
+      i += 2; // skip header + separator
+      const rows: string[][] = [];
+      while (i < lines.length) {
+        const curTrimmed = lines[i].trim();
+        if (!curTrimmed || !curTrimmed.includes('|')) break;
+        rows.push(splitTableRow(curTrimmed));
+        i++;
+      }
+      blocks.push({ type: 'table', headers, rows });
       continue;
     }
 
@@ -129,7 +186,15 @@ function parseBlocks(raw: string): Block[] {
     while (i < lines.length) {
       const cur = lines[i];
       const curTrimmed = cur.trim();
-      if (!curTrimmed || HEADING_RE.test(curTrimmed) || UL_ITEM_RE.test(cur) || OL_ITEM_RE.test(cur)) {
+      if (
+        !curTrimmed ||
+        HR_RE.test(curTrimmed) ||
+        HEADING_RE.test(curTrimmed) ||
+        BLOCKQUOTE_RE.test(curTrimmed) ||
+        isTableStart(lines, i) ||
+        UL_ITEM_RE.test(cur) ||
+        OL_ITEM_RE.test(cur)
+      ) {
         break;
       }
       paraLines.push(curTrimmed);
@@ -146,27 +211,118 @@ function parseBlocks(raw: string): Block[] {
   return blocks;
 }
 
-export function MarkdownContent({ content, className = '' }: MarkdownContentProps) {
+export function MarkdownContent({
+  content,
+  className = '',
+  variant = 'compact',
+}: MarkdownContentProps) {
   if (typeof content !== 'string') return null;
   const trimmed = content.trim();
   if (!trimmed) return null;
 
   const blocks = parseBlocks(trimmed);
+  const isArticle = variant === 'article';
 
   return (
-    <div className={`space-y-1.5 break-words ${className}`}>
+    <div className={`${isArticle ? 'space-y-3' : 'space-y-1.5'} break-words ${className}`}>
       {blocks.map((block, idx) => {
+        if (block.type === 'hr') {
+          return <hr key={idx} className="my-3 border-black/[0.08] dark:border-white/[0.1]" />;
+        }
+
         if (block.type === 'heading') {
+          if (!isArticle) {
+            return (
+              <div key={idx} className="font-bold">
+                {renderInline(block.text, `h${idx}`)}
+              </div>
+            );
+          }
+
+          if (block.level === 1) {
+            return (
+              <h2
+                key={idx}
+                className="font-display text-xl font-bold leading-snug text-slop-ink first:mt-0 sm:text-2xl"
+              >
+                {renderInline(block.text, `h${idx}`)}
+              </h2>
+            );
+          }
+          if (block.level === 2) {
+            return (
+              <h3
+                key={idx}
+                className="font-display pt-2 text-base font-bold leading-snug text-slop-ink first:pt-0 sm:text-lg"
+              >
+                {renderInline(block.text, `h${idx}`)}
+              </h3>
+            );
+          }
           return (
-            <div key={idx} className="font-bold">
+            <h4
+              key={idx}
+              className="font-display pt-1 text-sm font-bold leading-snug text-slop-ink first:pt-0 sm:text-[15px]"
+            >
               {renderInline(block.text, `h${idx}`)}
+            </h4>
+          );
+        }
+
+        if (block.type === 'blockquote') {
+          return (
+            <blockquote
+              key={idx}
+              className="border-l-2 border-slop-accent/60 pl-3.5 text-stone-600 italic dark:text-stone-400"
+            >
+              {block.lines.map((line, lineIdx) => (
+                <Fragment key={lineIdx}>
+                  {lineIdx > 0 && <br />}
+                  {renderInline(line, `bq${idx}-${lineIdx}`)}
+                </Fragment>
+              ))}
+            </blockquote>
+          );
+        }
+
+        if (block.type === 'table') {
+          return (
+            <div key={idx} className="overflow-x-auto rounded-xl border border-black/[0.06] dark:border-white/[0.08]">
+              <table className="w-full border-collapse text-left text-xs sm:text-sm">
+                <thead>
+                  <tr className="border-b border-black/[0.06] bg-slop-canvas/80 dark:border-white/[0.08]">
+                    {block.headers.map((header, hIdx) => (
+                      <th key={hIdx} className="px-3 py-2 font-bold text-slop-ink">
+                        {renderInline(header, `th${idx}-${hIdx}`)}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {block.rows.map((row, rIdx) => (
+                    <tr
+                      key={rIdx}
+                      className="border-b border-black/[0.05] last:border-b-0 dark:border-white/[0.06]"
+                    >
+                      {block.headers.map((_, cIdx) => (
+                        <td key={cIdx} className="px-3 py-2 text-stone-700 dark:text-stone-300">
+                          {renderInline(row[cIdx] ?? '', `td${idx}-${rIdx}-${cIdx}`)}
+                        </td>
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
             </div>
           );
         }
 
         if (block.type === 'ul') {
           return (
-            <ul key={idx} className="list-disc space-y-1 pl-4 marker:text-current/55">
+            <ul
+              key={idx}
+              className={`list-disc ${isArticle ? 'space-y-1.5 pl-5 leading-relaxed' : 'space-y-1 pl-4'} marker:text-current/55`}
+            >
               {block.items.map((item, itemIdx) => (
                 <li key={itemIdx}>{renderInline(item, `ul${idx}-${itemIdx}`)}</li>
               ))}
@@ -176,7 +332,10 @@ export function MarkdownContent({ content, className = '' }: MarkdownContentProp
 
         if (block.type === 'ol') {
           return (
-            <ol key={idx} className="list-decimal space-y-1 pl-4 marker:font-semibold marker:text-current/60">
+            <ol
+              key={idx}
+              className={`list-decimal ${isArticle ? 'space-y-1.5 pl-5 leading-relaxed' : 'space-y-1 pl-4'} marker:font-semibold marker:text-current/60`}
+            >
               {block.items.map((item, itemIdx) => (
                 <li key={itemIdx}>{renderInline(item, `ol${idx}-${itemIdx}`)}</li>
               ))}
@@ -185,7 +344,7 @@ export function MarkdownContent({ content, className = '' }: MarkdownContentProp
         }
 
         return (
-          <p key={idx}>
+          <p key={idx} className={isArticle ? 'leading-relaxed' : undefined}>
             {block.lines.map((line, lineIdx) => (
               <Fragment key={lineIdx}>
                 {lineIdx > 0 && <br />}

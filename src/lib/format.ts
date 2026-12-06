@@ -1,4 +1,4 @@
-import type { LoadStatus, UnitPreference, WorkoutType } from '../../shared/types';
+import type { UnitPreference, WorkoutType } from '../../shared/types';
 
 export function formatDistance(km: number, units: UnitPreference): string {
   if (units === 'mi') {
@@ -193,42 +193,6 @@ export const WORKOUT_STYLES: Record<
     dot: 'bg-stone-400',
     hex: '#A8A29E',
     tintHex: '#F2EFE9',
-  },
-};
-
-export const LOAD_STATUS_META: Record<
-  LoadStatus,
-  { label: string; color: string; bg: string; border: string }
-> = {
-  undertrained: {
-    label: 'Fresh',
-    color: 'text-sky-900 dark:text-sky-300',
-    bg: 'bg-sky-100 dark:bg-sky-500/20',
-    border: 'border-sky-200 dark:border-sky-500/30',
-  },
-  optimal: {
-    label: 'Dialed In',
-    color: 'text-emerald-900 dark:text-emerald-300',
-    bg: 'bg-emerald-100 dark:bg-emerald-500/20',
-    border: 'border-emerald-200 dark:border-emerald-500/30',
-  },
-  building: {
-    label: 'Building',
-    color: 'text-amber-900 dark:text-amber-300',
-    bg: 'bg-amber-100 dark:bg-amber-500/20',
-    border: 'border-amber-200 dark:border-amber-500/30',
-  },
-  fatigued: {
-    label: 'Heavy Legs',
-    color: 'text-orange-900 dark:text-orange-300',
-    bg: 'bg-orange-100 dark:bg-orange-500/20',
-    border: 'border-orange-200 dark:border-orange-500/30',
-  },
-  overreaching: {
-    label: 'Overcooked',
-    color: 'text-rose-900 dark:text-rose-300',
-    bg: 'bg-rose-100 dark:bg-rose-500/20',
-    border: 'border-rose-200 dark:border-rose-500/30',
   },
 };
 
