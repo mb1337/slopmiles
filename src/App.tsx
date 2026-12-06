@@ -153,6 +153,10 @@ export default function App() {
       try {
         const state = await api.getLiveRuns(force);
         setLiveSync(state);
+        if (state.updatedReports?.length) {
+          const byId = new Map(state.updatedReports.map((r) => [r.id, r]));
+          setReports((prev) => prev.map((r) => byId.get(r.id) ?? r));
+        }
         if (state.autoAmendmentStarted) {
           notifyAutoAmendmentStarted();
         }
@@ -416,7 +420,20 @@ export default function App() {
     completed: boolean
   ) => {
     try {
-      const res = await api.toggleWorkout(reportId, workoutId, completed);
+      const res = await api.updateWorkoutCompletion(reportId, workoutId, { completed });
+      setReports((prev) => prev.map((r) => (r.id === reportId ? res.report : r)));
+    } catch (err) {
+      setErrorBanner(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handleToggleStrength = async (
+    reportId: string,
+    workoutId: string,
+    strengthCompleted: boolean
+  ) => {
+    try {
+      const res = await api.updateWorkoutCompletion(reportId, workoutId, { strengthCompleted });
       setReports((prev) => prev.map((r) => (r.id === reportId ? res.report : r)));
     } catch (err) {
       setErrorBanner(err instanceof Error ? err.message : String(err));
@@ -452,6 +469,10 @@ export default function App() {
         setLiveSync(res.liveSync);
       } else {
         void syncLiveRuns(false);
+      }
+      if (res.updatedReports?.length) {
+        const byId = new Map(res.updatedReports.map((r) => [r.id, r]));
+        setReports((prev) => prev.map((r) => byId.get(r.id) ?? r));
       }
       if (res.autoAmendmentStarted) {
         notifyAutoAmendmentStarted();
@@ -697,6 +718,7 @@ export default function App() {
                   onOpenCoach={() => switchTab('coach')}
                   onGenerateReview={handleGenerateReview}
                   onToggleWorkout={handleToggleWorkout}
+                  onToggleStrength={handleToggleStrength}
                   onRevertRunCorrection={handleRevertRunCorrection}
                 />
               )}
@@ -723,6 +745,7 @@ export default function App() {
                   }}
                   onAutoAmendmentStarted={notifyAutoAmendmentStarted}
                   onToggleWorkout={handleToggleWorkout}
+                  onToggleStrength={handleToggleStrength}
                   onOpenDashboard={() => {
                     if (reports[0]) setActiveReportId(reports[0].id);
                     switchTab('dashboard');

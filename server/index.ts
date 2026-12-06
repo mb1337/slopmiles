@@ -85,7 +85,11 @@ import {
   exchangeStravaCode,
   testStravaConnection,
 } from './services/strava.js';
-import { getLiveRunsWithCorrections, syncLiveRuns } from './services/reviewEngine.js';
+import {
+  getLiveRunsWithCorrections,
+  syncLiveRuns,
+  syncMatchedRunsToReports,
+} from './services/reviewEngine.js';
 import {
   getSchedulerStatus,
   maybeTriggerAutoAmendmentForPreviousWeek,
@@ -473,11 +477,16 @@ app.delete('/api/run-corrections/:runId', (req, res) => {
     res.status(404).json({ error: 'Run correction not found' });
     return;
   }
+  const liveSync = getLiveRunsWithCorrections();
+  const updatedReports = liveSync
+    ? syncMatchedRunsToReports({ dataSource: liveSync.source, runs: liveSync.runs })
+    : [];
   const autoAmend = maybeTriggerAutoAmendmentForPreviousWeek();
   res.json({
     ok: true,
     corrections: listRunCorrections(),
-    liveSync: getLiveRunsWithCorrections(),
+    liveSync,
+    ...(updatedReports.length > 0 ? { updatedReports } : {}),
     ...(autoAmend.triggered ? { autoAmendmentStarted: true } : {}),
   });
 });
@@ -557,6 +566,7 @@ app.delete('/api/races/:id', (req, res) => {
 
 // Reports & Coaching Plans
 app.get('/api/reports', (_req, res) => {
+  syncMatchedRunsToReports();
   res.json({ reports: listWeeklyReports(30) });
 });
 
@@ -594,13 +604,23 @@ app.post('/api/reviews/generate', async (req, res) => {
   }
 });
 
-// Toggle workout completion / notes
+// Toggle workout / strength completion / notes
 app.patch('/api/reports/:reportId/workouts/:workoutId', (req, res) => {
   const { reportId, workoutId } = req.params;
-  const completed = Boolean(req.body?.completed);
-  const athleteNotes =
-    typeof req.body?.athleteNotes === 'string' ? req.body.athleteNotes : undefined;
-  const updated = updateWorkoutCompletion(reportId, workoutId, completed, athleteNotes);
+  const hasCompleted = typeof req.body?.completed === 'boolean';
+  const hasStrengthCompleted = typeof req.body?.strengthCompleted === 'boolean';
+  const hasAthleteNotes = typeof req.body?.athleteNotes === 'string';
+
+  if (!hasCompleted && !hasStrengthCompleted && !hasAthleteNotes) {
+    res.status(400).json({ error: 'Provide completed, strengthCompleted, or athleteNotes.' });
+    return;
+  }
+
+  const updated = updateWorkoutCompletion(reportId, workoutId, {
+    ...(hasCompleted ? { completed: req.body.completed } : {}),
+    ...(hasStrengthCompleted ? { strengthCompleted: req.body.strengthCompleted } : {}),
+    ...(hasAthleteNotes ? { athleteNotes: req.body.athleteNotes } : {}),
+  });
   if (!updated) {
     res.status(404).json({ error: 'Report or workout not found' });
     return;

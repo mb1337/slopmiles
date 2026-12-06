@@ -12,6 +12,7 @@ import {
   runCorrectionOverridesEqual,
   stripRunCorrection,
 } from '../../shared/runCorrections.js';
+import { matchSyncedRunsToPlan } from '../../shared/workoutUtils.js';
 import {
   appendSchedulerLog,
   getAthleteProfile,
@@ -60,13 +61,57 @@ export function getLiveRunsWithCorrections(): LiveRunsSyncState | null {
   };
 }
 
+export interface LiveRunsSyncResult extends LiveRunsSyncState {
+  updatedReports?: WeeklyReportRecord[];
+}
+
+export function syncMatchedRunsToReports(options?: {
+  dataSource?: DataSourceMode;
+  runs?: StravaRun[];
+  timezone?: string;
+  reportLimit?: number;
+}): WeeklyReportRecord[] {
+  const dataSource = options?.dataSource ?? getDataSource();
+  let runs = options?.runs;
+  if (!runs) {
+    const live = getLiveRunsWithCorrections();
+    if (!live || live.source !== dataSource) return [];
+    runs = live.runs;
+  }
+  if (runs.length === 0) return [];
+
+  const timezone = options?.timezone ?? getScheduleConfig().timezone;
+  const reports = listWeeklyReports(options?.reportLimit ?? 5, dataSource);
+  const updatedReports: WeeklyReportRecord[] = [];
+
+  for (const report of reports) {
+    const { plan, changed } = matchSyncedRunsToPlan(report.analysis.plan, runs, {
+      timezone,
+      dataSource: report.dataSource,
+    });
+    if (!changed) continue;
+    const updated: WeeklyReportRecord = {
+      ...report,
+      analysis: {
+        ...report.analysis,
+        plan,
+      },
+    };
+    saveWeeklyReport(updated);
+    updatedReports.push(updated);
+  }
+
+  return updatedReports;
+}
+
 export async function syncLiveRuns(options?: {
   force?: boolean;
   maxAgeMs?: number;
   lookbackDaysOverride?: number;
-}): Promise<LiveRunsSyncState> {
+}): Promise<LiveRunsSyncResult> {
   const source = getDataSource();
-  const lookbackDays = options?.lookbackDaysOverride ?? getScheduleConfig().lookbackDays ?? 7;
+  const schedule = getScheduleConfig();
+  const lookbackDays = options?.lookbackDaysOverride ?? schedule.lookbackDays ?? 7;
   const maxAgeMs = options?.maxAgeMs ?? FIFTEEN_MINUTES_MS;
   const corrections = listRunCorrections();
 
@@ -78,10 +123,17 @@ export async function syncLiveRuns(options?: {
       cached.lookbackDays === lookbackDays &&
       Date.now() - new Date(cached.fetchedAt).getTime() < maxAgeMs
     ) {
+      const correctedRuns = applyRunCorrections(cached.runs, corrections);
+      const updatedReports = syncMatchedRunsToReports({
+        dataSource: source,
+        runs: correctedRuns,
+        timezone: schedule.timezone,
+      });
       return {
         ...cached,
-        runs: applyRunCorrections(cached.runs, corrections),
+        runs: correctedRuns,
         fromCache: true,
+        ...(updatedReports.length > 0 ? { updatedReports } : {}),
       };
     }
   }
@@ -95,9 +147,16 @@ export async function syncLiveRuns(options?: {
     fromCache: false,
   };
   saveLiveRunsCache(freshRaw);
+  const correctedRuns = applyRunCorrections(rawRuns, corrections);
+  const updatedReports = syncMatchedRunsToReports({
+    dataSource: source,
+    runs: correctedRuns,
+    timezone: schedule.timezone,
+  });
   return {
     ...freshRaw,
-    runs: applyRunCorrections(rawRuns, corrections),
+    runs: correctedRuns,
+    ...(updatedReports.length > 0 ? { updatedReports } : {}),
   };
 }
 
@@ -512,14 +571,23 @@ export async function amendWeeklyReviewReport(options: {
       }
     );
 
+    const recentCorrected = applyRunCorrections(rawRecentRuns, runCorrections);
+    const matchingRunsById = new Map<string, StravaRun>();
+    for (const r of mergedRuns) matchingRunsById.set(r.id, r);
+    for (const r of recentCorrected) matchingRunsById.set(r.id, r);
+    const matchedPlan = matchSyncedRunsToPlan(analysis.plan, Array.from(matchingRunsById.values()), {
+      timezone: schedule.timezone,
+      dataSource,
+    });
+
     const stats = computeRunStats(mergedRuns);
     const amendedReport: WeeklyReportRecord = {
       ...amendTarget,
       amendedAt: now.toISOString(),
       weekStartDate,
       weekEndDate,
-      planStartDate: analysis.plan[0]?.date ?? amendTarget.planStartDate,
-      planEndDate: analysis.plan[analysis.plan.length - 1]?.date ?? amendTarget.planEndDate,
+      planStartDate: matchedPlan.plan[0]?.date ?? amendTarget.planStartDate,
+      planEndDate: matchedPlan.plan[matchedPlan.plan.length - 1]?.date ?? amendTarget.planEndDate,
       dataSource,
       generatorMode,
       modelUsed,
@@ -529,7 +597,10 @@ export async function amendWeeklyReviewReport(options: {
       totalElevationMeters: stats.totalElevationMeters,
       avgHeartrate: stats.avgHeartrate,
       runsSnapshot: mergedRuns,
-      analysis,
+      analysis: {
+        ...analysis,
+        plan: matchedPlan.plan,
+      },
     };
 
     saveWeeklyReport(amendedReport);
@@ -670,6 +741,10 @@ export async function runWeeklyReviewJob(options?: {
     weekStartAnchor.setUTCDate(weekStartAnchor.getUTCDate() - (lookbackDays - 1));
     const weekStartDate = weekStartAnchor.toISOString().slice(0, 10);
 
+    const matchedPlan = matchSyncedRunsToPlan(analysis.plan, runs, {
+      timezone: schedule.timezone,
+      dataSource,
+    });
     const stats = computeRunStats(runs);
 
     const report: WeeklyReportRecord = {
@@ -677,8 +752,8 @@ export async function runWeeklyReviewJob(options?: {
       createdAt: now.toISOString(),
       weekStartDate,
       weekEndDate,
-      planStartDate: analysis.plan[0]?.date ?? weekEndDate,
-      planEndDate: analysis.plan[analysis.plan.length - 1]?.date ?? weekEndDate,
+      planStartDate: matchedPlan.plan[0]?.date ?? weekEndDate,
+      planEndDate: matchedPlan.plan[matchedPlan.plan.length - 1]?.date ?? weekEndDate,
       dataSource,
       generatorMode,
       modelUsed,
@@ -689,7 +764,10 @@ export async function runWeeklyReviewJob(options?: {
       totalElevationMeters: stats.totalElevationMeters,
       avgHeartrate: stats.avgHeartrate,
       runsSnapshot: runs,
-      analysis,
+      analysis: {
+        ...analysis,
+        plan: matchedPlan.plan,
+      },
     };
 
     saveWeeklyReport(report);

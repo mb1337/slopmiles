@@ -34,7 +34,11 @@ import {
   runCorrectionOverridesEqual,
   sanitizeRunCorrectionFields,
 } from '../../shared/runCorrections.js';
-import { normalizeStrengthAddon } from '../../shared/workoutUtils.js';
+import {
+  hasSeparateStrengthAddon,
+  isRunWorkoutType,
+  normalizeStrengthAddon,
+} from '../../shared/workoutUtils.js';
 import {
   appendCoachChatMessage,
   createCoachChatSession,
@@ -73,7 +77,12 @@ import {
   workoutPatchesDiffer,
   workoutToComparablePatch,
 } from './coachWorkspace.js';
-import { getLiveRunsWithCorrections, syncLiveRuns, type amendWeeklyReviewReport } from './reviewEngine.js';
+import {
+  getLiveRunsWithCorrections,
+  syncLiveRuns,
+  syncMatchedRunsToReports,
+  type amendWeeklyReviewReport,
+} from './reviewEngine.js';
 import {
   maybeTriggerAutoAmendmentForPreviousWeek,
   runChatReviewAmendment,
@@ -224,8 +233,17 @@ function buildCoachChatPrompt(params: {
   if (report) {
     const days = report.analysis.plan
       .map((w) => {
-        const state = w.completed ? 'DONE' : w.date < todayIso ? 'PAST' : 'EDITABLE';
-        return `- [${w.date} ${w.dayOfWeek.slice(0, 3)} · ${state}] ${w.title} (${w.workoutType}, ${w.targetDurationMinutes}m)`;
+        const baseState = w.completed
+          ? w.matchedRun
+            ? 'DONE (synced run)'
+            : 'DONE'
+          : w.date < todayIso
+            ? 'PAST'
+            : 'EDITABLE';
+        const strengthTag = hasSeparateStrengthAddon(w)
+          ? ` · strength ${w.strengthCompleted ? 'done' : 'pending'}`
+          : '';
+        return `- [${w.date} ${w.dayOfWeek.slice(0, 3)} · ${baseState}${strengthTag}] ${w.title} (${w.workoutType}, ${w.targetDurationMinutes}m)`;
       })
       .join('\n');
     planSnapshot = `Plan ${report.planStartDate}..${report.planEndDate} | Readiness ${report.analysis.readinessScore} (${report.analysis.loadStatus}) | Focus: ${report.analysis.nextWeekFocus}\n${days}`;
@@ -660,10 +678,6 @@ export async function runCoachChatTurn(options: {
   const athlete = getAthleteProfile();
   const races = listRaces();
   const existingMemories = listCoachMemories();
-  const allReports = listWeeklyReports(8);
-
-  const activeReport =
-    (options.reportId ? getWeeklyReportById(options.reportId) : null) ?? allReports[0] ?? null;
   const runCorrections = listRunCorrections();
   let cachedLive = getLiveRunsCache();
   if (!cachedLive) {
@@ -674,7 +688,13 @@ export async function runCoachChatTurn(options: {
         rawRecentRuns: cachedLive.runs,
       });
     }
+  } else {
+    syncMatchedRunsToReports({ timezone: schedule.timezone });
   }
+  const allReports = listWeeklyReports(8);
+
+  const activeReport =
+    (options.reportId ? getWeeklyReportById(options.reportId) : null) ?? allReports[0] ?? null;
   const liveRuns = cachedLive?.runs ?? activeReport?.runsSnapshot ?? [];
 
   const remainingWorkouts: PlannedWorkout[] = activeReport
@@ -1113,6 +1133,7 @@ export async function applyCoachChatProposal(
         ? 0
         : Math.max(0, Math.round((Number(p.targetDistanceKm) || 0) * 10) / 10);
 
+      const nextStrengthAddon = normalizeStrengthAddon(p.strengthAddon);
       const nextWorkout: PlannedWorkout = {
         ...existing,
         title: p.title.trim() || existing.title,
@@ -1124,9 +1145,19 @@ export async function applyCoachChatProposal(
         warmup: p.warmup.trim(),
         mainSet: p.mainSet.trim(),
         cooldown: p.cooldown.trim(),
-        strengthAddon: normalizeStrengthAddon(p.strengthAddon),
+        strengthAddon: nextStrengthAddon,
         rationale: p.rationale.trim(),
       };
+      if (!isRunWorkoutType(nextType)) {
+        delete nextWorkout.matchedRun;
+        if (nextWorkout.completionSource === 'synced_run') {
+          delete nextWorkout.completionSource;
+          nextWorkout.completed = false;
+        }
+      }
+      if (nextType !== 'strength' && !nextStrengthAddon) {
+        delete nextWorkout.strengthCompleted;
+      }
 
       appliedWorkoutSummaries.push({
         date: existing.date,
@@ -1308,12 +1339,32 @@ export async function applyCoachChatProposal(
     actions: nextActions,
   };
 
+  const liveSync = getLiveRunsWithCorrections();
+  if (
+    appliedWorkoutSummaries.length > 0 ||
+    runCorrectionsApplied.length > 0 ||
+    runCorrectionsRemoved.length > 0
+  ) {
+    const syncedReports = liveSync
+      ? syncMatchedRunsToReports({ dataSource: liveSync.source, runs: liveSync.runs })
+      : [];
+    if (syncedReports.length > 0) {
+      const targetId = updatedReport?.id ?? targetReport?.id;
+      const matchingSynced = targetId
+        ? syncedReports.find((r) => r.id === targetId)
+        : syncedReports[0];
+      if (matchingSynced) {
+        updatedReport = matchingSynced;
+      }
+    }
+  }
+
   return {
     message: updatedMsg,
     updatedReport,
     races: listRaces(),
     memories: listCoachMemories(),
-    liveSync: getLiveRunsWithCorrections(),
+    liveSync,
     ...(autoAmendmentStarted ? { autoAmendmentStarted: true } : {}),
   };
 }

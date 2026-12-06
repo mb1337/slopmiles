@@ -599,23 +599,64 @@ export function getWeeklyReportById(id: string): WeeklyReportRecord | null {
   return row ? rowToReport(row) : null;
 }
 
+export interface WorkoutCompletionPatch {
+  completed?: boolean;
+  strengthCompleted?: boolean;
+  athleteNotes?: string;
+}
+
 export function updateWorkoutCompletion(
   reportId: string,
   workoutId: string,
-  completed: boolean,
-  athleteNotes?: string
+  patch: WorkoutCompletionPatch
 ): WeeklyReportRecord | null {
   const report = getWeeklyReportById(reportId);
   if (!report) return null;
-  const updatedPlan = report.analysis.plan.map((item) =>
-    item.id === workoutId
-      ? {
-          ...item,
-          completed,
-          athleteNotes: athleteNotes !== undefined ? athleteNotes : item.athleteNotes,
+  if (!report.analysis.plan.some((item) => item.id === workoutId)) return null;
+
+  const updatedPlan = report.analysis.plan.map((item) => {
+    if (item.id !== workoutId) return item;
+
+    let next = { ...item };
+
+    if (patch.completed !== undefined) {
+      next.completed = patch.completed;
+      if (patch.completed) {
+        next.completionSource = next.matchedRun ? (next.completionSource ?? 'manual') : 'manual';
+      } else {
+        if (next.matchedRun) {
+          const dismissed = new Set(next.dismissedMatchedRunIds ?? []);
+          dismissed.add(next.matchedRun.runId);
+          next.dismissedMatchedRunIds = Array.from(dismissed);
         }
-      : item
-  );
+        delete next.matchedRun;
+        delete next.completionSource;
+      }
+    }
+
+    if (patch.strengthCompleted !== undefined) {
+      if (next.workoutType === 'strength') {
+        next.strengthCompleted = patch.strengthCompleted;
+        if (patch.completed === undefined) {
+          next.completed = patch.strengthCompleted;
+          if (patch.strengthCompleted) {
+            next.completionSource = 'manual';
+          } else {
+            delete next.completionSource;
+          }
+        }
+      } else {
+        next.strengthCompleted = patch.strengthCompleted;
+      }
+    }
+
+    if (patch.athleteNotes !== undefined) {
+      next.athleteNotes = patch.athleteNotes;
+    }
+
+    return next;
+  });
+
   report.analysis = { ...report.analysis, plan: updatedPlan };
   saveWeeklyReport(report);
   return report;

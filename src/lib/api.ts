@@ -124,9 +124,12 @@ export const api = {
     apiRequest<{ settings: AppSettings }>('/api/strava/disconnect', { method: 'POST' }),
 
   getLiveRuns: (force = false) =>
-    apiRequest<LiveRunsSyncState & { autoAmendmentStarted?: boolean }>(
-      `/api/runs/live${force ? '?force=true' : ''}`
-    ),
+    apiRequest<
+      LiveRunsSyncState & {
+        autoAmendmentStarted?: boolean;
+        updatedReports?: WeeklyReportRecord[];
+      }
+    >(`/api/runs/live${force ? '?force=true' : ''}`),
 
   getRunCorrections: () =>
     apiRequest<{ corrections: RunCorrection[] }>('/api/run-corrections'),
@@ -136,6 +139,7 @@ export const api = {
       ok: boolean;
       corrections: RunCorrection[];
       liveSync: LiveRunsSyncState | null;
+      updatedReports?: WeeklyReportRecord[];
       autoAmendmentStarted?: boolean;
     }>(`/api/run-corrections/${encodeURIComponent(runId)}`, {
       method: 'DELETE',
@@ -186,12 +190,16 @@ export const api = {
       }
     ),
 
-  toggleWorkout: (reportId: string, workoutId: string, completed: boolean, athleteNotes?: string) =>
+  updateWorkoutCompletion: (
+    reportId: string,
+    workoutId: string,
+    patch: { completed?: boolean; strengthCompleted?: boolean; athleteNotes?: string }
+  ) =>
     apiRequest<{ report: WeeklyReportRecord }>(
       `/api/reports/${reportId}/workouts/${workoutId}`,
       {
         method: 'PATCH',
-        body: JSON.stringify({ completed, athleteNotes }),
+        body: JSON.stringify(patch),
       }
     ),
 

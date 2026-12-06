@@ -14,9 +14,11 @@ import {
 import type {
   AppSettings,
   LiveRunsSyncState,
+  MatchedSyncedRun,
   PlannedWorkout,
   RaceEvent,
   StravaRun,
+  UnitPreference,
   WeeklyReportRecord,
 } from '../../shared/types';
 import {
@@ -31,7 +33,13 @@ import {
   getTodayIsoInTimezone,
   WORKOUT_STYLES,
 } from '../lib/format';
-import { normalizeStrengthAddon } from '../../shared/workoutUtils';
+import {
+  hasSeparateStrengthAddon,
+  isRunWorkoutType,
+  isStrengthTrainingCompleted,
+  isWorkoutFullyComplete,
+  normalizeStrengthAddon,
+} from '../../shared/workoutUtils';
 import { getThemePalette } from '../lib/themes';
 import { MarkdownContent } from './MarkdownContent';
 
@@ -50,7 +58,133 @@ interface DashboardViewProps {
   onOpenCoach: () => void;
   onGenerateReview: () => void;
   onToggleWorkout: (reportId: string, workoutId: string, completed: boolean) => void;
+  onToggleStrength: (reportId: string, workoutId: string, strengthCompleted: boolean) => void;
   onRevertRunCorrection?: (runId: string) => Promise<void>;
+}
+
+function getPrimaryActionLabel(workout: PlannedWorkout, compact = false): string {
+  if (workout.workoutType === 'strength') {
+    if (isStrengthTrainingCompleted(workout)) {
+      return compact ? '✓ Strength' : 'Strength Completed';
+    }
+    return compact ? 'Mark Strength' : 'Mark Strength Complete';
+  }
+  if (isRunWorkoutType(workout.workoutType)) {
+    if (workout.completed) {
+      if (workout.matchedRun) {
+        return compact ? '✓ Synced' : 'Run Synced';
+      }
+      return compact ? '✓ Done' : 'Run Completed';
+    }
+    return compact ? 'Check Off' : 'Complete Run';
+  }
+  if (workout.completed) {
+    return compact ? '✓ Done' : 'Completed';
+  }
+  return compact ? 'Check Off' : 'Mark Complete';
+}
+
+function MatchedRunBanner({
+  matchedRun,
+  units,
+  compact = false,
+}: {
+  matchedRun: MatchedSyncedRun;
+  units: UnitPreference;
+  compact?: boolean;
+}) {
+  return (
+    <div
+      className={`flex flex-wrap items-center justify-between gap-x-3 gap-y-1 rounded-2xl bg-emerald-50/90 text-emerald-950 ring-1 ring-emerald-200/80 ${
+        compact ? 'px-3 py-2 text-[11px]' : 'px-4 py-2.5 text-xs'
+      }`}
+    >
+      <div className="flex min-w-0 items-center gap-1.5">
+        <span className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-emerald-500 text-white">
+          <Check className="h-2.5 w-2.5 stroke-[3]" />
+        </span>
+        <span className="shrink-0 font-bold text-emerald-800">Matched Synced Run:</span>
+        <span className="truncate font-semibold text-emerald-950">{matchedRun.name}</span>
+      </div>
+      <div className="font-mono-num flex shrink-0 flex-wrap items-center gap-2 font-semibold text-emerald-900">
+        <span>{formatDistanceFromMeters(matchedRun.distanceMeters, units)}</span>
+        <span className="text-emerald-400">·</span>
+        <span>{formatDuration(matchedRun.movingTimeSeconds)}</span>
+        {matchedRun.averageSpeedMps > 0 && (
+          <>
+            <span className="text-emerald-400">·</span>
+            <span>{formatPace(matchedRun.averageSpeedMps, units)}</span>
+          </>
+        )}
+        {matchedRun.averageHeartrate && (
+          <>
+            <span className="text-emerald-400">·</span>
+            <span>{Math.round(matchedRun.averageHeartrate)} bpm</span>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function StrengthAddonCard({
+  content,
+  completed,
+  onToggle,
+  size = 'md',
+}: {
+  content: string;
+  completed: boolean;
+  onToggle: () => void;
+  size?: 'sm' | 'md' | 'lg';
+}) {
+  const containerPad =
+    size === 'lg'
+      ? 'mt-3.5 rounded-2xl p-4 text-sm'
+      : size === 'md'
+        ? 'mt-3 rounded-2xl px-4 py-3 text-xs'
+        : 'rounded-xl px-3 py-2.5 text-xs';
+
+  return (
+    <div
+      className={`${containerPad} leading-relaxed transition ${
+        completed
+          ? 'bg-emerald-50/75 text-emerald-950 ring-1 ring-emerald-200/70'
+          : 'bg-violet-50 text-violet-950'
+      }`}
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div
+          className={`inline-flex items-center gap-1.5 font-bold uppercase tracking-wider ${
+            size === 'lg' ? 'text-xs' : 'text-[11px]'
+          } ${completed ? 'text-emerald-800' : 'text-violet-800'}`}
+        >
+          <Dumbbell className="h-3.5 w-3.5" />
+          <span>Strength &amp; Stability</span>
+        </div>
+        <button
+          type="button"
+          onClick={onToggle}
+          className={`slop-btn inline-flex items-center gap-1.5 rounded-xl font-bold transition ${
+            size === 'lg' ? 'px-3 py-1.5 text-xs' : 'px-2.5 py-1 text-[11px]'
+          } ${
+            completed
+              ? 'bg-emerald-600 text-white'
+              : 'bg-violet-600 text-white hover:bg-violet-700'
+          }`}
+        >
+          <Check className="h-3 w-3 stroke-[3]" />
+          {completed ? 'Strength Completed' : 'Mark Complete'}
+        </button>
+      </div>
+      <MarkdownContent
+        content={content}
+        className={`mt-1.5 leading-relaxed ${size === 'lg' ? 'text-sm' : ''} ${
+          completed ? 'opacity-70' : ''
+        }`}
+      />
+    </div>
+  );
 }
 
 function getRunSparkBars(run: StravaRun): number[] {
@@ -77,6 +211,7 @@ export function DashboardView({
   onOpenRaces,
   onGenerateReview,
   onToggleWorkout,
+  onToggleStrength,
   onRevertRunCorrection,
 }: DashboardViewProps) {
   const [selectedDayIndex, setSelectedDayIndex] = useState(0);
@@ -124,7 +259,7 @@ export function DashboardView({
       setSelectedDayIndex(todayIdx);
       return;
     }
-    const nextOpenIdx = plan.findIndex((w) => !w.completed);
+    const nextOpenIdx = plan.findIndex((w) => !isWorkoutFullyComplete(w));
     setSelectedDayIndex(nextOpenIdx >= 0 ? nextOpenIdx : 0);
   }, [report?.id, plan.length, todayIso]);
 
@@ -132,7 +267,7 @@ export function DashboardView({
     if (plan.length === 0) return -1;
     const todayIdx = plan.findIndex((w) => w.date === todayIso);
     if (todayIdx >= 0) return todayIdx;
-    const nextOpenIdx = plan.findIndex((w) => !w.completed);
+    const nextOpenIdx = plan.findIndex((w) => !isWorkoutFullyComplete(w));
     return nextOpenIdx >= 0 ? nextOpenIdx : 0;
   }, [plan, todayIso]);
 
@@ -187,6 +322,31 @@ export function DashboardView({
   }, [report]);
 
   const completedCount = useMemo(() => plan.filter((w) => w.completed).length, [plan]);
+
+  const strengthProgress = useMemo(() => {
+    let total = 0;
+    let completed = 0;
+    for (const w of plan) {
+      if (w.workoutType === 'strength') {
+        total++;
+        if (isStrengthTrainingCompleted(w)) completed++;
+      } else if (hasSeparateStrengthAddon(w)) {
+        total++;
+        if (w.strengthCompleted) completed++;
+      }
+    }
+    return { total, completed };
+  }, [plan]);
+
+  const matchedWorkoutByRunId = useMemo(() => {
+    const map = new Map<string, PlannedWorkout>();
+    for (const w of plan) {
+      if (w.matchedRun?.runId) {
+        map.set(w.matchedRun.runId, w);
+      }
+    }
+    return map;
+  }, [plan]);
 
   const maxPlanDuration = useMemo(() => {
     return Math.max(45, ...plan.map((w) => w.targetDurationMinutes || 0));
@@ -262,9 +422,10 @@ export function DashboardView({
   const spotlightStyle = spotlightWorkout
     ? (WORKOUT_STYLES[spotlightWorkout.workoutType] ?? WORKOUT_STYLES.easy)
     : WORKOUT_STYLES.easy;
-  const spotlightStrength = spotlightWorkout
-    ? normalizeStrengthAddon(spotlightWorkout.strengthAddon)
-    : null;
+  const spotlightStrength =
+    spotlightWorkout && hasSeparateStrengthAddon(spotlightWorkout)
+      ? normalizeStrengthAddon(spotlightWorkout.strengthAddon)
+      : null;
   const spotlightIsToday = spotlightWorkout?.date === todayIso;
 
   const clampedSelectedIdx = Math.min(Math.max(0, selectedDayIndex), Math.max(0, plan.length - 1));
@@ -273,9 +434,10 @@ export function DashboardView({
   const selectedStyle = selectedWorkout
     ? (WORKOUT_STYLES[selectedWorkout.workoutType] ?? WORKOUT_STYLES.easy)
     : WORKOUT_STYLES.easy;
-  const selectedStrength = selectedWorkout
-    ? normalizeStrengthAddon(selectedWorkout.strengthAddon)
-    : null;
+  const selectedStrength =
+    selectedWorkout && hasSeparateStrengthAddon(selectedWorkout)
+      ? normalizeStrengthAddon(selectedWorkout.strengthAddon)
+      : null;
 
   const stepSelectedDay = (delta: number) => {
     if (plan.length === 0) return;
@@ -431,17 +593,29 @@ export function DashboardView({
                 >
                   {spotlightStyle.label}
                 </span>
+                {spotlightWorkout.matchedRun && (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-3 py-1 text-xs font-bold text-emerald-900">
+                    <Check className="h-3.5 w-3.5 stroke-[2.8]" />
+                    Synced Run
+                  </span>
+                )}
                 {spotlightStrength && (
-                  <span className="inline-flex items-center gap-1 rounded-full bg-violet-100 px-3 py-1 text-xs font-bold text-violet-900">
+                  <span
+                    className={`inline-flex items-center gap-1 rounded-full px-3 py-1 text-xs font-bold ${
+                      spotlightWorkout.strengthCompleted
+                        ? 'bg-emerald-100 text-emerald-900'
+                        : 'bg-violet-100 text-violet-900'
+                    }`}
+                  >
                     <Dumbbell className="h-3.5 w-3.5" />
-                    Strength Add-on
+                    {spotlightWorkout.strengthCompleted ? 'Strength Done' : 'Strength Add-on'}
                   </span>
                 )}
               </div>
 
               <h2
                 className={`font-display mt-3 break-words text-2xl font-bold text-[#1F1D1A] sm:text-3xl ${
-                  spotlightWorkout.completed ? 'line-through opacity-55' : ''
+                  isWorkoutFullyComplete(spotlightWorkout) ? 'line-through opacity-55' : ''
                 }`}
               >
                 {spotlightWorkout.title}
@@ -487,21 +661,42 @@ export function DashboardView({
               <button
                 type="button"
                 onClick={() =>
-                  onToggleWorkout(report.id, spotlightWorkout.id, !spotlightWorkout.completed)
+                  spotlightWorkout.workoutType === 'strength'
+                    ? onToggleStrength(
+                        report.id,
+                        spotlightWorkout.id,
+                        !isStrengthTrainingCompleted(spotlightWorkout)
+                      )
+                    : onToggleWorkout(report.id, spotlightWorkout.id, !spotlightWorkout.completed)
+                }
+                title={
+                  spotlightWorkout.matchedRun
+                    ? `Matched to "${spotlightWorkout.matchedRun.name}" — click to mark incomplete`
+                    : undefined
                 }
                 className={`slop-btn inline-flex w-full items-center justify-center gap-2 rounded-2xl px-5 py-3 text-xs font-bold text-white shadow-xs sm:w-auto sm:text-sm ${
-                  spotlightWorkout.completed ? 'bg-emerald-500' : 'bg-slop-accent'
+                  spotlightWorkout.completed
+                    ? 'bg-emerald-500'
+                    : spotlightWorkout.workoutType === 'strength'
+                      ? 'bg-violet-600 hover:bg-violet-700'
+                      : 'bg-slop-accent'
                 }`}
               >
-                <Check className="h-4 w-4 stroke-[2.8]" />
-                {spotlightWorkout.completed
-                  ? 'Completed'
-                  : spotlightWorkout.workoutType === 'rest'
-                    ? 'Mark Complete'
-                    : 'Complete Run'}
+                {spotlightWorkout.workoutType === 'strength' && !spotlightWorkout.completed ? (
+                  <Dumbbell className="h-4 w-4" />
+                ) : (
+                  <Check className="h-4 w-4 stroke-[2.8]" />
+                )}
+                {getPrimaryActionLabel(spotlightWorkout)}
               </button>
             </div>
           </div>
+
+          {spotlightWorkout.matchedRun && (
+            <div className="mt-4">
+              <MatchedRunBanner matchedRun={spotlightWorkout.matchedRun} units={units} />
+            </div>
+          )}
 
           {/* Full Workout Breakdown (Warm-up, Main Set, Cool-down — Markdown rendered) */}
           <div className="mt-5 grid grid-cols-1 gap-3 md:grid-cols-3">
@@ -538,13 +733,18 @@ export function DashboardView({
 
           {/* Full Strength & Stability Add-on */}
           {spotlightStrength && (
-            <div className="mt-3.5 rounded-2xl bg-violet-50 p-4 text-sm leading-relaxed text-violet-950">
-              <div className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-violet-800">
-                <Dumbbell className="h-3.5 w-3.5" />
-                Strength &amp; Stability
-              </div>
-              <MarkdownContent content={spotlightStrength} className="mt-1.5 text-sm leading-relaxed" />
-            </div>
+            <StrengthAddonCard
+              content={spotlightStrength}
+              completed={Boolean(spotlightWorkout.strengthCompleted)}
+              onToggle={() =>
+                onToggleStrength(
+                  report.id,
+                  spotlightWorkout.id,
+                  !spotlightWorkout.strengthCompleted
+                )
+              }
+              size="lg"
+            />
           )}
 
           {/* Athlete Notes (if present) */}
@@ -569,13 +769,26 @@ export function DashboardView({
       <section className="slop-surface rounded-3xl p-4 sm:p-6">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <h2 className="font-display text-lg font-bold text-[#1F1D1A] sm:text-xl">
                 This Week&apos;s Plan
               </h2>
               <span className="font-mono-num rounded-full bg-black/[0.05] px-2.5 py-0.5 text-[11px] font-bold text-stone-600">
                 {completedCount}/{plan.length}
               </span>
+              {strengthProgress.total > 0 && (
+                <span
+                  title="Strength training sessions completed"
+                  className={`font-mono-num inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
+                    strengthProgress.completed === strengthProgress.total
+                      ? 'bg-emerald-100 text-emerald-800'
+                      : 'bg-violet-100 text-violet-800'
+                  }`}
+                >
+                  <Dumbbell className="h-3 w-3" />
+                  {strengthProgress.completed}/{strengthProgress.total}
+                </span>
+              )}
             </div>
             <p className="mt-0.5 text-xs text-stone-500">
               {formatShortDate(report.planStartDate)} – {formatShortDate(report.planEndDate)} ·
@@ -674,7 +887,7 @@ export function DashboardView({
                         {w.dayOfWeek.slice(0, 1)}
                       </span>
                       <span className="font-mono-num mt-0.5 text-xs font-bold">{dayNum}</span>
-                      <span className="mt-1 flex h-2.5 items-center justify-center">
+                      <span className="mt-1 flex h-2.5 items-center justify-center gap-0.5">
                         {w.completed ? (
                           <Check
                             className={`h-3 w-3 stroke-[3] ${
@@ -685,6 +898,24 @@ export function DashboardView({
                           <span
                             className="h-1.5 w-1.5 rounded-full"
                             style={{ backgroundColor: active ? '#FFFFFF' : style.hex }}
+                          />
+                        )}
+                        {hasSeparateStrengthAddon(w) && (
+                          <span
+                            title={
+                              w.strengthCompleted
+                                ? 'Strength add-on completed'
+                                : 'Strength add-on pending'
+                            }
+                            className={`h-1.5 w-1.5 rounded-full ${
+                              active
+                                ? w.strengthCompleted
+                                  ? 'bg-emerald-200'
+                                  : 'bg-white/75'
+                                : w.strengthCompleted
+                                  ? 'bg-emerald-500'
+                                  : 'bg-violet-500'
+                            }`}
                           />
                         )}
                       </span>
@@ -739,7 +970,7 @@ export function DashboardView({
 
                   <h3
                     className={`font-display mt-2 text-base font-bold text-[#1F1D1A] ${
-                      selectedWorkout.completed ? 'line-through opacity-55' : ''
+                      isWorkoutFullyComplete(selectedWorkout) ? 'line-through opacity-55' : ''
                     }`}
                   >
                     {selectedWorkout.title}
@@ -758,6 +989,16 @@ export function DashboardView({
                   {selectedWorkout.targetHrZone && (
                     <div className="mt-0.5 text-[11px] text-stone-500">
                       {selectedWorkout.targetHrZone}
+                    </div>
+                  )}
+
+                  {selectedWorkout.matchedRun && (
+                    <div className="mt-2.5">
+                      <MatchedRunBanner
+                        matchedRun={selectedWorkout.matchedRun}
+                        units={units}
+                        compact
+                      />
                     </div>
                   )}
 
@@ -790,15 +1031,18 @@ export function DashboardView({
                       />
                     </div>
                     {selectedStrength && (
-                      <div className="rounded-xl bg-violet-50 px-3 py-2 text-violet-950">
-                        <div className="inline-flex items-center gap-1 font-bold">
-                          <Dumbbell className="h-3 w-3" /> Strength &amp; Stability
-                        </div>
-                        <MarkdownContent
-                          content={selectedStrength}
-                          className="mt-1 leading-relaxed"
-                        />
-                      </div>
+                      <StrengthAddonCard
+                        content={selectedStrength}
+                        completed={Boolean(selectedWorkout.strengthCompleted)}
+                        onToggle={() =>
+                          onToggleStrength(
+                            report.id,
+                            selectedWorkout.id,
+                            !selectedWorkout.strengthCompleted
+                          )
+                        }
+                        size="sm"
+                      />
                     )}
                   </div>
 
@@ -809,15 +1053,27 @@ export function DashboardView({
                     <button
                       type="button"
                       onClick={() =>
-                        onToggleWorkout(report.id, selectedWorkout.id, !selectedWorkout.completed)
+                        selectedWorkout.workoutType === 'strength'
+                          ? onToggleStrength(
+                              report.id,
+                              selectedWorkout.id,
+                              !isStrengthTrainingCompleted(selectedWorkout)
+                            )
+                          : onToggleWorkout(
+                              report.id,
+                              selectedWorkout.id,
+                              !selectedWorkout.completed
+                            )
                       }
                       className={`slop-btn w-full shrink-0 rounded-xl px-3.5 py-2 text-center text-xs font-bold sm:w-auto ${
                         selectedWorkout.completed
                           ? 'bg-emerald-100 text-emerald-900'
-                          : 'bg-slop-accent text-white'
+                          : selectedWorkout.workoutType === 'strength'
+                            ? 'bg-violet-600 text-white'
+                            : 'bg-slop-accent text-white'
                       }`}
                     >
-                      {selectedWorkout.completed ? '✓ Done' : 'Check Off'}
+                      {getPrimaryActionLabel(selectedWorkout, true)}
                     </button>
                   </div>
                 </div>
@@ -829,50 +1085,93 @@ export function DashboardView({
               {plan.map((w, idx) => {
                 const style = WORKOUT_STYLES[w.workoutType] ?? WORKOUT_STYLES.easy;
                 const isToday = w.date === todayIso;
+                const hasAddon = hasSeparateStrengthAddon(w);
                 return (
                   <div key={w.id} className="flex items-center justify-between gap-2.5 py-3">
                     <button
                       type="button"
-                      onClick={() => onToggleWorkout(report.id, w.id, !w.completed)}
-                      aria-label={`Mark ${w.title} complete`}
+                      onClick={() =>
+                        w.workoutType === 'strength'
+                          ? onToggleStrength(report.id, w.id, !isStrengthTrainingCompleted(w))
+                          : onToggleWorkout(report.id, w.id, !w.completed)
+                      }
+                      aria-label={
+                        w.workoutType === 'strength'
+                          ? `Mark ${w.title} strength complete`
+                          : `Mark ${w.title} complete`
+                      }
                       className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-lg border transition ${
                         w.completed
                           ? 'border-emerald-500 bg-emerald-500 text-white'
-                          : 'border-stone-300 bg-white text-transparent'
+                          : w.workoutType === 'strength'
+                            ? 'border-violet-300 bg-violet-50 text-violet-500'
+                            : 'border-stone-300 bg-white text-transparent'
                       }`}
                     >
-                      <Check className="h-3.5 w-3.5 stroke-[3]" />
+                      {w.workoutType === 'strength' && !w.completed ? (
+                        <Dumbbell className="h-3.5 w-3.5" />
+                      ) : (
+                        <Check className="h-3.5 w-3.5 stroke-[3]" />
+                      )}
                     </button>
 
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSelectedDayIndex(idx);
-                        setMobilePlanMode('day');
-                      }}
-                      className="min-w-0 flex-1 text-left"
-                    >
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="font-mono-num text-[11px] font-bold text-stone-400">
-                          {w.dayOfWeek.slice(0, 3)} {formatShortDate(w.date)}
-                        </span>
-                        <span
-                          className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${style.bg} ${style.text}`}
-                        >
-                          {style.label}
-                        </span>
-                        {isToday && (
-                          <span className="text-[10px] font-bold text-slop-accent">• Today</span>
-                        )}
-                      </div>
-                      <div
-                        className={`mt-0.5 truncate text-xs font-bold text-[#1F1D1A] ${
-                          w.completed ? 'line-through opacity-55' : ''
-                        }`}
+                    <div className="min-w-0 flex-1">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedDayIndex(idx);
+                          setMobilePlanMode('day');
+                        }}
+                        className="w-full text-left"
                       >
-                        {w.title}
-                      </div>
-                    </button>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="font-mono-num text-[11px] font-bold text-stone-400">
+                            {w.dayOfWeek.slice(0, 3)} {formatShortDate(w.date)}
+                          </span>
+                          <span
+                            className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${style.bg} ${style.text}`}
+                          >
+                            {style.label}
+                          </span>
+                          {w.matchedRun && (
+                            <span className="rounded-full bg-emerald-100 px-1.5 py-0.5 text-[10px] font-bold text-emerald-800">
+                              Synced
+                            </span>
+                          )}
+                          {isToday && (
+                            <span className="text-[10px] font-bold text-slop-accent">• Today</span>
+                          )}
+                        </div>
+                        <div
+                          className={`mt-0.5 truncate text-xs font-bold text-[#1F1D1A] ${
+                            isWorkoutFullyComplete(w) ? 'line-through opacity-55' : ''
+                          }`}
+                        >
+                          {w.title}
+                        </div>
+                      </button>
+
+                      {hasAddon && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onToggleStrength(report.id, w.id, !w.strengthCompleted)
+                          }
+                          className={`mt-1.5 inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold transition ${
+                            w.strengthCompleted
+                              ? 'bg-emerald-100 text-emerald-900'
+                              : 'bg-violet-100 text-violet-900'
+                          }`}
+                        >
+                          {w.strengthCompleted ? (
+                            <Check className="h-2.5 w-2.5 stroke-[3]" />
+                          ) : (
+                            <Dumbbell className="h-2.5 w-2.5" />
+                          )}
+                          {w.strengthCompleted ? 'Strength Done' : 'Mark Strength Complete'}
+                        </button>
+                      )}
+                    </div>
 
                     <span className="font-mono-num shrink-0 text-xs font-bold text-stone-600">
                       {w.targetDurationMinutes > 0 ? `${w.targetDurationMinutes}m` : 'Rest'}
@@ -923,13 +1222,38 @@ export function DashboardView({
                       {w.dayOfWeek.slice(0, 3)}
                       {isToday ? ' ★' : ''}
                     </span>
-                    {w.completed ? (
-                      <span className="flex h-4 w-4 items-center justify-center rounded-full bg-emerald-500 text-white">
-                        <Check className="h-2.5 w-2.5 stroke-[3]" />
-                      </span>
-                    ) : (
-                      <span className="font-mono-num text-[11px] text-stone-400">{dayNum}</span>
-                    )}
+                    <div className="flex items-center gap-1">
+                      {hasSeparateStrengthAddon(w) && (
+                        <span
+                          title={
+                            w.strengthCompleted
+                              ? 'Strength add-on completed'
+                              : 'Strength add-on pending'
+                          }
+                          className={`flex h-4 w-4 items-center justify-center rounded-full ${
+                            w.strengthCompleted
+                              ? 'bg-emerald-100 text-emerald-700'
+                              : 'bg-violet-100 text-violet-700'
+                          }`}
+                        >
+                          <Dumbbell className="h-2.5 w-2.5" />
+                        </span>
+                      )}
+                      {w.completed ? (
+                        <span
+                          title={
+                            w.matchedRun
+                              ? `Synced run: ${w.matchedRun.name}`
+                              : 'Workout completed'
+                          }
+                          className="flex h-4 w-4 items-center justify-center rounded-full bg-emerald-500 text-white"
+                        >
+                          <Check className="h-2.5 w-2.5 stroke-[3]" />
+                        </span>
+                      ) : (
+                        <span className="font-mono-num text-[11px] text-stone-400">{dayNum}</span>
+                      )}
+                    </div>
                   </div>
 
                   <div className="my-3 flex h-24 items-end">
@@ -947,13 +1271,18 @@ export function DashboardView({
                   <div>
                     <div
                       className={`truncate text-xs font-bold text-[#1F1D1A] ${
-                        w.completed ? 'line-through opacity-55' : ''
+                        isWorkoutFullyComplete(w) ? 'line-through opacity-55' : ''
                       }`}
                     >
                       {style.label}
                     </div>
-                    <div className="font-mono-num text-[11px] font-semibold text-stone-500">
-                      {w.targetDurationMinutes > 0 ? `${w.targetDurationMinutes} min` : 'Rest'}
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="font-mono-num text-[11px] font-semibold text-stone-500">
+                        {w.targetDurationMinutes > 0 ? `${w.targetDurationMinutes} min` : 'Rest'}
+                      </span>
+                      {w.matchedRun && (
+                        <span className="text-[10px] font-bold text-emerald-700">Synced</span>
+                      )}
                     </div>
                   </div>
                 </button>
@@ -1000,17 +1329,49 @@ export function DashboardView({
                 <button
                   type="button"
                   onClick={() =>
-                    onToggleWorkout(report.id, selectedWorkout.id, !selectedWorkout.completed)
+                    selectedWorkout.workoutType === 'strength'
+                      ? onToggleStrength(
+                          report.id,
+                          selectedWorkout.id,
+                          !isStrengthTrainingCompleted(selectedWorkout)
+                        )
+                      : onToggleWorkout(
+                          report.id,
+                          selectedWorkout.id,
+                          !selectedWorkout.completed
+                        )
                   }
-                  className={`slop-btn shrink-0 rounded-2xl px-4 py-2 text-xs font-bold ${
+                  title={
+                    selectedWorkout.matchedRun
+                      ? `Matched to "${selectedWorkout.matchedRun.name}" — click to mark incomplete`
+                      : undefined
+                  }
+                  className={`slop-btn inline-flex shrink-0 items-center gap-1.5 rounded-2xl px-4 py-2 text-xs font-bold ${
                     selectedWorkout.completed
                       ? 'bg-emerald-100 text-emerald-900'
-                      : 'bg-[#1F1D1A] text-white'
+                      : selectedWorkout.workoutType === 'strength'
+                        ? 'bg-violet-600 text-white hover:bg-violet-700'
+                        : 'bg-[#1F1D1A] text-white'
                   }`}
                 >
-                  {selectedWorkout.completed ? '✓ Completed' : 'Mark Complete'}
+                  {selectedWorkout.workoutType === 'strength' && !selectedWorkout.completed ? (
+                    <Dumbbell className="h-3.5 w-3.5" />
+                  ) : (
+                    <Check className="h-3.5 w-3.5 stroke-[2.8]" />
+                  )}
+                  {getPrimaryActionLabel(selectedWorkout)}
                 </button>
               </div>
+
+              {selectedWorkout.matchedRun && (
+                <div className="mt-3">
+                  <MatchedRunBanner
+                    matchedRun={selectedWorkout.matchedRun}
+                    units={units}
+                    compact
+                  />
+                </div>
+              )}
 
               <div className="mt-4 grid grid-cols-3 gap-3 text-xs">
                 <div className="rounded-2xl bg-white p-3.5">
@@ -1043,12 +1404,18 @@ export function DashboardView({
               </div>
 
               {selectedStrength && (
-                <div className="mt-3 rounded-2xl bg-violet-50 px-4 py-3 text-xs text-violet-950">
-                  <div className="inline-flex items-center gap-1.5 font-bold">
-                    <Dumbbell className="h-3.5 w-3.5" /> Strength &amp; Stability
-                  </div>
-                  <MarkdownContent content={selectedStrength} className="mt-1 leading-relaxed" />
-                </div>
+                <StrengthAddonCard
+                  content={selectedStrength}
+                  completed={Boolean(selectedWorkout.strengthCompleted)}
+                  onToggle={() =>
+                    onToggleStrength(
+                      report.id,
+                      selectedWorkout.id,
+                      !selectedWorkout.strengthCompleted
+                    )
+                  }
+                  size="md"
+                />
               )}
 
               <p className="mt-3 text-xs italic text-stone-500">{selectedWorkout.rationale}</p>
@@ -1077,6 +1444,7 @@ export function DashboardView({
             {displayedRuns.map((run) => {
               const isOpen = expandedRunId === run.id;
               const bars = getRunSparkBars(run);
+              const matchedPlanWorkout = matchedWorkoutByRunId.get(run.id);
 
               return (
                 <div
@@ -1096,6 +1464,15 @@ export function DashboardView({
                         <span className="truncate text-sm font-bold text-[#1F1D1A]">
                           {run.name}
                         </span>
+                        {matchedPlanWorkout && (
+                          <span
+                            title={`Matched to planned workout: ${matchedPlanWorkout.title}`}
+                            className="inline-flex shrink-0 items-center gap-1 rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-900"
+                          >
+                            <Check className="h-2.5 w-2.5 stroke-[3]" />
+                            Plan
+                          </span>
+                        )}
                         {run.correction && (
                           <span
                             title={`Corrected: ${run.correction.reason}`}

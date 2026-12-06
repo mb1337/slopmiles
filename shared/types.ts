@@ -100,6 +100,19 @@ export interface StravaRun {
   correction?: StravaRunCorrectionInfo;
 }
 
+export type WorkoutCompletionSource = 'manual' | 'synced_run';
+
+export interface MatchedSyncedRun {
+  runId: string;
+  name: string;
+  sportType: string;
+  startDate: string;
+  distanceMeters: number;
+  movingTimeSeconds: number;
+  averageSpeedMps: number;
+  averageHeartrate?: number;
+}
+
 export interface PlannedWorkout {
   id: string;
   dayOfWeek: string; // Monday..Sunday
@@ -116,6 +129,10 @@ export interface PlannedWorkout {
   strengthAddon?: string;
   rationale: string;
   completed?: boolean;
+  completionSource?: WorkoutCompletionSource;
+  matchedRun?: MatchedSyncedRun;
+  dismissedMatchedRunIds?: string[];
+  strengthCompleted?: boolean;
   athleteNotes?: string;
 }
 

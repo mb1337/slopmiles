@@ -43,7 +43,12 @@ import {
   getTodayIsoInTimezone,
   WORKOUT_STYLES,
 } from '../lib/format';
-import { normalizeStrengthAddon } from '../../shared/workoutUtils';
+import {
+  hasSeparateStrengthAddon,
+  isStrengthTrainingCompleted,
+  isWorkoutFullyComplete,
+  normalizeStrengthAddon,
+} from '../../shared/workoutUtils';
 import {
   COACH_CHAT_LOADING_MESSAGES,
   useRotatingLoadingMessage,
@@ -64,6 +69,7 @@ interface CoachChatViewProps {
   onLiveSyncUpdated?: (liveSync: LiveRunsSyncState | null) => void;
   onAutoAmendmentStarted?: () => void;
   onToggleWorkout: (reportId: string, workoutId: string, completed: boolean) => void;
+  onToggleStrength: (reportId: string, workoutId: string, strengthCompleted: boolean) => void;
   onOpenDashboard: () => void;
   onOpenReviews?: () => void;
   onOpenRaces: () => void;
@@ -102,6 +108,7 @@ export function CoachChatView({
   onLiveSyncUpdated,
   onAutoAmendmentStarted,
   onToggleWorkout,
+  onToggleStrength,
   onOpenDashboard,
   onOpenReviews,
   onOpenRaces,
@@ -1080,29 +1087,49 @@ export function CoachChatView({
                     const isLocked = Boolean(workout.completed || isPast);
                     const isAdjusted = recentlyAdjustedDates.has(workout.date);
                     const isOpen = expandedWorkoutId === workout.id;
-                    const strengthAddon = normalizeStrengthAddon(workout.strengthAddon);
+                    const hasAddon = hasSeparateStrengthAddon(workout);
+                    const strengthAddon = hasAddon
+                      ? normalizeStrengthAddon(workout.strengthAddon)
+                      : '';
+                    const fullyDone = isWorkoutFullyComplete(workout);
 
                     return (
                       <div
                         key={workout.id}
                         className={`rounded-xl bg-white p-2.5 text-xs shadow-2xs ${
-                          isLocked ? 'opacity-55' : ''
+                          isLocked && (!hasAddon || workout.strengthCompleted) ? 'opacity-55' : ''
                         }`}
                       >
                         <div className="flex items-center gap-2">
                           <button
                             type="button"
                             onClick={() =>
-                              onToggleWorkout(report.id, workout.id, !workout.completed)
+                              workout.workoutType === 'strength'
+                                ? onToggleStrength(
+                                    report.id,
+                                    workout.id,
+                                    !isStrengthTrainingCompleted(workout)
+                                  )
+                                : onToggleWorkout(report.id, workout.id, !workout.completed)
                             }
-                            aria-label={`Mark ${workout.title} complete`}
+                            aria-label={
+                              workout.workoutType === 'strength'
+                                ? `Mark ${workout.title} strength complete`
+                                : `Mark ${workout.title} complete`
+                            }
                             className={`flex h-4 w-4 shrink-0 items-center justify-center rounded border ${
                               workout.completed
                                 ? 'border-emerald-500 bg-emerald-500 text-white'
-                                : 'border-stone-300 bg-white text-transparent'
+                                : workout.workoutType === 'strength'
+                                  ? 'border-violet-300 bg-violet-50 text-violet-600'
+                                  : 'border-stone-300 bg-white text-transparent'
                             }`}
                           >
-                            <Check className="h-2.5 w-2.5 stroke-[3]" />
+                            {workout.workoutType === 'strength' && !workout.completed ? (
+                              <Dumbbell className="h-2.5 w-2.5" />
+                            ) : (
+                              <Check className="h-2.5 w-2.5 stroke-[3]" />
+                            )}
                           </button>
 
                           <button
@@ -1121,11 +1148,19 @@ export function CoachChatView({
                                 </span>
                                 <span
                                   className={`truncate font-bold text-[#1F1D1A] ${
-                                    workout.completed ? 'line-through' : ''
+                                    fullyDone ? 'line-through' : ''
                                   }`}
                                 >
                                   {workout.title}
                                 </span>
+                                {workout.matchedRun && (
+                                  <span
+                                    title={`Matched to synced run: ${workout.matchedRun.name}`}
+                                    className="shrink-0 rounded bg-emerald-100 px-1 text-[9px] font-bold text-emerald-800"
+                                  >
+                                    Synced
+                                  </span>
+                                )}
                                 {isAdjusted && (
                                   <span className="rounded bg-emerald-100 px-1 text-[9px] font-bold text-emerald-800">
                                     Updated
@@ -1141,8 +1176,35 @@ export function CoachChatView({
                           </button>
                         </div>
 
+                        {hasAddon && !isOpen && (
+                          <div className="mt-1.5 pl-6">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onToggleStrength(
+                                  report.id,
+                                  workout.id,
+                                  !workout.strengthCompleted
+                                )
+                              }
+                              className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold transition ${
+                                workout.strengthCompleted
+                                  ? 'bg-emerald-100 text-emerald-900'
+                                  : 'bg-violet-100 text-violet-900 hover:bg-violet-200/70'
+                              }`}
+                            >
+                              {workout.strengthCompleted ? (
+                                <Check className="h-2.5 w-2.5 stroke-[3]" />
+                              ) : (
+                                <Dumbbell className="h-2.5 w-2.5" />
+                              )}
+                              {workout.strengthCompleted ? 'Strength Done' : 'Mark Strength Complete'}
+                            </button>
+                          </div>
+                        )}
+
                         {isOpen && (
-                          <div className="mt-2 space-y-1 border-t border-black/[0.06] pt-2 text-[11px] text-stone-600">
+                          <div className="mt-2 space-y-1.5 border-t border-black/[0.06] pt-2 text-[11px] text-stone-600">
                             <div className="font-mono-num font-semibold text-[#1F1D1A]">
                               {style.label}
                               {workout.targetDistanceKm > 0
@@ -1150,11 +1212,50 @@ export function CoachChatView({
                                 : ''}{' '}
                               · {workout.targetPaceDescription}
                             </div>
+                            {workout.matchedRun && (
+                              <div className="rounded-lg bg-emerald-50 px-2 py-1 text-[10px] font-semibold text-emerald-900">
+                                ✓ Matched: {workout.matchedRun.name}
+                              </div>
+                            )}
                             <MarkdownContent content={workout.mainSet} />
                             {strengthAddon && (
-                              <div className="flex items-start gap-1 text-violet-900">
-                                <Dumbbell className="mt-0.5 h-3 w-3 shrink-0" />
-                                <MarkdownContent content={strengthAddon} className="min-w-0 flex-1" />
+                              <div
+                                className={`rounded-lg p-2 ${
+                                  workout.strengthCompleted
+                                    ? 'bg-emerald-50 text-emerald-950'
+                                    : 'bg-violet-50 text-violet-950'
+                                }`}
+                              >
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="inline-flex items-center gap-1 font-bold">
+                                    <Dumbbell className="h-3 w-3 shrink-0" />
+                                    Strength
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      onToggleStrength(
+                                        report.id,
+                                        workout.id,
+                                        !workout.strengthCompleted
+                                      )
+                                    }
+                                    className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[10px] font-bold transition ${
+                                      workout.strengthCompleted
+                                        ? 'bg-emerald-600 text-white'
+                                        : 'bg-violet-600 text-white hover:bg-violet-700'
+                                    }`}
+                                  >
+                                    <Check className="h-2.5 w-2.5 stroke-[3]" />
+                                    {workout.strengthCompleted ? 'Done' : 'Mark Complete'}
+                                  </button>
+                                </div>
+                                <MarkdownContent
+                                  content={strengthAddon}
+                                  className={`mt-1 min-w-0 flex-1 ${
+                                    workout.strengthCompleted ? 'opacity-70' : ''
+                                  }`}
+                                />
                               </div>
                             )}
                           </div>

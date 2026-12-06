@@ -32,7 +32,11 @@ import {
   runCorrectionOverridesEqual,
   sanitizeRunCorrectionFields,
 } from '../../shared/runCorrections.js';
-import { normalizeStrengthAddon } from '../../shared/workoutUtils.js';
+import {
+  hasSeparateStrengthAddon,
+  isRunWorkoutType,
+  normalizeStrengthAddon,
+} from '../../shared/workoutUtils.js';
 
 export const VALID_WORKOUT_TYPES: readonly WorkoutType[] = [
   'easy',
@@ -159,6 +163,8 @@ interface WorkspaceScheduleEntry {
   dayOfWeek: string;
   readOnly?: boolean;
   status?: 'completed' | 'past' | 'editable';
+  strengthCompleted?: boolean;
+  matchedRunId?: string;
   title: string;
   workoutType: WorkoutType;
   targetDurationMinutes: number;
@@ -305,6 +311,8 @@ function buildContextReports(reports: WeeklyReportRecord[]) {
       workoutType: w.workoutType,
       targetDurationMinutes: w.targetDurationMinutes,
       completed: Boolean(w.completed),
+      ...(hasSeparateStrengthAddon(w) ? { strengthCompleted: Boolean(w.strengthCompleted) } : {}),
+      ...(w.matchedRun ? { matchedRunId: w.matchedRun.runId } : {}),
     })),
   }));
 }
@@ -996,6 +1004,7 @@ export function createChatWorkspace(params: {
           dayOfWeek: w.dayOfWeek,
           readOnly: false,
           status: 'editable',
+          ...(hasSeparateStrengthAddon(w) ? { strengthCompleted: Boolean(w.strengthCompleted) } : {}),
           title: w.title,
           workoutType: w.workoutType,
           targetDurationMinutes: w.targetDurationMinutes,
@@ -1011,6 +1020,8 @@ export function createChatWorkspace(params: {
         dayOfWeek: w.dayOfWeek,
         readOnly: true,
         status: w.completed ? 'completed' : 'past',
+        ...(hasSeparateStrengthAddon(w) ? { strengthCompleted: Boolean(w.strengthCompleted) } : {}),
+        ...(w.matchedRun ? { matchedRunId: w.matchedRun.runId } : {}),
         title: w.title,
         workoutType: w.workoutType,
         targetDurationMinutes: w.targetDurationMinutes,
@@ -1918,6 +1929,9 @@ Units: ${params.athlete.units} (use ${params.athlete.units} in text/paces; keep 
         };
       }
 
+      const normalizedStrengthAddon = normalizeStrengthAddon(mdSections.strengthAddon) ?? '';
+      const preserveRunMatch = isRunWorkoutType(workoutType);
+
       return {
         id: existingWorkout?.id ?? crypto.randomUUID(),
         dayOfWeek: day.dayOfWeek,
@@ -1931,9 +1945,23 @@ Units: ${params.athlete.units} (use ${params.athlete.units} in text/paces; keep 
         warmup: mdSections.warmup,
         mainSet: mdSections.mainSet,
         cooldown: mdSections.cooldown,
-        strengthAddon: normalizeStrengthAddon(mdSections.strengthAddon) ?? '',
+        strengthAddon: normalizedStrengthAddon,
         rationale: (entry.rationale ?? '').trim(),
         completed: existingWorkout?.completed ?? false,
+        ...(existingWorkout?.completionSource && (preserveRunMatch || existingWorkout.completionSource === 'manual')
+          ? { completionSource: existingWorkout.completionSource }
+          : {}),
+        ...(preserveRunMatch && existingWorkout?.matchedRun
+          ? { matchedRun: existingWorkout.matchedRun }
+          : {}),
+        ...(existingWorkout?.dismissedMatchedRunIds?.length
+          ? { dismissedMatchedRunIds: existingWorkout.dismissedMatchedRunIds }
+          : {}),
+        ...(workoutType === 'strength' || normalizedStrengthAddon
+          ? existingWorkout?.strengthCompleted !== undefined
+            ? { strengthCompleted: existingWorkout.strengthCompleted }
+            : {}
+          : {}),
         ...(existingWorkout?.athleteNotes !== undefined
           ? { athleteNotes: existingWorkout.athleteNotes }
           : {}),
