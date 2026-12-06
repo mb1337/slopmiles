@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Archive,
   ArchiveRestore,
@@ -2217,6 +2218,10 @@ export function CoachChatView({
       </aside>
 
       {/* ==================== MOBILE SLIDE-OVER SHEET (< lg) ==================== */}
+      {/* Portaled to <body> so it escapes the fixed z-10 <main> stacking context;
+          otherwise the app header and bottom tab bar paint over the sheet. */}
+      {createPortal(
+      <>
       <div
         className={`fixed inset-0 z-40 bg-black/25 backdrop-blur-[1px] transition-opacity duration-200 lg:hidden ${
           sidebarOpen
@@ -2233,6 +2238,9 @@ export function CoachChatView({
       >
         {renderSidebarContent()}
       </aside>
+      </>,
+      document.body,
+      )}
     </div>
   );
 }
