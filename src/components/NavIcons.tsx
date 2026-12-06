@@ -4,9 +4,9 @@ interface NavIconProps {
 }
 
 export function TrackHomeIcon({ active = false, className = 'h-5 w-5 shrink-0' }: NavIconProps) {
-  const stroke = active ? 'var(--slop-accent)' : '#57534E';
-  const fill = active ? 'var(--slop-accent-soft)' : '#F1EDE4';
-  const dot = active ? 'var(--slop-accent)' : '#A8A29E';
+  const stroke = active ? 'var(--slop-accent)' : 'var(--slop-nav-stroke)';
+  const fill = active ? 'var(--slop-accent-soft)' : 'var(--slop-nav-fill)';
+  const dot = active ? 'var(--slop-accent)' : 'var(--slop-nav-dot)';
 
   return (
     <svg className={className} viewBox="0 0 24 24" fill="none" aria-hidden="true">
@@ -21,15 +21,15 @@ export function TrackHomeIcon({ active = false, className = 'h-5 w-5 shrink-0' }
         strokeWidth="1.5"
         strokeDasharray="2.5 2"
       />
-      <circle cx="17.5" cy="7.5" r="2.2" fill={dot} stroke="#FFFFFF" strokeWidth="1" />
+      <circle cx="17.5" cy="7.5" r="2.2" fill={dot} stroke="var(--slop-surface)" strokeWidth="1" />
     </svg>
   );
 }
 
 export function CoachWhistleIcon({ active = false, className = 'h-5 w-5 shrink-0' }: NavIconProps) {
-  const stroke = active ? 'var(--slop-accent)' : '#57534E';
-  const fill = active ? 'var(--slop-accent-soft)' : '#F1EDE4';
-  const dot = active ? 'var(--slop-accent)' : '#A8A29E';
+  const stroke = active ? 'var(--slop-accent)' : 'var(--slop-nav-stroke)';
+  const fill = active ? 'var(--slop-accent-soft)' : 'var(--slop-nav-fill)';
+  const dot = active ? 'var(--slop-accent)' : 'var(--slop-nav-dot)';
 
   return (
     <svg className={className} viewBox="0 0 24 24" fill="none" aria-hidden="true">
@@ -47,9 +47,9 @@ export function CoachWhistleIcon({ active = false, className = 'h-5 w-5 shrink-0
 }
 
 export function RacePennantIcon({ active = false, className = 'h-5 w-5 shrink-0' }: NavIconProps) {
-  const stroke = active ? 'var(--slop-accent)' : '#57534E';
-  const fill = active ? 'var(--slop-accent-soft)' : '#F1EDE4';
-  const dot = active ? 'var(--slop-accent)' : '#A8A29E';
+  const stroke = active ? 'var(--slop-accent)' : 'var(--slop-nav-stroke)';
+  const fill = active ? 'var(--slop-accent-soft)' : 'var(--slop-nav-fill)';
+  const dot = active ? 'var(--slop-accent)' : 'var(--slop-nav-dot)';
 
   return (
     <svg className={className} viewBox="0 0 24 24" fill="none" aria-hidden="true">
@@ -70,9 +70,9 @@ export function RacePennantIcon({ active = false, className = 'h-5 w-5 shrink-0'
 }
 
 export function HistoryMedalIcon({ active = false, className = 'h-5 w-5 shrink-0' }: NavIconProps) {
-  const stroke = active ? 'var(--slop-accent)' : '#57534E';
-  const fill = active ? 'var(--slop-accent-soft)' : '#F1EDE4';
-  const dot = active ? 'var(--slop-accent)' : '#A8A29E';
+  const stroke = active ? 'var(--slop-accent)' : 'var(--slop-nav-stroke)';
+  const fill = active ? 'var(--slop-accent-soft)' : 'var(--slop-nav-fill)';
+  const dot = active ? 'var(--slop-accent)' : 'var(--slop-nav-dot)';
 
   return (
     <svg className={className} viewBox="0 0 24 24" fill="none" aria-hidden="true">
@@ -96,9 +96,9 @@ export function HistoryMedalIcon({ active = false, className = 'h-5 w-5 shrink-0
 }
 
 export function SettingsDialIcon({ active = false, className = 'h-5 w-5 shrink-0' }: NavIconProps) {
-  const stroke = active ? 'var(--slop-accent)' : '#57534E';
-  const fill = active ? 'var(--slop-accent-soft)' : '#F1EDE4';
-  const dot = active ? 'var(--slop-accent)' : '#A8A29E';
+  const stroke = active ? 'var(--slop-accent)' : 'var(--slop-nav-stroke)';
+  const fill = active ? 'var(--slop-accent-soft)' : 'var(--slop-nav-fill)';
+  const dot = active ? 'var(--slop-accent)' : 'var(--slop-nav-dot)';
 
   return (
     <svg className={className} viewBox="0 0 24 24" fill="none" aria-hidden="true">

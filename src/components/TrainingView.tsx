@@ -44,7 +44,7 @@ import {
   getTodayIsoInTimezone,
   WORKOUT_STYLES,
 } from '../lib/format';
-import { getThemePalette } from '../lib/themes';
+import { getThemePalette, useResolvedThemeMode } from '../lib/themes';
 import { CoachReviewSection } from './CoachReviewSection';
 import { DayDetailContent, DayDetailPanel } from './DayDetailPanel';
 import { WeekSelector } from './WeekSelector';
@@ -104,7 +104,8 @@ export function TrainingView({
   );
 
   const units = settings.athlete.units;
-  const theme = getThemePalette(settings.themeColor);
+  const resolvedMode = useResolvedThemeMode();
+  const theme = getThemePalette(settings.themeColor, resolvedMode);
 
   const combinedRuns = useMemo(() => {
     const liveRuns = liveSync && liveSync.source === settings.dataSource ? liveSync.runs : [];
@@ -358,10 +359,10 @@ export function TrainingView({
             className="h-full w-full scale-105 object-cover"
           />
         </div>
-        <h1 className="font-display text-2xl font-bold text-[#1F1D1A] sm:text-3xl">
+        <h1 className="font-display text-2xl font-bold text-slop-ink sm:text-3xl">
           No training history yet
         </h1>
-        <p className="mx-auto mt-2 max-w-sm text-sm text-stone-500">
+        <p className="mx-auto mt-2 max-w-sm text-sm text-stone-500 dark:text-stone-400">
           Pull your recent runs to build your first 7-day plan and start tracking weekly history.
         </p>
         <div className="mt-6 flex flex-wrap items-center justify-center gap-2.5">
@@ -379,7 +380,7 @@ export function TrainingView({
               type="button"
               onClick={() => void onBackfillRuns(90)}
               disabled={isBackfillingRuns}
-              className="slop-btn inline-flex items-center gap-2 rounded-2xl bg-white px-4 py-3 text-sm font-bold text-[#1F1D1A] shadow-2xs disabled:opacity-60"
+              className="slop-btn inline-flex items-center gap-2 rounded-2xl bg-slop-surface px-4 py-3 text-sm font-bold text-slop-ink shadow-2xs ring-1 ring-black/[0.06] disabled:opacity-60 dark:ring-white/[0.1]"
             >
               <History className={`h-4 w-4 ${isBackfillingRuns ? 'animate-spin' : ''}`} />
               {isBackfillingRuns ? 'Importing...' : 'Import 90d History'}
@@ -419,7 +420,7 @@ export function TrainingView({
                 className="slop-btn inline-flex items-center gap-1.5 rounded-2xl bg-slop-soft-tint px-3 py-1 text-xs font-bold text-slop-accent"
               >
                 <span className="max-w-[160px] truncate">{nextRace.name}</span>
-                <span className="font-mono-num rounded-full bg-white px-1.5 py-0.5 text-[10px] text-[#1F1D1A]">
+                <span className="font-mono-num rounded-full bg-slop-surface px-1.5 py-0.5 text-[10px] text-slop-ink">
                   {nextRaceDays === 0 ? 'Today' : `${nextRaceDays}d`}
                 </span>
               </button>
@@ -434,14 +435,14 @@ export function TrainingView({
             <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-baseline justify-between gap-x-2.5 gap-y-0.5">
                 <div className="flex flex-wrap items-baseline gap-1.5">
-                  <span className="text-[10px] font-bold uppercase tracking-wider text-stone-400">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-stone-400 dark:text-stone-500">
                     {selectedWeek.isCurrentWeek ? 'This week' : 'Volume'}
                   </span>
-                  <span className="font-mono-num text-xl font-bold text-[#1F1D1A] sm:text-2xl">
+                  <span className="font-mono-num text-xl font-bold text-slop-ink sm:text-2xl">
                     {loggedMinutes}{' '}
-                    <span className="text-xs font-semibold text-stone-400">min</span>
+                    <span className="text-xs font-semibold text-stone-400 dark:text-stone-500">min</span>
                   </span>
-                  <span className="text-[11px] font-medium text-stone-500">
+                  <span className="text-[11px] font-medium text-stone-500 dark:text-stone-400">
                     ({formatMinutes(loggedMinutes)})
                   </span>
                 </div>
@@ -451,11 +452,11 @@ export function TrainingView({
                     {targetPct}% of {targetMinutes}m
                   </span>
                 ) : (
-                  <span className="text-[11px] font-medium text-stone-400">No plan target</span>
+                  <span className="text-[11px] font-medium text-stone-400 dark:text-stone-500">No plan target</span>
                 )}
               </div>
 
-              <div className="mt-2 h-2 w-full overflow-hidden rounded-full bg-[#EFECE3]">
+              <div className="mt-2 h-2 w-full overflow-hidden rounded-full bg-[var(--slop-track)]">
                 <div
                   className="bg-slop-accent h-full rounded-full transition-all duration-500"
                   style={{
@@ -472,36 +473,36 @@ export function TrainingView({
             </div>
 
             {/* 3-Column Stat Strip */}
-            <div className="grid shrink-0 grid-cols-3 gap-3 border-t border-black/[0.06] pt-2.5 text-xs sm:gap-5 sm:border-l sm:border-t-0 sm:pl-5 sm:pt-0">
+            <div className="grid shrink-0 grid-cols-3 gap-3 border-t border-black/[0.06] pt-2.5 text-xs dark:border-white/[0.08] sm:gap-5 sm:border-l sm:border-t-0 sm:pl-5 sm:pt-0">
               <div className="min-w-0">
-                <div className="text-[10px] font-medium text-stone-400">Distance</div>
-                <div className="font-mono-num mt-0.5 truncate text-xs font-bold text-[#1F1D1A] sm:text-sm">
+                <div className="text-[10px] font-medium text-stone-400 dark:text-stone-500">Distance</div>
+                <div className="font-mono-num mt-0.5 truncate text-xs font-bold text-slop-ink sm:text-sm">
                   {formatDistance(selectedWeek.stats.totalDistanceKm, units)}
                 </div>
-                <div className="text-[10px] text-stone-500">
+                <div className="text-[10px] text-stone-500 dark:text-stone-400">
                   {selectedWeek.stats.runsCount}{' '}
                   {selectedWeek.stats.runsCount === 1 ? 'run' : 'runs'}
                 </div>
               </div>
               <div className="min-w-0">
-                <div className="text-[10px] font-medium text-stone-400">Avg Pace</div>
-                <div className="font-mono-num mt-0.5 truncate text-xs font-bold text-[#1F1D1A] sm:text-sm">
+                <div className="text-[10px] font-medium text-stone-400 dark:text-stone-500">Avg Pace</div>
+                <div className="font-mono-num mt-0.5 truncate text-xs font-bold text-slop-ink sm:text-sm">
                   {formatPace(selectedWeek.stats.avgSpeedMps, units)}
                 </div>
-                <div className="text-[10px] text-stone-500">
+                <div className="text-[10px] text-stone-500 dark:text-stone-400">
                   {selectedWeek.isFutureWeek && selectedWeek.stats.runsCount === 0
                     ? 'upcoming'
                     : 'logged'}
                 </div>
               </div>
               <div className="min-w-0">
-                <div className="text-[10px] font-medium text-stone-400">Avg HR</div>
-                <div className="font-mono-num mt-0.5 truncate text-xs font-bold text-[#1F1D1A] sm:text-sm">
+                <div className="text-[10px] font-medium text-stone-400 dark:text-stone-500">Avg HR</div>
+                <div className="font-mono-num mt-0.5 truncate text-xs font-bold text-slop-ink sm:text-sm">
                   {selectedWeek.stats.avgHeartrate
                     ? `${Math.round(selectedWeek.stats.avgHeartrate)} bpm`
                     : '—'}
                 </div>
-                <div className="truncate text-[10px] text-stone-500">
+                <div className="truncate text-[10px] text-stone-500 dark:text-stone-400">
                   +{formatElevation(selectedWeek.stats.totalElevationMeters, units)}
                 </div>
               </div>
@@ -512,7 +513,7 @@ export function TrainingView({
 
       {/* Preview Mode Banner */}
       {planReport?.generatorMode === 'demo_fallback' && (
-        <div className="slop-surface flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-slop-highlight-soft px-4 py-3 text-xs text-[#1F1D1A] sm:text-sm">
+        <div className="slop-surface flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-slop-highlight-soft px-4 py-3 text-xs text-slop-ink sm:text-sm">
           <div className="flex min-w-0 items-center gap-2">
             <Sparkles className="h-4 w-4 shrink-0 text-slop-accent" />
             <span className="min-w-0 break-words">
@@ -542,7 +543,7 @@ export function TrainingView({
           <div className="flex flex-wrap items-center gap-2">
             {planReport ? (
               <>
-                <span className="font-mono-num rounded-full bg-black/[0.05] px-2.5 py-1 text-[11px] font-bold text-stone-700">
+                <span className="font-mono-num rounded-full bg-black/[0.05] px-2.5 py-1 text-[11px] font-bold text-stone-700 dark:bg-white/[0.08] dark:text-stone-300">
                   {completedCount}/{plannedDays.length} days
                 </span>
                 {strengthProgress.total > 0 && (
@@ -550,8 +551,8 @@ export function TrainingView({
                     title="Strength training sessions completed"
                     className={`font-mono-num inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-bold ${
                       strengthProgress.completed === strengthProgress.total
-                        ? 'bg-emerald-100 text-emerald-800'
-                        : 'bg-violet-100 text-violet-800'
+                        ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-300'
+                        : 'bg-violet-100 text-violet-800 dark:bg-violet-500/20 dark:text-violet-300'
                     }`}
                   >
                     <Dumbbell className="h-3 w-3" />
@@ -577,7 +578,7 @@ export function TrainingView({
                 )}
               </>
             ) : (
-              <span className="text-xs font-semibold text-stone-500">
+              <span className="text-xs font-semibold text-stone-500 dark:text-stone-400">
                 {activeDaysCount} active {activeDaysCount === 1 ? 'day' : 'days'} logged
               </span>
             )}
@@ -589,11 +590,11 @@ export function TrainingView({
                 <button
                   type="button"
                   onClick={copyPlanAsMarkdown}
-                  className="slop-btn hidden items-center gap-1.5 rounded-xl bg-black/[0.05] px-3 py-1.5 text-xs font-bold text-stone-700 hover:bg-black/[0.09] sm:inline-flex"
+                  className="slop-btn hidden items-center gap-1.5 rounded-xl bg-black/[0.05] px-3 py-1.5 text-xs font-bold text-stone-700 hover:bg-black/[0.09] dark:bg-white/[0.08] dark:text-stone-200 dark:hover:bg-white/[0.12] sm:inline-flex"
                 >
                   {copiedMarkdown ? (
                     <>
-                      <Check className="h-3.5 w-3.5 text-emerald-600" />
+                      <Check className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
                       Copied
                     </>
                   ) : (
@@ -605,7 +606,7 @@ export function TrainingView({
                 </button>
                 <a
                   href={`/api/reports/${planReport.id}/export.ics`}
-                  className="slop-btn inline-flex items-center gap-1.5 rounded-xl bg-[#1F1D1A] px-3 py-1.5 text-xs font-bold text-white hover:bg-stone-800"
+                  className="slop-btn inline-flex items-center gap-1.5 rounded-xl bg-[#1F1D1A] px-3 py-1.5 text-xs font-bold text-white hover:bg-stone-800 dark:bg-stone-100 dark:text-[#171614] dark:hover:bg-white"
                 >
                   <CalendarPlus className="h-3.5 w-3.5" />
                   <span>Add to calendar</span>
@@ -637,17 +638,19 @@ export function TrainingView({
                 ? style.hex
                 : hasRuns
                   ? '#10B981'
-                  : '#D6D3CD';
+                  : resolvedMode === 'dark'
+                    ? '#44403C'
+                    : '#D6D3CD';
 
             return (
               <div
                 key={day.date}
                 className={`overflow-hidden rounded-2xl border transition ${
                   isOpen
-                    ? 'border-slop-accent/35 bg-white shadow-sm'
+                    ? 'border-slop-accent/40 bg-slop-surface shadow-sm'
                     : isMissed
-                      ? 'border-rose-200/70 bg-rose-50/35'
-                      : 'border-black/[0.06] bg-slop-canvas/65'
+                      ? 'border-rose-200/70 bg-rose-50/35 dark:border-rose-500/30 dark:bg-rose-950/25'
+                      : 'border-black/[0.06] bg-slop-canvas/65 dark:border-white/[0.07]'
                 }`}
               >
                 <button
@@ -658,7 +661,7 @@ export function TrainingView({
                     setExpandedAccordionDate(next);
                     if (next) setSelectedDate(next);
                   }}
-                  className="flex w-full items-center gap-3 px-3 py-3 text-left transition hover:bg-white/60"
+                  className="flex w-full items-center gap-3 px-3 py-3 text-left transition hover:bg-slop-surface/60"
                 >
                   {/* Date block with bottom workout-type accent indicator */}
                   <div
@@ -667,7 +670,7 @@ export function TrainingView({
                         ? 'bg-slop-accent text-white'
                         : isOpen
                           ? 'bg-slop-soft-tint text-slop-accent'
-                          : 'bg-white text-[#1F1D1A] ring-1 ring-black/[0.05]'
+                          : 'bg-slop-surface text-slop-ink ring-1 ring-black/[0.05] dark:ring-white/[0.08]'
                     }`}
                   >
                     <span
@@ -676,7 +679,7 @@ export function TrainingView({
                           ? 'text-white/85'
                           : isOpen
                             ? 'text-slop-accent/80'
-                            : 'text-stone-400'
+                            : 'text-stone-400 dark:text-stone-500'
                       }`}
                     >
                       {day.dayOfWeek.slice(0, 3)}
@@ -702,7 +705,7 @@ export function TrainingView({
                         </span>
                       )}
                       {isMissed && (
-                        <span className="rounded-full bg-rose-100 px-2 py-0.5 text-[10px] font-bold text-rose-800">
+                        <span className="rounded-full bg-rose-100 px-2 py-0.5 text-[10px] font-bold text-rose-800 dark:bg-rose-500/20 dark:text-rose-300">
                           Missed
                         </span>
                       )}
@@ -713,15 +716,15 @@ export function TrainingView({
                         <span
                           className={`inline-flex items-center gap-0.5 rounded-full px-1.5 py-0.5 text-[10px] font-bold ${
                             w.strengthCompleted
-                              ? 'bg-emerald-100 text-emerald-800'
-                              : 'bg-violet-100 text-violet-800'
+                              ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-300'
+                              : 'bg-violet-100 text-violet-800 dark:bg-violet-500/20 dark:text-violet-300'
                           }`}
                         >
                           <Dumbbell className="h-2.5 w-2.5" />
                         </span>
                       )}
                       {day.races.length > 0 && (
-                        <span className="inline-flex items-center gap-0.5 rounded-full bg-fuchsia-100 px-1.5 py-0.5 text-[10px] font-bold text-fuchsia-800">
+                        <span className="inline-flex items-center gap-0.5 rounded-full bg-fuchsia-100 px-1.5 py-0.5 text-[10px] font-bold text-fuchsia-800 dark:bg-fuchsia-500/20 dark:text-fuchsia-300">
                           <Flag className="h-2.5 w-2.5" />
                           Race
                         </span>
@@ -731,12 +734,12 @@ export function TrainingView({
                     <div
                       className={`mt-0.5 truncate text-sm font-bold ${
                         isEmptyRest
-                          ? 'font-medium text-stone-400'
+                          ? 'font-medium text-stone-400 dark:text-stone-500'
                           : isMissed
-                            ? 'text-stone-500'
+                            ? 'text-stone-500 dark:text-stone-400'
                             : w && isWorkoutFullyComplete(w)
-                              ? 'text-[#1F1D1A] line-through opacity-55'
-                              : 'text-[#1F1D1A]'
+                              ? 'text-slop-ink line-through opacity-55'
+                              : 'text-slop-ink'
                       }`}
                     >
                       {title}
@@ -744,23 +747,23 @@ export function TrainingView({
 
                     {/* Secondary metrics line */}
                     {hasRuns ? (
-                      <div className="font-mono-num mt-0.5 flex flex-wrap items-center gap-x-2 text-[11px] font-semibold text-emerald-700">
+                      <div className="font-mono-num mt-0.5 flex flex-wrap items-center gap-x-2 text-[11px] font-semibold text-emerald-700 dark:text-emerald-400">
                         <span>{formatDistanceFromMeters(day.loggedDistanceMeters, units)}</span>
-                        <span className="text-stone-300">·</span>
+                        <span className="text-stone-300 dark:text-stone-600">·</span>
                         <span>{formatDuration(day.loggedMovingSeconds)}</span>
                         {day.runs.length === 1 && day.runs[0].averageSpeedMps > 0 && (
                           <>
-                            <span className="text-stone-300">·</span>
+                            <span className="text-stone-300 dark:text-stone-600">·</span>
                             <span>{formatPace(day.runs[0].averageSpeedMps, units)}</span>
                           </>
                         )}
                       </div>
                     ) : w && (w.targetDurationMinutes > 0 || w.targetDistanceKm > 0) ? (
-                      <div className="font-mono-num mt-0.5 flex items-center gap-2 text-[11px] font-medium text-stone-500">
+                      <div className="font-mono-num mt-0.5 flex items-center gap-2 text-[11px] font-medium text-stone-500 dark:text-stone-400">
                         {w.targetDurationMinutes > 0 && <span>{w.targetDurationMinutes} min</span>}
                         {w.targetDistanceKm > 0 && (
                           <>
-                            <span className="text-stone-300">·</span>
+                            <span className="text-stone-300 dark:text-stone-600">·</span>
                             <span>~{formatDistance(w.targetDistanceKm, units)}</span>
                           </>
                         )}
@@ -776,7 +779,7 @@ export function TrainingView({
                       </span>
                     )}
                     <ChevronDown
-                      className={`h-4 w-4 text-stone-400 transition-transform duration-200 ${
+                      className={`h-4 w-4 text-stone-400 transition-transform duration-200 dark:text-stone-500 ${
                         isOpen ? 'rotate-180 text-slop-accent' : ''
                       }`}
                     />
@@ -785,7 +788,7 @@ export function TrainingView({
 
                 {/* Accordion Body */}
                 {isOpen && (
-                  <div className="slop-msg-in border-t border-black/[0.06] bg-slop-canvas/75 px-3.5 py-3.5">
+                  <div className="slop-msg-in border-t border-black/[0.06] bg-slop-canvas/75 px-3.5 py-3.5 dark:border-white/[0.08]">
                     <DayDetailContent
                       day={day}
                       units={units}
@@ -828,7 +831,9 @@ export function TrainingView({
                   ? style.hex
                   : hasRuns
                     ? '#10B981'
-                    : '#E5E0D5';
+                    : resolvedMode === 'dark'
+                      ? '#44403C'
+                      : '#E5E0D5';
               const title = getDayPrimaryTitle(day);
               const isEmptyRest = !w && !hasRuns && day.races.length === 0;
 
@@ -843,10 +848,10 @@ export function TrainingView({
                   }}
                   className={`group flex min-h-[152px] flex-col justify-between rounded-2xl border p-3 text-left transition ${
                     active
-                      ? 'border-slop-accent bg-white shadow-md ring-1 ring-slop-accent/30'
+                      ? 'border-slop-accent bg-slop-surface shadow-md ring-1 ring-slop-accent/35'
                       : isMissed
-                        ? 'border-rose-200/75 bg-rose-50/35 hover:border-rose-300 hover:bg-white hover:shadow-xs'
-                        : 'border-black/[0.05] bg-slop-canvas/60 hover:border-black/[0.12] hover:bg-white hover:shadow-xs'
+                        ? 'border-rose-200/75 bg-rose-50/35 hover:border-rose-300 hover:bg-slop-surface hover:shadow-xs dark:border-rose-500/30 dark:bg-rose-950/25 dark:hover:border-rose-400/50 dark:hover:bg-slop-surface'
+                        : 'border-black/[0.05] bg-slop-canvas/60 hover:border-black/[0.12] hover:bg-slop-surface hover:shadow-xs dark:border-white/[0.06] dark:hover:border-white/[0.14]'
                   }`}
                 >
                   <div>
@@ -864,7 +869,7 @@ export function TrainingView({
                       <div className="flex items-baseline gap-1.5">
                         <span
                           className={`text-xs font-bold ${
-                            day.isToday ? 'text-slop-accent' : 'text-[#1F1D1A]'
+                            day.isToday ? 'text-slop-accent' : 'text-slop-ink'
                           }`}
                         >
                           {day.dayOfWeek.slice(0, 3)}
@@ -873,7 +878,7 @@ export function TrainingView({
                           className={`font-mono-num text-xs font-semibold ${
                             day.isToday
                               ? 'rounded-md bg-slop-soft-tint px-1.5 py-0.5 text-[11px] font-bold text-slop-accent'
-                              : 'text-stone-400'
+                              : 'text-stone-400 dark:text-stone-500'
                           }`}
                         >
                           {dayNum}
@@ -884,7 +889,7 @@ export function TrainingView({
                         {day.races.length > 0 && (
                           <span
                             title={day.races[0].name}
-                            className="flex h-4 w-4 items-center justify-center rounded-full bg-fuchsia-100 text-fuchsia-700"
+                            className="flex h-4 w-4 items-center justify-center rounded-full bg-fuchsia-100 text-fuchsia-700 dark:bg-fuchsia-500/20 dark:text-fuchsia-300"
                           >
                             <Flag className="h-2.5 w-2.5" />
                           </span>
@@ -898,8 +903,8 @@ export function TrainingView({
                             }
                             className={`flex h-4 w-4 items-center justify-center rounded-full ${
                               w.strengthCompleted
-                                ? 'bg-emerald-100 text-emerald-700'
-                                : 'bg-violet-100 text-violet-700'
+                                ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300'
+                                : 'bg-violet-100 text-violet-700 dark:bg-violet-500/20 dark:text-violet-300'
                             }`}
                           >
                             <Dumbbell className="h-2.5 w-2.5" />
@@ -924,12 +929,12 @@ export function TrainingView({
                     <div
                       className={`mt-2 line-clamp-2 text-[12px] font-bold leading-snug ${
                         isEmptyRest
-                          ? 'font-medium text-stone-400'
+                          ? 'font-medium text-stone-400 dark:text-stone-500'
                           : isMissed
-                            ? 'text-stone-500'
+                            ? 'text-stone-500 dark:text-stone-400'
                             : w && isWorkoutFullyComplete(w)
-                              ? 'text-[#1F1D1A] line-through opacity-55'
-                              : 'text-[#1F1D1A]'
+                              ? 'text-slop-ink line-through opacity-55'
+                              : 'text-slop-ink'
                       }`}
                     >
                       {title}
@@ -938,7 +943,7 @@ export function TrainingView({
 
                   {/* Bottom load bar + crisp metrics */}
                   <div className="mt-3 space-y-1.5">
-                    <div className="h-1.5 w-full overflow-hidden rounded-full bg-black/[0.06]">
+                    <div className="h-1.5 w-full overflow-hidden rounded-full bg-black/[0.06] dark:bg-white/[0.08]">
                       {barPct > 0 && (
                         <div
                           className="h-full rounded-full transition-all duration-300"
@@ -954,18 +959,18 @@ export function TrainingView({
                     <div className="flex items-center justify-between gap-1 text-[11px]">
                       {hasRuns ? (
                         <>
-                          <span className="font-mono-num font-bold text-emerald-700">
+                          <span className="font-mono-num font-bold text-emerald-700 dark:text-emerald-400">
                             {formatDistanceFromMeters(day.loggedDistanceMeters, units)}
                           </span>
-                          <span className="font-mono-num font-medium text-stone-500">
+                          <span className="font-mono-num font-medium text-stone-500 dark:text-stone-400">
                             {loggedMin}m
                           </span>
                         </>
                       ) : isMissed ? (
                         <>
-                          <span className="truncate font-semibold text-rose-600">Missed</span>
+                          <span className="truncate font-semibold text-rose-600 dark:text-rose-400">Missed</span>
                           {w && w.targetDurationMinutes > 0 && (
-                            <span className="font-mono-num shrink-0 font-semibold text-stone-400">
+                            <span className="font-mono-num shrink-0 font-semibold text-stone-400 dark:text-stone-500">
                               {w.targetDurationMinutes}m
                             </span>
                           )}
@@ -976,13 +981,13 @@ export function TrainingView({
                             {style.label}
                           </span>
                           {w && w.targetDurationMinutes > 0 && (
-                            <span className="font-mono-num shrink-0 font-semibold text-stone-500">
+                            <span className="font-mono-num shrink-0 font-semibold text-stone-500 dark:text-stone-400">
                               {w.targetDurationMinutes}m
                             </span>
                           )}
                         </>
                       ) : (
-                        <span className="text-stone-400">—</span>
+                        <span className="text-stone-400 dark:text-stone-500">—</span>
                       )}
                     </div>
                   </div>

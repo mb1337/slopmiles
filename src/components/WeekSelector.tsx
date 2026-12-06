@@ -100,14 +100,14 @@ export function WeekSelector({
   return (
     <div ref={containerRef} className="relative flex w-full items-center gap-2 xl:w-auto">
       {/* Unified Segmented Date Control */}
-      <div className="inline-flex h-10 min-w-0 flex-1 items-stretch overflow-hidden rounded-2xl border border-black/[0.08] bg-white shadow-2xs xl:flex-initial">
+      <div className="inline-flex h-10 min-w-0 flex-1 items-stretch overflow-hidden rounded-2xl border border-black/[0.08] bg-slop-surface shadow-2xs dark:border-white/[0.09] xl:flex-initial">
         <button
           type="button"
           onClick={() => onStepWeek('older')}
           disabled={!hasOlderWeek}
           aria-label="Previous week"
           title="Previous week"
-          className="flex w-10 shrink-0 items-center justify-center border-r border-black/[0.06] text-stone-600 transition hover:bg-slop-canvas/70 hover:text-[#1F1D1A] active:bg-slop-canvas disabled:opacity-30 disabled:hover:bg-transparent"
+          className="flex w-10 shrink-0 items-center justify-center border-r border-black/[0.06] text-stone-600 transition hover:bg-slop-canvas/70 hover:text-slop-ink active:bg-slop-canvas disabled:opacity-30 disabled:hover:bg-transparent dark:border-white/[0.08] dark:text-stone-400"
         >
           <ChevronLeft className="h-4 w-4" />
         </button>
@@ -128,14 +128,14 @@ export function WeekSelector({
           className="flex min-w-0 flex-1 items-center justify-between gap-2.5 px-3.5 text-left transition hover:bg-slop-canvas/50 focus:outline-none xl:min-w-[216px]"
         >
           <span className="flex min-w-0 items-center gap-2">
-            <Calendar className="h-3.5 w-3.5 shrink-0 text-stone-400" />
-            <span className="truncate text-[13px] font-bold tracking-tight text-[#1F1D1A]">
+            <Calendar className="h-3.5 w-3.5 shrink-0 text-stone-400 dark:text-stone-500" />
+            <span className="truncate text-[13px] font-bold tracking-tight text-slop-ink">
               {formatWeekRangeWithYear(selectedWeek.startDate, selectedWeek.endDate, currentYear)}
             </span>
           </span>
           <ChevronDown
-            className={`h-3.5 w-3.5 shrink-0 text-stone-400 transition-transform duration-150 ${
-              open ? 'rotate-180 text-[#1F1D1A]' : ''
+            className={`h-3.5 w-3.5 shrink-0 text-stone-400 transition-transform duration-150 dark:text-stone-500 ${
+              open ? 'rotate-180 text-slop-ink' : ''
             }`}
           />
         </button>
@@ -146,7 +146,7 @@ export function WeekSelector({
           disabled={!hasNewerWeek}
           aria-label="Next week"
           title="Next week"
-          className="flex w-10 shrink-0 items-center justify-center border-l border-black/[0.06] text-stone-600 transition hover:bg-slop-canvas/70 hover:text-[#1F1D1A] active:bg-slop-canvas disabled:opacity-30 disabled:hover:bg-transparent"
+          className="flex w-10 shrink-0 items-center justify-center border-l border-black/[0.06] text-stone-600 transition hover:bg-slop-canvas/70 hover:text-slop-ink active:bg-slop-canvas disabled:opacity-30 disabled:hover:bg-transparent dark:border-white/[0.08] dark:text-stone-400"
         >
           <ChevronRight className="h-4 w-4" />
         </button>
@@ -161,7 +161,7 @@ export function WeekSelector({
           setOpen(false);
           onSelectWeek(defaultWeekId);
         }}
-        className="slop-btn inline-flex h-10 shrink-0 items-center justify-center rounded-2xl border border-black/[0.08] bg-white px-3.5 text-xs font-bold text-[#1F1D1A] shadow-2xs transition hover:border-slop-accent/40 hover:bg-slop-soft-tint hover:text-slop-accent disabled:cursor-default disabled:border-black/[0.06] disabled:bg-white/70 disabled:text-stone-400 disabled:shadow-none disabled:hover:bg-white/70 disabled:hover:text-stone-400"
+        className="slop-btn inline-flex h-10 shrink-0 items-center justify-center rounded-2xl border border-black/[0.08] bg-slop-surface px-3.5 text-xs font-bold text-slop-ink shadow-2xs transition hover:border-slop-accent/40 hover:bg-slop-soft-tint hover:text-slop-accent disabled:cursor-default disabled:border-black/[0.06] disabled:bg-slop-surface/70 disabled:text-stone-400 disabled:shadow-none disabled:hover:bg-slop-surface/70 disabled:hover:text-stone-400 dark:border-white/[0.09] dark:disabled:border-white/[0.06] dark:disabled:text-stone-500 dark:disabled:hover:text-stone-500"
       >
         Current
       </button>
@@ -172,7 +172,7 @@ export function WeekSelector({
           role="listbox"
           aria-label="Training weeks"
           onKeyDown={handleListboxKeyDown}
-          className="slop-msg-in absolute left-0 top-[calc(100%+6px)] z-40 max-h-80 w-full min-w-[280px] overflow-y-auto rounded-2xl border border-black/[0.08] bg-white p-1.5 shadow-xl sm:w-[320px]"
+          className="slop-msg-in absolute left-0 top-[calc(100%+6px)] z-40 max-h-80 w-full min-w-[280px] overflow-y-auto rounded-2xl border border-black/[0.08] bg-slop-surface p-1.5 shadow-xl dark:border-white/[0.1] sm:w-[320px]"
         >
           {weeks.map((week, idx) => {
             const isSelected = week.id === selectedWeek.id;
@@ -201,7 +201,7 @@ export function WeekSelector({
                 className={`flex w-full items-center justify-between gap-3 rounded-xl px-3 py-2.5 text-left transition focus:outline-none focus:ring-2 focus:ring-slop-accent/35 ${
                   isSelected
                     ? 'bg-slop-soft-tint text-slop-accent'
-                    : 'text-[#1F1D1A] hover:bg-slop-canvas/80'
+                    : 'text-slop-ink hover:bg-slop-canvas/80'
                 }`}
               >
                 <span className="flex min-w-0 items-center gap-2">
@@ -219,7 +219,7 @@ export function WeekSelector({
 
                 <span
                   className={`font-mono-num shrink-0 text-[11px] font-medium ${
-                    isSelected ? 'text-slop-accent/90' : 'text-stone-400'
+                    isSelected ? 'text-slop-accent/90' : 'text-stone-400 dark:text-stone-500'
                   }`}
                 >
                   {metaText}

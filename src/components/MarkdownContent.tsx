@@ -29,7 +29,7 @@ function renderInline(text: string, keyPrefix: string, depth = 0): ReactNode[] {
       nodes.push(
         <code
           key={key}
-          className="rounded bg-black/[0.06] px-1 py-0.5 font-mono-num text-[0.9em]"
+          className="rounded bg-black/[0.06] px-1 py-0.5 font-mono-num text-[0.9em] dark:bg-white/[0.1]"
         >
           {token.slice(1, -1)}
         </code>

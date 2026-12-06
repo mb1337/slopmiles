@@ -17,6 +17,7 @@ import type {
   SchedulerStatus,
   StravaRun,
   ThemeColorId,
+  ThemeMode,
   WeeklyReportRecord,
 } from '../../shared/types';
 
@@ -82,6 +83,7 @@ export const api = {
       dataSource?: DataSourceMode;
       aiProvider?: AiProviderMode;
       themeColor?: ThemeColorId;
+      themeMode?: ThemeMode;
       agyModel?: string;
       agyChatModel?: string;
       agyCliPath?: string;

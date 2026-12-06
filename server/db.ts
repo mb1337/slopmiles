@@ -23,6 +23,7 @@ import type {
   SchedulerLogEntry,
   StravaRun,
   ThemeColorId,
+  ThemeMode,
   WeeklyReportRecord,
   WeeklyReviewAnalysis,
 } from '../shared/types.js';
@@ -683,6 +684,18 @@ export function saveThemeColor(theme: ThemeColorId): void {
   setKv('theme_color', theme);
 }
 
+export function getThemeMode(): ThemeMode {
+  const stored = getKv<string>('theme_mode');
+  if (stored === 'light' || stored === 'dark' || stored === 'system') {
+    return stored;
+  }
+  return 'system';
+}
+
+export function saveThemeMode(mode: ThemeMode): void {
+  setKv('theme_mode', mode);
+}
+
 export const SUPPORTED_AI_PROVIDERS: readonly AiProviderMode[] = ['antigravity_cli'];
 
 export function getAiProvider(): AiProviderMode {
@@ -740,6 +753,7 @@ export function getAppSettings(): AppSettings {
     dataSource: getDataSource(),
     aiProvider: getAiProvider(),
     themeColor: getThemeColor(),
+    themeMode: getThemeMode(),
     agyModel: getAgyModel(),
     agyChatModel: getAgyChatModel(),
     agyCliPath,

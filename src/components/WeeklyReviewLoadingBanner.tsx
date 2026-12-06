@@ -5,7 +5,7 @@ import {
   useRotatingLoadingMessage,
   WEEKLY_REVIEW_LOADING_MESSAGES,
 } from '../lib/loadingMessages';
-import { getThemePalette } from '../lib/themes';
+import { getThemePalette, useResolvedThemeMode } from '../lib/themes';
 
 interface WeeklyReviewLoadingBannerProps {
   settings: AppSettings | null;
@@ -27,7 +27,8 @@ export function WeeklyReviewLoadingBanner({ settings }: WeeklyReviewLoadingBanne
     return () => window.clearInterval(timer);
   }, []);
 
-  const palette = getThemePalette(settings?.themeColor);
+  const resolvedMode = useResolvedThemeMode();
+  const palette = getThemePalette(settings?.themeColor, resolvedMode);
   const activeModel = settings?.agyModel ?? null;
 
   return (
@@ -50,26 +51,26 @@ export function WeeklyReviewLoadingBanner({ settings }: WeeklyReviewLoadingBanne
 
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-            <span className="inline-flex items-center gap-1.5 font-display text-sm font-bold text-[#1F1D1A] sm:text-base">
+            <span className="inline-flex items-center gap-1.5 font-display text-sm font-bold text-slop-ink sm:text-base">
               <RefreshCw className="h-3.5 w-3.5 shrink-0 animate-spin text-slop-accent" />
               Building your weekly review
             </span>
 
             {activeModel && (
-              <span className="inline-flex max-w-full items-center gap-1 rounded-full bg-white px-2.5 py-0.5 text-[10px] font-bold text-stone-700 shadow-2xs">
+              <span className="inline-flex max-w-full items-center gap-1 rounded-full bg-slop-surface px-2.5 py-0.5 text-[10px] font-bold text-stone-700 shadow-2xs dark:text-stone-200">
                 <Sparkles className="h-2.5 w-2.5 shrink-0 text-slop-accent" />
                 <span className="truncate">{activeModel}</span>
               </span>
             )}
 
-            <span className="ml-auto rounded-full bg-white/80 px-2.5 py-0.5 font-mono-num text-[10px] font-bold text-stone-600">
+            <span className="ml-auto rounded-full bg-slop-surface/80 px-2.5 py-0.5 font-mono-num text-[10px] font-bold text-stone-600 dark:text-stone-300">
               {elapsedSec}s
             </span>
           </div>
 
           <p
             key={tick}
-            className="slop-msg-in mt-1 break-words text-xs font-medium text-stone-700 sm:text-sm"
+            className="slop-msg-in mt-1 break-words text-xs font-medium text-stone-700 dark:text-stone-300 sm:text-sm"
           >
             {message}
           </p>

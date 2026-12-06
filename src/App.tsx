@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { LogOut, RefreshCw, X } from 'lucide-react';
+import { LogOut, Moon, RefreshCw, Sun, X } from 'lucide-react';
 import type {
   AppSettings,
   LiveRunsSyncState,
@@ -8,6 +8,7 @@ import type {
   SchedulerStatus,
   StravaRun,
   ThemeColorId,
+  ThemeMode,
   WeeklyReportRecord,
 } from '../shared/types';
 import { mergeRunsById } from '../shared/trainingWeeks';
@@ -18,7 +19,7 @@ import {
   getReportSpanDays,
   getTodayIsoInTimezone,
 } from './lib/format';
-import { applyThemeColor, getThemePalette } from './lib/themes';
+import { applyTheme, applyThemeMode, getThemePalette, useResolvedThemeMode } from './lib/themes';
 import {
   CoachWhistleIcon,
   RacePennantIcon,
@@ -89,7 +90,8 @@ function SlopMascotLogo({
   themeColor?: ThemeColorId;
   size?: 'sm' | 'md';
 }) {
-  const palette = getThemePalette(themeColor);
+  const resolvedMode = useResolvedThemeMode();
+  const palette = getThemePalette(themeColor, resolvedMode);
   const dim = size === 'sm' ? 'h-8 w-8 rounded-xl' : 'h-10 w-10 rounded-2xl';
   return (
     <div
@@ -201,7 +203,7 @@ export default function App() {
         api.getRuns(),
       ]);
       setSettings(s);
-      applyThemeColor(s.themeColor);
+      applyTheme(s.themeColor, s.themeMode);
       setReports(r.reports);
       setScheduler(sched);
       setRaces(racesRes.races);
@@ -517,6 +519,18 @@ export default function App() {
     }
   };
 
+  const resolvedThemeMode = useResolvedThemeMode();
+
+  const handleToggleDarkMode = useCallback(() => {
+    const nextMode: ThemeMode = resolvedThemeMode === 'dark' ? 'light' : 'dark';
+    applyThemeMode(nextMode);
+    setSettings((prev) => (prev ? { ...prev, themeMode: nextMode } : prev));
+    void api
+      .updateSettings({ themeMode: nextMode })
+      .then((res) => setSettings(res.settings))
+      .catch(() => undefined);
+  }, [resolvedThemeMode]);
+
   const syncStatusDot = syncError
     ? 'bg-rose-500'
     : isSyncingRuns
@@ -539,7 +553,7 @@ export default function App() {
 
   if (authState === 'checking') {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-slop-canvas text-sm font-semibold text-stone-500">
+      <div className="flex min-h-screen items-center justify-center bg-slop-canvas text-sm font-semibold text-stone-500 dark:text-stone-400">
         <RefreshCw className="mr-2 h-4 w-4 animate-spin text-slop-accent" />
         Loading SlopMiles...
       </div>
@@ -560,24 +574,40 @@ export default function App() {
   }
 
   return (
-    <div className="min-h-dvh bg-slop-canvas text-[#1F1D1A]">
+    <div className="min-h-dvh bg-slop-canvas text-slop-ink">
       <div className="flex min-h-dvh w-full flex-col lg:flex-row">
         {/* ==================== DESKTOP PERSISTENT SIDEBAR RAIL ==================== */}
-        <aside className="sticky top-0 hidden h-screen w-64 shrink-0 flex-col justify-between border-r border-black/[0.06] bg-white/75 px-4 py-6 backdrop-blur-sm lg:flex">
+        <aside className="sticky top-0 hidden h-screen w-64 shrink-0 flex-col justify-between border-r border-black/[0.06] bg-slop-surface/80 px-4 py-6 backdrop-blur-sm dark:border-white/[0.08] lg:flex">
           <div className="space-y-7">
-            {/* Brand */}
-            <button
-              type="button"
-              onClick={() => switchTab('training')}
-              className="flex items-center gap-3 px-2 text-left"
-            >
-              <SlopMascotLogo themeColor={settings?.themeColor} />
-              <span className="font-display text-xl font-bold leading-none tracking-tight text-[#1F1D1A]">
-                Slop<span className="text-slop-accent">Miles</span>
-              </span>
-            </button>
+            {/* Brand + Quick Theme Toggle */}
+            <div className="flex items-center justify-between gap-2 px-2">
+              <button
+                type="button"
+                onClick={() => switchTab('training')}
+                className="flex min-w-0 items-center gap-3 text-left"
+              >
+                <SlopMascotLogo themeColor={settings?.themeColor} />
+                <span className="font-display text-xl font-bold leading-none tracking-tight text-slop-ink">
+                  Slop<span className="text-slop-accent">Miles</span>
+                </span>
+              </button>
 
-            {/* Primary 5-Item Navigation */}
+              <button
+                type="button"
+                onClick={handleToggleDarkMode}
+                aria-label={resolvedThemeMode === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+                title={resolvedThemeMode === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl text-stone-500 transition hover:bg-black/[0.05] hover:text-slop-ink dark:text-stone-400 dark:hover:bg-white/[0.07]"
+              >
+                {resolvedThemeMode === 'dark' ? (
+                  <Sun className="h-4 w-4" />
+                ) : (
+                  <Moon className="h-4 w-4" />
+                )}
+              </button>
+            </div>
+
+            {/* Primary Navigation */}
             <nav aria-label="Primary navigation" className="space-y-1.5">
               {NAV_ITEMS.map((item) => {
                 const active = tab === item.id;
@@ -590,7 +620,7 @@ export default function App() {
                     className={`flex w-full items-center gap-3 rounded-2xl px-3 py-2.5 text-left text-[13px] font-bold transition ${
                       active
                         ? 'bg-slop-soft-tint text-slop-accent shadow-2xs'
-                        : 'text-stone-600 hover:bg-black/[0.04] hover:text-[#1F1D1A]'
+                        : 'text-stone-600 hover:bg-black/[0.04] hover:text-slop-ink dark:text-stone-400 dark:hover:bg-white/[0.06]'
                     }`}
                   >
                     {item.renderIcon(active)}
@@ -613,14 +643,14 @@ export default function App() {
                   <span className="text-[11px] font-bold uppercase tracking-wider text-slop-accent">
                     Next Race
                   </span>
-                  <span className="font-mono-num shrink-0 rounded-full bg-white px-2 py-0.5 text-[11px] font-bold text-[#1F1D1A] shadow-2xs">
+                  <span className="font-mono-num shrink-0 rounded-full bg-slop-surface px-2 py-0.5 text-[11px] font-bold text-slop-ink shadow-2xs">
                     {nextRaceDays === 0 ? 'Today' : `${nextRaceDays}d`}
                   </span>
                 </div>
-                <div className="font-display mt-1.5 truncate text-sm font-bold text-[#1F1D1A]">
+                <div className="font-display mt-1.5 truncate text-sm font-bold text-slop-ink">
                   {nextRace.name}
                 </div>
-                <div className="mt-0.5 truncate text-[11px] text-stone-600">
+                <div className="mt-0.5 truncate text-[11px] text-stone-600 dark:text-stone-400">
                   {formatShortDate(nextRace.date)}
                   {nextRace.goalTime ? ` · ${nextRace.goalTime}` : ` · ${nextRace.distance}`}
                 </div>
@@ -632,7 +662,7 @@ export default function App() {
               onClick={() => void syncLiveRuns(true)}
               disabled={isSyncingRuns}
               title={syncError || 'Sync Strava runs'}
-              className="flex w-full items-center justify-between gap-2 rounded-2xl bg-white px-3.5 py-2.5 text-xs font-semibold text-stone-700 shadow-2xs transition hover:shadow-sm disabled:opacity-60"
+              className="flex w-full items-center justify-between gap-2 rounded-2xl bg-slop-surface px-3.5 py-2.5 text-xs font-semibold text-stone-700 shadow-2xs ring-1 ring-black/[0.05] transition hover:shadow-sm disabled:opacity-60 dark:text-stone-200 dark:ring-white/[0.08]"
             >
               <span className="flex min-w-0 items-center gap-2">
                 <span className={`h-2 w-2 shrink-0 rounded-full ${syncStatusDot}`} />
@@ -650,7 +680,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => void handleLogout()}
-                className="flex w-full items-center justify-center gap-1.5 rounded-2xl px-3 py-2 text-xs font-semibold text-stone-500 transition hover:bg-black/[0.04] hover:text-[#1F1D1A]"
+                className="flex w-full items-center justify-center gap-1.5 rounded-2xl px-3 py-2 text-xs font-semibold text-stone-500 transition hover:bg-black/[0.04] hover:text-slop-ink dark:text-stone-400 dark:hover:bg-white/[0.06]"
               >
                 <LogOut className="h-3.5 w-3.5" />
                 Sign out
@@ -660,28 +690,43 @@ export default function App() {
         </aside>
 
         {/* ==================== MOBILE SLIM TOP HEADER (< lg) ==================== */}
-        <header className="sticky top-0 z-30 flex h-[calc(54px+env(safe-area-inset-top))] shrink-0 items-center justify-between border-b border-black/[0.06] bg-white px-4 pt-[env(safe-area-inset-top)] lg:hidden">
+        <header className="sticky top-0 z-30 flex h-[calc(54px+env(safe-area-inset-top))] shrink-0 items-center justify-between border-b border-black/[0.06] bg-slop-surface px-4 pt-[env(safe-area-inset-top)] dark:border-white/[0.08] lg:hidden">
           <button
             type="button"
             onClick={() => switchTab('training')}
             className="flex items-center gap-2 text-left"
           >
             <SlopMascotLogo themeColor={settings?.themeColor} size="sm" />
-            <span className="font-display text-lg font-bold leading-none text-[#1F1D1A]">
+            <span className="font-display text-lg font-bold leading-none text-slop-ink">
               Slop<span className="text-slop-accent">Miles</span>
             </span>
           </button>
 
-          <button
-            type="button"
-            onClick={() => void syncLiveRuns(true)}
-            disabled={isSyncingRuns}
-            className="inline-flex items-center gap-1.5 rounded-full bg-slop-canvas px-3 py-1 text-[11px] font-bold text-stone-700 transition active:scale-95 disabled:opacity-60"
-          >
-            <span className={`h-2 w-2 rounded-full ${syncStatusDot}`} />
-            <span>{syncLabel}</span>
-            <RefreshCw className={`h-3 w-3 text-slop-accent ${isSyncingRuns ? 'animate-spin' : ''}`} />
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={handleToggleDarkMode}
+              aria-label={resolvedThemeMode === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+              className="flex h-8 w-8 items-center justify-center rounded-full bg-slop-canvas text-stone-600 transition active:scale-95 dark:text-stone-300"
+            >
+              {resolvedThemeMode === 'dark' ? (
+                <Sun className="h-3.5 w-3.5" />
+              ) : (
+                <Moon className="h-3.5 w-3.5" />
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => void syncLiveRuns(true)}
+              disabled={isSyncingRuns}
+              className="inline-flex items-center gap-1.5 rounded-full bg-slop-canvas px-3 py-1 text-[11px] font-bold text-stone-700 transition active:scale-95 disabled:opacity-60 dark:text-stone-200"
+            >
+              <span className={`h-2 w-2 rounded-full ${syncStatusDot}`} />
+              <span>{syncLabel}</span>
+              <RefreshCw className={`h-3 w-3 text-slop-accent ${isSyncingRuns ? 'animate-spin' : ''}`} />
+            </button>
+          </div>
         </header>
 
         {/* ==================== MAIN CONTENT WORKSPACE ==================== */}
@@ -695,15 +740,15 @@ export default function App() {
           <div className={isCoachFullScreen ? 'flex min-h-0 flex-1 flex-col overflow-hidden' : 'mx-auto w-full max-w-[1440px]'}>
           {/* Global Banners */}
           {(errorBanner || infoBanner || isGenerating) && (
-            <div className={isCoachFullScreen ? 'shrink-0 space-y-2 border-b border-black/[0.06] bg-slop-canvas px-4 py-2.5 sm:px-6' : 'mb-5 space-y-3'}>
+            <div className={isCoachFullScreen ? 'shrink-0 space-y-2 border-b border-black/[0.06] bg-slop-canvas px-4 py-2.5 dark:border-white/[0.08] sm:px-6' : 'mb-5 space-y-3'}>
               {errorBanner && (
-                <div className="slop-surface flex items-center justify-between gap-3 rounded-2xl bg-rose-50 px-4 py-3 text-xs font-semibold text-rose-950 sm:text-sm">
+                <div className="slop-surface flex items-center justify-between gap-3 rounded-2xl bg-rose-50 px-4 py-3 text-xs font-semibold text-rose-950 dark:bg-rose-950/60 dark:text-rose-200 sm:text-sm">
                   <span className="min-w-0 flex-1 break-words">{errorBanner}</span>
                   <button
                     type="button"
                     onClick={() => setErrorBanner(null)}
                     aria-label="Dismiss error"
-                    className="shrink-0 rounded-lg p-1 text-rose-700 hover:bg-rose-100"
+                    className="shrink-0 rounded-lg p-1 text-rose-700 hover:bg-rose-100 dark:text-rose-300 dark:hover:bg-rose-900/60"
                   >
                     <X className="h-4 w-4" />
                   </button>
@@ -711,13 +756,13 @@ export default function App() {
               )}
 
               {infoBanner && (
-                <div className="slop-surface flex items-center justify-between gap-3 rounded-2xl bg-emerald-50 px-4 py-3 text-xs font-semibold text-emerald-950 sm:text-sm">
+                <div className="slop-surface flex items-center justify-between gap-3 rounded-2xl bg-emerald-50 px-4 py-3 text-xs font-semibold text-emerald-950 dark:bg-emerald-950/60 dark:text-emerald-200 sm:text-sm">
                   <span className="min-w-0 flex-1 break-words">{infoBanner}</span>
                   <button
                     type="button"
                     onClick={() => setInfoBanner(null)}
                     aria-label="Dismiss notice"
-                    className="shrink-0 rounded-lg p-1 text-emerald-700 hover:bg-emerald-100"
+                    className="shrink-0 rounded-lg p-1 text-emerald-700 hover:bg-emerald-100 dark:text-emerald-300 dark:hover:bg-emerald-900/60"
                   >
                     <X className="h-4 w-4" />
                   </button>
@@ -729,7 +774,7 @@ export default function App() {
           )}
 
           {loading || !settings ? (
-            <div className="flex items-center justify-center py-24 text-sm font-semibold text-stone-500">
+            <div className="flex items-center justify-center py-24 text-sm font-semibold text-stone-500 dark:text-stone-400">
               <RefreshCw className="mr-2 h-4 w-4 animate-spin text-slop-accent" />
               Loading SlopMiles...
             </div>
@@ -833,7 +878,7 @@ export default function App() {
         {/* ==================== MOBILE FIXED BOTTOM TAB BAR (< lg) ==================== */}
         <nav
           aria-label="Mobile navigation"
-          className="fixed inset-x-0 bottom-0 z-30 border-t border-black/[0.08] bg-white px-1.5 pb-[env(safe-area-inset-bottom)] after:pointer-events-none after:absolute after:inset-x-0 after:top-full after:h-24 after:bg-white lg:hidden"
+          className="fixed inset-x-0 bottom-0 z-30 border-t border-black/[0.08] bg-slop-surface px-1.5 pb-[env(safe-area-inset-bottom)] after:pointer-events-none after:absolute after:inset-x-0 after:top-full after:h-24 after:bg-slop-surface dark:border-white/[0.08] lg:hidden"
         >
           <div className="grid h-[58px] grid-cols-4 items-center">
             {NAV_ITEMS.map((item) => {
@@ -845,7 +890,7 @@ export default function App() {
                   onClick={() => switchTab(item.id)}
                   aria-current={active ? 'page' : undefined}
                   className={`flex flex-col items-center justify-center gap-0.5 rounded-2xl py-1 transition ${
-                    active ? 'bg-slop-soft-tint text-slop-accent' : 'text-stone-500'
+                    active ? 'bg-slop-soft-tint text-slop-accent' : 'text-stone-500 dark:text-stone-400'
                   }`}
                 >
                   {item.renderIcon(active)}

@@ -1,5 +1,7 @@
 @import "tailwindcss";
 
+@custom-variant dark (&:where(.dark, .dark *));
+
 @theme inline {
   --color-slop-accent: var(--slop-accent);
   --color-slop-accent-hover: var(--slop-accent-hover);
@@ -9,9 +11,13 @@
   --color-slop-highlight-soft: var(--slop-highlight-soft);
   --color-slop-canvas: var(--slop-canvas);
   --color-slop-canvas-dot: var(--slop-canvas-dot);
+  --color-slop-surface: var(--slop-surface);
+  --color-slop-surface-subtle: var(--slop-surface-subtle);
+  --color-slop-ink: var(--slop-ink);
 }
 
 :root {
+  color-scheme: light;
   --slop-accent: #FF5D1F;
   --slop-accent-hover: #E84D12;
   --slop-accent-soft: #FFE8DC;
@@ -20,10 +26,46 @@
   --slop-highlight-soft: #FFF6D6;
   --slop-canvas: #F5F2EB;
   --slop-canvas-dot: #E2DBD0;
+  --slop-surface: #FFFFFF;
+  --slop-surface-subtle: #FAF7F0;
+  --slop-ink: #1F1D1A;
+  --slop-border: rgba(31, 29, 26, 0.06);
+  --slop-input-border: rgba(31, 29, 26, 0.12);
+  --slop-shadow: 0 1px 2px rgba(31, 29, 26, 0.04), 0 10px 26px -12px rgba(31, 29, 26, 0.08);
+  --slop-track: #EFECE3;
+  --slop-nav-stroke: #57534E;
+  --slop-nav-fill: #F1EDE4;
+  --slop-nav-dot: #A8A29E;
   --slop-kpi-1: #FFF6D6;
   --slop-kpi-2: #E4F4FF;
   --slop-kpi-3: #E7FBEF;
   --slop-kpi-4: #FFE8F3;
+}
+
+:root.dark {
+  color-scheme: dark;
+  --slop-accent: #F4652A;
+  --slop-accent-hover: #E0541B;
+  --slop-accent-soft: #3B2117;
+  --slop-soft-tint: #2B1B14;
+  --slop-highlight: #4A3A16;
+  --slop-highlight-soft: #2B2313;
+  --slop-canvas: #141210;
+  --slop-canvas-dot: #2A2622;
+  --slop-surface: #1D1B18;
+  --slop-surface-subtle: #26231F;
+  --slop-ink: #F4F1EA;
+  --slop-border: rgba(255, 255, 255, 0.08);
+  --slop-input-border: rgba(255, 255, 255, 0.12);
+  --slop-shadow: 0 1px 2px rgba(0, 0, 0, 0.28), 0 12px 28px -12px rgba(0, 0, 0, 0.55);
+  --slop-track: #2D2924;
+  --slop-nav-stroke: #A8A29E;
+  --slop-nav-fill: #2B2723;
+  --slop-nav-dot: #78716C;
+  --slop-kpi-1: #302916;
+  --slop-kpi-2: #172736;
+  --slop-kpi-3: #152B22;
+  --slop-kpi-4: #301A26;
 }
 
 @layer base {
@@ -34,8 +76,8 @@
   body {
     font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
     background-color: var(--slop-canvas);
-    color: #1F1D1A;
-    transition: background-color 180ms ease;
+    color: var(--slop-ink);
+    transition: background-color 180ms ease, color 180ms ease;
   }
 
   input,
@@ -56,6 +98,10 @@
     background-position: right 0.8rem center;
     background-size: 1rem 1rem;
     cursor: pointer;
+  }
+
+  .dark select {
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%23A8A29E' stroke-width='2.25' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
   }
 
   select::picker-icon {
@@ -108,14 +154,14 @@ a.bg-slop-accent:hover {
 @layer components {
   /* Calm, warm floating surfaces */
   .slop-surface {
-    background-color: #FFFFFF;
-    border: 1px solid rgba(31, 29, 26, 0.06);
-    box-shadow: 0 1px 2px rgba(31, 29, 26, 0.04), 0 10px 26px -12px rgba(31, 29, 26, 0.08);
+    background-color: var(--slop-surface);
+    border: 1px solid var(--slop-border);
+    box-shadow: var(--slop-shadow);
   }
 
   .slop-surface-subtle {
-    background-color: rgba(255, 255, 255, 0.72);
-    border: 1px solid rgba(31, 29, 26, 0.06);
+    background-color: color-mix(in srgb, var(--slop-surface) 76%, transparent);
+    border: 1px solid var(--slop-border);
   }
 }
 
@@ -143,15 +189,16 @@ a.bg-slop-accent:hover {
 
 /* Clean form input base */
 .slop-input {
-  border: 1px solid rgba(31, 29, 26, 0.12);
+  border: 1px solid var(--slop-input-border);
   background-color: var(--slop-canvas);
+  color: var(--slop-ink);
   transition: background-color 140ms ease, border-color 140ms ease, box-shadow 140ms ease;
 }
 
 .slop-input:focus {
-  background-color: #FFFFFF;
+  background-color: var(--slop-surface);
   border-color: var(--slop-accent);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--slop-accent) 16%, transparent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--slop-accent) 18%, transparent);
   outline: none;
 }
 

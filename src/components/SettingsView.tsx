@@ -8,9 +8,12 @@ import {
   ExternalLink,
   History,
   LogOut,
+  Monitor,
+  Moon,
   Plug,
   RefreshCw,
   ShieldCheck,
+  Sun,
   Terminal,
   Trash2,
   Unlink,
@@ -24,10 +27,17 @@ import type {
   ScheduleConfig,
   SchedulerStatus,
   ThemeColorId,
+  ThemeMode,
 } from '../../shared/types';
 import { api } from '../lib/api';
 import { DAYS_OF_WEEK, formatDistanceFromMeters, formatShortDate } from '../lib/format';
-import { applyThemeColor, THEME_LIST } from '../lib/themes';
+import {
+  applyThemeColor,
+  applyThemeMode,
+  getThemePalette,
+  THEME_LIST,
+  useResolvedThemeMode,
+} from '../lib/themes';
 import { ScheduleView } from './ScheduleView';
 
 export type SettingsTab = 'general' | 'auto_review' | 'connections';
@@ -395,6 +405,13 @@ export function SettingsView({
     void persistInstant({ themeColor: next }, 'Theme saved');
   };
 
+  const handleSelectThemeMode = (next: ThemeMode) => {
+    applyThemeMode(next);
+    void persistInstant({ themeMode: next }, 'Appearance saved');
+  };
+
+  const resolvedThemeMode = useResolvedThemeMode();
+
   useEffect(() => {
     if (settings.agyCliAvailable) {
       void api
@@ -498,9 +515,9 @@ export function SettingsView({
   return (
     <div className="max-w-5xl space-y-5 sm:space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h1 className="font-display text-2xl font-bold text-[#1F1D1A] sm:text-3xl">Settings</h1>
+        <h1 className="font-display text-2xl font-bold text-slop-ink sm:text-3xl">Settings</h1>
         {autoSavedLabel && (
-          <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-3 py-1 text-xs font-bold text-emerald-900">
+          <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-3 py-1 text-xs font-bold text-emerald-900 dark:bg-emerald-500/20 dark:text-emerald-300">
             <Check className="h-3 w-3" />
             {autoSavedLabel}
           </span>
@@ -508,7 +525,7 @@ export function SettingsView({
       </div>
 
       {/* Sub-Navigation inside Settings (Auto-Review lives cleanly right here!) */}
-      <div className="flex gap-1.5 overflow-x-auto rounded-2xl bg-black/[0.05] p-1 text-xs font-bold">
+      <div className="flex gap-1.5 overflow-x-auto rounded-2xl bg-black/[0.05] p-1 text-xs font-bold dark:bg-white/[0.06]">
         {(
           [
             { id: 'general', label: 'Theme & Profile' },
@@ -522,8 +539,8 @@ export function SettingsView({
             onClick={() => handleSelectTab(tb.id)}
             className={`flex-1 whitespace-nowrap rounded-xl px-4 py-2 transition ${
               activeTab === tb.id
-                ? 'bg-white text-[#1F1D1A] shadow-2xs'
-                : 'text-stone-500 hover:text-[#1F1D1A]'
+                ? 'bg-slop-surface text-slop-ink shadow-2xs'
+                : 'text-stone-500 hover:text-slop-ink dark:text-stone-400'
             }`}
           >
             {tb.label}
@@ -534,7 +551,9 @@ export function SettingsView({
       {toast && (
         <div
           className={`slop-surface break-words rounded-2xl px-4 py-3 text-xs font-bold sm:text-sm ${
-            toast.type === 'ok' ? 'bg-emerald-50 text-emerald-950' : 'bg-rose-50 text-rose-950'
+            toast.type === 'ok'
+              ? 'bg-emerald-50 text-emerald-950 dark:bg-emerald-950/60 dark:text-emerald-200'
+              : 'bg-rose-50 text-rose-950 dark:bg-rose-950/60 dark:text-rose-200'
           }`}
         >
           {toast.text}
@@ -544,28 +563,74 @@ export function SettingsView({
       {/* ==================== TAB 1: THEME & ATHLETE PROFILE ==================== */}
       {activeTab === 'general' && (
         <div className="slop-msg-in space-y-5">
-          {/* Theme Color */}
+          {/* Theme & Appearance */}
           <section className="slop-surface rounded-3xl p-5 sm:p-6">
-            <h2 className="font-display text-lg font-bold text-[#1F1D1A]">Theme</h2>
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <h2 className="font-display text-lg font-bold text-slop-ink">Theme</h2>
+
+              {/* Appearance Mode Segmented Control */}
+              <div
+                role="radiogroup"
+                aria-label="Appearance mode"
+                className="inline-flex items-center gap-1 rounded-2xl bg-slop-canvas p-1 text-xs font-bold ring-1 ring-black/[0.05] dark:ring-white/[0.08]"
+              >
+                {(
+                  [
+                    { id: 'system' as const, label: 'System', icon: Monitor },
+                    { id: 'light' as const, label: 'Light', icon: Sun },
+                    { id: 'dark' as const, label: 'Dark', icon: Moon },
+                  ] as const
+                ).map((opt) => {
+                  const Icon = opt.icon;
+                  const active = (settings.themeMode ?? 'system') === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      role="radio"
+                      aria-checked={active}
+                      onClick={() => handleSelectThemeMode(opt.id)}
+                      className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 transition ${
+                        active
+                          ? 'bg-slop-surface text-slop-ink shadow-2xs'
+                          : 'text-stone-500 hover:text-slop-ink dark:text-stone-400'
+                      }`}
+                    >
+                      <Icon className="h-3.5 w-3.5" />
+                      <span>{opt.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
             <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
               {THEME_LIST.map((t) => {
                 const active = settings.themeColor === t.id;
+                const resolvedPalette = getThemePalette(t.id, resolvedThemeMode);
                 return (
                   <button
                     key={t.id}
                     type="button"
                     onClick={() => handleSelectThemeColor(t.id)}
                     className={`flex min-w-0 flex-col items-start gap-2.5 rounded-2xl p-3 text-left transition ${
-                      active ? 'bg-white' : 'bg-slop-canvas hover:bg-black/[0.04]'
+                      active
+                        ? 'bg-slop-surface'
+                        : 'bg-slop-canvas hover:bg-black/[0.04] dark:hover:bg-white/[0.05]'
                     }`}
                     style={
                       active
-                        ? { boxShadow: `0 0 0 2px ${t.accent}, 0 4px 12px -4px rgba(31,29,26,0.1)` }
+                        ? {
+                            boxShadow: `0 0 0 2px ${resolvedPalette.accent}, 0 4px 12px -4px rgba(0,0,0,0.16)`,
+                          }
                         : undefined
                     }
                   >
                     <div className="flex w-full items-center justify-between">
-                      <div className="h-9 w-9 overflow-hidden rounded-xl shadow-2xs">
+                      <div
+                        className="h-9 w-9 overflow-hidden rounded-xl shadow-2xs"
+                        style={{ backgroundColor: resolvedPalette.highlight }}
+                      >
                         <img
                           src={t.mascotSrc}
                           alt={t.name}
@@ -575,13 +640,13 @@ export function SettingsView({
                       {active && (
                         <span
                           className="flex h-5 w-5 items-center justify-center rounded-full text-white"
-                          style={{ backgroundColor: t.accent }}
+                          style={{ backgroundColor: resolvedPalette.accent }}
                         >
                           <Check className="h-3 w-3 stroke-[3]" />
                         </span>
                       )}
                     </div>
-                    <span className="font-display text-xs font-bold text-[#1F1D1A]">{t.name}</span>
+                    <span className="font-display text-xs font-bold text-slop-ink">{t.name}</span>
                   </button>
                 );
               })}
@@ -591,15 +656,15 @@ export function SettingsView({
           {/* Athlete Profile */}
           <section className="slop-surface rounded-3xl p-5 sm:p-6">
             <div className="flex min-h-[28px] flex-wrap items-center justify-between gap-2">
-              <h2 className="font-display text-lg font-bold text-[#1F1D1A]">Training Profile</h2>
+              <h2 className="font-display text-lg font-bold text-slop-ink">Training Profile</h2>
               {profileSaveStatus === 'saving' && (
-                <span className="inline-flex items-center gap-1.5 rounded-full bg-slop-canvas px-3 py-1 text-xs font-bold text-stone-600">
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-slop-canvas px-3 py-1 text-xs font-bold text-stone-600 dark:text-stone-300">
                   <RefreshCw className="h-3 w-3 animate-spin" />
                   Saving...
                 </span>
               )}
               {profileSaveStatus === 'saved' && (
-                <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-3 py-1 text-xs font-bold text-emerald-900">
+                <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-3 py-1 text-xs font-bold text-emerald-900 dark:bg-emerald-500/20 dark:text-emerald-300">
                   <Check className="h-3 w-3" />
                   Saved
                 </span>
@@ -608,7 +673,7 @@ export function SettingsView({
                 <button
                   type="button"
                   onClick={() => void flushAthleteSave()}
-                  className="inline-flex items-center gap-1.5 rounded-full bg-rose-100 px-3 py-1 text-xs font-bold text-rose-900 transition hover:bg-rose-200"
+                  className="inline-flex items-center gap-1.5 rounded-full bg-rose-100 px-3 py-1 text-xs font-bold text-rose-900 transition hover:bg-rose-200 dark:bg-rose-500/20 dark:text-rose-200 dark:hover:bg-rose-500/30"
                 >
                   Save failed · Retry
                 </button>
@@ -617,7 +682,7 @@ export function SettingsView({
 
             <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
               <div className="min-w-0">
-                <label className="block text-xs font-bold text-stone-600">Name</label>
+                <label className="block text-xs font-bold text-stone-600 dark:text-stone-400">Name</label>
                 <input
                   type="text"
                   value={athlete.name}
@@ -628,7 +693,7 @@ export function SettingsView({
               </div>
 
               <div className="min-w-0 sm:col-span-2">
-                <label className="block text-xs font-bold text-stone-600">General Goal</label>
+                <label className="block text-xs font-bold text-stone-600 dark:text-stone-400">General Goal</label>
                 <input
                   type="text"
                   value={athlete.goalEvent ?? ''}
@@ -640,7 +705,7 @@ export function SettingsView({
               </div>
 
               <div className="min-w-0">
-                <label className="block text-xs font-bold text-stone-600">Run Days / Week</label>
+                <label className="block text-xs font-bold text-stone-600 dark:text-stone-400">Run Days / Week</label>
                 <select
                   value={athlete.runDaysPerWeek ?? ''}
                   onChange={(e) =>
@@ -649,7 +714,7 @@ export function SettingsView({
                       'immediate'
                     )
                   }
-                  className="slop-input appearance-none mt-1 w-full rounded-2xl py-2 pl-3.5 pr-9 text-sm font-medium text-[#1F1D1A]"
+                  className="slop-input appearance-none mt-1 w-full rounded-2xl py-2 pl-3.5 pr-9 text-sm font-medium text-slop-ink"
                 >
                   <option value="">Flexible</option>
                   {[2, 3, 4, 5, 6, 7].map((n) => (
@@ -661,13 +726,13 @@ export function SettingsView({
               </div>
 
               <div className="min-w-0">
-                <label className="block text-xs font-bold text-stone-600">Long Run Day</label>
+                <label className="block text-xs font-bold text-stone-600 dark:text-stone-400">Long Run Day</label>
                 <select
                   value={athlete.preferredLongRunDay ?? ''}
                   onChange={(e) =>
                     updateAthlete({ preferredLongRunDay: e.target.value }, 'immediate')
                   }
-                  className="slop-input appearance-none mt-1 w-full rounded-2xl py-2 pl-3.5 pr-9 text-sm font-medium text-[#1F1D1A]"
+                  className="slop-input appearance-none mt-1 w-full rounded-2xl py-2 pl-3.5 pr-9 text-sm font-medium text-slop-ink"
                 >
                   <option value="">No preference</option>
                   {DAYS_OF_WEEK.map((d) => (
@@ -679,13 +744,13 @@ export function SettingsView({
               </div>
 
               <div className="min-w-0">
-                <label className="block text-xs font-bold text-stone-600">Units</label>
+                <label className="block text-xs font-bold text-stone-600 dark:text-stone-400">Units</label>
                 <select
                   value={athlete.units}
                   onChange={(e) =>
                     updateAthlete({ units: e.target.value as 'mi' | 'km' }, 'immediate')
                   }
-                  className="slop-input appearance-none mt-1 w-full rounded-2xl py-2 pl-3.5 pr-9 text-sm font-medium text-[#1F1D1A]"
+                  className="slop-input appearance-none mt-1 w-full rounded-2xl py-2 pl-3.5 pr-9 text-sm font-medium text-slop-ink"
                 >
                   <option value="mi">Miles (mi &amp; min/mi)</option>
                   <option value="km">Kilometers (km &amp; min/km)</option>
@@ -693,7 +758,7 @@ export function SettingsView({
               </div>
 
               <div className="min-w-0 sm:col-span-2 lg:col-span-3">
-                <label className="block text-xs font-bold text-stone-600">
+                <label className="block text-xs font-bold text-stone-600 dark:text-stone-400">
                   Coaching Style &amp; Philosophy
                 </label>
                 <textarea
@@ -709,7 +774,7 @@ export function SettingsView({
               </div>
 
               <div className="min-w-0 sm:col-span-2 lg:col-span-3">
-                <label className="block text-xs font-bold text-stone-600">
+                <label className="block text-xs font-bold text-stone-600 dark:text-stone-400">
                   Injuries &amp; Constraints
                 </label>
                 <textarea
@@ -725,15 +790,15 @@ export function SettingsView({
             </div>
 
             {/* Strength & Stability */}
-            <div className="mt-6 rounded-2xl bg-violet-50/75 p-4 sm:p-5">
-              <div className="flex items-center gap-2 font-display text-base font-bold text-violet-950">
-                <Dumbbell className="h-4 w-4 shrink-0 text-violet-700" />
+            <div className="mt-6 rounded-2xl bg-violet-50/75 p-4 dark:bg-violet-950/35 dark:ring-1 dark:ring-violet-500/20 sm:p-5">
+              <div className="flex items-center gap-2 font-display text-base font-bold text-violet-950 dark:text-violet-200">
+                <Dumbbell className="h-4 w-4 shrink-0 text-violet-700 dark:text-violet-400" />
                 Strength &amp; Stability
               </div>
 
               <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-3">
                 <div className="min-w-0">
-                  <label className="block text-xs font-bold text-stone-600">
+                  <label className="block text-xs font-bold text-stone-600 dark:text-stone-400">
                     Sessions / Week
                   </label>
                   <input
@@ -749,12 +814,12 @@ export function SettingsView({
                       updateAthlete({ strengthDaysPerWeek: clamped }, 'debounced');
                     }}
                     onBlur={() => void flushAthleteSave()}
-                    className="mt-1 w-full rounded-2xl border border-black/10 bg-white px-3 py-2 font-mono-num text-sm font-semibold focus:border-slop-accent focus:outline-none"
+                    className="mt-1 w-full rounded-2xl border border-black/10 bg-slop-surface px-3 py-2 font-mono-num text-sm font-semibold text-slop-ink focus:border-slop-accent focus:outline-none dark:border-white/12"
                   />
                 </div>
 
                 <div className="min-w-0 sm:col-span-2">
-                  <label className="block text-xs font-bold text-stone-600">Equipment</label>
+                  <label className="block text-xs font-bold text-stone-600 dark:text-stone-400">Equipment</label>
                   <input
                     type="text"
                     value={athlete.strengthEquipment}
@@ -763,7 +828,7 @@ export function SettingsView({
                     }
                     onBlur={() => void flushAthleteSave()}
                     placeholder="Dumbbells, kettlebell, bands..."
-                    className="mt-1 w-full rounded-2xl border border-black/10 bg-white px-3 py-2 text-sm focus:border-slop-accent focus:outline-none"
+                    className="mt-1 w-full rounded-2xl border border-black/10 bg-slop-surface px-3 py-2 text-sm text-slop-ink focus:border-slop-accent focus:outline-none dark:border-white/12"
                   />
                   <div className="mt-2 flex flex-wrap gap-1.5">
                     {[
@@ -794,7 +859,7 @@ export function SettingsView({
                           className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold transition ${
                             already
                               ? 'bg-slop-accent text-white'
-                              : 'bg-white text-stone-600 hover:bg-white/80'
+                              : 'bg-slop-surface text-stone-600 hover:bg-slop-surface/80 dark:text-stone-300 dark:ring-1 dark:ring-white/10'
                           }`}
                         >
                           {already ? '✓ ' : '+ '}
@@ -806,14 +871,14 @@ export function SettingsView({
                 </div>
 
                 <div className="min-w-0 sm:col-span-3">
-                  <label className="block text-xs font-bold text-stone-600">Strength Notes</label>
+                  <label className="block text-xs font-bold text-stone-600 dark:text-stone-400">Strength Notes</label>
                   <textarea
                     rows={2}
                     value={athlete.strengthNotes}
                     onChange={(e) => updateAthlete({ strengthNotes: e.target.value }, 'debounced')}
                     onBlur={() => void flushAthleteSave()}
                     placeholder="20 min post-run sessions, glute medius, eccentric calf raises..."
-                    className="mt-1 w-full rounded-2xl border border-black/10 bg-white px-3 py-2 text-sm focus:border-slop-accent focus:outline-none"
+                    className="mt-1 w-full rounded-2xl border border-black/10 bg-slop-surface px-3 py-2 text-sm text-slop-ink focus:border-slop-accent focus:outline-none dark:border-white/12"
                   />
                 </div>
               </div>
@@ -825,7 +890,7 @@ export function SettingsView({
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="flex items-center gap-2">
                   <ShieldCheck className="h-5 w-5 text-slop-accent" />
-                  <h2 className="font-display text-lg font-bold text-[#1F1D1A]">
+                  <h2 className="font-display text-lg font-bold text-slop-ink">
                     Access &amp; Signed-In Devices
                   </h2>
                 </div>
@@ -836,7 +901,7 @@ export function SettingsView({
                       type="button"
                       onClick={() => void handleRevokeOtherSessions()}
                       disabled={revokingOthers}
-                      className="slop-btn rounded-2xl bg-[#FAF7F0] px-3 py-1.5 text-xs font-bold text-stone-700 ring-1 ring-black/[0.08] transition hover:bg-[#F1ECE2] disabled:opacity-50"
+                      className="slop-btn rounded-2xl bg-slop-surface-subtle px-3 py-1.5 text-xs font-bold text-stone-700 ring-1 ring-black/[0.08] transition hover:bg-slop-canvas disabled:opacity-50 dark:text-stone-200 dark:ring-white/[0.1]"
                     >
                       {revokingOthers ? 'Signing out...' : 'Sign Out Other Devices'}
                     </button>
@@ -844,7 +909,7 @@ export function SettingsView({
                   <button
                     type="button"
                     onClick={() => void onLogout()}
-                    className="slop-btn inline-flex items-center gap-1.5 rounded-2xl bg-rose-50 px-3.5 py-1.5 text-xs font-bold text-rose-800 transition hover:bg-rose-100"
+                    className="slop-btn inline-flex items-center gap-1.5 rounded-2xl bg-rose-50 px-3.5 py-1.5 text-xs font-bold text-rose-800 transition hover:bg-rose-100 dark:bg-rose-500/15 dark:text-rose-300 dark:hover:bg-rose-500/25"
                   >
                     <LogOut className="h-3.5 w-3.5" />
                     Sign Out
@@ -852,9 +917,9 @@ export function SettingsView({
                 </div>
               </div>
 
-              <p className="mt-2 text-xs text-stone-500">
+              <p className="mt-2 text-xs text-stone-500 dark:text-stone-400">
                 To sign in another browser or phone, run{' '}
-                <code className="rounded bg-black/[0.05] px-1.5 py-0.5 font-mono text-[11px] font-semibold text-[#1F1D1A]">
+                <code className="rounded bg-black/[0.05] px-1.5 py-0.5 font-mono text-[11px] font-semibold text-slop-ink dark:bg-white/[0.08]">
                   npm run auth:link
                 </code>{' '}
                 on your SlopMiles host and open the one-time link.
@@ -862,25 +927,25 @@ export function SettingsView({
 
               <div className="mt-4 space-y-2">
                 {loadingSessions ? (
-                  <div className="text-xs font-medium text-stone-400">Loading sessions...</div>
+                  <div className="text-xs font-medium text-stone-400 dark:text-stone-500">Loading sessions...</div>
                 ) : sessions.length === 0 ? (
-                  <div className="text-xs text-stone-500">No active sessions found.</div>
+                  <div className="text-xs text-stone-500 dark:text-stone-400">No active sessions found.</div>
                 ) : (
                   sessions.map((s) => (
                     <div
                       key={s.id}
-                      className="flex items-center justify-between gap-3 rounded-2xl bg-[#FAF7F0] px-3.5 py-2.5 text-xs"
+                      className="flex items-center justify-between gap-3 rounded-2xl bg-slop-surface-subtle px-3.5 py-2.5 text-xs"
                     >
                       <div className="min-w-0 flex-1">
-                        <div className="flex flex-wrap items-center gap-2 font-bold text-[#1F1D1A]">
+                        <div className="flex flex-wrap items-center gap-2 font-bold text-slop-ink">
                           <span className="truncate">{s.label}</span>
                           {s.current && (
-                            <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800">
+                            <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-300">
                               This device
                             </span>
                           )}
                         </div>
-                        <div className="font-mono-num mt-0.5 text-[11px] text-stone-500">
+                        <div className="font-mono-num mt-0.5 text-[11px] text-stone-500 dark:text-stone-400">
                           Signed in {formatShortDate(s.createdAt)} · Last active{' '}
                           {formatShortDate(s.lastSeenAt)} · Expires {formatShortDate(s.expiresAt)}
                         </div>
@@ -890,7 +955,7 @@ export function SettingsView({
                         onClick={() => void handleRevokeSession(s.id, s.current)}
                         disabled={revokingSessionId === s.id}
                         title={s.current ? 'Sign out this device' : 'Revoke session'}
-                        className="inline-flex shrink-0 items-center gap-1 rounded-xl bg-white px-2.5 py-1.5 text-[11px] font-bold text-stone-600 shadow-2xs transition hover:bg-rose-50 hover:text-rose-700 disabled:opacity-50"
+                        className="inline-flex shrink-0 items-center gap-1 rounded-xl bg-slop-surface px-2.5 py-1.5 text-[11px] font-bold text-stone-600 shadow-2xs transition hover:bg-rose-50 hover:text-rose-700 disabled:opacity-50 dark:text-stone-300 dark:hover:bg-rose-500/20 dark:hover:text-rose-300"
                       >
                         <Trash2 className="h-3 w-3" />
                         {s.current ? 'Sign out' : 'Revoke'}
@@ -924,12 +989,12 @@ export function SettingsView({
           {/* AI Provider */}
           <section className="slop-surface rounded-3xl p-5 sm:p-6">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 className="font-display text-lg font-bold text-[#1F1D1A]">AI Provider</h2>
+              <h2 className="font-display text-lg font-bold text-slop-ink">AI Provider</h2>
               <span
                 className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-bold ${
                   settings.agyCliAvailable
-                    ? 'bg-emerald-100 text-emerald-900'
-                    : 'bg-amber-100 text-amber-900'
+                    ? 'bg-emerald-100 text-emerald-900 dark:bg-emerald-500/20 dark:text-emerald-300'
+                    : 'bg-amber-100 text-amber-900 dark:bg-amber-500/20 dark:text-amber-300'
                 }`}
               >
                 <Terminal className="h-3.5 w-3.5" />
@@ -948,18 +1013,18 @@ export function SettingsView({
                 className={`rounded-2xl p-4 text-left transition ${
                   aiProvider === 'antigravity_cli'
                     ? 'bg-slop-soft-tint ring-2 ring-slop-accent'
-                    : 'bg-slop-canvas hover:bg-black/[0.04]'
+                    : 'bg-slop-canvas hover:bg-black/[0.04] dark:hover:bg-white/[0.05]'
                 }`}
               >
                 <div className="flex items-center justify-between">
-                  <Terminal className="h-5 w-5 text-[#1F1D1A]" />
+                  <Terminal className="h-5 w-5 text-slop-ink" />
                   {aiProvider === 'antigravity_cli' && (
                     <span className="bg-slop-accent rounded-full px-2 py-0.5 text-[10px] font-bold text-white">
                       Active
                     </span>
                   )}
                 </div>
-                <div className="font-display mt-2 text-base font-bold text-[#1F1D1A]">
+                <div className="font-display mt-2 text-base font-bold text-slop-ink">
                   Antigravity CLI (<code>agy</code>)
                 </div>
               </button>
@@ -967,7 +1032,7 @@ export function SettingsView({
 
             <div className="mt-4 rounded-2xl bg-slop-canvas p-4">
               <div className="min-w-0">
-                <label className="block text-xs font-bold text-stone-600">
+                <label className="block text-xs font-bold text-stone-600 dark:text-stone-400">
                   <code>agy</code> Binary Path
                 </label>
                 <input
@@ -976,10 +1041,10 @@ export function SettingsView({
                   onChange={(e) => setAgyCliPath(e.target.value)}
                   onBlur={() => void persistInstant({ agyCliPath }, 'CLI path saved')}
                   placeholder="/usr/local/bin/agy"
-                  className="mt-1.5 w-full rounded-2xl border border-black/10 bg-white px-3 py-2 font-mono-num text-sm focus:border-slop-accent focus:outline-none"
+                  className="mt-1.5 w-full rounded-2xl border border-black/10 bg-slop-surface px-3 py-2 font-mono-num text-sm text-slop-ink focus:border-slop-accent focus:outline-none dark:border-white/12"
                 />
               </div>
-              <p className="mt-2.5 text-[11px] text-stone-500">
+              <p className="mt-2.5 text-[11px] text-stone-500 dark:text-stone-400">
                 Choose models directly in <strong>Chat</strong> and{' '}
                 <button
                   type="button"
@@ -996,17 +1061,17 @@ export function SettingsView({
           {/* Strava Data Source */}
           <section className="slop-surface rounded-3xl p-5 sm:p-6">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 className="font-display text-lg font-bold text-[#1F1D1A]">Strava</h2>
+              <h2 className="font-display text-lg font-bold text-slop-ink">Strava</h2>
               {settings.stravaConnected && (
                 <div className="flex items-center gap-2">
-                  <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-100 px-3 py-1 text-xs font-bold text-emerald-900">
+                  <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-100 px-3 py-1 text-xs font-bold text-emerald-900 dark:bg-emerald-500/20 dark:text-emerald-300">
                     <CheckCircle2 className="h-3.5 w-3.5" />
                     Connected{settings.stravaAthleteName ? ` · ${settings.stravaAthleteName}` : ''}
                   </span>
                   <button
                     type="button"
                     onClick={handleDisconnectStrava}
-                    className="slop-btn inline-flex items-center gap-1 rounded-xl bg-slop-canvas px-2.5 py-1 text-xs font-bold text-stone-600 hover:bg-rose-50 hover:text-rose-700"
+                    className="slop-btn inline-flex items-center gap-1 rounded-xl bg-slop-canvas px-2.5 py-1 text-xs font-bold text-stone-600 hover:bg-rose-50 hover:text-rose-700 dark:text-stone-300 dark:hover:bg-rose-500/20 dark:hover:text-rose-300"
                   >
                     <Unlink className="h-3 w-3" />
                     Clear
@@ -1032,18 +1097,18 @@ export function SettingsView({
                     className={`rounded-2xl p-4 text-left transition ${
                       selected
                         ? 'bg-slop-soft-tint ring-2 ring-slop-accent'
-                        : 'bg-slop-canvas hover:bg-black/[0.04]'
+                        : 'bg-slop-canvas hover:bg-black/[0.04] dark:hover:bg-white/[0.05]'
                     }`}
                   >
                     <div className="flex items-center justify-between">
-                      <Icon className="h-5 w-5 text-[#1F1D1A]" />
+                      <Icon className="h-5 w-5 text-slop-ink" />
                       {selected && (
                         <span className="bg-slop-accent rounded-full px-2 py-0.5 text-[10px] font-bold text-white">
                           Active
                         </span>
                       )}
                     </div>
-                    <div className="font-display mt-2 text-base font-bold text-[#1F1D1A]">
+                    <div className="font-display mt-2 text-base font-bold text-slop-ink">
                       {opt.title}
                     </div>
                   </button>
@@ -1053,7 +1118,7 @@ export function SettingsView({
 
             {dataSource === 'strava_api' && (
               <div className="mt-4 space-y-4 rounded-2xl bg-slop-canvas p-4 sm:p-5">
-                <p className="text-xs text-stone-600">
+                <p className="text-xs text-stone-600 dark:text-stone-400">
                   Callback domain in{' '}
                   <a
                     href="https://www.strava.com/settings/api"
@@ -1064,14 +1129,14 @@ export function SettingsView({
                     strava.com/settings/api <ExternalLink className="h-3 w-3" />
                   </a>
                   :{' '}
-                  <code className="rounded bg-white px-1.5 py-0.5 font-mono-num font-bold text-[#1F1D1A]">
+                  <code className="rounded bg-slop-surface px-1.5 py-0.5 font-mono-num font-bold text-slop-ink">
                     localhost
                   </code>
                 </p>
 
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                   <div className="min-w-0">
-                    <label className="block text-xs font-bold text-stone-600">
+                    <label className="block text-xs font-bold text-stone-600 dark:text-stone-400">
                       Client ID {settings.stravaClientIdConfigured && '✓'}
                     </label>
                     <input
@@ -1079,11 +1144,11 @@ export function SettingsView({
                       value={stravaClientId}
                       onChange={(e) => setStravaClientId(e.target.value)}
                       placeholder={settings.stravaClientIdConfigured ? '••••••••' : '123456'}
-                      className="mt-1 w-full rounded-2xl border border-black/10 bg-white px-3 py-2 text-sm focus:border-slop-accent focus:outline-none"
+                      className="mt-1 w-full rounded-2xl border border-black/10 bg-slop-surface px-3 py-2 text-sm text-slop-ink focus:border-slop-accent focus:outline-none dark:border-white/12"
                     />
                   </div>
                   <div className="min-w-0">
-                    <label className="block text-xs font-bold text-stone-600">
+                    <label className="block text-xs font-bold text-stone-600 dark:text-stone-400">
                       Client Secret {settings.stravaClientIdConfigured && '✓'}
                     </label>
                     <input
@@ -1091,11 +1156,11 @@ export function SettingsView({
                       value={stravaClientSecret}
                       onChange={(e) => setStravaClientSecret(e.target.value)}
                       placeholder={settings.stravaClientIdConfigured ? '••••••••' : 'Secret'}
-                      className="mt-1 w-full rounded-2xl border border-black/10 bg-white px-3 py-2 text-sm focus:border-slop-accent focus:outline-none"
+                      className="mt-1 w-full rounded-2xl border border-black/10 bg-slop-surface px-3 py-2 text-sm text-slop-ink focus:border-slop-accent focus:outline-none dark:border-white/12"
                     />
                   </div>
                   <div className="min-w-0">
-                    <label className="block text-xs font-bold text-stone-600">
+                    <label className="block text-xs font-bold text-stone-600 dark:text-stone-400">
                       Refresh Token (optional)
                     </label>
                     <input
@@ -1103,7 +1168,7 @@ export function SettingsView({
                       value={stravaRefreshToken}
                       onChange={(e) => setStravaRefreshToken(e.target.value)}
                       placeholder={settings.stravaConnected ? '••••••••' : 'Via Authorize'}
-                      className="mt-1 w-full rounded-2xl border border-black/10 bg-white px-3 py-2 text-sm focus:border-slop-accent focus:outline-none"
+                      className="mt-1 w-full rounded-2xl border border-black/10 bg-slop-surface px-3 py-2 text-sm text-slop-ink focus:border-slop-accent focus:outline-none dark:border-white/12"
                     />
                   </div>
                 </div>
@@ -1116,7 +1181,7 @@ export function SettingsView({
                       type="button"
                       onClick={handleSaveStravaOnly}
                       disabled={saving}
-                      className="slop-btn inline-flex items-center gap-1.5 rounded-2xl bg-[#1F1D1A] px-3.5 py-2 text-xs font-bold text-white"
+                      className="slop-btn inline-flex items-center gap-1.5 rounded-2xl bg-[#1F1D1A] px-3.5 py-2 text-xs font-bold text-white dark:bg-stone-100 dark:text-[#171614]"
                     >
                       <Check className="h-3.5 w-3.5" />
                       Save Credentials
@@ -1135,11 +1200,11 @@ export function SettingsView({
                   <button
                     type="button"
                     onClick={handleCopyAuthUrl}
-                    className="slop-btn inline-flex items-center gap-1.5 rounded-2xl bg-white px-3.5 py-2 text-xs font-bold text-[#1F1D1A] shadow-2xs"
+                    className="slop-btn inline-flex items-center gap-1.5 rounded-2xl bg-slop-surface px-3.5 py-2 text-xs font-bold text-slop-ink shadow-2xs ring-1 ring-black/[0.05] dark:ring-white/[0.08]"
                   >
                     {copiedAuthUrl ? (
                       <>
-                        <Check className="h-3.5 w-3.5 text-emerald-600" />
+                        <Check className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
                         Copied
                       </>
                     ) : (
@@ -1154,7 +1219,7 @@ export function SettingsView({
                     type="button"
                     onClick={handleTestStrava}
                     disabled={testingStrava}
-                    className="slop-btn inline-flex items-center gap-1.5 rounded-2xl bg-white px-3.5 py-2 text-xs font-bold text-[#1F1D1A] shadow-2xs disabled:opacity-60"
+                    className="slop-btn inline-flex items-center gap-1.5 rounded-2xl bg-slop-surface px-3.5 py-2 text-xs font-bold text-slop-ink shadow-2xs ring-1 ring-black/[0.05] disabled:opacity-60 dark:ring-white/[0.08]"
                   >
                     <RefreshCw className={`h-3.5 w-3.5 ${testingStrava ? 'animate-spin' : ''}`} />
                     {testingStrava ? 'Testing...' : 'Test Connection'}
@@ -1165,7 +1230,7 @@ export function SettingsView({
                       type="button"
                       onClick={() => void onBackfillRuns(90)}
                       disabled={isBackfillingRuns}
-                      className="slop-btn inline-flex items-center gap-1.5 rounded-2xl bg-white px-3.5 py-2 text-xs font-bold text-[#1F1D1A] shadow-2xs disabled:opacity-60"
+                      className="slop-btn inline-flex items-center gap-1.5 rounded-2xl bg-slop-surface px-3.5 py-2 text-xs font-bold text-slop-ink shadow-2xs ring-1 ring-black/[0.05] disabled:opacity-60 dark:ring-white/[0.08]"
                     >
                       <History
                         className={`h-3.5 w-3.5 ${isBackfillingRuns ? 'animate-spin' : ''}`}
@@ -1179,8 +1244,8 @@ export function SettingsView({
                   <div
                     className={`rounded-2xl p-3.5 text-xs ${
                       stravaTestResult.ok
-                        ? 'bg-emerald-50 text-emerald-950'
-                        : 'bg-rose-50 text-rose-950'
+                        ? 'bg-emerald-50 text-emerald-950 dark:bg-emerald-950/60 dark:text-emerald-200'
+                        : 'bg-rose-50 text-rose-950 dark:bg-rose-950/60 dark:text-rose-200'
                     }`}
                   >
                     {stravaTestResult.ok ? (

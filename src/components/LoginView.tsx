@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Check, Copy, KeyRound, Lock, RefreshCw, Terminal } from 'lucide-react';
 import { api } from '../lib/api';
-import { getThemePalette } from '../lib/themes';
+import { getStoredThemeColor, getThemePalette, useResolvedThemeMode } from '../lib/themes';
 
 interface LoginViewProps {
   initialError?: string | null;
@@ -29,7 +29,8 @@ export function LoginView({ initialError, onAuthenticated }: LoginViewProps) {
   const [error, setError] = useState<string | null>(initialError ?? null);
   const [copiedCmd, setCopiedCmd] = useState<string | null>(null);
 
-  const palette = getThemePalette('tangerine');
+  const resolvedMode = useResolvedThemeMode();
+  const palette = getThemePalette(getStoredThemeColor(), resolvedMode);
 
   const copyCommand = async (cmd: string) => {
     try {
@@ -61,7 +62,7 @@ export function LoginView({ initialError, onAuthenticated }: LoginViewProps) {
   const cliDocker = 'docker compose exec slopmiles npm run auth:link';
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-slop-canvas px-4 py-10 text-[#1F1D1A]">
+    <div className="flex min-h-screen items-center justify-center bg-slop-canvas px-4 py-10 text-slop-ink">
       <div className="w-full max-w-md space-y-6">
         <div className="flex flex-col items-center text-center">
           <div
@@ -74,27 +75,27 @@ export function LoginView({ initialError, onAuthenticated }: LoginViewProps) {
               className="h-full w-full scale-105 object-cover"
             />
           </div>
-          <h1 className="font-display text-2xl font-bold tracking-tight text-[#1F1D1A]">
+          <h1 className="font-display text-2xl font-bold tracking-tight text-slop-ink">
             Slop<span className="text-slop-accent">Miles</span>
           </h1>
-          <p className="mt-1 text-sm text-stone-500">
+          <p className="mt-1 text-sm text-stone-500 dark:text-stone-400">
             Sign in with a one-time magic link from your server terminal.
           </p>
         </div>
 
-        <div className="slop-surface space-y-5 rounded-3xl bg-white p-6 shadow-sm">
+        <div className="slop-surface space-y-5 rounded-3xl p-6 shadow-sm">
           {error && (
-            <div className="rounded-2xl bg-rose-50 px-3.5 py-2.5 text-xs font-semibold text-rose-900">
+            <div className="rounded-2xl bg-rose-50 px-3.5 py-2.5 text-xs font-semibold text-rose-900 dark:bg-rose-950/60 dark:text-rose-200">
               {error}
             </div>
           )}
 
           <div className="space-y-2.5">
-            <div className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-stone-500">
+            <div className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-stone-500 dark:text-stone-400">
               <Terminal className="h-3.5 w-3.5 text-slop-accent" />
               Generate a One-Time Login Link
             </div>
-            <p className="text-xs leading-relaxed text-stone-600">
+            <p className="text-xs leading-relaxed text-stone-600 dark:text-stone-400">
               Run this on your SlopMiles host and open the printed link to sign in automatically:
             </p>
 
@@ -105,13 +106,13 @@ export function LoginView({ initialError, onAuthenticated }: LoginViewProps) {
               ].map((item) => (
                 <div
                   key={item.label}
-                  className="flex items-center justify-between gap-2 rounded-2xl bg-[#FAF7F0] px-3 py-2 ring-1 ring-black/[0.06]"
+                  className="flex items-center justify-between gap-2 rounded-2xl bg-slop-surface-subtle px-3 py-2 ring-1 ring-black/[0.06] dark:ring-white/[0.08]"
                 >
                   <div className="min-w-0 flex-1">
-                    <div className="text-[10px] font-bold uppercase tracking-wider text-stone-400">
+                    <div className="text-[10px] font-bold uppercase tracking-wider text-stone-400 dark:text-stone-500">
                       {item.label}
                     </div>
-                    <code className="block truncate font-mono text-xs font-semibold text-[#1F1D1A]">
+                    <code className="block truncate font-mono text-xs font-semibold text-slop-ink">
                       {item.cmd}
                     </code>
                   </div>
@@ -119,10 +120,10 @@ export function LoginView({ initialError, onAuthenticated }: LoginViewProps) {
                     type="button"
                     onClick={() => void copyCommand(item.cmd)}
                     title={`Copy ${item.label} command`}
-                    className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-white text-stone-500 shadow-2xs transition hover:text-[#1F1D1A]"
+                    className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-slop-surface text-stone-500 shadow-2xs transition hover:text-slop-ink dark:text-stone-400"
                   >
                     {copiedCmd === item.cmd ? (
-                      <Check className="h-3.5 w-3.5 text-emerald-600" />
+                      <Check className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
                     ) : (
                       <Copy className="h-3.5 w-3.5" />
                     )}
@@ -133,18 +134,18 @@ export function LoginView({ initialError, onAuthenticated }: LoginViewProps) {
           </div>
 
           <div className="relative flex items-center py-0.5">
-            <div className="flex-grow border-t border-black/[0.07]" />
-            <span className="mx-3 shrink-0 text-[11px] font-bold uppercase tracking-wider text-stone-400">
+            <div className="flex-grow border-t border-black/[0.07] dark:border-white/[0.08]" />
+            <span className="mx-3 shrink-0 text-[11px] font-bold uppercase tracking-wider text-stone-400 dark:text-stone-500">
               or paste code
             </span>
-            <div className="flex-grow border-t border-black/[0.07]" />
+            <div className="flex-grow border-t border-black/[0.07] dark:border-white/[0.08]" />
           </div>
 
           <form onSubmit={(e) => void handleSubmit(e)} className="space-y-3">
             <div>
               <label
                 htmlFor="slopmiles-login-code"
-                className="mb-1 flex items-center gap-1.5 text-xs font-bold text-stone-700"
+                className="mb-1 flex items-center gap-1.5 text-xs font-bold text-stone-700 dark:text-stone-300"
               >
                 <KeyRound className="h-3.5 w-3.5 text-slop-accent" />
                 One-Time Code or Login URL
@@ -157,7 +158,7 @@ export function LoginView({ initialError, onAuthenticated }: LoginViewProps) {
                 value={codeInput}
                 onChange={(e) => setCodeInput(e.target.value)}
                 placeholder="Paste code or full magic link..."
-                className="slop-input w-full rounded-2xl px-3.5 py-2.5 font-mono text-sm text-[#1F1D1A] placeholder:font-sans placeholder:text-stone-400"
+                className="slop-input w-full rounded-2xl px-3.5 py-2.5 font-mono text-sm text-slop-ink placeholder:font-sans placeholder:text-stone-400 dark:placeholder:text-stone-500"
               />
             </div>
 

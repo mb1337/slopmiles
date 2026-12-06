@@ -11,6 +11,7 @@ import type {
   DataSourceMode,
   RaceEvent,
   ThemeColorId,
+  ThemeMode,
   WeeklyReportRecord,
 } from '../shared/types.js';
 import {
@@ -54,6 +55,7 @@ import {
   saveSecrets,
   saveStravaTokens,
   saveThemeColor,
+  saveThemeMode,
   SUPPORTED_AI_PROVIDERS,
   updateCoachChatSession,
   updateWorkoutCompletion,
@@ -337,6 +339,12 @@ app.put('/api/settings', (req, res) => {
       ['tangerine', 'cobalt', 'matcha', 'berry', 'grape', 'slate'].includes(body.themeColor)
     ) {
       saveThemeColor(body.themeColor as ThemeColorId);
+    }
+    if (
+      body.themeMode &&
+      ['system', 'light', 'dark'].includes(body.themeMode)
+    ) {
+      saveThemeMode(body.themeMode as ThemeMode);
     }
     if (typeof body.agyModel === 'string' && body.agyModel.trim()) {
       saveAgyModel(body.agyModel.trim());

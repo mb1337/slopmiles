@@ -113,20 +113,20 @@ export function ScheduleView({
         {/* Weekly Auto-Review Config */}
         <section className="slop-surface min-w-0 rounded-3xl p-5 sm:p-6 lg:col-span-7 xl:col-span-8">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <h2 className="font-display text-lg font-bold text-[#1F1D1A]">Weekly Auto-Review</h2>
+            <h2 className="font-display text-lg font-bold text-slop-ink">Weekly Auto-Review</h2>
             <button
               type="button"
               role="switch"
               aria-checked={form.enabled}
               onClick={() => setForm({ ...form, enabled: !form.enabled })}
-              className="inline-flex shrink-0 items-center gap-2.5 rounded-full bg-slop-canvas py-1.5 pl-3 pr-2 transition hover:bg-black/[0.05]"
+              className="inline-flex shrink-0 items-center gap-2.5 rounded-full bg-slop-canvas py-1.5 pl-3 pr-2 transition hover:bg-black/[0.05] dark:hover:bg-white/[0.06]"
             >
-              <span className="text-xs font-bold text-[#1F1D1A]">
+              <span className="text-xs font-bold text-slop-ink">
                 {form.enabled ? 'Enabled' : 'Paused'}
               </span>
               <span
                 className={`relative inline-flex h-5 w-9 items-center rounded-full transition-colors ${
-                  form.enabled ? 'bg-slop-accent' : 'bg-stone-300'
+                  form.enabled ? 'bg-slop-accent' : 'bg-stone-300 dark:bg-stone-600'
                 }`}
               >
                 <span
@@ -142,10 +142,10 @@ export function ScheduleView({
             {/* Weekly Review Model */}
             <div className="min-w-0 sm:col-span-2">
               <div className="flex items-center justify-between gap-2">
-                <label className="text-xs font-bold text-stone-600">
+                <label className="text-xs font-bold text-stone-600 dark:text-stone-400">
                   Weekly Review Model
                   {modelSavedNotice && (
-                    <span className="ml-2 inline-flex items-center gap-0.5 text-[11px] font-bold text-emerald-700">
+                    <span className="ml-2 inline-flex items-center gap-0.5 text-[11px] font-bold text-emerald-700 dark:text-emerald-400">
                       <Check className="h-3 w-3" />
                       Saved
                     </span>
@@ -164,7 +164,7 @@ export function ScheduleView({
               <select
                 value={activeReviewModel}
                 onChange={(e) => void handleSelectReviewModel(e.target.value)}
-                className="slop-input appearance-none mt-1.5 w-full rounded-2xl py-2 pl-3.5 pr-9 text-sm font-medium text-[#1F1D1A]"
+                className="slop-input appearance-none mt-1.5 w-full rounded-2xl py-2 pl-3.5 pr-9 text-sm font-medium text-slop-ink"
               >
                 {!availableModels.some((m) => m.id === activeReviewModel) && activeReviewModel && (
                   <option value={activeReviewModel}>{activeReviewModel}</option>
@@ -176,16 +176,16 @@ export function ScheduleView({
                 ))}
               </select>
               {modelError && (
-                <p className="mt-1 text-[11px] font-semibold text-rose-700">{modelError}</p>
+                <p className="mt-1 text-[11px] font-semibold text-rose-700 dark:text-rose-400">{modelError}</p>
               )}
             </div>
 
             <div className="min-w-0">
-              <label className="block text-xs font-bold text-stone-600">Review Day</label>
+              <label className="block text-xs font-bold text-stone-600 dark:text-stone-400">Review Day</label>
               <select
                 value={form.dayOfWeek}
                 onChange={(e) => setForm({ ...form, dayOfWeek: Number(e.target.value) })}
-                className="slop-input appearance-none mt-1.5 w-full rounded-2xl py-2 pl-3.5 pr-9 text-sm font-medium text-[#1F1D1A]"
+                className="slop-input appearance-none mt-1.5 w-full rounded-2xl py-2 pl-3.5 pr-9 text-sm font-medium text-slop-ink"
               >
                 {DAYS_OF_WEEK.map((day, idx) => (
                   <option key={day} value={idx}>
@@ -193,7 +193,7 @@ export function ScheduleView({
                   </option>
                 ))}
               </select>
-              <p className="mt-1 text-[11px] text-stone-500">
+              <p className="mt-1 text-[11px] text-stone-500 dark:text-stone-400">
                 Plans run <strong>{DAYS_OF_WEEK[(form.dayOfWeek + 1) % 7]}</strong> →{' '}
                 <strong>{DAYS_OF_WEEK[form.dayOfWeek]}</strong>
               </p>
@@ -201,7 +201,7 @@ export function ScheduleView({
 
             <div className="grid min-w-0 grid-cols-2 gap-3">
               <div className="min-w-0">
-                <label className="block text-xs font-bold text-stone-600">Hour (24h)</label>
+                <label className="block text-xs font-bold text-stone-600 dark:text-stone-400">Hour (24h)</label>
                 <input
                   type="number"
                   min={0}
@@ -212,7 +212,7 @@ export function ScheduleView({
                 />
               </div>
               <div className="min-w-0">
-                <label className="block text-xs font-bold text-stone-600">Minute</label>
+                <label className="block text-xs font-bold text-stone-600 dark:text-stone-400">Minute</label>
                 <input
                   type="number"
                   min={0}
@@ -225,11 +225,11 @@ export function ScheduleView({
             </div>
 
             <div className="min-w-0">
-              <label className="block text-xs font-bold text-stone-600">Weekly Lookback</label>
+              <label className="block text-xs font-bold text-stone-600 dark:text-stone-400">Weekly Lookback</label>
               <select
                 value={form.lookbackDays}
                 onChange={(e) => setForm({ ...form, lookbackDays: Number(e.target.value) })}
-                className="slop-input appearance-none mt-1.5 w-full rounded-2xl py-2 pl-3.5 pr-9 text-sm font-medium text-[#1F1D1A]"
+                className="slop-input appearance-none mt-1.5 w-full rounded-2xl py-2 pl-3.5 pr-9 text-sm font-medium text-slop-ink"
               >
                 <option value={7}>Last 7 days</option>
                 <option value={10}>Last 10 days</option>
@@ -238,11 +238,11 @@ export function ScheduleView({
             </div>
 
             <div className="min-w-0">
-              <label className="block text-xs font-bold text-stone-600">Initial Lookback</label>
+              <label className="block text-xs font-bold text-stone-600 dark:text-stone-400">Initial Lookback</label>
               <select
                 value={form.initialLookbackDays}
                 onChange={(e) => setForm({ ...form, initialLookbackDays: Number(e.target.value) })}
-                className="slop-input appearance-none mt-1.5 w-full rounded-2xl py-2 pl-3.5 pr-9 text-sm font-medium text-[#1F1D1A]"
+                className="slop-input appearance-none mt-1.5 w-full rounded-2xl py-2 pl-3.5 pr-9 text-sm font-medium text-slop-ink"
               >
                 <option value={7}>Last 7 days (1w)</option>
                 <option value={14}>Last 14 days (2w)</option>
@@ -261,7 +261,7 @@ export function ScheduleView({
             </div>
 
             <div className="min-w-0 sm:col-span-2">
-              <label className="block text-xs font-bold text-stone-600">Timezone (IANA)</label>
+              <label className="block text-xs font-bold text-stone-600 dark:text-stone-400">Timezone (IANA)</label>
               <input
                 type="text"
                 value={form.timezone}
@@ -272,7 +272,7 @@ export function ScheduleView({
             </div>
           </div>
 
-          <div className="mt-6 flex flex-wrap items-center justify-between gap-3 border-t border-black/[0.06] pt-4">
+          <div className="mt-6 flex flex-wrap items-center justify-between gap-3 border-t border-black/[0.06] pt-4 dark:border-white/[0.08]">
             <button
               type="button"
               onClick={handleSave}
@@ -287,7 +287,7 @@ export function ScheduleView({
               type="button"
               onClick={onRunNow}
               disabled={isGenerating}
-              className="slop-btn inline-flex items-center gap-2 rounded-2xl bg-slop-canvas px-4 py-2.5 text-xs font-bold text-[#1F1D1A] hover:bg-black/[0.06] disabled:opacity-60"
+              className="slop-btn inline-flex items-center gap-2 rounded-2xl bg-slop-canvas px-4 py-2.5 text-xs font-bold text-slop-ink hover:bg-black/[0.06] disabled:opacity-60 dark:hover:bg-white/[0.07]"
             >
               {isGenerating ? (
                 <RefreshCw className="h-3.5 w-3.5 animate-spin text-slop-accent" />
@@ -302,29 +302,29 @@ export function ScheduleView({
         {/* Status */}
         <section className="min-w-0 space-y-4 lg:col-span-5 xl:col-span-4">
           <div className="slop-surface min-w-0 rounded-3xl p-5">
-            <h3 className="font-display text-base font-bold text-[#1F1D1A]">Status</h3>
+            <h3 className="font-display text-base font-bold text-slop-ink">Status</h3>
             <dl className="mt-3.5 space-y-2.5 text-xs">
               <div className="flex items-center justify-between gap-2">
-                <dt className="text-stone-500">State</dt>
+                <dt className="text-stone-500 dark:text-stone-400">State</dt>
                 <dd
                   className={`rounded-full px-2.5 py-0.5 font-bold ${
                     scheduler?.enabled
-                      ? 'bg-emerald-100 text-emerald-900'
-                      : 'bg-stone-100 text-stone-600'
+                      ? 'bg-emerald-100 text-emerald-900 dark:bg-emerald-500/20 dark:text-emerald-300'
+                      : 'bg-stone-100 text-stone-600 dark:bg-white/[0.08] dark:text-stone-400'
                   }`}
                 >
                   {scheduler?.enabled ? 'Active' : 'Paused'}
                 </dd>
               </div>
               <div className="flex items-center justify-between gap-2">
-                <dt className="text-stone-500">Cron</dt>
-                <dd className="rounded-lg bg-slop-canvas px-2 py-0.5 font-mono-num font-bold text-[#1F1D1A]">
+                <dt className="text-stone-500 dark:text-stone-400">Cron</dt>
+                <dd className="rounded-lg bg-slop-canvas px-2 py-0.5 font-mono-num font-bold text-slop-ink">
                   {scheduler?.cronExpression ?? '0 19 * * 0'}
                 </dd>
               </div>
               <div className="flex items-center justify-between gap-2">
-                <dt className="text-stone-500">Next Run</dt>
-                <dd className="font-bold text-[#1F1D1A]">
+                <dt className="text-stone-500 dark:text-stone-400">Next Run</dt>
+                <dd className="font-bold text-slop-ink">
                   {scheduler?.nextRunIso ? formatDateTime(scheduler.nextRunIso) : 'Paused'}
                 </dd>
               </div>
@@ -335,10 +335,10 @@ export function ScheduleView({
 
       {/* Recent Execution Logs */}
       <section className="slop-surface min-w-0 rounded-3xl p-5 sm:p-6">
-        <h3 className="font-display text-base font-bold text-[#1F1D1A]">Recent Runs</h3>
-        <div className="mt-3 divide-y divide-black/[0.06]">
+        <h3 className="font-display text-base font-bold text-slop-ink">Recent Runs</h3>
+        <div className="mt-3 divide-y divide-black/[0.06] dark:divide-white/[0.08]">
           {!scheduler || scheduler.recentLogs.length === 0 ? (
-            <p className="py-6 text-center text-xs text-stone-400">No runs logged yet.</p>
+            <p className="py-6 text-center text-xs text-stone-400 dark:text-stone-500">No runs logged yet.</p>
           ) : (
             scheduler.recentLogs.map((log) => (
               <div
@@ -347,18 +347,18 @@ export function ScheduleView({
               >
                 <div className="flex min-w-0 flex-1 items-start gap-2.5">
                   {log.status === 'success' ? (
-                    <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
+                    <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
                   ) : (
-                    <XCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" />
+                    <XCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600 dark:text-rose-400" />
                   )}
                   <div className="min-w-0 flex-1">
-                    <div className="break-words font-semibold text-[#1F1D1A]">{log.message}</div>
-                    <div className="mt-0.5 text-[11px] uppercase text-stone-400">
+                    <div className="break-words font-semibold text-slop-ink">{log.message}</div>
+                    <div className="mt-0.5 text-[11px] uppercase text-stone-400 dark:text-stone-500">
                       {log.triggerType}
                     </div>
                   </div>
                 </div>
-                <span className="shrink-0 font-mono-num text-[11px] text-stone-400">
+                <span className="shrink-0 font-mono-num text-[11px] text-stone-400 dark:text-stone-500">
                   {formatDateTime(log.timestamp)}
                 </span>
               </div>

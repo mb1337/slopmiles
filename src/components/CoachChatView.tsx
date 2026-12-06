@@ -55,7 +55,7 @@ import {
   useRotatingLoadingMessage,
 } from '../lib/loadingMessages';
 import { DEFAULT_AGY_MODELS } from '../lib/models';
-import { getThemePalette } from '../lib/themes';
+import { getThemePalette, useResolvedThemeMode } from '../lib/themes';
 import { MarkdownContent } from './MarkdownContent';
 import { FieldNotesIcon } from './NavIcons';
 
@@ -79,13 +79,33 @@ interface CoachChatViewProps {
 
 const MEMORY_CATEGORY_META: Record<
   CoachMemoryCategory,
-  { label: string; spine: string; soft: string; text: string }
+  { label: string; spine: string; badgeClass: string }
 > = {
-  injury: { label: 'Body', spine: '#E11D48', soft: '#FFF1F2', text: '#9F1239' },
-  schedule: { label: 'Schedule', spine: '#0284C7', soft: '#F0F9FF', text: '#075985' },
-  goal: { label: 'Goal', spine: '#D97706', soft: '#FFFBEB', text: '#92400E' },
-  preference: { label: 'Pref', spine: '#7C3AED', soft: '#F5F3FF', text: '#5B21B6' },
-  general: { label: 'Note', spine: '#059669', soft: '#ECFDF5', text: '#065F46' },
+  injury: {
+    label: 'Body',
+    spine: '#E11D48',
+    badgeClass: 'bg-rose-50 text-rose-800 dark:bg-rose-500/15 dark:text-rose-300',
+  },
+  schedule: {
+    label: 'Schedule',
+    spine: '#0284C7',
+    badgeClass: 'bg-sky-50 text-sky-800 dark:bg-sky-500/15 dark:text-sky-300',
+  },
+  goal: {
+    label: 'Goal',
+    spine: '#D97706',
+    badgeClass: 'bg-amber-50 text-amber-800 dark:bg-amber-500/15 dark:text-amber-300',
+  },
+  preference: {
+    label: 'Pref',
+    spine: '#7C3AED',
+    badgeClass: 'bg-violet-50 text-violet-800 dark:bg-violet-500/15 dark:text-violet-300',
+  },
+  general: {
+    label: 'Note',
+    spine: '#059669',
+    badgeClass: 'bg-emerald-50 text-emerald-800 dark:bg-emerald-500/15 dark:text-emerald-300',
+  },
 };
 
 const MEMORY_CATEGORY_ORDER: CoachMemoryCategory[] = [
@@ -164,7 +184,8 @@ export function CoachChatView({
   const onRacesUpdatedRef = useRef(onRacesUpdated);
   onRacesUpdatedRef.current = onRacesUpdated;
 
-  const theme = getThemePalette(settings.themeColor);
+  const resolvedMode = useResolvedThemeMode();
+  const theme = getThemePalette(settings.themeColor, resolvedMode);
   const units = settings.athlete.units;
   const { message: coachLoadingMessage, tick: coachLoadingTick } = useRotatingLoadingMessage(
     COACH_CHAT_LOADING_MESSAGES,
@@ -618,15 +639,15 @@ export function CoachChatView({
     const weekExpanded = activeAccordion === 'week';
 
     return (
-      <div className="flex h-full flex-col bg-[#FAF7F0]">
+      <div className="flex h-full flex-col bg-slop-surface-subtle">
         {/* Header */}
-        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-black/[0.06] bg-white px-5 py-4">
-          <h2 className="font-display text-base font-bold text-[#1F1D1A]">Sessions &amp; Notes</h2>
+        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-black/[0.06] bg-slop-surface px-5 py-4 dark:border-white/[0.08]">
+          <h2 className="font-display text-base font-bold text-slop-ink">Sessions &amp; Notes</h2>
           <button
             type="button"
             onClick={() => setSidebarOpen(false)}
             aria-label="Close sidebar"
-            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-black/[0.05] text-stone-600 transition hover:bg-black/10"
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-black/[0.05] text-stone-600 transition hover:bg-black/10 dark:bg-white/[0.08] dark:text-stone-300 dark:hover:bg-white/[0.14]"
           >
             <X className="h-4 w-4" />
           </button>
@@ -634,25 +655,25 @@ export function CoachChatView({
 
         {/* ==================== ACCORDION 1: SESSIONS ==================== */}
         <div
-          className={`flex flex-col border-b border-black/[0.06] ${
+          className={`flex flex-col border-b border-black/[0.06] dark:border-white/[0.08] ${
             sessionsExpanded ? 'min-h-0 flex-1 overflow-hidden' : 'shrink-0'
           }`}
         >
-          <div className="flex shrink-0 items-center justify-between gap-2 bg-white px-4 py-3">
+          <div className="flex shrink-0 items-center justify-between gap-2 bg-slop-surface px-4 py-3">
             <button
               type="button"
               onClick={() => toggleAccordion('sessions')}
               aria-expanded={sessionsExpanded}
-              className="flex min-w-0 flex-1 items-center gap-2 text-left text-xs font-bold text-[#1F1D1A]"
+              className="flex min-w-0 flex-1 items-center gap-2 text-left text-xs font-bold text-slop-ink"
             >
               {sessionsExpanded ? (
-                <ChevronDown className="h-4 w-4 shrink-0 text-stone-400" />
+                <ChevronDown className="h-4 w-4 shrink-0 text-stone-400 dark:text-stone-500" />
               ) : (
-                <ChevronRight className="h-4 w-4 shrink-0 text-stone-400" />
+                <ChevronRight className="h-4 w-4 shrink-0 text-stone-400 dark:text-stone-500" />
               )}
               <MessageSquare className="h-3.5 w-3.5 shrink-0 text-slop-accent" />
               <span className="truncate">Sessions</span>
-              <span className="font-mono-num rounded-full bg-black/[0.06] px-1.5 py-0.5 text-[10px] font-bold text-stone-600">
+              <span className="font-mono-num rounded-full bg-black/[0.06] px-1.5 py-0.5 text-[10px] font-bold text-stone-600 dark:bg-white/[0.08] dark:text-stone-300">
                 {activeSessions.length}
               </span>
             </button>
@@ -677,8 +698,8 @@ export function CoachChatView({
                     onClick={() => setSessionTab('active')}
                     className={`shrink-0 rounded-full px-2.5 py-1 text-[11px] font-bold transition ${
                       sessionTab === 'active'
-                        ? 'bg-[#1F1D1A] text-white'
-                        : 'bg-white text-stone-600 hover:bg-black/[0.05]'
+                        ? 'bg-[#1F1D1A] text-white dark:bg-stone-100 dark:text-[#171614]'
+                        : 'bg-slop-surface text-stone-600 hover:bg-black/[0.05] dark:text-stone-300 dark:hover:bg-white/[0.08]'
                     }`}
                   >
                     Active ({activeSessions.length})
@@ -688,8 +709,8 @@ export function CoachChatView({
                     onClick={() => setSessionTab('archived')}
                     className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-bold transition ${
                       sessionTab === 'archived'
-                        ? 'bg-[#1F1D1A] text-white'
-                        : 'bg-white text-stone-600 hover:bg-black/[0.05]'
+                        ? 'bg-[#1F1D1A] text-white dark:bg-stone-100 dark:text-[#171614]'
+                        : 'bg-slop-surface text-stone-600 hover:bg-black/[0.05] dark:text-stone-300 dark:hover:bg-white/[0.08]'
                     }`}
                   >
                     <Archive className="h-3 w-3" />
@@ -699,21 +720,21 @@ export function CoachChatView({
               )}
 
               {sessionTab === 'active' && activeSessionId === null && (
-                <div className="rounded-2xl bg-white p-3 text-xs ring-1 ring-slop-accent shadow-2xs">
+                <div className="rounded-2xl bg-slop-surface p-3 text-xs ring-1 ring-slop-accent shadow-2xs">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="font-bold text-[#1F1D1A]">New Session</span>
+                    <span className="font-bold text-slop-ink">New Session</span>
                     <span className="bg-slop-soft-tint text-slop-accent rounded-full px-2 py-0.5 text-[10px] font-bold">
                       Draft
                     </span>
                   </div>
-                  <p className="mt-1 text-[11px] text-stone-500">
+                  <p className="mt-1 text-[11px] text-stone-500 dark:text-stone-400">
                     Send a message to start this conversation.
                   </p>
                 </div>
               )}
 
               {visibleSessions.length === 0 ? (
-                <div className="rounded-2xl border border-dashed border-black/15 bg-white/60 p-5 text-center text-xs text-stone-500">
+                <div className="rounded-2xl border border-dashed border-black/15 bg-slop-surface/60 p-5 text-center text-xs text-stone-500 dark:border-white/15 dark:text-stone-400">
                   {sessionTab === 'archived'
                     ? 'No archived sessions.'
                     : archivedSessions.length > 0
@@ -731,8 +752,8 @@ export function CoachChatView({
                       key={sess.id}
                       className={`group flex items-start gap-2 rounded-2xl p-3 transition ${
                         isActive
-                          ? 'bg-white shadow-2xs ring-1 ring-slop-accent'
-                          : 'border border-black/[0.05] bg-white/80 hover:bg-white'
+                          ? 'bg-slop-surface shadow-2xs ring-1 ring-slop-accent'
+                          : 'border border-black/[0.05] bg-slop-surface/80 hover:bg-slop-surface dark:border-white/[0.07]'
                       }`}
                     >
                       <button
@@ -742,16 +763,16 @@ export function CoachChatView({
                         className="min-w-0 flex-1 text-left"
                       >
                         <div className="flex items-center gap-1.5">
-                          <span className="truncate text-xs font-bold text-[#1F1D1A]">
+                          <span className="truncate text-xs font-bold text-slop-ink">
                             {sess.title}
                           </span>
                         </div>
                         {sess.lastMessagePreview && (
-                          <p className="mt-0.5 line-clamp-2 break-words text-[11px] leading-snug text-stone-500">
+                          <p className="mt-0.5 line-clamp-2 break-words text-[11px] leading-snug text-stone-500 dark:text-stone-400">
                             {sess.lastMessagePreview}
                           </p>
                         )}
-                        <div className="font-mono-num mt-1.5 flex items-center gap-2 text-[10px] font-medium text-stone-400">
+                        <div className="font-mono-num mt-1.5 flex items-center gap-2 text-[10px] font-medium text-stone-400 dark:text-stone-500">
                           <span>{formatShortDate(sess.updatedAt)}</span>
                           <span>·</span>
                           <span>
@@ -773,10 +794,10 @@ export function CoachChatView({
                               : `Archive session ${sess.title}`
                           }
                           title={isArchived ? 'Unarchive session' : 'Archive session'}
-                          className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-stone-400 transition disabled:opacity-40 ${
+                          className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-stone-400 transition disabled:opacity-40 dark:text-stone-500 ${
                             isArchived
-                              ? 'hover:bg-emerald-50 hover:text-emerald-700'
-                              : 'hover:bg-amber-50 hover:text-amber-700'
+                              ? 'hover:bg-emerald-50 hover:text-emerald-700 dark:hover:bg-emerald-500/20 dark:hover:text-emerald-300'
+                              : 'hover:bg-amber-50 hover:text-amber-700 dark:hover:bg-amber-500/20 dark:hover:text-amber-300'
                           }`}
                         >
                           {isArchived ? (
@@ -794,7 +815,7 @@ export function CoachChatView({
                           }
                           aria-label={`Delete session ${sess.title}`}
                           title="Delete session"
-                          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-stone-400 transition hover:bg-rose-50 hover:text-rose-700 disabled:opacity-40"
+                          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-stone-400 transition hover:bg-rose-50 hover:text-rose-700 disabled:opacity-40 dark:text-stone-500 dark:hover:bg-rose-500/20 dark:hover:text-rose-300"
                         >
                           <Trash2 className="h-3.5 w-3.5" />
                         </button>
@@ -809,7 +830,7 @@ export function CoachChatView({
 
         {/* ==================== ACCORDION 2: FIELD NOTES ==================== */}
         <div
-          className={`flex flex-col border-b border-black/[0.06] ${
+          className={`flex flex-col border-b border-black/[0.06] dark:border-white/[0.08] ${
             notesExpanded ? 'min-h-0 flex-1 overflow-hidden' : 'shrink-0'
           }`}
         >
@@ -817,17 +838,17 @@ export function CoachChatView({
             type="button"
             onClick={() => toggleAccordion('notes')}
             aria-expanded={notesExpanded}
-            className="flex w-full shrink-0 items-center justify-between gap-2 bg-white px-4 py-3 text-left text-xs font-bold text-[#1F1D1A] hover:bg-black/[0.015]"
+            className="flex w-full shrink-0 items-center justify-between gap-2 bg-slop-surface px-4 py-3 text-left text-xs font-bold text-slop-ink hover:bg-black/[0.015] dark:hover:bg-white/[0.03]"
           >
             <span className="flex min-w-0 items-center gap-2">
               {notesExpanded ? (
-                <ChevronDown className="h-4 w-4 shrink-0 text-stone-400" />
+                <ChevronDown className="h-4 w-4 shrink-0 text-stone-400 dark:text-stone-500" />
               ) : (
-                <ChevronRight className="h-4 w-4 shrink-0 text-stone-400" />
+                <ChevronRight className="h-4 w-4 shrink-0 text-stone-400 dark:text-stone-500" />
               )}
               <FieldNotesIcon />
               <span className="truncate">Field Notes</span>
-              <span className="font-mono-num rounded-full bg-black/[0.06] px-1.5 py-0.5 text-[10px] font-bold text-stone-600">
+              <span className="font-mono-num rounded-full bg-black/[0.06] px-1.5 py-0.5 text-[10px] font-bold text-stone-600 dark:bg-white/[0.08] dark:text-stone-300">
                 {memories.length}
               </span>
             </span>
@@ -838,7 +859,7 @@ export function CoachChatView({
               {/* Inline Quick-Jot Composer */}
               <form
                 onSubmit={handleAddMemory}
-                className="shrink-0 border-b border-black/[0.06] bg-white/85 px-4 py-3"
+                className="shrink-0 border-b border-black/[0.06] bg-slop-surface/85 px-4 py-3 dark:border-white/[0.08]"
               >
                 <div className="flex items-center gap-2">
                   <input
@@ -846,7 +867,7 @@ export function CoachChatView({
                     value={newMemoryText}
                     onChange={(e) => setNewMemoryText(e.target.value)}
                     placeholder="Jot a note for Coach..."
-                    className="slop-input h-9 min-h-0 min-w-0 flex-1 rounded-xl px-3 text-base font-medium text-[#1F1D1A] placeholder:text-stone-400 sm:text-xs"
+                    className="slop-input h-9 min-h-0 min-w-0 flex-1 rounded-xl px-3 text-base font-medium text-slop-ink placeholder:text-stone-400 dark:placeholder:text-stone-500 sm:text-xs"
                   />
                   <button
                     type="submit"
@@ -868,8 +889,8 @@ export function CoachChatView({
                         onClick={() => setNewMemoryCat(cat)}
                         className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold transition ${
                           active
-                            ? 'bg-white text-[#1F1D1A] shadow-2xs ring-1 ring-black/15'
-                            : 'text-stone-500 hover:bg-black/[0.04]'
+                            ? 'bg-slop-surface text-slop-ink shadow-2xs ring-1 ring-black/15 dark:ring-white/20'
+                            : 'text-stone-500 hover:bg-black/[0.04] dark:text-stone-400 dark:hover:bg-white/[0.06]'
                         }`}
                       >
                         <span
@@ -892,8 +913,8 @@ export function CoachChatView({
                       onClick={() => setMemoryFilter('all')}
                       className={`shrink-0 rounded-full px-2.5 py-1 text-[11px] font-bold transition ${
                         memoryFilter === 'all'
-                          ? 'bg-[#1F1D1A] text-white'
-                          : 'bg-white text-stone-600 hover:bg-black/[0.05]'
+                          ? 'bg-[#1F1D1A] text-white dark:bg-stone-100 dark:text-[#171614]'
+                          : 'bg-slop-surface text-stone-600 hover:bg-black/[0.05] dark:text-stone-300 dark:hover:bg-white/[0.08]'
                       }`}
                     >
                       All ({memories.length})
@@ -909,8 +930,8 @@ export function CoachChatView({
                           onClick={() => setMemoryFilter(cat)}
                           className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-bold transition ${
                             memoryFilter === cat
-                              ? 'bg-[#1F1D1A] text-white'
-                              : 'bg-white text-stone-600 hover:bg-black/[0.05]'
+                              ? 'bg-[#1F1D1A] text-white dark:bg-stone-100 dark:text-[#171614]'
+                              : 'bg-slop-surface text-stone-600 hover:bg-black/[0.05] dark:text-stone-300 dark:hover:bg-white/[0.08]'
                           }`}
                         >
                           <span
@@ -925,7 +946,7 @@ export function CoachChatView({
                 )}
 
                 {visibleMemories.length === 0 ? (
-                  <div className="rounded-2xl border border-dashed border-black/15 bg-white/60 p-6 text-center text-xs text-stone-500">
+                  <div className="rounded-2xl border border-dashed border-black/15 bg-slop-surface/60 p-6 text-center text-xs text-stone-500 dark:border-white/15 dark:text-stone-400">
                     No field notes yet.
                   </div>
                 ) : (
@@ -936,7 +957,7 @@ export function CoachChatView({
                     return (
                       <article
                         key={mem.id}
-                        className="relative overflow-hidden rounded-2xl border border-black/[0.05] bg-white p-3.5 pl-4 shadow-[0_1px_3px_rgba(0,0,0,0.04)]"
+                        className="relative overflow-hidden rounded-2xl border border-black/[0.05] bg-slop-surface p-3.5 pl-4 shadow-[0_1px_3px_rgba(0,0,0,0.04)] dark:border-white/[0.07]"
                       >
                         <div
                           className="absolute bottom-2.5 left-0 top-2.5 w-1 rounded-r-full"
@@ -946,12 +967,11 @@ export function CoachChatView({
                         <div className="flex items-center justify-between gap-2">
                           <div className="flex min-w-0 items-center gap-1.5">
                             <span
-                              className="rounded-md px-1.5 py-0.5 text-[10px] font-bold"
-                              style={{ backgroundColor: meta.soft, color: meta.text }}
+                              className={`rounded-md px-1.5 py-0.5 text-[10px] font-bold ${meta.badgeClass}`}
                             >
                               {meta.label}
                             </span>
-                            <span className="font-mono-num text-[10px] text-stone-400">
+                            <span className="font-mono-num text-[10px] text-stone-400 dark:text-stone-500">
                               {formatShortDate(mem.updatedAt)}
                             </span>
                           </div>
@@ -961,14 +981,14 @@ export function CoachChatView({
                               <button
                                 type="button"
                                 onClick={() => startEditMemory(mem)}
-                                className="rounded-lg px-1.5 py-0.5 text-[11px] font-semibold text-stone-400 transition hover:bg-black/[0.05] hover:text-[#1F1D1A]"
+                                className="rounded-lg px-1.5 py-0.5 text-[11px] font-semibold text-stone-400 transition hover:bg-black/[0.05] hover:text-slop-ink dark:text-stone-500 dark:hover:bg-white/[0.08]"
                               >
                                 Edit
                               </button>
                               <button
                                 type="button"
                                 onClick={() => void handleRetireMemory(mem.id)}
-                                className="rounded-lg px-1.5 py-0.5 text-[11px] font-semibold text-stone-400 transition hover:bg-rose-50 hover:text-rose-700"
+                                className="rounded-lg px-1.5 py-0.5 text-[11px] font-semibold text-stone-400 transition hover:bg-rose-50 hover:text-rose-700 dark:text-stone-500 dark:hover:bg-rose-500/20 dark:hover:text-rose-300"
                               >
                                 Retire
                               </button>
@@ -985,7 +1005,7 @@ export function CoachChatView({
                               rows={2}
                               value={editingMemoryText}
                               onChange={(e) => setEditingMemoryText(e.target.value)}
-                              className="slop-input w-full rounded-xl px-2.5 py-1.5 text-base text-[#1F1D1A] sm:text-xs"
+                              className="slop-input w-full rounded-xl px-2.5 py-1.5 text-base text-slop-ink sm:text-xs"
                             />
                             <div className="flex flex-wrap items-center justify-between gap-2">
                               <div className="flex flex-wrap gap-1">
@@ -998,8 +1018,8 @@ export function CoachChatView({
                                       onClick={() => setEditingMemoryCat(cat)}
                                       className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
                                         editingMemoryCat === cat
-                                          ? 'bg-[#1F1D1A] text-white'
-                                          : 'bg-black/[0.05] text-stone-600'
+                                          ? 'bg-[#1F1D1A] text-white dark:bg-stone-100 dark:text-[#171614]'
+                                          : 'bg-black/[0.05] text-stone-600 dark:bg-white/[0.08] dark:text-stone-300'
                                       }`}
                                     >
                                       {cMeta.label}
@@ -1011,7 +1031,7 @@ export function CoachChatView({
                                 <button
                                   type="button"
                                   onClick={() => setEditingMemoryId(null)}
-                                  className="rounded-lg px-2 py-1 text-[11px] font-semibold text-stone-500 hover:bg-black/[0.05]"
+                                  className="rounded-lg px-2 py-1 text-[11px] font-semibold text-stone-500 hover:bg-black/[0.05] dark:text-stone-400 dark:hover:bg-white/[0.08]"
                                 >
                                   Cancel
                                 </button>
@@ -1026,7 +1046,7 @@ export function CoachChatView({
                             </div>
                           </form>
                         ) : (
-                          <p className="mt-1.5 break-words text-xs leading-relaxed text-[#1F1D1A]">
+                          <p className="mt-1.5 break-words text-xs leading-relaxed text-slop-ink">
                             {mem.content}
                           </p>
                         )}
@@ -1049,20 +1069,20 @@ export function CoachChatView({
             type="button"
             onClick={() => toggleAccordion('week')}
             aria-expanded={weekExpanded}
-            className="flex w-full shrink-0 items-center justify-between gap-2 bg-white px-4 py-3 text-left text-xs font-bold text-[#1F1D1A] hover:bg-black/[0.015]"
+            className="flex w-full shrink-0 items-center justify-between gap-2 bg-slop-surface px-4 py-3 text-left text-xs font-bold text-slop-ink hover:bg-black/[0.015] dark:hover:bg-white/[0.03]"
           >
             <span className="flex min-w-0 items-center gap-2">
               {weekExpanded ? (
-                <ChevronDown className="h-4 w-4 shrink-0 text-stone-400" />
+                <ChevronDown className="h-4 w-4 shrink-0 text-stone-400 dark:text-stone-500" />
               ) : (
-                <ChevronRight className="h-4 w-4 shrink-0 text-stone-400" />
+                <ChevronRight className="h-4 w-4 shrink-0 text-stone-400 dark:text-stone-500" />
               )}
-              <Calendar className="h-3.5 w-3.5 shrink-0 text-stone-500" />
+              <Calendar className="h-3.5 w-3.5 shrink-0 text-stone-500 dark:text-stone-400" />
               <span className="truncate">
                 {report ? `Remaining This Week` : 'No Active Weekly Plan'}
               </span>
               {report && (
-                <span className="font-mono-num rounded-full bg-black/[0.06] px-1.5 py-0.5 text-[10px] font-bold text-stone-600">
+                <span className="font-mono-num rounded-full bg-black/[0.06] px-1.5 py-0.5 text-[10px] font-bold text-stone-600 dark:bg-white/[0.08] dark:text-stone-300">
                   {adjustableWorkouts.length}
                 </span>
               )}
@@ -1095,7 +1115,7 @@ export function CoachChatView({
                     return (
                       <div
                         key={workout.id}
-                        className={`rounded-xl bg-white p-2.5 text-xs shadow-2xs ${
+                        className={`rounded-xl bg-slop-surface p-2.5 text-xs shadow-2xs ring-1 ring-black/[0.04] dark:ring-white/[0.06] ${
                           isLocked && (!hasAddon || workout.strengthCompleted) ? 'opacity-55' : ''
                         }`}
                       >
@@ -1120,8 +1140,8 @@ export function CoachChatView({
                               workout.completed
                                 ? 'border-emerald-500 bg-emerald-500 text-white'
                                 : workout.workoutType === 'strength'
-                                  ? 'border-violet-300 bg-violet-50 text-violet-600'
-                                  : 'border-stone-300 bg-white text-transparent'
+                                  ? 'border-violet-300 bg-violet-50 text-violet-600 dark:border-violet-500/40 dark:bg-violet-500/15 dark:text-violet-300'
+                                  : 'border-stone-300 bg-slop-surface text-transparent dark:border-stone-600'
                             }`}
                           >
                             {workout.workoutType === 'strength' && !workout.completed ? (
@@ -1142,11 +1162,11 @@ export function CoachChatView({
                                   className="h-1.5 w-1.5 shrink-0 rounded-full"
                                   style={{ backgroundColor: style.hex }}
                                 />
-                                <span className="font-mono-num text-[10px] font-bold text-stone-500">
+                                <span className="font-mono-num text-[10px] font-bold text-stone-500 dark:text-stone-400">
                                   {workout.dayOfWeek.slice(0, 3)}
                                 </span>
                                 <span
-                                  className={`truncate font-bold text-[#1F1D1A] ${
+                                  className={`truncate font-bold text-slop-ink ${
                                     fullyDone ? 'line-through' : ''
                                   }`}
                                 >
@@ -1155,19 +1175,19 @@ export function CoachChatView({
                                 {workout.matchedRun && (
                                   <span
                                     title={`Matched to synced run: ${workout.matchedRun.name}`}
-                                    className="shrink-0 rounded bg-emerald-100 px-1 text-[9px] font-bold text-emerald-800"
+                                    className="shrink-0 rounded bg-emerald-100 px-1 text-[9px] font-bold text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-300"
                                   >
                                     Synced
                                   </span>
                                 )}
                                 {isAdjusted && (
-                                  <span className="rounded bg-emerald-100 px-1 text-[9px] font-bold text-emerald-800">
+                                  <span className="rounded bg-emerald-100 px-1 text-[9px] font-bold text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-300">
                                     Updated
                                   </span>
                                 )}
                               </div>
                             </div>
-                            <span className="font-mono-num shrink-0 text-[10px] font-bold text-stone-500">
+                            <span className="font-mono-num shrink-0 text-[10px] font-bold text-stone-500 dark:text-stone-400">
                               {workout.targetDurationMinutes > 0
                                 ? `${workout.targetDurationMinutes}m`
                                 : 'Rest'}
@@ -1188,8 +1208,8 @@ export function CoachChatView({
                               }
                               className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold transition ${
                                 workout.strengthCompleted
-                                  ? 'bg-emerald-100 text-emerald-900'
-                                  : 'bg-violet-100 text-violet-900 hover:bg-violet-200/70'
+                                  ? 'bg-emerald-100 text-emerald-900 dark:bg-emerald-500/20 dark:text-emerald-300'
+                                  : 'bg-violet-100 text-violet-900 hover:bg-violet-200/70 dark:bg-violet-500/20 dark:text-violet-300 dark:hover:bg-violet-500/30'
                               }`}
                             >
                               {workout.strengthCompleted ? (
@@ -1203,8 +1223,8 @@ export function CoachChatView({
                         )}
 
                         {isOpen && (
-                          <div className="mt-2 space-y-1.5 border-t border-black/[0.06] pt-2 text-[11px] text-stone-600">
-                            <div className="font-mono-num font-semibold text-[#1F1D1A]">
+                          <div className="mt-2 space-y-1.5 border-t border-black/[0.06] pt-2 text-[11px] text-stone-600 dark:border-white/[0.08] dark:text-stone-300">
+                            <div className="font-mono-num font-semibold text-slop-ink">
                               {style.label}
                               {workout.targetDistanceKm > 0
                                 ? ` · ~${formatDistance(workout.targetDistanceKm, units)}`
@@ -1212,7 +1232,7 @@ export function CoachChatView({
                               · {workout.targetPaceDescription}
                             </div>
                             {workout.matchedRun && (
-                              <div className="rounded-lg bg-emerald-50 px-2 py-1 text-[10px] font-semibold text-emerald-900">
+                              <div className="rounded-lg bg-emerald-50 px-2 py-1 text-[10px] font-semibold text-emerald-900 dark:bg-emerald-950/50 dark:text-emerald-300">
                                 ✓ Matched: {workout.matchedRun.name}
                               </div>
                             )}
@@ -1221,8 +1241,8 @@ export function CoachChatView({
                               <div
                                 className={`rounded-lg p-2 ${
                                   hasAddon && workout.strengthCompleted
-                                    ? 'bg-emerald-50 text-emerald-950'
-                                    : 'bg-violet-50 text-violet-950'
+                                    ? 'bg-emerald-50 text-emerald-950 dark:bg-emerald-950/45 dark:text-emerald-200'
+                                    : 'bg-violet-50 text-violet-950 dark:bg-violet-950/45 dark:text-violet-200'
                                 }`}
                               >
                                 <div className="flex items-center justify-between gap-2">
@@ -1277,7 +1297,7 @@ export function CoachChatView({
                       <button
                         type="button"
                         onClick={onOpenRaces}
-                        className="text-stone-500 hover:text-[#1F1D1A]"
+                        className="text-stone-500 hover:text-slop-ink dark:text-stone-400"
                       >
                         {upcomingRacesCount} Upcoming {upcomingRacesCount === 1 ? 'Race' : 'Races'} →
                       </button>
@@ -1293,11 +1313,11 @@ export function CoachChatView({
   };
 
   return (
-    <div className="relative flex min-h-0 flex-1 flex-row overflow-hidden bg-white">
+    <div className="relative flex min-h-0 flex-1 flex-row overflow-hidden bg-slop-surface">
       {/* ==================== MAIN FULL-SCREEN CHAT COLUMN ==================== */}
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
         {/* Clean Chat Header */}
-        <div className="relative z-20 flex shrink-0 items-center justify-between gap-2 border-b border-black/[0.06] bg-white px-4 py-2.5 sm:px-6 sm:py-3">
+        <div className="relative z-20 flex shrink-0 items-center justify-between gap-2 border-b border-black/[0.06] bg-slop-surface px-4 py-2.5 dark:border-white/[0.08] sm:px-6 sm:py-3">
           <div className="flex min-w-0 flex-1 items-center gap-2.5">
             <div
               className="hidden h-9 w-9 shrink-0 overflow-hidden rounded-2xl shadow-2xs lg:block"
@@ -1310,7 +1330,7 @@ export function CoachChatView({
               />
             </div>
 
-            <h1 className="sr-only font-display text-lg font-bold text-[#1F1D1A] sm:not-sr-only sm:shrink-0">
+            <h1 className="sr-only font-display text-lg font-bold text-slop-ink sm:not-sr-only sm:shrink-0">
               Chat
             </h1>
 
@@ -1322,11 +1342,11 @@ export function CoachChatView({
                 aria-expanded={modelMenuOpen}
                 disabled={savingModel || sending}
                 onClick={() => setModelMenuOpen((prev) => !prev)}
-                className="inline-flex h-9 max-w-full items-center gap-1.5 rounded-xl border border-black/[0.08] bg-[#FAF7F0] px-3 text-xs font-semibold text-stone-700 transition hover:bg-[#F1ECE2] focus:border-slop-accent focus:outline-none disabled:opacity-60"
+                className="inline-flex h-9 max-w-full items-center gap-1.5 rounded-xl border border-black/[0.08] bg-slop-surface-subtle px-3 text-xs font-semibold text-stone-700 transition hover:bg-slop-canvas focus:border-slop-accent focus:outline-none disabled:opacity-60 dark:border-white/[0.1] dark:text-stone-200"
               >
                 <span className="truncate">{activeChatModelLabel}</span>
                 <ChevronDown
-                  className={`h-3.5 w-3.5 shrink-0 text-stone-500 transition-transform duration-150 ${
+                  className={`h-3.5 w-3.5 shrink-0 text-stone-500 transition-transform duration-150 dark:text-stone-400 ${
                     modelMenuOpen ? 'rotate-180' : ''
                   }`}
                 />
@@ -1336,7 +1356,7 @@ export function CoachChatView({
                 <div
                   role="listbox"
                   aria-label="Select chat model"
-                  className="absolute left-0 top-full z-30 mt-1.5 max-h-64 min-w-[230px] max-w-[calc(100vw-2rem)] overflow-y-auto rounded-2xl border border-black/[0.08] bg-white p-1.5 shadow-lg"
+                  className="absolute left-0 top-full z-30 mt-1.5 max-h-64 min-w-[230px] max-w-[calc(100vw-2rem)] overflow-y-auto rounded-2xl border border-black/[0.08] bg-slop-surface p-1.5 shadow-lg dark:border-white/[0.1]"
                 >
                   {!availableChatModels.some((m) => m.id === activeChatModel) && activeChatModel && (
                     <button
@@ -1362,7 +1382,7 @@ export function CoachChatView({
                         className={`flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-left text-xs transition ${
                           selected
                             ? 'bg-slop-soft-tint text-slop-accent font-bold'
-                            : 'font-medium text-stone-700 hover:bg-[#FAF7F0] hover:text-[#1F1D1A]'
+                            : 'font-medium text-stone-700 hover:bg-slop-surface-subtle hover:text-slop-ink dark:text-stone-300'
                         }`}
                       >
                         <span className="truncate">{m.label}</span>
@@ -1383,7 +1403,7 @@ export function CoachChatView({
                 disabled={sending || Boolean(archivingSessionId) || Boolean(deletingSessionId)}
                 aria-label="Archive current session"
                 title="Archive session"
-                className="slop-btn inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-black/[0.08] bg-[#FAF7F0] text-stone-600 transition hover:bg-[#F1ECE2] hover:text-[#1F1D1A] disabled:opacity-45"
+                className="slop-btn inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-black/[0.08] bg-slop-surface-subtle text-stone-600 transition hover:bg-slop-canvas hover:text-slop-ink disabled:opacity-45 dark:border-white/[0.1] dark:text-stone-300"
               >
                 <Archive className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
               </button>
@@ -1395,7 +1415,7 @@ export function CoachChatView({
               disabled={sending || (activeSessionId === null && messages.length === 0)}
               aria-label="New session"
               title="New session"
-              className="slop-btn inline-flex h-9 w-9 shrink-0 items-center justify-center gap-1.5 rounded-xl border border-black/[0.08] bg-[#FAF7F0] text-xs font-bold text-[#1F1D1A] transition hover:bg-[#F1ECE2] disabled:opacity-45 sm:w-auto sm:px-3"
+              className="slop-btn inline-flex h-9 w-9 shrink-0 items-center justify-center gap-1.5 rounded-xl border border-black/[0.08] bg-slop-surface-subtle text-xs font-bold text-slop-ink transition hover:bg-slop-canvas disabled:opacity-45 dark:border-white/[0.1] sm:w-auto sm:px-3"
             >
               <Plus className="h-4 w-4 stroke-[2.5] text-slop-accent sm:h-3.5 sm:w-3.5" />
               <span className="hidden sm:inline">New</span>
@@ -1404,10 +1424,10 @@ export function CoachChatView({
             <button
               type="button"
               onClick={() => setSidebarOpen((prev) => !prev)}
-              className={`slop-btn inline-flex h-9 shrink-0 items-center gap-1.5 rounded-xl border px-2.5 text-xs font-bold text-[#1F1D1A] transition sm:gap-2 sm:px-3 ${
+              className={`slop-btn inline-flex h-9 shrink-0 items-center gap-1.5 rounded-xl border px-2.5 text-xs font-bold text-slop-ink transition sm:gap-2 sm:px-3 ${
                 sidebarOpen
                   ? 'border-slop-accent bg-slop-soft-tint'
-                  : 'border-black/[0.08] bg-[#FAF7F0] hover:bg-[#F1ECE2]'
+                  : 'border-black/[0.08] bg-slop-surface-subtle hover:bg-slop-canvas dark:border-white/[0.1]'
               }`}
             >
               <FieldNotesIcon />
@@ -1422,16 +1442,16 @@ export function CoachChatView({
 
         {/* Archived session banner */}
         {activeSession?.archivedAt && (
-          <div className="flex shrink-0 items-center justify-between gap-3 border-b border-black/[0.06] bg-[#FAF7F0] px-4 py-2 text-xs text-stone-600 sm:px-6">
+          <div className="flex shrink-0 items-center justify-between gap-3 border-b border-black/[0.06] bg-slop-surface-subtle px-4 py-2 text-xs text-stone-600 dark:border-white/[0.08] dark:text-stone-300 sm:px-6">
             <span className="inline-flex min-w-0 items-center gap-1.5 font-medium">
-              <Archive className="h-3.5 w-3.5 shrink-0 text-stone-400" />
+              <Archive className="h-3.5 w-3.5 shrink-0 text-stone-400 dark:text-stone-500" />
               <span className="truncate">Archived session · Send a message to restore it.</span>
             </span>
             <button
               type="button"
               onClick={() => void handleArchiveSession(activeSession.id, false)}
               disabled={sending || Boolean(archivingSessionId)}
-              className="slop-btn inline-flex shrink-0 items-center gap-1 rounded-lg bg-white px-2.5 py-1 text-[11px] font-bold text-[#1F1D1A] shadow-2xs ring-1 ring-black/[0.08] transition hover:bg-stone-50 disabled:opacity-45"
+              className="slop-btn inline-flex shrink-0 items-center gap-1 rounded-lg bg-slop-surface px-2.5 py-1 text-[11px] font-bold text-slop-ink shadow-2xs ring-1 ring-black/[0.08] transition hover:bg-slop-canvas disabled:opacity-45 dark:ring-white/[0.1]"
             >
               <ArchiveRestore className="h-3 w-3 text-slop-accent" />
               Unarchive
@@ -1441,7 +1461,7 @@ export function CoachChatView({
 
         {/* Error notice */}
         {error && (
-          <div className="flex shrink-0 items-center justify-between gap-3 border-b border-rose-200 bg-rose-50 px-4 py-2.5 text-xs font-semibold text-rose-900 sm:px-6">
+          <div className="flex shrink-0 items-center justify-between gap-3 border-b border-rose-200 bg-rose-50 px-4 py-2.5 text-xs font-semibold text-rose-900 dark:border-rose-500/30 dark:bg-rose-950/60 dark:text-rose-200 sm:px-6">
             <span className="min-w-0 flex-1 break-words">{error}</span>
             <button
               type="button"
@@ -1460,7 +1480,7 @@ export function CoachChatView({
         >
           <div className="mx-auto max-w-3xl space-y-4">
             {loading || loadingSession ? (
-              <div className="flex h-64 items-center justify-center text-xs font-semibold text-stone-500">
+              <div className="flex h-64 items-center justify-center text-xs font-semibold text-stone-500 dark:text-stone-400">
                 <RefreshCw className="mr-2 h-4 w-4 animate-spin text-slop-accent" />
                 Loading conversation...
               </div>
@@ -1476,7 +1496,7 @@ export function CoachChatView({
                     className="h-full w-full scale-105 object-cover"
                   />
                 </div>
-                <h2 className="font-display text-xl font-bold text-[#1F1D1A]">
+                <h2 className="font-display text-xl font-bold text-slop-ink">
                   Hey {settings.athlete.name || 'Runner'} — how are the legs?
                 </h2>
               </div>
@@ -1502,7 +1522,7 @@ export function CoachChatView({
                         className={`min-w-0 max-w-[88%] break-words rounded-3xl px-4 py-3 text-sm leading-relaxed shadow-xs sm:max-w-[78%] ${
                           isUser
                             ? 'bg-slop-accent text-white'
-                            : 'bg-white text-[#1F1D1A]'
+                            : 'bg-slop-surface text-slop-ink ring-1 ring-black/[0.04] dark:ring-white/[0.07]'
                         }`}
                       >
                         {isUser ? (
@@ -1516,10 +1536,10 @@ export function CoachChatView({
                           <div
                             className={`mt-3 rounded-2xl p-3 text-xs ${
                               proposal.status === 'pending'
-                                ? 'bg-amber-50/95 text-amber-950 ring-1 ring-amber-200'
+                                ? 'bg-amber-50/95 text-amber-950 ring-1 ring-amber-200 dark:bg-amber-950/45 dark:text-amber-200 dark:ring-amber-500/30'
                                 : proposal.status === 'applied'
-                                  ? 'bg-emerald-50 text-emerald-950'
-                                  : 'bg-stone-100/90 text-stone-600'
+                                  ? 'bg-emerald-50 text-emerald-950 dark:bg-emerald-950/45 dark:text-emerald-200 dark:ring-1 dark:ring-emerald-500/25'
+                                  : 'bg-stone-100/90 text-stone-600 dark:bg-white/[0.06] dark:text-stone-400'
                             }`}
                           >
                             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1539,7 +1559,7 @@ export function CoachChatView({
                                     <button
                                       type="button"
                                       onClick={onOpenDashboard}
-                                      className="inline-flex items-center gap-1 rounded-xl bg-white px-2 py-0.5 text-[11px] font-bold text-emerald-900 shadow-2xs"
+                                      className="inline-flex items-center gap-1 rounded-xl bg-slop-surface px-2 py-0.5 text-[11px] font-bold text-emerald-900 shadow-2xs dark:text-emerald-300"
                                     >
                                       Full Plan <ArrowRight className="h-3 w-3" />
                                     </button>
@@ -1548,7 +1568,7 @@ export function CoachChatView({
                                     <button
                                       type="button"
                                       onClick={onOpenReviews}
-                                      className="inline-flex items-center gap-1 rounded-xl bg-white px-2 py-0.5 text-[11px] font-bold text-emerald-900 shadow-2xs"
+                                      className="inline-flex items-center gap-1 rounded-xl bg-slop-surface px-2 py-0.5 text-[11px] font-bold text-emerald-900 shadow-2xs dark:text-emerald-300"
                                     >
                                       Review <ArrowRight className="h-3 w-3" />
                                     </button>
@@ -1560,7 +1580,7 @@ export function CoachChatView({
                                       <button
                                         type="button"
                                         onClick={onOpenDashboard}
-                                        className="inline-flex items-center gap-1 rounded-xl bg-white px-2 py-0.5 text-[11px] font-bold text-emerald-900 shadow-2xs"
+                                        className="inline-flex items-center gap-1 rounded-xl bg-slop-surface px-2 py-0.5 text-[11px] font-bold text-emerald-900 shadow-2xs dark:text-emerald-300"
                                       >
                                         View Runs <ArrowRight className="h-3 w-3" />
                                       </button>
@@ -1571,7 +1591,7 @@ export function CoachChatView({
                                     <button
                                       type="button"
                                       onClick={onOpenRaces}
-                                      className="inline-flex items-center gap-1 rounded-xl bg-white px-2 py-0.5 text-[11px] font-bold text-emerald-900 shadow-2xs"
+                                      className="inline-flex items-center gap-1 rounded-xl bg-slop-surface px-2 py-0.5 text-[11px] font-bold text-emerald-900 shadow-2xs dark:text-emerald-300"
                                     >
                                       Races <ArrowRight className="h-3 w-3" />
                                     </button>
@@ -1595,17 +1615,17 @@ export function CoachChatView({
                                       return (
                                         <li
                                           key={detailKey}
-                                          className="rounded-xl bg-white/95 px-2.5 py-2"
+                                          className="rounded-xl bg-slop-surface/95 px-2.5 py-2"
                                         >
                                           <div className="flex items-start justify-between gap-2">
                                             <div className="min-w-0 flex-1">
-                                              <div className="flex flex-wrap items-center gap-1.5 font-bold text-[#1F1D1A]">
+                                              <div className="flex flex-wrap items-center gap-1.5 font-bold text-slop-ink">
                                                 <span>
                                                   {u.dayOfWeek.slice(0, 3)} (
                                                   {formatShortDate(u.date)})
                                                 </span>
-                                                <span className="text-stone-400">·</span>
-                                                <span className="text-stone-400 line-through">
+                                                <span className="text-stone-400 dark:text-stone-500">·</span>
+                                                <span className="text-stone-400 line-through dark:text-stone-500">
                                                   {u.previousTitle}
                                                 </span>
                                                 <span>→</span>
@@ -1619,23 +1639,23 @@ export function CoachChatView({
                                                     : ''}
                                                 </span>
                                               </div>
-                                              <p className="mt-0.5 text-[11px] text-stone-600">
+                                              <p className="mt-0.5 text-[11px] text-stone-600 dark:text-stone-400">
                                                 {u.changeSummary}
                                               </p>
                                             </div>
                                             <button
                                               type="button"
                                               onClick={() => toggleProposalDetail(detailKey)}
-                                              className="shrink-0 rounded-lg px-1.5 py-0.5 text-[10px] font-bold text-stone-500 hover:bg-black/[0.05] hover:text-[#1F1D1A]"
+                                              className="shrink-0 rounded-lg px-1.5 py-0.5 text-[10px] font-bold text-stone-500 hover:bg-black/[0.05] hover:text-slop-ink dark:text-stone-400 dark:hover:bg-white/[0.08]"
                                             >
                                               {expanded ? 'Hide' : 'Details'}
                                             </button>
                                           </div>
 
                                           {expanded && (
-                                            <div className="mt-2 space-y-1.5 border-t border-black/[0.06] pt-2 text-[11px] text-stone-700">
+                                            <div className="mt-2 space-y-1.5 border-t border-black/[0.06] pt-2 text-[11px] text-stone-700 dark:border-white/[0.08] dark:text-stone-300">
                                               {u.patch.targetPaceDescription && (
-                                                <div className="font-mono-num text-stone-600">
+                                                <div className="font-mono-num text-stone-600 dark:text-stone-400">
                                                   {u.patch.targetPaceDescription}
                                                   {u.patch.targetHrZone
                                                     ? ` · ${u.patch.targetHrZone}`
@@ -1644,7 +1664,7 @@ export function CoachChatView({
                                               )}
                                               {u.patch.warmup && (
                                                 <div>
-                                                  <span className="font-bold text-stone-500">
+                                                  <span className="font-bold text-stone-500 dark:text-stone-400">
                                                     Warm-up:{' '}
                                                   </span>
                                                   <MarkdownContent content={u.patch.warmup} />
@@ -1652,7 +1672,7 @@ export function CoachChatView({
                                               )}
                                               {u.patch.mainSet && (
                                                 <div>
-                                                  <span className="font-bold text-stone-500">
+                                                  <span className="font-bold text-stone-500 dark:text-stone-400">
                                                     Main Set:{' '}
                                                   </span>
                                                   <MarkdownContent content={u.patch.mainSet} />
@@ -1660,14 +1680,14 @@ export function CoachChatView({
                                               )}
                                               {u.patch.cooldown && (
                                                 <div>
-                                                  <span className="font-bold text-stone-500">
+                                                  <span className="font-bold text-stone-500 dark:text-stone-400">
                                                     Cool-down:{' '}
                                                   </span>
                                                   <MarkdownContent content={u.patch.cooldown} />
                                                 </div>
                                               )}
                                               {strength && (
-                                                <div className="rounded-lg bg-violet-50 px-2 py-1 text-violet-950">
+                                                <div className="rounded-lg bg-violet-50 px-2 py-1 text-violet-950 dark:bg-violet-950/45 dark:text-violet-200">
                                                   <span className="font-bold">Strength: </span>
                                                   <MarkdownContent content={strength} />
                                                 </div>
@@ -1687,21 +1707,21 @@ export function CoachChatView({
                                     {(proposal.racesAdded ?? []).map((r) => (
                                       <li
                                         key={`${msg.id}-padd-${r.tempId}`}
-                                        className="rounded-xl bg-white/95 px-2.5 py-1.5"
+                                        className="rounded-xl bg-slop-surface/95 px-2.5 py-1.5"
                                       >
-                                        <div className="flex flex-wrap items-center gap-1.5 font-bold text-[#1F1D1A]">
-                                          <Flag className="h-3 w-3 text-rose-600" />
-                                          <span className="rounded-full bg-emerald-100 px-1.5 py-0.5 text-[10px] text-emerald-800">
+                                        <div className="flex flex-wrap items-center gap-1.5 font-bold text-slop-ink">
+                                          <Flag className="h-3 w-3 text-rose-600 dark:text-rose-400" />
+                                          <span className="rounded-full bg-emerald-100 px-1.5 py-0.5 text-[10px] text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-300">
                                             Add Race
                                           </span>
                                           <span>{r.name}</span>
-                                          <span className="font-mono-num text-[11px] text-stone-500">
+                                          <span className="font-mono-num text-[11px] text-stone-500 dark:text-stone-400">
                                             · {r.distance} · {formatShortDate(r.date)}
                                             {r.goalTime ? ` · ${r.goalTime}` : ''}
                                           </span>
                                         </div>
                                         {r.notes && (
-                                          <p className="mt-0.5 text-[11px] text-stone-600">
+                                          <p className="mt-0.5 text-[11px] text-stone-600 dark:text-stone-400">
                                             {r.notes}
                                           </p>
                                         )}
@@ -1710,19 +1730,19 @@ export function CoachChatView({
                                     {(proposal.racesUpdated ?? []).map((r) => (
                                       <li
                                         key={`${msg.id}-pupd-${r.id}`}
-                                        className="rounded-xl bg-white/95 px-2.5 py-1.5"
+                                        className="rounded-xl bg-slop-surface/95 px-2.5 py-1.5"
                                       >
-                                        <div className="flex flex-wrap items-center gap-1.5 font-bold text-[#1F1D1A]">
-                                          <Flag className="h-3 w-3 text-rose-600" />
-                                          <span className="rounded-full bg-sky-100 px-1.5 py-0.5 text-[10px] text-sky-800">
+                                        <div className="flex flex-wrap items-center gap-1.5 font-bold text-slop-ink">
+                                          <Flag className="h-3 w-3 text-rose-600 dark:text-rose-400" />
+                                          <span className="rounded-full bg-sky-100 px-1.5 py-0.5 text-[10px] text-sky-800 dark:bg-sky-500/20 dark:text-sky-300">
                                             Edit Race
                                           </span>
                                           <span>{r.name}</span>
-                                          <span className="font-mono-num text-[11px] text-stone-500">
+                                          <span className="font-mono-num text-[11px] text-stone-500 dark:text-stone-400">
                                             · {formatShortDate(r.date)}
                                           </span>
                                         </div>
-                                        <p className="mt-0.5 text-[11px] text-stone-600">
+                                        <p className="mt-0.5 text-[11px] text-stone-600 dark:text-stone-400">
                                           {r.changeSummary}
                                         </p>
                                       </li>
@@ -1730,17 +1750,17 @@ export function CoachChatView({
                                     {(proposal.racesRemoved ?? []).map((r) => (
                                       <li
                                         key={`${msg.id}-prem-${r.id}`}
-                                        className="rounded-xl bg-white/95 px-2.5 py-1.5"
+                                        className="rounded-xl bg-slop-surface/95 px-2.5 py-1.5"
                                       >
-                                        <div className="flex flex-wrap items-center gap-1.5 font-bold text-[#1F1D1A]">
-                                          <Flag className="h-3 w-3 text-rose-600" />
-                                          <span className="rounded-full bg-rose-100 px-1.5 py-0.5 text-[10px] text-rose-800">
+                                        <div className="flex flex-wrap items-center gap-1.5 font-bold text-slop-ink">
+                                          <Flag className="h-3 w-3 text-rose-600 dark:text-rose-400" />
+                                          <span className="rounded-full bg-rose-100 px-1.5 py-0.5 text-[10px] text-rose-800 dark:bg-rose-500/20 dark:text-rose-300">
                                             Remove Race
                                           </span>
-                                          <span className="line-through text-stone-500">
+                                          <span className="line-through text-stone-500 dark:text-stone-400">
                                             {r.name}
                                           </span>
-                                          <span className="font-mono-num text-[11px] text-stone-500">
+                                          <span className="font-mono-num text-[11px] text-stone-500 dark:text-stone-400">
                                             · {r.distance} · {formatShortDate(r.date)}
                                           </span>
                                         </div>
@@ -1754,13 +1774,13 @@ export function CoachChatView({
                                     {(proposal.notesRemoved ?? []).map((n) => (
                                       <li
                                         key={`${msg.id}-pnrem-${n.id}`}
-                                        className="rounded-xl bg-white/95 px-2.5 py-1.5"
+                                        className="rounded-xl bg-slop-surface/95 px-2.5 py-1.5"
                                       >
-                                        <div className="flex flex-wrap items-center gap-1.5 font-bold text-[#1F1D1A]">
-                                          <span className="rounded-full bg-rose-100 px-1.5 py-0.5 text-[10px] text-rose-800">
+                                        <div className="flex flex-wrap items-center gap-1.5 font-bold text-slop-ink">
+                                          <span className="rounded-full bg-rose-100 px-1.5 py-0.5 text-[10px] text-rose-800 dark:bg-rose-500/20 dark:text-rose-300">
                                             Retire Note
                                           </span>
-                                          <span className="line-through text-stone-500">
+                                          <span className="line-through text-stone-500 dark:text-stone-400">
                                             {n.content}
                                           </span>
                                         </div>
@@ -1782,44 +1802,44 @@ export function CoachChatView({
                                       return (
                                         <li
                                           key={detailKey}
-                                          className="rounded-xl bg-white/95 px-2.5 py-2"
+                                          className="rounded-xl bg-slop-surface/95 px-2.5 py-2"
                                         >
                                           <div className="flex items-start justify-between gap-2">
                                             <div className="min-w-0 flex-1">
-                                              <div className="flex flex-wrap items-center gap-1.5 font-bold text-[#1F1D1A]">
-                                                <Pencil className="h-3 w-3 shrink-0 text-amber-600" />
-                                                <span className="rounded-full bg-amber-100 px-1.5 py-0.5 text-[10px] text-amber-900">
+                                              <div className="flex flex-wrap items-center gap-1.5 font-bold text-slop-ink">
+                                                <Pencil className="h-3 w-3 shrink-0 text-amber-600 dark:text-amber-400" />
+                                                <span className="rounded-full bg-amber-100 px-1.5 py-0.5 text-[10px] text-amber-900 dark:bg-amber-500/20 dark:text-amber-300">
                                                   {c.isUpdate ? 'Update Correction' : 'Correct Run'}
                                                 </span>
                                                 <span className="truncate">{c.runName}</span>
-                                                <span className="font-mono-num text-[11px] text-stone-500">
+                                                <span className="font-mono-num text-[11px] text-stone-500 dark:text-stone-400">
                                                   · {formatShortDate(c.runDate)}
                                                 </span>
                                               </div>
-                                              <p className="font-mono-num mt-0.5 text-[11px] font-semibold text-stone-700">
+                                              <p className="font-mono-num mt-0.5 text-[11px] font-semibold text-stone-700 dark:text-stone-300">
                                                 {c.changeSummary}
                                               </p>
-                                              <p className="mt-0.5 text-[11px] italic text-stone-500">
+                                              <p className="mt-0.5 text-[11px] italic text-stone-500 dark:text-stone-400">
                                                 “{c.reason}”
                                               </p>
                                             </div>
                                             <button
                                               type="button"
                                               onClick={() => toggleProposalDetail(detailKey)}
-                                              className="shrink-0 rounded-lg px-1.5 py-0.5 text-[10px] font-bold text-stone-500 hover:bg-black/[0.05] hover:text-[#1F1D1A]"
+                                              className="shrink-0 rounded-lg px-1.5 py-0.5 text-[10px] font-bold text-stone-500 hover:bg-black/[0.05] hover:text-slop-ink dark:text-stone-400 dark:hover:bg-white/[0.08]"
                                             >
                                               {expanded ? 'Hide' : 'Details'}
                                             </button>
                                           </div>
 
                                           {expanded && (
-                                            <div className="mt-2 space-y-1.5 border-t border-black/[0.06] pt-2 text-[11px] text-stone-700">
+                                            <div className="mt-2 space-y-1.5 border-t border-black/[0.06] pt-2 text-[11px] text-stone-700 dark:border-white/[0.08] dark:text-stone-300">
                                               <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
-                                                <div className="rounded-lg bg-stone-50 px-2.5 py-1.5">
-                                                  <div className="text-[10px] font-bold uppercase tracking-wider text-stone-400">
+                                                <div className="rounded-lg bg-stone-50 px-2.5 py-1.5 dark:bg-white/[0.05]">
+                                                  <div className="text-[10px] font-bold uppercase tracking-wider text-stone-400 dark:text-stone-500">
                                                     Original (Synced)
                                                   </div>
-                                                  <div className="font-mono-num mt-0.5 text-stone-600">
+                                                  <div className="font-mono-num mt-0.5 text-stone-600 dark:text-stone-400">
                                                     {formatDistanceFromMeters(
                                                       c.original.distanceMeters,
                                                       units
@@ -1834,11 +1854,11 @@ export function CoachChatView({
                                                       : ''}
                                                   </div>
                                                 </div>
-                                                <div className="rounded-lg bg-emerald-50/75 px-2.5 py-1.5">
-                                                  <div className="text-[10px] font-bold uppercase tracking-wider text-emerald-700">
+                                                <div className="rounded-lg bg-emerald-50/75 px-2.5 py-1.5 dark:bg-emerald-950/45">
+                                                  <div className="text-[10px] font-bold uppercase tracking-wider text-emerald-700 dark:text-emerald-400">
                                                     Corrected
                                                   </div>
-                                                  <div className="font-mono-num mt-0.5 font-semibold text-[#1F1D1A]">
+                                                  <div className="font-mono-num mt-0.5 font-semibold text-slop-ink">
                                                     {formatDistanceFromMeters(
                                                       after.distanceMeters,
                                                       units
@@ -1854,7 +1874,7 @@ export function CoachChatView({
                                                   </div>
                                                 </div>
                                               </div>
-                                              <p className="text-[10px] text-stone-500">
+                                              <p className="text-[10px] text-stone-500 dark:text-stone-400">
                                                 Original synced data is preserved and can be reverted anytime.
                                               </p>
                                             </div>
@@ -1866,19 +1886,19 @@ export function CoachChatView({
                                     {(proposal.runCorrectionsRemoved ?? []).map((rem) => (
                                       <li
                                         key={`${msg.id}-prrem-${rem.runId}`}
-                                        className="rounded-xl bg-white/95 px-2.5 py-2"
+                                        className="rounded-xl bg-slop-surface/95 px-2.5 py-2"
                                       >
-                                        <div className="flex flex-wrap items-center gap-1.5 font-bold text-[#1F1D1A]">
-                                          <RotateCcw className="h-3 w-3 shrink-0 text-rose-600" />
-                                          <span className="rounded-full bg-rose-100 px-1.5 py-0.5 text-[10px] text-rose-800">
+                                        <div className="flex flex-wrap items-center gap-1.5 font-bold text-slop-ink">
+                                          <RotateCcw className="h-3 w-3 shrink-0 text-rose-600 dark:text-rose-400" />
+                                          <span className="rounded-full bg-rose-100 px-1.5 py-0.5 text-[10px] text-rose-800 dark:bg-rose-500/20 dark:text-rose-300">
                                             Revert Run
                                           </span>
                                           <span className="truncate">{rem.runName}</span>
-                                          <span className="font-mono-num text-[11px] text-stone-500">
+                                          <span className="font-mono-num text-[11px] text-stone-500 dark:text-stone-400">
                                             · {formatShortDate(rem.runDate)}
                                           </span>
                                         </div>
-                                        <p className="mt-0.5 text-[11px] text-stone-600">
+                                        <p className="mt-0.5 text-[11px] text-stone-600 dark:text-stone-400">
                                           Restores original synced metrics
                                           {rem.previousReason ? ` (was: “${rem.previousReason}”)` : ''}.
                                         </p>
@@ -1888,29 +1908,29 @@ export function CoachChatView({
                                 )}
 
                                 {proposal.reviewAmendment && (
-                                  <div className="rounded-xl bg-white/95 px-2.5 py-2">
-                                    <div className="flex flex-wrap items-center gap-1.5 font-bold text-[#1F1D1A]">
+                                  <div className="rounded-xl bg-slop-surface/95 px-2.5 py-2">
+                                    <div className="flex flex-wrap items-center gap-1.5 font-bold text-slop-ink">
                                       <span className="rounded-full bg-slop-soft-tint px-1.5 py-0.5 text-[10px] text-slop-accent">
                                         Amend Review
                                       </span>
-                                      <span className="font-mono-num text-[11px] text-stone-700">
+                                      <span className="font-mono-num text-[11px] text-stone-700 dark:text-stone-300">
                                         {formatShortDate(proposal.reviewAmendment.weekStartDate)} –{' '}
                                         {formatShortDate(
                                           proposal.reviewAmendment.extendedWeekEndDate ??
                                             proposal.reviewAmendment.weekEndDate
                                         )}
                                       </span>
-                                      <span className="text-[11px] font-normal text-stone-400">
+                                      <span className="text-[11px] font-normal text-stone-400 dark:text-stone-500">
                                         · Plan {formatShortDate(proposal.reviewAmendment.planStartDate)}{' '}
                                         – {formatShortDate(proposal.reviewAmendment.planEndDate)}
                                       </span>
                                     </div>
-                                    <p className="mt-1 text-[11px] text-stone-700">
+                                    <p className="mt-1 text-[11px] text-stone-700 dark:text-stone-300">
                                       {proposal.reviewAmendment.summary ??
                                         proposal.reviewAmendment.reason}
                                     </p>
                                     {proposal.status === 'pending' && (
-                                      <p className="mt-0.5 text-[10px] text-stone-500">
+                                      <p className="mt-0.5 text-[10px] text-stone-500 dark:text-stone-400">
                                         Syncs latest runs and amends this review &amp; plan in place
                                         with any extra data added since.
                                       </p>
@@ -1952,7 +1972,7 @@ export function CoachChatView({
                                   type="button"
                                   disabled={isDeciding}
                                   onClick={() => void handleDiscardProposal(msg.id)}
-                                  className="slop-btn rounded-xl bg-white px-3 py-1.5 text-xs font-bold text-stone-600 shadow-2xs hover:bg-stone-50 disabled:opacity-50"
+                                  className="slop-btn rounded-xl bg-slop-surface px-3 py-1.5 text-xs font-bold text-stone-600 shadow-2xs hover:bg-slop-canvas disabled:opacity-50 dark:text-stone-300"
                                 >
                                   Discard
                                 </button>
@@ -1963,17 +1983,17 @@ export function CoachChatView({
 
                         {/* Legacy Inline Workout Adjustments (pre-proposal messages) */}
                         {!isUser && !proposal && updatedWorkouts.length > 0 && (
-                          <div className="mt-3 rounded-2xl bg-emerald-50 p-3 text-xs text-emerald-950">
+                          <div className="mt-3 rounded-2xl bg-emerald-50 p-3 text-xs text-emerald-950 dark:bg-emerald-950/45 dark:text-emerald-200">
                             <div className="flex flex-wrap items-center justify-between gap-2">
                               <span className="inline-flex items-center gap-1.5 font-display font-bold">
-                                <Calendar className="h-3.5 w-3.5 text-emerald-700" />
+                                <Calendar className="h-3.5 w-3.5 text-emerald-700 dark:text-emerald-400" />
                                 Adjusted {updatedWorkouts.length}{' '}
                                 {updatedWorkouts.length === 1 ? 'Workout' : 'Workouts'}
                               </span>
                               <button
                                 type="button"
                                 onClick={onOpenDashboard}
-                                className="inline-flex items-center gap-1 rounded-xl bg-white px-2 py-0.5 text-[11px] font-bold text-emerald-900 shadow-2xs"
+                                className="inline-flex items-center gap-1 rounded-xl bg-slop-surface px-2 py-0.5 text-[11px] font-bold text-emerald-900 shadow-2xs dark:text-emerald-300"
                               >
                                 Full Plan <ArrowRight className="h-3 w-3" />
                               </button>
@@ -1985,14 +2005,14 @@ export function CoachChatView({
                                 return (
                                   <li
                                     key={`${msg.id}-${u.date}`}
-                                    className="rounded-xl bg-white/90 px-2.5 py-2"
+                                    className="rounded-xl bg-slop-surface/90 px-2.5 py-2"
                                   >
-                                    <div className="flex flex-wrap items-center gap-1.5 font-bold text-[#1F1D1A]">
+                                    <div className="flex flex-wrap items-center gap-1.5 font-bold text-slop-ink">
                                       <span>
                                         {u.dayOfWeek.slice(0, 3)} ({formatShortDate(u.date)})
                                       </span>
-                                      <span className="text-stone-400">·</span>
-                                      <span className="text-stone-400 line-through">
+                                      <span className="text-stone-400 dark:text-stone-500">·</span>
+                                      <span className="text-stone-400 line-through dark:text-stone-500">
                                         {u.previousTitle}
                                       </span>
                                       <span>→</span>
@@ -2006,7 +2026,7 @@ export function CoachChatView({
                                           : ''}
                                       </span>
                                     </div>
-                                    <p className="mt-0.5 text-[11px] text-stone-600">
+                                    <p className="mt-0.5 text-[11px] text-stone-600 dark:text-stone-400">
                                       {u.changeSummary}
                                     </p>
                                   </li>
@@ -2018,16 +2038,16 @@ export function CoachChatView({
 
                         {/* Legacy Inline Race Calendar Updates (pre-proposal messages) */}
                         {!isUser && !proposal && (racesAdded.length > 0 || racesUpdated.length > 0) && (
-                          <div className="mt-2.5 rounded-2xl bg-rose-50 p-3 text-xs text-rose-950">
+                          <div className="mt-2.5 rounded-2xl bg-rose-50 p-3 text-xs text-rose-950 dark:bg-rose-950/45 dark:text-rose-200">
                             <div className="flex flex-wrap items-center justify-between gap-2">
                               <span className="inline-flex items-center gap-1.5 font-display font-bold">
-                                <Flag className="h-3.5 w-3.5 text-rose-600" />
+                                <Flag className="h-3.5 w-3.5 text-rose-600 dark:text-rose-400" />
                                 Race Calendar Updated
                               </span>
                               <button
                                 type="button"
                                 onClick={onOpenRaces}
-                                className="inline-flex items-center gap-1 rounded-xl bg-white px-2 py-0.5 text-[11px] font-bold text-rose-900 shadow-2xs"
+                                className="inline-flex items-center gap-1 rounded-xl bg-slop-surface px-2 py-0.5 text-[11px] font-bold text-rose-900 shadow-2xs dark:text-rose-300"
                               >
                                 Races <ArrowRight className="h-3 w-3" />
                               </button>
@@ -2036,14 +2056,14 @@ export function CoachChatView({
                               {racesAdded.map((r) => (
                                 <li
                                   key={`${msg.id}-add-${r.id}`}
-                                  className="rounded-xl bg-white/90 px-2.5 py-1.5"
+                                  className="rounded-xl bg-slop-surface/90 px-2.5 py-1.5"
                                 >
-                                  <div className="flex flex-wrap items-center gap-1.5 font-bold text-[#1F1D1A]">
-                                    <span className="rounded-full bg-emerald-100 px-1.5 py-0.5 text-[10px] text-emerald-800">
+                                  <div className="flex flex-wrap items-center gap-1.5 font-bold text-slop-ink">
+                                    <span className="rounded-full bg-emerald-100 px-1.5 py-0.5 text-[10px] text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-300">
                                       Added
                                     </span>
                                     <span>{r.name}</span>
-                                    <span className="font-mono-num text-[11px] text-stone-500">
+                                    <span className="font-mono-num text-[11px] text-stone-500 dark:text-stone-400">
                                       · {r.distance} · {formatShortDate(r.date)}
                                     </span>
                                   </div>
@@ -2052,18 +2072,18 @@ export function CoachChatView({
                               {racesUpdated.map((r) => (
                                 <li
                                   key={`${msg.id}-upd-${r.id}`}
-                                  className="rounded-xl bg-white/90 px-2.5 py-1.5"
+                                  className="rounded-xl bg-slop-surface/90 px-2.5 py-1.5"
                                 >
-                                  <div className="flex flex-wrap items-center gap-1.5 font-bold text-[#1F1D1A]">
-                                    <span className="rounded-full bg-sky-100 px-1.5 py-0.5 text-[10px] text-sky-800">
+                                  <div className="flex flex-wrap items-center gap-1.5 font-bold text-slop-ink">
+                                    <span className="rounded-full bg-sky-100 px-1.5 py-0.5 text-[10px] text-sky-800 dark:bg-sky-500/20 dark:text-sky-300">
                                       Edited
                                     </span>
                                     <span>{r.name}</span>
-                                    <span className="font-mono-num text-[11px] text-stone-500">
+                                    <span className="font-mono-num text-[11px] text-stone-500 dark:text-stone-400">
                                       · {formatShortDate(r.date)}
                                     </span>
                                   </div>
-                                  <p className="mt-0.5 text-[11px] text-stone-600">
+                                  <p className="mt-0.5 text-[11px] text-stone-600 dark:text-stone-400">
                                     {r.changeSummary}
                                   </p>
                                 </li>
@@ -2085,7 +2105,7 @@ export function CoachChatView({
                                     setActiveAccordion('notes');
                                     setSidebarOpen(true);
                                   }}
-                                  className="inline-flex items-center gap-1 rounded-xl bg-violet-100 px-2.5 py-1 text-[11px] font-bold text-violet-900 transition hover:bg-violet-200/80"
+                                  className="inline-flex items-center gap-1 rounded-xl bg-violet-100 px-2.5 py-1 text-[11px] font-bold text-violet-900 transition hover:bg-violet-200/80 dark:bg-violet-500/20 dark:text-violet-300 dark:hover:bg-violet-500/30"
                                 >
                                   ✓ Saved {memoriesAdded.length}{' '}
                                   {memoriesAdded.length === 1 ? 'note' : 'notes'} to Field Notes
@@ -2098,14 +2118,14 @@ export function CoachChatView({
                                     setActiveAccordion('notes');
                                     setSidebarOpen(true);
                                   }}
-                                  className="inline-flex items-center gap-1 rounded-xl bg-violet-100 px-2.5 py-1 text-[11px] font-bold text-violet-900 transition hover:bg-violet-200/80"
+                                  className="inline-flex items-center gap-1 rounded-xl bg-violet-100 px-2.5 py-1 text-[11px] font-bold text-violet-900 transition hover:bg-violet-200/80 dark:bg-violet-500/20 dark:text-violet-300 dark:hover:bg-violet-500/30"
                                 >
                                   Updated {memoriesUpdated.length}{' '}
                                   {memoriesUpdated.length === 1 ? 'note' : 'notes'}
                                 </button>
                               )}
                               {memoriesRemoved.length > 0 && (
-                                <span className="inline-flex items-center rounded-xl bg-stone-100 px-2.5 py-1 text-[11px] font-semibold text-stone-600">
+                                <span className="inline-flex items-center rounded-xl bg-stone-100 px-2.5 py-1 text-[11px] font-semibold text-stone-600 dark:bg-white/[0.08] dark:text-stone-400">
                                   Retired {memoriesRemoved.length}{' '}
                                   {memoriesRemoved.length === 1 ? 'note' : 'notes'}
                                 </span>
@@ -2114,7 +2134,7 @@ export function CoachChatView({
                           )}
                       </div>
 
-                      <div className="mt-1 px-2 text-[10px] font-medium text-stone-400">
+                      <div className="mt-1 px-2 text-[10px] font-medium text-stone-400 dark:text-stone-500">
                         {formatDateTime(msg.createdAt)}
                       </div>
                     </div>
@@ -2128,7 +2148,7 @@ export function CoachChatView({
                       <div className="bg-slop-accent max-w-[88%] break-words rounded-3xl px-4 py-3 text-sm leading-relaxed text-white shadow-xs sm:max-w-[78%]">
                         <div className="whitespace-pre-wrap break-words">{pendingUserText}</div>
                       </div>
-                      <span className="mt-1 px-2 text-[10px] font-medium text-stone-400">
+                      <span className="mt-1 px-2 text-[10px] font-medium text-stone-400 dark:text-stone-500">
                         Sending...
                       </span>
                     </div>
@@ -2137,7 +2157,7 @@ export function CoachChatView({
                       <div
                         role="status"
                         aria-live="polite"
-                        className="inline-flex max-w-[88%] items-center gap-2.5 rounded-3xl bg-white px-4 py-3 text-xs font-semibold text-stone-700 shadow-xs sm:max-w-[78%]"
+                        className="inline-flex max-w-[88%] items-center gap-2.5 rounded-3xl bg-slop-surface px-4 py-3 text-xs font-semibold text-stone-700 shadow-xs ring-1 ring-black/[0.04] dark:text-stone-200 dark:ring-white/[0.08] sm:max-w-[78%]"
                       >
                         <div
                           className="h-6 w-6 shrink-0 overflow-hidden rounded-lg"
@@ -2169,7 +2189,7 @@ export function CoachChatView({
             e.preventDefault();
             void sendMessage();
           }}
-          className="shrink-0 border-t border-black/[0.06] bg-white px-4 py-3 sm:px-6"
+          className="shrink-0 border-t border-black/[0.06] bg-slop-surface px-4 py-3 dark:border-white/[0.08] sm:px-6"
         >
           <div className="mx-auto flex max-w-3xl items-end gap-2">
             <textarea
@@ -2185,7 +2205,7 @@ export function CoachChatView({
               }}
               disabled={sending}
               placeholder="Message Coach..."
-              className="slop-input min-h-[44px] max-h-32 min-w-0 flex-1 resize-none rounded-2xl px-4 py-2.5 text-base leading-snug font-medium text-[#1F1D1A] placeholder:text-stone-400 disabled:opacity-60 sm:text-sm sm:leading-normal"
+              className="slop-input min-h-[44px] max-h-32 min-w-0 flex-1 resize-none rounded-2xl px-4 py-2.5 text-base leading-snug font-medium text-slop-ink placeholder:text-stone-400 disabled:opacity-60 dark:placeholder:text-stone-500 sm:text-sm sm:leading-normal"
             />
             <button
               type="submit"
@@ -2207,7 +2227,7 @@ export function CoachChatView({
       {/* ==================== DESKTOP PUSH-OVER RIGHT SIDEBAR (lg+) ==================== */}
       <aside
         aria-label="Sessions and Field Notes"
-        className="slop-push-sidebar hidden shrink-0 overflow-hidden border-black/[0.08] lg:block"
+        className="slop-push-sidebar hidden shrink-0 overflow-hidden border-black/[0.08] dark:border-white/[0.08] lg:block"
         style={{
           width: sidebarOpen ? '384px' : '0px',
           opacity: sidebarOpen ? 1 : 0,
@@ -2223,7 +2243,7 @@ export function CoachChatView({
       {createPortal(
       <>
       <div
-        className={`fixed inset-0 z-40 bg-black/25 backdrop-blur-[1px] transition-opacity duration-200 lg:hidden ${
+        className={`fixed inset-0 z-40 bg-black/25 backdrop-blur-[1px] transition-opacity duration-200 dark:bg-black/55 lg:hidden ${
           sidebarOpen
             ? 'pointer-events-auto visible opacity-100'
             : 'pointer-events-none invisible opacity-0'
@@ -2232,7 +2252,7 @@ export function CoachChatView({
       />
       <aside
         aria-label="Sessions and Field Notes"
-        className={`fixed bottom-0 right-0 top-0 z-50 w-[90%] max-w-[360px] border-l border-black/10 bg-[#FAF7F0] pb-[env(safe-area-inset-bottom)] pt-[env(safe-area-inset-top)] shadow-2xl transition-transform duration-250 lg:hidden ${
+        className={`fixed bottom-0 right-0 top-0 z-50 w-[90%] max-w-[360px] border-l border-black/10 bg-slop-surface-subtle pb-[env(safe-area-inset-bottom)] pt-[env(safe-area-inset-top)] shadow-2xl transition-transform duration-250 dark:border-white/10 lg:hidden ${
           sidebarOpen ? 'visible translate-x-0' : 'invisible translate-x-full'
         }`}
       >

@@ -3,6 +3,7 @@ export type DataSourceMode = 'demo' | 'strava_api';
 export type AiProviderMode = 'antigravity_cli';
 export type GeneratorMode = AiProviderMode | 'demo_fallback';
 export type ThemeColorId = 'tangerine' | 'cobalt' | 'matcha' | 'berry' | 'grape' | 'slate';
+export type ThemeMode = 'system' | 'light' | 'dark';
 export type UnitPreference = 'mi' | 'km';
 export type WorkoutType =
   | 'easy'
@@ -225,6 +226,7 @@ export interface AppSettings {
   dataSource: DataSourceMode;
   aiProvider: AiProviderMode;
   themeColor: ThemeColorId;
+  themeMode: ThemeMode;
   agyModel: string;
   agyChatModel: string;
   agyCliPath: string;
