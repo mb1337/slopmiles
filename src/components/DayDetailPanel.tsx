@@ -30,7 +30,6 @@ import { MarkdownContent } from './MarkdownContent';
 
 export interface DayDetailContentProps {
   day: TrainingDay;
-  planReportId: string | null;
   units: UnitPreference;
   onToggleWorkout: (reportId: string, workoutId: string, completed: boolean) => void;
   onToggleStrength: (reportId: string, workoutId: string, strengthCompleted: boolean) => void;
@@ -74,11 +73,13 @@ function StrengthAddonCard({
   completed,
   onToggle,
   showToggle = true,
+  disabled = false,
 }: {
   content: string;
   completed: boolean;
   onToggle?: () => void;
   showToggle?: boolean;
+  disabled?: boolean;
 }) {
   return (
     <div
@@ -100,8 +101,10 @@ function StrengthAddonCard({
         {showToggle && onToggle && (
           <button
             type="button"
+            disabled={disabled}
+            title={disabled ? 'Available once this day arrives' : undefined}
             onClick={onToggle}
-            className={`slop-btn inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-[11px] font-bold transition ${
+            className={`slop-btn inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-[11px] font-bold transition disabled:cursor-not-allowed disabled:opacity-45 ${
               completed
                 ? 'bg-emerald-600 text-white'
                 : 'bg-violet-600 text-white hover:bg-violet-700'
@@ -190,10 +193,12 @@ function LoggedRunDetailCard({
         </div>
         <div className="min-w-0">
           <div className="text-[10px] font-medium uppercase tracking-wider text-stone-400">
-            {run.averageHeartrate ? 'Avg HR' : 'Elevation'}
+            {typeof run.averageHeartrate === 'number' && run.averageHeartrate > 0
+              ? 'Avg HR'
+              : 'Elevation'}
           </div>
           <div className="font-mono-num mt-0.5 text-sm font-bold text-[#1F1D1A]">
-            {run.averageHeartrate
+            {typeof run.averageHeartrate === 'number' && run.averageHeartrate > 0
               ? `${Math.round(run.averageHeartrate)} bpm`
               : `+${formatElevation(run.totalElevationGainMeters, units)}`}
           </div>
@@ -202,13 +207,21 @@ function LoggedRunDetailCard({
 
       {/* Secondary telemetry chips */}
       <div className="font-mono-num mt-2.5 flex flex-wrap gap-x-3 gap-y-1 text-[11px] font-semibold text-stone-500">
-        {run.averageHeartrate && (
+        {typeof run.averageHeartrate === 'number' && run.averageHeartrate > 0 && (
           <span>+{formatElevation(run.totalElevationGainMeters, units)}</span>
         )}
-        {run.maxHeartrate && <span>Max {Math.round(run.maxHeartrate)} bpm</span>}
-        {run.averageCadence && <span>{Math.round(run.averageCadence * 2)} spm</span>}
-        {run.sufferScore && <span>Effort {run.sufferScore}</span>}
-        {run.perceivedExertion && <span>RPE {run.perceivedExertion}/10</span>}
+        {typeof run.maxHeartrate === 'number' && run.maxHeartrate > 0 && (
+          <span>Max {Math.round(run.maxHeartrate)} bpm</span>
+        )}
+        {typeof run.averageCadence === 'number' && run.averageCadence > 0 && (
+          <span>{Math.round(run.averageCadence * 2)} spm</span>
+        )}
+        {typeof run.sufferScore === 'number' && run.sufferScore > 0 && (
+          <span>Effort {run.sufferScore}</span>
+        )}
+        {typeof run.perceivedExertion === 'number' && run.perceivedExertion > 0 && (
+          <span>RPE {run.perceivedExertion}/10</span>
+        )}
       </div>
 
       {/* Correction details */}
@@ -254,7 +267,8 @@ function LoggedRunDetailCard({
             <span className="font-mono-num">
               {formatPace(run.correction.original.averageSpeedMps, units)}
             </span>
-            {run.correction.original.averageHeartrate && (
+            {typeof run.correction.original.averageHeartrate === 'number' &&
+              run.correction.original.averageHeartrate > 0 && (
               <>
                 <span>·</span>
                 <span className="font-mono-num">
@@ -289,7 +303,7 @@ function LoggedRunDetailCard({
               >
                 <span className="text-stone-400">#{s.splitNumber}</span>{' '}
                 {formatPace(s.averageSpeedMps, units)}
-                {s.averageHeartrate && (
+                {typeof s.averageHeartrate === 'number' && s.averageHeartrate > 0 && (
                   <span className="ml-1 text-rose-600">{Math.round(s.averageHeartrate)}♥</span>
                 )}
               </span>
@@ -303,7 +317,6 @@ function LoggedRunDetailCard({
 
 export function DayDetailContent({
   day,
-  planReportId,
   units,
   onToggleWorkout,
   onToggleStrength,
@@ -311,8 +324,12 @@ export function DayDetailContent({
   compact = false,
 }: DayDetailContentProps) {
   const workout = day.workout;
+  const reportId = day.workoutReportId;
   const strengthContent = workout ? normalizeStrengthAddon(workout.strengthAddon) : '';
   const hasSeparateStrength = workout ? hasSeparateStrengthAddon(workout) : false;
+  const isFutureIncomplete = day.isFuture && Boolean(workout && !workout.completed);
+  const isFutureStrengthIncomplete =
+    day.isFuture && Boolean(workout && !workout.strengthCompleted);
 
   const showPacePill = workout && isMeaningfulMetricLabel(workout, workout.targetPaceDescription);
   const showHrPill = workout && isMeaningfulMetricLabel(workout, workout.targetHrZone);
@@ -391,24 +408,27 @@ export function DayDetailContent({
               )}
             </div>
 
-            {planReportId && (
+            {reportId && (
               <button
                 type="button"
+                disabled={isFutureIncomplete}
                 onClick={() =>
                   workout.workoutType === 'strength'
                     ? onToggleStrength(
-                        planReportId,
+                        reportId,
                         workout.id,
                         !isStrengthTrainingCompleted(workout)
                       )
-                    : onToggleWorkout(planReportId, workout.id, !workout.completed)
+                    : onToggleWorkout(reportId, workout.id, !workout.completed)
                 }
                 title={
-                  workout.matchedRun
-                    ? `Matched to "${workout.matchedRun.name}" — click to mark incomplete`
-                    : undefined
+                  isFutureIncomplete
+                    ? 'Available once this day arrives'
+                    : workout.matchedRun
+                      ? `Matched to "${workout.matchedRun.name}" — click to mark incomplete`
+                      : undefined
                 }
-                className={`slop-btn inline-flex w-full shrink-0 items-center justify-center gap-1.5 rounded-2xl px-4 py-2.5 text-xs font-bold shadow-xs sm:w-auto ${
+                className={`slop-btn inline-flex w-full shrink-0 items-center justify-center gap-1.5 rounded-2xl px-4 py-2.5 text-xs font-bold shadow-xs disabled:cursor-not-allowed disabled:opacity-45 sm:w-auto ${
                   workout.completed
                     ? 'bg-emerald-500 text-white'
                     : workout.workoutType === 'strength'
@@ -464,12 +484,13 @@ export function DayDetailContent({
             <StrengthAddonCard
               content={strengthContent}
               completed={Boolean(workout.strengthCompleted)}
-              showToggle={hasSeparateStrength && Boolean(planReportId)}
+              showToggle={hasSeparateStrength && Boolean(reportId)}
+              disabled={isFutureStrengthIncomplete}
               onToggle={
-                planReportId
+                reportId
                   ? () =>
                       onToggleStrength(
-                        planReportId,
+                        reportId,
                         workout.id,
                         !workout.strengthCompleted
                       )
@@ -536,7 +557,6 @@ export function DayDetailContent({
 
 export function DayDetailPanel({
   day,
-  planReportId,
   units,
   canStepPrev,
   canStepNext,
@@ -547,6 +567,12 @@ export function DayDetailPanel({
 }: DayDetailPanelProps) {
   const workout = day.workout;
   const style = workout ? (WORKOUT_STYLES[workout.workoutType] ?? WORKOUT_STYLES.easy) : null;
+  const isMissed =
+    day.isPast &&
+    Boolean(workout) &&
+    workout?.workoutType !== 'rest' &&
+    !workout?.completed &&
+    day.runs.length === 0;
 
   return (
     <div
@@ -569,6 +595,11 @@ export function DayDetailPanel({
               className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${style.bg} ${style.text}`}
             >
               {style.label}
+            </span>
+          )}
+          {isMissed && (
+            <span className="rounded-full bg-rose-100 px-2.5 py-0.5 text-[11px] font-bold text-rose-800">
+              Missed
             </span>
           )}
         </div>
@@ -599,7 +630,6 @@ export function DayDetailPanel({
 
       <DayDetailContent
         day={day}
-        planReportId={planReportId}
         units={units}
         onToggleWorkout={onToggleWorkout}
         onToggleStrength={onToggleStrength}

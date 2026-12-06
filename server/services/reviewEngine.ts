@@ -26,9 +26,9 @@ import {
   listRunCorrections,
   listSyncedRuns,
   listWeeklyReports,
+  reconcileSyncedRunsInWindow,
   saveLiveRunsCache,
   saveWeeklyReport,
-  upsertSyncedRuns,
 } from '../db.js';
 import { checkWorkspaceCoachAvailability } from './aiProvider.js';
 import type { ReviewAmendmentContext } from './coachWorkspace.js';
@@ -65,6 +65,7 @@ export function getLiveRunsWithCorrections(): LiveRunsSyncState | null {
 
 export interface LiveRunsSyncResult extends LiveRunsSyncState {
   updatedReports?: WeeklyReportRecord[];
+  deletedRunIds?: string[];
 }
 
 export function syncMatchedRunsToReports(options?: {
@@ -72,6 +73,7 @@ export function syncMatchedRunsToReports(options?: {
   runs?: StravaRun[];
   timezone?: string;
   reportLimit?: number;
+  deletedRunIds?: ReadonlySet<string>;
 }): WeeklyReportRecord[] {
   const dataSource = options?.dataSource ?? getDataSource();
   let runs = options?.runs;
@@ -85,9 +87,10 @@ export function syncMatchedRunsToReports(options?: {
       runs = live.runs;
     }
   }
-  // Intentional: when no runs are in the sync window, skip matching so older matched
-  // runs outside the lookback window (indistinguishable from deleted runs) are preserved.
-  if (runs.length === 0) return [];
+  const deletedRunIds = options?.deletedRunIds;
+  // Intentional: when no runs are in the sync window (and none were explicitly deleted),
+  // skip matching so older matched runs outside the lookback window are preserved.
+  if (runs.length === 0 && !deletedRunIds?.size) return [];
 
   const timezone = options?.timezone ?? getScheduleConfig().timezone;
   const reports = listWeeklyReports(options?.reportLimit ?? 20, dataSource);
@@ -97,6 +100,7 @@ export function syncMatchedRunsToReports(options?: {
     const { plan, changed } = matchSyncedRunsToPlan(report.analysis.plan, runs, {
       timezone,
       dataSource: report.dataSource,
+      deletedRunIds,
     });
     if (!changed) continue;
     const updated: WeeklyReportRecord = {
@@ -147,8 +151,17 @@ export async function syncLiveRuns(options?: {
     }
   }
 
+  const fetchStartedMs = Date.now();
   const rawRuns = (await fetchRunsForSource(source, lookbackDays)).map(stripRunCorrection);
-  upsertSyncedRuns(rawRuns, { timezone: schedule.timezone, sourceOverride: source });
+  // 60s safety margin inside the fetched lookback boundary so boundary runs aren't pruned
+  const windowStartIso = new Date(
+    fetchStartedMs - lookbackDays * 86400_000 + 60_000
+  ).toISOString();
+  const { deletedIds } = reconcileSyncedRunsInWindow(rawRuns, {
+    source,
+    windowStartIso,
+    timezone: schedule.timezone,
+  });
   const freshRaw: LiveRunsSyncState = {
     source,
     lookbackDays,
@@ -162,11 +175,13 @@ export async function syncLiveRuns(options?: {
     dataSource: source,
     runs: correctedRuns,
     timezone: schedule.timezone,
+    deletedRunIds: deletedIds.length > 0 ? new Set(deletedIds) : undefined,
   });
   return {
     ...freshRaw,
     runs: correctedRuns,
     ...(updatedReports.length > 0 ? { updatedReports } : {}),
+    ...(deletedIds.length > 0 ? { deletedRunIds: deletedIds } : {}),
   };
 }
 
@@ -183,18 +198,25 @@ export async function backfillRunHistory(options?: {
   const source = options?.source ?? getDataSource();
   const schedule = getScheduleConfig();
   const days = Math.max(7, Math.min(365, Math.round(options?.days ?? 90)));
+  const fetchStartedMs = Date.now();
   const rawRuns =
     source === 'strava_api'
       ? (await fetchStravaRunsViaApi(days, 10)).map(stripRunCorrection)
       : getDemoRuns(days).map(stripRunCorrection);
 
-  upsertSyncedRuns(rawRuns, { timezone: schedule.timezone, sourceOverride: source });
+  const windowStartIso = new Date(fetchStartedMs - days * 86400_000 + 60_000).toISOString();
+  const { deletedIds } = reconcileSyncedRunsInWindow(rawRuns, {
+    source,
+    windowStartIso,
+    timezone: schedule.timezone,
+  });
   const allRuns = listSyncedRuns({ source, applyCorrections: true });
   const updatedReports = syncMatchedRunsToReports({
     dataSource: source,
     runs: allRuns,
     timezone: schedule.timezone,
     reportLimit: 100,
+    deletedRunIds: deletedIds.length > 0 ? new Set(deletedIds) : undefined,
   });
 
   return {
@@ -431,7 +453,14 @@ function updateLiveRunsCacheFromFetch(
   now: Date,
   timezone?: string
 ): void {
-  upsertSyncedRuns(rawRuns, { timezone, sourceOverride: dataSource });
+  const windowStartIso = new Date(
+    now.getTime() - fetchLookbackDays * 86400_000 + 60_000
+  ).toISOString();
+  reconcileSyncedRunsInWindow(rawRuns, {
+    source: dataSource,
+    windowStartIso,
+    timezone,
+  });
   if (fetchLookbackDays >= standardLookbackDays) {
     const cutoffMs = now.getTime() - standardLookbackDays * 86400_000;
     const liveCacheRuns =

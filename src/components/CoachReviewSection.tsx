@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { RefreshCw, Sparkles, Trash2 } from 'lucide-react';
 import {
   Area,
@@ -85,18 +85,29 @@ export function CoachReviewSection({
   onDeleteReport,
   onSelectWeek,
 }: CoachReviewSectionProps) {
+  const [confirmingDeleteId, setConfirmingDeleteId] = useState<string | null>(null);
   const activeReport = selectedWeek.reviewReport;
   const activeRelationship = selectedWeek.reviewRelationship;
   const units = settings.athlete.units;
   const theme = getThemePalette(settings.themeColor);
 
-  // Build weekly volume + readiness trend across all tracked weeks (oldest -> newest)
+  useEffect(() => {
+    setConfirmingDeleteId(null);
+  }, [selectedWeek.id, activeReport?.id]);
+
+  // Build evenly-spaced weekly volume + readiness trend (oldest -> newest, keeping zero-run gap weeks)
   const trendData = useMemo(() => {
-    const orderedWeeks = [...weeks].reverse();
-    const relevantWeeks = orderedWeeks.filter(
-      (w) => w.stats.totalMovingSeconds > 0 || (!w.isFutureWeek && w.reviewReport !== null)
+    const orderedNonFuture = [...weeks]
+      .reverse()
+      .filter((w) => !w.isFutureWeek || w.stats.totalMovingSeconds > 0);
+
+    // Trim leading empty weeks before first activity/review, but preserve interior zero-run weeks for honest x-axis spacing
+    const firstActiveIdx = orderedNonFuture.findIndex(
+      (w) => w.stats.totalMovingSeconds > 0 || w.reviewReport !== null
     );
-    if (relevantWeeks.length < 2) {
+    const spanWeeks = firstActiveIdx >= 0 ? orderedNonFuture.slice(firstActiveIdx) : [];
+
+    if (spanWeeks.length < 2) {
       if (reports.length < 2) return [];
       return [...reports].reverse().map((r) => {
         const spanDays = getReportSpanDays(r.weekStartDate, r.weekEndDate);
@@ -112,13 +123,18 @@ export function CoachReviewSection({
       });
     }
 
-    return relevantWeeks.map((w) => ({
+    return spanWeeks.map((w) => ({
       weekId: w.id,
       label: formatShortDate(w.startDate),
       minutes: Math.round(w.stats.totalMovingSeconds / 60),
       readiness: w.reviewReport?.analysis.readinessScore ?? undefined,
     }));
   }, [weeks, reports]);
+
+  const hasReadinessTrend = useMemo(
+    () => trendData.some((d) => typeof d.readiness === 'number'),
+    [trendData]
+  );
 
   const showEmptyGenerateCta = !activeReport && reports.length === 0;
   if (!activeReport && !showEmptyGenerateCta && trendData.length <= 1) {
@@ -233,16 +249,44 @@ export function CoachReviewSection({
                 </div>
               </div>
 
-              <button
-                type="button"
-                onClick={() => onDeleteReport(activeReport.id)}
-                aria-label="Delete review"
-                title="Delete review"
-                className="slop-btn inline-flex items-center gap-1.5 rounded-xl bg-slop-canvas px-3 py-2 text-[11px] font-bold text-stone-500 hover:bg-rose-50 hover:text-rose-700"
-              >
-                <Trash2 className="h-3.5 w-3.5" />
-                <span>Delete</span>
-              </button>
+              {confirmingDeleteId === activeReport.id ? (
+                <div className="flex flex-col items-end gap-1.5 rounded-2xl bg-rose-50 px-3 py-2 text-right ring-1 ring-rose-200/80">
+                  <span className="text-[11px] font-semibold text-rose-900">
+                    Also removes the {formatShortDate(activeReport.planStartDate)} –{' '}
+                    {formatShortDate(activeReport.planEndDate)} plan.
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setConfirmingDeleteId(null)}
+                      className="rounded-lg bg-white px-2.5 py-1 text-[11px] font-bold text-stone-600 shadow-2xs hover:text-[#1F1D1A]"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setConfirmingDeleteId(null);
+                        onDeleteReport(activeReport.id);
+                      }}
+                      className="rounded-lg bg-rose-600 px-2.5 py-1 text-[11px] font-bold text-white shadow-2xs hover:bg-rose-700"
+                    >
+                      Delete both
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setConfirmingDeleteId(activeReport.id)}
+                  aria-label="Delete review and plan"
+                  title="Delete review and associated plan"
+                  className="slop-btn inline-flex items-center gap-1.5 rounded-xl bg-slop-canvas px-3 py-2 text-[11px] font-bold text-stone-500 hover:bg-rose-50 hover:text-rose-700"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  <span>Delete</span>
+                </button>
+              )}
             </div>
           </div>
 
@@ -390,7 +434,7 @@ export function CoachReviewSection({
             <ResponsiveContainer width="100%" height="100%">
               <AreaChart
                 data={trendData}
-                margin={{ top: 8, right: 12, left: -18, bottom: 0 }}
+                margin={{ top: 8, right: hasReadinessTrend ? 4 : 12, left: -18, bottom: 0 }}
                 onClick={(state) => {
                   const idx =
                     typeof state?.activeTooltipIndex === 'number'
@@ -410,10 +454,23 @@ export function CoachReviewSection({
                   tickLine={false}
                 />
                 <YAxis
+                  yAxisId="volume"
                   tick={{ fontSize: 11, fill: '#78716C' }}
                   axisLine={false}
                   tickLine={false}
                 />
+                {hasReadinessTrend && (
+                  <YAxis
+                    yAxisId="readiness"
+                    orientation="right"
+                    domain={[0, 100]}
+                    ticks={[0, 50, 100]}
+                    width={32}
+                    tick={{ fontSize: 10, fill: '#10b981' }}
+                    axisLine={false}
+                    tickLine={false}
+                  />
+                )}
                 <Tooltip
                   contentStyle={{
                     borderRadius: 16,
@@ -423,6 +480,7 @@ export function CoachReviewSection({
                   }}
                 />
                 <Area
+                  yAxisId="volume"
                   type="monotone"
                   dataKey="minutes"
                   name="Volume (min)"
@@ -431,16 +489,19 @@ export function CoachReviewSection({
                   fillOpacity={0.65}
                   strokeWidth={2.5}
                 />
-                <Area
-                  type="monotone"
-                  dataKey="readiness"
-                  name="Readiness"
-                  stroke="#10b981"
-                  fill="#D1FAE5"
-                  fillOpacity={0.35}
-                  strokeWidth={2}
-                  connectNulls
-                />
+                {hasReadinessTrend && (
+                  <Area
+                    yAxisId="readiness"
+                    type="monotone"
+                    dataKey="readiness"
+                    name="Readiness"
+                    stroke="#10b981"
+                    fill="#D1FAE5"
+                    fillOpacity={0.25}
+                    strokeWidth={2}
+                    connectNulls
+                  />
+                )}
               </AreaChart>
             </ResponsiveContainer>
           </div>

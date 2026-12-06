@@ -453,7 +453,23 @@ function mergePersistedRunDetails(existing: StravaRun | null, incoming: StravaRu
   };
 }
 
-export function upsertSyncedRuns(
+function withTransaction<T>(fn: () => T): T {
+  db.exec('BEGIN');
+  try {
+    const result = fn();
+    db.exec('COMMIT');
+    return result;
+  } catch (err) {
+    try {
+      db.exec('ROLLBACK');
+    } catch {
+      // ignore rollback failure
+    }
+    throw err;
+  }
+}
+
+function upsertSyncedRunsInternal(
   runs: StravaRun[],
   options?: { timezone?: string; sourceOverride?: DataSourceMode }
 ): number {
@@ -510,6 +526,43 @@ export function upsertSyncedRuns(
     upserted++;
   }
   return upserted;
+}
+
+export function upsertSyncedRuns(
+  runs: StravaRun[],
+  options?: { timezone?: string; sourceOverride?: DataSourceMode }
+): number {
+  if (!runs || runs.length === 0) return 0;
+  return withTransaction(() => upsertSyncedRunsInternal(runs, options));
+}
+
+export function reconcileSyncedRunsInWindow(
+  runs: StravaRun[],
+  options: {
+    source: DataSourceMode;
+    windowStartIso: string;
+    timezone?: string;
+  }
+): { upserted: number; deletedIds: string[] } {
+  const { source, windowStartIso, timezone } = options;
+  return withTransaction(() => {
+    const upserted = upsertSyncedRunsInternal(runs, { timezone, sourceOverride: source });
+    const incomingIds = new Set(runs.map((r) => r.id));
+
+    const existingInWindow = db
+      .prepare('SELECT id FROM synced_runs WHERE source = ? AND start_date >= ?')
+      .all(source, windowStartIso) as unknown as Array<{ id: string }>;
+
+    const deletedIds: string[] = [];
+    const deleteStmt = db.prepare('DELETE FROM synced_runs WHERE id = ? AND source = ?');
+    for (const row of existingInWindow) {
+      if (!incomingIds.has(row.id)) {
+        deleteStmt.run(row.id, source);
+        deletedIds.push(row.id);
+      }
+    }
+    return { upserted, deletedIds };
+  });
 }
 
 export function listSyncedRuns(options?: {
@@ -585,27 +638,29 @@ function backfillSyncedRunsFromExistingData(): void {
   if (getKv<boolean>('synced_runs_backfilled_v1')) return;
   const timezone = getScheduleConfig().timezone;
 
-  const reportRows = db
-    .prepare('SELECT data_source, runs_snapshot_json FROM weekly_reports ORDER BY created_at ASC')
-    .all() as unknown as Array<{ data_source: DataSourceMode; runs_snapshot_json: string }>;
+  withTransaction(() => {
+    const reportRows = db
+      .prepare('SELECT data_source, runs_snapshot_json FROM weekly_reports ORDER BY created_at ASC')
+      .all() as unknown as Array<{ data_source: DataSourceMode; runs_snapshot_json: string }>;
 
-  for (const row of reportRows) {
-    try {
-      const snapshot = JSON.parse(row.runs_snapshot_json) as StravaRun[];
-      if (Array.isArray(snapshot) && snapshot.length > 0) {
-        upsertSyncedRuns(snapshot, { timezone, sourceOverride: row.data_source });
+    for (const row of reportRows) {
+      try {
+        const snapshot = JSON.parse(row.runs_snapshot_json) as StravaRun[];
+        if (Array.isArray(snapshot) && snapshot.length > 0) {
+          upsertSyncedRunsInternal(snapshot, { timezone, sourceOverride: row.data_source });
+        }
+      } catch {
+        // ignore malformed snapshot
       }
-    } catch {
-      // ignore malformed snapshot
     }
-  }
 
-  const cached = getLiveRunsCache();
-  if (cached?.runs?.length) {
-    upsertSyncedRuns(cached.runs, { timezone, sourceOverride: cached.source });
-  }
+    const cached = getLiveRunsCache();
+    if (cached?.runs?.length) {
+      upsertSyncedRunsInternal(cached.runs, { timezone, sourceOverride: cached.source });
+    }
 
-  setKv('synced_runs_backfilled_v1', true);
+    setKv('synced_runs_backfilled_v1', true);
+  });
 }
 
 backfillSyncedRunsFromExistingData();

@@ -113,4 +113,51 @@ describe('synced_runs SQLite persistence', () => {
     assert.equal(demoRuns.length, 1);
     assert.equal(demoRuns[0].id, 'run-demo');
   });
+
+  it('reconciles deleted runs inside a fetched window while preserving older runs', () => {
+    db.upsertSyncedRuns(
+      [
+        makeRun({
+          id: 'run-old-preserved',
+          startDate: '2026-10-01T12:00:00Z',
+          startDateLocal: '2026-10-01T07:00:00Z',
+          source: 'strava_api',
+        }),
+        makeRun({
+          id: 'run-in-window-kept',
+          startDate: '2026-12-03T12:00:00Z',
+          startDateLocal: '2026-12-03T06:00:00Z',
+          source: 'strava_api',
+        }),
+        makeRun({
+          id: 'run-in-window-deleted',
+          startDate: '2026-12-04T12:00:00Z',
+          startDateLocal: '2026-12-04T06:00:00Z',
+          source: 'strava_api',
+        }),
+      ],
+      { timezone: 'America/Chicago' }
+    );
+
+    const result = db.reconcileSyncedRunsInWindow(
+      [
+        makeRun({
+          id: 'run-in-window-kept',
+          startDate: '2026-12-03T12:00:00Z',
+          startDateLocal: '2026-12-03T06:00:00Z',
+          source: 'strava_api',
+        }),
+      ],
+      {
+        source: 'strava_api',
+        windowStartIso: '2026-12-01T00:00:00Z',
+        timezone: 'America/Chicago',
+      }
+    );
+
+    assert.deepEqual(result.deletedIds, ['run-in-window-deleted']);
+    assert.ok(db.getSyncedRunById('run-old-preserved', 'strava_api'));
+    assert.ok(db.getSyncedRunById('run-in-window-kept', 'strava_api'));
+    assert.equal(db.getSyncedRunById('run-in-window-deleted', 'strava_api'), null);
+  });
 });

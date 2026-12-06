@@ -129,6 +129,7 @@ export const api = {
       LiveRunsSyncState & {
         autoAmendmentStarted?: boolean;
         updatedReports?: WeeklyReportRecord[];
+        deletedRunIds?: string[];
       }
     >(`/api/runs/live${force ? '?force=true' : ''}`),
 

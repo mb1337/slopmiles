@@ -203,4 +203,77 @@ describe('trainingWeeks utilities', () => {
     assert.equal(currentWeek.reviewReport, null);
     assert.equal(getDefaultDayDateForWeek(currentWeek, '2026-12-08'), '2026-12-08');
   });
+
+  it('tracks per-day workoutReportId and sums partial-week target minutes accurately', () => {
+    // Mid-week plan starting Thursday Dec 3 through Wednesday Dec 9 (4 days in Nov 30 week, 3 days in Dec 7 week)
+    const midWeekPlan: PlannedWorkout[] = [
+      { ...makePlanForWeek('2026-11-30')[3], id: 'mw-1', date: '2026-12-03', dayOfWeek: 'Thursday', workoutType: 'easy', targetDurationMinutes: 40 },
+      { ...makePlanForWeek('2026-11-30')[4], id: 'mw-2', date: '2026-12-04', dayOfWeek: 'Friday', workoutType: 'tempo', targetDurationMinutes: 50 },
+      { ...makePlanForWeek('2026-11-30')[5], id: 'mw-3', date: '2026-12-05', dayOfWeek: 'Saturday', workoutType: 'rest', targetDurationMinutes: 0 },
+      { ...makePlanForWeek('2026-11-30')[6], id: 'mw-4', date: '2026-12-06', dayOfWeek: 'Sunday', workoutType: 'long', targetDurationMinutes: 90 },
+      { ...makePlanForWeek('2026-12-07')[0], id: 'mw-5', date: '2026-12-07', dayOfWeek: 'Monday', workoutType: 'rest', targetDurationMinutes: 0 },
+      { ...makePlanForWeek('2026-12-07')[1], id: 'mw-6', date: '2026-12-08', dayOfWeek: 'Tuesday', workoutType: 'easy', targetDurationMinutes: 45 },
+      { ...makePlanForWeek('2026-12-07')[2], id: 'mw-7', date: '2026-12-09', dayOfWeek: 'Wednesday', workoutType: 'easy', targetDurationMinutes: 35 },
+    ];
+    const midWeekReport = makeReport({
+      id: 'rep-midweek',
+      planStartDate: '2026-12-03',
+      planEndDate: '2026-12-09',
+      analysis: {
+        ...makeReport({}).analysis,
+        nextWeekTargetMinutes: 260,
+        plan: midWeekPlan,
+      },
+    });
+
+    const weeks = buildTrainingWeeks({
+      reports: [midWeekReport],
+      runs: [],
+      todayIso: '2026-12-03',
+      reviewDayOfWeek: 0,
+      timezone: 'America/Chicago',
+      dataSource: 'strava_api',
+      runsAreAuthoritative: true,
+    });
+
+    const nov30Week = weeks.find((w) => w.startDate === '2026-11-30')!;
+    const dec7Week = weeks.find((w) => w.startDate === '2026-12-07')!;
+
+    // Partial week targets sum only days actually present in each week (40+50+90=180, 45+35=80)
+    assert.equal(nov30Week.stats.targetMinutes, 180);
+    assert.equal(dec7Week.stats.targetMinutes, 80);
+
+    // Per-day workoutReportId matches owning report on planned days, null on unplanned days
+    assert.equal(nov30Week.days.find((d) => d.date === '2026-12-02')?.workoutReportId, null);
+    assert.equal(nov30Week.days.find((d) => d.date === '2026-12-03')?.workoutReportId, 'rep-midweek');
+    assert.equal(dec7Week.days.find((d) => d.date === '2026-12-08')?.workoutReportId, 'rep-midweek');
+
+    // Upcoming future week default day skips leading Rest day (Mon Dec 7) and selects Tue Dec 8
+    assert.equal(getDefaultDayDateForWeek(dec7Week, '2026-12-03'), '2026-12-08');
+  });
+
+  it('does not resurrect deleted runs from report snapshots when runsAreAuthoritative is true', () => {
+    const deletedRun = makeRun({ id: 'deleted-on-strava', startDate: '2026-12-02T14:00:00Z' });
+    const rep = makeReport({
+      id: 'rep-with-deleted',
+      weekStartDate: '2026-11-30',
+      weekEndDate: '2026-12-06',
+      planStartDate: '2026-12-07',
+      planEndDate: '2026-12-13',
+      runsSnapshot: [deletedRun],
+    });
+
+    const weeks = buildTrainingWeeks({
+      reports: [rep],
+      runs: [],
+      todayIso: '2026-12-05',
+      reviewDayOfWeek: 0,
+      timezone: 'America/Chicago',
+      dataSource: 'strava_api',
+      runsAreAuthoritative: true,
+    });
+
+    const nov30Week = weeks.find((w) => w.startDate === '2026-11-30')!;
+    assert.equal(nov30Week.runs.length, 0);
+  });
 });

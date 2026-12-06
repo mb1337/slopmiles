@@ -166,10 +166,11 @@ export default function App() {
       try {
         const state = await api.getLiveRuns(force);
         setLiveSync(state);
+        const deletedSet = new Set(state.deletedRunIds ?? []);
         setPersistedRuns((prev) =>
           mergeRunsById(
             state.runs,
-            prev.filter((r) => r.source === state.source)
+            prev.filter((r) => r.source === state.source && !deletedSet.has(r.id))
           )
         );
         if (state.updatedReports?.length) {
@@ -226,6 +227,27 @@ export default function App() {
     setLoading(false);
   }, []);
 
+  const handleBackfillRuns = useCallback(async (days = 90) => {
+    setErrorBanner(null);
+    setIsBackfillingRuns(true);
+    try {
+      const res = await api.backfillRuns(days);
+      setPersistedRuns(res.runs);
+      if (res.updatedReports.length > 0) {
+        const byId = new Map(res.updatedReports.map((r) => [r.id, r]));
+        setReports((prev) => prev.map((r) => byId.get(r.id) ?? r));
+      }
+      setInfoBanner(
+        `Synced ${res.fetchedCount} ${res.fetchedCount === 1 ? 'run' : 'runs'} from the last ${res.days} days (${res.runs.length} total saved).`
+      );
+    } catch (err) {
+      if (err instanceof AuthRequiredError) return;
+      setErrorBanner(err instanceof Error ? err.message : String(err));
+    } finally {
+      setIsBackfillingRuns(false);
+    }
+  }, []);
+
   useEffect(() => {
     setOnAuthRequired(() => {
       clearAuthenticatedState();
@@ -264,11 +286,13 @@ export default function App() {
 
         const stravaStatus = params.get('strava');
         if (stravaStatus === 'connected') {
-          setInfoBanner('Strava connected! Syncing your latest runs...');
+          setInfoBanner('Strava connected! Importing your recent 90-day run history...');
           window.history.replaceState({}, '', '/');
-          void syncLiveRuns(true);
+          void handleBackfillRuns(90).then(() => syncLiveRuns(true));
         } else if (stravaStatus === 'error') {
           setErrorBanner(`Strava OAuth error: ${params.get('reason') || 'unknown error'}`);
+          window.history.replaceState({}, '', '/');
+        } else if (window.location.pathname.toLowerCase().replace(/^\/+|\/+$/g, '') === 'reviews') {
           window.history.replaceState({}, '', '/');
         }
       })
@@ -282,7 +306,7 @@ export default function App() {
     return () => {
       active = false;
     };
-  }, [loadAll, syncLiveRuns]);
+  }, [loadAll, syncLiveRuns, handleBackfillRuns]);
 
   const handleLogout = useCallback(async () => {
     try {
@@ -421,27 +445,6 @@ export default function App() {
       setErrorBanner(err instanceof Error ? err.message : String(err));
     } finally {
       setIsGenerating(false);
-    }
-  };
-
-  const handleBackfillRuns = async (days = 90) => {
-    setErrorBanner(null);
-    setIsBackfillingRuns(true);
-    try {
-      const res = await api.backfillRuns(days);
-      setPersistedRuns(res.runs);
-      if (res.updatedReports.length > 0) {
-        const byId = new Map(res.updatedReports.map((r) => [r.id, r]));
-        setReports((prev) => prev.map((r) => byId.get(r.id) ?? r));
-      }
-      setInfoBanner(
-        `Synced ${res.fetchedCount} ${res.fetchedCount === 1 ? 'run' : 'runs'} from the last ${res.days} days (${res.runs.length} total saved).`
-      );
-    } catch (err) {
-      if (err instanceof AuthRequiredError) return;
-      setErrorBanner(err instanceof Error ? err.message : String(err));
-    } finally {
-      setIsBackfillingRuns(false);
     }
   };
 
@@ -804,6 +807,7 @@ export default function App() {
                   settings={settings}
                   scheduler={scheduler}
                   isGenerating={isGenerating}
+                  isBackfillingRuns={isBackfillingRuns}
                   authRequired={authRequired}
                   activeTab={settingsTab}
                   onTabChange={switchSettingsTab}
@@ -817,6 +821,7 @@ export default function App() {
                   }}
                   onSaveSchedule={handleSaveSchedule}
                   onRunNow={handleGenerateReview}
+                  onBackfillRuns={handleBackfillRuns}
                   onLogout={handleLogout}
                 />
               )}

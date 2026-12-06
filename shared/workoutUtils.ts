@@ -160,6 +160,7 @@ export function matchSyncedRunsToPlan(
   options?: {
     timezone?: string;
     dataSource?: DataSourceMode;
+    deletedRunIds?: ReadonlySet<string>;
   }
 ): {
   plan: PlannedWorkout[];
@@ -169,11 +170,12 @@ export function matchSyncedRunsToPlan(
   const sourceRuns = options?.dataSource
     ? runs.filter((r) => r.source === options.dataSource)
     : runs;
+  const deletedRunIds = options?.deletedRunIds;
 
-  // Note: when sourceRuns is empty (or a previously matched run is absent from sourceRuns),
+  // Note: when sourceRuns is empty (and no explicit deletedRunIds were detected in a reconciled window),
   // existing matches are intentionally preserved because we cannot distinguish a run that left
   // the lookback window from one deleted upstream on Strava.
-  if (plan.length === 0 || sourceRuns.length === 0) {
+  if (plan.length === 0 || (sourceRuns.length === 0 && !deletedRunIds?.size)) {
     return { plan, changed: false, newlyCompletedCount: 0 };
   }
 
@@ -236,9 +238,10 @@ export function matchSyncedRunsToPlan(
       return workout;
     }
 
-    // If the previously matched run is still in the sync payload (or already claimed by another workout),
-    // it was edited/invalidated — handle replacement or clearing in Pass 2.
-    if (runsById.has(existingId) || claimedRunIds.has(existingId)) {
+    // If the previously matched run is still in the sync payload (edited/invalidated),
+    // already claimed by another workout, or confirmed deleted in the synced window,
+    // handle replacement or clearing in Pass 2.
+    if (runsById.has(existingId) || claimedRunIds.has(existingId) || deletedRunIds?.has(existingId)) {
       needsPass2.add(idx);
       return workout;
     }

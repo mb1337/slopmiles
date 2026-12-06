@@ -317,4 +317,31 @@ describe('matchSyncedRunsToPlan', () => {
     assert.equal(res.changed, false);
     assert.equal(res.plan[0].completed, false);
   });
+
+  it('invalidates a sync-completed workout when its run is confirmed deleted in the reconciled window', () => {
+    const matched = makeWorkout({
+      id: 'tue',
+      date: '2026-12-08',
+      completed: true,
+      completionSource: 'synced_run',
+      matchedRun: {
+        runId: 'r-deleted',
+        name: 'Accidental Pocket Recording',
+        sportType: 'Run',
+        startDate: '2026-12-08T14:00:00Z',
+        distanceMeters: 2000,
+        movingTimeSeconds: 700,
+        averageSpeedMps: 2000 / 700,
+      },
+    });
+
+    const res = matchSyncedRunsToPlan([matched], [], {
+      timezone: 'UTC',
+      dataSource: 'strava_api',
+      deletedRunIds: new Set(['r-deleted']),
+    });
+    assert.equal(res.changed, true);
+    assert.equal(res.plan[0].completed, false);
+    assert.equal(res.plan[0].matchedRun, undefined);
+  });
 });

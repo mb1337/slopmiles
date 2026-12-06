@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowLeft,
+  CalendarPlus,
   Check,
   ChevronDown,
   Copy,
-  Download,
   Dumbbell,
   Flag,
   History,
@@ -95,6 +96,7 @@ export function TrainingView({
   const [selectedDate, setSelectedDate] = useState<string | null>(null);
   const [expandedAccordionDate, setExpandedAccordionDate] = useState<string | null>(null);
   const [copiedMarkdown, setCopiedMarkdown] = useState(false);
+  const lastHandledFocusSignalRef = useRef(0);
 
   const todayIso = useMemo(
     () => getTodayIsoInTimezone(settings.schedule.timezone),
@@ -124,6 +126,7 @@ export function TrainingView({
         reviewDayOfWeek: settings.schedule.dayOfWeek,
         timezone: settings.schedule.timezone,
         dataSource: settings.dataSource,
+        runsAreAuthoritative: true,
       }),
     [
       sourceReports,
@@ -179,9 +182,11 @@ export function TrainingView({
     );
   }, [selectedWeek, todayIso]);
 
-  // When triggered externally (e.g. from Chat or /reviews), jump to the latest reviewed week and scroll to review
+  // When triggered externally (e.g. from Chat or /reviews), jump ONCE per signal to the latest reviewed week
   useEffect(() => {
-    if (focusReviewSignal <= 0) return;
+    if (focusReviewSignal <= 0 || focusReviewSignal === lastHandledFocusSignalRef.current) return;
+    if (weeks.length === 0) return;
+    lastHandledFocusSignalRef.current = focusReviewSignal;
     const latestReviewedWeek = weeks.find((w) => w.reviewReport !== null);
     if (latestReviewedWeek) {
       setSelectedWeekId(latestReviewedWeek.id);
@@ -266,6 +271,14 @@ export function TrainingView({
   }, [nextRace, todayIso]);
 
   const planReport = selectedWeek?.planReport ?? null;
+  const originReviewWeek = useMemo(() => {
+    if (!planReport || selectedWeek?.reviewReport) return null;
+    return (
+      weeks.find(
+        (w) => w.id !== selectedWeek?.id && w.reviewReport?.id === planReport.id
+      ) ?? null
+    );
+  }, [planReport, selectedWeek, weeks]);
   const weekDays = selectedWeek?.days ?? [];
   const plannedDays = useMemo(
     () => weekDays.filter((d) => d.workout !== null),
@@ -422,7 +435,7 @@ export function TrainingView({
               <div className="flex flex-wrap items-baseline justify-between gap-x-2.5 gap-y-0.5">
                 <div className="flex flex-wrap items-baseline gap-1.5">
                   <span className="text-[10px] font-bold uppercase tracking-wider text-stone-400">
-                    Week Vol
+                    {selectedWeek.isCurrentWeek ? 'This week' : 'Volume'}
                   </span>
                   <span className="font-mono-num text-xl font-bold text-[#1F1D1A] sm:text-2xl">
                     {loggedMinutes}{' '}
@@ -545,10 +558,22 @@ export function TrainingView({
                     {strengthProgress.completed}/{strengthProgress.total}
                   </span>
                 )}
-                {targetMinutes > 0 && (
-                  <span className="text-xs font-medium text-stone-500">
-                    Target {targetMinutes}m ({formatMinutes(targetMinutes)})
-                  </span>
+                {originReviewWeek && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      selectWeek(originReviewWeek.id);
+                      window.setTimeout(() => {
+                        document
+                          .getElementById('coach-review-section')
+                          ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                      }, 100);
+                    }}
+                    className="inline-flex items-center gap-1 rounded-full bg-slop-soft-tint px-2.5 py-1 text-[11px] font-bold text-slop-accent transition hover:bg-slop-accent hover:text-white"
+                  >
+                    <ArrowLeft className="h-3 w-3" />
+                    Prior review
+                  </button>
                 )}
               </>
             ) : (
@@ -559,19 +584,6 @@ export function TrainingView({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            {settings.dataSource === 'strava_api' && settings.stravaConnected && (
-              <button
-                type="button"
-                onClick={() => void onBackfillRuns(90)}
-                disabled={isBackfillingRuns}
-                title="Import the last 90 days of runs from Strava into local history"
-                className="slop-btn inline-flex items-center gap-1.5 rounded-xl bg-slop-canvas px-3 py-1.5 text-xs font-bold text-stone-700 hover:bg-slop-soft-tint hover:text-slop-accent disabled:opacity-60"
-              >
-                <History className={`h-3.5 w-3.5 ${isBackfillingRuns ? 'animate-spin' : ''}`} />
-                <span>{isBackfillingRuns ? 'Importing...' : 'Backfill 90d'}</span>
-              </button>
-            )}
-
             {planReport && (
               <>
                 <button
@@ -587,7 +599,7 @@ export function TrainingView({
                   ) : (
                     <>
                       <Copy className="h-3.5 w-3.5" />
-                      Copy MD
+                      Copy plan
                     </>
                   )}
                 </button>
@@ -595,8 +607,8 @@ export function TrainingView({
                   href={`/api/reports/${planReport.id}/export.ics`}
                   className="slop-btn inline-flex items-center gap-1.5 rounded-xl bg-[#1F1D1A] px-3 py-1.5 text-xs font-bold text-white hover:bg-stone-800"
                 >
-                  <Download className="h-3.5 w-3.5" />
-                  <span>.ics</span>
+                  <CalendarPlus className="h-3.5 w-3.5" />
+                  <span>Add to calendar</span>
                 </a>
               </>
             )}
@@ -613,7 +625,19 @@ export function TrainingView({
             const hasRuns = day.runs.length > 0;
             const title = getDayPrimaryTitle(day);
             const isEmptyRest = !w && !hasRuns && day.races.length === 0;
-            const accentColor = style ? style.hex : hasRuns ? '#10B981' : '#D6D3CD';
+            const isMissed =
+              day.isPast &&
+              Boolean(w) &&
+              w?.workoutType !== 'rest' &&
+              !w?.completed &&
+              !hasRuns;
+            const accentColor = isMissed
+              ? '#F43F5E'
+              : style
+                ? style.hex
+                : hasRuns
+                  ? '#10B981'
+                  : '#D6D3CD';
 
             return (
               <div
@@ -621,7 +645,9 @@ export function TrainingView({
                 className={`overflow-hidden rounded-2xl border transition ${
                   isOpen
                     ? 'border-slop-accent/35 bg-white shadow-sm'
-                    : 'border-black/[0.06] bg-slop-canvas/65'
+                    : isMissed
+                      ? 'border-rose-200/70 bg-rose-50/35'
+                      : 'border-black/[0.06] bg-slop-canvas/65'
                 }`}
               >
                 <button
@@ -634,7 +660,7 @@ export function TrainingView({
                   }}
                   className="flex w-full items-center gap-3 px-3 py-3 text-left transition hover:bg-white/60"
                 >
-                  {/* Date block with left accent indicator */}
+                  {/* Date block with bottom workout-type accent indicator */}
                   <div
                     className={`relative flex w-11 shrink-0 flex-col items-center justify-center rounded-xl py-1.5 ${
                       day.isToday
@@ -656,12 +682,13 @@ export function TrainingView({
                       {day.dayOfWeek.slice(0, 3)}
                     </span>
                     <span className="font-mono-num text-sm font-bold leading-tight">{dayNum}</span>
-                    {!day.isToday && (
-                      <span
-                        className="mt-1 h-1 w-4 rounded-full"
-                        style={{ backgroundColor: accentColor }}
-                      />
-                    )}
+                    <span
+                      className="mt-1 h-1 w-4 rounded-full"
+                      style={{
+                        backgroundColor: day.isToday ? accentColor : accentColor,
+                        boxShadow: day.isToday ? '0 0 0 1px rgba(255,255,255,0.65)' : undefined,
+                      }}
+                    />
                   </div>
 
                   {/* Summary text */}
@@ -672,6 +699,11 @@ export function TrainingView({
                           className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${style.bg} ${style.text}`}
                         >
                           {style.label}
+                        </span>
+                      )}
+                      {isMissed && (
+                        <span className="rounded-full bg-rose-100 px-2 py-0.5 text-[10px] font-bold text-rose-800">
+                          Missed
                         </span>
                       )}
                       {day.isToday && (
@@ -700,9 +732,11 @@ export function TrainingView({
                       className={`mt-0.5 truncate text-sm font-bold ${
                         isEmptyRest
                           ? 'font-medium text-stone-400'
-                          : w && isWorkoutFullyComplete(w)
-                            ? 'text-[#1F1D1A] line-through opacity-55'
-                            : 'text-[#1F1D1A]'
+                          : isMissed
+                            ? 'text-stone-500'
+                            : w && isWorkoutFullyComplete(w)
+                              ? 'text-[#1F1D1A] line-through opacity-55'
+                              : 'text-[#1F1D1A]'
                       }`}
                     >
                       {title}
@@ -754,7 +788,6 @@ export function TrainingView({
                   <div className="slop-msg-in border-t border-black/[0.06] bg-slop-canvas/75 px-3.5 py-3.5">
                     <DayDetailContent
                       day={day}
-                      planReportId={planReport?.id ?? null}
                       units={units}
                       compact
                       onToggleWorkout={onToggleWorkout}
@@ -778,12 +811,24 @@ export function TrainingView({
               const dayNum = day.date.slice(8, 10).replace(/^0/, '');
               const hasRuns = day.runs.length > 0;
               const loggedMin = Math.round(day.loggedMovingSeconds / 60);
+              const isMissed =
+                day.isPast &&
+                Boolean(w) &&
+                w?.workoutType !== 'rest' &&
+                !w?.completed &&
+                !hasRuns;
               const barMinutes = hasRuns ? loggedMin : (w?.targetDurationMinutes ?? 0);
               const barPct =
                 barMinutes <= 0
                   ? 0
                   : Math.max(14, Math.min(100, Math.round((barMinutes / maxBarMinutes) * 100)));
-              const accentHex = style ? style.hex : hasRuns ? '#10B981' : '#E5E0D5';
+              const accentHex = isMissed
+                ? '#F43F5E'
+                : style
+                  ? style.hex
+                  : hasRuns
+                    ? '#10B981'
+                    : '#E5E0D5';
               const title = getDayPrimaryTitle(day);
               const isEmptyRest = !w && !hasRuns && day.races.length === 0;
 
@@ -791,6 +836,7 @@ export function TrainingView({
                 <button
                   key={day.date}
                   type="button"
+                  aria-pressed={active}
                   onClick={() => {
                     setSelectedDate(day.date);
                     setExpandedAccordionDate(day.date);
@@ -798,7 +844,9 @@ export function TrainingView({
                   className={`group flex min-h-[152px] flex-col justify-between rounded-2xl border p-3 text-left transition ${
                     active
                       ? 'border-slop-accent bg-white shadow-md ring-1 ring-slop-accent/30'
-                      : 'border-black/[0.05] bg-slop-canvas/60 hover:border-black/[0.12] hover:bg-white hover:shadow-xs'
+                      : isMissed
+                        ? 'border-rose-200/75 bg-rose-50/35 hover:border-rose-300 hover:bg-white hover:shadow-xs'
+                        : 'border-black/[0.05] bg-slop-canvas/60 hover:border-black/[0.12] hover:bg-white hover:shadow-xs'
                   }`}
                 >
                   <div>
@@ -877,9 +925,11 @@ export function TrainingView({
                       className={`mt-2 line-clamp-2 text-[12px] font-bold leading-snug ${
                         isEmptyRest
                           ? 'font-medium text-stone-400'
-                          : w && isWorkoutFullyComplete(w)
-                            ? 'text-[#1F1D1A] line-through opacity-55'
-                            : 'text-[#1F1D1A]'
+                          : isMissed
+                            ? 'text-stone-500'
+                            : w && isWorkoutFullyComplete(w)
+                              ? 'text-[#1F1D1A] line-through opacity-55'
+                              : 'text-[#1F1D1A]'
                       }`}
                     >
                       {title}
@@ -895,6 +945,7 @@ export function TrainingView({
                           style={{
                             width: `${barPct}%`,
                             backgroundColor: hasRuns ? '#10B981' : accentHex,
+                            opacity: isMissed ? 0.45 : 1,
                           }}
                         />
                       )}
@@ -909,6 +960,15 @@ export function TrainingView({
                           <span className="font-mono-num font-medium text-stone-500">
                             {loggedMin}m
                           </span>
+                        </>
+                      ) : isMissed ? (
+                        <>
+                          <span className="truncate font-semibold text-rose-600">Missed</span>
+                          {w && w.targetDurationMinutes > 0 && (
+                            <span className="font-mono-num shrink-0 font-semibold text-stone-400">
+                              {w.targetDurationMinutes}m
+                            </span>
+                          )}
                         </>
                       ) : style ? (
                         <>
@@ -934,7 +994,6 @@ export function TrainingView({
           {selectedDay && (
             <DayDetailPanel
               day={selectedDay}
-              planReportId={planReport?.id ?? null}
               units={units}
               canStepPrev={canStepPrevDay}
               canStepNext={canStepNextDay}

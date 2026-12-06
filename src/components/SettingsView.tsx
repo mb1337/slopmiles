@@ -6,6 +6,7 @@ import {
   Database,
   Dumbbell,
   ExternalLink,
+  History,
   LogOut,
   Plug,
   RefreshCw,
@@ -35,12 +36,14 @@ interface SettingsViewProps {
   settings: AppSettings;
   scheduler: SchedulerStatus | null;
   isGenerating: boolean;
+  isBackfillingRuns: boolean;
   authRequired: boolean;
   activeTab: SettingsTab;
   onTabChange: (next: SettingsTab) => void;
   onUpdated: (next: AppSettings) => void;
   onSaveSchedule: (schedule: ScheduleConfig) => Promise<void>;
   onRunNow: () => void;
+  onBackfillRuns: (days?: number) => Promise<void>;
   onLogout: () => Promise<void>;
 }
 
@@ -52,12 +55,14 @@ export function SettingsView({
   settings,
   scheduler,
   isGenerating,
+  isBackfillingRuns,
   authRequired,
   activeTab,
   onTabChange,
   onUpdated,
   onSaveSchedule,
   onRunNow,
+  onBackfillRuns,
   onLogout,
 }: SettingsViewProps) {
 
@@ -1154,6 +1159,20 @@ export function SettingsView({
                     <RefreshCw className={`h-3.5 w-3.5 ${testingStrava ? 'animate-spin' : ''}`} />
                     {testingStrava ? 'Testing...' : 'Test Connection'}
                   </button>
+
+                  {settings.stravaConnected && (
+                    <button
+                      type="button"
+                      onClick={() => void onBackfillRuns(90)}
+                      disabled={isBackfillingRuns}
+                      className="slop-btn inline-flex items-center gap-1.5 rounded-2xl bg-white px-3.5 py-2 text-xs font-bold text-[#1F1D1A] shadow-2xs disabled:opacity-60"
+                    >
+                      <History
+                        className={`h-3.5 w-3.5 ${isBackfillingRuns ? 'animate-spin' : ''}`}
+                      />
+                      {isBackfillingRuns ? 'Importing...' : 'Import 90d History'}
+                    </button>
+                  )}
                 </div>
 
                 {stravaTestResult && (

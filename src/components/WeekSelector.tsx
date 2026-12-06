@@ -35,27 +35,67 @@ export function WeekSelector({
   onSelectWeek,
 }: WeekSelectorProps) {
   const [open, setOpen] = useState(false);
+  const [highlightedIdx, setHighlightedIdx] = useState(0);
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const triggerRef = useRef<HTMLButtonElement | null>(null);
+  const optionRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const currentYear = String(new Date().getFullYear());
   const isOnDefaultWeek = selectedWeek.id === defaultWeekId;
 
   useEffect(() => {
     if (!open) return;
+    const selectedIdx = Math.max(
+      0,
+      weeks.findIndex((w) => w.id === selectedWeek.id)
+    );
+    setHighlightedIdx(selectedIdx);
+    const raf = window.requestAnimationFrame(() => {
+      optionRefs.current[selectedIdx]?.focus();
+    });
     const handlePointerDown = (e: MouseEvent) => {
       if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
         setOpen(false);
       }
     };
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setOpen(false);
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setOpen(false);
+        triggerRef.current?.focus();
+      }
     };
     document.addEventListener('mousedown', handlePointerDown);
     document.addEventListener('keydown', handleKeyDown);
     return () => {
+      window.cancelAnimationFrame(raf);
       document.removeEventListener('mousedown', handlePointerDown);
       document.removeEventListener('keydown', handleKeyDown);
     };
-  }, [open]);
+  }, [open, weeks, selectedWeek.id]);
+
+  const handleListboxKeyDown = (e: React.KeyboardEvent) => {
+    if (weeks.length === 0) return;
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      const next = (highlightedIdx + 1) % weeks.length;
+      setHighlightedIdx(next);
+      optionRefs.current[next]?.focus();
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      const next = (highlightedIdx - 1 + weeks.length) % weeks.length;
+      setHighlightedIdx(next);
+      optionRefs.current[next]?.focus();
+    } else if (e.key === 'Home') {
+      e.preventDefault();
+      setHighlightedIdx(0);
+      optionRefs.current[0]?.focus();
+    } else if (e.key === 'End') {
+      e.preventDefault();
+      const last = weeks.length - 1;
+      setHighlightedIdx(last);
+      optionRefs.current[last]?.focus();
+    }
+  };
 
   return (
     <div ref={containerRef} className="relative flex w-full items-center gap-2 xl:w-auto">
@@ -73,8 +113,15 @@ export function WeekSelector({
         </button>
 
         <button
+          ref={triggerRef}
           type="button"
           onClick={() => setOpen((prev) => !prev)}
+          onKeyDown={(e) => {
+            if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+              e.preventDefault();
+              setOpen(true);
+            }
+          }}
           aria-haspopup="listbox"
           aria-expanded={open}
           aria-label="Select training week"
@@ -124,9 +171,10 @@ export function WeekSelector({
         <div
           role="listbox"
           aria-label="Training weeks"
+          onKeyDown={handleListboxKeyDown}
           className="slop-msg-in absolute left-0 top-[calc(100%+6px)] z-40 max-h-80 w-full min-w-[280px] overflow-y-auto rounded-2xl border border-black/[0.08] bg-white p-1.5 shadow-xl sm:w-[320px]"
         >
-          {weeks.map((week) => {
+          {weeks.map((week, idx) => {
             const isSelected = week.id === selectedWeek.id;
             const hasRuns = week.stats.runsCount > 0;
             const metaText = hasRuns
@@ -138,14 +186,19 @@ export function WeekSelector({
             return (
               <button
                 key={week.id}
+                ref={(el) => {
+                  optionRefs.current[idx] = el;
+                }}
                 type="button"
                 role="option"
                 aria-selected={isSelected}
+                onMouseEnter={() => setHighlightedIdx(idx)}
                 onClick={() => {
                   onSelectWeek(week.id);
                   setOpen(false);
+                  triggerRef.current?.focus();
                 }}
-                className={`flex w-full items-center justify-between gap-3 rounded-xl px-3 py-2.5 text-left transition ${
+                className={`flex w-full items-center justify-between gap-3 rounded-xl px-3 py-2.5 text-left transition focus:outline-none focus:ring-2 focus:ring-slop-accent/35 ${
                   isSelected
                     ? 'bg-slop-soft-tint text-slop-accent'
                     : 'text-[#1F1D1A] hover:bg-slop-canvas/80'

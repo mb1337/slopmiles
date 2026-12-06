@@ -613,7 +613,7 @@ app.delete('/api/races/:id', (req, res) => {
 
 // Reports & Coaching Plans
 app.get('/api/reports', (_req, res) => {
-  res.json({ reports: listWeeklyReports(500) });
+  res.json({ reports: listWeeklyReports(104) });
 });
 
 app.get('/api/reports/:id', (req, res) => {

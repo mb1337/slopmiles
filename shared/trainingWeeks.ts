@@ -24,6 +24,7 @@ export interface TrainingDay {
   isPast: boolean;
   isFuture: boolean;
   workout: PlannedWorkout | null;
+  workoutReportId: string | null;
   runs: StravaRun[];
   races: RaceEvent[];
   loggedMovingSeconds: number;
@@ -125,10 +126,15 @@ export interface BuildTrainingWeeksOptions {
   reviewDayOfWeek: number;
   timezone?: string;
   dataSource?: DataSourceMode;
+  /**
+   * When true, `runs` comes from the reconciled `synced_runs` table and is treated as authoritative
+   * (preventing deleted Strava runs from being resurrected out of historical `report.runsSnapshot`).
+   */
+  runsAreAuthoritative?: boolean;
 }
 
 export function buildTrainingWeeks(options: BuildTrainingWeeksOptions): TrainingWeek[] {
-  const { todayIso, reviewDayOfWeek, timezone, dataSource } = options;
+  const { todayIso, reviewDayOfWeek, timezone, dataSource, runsAreAuthoritative = false } = options;
   const weekStartDow = getWeekStartDow(reviewDayOfWeek);
 
   const filteredReports = dataSource
@@ -140,17 +146,22 @@ export function buildTrainingWeeks(options: BuildTrainingWeeksOptions): Training
     (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
   );
 
-  // Merge explicit runs with any runs still only present in report snapshots for this source
-  const snapshotRuns: StravaRun[] = [];
-  for (const rep of sortedReports) {
-    for (const run of rep.runsSnapshot ?? []) {
-      snapshotRuns.push(run);
+  const explicitRuns = dataSource
+    ? options.runs.filter((r) => r.source === dataSource)
+    : options.runs;
+
+  let sourceRuns: StravaRun[];
+  if (runsAreAuthoritative) {
+    sourceRuns = mergeRunsById(explicitRuns, []);
+  } else {
+    const snapshotRuns: StravaRun[] = [];
+    for (const rep of sortedReports) {
+      for (const run of rep.runsSnapshot ?? []) {
+        snapshotRuns.push(run);
+      }
     }
+    sourceRuns = mergeRunsById(explicitRuns, snapshotRuns);
   }
-  const sourceRuns = mergeRunsById(
-    dataSource ? options.runs.filter((r) => r.source === dataSource) : options.runs,
-    snapshotRuns
-  );
 
   // Index runs by local calendar date
   const runsByDate = new Map<string, StravaRun[]>();
@@ -237,14 +248,24 @@ export function buildTrainingWeeks(options: BuildTrainingWeeksOptions): Training
     // Build 7 consecutive calendar days
     const days: TrainingDay[] = [];
     const weekRuns: StravaRun[] = [];
+    let daysFromPrimaryPlanReport = 0;
+    let totalPlannedDaysInWeek = 0;
     for (let i = 0; i < 7; i++) {
       const date = addDaysIso(startDate, i);
       const dayRuns = runsByDate.get(date) ?? [];
       weekRuns.push(...dayRuns);
-      const planWorkout =
-        planReport?.analysis.plan.find((w) => w.date === date) ??
-        workoutByDate.get(date)?.workout ??
-        null;
+      const primaryWorkout = planReport?.analysis.plan.find((w) => w.date === date) ?? null;
+      const fallbackEntry = primaryWorkout ? null : (workoutByDate.get(date) ?? null);
+      const planWorkout = primaryWorkout ?? fallbackEntry?.workout ?? null;
+      const workoutReportId = primaryWorkout
+        ? (planReport?.id ?? null)
+        : (fallbackEntry?.report.id ?? null);
+
+      if (planWorkout) {
+        totalPlannedDaysInWeek++;
+        if (primaryWorkout) daysFromPrimaryPlanReport++;
+      }
+
       const loggedMovingSeconds = dayRuns.reduce((sum, r) => sum + r.movingTimeSeconds, 0);
       const loggedDistanceMeters = dayRuns.reduce((sum, r) => sum + r.distanceMeters, 0);
 
@@ -255,6 +276,7 @@ export function buildTrainingWeeks(options: BuildTrainingWeeksOptions): Training
         isPast: date < todayIso,
         isFuture: date > todayIso,
         workout: planWorkout,
+        workoutReportId,
         runs: dayRuns,
         races: racesByDate.get(date) ?? [],
         loggedMovingSeconds,
@@ -298,6 +320,22 @@ export function buildTrainingWeeks(options: BuildTrainingWeeksOptions): Training
       : null;
     const avgSpeedMps = totalMovingSeconds > 0 ? (totalDistanceKm * 1000) / totalMovingSeconds : 0;
 
+    // Only use the report's full nextWeekTargetMinutes when the report's entire plan fits in this week;
+    // for partial boundary weeks, sum only the run workout targets actually present in this week.
+    const fullPlanFitsWeek =
+      Boolean(planReport) &&
+      daysFromPrimaryPlanReport === (planReport?.analysis.plan.length ?? 0) &&
+      totalPlannedDaysInWeek === daysFromPrimaryPlanReport;
+    const targetMinutes = fullPlanFitsWeek
+      ? getPlanTargetMinutes(planReport)
+      : days.reduce(
+          (acc, d) =>
+            d.workout && isRunWorkoutType(d.workout.workoutType)
+              ? acc + (d.workout.targetDurationMinutes || 0)
+              : acc,
+          0
+        );
+
     weeks.push({
       id: startDate,
       startDate,
@@ -317,7 +355,7 @@ export function buildTrainingWeeks(options: BuildTrainingWeeksOptions): Training
         totalElevationMeters,
         avgHeartrate,
         avgSpeedMps,
-        targetMinutes: getPlanTargetMinutes(planReport),
+        targetMinutes,
       },
     });
 
@@ -348,9 +386,11 @@ export function getDefaultDayDateForWeek(week: TrainingWeek, todayIso: string): 
   if (todayDay) return todayDay.date;
 
   if (week.isFutureWeek && week.planReport) {
-    const nextIncomplete = week.days.find(
-      (d) => d.workout && (!d.workout.completed || d.workout.workoutType !== 'rest')
+    const nextActiveIncomplete = week.days.find(
+      (d) => d.workout && !d.workout.completed && d.workout.workoutType !== 'rest'
     );
+    if (nextActiveIncomplete) return nextActiveIncomplete.date;
+    const nextIncomplete = week.days.find((d) => d.workout && !d.workout.completed);
     return nextIncomplete?.date ?? week.days[0].date;
   }
 
