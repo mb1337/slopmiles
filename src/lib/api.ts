@@ -15,6 +15,7 @@ import type {
   RunCorrection,
   ScheduleConfig,
   SchedulerStatus,
+  StravaRun,
   ThemeColorId,
   WeeklyReportRecord,
 } from '../../shared/types';
@@ -131,6 +132,30 @@ export const api = {
       }
     >(`/api/runs/live${force ? '?force=true' : ''}`),
 
+  getRuns: (params?: { source?: DataSourceMode; startDate?: string; endDate?: string }) => {
+    const qs = new URLSearchParams();
+    if (params?.source) qs.set('source', params.source);
+    if (params?.startDate) qs.set('startDate', params.startDate);
+    if (params?.endDate) qs.set('endDate', params.endDate);
+    const query = qs.toString();
+    return apiRequest<{ source: DataSourceMode; runs: StravaRun[]; totalCount: number }>(
+      `/api/runs${query ? `?${query}` : ''}`
+    );
+  },
+
+  backfillRuns: (days = 90) =>
+    apiRequest<{
+      ok: boolean;
+      source: DataSourceMode;
+      days: number;
+      fetchedCount: number;
+      runs: StravaRun[];
+      updatedReports: WeeklyReportRecord[];
+    }>('/api/runs/backfill', {
+      method: 'POST',
+      body: JSON.stringify({ days }),
+    }),
+
   getRunCorrections: () =>
     apiRequest<{ corrections: RunCorrection[] }>('/api/run-corrections'),
 
@@ -139,6 +164,7 @@ export const api = {
       ok: boolean;
       corrections: RunCorrection[];
       liveSync: LiveRunsSyncState | null;
+      runs?: StravaRun[];
       updatedReports?: WeeklyReportRecord[];
       autoAmendmentStarted?: boolean;
     }>(`/api/run-corrections/${encodeURIComponent(runId)}`, {

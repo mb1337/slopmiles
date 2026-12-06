@@ -6,9 +6,11 @@ import type {
   RaceEvent,
   ScheduleConfig,
   SchedulerStatus,
+  StravaRun,
   ThemeColorId,
   WeeklyReportRecord,
 } from '../shared/types';
+import { mergeRunsById } from '../shared/trainingWeeks';
 import { api, AuthRequiredError, setOnAuthRequired } from './lib/api';
 import {
   formatShortDate,
@@ -19,24 +21,23 @@ import {
 import { applyThemeColor, getThemePalette } from './lib/themes';
 import {
   CoachWhistleIcon,
-  HistoryMedalIcon,
   RacePennantIcon,
   SettingsDialIcon,
   TrackHomeIcon,
 } from './components/NavIcons';
 import { CoachChatView } from './components/CoachChatView';
-import { DashboardView } from './components/DashboardView';
-import { HistoryView } from './components/HistoryView';
 import { LoginView } from './components/LoginView';
 import { RacesView } from './components/RacesView';
 import { SettingsView, type SettingsTab } from './components/SettingsView';
+import { TrainingView } from './components/TrainingView';
 import { WeeklyReviewLoadingBanner } from './components/WeeklyReviewLoadingBanner';
 
-type TabKey = 'dashboard' | 'coach' | 'races' | 'reviews' | 'settings';
+type TabKey = 'training' | 'coach' | 'races' | 'settings';
 
 interface AppRoute {
   tab: TabKey;
   settingsTab: SettingsTab;
+  focusReview?: boolean;
 }
 
 function parseRouteFromPathname(pathname: string): AppRoute {
@@ -47,7 +48,9 @@ function parseRouteFromPathname(pathname: string): AppRoute {
     .filter(Boolean);
   const first = segments[0] ?? '';
 
-  if (first === 'reviews') return { tab: 'reviews', settingsTab: 'general' };
+  if (first === 'reviews') {
+    return { tab: 'training', settingsTab: 'general', focusReview: true };
+  }
   if (first === 'chat' || first === 'coach') return { tab: 'coach', settingsTab: 'general' };
   if (first === 'races') return { tab: 'races', settingsTab: 'general' };
   if (first === 'settings') {
@@ -60,13 +63,11 @@ function parseRouteFromPathname(pathname: string): AppRoute {
     }
     return { tab: 'settings', settingsTab: 'general' };
   }
-  return { tab: 'dashboard', settingsTab: 'general' };
+  return { tab: 'training', settingsTab: 'general' };
 }
 
 function routeToPathname(route: AppRoute): string {
   switch (route.tab) {
-    case 'reviews':
-      return '/reviews';
     case 'coach':
       return '/chat';
     case 'races':
@@ -75,7 +76,7 @@ function routeToPathname(route: AppRoute): string {
       if (route.settingsTab === 'auto_review') return '/settings/auto-review';
       if (route.settingsTab === 'connections') return '/settings/connections';
       return '/settings';
-    case 'dashboard':
+    case 'training':
     default:
       return '/';
   }
@@ -109,8 +110,7 @@ const NAV_ITEMS: ReadonlyArray<{
   label: string;
   renderIcon: (active: boolean) => React.ReactNode;
 }> = [
-  { id: 'dashboard', label: 'Home', renderIcon: (a) => <TrackHomeIcon active={a} /> },
-  { id: 'reviews', label: 'Reviews', renderIcon: (a) => <HistoryMedalIcon active={a} /> },
+  { id: 'training', label: 'Training', renderIcon: (a) => <TrackHomeIcon active={a} /> },
   { id: 'coach', label: 'Chat', renderIcon: (a) => <CoachWhistleIcon active={a} /> },
   { id: 'races', label: 'Races', renderIcon: (a) => <RacePennantIcon active={a} /> },
   { id: 'settings', label: 'Settings', renderIcon: (a) => <SettingsDialIcon active={a} /> },
@@ -122,6 +122,9 @@ export default function App() {
   );
   const tab = route.tab;
   const settingsTab = route.settingsTab;
+  const [focusReviewSignal, setFocusReviewSignal] = useState(() =>
+    parseRouteFromPathname(window.location.pathname).focusReview ? 1 : 0
+  );
   const [authState, setAuthState] = useState<'checking' | 'authenticated' | 'unauthenticated'>(
     'checking'
   );
@@ -129,11 +132,12 @@ export default function App() {
   const [authError, setAuthError] = useState<string | null>(null);
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [reports, setReports] = useState<WeeklyReportRecord[]>([]);
+  const [persistedRuns, setPersistedRuns] = useState<StravaRun[]>([]);
   const [races, setRaces] = useState<RaceEvent[]>([]);
-  const [activeReportId, setActiveReportId] = useState<string | null>(null);
   const [scheduler, setScheduler] = useState<SchedulerStatus | null>(null);
   const [liveSync, setLiveSync] = useState<LiveRunsSyncState | null>(null);
   const [isSyncingRuns, setIsSyncingRuns] = useState(false);
+  const [isBackfillingRuns, setIsBackfillingRuns] = useState(false);
   const [syncError, setSyncError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [isGenerating, setIsGenerating] = useState(false);
@@ -146,6 +150,15 @@ export default function App() {
     setInfoBanner("Previous week's run data changed — amending your review in the background...");
   }, []);
 
+  const refreshPersistedRuns = useCallback(async () => {
+    try {
+      const res = await api.getRuns();
+      setPersistedRuns(res.runs);
+    } catch (err) {
+      if (err instanceof AuthRequiredError) return;
+    }
+  }, []);
+
   const syncLiveRuns = useCallback(
     async (force = false) => {
       setIsSyncingRuns(true);
@@ -153,6 +166,12 @@ export default function App() {
       try {
         const state = await api.getLiveRuns(force);
         setLiveSync(state);
+        setPersistedRuns((prev) =>
+          mergeRunsById(
+            state.runs,
+            prev.filter((r) => r.source === state.source)
+          )
+        );
         if (state.updatedReports?.length) {
           const byId = new Map(state.updatedReports.map((r) => [r.id, r]));
           setReports((prev) => prev.map((r) => byId.get(r.id) ?? r));
@@ -173,18 +192,19 @@ export default function App() {
   const loadAll = useCallback(async () => {
     setLoading(true);
     try {
-      const [s, r, sched, racesRes] = await Promise.all([
+      const [s, r, sched, racesRes, runsRes] = await Promise.all([
         api.getSettings(),
         api.getReports(),
         api.getSchedulerStatus(),
         api.getRaces(),
+        api.getRuns(),
       ]);
       setSettings(s);
       applyThemeColor(s.themeColor);
       setReports(r.reports);
       setScheduler(sched);
       setRaces(racesRes.races);
-      setActiveReportId((prev) => prev ?? r.reports[0]?.id ?? null);
+      setPersistedRuns(runsRes.runs);
     } catch (err) {
       if (err instanceof AuthRequiredError) return;
       setErrorBanner(err instanceof Error ? err.message : String(err));
@@ -196,8 +216,8 @@ export default function App() {
   const clearAuthenticatedState = useCallback(() => {
     setSettings(null);
     setReports([]);
+    setPersistedRuns([]);
     setRaces([]);
-    setActiveReportId(null);
     setScheduler(null);
     setLiveSync(null);
     setErrorBanner(null);
@@ -283,9 +303,9 @@ export default function App() {
     return () => window.removeEventListener('popstate', handlePopState);
   }, []);
 
-  // Auto-pull latest Strava data when navigating to Dashboard if >15 min stale
+  // Auto-pull latest Strava data when navigating to Training if >15 min stale
   useEffect(() => {
-    if (authState === 'authenticated' && tab === 'dashboard' && !loading) {
+    if (authState === 'authenticated' && tab === 'training' && !loading) {
       void syncLiveRuns(false);
     }
   }, [authState, tab, loading, syncLiveRuns]);
@@ -324,16 +344,6 @@ export default function App() {
       window.clearInterval(interval);
     };
   }, [authState, isAutoAmending]);
-
-  const activeReport = useMemo(() => {
-    if (reports.length === 0) return null;
-    return reports.find((r) => r.id === activeReportId) ?? reports[0];
-  }, [reports, activeReportId]);
-
-  const isViewingLatest = useMemo(() => {
-    if (!activeReport || reports.length === 0) return true;
-    return activeReport.id === reports[0].id;
-  }, [activeReport, reports]);
 
   const todayIso = useMemo(
     () => getTodayIsoInTimezone(settings?.schedule.timezone),
@@ -395,10 +405,10 @@ export default function App() {
     try {
       const res = await api.generateReview({ allowDemoFallback: true });
       setReports((prev) => [res.report, ...prev.filter((r) => r.id !== res.report.id)]);
-      setActiveReportId(res.report.id);
       setScheduler(res.scheduler);
+      void refreshPersistedRuns();
       void syncLiveRuns(false);
-      navigate({ tab: 'dashboard', settingsTab: 'general' });
+      navigate({ tab: 'training', settingsTab: 'general' });
       const spanDays = getReportSpanDays(res.report.weekStartDate, res.report.weekEndDate);
       const isBaseline = settings && spanDays > (settings.schedule.lookbackDays ?? 7);
       const planLabel = isBaseline ? `Initial ${spanDays}-day baseline plan` : 'New weekly plan';
@@ -411,6 +421,27 @@ export default function App() {
       setErrorBanner(err instanceof Error ? err.message : String(err));
     } finally {
       setIsGenerating(false);
+    }
+  };
+
+  const handleBackfillRuns = async (days = 90) => {
+    setErrorBanner(null);
+    setIsBackfillingRuns(true);
+    try {
+      const res = await api.backfillRuns(days);
+      setPersistedRuns(res.runs);
+      if (res.updatedReports.length > 0) {
+        const byId = new Map(res.updatedReports.map((r) => [r.id, r]));
+        setReports((prev) => prev.map((r) => byId.get(r.id) ?? r));
+      }
+      setInfoBanner(
+        `Synced ${res.fetchedCount} ${res.fetchedCount === 1 ? 'run' : 'runs'} from the last ${res.days} days (${res.runs.length} total saved).`
+      );
+    } catch (err) {
+      if (err instanceof AuthRequiredError) return;
+      setErrorBanner(err instanceof Error ? err.message : String(err));
+    } finally {
+      setIsBackfillingRuns(false);
     }
   };
 
@@ -443,13 +474,7 @@ export default function App() {
   const handleDeleteReport = async (id: string) => {
     try {
       await api.deleteReport(id);
-      setReports((prev) => {
-        const next = prev.filter((r) => r.id !== id);
-        if (activeReportId === id) {
-          setActiveReportId(next[0]?.id ?? null);
-        }
-        return next;
-      });
+      setReports((prev) => prev.filter((r) => r.id !== id));
     } catch (err) {
       setErrorBanner(err instanceof Error ? err.message : String(err));
     }
@@ -469,6 +494,11 @@ export default function App() {
         setLiveSync(res.liveSync);
       } else {
         void syncLiveRuns(false);
+      }
+      if (res.runs) {
+        setPersistedRuns(res.runs);
+      } else {
+        void refreshPersistedRuns();
       }
       if (res.updatedReports?.length) {
         const byId = new Map(res.updatedReports.map((r) => [r.id, r]));
@@ -535,7 +565,7 @@ export default function App() {
             {/* Brand */}
             <button
               type="button"
-              onClick={() => switchTab('dashboard')}
+              onClick={() => switchTab('training')}
               className="flex items-center gap-3 px-2 text-left"
             >
               <SlopMascotLogo themeColor={settings?.themeColor} />
@@ -630,7 +660,7 @@ export default function App() {
         <header className="sticky top-0 z-30 flex h-[calc(54px+env(safe-area-inset-top))] shrink-0 items-center justify-between border-b border-black/[0.06] bg-white px-4 pt-[env(safe-area-inset-top)] lg:hidden">
           <button
             type="button"
-            onClick={() => switchTab('dashboard')}
+            onClick={() => switchTab('training')}
             className="flex items-center gap-2 text-left"
           >
             <SlopMascotLogo themeColor={settings?.themeColor} size="sm" />
@@ -702,21 +732,20 @@ export default function App() {
             </div>
           ) : (
             <>
-              {tab === 'dashboard' && (
-                <DashboardView
-                  report={activeReport}
+              {tab === 'training' && (
+                <TrainingView
+                  reports={reports}
+                  persistedRuns={persistedRuns}
                   settings={settings}
                   races={races}
                   liveSync={liveSync}
-                  isSyncingRuns={isSyncingRuns}
-                  syncError={syncError}
-                  isViewingLatest={isViewingLatest}
+                  isBackfillingRuns={isBackfillingRuns}
                   isGenerating={isGenerating}
-                  onSyncRunsNow={() => void syncLiveRuns(true)}
-                  onReturnToLatest={() => setActiveReportId(reports[0]?.id ?? null)}
+                  focusReviewSignal={focusReviewSignal}
+                  onBackfillRuns={handleBackfillRuns}
                   onOpenRaces={() => switchTab('races')}
-                  onOpenCoach={() => switchTab('coach')}
                   onGenerateReview={handleGenerateReview}
+                  onDeleteReport={handleDeleteReport}
                   onToggleWorkout={handleToggleWorkout}
                   onToggleStrength={handleToggleStrength}
                   onRevertRunCorrection={handleRevertRunCorrection}
@@ -725,11 +754,20 @@ export default function App() {
 
               {tab === 'coach' && (
                 <CoachChatView
-                  report={reports[0] ?? null}
+                  report={
+                    reports.find((r) => r.dataSource === settings.dataSource) ?? reports[0] ?? null
+                  }
                   races={races}
                   settings={settings}
                   isGenerating={isGenerating}
-                  onSettingsUpdated={(next) => setSettings(next)}
+                  onSettingsUpdated={(next) => {
+                    const sourceChanged = settings.dataSource !== next.dataSource;
+                    setSettings(next);
+                    if (sourceChanged) {
+                      setLiveSync(null);
+                      void refreshPersistedRuns();
+                    }
+                  }}
                   onReportUpdated={(updated) => {
                     setReports((prev) =>
                       prev.map((r) => (r.id === updated.id ? updated : r))
@@ -742,15 +780,16 @@ export default function App() {
                     } else {
                       void syncLiveRuns(false);
                     }
+                    void refreshPersistedRuns();
                   }}
                   onAutoAmendmentStarted={notifyAutoAmendmentStarted}
                   onToggleWorkout={handleToggleWorkout}
                   onToggleStrength={handleToggleStrength}
-                  onOpenDashboard={() => {
-                    if (reports[0]) setActiveReportId(reports[0].id);
-                    switchTab('dashboard');
+                  onOpenDashboard={() => switchTab('training')}
+                  onOpenReviews={() => {
+                    navigate({ tab: 'training', settingsTab: 'general' });
+                    setFocusReviewSignal((n) => n + 1);
                   }}
-                  onOpenReviews={() => switchTab('reviews')}
                   onOpenRaces={() => switchTab('races')}
                   onGenerateReview={handleGenerateReview}
                 />
@@ -758,14 +797,6 @@ export default function App() {
 
               {tab === 'races' && (
                 <RacesView races={races} onRacesChange={(next) => setRaces(next)} />
-              )}
-
-              {tab === 'reviews' && (
-                <HistoryView
-                  reports={reports}
-                  settings={settings}
-                  onDeleteReport={handleDeleteReport}
-                />
               )}
 
               {tab === 'settings' && (
@@ -776,7 +807,14 @@ export default function App() {
                   authRequired={authRequired}
                   activeTab={settingsTab}
                   onTabChange={switchSettingsTab}
-                  onUpdated={(next) => setSettings(next)}
+                  onUpdated={(next) => {
+                    const sourceChanged = settings.dataSource !== next.dataSource;
+                    setSettings(next);
+                    if (sourceChanged) {
+                      setLiveSync(null);
+                      void refreshPersistedRuns();
+                    }
+                  }}
                   onSaveSchedule={handleSaveSchedule}
                   onRunNow={handleGenerateReview}
                   onLogout={handleLogout}
@@ -792,7 +830,7 @@ export default function App() {
           aria-label="Mobile navigation"
           className="fixed inset-x-0 bottom-0 z-30 border-t border-black/[0.08] bg-white px-1.5 pb-[env(safe-area-inset-bottom)] after:pointer-events-none after:absolute after:inset-x-0 after:top-full after:h-24 after:bg-white lg:hidden"
         >
-          <div className="grid h-[58px] grid-cols-5 items-center">
+          <div className="grid h-[58px] grid-cols-4 items-center">
             {NAV_ITEMS.map((item) => {
               const active = tab === item.id;
               return (

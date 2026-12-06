@@ -222,27 +222,35 @@ export async function fetchStravaRunsViaApi(
   const accessToken = await getValidStravaAccessToken();
   const afterEpoch = Math.floor((Date.now() - lookbackDays * 86400_000) / 1000);
 
-  const url = new URL(`${STRAVA_API_BASE}/athlete/activities`);
-  url.searchParams.set('after', String(afterEpoch));
-  url.searchParams.set('per_page', '200');
+  const activities: RawStravaActivity[] = [];
+  const maxPages = lookbackDays > 30 ? 5 : 2;
+  for (let page = 1; page <= maxPages; page++) {
+    const url = new URL(`${STRAVA_API_BASE}/athlete/activities`);
+    url.searchParams.set('after', String(afterEpoch));
+    url.searchParams.set('per_page', '200');
+    url.searchParams.set('page', String(page));
 
-  const res = await fetch(url.toString(), {
-    headers: {
-      Authorization: `Bearer ${accessToken}`,
-    },
-  });
+    const res = await fetch(url.toString(), {
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+      },
+    });
 
-  if (!res.ok) {
-    const errText = await res.text();
-    if (res.status === 401 && errText.includes('activity:read')) {
-      throw new Error(
-        'Strava token lacks activity:read_all permission (the default refresh token on strava.com/settings/api only has "read" scope). Use the Authorize with Strava link to grant activity:read_all.'
-      );
+    if (!res.ok) {
+      const errText = await res.text();
+      if (res.status === 401 && errText.includes('activity:read')) {
+        throw new Error(
+          'Strava token lacks activity:read_all permission (the default refresh token on strava.com/settings/api only has "read" scope). Use the Authorize with Strava link to grant activity:read_all.'
+        );
+      }
+      throw new Error(`Strava API error (${res.status}): ${errText}`);
     }
-    throw new Error(`Strava API error (${res.status}): ${errText}`);
+
+    const batch = (await res.json()) as RawStravaActivity[];
+    activities.push(...batch);
+    if (batch.length < 200) break;
   }
 
-  const activities = (await res.json()) as RawStravaActivity[];
   const runs = activities
     .filter((a) => isRunningSportType(a.sport_type || a.type))
     .sort(

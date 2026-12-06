@@ -24,9 +24,11 @@ import {
   listCoachMemories,
   listRaces,
   listRunCorrections,
+  listSyncedRuns,
   listWeeklyReports,
   saveLiveRunsCache,
   saveWeeklyReport,
+  upsertSyncedRuns,
 } from '../db.js';
 import { checkWorkspaceCoachAvailability } from './aiProvider.js';
 import type { ReviewAmendmentContext } from './coachWorkspace.js';
@@ -74,16 +76,21 @@ export function syncMatchedRunsToReports(options?: {
   const dataSource = options?.dataSource ?? getDataSource();
   let runs = options?.runs;
   if (!runs) {
-    const live = getLiveRunsWithCorrections();
-    if (!live || live.source !== dataSource) return [];
-    runs = live.runs;
+    const persisted = listSyncedRuns({ source: dataSource, applyCorrections: true });
+    if (persisted.length > 0) {
+      runs = persisted;
+    } else {
+      const live = getLiveRunsWithCorrections();
+      if (!live || live.source !== dataSource) return [];
+      runs = live.runs;
+    }
   }
   // Intentional: when no runs are in the sync window, skip matching so older matched
   // runs outside the lookback window (indistinguishable from deleted runs) are preserved.
   if (runs.length === 0) return [];
 
   const timezone = options?.timezone ?? getScheduleConfig().timezone;
-  const reports = listWeeklyReports(options?.reportLimit ?? 5, dataSource);
+  const reports = listWeeklyReports(options?.reportLimit ?? 20, dataSource);
   const updatedReports: WeeklyReportRecord[] = [];
 
   for (const report of reports) {
@@ -141,6 +148,7 @@ export async function syncLiveRuns(options?: {
   }
 
   const rawRuns = (await fetchRunsForSource(source, lookbackDays)).map(stripRunCorrection);
+  upsertSyncedRuns(rawRuns, { timezone: schedule.timezone, sourceOverride: source });
   const freshRaw: LiveRunsSyncState = {
     source,
     lookbackDays,
@@ -159,6 +167,42 @@ export async function syncLiveRuns(options?: {
     ...freshRaw,
     runs: correctedRuns,
     ...(updatedReports.length > 0 ? { updatedReports } : {}),
+  };
+}
+
+export async function backfillRunHistory(options?: {
+  days?: number;
+  source?: DataSourceMode;
+}): Promise<{
+  source: DataSourceMode;
+  days: number;
+  fetchedCount: number;
+  runs: StravaRun[];
+  updatedReports: WeeklyReportRecord[];
+}> {
+  const source = options?.source ?? getDataSource();
+  const schedule = getScheduleConfig();
+  const days = Math.max(7, Math.min(365, Math.round(options?.days ?? 90)));
+  const rawRuns =
+    source === 'strava_api'
+      ? (await fetchStravaRunsViaApi(days, 10)).map(stripRunCorrection)
+      : getDemoRuns(days).map(stripRunCorrection);
+
+  upsertSyncedRuns(rawRuns, { timezone: schedule.timezone, sourceOverride: source });
+  const allRuns = listSyncedRuns({ source, applyCorrections: true });
+  const updatedReports = syncMatchedRunsToReports({
+    dataSource: source,
+    runs: allRuns,
+    timezone: schedule.timezone,
+    reportLimit: 100,
+  });
+
+  return {
+    source,
+    days,
+    fetchedCount: rawRuns.length,
+    runs: allRuns,
+    updatedReports,
   };
 }
 
@@ -384,8 +428,10 @@ function updateLiveRunsCacheFromFetch(
   rawRuns: StravaRun[],
   fetchLookbackDays: number,
   standardLookbackDays: number,
-  now: Date
+  now: Date,
+  timezone?: string
 ): void {
+  upsertSyncedRuns(rawRuns, { timezone, sourceOverride: dataSource });
   if (fetchLookbackDays >= standardLookbackDays) {
     const cutoffMs = now.getTime() - standardLookbackDays * 86400_000;
     const liveCacheRuns =
@@ -476,7 +522,8 @@ export async function amendWeeklyReviewReport(options: {
       rawRecentRuns,
       fetchLookbackDays,
       standardLookbackDays,
-      now
+      now,
+      schedule.timezone
     );
 
     const runCorrections = listRunCorrections();
@@ -715,7 +762,14 @@ export async function runWeeklyReviewJob(options?: {
       options?.lookbackDaysOverride ?? (isInitialReview ? initialLookbackDays : standardLookbackDays);
 
     const rawRuns = (await fetchRuns(dataSource, lookbackDays)).map(stripRunCorrection);
-    updateLiveRunsCacheFromFetch(dataSource, rawRuns, lookbackDays, standardLookbackDays, now);
+    updateLiveRunsCacheFromFetch(
+      dataSource,
+      rawRuns,
+      lookbackDays,
+      standardLookbackDays,
+      now,
+      schedule.timezone
+    );
 
     const runCorrections = listRunCorrections();
     const runs = applyRunCorrections(rawRuns, runCorrections);

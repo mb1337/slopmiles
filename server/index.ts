@@ -37,6 +37,7 @@ import {
   listCoachMemories,
   listRaces,
   listRunCorrections,
+  listSyncedRuns,
   listWeeklyReports,
   purgeExpiredAuthRecords,
   revokeOtherAuthSessions,
@@ -86,6 +87,7 @@ import {
   testStravaConnection,
 } from './services/strava.js';
 import {
+  backfillRunHistory,
   getLiveRunsWithCorrections,
   syncLiveRuns,
   syncMatchedRunsToReports,
@@ -466,6 +468,48 @@ app.get('/api/runs/live', async (req, res) => {
   }
 });
 
+// Persisted run history (all synced runs across past weeks)
+app.get('/api/runs', (req, res) => {
+  const sourceParam =
+    req.query.source === 'demo' || req.query.source === 'strava_api'
+      ? (req.query.source as DataSourceMode)
+      : getDataSource();
+  const startDate =
+    typeof req.query.startDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(req.query.startDate)
+      ? req.query.startDate
+      : undefined;
+  const endDate =
+    typeof req.query.endDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(req.query.endDate)
+      ? req.query.endDate
+      : undefined;
+  const limitParam = req.query.limit ? Number(req.query.limit) : undefined;
+  const limit =
+    typeof limitParam === 'number' && Number.isFinite(limitParam) && limitParam > 0
+      ? Math.min(2000, Math.floor(limitParam))
+      : undefined;
+
+  const runs = listSyncedRuns({
+    source: sourceParam,
+    startDate,
+    endDate,
+    limit,
+    applyCorrections: true,
+  });
+  res.json({ source: sourceParam, runs, totalCount: runs.length });
+});
+
+// Backfill older synced runs from Strava (or demo) into persistent history
+app.post('/api/runs/backfill', async (req, res) => {
+  try {
+    const rawDays = Number(req.body?.days ?? 90);
+    const days = Number.isFinite(rawDays) ? Math.max(7, Math.min(365, Math.round(rawDays))) : 90;
+    const result = await backfillRunHistory({ days });
+    res.json({ ok: true, ...result });
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : String(err) });
+  }
+});
+
 // Synced Run Corrections (non-destructive overlays keeping original Strava data)
 app.get('/api/run-corrections', (_req, res) => {
   res.json({ corrections: listRunCorrections() });
@@ -478,14 +522,17 @@ app.delete('/api/run-corrections/:runId', (req, res) => {
     return;
   }
   const liveSync = getLiveRunsWithCorrections();
-  const updatedReports = liveSync
-    ? syncMatchedRunsToReports({ dataSource: liveSync.source, runs: liveSync.runs })
-    : [];
+  const persistedRuns = listSyncedRuns({ applyCorrections: true });
+  const updatedReports = syncMatchedRunsToReports({
+    dataSource: liveSync?.source ?? getDataSource(),
+    runs: persistedRuns.length > 0 ? persistedRuns : liveSync?.runs,
+  });
   const autoAmend = maybeTriggerAutoAmendmentForPreviousWeek();
   res.json({
     ok: true,
     corrections: listRunCorrections(),
     liveSync,
+    runs: persistedRuns,
     ...(updatedReports.length > 0 ? { updatedReports } : {}),
     ...(autoAmend.triggered ? { autoAmendmentStarted: true } : {}),
   });
@@ -566,7 +613,7 @@ app.delete('/api/races/:id', (req, res) => {
 
 // Reports & Coaching Plans
 app.get('/api/reports', (_req, res) => {
-  res.json({ reports: listWeeklyReports(30) });
+  res.json({ reports: listWeeklyReports(500) });
 });
 
 app.get('/api/reports/:id', (req, res) => {

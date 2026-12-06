@@ -59,6 +59,7 @@ import {
   listCoachMemories,
   listRaces,
   listRunCorrections,
+  listSyncedRuns,
   listWeeklyReports,
   saveCoachMemory,
   saveRace,
@@ -695,7 +696,22 @@ export async function runCoachChatTurn(options: {
 
   const activeReport =
     (options.reportId ? getWeeklyReportById(options.reportId) : null) ?? allReports[0] ?? null;
-  const liveRuns = cachedLive?.runs ?? activeReport?.runsSnapshot ?? [];
+  const persistedRuns = listSyncedRuns({ applyCorrections: false });
+  const liveRunsById = new Map<string, StravaRun>();
+  for (const run of cachedLive?.runs ?? []) {
+    liveRunsById.set(run.id, run);
+  }
+  for (const run of persistedRuns) {
+    if (!liveRunsById.has(run.id)) {
+      liveRunsById.set(run.id, run);
+    }
+  }
+  const liveRuns =
+    liveRunsById.size > 0
+      ? Array.from(liveRunsById.values()).sort(
+          (a, b) => new Date(b.startDate).getTime() - new Date(a.startDate).getTime()
+        )
+      : (activeReport?.runsSnapshot ?? []);
 
   const remainingWorkouts: PlannedWorkout[] = activeReport
     ? activeReport.analysis.plan.filter((w) => !w.completed && w.date >= todayIso)

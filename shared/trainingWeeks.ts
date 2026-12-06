@@ -1,0 +1,365 @@
+import type {
+  DataSourceMode,
+  PlannedWorkout,
+  RaceEvent,
+  StravaRun,
+  WeeklyReportRecord,
+} from './types.js';
+import { getRunLocalDateIso, isRunWorkoutType } from './workoutUtils.js';
+
+const DAY_NAMES = [
+  'Sunday',
+  'Monday',
+  'Tuesday',
+  'Wednesday',
+  'Thursday',
+  'Friday',
+  'Saturday',
+] as const;
+
+export interface TrainingDay {
+  date: string; // YYYY-MM-DD
+  dayOfWeek: string; // Monday..Sunday
+  isToday: boolean;
+  isPast: boolean;
+  isFuture: boolean;
+  workout: PlannedWorkout | null;
+  runs: StravaRun[];
+  races: RaceEvent[];
+  loggedMovingSeconds: number;
+  loggedDistanceMeters: number;
+}
+
+export interface TrainingWeekStats {
+  runsCount: number;
+  totalDistanceKm: number;
+  totalMovingSeconds: number;
+  totalElevationMeters: number;
+  avgHeartrate: number | null;
+  avgSpeedMps: number;
+  targetMinutes: number;
+}
+
+export interface TrainingWeek {
+  id: string; // startDate (YYYY-MM-DD)
+  startDate: string;
+  endDate: string;
+  isCurrentWeek: boolean;
+  isPastWeek: boolean;
+  isFutureWeek: boolean;
+  days: TrainingDay[];
+  runs: StravaRun[];
+  planReport: WeeklyReportRecord | null;
+  reviewReport: WeeklyReportRecord | null;
+  reviewRelationship: 'week_review' | 'baseline_overlap' | null;
+  stats: TrainingWeekStats;
+}
+
+export function addDaysIso(dateIso: string, deltaDays: number): string {
+  const dt = new Date(`${dateIso}T12:00:00Z`);
+  dt.setUTCDate(dt.getUTCDate() + deltaDays);
+  return dt.toISOString().slice(0, 10);
+}
+
+export function diffDaysIso(laterIso: string, earlierIso: string): number {
+  const a = new Date(`${laterIso}T12:00:00Z`).getTime();
+  const b = new Date(`${earlierIso}T12:00:00Z`).getTime();
+  return Math.round((a - b) / 86400_000);
+}
+
+export function getDayOfWeekName(dateIso: string): string {
+  const dt = new Date(`${dateIso}T12:00:00Z`);
+  return DAY_NAMES[dt.getUTCDay()] ?? 'Monday';
+}
+
+/**
+ * Given a review day of week (0 = Sunday .. 6 = Saturday), the training week starts
+ * the day after the review (e.g. Sunday review -> Monday start).
+ */
+export function getWeekStartDow(reviewDayOfWeek: number): number {
+  const normalized = ((Math.floor(reviewDayOfWeek) % 7) + 7) % 7;
+  return (normalized + 1) % 7;
+}
+
+export function getWeekStartForDate(dateIso: string, weekStartDow: number): string {
+  const dt = new Date(`${dateIso}T12:00:00Z`);
+  const dow = dt.getUTCDay();
+  const offset = (dow - weekStartDow + 7) % 7;
+  dt.setUTCDate(dt.getUTCDate() - offset);
+  return dt.toISOString().slice(0, 10);
+}
+
+export function getPlanTargetMinutes(report: WeeklyReportRecord | null): number {
+  if (!report) return 0;
+  if (
+    typeof report.analysis.nextWeekTargetMinutes === 'number' &&
+    report.analysis.nextWeekTargetMinutes > 0
+  ) {
+    return report.analysis.nextWeekTargetMinutes;
+  }
+  return report.analysis.plan
+    .filter((w) => isRunWorkoutType(w.workoutType))
+    .reduce((acc, w) => acc + (w.targetDurationMinutes || 0), 0);
+}
+
+export function mergeRunsById(primary: StravaRun[], secondary: StravaRun[]): StravaRun[] {
+  const byId = new Map<string, StravaRun>();
+  for (const run of primary) {
+    byId.set(run.id, run);
+  }
+  for (const run of secondary) {
+    if (!byId.has(run.id)) {
+      byId.set(run.id, run);
+    }
+  }
+  return Array.from(byId.values()).sort(
+    (a, b) => new Date(b.startDate).getTime() - new Date(a.startDate).getTime()
+  );
+}
+
+export interface BuildTrainingWeeksOptions {
+  reports: WeeklyReportRecord[];
+  runs: StravaRun[];
+  races?: RaceEvent[];
+  todayIso: string;
+  reviewDayOfWeek: number;
+  timezone?: string;
+  dataSource?: DataSourceMode;
+}
+
+export function buildTrainingWeeks(options: BuildTrainingWeeksOptions): TrainingWeek[] {
+  const { todayIso, reviewDayOfWeek, timezone, dataSource } = options;
+  const weekStartDow = getWeekStartDow(reviewDayOfWeek);
+
+  const filteredReports = dataSource
+    ? options.reports.filter((r) => r.dataSource === dataSource)
+    : options.reports;
+
+  // Sort newest first by createdAt
+  const sortedReports = [...filteredReports].sort(
+    (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+  );
+
+  // Merge explicit runs with any runs still only present in report snapshots for this source
+  const snapshotRuns: StravaRun[] = [];
+  for (const rep of sortedReports) {
+    for (const run of rep.runsSnapshot ?? []) {
+      snapshotRuns.push(run);
+    }
+  }
+  const sourceRuns = mergeRunsById(
+    dataSource ? options.runs.filter((r) => r.source === dataSource) : options.runs,
+    snapshotRuns
+  );
+
+  // Index runs by local calendar date
+  const runsByDate = new Map<string, StravaRun[]>();
+  let earliestDate = todayIso;
+  let latestDate = todayIso;
+
+  const trackDate = (iso?: string) => {
+    if (!iso || !/^\d{4}-\d{2}-\d{2}$/.test(iso)) return;
+    if (iso < earliestDate) earliestDate = iso;
+    if (iso > latestDate) latestDate = iso;
+  };
+
+  for (const run of sourceRuns) {
+    const localDate =
+      getRunLocalDateIso(run.startDate, timezone, run.startDateLocal) ||
+      run.startDate.slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(localDate)) continue;
+    trackDate(localDate);
+    const list = runsByDate.get(localDate);
+    if (list) {
+      list.push(run);
+    } else {
+      runsByDate.set(localDate, [run]);
+    }
+  }
+
+  for (const rep of sortedReports) {
+    trackDate(rep.weekStartDate);
+    trackDate(rep.weekEndDate);
+    trackDate(rep.planStartDate);
+    trackDate(rep.planEndDate);
+  }
+
+  // Index races by date
+  const racesByDate = new Map<string, RaceEvent[]>();
+  for (const race of options.races ?? []) {
+    const list = racesByDate.get(race.date);
+    if (list) {
+      list.push(race);
+    } else {
+      racesByDate.set(race.date, [race]);
+    }
+  }
+
+  // Index workouts by date (newest report wins for a given date)
+  const workoutByDate = new Map<string, { workout: PlannedWorkout; report: WeeklyReportRecord }>();
+  for (const rep of sortedReports) {
+    for (const workout of rep.analysis.plan ?? []) {
+      if (!workoutByDate.has(workout.date)) {
+        workoutByDate.set(workout.date, { workout, report: rep });
+      }
+    }
+  }
+
+  const firstWeekStart = getWeekStartForDate(earliestDate, weekStartDow);
+  const lastWeekStart = getWeekStartForDate(latestDate, weekStartDow);
+
+  const weeks: TrainingWeek[] = [];
+  // Build newest week first
+  let cursor = lastWeekStart;
+  let guard = 0;
+  while (cursor >= firstWeekStart && guard < 260) {
+    guard++;
+    const startDate = cursor;
+    const endDate = addDaysIso(startDate, 6);
+
+    // Find planReport covering this week (prefer exact planStartDate match, else max overlap)
+    let planReport: WeeklyReportRecord | null =
+      sortedReports.find((r) => r.planStartDate === startDate) ?? null;
+
+    if (!planReport) {
+      let bestOverlap = 0;
+      for (const rep of sortedReports) {
+        const overlap = (rep.analysis.plan ?? []).filter(
+          (w) => w.date >= startDate && w.date <= endDate
+        ).length;
+        if (overlap > bestOverlap) {
+          bestOverlap = overlap;
+          planReport = rep;
+        }
+      }
+    }
+
+    // Build 7 consecutive calendar days
+    const days: TrainingDay[] = [];
+    const weekRuns: StravaRun[] = [];
+    for (let i = 0; i < 7; i++) {
+      const date = addDaysIso(startDate, i);
+      const dayRuns = runsByDate.get(date) ?? [];
+      weekRuns.push(...dayRuns);
+      const planWorkout =
+        planReport?.analysis.plan.find((w) => w.date === date) ??
+        workoutByDate.get(date)?.workout ??
+        null;
+      const loggedMovingSeconds = dayRuns.reduce((sum, r) => sum + r.movingTimeSeconds, 0);
+      const loggedDistanceMeters = dayRuns.reduce((sum, r) => sum + r.distanceMeters, 0);
+
+      days.push({
+        date,
+        dayOfWeek: getDayOfWeekName(date),
+        isToday: date === todayIso,
+        isPast: date < todayIso,
+        isFuture: date > todayIso,
+        workout: planWorkout,
+        runs: dayRuns,
+        races: racesByDate.get(date) ?? [],
+        loggedMovingSeconds,
+        loggedDistanceMeters,
+      });
+    }
+
+    weekRuns.sort((a, b) => new Date(b.startDate).getTime() - new Date(a.startDate).getTime());
+
+    // Resolve Coach Review ONLY if a report's reviewed window (weekStartDate..weekEndDate) covers this week.
+    // Upcoming plan weeks do not have a review until they are reviewed.
+    const postWeekReview =
+      sortedReports.find((r) => r.weekEndDate >= startDate && r.weekEndDate <= endDate) ?? null;
+    const baselineOverlapReview = !postWeekReview
+      ? (sortedReports.find((r) => r.weekStartDate <= endDate && r.weekEndDate >= startDate) ??
+        null)
+      : null;
+
+    let reviewReport: WeeklyReportRecord | null = null;
+    let reviewRelationship: TrainingWeek['reviewRelationship'] = null;
+
+    if (postWeekReview) {
+      reviewReport = postWeekReview;
+      reviewRelationship = 'week_review';
+    } else if (baselineOverlapReview) {
+      reviewReport = baselineOverlapReview;
+      reviewRelationship = 'baseline_overlap';
+    }
+
+    const totalDistanceKm =
+      Math.round(weekRuns.reduce((acc, r) => acc + r.distanceMeters / 1000, 0) * 100) / 100;
+    const totalMovingSeconds = weekRuns.reduce((acc, r) => acc + r.movingTimeSeconds, 0);
+    const totalElevationMeters = Math.round(
+      weekRuns.reduce((acc, r) => acc + r.totalElevationGainMeters, 0)
+    );
+    const hrRuns = weekRuns.filter((r) => typeof r.averageHeartrate === 'number');
+    const avgHeartrate = hrRuns.length
+      ? Math.round(
+          (hrRuns.reduce((acc, r) => acc + (r.averageHeartrate ?? 0), 0) / hrRuns.length) * 10
+        ) / 10
+      : null;
+    const avgSpeedMps = totalMovingSeconds > 0 ? (totalDistanceKm * 1000) / totalMovingSeconds : 0;
+
+    weeks.push({
+      id: startDate,
+      startDate,
+      endDate,
+      isCurrentWeek: startDate <= todayIso && endDate >= todayIso,
+      isPastWeek: endDate < todayIso,
+      isFutureWeek: startDate > todayIso,
+      days,
+      runs: weekRuns,
+      planReport,
+      reviewReport,
+      reviewRelationship,
+      stats: {
+        runsCount: weekRuns.length,
+        totalDistanceKm,
+        totalMovingSeconds,
+        totalElevationMeters,
+        avgHeartrate,
+        avgSpeedMps,
+        targetMinutes: getPlanTargetMinutes(planReport),
+      },
+    });
+
+    cursor = addDaysIso(cursor, -7);
+  }
+
+  return weeks;
+}
+
+export function getDefaultTrainingWeekId(weeks: TrainingWeek[], todayIso: string): string | null {
+  if (weeks.length === 0) return null;
+  const current = weeks.find((w) => w.isCurrentWeek);
+  if (current?.planReport) return current.id;
+
+  // If an upcoming plan week already exists (e.g. generated on Saturday/Sunday for Monday),
+  // prefer that active upcoming plan week so the athlete immediately sees their next plan.
+  const upcomingWithPlan = [...weeks]
+    .filter((w) => w.startDate > todayIso && Boolean(w.planReport))
+    .sort((a, b) => a.startDate.localeCompare(b.startDate))[0];
+  if (upcomingWithPlan) return upcomingWithPlan.id;
+
+  if (current) return current.id;
+  return weeks[0].id;
+}
+
+export function getDefaultDayDateForWeek(week: TrainingWeek, todayIso: string): string {
+  const todayDay = week.days.find((d) => d.date === todayIso);
+  if (todayDay) return todayDay.date;
+
+  if (week.isFutureWeek && week.planReport) {
+    const nextIncomplete = week.days.find(
+      (d) => d.workout && (!d.workout.completed || d.workout.workoutType !== 'rest')
+    );
+    return nextIncomplete?.date ?? week.days[0].date;
+  }
+
+  // For past weeks, highlight the latest day with a logged run so the drill-down shows rich data right away
+  for (let i = week.days.length - 1; i >= 0; i--) {
+    if (week.days[i].runs.length > 0) {
+      return week.days[i].date;
+    }
+  }
+  const firstPlanned = week.days.find((d) => d.workout && d.workout.workoutType !== 'rest');
+  return firstPlanned?.date ?? week.days[0].date;
+}

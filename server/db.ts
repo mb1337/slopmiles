@@ -21,11 +21,13 @@ import type {
   RunCorrectionOriginal,
   ScheduleConfig,
   SchedulerLogEntry,
+  StravaRun,
   ThemeColorId,
   WeeklyReportRecord,
   WeeklyReviewAnalysis,
 } from '../shared/types.js';
-import { normalizeStrengthAddon } from '../shared/workoutUtils.js';
+import { applyRunCorrections, stripRunCorrection } from '../shared/runCorrections.js';
+import { getRunLocalDateIso, normalizeStrengthAddon } from '../shared/workoutUtils.js';
 import { isAgyCliInstalled, resolveAgyCliPath } from './services/agyCli.js';
 
 const DATA_DIR = path.resolve(process.env.DATA_DIR || path.join(process.cwd(), 'data'));
@@ -150,7 +152,21 @@ db.exec(`
     updated_at TEXT NOT NULL
   );
 
+  CREATE TABLE IF NOT EXISTS synced_runs (
+    id TEXT NOT NULL,
+    source TEXT NOT NULL,
+    start_date TEXT NOT NULL,
+    start_date_local TEXT,
+    local_date TEXT NOT NULL,
+    run_json TEXT NOT NULL,
+    first_synced_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (id, source)
+  );
+
   CREATE INDEX IF NOT EXISTS idx_auth_sessions_expires ON auth_sessions (expires_at);
+  CREATE INDEX IF NOT EXISTS idx_synced_runs_source_start ON synced_runs (source, start_date DESC);
+  CREATE INDEX IF NOT EXISTS idx_synced_runs_source_local ON synced_runs (source, local_date DESC);
 `);
 
 // Migrate existing coach_chat_sessions & coach_chat_messages tables cleanly
@@ -394,6 +410,206 @@ export function saveLiveRunsCache(cache: LiveRunsSyncState | null): void {
   setKv('live_runs_cache', cache);
 }
 
+interface SyncedRunRow {
+  id: string;
+  source: DataSourceMode;
+  start_date: string;
+  start_date_local: string | null;
+  local_date: string;
+  run_json: string;
+  first_synced_at: string;
+  updated_at: string;
+}
+
+function mergePersistedRunDetails(existing: StravaRun | null, incoming: StravaRun): StravaRun {
+  const cleanIncoming = stripRunCorrection(incoming);
+  if (!existing) return cleanIncoming;
+  const cleanExisting = stripRunCorrection(existing);
+  return {
+    ...cleanExisting,
+    ...cleanIncoming,
+    startDateLocal: cleanIncoming.startDateLocal ?? cleanExisting.startDateLocal,
+    maxSpeedMps:
+      cleanIncoming.maxSpeedMps !== undefined
+        ? cleanIncoming.maxSpeedMps
+        : cleanExisting.maxSpeedMps,
+    averageCadence:
+      cleanIncoming.averageCadence !== undefined
+        ? cleanIncoming.averageCadence
+        : cleanExisting.averageCadence,
+    sufferScore:
+      cleanIncoming.sufferScore !== undefined
+        ? cleanIncoming.sufferScore
+        : cleanExisting.sufferScore,
+    description:
+      cleanIncoming.description !== undefined
+        ? cleanIncoming.description
+        : cleanExisting.description,
+    perceivedExertion:
+      cleanIncoming.perceivedExertion !== undefined
+        ? cleanIncoming.perceivedExertion
+        : cleanExisting.perceivedExertion,
+    splits: cleanIncoming.splits?.length ? cleanIncoming.splits : cleanExisting.splits,
+  };
+}
+
+export function upsertSyncedRuns(
+  runs: StravaRun[],
+  options?: { timezone?: string; sourceOverride?: DataSourceMode }
+): number {
+  if (!runs || runs.length === 0) return 0;
+  const timezone = options?.timezone ?? getScheduleConfig().timezone;
+  const nowIso = new Date().toISOString();
+
+  const selectStmt = db.prepare(
+    'SELECT run_json FROM synced_runs WHERE id = ? AND source = ?'
+  );
+  const upsertStmt = db.prepare(
+    `INSERT INTO synced_runs (
+      id, source, start_date, start_date_local, local_date, run_json, first_synced_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(id, source) DO UPDATE SET
+      start_date = excluded.start_date,
+      start_date_local = excluded.start_date_local,
+      local_date = excluded.local_date,
+      run_json = excluded.run_json,
+      updated_at = excluded.updated_at`
+  );
+
+  let upserted = 0;
+  for (const run of runs) {
+    if (!run || !run.id) continue;
+    const source: DataSourceMode = options?.sourceOverride ?? run.source ?? 'strava_api';
+    const existingRow = selectStmt.get(run.id, source) as { run_json: string } | undefined;
+    let existingRun: StravaRun | null = null;
+    if (existingRow) {
+      try {
+        existingRun = JSON.parse(existingRow.run_json) as StravaRun;
+      } catch {
+        existingRun = null;
+      }
+    }
+    const merged: StravaRun = {
+      ...mergePersistedRunDetails(existingRun, run),
+      source,
+    };
+    const localDate =
+      getRunLocalDateIso(merged.startDate, timezone, merged.startDateLocal) ||
+      merged.startDate.slice(0, 10);
+
+    upsertStmt.run(
+      merged.id,
+      source,
+      merged.startDate,
+      merged.startDateLocal ?? null,
+      localDate,
+      JSON.stringify(merged),
+      nowIso,
+      nowIso
+    );
+    upserted++;
+  }
+  return upserted;
+}
+
+export function listSyncedRuns(options?: {
+  source?: DataSourceMode;
+  startDate?: string;
+  endDate?: string;
+  limit?: number;
+  applyCorrections?: boolean;
+}): StravaRun[] {
+  const source = options?.source ?? getDataSource();
+  const clauses: string[] = ['source = ?'];
+  const params: Array<string | number> = [source];
+
+  if (options?.startDate) {
+    clauses.push('local_date >= ?');
+    params.push(options.startDate);
+  }
+  if (options?.endDate) {
+    clauses.push('local_date <= ?');
+    params.push(options.endDate);
+  }
+
+  let sql = `SELECT * FROM synced_runs WHERE ${clauses.join(' AND ')} ORDER BY start_date DESC`;
+  if (typeof options?.limit === 'number' && options.limit > 0) {
+    sql += ' LIMIT ?';
+    params.push(Math.floor(options.limit));
+  }
+
+  const rows = db.prepare(sql).all(...params) as unknown as SyncedRunRow[];
+  const runs: StravaRun[] = [];
+  for (const row of rows) {
+    try {
+      runs.push(JSON.parse(row.run_json) as StravaRun);
+    } catch {
+      // skip malformed row
+    }
+  }
+
+  if (options?.applyCorrections === false) {
+    return runs;
+  }
+  return applyRunCorrections(runs, listRunCorrections());
+}
+
+export function getSyncedRunById(
+  id: string,
+  source?: DataSourceMode,
+  shouldApplyCorrections = true
+): StravaRun | null {
+  const targetSource = source ?? getDataSource();
+  const row = db
+    .prepare('SELECT * FROM synced_runs WHERE id = ? AND source = ?')
+    .get(id, targetSource) as unknown as SyncedRunRow | undefined;
+  if (!row) return null;
+  try {
+    const parsed = JSON.parse(row.run_json) as StravaRun;
+    if (!shouldApplyCorrections) return parsed;
+    return applyRunCorrections([parsed], listRunCorrections())[0] ?? parsed;
+  } catch {
+    return null;
+  }
+}
+
+export function countSyncedRuns(source?: DataSourceMode): number {
+  const targetSource = source ?? getDataSource();
+  const row = db
+    .prepare('SELECT COUNT(*) AS cnt FROM synced_runs WHERE source = ?')
+    .get(targetSource) as { cnt: number } | undefined;
+  return Number(row?.cnt) || 0;
+}
+
+function backfillSyncedRunsFromExistingData(): void {
+  if (getKv<boolean>('synced_runs_backfilled_v1')) return;
+  const timezone = getScheduleConfig().timezone;
+
+  const reportRows = db
+    .prepare('SELECT data_source, runs_snapshot_json FROM weekly_reports ORDER BY created_at ASC')
+    .all() as unknown as Array<{ data_source: DataSourceMode; runs_snapshot_json: string }>;
+
+  for (const row of reportRows) {
+    try {
+      const snapshot = JSON.parse(row.runs_snapshot_json) as StravaRun[];
+      if (Array.isArray(snapshot) && snapshot.length > 0) {
+        upsertSyncedRuns(snapshot, { timezone, sourceOverride: row.data_source });
+      }
+    } catch {
+      // ignore malformed snapshot
+    }
+  }
+
+  const cached = getLiveRunsCache();
+  if (cached?.runs?.length) {
+    upsertSyncedRuns(cached.runs, { timezone, sourceOverride: cached.source });
+  }
+
+  setKv('synced_runs_backfilled_v1', true);
+}
+
+backfillSyncedRunsFromExistingData();
+
 export function getDataSource(): DataSourceMode {
   const stored = getKv<string>('data_source');
   if (stored === 'demo' || stored === 'strava_api') return stored;
@@ -576,6 +792,9 @@ export function saveWeeklyReport(report: WeeklyReportRecord): void {
     JSON.stringify(report.runsSnapshot),
     JSON.stringify(report.analysis)
   );
+  if (report.runsSnapshot?.length) {
+    upsertSyncedRuns(report.runsSnapshot, { sourceOverride: report.dataSource });
+  }
 }
 
 export function listWeeklyReports(
