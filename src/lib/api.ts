@@ -11,6 +11,7 @@ import type {
   CoachMemory,
   CoachMemoryCategory,
   DataSourceMode,
+  DeleteAllDataResponse,
   LiveRunsSyncState,
   RaceEvent,
   RunCorrection,
@@ -341,6 +342,11 @@ export const api = {
 
   deleteCoachMemory: (id: string) =>
     apiRequest<{ ok: boolean; memories: CoachMemory[] }>(`/api/coach/memories/${id}`, {
+      method: 'DELETE',
+    }),
+
+  deleteAllData: () =>
+    apiRequest<DeleteAllDataResponse>('/api/data', {
       method: 'DELETE',
     }),
 };

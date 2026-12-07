@@ -15,6 +15,7 @@ import type {
   CoachMemory,
   CoachMemoryCategory,
   DataSourceMode,
+  DeletedDataCounts,
   GeneratorMode,
   LiveRunsSyncState,
   PlannedWorkout,
@@ -1888,4 +1889,45 @@ export function revokeOtherAuthSessions(currentSessionId: string): number {
 export function revokeAllAuthSessions(): number {
   const res = db.prepare('DELETE FROM auth_sessions').run();
   return Number(res.changes) || 0;
+}
+
+/**
+ * Permanently deletes all user training data (synced runs & corrections, weekly plans & reviews,
+ * assessments & scheduled assessments, coach notes/memories, chat sessions & messages, races,
+ * live runs cache, and scheduler run logs) while preserving connections, settings, and auth sessions.
+ */
+export function deleteAllUserData(): DeletedDataCounts {
+  return withTransaction(() => {
+    const syncedRuns = Number(db.prepare('DELETE FROM synced_runs').run().changes) || 0;
+    const runCorrections = Number(db.prepare('DELETE FROM run_corrections').run().changes) || 0;
+    const weeklyReports = Number(db.prepare('DELETE FROM weekly_reports').run().changes) || 0;
+    const assessments = Number(db.prepare('DELETE FROM assessments').run().changes) || 0;
+    const coachMemories = Number(db.prepare('DELETE FROM coach_memories').run().changes) || 0;
+    const chatMessages = Number(db.prepare('DELETE FROM coach_chat_messages').run().changes) || 0;
+    const chatSessions = Number(db.prepare('DELETE FROM coach_chat_sessions').run().changes) || 0;
+    const races = Number(db.prepare('DELETE FROM races').run().changes) || 0;
+    const schedulerLogs = Number(db.prepare('DELETE FROM scheduler_logs').run().changes) || 0;
+
+    db.prepare('DELETE FROM kv_store WHERE key IN (?, ?)').run(
+      'live_runs_cache',
+      'coach_context_updated_at'
+    );
+    const scheduledAssessments =
+      Number(
+        db.prepare("DELETE FROM kv_store WHERE key LIKE 'scheduled_assessment:%'").run().changes
+      ) || 0;
+
+    return {
+      syncedRuns,
+      runCorrections,
+      weeklyReports,
+      assessments,
+      coachMemories,
+      chatSessions,
+      chatMessages,
+      races,
+      schedulerLogs,
+      scheduledAssessments,
+    };
+  });
 }

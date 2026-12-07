@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   Check,
   CheckCircle2,
   Copy,
@@ -31,7 +32,7 @@ import type {
   ThemeColorId,
   ThemeMode,
 } from '../../shared/types';
-import { api } from '../lib/api';
+import { api, AuthRequiredError } from '../lib/api';
 import { copyTextToClipboard } from '../lib/browser';
 import { DAYS_OF_WEEK, formatDistanceFromMeters, formatShortDate } from '../lib/format';
 import {
@@ -59,6 +60,7 @@ interface SettingsViewProps {
   onSaveSchedule: (schedule: ScheduleConfig) => Promise<void>;
   onRunNow: () => void;
   onBackfillRuns: (days?: number) => Promise<void>;
+  onDeleteAllData: () => Promise<void>;
   onLogout: () => Promise<void>;
 }
 
@@ -78,6 +80,7 @@ export function SettingsView({
   onSaveSchedule,
   onRunNow,
   onBackfillRuns,
+  onDeleteAllData,
   onLogout,
 }: SettingsViewProps) {
 
@@ -95,6 +98,11 @@ export function SettingsView({
   const stravaClientIdInputId = useId();
   const stravaSecretInputId = useId();
   const stravaRefreshInputId = useId();
+  const deleteDataTitleId = useId();
+  const deleteDataDescId = useId();
+
+  const deleteDataDialogRef = useRef<HTMLDialogElement | null>(null);
+  const cancelDeleteDataBtnRef = useRef<HTMLButtonElement | null>(null);
 
   const [aiProvider, setAiProvider] = useState<AiProviderMode>(settings.aiProvider);
   const [agyCliPath, setAgyCliPath] = useState(settings.agyCliPath);
@@ -118,6 +126,7 @@ export function SettingsView({
   const [loadingSessions, setLoadingSessions] = useState(false);
   const [revokingSessionId, setRevokingSessionId] = useState<string | null>(null);
   const [revokingOthers, setRevokingOthers] = useState(false);
+  const [deletingAllData, setDeletingAllData] = useState(false);
   const [stravaTestResult, setStravaTestResult] = useState<{
     ok: boolean;
     athleteName?: string;
@@ -534,6 +543,77 @@ export function SettingsView({
     setDataSource(res.settings.dataSource);
     setStravaTestResult(null);
     showToast('ok', 'Cleared Strava token.');
+  };
+
+  useEffect(() => {
+    cancelDeleteDataBtnRef.current?.setAttribute('autofocus', '');
+  }, []);
+
+  useEffect(() => {
+    const dialog = deleteDataDialogRef.current;
+    if (!dialog || 'closedBy' in HTMLDialogElement.prototype) return;
+
+    const isOutside = (e: PointerEvent) => {
+      const rect = dialog.getBoundingClientRect();
+      return (
+        e.clientX < rect.left ||
+        e.clientX > rect.right ||
+        e.clientY < rect.top ||
+        e.clientY > rect.bottom
+      );
+    };
+
+    let pressedOutside = false;
+    const handlePointerDown = (e: PointerEvent) => {
+      if (!dialog.open) return;
+      pressedOutside = isOutside(e);
+    };
+    const handlePointerUp = (e: PointerEvent) => {
+      if (dialog.open && pressedOutside && isOutside(e)) {
+        dialog.close();
+      }
+      pressedOutside = false;
+    };
+
+    dialog.addEventListener('pointerdown', handlePointerDown);
+    dialog.addEventListener('pointerup', handlePointerUp);
+    return () => {
+      dialog.removeEventListener('pointerdown', handlePointerDown);
+      dialog.removeEventListener('pointerup', handlePointerUp);
+    };
+  }, []);
+
+  const openDeleteDataDialog = () => {
+    if (deletingAllData || isGenerating) return;
+    const dialog = deleteDataDialogRef.current;
+    if (dialog && !dialog.open) {
+      dialog.returnValue = '';
+      dialog.showModal();
+    }
+  };
+
+  const handleDeleteAllData = async () => {
+    setDeletingAllData(true);
+    try {
+      await onDeleteAllData();
+    } catch (err) {
+      if (err instanceof AuthRequiredError) return;
+      showToast('err', err instanceof Error ? err.message : String(err));
+    } finally {
+      if (isMountedRef.current) {
+        setDeletingAllData(false);
+      }
+    }
+  };
+
+  const handleDeleteDataDialogClose = () => {
+    const dialog = deleteDataDialogRef.current;
+    if (!dialog) return;
+    const choice = dialog.returnValue;
+    dialog.returnValue = '';
+    if (choice === 'delete') {
+      void handleDeleteAllData();
+    }
   };
 
   const units = athlete.units;
@@ -1087,6 +1167,42 @@ export function SettingsView({
               </div>
             </section>
           )}
+
+          {/* Reset Training Data */}
+          <section className="slop-surface rounded-3xl border border-rose-200/70 p-5 dark:border-rose-500/20 sm:p-6">
+            <div className="flex flex-wrap items-start justify-between gap-4">
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center gap-2">
+                  <AlertTriangle
+                    aria-hidden="true"
+                    className="h-5 w-5 shrink-0 text-rose-600 dark:text-rose-400"
+                  />
+                  <h2 className="font-display text-lg font-bold text-slop-ink">
+                    Delete All Data
+                  </h2>
+                </div>
+                <p className="mt-1.5 text-xs leading-relaxed text-stone-600 dark:text-stone-400 sm:text-sm">
+                  Permanently remove all synced runs, training plans, weekly reviews, assessments,
+                  coach notes, chat history, and races. Your Strava &amp; AI connections, training
+                  profile, theme, and schedule settings will stay intact.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={openDeleteDataDialog}
+                disabled={deletingAllData || isGenerating}
+                title={
+                  isGenerating
+                    ? 'Wait for the active review or assessment to finish before deleting data'
+                    : undefined
+                }
+                className="slop-btn inline-flex shrink-0 items-center gap-1.5 rounded-2xl bg-rose-600 px-4 py-2 text-xs font-bold text-white shadow-2xs transition hover:bg-rose-700 disabled:opacity-50"
+              >
+                <Trash2 aria-hidden="true" className="h-3.5 w-3.5" />
+                {deletingAllData ? 'Deleting...' : 'Delete All Data...'}
+              </button>
+            </div>
+          </section>
         </div>
       )}
 
@@ -1465,6 +1581,58 @@ export function SettingsView({
           </section>
         </div>
       )}
+
+      <dialog
+        ref={deleteDataDialogRef}
+        aria-labelledby={deleteDataTitleId}
+        aria-describedby={deleteDataDescId}
+        onClose={handleDeleteDataDialogClose}
+        className="slop-confirm-dialog overflow-y-auto"
+        {...({ closedby: 'any' } as Record<string, unknown>)}
+      >
+        <form method="dialog" className="p-5 sm:p-6">
+          <h1 id={deleteDataTitleId} className="font-display text-lg font-bold text-slop-ink">
+            Delete all data?
+          </h1>
+          <div
+            id={deleteDataDescId}
+            className="mt-2.5 space-y-2.5 text-sm leading-relaxed text-stone-600 dark:text-stone-300"
+          >
+            <p>
+              This permanently removes your training data and can&apos;t be undone:
+            </p>
+            <ul className="list-disc space-y-1 pl-5 text-xs text-stone-700 dark:text-stone-300 sm:text-sm">
+              <li>Synced runs &amp; run corrections</li>
+              <li>Training plans &amp; weekly reviews</li>
+              <li>Assessments &amp; scheduled assessments</li>
+              <li>Coach notes &amp; chat history</li>
+              <li>Races &amp; review logs</li>
+            </ul>
+            <p className="rounded-2xl bg-slop-canvas px-3.5 py-2.5 text-xs text-stone-600 dark:text-stone-300">
+              <strong className="font-semibold text-slop-ink">Kept:</strong> Strava &amp; AI
+              connections, signed-in devices, theme, training profile, and auto-review schedule
+              settings.
+            </p>
+          </div>
+          <div className="mt-5 flex items-center justify-end gap-2">
+            <button
+              ref={cancelDeleteDataBtnRef}
+              type="submit"
+              value="cancel"
+              className="slop-btn rounded-2xl bg-slop-canvas px-4 py-2 text-xs font-bold text-stone-700 hover:bg-black/[0.06] dark:text-stone-300 dark:hover:bg-white/[0.08]"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              value="delete"
+              className="slop-btn rounded-2xl bg-rose-600 px-4 py-2 text-xs font-bold text-white shadow-2xs hover:bg-rose-700"
+            >
+              Delete All Data
+            </button>
+          </div>
+        </form>
+      </dialog>
     </div>
   );
 }

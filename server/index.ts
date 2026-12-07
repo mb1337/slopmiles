@@ -18,6 +18,7 @@ import {
   closeDb,
   consumeAuthLoginCode,
   createCoachChatSession,
+  deleteAllUserData,
   deleteAssessment,
   deleteAuthSessionById,
   deleteAuthSessionByToken,
@@ -103,6 +104,7 @@ import {
   getSchedulerStatus,
   maybeTriggerAutoAmendmentForPreviousWeek,
   refreshWeeklyScheduler,
+  resetSchedulerRunState,
   runManualOrWebhookReview,
   stopWeeklyScheduler,
 } from './services/scheduler.js';
@@ -1026,6 +1028,25 @@ app.delete('/api/coach/memories/:id', (req, res) => {
 // Scheduler status
 app.get('/api/scheduler/status', (_req, res) => {
   res.json(getSchedulerStatus());
+});
+
+// Permanently delete all user training data while preserving connections, settings, and auth
+app.delete('/api/data', (_req, res) => {
+  if (getSchedulerStatus().isRunningNow) {
+    res.status(409).json({
+      error:
+        'Cannot delete data while a review or assessment is in progress. Please wait for it to finish.',
+    });
+    return;
+  }
+  const deleted = deleteAllUserData();
+  resetSchedulerRunState();
+  console.log('[data] Deleted all user training data (connections and settings preserved):', deleted);
+  res.json({
+    ok: true,
+    deleted,
+    scheduler: getSchedulerStatus(),
+  });
 });
 
 // Serve built frontend in production

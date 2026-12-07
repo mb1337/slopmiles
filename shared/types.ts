@@ -508,3 +508,22 @@ export interface CoachChatMessage {
   reportId?: string;
   actions?: CoachChatActions;
 }
+
+export interface DeletedDataCounts {
+  syncedRuns: number;
+  runCorrections: number;
+  weeklyReports: number;
+  assessments: number;
+  coachMemories: number;
+  chatSessions: number;
+  chatMessages: number;
+  races: number;
+  schedulerLogs: number;
+  scheduledAssessments: number;
+}
+
+export interface DeleteAllDataResponse {
+  ok: boolean;
+  deleted: DeletedDataCounts;
+  scheduler: SchedulerStatus;
+}

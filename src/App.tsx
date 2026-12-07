@@ -758,6 +758,22 @@ export default function App() {
     setScheduler(res.scheduler);
   };
 
+  const handleDeleteAllData = useCallback(async () => {
+    setErrorBanner(null);
+    const res = await api.deleteAllData();
+    setReports([]);
+    setAssessments([]);
+    setScheduledAssessment(null);
+    setSelectedAssessmentId(null);
+    setPersistedRuns([]);
+    setRaces([]);
+    setLiveSync(null);
+    setSyncError(null);
+    setIsAutoAmending(false);
+    setScheduler(res.scheduler);
+    setInfoBanner('All training data deleted. Your connections and settings were kept.');
+  }, []);
+
   const handleRevertRunCorrection = async (runId: string) => {
     setErrorBanner(null);
     try {
@@ -1236,6 +1252,7 @@ export default function App() {
                   onSaveSchedule={handleSaveSchedule}
                   onRunNow={handleGenerateReview}
                   onBackfillRuns={handleBackfillRuns}
+                  onDeleteAllData={handleDeleteAllData}
                   onLogout={handleLogout}
                 />
               )}

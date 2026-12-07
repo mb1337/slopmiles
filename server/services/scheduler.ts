@@ -219,6 +219,12 @@ export function stopWeeklyScheduler(): void {
   }
 }
 
+export function resetSchedulerRunState(): void {
+  lastCompletedJob = null;
+  pendingAutoAmend = null;
+  lastAutoAmendFingerprintByReportId.clear();
+}
+
 export function getSchedulerStatus(): SchedulerStatus {
   const cfg = getScheduleConfig();
   return {
