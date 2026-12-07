@@ -397,9 +397,9 @@ export function TrainingView({
   // True empty state: no plans and no synced runs yet
   if (!selectedWeek || (sourceReports.length === 0 && combinedRuns.length === 0)) {
     return (
-      <div className="slop-surface mx-auto max-w-xl rounded-3xl p-8 text-center sm:p-12">
+      <div className="mx-auto max-w-xl py-14 text-center sm:py-20">
         <div
-          className="mx-auto mb-5 h-20 w-20 overflow-hidden rounded-3xl shadow-sm sm:h-24 sm:w-24"
+          className="mx-auto mb-5 h-20 w-20 overflow-hidden rounded-2xl sm:h-24 sm:w-24"
           style={{ backgroundColor: theme.highlight }}
         >
           <MascotImage
@@ -420,7 +420,7 @@ export function TrainingView({
             type="button"
             onClick={onGenerateReview}
             disabled={isGenerating}
-            className="slop-btn bg-slop-accent inline-flex items-center gap-2 rounded-2xl px-5 py-3 text-sm font-bold text-white shadow-sm disabled:opacity-60"
+            className="slop-btn bg-slop-accent inline-flex items-center gap-2 rounded-xl px-5 py-2.5 text-sm font-bold text-white disabled:opacity-60"
           >
             <RefreshCw className={`h-4 w-4 ${isGenerating ? 'animate-spin' : ''}`} />
             {isGenerating ? 'Generating...' : 'Run Initial Assessment & First Plan'}
@@ -430,7 +430,7 @@ export function TrainingView({
               type="button"
               onClick={() => void onBackfillRuns(90)}
               disabled={isBackfillingRuns}
-              className="slop-btn inline-flex items-center gap-2 rounded-2xl bg-slop-surface px-4 py-3 text-sm font-bold text-slop-ink shadow-2xs ring-1 ring-black/[0.06] disabled:opacity-60 dark:ring-white/[0.1]"
+              className="slop-btn inline-flex items-center gap-2 rounded-xl border border-black/[0.1] bg-slop-ground px-4 py-2.5 text-sm font-bold text-slop-ink hover:bg-slop-panel disabled:opacity-60 dark:border-white/[0.12]"
             >
               <History className={`h-4 w-4 ${isBackfillingRuns ? 'animate-spin' : ''}`} />
               {isBackfillingRuns ? 'Importing...' : 'Import 90d History'}
@@ -454,10 +454,10 @@ export function TrainingView({
         : 0;
 
   return (
-    <div className="space-y-5 sm:space-y-6">
+    <div className="space-y-7 sm:space-y-8">
       <h1 className="sr-only">Training</h1>
-      {/* ==================== TOP BAR: PROFESSIONAL WEEK SELECTOR + WEEKLY VOLUME BANNER ==================== */}
-      <div className="flex flex-col gap-3 xl:flex-row xl:items-center xl:gap-5">
+      {/* ==================== TOP HEADER BAND: WEEK SELECTOR + WEEKLY VOLUME & STATS ==================== */}
+      <div className="flex flex-col gap-4 border-b border-black/[0.08] pb-5 dark:border-white/[0.08] xl:flex-row xl:items-center xl:gap-8">
         <div className="flex shrink-0 flex-col gap-2">
           <WeekSelector
             weeks={weeks}
@@ -475,32 +475,33 @@ export function TrainingView({
               <button
                 type="button"
                 onClick={onOpenRaces}
-                className="slop-btn inline-flex items-center gap-1.5 rounded-2xl bg-slop-soft-tint px-3 py-1 text-xs font-bold text-slop-accent"
+                className="inline-flex items-center gap-1.5 text-xs font-bold text-slop-accent hover:underline"
               >
-                <span className="max-w-[160px] truncate">{nextRace.name}</span>
-                <span className="font-mono-num rounded-full bg-slop-surface px-1.5 py-0.5 text-[10px] text-slop-ink">
-                  {nextRaceDays === 0 ? 'Today' : `${nextRaceDays}d`}
+                <Flag aria-hidden="true" className="h-3 w-3 shrink-0" />
+                <span className="max-w-[180px] truncate">{nextRace.name}</span>
+                <span className="font-mono-num text-[11px] text-stone-600 dark:text-stone-400">
+                  · {nextRaceDays === 0 ? 'Today' : `${nextRaceDays}d`}
                 </span>
               </button>
             </div>
           )}
         </div>
 
-        {/* Inline Weekly Volume & Stats Banner */}
-        <section className="slop-surface min-w-0 flex-1 rounded-3xl px-4 py-3.5 sm:px-5">
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:gap-5">
+        {/* Open Weekly Volume & Stats Strip (No Card Shell) */}
+        <section className="min-w-0 flex-1">
+          <div className="flex flex-col gap-3.5 sm:flex-row sm:items-center sm:gap-6">
             {/* Volume Progress */}
             <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-baseline justify-between gap-x-2.5 gap-y-0.5">
                 <div className="flex flex-wrap items-baseline gap-1.5">
-                  <span className="text-[0.6875rem] font-bold uppercase tracking-wider text-stone-600 dark:text-stone-400">
+                  <span className="text-[0.6875rem] font-bold uppercase tracking-wider text-stone-500 dark:text-stone-400">
                     {selectedWeek.isCurrentWeek ? 'This week' : 'Volume'}
                   </span>
                   <span className="font-mono-num text-xl font-bold text-slop-ink sm:text-2xl">
                     {loggedMinutes}{' '}
-                    <span className="text-xs font-semibold text-stone-600 dark:text-stone-400">min</span>
+                    <span className="text-xs font-semibold text-stone-500 dark:text-stone-400">min</span>
                   </span>
-                  <span className="text-[0.6875rem] font-medium text-stone-600 dark:text-stone-400">
+                  <span className="text-[0.6875rem] font-medium text-stone-500 dark:text-stone-400">
                     ({formatMinutes(loggedMinutes)})
                   </span>
                 </div>
@@ -510,7 +511,7 @@ export function TrainingView({
                     {targetPct}% of {targetMinutes}m
                   </span>
                 ) : (
-                  <span className="text-[0.6875rem] font-medium text-stone-600 dark:text-stone-400">No plan target</span>
+                  <span className="text-[0.6875rem] font-medium text-stone-500 dark:text-stone-400">No plan target</span>
                 )}
               </div>
 
@@ -527,36 +528,36 @@ export function TrainingView({
             </div>
 
             {/* 3-Column Stat Strip */}
-            <div className="grid shrink-0 grid-cols-3 gap-3 border-t border-black/[0.06] pt-2.5 text-xs dark:border-white/[0.08] sm:gap-5 sm:border-l sm:border-t-0 sm:pl-5 sm:pt-0">
+            <div className="grid shrink-0 grid-cols-3 gap-4 border-t border-black/[0.07] pt-3 text-xs dark:border-white/[0.08] sm:gap-6 sm:border-l sm:border-t-0 sm:pl-6 sm:pt-0">
               <div className="min-w-0">
-                <div className="text-[0.6875rem] font-medium text-stone-600 dark:text-stone-400">Distance</div>
+                <div className="text-[0.6875rem] font-medium text-stone-500 dark:text-stone-400">Distance</div>
                 <div className="font-mono-num mt-0.5 truncate text-xs font-bold text-slop-ink sm:text-sm">
                   {formatDistance(selectedWeek.stats.totalDistanceKm, units)}
                 </div>
-                <div className="text-[0.6875rem] text-stone-600 dark:text-stone-400">
+                <div className="text-[0.6875rem] text-stone-500 dark:text-stone-400">
                   {selectedWeek.stats.runsCount}{' '}
                   {selectedWeek.stats.runsCount === 1 ? 'run' : 'runs'}
                 </div>
               </div>
               <div className="min-w-0">
-                <div className="text-[0.6875rem] font-medium text-stone-600 dark:text-stone-400">Avg Pace</div>
+                <div className="text-[0.6875rem] font-medium text-stone-500 dark:text-stone-400">Avg Pace</div>
                 <div className="font-mono-num mt-0.5 truncate text-xs font-bold text-slop-ink sm:text-sm">
                   {formatPace(selectedWeek.stats.avgSpeedMps, units)}
                 </div>
-                <div className="text-[0.6875rem] text-stone-600 dark:text-stone-400">
+                <div className="text-[0.6875rem] text-stone-500 dark:text-stone-400">
                   {selectedWeek.isFutureWeek && selectedWeek.stats.runsCount === 0
                     ? 'upcoming'
                     : 'logged'}
                 </div>
               </div>
               <div className="min-w-0">
-                <div className="text-[0.6875rem] font-medium text-stone-600 dark:text-stone-400">Avg HR</div>
+                <div className="text-[0.6875rem] font-medium text-stone-500 dark:text-stone-400">Avg HR</div>
                 <div className="font-mono-num mt-0.5 truncate text-xs font-bold text-slop-ink sm:text-sm">
                   {selectedWeek.stats.avgHeartrate
                     ? `${Math.round(selectedWeek.stats.avgHeartrate)} bpm`
                     : '—'}
                 </div>
-                <div className="truncate text-[0.6875rem] text-stone-600 dark:text-stone-400">
+                <div className="truncate text-[0.6875rem] text-stone-500 dark:text-stone-400">
                   +{formatElevation(selectedWeek.stats.totalElevationMeters, units)}
                 </div>
               </div>
@@ -567,7 +568,7 @@ export function TrainingView({
 
       {/* Preview Mode Banner */}
       {planReport?.generatorMode === 'demo_fallback' && (
-        <div className="slop-surface flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-slop-highlight-soft px-4 py-3 text-xs text-slop-ink sm:text-sm">
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-300/60 border-l-3 border-l-slop-accent bg-slop-highlight-soft/75 px-4 py-2.5 text-xs text-slop-ink dark:border-amber-500/25 sm:text-sm">
           <div className="flex min-w-0 items-center gap-2">
             <Sparkles className="h-4 w-4 shrink-0 text-slop-accent" />
             <span className="min-w-0 break-words">
@@ -587,23 +588,21 @@ export function TrainingView({
         </div>
       )}
 
-      {/* ==================== 7-DAY WEEK VIEW (MOBILE ACCORDIONS + DESKTOP PLANNER GRID) ==================== */}
-      <section
-        id="week-schedule-section"
-        className="slop-surface scroll-mt-20 rounded-3xl p-4 sm:p-6"
-      >
-        {/* Compact Header Strip */}
+      {/* ==================== 7-DAY WEEK VIEW (UNIFIED PLANNER SHEET + OPEN DAY DETAIL) ==================== */}
+      <section id="week-schedule-section" className="scroll-mt-20">
+        {/* Compact Toolbar Strip */}
         <div className="flex flex-wrap items-center justify-between gap-2.5">
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2.5 text-xs">
             {planReport ? (
               <>
-                <span className="font-mono-num rounded-full bg-black/[0.05] px-2.5 py-1 text-[11px] font-bold text-stone-700 dark:bg-white/[0.08] dark:text-stone-300">
-                  {completedCount}/{plannedDays.length} days
+                <span className="font-mono-num font-bold text-slop-ink">
+                  {completedCount}/{plannedDays.length}{' '}
+                  <span className="font-semibold text-stone-500 dark:text-stone-400">days done</span>
                 </span>
                 {strengthProgress.total > 0 && (
                   <span
                     title="Strength training sessions completed"
-                    className={`font-mono-num inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-bold ${
+                    className={`font-mono-num inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-bold ${
                       strengthProgress.completed === strengthProgress.total
                         ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-300'
                         : 'bg-violet-100 text-violet-800 dark:bg-violet-500/20 dark:text-violet-300'
@@ -624,7 +623,7 @@ export function TrainingView({
                           ?.scrollIntoView({ behavior: getScrollBehavior(), block: 'start' });
                       }, 100);
                     }}
-                    className="inline-flex items-center gap-1 rounded-full bg-slop-soft-tint px-2.5 py-1 text-[11px] font-bold text-slop-accent transition hover:bg-slop-accent hover:text-white"
+                    className="inline-flex items-center gap-1 text-xs font-bold text-slop-accent hover:underline"
                   >
                     <ArrowLeft className="h-3 w-3" />
                     Prior review
@@ -634,7 +633,7 @@ export function TrainingView({
                   <button
                     type="button"
                     onClick={() => onOpenAssessment(originAssessment.id)}
-                    className="inline-flex items-center gap-1 rounded-full bg-slop-soft-tint px-2.5 py-1 text-[11px] font-bold text-slop-accent transition hover:bg-slop-accent hover:text-white"
+                    className="inline-flex items-center gap-1 text-xs font-bold text-slop-accent hover:underline"
                   >
                     <Sparkles className="h-3 w-3" />
                     View Assessment
@@ -654,7 +653,7 @@ export function TrainingView({
                 <button
                   type="button"
                   onClick={() => void copyPlanAsMarkdown()}
-                  className="slop-btn hidden items-center gap-1.5 rounded-xl bg-black/[0.05] px-3 py-1.5 text-xs font-bold text-stone-700 hover:bg-black/[0.09] dark:bg-white/[0.08] dark:text-stone-200 dark:hover:bg-white/[0.12] sm:inline-flex"
+                  className="slop-btn hidden items-center gap-1.5 rounded-xl border border-black/[0.09] px-3 py-1.5 text-xs font-bold text-stone-700 hover:bg-slop-panel hover:text-slop-ink dark:border-white/[0.1] dark:text-stone-300 sm:inline-flex"
                 >
                   {copiedMarkdown === 'copied' ? (
                     <>
@@ -689,8 +688,8 @@ export function TrainingView({
           </div>
         </div>
 
-        {/* ==================== SMALL VIEWPORTS (< lg): DAY ACCORDIONS ==================== */}
-        <div className="mt-4 space-y-2 lg:hidden">
+        {/* ==================== SMALL VIEWPORTS (< lg): UNIFIED DAY LIST ==================== */}
+        <div className="mt-3.5 divide-y divide-black/[0.07] overflow-hidden rounded-xl border border-black/[0.08] dark:divide-white/[0.08] dark:border-white/[0.1] lg:hidden">
           {weekDays.map((day) => {
             const isOpen = expandedAccordionDate === day.date;
             const w = day.workout;
@@ -718,12 +717,12 @@ export function TrainingView({
             return (
               <div
                 key={day.date}
-                className={`overflow-hidden rounded-2xl border transition ${
+                className={`transition ${
                   isOpen
-                    ? 'border-slop-accent/40 bg-slop-surface shadow-sm'
+                    ? 'bg-slop-panel/60'
                     : isMissed
-                      ? 'border-rose-200/70 bg-rose-50/35 dark:border-rose-500/30 dark:bg-rose-950/25'
-                      : 'border-black/[0.06] bg-slop-canvas/65 dark:border-white/[0.07]'
+                      ? 'bg-rose-50/35 dark:bg-rose-950/20'
+                      : 'bg-slop-ground'
                 }`}
               >
                 <button
@@ -734,16 +733,16 @@ export function TrainingView({
                     setExpandedAccordionDate(next);
                     if (next) setSelectedDate(next);
                   }}
-                  className="flex w-full items-center gap-3 px-3 py-3 text-left transition hover:bg-slop-surface/60"
+                  className="flex w-full items-center gap-3 px-3 py-3 text-left transition hover:bg-slop-panel/60"
                 >
-                  {/* Date block with bottom workout-type accent indicator */}
+                  {/* Minimal Date column with accent bar */}
                   <div
-                    className={`relative flex w-11 shrink-0 flex-col items-center justify-center rounded-xl py-1.5 ${
+                    className={`relative flex w-10 shrink-0 flex-col items-center justify-center rounded-lg py-1 ${
                       day.isToday
                         ? 'bg-slop-accent text-white'
                         : isOpen
                           ? 'bg-slop-soft-tint text-slop-accent'
-                          : 'bg-slop-surface text-slop-ink ring-1 ring-black/[0.05] dark:ring-white/[0.08]'
+                          : 'text-slop-ink'
                     }`}
                   >
                     <span
@@ -752,16 +751,16 @@ export function TrainingView({
                           ? 'text-white/90'
                           : isOpen
                             ? 'text-slop-accent'
-                            : 'text-stone-600 dark:text-stone-400'
+                            : 'text-stone-500 dark:text-stone-400'
                       }`}
                     >
                       {day.dayOfWeek.slice(0, 3)}
                     </span>
                     <span className="font-mono-num text-sm font-bold leading-tight">{dayNum}</span>
                     <span
-                      className="mt-1 h-1 w-4 rounded-full"
+                      className="mt-1 h-0.5 w-4 rounded-full"
                       style={{
-                        backgroundColor: day.isToday ? accentColor : accentColor,
+                        backgroundColor: accentColor,
                         boxShadow: day.isToday ? '0 0 0 1px rgba(255,255,255,0.65)' : undefined,
                       }}
                     />
@@ -772,13 +771,13 @@ export function TrainingView({
                     <div className="flex flex-wrap items-center gap-1.5">
                       {style && (
                         <span
-                          className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${style.bg} ${style.text}`}
+                          className={`rounded-md px-1.5 py-0.5 text-[10px] font-bold ${style.bg} ${style.text}`}
                         >
                           {style.label}
                         </span>
                       )}
                       {isMissed && (
-                        <span className="rounded-full bg-rose-100 px-2 py-0.5 text-[10px] font-bold text-rose-800 dark:bg-rose-500/20 dark:text-rose-300">
+                        <span className="rounded-md bg-rose-100 px-1.5 py-0.5 text-[10px] font-bold text-rose-800 dark:bg-rose-500/20 dark:text-rose-300">
                           Missed
                         </span>
                       )}
@@ -787,7 +786,7 @@ export function TrainingView({
                       )}
                       {w && hasSeparateStrengthAddon(w) && (
                         <span
-                          className={`inline-flex items-center gap-0.5 rounded-full px-1.5 py-0.5 text-[10px] font-bold ${
+                          className={`inline-flex items-center gap-0.5 rounded-md px-1.5 py-0.5 text-[10px] font-bold ${
                             w.strengthCompleted
                               ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-300'
                               : 'bg-violet-100 text-violet-800 dark:bg-violet-500/20 dark:text-violet-300'
@@ -797,13 +796,13 @@ export function TrainingView({
                         </span>
                       )}
                       {day.races.length > 0 && (
-                        <span className="inline-flex items-center gap-0.5 rounded-full bg-fuchsia-100 px-1.5 py-0.5 text-[10px] font-bold text-fuchsia-800 dark:bg-fuchsia-500/20 dark:text-fuchsia-300">
+                        <span className="inline-flex items-center gap-0.5 rounded-md bg-fuchsia-100 px-1.5 py-0.5 text-[10px] font-bold text-fuchsia-800 dark:bg-fuchsia-500/20 dark:text-fuchsia-300">
                           <Flag className="h-2.5 w-2.5" />
                           Race
                         </span>
                       )}
                       {day.runs.some((r) => (r.notes?.length ?? 0) > 0) && (
-                        <span className="inline-flex items-center gap-0.5 rounded-full bg-sky-100 px-1.5 py-0.5 text-[10px] font-bold text-sky-900 dark:bg-sky-500/20 dark:text-sky-300">
+                        <span className="inline-flex items-center gap-0.5 rounded-md bg-sky-100 px-1.5 py-0.5 text-[10px] font-bold text-sky-900 dark:bg-sky-500/20 dark:text-sky-300">
                           <StickyNote className="h-2.5 w-2.5" />
                           Note
                         </span>
@@ -867,7 +866,7 @@ export function TrainingView({
 
                 {/* Accordion Body */}
                 {isOpen && (
-                  <div className="slop-msg-in border-t border-black/[0.06] bg-slop-canvas/75 px-3.5 py-3.5 dark:border-white/[0.08]">
+                  <div className="slop-msg-in border-t border-black/[0.06] bg-slop-ground px-3.5 py-3.5 dark:border-white/[0.08]">
                     <DayDetailContent
                       day={day}
                       units={units}
@@ -884,9 +883,9 @@ export function TrainingView({
           })}
         </div>
 
-        {/* ==================== LARGE VIEWPORTS (lg+): REFINED 7-DAY PLANNER GRID ==================== */}
-        <div className="mt-4 hidden lg:block">
-          <div className="grid grid-cols-7 gap-2">
+        {/* ==================== LARGE VIEWPORTS (lg+): CONNECTED 7-COLUMN PLANNER STRIP ==================== */}
+        <div className="mt-3.5 hidden lg:block">
+          <div className="grid grid-cols-7 divide-x divide-black/[0.07] overflow-hidden rounded-xl border border-black/[0.09] dark:divide-white/[0.08] dark:border-white/[0.1]">
             {weekDays.map((day) => {
               const active = selectedDay?.date === day.date;
               const w = day.workout;
@@ -926,21 +925,29 @@ export function TrainingView({
                     setSelectedDate(day.date);
                     setExpandedAccordionDate(day.date);
                   }}
-                  className={`group flex min-h-[152px] flex-col justify-between rounded-2xl border p-3 text-left transition ${
+                  className={`group relative flex min-h-[144px] flex-col justify-between p-3 text-left transition ${
                     active
-                      ? 'border-slop-accent bg-slop-surface shadow-md ring-1 ring-slop-accent/35'
+                      ? 'bg-slop-soft-tint/60'
                       : isMissed
-                        ? 'border-rose-200/75 bg-rose-50/35 hover:border-rose-300 hover:bg-slop-surface hover:shadow-xs dark:border-rose-500/30 dark:bg-rose-950/25 dark:hover:border-rose-400/50 dark:hover:bg-slop-surface'
-                        : 'border-black/[0.05] bg-slop-canvas/60 hover:border-black/[0.12] hover:bg-slop-surface hover:shadow-xs dark:border-white/[0.06] dark:hover:border-white/[0.14]'
+                        ? 'bg-rose-50/40 hover:bg-rose-50/75 dark:bg-rose-950/20 dark:hover:bg-rose-950/35'
+                        : 'bg-slop-ground hover:bg-slop-panel/80'
                   }`}
                 >
+                  {/* Active selection indicator along bottom edge */}
+                  {active && (
+                    <span
+                      aria-hidden="true"
+                      className="bg-slop-accent absolute inset-x-0 bottom-0 h-[3px]"
+                    />
+                  )}
+
                   <div>
                     {/* Top color accent bar */}
                     <div
-                      className="mb-2.5 h-1 w-full rounded-full transition-opacity"
+                      className="mb-2.5 h-[3px] w-full rounded-full transition-opacity"
                       style={{
                         backgroundColor: accentHex,
-                        opacity: isEmptyRest || w?.workoutType === 'rest' ? 0.45 : 0.9,
+                        opacity: isEmptyRest || w?.workoutType === 'rest' ? 0.4 : 0.9,
                       }}
                     />
 
@@ -957,7 +964,7 @@ export function TrainingView({
                         <span
                           className={`font-mono-num text-xs font-semibold ${
                             day.isToday
-                              ? 'rounded-md bg-slop-soft-tint px-1.5 py-0.5 text-[11px] font-bold text-slop-accent'
+                              ? 'rounded bg-slop-accent px-1.5 py-0.25 text-[11px] font-bold text-white'
                               : 'text-stone-400 dark:text-stone-500'
                           }`}
                         >
@@ -1031,7 +1038,7 @@ export function TrainingView({
 
                   {/* Bottom load bar + crisp metrics */}
                   <div className="mt-3 space-y-1.5">
-                    <div className="h-1.5 w-full overflow-hidden rounded-full bg-black/[0.06] dark:bg-white/[0.08]">
+                    <div className="h-1 w-full overflow-hidden rounded-full bg-black/[0.06] dark:bg-white/[0.08]">
                       {barPct > 0 && (
                         <div
                           className="h-full rounded-full transition-all duration-300"

@@ -461,6 +461,18 @@ function writeThemeToDom(colorId: ThemeColorId, mode: ThemeMode): {
       '--slop-surface-subtle',
       `light-dark(${def.light.surfaceSubtle}, ${def.dark.surfaceSubtle})`
     );
+    root.style.setProperty(
+      '--slop-ground',
+      `light-dark(${def.light.surface}, ${def.dark.canvas})`
+    );
+    root.style.setProperty(
+      '--slop-rail',
+      `light-dark(${def.light.canvas}, ${def.dark.surface})`
+    );
+    root.style.setProperty(
+      '--slop-panel',
+      `light-dark(${def.light.surfaceSubtle}, ${def.dark.surface})`
+    );
     root.style.setProperty('--slop-kpi-1', `light-dark(${def.light.kpi1}, ${def.dark.kpi1})`);
     root.style.setProperty('--slop-kpi-2', `light-dark(${def.light.kpi2}, ${def.dark.kpi2})`);
     root.style.setProperty('--slop-kpi-3', `light-dark(${def.light.kpi3}, ${def.dark.kpi3})`);
@@ -473,7 +485,7 @@ function writeThemeToDom(colorId: ThemeColorId, mode: ThemeMode): {
 
     const metaTheme = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
     if (metaTheme) {
-      metaTheme.content = palette.canvas;
+      metaTheme.content = resolvedMode === 'dark' ? palette.canvas : palette.surface;
     }
   }
 

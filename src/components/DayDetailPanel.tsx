@@ -86,10 +86,10 @@ function StrengthAddonCard({
 }) {
   return (
     <div
-      className={`mt-3 rounded-2xl p-3.5 text-xs leading-relaxed transition sm:p-4 sm:text-sm ${
+      className={`mt-4 border-l-2 py-1 pl-4 text-xs leading-relaxed transition sm:text-sm ${
         showToggle && completed
-          ? 'bg-emerald-50/80 text-emerald-950 ring-1 ring-emerald-200/70 dark:bg-emerald-950/45 dark:text-emerald-200 dark:ring-emerald-500/30'
-          : 'bg-violet-50/90 text-violet-950 dark:bg-violet-950/45 dark:text-violet-200 dark:ring-1 dark:ring-violet-500/25'
+          ? 'border-emerald-500/70 text-emerald-950 dark:text-emerald-200'
+          : 'border-violet-500/75 text-slop-ink'
       }`}
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -109,7 +109,7 @@ function StrengthAddonCard({
             disabled={disabled}
             title={disabled ? 'Available once this day arrives' : undefined}
             onClick={onToggle}
-            className={`slop-btn inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-[11px] font-bold transition disabled:cursor-not-allowed disabled:opacity-45 ${
+            className={`slop-btn inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-[11px] font-bold transition disabled:cursor-not-allowed disabled:opacity-45 ${
               completed
                 ? 'bg-emerald-600 text-white'
                 : 'bg-violet-600 text-white hover:bg-violet-700'
@@ -122,7 +122,7 @@ function StrengthAddonCard({
       </div>
       <MarkdownContent
         content={content}
-        className={`mt-1.5 leading-relaxed ${showToggle && completed ? 'opacity-70' : ''}`}
+        className={`mt-1.5 max-w-3xl leading-relaxed text-stone-700 dark:text-stone-300 ${showToggle && completed ? 'opacity-65' : ''}`}
       />
     </div>
   );
@@ -146,33 +146,33 @@ function LoggedRunDetailCard({
   const runNotes = run.notes ?? [];
 
   return (
-    <div className="rounded-2xl bg-slop-surface p-3.5 shadow-2xs ring-1 ring-black/[0.06] dark:ring-white/[0.08] sm:p-4">
+    <div className="py-1">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
           <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-emerald-500 text-white">
             <Check className="h-3 w-3 stroke-[3]" />
           </span>
-          <h4 className="font-display min-w-0 break-words text-sm font-bold text-slop-ink sm:text-base">
+          <h4 className="font-display min-w-0 break-words text-base font-bold text-slop-ink">
             {run.name}
           </h4>
           {isMatchedToWorkout && (
-            <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-900 dark:bg-emerald-500/20 dark:text-emerald-300">
+            <span className="rounded-md bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-900 dark:bg-emerald-500/20 dark:text-emerald-300">
               Matched to Plan
             </span>
           )}
           {run.sportType && run.sportType !== 'Run' && (
-            <span className="rounded-full bg-slop-canvas px-2 py-0.5 text-[10px] font-bold text-stone-600 dark:text-stone-300">
+            <span className="rounded-md bg-slop-panel px-2 py-0.5 text-[10px] font-bold text-stone-600 dark:text-stone-300">
               {run.sportType}
             </span>
           )}
           {run.correction && (
-            <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-900 dark:bg-amber-500/20 dark:text-amber-300">
+            <span className="inline-flex items-center gap-1 rounded-md bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-900 dark:bg-amber-500/20 dark:text-amber-300">
               <Pencil className="h-2.5 w-2.5" />
               Corrected
             </span>
           )}
           {runNotes.length > 0 && (
-            <span className="inline-flex items-center gap-1 rounded-full bg-sky-100 px-2 py-0.5 text-[10px] font-bold text-sky-900 dark:bg-sky-500/20 dark:text-sky-300">
+            <span className="inline-flex items-center gap-1 rounded-md bg-sky-100 px-2 py-0.5 text-[10px] font-bold text-sky-900 dark:bg-sky-500/20 dark:text-sky-300">
               <StickyNote className="h-2.5 w-2.5" />
               {runNotes.length === 1 ? 'Note' : `${runNotes.length} Notes`}
             </span>
@@ -180,39 +180,39 @@ function LoggedRunDetailCard({
         </div>
       </div>
 
-      {/* Primary 4-metric strip: 2x2 on mobile, 4-col on sm+ */}
-      <div className="mt-3 grid grid-cols-2 gap-2 rounded-2xl bg-slop-canvas/85 p-3 sm:grid-cols-4">
+      {/* Primary 4-metric strip: open hairline-bounded band */}
+      <div className="mt-3 grid grid-cols-2 gap-x-6 gap-y-2.5 border-y border-black/[0.07] py-3 dark:border-white/[0.08] sm:grid-cols-4">
         <div className="min-w-0">
-          <div className="text-[0.6875rem] font-medium uppercase tracking-wider text-stone-600 dark:text-stone-400">
+          <div className="text-[0.6875rem] font-medium uppercase tracking-wider text-stone-500 dark:text-stone-400">
             Distance
           </div>
-          <div className="font-mono-num mt-0.5 text-sm font-bold text-slop-ink">
+          <div className="font-mono-num mt-0.5 text-sm font-bold text-slop-ink sm:text-base">
             {formatDistanceFromMeters(run.distanceMeters, units)}
           </div>
         </div>
         <div className="min-w-0">
-          <div className="text-[0.6875rem] font-medium uppercase tracking-wider text-stone-600 dark:text-stone-400">
+          <div className="text-[0.6875rem] font-medium uppercase tracking-wider text-stone-500 dark:text-stone-400">
             Moving Time
           </div>
-          <div className="font-mono-num mt-0.5 text-sm font-bold text-slop-ink">
+          <div className="font-mono-num mt-0.5 text-sm font-bold text-slop-ink sm:text-base">
             {formatDuration(run.movingTimeSeconds)}
           </div>
         </div>
         <div className="min-w-0">
-          <div className="text-[0.6875rem] font-medium uppercase tracking-wider text-stone-600 dark:text-stone-400">
+          <div className="text-[0.6875rem] font-medium uppercase tracking-wider text-stone-500 dark:text-stone-400">
             Avg Pace
           </div>
-          <div className="font-mono-num mt-0.5 text-sm font-bold text-slop-ink">
+          <div className="font-mono-num mt-0.5 text-sm font-bold text-slop-ink sm:text-base">
             {formatPace(run.averageSpeedMps, units)}
           </div>
         </div>
         <div className="min-w-0">
-          <div className="text-[0.6875rem] font-medium uppercase tracking-wider text-stone-600 dark:text-stone-400">
+          <div className="text-[0.6875rem] font-medium uppercase tracking-wider text-stone-500 dark:text-stone-400">
             {typeof run.averageHeartrate === 'number' && run.averageHeartrate > 0
               ? 'Avg HR'
               : 'Elevation'}
           </div>
-          <div className="font-mono-num mt-0.5 text-sm font-bold text-slop-ink">
+          <div className="font-mono-num mt-0.5 text-sm font-bold text-slop-ink sm:text-base">
             {typeof run.averageHeartrate === 'number' && run.averageHeartrate > 0
               ? `${Math.round(run.averageHeartrate)} bpm`
               : `+${formatElevation(run.totalElevationGainMeters, units)}`}
@@ -220,8 +220,8 @@ function LoggedRunDetailCard({
         </div>
       </div>
 
-      {/* Secondary telemetry chips */}
-      <div className="font-mono-num mt-2.5 flex flex-wrap gap-x-3 gap-y-1 text-[11px] font-semibold text-stone-500 dark:text-stone-400">
+      {/* Secondary telemetry row */}
+      <div className="font-mono-num mt-2.5 flex flex-wrap gap-x-3.5 gap-y-1 text-[11px] font-semibold text-stone-500 dark:text-stone-400">
         {typeof run.averageHeartrate === 'number' && run.averageHeartrate > 0 && (
           <span>+{formatElevation(run.totalElevationGainMeters, units)}</span>
         )}
@@ -241,10 +241,10 @@ function LoggedRunDetailCard({
 
       {/* Correction details */}
       {run.correction && (
-        <div className="mt-3 rounded-xl bg-amber-50/90 px-3 py-2.5 text-xs text-amber-950 ring-1 ring-amber-200/80 dark:bg-amber-950/45 dark:text-amber-200 dark:ring-amber-500/30">
+        <div className="mt-3 border-l-2 border-amber-500/80 py-1 pl-3.5 text-xs text-amber-950 dark:text-amber-200">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="inline-flex items-center gap-1.5 text-[11px] font-bold">
-              <Pencil className="h-3 w-3 text-amber-700 dark:text-amber-400" />
+            <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-amber-800 dark:text-amber-300">
+              <Pencil className="h-3 w-3" />
               Corrected Workout
             </span>
             {onRevertRunCorrection && (
@@ -259,18 +259,18 @@ function LoggedRunDetailCard({
                     setReverting(false);
                   }
                 }}
-                className="inline-flex items-center gap-1 rounded-lg bg-slop-surface px-2.5 py-1 text-[11px] font-bold text-stone-700 shadow-2xs transition hover:bg-rose-50 hover:text-rose-700 disabled:opacity-50 dark:text-stone-200 dark:hover:bg-rose-500/20 dark:hover:text-rose-300"
+                className="inline-flex items-center gap-1 rounded-lg border border-black/[0.09] px-2 py-0.5 text-[11px] font-bold text-stone-700 transition hover:bg-rose-50 hover:text-rose-700 disabled:opacity-50 dark:border-white/[0.12] dark:text-stone-300 dark:hover:bg-rose-500/20 dark:hover:text-rose-300"
               >
                 <RotateCcw className="h-3 w-3" />
                 {reverting ? 'Reverting...' : 'Revert'}
               </button>
             )}
           </div>
-          <p className="mt-1 text-[11px] leading-snug text-amber-950/90 dark:text-amber-200/90">
+          <p className="mt-1 text-xs leading-snug text-stone-700 dark:text-stone-300">
             {run.correction.reason}
           </p>
-          <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-stone-600 dark:text-stone-400">
-            <span className="font-bold text-stone-500 dark:text-stone-400">Original:</span>
+          <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-stone-500 dark:text-stone-400">
+            <span className="font-bold">Original:</span>
             <span className="font-mono-num">
               {formatDistanceFromMeters(run.correction.original.distanceMeters, units)}
             </span>
@@ -296,25 +296,25 @@ function LoggedRunDetailCard({
       )}
 
       {run.description && (
-        <p className="mt-2.5 break-words text-xs italic leading-relaxed text-stone-600 dark:text-stone-400">
+        <p className="mt-3 max-w-3xl break-words text-xs italic leading-relaxed text-stone-600 dark:text-stone-400">
           “{run.description}”
         </p>
       )}
 
       {/* Attached Run Notes (from Coach Chat or manual) */}
       {runNotes.length > 0 && (
-        <div className="mt-3 rounded-xl bg-sky-50/85 px-3 py-2.5 text-xs text-sky-950 ring-1 ring-sky-200/75 dark:bg-sky-950/40 dark:text-sky-100 dark:ring-sky-500/25">
-          <div className="flex items-center gap-1.5 text-[11px] font-bold text-sky-900 dark:text-sky-300">
-            <StickyNote className="h-3 w-3 shrink-0 text-sky-600 dark:text-sky-400" />
+        <div className="mt-3 border-l-2 border-sky-500/75 py-1 pl-3.5 text-xs">
+          <div className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-sky-800 dark:text-sky-300">
+            <StickyNote className="h-3 w-3 shrink-0" />
             <span>{runNotes.length === 1 ? 'Run Note' : `Run Notes (${runNotes.length})`}</span>
           </div>
-          <ul className="mt-1.5 space-y-2">
+          <ul className="mt-1.5 divide-y divide-black/[0.06] dark:divide-white/[0.08]">
             {runNotes.map((note) => {
               const isDeleting = deletingNoteId === note.id;
               return (
                 <li
                   key={note.id}
-                  className="flex items-start justify-between gap-2 rounded-lg bg-slop-surface/85 px-2.5 py-2 ring-1 ring-black/[0.04] dark:ring-white/[0.06]"
+                  className="flex items-start justify-between gap-2 py-2 first:pt-0.5 last:pb-0"
                 >
                   <div className="min-w-0 flex-1">
                     <p className="whitespace-pre-wrap break-words text-xs leading-relaxed text-slop-ink">
@@ -322,9 +322,7 @@ function LoggedRunDetailCard({
                     </p>
                     <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[10px] font-semibold text-stone-500 dark:text-stone-400">
                       {note.source === 'coach_chat' && (
-                        <span className="rounded-full bg-sky-100 px-1.5 py-0.5 text-sky-900 dark:bg-sky-500/20 dark:text-sky-300">
-                          Coach
-                        </span>
+                        <span className="font-bold text-sky-800 dark:text-sky-300">Coach ·</span>
                       )}
                       <span>{formatShortDate(note.updatedAt)}</span>
                     </div>
@@ -356,21 +354,21 @@ function LoggedRunDetailCard({
       )}
 
       {run.splits && run.splits.length > 0 && (
-        <div className="mt-3 space-y-1.5">
-          <div className="text-[0.6875rem] font-bold uppercase tracking-wider text-stone-600 dark:text-stone-400">
+        <div className="mt-3.5 space-y-1.5">
+          <div className="text-[0.6875rem] font-bold uppercase tracking-wider text-stone-500 dark:text-stone-400">
             {run.correction &&
             (run.correction.overrides.distanceMeters !== undefined ||
               run.correction.overrides.movingTimeSeconds !== undefined)
               ? 'Original Watch Splits'
               : 'Splits'}
           </div>
-          <div className="flex flex-wrap gap-1.5">
+          <div className="flex flex-wrap gap-x-3 gap-y-1">
             {run.splits.map((s) => (
               <span
                 key={s.splitNumber}
-                className="font-mono-num rounded-xl bg-slop-canvas px-2.5 py-1 text-[0.6875rem] font-semibold text-slop-ink"
+                className="font-mono-num text-[0.75rem] font-semibold text-slop-ink"
               >
-                <span className="text-stone-600 dark:text-stone-400">#{s.splitNumber}</span>{' '}
+                <span className="text-stone-400 dark:text-stone-500">#{s.splitNumber}</span>{' '}
                 {formatPace(s.averageSpeedMps, units)}
                 {typeof s.averageHeartrate === 'number' && s.averageHeartrate > 0 && (
                   <span className="ml-1 text-rose-600 dark:text-rose-400">{Math.round(s.averageHeartrate)}♥</span>
@@ -405,20 +403,20 @@ export function DayDetailContent({
   const showHrPill = workout && isMeaningfulMetricLabel(workout, workout.targetHrZone);
 
   return (
-    <div className={compact ? 'space-y-3' : 'space-y-4'}>
+    <div className={compact ? 'space-y-3.5' : 'space-y-5'}>
       {/* Race Day Banner */}
       {day.races.length > 0 && (
         <div className="space-y-2">
           {day.races.map((race) => (
             <div
               key={race.id}
-              className="flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-fuchsia-50 px-3.5 py-2.5 text-xs text-fuchsia-950 ring-1 ring-fuchsia-200/80 dark:bg-fuchsia-950/45 dark:text-fuchsia-200 dark:ring-fuchsia-500/30"
+              className="flex flex-wrap items-center justify-between gap-2 border-l-2 border-fuchsia-500 bg-fuchsia-50/55 py-2 pl-3.5 pr-3 text-xs text-fuchsia-950 dark:bg-fuchsia-950/30 dark:text-fuchsia-200"
             >
               <div className="flex items-center gap-2 font-bold">
                 <Flag className="h-3.5 w-3.5 shrink-0 text-fuchsia-600 dark:text-fuchsia-400" />
                 <span>{race.name}</span>
-                <span className="rounded-full bg-slop-surface px-2 py-0.5 text-[10px] text-fuchsia-800 dark:text-fuchsia-300">
-                  {race.distance}
+                <span className="text-[11px] font-semibold text-fuchsia-700 dark:text-fuchsia-300">
+                  · {race.distance}
                 </span>
               </div>
               {race.goalTime && (
@@ -446,33 +444,48 @@ export function DayDetailContent({
                 </h3>
               )}
 
-              {/* Target metrics pills */}
+              {/* Target metrics inline spec row */}
               {(workout.targetDurationMinutes > 0 ||
                 workout.targetDistanceKm > 0 ||
                 showPacePill ||
                 showHrPill) && (
                 <div
-                  className={`flex flex-wrap items-center gap-1.5 text-xs ${compact ? '' : 'mt-2'}`}
+                  className={`flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-stone-600 dark:text-stone-400 ${compact ? '' : 'mt-1.5'}`}
                 >
                   {workout.targetDurationMinutes > 0 && (
-                    <span className="font-mono-num rounded-xl bg-slop-surface px-2.5 py-1 font-bold text-slop-ink shadow-2xs ring-1 ring-black/[0.04] dark:ring-white/[0.08]">
+                    <span className="font-mono-num font-bold text-slop-ink">
                       {workout.targetDurationMinutes} min
                     </span>
                   )}
                   {workout.targetDistanceKm > 0 && (
-                    <span className="font-mono-num rounded-xl bg-slop-surface px-2.5 py-1 font-semibold text-stone-700 shadow-2xs ring-1 ring-black/[0.04] dark:text-stone-300 dark:ring-white/[0.08]">
-                      ~{formatDistance(workout.targetDistanceKm, units)}
-                    </span>
+                    <>
+                      {workout.targetDurationMinutes > 0 && <span aria-hidden="true" className="text-stone-300 dark:text-stone-600">·</span>}
+                      <span className="font-mono-num font-semibold text-stone-700 dark:text-stone-300">
+                        ~{formatDistance(workout.targetDistanceKm, units)}
+                      </span>
+                    </>
                   )}
                   {showPacePill && (
-                    <span className="font-mono-num rounded-xl bg-slop-surface px-2.5 py-1 font-semibold text-stone-700 shadow-2xs ring-1 ring-black/[0.04] dark:text-stone-300 dark:ring-white/[0.08]">
-                      {workout.targetPaceDescription}
-                    </span>
+                    <>
+                      {(workout.targetDurationMinutes > 0 || workout.targetDistanceKm > 0) && (
+                        <span aria-hidden="true" className="text-stone-300 dark:text-stone-600">·</span>
+                      )}
+                      <span className="font-mono-num font-semibold text-stone-700 dark:text-stone-300">
+                        {workout.targetPaceDescription}
+                      </span>
+                    </>
                   )}
                   {showHrPill && (
-                    <span className="rounded-xl bg-slop-surface px-2.5 py-1 font-semibold text-stone-600 shadow-2xs ring-1 ring-black/[0.04] dark:text-stone-400 dark:ring-white/[0.08]">
-                      {workout.targetHrZone}
-                    </span>
+                    <>
+                      {(workout.targetDurationMinutes > 0 ||
+                        workout.targetDistanceKm > 0 ||
+                        showPacePill) && (
+                        <span aria-hidden="true" className="text-stone-300 dark:text-stone-600">·</span>
+                      )}
+                      <span className="font-semibold text-stone-600 dark:text-stone-400">
+                        {workout.targetHrZone}
+                      </span>
+                    </>
                   )}
                 </div>
               )}
@@ -498,9 +511,9 @@ export function DayDetailContent({
                       ? `Matched to "${workout.matchedRun.name}" — click to mark incomplete`
                       : undefined
                 }
-                className={`slop-btn inline-flex w-full shrink-0 items-center justify-center gap-1.5 rounded-2xl px-4 py-2.5 text-xs font-bold shadow-xs disabled:cursor-not-allowed disabled:opacity-45 sm:w-auto ${
+                className={`slop-btn inline-flex w-full shrink-0 items-center justify-center gap-1.5 rounded-xl px-4 py-2 text-xs font-bold disabled:cursor-not-allowed disabled:opacity-45 sm:w-auto ${
                   workout.completed
-                    ? 'bg-emerald-500 text-white'
+                    ? 'bg-emerald-600 text-white hover:bg-emerald-700'
                     : workout.workoutType === 'strength'
                       ? 'bg-violet-600 text-white hover:bg-violet-700'
                       : 'bg-slop-accent text-white'
@@ -516,9 +529,9 @@ export function DayDetailContent({
             )}
           </div>
 
-          {/* Workout Details */}
+          {/* Workout Details directly in reading flow */}
           {workout.details && (
-            <div className="mt-3 rounded-2xl bg-slop-surface p-3.5 text-xs ring-1 ring-black/[0.06] dark:ring-white/[0.08] sm:p-4 sm:text-sm">
+            <div className="mt-3.5 max-w-3xl text-xs sm:text-sm">
               <MarkdownContent
                 content={workout.details}
                 className="leading-relaxed text-stone-700 dark:text-stone-300"
@@ -547,14 +560,14 @@ export function DayDetailContent({
           )}
 
           {workout.athleteNotes && (
-            <div className="mt-3 rounded-2xl bg-slop-surface/80 px-3.5 py-2.5 text-xs leading-relaxed text-stone-700 dark:text-stone-300">
+            <div className="mt-3.5 max-w-3xl border-l-2 border-stone-300 pl-3.5 text-xs leading-relaxed text-stone-700 dark:border-stone-600 dark:text-stone-300">
               <strong className="text-slop-ink">Your Notes: </strong>
               {workout.athleteNotes}
             </div>
           )}
 
           {workout.rationale && (
-            <p className="mt-3 text-xs italic leading-relaxed text-stone-500 dark:text-stone-400">
+            <p className="mt-3 max-w-3xl text-xs italic leading-relaxed text-stone-500 dark:text-stone-400">
               <span className="font-bold not-italic text-stone-600 dark:text-stone-300">Coach&apos;s Note: </span>
               {workout.rationale}
             </p>
@@ -564,9 +577,9 @@ export function DayDetailContent({
 
       {/* ==================== LOGGED RUNS ON THIS DAY ==================== */}
       {day.runs.length > 0 && (
-        <div className={workout ? 'border-t border-black/[0.06] pt-3.5 dark:border-white/[0.08]' : ''}>
+        <div className={workout ? 'border-t border-black/[0.07] pt-4 dark:border-white/[0.08]' : ''}>
           {(workout || day.runs.length > 1) && (
-            <div className="mb-2.5 flex items-center justify-between gap-2">
+            <div className="mb-3 flex items-center justify-between gap-2">
               <span className="text-[11px] font-bold uppercase tracking-wider text-emerald-700 dark:text-emerald-400">
                 {workout ? 'Logged Activity' : 'Logged Runs'}
               </span>
@@ -578,16 +591,17 @@ export function DayDetailContent({
               )}
             </div>
           )}
-          <div className="space-y-2.5">
+          <div className="divide-y divide-black/[0.07] dark:divide-white/[0.08]">
             {day.runs.map((run) => (
-              <LoggedRunDetailCard
-                key={run.id}
-                run={run}
-                units={units}
-                isMatchedToWorkout={workout?.matchedRun?.runId === run.id}
-                onRevertRunCorrection={onRevertRunCorrection}
-                onDeleteRunNote={onDeleteRunNote}
-              />
+              <div key={run.id} className="py-3 first:pt-0 last:pb-0">
+                <LoggedRunDetailCard
+                  run={run}
+                  units={units}
+                  isMatchedToWorkout={workout?.matchedRun?.runId === run.id}
+                  onRevertRunCorrection={onRevertRunCorrection}
+                  onDeleteRunNote={onDeleteRunNote}
+                />
+              </div>
             ))}
           </div>
         </div>
@@ -595,9 +609,9 @@ export function DayDetailContent({
 
       {/* ==================== EMPTY DAY STATE ==================== */}
       {!workout && day.runs.length === 0 && (
-        <div className="rounded-2xl border border-dashed border-black/10 bg-slop-surface/60 px-4 py-6 text-center text-xs text-stone-500 dark:border-white/12 dark:text-stone-400">
+        <p className="py-3 text-xs text-stone-500 dark:text-stone-400">
           Rest day — no runs logged on {day.dayOfWeek}, {formatShortDate(day.date)}.
-        </div>
+        </p>
       )}
     </div>
   );
@@ -624,30 +638,27 @@ export function DayDetailPanel({
     day.runs.length === 0;
 
   return (
-    <div
-      key={day.date}
-      className="slop-msg-in mt-4 rounded-3xl border border-black/[0.05] bg-slop-canvas/90 p-5 dark:border-white/[0.07]"
-    >
+    <div key={day.date} className="slop-msg-in mt-6">
       {/* Day Header + Prev/Next Day Controls */}
-      <div className="mb-3.5 flex items-center justify-between gap-2">
+      <div className="mb-4 flex items-center justify-between gap-2 border-b border-black/[0.07] pb-3 dark:border-white/[0.08]">
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           <span className="font-display text-lg font-bold text-slop-ink">
             {day.dayOfWeek}, {formatShortDate(day.date)}
           </span>
           {day.isToday && (
-            <span className="bg-slop-accent rounded-full px-2.5 py-0.5 text-[10px] font-bold text-white">
+            <span className="bg-slop-accent rounded-md px-2 py-0.5 text-[10px] font-bold text-white">
               Today
             </span>
           )}
           {style && (
             <span
-              className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${style.bg} ${style.text}`}
+              className={`rounded-md px-2 py-0.5 text-[11px] font-bold ${style.bg} ${style.text}`}
             >
               {style.label}
             </span>
           )}
           {isMissed && (
-            <span className="rounded-full bg-rose-100 px-2.5 py-0.5 text-[11px] font-bold text-rose-800 dark:bg-rose-500/20 dark:text-rose-300">
+            <span className="rounded-md bg-rose-100 px-2 py-0.5 text-[11px] font-bold text-rose-800 dark:bg-rose-500/20 dark:text-rose-300">
               Missed
             </span>
           )}
@@ -660,7 +671,7 @@ export function DayDetailPanel({
             disabled={!canStepPrev}
             aria-label="Previous day"
             title="Previous day"
-            className="flex h-8 w-8 items-center justify-center rounded-xl border border-black/[0.06] bg-slop-surface text-stone-600 shadow-2xs transition hover:text-slop-ink disabled:opacity-35 dark:border-white/[0.09] dark:text-stone-400"
+            className="flex h-8 w-8 items-center justify-center rounded-lg border border-black/[0.09] text-stone-600 transition hover:bg-slop-panel hover:text-slop-ink disabled:opacity-35 dark:border-white/[0.1] dark:text-stone-400"
           >
             <ChevronLeft className="h-4 w-4" />
           </button>
@@ -670,7 +681,7 @@ export function DayDetailPanel({
             disabled={!canStepNext}
             aria-label="Next day"
             title="Next day"
-            className="flex h-8 w-8 items-center justify-center rounded-xl border border-black/[0.06] bg-slop-surface text-stone-600 shadow-2xs transition hover:text-slop-ink disabled:opacity-35 dark:border-white/[0.09] dark:text-stone-400"
+            className="flex h-8 w-8 items-center justify-center rounded-lg border border-black/[0.09] text-stone-600 transition hover:bg-slop-panel hover:text-slop-ink disabled:opacity-35 dark:border-white/[0.1] dark:text-stone-400"
           >
             <ChevronRight className="h-4 w-4" />
           </button>

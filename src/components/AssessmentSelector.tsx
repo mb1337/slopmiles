@@ -150,14 +150,14 @@ export function AssessmentSelector({
   return (
     <div className="relative flex w-full items-center gap-2 xl:w-auto">
       {/* Unified Segmented Date Control */}
-      <div className="inline-flex min-h-10 min-w-0 flex-1 items-stretch overflow-hidden rounded-2xl border border-black/[0.1] bg-slop-surface shadow-2xs dark:border-white/[0.12] xl:flex-initial">
+      <div className="inline-flex min-h-10 min-w-0 flex-1 items-stretch overflow-hidden rounded-xl border border-black/[0.1] bg-slop-ground dark:border-white/[0.12] xl:flex-initial">
         <button
           type="button"
           onClick={() => onStepAssessment('older')}
           disabled={!hasOlderAssessment}
           aria-label="Older assessment"
           title="Older assessment"
-          className="flex min-w-10 shrink-0 items-center justify-center border-r border-black/[0.08] text-stone-700 transition hover:bg-slop-canvas/70 hover:text-slop-ink active:bg-slop-canvas disabled:opacity-35 disabled:hover:bg-transparent dark:border-white/[0.1] dark:text-stone-300"
+          className="flex min-w-9 shrink-0 items-center justify-center border-r border-black/[0.08] text-stone-700 transition hover:bg-slop-panel hover:text-slop-ink active:bg-slop-canvas disabled:opacity-35 disabled:hover:bg-transparent dark:border-white/[0.1] dark:text-stone-300"
         >
           <ChevronLeft aria-hidden="true" className="h-4 w-4" />
         </button>
@@ -176,12 +176,12 @@ export function AssessmentSelector({
           aria-expanded={open}
           aria-controls={popoverId}
           aria-label="Select assessment"
-          className="flex min-w-0 flex-1 items-center justify-between gap-2.5 px-3.5 py-2 text-left transition hover:bg-slop-canvas/50 xl:min-w-[216px]"
+          className="flex min-w-0 flex-1 items-center justify-between gap-2.5 px-3 py-2 text-left transition hover:bg-slop-panel xl:min-w-[210px]"
         >
           <span className="flex min-w-0 items-center gap-2">
             <Calendar
               aria-hidden="true"
-              className="h-3.5 w-3.5 shrink-0 text-stone-600 dark:text-stone-400"
+              className="h-3.5 w-3.5 shrink-0 text-stone-500 dark:text-stone-400"
             />
             <span className="truncate text-[0.8125rem] font-bold tracking-tight text-slop-ink">
               {formatAssessmentRangeWithYear(
@@ -193,7 +193,7 @@ export function AssessmentSelector({
           </span>
           <ChevronDown
             aria-hidden="true"
-            className={`h-3.5 w-3.5 shrink-0 text-stone-600 transition-transform duration-150 dark:text-stone-400 ${
+            className={`h-3.5 w-3.5 shrink-0 text-stone-500 transition-transform duration-150 dark:text-stone-400 ${
               open ? 'rotate-180 text-slop-ink' : ''
             }`}
           />
@@ -205,7 +205,7 @@ export function AssessmentSelector({
           disabled={!hasNewerAssessment}
           aria-label="Newer assessment"
           title="Newer assessment"
-          className="flex min-w-10 shrink-0 items-center justify-center border-l border-black/[0.08] text-stone-700 transition hover:bg-slop-canvas/70 hover:text-slop-ink active:bg-slop-canvas disabled:opacity-35 disabled:hover:bg-transparent dark:border-white/[0.1] dark:text-stone-300"
+          className="flex min-w-9 shrink-0 items-center justify-center border-l border-black/[0.08] text-stone-700 transition hover:bg-slop-panel hover:text-slop-ink active:bg-slop-canvas disabled:opacity-35 disabled:hover:bg-transparent dark:border-white/[0.1] dark:text-stone-300"
         >
           <ChevronRight aria-hidden="true" className="h-4 w-4" />
         </button>
@@ -220,7 +220,7 @@ export function AssessmentSelector({
           closePopover(false);
           onSelectAssessment(latestAssessmentId);
         }}
-        className="slop-btn inline-flex min-h-10 shrink-0 items-center justify-center rounded-2xl border border-black/[0.1] bg-slop-surface px-3.5 py-2 text-xs font-bold text-slop-ink shadow-2xs transition hover:border-slop-accent/40 hover:bg-slop-soft-tint hover:text-slop-accent disabled:cursor-default disabled:border-black/[0.08] disabled:bg-slop-surface/70 disabled:text-stone-600 disabled:opacity-65 disabled:shadow-none disabled:hover:bg-slop-surface/70 disabled:hover:text-stone-600 dark:border-white/[0.12] dark:disabled:border-white/[0.08] dark:disabled:text-stone-400 dark:disabled:hover:text-stone-400"
+        className="slop-btn inline-flex min-h-10 shrink-0 items-center justify-center rounded-xl border border-black/[0.1] bg-slop-ground px-3.5 py-2 text-xs font-bold text-slop-ink transition hover:border-slop-accent/40 hover:bg-slop-soft-tint hover:text-slop-accent disabled:cursor-default disabled:border-black/[0.07] disabled:bg-transparent disabled:text-stone-500 disabled:opacity-55 disabled:hover:bg-transparent disabled:hover:text-stone-500 dark:border-white/[0.12] dark:disabled:border-white/[0.08] dark:disabled:text-stone-500 dark:disabled:hover:text-stone-500"
       >
         Latest
       </button>

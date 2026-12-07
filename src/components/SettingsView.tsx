@@ -619,7 +619,7 @@ export function SettingsView({
   const units = athlete.units;
 
   return (
-    <div className="max-w-5xl space-y-5 sm:space-y-6">
+    <div className="max-w-4xl space-y-7 sm:space-y-8">
       <h1 className="sr-only">Settings</h1>
       {autoSavedLabel && (
         <span
@@ -632,9 +632,9 @@ export function SettingsView({
         </span>
       )}
 
-      {/* Sub-Navigation inside Settings */}
-      <nav aria-label="Settings">
-        <ul className="flex gap-1.5 overflow-x-auto rounded-2xl bg-black/[0.05] p-1 text-xs font-bold dark:bg-white/[0.06]">
+      {/* Clean Underline Sub-Navigation inside Settings */}
+      <nav aria-label="Settings" className="border-b border-black/[0.08] dark:border-white/[0.1]">
+        <ul className="-mb-px flex gap-6 overflow-x-auto text-xs font-bold sm:text-sm">
           {(
             [
               { id: 'general', label: 'Theme & Profile', href: '/settings' },
@@ -644,7 +644,7 @@ export function SettingsView({
           ).map((tb) => {
             const isCurrent = activeTab === tb.id;
             return (
-              <li key={tb.id} className="flex flex-1">
+              <li key={tb.id} className="shrink-0">
                 <a
                   href={tb.href}
                   aria-current={isCurrent ? 'page' : undefined}
@@ -654,10 +654,10 @@ export function SettingsView({
                       handleSelectTab(tb.id);
                     }
                   }}
-                  className={`flex-1 whitespace-nowrap rounded-xl border-b-2 px-4 py-2 text-center transition ${
+                  className={`inline-block whitespace-nowrap border-b-2 pb-3 pt-1 transition ${
                     isCurrent
-                      ? 'border-slop-accent bg-slop-surface text-slop-ink shadow-2xs'
-                      : 'border-transparent text-stone-600 hover:text-slop-ink dark:text-stone-400'
+                      ? 'border-slop-accent text-slop-ink'
+                      : 'border-transparent text-stone-500 hover:border-black/15 hover:text-slop-ink dark:text-stone-400 dark:hover:border-white/20'
                   }`}
                 >
                   {tb.label}
@@ -672,10 +672,10 @@ export function SettingsView({
         <div
           role={toast.type === 'err' ? 'alert' : 'status'}
           aria-live={toast.type === 'err' ? 'assertive' : 'polite'}
-          className={`slop-surface break-words rounded-2xl px-4 py-3 text-xs font-bold sm:text-sm ${
+          className={`break-words rounded-xl border border-l-3 px-4 py-2.5 text-xs font-bold sm:text-sm ${
             toast.type === 'ok'
-              ? 'bg-emerald-50 text-emerald-950 dark:bg-emerald-950/60 dark:text-emerald-200'
-              : 'bg-rose-50 text-rose-950 dark:bg-rose-950/60 dark:text-rose-200'
+              ? 'border-emerald-200 border-l-emerald-500 bg-emerald-50/75 text-emerald-950 dark:border-emerald-500/25 dark:border-l-emerald-400 dark:bg-emerald-950/50 dark:text-emerald-200'
+              : 'border-rose-200 border-l-rose-500 bg-rose-50/75 text-rose-950 dark:border-rose-500/25 dark:border-l-rose-400 dark:bg-rose-950/50 dark:text-rose-200'
           }`}
         >
           {toast.text}
@@ -684,9 +684,9 @@ export function SettingsView({
 
       {/* ==================== TAB 1: THEME & ATHLETE PROFILE ==================== */}
       {activeTab === 'general' && (
-        <div className="slop-msg-in space-y-5">
+        <div className="slop-msg-in space-y-8">
           {/* Theme & Appearance */}
-          <section className="slop-surface rounded-3xl p-5 sm:p-6">
+          <section>
             <div className="flex flex-wrap items-center justify-between gap-3">
               <h2 className="font-display text-lg font-bold text-slop-ink">Theme</h2>
 
@@ -694,7 +694,7 @@ export function SettingsView({
               <div
                 role="radiogroup"
                 aria-label="Appearance mode"
-                className="inline-flex items-center gap-1 rounded-2xl bg-slop-canvas p-1 text-xs font-bold ring-1 ring-black/[0.05] dark:ring-white/[0.08]"
+                className="inline-flex items-center gap-0.5 rounded-xl border border-black/[0.09] bg-slop-panel p-0.5 text-xs font-bold dark:border-white/[0.1]"
               >
                 {(
                   [
@@ -716,9 +716,9 @@ export function SettingsView({
                       role="radio"
                       aria-checked={active}
                       onClick={() => handleSelectThemeMode(opt.id)}
-                      className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 transition ${
+                      className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 transition ${
                         active
-                          ? 'bg-slop-surface text-slop-ink shadow-2xs'
+                          ? 'bg-slop-ground text-slop-ink ring-1 ring-black/[0.08] dark:ring-white/[0.1]'
                           : 'text-stone-600 hover:text-slop-ink dark:text-stone-400'
                       }`}
                     >
@@ -730,7 +730,7 @@ export function SettingsView({
               </div>
             </div>
 
-            <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+            <div className="mt-4 grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-6">
               {THEME_LIST.map((t) => {
                 const active = settings.themeColor === t.id;
                 const resolvedPalette = getThemePalette(t.id, resolvedThemeMode);
@@ -740,22 +740,22 @@ export function SettingsView({
                     type="button"
                     aria-pressed={active}
                     onClick={() => handleSelectThemeColor(t.id)}
-                    className={`flex min-w-0 flex-col items-start gap-2.5 rounded-2xl p-3 text-left transition ${
+                    className={`flex min-w-0 flex-col items-start gap-2 rounded-xl border p-2.5 text-left transition ${
                       active
-                        ? 'bg-slop-surface'
-                        : 'bg-slop-canvas hover:bg-black/[0.04] dark:hover:bg-white/[0.05]'
+                        ? 'border-transparent bg-slop-ground'
+                        : 'border-black/[0.07] bg-slop-panel/70 hover:border-black/[0.15] hover:bg-slop-panel dark:border-white/[0.08] dark:hover:border-white/[0.16]'
                     }`}
                     style={
                       active
                         ? {
-                            boxShadow: `0 0 0 2px ${resolvedPalette.accent}, 0 4px 12px -4px rgba(0,0,0,0.16)`,
+                            boxShadow: `0 0 0 2px ${resolvedPalette.accent}`,
                           }
                         : undefined
                     }
                   >
                     <div className="flex w-full items-center justify-between">
                       <div
-                        className="h-9 w-9 overflow-hidden rounded-xl shadow-2xs"
+                        className="h-8 w-8 overflow-hidden rounded-lg"
                         style={{ backgroundColor: resolvedPalette.highlight }}
                       >
                         <MascotImage
@@ -769,10 +769,10 @@ export function SettingsView({
                       {active && (
                         <span
                           aria-hidden="true"
-                          className="flex h-5 w-5 items-center justify-center rounded-full text-white"
+                          className="flex h-4.5 w-4.5 items-center justify-center rounded-full text-white"
                           style={{ backgroundColor: resolvedPalette.accentSolid }}
                         >
-                          <Check className="h-3 w-3 stroke-[3]" />
+                          <Check className="h-2.5 w-2.5 stroke-[3]" />
                         </span>
                       )}
                     </div>
@@ -784,18 +784,18 @@ export function SettingsView({
           </section>
 
           {/* Athlete Profile */}
-          <section className="slop-surface rounded-3xl p-5 sm:p-6">
+          <section className="border-t border-black/[0.08] pt-7 dark:border-white/[0.08]">
             <div className="flex min-h-[28px] flex-wrap items-center justify-between gap-2">
               <h2 className="font-display text-lg font-bold text-slop-ink">Training Profile</h2>
               <div role="status" aria-live="polite">
                 {profileSaveStatus === 'saving' && (
-                  <span className="inline-flex items-center gap-1.5 rounded-full bg-slop-canvas px-3 py-1 text-xs font-bold text-stone-700 dark:text-stone-300">
+                  <span className="inline-flex items-center gap-1.5 text-xs font-bold text-stone-600 dark:text-stone-400">
                     <RefreshCw aria-hidden="true" className="h-3 w-3 animate-spin" />
                     Saving...
                   </span>
                 )}
                 {profileSaveStatus === 'saved' && (
-                  <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-3 py-1 text-xs font-bold text-emerald-900 dark:bg-emerald-500/20 dark:text-emerald-300">
+                  <span className="inline-flex items-center gap-1 text-xs font-bold text-emerald-700 dark:text-emerald-400">
                     <Check aria-hidden="true" className="h-3 w-3" />
                     Saved
                   </span>
@@ -804,7 +804,7 @@ export function SettingsView({
                   <button
                     type="button"
                     onClick={() => void flushAthleteSave()}
-                    className="inline-flex items-center gap-1.5 rounded-full bg-rose-100 px-3 py-1 text-xs font-bold text-rose-900 transition hover:bg-rose-200 dark:bg-rose-500/20 dark:text-rose-200 dark:hover:bg-rose-500/30"
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-rose-100 px-2.5 py-1 text-xs font-bold text-rose-900 transition hover:bg-rose-200 dark:bg-rose-500/20 dark:text-rose-200 dark:hover:bg-rose-500/30"
                   >
                     Save failed · Retry
                   </button>
@@ -828,7 +828,7 @@ export function SettingsView({
                   value={athlete.name}
                   onChange={(e) => updateAthlete({ name: e.target.value }, 'debounced')}
                   onBlur={() => void flushAthleteSave()}
-                  className="slop-input mt-1 w-full rounded-2xl px-3 py-2 text-sm font-medium"
+                  className="slop-input mt-1 w-full rounded-xl px-3 py-2 text-sm font-medium"
                 />
               </div>
 
@@ -847,7 +847,7 @@ export function SettingsView({
                   onChange={(e) => updateAthlete({ goalEvent: e.target.value }, 'debounced')}
                   onBlur={() => void flushAthleteSave()}
                   placeholder="Build aerobic base, stay un-injured..."
-                  className="slop-input mt-1 w-full rounded-2xl px-3 py-2 text-sm font-medium"
+                  className="slop-input mt-1 w-full rounded-xl px-3 py-2 text-sm font-medium"
                 />
               </div>
 
@@ -868,7 +868,7 @@ export function SettingsView({
                       'immediate'
                     )
                   }
-                  className="slop-input mt-1 w-full rounded-2xl py-2 pl-3.5 pr-9 text-sm font-medium text-slop-ink"
+                  className="slop-input mt-1 w-full rounded-xl py-2 pl-3.5 pr-9 text-sm font-medium text-slop-ink"
                 >
                   <option value="">Flexible</option>
                   {[2, 3, 4, 5, 6, 7].map((n) => (
@@ -893,7 +893,7 @@ export function SettingsView({
                   onChange={(e) =>
                     updateAthlete({ preferredLongRunDay: e.target.value }, 'immediate')
                   }
-                  className="slop-input mt-1 w-full rounded-2xl py-2 pl-3.5 pr-9 text-sm font-medium text-slop-ink"
+                  className="slop-input mt-1 w-full rounded-xl py-2 pl-3.5 pr-9 text-sm font-medium text-slop-ink"
                 >
                   <option value="">No preference</option>
                   {DAYS_OF_WEEK.map((d) => (
@@ -918,7 +918,7 @@ export function SettingsView({
                   onChange={(e) =>
                     updateAthlete({ units: e.target.value as 'mi' | 'km' }, 'immediate')
                   }
-                  className="slop-input mt-1 w-full rounded-2xl py-2 pl-3.5 pr-9 text-sm font-medium text-slop-ink"
+                  className="slop-input mt-1 w-full rounded-xl py-2 pl-3.5 pr-9 text-sm font-medium text-slop-ink"
                 >
                   <option value="mi">Miles (mi &amp; min/mi)</option>
                   <option value="km">Kilometers (km &amp; min/km)</option>
@@ -942,7 +942,7 @@ export function SettingsView({
                   }
                   onBlur={() => void flushAthleteSave()}
                   placeholder="Describe your training methodology and preferred coaching tone (e.g. polarized 80/20, time-on-feet progression, direct and data-focused)..."
-                  className="slop-input mt-1 w-full rounded-2xl px-3 py-2 text-sm"
+                  className="slop-input mt-1 w-full rounded-xl px-3 py-2 text-sm"
                 />
               </div>
 
@@ -962,13 +962,13 @@ export function SettingsView({
                     updateAthlete({ injuriesOrConstraints: e.target.value }, 'debounced')
                   }
                   onBlur={() => void flushAthleteSave()}
-                  className="slop-input mt-1 w-full rounded-2xl px-3 py-2 text-sm"
+                  className="slop-input mt-1 w-full rounded-xl px-3 py-2 text-sm"
                 />
               </div>
             </div>
 
-            {/* Strength & Stability */}
-            <div className="mt-6 rounded-2xl bg-violet-50/75 p-4 dark:bg-violet-950/35 dark:ring-1 dark:ring-violet-500/20 sm:p-5">
+            {/* Strength & Stability — clean left-accented subsection */}
+            <div className="mt-7 border-l-2 border-violet-500/70 pl-4 sm:pl-5">
               <div className="flex items-center gap-2 font-display text-base font-bold text-violet-950 dark:text-violet-200">
                 <Dumbbell aria-hidden="true" className="h-4 w-4 shrink-0 text-violet-700 dark:text-violet-400" />
                 Strength &amp; Stability
@@ -998,7 +998,7 @@ export function SettingsView({
                       updateAthlete({ strengthDaysPerWeek: clamped }, 'debounced');
                     }}
                     onBlur={() => void flushAthleteSave()}
-                    className="slop-input mt-1 w-full rounded-2xl bg-slop-surface px-3 py-2 font-mono-num text-sm font-semibold text-slop-ink"
+                    className="slop-input mt-1 w-full rounded-xl px-3 py-2 font-mono-num text-sm font-semibold text-slop-ink"
                   />
                 </div>
 
@@ -1019,7 +1019,7 @@ export function SettingsView({
                     }
                     onBlur={() => void flushAthleteSave()}
                     placeholder="Dumbbells, kettlebell, bands..."
-                    className="slop-input mt-1 w-full rounded-2xl bg-slop-surface px-3 py-2 text-sm text-slop-ink"
+                    className="slop-input mt-1 w-full rounded-xl px-3 py-2 text-sm text-slop-ink"
                   />
                   <div className="mt-2 flex flex-wrap gap-1.5">
                     {[
@@ -1048,10 +1048,10 @@ export function SettingsView({
                             const next = current ? `${current}, ${item}` : item;
                             updateAthlete({ strengthEquipment: next }, 'immediate');
                           }}
-                          className={`rounded-full px-2.5 py-0.5 text-[0.6875rem] font-bold transition ${
+                          className={`rounded-lg px-2.5 py-0.5 text-[0.6875rem] font-bold transition ${
                             already
                               ? 'bg-slop-accent text-white'
-                              : 'bg-slop-surface text-stone-700 hover:bg-slop-surface/80 dark:text-stone-300 dark:ring-1 dark:ring-white/10'
+                              : 'border border-black/[0.08] bg-slop-panel text-stone-700 hover:bg-black/[0.05] dark:border-white/[0.1] dark:text-stone-300 dark:hover:bg-white/[0.08]'
                           }`}
                         >
                           {already ? '✓ ' : '+ '}
@@ -1077,7 +1077,7 @@ export function SettingsView({
                     onChange={(e) => updateAthlete({ strengthNotes: e.target.value }, 'debounced')}
                     onBlur={() => void flushAthleteSave()}
                     placeholder="20 min post-run sessions, glute medius, eccentric calf raises..."
-                    className="slop-input mt-1 w-full rounded-2xl bg-slop-surface px-3 py-2 text-sm text-slop-ink"
+                    className="slop-input mt-1 w-full rounded-xl px-3 py-2 text-sm text-slop-ink"
                   />
                 </div>
               </div>
@@ -1085,7 +1085,7 @@ export function SettingsView({
           </section>
 
           {authRequired && (
-            <section className="slop-surface rounded-3xl p-5 sm:p-6">
+            <section className="border-t border-black/[0.08] pt-7 dark:border-white/[0.08]">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="flex items-center gap-2">
                   <ShieldCheck className="h-5 w-5 text-slop-accent" />
@@ -1100,7 +1100,7 @@ export function SettingsView({
                       type="button"
                       onClick={() => void handleRevokeOtherSessions()}
                       disabled={revokingOthers}
-                      className="slop-btn rounded-2xl bg-slop-surface-subtle px-3 py-1.5 text-xs font-bold text-stone-700 ring-1 ring-black/[0.08] transition hover:bg-slop-canvas disabled:opacity-50 dark:text-stone-200 dark:ring-white/[0.1]"
+                      className="slop-btn rounded-xl border border-black/[0.09] px-3 py-1.5 text-xs font-bold text-stone-700 transition hover:bg-slop-panel disabled:opacity-50 dark:border-white/[0.12] dark:text-stone-200"
                     >
                       {revokingOthers ? 'Signing out...' : 'Sign Out Other Devices'}
                     </button>
@@ -1108,7 +1108,7 @@ export function SettingsView({
                   <button
                     type="button"
                     onClick={() => void onLogout()}
-                    className="slop-btn inline-flex items-center gap-1.5 rounded-2xl bg-rose-50 px-3.5 py-1.5 text-xs font-bold text-rose-800 transition hover:bg-rose-100 dark:bg-rose-500/15 dark:text-rose-300 dark:hover:bg-rose-500/25"
+                    className="slop-btn inline-flex items-center gap-1.5 rounded-xl bg-rose-50 px-3 py-1.5 text-xs font-bold text-rose-800 transition hover:bg-rose-100 dark:bg-rose-500/15 dark:text-rose-300 dark:hover:bg-rose-500/25"
                   >
                     <LogOut className="h-3.5 w-3.5" />
                     Sign Out
@@ -1118,28 +1118,28 @@ export function SettingsView({
 
               <p className="mt-2 text-xs text-stone-500 dark:text-stone-400">
                 To sign in another browser or phone, run{' '}
-                <code className="rounded bg-black/[0.05] px-1.5 py-0.5 font-mono text-[11px] font-semibold text-slop-ink dark:bg-white/[0.08]">
+                <code className="rounded bg-slop-panel px-1.5 py-0.5 font-mono text-[11px] font-semibold text-slop-ink">
                   npm run auth:link
                 </code>{' '}
                 on your SlopMiles host and open the one-time link.
               </p>
 
-              <div className="mt-4 space-y-2">
+              <div className="mt-4 divide-y divide-black/[0.06] dark:divide-white/[0.08]">
                 {loadingSessions ? (
-                  <div className="text-xs font-medium text-stone-400 dark:text-stone-500">Loading sessions...</div>
+                  <div className="py-3 text-xs font-medium text-stone-400 dark:text-stone-500">Loading sessions...</div>
                 ) : sessions.length === 0 ? (
-                  <div className="text-xs text-stone-500 dark:text-stone-400">No active sessions found.</div>
+                  <div className="py-3 text-xs text-stone-500 dark:text-stone-400">No active sessions found.</div>
                 ) : (
                   sessions.map((s) => (
                     <div
                       key={s.id}
-                      className="flex items-center justify-between gap-3 rounded-2xl bg-slop-surface-subtle px-3.5 py-2.5 text-xs"
+                      className="flex items-center justify-between gap-3 py-3 text-xs first:pt-1"
                     >
                       <div className="min-w-0 flex-1">
                         <div className="flex flex-wrap items-center gap-2 font-bold text-slop-ink">
                           <span className="truncate">{s.label}</span>
                           {s.current && (
-                            <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-300">
+                            <span className="rounded-md bg-emerald-100 px-1.5 py-0.5 text-[10px] font-bold text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-300">
                               This device
                             </span>
                           )}
@@ -1154,7 +1154,7 @@ export function SettingsView({
                         onClick={() => void handleRevokeSession(s.id, s.current)}
                         disabled={revokingSessionId === s.id}
                         title={s.current ? 'Sign out this device' : 'Revoke session'}
-                        className="inline-flex shrink-0 items-center gap-1 rounded-xl bg-slop-surface px-2.5 py-1.5 text-[11px] font-bold text-stone-600 shadow-2xs transition hover:bg-rose-50 hover:text-rose-700 disabled:opacity-50 dark:text-stone-300 dark:hover:bg-rose-500/20 dark:hover:text-rose-300"
+                        className="inline-flex shrink-0 items-center gap-1 rounded-lg px-2.5 py-1.5 text-[11px] font-bold text-stone-600 transition hover:bg-rose-50 hover:text-rose-700 disabled:opacity-50 dark:text-stone-300 dark:hover:bg-rose-500/20 dark:hover:text-rose-300"
                       >
                         <Trash2 className="h-3 w-3" />
                         {s.current ? 'Sign out' : 'Revoke'}
@@ -1167,19 +1167,19 @@ export function SettingsView({
           )}
 
           {/* Reset Training Data */}
-          <section className="slop-surface rounded-3xl border border-rose-200/70 p-5 dark:border-rose-500/20 sm:p-6">
+          <section className="border-t border-rose-200/80 pt-7 dark:border-rose-500/25">
             <div className="flex flex-wrap items-start justify-between gap-4">
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-2">
                   <AlertTriangle
                     aria-hidden="true"
-                    className="h-5 w-5 shrink-0 text-rose-600 dark:text-rose-400"
+                    className="h-4.5 w-4.5 shrink-0 text-rose-600 dark:text-rose-400"
                   />
                   <h2 className="font-display text-lg font-bold text-slop-ink">
                     Delete All Data
                   </h2>
                 </div>
-                <p className="mt-1.5 text-xs leading-relaxed text-stone-600 dark:text-stone-400 sm:text-sm">
+                <p className="mt-1.5 max-w-2xl text-xs leading-relaxed text-stone-600 dark:text-stone-400 sm:text-sm">
                   Permanently remove all synced runs, training plans, weekly reviews, assessments,
                   coach notes, chat history, and races. Your Strava &amp; AI connections, training
                   profile, theme, and schedule settings will stay intact.
@@ -1194,7 +1194,7 @@ export function SettingsView({
                     ? 'Wait for the active review or assessment to finish before deleting data'
                     : undefined
                 }
-                className="slop-btn inline-flex shrink-0 items-center gap-1.5 rounded-2xl bg-rose-600 px-4 py-2 text-xs font-bold text-white shadow-2xs transition hover:bg-rose-700 disabled:opacity-50"
+                className="slop-btn inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-rose-600 px-4 py-2 text-xs font-bold text-white transition hover:bg-rose-700 disabled:opacity-50"
               >
                 <Trash2 aria-hidden="true" className="h-3.5 w-3.5" />
                 {deletingAllData ? 'Deleting...' : 'Delete All Data...'}
@@ -1220,13 +1220,13 @@ export function SettingsView({
 
       {/* ==================== TAB 3: STRAVA & AI CONNECTIONS ==================== */}
       {activeTab === 'connections' && (
-        <div className="slop-msg-in space-y-5">
+        <div className="slop-msg-in space-y-8">
           {/* AI Provider */}
-          <section className="slop-surface rounded-3xl p-5 sm:p-6">
+          <section>
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="font-display text-lg font-bold text-slop-ink">AI Provider</h2>
               <span
-                className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-bold ${
+                className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-bold ${
                   settings.agyCliAvailable
                     ? 'bg-emerald-100 text-emerald-900 dark:bg-emerald-500/20 dark:text-emerald-300'
                     : 'bg-amber-100 text-amber-900 dark:bg-amber-500/20 dark:text-amber-300'
@@ -1245,16 +1245,16 @@ export function SettingsView({
               <button
                 type="button"
                 onClick={() => handleSelectAiProvider('antigravity_cli')}
-                className={`rounded-2xl p-4 text-left transition ${
+                className={`rounded-xl border p-3.5 text-left transition ${
                   aiProvider === 'antigravity_cli'
-                    ? 'bg-slop-soft-tint ring-2 ring-slop-accent'
-                    : 'bg-slop-canvas hover:bg-black/[0.04] dark:hover:bg-white/[0.05]'
+                    ? 'border-slop-accent bg-slop-soft-tint/65'
+                    : 'border-black/[0.08] bg-slop-panel/60 hover:bg-slop-panel dark:border-white/[0.1]'
                 }`}
               >
                 <div className="flex items-center justify-between">
-                  <Terminal className="h-5 w-5 text-slop-ink" />
+                  <Terminal className="h-4.5 w-4.5 text-slop-ink" />
                   {aiProvider === 'antigravity_cli' && (
-                    <span className="bg-slop-accent rounded-full px-2 py-0.5 text-[10px] font-bold text-white">
+                    <span className="bg-slop-accent rounded-md px-2 py-0.5 text-[10px] font-bold text-white">
                       Active
                     </span>
                   )}
@@ -1265,29 +1265,27 @@ export function SettingsView({
               </button>
             </div>
 
-            <div className="mt-4 rounded-2xl bg-slop-canvas p-4">
-              <div className="min-w-0">
-                <label
-                  htmlFor={agyCliPathId}
-                  className="block text-xs font-bold text-stone-700 dark:text-stone-300"
-                >
-                  <code>agy</code> Binary Path
-                </label>
-                <input
-                  id={agyCliPathId}
-                  name="agyCliPath"
-                  type="text"
-                  autoCorrect="off"
-                  autoCapitalize="none"
-                  spellCheck={false}
-                  value={agyCliPath}
-                  onChange={(e) => setAgyCliPath(e.target.value)}
-                  onBlur={() => void persistInstant({ agyCliPath }, 'CLI path saved')}
-                  placeholder="/usr/local/bin/agy"
-                  className="slop-input mt-1.5 w-full rounded-2xl bg-slop-surface px-3 py-2 font-mono-num text-sm text-slop-ink"
-                />
-              </div>
-              <p className="mt-2.5 text-[11px] text-stone-500 dark:text-stone-400">
+            <div className="mt-4 max-w-xl">
+              <label
+                htmlFor={agyCliPathId}
+                className="block text-xs font-bold text-stone-700 dark:text-stone-300"
+              >
+                <code>agy</code> Binary Path
+              </label>
+              <input
+                id={agyCliPathId}
+                name="agyCliPath"
+                type="text"
+                autoCorrect="off"
+                autoCapitalize="none"
+                spellCheck={false}
+                value={agyCliPath}
+                onChange={(e) => setAgyCliPath(e.target.value)}
+                onBlur={() => void persistInstant({ agyCliPath }, 'CLI path saved')}
+                placeholder="/usr/local/bin/agy"
+                className="slop-input mt-1.5 w-full rounded-xl px-3 py-2 font-mono-num text-sm text-slop-ink"
+              />
+              <p className="mt-2 text-xs text-stone-500 dark:text-stone-400">
                 Choose models directly in <strong>Chat</strong> and{' '}
                 <button
                   type="button"
@@ -1302,19 +1300,19 @@ export function SettingsView({
           </section>
 
           {/* Strava Data Source */}
-          <section className="slop-surface rounded-3xl p-5 sm:p-6">
+          <section className="border-t border-black/[0.08] pt-7 dark:border-white/[0.08]">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="font-display text-lg font-bold text-slop-ink">Strava</h2>
               {settings.stravaConnected && (
                 <div className="flex items-center gap-2">
-                  <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-100 px-3 py-1 text-xs font-bold text-emerald-900 dark:bg-emerald-500/20 dark:text-emerald-300">
+                  <span className="inline-flex items-center gap-1.5 rounded-md bg-emerald-100 px-2.5 py-1 text-xs font-bold text-emerald-900 dark:bg-emerald-500/20 dark:text-emerald-300">
                     <CheckCircle2 className="h-3.5 w-3.5" />
                     Connected{settings.stravaAthleteName ? ` · ${settings.stravaAthleteName}` : ''}
                   </span>
                   <button
                     type="button"
                     onClick={handleDisconnectStrava}
-                    className="slop-btn inline-flex items-center gap-1 rounded-xl bg-slop-canvas px-2.5 py-1 text-xs font-bold text-stone-600 hover:bg-rose-50 hover:text-rose-700 dark:text-stone-300 dark:hover:bg-rose-500/20 dark:hover:text-rose-300"
+                    className="slop-btn inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-bold text-stone-600 hover:bg-rose-50 hover:text-rose-700 dark:text-stone-300 dark:hover:bg-rose-500/20 dark:hover:text-rose-300"
                   >
                     <Unlink className="h-3 w-3" />
                     Clear
@@ -1337,16 +1335,16 @@ export function SettingsView({
                     key={opt.id}
                     type="button"
                     onClick={() => handleSelectDataSource(opt.id)}
-                    className={`rounded-2xl p-4 text-left transition ${
+                    className={`rounded-xl border p-3.5 text-left transition ${
                       selected
-                        ? 'bg-slop-soft-tint ring-2 ring-slop-accent'
-                        : 'bg-slop-canvas hover:bg-black/[0.04] dark:hover:bg-white/[0.05]'
+                        ? 'border-slop-accent bg-slop-soft-tint/65'
+                        : 'border-black/[0.08] bg-slop-panel/60 hover:bg-slop-panel dark:border-white/[0.1]'
                     }`}
                   >
                     <div className="flex items-center justify-between">
-                      <Icon className="h-5 w-5 text-slop-ink" />
+                      <Icon className="h-4.5 w-4.5 text-slop-ink" />
                       {selected && (
-                        <span className="bg-slop-accent rounded-full px-2 py-0.5 text-[10px] font-bold text-white">
+                        <span className="bg-slop-accent rounded-md px-2 py-0.5 text-[10px] font-bold text-white">
                           Active
                         </span>
                       )}
@@ -1360,7 +1358,7 @@ export function SettingsView({
             </div>
 
             {dataSource === 'strava_api' && (
-              <div className="mt-4 space-y-4 rounded-2xl bg-slop-canvas p-4 sm:p-5">
+              <div className="mt-5 space-y-4">
                 <p className="text-xs text-stone-600 dark:text-stone-400">
                   Callback domain in{' '}
                   <a
@@ -1372,7 +1370,7 @@ export function SettingsView({
                     strava.com/settings/api <ExternalLink className="h-3 w-3" />
                   </a>
                   :{' '}
-                  <code className="rounded bg-slop-surface px-1.5 py-0.5 font-mono-num font-bold text-slop-ink">
+                  <code className="rounded bg-slop-panel px-1.5 py-0.5 font-mono-num font-bold text-slop-ink">
                     localhost
                   </code>
                 </p>
@@ -1395,7 +1393,7 @@ export function SettingsView({
                       value={stravaClientId}
                       onChange={(e) => setStravaClientId(e.target.value)}
                       placeholder={settings.stravaClientIdConfigured ? '••••••••' : '123456'}
-                      className="slop-input mt-1 w-full rounded-2xl bg-slop-surface px-3 py-2 text-sm text-slop-ink"
+                      className="slop-input mt-1 w-full rounded-xl px-3 py-2 text-sm text-slop-ink"
                     />
                   </div>
                   <div className="min-w-0">
@@ -1417,14 +1415,14 @@ export function SettingsView({
                         value={stravaClientSecret}
                         onChange={(e) => setStravaClientSecret(e.target.value)}
                         placeholder={settings.stravaClientIdConfigured ? '••••••••' : 'Secret'}
-                        className="slop-input w-full rounded-2xl bg-slop-surface py-2 pl-3 pr-10 text-sm text-slop-ink"
+                        className="slop-input w-full rounded-xl py-2 pl-3 pr-10 text-sm text-slop-ink"
                       />
                       <button
                         type="button"
                         aria-pressed={showStravaSecret}
                         aria-label={showStravaSecret ? 'Hide Client Secret' : 'Show Client Secret'}
                         onClick={() => setShowStravaSecret((v) => !v)}
-                        className="absolute inset-y-0 right-1.5 my-auto flex h-8 w-8 items-center justify-center rounded-xl text-stone-600 hover:text-slop-ink dark:text-stone-400"
+                        className="absolute inset-y-0 right-1.5 my-auto flex h-8 w-8 items-center justify-center rounded-lg text-stone-600 hover:text-slop-ink dark:text-stone-400"
                       >
                         {showStravaSecret ? (
                           <EyeOff aria-hidden="true" className="h-4 w-4" />
@@ -1453,14 +1451,14 @@ export function SettingsView({
                         value={stravaRefreshToken}
                         onChange={(e) => setStravaRefreshToken(e.target.value)}
                         placeholder={settings.stravaConnected ? '••••••••' : 'Via Authorize'}
-                        className="slop-input w-full rounded-2xl bg-slop-surface py-2 pl-3 pr-10 text-sm text-slop-ink"
+                        className="slop-input w-full rounded-xl py-2 pl-3 pr-10 text-sm text-slop-ink"
                       />
                       <button
                         type="button"
                         aria-pressed={showStravaRefresh}
                         aria-label={showStravaRefresh ? 'Hide Refresh Token' : 'Show Refresh Token'}
                         onClick={() => setShowStravaRefresh((v) => !v)}
-                        className="absolute inset-y-0 right-1.5 my-auto flex h-8 w-8 items-center justify-center rounded-xl text-stone-600 hover:text-slop-ink dark:text-stone-400"
+                        className="absolute inset-y-0 right-1.5 my-auto flex h-8 w-8 items-center justify-center rounded-lg text-stone-600 hover:text-slop-ink dark:text-stone-400"
                       >
                         {showStravaRefresh ? (
                           <EyeOff aria-hidden="true" className="h-4 w-4" />
@@ -1480,7 +1478,7 @@ export function SettingsView({
                       type="button"
                       onClick={handleSaveStravaOnly}
                       disabled={saving}
-                      className="slop-btn inline-flex items-center gap-1.5 rounded-2xl bg-[#1F1D1A] px-3.5 py-2 text-xs font-bold text-white dark:bg-stone-100 dark:text-[#171614]"
+                      className="slop-btn inline-flex items-center gap-1.5 rounded-xl bg-[#1F1D1A] px-3.5 py-2 text-xs font-bold text-white dark:bg-stone-100 dark:text-[#171614]"
                     >
                       <Check className="h-3.5 w-3.5" />
                       Save Credentials
@@ -1490,7 +1488,7 @@ export function SettingsView({
                   <button
                     type="button"
                     onClick={handleConnectStrava}
-                    className="slop-btn bg-slop-accent inline-flex items-center gap-1.5 rounded-2xl px-4 py-2 text-xs font-bold text-white"
+                    className="slop-btn bg-slop-accent inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-bold text-white"
                   >
                     <ExternalLink className="h-3.5 w-3.5" />
                     Authorize Strava
@@ -1499,7 +1497,7 @@ export function SettingsView({
                   <button
                     type="button"
                     onClick={handleCopyAuthUrl}
-                    className="slop-btn inline-flex items-center gap-1.5 rounded-2xl bg-slop-surface px-3.5 py-2 text-xs font-bold text-slop-ink shadow-2xs ring-1 ring-black/[0.05] dark:ring-white/[0.08]"
+                    className="slop-btn inline-flex items-center gap-1.5 rounded-xl border border-black/[0.09] bg-slop-ground px-3.5 py-2 text-xs font-bold text-slop-ink hover:bg-slop-panel dark:border-white/[0.12]"
                   >
                     {copiedAuthUrl ? (
                       <>
@@ -1518,7 +1516,7 @@ export function SettingsView({
                     type="button"
                     onClick={handleTestStrava}
                     disabled={testingStrava}
-                    className="slop-btn inline-flex items-center gap-1.5 rounded-2xl bg-slop-surface px-3.5 py-2 text-xs font-bold text-slop-ink shadow-2xs ring-1 ring-black/[0.05] disabled:opacity-60 dark:ring-white/[0.08]"
+                    className="slop-btn inline-flex items-center gap-1.5 rounded-xl border border-black/[0.09] bg-slop-ground px-3.5 py-2 text-xs font-bold text-slop-ink hover:bg-slop-panel disabled:opacity-60 dark:border-white/[0.12]"
                   >
                     <RefreshCw className={`h-3.5 w-3.5 ${testingStrava ? 'animate-spin' : ''}`} />
                     {testingStrava ? 'Testing...' : 'Test Connection'}
@@ -1529,7 +1527,7 @@ export function SettingsView({
                       type="button"
                       onClick={() => void onBackfillRuns(90)}
                       disabled={isBackfillingRuns}
-                      className="slop-btn inline-flex items-center gap-1.5 rounded-2xl bg-slop-surface px-3.5 py-2 text-xs font-bold text-slop-ink shadow-2xs ring-1 ring-black/[0.05] disabled:opacity-60 dark:ring-white/[0.08]"
+                      className="slop-btn inline-flex items-center gap-1.5 rounded-xl border border-black/[0.09] bg-slop-ground px-3.5 py-2 text-xs font-bold text-slop-ink hover:bg-slop-panel disabled:opacity-60 dark:border-white/[0.12]"
                     >
                       <History
                         className={`h-3.5 w-3.5 ${isBackfillingRuns ? 'animate-spin' : ''}`}
@@ -1541,10 +1539,10 @@ export function SettingsView({
 
                 {stravaTestResult && (
                   <div
-                    className={`rounded-2xl p-3.5 text-xs ${
+                    className={`rounded-xl border border-l-3 p-3.5 text-xs ${
                       stravaTestResult.ok
-                        ? 'bg-emerald-50 text-emerald-950 dark:bg-emerald-950/60 dark:text-emerald-200'
-                        : 'bg-rose-50 text-rose-950 dark:bg-rose-950/60 dark:text-rose-200'
+                        ? 'border-emerald-200 border-l-emerald-500 bg-emerald-50/75 text-emerald-950 dark:border-emerald-500/25 dark:border-l-emerald-400 dark:bg-emerald-950/50 dark:text-emerald-200'
+                        : 'border-rose-200 border-l-rose-500 bg-rose-50/75 text-rose-950 dark:border-rose-500/25 dark:border-l-rose-400 dark:bg-rose-950/50 dark:text-rose-200'
                     }`}
                   >
                     {stravaTestResult.ok ? (
@@ -1606,7 +1604,7 @@ export function SettingsView({
               <li>Coach notes &amp; chat history</li>
               <li>Races &amp; review logs</li>
             </ul>
-            <p className="rounded-2xl bg-slop-canvas px-3.5 py-2.5 text-xs text-stone-600 dark:text-stone-300">
+            <p className="border-l-2 border-black/[0.12] pl-3 text-xs text-stone-600 dark:border-white/[0.15] dark:text-stone-300">
               <strong className="font-semibold text-slop-ink">Kept:</strong> Strava &amp; AI
               connections, signed-in devices, theme, training profile, and auto-review schedule
               settings.
@@ -1617,14 +1615,14 @@ export function SettingsView({
               ref={cancelDeleteDataBtnRef}
               type="submit"
               value="cancel"
-              className="slop-btn rounded-2xl bg-slop-canvas px-4 py-2 text-xs font-bold text-stone-700 hover:bg-black/[0.06] dark:text-stone-300 dark:hover:bg-white/[0.08]"
+              className="slop-btn rounded-xl border border-black/[0.09] bg-slop-ground px-4 py-2 text-xs font-bold text-stone-700 hover:bg-slop-panel dark:border-white/[0.12] dark:text-stone-300"
             >
               Cancel
             </button>
             <button
               type="submit"
               value="delete"
-              className="slop-btn rounded-2xl bg-rose-600 px-4 py-2 text-xs font-bold text-white shadow-2xs hover:bg-rose-700"
+              className="slop-btn rounded-xl bg-rose-600 px-4 py-2 text-xs font-bold text-white hover:bg-rose-700"
             >
               Delete All Data
             </button>

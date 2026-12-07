@@ -88,11 +88,11 @@ export function LoginView({ initialError, onAuthenticated }: LoginViewProps) {
   const cliDocker = 'docker compose exec slopmiles npm run auth:link';
 
   return (
-    <main className="flex min-h-dvh items-center justify-center bg-slop-canvas px-4 py-10 text-slop-ink">
-      <div className="w-full max-w-md space-y-6">
+    <main className="flex min-h-dvh items-center justify-center bg-slop-ground px-4 py-10 text-slop-ink">
+      <div className="w-full max-w-md space-y-8">
         <div className="flex flex-col items-center text-center">
           <div
-            className="mb-3 h-16 w-16 overflow-hidden rounded-3xl shadow-sm"
+            className="mb-3 h-16 w-16 overflow-hidden rounded-2xl"
             style={{ backgroundColor: palette.highlight }}
           >
             <MascotImage
@@ -110,12 +110,12 @@ export function LoginView({ initialError, onAuthenticated }: LoginViewProps) {
           </p>
         </div>
 
-        <div className="slop-surface space-y-5 rounded-3xl p-6 shadow-sm">
+        <div className="space-y-6 border-t border-black/[0.08] pt-6 dark:border-white/[0.1]">
           {error && (
             <div
               id={errorId}
               role="alert"
-              className="rounded-2xl bg-rose-50 px-3.5 py-2.5 text-xs font-semibold text-rose-900 dark:bg-rose-950/60 dark:text-rose-200"
+              className="rounded-xl border border-rose-200 border-l-3 border-l-rose-500 bg-rose-50/80 px-3.5 py-2.5 text-xs font-semibold text-rose-900 dark:border-rose-500/25 dark:border-l-rose-400 dark:bg-rose-950/50 dark:text-rose-200"
             >
               {error}
             </div>
@@ -134,14 +134,14 @@ export function LoginView({ initialError, onAuthenticated }: LoginViewProps) {
               {copyStatusMessage}
             </span>
 
-            <div className="space-y-2">
+            <div className="divide-y divide-black/[0.07] rounded-xl border border-black/[0.08] bg-slop-panel dark:divide-white/[0.08] dark:border-white/[0.1]">
               {[
                 { label: 'Docker', cmd: cliDocker },
                 { label: 'Local', cmd: cliLocal },
               ].map((item) => (
                 <div
                   key={item.label}
-                  className="flex items-center justify-between gap-2 rounded-2xl bg-slop-surface-subtle px-3 py-2 ring-1 ring-black/[0.06] dark:ring-white/[0.08]"
+                  className="flex items-center justify-between gap-2 px-3 py-2.5"
                 >
                   <div className="min-w-0 flex-1">
                     <div className="text-[0.6875rem] font-bold uppercase tracking-wider text-stone-600 dark:text-stone-400">
@@ -156,7 +156,7 @@ export function LoginView({ initialError, onAuthenticated }: LoginViewProps) {
                     onClick={() => void copyCommand(item.cmd, item.label)}
                     aria-label={`Copy ${item.label} command`}
                     title={`Copy ${item.label} command`}
-                    className="flex min-h-8 min-w-8 shrink-0 items-center justify-center rounded-xl bg-slop-surface text-stone-600 shadow-2xs transition hover:text-slop-ink dark:text-stone-300"
+                    className="flex min-h-8 min-w-8 shrink-0 items-center justify-center rounded-lg text-stone-600 transition hover:bg-black/[0.05] hover:text-slop-ink dark:text-stone-300 dark:hover:bg-white/[0.08]"
                   >
                     {copiedCmd === item.cmd ? (
                       <Check aria-hidden="true" className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
@@ -205,14 +205,14 @@ export function LoginView({ initialError, onAuthenticated }: LoginViewProps) {
                   if (error) setError(null);
                 }}
                 placeholder="Paste code or full magic link..."
-                className="slop-input w-full rounded-2xl px-3.5 py-2.5 font-mono text-sm text-slop-ink placeholder:font-sans placeholder:text-stone-500 dark:placeholder:text-stone-400"
+                className="slop-input w-full rounded-xl px-3.5 py-2.5 font-mono text-sm text-slop-ink placeholder:font-sans placeholder:text-stone-500 dark:placeholder:text-stone-400"
               />
             </div>
 
             <button
               type="submit"
               disabled={submitting}
-              className="slop-btn bg-slop-accent flex min-h-11 w-full items-center justify-center gap-2 rounded-2xl py-2.5 text-sm font-bold text-white shadow-2xs disabled:opacity-50"
+              className="slop-btn bg-slop-accent flex min-h-11 w-full items-center justify-center gap-2 rounded-xl py-2.5 text-sm font-bold text-white disabled:opacity-50"
             >
               {submitting ? (
                 <>

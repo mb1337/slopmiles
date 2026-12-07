@@ -301,11 +301,11 @@ export function MarkdownContent({
               tabIndex={0}
               role="region"
               aria-label="Data table"
-              className="overflow-x-auto rounded-xl border border-black/[0.08] dark:border-white/[0.1]"
+              className="overflow-x-auto border-y border-black/[0.08] dark:border-white/[0.1]"
             >
               <table className="w-full border-collapse text-left text-xs sm:text-sm">
                 <thead>
-                  <tr className="border-b border-black/[0.08] bg-slop-canvas/80 dark:border-white/[0.1]">
+                  <tr className="border-b border-black/[0.08] bg-slop-panel/60 dark:border-white/[0.1]">
                     {block.headers.map((header, hIdx) => (
                       <th key={hIdx} scope="col" className="px-3 py-2 font-bold text-slop-ink">
                         {renderInline(header, `th${idx}-${hIdx}`)}

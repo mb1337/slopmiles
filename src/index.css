@@ -14,6 +14,9 @@
   --color-slop-canvas-dot: var(--slop-canvas-dot);
   --color-slop-surface: var(--slop-surface);
   --color-slop-surface-subtle: var(--slop-surface-subtle);
+  --color-slop-ground: var(--slop-ground);
+  --color-slop-rail: var(--slop-rail);
+  --color-slop-panel: var(--slop-panel);
   --color-slop-ink: var(--slop-ink);
 }
 
@@ -32,16 +35,20 @@
   --slop-canvas-dot: light-dark(#E2DBD0, #2A2622);
   --slop-surface: light-dark(#FFFFFF, #1D1B18);
   --slop-surface-subtle: light-dark(#FAF7F0, #26231F);
+  --slop-ground: light-dark(#FFFFFF, #141210);
+  --slop-rail: light-dark(#F5F2EB, #1D1B18);
+  --slop-panel: light-dark(#FAF7F0, #1D1B18);
   --slop-ink: light-dark(#1F1D1A, #F4F1EA);
-  --slop-border: light-dark(rgba(31, 29, 26, 0.08), rgba(255, 255, 255, 0.1));
-  --slop-input-border: light-dark(rgba(31, 29, 26, 0.42), rgba(244, 241, 234, 0.36));
+  --slop-border: light-dark(rgba(31, 29, 26, 0.09), rgba(255, 255, 255, 0.09));
+  --slop-border-strong: light-dark(rgba(31, 29, 26, 0.14), rgba(255, 255, 255, 0.15));
+  --slop-input-border: light-dark(rgba(31, 29, 26, 0.24), rgba(244, 241, 234, 0.24));
   --slop-shadow: light-dark(
     0 1px 2px rgba(31, 29, 26, 0.04),
     0 1px 2px rgba(0, 0, 0, 0.28)
   );
   --slop-shadow-lg: light-dark(
-    0 10px 26px -12px rgba(31, 29, 26, 0.08),
-    0 12px 28px -12px rgba(0, 0, 0, 0.55)
+    0 8px 24px -10px rgba(31, 29, 26, 0.12),
+    0 12px 28px -10px rgba(0, 0, 0, 0.58)
   );
   --slop-track: light-dark(#E6E1D6, #2D2924);
   --slop-nav-stroke: light-dark(#57534E, #A8A29E);
@@ -63,12 +70,12 @@
 
 @layer base {
   html {
-    background-color: var(--slop-canvas);
+    background-color: var(--slop-ground);
   }
 
   body {
     font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
-    background-color: var(--slop-canvas);
+    background-color: var(--slop-ground);
     color: var(--slop-ink);
     line-height: 1.5;
     transition: background-color 180ms ease, color 180ms ease;
@@ -194,16 +201,20 @@ a.bg-slop-accent:hover {
 }
 
 @layer components {
-  /* Calm, warm floating surfaces */
+  /* Flat editorial surface with crisp hairline border (no heavy floating shadow) */
   .slop-surface {
-    background-color: var(--slop-surface);
+    background-color: var(--slop-panel);
     border: 1px solid var(--slop-border);
-    box-shadow: var(--slop-shadow), var(--slop-shadow-lg);
   }
 
   .slop-surface-subtle {
-    background-color: color-mix(in oklab, var(--slop-surface) 76%, transparent);
+    background-color: color-mix(in oklab, var(--slop-panel) 65%, transparent);
     border: 1px solid var(--slop-border);
+  }
+
+  /* Crisp horizontal hairline separator between content bands */
+  .slop-rule {
+    border-block-start: 1px solid var(--slop-border);
   }
 
   /* Article Markdown prose */
@@ -355,7 +366,7 @@ a.bg-slop-accent:hover {
     inline-size: min(90dvw, 22.5rem);
     block-size: 100svh;
     border-inline-start: 1px solid var(--slop-border);
-    background-color: var(--slop-surface-subtle);
+    background-color: var(--slop-rail);
     padding-block-start: env(safe-area-inset-top);
     padding-block-end: env(safe-area-inset-bottom);
     box-shadow: -8px 0 32px rgba(0, 0, 0, 0.22);
@@ -500,22 +511,24 @@ a.bg-slop-accent:hover {
   }
 }
 
-/* Clean form input base */
-.slop-input {
-  border: 1px solid var(--slop-input-border);
-  background-color: var(--slop-canvas);
-  color: var(--slop-ink);
-  transition: background-color 140ms ease, border-color 140ms ease, box-shadow 140ms ease;
-}
+/* Clean form input base (layered so utility overrides like bg-slop-ground win cleanly) */
+@layer components {
+  .slop-input {
+    border: 1px solid var(--slop-input-border);
+    background-color: var(--slop-panel);
+    color: var(--slop-ink);
+    transition: background-color 140ms ease, border-color 140ms ease, box-shadow 140ms ease;
+  }
 
-.slop-input:focus {
-  background-color: var(--slop-surface);
-  border-color: var(--slop-accent);
-  box-shadow: 0 0 0 3px color-mix(in oklab, var(--slop-accent) 22%, transparent);
-}
+  .slop-input:focus {
+    background-color: var(--slop-ground);
+    border-color: var(--slop-accent);
+    box-shadow: 0 0 0 3px color-mix(in oklab, var(--slop-accent) 18%, transparent);
+  }
 
-.slop-input:focus:not(:focus-visible) {
-  outline: none;
+  .slop-input:focus:not(:focus-visible) {
+    outline: none;
+  }
 }
 
 @keyframes slop-msg-in {

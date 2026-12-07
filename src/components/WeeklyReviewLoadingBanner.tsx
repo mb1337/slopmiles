@@ -65,10 +65,10 @@ export function WeeklyReviewLoadingBanner({
           : 'Building your weekly review';
 
   return (
-    <div className="slop-surface overflow-hidden rounded-3xl bg-slop-soft-tint px-4 py-3.5 sm:px-5 sm:py-4">
-      <div className="flex items-center gap-3.5 sm:gap-4">
+    <div className="overflow-hidden rounded-xl border border-slop-accent/20 border-l-3 border-l-slop-accent bg-slop-soft-tint/70 px-4 py-3 sm:px-5">
+      <div className="flex items-center gap-3.5">
         <div
-          className="h-11 w-11 shrink-0 overflow-hidden rounded-2xl shadow-xs sm:h-12 sm:w-12"
+          className="h-10 w-10 shrink-0 overflow-hidden rounded-xl sm:h-11 sm:w-11"
           style={{ backgroundColor: palette.highlight }}
         >
           <MascotImage
@@ -80,7 +80,7 @@ export function WeeklyReviewLoadingBanner({
         </div>
 
         <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
             {/* Only announce the stable heading in a live region — keep the 1s timer and
                 rotating copy outside so screen readers aren't spammed every second. */}
             <span
@@ -96,7 +96,7 @@ export function WeeklyReviewLoadingBanner({
             </span>
 
             {activeModel && (
-              <span className="inline-flex max-w-full items-center gap-1 rounded-full bg-slop-surface px-2.5 py-0.5 text-[0.6875rem] font-bold text-stone-700 shadow-2xs dark:text-stone-200">
+              <span className="inline-flex max-w-full items-center gap-1 text-[0.6875rem] font-semibold text-stone-600 dark:text-stone-300">
                 <Sparkles aria-hidden="true" className="h-2.5 w-2.5 shrink-0 text-slop-accent" />
                 <span className="truncate">{activeModel}</span>
               </span>
@@ -104,7 +104,7 @@ export function WeeklyReviewLoadingBanner({
 
             <span
               aria-label={`Elapsed time: ${elapsedSec} seconds`}
-              className="ml-auto rounded-full bg-slop-surface/80 px-2.5 py-0.5 font-mono-num text-[0.6875rem] font-bold text-stone-700 dark:text-stone-300"
+              className="ml-auto font-mono-num text-xs font-bold text-stone-700 dark:text-stone-300"
             >
               {elapsedSec}s
             </span>
@@ -112,7 +112,7 @@ export function WeeklyReviewLoadingBanner({
 
           <p
             key={tick}
-            className="slop-msg-in mt-1 break-words text-xs font-medium text-stone-700 dark:text-stone-300 sm:text-sm"
+            className="slop-msg-in mt-0.5 break-words text-xs font-medium text-stone-700 dark:text-stone-300 sm:text-sm"
           >
             {message}
           </p>

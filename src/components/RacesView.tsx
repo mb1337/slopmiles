@@ -255,12 +255,12 @@ export function RacesView({ races, timezone, onRacesChange }: RacesViewProps) {
   };
 
   return (
-    <div className="space-y-5 sm:space-y-6">
+    <div className="space-y-8">
       <h1 className="sr-only">Races</h1>
 
-      <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
+      <div className="grid grid-cols-1 gap-8 lg:grid-cols-12">
         {/* Monthly Calendar */}
-        <section className="slop-surface min-w-0 rounded-3xl p-4 sm:p-6 lg:col-span-7 xl:col-span-8">
+        <section className="min-w-0 lg:col-span-7 xl:col-span-8">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <h2 className="font-display text-xl font-bold text-slop-ink">{monthLabel}</h2>
 
@@ -269,7 +269,7 @@ export function RacesView({ races, timezone, onRacesChange }: RacesViewProps) {
                 type="button"
                 onClick={() => shiftMonth(-1)}
                 aria-label="Previous month"
-                className="slop-btn rounded-xl bg-slop-canvas p-2 text-stone-700 hover:bg-black/[0.06] dark:text-stone-300 dark:hover:bg-white/[0.07]"
+                className="slop-btn rounded-lg border border-black/[0.09] p-1.5 text-stone-700 hover:bg-slop-panel dark:border-white/[0.1] dark:text-stone-300"
               >
                 <ChevronLeft aria-hidden="true" className="h-4 w-4" />
               </button>
@@ -279,7 +279,7 @@ export function RacesView({ races, timezone, onRacesChange }: RacesViewProps) {
                   setViewYear(todayYear);
                   setViewMonth(todayMonth);
                 }}
-                className="slop-btn rounded-xl bg-slop-soft-tint px-3 py-1.5 text-xs font-bold text-slop-accent"
+                className="slop-btn rounded-lg border border-black/[0.09] px-3 py-1.5 text-xs font-bold text-slop-accent hover:bg-slop-soft-tint dark:border-white/[0.1]"
               >
                 Today
               </button>
@@ -287,107 +287,107 @@ export function RacesView({ races, timezone, onRacesChange }: RacesViewProps) {
                 type="button"
                 onClick={() => shiftMonth(1)}
                 aria-label="Next month"
-                className="slop-btn rounded-xl bg-slop-canvas p-2 text-stone-700 hover:bg-black/[0.06] dark:text-stone-300 dark:hover:bg-white/[0.07]"
+                className="slop-btn rounded-lg border border-black/[0.09] p-1.5 text-stone-700 hover:bg-slop-panel dark:border-white/[0.1] dark:text-stone-300"
               >
                 <ChevronRight aria-hidden="true" className="h-4 w-4" />
               </button>
             </div>
           </div>
 
-          <div className="mt-4 grid grid-cols-7 gap-1 text-center text-[0.6875rem] font-bold uppercase tracking-wider text-stone-600 dark:text-stone-400 sm:gap-1.5">
-            {WEEKDAY_SHORT.map((d) => (
-              <div key={d} className="min-w-0 py-1">
-                {d}
-              </div>
-            ))}
-          </div>
+          <div className="mt-4 overflow-hidden rounded-xl border border-black/[0.09] dark:border-white/[0.1]">
+            <div className="grid grid-cols-7 border-b border-black/[0.08] bg-slop-panel/80 text-center text-[0.6875rem] font-bold uppercase tracking-wider text-stone-500 dark:border-white/[0.08] dark:text-stone-400">
+              {WEEKDAY_SHORT.map((d) => (
+                <div key={d} className="min-w-0 py-2">
+                  {d}
+                </div>
+              ))}
+            </div>
 
-          <div className="mt-1 grid grid-cols-7 gap-1 sm:gap-1.5">
-            {calendarCells.map((cell, idx) => {
-              if (!cell.day || !cell.iso) {
+            <div className="grid grid-cols-7 bg-black/[0.06] gap-px dark:bg-white/[0.08]">
+              {calendarCells.map((cell, idx) => {
+                if (!cell.day || !cell.iso) {
+                  return (
+                    <div
+                      key={`empty-${idx}`}
+                      aria-hidden="true"
+                      className="min-h-14 min-w-0 bg-slop-panel/45 sm:min-h-20"
+                    />
+                  );
+                }
+                const dayRaces = racesByDate.get(cell.iso) ?? [];
+                const isToday = cell.iso === todayIso;
+                const isSelected = cell.iso === date;
+
                 return (
-                  <div
-                    key={`empty-${idx}`}
-                    aria-hidden="true"
-                    className="min-h-14 min-w-0 rounded-2xl bg-black/[0.02] dark:bg-white/[0.02] sm:min-h-20"
-                  />
-                );
-              }
-              const dayRaces = racesByDate.get(cell.iso) ?? [];
-              const isToday = cell.iso === todayIso;
-              const isSelected = cell.iso === date;
-
-              return (
-                <button
-                  key={cell.iso}
-                  type="button"
-                  aria-pressed={isSelected}
-                  aria-label={`${formatShortDate(cell.iso)}${dayRaces.length > 0 ? `, ${dayRaces.map((r) => r.name).join(', ')}` : ''}`}
-                  onClick={() => {
-                    setDate(cell.iso!);
-                    if (dayRaces.length === 1) {
-                      startEditing(dayRaces[0]);
-                    } else if (editingId) {
-                      setEditingId(null);
-                    }
-                  }}
-                  className={`flex min-h-14 w-full min-w-0 flex-col items-start justify-between overflow-hidden rounded-2xl p-1.5 text-left transition sm:min-h-20 sm:p-2 ${
-                    isSelected
-                      ? 'bg-slop-soft-tint ring-2 ring-slop-accent'
-                      : dayRaces.length > 0
-                        ? 'bg-rose-50/80 hover:bg-rose-50 dark:bg-rose-500/15 dark:hover:bg-rose-500/20'
-                        : isToday
-                          ? 'bg-slop-canvas ring-1 ring-slop-accent/50'
-                          : 'bg-slop-canvas/60 hover:bg-slop-canvas'
-                  }`}
-                >
-                  <div className="flex w-full min-w-0 items-center justify-between gap-0.5">
-                    <span
-                      className={`font-mono-num text-[0.6875rem] font-bold sm:text-xs ${
-                        isToday
-                          ? 'bg-slop-accent rounded-full px-1.5 py-0.5 text-[0.625rem] text-white'
-                          : 'text-slop-ink'
-                      }`}
-                    >
-                      {cell.day}
-                    </span>
-                    {dayRaces.length > 0 && (
-                      <Flag aria-hidden="true" className="h-2.5 w-2.5 shrink-0 text-slop-accent sm:h-3 sm:w-3" />
-                    )}
-                  </div>
-
-                  {dayRaces.length > 0 && (
-                    <div className="flex w-full min-w-0 items-center sm:hidden">
-                      <span className="bg-slop-highlight block w-full truncate rounded-md px-1 text-[0.625rem] font-bold leading-tight text-slop-ink">
-                        {dayRaces[0].distance}
-                      </span>
-                    </div>
-                  )}
-
-                  <div className="hidden w-full space-y-0.5 overflow-hidden sm:block">
-                    {dayRaces.slice(0, 2).map((r) => (
-                      <div
-                        key={r.id}
-                        className="bg-slop-highlight truncate rounded-lg px-1.5 py-0.5 text-[0.625rem] font-bold leading-tight text-slop-ink"
-                        title={`${r.name} (${r.distance})`}
+                  <button
+                    key={cell.iso}
+                    type="button"
+                    aria-pressed={isSelected}
+                    aria-label={`${formatShortDate(cell.iso)}${dayRaces.length > 0 ? `, ${dayRaces.map((r) => r.name).join(', ')}` : ''}`}
+                    onClick={() => {
+                      setDate(cell.iso!);
+                      if (dayRaces.length === 1) {
+                        startEditing(dayRaces[0]);
+                      } else if (editingId) {
+                        setEditingId(null);
+                      }
+                    }}
+                    className={`relative flex min-h-14 w-full min-w-0 flex-col items-start justify-between overflow-hidden p-1.5 text-left transition sm:min-h-20 sm:p-2 ${
+                      isSelected
+                        ? 'z-10 bg-slop-soft-tint/80 ring-2 ring-inset ring-slop-accent'
+                        : dayRaces.length > 0
+                          ? 'bg-rose-50/60 hover:bg-rose-50 dark:bg-rose-500/12 dark:hover:bg-rose-500/20'
+                          : 'bg-slop-ground hover:bg-slop-panel/80'
+                    }`}
+                  >
+                    <div className="flex w-full min-w-0 items-center justify-between gap-0.5">
+                      <span
+                        className={`font-mono-num text-[0.6875rem] font-bold sm:text-xs ${
+                          isToday
+                            ? 'bg-slop-accent rounded-md px-1.5 py-0.5 text-[0.625rem] text-white'
+                            : 'text-slop-ink'
+                        }`}
                       >
-                        {r.distance}
-                      </div>
-                    ))}
-                    {dayRaces.length > 2 && (
-                      <div className="text-[0.625rem] font-bold text-stone-600 dark:text-stone-400">
-                        +{dayRaces.length - 2}
+                        {cell.day}
+                      </span>
+                      {dayRaces.length > 0 && (
+                        <Flag aria-hidden="true" className="h-2.5 w-2.5 shrink-0 text-slop-accent sm:h-3 sm:w-3" />
+                      )}
+                    </div>
+
+                    {dayRaces.length > 0 && (
+                      <div className="flex w-full min-w-0 items-center sm:hidden">
+                        <span className="bg-slop-highlight block w-full truncate rounded px-1 text-[0.625rem] font-bold leading-tight text-slop-ink">
+                          {dayRaces[0].distance}
+                        </span>
                       </div>
                     )}
-                  </div>
-                </button>
-              );
-            })}
+
+                    <div className="hidden w-full space-y-0.5 overflow-hidden sm:block">
+                      {dayRaces.slice(0, 2).map((r) => (
+                        <div
+                          key={r.id}
+                          className="bg-slop-highlight truncate rounded px-1.5 py-0.5 text-[0.625rem] font-bold leading-tight text-slop-ink"
+                          title={`${r.name} (${r.distance})`}
+                        >
+                          {r.distance}
+                        </div>
+                      ))}
+                      {dayRaces.length > 2 && (
+                        <div className="text-[0.625rem] font-bold text-stone-600 dark:text-stone-400">
+                          +{dayRaces.length - 2}
+                        </div>
+                      )}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
           </div>
         </section>
 
         {/* Add / Edit Race Form */}
-        <section className="slop-surface min-w-0 rounded-3xl p-5 sm:p-6 lg:col-span-5 xl:col-span-4">
+        <section className="min-w-0 border-t border-black/[0.08] pt-6 dark:border-white/[0.08] lg:col-span-5 lg:border-l lg:border-t-0 lg:pl-8 lg:pt-0 xl:col-span-4">
           <div className="flex items-center justify-between">
             <h2 id={formHeadingId} className="font-display text-lg font-bold text-slop-ink">
               {editingId ? 'Edit Race' : 'Add Race'}
@@ -396,7 +396,7 @@ export function RacesView({ races, timezone, onRacesChange }: RacesViewProps) {
               <button
                 type="button"
                 onClick={() => resetForm(todayIso)}
-                className="inline-flex items-center gap-1 rounded-xl bg-black/[0.05] px-2.5 py-1 text-xs font-bold text-stone-700 dark:bg-white/[0.08] dark:text-stone-300"
+                className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-bold text-stone-600 hover:bg-slop-panel hover:text-slop-ink dark:text-stone-400"
               >
                 <X aria-hidden="true" className="h-3 w-3" />
                 Cancel
@@ -408,7 +408,7 @@ export function RacesView({ races, timezone, onRacesChange }: RacesViewProps) {
             <div
               id={errorId}
               role="alert"
-              className="mt-3 rounded-2xl bg-rose-50 px-3.5 py-2.5 text-xs font-semibold text-rose-900 dark:bg-rose-950/60 dark:text-rose-200"
+              className="mt-3 rounded-xl border border-rose-200 border-l-3 border-l-rose-500 bg-rose-50/75 px-3.5 py-2.5 text-xs font-semibold text-rose-900 dark:border-rose-500/25 dark:border-l-rose-400 dark:bg-rose-950/50 dark:text-rose-200"
             >
               {error}
             </div>
@@ -418,7 +418,7 @@ export function RacesView({ races, timezone, onRacesChange }: RacesViewProps) {
             <div
               role="status"
               aria-live="polite"
-              className="mt-3 rounded-2xl bg-emerald-50 px-3.5 py-2.5 text-xs font-semibold text-emerald-900 dark:bg-emerald-950/60 dark:text-emerald-200"
+              className="mt-3 rounded-xl border border-emerald-200 border-l-3 border-l-emerald-500 bg-emerald-50/75 px-3.5 py-2.5 text-xs font-semibold text-emerald-900 dark:border-emerald-500/25 dark:border-l-emerald-400 dark:bg-emerald-950/50 dark:text-emerald-200"
             >
               {savedNotice}
             </div>
@@ -455,7 +455,7 @@ export function RacesView({ races, timezone, onRacesChange }: RacesViewProps) {
                     setViewMonth(parsed.getMonth());
                   }
                 }}
-                className="slop-input mt-1 block w-full rounded-2xl px-3 py-2 font-mono-num text-sm font-semibold"
+                className="slop-input mt-1 block w-full rounded-xl px-3 py-2 font-mono-num text-sm font-semibold"
               />
             </div>
 
@@ -480,7 +480,7 @@ export function RacesView({ races, timezone, onRacesChange }: RacesViewProps) {
                   if (error) setError(null);
                 }}
                 placeholder="5K, Half Marathon..."
-                className="slop-input mt-1 w-full rounded-2xl px-3 py-2 text-sm font-medium"
+                className="slop-input mt-1 w-full rounded-xl px-3 py-2 text-sm font-medium"
               />
               <div className="mt-2 flex flex-wrap gap-1.5">
                 {DISTANCE_PRESETS.map((preset) => (
@@ -492,10 +492,10 @@ export function RacesView({ races, timezone, onRacesChange }: RacesViewProps) {
                       setDistance(preset);
                       if (error) setError(null);
                     }}
-                    className={`rounded-full px-2.5 py-1 text-[0.6875rem] font-bold transition ${
+                    className={`rounded-lg px-2.5 py-1 text-[0.6875rem] font-bold transition ${
                       distance === preset
                         ? 'bg-slop-accent text-white'
-                        : 'bg-slop-canvas text-stone-700 hover:bg-black/[0.06] dark:text-stone-300 dark:hover:bg-white/[0.08]'
+                        : 'border border-black/[0.08] bg-slop-panel text-stone-700 hover:bg-black/[0.05] dark:border-white/[0.09] dark:text-stone-300 dark:hover:bg-white/[0.08]'
                     }`}
                   >
                     {preset}
@@ -518,7 +518,7 @@ export function RacesView({ races, timezone, onRacesChange }: RacesViewProps) {
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 placeholder="Lakefront Half"
-                className="slop-input mt-1 w-full rounded-2xl px-3 py-2 text-sm"
+                className="slop-input mt-1 w-full rounded-xl px-3 py-2 text-sm"
               />
             </div>
 
@@ -536,7 +536,7 @@ export function RacesView({ races, timezone, onRacesChange }: RacesViewProps) {
                 value={goalTime}
                 onChange={(e) => setGoalTime(e.target.value)}
                 placeholder="1:40:00"
-                className="slop-input mt-1 w-full rounded-2xl px-3 py-2 font-mono-num text-sm"
+                className="slop-input mt-1 w-full rounded-xl px-3 py-2 font-mono-num text-sm"
               />
             </div>
 
@@ -554,14 +554,14 @@ export function RacesView({ races, timezone, onRacesChange }: RacesViewProps) {
                 value={notes}
                 onChange={(e) => setNotes(e.target.value)}
                 placeholder="A-race, hilly back half..."
-                className="slop-input mt-1 w-full rounded-2xl px-3 py-2 text-sm"
+                className="slop-input mt-1 w-full rounded-xl px-3 py-2 text-sm"
               />
             </div>
 
             <button
               type="submit"
               disabled={saving}
-              className="slop-btn bg-slop-accent inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-2xl px-4 py-2.5 text-sm font-bold text-white shadow-xs disabled:opacity-60"
+              className="slop-btn bg-slop-accent inline-flex min-h-10 w-full items-center justify-center gap-2 rounded-xl px-4 py-2 text-sm font-bold text-white disabled:opacity-60"
             >
               {editingId ? (
                 <Check aria-hidden="true" className="h-4 w-4" />
@@ -574,28 +574,31 @@ export function RacesView({ races, timezone, onRacesChange }: RacesViewProps) {
         </section>
       </div>
 
-      {/* Upcoming Races */}
-      <section className="space-y-3">
+      {/* Upcoming Races — clean editorial rows */}
+      <section className="border-t border-black/[0.08] pt-7 dark:border-white/[0.08]">
         <h2 className="font-display text-lg font-bold text-slop-ink">
           Upcoming ({upcomingRaces.length})
         </h2>
 
         {upcomingRaces.length === 0 ? (
-          <div className="slop-surface rounded-3xl p-8 text-center text-sm text-stone-600 dark:text-stone-400">
+          <p className="mt-3 text-sm text-stone-500 dark:text-stone-400">
             No upcoming races scheduled.
-          </div>
+          </p>
         ) : (
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
+          <div className="mt-3 divide-y divide-black/[0.07] dark:divide-white/[0.08]">
             {upcomingRaces.map((race) => {
               const days = getDaysUntil(race.date, todayIso);
               return (
                 <article
                   key={race.id}
-                  className="slop-surface flex min-w-0 flex-col justify-between gap-3 rounded-3xl p-5"
+                  className="flex flex-col gap-2.5 py-4 first:pt-2 sm:flex-row sm:items-start sm:justify-between sm:gap-6"
                 >
-                  <div className="min-w-0">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="rounded-full bg-slop-soft-tint px-2.5 py-0.5 text-xs font-bold text-slop-accent">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-1">
+                      <h3 className="font-display break-words text-base font-bold text-slop-ink sm:text-lg">
+                        {race.name}
+                      </h3>
+                      <span className="rounded-md bg-slop-soft-tint px-2 py-0.5 text-[11px] font-bold text-slop-accent">
                         {race.distance}
                       </span>
                       <span className="font-mono-num text-xs font-bold text-emerald-700 dark:text-emerald-400">
@@ -603,11 +606,7 @@ export function RacesView({ races, timezone, onRacesChange }: RacesViewProps) {
                       </span>
                     </div>
 
-                    <h3 className="font-display mt-2.5 break-words text-lg font-bold text-slop-ink">
-                      {race.name}
-                    </h3>
-
-                    <div className="mt-1 flex flex-wrap items-center gap-x-2 text-xs text-stone-600 dark:text-stone-400">
+                    <div className="mt-1 flex flex-wrap items-center gap-x-2 text-xs text-stone-500 dark:text-stone-400">
                       <span className="font-mono-num">
                         {formatShortDate(race.date)}, {race.date.slice(0, 4)}
                       </span>
@@ -622,18 +621,18 @@ export function RacesView({ races, timezone, onRacesChange }: RacesViewProps) {
                     </div>
 
                     {race.notes && (
-                      <p className="mt-2.5 break-words rounded-2xl bg-slop-canvas p-3 text-xs leading-relaxed text-stone-700 dark:text-stone-300">
+                      <p className="mt-2 max-w-2xl break-words border-l-2 border-black/[0.1] pl-3 text-xs leading-relaxed text-stone-600 dark:border-white/[0.12] dark:text-stone-400">
                         {race.notes}
                       </p>
                     )}
                   </div>
 
-                  <div className="flex items-center justify-end gap-2 border-t border-black/[0.06] pt-3 dark:border-white/[0.08]">
+                  <div className="flex shrink-0 items-center gap-1.5">
                     <button
                       type="button"
                       onClick={() => startEditing(race)}
                       aria-label={`Edit ${race.name}`}
-                      className="slop-btn inline-flex items-center gap-1 rounded-xl bg-slop-canvas px-3 py-1.5 text-xs font-bold text-stone-700 hover:bg-black/[0.06] dark:text-stone-300 dark:hover:bg-white/[0.07]"
+                      className="slop-btn inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-bold text-stone-600 hover:bg-slop-panel hover:text-slop-ink dark:text-stone-400"
                     >
                       <Pencil aria-hidden="true" className="h-3 w-3" />
                       Edit
@@ -642,7 +641,7 @@ export function RacesView({ races, timezone, onRacesChange }: RacesViewProps) {
                       type="button"
                       onClick={() => void handleDelete(race.id)}
                       aria-label={`Remove ${race.name}`}
-                      className="slop-btn inline-flex items-center gap-1 rounded-xl bg-slop-canvas px-3 py-1.5 text-xs font-bold text-stone-700 hover:bg-rose-50 hover:text-rose-700 dark:text-stone-300 dark:hover:bg-rose-500/20 dark:hover:text-rose-300"
+                      className="slop-btn inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-bold text-stone-500 hover:bg-rose-50 hover:text-rose-700 dark:text-stone-400 dark:hover:bg-rose-500/20 dark:hover:text-rose-300"
                     >
                       <Trash2 aria-hidden="true" className="h-3 w-3" />
                       Remove
@@ -657,29 +656,29 @@ export function RacesView({ races, timezone, onRacesChange }: RacesViewProps) {
 
       {/* Past Races */}
       {pastRaces.length > 0 && (
-        <section className="slop-surface rounded-3xl p-5 sm:p-6">
+        <section className="border-t border-black/[0.08] pt-7 dark:border-white/[0.08]">
           <h2 className="font-display text-lg font-bold text-slop-ink">
             Past ({pastRaces.length})
           </h2>
-          <div className="mt-3 divide-y divide-black/[0.06] dark:divide-white/[0.08]">
+          <div className="mt-3 divide-y divide-black/[0.07] dark:divide-white/[0.08]">
             {pastRaces.map((race) => (
               <div
                 key={race.id}
                 className="flex flex-wrap items-center justify-between gap-3 py-3 text-xs"
               >
                 <div className="min-w-0 flex-1 break-words">
-                  <span className="rounded-full bg-stone-100 px-2.5 py-0.5 font-bold text-stone-700 dark:bg-white/[0.08] dark:text-stone-300">
+                  <span className="rounded-md bg-slop-panel px-2 py-0.5 font-bold text-stone-700 dark:text-stone-300">
                     {race.distance}
                   </span>
                   <strong className="ml-2 text-sm text-slop-ink">{race.name}</strong>
-                  <span className="ml-2 font-mono-num text-stone-600 dark:text-stone-400">
+                  <span className="ml-2 font-mono-num text-stone-500 dark:text-stone-400">
                     {race.date}
                   </span>
                   {race.goalTime && (
-                    <span className="ml-2 text-stone-600 dark:text-stone-400">· {race.goalTime}</span>
+                    <span className="ml-2 text-stone-500 dark:text-stone-400">· {race.goalTime}</span>
                   )}
                   {race.notes && (
-                    <p className="mt-1 text-stone-600 dark:text-stone-400">{race.notes}</p>
+                    <p className="mt-1 text-stone-500 dark:text-stone-400">{race.notes}</p>
                   )}
                 </div>
                 <button
@@ -687,7 +686,7 @@ export function RacesView({ races, timezone, onRacesChange }: RacesViewProps) {
                   disabled={deletingId === race.id}
                   onClick={() => requestDeletePastRace(race)}
                   aria-label={`Delete ${race.name}`}
-                  className="shrink-0 rounded-xl px-2.5 py-1 text-[0.6875rem] font-bold text-stone-600 hover:bg-rose-50 hover:text-rose-700 disabled:opacity-50 dark:text-stone-400 dark:hover:bg-rose-500/20 dark:hover:text-rose-300"
+                  className="shrink-0 rounded-lg px-2.5 py-1 text-[0.6875rem] font-bold text-stone-500 hover:bg-rose-50 hover:text-rose-700 disabled:opacity-50 dark:text-stone-400 dark:hover:bg-rose-500/20 dark:hover:text-rose-300"
                 >
                   {deletingId === race.id ? 'Deleting...' : 'Delete'}
                 </button>
@@ -730,14 +729,14 @@ export function RacesView({ races, timezone, onRacesChange }: RacesViewProps) {
               ref={cancelDeleteBtnRef}
               type="submit"
               value="cancel"
-              className="slop-btn rounded-2xl bg-slop-canvas px-4 py-2 text-xs font-bold text-stone-700 hover:bg-black/[0.06] dark:text-stone-300 dark:hover:bg-white/[0.08]"
+              className="slop-btn rounded-xl border border-black/[0.09] bg-slop-ground px-4 py-2 text-xs font-bold text-stone-700 hover:bg-slop-panel dark:border-white/[0.12] dark:text-stone-300"
             >
               Cancel
             </button>
             <button
               type="submit"
               value="delete"
-              className="slop-btn rounded-2xl bg-rose-600 px-4 py-2 text-xs font-bold text-white shadow-2xs hover:bg-rose-700"
+              className="slop-btn rounded-xl bg-rose-600 px-4 py-2 text-xs font-bold text-white hover:bg-rose-700"
             >
               Delete Race
             </button>

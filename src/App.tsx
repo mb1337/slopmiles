@@ -867,7 +867,7 @@ export default function App() {
 
   if (authState === 'checking') {
     return (
-      <div className="flex min-h-dvh items-center justify-center bg-slop-canvas text-sm font-semibold text-stone-600 dark:text-stone-400">
+      <div className="flex min-h-dvh items-center justify-center bg-slop-ground text-sm font-semibold text-stone-600 dark:text-stone-400">
         <RefreshCw aria-hidden="true" className="mr-2 h-4 w-4 animate-spin text-slop-accent" />
         Loading SlopMiles...
       </div>
@@ -890,16 +890,16 @@ export default function App() {
   }
 
   return (
-    <div className="min-h-dvh bg-slop-canvas text-slop-ink">
+    <div className="min-h-dvh bg-slop-ground text-slop-ink">
       <a href="#main-content" className="skip-link">
         Skip to main content
       </a>
       <div className="flex min-h-dvh w-full flex-col lg:flex-row">
         {/* ==================== DESKTOP PERSISTENT SIDEBAR RAIL ==================== */}
-        <aside className="sticky top-0 hidden h-dvh w-64 shrink-0 flex-col justify-between border-r border-black/[0.06] bg-slop-surface/80 px-4 py-6 backdrop-blur-sm dark:border-white/[0.08] lg:flex">
-          <div className="space-y-7">
+        <aside className="sticky top-0 hidden h-dvh w-60 shrink-0 flex-col justify-between border-r border-black/[0.07] bg-slop-rail px-3.5 py-6 dark:border-white/[0.08] lg:flex">
+          <div className="space-y-6">
             {/* Brand + Quick Theme Toggle */}
-            <div className="flex items-center justify-between gap-2 px-2">
+            <div className="flex items-center justify-between gap-2 px-1.5">
               <a
                 href="/"
                 onClick={(e) => {
@@ -908,7 +908,7 @@ export default function App() {
                     switchTab('training');
                   }
                 }}
-                className="flex min-w-0 items-center gap-3 rounded-xl text-left"
+                className="flex min-w-0 items-center gap-2.5 rounded-xl text-left"
               >
                 <SlopMascotLogo themeColor={settings?.themeColor} />
                 <span className="font-display text-xl font-bold leading-none tracking-tight text-slop-ink">
@@ -921,7 +921,7 @@ export default function App() {
                 onClick={handleToggleDarkMode}
                 aria-label={resolvedThemeMode === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
                 title={resolvedThemeMode === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
-                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl text-stone-600 transition hover:bg-black/[0.05] hover:text-slop-ink dark:text-stone-300 dark:hover:bg-white/[0.07]"
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-stone-600 transition hover:bg-black/[0.05] hover:text-slop-ink dark:text-stone-300 dark:hover:bg-white/[0.07]"
               >
                 {resolvedThemeMode === 'dark' ? (
                   <Sun aria-hidden="true" className="h-4 w-4" />
@@ -933,7 +933,7 @@ export default function App() {
 
             {/* Primary Navigation */}
             <nav aria-label="Primary">
-              <ul className="space-y-1.5">
+              <ul className="space-y-1">
                 {NAV_ITEMS.map((item) => {
                   const active = tab === item.id;
                   const href = routeToPathname({
@@ -951,9 +951,9 @@ export default function App() {
                           }
                         }}
                         aria-current={active ? 'page' : undefined}
-                        className={`flex w-full items-center gap-3 rounded-2xl border-l-2 px-3 py-2.5 text-left text-[0.8125rem] font-bold transition ${
+                        className={`flex w-full items-center gap-3 rounded-xl border-l-2 px-3 py-2 text-left text-[0.8125rem] font-bold transition ${
                           active
-                            ? 'border-slop-accent bg-slop-soft-tint text-slop-accent shadow-2xs'
+                            ? 'border-slop-accent bg-slop-soft-tint/85 text-slop-accent'
                             : 'border-transparent text-stone-700 hover:bg-black/[0.04] hover:text-slop-ink dark:text-stone-300 dark:hover:bg-white/[0.06]'
                         }`}
                       >
@@ -967,8 +967,8 @@ export default function App() {
             </nav>
           </div>
 
-          {/* Sidebar Footer: Next Race Card + Strava Sync */}
-          <div className="space-y-3">
+          {/* Sidebar Footer: Next Race + Strava Sync */}
+          <div className="space-y-2 border-t border-black/[0.07] pt-4 dark:border-white/[0.08]">
             {nextRace && (
               <a
                 href="/races"
@@ -978,17 +978,17 @@ export default function App() {
                     switchTab('races');
                   }
                 }}
-                className="block w-full rounded-3xl bg-slop-soft-tint p-4 text-left transition motion-safe:hover:scale-[1.01]"
+                className="block w-full rounded-xl px-2.5 py-2 text-left transition hover:bg-black/[0.04] dark:hover:bg-white/[0.05]"
               >
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-[0.6875rem] font-bold uppercase tracking-wider text-slop-accent">
                     Next Race
                   </span>
-                  <span className="font-mono-num shrink-0 rounded-full bg-slop-surface px-2 py-0.5 text-[0.6875rem] font-bold text-slop-ink shadow-2xs">
+                  <span className="font-mono-num shrink-0 text-[0.6875rem] font-bold text-slop-accent">
                     {nextRaceDays === 0 ? 'Today' : `${nextRaceDays}d`}
                   </span>
                 </div>
-                <div className="font-display mt-1.5 truncate text-sm font-bold text-slop-ink">
+                <div className="font-display mt-1 truncate text-sm font-bold text-slop-ink">
                   {nextRace.name}
                 </div>
                 <div className="mt-0.5 truncate text-[0.6875rem] text-stone-600 dark:text-stone-400">
@@ -998,40 +998,42 @@ export default function App() {
               </a>
             )}
 
-            <button
-              type="button"
-              onClick={() => void syncLiveRuns(true)}
-              disabled={isSyncingRuns}
-              title={syncError || 'Sync Strava runs'}
-              className="flex w-full items-center justify-between gap-2 rounded-2xl bg-slop-surface px-3.5 py-2.5 text-xs font-semibold text-stone-700 shadow-2xs ring-1 ring-black/[0.05] transition hover:shadow-sm disabled:opacity-60 dark:text-stone-200 dark:ring-white/[0.08]"
-            >
-              <span className="flex min-w-0 items-center gap-2">
-                <span aria-hidden="true" className={`h-2 w-2 shrink-0 rounded-full ${syncStatusDot}`} />
-                <span className="truncate">
-                  {settings?.dataSource === 'strava_api' ? 'Strava' : 'Demo'} · {syncLabel}
-                </span>
-              </span>
-              <span className="inline-flex shrink-0 items-center gap-1 font-bold text-slop-accent">
-                <RefreshCw aria-hidden="true" className={`h-3 w-3 ${isSyncingRuns ? 'animate-spin' : ''}`} />
-                Sync
-              </span>
-            </button>
-
-            {authRequired && (
+            <div className={nextRace ? 'border-t border-black/[0.06] pt-2 dark:border-white/[0.08]' : ''}>
               <button
                 type="button"
-                onClick={() => void handleLogout()}
-                className="flex w-full items-center justify-center gap-1.5 rounded-2xl px-3 py-2 text-xs font-semibold text-stone-600 transition hover:bg-black/[0.04] hover:text-slop-ink dark:text-stone-300 dark:hover:bg-white/[0.06]"
+                onClick={() => void syncLiveRuns(true)}
+                disabled={isSyncingRuns}
+                title={syncError || 'Sync Strava runs'}
+                className="flex w-full items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-xs font-semibold text-stone-700 transition hover:bg-black/[0.04] hover:text-slop-ink disabled:opacity-60 dark:text-stone-300 dark:hover:bg-white/[0.06]"
               >
-                <LogOut aria-hidden="true" className="h-3.5 w-3.5" />
-                Sign out
+                <span className="flex min-w-0 items-center gap-2">
+                  <span aria-hidden="true" className={`h-2 w-2 shrink-0 rounded-full ${syncStatusDot}`} />
+                  <span className="truncate">
+                    {settings?.dataSource === 'strava_api' ? 'Strava' : 'Demo'} · {syncLabel}
+                  </span>
+                </span>
+                <span className="inline-flex shrink-0 items-center gap-1 font-bold text-slop-accent">
+                  <RefreshCw aria-hidden="true" className={`h-3 w-3 ${isSyncingRuns ? 'animate-spin' : ''}`} />
+                  Sync
+                </span>
               </button>
-            )}
+
+              {authRequired && (
+                <button
+                  type="button"
+                  onClick={() => void handleLogout()}
+                  className="mt-0.5 flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-xs font-semibold text-stone-600 transition hover:bg-black/[0.04] hover:text-slop-ink dark:text-stone-400 dark:hover:bg-white/[0.06] dark:hover:text-stone-200"
+                >
+                  <LogOut aria-hidden="true" className="h-3.5 w-3.5" />
+                  Sign out
+                </button>
+              )}
+            </div>
           </div>
         </aside>
 
         {/* ==================== MOBILE SLIM TOP HEADER (< lg) ==================== */}
-        <header className="sticky top-0 z-30 flex min-h-[calc(54px+env(safe-area-inset-top))] shrink-0 items-center justify-between border-b border-black/[0.06] bg-slop-surface px-4 pt-[env(safe-area-inset-top)] dark:border-white/[0.08] lg:hidden">
+        <header className="sticky top-0 z-30 flex min-h-[calc(54px+env(safe-area-inset-top))] shrink-0 items-center justify-between border-b border-black/[0.07] bg-slop-ground/95 px-4 pt-[env(safe-area-inset-top)] backdrop-blur-sm dark:border-white/[0.08] lg:hidden">
           <a
             href="/"
             onClick={(e) => {
@@ -1048,17 +1050,17 @@ export default function App() {
             </span>
           </a>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5">
             <button
               type="button"
               onClick={handleToggleDarkMode}
               aria-label={resolvedThemeMode === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
-              className="flex h-8 w-8 items-center justify-center rounded-full bg-slop-canvas text-stone-700 transition active:scale-95 dark:text-stone-300"
+              className="flex h-8 w-8 items-center justify-center rounded-lg text-stone-700 transition hover:bg-black/[0.05] active:scale-95 dark:text-stone-300 dark:hover:bg-white/[0.07]"
             >
               {resolvedThemeMode === 'dark' ? (
-                <Sun aria-hidden="true" className="h-3.5 w-3.5" />
+                <Sun aria-hidden="true" className="h-4 w-4" />
               ) : (
-                <Moon aria-hidden="true" className="h-3.5 w-3.5" />
+                <Moon aria-hidden="true" className="h-4 w-4" />
               )}
             </button>
 
@@ -1067,7 +1069,7 @@ export default function App() {
               onClick={() => void syncLiveRuns(true)}
               disabled={isSyncingRuns}
               aria-label="Sync Strava runs"
-              className="inline-flex min-h-8 items-center gap-1.5 rounded-full bg-slop-canvas px-3 py-1 text-[0.6875rem] font-bold text-stone-700 transition active:scale-95 disabled:opacity-60 dark:text-stone-200"
+              className="inline-flex min-h-8 items-center gap-1.5 rounded-lg border border-black/[0.08] bg-slop-panel px-2.5 py-1 text-[0.6875rem] font-bold text-stone-700 transition active:scale-95 disabled:opacity-60 dark:border-white/[0.1] dark:text-stone-200"
             >
               <span aria-hidden="true" className={`h-2 w-2 rounded-full ${syncStatusDot}`} />
               <span>{syncLabel}</span>
@@ -1086,17 +1088,17 @@ export default function App() {
           className={
             isCoachFullScreen
               ? 'fixed inset-x-0 top-[calc(54px+env(safe-area-inset-top))] bottom-[calc(58px+env(safe-area-inset-bottom))] z-10 flex flex-col overflow-hidden focus:outline-none lg:static lg:h-dvh lg:min-w-0 lg:flex-1'
-              : 'min-w-0 flex-1 overflow-x-clip px-4 pb-[calc(5.5rem+env(safe-area-inset-bottom))] pt-4 focus:outline-none sm:px-6 sm:pt-6 lg:px-8 lg:pb-10 lg:pt-8'
+              : 'min-w-0 flex-1 overflow-x-clip px-4 pb-[calc(5.5rem+env(safe-area-inset-bottom))] pt-5 focus:outline-none sm:px-8 sm:pt-7 lg:px-10 lg:pb-12 lg:pt-8'
           }
         >
-          <div className={isCoachFullScreen ? 'flex min-h-0 flex-1 flex-col overflow-hidden' : 'mx-auto w-full max-w-[1440px]'}>
+          <div className={isCoachFullScreen ? 'flex min-h-0 flex-1 flex-col overflow-hidden' : 'mx-auto w-full max-w-[1320px]'}>
           {/* Global Banners */}
           {(errorBanner || infoBanner || loadingBannerMode) && (
-            <div className={isCoachFullScreen ? 'shrink-0 space-y-2 border-b border-black/[0.06] bg-slop-canvas px-4 py-2.5 dark:border-white/[0.08] sm:px-6' : 'mb-5 space-y-3'}>
+            <div className={isCoachFullScreen ? 'shrink-0 space-y-2 border-b border-black/[0.07] bg-slop-ground px-4 py-2.5 dark:border-white/[0.08] sm:px-6' : 'mb-6 space-y-2.5'}>
               {errorBanner && (
                 <div
                   role="alert"
-                  className="slop-surface flex items-center justify-between gap-3 rounded-2xl bg-rose-50 px-4 py-3 text-xs font-semibold text-rose-950 dark:bg-rose-950/60 dark:text-rose-200 sm:text-sm"
+                  className="flex items-center justify-between gap-3 rounded-xl border border-rose-200/90 border-l-3 border-l-rose-500 bg-rose-50/70 px-4 py-2.5 text-xs font-semibold text-rose-950 dark:border-rose-500/25 dark:border-l-rose-400 dark:bg-rose-950/45 dark:text-rose-200 sm:text-sm"
                 >
                   <span className="min-w-0 flex-1 break-words">{errorBanner}</span>
                   <button
@@ -1114,7 +1116,7 @@ export default function App() {
                 <div
                   role="status"
                   aria-live="polite"
-                  className="slop-surface flex items-center justify-between gap-3 rounded-2xl bg-emerald-50 px-4 py-3 text-xs font-semibold text-emerald-950 dark:bg-emerald-950/60 dark:text-emerald-200 sm:text-sm"
+                  className="flex items-center justify-between gap-3 rounded-xl border border-emerald-200/90 border-l-3 border-l-emerald-500 bg-emerald-50/70 px-4 py-2.5 text-xs font-semibold text-emerald-950 dark:border-emerald-500/25 dark:border-l-emerald-400 dark:bg-emerald-950/45 dark:text-emerald-200 sm:text-sm"
                 >
                   <span className="min-w-0 flex-1 break-words">{infoBanner}</span>
                   <button
@@ -1296,7 +1298,7 @@ export default function App() {
         {/* ==================== MOBILE FIXED BOTTOM TAB BAR (< lg) ==================== */}
         <nav
           aria-label="Mobile"
-          className="fixed inset-x-0 bottom-0 z-30 border-t border-black/[0.08] bg-slop-surface px-1.5 pb-[env(safe-area-inset-bottom)] after:pointer-events-none after:absolute after:inset-x-0 after:top-full after:h-24 after:bg-slop-surface dark:border-white/[0.08] lg:hidden"
+          className="fixed inset-x-0 bottom-0 z-30 border-t border-black/[0.08] bg-slop-ground/95 px-1.5 pb-[env(safe-area-inset-bottom)] backdrop-blur-sm after:pointer-events-none after:absolute after:inset-x-0 after:top-full after:h-24 after:bg-slop-ground dark:border-white/[0.08] lg:hidden"
         >
           <ul className="grid min-h-[58px] grid-cols-5 items-center">
             {NAV_ITEMS.map((item) => {
@@ -1316,9 +1318,9 @@ export default function App() {
                       }
                     }}
                     aria-current={active ? 'page' : undefined}
-                    className={`flex min-w-0 flex-col items-center justify-center gap-0.5 rounded-2xl border-t-2 px-0.5 py-1 transition ${
+                    className={`flex min-w-0 flex-col items-center justify-center gap-0.5 border-t-2 px-0.5 py-1.5 transition ${
                       active
-                        ? 'border-slop-accent bg-slop-soft-tint text-slop-accent'
+                        ? 'border-slop-accent text-slop-accent'
                         : 'border-transparent text-stone-600 dark:text-stone-400'
                     }`}
                   >

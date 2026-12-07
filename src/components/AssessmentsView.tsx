@@ -157,12 +157,12 @@ export function AssessmentsView({
   const latestAssessmentId = sourceAssessments[0]?.id ?? null;
 
   return (
-    <div className="space-y-5 sm:space-y-6">
+    <div className="space-y-7 sm:space-y-8">
       <h1 className="sr-only">Assessments</h1>
 
-      {/* ==================== TOP BAR: ASSESSMENT SELECTOR + NEXT ASSESSMENT PROGRESS & STATS ==================== */}
+      {/* ==================== TOP HEADER BAND: ASSESSMENT SELECTOR + NEXT ASSESSMENT PROGRESS & STATS ==================== */}
       {(selectedAssessment || (scheduledAssessment && currentPeriod)) && (
-        <div className="flex flex-col gap-3 xl:flex-row xl:items-center xl:gap-5">
+        <div className="flex flex-col gap-4 border-b border-black/[0.08] pb-5 dark:border-white/[0.08] xl:flex-row xl:items-center xl:gap-8">
           {selectedAssessment && (
             <div className="flex shrink-0 flex-col gap-2">
               <AssessmentSelector
@@ -181,14 +181,14 @@ export function AssessmentsView({
           {scheduledAssessment && currentPeriod && (
             <section
               aria-label="Next assessment progress and current period stats"
-              className="slop-surface min-w-0 flex-1 rounded-3xl px-4 py-3.5 sm:px-5"
+              className="min-w-0 flex-1"
             >
-              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:gap-5">
+              <div className="flex flex-col gap-3.5 sm:flex-row sm:items-center sm:gap-6">
                 {/* Days Until Next Assessment Progress */}
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-baseline justify-between gap-x-2.5 gap-y-0.5">
                     <div className="flex flex-wrap items-baseline gap-1.5">
-                      <span className="text-[0.6875rem] font-bold uppercase tracking-wider text-stone-600 dark:text-stone-400">
+                      <span className="text-[0.6875rem] font-bold uppercase tracking-wider text-stone-500 dark:text-stone-400">
                         Next assessment
                       </span>
                       <span className="font-mono-num text-xl font-bold text-slop-ink sm:text-2xl">
@@ -197,7 +197,7 @@ export function AssessmentsView({
                         ) : (
                           <>
                             {currentPeriod.daysUntil}{' '}
-                            <span className="text-xs font-semibold text-stone-600 dark:text-stone-400">
+                            <span className="text-xs font-semibold text-stone-500 dark:text-stone-400">
                               {currentPeriod.daysUntil === 1 ? 'day' : 'days'}
                             </span>
                           </>
@@ -205,7 +205,7 @@ export function AssessmentsView({
                       </span>
                       <time
                         dateTime={scheduledAssessment.scheduledDate}
-                        className="text-[0.6875rem] font-medium text-stone-600 dark:text-stone-400"
+                        className="text-[0.6875rem] font-medium text-stone-500 dark:text-stone-400"
                       >
                         ({formatShortDate(scheduledAssessment.scheduledDate)})
                       </time>
@@ -230,9 +230,9 @@ export function AssessmentsView({
                   />
 
                   {(scheduledAssessment.raceName || scheduledAssessment.reason) && (
-                    <div className="mt-1.5 flex min-w-0 flex-wrap items-center gap-1.5 text-[0.6875rem] text-stone-600 dark:text-stone-400">
+                    <div className="mt-1.5 flex min-w-0 flex-wrap items-center gap-1.5 text-[0.6875rem] text-stone-500 dark:text-stone-400">
                       {scheduledAssessment.raceName && (
-                        <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-fuchsia-100 px-2 py-0.5 text-[10px] font-bold text-fuchsia-900 dark:bg-fuchsia-500/20 dark:text-fuchsia-300">
+                        <span className="inline-flex shrink-0 items-center gap-1 rounded-md bg-fuchsia-100 px-1.5 py-0.5 text-[10px] font-bold text-fuchsia-900 dark:bg-fuchsia-500/20 dark:text-fuchsia-300">
                           <Flag aria-hidden="true" className="h-2.5 w-2.5" />
                           {scheduledAssessment.raceName}
                         </span>
@@ -245,34 +245,34 @@ export function AssessmentsView({
                 </div>
 
                 {/* 3-Column Current Period Stat Strip */}
-                <div className="grid shrink-0 grid-cols-3 gap-3 border-t border-black/[0.06] pt-2.5 text-xs dark:border-white/[0.08] sm:gap-5 sm:border-l sm:border-t-0 sm:pl-5 sm:pt-0">
+                <div className="grid shrink-0 grid-cols-3 gap-4 border-t border-black/[0.07] pt-3 text-xs dark:border-white/[0.08] sm:gap-6 sm:border-l sm:border-t-0 sm:pl-6 sm:pt-0">
                   <div className="min-w-0">
-                    <div className="text-[0.6875rem] font-medium text-stone-600 dark:text-stone-400">
+                    <div className="text-[0.6875rem] font-medium text-stone-500 dark:text-stone-400">
                       Distance
                     </div>
                     <div className="font-mono-num mt-0.5 truncate text-xs font-bold text-slop-ink sm:text-sm">
                       {formatDistance(currentPeriod.stats.totalDistanceKm, units)}
                     </div>
-                    <div className="text-[0.6875rem] text-stone-600 dark:text-stone-400">
+                    <div className="text-[0.6875rem] text-stone-500 dark:text-stone-400">
                       {currentPeriod.stats.runsCount}{' '}
                       {currentPeriod.stats.runsCount === 1 ? 'run' : 'runs'}
                     </div>
                   </div>
                   <div className="min-w-0">
-                    <div className="text-[0.6875rem] font-medium text-stone-600 dark:text-stone-400">
+                    <div className="text-[0.6875rem] font-medium text-stone-500 dark:text-stone-400">
                       Avg Pace
                     </div>
                     <div className="font-mono-num mt-0.5 truncate text-xs font-bold text-slop-ink sm:text-sm">
                       {formatPace(currentPeriod.stats.avgSpeedMps, units)}
                     </div>
-                    <div className="text-[0.6875rem] text-stone-600 dark:text-stone-400">
+                    <div className="text-[0.6875rem] text-stone-500 dark:text-stone-400">
                       {currentPeriod.stats.totalMovingSeconds > 0
                         ? formatMinutes(Math.round(currentPeriod.stats.totalMovingSeconds / 60))
                         : 'logged'}
                     </div>
                   </div>
                   <div className="min-w-0">
-                    <div className="text-[0.6875rem] font-medium text-stone-600 dark:text-stone-400">
+                    <div className="text-[0.6875rem] font-medium text-stone-500 dark:text-stone-400">
                       Avg HR
                     </div>
                     <div className="font-mono-num mt-0.5 truncate text-xs font-bold text-slop-ink sm:text-sm">
@@ -280,7 +280,7 @@ export function AssessmentsView({
                         ? `${Math.round(currentPeriod.stats.avgHeartrate)} bpm`
                         : '—'}
                     </div>
-                    <div className="truncate text-[0.6875rem] text-stone-600 dark:text-stone-400">
+                    <div className="truncate text-[0.6875rem] text-stone-500 dark:text-stone-400">
                       +{formatElevation(currentPeriod.stats.totalElevationMeters, units)}
                     </div>
                   </div>
@@ -293,9 +293,9 @@ export function AssessmentsView({
 
       {/* Selected Assessment Markdown Document */}
       {!selectedAssessment ? (
-        <div className="slop-surface mx-auto max-w-xl rounded-3xl p-8 text-center sm:p-12">
+        <div className="mx-auto max-w-xl py-14 text-center sm:py-20">
           <div
-            className="mx-auto mb-5 h-20 w-20 overflow-hidden rounded-3xl shadow-sm sm:h-24 sm:w-24"
+            className="mx-auto mb-5 h-20 w-20 overflow-hidden rounded-2xl sm:h-24 sm:w-24"
             style={{ backgroundColor: theme.highlight }}
           >
             <MascotImage
@@ -319,7 +319,7 @@ export function AssessmentsView({
                 type="button"
                 onClick={onRunInitialAssessmentAndPlan}
                 disabled={isBusy}
-                className="slop-btn bg-slop-accent inline-flex items-center gap-2 rounded-2xl px-5 py-3 text-sm font-bold text-white shadow-sm disabled:opacity-60"
+                className="slop-btn bg-slop-accent inline-flex items-center gap-2 rounded-xl px-5 py-2.5 text-sm font-bold text-white disabled:opacity-60"
               >
                 <RefreshCw className={`h-4 w-4 ${isGeneratingReview ? 'animate-spin' : ''}`} />
                 {isGeneratingReview ? 'Generating...' : 'Run Initial Assessment & First Plan'}
@@ -328,7 +328,7 @@ export function AssessmentsView({
               <button
                 type="button"
                 onClick={onOpenCoach}
-                className="slop-btn bg-slop-accent inline-flex items-center gap-2 rounded-2xl px-5 py-3 text-sm font-bold text-white shadow-sm"
+                className="slop-btn bg-slop-accent inline-flex items-center gap-2 rounded-xl px-5 py-2.5 text-sm font-bold text-white"
               >
                 <span>Talk to Coach</span>
                 <ArrowRight aria-hidden="true" className="h-4 w-4" />
@@ -337,26 +337,23 @@ export function AssessmentsView({
           </div>
         </div>
       ) : (
-        <section
-          key={selectedAssessment.id}
-          className="slop-surface slop-msg-in rounded-3xl p-5 sm:p-7"
-        >
+        <section key={selectedAssessment.id} className="slop-msg-in">
           {/* Compact Metadata Header */}
           <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
             <div className="min-w-0">
-              <div className="flex flex-wrap items-center gap-2">
+              <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
                 <span className="font-mono-num text-xs font-bold text-slop-ink">
                   {formatShortDate(selectedAssessment.windowStartDate)} –{' '}
                   {formatShortDate(selectedAssessment.windowEndDate)} ({selectedWeeks}w)
                 </span>
                 {selectedAssessment.raceName && (
-                  <span className="inline-flex items-center gap-1 rounded-full bg-fuchsia-100 px-2.5 py-0.5 text-[10px] font-bold text-fuchsia-900 dark:bg-fuchsia-500/20 dark:text-fuchsia-300">
+                  <span className="inline-flex items-center gap-1 rounded-md bg-fuchsia-100 px-2 py-0.5 text-[10px] font-bold text-fuchsia-900 dark:bg-fuchsia-500/20 dark:text-fuchsia-300">
                     <Flag className="h-2.5 w-2.5" />
                     {selectedAssessment.raceName}
                   </span>
                 )}
-                <span className="inline-flex max-w-full items-center gap-1 rounded-full bg-black/[0.05] px-2.5 py-0.5 text-[10px] font-bold text-stone-600 dark:bg-white/[0.08] dark:text-stone-300">
-                  <Sparkles className="h-2.5 w-2.5 shrink-0 text-slop-accent" />
+                <span className="inline-flex max-w-full items-center gap-1 text-[11px] font-semibold text-stone-500 dark:text-stone-400">
+                  <Sparkles className="h-3 w-3 shrink-0 text-slop-accent" />
                   <span className="truncate">
                     {selectedAssessment.generatorMode !== 'demo_fallback'
                       ? selectedAssessment.modelUsed
@@ -365,7 +362,7 @@ export function AssessmentsView({
                 </span>
               </div>
 
-              <p className="font-mono-num mt-1.5 text-[0.6875rem] font-medium text-stone-600 dark:text-stone-400">
+              <p className="font-mono-num mt-1 text-[0.6875rem] font-medium text-stone-500 dark:text-stone-400">
                 {selectedAssessment.runsCount}{' '}
                 {selectedAssessment.runsCount === 1 ? 'run' : 'runs'} ·{' '}
                 {formatMinutes(Math.round(selectedAssessment.totalMovingSeconds / 60))} ·{' '}
@@ -383,16 +380,16 @@ export function AssessmentsView({
               )}
             </div>
 
-            <div className="flex shrink-0 items-center gap-2">
+            <div className="flex shrink-0 items-center gap-1.5">
               {confirmingDeleteId === selectedAssessment.id ? (
-                <div className="flex items-center gap-1.5 rounded-2xl bg-rose-50 px-3 py-1.5 ring-1 ring-rose-200/80 dark:bg-rose-950/60 dark:ring-rose-500/30">
+                <div className="flex items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50/75 px-3 py-1.5 dark:border-rose-500/30 dark:bg-rose-950/50">
                   <span className="text-[11px] font-semibold text-rose-900 dark:text-rose-200">
                     Delete?
                   </span>
                   <button
                     type="button"
                     onClick={() => setConfirmingDeleteId(null)}
-                    className="rounded-lg bg-slop-surface px-2.5 py-1 text-[11px] font-bold text-stone-600 shadow-2xs hover:text-slop-ink dark:text-stone-300"
+                    className="rounded-lg border border-black/[0.09] bg-slop-ground px-2.5 py-1 text-[11px] font-bold text-stone-600 hover:text-slop-ink dark:border-white/[0.12] dark:text-stone-300"
                   >
                     Cancel
                   </button>
@@ -402,7 +399,7 @@ export function AssessmentsView({
                       setConfirmingDeleteId(null);
                       onDeleteAssessment(selectedAssessment.id);
                     }}
-                    className="rounded-lg bg-rose-600 px-2.5 py-1 text-[11px] font-bold text-white shadow-2xs hover:bg-rose-700"
+                    className="rounded-lg bg-rose-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-rose-700"
                   >
                     Delete
                   </button>
@@ -414,7 +411,7 @@ export function AssessmentsView({
                     onClick={() => void handleCopyMarkdown()}
                     aria-label="Copy assessment as Markdown"
                     title="Copy assessment as Markdown"
-                    className="slop-btn inline-flex items-center gap-1.5 rounded-xl bg-slop-canvas px-3 py-2 text-[0.6875rem] font-bold text-stone-700 hover:text-slop-ink dark:text-stone-300"
+                    className="slop-btn inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[0.6875rem] font-bold text-stone-600 hover:bg-slop-panel hover:text-slop-ink dark:text-stone-400"
                   >
                     {copiedMarkdown === 'copied' ? (
                       <>
@@ -442,7 +439,7 @@ export function AssessmentsView({
                     onClick={() => setConfirmingDeleteId(selectedAssessment.id)}
                     aria-label="Delete assessment"
                     title="Delete assessment"
-                    className="slop-btn inline-flex items-center gap-1.5 rounded-xl bg-slop-canvas px-3 py-2 text-[0.6875rem] font-bold text-stone-600 hover:bg-rose-50 hover:text-rose-700 dark:text-stone-300 dark:hover:bg-rose-500/20 dark:hover:text-rose-300"
+                    className="slop-btn inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[0.6875rem] font-bold text-stone-500 hover:bg-rose-50 hover:text-rose-700 dark:text-stone-400 dark:hover:bg-rose-500/20 dark:hover:text-rose-300"
                   >
                     <Trash2 aria-hidden="true" className="h-3.5 w-3.5" />
                     <span>Delete</span>
@@ -452,8 +449,8 @@ export function AssessmentsView({
             </div>
           </div>
 
-          {/* Pure Markdown Assessment Body */}
-          <div className="mt-4 border-t border-black/[0.06] pt-5 dark:border-white/[0.08]">
+          {/* Pure Markdown Assessment Body directly on open canvas */}
+          <div className="mt-5 border-t border-black/[0.06] pt-6 dark:border-white/[0.08]">
             <MarkdownContent
               content={selectedAssessment.markdown}
               variant="article"

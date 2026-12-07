@@ -764,15 +764,15 @@ export function CoachChatView({
     const weekExpanded = activeAccordion === 'week';
 
     return (
-      <div className="flex h-full flex-col bg-slop-surface-subtle">
+      <div className="flex h-full flex-col bg-slop-rail">
         {/* Header */}
-        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-black/[0.06] bg-slop-surface px-5 py-4 dark:border-white/[0.08]">
+        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-black/[0.07] px-5 py-3.5 dark:border-white/[0.08]">
           <h2 className="font-display text-base font-bold text-slop-ink">Sessions &amp; Notes</h2>
           <button
             type="button"
             onClick={() => setSidebarOpen(false)}
             aria-label="Close sidebar"
-            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-black/[0.05] text-stone-600 transition hover:bg-black/10 dark:bg-white/[0.08] dark:text-stone-300 dark:hover:bg-white/[0.14]"
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-stone-600 transition hover:bg-black/[0.06] dark:text-stone-300 dark:hover:bg-white/[0.1]"
           >
             <X className="h-4 w-4" />
           </button>
@@ -780,11 +780,11 @@ export function CoachChatView({
 
         {/* ==================== ACCORDION 1: SESSIONS ==================== */}
         <div
-          className={`flex flex-col border-b border-black/[0.06] dark:border-white/[0.08] ${
+          className={`flex flex-col border-b border-black/[0.07] dark:border-white/[0.08] ${
             sessionsExpanded ? 'min-h-0 flex-1 overflow-hidden' : 'shrink-0'
           }`}
         >
-          <div className="flex shrink-0 items-center justify-between gap-2 bg-slop-surface px-4 py-3">
+          <div className="flex shrink-0 items-center justify-between gap-2 px-4 py-3">
             <button
               type="button"
               onClick={() => toggleAccordion('sessions')}
@@ -798,7 +798,7 @@ export function CoachChatView({
               )}
               <MessageSquare className="h-3.5 w-3.5 shrink-0 text-slop-accent" />
               <span className="truncate">Sessions</span>
-              <span className="font-mono-num rounded-full bg-black/[0.06] px-1.5 py-0.5 text-[10px] font-bold text-stone-600 dark:bg-white/[0.08] dark:text-stone-300">
+              <span className="font-mono-num text-[11px] font-semibold text-stone-500 dark:text-stone-400">
                 {activeSessions.length}
               </span>
             </button>
@@ -807,7 +807,7 @@ export function CoachChatView({
               type="button"
               onClick={handleStartNewSession}
               disabled={sending}
-              className="slop-btn bg-slop-soft-tint text-slop-accent inline-flex shrink-0 items-center gap-1 rounded-xl px-2.5 py-1 text-[11px] font-bold transition hover:brightness-95 disabled:opacity-45"
+              className="slop-btn text-slop-accent inline-flex shrink-0 items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-bold transition hover:bg-slop-soft-tint disabled:opacity-45"
             >
               <Plus className="h-3 w-3 stroke-[2.5]" />
               New
@@ -815,16 +815,16 @@ export function CoachChatView({
           </div>
 
           {sessionsExpanded && (
-            <div className="min-h-0 flex-1 space-y-2 overflow-y-auto px-4 py-3">
+            <div className="min-h-0 flex-1 overflow-y-auto px-3 pb-3">
               {archivedSessions.length > 0 && (
-                <div className="flex items-center gap-1 pb-0.5">
+                <div className="mb-2 flex items-center gap-1.5 px-1">
                   <button
                     type="button"
                     onClick={() => setSessionTab('active')}
-                    className={`shrink-0 rounded-full px-2.5 py-1 text-[11px] font-bold transition ${
+                    className={`shrink-0 rounded-lg px-2.5 py-1 text-[11px] font-bold transition ${
                       sessionTab === 'active'
                         ? 'bg-[#1F1D1A] text-white dark:bg-stone-100 dark:text-[#171614]'
-                        : 'bg-slop-surface text-stone-600 hover:bg-black/[0.05] dark:text-stone-300 dark:hover:bg-white/[0.08]'
+                        : 'text-stone-600 hover:bg-black/[0.05] dark:text-stone-400 dark:hover:bg-white/[0.08]'
                     }`}
                   >
                     Active ({activeSessions.length})
@@ -832,10 +832,10 @@ export function CoachChatView({
                   <button
                     type="button"
                     onClick={() => setSessionTab('archived')}
-                    className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-bold transition ${
+                    className={`inline-flex shrink-0 items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-bold transition ${
                       sessionTab === 'archived'
                         ? 'bg-[#1F1D1A] text-white dark:bg-stone-100 dark:text-[#171614]'
-                        : 'bg-slop-surface text-stone-600 hover:bg-black/[0.05] dark:text-stone-300 dark:hover:bg-white/[0.08]'
+                        : 'text-stone-600 hover:bg-black/[0.05] dark:text-stone-400 dark:hover:bg-white/[0.08]'
                     }`}
                   >
                     <Archive className="h-3 w-3" />
@@ -845,109 +845,111 @@ export function CoachChatView({
               )}
 
               {sessionTab === 'active' && activeSessionId === null && (
-                <div className="rounded-2xl bg-slop-surface p-3 text-xs ring-1 ring-slop-accent shadow-2xs">
+                <div className="mb-1 border-l-2 border-slop-accent bg-slop-soft-tint/70 px-3 py-2.5 text-xs">
                   <div className="flex items-center justify-between gap-2">
                     <span className="font-bold text-slop-ink">New Session</span>
-                    <span className="bg-slop-soft-tint text-slop-accent rounded-full px-2 py-0.5 text-[10px] font-bold">
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-slop-accent">
                       Draft
                     </span>
                   </div>
-                  <p className="mt-1 text-[11px] text-stone-500 dark:text-stone-400">
+                  <p className="mt-0.5 text-[11px] text-stone-500 dark:text-stone-400">
                     Send a message to start this conversation.
                   </p>
                 </div>
               )}
 
               {visibleSessions.length === 0 ? (
-                <div className="rounded-2xl border border-dashed border-black/15 bg-slop-surface/60 p-5 text-center text-xs text-stone-500 dark:border-white/15 dark:text-stone-400">
+                <p className="px-2 py-5 text-center text-xs text-stone-500 dark:text-stone-400">
                   {sessionTab === 'archived'
                     ? 'No archived sessions.'
                     : archivedSessions.length > 0
                       ? 'No active sessions. Check Archived for older chats.'
                       : 'No past sessions yet.'}
-                </div>
+                </p>
               ) : (
-                visibleSessions.map((sess) => {
-                  const isActive = sess.id === activeSessionId;
-                  const isArchived = Boolean(sess.archivedAt);
-                  const isBusy =
-                    deletingSessionId === sess.id || archivingSessionId === sess.id;
-                  return (
-                    <div
-                      key={sess.id}
-                      className={`group flex items-start gap-2 rounded-2xl p-3 transition ${
-                        isActive
-                          ? 'bg-slop-surface shadow-2xs ring-1 ring-slop-accent'
-                          : 'border border-black/[0.05] bg-slop-surface/80 hover:bg-slop-surface dark:border-white/[0.07]'
-                      }`}
-                    >
-                      <button
-                        type="button"
-                        onClick={() => void handleSelectSession(sess.id)}
-                        disabled={sending || isBusy}
-                        className="min-w-0 flex-1 text-left"
+                <div className="divide-y divide-black/[0.06] dark:divide-white/[0.07]">
+                  {visibleSessions.map((sess) => {
+                    const isActive = sess.id === activeSessionId;
+                    const isArchived = Boolean(sess.archivedAt);
+                    const isBusy =
+                      deletingSessionId === sess.id || archivingSessionId === sess.id;
+                    return (
+                      <div
+                        key={sess.id}
+                        className={`group flex items-start gap-2 border-l-2 px-2.5 py-2.5 transition ${
+                          isActive
+                            ? 'border-slop-accent bg-slop-soft-tint/65'
+                            : 'border-transparent hover:bg-black/[0.03] dark:hover:bg-white/[0.04]'
+                        }`}
                       >
-                        <div className="flex items-center gap-1.5">
-                          <span className="truncate text-xs font-bold text-slop-ink">
-                            {sess.title}
-                          </span>
-                        </div>
-                        {sess.lastMessagePreview && (
-                          <p className="mt-0.5 line-clamp-2 break-words text-[11px] leading-snug text-stone-500 dark:text-stone-400">
-                            {sess.lastMessagePreview}
-                          </p>
-                        )}
-                        <div className="font-mono-num mt-1.5 flex items-center gap-2 text-[10px] font-medium text-stone-400 dark:text-stone-500">
-                          <span>{formatShortDate(sess.updatedAt)}</span>
-                          <span>·</span>
-                          <span>
-                            {sess.messageCount} {sess.messageCount === 1 ? 'msg' : 'msgs'}
-                          </span>
-                        </div>
-                      </button>
-
-                      <div className="flex shrink-0 items-center gap-0.5">
                         <button
                           type="button"
-                          onClick={() => void handleArchiveSession(sess.id, !isArchived)}
-                          disabled={
-                            sending || Boolean(archivingSessionId) || Boolean(deletingSessionId)
-                          }
-                          aria-label={
-                            isArchived
-                              ? `Unarchive session ${sess.title}`
-                              : `Archive session ${sess.title}`
-                          }
-                          title={isArchived ? 'Unarchive session' : 'Archive session'}
-                          className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-stone-400 transition disabled:opacity-40 dark:text-stone-500 ${
-                            isArchived
-                              ? 'hover:bg-emerald-50 hover:text-emerald-700 dark:hover:bg-emerald-500/20 dark:hover:text-emerald-300'
-                              : 'hover:bg-amber-50 hover:text-amber-700 dark:hover:bg-amber-500/20 dark:hover:text-amber-300'
-                          }`}
+                          onClick={() => void handleSelectSession(sess.id)}
+                          disabled={sending || isBusy}
+                          className="min-w-0 flex-1 text-left"
                         >
-                          {isArchived ? (
-                            <ArchiveRestore className="h-3.5 w-3.5" />
-                          ) : (
-                            <Archive className="h-3.5 w-3.5" />
+                          <div className="flex items-center gap-1.5">
+                            <span className="truncate text-xs font-bold text-slop-ink">
+                              {sess.title}
+                            </span>
+                          </div>
+                          {sess.lastMessagePreview && (
+                            <p className="mt-0.5 line-clamp-2 break-words text-[11px] leading-snug text-stone-500 dark:text-stone-400">
+                              {sess.lastMessagePreview}
+                            </p>
                           )}
+                          <div className="font-mono-num mt-1 flex items-center gap-2 text-[10px] font-medium text-stone-400 dark:text-stone-500">
+                            <span>{formatShortDate(sess.updatedAt)}</span>
+                            <span>·</span>
+                            <span>
+                              {sess.messageCount} {sess.messageCount === 1 ? 'msg' : 'msgs'}
+                            </span>
+                          </div>
                         </button>
 
-                        <button
-                          type="button"
-                          onClick={() => void handleDeleteSession(sess.id)}
-                          disabled={
-                            sending || Boolean(deletingSessionId) || Boolean(archivingSessionId)
-                          }
-                          aria-label={`Delete session ${sess.title}`}
-                          title="Delete session"
-                          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-stone-400 transition hover:bg-rose-50 hover:text-rose-700 disabled:opacity-40 dark:text-stone-500 dark:hover:bg-rose-500/20 dark:hover:text-rose-300"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
+                        <div className="flex shrink-0 items-center gap-0.5">
+                          <button
+                            type="button"
+                            onClick={() => void handleArchiveSession(sess.id, !isArchived)}
+                            disabled={
+                              sending || Boolean(archivingSessionId) || Boolean(deletingSessionId)
+                            }
+                            aria-label={
+                              isArchived
+                                ? `Unarchive session ${sess.title}`
+                                : `Archive session ${sess.title}`
+                            }
+                            title={isArchived ? 'Unarchive session' : 'Archive session'}
+                            className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-stone-400 transition disabled:opacity-40 dark:text-stone-500 ${
+                              isArchived
+                                ? 'hover:bg-emerald-50 hover:text-emerald-700 dark:hover:bg-emerald-500/20 dark:hover:text-emerald-300'
+                                : 'hover:bg-amber-50 hover:text-amber-700 dark:hover:bg-amber-500/20 dark:hover:text-amber-300'
+                            }`}
+                          >
+                            {isArchived ? (
+                              <ArchiveRestore className="h-3.5 w-3.5" />
+                            ) : (
+                              <Archive className="h-3.5 w-3.5" />
+                            )}
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => void handleDeleteSession(sess.id)}
+                            disabled={
+                              sending || Boolean(deletingSessionId) || Boolean(archivingSessionId)
+                            }
+                            aria-label={`Delete session ${sess.title}`}
+                            title="Delete session"
+                            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-stone-400 transition hover:bg-rose-50 hover:text-rose-700 disabled:opacity-40 dark:text-stone-500 dark:hover:bg-rose-500/20 dark:hover:text-rose-300"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
                       </div>
-                    </div>
-                  );
-                })
+                    );
+                  })}
+                </div>
               )}
             </div>
           )}
@@ -955,7 +957,7 @@ export function CoachChatView({
 
         {/* ==================== ACCORDION 2: FIELD NOTES ==================== */}
         <div
-          className={`flex flex-col border-b border-black/[0.06] dark:border-white/[0.08] ${
+          className={`flex flex-col border-b border-black/[0.07] dark:border-white/[0.08] ${
             notesExpanded ? 'min-h-0 flex-1 overflow-hidden' : 'shrink-0'
           }`}
         >
@@ -963,7 +965,7 @@ export function CoachChatView({
             type="button"
             onClick={() => toggleAccordion('notes')}
             aria-expanded={notesExpanded}
-            className="flex w-full shrink-0 items-center justify-between gap-2 bg-slop-surface px-4 py-3 text-left text-xs font-bold text-slop-ink hover:bg-black/[0.015] dark:hover:bg-white/[0.03]"
+            className="flex w-full shrink-0 items-center justify-between gap-2 px-4 py-3 text-left text-xs font-bold text-slop-ink hover:bg-black/[0.03] dark:hover:bg-white/[0.04]"
           >
             <span className="flex min-w-0 items-center gap-2">
               {notesExpanded ? (
@@ -973,7 +975,7 @@ export function CoachChatView({
               )}
               <FieldNotesIcon />
               <span className="truncate">Field Notes</span>
-              <span className="font-mono-num rounded-full bg-black/[0.06] px-1.5 py-0.5 text-[10px] font-bold text-stone-600 dark:bg-white/[0.08] dark:text-stone-300">
+              <span className="font-mono-num text-[11px] font-semibold text-stone-500 dark:text-stone-400">
                 {memories.length}
               </span>
             </span>
@@ -984,7 +986,7 @@ export function CoachChatView({
               {/* Inline Quick-Jot Composer */}
               <form
                 onSubmit={handleAddMemory}
-                className="shrink-0 border-b border-black/[0.06] bg-slop-surface/85 px-4 py-3 dark:border-white/[0.08]"
+                className="shrink-0 border-y border-black/[0.06] px-4 py-3 dark:border-white/[0.08]"
               >
                 <div className="flex items-center gap-2">
                   <label htmlFor={newMemoryInputId} className="sr-only">
@@ -997,7 +999,7 @@ export function CoachChatView({
                     value={newMemoryText}
                     onChange={(e) => setNewMemoryText(e.target.value)}
                     placeholder="Jot a note for Coach..."
-                    className="slop-input min-h-9 min-w-0 flex-1 rounded-xl px-3 py-1.5 text-base font-medium text-slop-ink placeholder:text-stone-500 dark:placeholder:text-stone-400 sm:text-xs"
+                    className="slop-input min-h-9 min-w-0 flex-1 rounded-xl bg-slop-ground px-3 py-1.5 text-base font-medium text-slop-ink placeholder:text-stone-500 dark:placeholder:text-stone-400 sm:text-xs"
                   />
                   <button
                     type="submit"
@@ -1017,9 +1019,9 @@ export function CoachChatView({
                         key={cat}
                         type="button"
                         onClick={() => setNewMemoryCat(cat)}
-                        className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold transition ${
+                        className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[10px] font-bold transition ${
                           active
-                            ? 'bg-slop-surface text-slop-ink shadow-2xs ring-1 ring-black/15 dark:ring-white/20'
+                            ? 'bg-slop-ground text-slop-ink ring-1 ring-black/15 dark:ring-white/20'
                             : 'text-stone-500 hover:bg-black/[0.04] dark:text-stone-400 dark:hover:bg-white/[0.06]'
                         }`}
                       >
@@ -1034,17 +1036,17 @@ export function CoachChatView({
                 </div>
               </form>
 
-              {/* Filter Pills + Crisp Index-Card Memory List */}
-              <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-4 py-3">
+              {/* Filter Pills + Hairline-Divided Field Notes List */}
+              <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3">
                 {memories.length > 0 && (
-                  <div className="flex items-center gap-1 overflow-x-auto pb-0.5">
+                  <div className="mb-2.5 flex items-center gap-1 overflow-x-auto pb-0.5">
                     <button
                       type="button"
                       onClick={() => setMemoryFilter('all')}
-                      className={`shrink-0 rounded-full px-2.5 py-1 text-[11px] font-bold transition ${
+                      className={`shrink-0 rounded-lg px-2.5 py-1 text-[11px] font-bold transition ${
                         memoryFilter === 'all'
                           ? 'bg-[#1F1D1A] text-white dark:bg-stone-100 dark:text-[#171614]'
-                          : 'bg-slop-surface text-stone-600 hover:bg-black/[0.05] dark:text-stone-300 dark:hover:bg-white/[0.08]'
+                          : 'text-stone-600 hover:bg-black/[0.05] dark:text-stone-400 dark:hover:bg-white/[0.08]'
                       }`}
                     >
                       All ({memories.length})
@@ -1058,10 +1060,10 @@ export function CoachChatView({
                           key={cat}
                           type="button"
                           onClick={() => setMemoryFilter(cat)}
-                          className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-bold transition ${
+                          className={`inline-flex shrink-0 items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-bold transition ${
                             memoryFilter === cat
                               ? 'bg-[#1F1D1A] text-white dark:bg-stone-100 dark:text-[#171614]'
-                              : 'bg-slop-surface text-stone-600 hover:bg-black/[0.05] dark:text-stone-300 dark:hover:bg-white/[0.08]'
+                              : 'text-stone-600 hover:bg-black/[0.05] dark:text-stone-400 dark:hover:bg-white/[0.08]'
                           }`}
                         >
                           <span
@@ -1076,120 +1078,122 @@ export function CoachChatView({
                 )}
 
                 {visibleMemories.length === 0 ? (
-                  <div className="rounded-2xl border border-dashed border-black/15 bg-slop-surface/60 p-6 text-center text-xs text-stone-500 dark:border-white/15 dark:text-stone-400">
+                  <p className="py-6 text-center text-xs text-stone-500 dark:text-stone-400">
                     No field notes yet.
-                  </div>
+                  </p>
                 ) : (
-                  visibleMemories.map((mem) => {
-                    const meta = MEMORY_CATEGORY_META[mem.category] ?? MEMORY_CATEGORY_META.general;
-                    const isEditing = editingMemoryId === mem.id;
+                  <div className="divide-y divide-black/[0.06] dark:divide-white/[0.07]">
+                    {visibleMemories.map((mem) => {
+                      const meta = MEMORY_CATEGORY_META[mem.category] ?? MEMORY_CATEGORY_META.general;
+                      const isEditing = editingMemoryId === mem.id;
 
-                    return (
-                      <article
-                        key={mem.id}
-                        className="relative overflow-hidden rounded-2xl border border-black/[0.05] bg-slop-surface p-3.5 pl-4 shadow-[0_1px_3px_rgba(0,0,0,0.04)] dark:border-white/[0.07]"
-                      >
-                        <div
-                          className="absolute bottom-2.5 left-0 top-2.5 w-1 rounded-r-full"
-                          style={{ backgroundColor: meta.spine }}
-                        />
+                      return (
+                        <article
+                          key={mem.id}
+                          className="relative py-3 pl-3 first:pt-1"
+                        >
+                          <div
+                            className="absolute bottom-3 left-0 top-3 w-0.5 rounded-full"
+                            style={{ backgroundColor: meta.spine }}
+                          />
 
-                        <div className="flex items-center justify-between gap-2">
-                          <div className="flex min-w-0 items-center gap-1.5">
-                            <span
-                              className={`rounded-md px-1.5 py-0.5 text-[10px] font-bold ${meta.badgeClass}`}
-                            >
-                              {meta.label}
-                            </span>
-                            <span className="font-mono-num text-[10px] text-stone-400 dark:text-stone-500">
-                              {formatShortDate(mem.updatedAt)}
-                            </span>
-                          </div>
-
-                          {!isEditing && (
-                            <div className="flex shrink-0 items-center gap-1">
-                              <button
-                                type="button"
-                                onClick={() => startEditMemory(mem)}
-                                aria-label={`Edit field note: ${mem.content.slice(0, 40)}`}
-                                className="rounded-lg px-1.5 py-0.5 text-[0.6875rem] font-semibold text-stone-600 transition hover:bg-black/[0.05] hover:text-slop-ink dark:text-stone-400 dark:hover:bg-white/[0.08]"
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="flex min-w-0 items-center gap-1.5">
+                              <span
+                                className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${meta.badgeClass}`}
                               >
-                                Edit
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => void handleRetireMemory(mem.id)}
-                                aria-label={`Retire field note: ${mem.content.slice(0, 40)}`}
-                                className="rounded-lg px-1.5 py-0.5 text-[0.6875rem] font-semibold text-stone-600 transition hover:bg-rose-50 hover:text-rose-700 dark:text-stone-400 dark:hover:bg-rose-500/20 dark:hover:text-rose-300"
-                              >
-                                Retire
-                              </button>
+                                {meta.label}
+                              </span>
+                              <span className="font-mono-num text-[10px] text-stone-400 dark:text-stone-500">
+                                {formatShortDate(mem.updatedAt)}
+                              </span>
                             </div>
-                          )}
-                        </div>
 
-                        {isEditing ? (
-                          <form
-                            onSubmit={(e) => void handleSaveEditMemory(e, mem.id)}
-                            className="mt-2 space-y-2"
-                          >
-                            <label htmlFor={editMemoryInputId} className="sr-only">
-                              Edit field note
-                            </label>
-                            <textarea
-                              id={editMemoryInputId}
-                              name="editMemory"
-                              rows={2}
-                              value={editingMemoryText}
-                              onChange={(e) => setEditingMemoryText(e.target.value)}
-                              className="slop-input w-full rounded-xl px-2.5 py-1.5 text-base text-slop-ink sm:text-xs"
-                            />
-                            <div className="flex flex-wrap items-center justify-between gap-2">
-                              <div className="flex flex-wrap gap-1">
-                                {MEMORY_CATEGORY_ORDER.map((cat) => {
-                                  const cMeta = MEMORY_CATEGORY_META[cat];
-                                  return (
-                                    <button
-                                      key={cat}
-                                      type="button"
-                                      onClick={() => setEditingMemoryCat(cat)}
-                                      className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
-                                        editingMemoryCat === cat
-                                          ? 'bg-[#1F1D1A] text-white dark:bg-stone-100 dark:text-[#171614]'
-                                          : 'bg-black/[0.05] text-stone-600 dark:bg-white/[0.08] dark:text-stone-300'
-                                      }`}
-                                    >
-                                      {cMeta.label}
-                                    </button>
-                                  );
-                                })}
-                              </div>
-                              <div className="flex items-center gap-1.5">
+                            {!isEditing && (
+                              <div className="flex shrink-0 items-center gap-1">
                                 <button
                                   type="button"
-                                  onClick={() => setEditingMemoryId(null)}
-                                  className="rounded-lg px-2 py-1 text-[11px] font-semibold text-stone-500 hover:bg-black/[0.05] dark:text-stone-400 dark:hover:bg-white/[0.08]"
+                                  onClick={() => startEditMemory(mem)}
+                                  aria-label={`Edit field note: ${mem.content.slice(0, 40)}`}
+                                  className="rounded px-1.5 py-0.5 text-[0.6875rem] font-semibold text-stone-600 transition hover:bg-black/[0.05] hover:text-slop-ink dark:text-stone-400 dark:hover:bg-white/[0.08]"
                                 >
-                                  Cancel
+                                  Edit
                                 </button>
                                 <button
-                                  type="submit"
-                                  disabled={savingEditMemory || !editingMemoryText.trim()}
-                                  className="bg-slop-accent rounded-lg px-2.5 py-1 text-[11px] font-bold text-white disabled:opacity-50"
+                                  type="button"
+                                  onClick={() => void handleRetireMemory(mem.id)}
+                                  aria-label={`Retire field note: ${mem.content.slice(0, 40)}`}
+                                  className="rounded px-1.5 py-0.5 text-[0.6875rem] font-semibold text-stone-600 transition hover:bg-rose-50 hover:text-rose-700 dark:text-stone-400 dark:hover:bg-rose-500/20 dark:hover:text-rose-300"
                                 >
-                                  Save
+                                  Retire
                                 </button>
                               </div>
-                            </div>
-                          </form>
-                        ) : (
-                          <p className="mt-1.5 break-words text-xs leading-relaxed text-slop-ink">
-                            {mem.content}
-                          </p>
-                        )}
-                      </article>
-                    );
-                  })
+                            )}
+                          </div>
+
+                          {isEditing ? (
+                            <form
+                              onSubmit={(e) => void handleSaveEditMemory(e, mem.id)}
+                              className="mt-2 space-y-2"
+                            >
+                              <label htmlFor={editMemoryInputId} className="sr-only">
+                                Edit field note
+                              </label>
+                              <textarea
+                                id={editMemoryInputId}
+                                name="editMemory"
+                                rows={2}
+                                value={editingMemoryText}
+                                onChange={(e) => setEditingMemoryText(e.target.value)}
+                                className="slop-input w-full rounded-xl bg-slop-ground px-2.5 py-1.5 text-base text-slop-ink sm:text-xs"
+                              />
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <div className="flex flex-wrap gap-1">
+                                  {MEMORY_CATEGORY_ORDER.map((cat) => {
+                                    const cMeta = MEMORY_CATEGORY_META[cat];
+                                    return (
+                                      <button
+                                        key={cat}
+                                        type="button"
+                                        onClick={() => setEditingMemoryCat(cat)}
+                                        className={`rounded-md px-2 py-0.5 text-[10px] font-bold ${
+                                          editingMemoryCat === cat
+                                            ? 'bg-[#1F1D1A] text-white dark:bg-stone-100 dark:text-[#171614]'
+                                            : 'bg-black/[0.05] text-stone-600 dark:bg-white/[0.08] dark:text-stone-300'
+                                        }`}
+                                      >
+                                        {cMeta.label}
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                                <div className="flex items-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    onClick={() => setEditingMemoryId(null)}
+                                    className="rounded-lg px-2 py-1 text-[11px] font-semibold text-stone-500 hover:bg-black/[0.05] dark:text-stone-400 dark:hover:bg-white/[0.08]"
+                                  >
+                                    Cancel
+                                  </button>
+                                  <button
+                                    type="submit"
+                                    disabled={savingEditMemory || !editingMemoryText.trim()}
+                                    className="bg-slop-accent rounded-lg px-2.5 py-1 text-[11px] font-bold text-white disabled:opacity-50"
+                                  >
+                                    Save
+                                  </button>
+                                </div>
+                              </div>
+                            </form>
+                          ) : (
+                            <p className="mt-1.5 break-words text-xs leading-relaxed text-slop-ink">
+                              {mem.content}
+                            </p>
+                          )}
+                        </article>
+                      );
+                    })}
+                  </div>
                 )}
               </div>
             </div>
@@ -1206,7 +1210,7 @@ export function CoachChatView({
             type="button"
             onClick={() => toggleAccordion('week')}
             aria-expanded={weekExpanded}
-            className="flex w-full shrink-0 items-center justify-between gap-2 bg-slop-surface px-4 py-3 text-left text-xs font-bold text-slop-ink hover:bg-black/[0.015] dark:hover:bg-white/[0.03]"
+            className="flex w-full shrink-0 items-center justify-between gap-2 px-4 py-3 text-left text-xs font-bold text-slop-ink hover:bg-black/[0.03] dark:hover:bg-white/[0.04]"
           >
             <span className="flex min-w-0 items-center gap-2">
               {weekExpanded ? (
@@ -1219,7 +1223,7 @@ export function CoachChatView({
                 {report ? `Remaining This Week` : 'No Active Weekly Plan'}
               </span>
               {report && (
-                <span className="font-mono-num rounded-full bg-black/[0.06] px-1.5 py-0.5 text-[10px] font-bold text-stone-600 dark:bg-white/[0.08] dark:text-stone-300">
+                <span className="font-mono-num text-[11px] font-semibold text-stone-500 dark:text-stone-400">
                   {adjustableWorkouts.length}
                 </span>
               )}
@@ -1227,7 +1231,7 @@ export function CoachChatView({
           </button>
 
           {weekExpanded && (
-            <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3">
+            <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-3">
               {!report ? (
                 <button
                   type="button"
@@ -1238,7 +1242,7 @@ export function CoachChatView({
                   {isGenerating ? 'Generating...' : 'Run Weekly Review'}
                 </button>
               ) : (
-                <div className="space-y-2">
+                <div className="divide-y divide-black/[0.06] dark:divide-white/[0.07]">
                   {report.analysis.plan.map((workout) => {
                     const style = WORKOUT_STYLES[workout.workoutType] ?? WORKOUT_STYLES.easy;
                     const isPast = workout.date < todayIso;
@@ -1252,7 +1256,7 @@ export function CoachChatView({
                     return (
                       <div
                         key={workout.id}
-                        className={`rounded-xl bg-slop-surface p-2.5 text-xs shadow-2xs ring-1 ring-black/[0.04] dark:ring-white/[0.06] ${
+                        className={`py-2.5 text-xs ${
                           isLocked && (!hasAddon || workout.strengthCompleted) ? 'opacity-55' : ''
                         }`}
                       >
@@ -1274,18 +1278,18 @@ export function CoachChatView({
                                 : `Mark ${workout.title} complete`
                             }
                             aria-pressed={workout.completed}
-                            className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-md border ${
+                            className={`flex h-5.5 w-5.5 shrink-0 items-center justify-center rounded-md border ${
                               workout.completed
                                 ? 'border-emerald-500 bg-emerald-500 text-white'
                                 : workout.workoutType === 'strength'
                                   ? 'border-violet-400 bg-violet-50 text-violet-700 dark:border-violet-500/50 dark:bg-violet-500/15 dark:text-violet-300'
-                                  : 'border-stone-400 bg-slop-surface text-transparent dark:border-stone-500'
+                                  : 'border-stone-400 bg-slop-ground text-transparent dark:border-stone-500'
                             }`}
                           >
                             {workout.workoutType === 'strength' && !workout.completed ? (
                               <Dumbbell aria-hidden="true" className="h-3 w-3" />
                             ) : (
-                              <Check aria-hidden="true" className="h-3.5 w-3.5 stroke-[3]" />
+                              <Check aria-hidden="true" className="h-3 w-3 stroke-[3]" />
                             )}
                           </button>
 
@@ -1334,7 +1338,7 @@ export function CoachChatView({
                         </div>
 
                         {hasAddon && !isOpen && (
-                          <div className="mt-1.5 pl-6">
+                          <div className="mt-1.5 pl-7">
                             <button
                               type="button"
                               onClick={() =>
@@ -1344,7 +1348,7 @@ export function CoachChatView({
                                   !workout.strengthCompleted
                                 )
                               }
-                              className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold transition ${
+                              className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[10px] font-bold transition ${
                                 workout.strengthCompleted
                                   ? 'bg-emerald-100 text-emerald-900 dark:bg-emerald-500/20 dark:text-emerald-300'
                                   : 'bg-violet-100 text-violet-900 hover:bg-violet-200/70 dark:bg-violet-500/20 dark:text-violet-300 dark:hover:bg-violet-500/30'
@@ -1361,7 +1365,7 @@ export function CoachChatView({
                         )}
 
                         {isOpen && (
-                          <div className="mt-2 space-y-1.5 border-t border-black/[0.06] pt-2 text-[11px] text-stone-600 dark:border-white/[0.08] dark:text-stone-300">
+                          <div className="mt-2 space-y-1.5 pl-7 text-[11px] text-stone-600 dark:text-stone-300">
                             <div className="font-mono-num font-semibold text-slop-ink">
                               {style.label}
                               {workout.targetDistanceKm > 0
@@ -1370,17 +1374,17 @@ export function CoachChatView({
                               · {workout.targetPaceDescription}
                             </div>
                             {workout.matchedRun && (
-                              <div className="rounded-lg bg-emerald-50 px-2 py-1 text-[10px] font-semibold text-emerald-900 dark:bg-emerald-950/50 dark:text-emerald-300">
+                              <div className="text-[10px] font-semibold text-emerald-700 dark:text-emerald-400">
                                 ✓ Matched: {workout.matchedRun.name}
                               </div>
                             )}
                             {workout.details && <MarkdownContent content={workout.details} />}
                             {strengthAddon && (
                               <div
-                                className={`rounded-lg p-2 ${
+                                className={`border-l-2 py-0.5 pl-2.5 ${
                                   hasAddon && workout.strengthCompleted
-                                    ? 'bg-emerald-50 text-emerald-950 dark:bg-emerald-950/45 dark:text-emerald-200'
-                                    : 'bg-violet-50 text-violet-950 dark:bg-violet-950/45 dark:text-violet-200'
+                                    ? 'border-emerald-500 text-emerald-950 dark:text-emerald-200'
+                                    : 'border-violet-500 text-violet-950 dark:text-violet-200'
                                 }`}
                               >
                                 <div className="flex items-center justify-between gap-2">
@@ -1423,7 +1427,7 @@ export function CoachChatView({
                     );
                   })}
 
-                  <div className="flex items-center justify-between pt-1 text-[11px] font-bold">
+                  <div className="flex items-center justify-between pt-3 text-[11px] font-bold">
                     <button
                       type="button"
                       onClick={onOpenDashboard}
@@ -1451,14 +1455,14 @@ export function CoachChatView({
   };
 
   return (
-    <div className="relative flex min-h-0 flex-1 flex-row overflow-hidden bg-slop-surface">
+    <div className="relative flex min-h-0 flex-1 flex-row overflow-hidden bg-slop-ground">
       {/* ==================== MAIN FULL-SCREEN CHAT COLUMN ==================== */}
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
         {/* Clean Chat Header */}
-        <div className="relative z-20 flex shrink-0 items-center justify-between gap-2 border-b border-black/[0.06] bg-slop-surface px-4 py-2.5 dark:border-white/[0.08] sm:px-6 sm:py-3">
+        <div className="relative z-20 flex shrink-0 items-center justify-between gap-2 border-b border-black/[0.07] bg-slop-ground px-4 py-2.5 dark:border-white/[0.08] sm:px-6 sm:py-3">
           <div className="flex min-w-0 flex-1 items-center gap-2.5">
             <div
-              className="hidden h-9 w-9 shrink-0 overflow-hidden rounded-2xl shadow-2xs lg:block"
+              className="hidden h-8 w-8 shrink-0 overflow-hidden rounded-xl lg:block"
               style={{ backgroundColor: theme.highlight }}
             >
               <MascotImage
@@ -1489,12 +1493,12 @@ export function CoachChatView({
                     modelPopoverRef.current?.showPopover?.();
                   }
                 }}
-                className="inline-flex min-h-9 max-w-full items-center gap-1.5 rounded-xl border border-black/[0.1] bg-slop-surface-subtle px-3 py-1.5 text-xs font-semibold text-stone-700 transition hover:bg-slop-canvas disabled:opacity-60 dark:border-white/[0.12] dark:text-stone-200"
+                className="inline-flex min-h-9 max-w-full items-center gap-1.5 rounded-xl border border-black/[0.09] bg-slop-ground px-3 py-1.5 text-xs font-semibold text-stone-700 transition hover:bg-slop-panel disabled:opacity-60 dark:border-white/[0.12] dark:text-stone-200"
               >
                 <span className="truncate">{activeChatModelLabel}</span>
                 <ChevronDown
                   aria-hidden="true"
-                  className={`h-3.5 w-3.5 shrink-0 text-stone-600 transition-transform duration-150 dark:text-stone-400 ${
+                  className={`h-3.5 w-3.5 shrink-0 text-stone-500 transition-transform duration-150 dark:text-stone-400 ${
                     modelMenuOpen ? 'rotate-180' : ''
                   }`}
                 />
@@ -1525,7 +1529,7 @@ export function CoachChatView({
                       className={`flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-left text-xs transition ${
                         selected
                           ? 'bg-slop-soft-tint text-slop-accent font-bold'
-                          : 'font-medium text-stone-700 hover:bg-slop-surface-subtle hover:text-slop-ink dark:text-stone-300'
+                          : 'font-medium text-stone-700 hover:bg-slop-panel hover:text-slop-ink dark:text-stone-300'
                       }`}
                     >
                       <span className="truncate">{m.label}</span>
@@ -1545,7 +1549,7 @@ export function CoachChatView({
                 disabled={sending || Boolean(archivingSessionId) || Boolean(deletingSessionId)}
                 aria-label="Archive current session"
                 title="Archive session"
-                className="slop-btn inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-black/[0.08] bg-slop-surface-subtle text-stone-600 transition hover:bg-slop-canvas hover:text-slop-ink disabled:opacity-45 dark:border-white/[0.1] dark:text-stone-300"
+                className="slop-btn inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-black/[0.09] bg-slop-ground text-stone-600 transition hover:bg-slop-panel hover:text-slop-ink disabled:opacity-45 dark:border-white/[0.1] dark:text-stone-300"
               >
                 <Archive className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
               </button>
@@ -1557,7 +1561,7 @@ export function CoachChatView({
               disabled={sending || (activeSessionId === null && messages.length === 0)}
               aria-label="New session"
               title="New session"
-              className="slop-btn inline-flex h-9 w-9 shrink-0 items-center justify-center gap-1.5 rounded-xl border border-black/[0.08] bg-slop-surface-subtle text-xs font-bold text-slop-ink transition hover:bg-slop-canvas disabled:opacity-45 dark:border-white/[0.1] sm:w-auto sm:px-3"
+              className="slop-btn inline-flex h-9 w-9 shrink-0 items-center justify-center gap-1.5 rounded-xl border border-black/[0.09] bg-slop-ground text-xs font-bold text-slop-ink transition hover:bg-slop-panel disabled:opacity-45 dark:border-white/[0.1] sm:w-auto sm:px-3"
             >
               <Plus className="h-4 w-4 stroke-[2.5] text-slop-accent sm:h-3.5 sm:w-3.5" />
               <span className="hidden sm:inline">New</span>
@@ -1570,8 +1574,8 @@ export function CoachChatView({
               onClick={() => setSidebarOpen((prev) => !prev)}
               className={`slop-btn inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-bold text-slop-ink transition sm:gap-2 sm:px-3 ${
                 sidebarOpen
-                  ? 'border-slop-accent bg-slop-soft-tint'
-                  : 'border-black/[0.1] bg-slop-surface-subtle hover:bg-slop-canvas dark:border-white/[0.12]'
+                  ? 'border-slop-accent bg-slop-soft-tint/70'
+                  : 'border-black/[0.09] bg-slop-ground hover:bg-slop-panel dark:border-white/[0.12]'
               }`}
             >
               <FieldNotesIcon />
@@ -1586,7 +1590,7 @@ export function CoachChatView({
 
         {/* Archived session banner */}
         {activeSession?.archivedAt && (
-          <div className="flex shrink-0 items-center justify-between gap-3 border-b border-black/[0.06] bg-slop-surface-subtle px-4 py-2 text-xs text-stone-600 dark:border-white/[0.08] dark:text-stone-300 sm:px-6">
+          <div className="flex shrink-0 items-center justify-between gap-3 border-b border-black/[0.07] bg-slop-panel px-4 py-2 text-xs text-stone-600 dark:border-white/[0.08] dark:text-stone-300 sm:px-6">
             <span className="inline-flex min-w-0 items-center gap-1.5 font-medium">
               <Archive className="h-3.5 w-3.5 shrink-0 text-stone-400 dark:text-stone-500" />
               <span className="truncate">Archived session · Send a message to restore it.</span>
@@ -1595,7 +1599,7 @@ export function CoachChatView({
               type="button"
               onClick={() => void handleArchiveSession(activeSession.id, false)}
               disabled={sending || Boolean(archivingSessionId)}
-              className="slop-btn inline-flex shrink-0 items-center gap-1 rounded-lg bg-slop-surface px-2.5 py-1 text-[11px] font-bold text-slop-ink shadow-2xs ring-1 ring-black/[0.08] transition hover:bg-slop-canvas disabled:opacity-45 dark:ring-white/[0.1]"
+              className="slop-btn inline-flex shrink-0 items-center gap-1 rounded-lg border border-black/[0.09] bg-slop-ground px-2.5 py-1 text-[11px] font-bold text-slop-ink transition hover:bg-slop-panel disabled:opacity-45 dark:border-white/[0.12]"
             >
               <ArchiveRestore className="h-3 w-3 text-slop-accent" />
               Unarchive
@@ -1623,9 +1627,9 @@ export function CoachChatView({
         {/* Message Thread */}
         <div
           ref={threadContainerRef}
-          className="min-h-0 flex-1 overflow-y-auto bg-slop-canvas px-4 py-5 sm:px-6"
+          className="min-h-0 flex-1 overflow-y-auto bg-slop-ground px-4 py-6 sm:px-6"
         >
-          <div className="mx-auto max-w-3xl space-y-4">
+          <div className="mx-auto max-w-3xl space-y-6">
             {loading || loadingSession ? (
               <div className="flex h-64 items-center justify-center text-xs font-semibold text-stone-500 dark:text-stone-400">
                 <RefreshCw className="mr-2 h-4 w-4 animate-spin text-slop-accent" />
@@ -1634,7 +1638,7 @@ export function CoachChatView({
             ) : messages.length === 0 && !pendingUserText ? (
               <div className="flex flex-col items-center justify-center py-16 text-center">
                 <div
-                  className="mb-4 h-16 w-16 overflow-hidden rounded-3xl shadow-sm"
+                  className="mb-4 h-16 w-16 overflow-hidden rounded-2xl"
                   style={{ backgroundColor: theme.highlight }}
                 >
                   <MascotImage
@@ -1669,11 +1673,11 @@ export function CoachChatView({
                       className={`flex flex-col ${isUser ? 'items-end' : 'items-start'}`}
                     >
                       <div
-                        className={`min-w-0 max-w-[88%] break-words rounded-3xl px-4 py-3 text-sm leading-relaxed shadow-xs sm:max-w-[78%] ${
+                        className={
                           isUser
-                            ? 'bg-slop-accent text-white'
-                            : 'bg-slop-surface text-slop-ink ring-1 ring-black/[0.04] dark:ring-white/[0.07]'
-                        }`}
+                            ? 'bg-slop-accent min-w-0 max-w-[85%] break-words rounded-2xl px-4 py-2.5 text-sm leading-relaxed text-white sm:max-w-[74%]'
+                            : 'min-w-0 w-full break-words text-sm leading-relaxed text-slop-ink'
+                        }
                       >
                         {isUser ? (
                           <div className="whitespace-pre-wrap break-words">{msg.content}</div>
@@ -1681,15 +1685,15 @@ export function CoachChatView({
                           <MarkdownContent content={msg.content} />
                         )}
 
-                        {/* Staged Plan & Race Proposal Card (Pending / Applied / Discarded) */}
+                        {/* Staged Plan & Race Proposal Strip (Pending / Applied / Discarded) */}
                         {!isUser && proposal && (
                           <div
-                            className={`mt-3 rounded-2xl p-3 text-xs ${
+                            className={`mt-3.5 rounded-xl border border-l-3 p-3.5 text-xs ${
                               proposal.status === 'pending'
-                                ? 'bg-amber-50/95 text-amber-950 ring-1 ring-amber-200 dark:bg-amber-950/45 dark:text-amber-200 dark:ring-amber-500/30'
+                                ? 'border-amber-200/90 border-l-amber-500 bg-amber-50/55 text-amber-950 dark:border-amber-500/25 dark:border-l-amber-400 dark:bg-amber-950/30 dark:text-amber-200'
                                 : proposal.status === 'applied'
-                                  ? 'bg-emerald-50 text-emerald-950 dark:bg-emerald-950/45 dark:text-emerald-200 dark:ring-1 dark:ring-emerald-500/25'
-                                  : 'bg-stone-100/90 text-stone-600 dark:bg-white/[0.06] dark:text-stone-400'
+                                  ? 'border-emerald-200/90 border-l-emerald-500 bg-emerald-50/50 text-emerald-950 dark:border-emerald-500/25 dark:border-l-emerald-400 dark:bg-emerald-950/30 dark:text-emerald-200'
+                                  : 'border-black/[0.08] border-l-stone-400 bg-slop-panel text-stone-600 dark:border-white/[0.08] dark:text-stone-400'
                             }`}
                           >
                             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1703,13 +1707,13 @@ export function CoachChatView({
                               </span>
 
                               {proposal.status === 'applied' && (
-                                <div className="flex items-center gap-1.5">
+                                <div className="flex items-center gap-2.5">
                                   {((proposal.workouts?.length ?? 0) > 0 ||
                                     Boolean(proposal.reviewAmendment)) && (
                                     <button
                                       type="button"
                                       onClick={onOpenDashboard}
-                                      className="inline-flex items-center gap-1 rounded-xl bg-slop-surface px-2 py-0.5 text-[11px] font-bold text-emerald-900 shadow-2xs dark:text-emerald-300"
+                                      className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-800 hover:underline dark:text-emerald-300"
                                     >
                                       Full Plan <ArrowRight className="h-3 w-3" />
                                     </button>
@@ -1718,7 +1722,7 @@ export function CoachChatView({
                                     <button
                                       type="button"
                                       onClick={onOpenReviews}
-                                      className="inline-flex items-center gap-1 rounded-xl bg-slop-surface px-2 py-0.5 text-[11px] font-bold text-emerald-900 shadow-2xs dark:text-emerald-300"
+                                      className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-800 hover:underline dark:text-emerald-300"
                                     >
                                       Review <ArrowRight className="h-3 w-3" />
                                     </button>
@@ -1727,7 +1731,7 @@ export function CoachChatView({
                                     <button
                                       type="button"
                                       onClick={() => onOpenAssessment()}
-                                      className="inline-flex items-center gap-1 rounded-xl bg-slop-surface px-2 py-0.5 text-[11px] font-bold text-emerald-900 shadow-2xs dark:text-emerald-300"
+                                      className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-800 hover:underline dark:text-emerald-300"
                                     >
                                       Assessments <ArrowRight className="h-3 w-3" />
                                     </button>
@@ -1740,7 +1744,7 @@ export function CoachChatView({
                                       <button
                                         type="button"
                                         onClick={onOpenDashboard}
-                                        className="inline-flex items-center gap-1 rounded-xl bg-slop-surface px-2 py-0.5 text-[11px] font-bold text-emerald-900 shadow-2xs dark:text-emerald-300"
+                                        className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-800 hover:underline dark:text-emerald-300"
                                       >
                                         View Runs <ArrowRight className="h-3 w-3" />
                                       </button>
@@ -1751,7 +1755,7 @@ export function CoachChatView({
                                     <button
                                       type="button"
                                       onClick={onOpenRaces}
-                                      className="inline-flex items-center gap-1 rounded-xl bg-slop-surface px-2 py-0.5 text-[11px] font-bold text-emerald-900 shadow-2xs dark:text-emerald-300"
+                                      className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-800 hover:underline dark:text-emerald-300"
                                     >
                                       Races <ArrowRight className="h-3 w-3" />
                                     </button>
@@ -1761,9 +1765,9 @@ export function CoachChatView({
                             </div>
 
                             {proposal.status !== 'discarded' && (
-                              <div className="mt-2 space-y-2">
+                              <div className="mt-2.5 space-y-2 border-t border-black/[0.06] pt-2 dark:border-white/[0.08]">
                                 {proposal.workouts && proposal.workouts.length > 0 && (
-                                  <ul className="space-y-1.5">
+                                  <ul className="divide-y divide-black/[0.06] dark:divide-white/[0.08]">
                                     {proposal.workouts.map((u) => {
                                       const newStyle =
                                         WORKOUT_STYLES[u.newType] ?? WORKOUT_STYLES.easy;
@@ -1775,7 +1779,7 @@ export function CoachChatView({
                                       return (
                                         <li
                                           key={detailKey}
-                                          className="rounded-xl bg-slop-surface/95 px-2.5 py-2"
+                                          className="py-2 first:pt-0.5 last:pb-0.5"
                                         >
                                           <div className="flex items-start justify-between gap-2">
                                             <div className="min-w-0 flex-1">
@@ -1791,7 +1795,7 @@ export function CoachChatView({
                                                 <span>→</span>
                                                 <span>{u.newTitle}</span>
                                                 <span
-                                                  className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${newStyle.bg} ${newStyle.text}`}
+                                                  className={`rounded-md px-1.5 py-0.5 text-[10px] font-bold ${newStyle.bg} ${newStyle.text}`}
                                                 >
                                                   {newStyle.label}
                                                   {u.newDurationMinutes > 0
@@ -1806,14 +1810,14 @@ export function CoachChatView({
                                             <button
                                               type="button"
                                               onClick={() => toggleProposalDetail(detailKey)}
-                                              className="shrink-0 rounded-lg px-1.5 py-0.5 text-[10px] font-bold text-stone-500 hover:bg-black/[0.05] hover:text-slop-ink dark:text-stone-400 dark:hover:bg-white/[0.08]"
+                                              className="shrink-0 rounded px-1.5 py-0.5 text-[10px] font-bold text-stone-500 hover:bg-black/[0.05] hover:text-slop-ink dark:text-stone-400 dark:hover:bg-white/[0.08]"
                                             >
                                               {expanded ? 'Hide' : 'Details'}
                                             </button>
                                           </div>
 
                                           {expanded && (
-                                            <div className="mt-2 space-y-1.5 border-t border-black/[0.06] pt-2 text-[11px] text-stone-700 dark:border-white/[0.08] dark:text-stone-300">
+                                            <div className="mt-2 space-y-1.5 border-l-2 border-black/[0.1] pl-3 text-[11px] text-stone-700 dark:border-white/[0.12] dark:text-stone-300">
                                               {u.patch.targetPaceDescription && (
                                                 <div className="font-mono-num text-stone-600 dark:text-stone-400">
                                                   {u.patch.targetPaceDescription}
@@ -1826,7 +1830,7 @@ export function CoachChatView({
                                                 <MarkdownContent content={u.patch.details} />
                                               )}
                                               {strength && (
-                                                <div className="rounded-lg bg-violet-50 px-2 py-1 text-violet-950 dark:bg-violet-950/45 dark:text-violet-200">
+                                                <div className="border-l-2 border-violet-500 pl-2.5 text-violet-950 dark:text-violet-200">
                                                   <span className="font-bold">Strength: </span>
                                                   <MarkdownContent content={strength} />
                                                 </div>
@@ -1842,15 +1846,15 @@ export function CoachChatView({
                                 {((proposal.racesAdded?.length ?? 0) > 0 ||
                                   (proposal.racesUpdated?.length ?? 0) > 0 ||
                                   (proposal.racesRemoved?.length ?? 0) > 0) && (
-                                  <ul className="space-y-1.5">
+                                  <ul className="divide-y divide-black/[0.06] dark:divide-white/[0.08]">
                                     {(proposal.racesAdded ?? []).map((r) => (
                                       <li
                                         key={`${msg.id}-padd-${r.tempId}`}
-                                        className="rounded-xl bg-slop-surface/95 px-2.5 py-1.5"
+                                        className="py-1.5 first:pt-0.5 last:pb-0.5"
                                       >
                                         <div className="flex flex-wrap items-center gap-1.5 font-bold text-slop-ink">
                                           <Flag className="h-3 w-3 text-rose-600 dark:text-rose-400" />
-                                          <span className="rounded-full bg-emerald-100 px-1.5 py-0.5 text-[10px] text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-300">
+                                          <span className="rounded px-1.5 py-0.5 text-[10px] bg-emerald-100 text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-300">
                                             Add Race
                                           </span>
                                           <span>{r.name}</span>
@@ -1869,11 +1873,11 @@ export function CoachChatView({
                                     {(proposal.racesUpdated ?? []).map((r) => (
                                       <li
                                         key={`${msg.id}-pupd-${r.id}`}
-                                        className="rounded-xl bg-slop-surface/95 px-2.5 py-1.5"
+                                        className="py-1.5 first:pt-0.5 last:pb-0.5"
                                       >
                                         <div className="flex flex-wrap items-center gap-1.5 font-bold text-slop-ink">
                                           <Flag className="h-3 w-3 text-rose-600 dark:text-rose-400" />
-                                          <span className="rounded-full bg-sky-100 px-1.5 py-0.5 text-[10px] text-sky-800 dark:bg-sky-500/20 dark:text-sky-300">
+                                          <span className="rounded bg-sky-100 px-1.5 py-0.5 text-[10px] text-sky-800 dark:bg-sky-500/20 dark:text-sky-300">
                                             Edit Race
                                           </span>
                                           <span>{r.name}</span>
@@ -1889,11 +1893,11 @@ export function CoachChatView({
                                     {(proposal.racesRemoved ?? []).map((r) => (
                                       <li
                                         key={`${msg.id}-prem-${r.id}`}
-                                        className="rounded-xl bg-slop-surface/95 px-2.5 py-1.5"
+                                        className="py-1.5 first:pt-0.5 last:pb-0.5"
                                       >
                                         <div className="flex flex-wrap items-center gap-1.5 font-bold text-slop-ink">
                                           <Flag className="h-3 w-3 text-rose-600 dark:text-rose-400" />
-                                          <span className="rounded-full bg-rose-100 px-1.5 py-0.5 text-[10px] text-rose-800 dark:bg-rose-500/20 dark:text-rose-300">
+                                          <span className="rounded bg-rose-100 px-1.5 py-0.5 text-[10px] text-rose-800 dark:bg-rose-500/20 dark:text-rose-300">
                                             Remove Race
                                           </span>
                                           <span className="line-through text-stone-500 dark:text-stone-400">
@@ -1909,14 +1913,14 @@ export function CoachChatView({
                                 )}
 
                                 {(proposal.notesRemoved?.length ?? 0) > 0 && (
-                                  <ul className="space-y-1.5">
+                                  <ul className="divide-y divide-black/[0.06] dark:divide-white/[0.08]">
                                     {(proposal.notesRemoved ?? []).map((n) => (
                                       <li
                                         key={`${msg.id}-pnrem-${n.id}`}
-                                        className="rounded-xl bg-slop-surface/95 px-2.5 py-1.5"
+                                        className="py-1.5 first:pt-0.5 last:pb-0.5"
                                       >
                                         <div className="flex flex-wrap items-center gap-1.5 font-bold text-slop-ink">
-                                          <span className="rounded-full bg-rose-100 px-1.5 py-0.5 text-[10px] text-rose-800 dark:bg-rose-500/20 dark:text-rose-300">
+                                          <span className="rounded bg-rose-100 px-1.5 py-0.5 text-[10px] text-rose-800 dark:bg-rose-500/20 dark:text-rose-300">
                                             Retire Note
                                           </span>
                                           <span className="line-through text-stone-500 dark:text-stone-400">
@@ -1929,15 +1933,15 @@ export function CoachChatView({
                                 )}
 
                                 {(proposal.runNotesRemoved?.length ?? 0) > 0 && (
-                                  <ul className="space-y-1.5">
+                                  <ul className="divide-y divide-black/[0.06] dark:divide-white/[0.08]">
                                     {(proposal.runNotesRemoved ?? []).map((n) => (
                                       <li
                                         key={`${msg.id}-prnrem-${n.id}`}
-                                        className="rounded-xl bg-slop-surface/95 px-2.5 py-1.5"
+                                        className="py-1.5 first:pt-0.5 last:pb-0.5"
                                       >
                                         <div className="flex flex-wrap items-center gap-1.5 font-bold text-slop-ink">
                                           <StickyNote className="h-3 w-3 shrink-0 text-rose-600 dark:text-rose-400" />
-                                          <span className="rounded-full bg-rose-100 px-1.5 py-0.5 text-[10px] text-rose-800 dark:bg-rose-500/20 dark:text-rose-300">
+                                          <span className="rounded bg-rose-100 px-1.5 py-0.5 text-[10px] text-rose-800 dark:bg-rose-500/20 dark:text-rose-300">
                                             Remove Run Note
                                           </span>
                                           <span className="truncate">{n.runName}</span>
@@ -1955,7 +1959,7 @@ export function CoachChatView({
 
                                 {((proposal.runCorrections?.length ?? 0) > 0 ||
                                   (proposal.runCorrectionsRemoved?.length ?? 0) > 0) && (
-                                  <ul className="space-y-1.5">
+                                  <ul className="divide-y divide-black/[0.06] dark:divide-white/[0.08]">
                                     {(proposal.runCorrections ?? []).map((c) => {
                                       const detailKey = `${msg.id}-rcorr-${c.runId}`;
                                       const expanded = expandedProposalKeys.has(detailKey);
@@ -1966,13 +1970,13 @@ export function CoachChatView({
                                       return (
                                         <li
                                           key={detailKey}
-                                          className="rounded-xl bg-slop-surface/95 px-2.5 py-2"
+                                          className="py-2 first:pt-0.5 last:pb-0.5"
                                         >
                                           <div className="flex items-start justify-between gap-2">
                                             <div className="min-w-0 flex-1">
                                               <div className="flex flex-wrap items-center gap-1.5 font-bold text-slop-ink">
                                                 <Pencil className="h-3 w-3 shrink-0 text-amber-600 dark:text-amber-400" />
-                                                <span className="rounded-full bg-amber-100 px-1.5 py-0.5 text-[10px] text-amber-900 dark:bg-amber-500/20 dark:text-amber-300">
+                                                <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] text-amber-900 dark:bg-amber-500/20 dark:text-amber-300">
                                                   {c.isUpdate ? 'Update Correction' : 'Correct Run'}
                                                 </span>
                                                 <span className="truncate">{c.runName}</span>
@@ -1990,16 +1994,16 @@ export function CoachChatView({
                                             <button
                                               type="button"
                                               onClick={() => toggleProposalDetail(detailKey)}
-                                              className="shrink-0 rounded-lg px-1.5 py-0.5 text-[10px] font-bold text-stone-500 hover:bg-black/[0.05] hover:text-slop-ink dark:text-stone-400 dark:hover:bg-white/[0.08]"
+                                              className="shrink-0 rounded px-1.5 py-0.5 text-[10px] font-bold text-stone-500 hover:bg-black/[0.05] hover:text-slop-ink dark:text-stone-400 dark:hover:bg-white/[0.08]"
                                             >
                                               {expanded ? 'Hide' : 'Details'}
                                             </button>
                                           </div>
 
                                           {expanded && (
-                                            <div className="mt-2 space-y-1.5 border-t border-black/[0.06] pt-2 text-[11px] text-stone-700 dark:border-white/[0.08] dark:text-stone-300">
-                                              <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
-                                                <div className="rounded-lg bg-stone-50 px-2.5 py-1.5 dark:bg-white/[0.05]">
+                                            <div className="mt-2 space-y-1.5 border-l-2 border-black/[0.1] pl-3 text-[11px] text-stone-700 dark:border-white/[0.12] dark:text-stone-300">
+                                              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                                                <div>
                                                   <div className="text-[10px] font-bold uppercase tracking-wider text-stone-400 dark:text-stone-500">
                                                     Original (Synced)
                                                   </div>
@@ -2018,7 +2022,7 @@ export function CoachChatView({
                                                       : ''}
                                                   </div>
                                                 </div>
-                                                <div className="rounded-lg bg-emerald-50/75 px-2.5 py-1.5 dark:bg-emerald-950/45">
+                                                <div>
                                                   <div className="text-[10px] font-bold uppercase tracking-wider text-emerald-700 dark:text-emerald-400">
                                                     Corrected
                                                   </div>
@@ -2050,11 +2054,11 @@ export function CoachChatView({
                                     {(proposal.runCorrectionsRemoved ?? []).map((rem) => (
                                       <li
                                         key={`${msg.id}-prrem-${rem.runId}`}
-                                        className="rounded-xl bg-slop-surface/95 px-2.5 py-2"
+                                        className="py-2 first:pt-0.5 last:pb-0.5"
                                       >
                                         <div className="flex flex-wrap items-center gap-1.5 font-bold text-slop-ink">
                                           <RotateCcw className="h-3 w-3 shrink-0 text-rose-600 dark:text-rose-400" />
-                                          <span className="rounded-full bg-rose-100 px-1.5 py-0.5 text-[10px] text-rose-800 dark:bg-rose-500/20 dark:text-rose-300">
+                                          <span className="rounded bg-rose-100 px-1.5 py-0.5 text-[10px] text-rose-800 dark:bg-rose-500/20 dark:text-rose-300">
                                             Revert Run
                                           </span>
                                           <span className="truncate">{rem.runName}</span>
@@ -2072,9 +2076,9 @@ export function CoachChatView({
                                 )}
 
                                 {proposal.reviewAmendment && (
-                                  <div className="rounded-xl bg-slop-surface/95 px-2.5 py-2">
+                                  <div className="py-1">
                                     <div className="flex flex-wrap items-center gap-1.5 font-bold text-slop-ink">
-                                      <span className="rounded-full bg-slop-soft-tint px-1.5 py-0.5 text-[10px] text-slop-accent">
+                                      <span className="rounded bg-slop-soft-tint px-1.5 py-0.5 text-[10px] text-slop-accent">
                                         Amend Review
                                       </span>
                                       <span className="font-mono-num text-[11px] text-stone-700 dark:text-stone-300">
@@ -2103,9 +2107,9 @@ export function CoachChatView({
                                 )}
 
                                 {proposal.scheduledAssessment && (
-                                  <div className="rounded-xl bg-slop-surface/95 px-2.5 py-2">
+                                  <div className="py-1">
                                     <div className="flex flex-wrap items-center gap-1.5 font-bold text-slop-ink">
-                                      <span className="rounded-full bg-violet-100 px-1.5 py-0.5 text-[10px] text-violet-900 dark:bg-violet-500/20 dark:text-violet-300">
+                                      <span className="rounded bg-violet-100 px-1.5 py-0.5 text-[10px] text-violet-900 dark:bg-violet-500/20 dark:text-violet-300">
                                         Next Assessment
                                       </span>
                                       {proposal.scheduledAssessment.previousScheduledDate &&
@@ -2138,7 +2142,7 @@ export function CoachChatView({
                                         w window
                                       </span>
                                       {proposal.scheduledAssessment.raceName && (
-                                        <span className="rounded-full bg-fuchsia-100 px-1.5 py-0.5 text-[10px] text-fuchsia-900 dark:bg-fuchsia-500/20 dark:text-fuchsia-300">
+                                        <span className="rounded bg-fuchsia-100 px-1.5 py-0.5 text-[10px] text-fuchsia-900 dark:bg-fuchsia-500/20 dark:text-fuchsia-300">
                                           {proposal.scheduledAssessment.raceName}
                                         </span>
                                       )}
@@ -2163,7 +2167,7 @@ export function CoachChatView({
                                   type="button"
                                   disabled={isDeciding}
                                   onClick={() => void handleApplyProposal(msg.id)}
-                                  className="slop-btn bg-slop-accent inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-bold text-white shadow-2xs disabled:opacity-50"
+                                  className="slop-btn bg-slop-accent inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-bold text-white disabled:opacity-50"
                                 >
                                   {isDeciding && proposal.reviewAmendment ? (
                                     <RefreshCw className="h-3.5 w-3.5 animate-spin" />
@@ -2202,7 +2206,7 @@ export function CoachChatView({
                                   type="button"
                                   disabled={isDeciding}
                                   onClick={() => void handleDiscardProposal(msg.id)}
-                                  className="slop-btn rounded-xl bg-slop-surface px-3 py-1.5 text-xs font-bold text-stone-600 shadow-2xs hover:bg-slop-canvas disabled:opacity-50 dark:text-stone-300"
+                                  className="slop-btn rounded-xl border border-black/[0.09] bg-slop-ground px-3 py-1.5 text-xs font-bold text-stone-600 hover:bg-slop-panel disabled:opacity-50 dark:border-white/[0.12] dark:text-stone-300"
                                 >
                                   Discard
                                 </button>
@@ -2213,7 +2217,7 @@ export function CoachChatView({
 
                         {/* Legacy Inline Workout Adjustments (pre-proposal messages) */}
                         {!isUser && !proposal && updatedWorkouts.length > 0 && (
-                          <div className="mt-3 rounded-2xl bg-emerald-50 p-3 text-xs text-emerald-950 dark:bg-emerald-950/45 dark:text-emerald-200">
+                          <div className="mt-3 rounded-xl border border-emerald-200/90 border-l-3 border-l-emerald-500 bg-emerald-50/50 p-3 text-xs text-emerald-950 dark:border-emerald-500/25 dark:border-l-emerald-400 dark:bg-emerald-950/30 dark:text-emerald-200">
                             <div className="flex flex-wrap items-center justify-between gap-2">
                               <span className="inline-flex items-center gap-1.5 font-display font-bold">
                                 <Calendar className="h-3.5 w-3.5 text-emerald-700 dark:text-emerald-400" />
@@ -2223,19 +2227,19 @@ export function CoachChatView({
                               <button
                                 type="button"
                                 onClick={onOpenDashboard}
-                                className="inline-flex items-center gap-1 rounded-xl bg-slop-surface px-2 py-0.5 text-[11px] font-bold text-emerald-900 shadow-2xs dark:text-emerald-300"
+                                className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-800 hover:underline dark:text-emerald-300"
                               >
                                 Full Plan <ArrowRight className="h-3 w-3" />
                               </button>
                             </div>
-                            <ul className="mt-2 space-y-1.5">
+                            <ul className="mt-2 divide-y divide-black/[0.06] border-t border-black/[0.06] pt-1.5 dark:divide-white/[0.08] dark:border-white/[0.08]">
                               {updatedWorkouts.map((u) => {
                                 const newStyle =
                                   WORKOUT_STYLES[u.newType] ?? WORKOUT_STYLES.easy;
                                 return (
                                   <li
                                     key={`${msg.id}-${u.date}`}
-                                    className="rounded-xl bg-slop-surface/90 px-2.5 py-2"
+                                    className="py-1.5 first:pt-0.5 last:pb-0"
                                   >
                                     <div className="flex flex-wrap items-center gap-1.5 font-bold text-slop-ink">
                                       <span>
@@ -2248,7 +2252,7 @@ export function CoachChatView({
                                       <span>→</span>
                                       <span>{u.newTitle}</span>
                                       <span
-                                        className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${newStyle.bg} ${newStyle.text}`}
+                                        className={`rounded-md px-1.5 py-0.5 text-[10px] font-bold ${newStyle.bg} ${newStyle.text}`}
                                       >
                                         {newStyle.label}
                                         {u.newDurationMinutes > 0
@@ -2268,7 +2272,7 @@ export function CoachChatView({
 
                         {/* Legacy Inline Race Calendar Updates (pre-proposal messages) */}
                         {!isUser && !proposal && (racesAdded.length > 0 || racesUpdated.length > 0) && (
-                          <div className="mt-2.5 rounded-2xl bg-rose-50 p-3 text-xs text-rose-950 dark:bg-rose-950/45 dark:text-rose-200">
+                          <div className="mt-3 rounded-xl border border-rose-200/90 border-l-3 border-l-rose-500 bg-rose-50/50 p-3 text-xs text-rose-950 dark:border-rose-500/25 dark:border-l-rose-400 dark:bg-rose-950/30 dark:text-rose-200">
                             <div className="flex flex-wrap items-center justify-between gap-2">
                               <span className="inline-flex items-center gap-1.5 font-display font-bold">
                                 <Flag className="h-3.5 w-3.5 text-rose-600 dark:text-rose-400" />
@@ -2277,19 +2281,19 @@ export function CoachChatView({
                               <button
                                 type="button"
                                 onClick={onOpenRaces}
-                                className="inline-flex items-center gap-1 rounded-xl bg-slop-surface px-2 py-0.5 text-[11px] font-bold text-rose-900 shadow-2xs dark:text-rose-300"
+                                className="inline-flex items-center gap-1 text-[11px] font-bold text-rose-800 hover:underline dark:text-rose-300"
                               >
                                 Races <ArrowRight className="h-3 w-3" />
                               </button>
                             </div>
-                            <ul className="mt-2 space-y-1.5">
+                            <ul className="mt-2 divide-y divide-black/[0.06] border-t border-black/[0.06] pt-1.5 dark:divide-white/[0.08] dark:border-white/[0.08]">
                               {racesAdded.map((r) => (
                                 <li
                                   key={`${msg.id}-add-${r.id}`}
-                                  className="rounded-xl bg-slop-surface/90 px-2.5 py-1.5"
+                                  className="py-1.5 first:pt-0.5 last:pb-0"
                                 >
                                   <div className="flex flex-wrap items-center gap-1.5 font-bold text-slop-ink">
-                                    <span className="rounded-full bg-emerald-100 px-1.5 py-0.5 text-[10px] text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-300">
+                                    <span className="rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-300">
                                       Added
                                     </span>
                                     <span>{r.name}</span>
@@ -2302,10 +2306,10 @@ export function CoachChatView({
                               {racesUpdated.map((r) => (
                                 <li
                                   key={`${msg.id}-upd-${r.id}`}
-                                  className="rounded-xl bg-slop-surface/90 px-2.5 py-1.5"
+                                  className="py-1.5 first:pt-0.5 last:pb-0"
                                 >
                                   <div className="flex flex-wrap items-center gap-1.5 font-bold text-slop-ink">
-                                    <span className="rounded-full bg-sky-100 px-1.5 py-0.5 text-[10px] text-sky-800 dark:bg-sky-500/20 dark:text-sky-300">
+                                    <span className="rounded bg-sky-100 px-1.5 py-0.5 text-[10px] text-sky-800 dark:bg-sky-500/20 dark:text-sky-300">
                                       Edited
                                     </span>
                                     <span>{r.name}</span>
@@ -2322,9 +2326,9 @@ export function CoachChatView({
                           </div>
                         )}
 
-                        {/* Inline Run Notes Card (auto-applied notes attached to specific runs) */}
+                        {/* Inline Run Notes Strip (auto-applied notes attached to specific runs) */}
                         {!isUser && (runNotesAdded.length > 0 || runNotesUpdated.length > 0) && (
-                          <div className="mt-2.5 rounded-2xl bg-sky-50/90 p-3 text-xs text-sky-950 ring-1 ring-sky-200/75 dark:bg-sky-950/45 dark:text-sky-200 dark:ring-sky-500/25">
+                          <div className="mt-3 rounded-xl border border-sky-200/90 border-l-3 border-l-sky-500 bg-sky-50/50 p-3 text-xs text-sky-950 dark:border-sky-500/25 dark:border-l-sky-400 dark:bg-sky-950/30 dark:text-sky-200">
                             <div className="flex flex-wrap items-center justify-between gap-2">
                               <span className="inline-flex items-center gap-1.5 font-display font-bold">
                                 <StickyNote className="h-3.5 w-3.5 text-sky-600 dark:text-sky-400" />
@@ -2339,15 +2343,15 @@ export function CoachChatView({
                                     : 'Updated Run Notes'}
                               </span>
                             </div>
-                            <ul className="mt-2 space-y-1.5">
+                            <ul className="mt-2 divide-y divide-black/[0.06] border-t border-black/[0.06] pt-1.5 dark:divide-white/[0.08] dark:border-white/[0.08]">
                               {runNotesAdded.map((n) => (
                                 <li
                                   key={`${msg.id}-rnadd-${n.id}`}
-                                  className="rounded-xl bg-slop-surface/95 px-2.5 py-2"
+                                  className="py-1.5 first:pt-0.5 last:pb-0"
                                 >
                                   <div className="flex flex-wrap items-center justify-between gap-1.5">
                                     <div className="flex min-w-0 flex-wrap items-center gap-1.5 font-bold text-slop-ink">
-                                      <span className="rounded-full bg-sky-100 px-1.5 py-0.5 text-[10px] text-sky-900 dark:bg-sky-500/20 dark:text-sky-300">
+                                      <span className="rounded bg-sky-100 px-1.5 py-0.5 text-[10px] text-sky-900 dark:bg-sky-500/20 dark:text-sky-300">
                                         Run Note
                                       </span>
                                       <span className="truncate">{n.runName}</span>
@@ -2360,7 +2364,7 @@ export function CoachChatView({
                                       onClick={() =>
                                         onOpenRunDate ? onOpenRunDate(n.runDate) : onOpenDashboard()
                                       }
-                                      className="inline-flex shrink-0 items-center gap-1 rounded-xl bg-sky-50 px-2 py-0.5 text-[11px] font-bold text-sky-900 transition hover:bg-sky-100 dark:bg-sky-500/20 dark:text-sky-300 dark:hover:bg-sky-500/30"
+                                      className="inline-flex shrink-0 items-center gap-1 text-[11px] font-bold text-sky-800 hover:underline dark:text-sky-300"
                                     >
                                       View Run <ArrowRight className="h-3 w-3" />
                                     </button>
@@ -2373,11 +2377,11 @@ export function CoachChatView({
                               {runNotesUpdated.map((n) => (
                                 <li
                                   key={`${msg.id}-rnupd-${n.id}`}
-                                  className="rounded-xl bg-slop-surface/95 px-2.5 py-2"
+                                  className="py-1.5 first:pt-0.5 last:pb-0"
                                 >
                                   <div className="flex flex-wrap items-center justify-between gap-1.5">
                                     <div className="flex min-w-0 flex-wrap items-center gap-1.5 font-bold text-slop-ink">
-                                      <span className="rounded-full bg-sky-100 px-1.5 py-0.5 text-[10px] text-sky-900 dark:bg-sky-500/20 dark:text-sky-300">
+                                      <span className="rounded bg-sky-100 px-1.5 py-0.5 text-[10px] text-sky-900 dark:bg-sky-500/20 dark:text-sky-300">
                                         Updated Note
                                       </span>
                                       <span className="truncate">{n.runName}</span>
@@ -2390,7 +2394,7 @@ export function CoachChatView({
                                       onClick={() =>
                                         onOpenRunDate ? onOpenRunDate(n.runDate) : onOpenDashboard()
                                       }
-                                      className="inline-flex shrink-0 items-center gap-1 rounded-xl bg-sky-50 px-2 py-0.5 text-[11px] font-bold text-sky-900 transition hover:bg-sky-100 dark:bg-sky-500/20 dark:text-sky-300 dark:hover:bg-sky-500/30"
+                                      className="inline-flex shrink-0 items-center gap-1 text-[11px] font-bold text-sky-800 hover:underline dark:text-sky-300"
                                     >
                                       View Run <ArrowRight className="h-3 w-3" />
                                     </button>
@@ -2409,7 +2413,7 @@ export function CoachChatView({
                           (memoriesAdded.length > 0 ||
                             memoriesUpdated.length > 0 ||
                             memoriesRemoved.length > 0) && (
-                            <div className="mt-2.5 flex flex-wrap gap-1.5">
+                            <div className="mt-2.5 flex flex-wrap gap-2">
                               {memoriesAdded.length > 0 && (
                                 <button
                                   type="button"
@@ -2417,7 +2421,7 @@ export function CoachChatView({
                                     setActiveAccordion('notes');
                                     setSidebarOpen(true);
                                   }}
-                                  className="inline-flex items-center gap-1 rounded-xl bg-violet-100 px-2.5 py-1 text-[11px] font-bold text-violet-900 transition hover:bg-violet-200/80 dark:bg-violet-500/20 dark:text-violet-300 dark:hover:bg-violet-500/30"
+                                  className="inline-flex items-center gap-1 rounded-lg bg-violet-100/80 px-2.5 py-1 text-[11px] font-bold text-violet-900 transition hover:bg-violet-200/80 dark:bg-violet-500/20 dark:text-violet-300 dark:hover:bg-violet-500/30"
                                 >
                                   ✓ Saved {memoriesAdded.length}{' '}
                                   {memoriesAdded.length === 1 ? 'note' : 'notes'} to Field Notes
@@ -2430,14 +2434,14 @@ export function CoachChatView({
                                     setActiveAccordion('notes');
                                     setSidebarOpen(true);
                                   }}
-                                  className="inline-flex items-center gap-1 rounded-xl bg-violet-100 px-2.5 py-1 text-[11px] font-bold text-violet-900 transition hover:bg-violet-200/80 dark:bg-violet-500/20 dark:text-violet-300 dark:hover:bg-violet-500/30"
+                                  className="inline-flex items-center gap-1 rounded-lg bg-violet-100/80 px-2.5 py-1 text-[11px] font-bold text-violet-900 transition hover:bg-violet-200/80 dark:bg-violet-500/20 dark:text-violet-300 dark:hover:bg-violet-500/30"
                                 >
                                   Updated {memoriesUpdated.length}{' '}
                                   {memoriesUpdated.length === 1 ? 'note' : 'notes'}
                                 </button>
                               )}
                               {memoriesRemoved.length > 0 && (
-                                <span className="inline-flex items-center rounded-xl bg-stone-100 px-2.5 py-1 text-[11px] font-semibold text-stone-600 dark:bg-white/[0.08] dark:text-stone-400">
+                                <span className="inline-flex items-center rounded-lg bg-slop-panel px-2.5 py-1 text-[11px] font-semibold text-stone-600 dark:text-stone-400">
                                   Retired {memoriesRemoved.length}{' '}
                                   {memoriesRemoved.length === 1 ? 'note' : 'notes'}
                                 </span>
@@ -2446,7 +2450,7 @@ export function CoachChatView({
                           )}
                       </div>
 
-                      <div className="mt-1 px-2 text-[0.6875rem] font-medium text-stone-600 dark:text-stone-400">
+                      <div className={`mt-1.5 text-[0.6875rem] font-medium text-stone-400 dark:text-stone-500 ${isUser ? 'px-1' : ''}`}>
                         {formatDateTime(msg.createdAt)}
                       </div>
                     </div>
@@ -2457,10 +2461,10 @@ export function CoachChatView({
                 {pendingUserText && (
                   <>
                     <div className="flex flex-col items-end">
-                      <div className="bg-slop-accent max-w-[88%] break-words rounded-3xl px-4 py-3 text-sm leading-relaxed text-white shadow-xs sm:max-w-[78%]">
+                      <div className="bg-slop-accent max-w-[85%] break-words rounded-2xl px-4 py-2.5 text-sm leading-relaxed text-white sm:max-w-[74%]">
                         <div className="whitespace-pre-wrap break-words">{pendingUserText}</div>
                       </div>
-                      <span className="mt-1 px-2 text-[10px] font-medium text-stone-400 dark:text-stone-500">
+                      <span className="mt-1 px-1 text-[10px] font-medium text-stone-400 dark:text-stone-500">
                         Sending...
                       </span>
                     </div>
@@ -2469,7 +2473,7 @@ export function CoachChatView({
                       <div
                         role="status"
                         aria-live="polite"
-                        className="inline-flex max-w-[88%] items-center gap-2.5 rounded-3xl bg-slop-surface px-4 py-3 text-xs font-semibold text-stone-700 shadow-xs ring-1 ring-black/[0.04] dark:text-stone-200 dark:ring-white/[0.08] sm:max-w-[78%]"
+                        className="inline-flex max-w-[88%] items-center gap-2.5 py-1 text-xs font-semibold text-stone-600 dark:text-stone-300 sm:max-w-[78%]"
                       >
                         <div
                           className="h-6 w-6 shrink-0 overflow-hidden rounded-lg"
@@ -2495,13 +2499,13 @@ export function CoachChatView({
           </div>
         </div>
 
-        {/* Ultra-Clean Full-Width Bottom Composer (No preset response chips) */}
+        {/* Ultra-Clean Full-Width Bottom Composer */}
         <form
           onSubmit={(e) => {
             e.preventDefault();
             void sendMessage();
           }}
-          className="shrink-0 border-t border-black/[0.06] bg-slop-surface px-4 py-3 dark:border-white/[0.08] sm:px-6"
+          className="shrink-0 border-t border-black/[0.07] bg-slop-ground px-4 py-3 dark:border-white/[0.08] sm:px-6"
         >
           <div className="mx-auto flex max-w-3xl items-end gap-2">
             <label htmlFor={composerInputId} className="sr-only">
@@ -2526,13 +2530,13 @@ export function CoachChatView({
               }}
               disabled={sending}
               placeholder="Message Coach..."
-              className="slop-input slop-autogrow-textarea min-w-0 flex-1 resize-none rounded-2xl px-4 py-2.5 text-base leading-snug font-medium text-slop-ink placeholder:text-stone-500 disabled:opacity-60 dark:placeholder:text-stone-400 sm:text-sm sm:leading-normal"
+              className="slop-input slop-autogrow-textarea min-w-0 flex-1 resize-none rounded-xl px-4 py-2.5 text-base leading-snug font-medium text-slop-ink placeholder:text-stone-500 disabled:opacity-60 dark:placeholder:text-stone-400 sm:text-sm sm:leading-normal"
             />
             <button
               type="submit"
               disabled={sending || !draft.trim()}
               aria-label={sending ? 'Sending message' : 'Send message'}
-              className="slop-btn bg-slop-accent inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center gap-1.5 rounded-2xl text-xs font-bold text-white shadow-2xs disabled:opacity-45 sm:w-auto sm:px-5"
+              className="slop-btn bg-slop-accent inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center gap-1.5 rounded-xl text-xs font-bold text-white disabled:opacity-45 sm:w-auto sm:px-5"
             >
               {sending ? (
                 <RefreshCw aria-hidden="true" className="h-4 w-4 animate-spin" />
