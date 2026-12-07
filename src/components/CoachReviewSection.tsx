@@ -170,13 +170,7 @@ export function CoachReviewSection({
                     onClick={() => onOpenAssessment(linkedAssessment.id)}
                     className="inline-flex items-center gap-1 rounded-full bg-slop-soft-tint px-2.5 py-0.5 text-[10px] font-bold text-slop-accent transition hover:bg-slop-accent hover:text-white"
                   >
-                    <span>
-                      {linkedAssessment.triggerType === 'post_race'
-                        ? 'Post-Race Assessment'
-                        : linkedAssessment.triggerType === 'end_of_cycle'
-                          ? 'Cycle Assessment'
-                          : 'Assessment'}
-                    </span>
+                    <span>Assessment</span>
                     <ArrowRight className="h-2.5 w-2.5" />
                   </button>
                 )}

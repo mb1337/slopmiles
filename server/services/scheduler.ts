@@ -3,11 +3,8 @@ import cron, { type ScheduledTask } from 'node-cron';
 import type {
   ActiveGenerationJob,
   ActiveGenerationJobKind,
-  AssessmentRecord,
-  AssessmentTriggerType,
   CompletedGenerationJob,
   DataSourceMode,
-  RaceEvent,
   ScheduleConfig,
   SchedulerStatus,
   StravaRun,
@@ -23,7 +20,6 @@ import {
 import {
   amendWeeklyReviewReport,
   detectPreviousWeekDataChanges,
-  runAssessmentJob,
   runWeeklyReviewJob,
   type AmendReviewResult,
   type WeeklyReviewJobResult,
@@ -266,48 +262,6 @@ export async function runManualOrWebhookReview(
       assessmentId: res.assessment?.id,
     };
     return res;
-  } catch (err) {
-    outcome = {
-      status: 'error',
-      message: err instanceof Error ? err.message : String(err),
-    };
-    throw err;
-  } finally {
-    finishActiveJob(runningJob, outcome);
-  }
-}
-
-export async function runManualOrCoachAssessment(opts?: {
-  triggerType?: AssessmentTriggerType;
-  reason?: string;
-  race?: RaceEvent;
-  lookbackDaysOverride?: number;
-  allowDemoFallback?: boolean;
-  now?: Date;
-  fetchRunsOverride?: NonNullable<Parameters<typeof runAssessmentJob>[0]>['fetchRunsOverride'];
-}): Promise<AssessmentRecord> {
-  if (activeJob) {
-    throw new Error('A review or assessment is already in progress. Please wait a moment.');
-  }
-  const runningJob = beginActiveJob('assessment');
-  const p = runAssessmentJob({
-    triggerType: opts?.triggerType ?? 'manual',
-    reason: opts?.reason,
-    race: opts?.race,
-    lookbackDaysOverride: opts?.lookbackDaysOverride,
-    allowDemoFallback: opts?.allowDemoFallback ?? true,
-    now: opts?.now,
-    fetchRunsOverride: opts?.fetchRunsOverride,
-  });
-  activeReviewPromise = p;
-  let outcome: Parameters<typeof finishActiveJob>[1] = { status: 'success' };
-  try {
-    const assessment = await p;
-    outcome = {
-      status: 'success',
-      assessmentId: assessment.id,
-    };
-    return assessment;
   } catch (err) {
     outcome = {
       status: 'error',

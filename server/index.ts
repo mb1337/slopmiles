@@ -33,6 +33,7 @@ import {
   getCoachMemoryById,
   getDataSource,
   getRaceById,
+  getScheduledAssessment,
   getWeeklyReportById,
   listAssessments,
   listAuthSessions,
@@ -102,7 +103,6 @@ import {
   getSchedulerStatus,
   maybeTriggerAutoAmendmentForPreviousWeek,
   refreshWeeklyScheduler,
-  runManualOrCoachAssessment,
   runManualOrWebhookReview,
   stopWeeklyScheduler,
 } from './services/scheduler.js';
@@ -301,13 +301,14 @@ app.post('/api/cron/weekly-review', async (req, res) => {
   }
 
   try {
-    const { report, assessment } = await runManualOrWebhookReview('webhook', {
+    const { report, assessment, scheduledAssessment } = await runManualOrWebhookReview('webhook', {
       allowDemoFallback: false,
     });
     res.json({
       ok: true,
       reportId: report.id,
       assessmentId: assessment?.id ?? null,
+      scheduledAssessment: scheduledAssessment ?? null,
       createdAt: report.createdAt,
       amendedAt: report.amendedAt ?? null,
     });
@@ -707,13 +708,14 @@ app.post('/api/reviews/generate', async (req, res) => {
     const allowDemoFallback = req.body?.allowDemoFallback !== false;
     const lookbackDaysOverride =
       typeof req.body?.lookbackDays === 'number' ? req.body.lookbackDays : undefined;
-    const { report, assessment } = await runManualOrWebhookReview('manual', {
+    const { report, assessment, scheduledAssessment } = await runManualOrWebhookReview('manual', {
       allowDemoFallback,
       lookbackDaysOverride,
     });
     res.json({
       report,
       ...(assessment ? { assessment } : {}),
+      scheduledAssessment: scheduledAssessment ?? null,
       scheduler: getSchedulerStatus(),
     });
   } catch (err) {
@@ -723,7 +725,10 @@ app.post('/api/reviews/generate', async (req, res) => {
 
 // Multi-Week Assessments
 app.get('/api/assessments', (_req, res) => {
-  res.json({ assessments: listAssessments(100) });
+  res.json({
+    assessments: listAssessments(100),
+    scheduledAssessment: getScheduledAssessment(),
+  });
 });
 
 app.get('/api/assessments/:id', (req, res) => {
@@ -733,28 +738,6 @@ app.get('/api/assessments/:id', (req, res) => {
     return;
   }
   res.json({ assessment });
-});
-
-app.post('/api/assessments/generate', async (req, res) => {
-  try {
-    const body = req.body ?? {};
-    const allowDemoFallback = body.allowDemoFallback !== false;
-    const lookbackDaysOverride =
-      typeof body.lookbackDays === 'number' && Number.isFinite(body.lookbackDays)
-        ? body.lookbackDays
-        : undefined;
-    const reason =
-      typeof body.reason === 'string' && body.reason.trim() ? body.reason.trim() : undefined;
-    const assessment = await runManualOrCoachAssessment({
-      triggerType: 'manual',
-      reason,
-      lookbackDaysOverride,
-      allowDemoFallback,
-    });
-    res.json({ assessment, scheduler: getSchedulerStatus() });
-  } catch (err) {
-    res.status(400).json({ error: err instanceof Error ? err.message : String(err) });
-  }
 });
 
 app.delete('/api/assessments/:id', (req, res) => {

@@ -2,7 +2,6 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import type {
-  AssessmentRecord,
   AthleteProfile,
   CoachChatActions,
   CoachChatMessage,
@@ -13,17 +12,19 @@ import type {
   GeneratorMode,
   LiveRunsSyncState,
   PlannedWorkout,
-  ProposedAssessmentRequest,
   ProposedNoteRemoval,
   ProposedRaceAddition,
   ProposedRaceRemoval,
   ProposedReviewAmendment,
   ProposedRunCorrection,
   ProposedRunCorrectionRemoval,
+  ProposedScheduledAssessmentChange,
   ProposedWorkoutChange,
   RaceEvent,
   RaceUpdateSummary,
   RunCorrection,
+  ScheduleConfig,
+  ScheduledAssessment,
   StravaRun,
   WeeklyReportRecord,
   WorkoutAdjustmentSummary,
@@ -36,7 +37,7 @@ import {
   runCorrectionOverridesEqual,
   sanitizeRunCorrectionFields,
 } from '../../shared/runCorrections.js';
-import { getPlanTargetMinutes } from '../../shared/trainingWeeks.js';
+import { addDaysIso, getPlanTargetMinutes } from '../../shared/trainingWeeks.js';
 import {
   hasSeparateStrengthAddon,
   isRunWorkoutType,
@@ -57,6 +58,7 @@ import {
   getRaceById,
   getRunCorrectionByRunId,
   getScheduleConfig,
+  getScheduledAssessment,
   getWeeklyReportById,
   listAssessments,
   listCoachChatMessages,
@@ -69,6 +71,7 @@ import {
   saveCoachMemory,
   saveRace,
   saveRunCorrection,
+  saveScheduledAssessment,
   saveWeeklyReport,
   updateCoachChatMessageActions,
   updateCoachChatSession,
@@ -84,6 +87,7 @@ import {
   workoutToComparablePatch,
 } from './coachWorkspace.js';
 import {
+  alignDateToReviewDay,
   getLiveRunsWithCorrections,
   syncLiveRuns,
   syncMatchedRunsToReports,
@@ -92,9 +96,8 @@ import {
 import {
   maybeTriggerAutoAmendmentForPreviousWeek,
   runChatReviewAmendment,
-  runManualOrCoachAssessment,
 } from './scheduler.js';
-import { getLocalDateIso } from './weeklyCoach.js';
+import { getLocalDateIso, getReviewDayName } from './weeklyCoach.js';
 
 function deriveSessionTitle(firstMessage: string): string {
   const cleaned = firstMessage.replace(/\s+/g, ' ').trim();
@@ -141,9 +144,9 @@ function formatChatMessageLine(m: CoachChatMessage, athleteName: string): string
       if (p.reviewAmendment) {
         pItems.push(`amend review (${p.reviewAmendment.reason})`);
       }
-      if (p.assessmentRequest) {
+      if (p.scheduledAssessment) {
         pItems.push(
-          `run ${Math.max(1, Math.round(p.assessmentRequest.lookbackDays / 7))}w assessment (${p.assessmentRequest.reason})`
+          `schedule assessment ${p.scheduledAssessment.scheduledDate} (${Math.max(1, Math.round(p.scheduledAssessment.lookbackDays / 7))}w: ${p.scheduledAssessment.reason})`
         );
       }
       if (pItems.length > 0) {
@@ -192,6 +195,8 @@ function buildCoachChatPrompt(params: {
   athlete: AthleteProfile;
   report: WeeklyReportRecord | null;
   races: RaceEvent[];
+  scheduledAssessment: ScheduledAssessment | null;
+  reviewDayName: string;
   memoriesCount: number;
   runsCount: number;
   runCorrectionsCount: number;
@@ -204,6 +209,8 @@ function buildCoachChatPrompt(params: {
     athlete,
     report,
     races,
+    scheduledAssessment,
+    reviewDayName,
     memoriesCount,
     runsCount,
     runCorrectionsCount,
@@ -279,10 +286,14 @@ function buildCoachChatPrompt(params: {
   }
   const omittedCount = history.length - recentLines.length;
 
+  const nextAssessmentLine = scheduledAssessment
+    ? `Next scheduled assessment: ${scheduledAssessment.scheduledDate} (${Math.max(1, Math.round(scheduledAssessment.lookbackDays / 7))}w window — "${scheduledAssessment.reason}")`
+    : 'Next scheduled assessment: none set yet';
+
   const sections: string[] = [
     `You are the athlete's running coach in SlopMiles. Today is ${todayIso}. Read \`INSTRUCTIONS.md\` in this workspace before using tools or editing files.`,
     `## Athlete Config\n${profileLines.join('\n')}`,
-    `## Current Snapshot\n- ${nextRaceLine}\n- Field Notes in \`notes.json\`: ${memoriesCount}\n- Runs available via \`node tools/runs.mjs\`: ${runsCount}${runCorrectionsCount > 0 ? ` (${runCorrectionsCount} corrected in \`run_corrections.json\`)` : ''}\n\n${planSnapshot}`,
+    `## Current Snapshot\n- ${nextRaceLine}\n- ${nextAssessmentLine}\n- Field Notes in \`notes.json\`: ${memoriesCount}\n- Runs available via \`node tools/runs.mjs\`: ${runsCount}${runCorrectionsCount > 0 ? ` (${runCorrectionsCount} corrected in \`run_corrections.json\`)` : ''}\n\n${planSnapshot}`,
   ];
 
   if (recentLines.length > 0) {
@@ -311,7 +322,7 @@ function buildCoachChatPrompt(params: {
         ? `\n- Edit \`amend_review.json\` (\`{ "amend": true, "reason": "<concise summary>" }\`) ONLY when the athlete asks to amend/refresh/re-evaluate the active review (${report.weekStartDate}–${report.weekEndDate}) with newly logged runs or updated coaching data (staged for Apply or Discard). Do not use this for simple single-day workout tweaks.`
         : ''
     }
-- Edit \`trigger_assessment.json\` (\`{ "trigger": true, "lookbackWeeks": 12, "triggerType": "coach" | "post_race" | "end_of_cycle", "reason": "<concise focus>" }\`) when the athlete asks for a multi-week assessment (e.g., 12-week review, post-race debrief, or end-of-cycle review) or when you recommend one (staged for Apply or Discard).
+- Edit \`scheduled_assessment.json\` (\`{ "scheduledDate": "YYYY-MM-DD", "lookbackWeeks": 12, "reason": "<concise focus>", "raceId": "<optional race id or null>" }\`) when the athlete asks to schedule, reschedule, or adjust the next multi-week assessment or when you recommend changing it (staged for Apply or Discard). Assessments run automatically with the weekly review on or after \`scheduledDate\` (weekly reviews run on ${reviewDayName}); ad-hoc standalone assessments are not available.
 - If you edited any file, run \`node tools/validate.mjs\` before replying.
 - Respond directly in plain text matching the athlete's Coaching Style & Philosophy and preferred units (${units}), briefly summarizing any proposed changes or saved notes.`
   );
@@ -326,6 +337,8 @@ function buildFallbackCoachReply(params: {
   activeReport: WeeklyReportRecord | null;
   remainingWorkouts: PlannedWorkout[];
   races: RaceEvent[];
+  scheduledAssessment: ScheduledAssessment | null;
+  schedule: ScheduleConfig;
   memories: CoachMemory[];
   runs: StravaRun[];
   runCorrections: RunCorrection[];
@@ -360,22 +373,46 @@ function buildFallbackCoachReply(params: {
     };
   }
 
-  const mentionsAssessment =
-    /\b(run|do|generate|create|give me|trigger)\b.*\bassessment\b|\b(\d+[- ]?week|multi[- ]?week|post[- ]?race|end[- ]?of[- ]?cycle)\s+assessment\b/.test(
+  const mentionsScheduleAssessment =
+    /\b(schedule|reschedule|move|change|push|pull|delay|set|update)\b.*\bassessment\b|\bassessment\b.*\b(schedule|reschedule|move|change|push|pull|delay|date|sooner|later|next)\b/.test(
       lower
     );
-  if (mentionsAssessment) {
+  if (mentionsScheduleAssessment) {
+    const explicitDateMatch = params.userMessage.match(/\b(\d{4}-\d{2}-\d{2})\b/);
     const weeksMatch = lower.match(/\b(\d{1,2})\s*[- ]?(?:weeks?|wks?|w)\b/);
-    const weeks = weeksMatch ? Math.max(2, Math.min(52, Number(weeksMatch[1]))) : 12;
-    const triggerType: ProposedAssessmentRequest['triggerType'] = /post[- ]?race/.test(lower)
-      ? 'post_race'
-      : /cycle/.test(lower)
-        ? 'end_of_cycle'
-        : 'coach';
-    changes.assessmentRequest = {
-      lookbackDays: weeks * 7,
-      triggerType,
-      reason: params.userMessage.trim().slice(0, 160),
+    const defaultLookbackDays =
+      params.scheduledAssessment?.lookbackDays ?? params.schedule.assessmentLookbackDays ?? 84;
+    let targetDate: string;
+    if (explicitDateMatch && isValidIsoDate(explicitDateMatch[1]) && explicitDateMatch[1] >= params.todayIso) {
+      targetDate = explicitDateMatch[1];
+    } else if (weeksMatch) {
+      const offsetWeeks = Math.max(1, Math.min(52, Number(weeksMatch[1])));
+      targetDate = alignDateToReviewDay(
+        addDaysIso(params.todayIso, offsetWeeks * 7),
+        params.schedule.dayOfWeek
+      );
+    } else {
+      targetDate = alignDateToReviewDay(
+        addDaysIso(params.todayIso, 7),
+        params.schedule.dayOfWeek
+      );
+    }
+    const prev = params.scheduledAssessment;
+    const reason = params.userMessage.trim().slice(0, 160);
+    changes.scheduledAssessment = {
+      scheduledDate: targetDate,
+      lookbackDays: defaultLookbackDays,
+      reason,
+      ...(prev
+        ? {
+            previousScheduledDate: prev.scheduledDate,
+            previousLookbackDays: prev.lookbackDays,
+            previousReason: prev.reason,
+          }
+        : {}),
+      changeSummary: prev
+        ? `Date ${prev.scheduledDate} → ${targetDate}`
+        : `Scheduled for ${targetDate} (${Math.max(1, Math.round(defaultLookbackDays / 7))}w window)`,
     };
   }
 
@@ -616,10 +653,9 @@ function buildFallbackCoachReply(params: {
       `Preview coach response: I staged amending your active review (${changes.reviewAmendment.weekStartDate}–${changes.reviewAmendment.weekEndDate}) with any new runs and updated coaching data — click Apply below to run the amendment.`
     );
   }
-  if (changes.assessmentRequest) {
-    const wks = Math.max(1, Math.round(changes.assessmentRequest.lookbackDays / 7));
+  if (changes.scheduledAssessment) {
     parts.push(
-      `Preview coach response: I staged a ${wks}-week training assessment — click Apply below to generate it in your Assessments tab.`
+      `Preview coach response: I staged scheduling your next assessment for ${changes.scheduledAssessment.scheduledDate} — click Apply below to update the schedule.`
     );
   }
   if (parts.length === 0) {
@@ -729,6 +765,8 @@ export async function runCoachChatTurn(options: {
   }
   const allReports = listWeeklyReports(8);
   const recentAssessments = listAssessments(8);
+  const currentScheduledAssessment = getScheduledAssessment();
+  const reviewDayName = getReviewDayName(schedule.dayOfWeek);
 
   const activeReport =
     (options.reportId ? getWeeklyReportById(options.reportId) : null) ?? allReports[0] ?? null;
@@ -771,6 +809,8 @@ export async function runCoachChatTurn(options: {
         activeReport,
         remainingWorkouts,
         races,
+        scheduledAssessment: currentScheduledAssessment,
+        schedule,
         memories: existingMemories,
         runs: liveRuns,
         runCorrections,
@@ -789,6 +829,9 @@ export async function runCoachChatTurn(options: {
       activeReport,
       allReports,
       assessments: recentAssessments,
+      scheduledAssessment: currentScheduledAssessment,
+      defaultAssessmentLookbackDays: schedule.assessmentLookbackDays ?? 84,
+      reviewDayName,
       liveRuns,
       races,
       memories: existingMemories,
@@ -812,6 +855,8 @@ export async function runCoachChatTurn(options: {
         athlete,
         report: activeReport,
         races,
+        scheduledAssessment: currentScheduledAssessment,
+        reviewDayName,
         memoriesCount: existingMemories.length,
         runsCount: totalContextRuns,
         runCorrectionsCount: runCorrections.length,
@@ -836,6 +881,8 @@ export async function runCoachChatTurn(options: {
             activeReport,
             remainingWorkouts,
             races,
+            scheduledAssessment: currentScheduledAssessment,
+            schedule,
             memories: existingMemories,
             runs: liveRuns,
             runCorrections,
@@ -871,7 +918,7 @@ export async function runCoachChatTurn(options: {
     changes.runCorrections.length > 0 ||
     changes.runCorrectionsRemoved.length > 0 ||
     Boolean(changes.reviewAmendment) ||
-    Boolean(changes.assessmentRequest);
+    Boolean(changes.scheduledAssessment);
 
   const proposal: CoachChatProposal | undefined = hasProposal
     ? {
@@ -886,7 +933,7 @@ export async function runCoachChatTurn(options: {
         runCorrectionsRemoved:
           changes.runCorrectionsRemoved.length > 0 ? changes.runCorrectionsRemoved : undefined,
         reviewAmendment: changes.reviewAmendment,
-        assessmentRequest: changes.assessmentRequest,
+        scheduledAssessment: changes.scheduledAssessment,
       }
     : undefined;
 
@@ -954,7 +1001,7 @@ export async function applyCoachChatProposal(
 ): Promise<{
   message: CoachChatMessage;
   updatedReport: WeeklyReportRecord | null;
-  createdAssessment?: AssessmentRecord | null;
+  scheduledAssessment?: ScheduledAssessment | null;
   races: RaceEvent[];
   memories: CoachMemory[];
   liveSync: LiveRunsSyncState | null;
@@ -1148,6 +1195,22 @@ export async function applyCoachChatProposal(
     }
   }
 
+  if (proposal.scheduledAssessment) {
+    if (!isValidIsoDate(proposal.scheduledAssessment.scheduledDate)) {
+      throw new Error('Cannot apply: proposed assessment date is invalid.');
+    }
+    const existingSched = getScheduledAssessment();
+    if (
+      proposal.scheduledAssessment.previousScheduledDate &&
+      existingSched &&
+      existingSched.scheduledDate !== proposal.scheduledAssessment.previousScheduledDate
+    ) {
+      throw new Error(
+        'Cannot apply: the scheduled assessment date has changed since this proposal was created. Discard this proposal or ask Coach for an updated schedule.'
+      );
+    }
+  }
+
   const totalPlannedMutations =
     (proposal.workouts?.length ?? 0) +
     (proposal.racesRemoved?.length ?? 0) +
@@ -1157,7 +1220,7 @@ export async function applyCoachChatProposal(
     (proposal.runCorrections?.length ?? 0) +
     (proposal.runCorrectionsRemoved?.length ?? 0) +
     (proposal.reviewAmendment ? 1 : 0) +
-    (proposal.assessmentRequest ? 1 : 0);
+    (proposal.scheduledAssessment ? 1 : 0);
 
   if (totalPlannedMutations === 0) {
     throw new Error(
@@ -1363,24 +1426,31 @@ export async function applyCoachChatProposal(
     autoAmendmentStarted = autoAmend.triggered;
   }
 
-  // 8. Apply staged multi-week assessment trigger if requested
-  let createdAssessment: AssessmentRecord | null = null;
-  let assessmentCreated: ProposedAssessmentRequest | undefined;
-  if (proposal.assessmentRequest) {
-    createdAssessment = await runManualOrCoachAssessment({
-      triggerType: proposal.assessmentRequest.triggerType,
-      reason: proposal.assessmentRequest.reason,
-      lookbackDaysOverride: proposal.assessmentRequest.lookbackDays,
-      allowDemoFallback: options?.allowDemoFallback ?? true,
-      now: options?.now,
-      fetchRunsOverride: options?.fetchRunsOverride,
+  // 8. Apply staged scheduled assessment update if requested
+  let updatedScheduledAssessment: ScheduledAssessment | null | undefined;
+  let scheduledAssessmentUpdated: ProposedScheduledAssessmentChange | undefined;
+  if (proposal.scheduledAssessment) {
+    const matchedRace = proposal.scheduledAssessment.raceId
+      ? getRaceById(proposal.scheduledAssessment.raceId)
+      : null;
+    updatedScheduledAssessment = saveScheduledAssessment({
+      scheduledDate: proposal.scheduledAssessment.scheduledDate,
+      lookbackDays: proposal.scheduledAssessment.lookbackDays,
+      reason: proposal.scheduledAssessment.reason,
+      ...(matchedRace
+        ? { raceId: matchedRace.id, raceName: matchedRace.name }
+        : proposal.scheduledAssessment.raceId
+          ? {
+              raceId: proposal.scheduledAssessment.raceId,
+              raceName: proposal.scheduledAssessment.raceName,
+            }
+          : {}),
+      source: 'coach_chat',
+      updatedAt: new Date().toISOString(),
     });
-    assessmentCreated = {
-      ...proposal.assessmentRequest,
-      assessmentId: createdAssessment.id,
-      createdAt: createdAssessment.createdAt,
-      windowStartDate: createdAssessment.windowStartDate,
-      windowEndDate: createdAssessment.windowEndDate,
+    scheduledAssessmentUpdated = {
+      ...proposal.scheduledAssessment,
+      ...(matchedRace ? { raceId: matchedRace.id, raceName: matchedRace.name } : {}),
     };
   }
 
@@ -1402,11 +1472,11 @@ export async function applyCoachChatProposal(
     runCorrectionsRemoved:
       runCorrectionsRemoved.length > 0 ? runCorrectionsRemoved : undefined,
     reviewAmended,
-    assessmentCreated,
+    scheduledAssessmentUpdated,
     proposal: {
       ...proposal,
       ...(reviewAmended ? { reviewAmendment: reviewAmended } : {}),
-      ...(assessmentCreated ? { assessmentRequest: assessmentCreated } : {}),
+      ...(scheduledAssessmentUpdated ? { scheduledAssessment: scheduledAssessmentUpdated } : {}),
       status: 'applied',
       decidedAt: new Date().toISOString(),
     },
@@ -1440,7 +1510,9 @@ export async function applyCoachChatProposal(
   return {
     message: updatedMsg,
     updatedReport,
-    ...(createdAssessment ? { createdAssessment } : {}),
+    ...(updatedScheduledAssessment !== undefined
+      ? { scheduledAssessment: updatedScheduledAssessment }
+      : {}),
     races: listRaces(),
     memories: listCoachMemories(),
     liveSync,

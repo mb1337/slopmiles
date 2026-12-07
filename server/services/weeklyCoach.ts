@@ -9,6 +9,7 @@ import type {
   RaceEvent,
   RunCorrection,
   ScheduleConfig,
+  ScheduledAssessment,
   StravaRun,
   WeeklyReportRecord,
   WeeklyReviewAnalysis,
@@ -18,11 +19,18 @@ import { getFirstPlanDates } from '../../shared/trainingWeeks.js';
 import { getScheduleConfig } from '../db.js';
 import { checkWorkspaceCoachAvailability, runWorkspaceCoachPrompt } from './aiProvider.js';
 import {
-  type CoachAssessmentTrigger,
+  type CoachScheduledAssessmentInput,
   createAssessmentWorkspace,
   createWeeklyReviewWorkspace,
   type ReviewAmendmentContext,
 } from './coachWorkspace.js';
+
+const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+
+export function getReviewDayName(dayOfWeek: number): string {
+  const idx = ((Math.floor(dayOfWeek) % 7) + 7) % 7;
+  return DAY_NAMES[idx] ?? 'Sunday';
+}
 
 function formatDist(meters: number, units: 'mi' | 'km'): string {
   return units === 'mi'
@@ -133,6 +141,8 @@ function buildWeeklyReviewPrompt(params: {
   hasPlannedPreviousWeek: boolean;
   lookbackDays: number;
   isInitialReview: boolean;
+  scheduledAssessment?: ScheduledAssessment | null;
+  reviewDayName: string;
   amendment?: ReviewAmendmentContext;
 }): string {
   const {
@@ -148,6 +158,8 @@ function buildWeeklyReviewPrompt(params: {
     hasPlannedPreviousWeek,
     lookbackDays,
     isInitialReview,
+    scheduledAssessment,
+    reviewDayName,
     amendment,
   } = params;
 
@@ -204,8 +216,13 @@ Read \`INSTRUCTIONS.md\` first.
 2. Inspect the multi-week history with \`node tools/runs.mjs --summary\` and \`node tools/runs.mjs --window --splits --limit 40\`.
 3. Write the thorough Initial Assessment to \`output/assessment.md\` (pure Markdown).
 4. Fill \`output/schedule.json\` (${planDaysCount} entries) and all ${planDaysCount} Markdown files in \`output/workouts/<date>.md\`.
-5. Run \`node tools/validate.mjs\` and fix any errors before finishing.`;
+5. Schedule the next multi-week assessment in \`output/next_assessment.json\` (weekly reviews run on ${reviewDayName}; pick a concrete date strictly after ${todayIso}).
+6. Run \`node tools/validate.mjs\` and fix any errors before finishing.`;
   }
+
+  const nextAssessmentLine = scheduledAssessment
+    ? `- Next scheduled assessment: ${scheduledAssessment.scheduledDate} (${Math.max(1, Math.round(scheduledAssessment.lookbackDays / 7))}w — "${scheduledAssessment.reason}")`
+    : '- Next scheduled assessment: none set yet (set one in `output/next_assessment.json`)';
 
   return `You are a running coach ${
     hasPlannedPreviousWeek
@@ -216,6 +233,7 @@ Read \`INSTRUCTIONS.md\` first.
 ## Workspace Overview
 Read \`INSTRUCTIONS.md\` first.
 - Window totals: ${runs.length} runs | ${totalMinutes}m | ${formatDist(totalMeters, units)} | +${totalElev}m
+${nextAssessmentLine}
 - Input files: \`profile.json\`, \`races.json\` (${upcomingRacesCount} upcoming), \`notes.json\` (${memoriesCount} notes)${hasPlannedPreviousWeek ? ', `previous_plan.json`' : ''}
 - Lookup tools: \`node tools/runs.mjs --window --splits\`, \`node tools/runs.mjs --summary\`${previousReportsCount > 0 ? `, \`node tools/reports.mjs --limit 4 --full\` (${previousReportsCount} prior reports)` : ''}${previousAssessmentsCount > 0 ? `, \`node tools/assessments.mjs --limit 2 --full\` (${previousAssessmentsCount} assessments)` : ''}
 
@@ -223,7 +241,7 @@ Read \`INSTRUCTIONS.md\` first.
 1. Read \`INSTRUCTIONS.md\`, \`profile.json\`${hasPlannedPreviousWeek ? ', and `previous_plan.json`' : ''} (plus \`races.json\` and \`notes.json\` if non-empty).
 2. Inspect the runs with \`node tools/runs.mjs --window --splits\`${previousAssessmentsCount > 0 ? ' and check the active roadmap via `node tools/assessments.mjs --limit 1 --full` if helpful' : ''}.
 3. ${hasPlannedPreviousWeek ? `Write a **brief** (~100–180 words) plan-vs-actual review to \`output/review.md\`, then fill \`output/schedule.json\` and all ${planDaysCount} files in \`output/workouts/<date>.md\`.` : `Fill \`output/schedule.json\` and all ${planDaysCount} files in \`output/workouts/<date>.md\`.`}
-4. If a major race just finished or a training cycle just ended, update \`output/assessment_trigger.json\` (otherwise leave \`trigger: false\`).
+4. Review \`output/next_assessment.json\` — leave it unchanged if the scheduled assessment date still fits, or update it if you want to reschedule/adjust the next assessment (set \`scheduledDate\` to \`${todayIso}\` if an assessment should run right after this review).
 5. Run \`node tools/validate.mjs\` and fix any errors before finishing.`;
 }
 
@@ -254,14 +272,9 @@ function buildDeterministicAssessmentMarkdown(params: {
     null
   );
 
-  const title =
-    triggerType === 'initial'
-      ? `Initial ${weeksCount}-Week Baseline Assessment`
-      : triggerType === 'post_race' && race
-        ? `Post-Race Assessment: ${race.name} (${race.distance})`
-        : triggerType === 'end_of_cycle'
-          ? `${weeksCount}-Week Cycle Assessment`
-          : `${weeksCount}-Week Training Assessment`;
+  const title = race
+    ? `${weeksCount}-Week Assessment: ${race.name} (${race.distance})`
+    : `${weeksCount}-Week Training Assessment`;
 
   const lines: string[] = [
     `# ${title}`,
@@ -547,7 +560,8 @@ function buildDeterministicPreviewAnalysis(
 export interface GenerateReviewResult {
   analysis: WeeklyReviewAnalysis;
   assessmentMarkdown?: string;
-  assessmentTrigger?: CoachAssessmentTrigger;
+  nextAssessment?: CoachScheduledAssessmentInput;
+  scheduledAssessmentUpdate?: CoachScheduledAssessmentInput;
   generatorMode: GeneratorMode;
   modelUsed: string;
 }
@@ -563,6 +577,7 @@ export async function generateWeeklyCoachingReview(
     lookbackDays?: number;
     isInitialReview?: boolean;
     assessments?: AssessmentRecord[];
+    scheduledAssessment?: ScheduledAssessment | null;
     previousPlanWorkouts?: PlannedWorkout[];
     hasPlannedPreviousWeek?: boolean;
     planDates?: Array<{ dayOfWeek: string; date: string }>;
@@ -583,6 +598,7 @@ export async function generateWeeklyCoachingReview(
   const now = options?.now ?? new Date();
   const todayIso = getLocalDateIso(now, schedule.timezone);
   const amendment = options?.amendment;
+  const reviewDayName = getReviewDayName(schedule.dayOfWeek);
 
   let planDates: Array<{ dayOfWeek: string; date: string }>;
   let isPartialFirstWeek = Boolean(options?.isPartialFirstWeek);
@@ -641,6 +657,9 @@ export async function generateWeeklyCoachingReview(
     runs,
     previousReports,
     assessments,
+    scheduledAssessment: options?.scheduledAssessment,
+    defaultAssessmentLookbackDays: schedule.assessmentLookbackDays ?? 84,
+    reviewDayName,
     races,
     memories,
     runCorrections,
@@ -666,6 +685,8 @@ export async function generateWeeklyCoachingReview(
       hasPlannedPreviousWeek,
       lookbackDays,
       isInitialReview,
+      scheduledAssessment: options?.scheduledAssessment,
+      reviewDayName,
       amendment,
     });
 
@@ -710,7 +731,10 @@ export async function generateWeeklyCoachingReview(
     return {
       analysis: result.analysis,
       ...(result.assessmentMarkdown ? { assessmentMarkdown: result.assessmentMarkdown } : {}),
-      ...(result.assessmentTrigger ? { assessmentTrigger: result.assessmentTrigger } : {}),
+      ...(result.nextAssessment ? { nextAssessment: result.nextAssessment } : {}),
+      ...(result.scheduledAssessmentUpdate
+        ? { scheduledAssessmentUpdate: result.scheduledAssessmentUpdate }
+        : {}),
       generatorMode: outcome.generatorMode,
       modelUsed: outcome.modelUsed,
     };
@@ -721,6 +745,7 @@ export async function generateWeeklyCoachingReview(
 
 export interface GenerateAssessmentResult {
   markdown: string;
+  nextAssessment?: CoachScheduledAssessmentInput;
   generatorMode: GeneratorMode;
   modelUsed: string;
 }
@@ -736,9 +761,10 @@ export async function generateMultiWeekAssessment(params: {
   lookbackDays: number;
   windowStartDate: string;
   windowEndDate: string;
-  triggerType: AssessmentTriggerType;
+  triggerType?: AssessmentTriggerType;
   triggerReason?: string;
   race?: RaceEvent;
+  schedule?: ScheduleConfig;
   todayIso: string;
   allowDemoFallback?: boolean;
 }): Promise<GenerateAssessmentResult> {
@@ -753,12 +779,14 @@ export async function generateMultiWeekAssessment(params: {
     lookbackDays,
     windowStartDate,
     windowEndDate,
-    triggerType,
+    triggerType = 'scheduled',
     triggerReason,
     race,
     todayIso,
     allowDemoFallback = true,
   } = params;
+  const schedule = params.schedule ?? getScheduleConfig();
+  const reviewDayName = getReviewDayName(schedule.dayOfWeek);
 
   const availability = checkWorkspaceCoachAvailability('weekly_review');
   if (!availability.available) {
@@ -789,6 +817,8 @@ export async function generateMultiWeekAssessment(params: {
     triggerType,
     triggerReason,
     race,
+    defaultAssessmentLookbackDays: schedule.assessmentLookbackDays ?? 84,
+    reviewDayName,
     athlete,
     runs,
     previousReports,
@@ -806,11 +836,11 @@ export async function generateMultiWeekAssessment(params: {
     const weeksLabel = formatWeeksLabel(lookbackDays);
     const avgWeeklyMinutes = Math.round(totalMinutes / Math.max(1, lookbackDays / 7));
 
-    const prompt = `You are a running coach conducting a **multi-week training assessment** (${triggerType}${race ? ` — ${race.name} ${race.distance}` : ''}) covering ${windowStartDate} through ${windowEndDate} (${lookbackDays} days / ${weeksLabel}). Today is ${todayIso}.
+    const prompt = `You are a running coach conducting a **scheduled multi-week training assessment**${race ? ` (${race.name} ${race.distance})` : ''} covering ${windowStartDate} through ${windowEndDate} (${lookbackDays} days / ${weeksLabel}). Today is ${todayIso}.
 
 ## Workspace Overview
 Read \`INSTRUCTIONS.md\` first.
-- Window totals: ${runs.length} runs | ${totalMinutes}m (~${avgWeeklyMinutes}m/wk avg) | ${formatDist(totalMeters, units)} | +${totalElev}m${triggerReason ? `\n- Focus / Trigger: ${triggerReason}` : ''}
+- Window totals: ${runs.length} runs | ${totalMinutes}m (~${avgWeeklyMinutes}m/wk avg) | ${formatDist(totalMeters, units)} | +${totalElev}m${triggerReason ? `\n- Focus: ${triggerReason}` : ''}
 - Input files: \`profile.json\`, \`races.json\` (${races.length} races), \`notes.json\` (${memories.length} notes)${race ? ', `context/race.json`' : ''}
 - Lookup tools: \`node tools/runs.mjs --summary\`, \`node tools/runs.mjs --window --splits --limit 60\`${previousReports.length > 0 ? `, \`node tools/reports.mjs --limit 12 --full\`` : ''}${previousAssessments.length > 0 ? `, \`node tools/assessments.mjs --limit 4 --full\`` : ''}
 
@@ -818,13 +848,14 @@ Read \`INSTRUCTIONS.md\` first.
 1. Read \`INSTRUCTIONS.md\` and \`profile.json\` (plus \`races.json\`, \`notes.json\`${race ? ', and `context/race.json`' : ''}).
 2. Inspect the multi-week data with \`node tools/runs.mjs --summary\` and \`node tools/runs.mjs --window --splits --limit 60\`${previousReports.length > 0 ? ', plus `node tools/reports.mjs --limit 8`' : ''}.
 3. Write the complete Markdown assessment to \`output/assessment.md\`.
-4. Run \`node tools/validate.mjs\` and fix any errors before finishing.`;
+4. Schedule the next multi-week assessment in \`output/next_assessment.json\` (weekly reviews run on ${reviewDayName}; pick a concrete date strictly after ${todayIso}).
+5. Run \`node tools/validate.mjs\` and fix any errors before finishing.`;
 
     const outcome = await runWorkspaceCoachPrompt({
       task: 'weekly_review',
       cwd: workspace.dir,
       prompt,
-      logLabel: `multi-week assessment (${triggerType})`,
+      logLabel: 'scheduled multi-week assessment',
     });
 
     if (!outcome.available) {
@@ -847,8 +878,10 @@ Read \`INSTRUCTIONS.md\` first.
       throw new Error(outcome.unavailableError);
     }
 
+    const result = workspace.readResult();
     return {
-      markdown: workspace.readMarkdown(),
+      markdown: result.markdown,
+      ...(result.nextAssessment ? { nextAssessment: result.nextAssessment } : {}),
       generatorMode: outcome.generatorMode,
       modelUsed: outcome.modelUsed,
     };

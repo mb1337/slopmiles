@@ -1,20 +1,18 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowRight,
+  CalendarClock,
   Check,
-  ChevronLeft,
-  ChevronRight,
   Copy,
   Flag,
-  Plus,
   RefreshCw,
   Sparkles,
   Trash2,
-  X,
 } from 'lucide-react';
 import type {
   AppSettings,
   AssessmentRecord,
-  AssessmentTriggerType,
+  ScheduledAssessment,
 } from '../../shared/types';
 import { copyTextToClipboard } from '../lib/browser';
 import {
@@ -24,78 +22,37 @@ import {
   formatShortDate,
 } from '../lib/format';
 import { getThemePalette, useResolvedThemeMode } from '../lib/themes';
+import { AssessmentSelector } from './AssessmentSelector';
 import { MarkdownContent } from './MarkdownContent';
 import { MascotImage } from './MascotImage';
 
 interface AssessmentsViewProps {
   assessments: AssessmentRecord[];
+  scheduledAssessment: ScheduledAssessment | null;
+  todayIso: string;
   hasReports: boolean;
   settings: AppSettings;
   selectedAssessmentId: string | null;
-  isGeneratingAssessment: boolean;
   isGeneratingReview: boolean;
   onSelectAssessmentId: (id: string | null) => void;
-  onGenerateAssessment: (opts: { lookbackDays: number; reason?: string }) => Promise<void>;
   onRunInitialAssessmentAndPlan: () => void;
+  onOpenCoach: () => void;
   onDeleteAssessment: (id: string) => void;
 }
 
-const TRIGGER_META: Record<
-  AssessmentTriggerType,
-  { label: string; shortLabel: string; badgeClass: string }
-> = {
-  initial: {
-    label: 'Initial Assessment',
-    shortLabel: 'Initial',
-    badgeClass: 'bg-slop-soft-tint text-slop-accent',
-  },
-  post_race: {
-    label: 'Post-Race Assessment',
-    shortLabel: 'Post-Race',
-    badgeClass: 'bg-fuchsia-100 text-fuchsia-900 dark:bg-fuchsia-500/20 dark:text-fuchsia-300',
-  },
-  end_of_cycle: {
-    label: 'End-of-Cycle Assessment',
-    shortLabel: 'Cycle',
-    badgeClass: 'bg-sky-100 text-sky-900 dark:bg-sky-500/20 dark:text-sky-300',
-  },
-  coach: {
-    label: 'Coach Assessment',
-    shortLabel: 'Coach',
-    badgeClass: 'bg-violet-100 text-violet-900 dark:bg-violet-500/20 dark:text-violet-300',
-  },
-  manual: {
-    label: 'Ad-Hoc Assessment',
-    shortLabel: 'Ad-Hoc',
-    badgeClass: 'bg-emerald-100 text-emerald-900 dark:bg-emerald-500/20 dark:text-emerald-300',
-  },
-};
-
-const LOOKBACK_PRESETS = [
-  { days: 28, label: '4 weeks (28d)' },
-  { days: 42, label: '6 weeks (42d)' },
-  { days: 56, label: '8 weeks (56d)' },
-  { days: 84, label: '12 weeks (84d)' },
-  { days: 112, label: '16 weeks (112d)' },
-  { days: 168, label: '24 weeks (168d)' },
-];
-
 export function AssessmentsView({
   assessments,
+  scheduledAssessment,
+  todayIso,
   hasReports,
   settings,
   selectedAssessmentId,
-  isGeneratingAssessment,
   isGeneratingReview,
   onSelectAssessmentId,
-  onGenerateAssessment,
   onRunInitialAssessmentAndPlan,
+  onOpenCoach,
   onDeleteAssessment,
 }: AssessmentsViewProps) {
-  const defaultLookbackDays = settings.schedule.assessmentLookbackDays ?? 84;
-  const [composerOpen, setComposerOpen] = useState(false);
-  const [lookbackDays, setLookbackDays] = useState<number>(defaultLookbackDays);
-  const [reason, setReason] = useState('');
   const [copiedMarkdown, setCopiedMarkdown] = useState<'idle' | 'copied' | 'failed'>('idle');
   const [confirmingDeleteId, setConfirmingDeleteId] = useState<string | null>(null);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -103,16 +60,20 @@ export function AssessmentsView({
   const units = settings.athlete.units;
   const resolvedMode = useResolvedThemeMode();
   const theme = getThemePalette(settings.themeColor, resolvedMode);
-  const isBusy = isGeneratingAssessment || isGeneratingReview;
-
-  useEffect(() => {
-    setLookbackDays(defaultLookbackDays);
-  }, [defaultLookbackDays]);
+  const isBusy = isGeneratingReview;
 
   const sourceAssessments = useMemo(
     () => assessments.filter((a) => a.dataSource === settings.dataSource),
     [assessments, settings.dataSource]
   );
+
+  const daysUntilScheduled = useMemo(() => {
+    if (!scheduledAssessment) return null;
+    const schedMs = new Date(`${scheduledAssessment.scheduledDate}T12:00:00Z`).getTime();
+    const todayMs = new Date(`${todayIso}T12:00:00Z`).getTime();
+    if (!Number.isFinite(schedMs) || !Number.isFinite(todayMs)) return null;
+    return Math.round((schedMs - todayMs) / 86400_000);
+  }, [scheduledAssessment, todayIso]);
 
   useEffect(() => {
     if (sourceAssessments.length === 0) {
@@ -147,23 +108,12 @@ export function AssessmentsView({
     };
   }, []);
 
-  const duplicateRangeCounts = useMemo(() => {
-    const counts = new Map<string, number>();
-    for (const a of sourceAssessments) {
-      const key = `${a.windowStartDate}:${a.windowEndDate}`;
-      counts.set(key, (counts.get(key) ?? 0) + 1);
+  const stepAssessment = (direction: 'older' | 'newer') => {
+    if (direction === 'older' && hasOlder) {
+      onSelectAssessmentId(sourceAssessments[currentIndex + 1].id);
+    } else if (direction === 'newer' && hasNewer) {
+      onSelectAssessmentId(sourceAssessments[currentIndex - 1].id);
     }
-    return counts;
-  }, [sourceAssessments]);
-
-  const stepOlder = () => {
-    if (!hasOlder) return;
-    onSelectAssessmentId(sourceAssessments[currentIndex + 1].id);
-  };
-
-  const stepNewer = () => {
-    if (!hasNewer) return;
-    onSelectAssessmentId(sourceAssessments[currentIndex - 1].id);
   };
 
   const handleCopyMarkdown = async () => {
@@ -174,28 +124,15 @@ export function AssessmentsView({
     copyTimerRef.current = setTimeout(() => setCopiedMarkdown('idle'), 2000);
   };
 
-  const handleSubmitNewAssessment = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (isBusy) return;
-    await onGenerateAssessment({
-      lookbackDays,
-      reason: reason.trim() || undefined,
-    });
-    setReason('');
-    setComposerOpen(false);
-  };
-
-  const triggerMeta = selectedAssessment
-    ? (TRIGGER_META[selectedAssessment.triggerType] ?? TRIGGER_META.manual)
-    : TRIGGER_META.manual;
   const selectedWeeks = selectedAssessment
     ? Math.max(1, Math.round(selectedAssessment.lookbackDays / 7))
     : 12;
+  const latestAssessmentId = sourceAssessments[0]?.id ?? null;
 
   return (
     <div className="space-y-5 sm:space-y-6">
-      {/* Page Header + Old-Reviews-Style Date / Arrow Navigator */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      {/* Page Header + Week-Selector-Style Assessment Picker */}
+      <div className="flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
         <div>
           <h1 className="font-display text-2xl font-bold text-slop-ink sm:text-3xl">
             Assessments
@@ -210,164 +147,73 @@ export function AssessmentsView({
           )}
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          {selectedAssessment && (
-            <div className="slop-surface inline-flex items-center gap-1 rounded-2xl p-1">
-              <button
-                type="button"
-                onClick={stepOlder}
-                disabled={!hasOlder}
-                aria-label="Older assessment"
-                title="Older assessment"
-                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl text-stone-600 transition hover:bg-slop-canvas hover:text-slop-ink disabled:opacity-35 dark:text-stone-400"
-              >
-                <ChevronLeft className="h-4 w-4" />
-              </button>
+        {selectedAssessment && (
+          <AssessmentSelector
+            assessments={sourceAssessments}
+            selectedAssessment={selectedAssessment}
+            latestAssessmentId={latestAssessmentId}
+            units={units}
+            hasOlderAssessment={hasOlder}
+            hasNewerAssessment={hasNewer}
+            onStepAssessment={stepAssessment}
+            onSelectAssessment={(id) => onSelectAssessmentId(id)}
+          />
+        )}
+      </div>
 
-              <select
-                aria-label="Select assessment by date"
-                value={selectedAssessment.id}
-                onChange={(e) => onSelectAssessmentId(e.target.value)}
-                className="!min-h-8 max-w-[230px] truncate rounded-xl bg-slop-canvas/75 py-1 pl-3 pr-8 text-xs font-bold text-slop-ink transition hover:bg-slop-canvas sm:max-w-[300px]"
-              >
-                {sourceAssessments.map((item, idx) => {
-                  const rangeKey = `${item.windowStartDate}:${item.windowEndDate}`;
-                  const rangeLabel = `${formatShortDate(item.windowStartDate)} – ${formatShortDate(item.windowEndDate)}`;
-                  const kind = TRIGGER_META[item.triggerType]?.shortLabel ?? 'Assessment';
-                  const hasDup = (duplicateRangeCounts.get(rangeKey) ?? 0) > 1;
-                  const suffix = hasDup
-                    ? ` · ${kind} (${formatDateTime(item.createdAt)})`
-                    : idx === 0
-                      ? ` · ${kind} · Latest`
-                      : ` · ${kind}`;
-                  return (
-                    <option key={item.id} value={item.id}>
-                      {rangeLabel}
-                      {suffix}
-                    </option>
-                  );
-                })}
-              </select>
-
-              <button
-                type="button"
-                onClick={stepNewer}
-                disabled={!hasNewer}
-                aria-label="Newer assessment"
-                title="Newer assessment"
-                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl text-stone-600 transition hover:bg-slop-canvas hover:text-slop-ink disabled:opacity-35 dark:text-stone-400"
-              >
-                <ChevronRight className="h-4 w-4" />
-              </button>
+      {/* Next Scheduled Assessment Banner */}
+      {scheduledAssessment && (
+        <section
+          aria-label="Next scheduled assessment"
+          className="slop-surface flex flex-col gap-3 rounded-3xl bg-slop-soft-tint/70 p-4 sm:flex-row sm:items-center sm:justify-between sm:px-5"
+        >
+          <div className="flex min-w-0 items-start gap-3">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-2xl bg-slop-surface text-slop-accent shadow-2xs">
+              <CalendarClock aria-hidden="true" className="h-4 w-4" />
             </div>
-          )}
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-[0.6875rem] font-bold uppercase tracking-wider text-slop-accent">
+                  Next Assessment
+                </span>
+                <time
+                  dateTime={scheduledAssessment.scheduledDate}
+                  className="font-mono-num text-xs font-bold text-slop-ink"
+                >
+                  {formatShortDate(scheduledAssessment.scheduledDate)}
+                </time>
+                {daysUntilScheduled !== null && (
+                  <span className="font-mono-num rounded-full bg-slop-surface px-2 py-0.5 text-[0.6875rem] font-bold text-stone-700 shadow-2xs dark:text-stone-200">
+                    {daysUntilScheduled <= 0 ? 'Next review' : `in ${daysUntilScheduled}d`}
+                  </span>
+                )}
+                <span className="font-mono-num text-[0.6875rem] font-semibold text-stone-600 dark:text-stone-400">
+                  {Math.max(1, Math.round(scheduledAssessment.lookbackDays / 7))}w window
+                </span>
+                {scheduledAssessment.raceName && (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-fuchsia-100 px-2 py-0.5 text-[10px] font-bold text-fuchsia-900 dark:bg-fuchsia-500/20 dark:text-fuchsia-300">
+                    <Flag aria-hidden="true" className="h-2.5 w-2.5" />
+                    {scheduledAssessment.raceName}
+                  </span>
+                )}
+              </div>
+              {scheduledAssessment.reason && (
+                <p className="mt-1 text-xs text-stone-600 dark:text-stone-300">
+                  {scheduledAssessment.reason}
+                </p>
+              )}
+            </div>
+          </div>
 
           <button
             type="button"
-            onClick={() => setComposerOpen((prev) => !prev)}
-            disabled={isBusy}
-            className="slop-btn bg-slop-accent inline-flex min-h-10 shrink-0 items-center gap-1.5 rounded-2xl px-4 py-2 text-xs font-bold text-white shadow-xs disabled:opacity-60"
+            onClick={onOpenCoach}
+            className="slop-btn inline-flex shrink-0 items-center justify-center gap-1.5 self-start rounded-2xl bg-slop-surface px-3.5 py-2 text-xs font-bold text-slop-ink shadow-2xs hover:text-slop-accent sm:self-center"
           >
-            {composerOpen ? (
-              <>
-                <X className="h-3.5 w-3.5" />
-                <span>Cancel</span>
-              </>
-            ) : isGeneratingAssessment ? (
-              <>
-                <RefreshCw className="h-3.5 w-3.5 animate-spin" />
-                <span>Generating...</span>
-              </>
-            ) : (
-              <>
-                <Plus className="h-3.5 w-3.5 stroke-[2.6]" />
-                <span>New Assessment</span>
-              </>
-            )}
+            <span>Change in Chat</span>
+            <ArrowRight aria-hidden="true" className="h-3.5 w-3.5" />
           </button>
-        </div>
-      </div>
-
-      {/* Ad-Hoc Assessment Composer */}
-      {composerOpen && (
-        <form
-          onSubmit={(e) => void handleSubmitNewAssessment(e)}
-          className="slop-surface slop-msg-in rounded-3xl p-5 sm:p-6"
-        >
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <h2 className="font-display text-base font-bold text-slop-ink">
-                Run Multi-Week Assessment
-              </h2>
-              <p className="mt-0.5 text-xs text-stone-500 dark:text-stone-400">
-                Deep-dive review of volume trends, aerobic efficiency, durability, and next-cycle focus.
-              </p>
-            </div>
-          </div>
-
-          <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-12">
-            <div className="sm:col-span-4">
-              <label
-                htmlFor="assessment-lookback"
-                className="block text-xs font-bold text-stone-600 dark:text-stone-400"
-              >
-                Lookback Window
-              </label>
-              <select
-                id="assessment-lookback"
-                value={lookbackDays}
-                onChange={(e) => setLookbackDays(Number(e.target.value))}
-                className="slop-input appearance-none mt-1.5 w-full rounded-2xl py-2 pl-3.5 pr-9 text-sm font-medium text-slop-ink"
-              >
-                {LOOKBACK_PRESETS.map((preset) => (
-                  <option key={preset.days} value={preset.days}>
-                    {preset.label}
-                  </option>
-                ))}
-                {!LOOKBACK_PRESETS.some((p) => p.days === lookbackDays) && (
-                  <option value={lookbackDays}>
-                    {Math.round(lookbackDays / 7)} weeks ({lookbackDays}d)
-                  </option>
-                )}
-              </select>
-            </div>
-
-            <div className="sm:col-span-8">
-              <label
-                htmlFor="assessment-focus"
-                className="block text-xs font-bold text-stone-600 dark:text-stone-400"
-              >
-                Focus or Question (optional)
-              </label>
-              <input
-                id="assessment-focus"
-                type="text"
-                value={reason}
-                onChange={(e) => setReason(e.target.value)}
-                placeholder="e.g. Evaluate marathon build, HR drift on long runs, and readiness for spring 10K"
-                className="slop-input mt-1.5 w-full rounded-2xl px-3.5 py-2 text-sm text-slop-ink"
-              />
-            </div>
-          </div>
-
-          <div className="mt-4 flex flex-wrap items-center justify-end gap-2">
-            <button
-              type="button"
-              onClick={() => setComposerOpen(false)}
-              className="slop-btn rounded-2xl bg-slop-canvas px-4 py-2 text-xs font-bold text-stone-600 hover:text-slop-ink dark:text-stone-300"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              disabled={isBusy}
-              className="slop-btn bg-slop-accent inline-flex items-center gap-2 rounded-2xl px-4 py-2 text-xs font-bold text-white shadow-xs disabled:opacity-60"
-            >
-              <RefreshCw className={`h-3.5 w-3.5 ${isGeneratingAssessment ? 'animate-spin' : ''}`} />
-              {isGeneratingAssessment ? 'Generating...' : 'Run Assessment'}
-            </button>
-          </div>
-        </form>
+        </section>
       )}
 
       {/* Selected Assessment Markdown Document */}
@@ -388,8 +234,9 @@ export function AssessmentsView({
             No assessments yet
           </h2>
           <p className="mx-auto mt-2 max-w-md text-sm text-stone-500 dark:text-stone-400">
-            Assessments are multi-week deep dives (typically 12 weeks) — created on your initial
-            setup, ad-hoc by you or Coach, or automatically after a major race or training cycle.
+            Assessments are multi-week training deep dives. Coach builds your first assessment
+            during initial setup and schedules the next one automatically — you can ask Coach in
+            Chat anytime to adjust the schedule.
           </p>
           <div className="mt-6 flex flex-wrap items-center justify-center gap-2.5">
             {!hasReports ? (
@@ -405,21 +252,11 @@ export function AssessmentsView({
             ) : (
               <button
                 type="button"
-                onClick={() => setComposerOpen(true)}
-                disabled={isBusy}
-                className="slop-btn bg-slop-accent inline-flex items-center gap-2 rounded-2xl px-5 py-3 text-sm font-bold text-white shadow-sm disabled:opacity-60"
+                onClick={onOpenCoach}
+                className="slop-btn bg-slop-accent inline-flex items-center gap-2 rounded-2xl px-5 py-3 text-sm font-bold text-white shadow-sm"
               >
-                {isGeneratingAssessment ? (
-                  <>
-                    <RefreshCw className="h-4 w-4 animate-spin" />
-                    Generating...
-                  </>
-                ) : (
-                  <>
-                    <Plus className="h-4 w-4 stroke-[2.5]" />
-                    Run First Assessment
-                  </>
-                )}
+                <span>Talk to Coach</span>
+                <ArrowRight aria-hidden="true" className="h-4 w-4" />
               </button>
             )}
           </div>
@@ -433,12 +270,7 @@ export function AssessmentsView({
           <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
-                <span
-                  className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold uppercase tracking-wider ${triggerMeta.badgeClass}`}
-                >
-                  {triggerMeta.label}
-                </span>
-                <span className="font-mono-num text-xs font-semibold text-stone-500 dark:text-stone-400">
+                <span className="font-mono-num text-xs font-bold text-slop-ink">
                   {formatShortDate(selectedAssessment.windowStartDate)} –{' '}
                   {formatShortDate(selectedAssessment.windowEndDate)} ({selectedWeeks}w)
                 </span>

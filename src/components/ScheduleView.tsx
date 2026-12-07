@@ -335,7 +335,7 @@ export function ScheduleView({
                   id={assessmentWindowHintId}
                   className="mt-1 text-[0.6875rem] text-stone-600 dark:text-stone-400"
                 >
-                  Used for initial, post-race, and end-of-cycle assessments
+                  Default lookback window for scheduled assessments
                 </p>
               </div>
 

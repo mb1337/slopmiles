@@ -9,6 +9,8 @@ import type {
   RaceEvent,
   RunCorrection,
   ScheduleConfig,
+  ScheduledAssessment,
+  ScheduledAssessmentSource,
   StravaRun,
   WeeklyReportRecord,
 } from '../../shared/types.js';
@@ -31,6 +33,7 @@ import {
   getKvUpdatedAt,
   getLiveRunsCache,
   getScheduleConfig,
+  getScheduledAssessment,
   getWeeklyReportById,
   listAssessments,
   listCoachMemories,
@@ -41,10 +44,11 @@ import {
   reconcileSyncedRunsInWindow,
   saveAssessment,
   saveLiveRunsCache,
+  saveScheduledAssessment,
   saveWeeklyReport,
 } from '../db.js';
 import { checkWorkspaceCoachAvailability } from './aiProvider.js';
-import type { CoachAssessmentTrigger, ReviewAmendmentContext } from './coachWorkspace.js';
+import type { CoachScheduledAssessmentInput, ReviewAmendmentContext } from './coachWorkspace.js';
 import { getDemoRuns } from './demoData.js';
 import { fetchStravaRunsViaApi } from './strava.js';
 import {
@@ -95,117 +99,103 @@ export function isMajorRace(race: RaceEvent, athlete?: AthleteProfile): boolean 
   return false;
 }
 
-export interface AutomaticAssessmentDecision {
-  triggerType: 'post_race' | 'end_of_cycle' | 'coach';
-  lookbackDays: number;
-  reason: string;
-  race?: RaceEvent;
+export function alignDateToReviewDay(targetIso: string, reviewDayOfWeek: number): string {
+  const anchor = new Date(`${targetIso}T12:00:00Z`);
+  if (Number.isNaN(anchor.getTime())) return targetIso;
+  const normalizedReviewDow = ((Math.floor(reviewDayOfWeek) % 7) + 7) % 7;
+  const offset = (normalizedReviewDow - anchor.getUTCDay() + 7) % 7;
+  return addDaysIso(targetIso, offset);
 }
 
-export function detectAutomaticAssessmentTrigger(params: {
-  coachTrigger?: CoachAssessmentTrigger;
+export function computeDefaultNextAssessment(params: {
+  todayIso: string;
   races: RaceEvent[];
   athlete: AthleteProfile;
-  reviewedWeekStart: string;
-  reviewedWeekEnd: string;
+  schedule: ScheduleConfig;
+  source: ScheduledAssessmentSource;
+  nowIso?: string;
+}): ScheduledAssessment {
+  const { todayIso, races, athlete, schedule, source } = params;
+  const defaultLookbackDays = schedule.assessmentLookbackDays ?? 84;
+  const nowIso = params.nowIso ?? new Date().toISOString();
+
+  const upcomingMajorRace = races
+    .filter((r) => r.date > todayIso && isMajorRace(r, athlete))
+    .sort((a, b) => a.date.localeCompare(b.date))
+    .find((r) => {
+      const daysAway = diffDaysIso(r.date, todayIso);
+      return daysAway >= 14 && daysAway <= defaultLookbackDays + 42;
+    });
+
+  if (upcomingMajorRace) {
+    const scheduledDate = alignDateToReviewDay(upcomingMajorRace.date, schedule.dayOfWeek);
+    return {
+      scheduledDate,
+      lookbackDays: defaultLookbackDays,
+      reason: `Review build and race execution after ${upcomingMajorRace.name} (${upcomingMajorRace.distance})`,
+      raceId: upcomingMajorRace.id,
+      raceName: upcomingMajorRace.name,
+      source,
+      updatedAt: nowIso,
+    };
+  }
+
+  const targetIso = addDaysIso(todayIso, defaultLookbackDays);
+  const scheduledDate = alignDateToReviewDay(targetIso, schedule.dayOfWeek);
+  const weeksCount = Math.max(1, Math.round(defaultLookbackDays / 7));
+  return {
+    scheduledDate,
+    lookbackDays: defaultLookbackDays,
+    reason: `${weeksCount}-week training block check-in`,
+    source,
+    updatedAt: nowIso,
+  };
+}
+
+export function resolveScheduledAssessmentInput(params: {
+  coachInput?: CoachScheduledAssessmentInput;
   todayIso: string;
-  previousAssessments: AssessmentRecord[];
-  defaultLookbackDays: number;
-}): AutomaticAssessmentDecision | null {
-  const {
-    coachTrigger,
-    races,
-    athlete,
-    reviewedWeekStart,
-    reviewedWeekEnd,
-    todayIso,
-    previousAssessments,
-    defaultLookbackDays,
-  } = params;
+  requireStrictlyFuture: boolean;
+  races: RaceEvent[];
+  athlete: AthleteProfile;
+  schedule: ScheduleConfig;
+  source: ScheduledAssessmentSource;
+  nowIso?: string;
+}): ScheduledAssessment {
+  const { coachInput, todayIso, requireStrictlyFuture, races, athlete, schedule, source } = params;
+  const nowIso = params.nowIso ?? new Date().toISOString();
 
-  const racesInReviewedWeek = races.filter(
-    (r) => r.date >= reviewedWeekStart && r.date <= reviewedWeekEnd && r.date <= todayIso
-  );
-
-  const alreadyAssessedRace = (race: RaceEvent) =>
-    previousAssessments.some(
-      (a) =>
-        a.raceId === race.id ||
-        (a.triggerType === 'post_race' && a.windowEndDate >= race.date)
-    );
-
-  // 1. Honor explicit coach decision from weekly review workspace
-  if (coachTrigger) {
-    if (coachTrigger.triggerType === 'post_race') {
-      const matchedRace =
-        (coachTrigger.raceId ? races.find((r) => r.id === coachTrigger.raceId) : undefined) ??
-        racesInReviewedWeek.find((r) => isMajorRace(r, athlete)) ??
-        racesInReviewedWeek[0];
-      if (matchedRace && alreadyAssessedRace(matchedRace)) {
-        return null;
-      }
+  if (coachInput) {
+    const dateValid = requireStrictlyFuture
+      ? coachInput.scheduledDate > todayIso
+      : Boolean(coachInput.scheduledDate);
+    if (dateValid) {
+      const matchedRace = coachInput.raceId
+        ? races.find((r) => r.id === coachInput.raceId)
+        : undefined;
       return {
-        triggerType: 'post_race',
-        lookbackDays: coachTrigger.lookbackDays || defaultLookbackDays,
-        reason:
-          coachTrigger.reason ||
-          (matchedRace
-            ? `Post-race assessment after ${matchedRace.name} (${matchedRace.distance})`
-            : 'Post-race assessment'),
-        race: matchedRace,
+        scheduledDate: coachInput.scheduledDate,
+        lookbackDays: coachInput.lookbackDays,
+        reason: coachInput.reason,
+        ...(matchedRace
+          ? { raceId: matchedRace.id, raceName: matchedRace.name }
+          : coachInput.raceId
+            ? { raceId: coachInput.raceId }
+            : {}),
+        source,
+        updatedAt: nowIso,
       };
     }
-
-    // Avoid duplicating an assessment created within the last 3 days
-    const latest = previousAssessments[0];
-    if (latest && diffDaysIso(todayIso, latest.windowEndDate) < 3) {
-      return null;
-    }
-
-    return {
-      triggerType: coachTrigger.triggerType,
-      lookbackDays: coachTrigger.lookbackDays || defaultLookbackDays,
-      reason: coachTrigger.reason,
-    };
   }
 
-  // 2. Deterministic post-race trigger for major races completed in the reviewed week
-  const completedMajorRace = racesInReviewedWeek.find(
-    (r) => isMajorRace(r, athlete) && !alreadyAssessedRace(r)
-  );
-  if (completedMajorRace) {
-    return {
-      triggerType: 'post_race',
-      lookbackDays: defaultLookbackDays,
-      reason: `Post-race assessment after ${completedMajorRace.name} (${completedMajorRace.distance})`,
-      race: completedMajorRace,
-    };
-  }
-
-  // 3. Deterministic end-of-cycle trigger when >= defaultLookbackDays have elapsed since last assessment
-  const latestAssessment = previousAssessments[0];
-  if (latestAssessment) {
-    const daysSinceLast = diffDaysIso(todayIso, latestAssessment.windowEndDate);
-    if (daysSinceLast >= defaultLookbackDays) {
-      // Wait for post-race assessment if a major race is imminent within 14 days
-      const imminentMajorRace = races.some(
-        (r) =>
-          r.date > todayIso &&
-          diffDaysIso(r.date, todayIso) <= 14 &&
-          isMajorRace(r, athlete)
-      );
-      if (!imminentMajorRace) {
-        const weeksCount = Math.max(1, Math.round(defaultLookbackDays / 7));
-        return {
-          triggerType: 'end_of_cycle',
-          lookbackDays: defaultLookbackDays,
-          reason: `End of ${weeksCount}-week training cycle`,
-        };
-      }
-    }
-  }
-
-  return null;
+  return computeDefaultNextAssessment({
+    todayIso,
+    races,
+    athlete,
+    schedule,
+    source,
+    nowIso,
+  });
 }
 
 export function getLiveRunsWithCorrections(): LiveRunsSyncState | null {
@@ -902,6 +892,11 @@ export async function amendWeeklyReviewReport(options: {
   }
 }
 
+export interface AssessmentJobResult {
+  assessment: AssessmentRecord;
+  scheduledAssessment: ScheduledAssessment;
+}
+
 export async function runAssessmentJob(options?: {
   triggerType?: AssessmentTriggerType;
   reason?: string;
@@ -911,8 +906,8 @@ export async function runAssessmentJob(options?: {
   allowDemoFallback?: boolean;
   now?: Date;
   fetchRunsOverride?: (source: DataSourceMode, lookbackDays: number) => Promise<StravaRun[]>;
-}): Promise<AssessmentRecord> {
-  const triggerType: AssessmentTriggerType = options?.triggerType ?? 'manual';
+}): Promise<AssessmentJobResult> {
+  const triggerType: AssessmentTriggerType = options?.triggerType ?? 'scheduled';
   const now = options?.now ?? new Date();
   const schedule = getScheduleConfig();
   const dataSource = options?.dataSourceOverride ?? getDataSource();
@@ -953,23 +948,25 @@ export async function runAssessmentJob(options?: {
     const previousReports = listWeeklyReports(16, dataSource);
     const previousAssessments = listAssessments(8, dataSource);
 
-    const { markdown, generatorMode, modelUsed } = await generateMultiWeekAssessment({
-      runs,
-      athlete,
-      previousReports,
-      previousAssessments,
-      races,
-      memories,
-      runCorrections,
-      lookbackDays,
-      windowStartDate,
-      windowEndDate,
-      triggerType,
-      triggerReason: options?.reason?.trim() || undefined,
-      race: options?.race,
-      todayIso,
-      allowDemoFallback: options?.allowDemoFallback ?? true,
-    });
+    const { markdown, nextAssessment, generatorMode, modelUsed } =
+      await generateMultiWeekAssessment({
+        runs,
+        athlete,
+        previousReports,
+        previousAssessments,
+        races,
+        memories,
+        runCorrections,
+        lookbackDays,
+        windowStartDate,
+        windowEndDate,
+        triggerType,
+        triggerReason: options?.reason?.trim() || undefined,
+        race: options?.race,
+        schedule,
+        todayIso,
+        allowDemoFallback: options?.allowDemoFallback ?? true,
+      });
 
     const stats = computeRunStats(runs);
     const assessment: AssessmentRecord = {
@@ -995,24 +992,34 @@ export async function runAssessmentJob(options?: {
 
     saveAssessment(assessment);
 
-    const logTrigger =
-      triggerType === 'post_race' || triggerType === 'end_of_cycle' ? 'scheduled' : 'manual';
+    const nextScheduled = resolveScheduledAssessmentInput({
+      coachInput: nextAssessment,
+      todayIso,
+      requireStrictlyFuture: true,
+      races,
+      athlete,
+      schedule,
+      source: 'assessment',
+      nowIso: now.toISOString(),
+    });
+    const savedNextScheduled = saveScheduledAssessment(nextScheduled, dataSource) ?? nextScheduled;
+
     const weeksLabel = `${Math.max(1, Math.round(lookbackDays / 7))}w`;
     appendSchedulerLog({
       id: crypto.randomUUID(),
       timestamp: now.toISOString(),
-      triggerType: logTrigger,
+      triggerType: 'scheduled',
       status: 'success',
-      message: `Generated ${triggerType} assessment (${weeksLabel}, ${runs.length} runs, ${stats.totalDistanceKm.toFixed(1)} km) via ${dataSource} + ${modelUsed}`,
+      message: `Generated scheduled assessment (${weeksLabel}, ${runs.length} runs, ${stats.totalDistanceKm.toFixed(1)} km) via ${dataSource} + ${modelUsed} · Next scheduled ${savedNextScheduled.scheduledDate}`,
     });
 
-    return assessment;
+    return { assessment, scheduledAssessment: savedNextScheduled };
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     appendSchedulerLog({
       id: crypto.randomUUID(),
       timestamp: new Date().toISOString(),
-      triggerType: triggerType === 'post_race' || triggerType === 'end_of_cycle' ? 'scheduled' : 'manual',
+      triggerType: 'scheduled',
       status: 'error',
       message: `Assessment failed: ${message}`,
     });
@@ -1023,6 +1030,7 @@ export async function runAssessmentJob(options?: {
 export interface WeeklyReviewJobResult {
   report: WeeklyReportRecord;
   assessment?: AssessmentRecord;
+  scheduledAssessment?: ScheduledAssessment | null;
 }
 
 export async function runWeeklyReviewJob(options?: {
@@ -1062,7 +1070,7 @@ export async function runWeeklyReviewJob(options?: {
       now,
       fetchRunsOverride: options?.fetchRunsOverride,
     });
-    return { report };
+    return { report, scheduledAssessment: getScheduledAssessment(dataSource) };
   }
 
   try {
@@ -1097,7 +1105,7 @@ export async function runWeeklyReviewJob(options?: {
       const runs = mergeRunsById(persistedInWindow, fetchedCorrected);
       const firstPlan = getFirstPlanDates(schedule.dayOfWeek, todayIso);
 
-      const { analysis, assessmentMarkdown, generatorMode, modelUsed } =
+      const { analysis, assessmentMarkdown, nextAssessment, generatorMode, modelUsed } =
         await generateWeeklyCoachingReview(runs, athlete, previousReports, races, {
           allowDemoFallback: options?.allowDemoFallback ?? true,
           schedule,
@@ -1133,6 +1141,18 @@ export async function runWeeklyReviewJob(options?: {
         markdown: assessmentMarkdown?.trim() || analysis.reviewMarkdown || '# Initial Assessment',
       };
       saveAssessment(assessment);
+
+      const nextScheduled = resolveScheduledAssessmentInput({
+        coachInput: nextAssessment,
+        todayIso,
+        requireStrictlyFuture: true,
+        races,
+        athlete,
+        schedule,
+        source: 'initial_assessment',
+        nowIso: now.toISOString(),
+      });
+      const savedNextScheduled = saveScheduledAssessment(nextScheduled, dataSource) ?? nextScheduled;
 
       const matchedPlan = matchSyncedRunsToPlan(analysis.plan, runs, {
         timezone: schedule.timezone,
@@ -1176,11 +1196,11 @@ export async function runWeeklyReviewJob(options?: {
         timestamp: now.toISOString(),
         triggerType,
         status: 'success',
-        message: `Generated Initial Assessment (${weeksLabel}) + ${planLabel} (${runs.length} runs, ${stats.totalDistanceKm.toFixed(1)} km) via ${dataSource} + ${modelUsed}`,
+        message: `Generated Initial Assessment (${weeksLabel}) + ${planLabel} (${runs.length} runs, ${stats.totalDistanceKm.toFixed(1)} km) via ${dataSource} + ${modelUsed} · Next assessment scheduled ${savedNextScheduled.scheduledDate}`,
         reportId: report.id,
       });
 
-      return { report, assessment };
+      return { report, assessment, scheduledAssessment: savedNextScheduled };
     }
 
     // Subsequent weekly review: review ONLY if the immediately preceding week had a plan
@@ -1207,14 +1227,16 @@ export async function runWeeklyReviewJob(options?: {
     const hasPlannedPreviousWeek = previousPlanWorkouts.length > 0;
 
     const runs = fetchedCorrected;
+    const currentScheduled = getScheduledAssessment(dataSource);
 
-    const { analysis, assessmentTrigger, generatorMode, modelUsed } =
+    const { analysis, scheduledAssessmentUpdate, generatorMode, modelUsed } =
       await generateWeeklyCoachingReview(runs, athlete, previousReports, races, {
         allowDemoFallback: options?.allowDemoFallback ?? true,
         schedule,
         lookbackDays,
         isInitialReview: false,
         assessments: previousAssessments,
+        scheduledAssessment: currentScheduled,
         previousPlanWorkouts,
         hasPlannedPreviousWeek,
         planDates: nextPlanDates,
@@ -1276,41 +1298,63 @@ export async function runWeeklyReviewJob(options?: {
       reportId: report.id,
     });
 
-    // Check for automatic post-race, end-of-cycle, or coach-triggered multi-week assessment
-    let triggeredAssessment: AssessmentRecord | undefined;
-    const autoDecision = detectAutomaticAssessmentTrigger({
-      coachTrigger: assessmentTrigger,
-      races,
-      athlete,
-      reviewedWeekStart,
-      reviewedWeekEnd,
-      todayIso,
-      previousAssessments,
-      defaultLookbackDays: assessmentLookbackDays,
-    });
+    // Apply any schedule change decided by the coach during this weekly review
+    let effectiveScheduled: ScheduledAssessment | null = currentScheduled;
+    if (scheduledAssessmentUpdate) {
+      const updated = resolveScheduledAssessmentInput({
+        coachInput: scheduledAssessmentUpdate,
+        todayIso,
+        requireStrictlyFuture: false,
+        races,
+        athlete,
+        schedule,
+        source: 'weekly_review',
+        nowIso: now.toISOString(),
+      });
+      effectiveScheduled = saveScheduledAssessment(updated, dataSource);
+    } else if (!effectiveScheduled) {
+      const bootstrapped = computeDefaultNextAssessment({
+        todayIso,
+        races,
+        athlete,
+        schedule,
+        source: 'weekly_review',
+        nowIso: now.toISOString(),
+      });
+      effectiveScheduled = saveScheduledAssessment(bootstrapped, dataSource);
+    }
 
-    if (autoDecision) {
+    // Run the scheduled assessment automatically when its scheduled date has arrived
+    let triggeredAssessment: AssessmentRecord | undefined;
+    if (effectiveScheduled && effectiveScheduled.scheduledDate <= todayIso) {
+      const dueScheduled = effectiveScheduled;
       try {
-        triggeredAssessment = await runAssessmentJob({
-          triggerType: autoDecision.triggerType,
-          reason: autoDecision.reason,
-          race: autoDecision.race,
-          lookbackDaysOverride: autoDecision.lookbackDays,
+        const matchedRace = dueScheduled.raceId
+          ? races.find((r) => r.id === dueScheduled.raceId)
+          : undefined;
+        const jobRes = await runAssessmentJob({
+          triggerType: 'scheduled',
+          reason: dueScheduled.reason,
+          race: matchedRace,
+          lookbackDaysOverride: dueScheduled.lookbackDays,
           dataSourceOverride: dataSource,
           allowDemoFallback: options?.allowDemoFallback ?? true,
           now,
           fetchRunsOverride: options?.fetchRunsOverride,
         });
+        triggeredAssessment = jobRes.assessment;
+        effectiveScheduled = jobRes.scheduledAssessment;
         report.assessmentId = triggeredAssessment.id;
         saveWeeklyReport(report);
       } catch (assessErr) {
-        console.error('[reviewEngine] Automatic assessment trigger failed:', assessErr);
+        console.error('[reviewEngine] Scheduled assessment execution failed:', assessErr);
       }
     }
 
     return {
       report,
       ...(triggeredAssessment ? { assessment: triggeredAssessment } : {}),
+      scheduledAssessment: effectiveScheduled,
     };
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);

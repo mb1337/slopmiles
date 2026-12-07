@@ -611,9 +611,7 @@ export function TrainingView({
                     className="inline-flex items-center gap-1 rounded-full bg-slop-soft-tint px-2.5 py-1 text-[11px] font-bold text-slop-accent transition hover:bg-slop-accent hover:text-white"
                   >
                     <Sparkles className="h-3 w-3" />
-                    {originAssessment.triggerType === 'initial'
-                      ? 'Initial Assessment'
-                      : 'View Assessment'}
+                    View Assessment
                   </button>
                 )}
               </>

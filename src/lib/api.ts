@@ -15,6 +15,7 @@ import type {
   RaceEvent,
   RunCorrection,
   ScheduleConfig,
+  ScheduledAssessment,
   SchedulerStatus,
   StravaRun,
   ThemeColorId,
@@ -224,26 +225,18 @@ export const api = {
     apiRequest<{
       report: WeeklyReportRecord;
       assessment?: AssessmentRecord;
+      scheduledAssessment?: ScheduledAssessment | null;
       scheduler: SchedulerStatus;
     }>('/api/reviews/generate', {
       method: 'POST',
       body: JSON.stringify(opts ?? { allowDemoFallback: true }),
     }),
 
-  getAssessments: () => apiRequest<{ assessments: AssessmentRecord[] }>('/api/assessments'),
-
-  generateAssessment: (opts?: {
-    allowDemoFallback?: boolean;
-    lookbackDays?: number;
-    reason?: string;
-  }) =>
-    apiRequest<{ assessment: AssessmentRecord; scheduler: SchedulerStatus }>(
-      '/api/assessments/generate',
-      {
-        method: 'POST',
-        body: JSON.stringify(opts ?? { allowDemoFallback: true }),
-      }
-    ),
+  getAssessments: () =>
+    apiRequest<{
+      assessments: AssessmentRecord[];
+      scheduledAssessment: ScheduledAssessment | null;
+    }>('/api/assessments'),
 
   deleteAssessment: (id: string) =>
     apiRequest<{ ok: boolean }>(`/api/assessments/${encodeURIComponent(id)}`, {
@@ -315,7 +308,7 @@ export const api = {
     apiRequest<{
       message: CoachChatMessage;
       updatedReport: WeeklyReportRecord | null;
-      createdAssessment?: AssessmentRecord | null;
+      scheduledAssessment?: ScheduledAssessment | null;
       races: RaceEvent[];
       memories: CoachMemory[];
       liveSync: LiveRunsSyncState | null;

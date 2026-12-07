@@ -21,13 +21,13 @@ import {
 import type {
   AgyModelInfo,
   AppSettings,
-  AssessmentRecord,
   CoachChatMessage,
   CoachChatSession,
   CoachMemory,
   CoachMemoryCategory,
   LiveRunsSyncState,
   RaceEvent,
+  ScheduledAssessment,
   WeeklyReportRecord,
 } from '../../shared/types';
 import { CHAT_SESSION_INACTIVITY_MS, resolveDefaultChatSession } from '../../shared/chatSessions';
@@ -68,7 +68,7 @@ interface CoachChatViewProps {
   isGenerating: boolean;
   onSettingsUpdated: (next: AppSettings) => void;
   onReportUpdated: (report: WeeklyReportRecord) => void;
-  onAssessmentCreated?: (assessment: AssessmentRecord) => void;
+  onScheduledAssessmentUpdated?: (scheduled: ScheduledAssessment | null) => void;
   onRacesUpdated: (races: RaceEvent[]) => void;
   onLiveSyncUpdated?: (liveSync: LiveRunsSyncState | null) => void;
   onAutoAmendmentStarted?: () => void;
@@ -129,7 +129,7 @@ export function CoachChatView({
   isGenerating,
   onSettingsUpdated,
   onReportUpdated,
-  onAssessmentCreated,
+  onScheduledAssessmentUpdated,
   onRacesUpdated,
   onLiveSyncUpdated,
   onAutoAmendmentStarted,
@@ -515,8 +515,8 @@ export function CoachChatView({
           setRecentlyAdjustedDates(new Set(adjusted.map((u) => u.date)));
         }
       }
-      if (res.createdAssessment) {
-        onAssessmentCreated?.(res.createdAssessment);
+      if (res.scheduledAssessment !== undefined) {
+        onScheduledAssessmentUpdated?.(res.scheduledAssessment);
       }
       if (
         (res.message.actions?.runCorrectionsApplied?.length ?? 0) > 0 ||
@@ -1711,15 +1711,13 @@ export function CoachChatView({
                                       Review <ArrowRight className="h-3 w-3" />
                                     </button>
                                   )}
-                                  {proposal.assessmentRequest && onOpenAssessment && (
+                                  {proposal.scheduledAssessment && onOpenAssessment && (
                                     <button
                                       type="button"
-                                      onClick={() =>
-                                        onOpenAssessment(proposal.assessmentRequest?.assessmentId)
-                                      }
+                                      onClick={() => onOpenAssessment()}
                                       className="inline-flex items-center gap-1 rounded-xl bg-slop-surface px-2 py-0.5 text-[11px] font-bold text-emerald-900 shadow-2xs dark:text-emerald-300"
                                     >
-                                      Assessment <ArrowRight className="h-3 w-3" />
+                                      Assessments <ArrowRight className="h-3 w-3" />
                                     </button>
                                   )}
                                   {(proposal.workouts?.length ?? 0) === 0 &&
@@ -2066,26 +2064,54 @@ export function CoachChatView({
                                   </div>
                                 )}
 
-                                {proposal.assessmentRequest && (
+                                {proposal.scheduledAssessment && (
                                   <div className="rounded-xl bg-slop-surface/95 px-2.5 py-2">
                                     <div className="flex flex-wrap items-center gap-1.5 font-bold text-slop-ink">
                                       <span className="rounded-full bg-violet-100 px-1.5 py-0.5 text-[10px] text-violet-900 dark:bg-violet-500/20 dark:text-violet-300">
-                                        Multi-Week Assessment
+                                        Next Assessment
                                       </span>
-                                      <span className="font-mono-num text-[11px] text-stone-700 dark:text-stone-300">
-                                        {proposal.assessmentRequest.windowStartDate &&
-                                        proposal.assessmentRequest.windowEndDate
-                                          ? `${formatShortDate(proposal.assessmentRequest.windowStartDate)} – ${formatShortDate(proposal.assessmentRequest.windowEndDate)}`
-                                          : `Last ${Math.max(1, Math.round(proposal.assessmentRequest.lookbackDays / 7))} weeks`}
+                                      {proposal.scheduledAssessment.previousScheduledDate &&
+                                      proposal.scheduledAssessment.previousScheduledDate !==
+                                        proposal.scheduledAssessment.scheduledDate ? (
+                                        <span className="font-mono-num text-[11px] text-stone-700 dark:text-stone-300">
+                                          <span className="text-stone-400 line-through dark:text-stone-500">
+                                            {formatShortDate(
+                                              proposal.scheduledAssessment.previousScheduledDate
+                                            )}
+                                          </span>{' '}
+                                          →{' '}
+                                          {formatShortDate(
+                                            proposal.scheduledAssessment.scheduledDate
+                                          )}
+                                        </span>
+                                      ) : (
+                                        <span className="font-mono-num text-[11px] text-stone-700 dark:text-stone-300">
+                                          {formatShortDate(
+                                            proposal.scheduledAssessment.scheduledDate
+                                          )}
+                                        </span>
+                                      )}
+                                      <span className="font-mono-num text-[11px] font-normal text-stone-500 dark:text-stone-400">
+                                        ·{' '}
+                                        {Math.max(
+                                          1,
+                                          Math.round(proposal.scheduledAssessment.lookbackDays / 7)
+                                        )}
+                                        w window
                                       </span>
+                                      {proposal.scheduledAssessment.raceName && (
+                                        <span className="rounded-full bg-fuchsia-100 px-1.5 py-0.5 text-[10px] text-fuchsia-900 dark:bg-fuchsia-500/20 dark:text-fuchsia-300">
+                                          {proposal.scheduledAssessment.raceName}
+                                        </span>
+                                      )}
                                     </div>
                                     <p className="mt-1 text-[11px] text-stone-700 dark:text-stone-300">
-                                      {proposal.assessmentRequest.reason}
+                                      {proposal.scheduledAssessment.reason}
                                     </p>
                                     {proposal.status === 'pending' && (
                                       <p className="mt-0.5 text-[10px] text-stone-500 dark:text-stone-400">
-                                        Generates a standalone multi-week Markdown assessment in the
-                                        Assessments tab.
+                                        Runs automatically with your weekly review on or after this
+                                        date.
                                       </p>
                                     )}
                                   </div>
@@ -2101,19 +2127,16 @@ export function CoachChatView({
                                   onClick={() => void handleApplyProposal(msg.id)}
                                   className="slop-btn bg-slop-accent inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-bold text-white shadow-2xs disabled:opacity-50"
                                 >
-                                  {isDeciding &&
-                                  (proposal.reviewAmendment || proposal.assessmentRequest) ? (
+                                  {isDeciding && proposal.reviewAmendment ? (
                                     <RefreshCw className="h-3.5 w-3.5 animate-spin" />
                                   ) : (
                                     <Check className="h-3.5 w-3.5 stroke-[2.8]" />
                                   )}
                                   {isDeciding
-                                    ? proposal.assessmentRequest
-                                      ? 'Generating assessment...'
-                                      : proposal.reviewAmendment
-                                        ? 'Amending review...'
-                                        : 'Applying...'
-                                    : proposal.assessmentRequest &&
+                                    ? proposal.reviewAmendment
+                                      ? 'Amending review...'
+                                      : 'Applying...'
+                                    : proposal.scheduledAssessment &&
                                         !proposal.reviewAmendment &&
                                         !(proposal.workouts?.length) &&
                                         !(proposal.racesAdded?.length) &&
@@ -2122,9 +2145,9 @@ export function CoachChatView({
                                         !(proposal.notesRemoved?.length) &&
                                         !(proposal.runCorrections?.length) &&
                                         !(proposal.runCorrectionsRemoved?.length)
-                                      ? 'Run Assessment'
+                                      ? 'Update Schedule'
                                       : proposal.reviewAmendment &&
-                                          !proposal.assessmentRequest &&
+                                          !proposal.scheduledAssessment &&
                                           !(proposal.workouts?.length) &&
                                           !(proposal.racesAdded?.length) &&
                                           !(proposal.racesUpdated?.length) &&

@@ -24,6 +24,7 @@ import type {
   RunCorrectionFields,
   RunCorrectionOriginal,
   ScheduleConfig,
+  ScheduledAssessment,
   SchedulerLogEntry,
   StravaRun,
   ThemeColorId,
@@ -1145,6 +1146,65 @@ export function deleteAssessment(id: string): boolean {
     const res = db.prepare('DELETE FROM assessments WHERE id = ?').run(id);
     return res.changes > 0;
   });
+}
+
+function getScheduledAssessmentKey(dataSource: DataSourceMode): string {
+  return `scheduled_assessment:${dataSource}`;
+}
+
+export function getScheduledAssessment(dataSource?: DataSourceMode): ScheduledAssessment | null {
+  const source = dataSource ?? getDataSource();
+  const stored = getKv<ScheduledAssessment>(getScheduledAssessmentKey(source));
+  if (
+    !stored ||
+    typeof stored.scheduledDate !== 'string' ||
+    !/^\d{4}-\d{2}-\d{2}$/.test(stored.scheduledDate)
+  ) {
+    return null;
+  }
+  return {
+    ...stored,
+    lookbackDays: normalizePositiveInt(
+      stored.lookbackDays,
+      getScheduleConfig().assessmentLookbackDays ?? 84,
+      14,
+      365
+    ),
+    reason: typeof stored.reason === 'string' ? stored.reason.trim() : '',
+    raceId: typeof stored.raceId === 'string' && stored.raceId.trim() ? stored.raceId.trim() : undefined,
+    raceName:
+      typeof stored.raceName === 'string' && stored.raceName.trim()
+        ? stored.raceName.trim()
+        : undefined,
+  };
+}
+
+export function saveScheduledAssessment(
+  scheduled: ScheduledAssessment | null,
+  dataSource?: DataSourceMode
+): ScheduledAssessment | null {
+  const source = dataSource ?? getDataSource();
+  const key = getScheduledAssessmentKey(source);
+  if (!scheduled) {
+    db.prepare('DELETE FROM kv_store WHERE key = ?').run(key);
+    return null;
+  }
+  const normalized: ScheduledAssessment = {
+    scheduledDate: scheduled.scheduledDate,
+    lookbackDays: normalizePositiveInt(
+      scheduled.lookbackDays,
+      getScheduleConfig().assessmentLookbackDays ?? 84,
+      14,
+      365
+    ),
+    reason: scheduled.reason.trim() || 'Scheduled multi-week assessment',
+    ...(scheduled.raceId?.trim() ? { raceId: scheduled.raceId.trim() } : {}),
+    ...(scheduled.raceName?.trim() ? { raceName: scheduled.raceName.trim() } : {}),
+    source: scheduled.source,
+    updatedAt: scheduled.updatedAt || new Date().toISOString(),
+  };
+  setKv(key, normalized);
+  return normalized;
 }
 
 function migrateInitialBaselineReportsToAssessments(): void {

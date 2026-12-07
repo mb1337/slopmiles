@@ -131,10 +131,27 @@ export interface PlannedWorkout {
 
 export type AssessmentTriggerType =
   | 'initial'
+  | 'scheduled'
   | 'manual'
   | 'coach'
   | 'post_race'
   | 'end_of_cycle';
+
+export type ScheduledAssessmentSource =
+  | 'initial_assessment'
+  | 'assessment'
+  | 'weekly_review'
+  | 'coach_chat';
+
+export interface ScheduledAssessment {
+  scheduledDate: string; // YYYY-MM-DD (runs on weekly review on/after this date)
+  lookbackDays: number;
+  reason: string;
+  raceId?: string;
+  raceName?: string;
+  source: ScheduledAssessmentSource;
+  updatedAt: string; // ISO timestamp
+}
 
 export interface AssessmentRecord {
   id: string;
@@ -412,14 +429,16 @@ export interface ProposedReviewAmendment {
   summary?: string;
 }
 
-export interface ProposedAssessmentRequest {
+export interface ProposedScheduledAssessmentChange {
+  scheduledDate: string; // YYYY-MM-DD
   lookbackDays: number;
   reason: string;
-  triggerType: 'coach' | 'post_race' | 'end_of_cycle';
-  assessmentId?: string;
-  createdAt?: string;
-  windowStartDate?: string;
-  windowEndDate?: string;
+  raceId?: string;
+  raceName?: string;
+  previousScheduledDate?: string;
+  previousLookbackDays?: number;
+  previousReason?: string;
+  changeSummary: string;
 }
 
 export interface CoachChatProposal {
@@ -434,7 +453,7 @@ export interface CoachChatProposal {
   runCorrections?: ProposedRunCorrection[];
   runCorrectionsRemoved?: ProposedRunCorrectionRemoval[];
   reviewAmendment?: ProposedReviewAmendment;
-  assessmentRequest?: ProposedAssessmentRequest;
+  scheduledAssessment?: ProposedScheduledAssessmentChange;
 }
 
 export interface AuthSessionSummary {
@@ -464,7 +483,7 @@ export interface CoachChatActions {
   runCorrectionsApplied?: ProposedRunCorrection[];
   runCorrectionsRemoved?: ProposedRunCorrectionRemoval[];
   reviewAmended?: ProposedReviewAmendment;
-  assessmentCreated?: ProposedAssessmentRequest;
+  scheduledAssessmentUpdated?: ProposedScheduledAssessmentChange;
   proposal?: CoachChatProposal;
 }
 

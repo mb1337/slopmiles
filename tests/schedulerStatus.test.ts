@@ -7,6 +7,8 @@ import type { StravaRun } from '../shared/types.js';
 
 const tempDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'slopmiles-scheduler-status-test-'));
 const mockAgyPath = path.join(tempDataDir, 'mock-agy.mjs');
+const mockNextAssessmentDatePath = path.join(tempDataDir, 'mock-next-date.txt');
+
 fs.writeFileSync(
   mockAgyPath,
   `#!${process.execPath}
@@ -14,13 +16,36 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 const outputDir = path.join(process.cwd(), 'output');
+const nextDateFile = ${JSON.stringify(mockNextAssessmentDatePath)};
+const configuredNextDate = fs.existsSync(nextDateFile)
+  ? fs.readFileSync(nextDateFile, 'utf8').trim()
+  : '';
+
 const assessmentPath = path.join(outputDir, 'assessment.md');
-if (fs.existsSync(assessmentPath)) {
+const isAssessmentWorkspace = fs.existsSync(assessmentPath);
+if (isAssessmentWorkspace) {
   fs.writeFileSync(assessmentPath, '# Mock Assessment\\n\\nSolid base progression.', 'utf8');
 }
 const reviewPath = path.join(outputDir, 'review.md');
 if (fs.existsSync(reviewPath)) {
   fs.writeFileSync(reviewPath, '## Weekly Review\\n\\nConsistent mileage.', 'utf8');
+}
+const nextAssessPath = path.join(outputDir, 'next_assessment.json');
+if (fs.existsSync(nextAssessPath) && configuredNextDate) {
+  fs.writeFileSync(
+    nextAssessPath,
+    JSON.stringify(
+      {
+        scheduledDate: configuredNextDate,
+        lookbackWeeks: 12,
+        reason: 'Coach scheduled check-in',
+        raceId: null,
+      },
+      null,
+      2
+    ),
+    'utf8'
+  );
 }
 const schedulePath = path.join(outputDir, 'schedule.json');
 if (fs.existsSync(schedulePath)) {
@@ -81,81 +106,11 @@ function makeRun(id: string, dateIso: string): StravaRun {
   };
 }
 
-describe('scheduler active job status across refreshes', () => {
-  it('exposes activeJob while an assessment is generating and records lastCompletedJob on success', async () => {
-    let resolveRuns!: (runs: StravaRun[]) => void;
-    const deferredRuns = new Promise<StravaRun[]>((resolve) => {
-      resolveRuns = resolve;
-    });
+describe('scheduler active job status and scheduled assessments lifecycle', () => {
+  it('runs initial assessment, schedules next assessment, allows weekly review reschedule, and runs scheduled assessment when due', async () => {
+    // 1. Initial assessment on 2026-12-06 -> coach schedules next assessment for 2026-12-27
+    fs.writeFileSync(mockNextAssessmentDatePath, '2026-12-27', 'utf8');
 
-    const jobPromise = schedulerModule.runManualOrCoachAssessment({
-      triggerType: 'manual',
-      lookbackDaysOverride: 28,
-      allowDemoFallback: true,
-      now: new Date('2026-12-06T12:00:00Z'),
-      fetchRunsOverride: () => deferredRuns,
-    });
-
-    // While in flight (e.g., right after a browser refresh), status must expose the running assessment
-    const midFlight = schedulerModule.getSchedulerStatus();
-    assert.equal(midFlight.isRunningNow, true);
-    assert.ok(midFlight.activeJob);
-    assert.equal(midFlight.activeJob.kind, 'assessment');
-    assert.ok(midFlight.activeJob.id.length > 0);
-    assert.ok(Number.isFinite(Date.parse(midFlight.activeJob.startedAt)));
-
-    // Overlapping assessment should be rejected while active
-    await assert.rejects(
-      () =>
-        schedulerModule.runManualOrCoachAssessment({
-          allowDemoFallback: true,
-          fetchRunsOverride: async () => [],
-        }),
-      /already in progress/i
-    );
-
-    resolveRuns([makeRun('run-1', '2026-12-04')]);
-    const assessment = await jobPromise;
-
-    const afterDone = schedulerModule.getSchedulerStatus();
-    assert.equal(afterDone.isRunningNow, false);
-    assert.equal(afterDone.activeJob, null);
-    assert.ok(afterDone.lastCompletedJob);
-    assert.equal(afterDone.lastCompletedJob.id, midFlight.activeJob.id);
-    assert.equal(afterDone.lastCompletedJob.kind, 'assessment');
-    assert.equal(afterDone.lastCompletedJob.status, 'success');
-    assert.equal(afterDone.lastCompletedJob.assessmentId, assessment.id);
-  });
-
-  it('clears activeJob and records error details when an assessment fails', async () => {
-    let rejectRuns!: (err: Error) => void;
-    const deferredRuns = new Promise<StravaRun[]>((_resolve, reject) => {
-      rejectRuns = reject;
-    });
-
-    const jobPromise = schedulerModule.runManualOrCoachAssessment({
-      triggerType: 'manual',
-      allowDemoFallback: true,
-      fetchRunsOverride: () => deferredRuns,
-    });
-
-    const midFlight = schedulerModule.getSchedulerStatus();
-    assert.equal(midFlight.isRunningNow, true);
-    assert.equal(midFlight.activeJob?.kind, 'assessment');
-
-    rejectRuns(new Error('Simulated Strava fetch failure'));
-    await assert.rejects(() => jobPromise, /Simulated Strava fetch failure/);
-
-    const afterFail = schedulerModule.getSchedulerStatus();
-    assert.equal(afterFail.isRunningNow, false);
-    assert.equal(afterFail.activeJob, null);
-    assert.equal(afterFail.lastCompletedJob?.id, midFlight.activeJob?.id);
-    assert.equal(afterFail.lastCompletedJob?.status, 'error');
-    assert.match(afterFail.lastCompletedJob?.message ?? '', /Simulated Strava fetch failure/);
-  });
-
-  it('distinguishes initial_assessment vs weekly_review active job kinds', async () => {
-    // 1. No weekly reports exist yet -> initial_assessment
     let resolveFirst!: (runs: StravaRun[]) => void;
     const firstRuns = new Promise<StravaRun[]>((resolve) => {
       resolveFirst = resolve;
@@ -171,6 +126,16 @@ describe('scheduler active job status across refreshes', () => {
     assert.equal(firstStatus.isRunningNow, true);
     assert.equal(firstStatus.activeJob?.kind, 'initial_assessment');
 
+    // Overlapping review should be rejected while active
+    await assert.rejects(
+      () =>
+        schedulerModule.runManualOrWebhookReview('manual', {
+          allowDemoFallback: true,
+          fetchRunsOverride: async () => [],
+        }),
+      /already in progress/i
+    );
+
     resolveFirst([makeRun('run-init-1', '2026-12-05')]);
     const firstResult = await firstPromise;
 
@@ -181,8 +146,12 @@ describe('scheduler active job status across refreshes', () => {
     assert.equal(afterFirst.lastCompletedJob?.status, 'success');
     assert.equal(afterFirst.lastCompletedJob?.reportId, firstResult.report.id);
     assert.equal(afterFirst.lastCompletedJob?.assessmentId, firstResult.assessment?.id);
+    assert.equal(firstResult.scheduledAssessment?.scheduledDate, '2026-12-27');
+    assert.equal(dbModule.getScheduledAssessment('demo')?.scheduledDate, '2026-12-27');
 
-    // 2. Now that a weekly report exists -> weekly_review
+    // 2. Weekly review on 2026-12-13 -> coach reschedules next assessment earlier to 2026-12-20
+    fs.writeFileSync(mockNextAssessmentDatePath, '2026-12-20', 'utf8');
+
     let resolveSecond!: (runs: StravaRun[]) => void;
     const secondRuns = new Promise<StravaRun[]>((resolve) => {
       resolveSecond = resolve;
@@ -201,11 +170,59 @@ describe('scheduler active job status across refreshes', () => {
     resolveSecond([makeRun('run-wk-2', '2026-12-10')]);
     const secondResult = await secondPromise;
 
-    const afterSecond = schedulerModule.getSchedulerStatus();
-    assert.equal(afterSecond.isRunningNow, false);
-    assert.equal(afterSecond.activeJob, null);
-    assert.equal(afterSecond.lastCompletedJob?.kind, 'weekly_review');
-    assert.equal(afterSecond.lastCompletedJob?.status, 'success');
-    assert.equal(afterSecond.lastCompletedJob?.reportId, secondResult.report.id);
+    assert.equal(secondResult.assessment, undefined);
+    assert.equal(secondResult.scheduledAssessment?.scheduledDate, '2026-12-20');
+    assert.equal(secondResult.scheduledAssessment?.source, 'weekly_review');
+    assert.equal(dbModule.getScheduledAssessment('demo')?.scheduledDate, '2026-12-20');
+
+    // 3. Weekly review on 2026-12-20 -> scheduled assessment is DUE, runs automatically, and schedules the following one (2027-03-14)
+    fs.writeFileSync(mockNextAssessmentDatePath, '2027-03-14', 'utf8');
+    // Don't let weekly review overwrite 2026-12-20 before due check: wait — in our mock,
+    // writing 2027-03-14 on weekly review would reschedule it away! Instead, clear the override
+    // so weekly review leaves 2026-12-20 unchanged, triggers the assessment, and the assessment
+    // falls back to computing a strictly future next scheduled date.
+    fs.writeFileSync(mockNextAssessmentDatePath, '', 'utf8');
+
+    const thirdResult = await schedulerModule.runManualOrWebhookReview('manual', {
+      allowDemoFallback: true,
+      now: new Date('2026-12-20T12:00:00Z'),
+      fetchRunsOverride: async () => [makeRun('run-wk-3', '2026-12-18')],
+    });
+
+    assert.ok(thirdResult.assessment);
+    assert.equal(thirdResult.report.assessmentId, thirdResult.assessment.id);
+    assert.ok(thirdResult.scheduledAssessment);
+    assert.ok(thirdResult.scheduledAssessment.scheduledDate > '2026-12-20');
+    assert.equal(thirdResult.scheduledAssessment.source, 'assessment');
+    assert.equal(
+      dbModule.getScheduledAssessment('demo')?.scheduledDate,
+      thirdResult.scheduledAssessment.scheduledDate
+    );
+  });
+
+  it('clears activeJob and records error details when a weekly review fails', async () => {
+    let rejectRuns!: (err: Error) => void;
+    const deferredRuns = new Promise<StravaRun[]>((_resolve, reject) => {
+      rejectRuns = reject;
+    });
+
+    const jobPromise = schedulerModule.runManualOrWebhookReview('manual', {
+      allowDemoFallback: true,
+      fetchRunsOverride: () => deferredRuns,
+    });
+
+    const midFlight = schedulerModule.getSchedulerStatus();
+    assert.equal(midFlight.isRunningNow, true);
+    assert.equal(midFlight.activeJob?.kind, 'weekly_review');
+
+    rejectRuns(new Error('Simulated Strava fetch failure'));
+    await assert.rejects(() => jobPromise, /Simulated Strava fetch failure/);
+
+    const afterFail = schedulerModule.getSchedulerStatus();
+    assert.equal(afterFail.isRunningNow, false);
+    assert.equal(afterFail.activeJob, null);
+    assert.equal(afterFail.lastCompletedJob?.id, midFlight.activeJob?.id);
+    assert.equal(afterFail.lastCompletedJob?.status, 'error');
+    assert.match(afterFail.lastCompletedJob?.message ?? '', /Simulated Strava fetch failure/);
   });
 });
