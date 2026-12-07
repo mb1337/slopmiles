@@ -1,6 +1,9 @@
 import cron, { type ScheduledTask } from 'node-cron';
 import type {
+  AssessmentRecord,
+  AssessmentTriggerType,
   DataSourceMode,
+  RaceEvent,
   ScheduleConfig,
   SchedulerStatus,
   StravaRun,
@@ -16,8 +19,10 @@ import {
 import {
   amendWeeklyReviewReport,
   detectPreviousWeekDataChanges,
+  runAssessmentJob,
   runWeeklyReviewJob,
   type AmendReviewResult,
+  type WeeklyReviewJobResult,
 } from './reviewEngine.js';
 
 let activeTask: ScheduledTask | null = null;
@@ -166,15 +171,47 @@ export function getSchedulerStatus(): SchedulerStatus {
 export async function runManualOrWebhookReview(
   triggerType: 'manual' | 'webhook',
   opts?: { allowDemoFallback?: boolean; lookbackDaysOverride?: number }
-) {
+): Promise<WeeklyReviewJobResult> {
   if (isRunningNow) {
-    throw new Error('A weekly review is already in progress. Please wait a moment.');
+    throw new Error('A review or assessment is already in progress. Please wait a moment.');
   }
   isRunningNow = true;
   const p = runWeeklyReviewJob({
     triggerType,
     allowDemoFallback: opts?.allowDemoFallback ?? true,
     lookbackDaysOverride: opts?.lookbackDaysOverride,
+  });
+  activeReviewPromise = p;
+  try {
+    return await p;
+  } finally {
+    isRunningNow = false;
+    activeReviewPromise = null;
+    drainPendingAutoAmend();
+  }
+}
+
+export async function runManualOrCoachAssessment(opts?: {
+  triggerType?: AssessmentTriggerType;
+  reason?: string;
+  race?: RaceEvent;
+  lookbackDaysOverride?: number;
+  allowDemoFallback?: boolean;
+  now?: Date;
+  fetchRunsOverride?: NonNullable<Parameters<typeof runAssessmentJob>[0]>['fetchRunsOverride'];
+}): Promise<AssessmentRecord> {
+  if (isRunningNow) {
+    throw new Error('A review or assessment is already in progress. Please wait a moment.');
+  }
+  isRunningNow = true;
+  const p = runAssessmentJob({
+    triggerType: opts?.triggerType ?? 'manual',
+    reason: opts?.reason,
+    race: opts?.race,
+    lookbackDaysOverride: opts?.lookbackDaysOverride,
+    allowDemoFallback: opts?.allowDemoFallback ?? true,
+    now: opts?.now,
+    fetchRunsOverride: opts?.fetchRunsOverride,
   });
   activeReviewPromise = p;
   try {
@@ -224,7 +261,7 @@ export function maybeTriggerAutoAmendmentForPreviousWeek(options?: {
 }): { triggered: boolean; queued?: boolean; reportId?: string; reason?: string } {
   const dataSource = options?.dataSource ?? getDataSource();
   const latestReport = listWeeklyReports(1, dataSource)[0] ?? null;
-  if (!latestReport) {
+  if (!latestReport || !latestReport.analysis.reviewMarkdown?.trim()) {
     return { triggered: false };
   }
 

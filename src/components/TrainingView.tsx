@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import type {
   AppSettings,
+  AssessmentRecord,
   LiveRunsSyncState,
   PlannedWorkout,
   RaceEvent,
@@ -51,6 +52,7 @@ import { WeekSelector } from './WeekSelector';
 
 interface TrainingViewProps {
   reports: WeeklyReportRecord[];
+  assessments: AssessmentRecord[];
   persistedRuns: StravaRun[];
   settings: AppSettings;
   races: RaceEvent[];
@@ -60,6 +62,7 @@ interface TrainingViewProps {
   focusReviewSignal?: number;
   onBackfillRuns: (days?: number) => Promise<void>;
   onOpenRaces: () => void;
+  onOpenAssessment: (assessmentId: string) => void;
   onGenerateReview: () => void;
   onDeleteReport: (id: string) => void;
   onToggleWorkout: (reportId: string, workoutId: string, completed: boolean) => void;
@@ -77,6 +80,7 @@ function getDayPrimaryTitle(day: TrainingDay): string {
 
 export function TrainingView({
   reports,
+  assessments,
   persistedRuns,
   settings,
   races,
@@ -86,6 +90,7 @@ export function TrainingView({
   focusReviewSignal = 0,
   onBackfillRuns,
   onOpenRaces,
+  onOpenAssessment,
   onGenerateReview,
   onDeleteReport,
   onToggleWorkout,
@@ -280,6 +285,10 @@ export function TrainingView({
       ) ?? null
     );
   }, [planReport, selectedWeek, weeks]);
+  const originAssessment = useMemo(() => {
+    if (!planReport?.assessmentId || originReviewWeek) return null;
+    return assessments.find((a) => a.id === planReport.assessmentId) ?? null;
+  }, [planReport, originReviewWeek, assessments]);
   const weekDays = selectedWeek?.days ?? [];
   const plannedDays = useMemo(
     () => weekDays.filter((d) => d.workout !== null),
@@ -362,7 +371,7 @@ export function TrainingView({
           No training history yet
         </h1>
         <p className="mx-auto mt-2 max-w-sm text-sm text-stone-500 dark:text-stone-400">
-          Pull your recent runs to build your first 7-day plan and start tracking weekly history.
+          Pull your recent runs for an Initial Assessment and build your first training plan.
         </p>
         <div className="mt-6 flex flex-wrap items-center justify-center gap-2.5">
           <button
@@ -372,7 +381,7 @@ export function TrainingView({
             className="slop-btn bg-slop-accent inline-flex items-center gap-2 rounded-2xl px-5 py-3 text-sm font-bold text-white shadow-sm disabled:opacity-60"
           >
             <RefreshCw className={`h-4 w-4 ${isGenerating ? 'animate-spin' : ''}`} />
-            {isGenerating ? 'Generating...' : 'Run Weekly Review'}
+            {isGenerating ? 'Generating...' : 'Run Initial Assessment & First Plan'}
           </button>
           {settings.dataSource === 'strava_api' && settings.stravaConnected && (
             <button
@@ -573,6 +582,18 @@ export function TrainingView({
                   >
                     <ArrowLeft className="h-3 w-3" />
                     Prior review
+                  </button>
+                )}
+                {originAssessment && (
+                  <button
+                    type="button"
+                    onClick={() => onOpenAssessment(originAssessment.id)}
+                    className="inline-flex items-center gap-1 rounded-full bg-slop-soft-tint px-2.5 py-1 text-[11px] font-bold text-slop-accent transition hover:bg-slop-accent hover:text-white"
+                  >
+                    <Sparkles className="h-3 w-3" />
+                    {originAssessment.triggerType === 'initial'
+                      ? 'Initial Assessment'
+                      : 'View Assessment'}
                   </button>
                 )}
               </>
@@ -1015,10 +1036,12 @@ export function TrainingView({
         selectedWeek={selectedWeek}
         weeks={weeks}
         reports={sourceReports}
+        assessments={assessments}
         settings={settings}
         isGenerating={isGenerating}
         onGenerateReview={onGenerateReview}
         onDeleteReport={onDeleteReport}
+        onOpenAssessment={onOpenAssessment}
         onSelectWeek={(weekId) => {
           selectWeek(weekId);
           window.scrollTo({ top: 0, behavior: 'smooth' });

@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import type {
+  AssessmentRecord,
   AthleteProfile,
   CoachChatActions,
   CoachChatMessage,
@@ -12,6 +13,7 @@ import type {
   GeneratorMode,
   LiveRunsSyncState,
   PlannedWorkout,
+  ProposedAssessmentRequest,
   ProposedNoteRemoval,
   ProposedRaceAddition,
   ProposedRaceRemoval,
@@ -55,6 +57,7 @@ import {
   getRunCorrectionByRunId,
   getScheduleConfig,
   getWeeklyReportById,
+  listAssessments,
   listCoachChatMessages,
   listCoachChatSessions,
   listCoachMemories,
@@ -88,6 +91,7 @@ import {
 import {
   maybeTriggerAutoAmendmentForPreviousWeek,
   runChatReviewAmendment,
+  runManualOrCoachAssessment,
 } from './scheduler.js';
 import { getLocalDateIso } from './weeklyCoach.js';
 
@@ -135,6 +139,11 @@ function formatChatMessageLine(m: CoachChatMessage, athleteName: string): string
       }
       if (p.reviewAmendment) {
         pItems.push(`amend review (${p.reviewAmendment.reason})`);
+      }
+      if (p.assessmentRequest) {
+        pItems.push(
+          `run ${Math.max(1, Math.round(p.assessmentRequest.lookbackDays / 7))}w assessment (${p.assessmentRequest.reason})`
+        );
       }
       if (pItems.length > 0) {
         tags.push(`[Proposal (${p.status}): ${pItems.join(' | ')}]`);
@@ -293,7 +302,7 @@ function buildCoachChatPrompt(params: {
 
   sections.push(
     `## Action Rules
-- Use \`node tools/runs.mjs\` or \`node tools/reports.mjs\`, or read \`notes.json\`, \`races.json\`, \`context/history.md\`, \`plan/review.md\`, \`plan/workouts/<date>.md\`, only when needed to answer accurately.
+- Use \`node tools/runs.mjs\`, \`node tools/reports.mjs\`, or \`node tools/assessments.mjs\`, or read \`notes.json\`, \`races.json\`, \`context/history.md\`, \`plan/review.md\`, \`plan/workouts/<date>.md\`, only when needed to answer accurately.
 - Edit \`notes.json\` for durable Field Notes (additions/updates are saved automatically; removals are staged for approval — always preserve existing \`id\` fields).
 - Edit \`plan/schedule.json\`, \`plan/workouts/<date>.md\`, or \`races.json\` only when proposing plan or race changes (staged for the athlete to Apply or Discard). Never edit \`readOnly: true\` days. Always keep existing races and their \`id\`s in \`races.json\`.
 - Edit \`run_corrections.json\` ONLY when the athlete explicitly asks to correct a synced workout (e.g., forgot to start watch, inaccurate treadmill distance, bad HR reading) or revert a correction (staged for Apply or Discard; original synced data is always preserved). Look up the exact \`runId\` via \`node tools/runs.mjs\` first and keep all existing entries unless updating/reverting one.${
@@ -301,6 +310,7 @@ function buildCoachChatPrompt(params: {
         ? `\n- Edit \`amend_review.json\` (\`{ "amend": true, "reason": "<concise summary>" }\`) ONLY when the athlete asks to amend/refresh/re-evaluate the active review (${report.weekStartDate}–${report.weekEndDate}) with newly logged runs or updated coaching data (staged for Apply or Discard). Do not use this for simple single-day workout tweaks.`
         : ''
     }
+- Edit \`trigger_assessment.json\` (\`{ "trigger": true, "lookbackWeeks": 12, "triggerType": "coach" | "post_race" | "end_of_cycle", "reason": "<concise focus>" }\`) when the athlete asks for a multi-week assessment (e.g., 12-week review, post-race debrief, or end-of-cycle review) or when you recommend one (staged for Apply or Discard).
 - If you edited any file, run \`node tools/validate.mjs\` before replying.
 - Respond directly in plain text matching the athlete's Coaching Style & Philosophy and preferred units (${units}), briefly summarizing any proposed changes or saved notes.`
   );
@@ -345,6 +355,25 @@ function buildFallbackCoachReply(params: {
       weekEndDate: params.activeReport.weekEndDate,
       planStartDate: params.activeReport.planStartDate,
       planEndDate: params.activeReport.planEndDate,
+      reason: params.userMessage.trim().slice(0, 160),
+    };
+  }
+
+  const mentionsAssessment =
+    /\b(run|do|generate|create|give me|trigger)\b.*\bassessment\b|\b(\d+[- ]?week|multi[- ]?week|post[- ]?race|end[- ]?of[- ]?cycle)\s+assessment\b/.test(
+      lower
+    );
+  if (mentionsAssessment) {
+    const weeksMatch = lower.match(/\b(\d{1,2})\s*[- ]?(?:weeks?|wks?|w)\b/);
+    const weeks = weeksMatch ? Math.max(2, Math.min(52, Number(weeksMatch[1]))) : 12;
+    const triggerType: ProposedAssessmentRequest['triggerType'] = /post[- ]?race/.test(lower)
+      ? 'post_race'
+      : /cycle/.test(lower)
+        ? 'end_of_cycle'
+        : 'coach';
+    changes.assessmentRequest = {
+      lookbackDays: weeks * 7,
+      triggerType,
       reason: params.userMessage.trim().slice(0, 160),
     };
   }
@@ -588,6 +617,12 @@ function buildFallbackCoachReply(params: {
       `Preview coach response: I staged amending your active review (${changes.reviewAmendment.weekStartDate}–${changes.reviewAmendment.weekEndDate}) with any new runs and updated coaching data — click Apply below to run the amendment.`
     );
   }
+  if (changes.assessmentRequest) {
+    const wks = Math.max(1, Math.round(changes.assessmentRequest.lookbackDays / 7));
+    parts.push(
+      `Preview coach response: I staged a ${wks}-week training assessment — click Apply below to generate it in your Assessments tab.`
+    );
+  }
   if (parts.length === 0) {
     parts.push(
       `Preview coach response: Configure Antigravity CLI (agy) in Settings for full live AI coaching conversations.`
@@ -694,6 +729,7 @@ export async function runCoachChatTurn(options: {
     syncMatchedRunsToReports({ timezone: schedule.timezone });
   }
   const allReports = listWeeklyReports(8);
+  const recentAssessments = listAssessments(8);
 
   const activeReport =
     (options.reportId ? getWeeklyReportById(options.reportId) : null) ?? allReports[0] ?? null;
@@ -753,6 +789,7 @@ export async function runCoachChatTurn(options: {
       athlete,
       activeReport,
       allReports,
+      assessments: recentAssessments,
       liveRuns,
       races,
       memories: existingMemories,
@@ -834,7 +871,8 @@ export async function runCoachChatTurn(options: {
     changes.notesRemoved.length > 0 ||
     changes.runCorrections.length > 0 ||
     changes.runCorrectionsRemoved.length > 0 ||
-    Boolean(changes.reviewAmendment);
+    Boolean(changes.reviewAmendment) ||
+    Boolean(changes.assessmentRequest);
 
   const proposal: CoachChatProposal | undefined = hasProposal
     ? {
@@ -849,6 +887,7 @@ export async function runCoachChatTurn(options: {
         runCorrectionsRemoved:
           changes.runCorrectionsRemoved.length > 0 ? changes.runCorrectionsRemoved : undefined,
         reviewAmendment: changes.reviewAmendment,
+        assessmentRequest: changes.assessmentRequest,
       }
     : undefined;
 
@@ -916,6 +955,7 @@ export async function applyCoachChatProposal(
 ): Promise<{
   message: CoachChatMessage;
   updatedReport: WeeklyReportRecord | null;
+  createdAssessment?: AssessmentRecord | null;
   races: RaceEvent[];
   memories: CoachMemory[];
   liveSync: LiveRunsSyncState | null;
@@ -1117,7 +1157,8 @@ export async function applyCoachChatProposal(
     (proposal.notesRemoved?.length ?? 0) +
     (proposal.runCorrections?.length ?? 0) +
     (proposal.runCorrectionsRemoved?.length ?? 0) +
-    (proposal.reviewAmendment ? 1 : 0);
+    (proposal.reviewAmendment ? 1 : 0) +
+    (proposal.assessmentRequest ? 1 : 0);
 
   if (totalPlannedMutations === 0) {
     throw new Error(
@@ -1325,6 +1366,27 @@ export async function applyCoachChatProposal(
     autoAmendmentStarted = autoAmend.triggered;
   }
 
+  // 8. Apply staged multi-week assessment trigger if requested
+  let createdAssessment: AssessmentRecord | null = null;
+  let assessmentCreated: ProposedAssessmentRequest | undefined;
+  if (proposal.assessmentRequest) {
+    createdAssessment = await runManualOrCoachAssessment({
+      triggerType: proposal.assessmentRequest.triggerType,
+      reason: proposal.assessmentRequest.reason,
+      lookbackDaysOverride: proposal.assessmentRequest.lookbackDays,
+      allowDemoFallback: options?.allowDemoFallback ?? true,
+      now: options?.now,
+      fetchRunsOverride: options?.fetchRunsOverride,
+    });
+    assessmentCreated = {
+      ...proposal.assessmentRequest,
+      assessmentId: createdAssessment.id,
+      createdAt: createdAssessment.createdAt,
+      windowStartDate: createdAssessment.windowStartDate,
+      windowEndDate: createdAssessment.windowEndDate,
+    };
+  }
+
   const nextActions: CoachChatActions = {
     ...existingMsg.actions,
     planUpdated:
@@ -1343,9 +1405,11 @@ export async function applyCoachChatProposal(
     runCorrectionsRemoved:
       runCorrectionsRemoved.length > 0 ? runCorrectionsRemoved : undefined,
     reviewAmended,
+    assessmentCreated,
     proposal: {
       ...proposal,
       ...(reviewAmended ? { reviewAmendment: reviewAmended } : {}),
+      ...(assessmentCreated ? { assessmentRequest: assessmentCreated } : {}),
       status: 'applied',
       decidedAt: new Date().toISOString(),
     },
@@ -1379,6 +1443,7 @@ export async function applyCoachChatProposal(
   return {
     message: updatedMsg,
     updatedReport,
+    ...(createdAssessment ? { createdAssessment } : {}),
     races: listRaces(),
     memories: listCoachMemories(),
     liveSync,

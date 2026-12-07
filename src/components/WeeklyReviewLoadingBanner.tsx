@@ -9,9 +9,13 @@ import { getThemePalette, useResolvedThemeMode } from '../lib/themes';
 
 interface WeeklyReviewLoadingBannerProps {
   settings: AppSettings | null;
+  mode?: 'weekly_review' | 'initial_assessment' | 'assessment';
 }
 
-export function WeeklyReviewLoadingBanner({ settings }: WeeklyReviewLoadingBannerProps) {
+export function WeeklyReviewLoadingBanner({
+  settings,
+  mode = 'weekly_review',
+}: WeeklyReviewLoadingBannerProps) {
   const { message, tick } = useRotatingLoadingMessage(
     WEEKLY_REVIEW_LOADING_MESSAGES,
     true,
@@ -30,6 +34,12 @@ export function WeeklyReviewLoadingBanner({ settings }: WeeklyReviewLoadingBanne
   const resolvedMode = useResolvedThemeMode();
   const palette = getThemePalette(settings?.themeColor, resolvedMode);
   const activeModel = settings?.agyModel ?? null;
+  const headingLabel =
+    mode === 'assessment'
+      ? 'Building your multi-week assessment'
+      : mode === 'initial_assessment'
+        ? 'Building your initial assessment & first plan'
+        : 'Building your weekly review';
 
   return (
     <div
@@ -53,7 +63,7 @@ export function WeeklyReviewLoadingBanner({ settings }: WeeklyReviewLoadingBanne
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
             <span className="inline-flex items-center gap-1.5 font-display text-sm font-bold text-slop-ink sm:text-base">
               <RefreshCw className="h-3.5 w-3.5 shrink-0 animate-spin text-slop-accent" />
-              Building your weekly review
+              {headingLabel}
             </span>
 
             {activeModel && (

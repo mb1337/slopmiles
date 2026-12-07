@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { LogOut, Moon, RefreshCw, Sun, X } from 'lucide-react';
 import type {
   AppSettings,
+  AssessmentRecord,
   LiveRunsSyncState,
   RaceEvent,
   ScheduleConfig,
@@ -16,16 +17,17 @@ import { api, AuthRequiredError, setOnAuthRequired } from './lib/api';
 import {
   formatShortDate,
   formatTimeAgo,
-  getReportSpanDays,
   getTodayIsoInTimezone,
 } from './lib/format';
 import { applyTheme, applyThemeMode, getThemePalette, useResolvedThemeMode } from './lib/themes';
 import {
+  AssessmentsIcon,
   CoachWhistleIcon,
   RacePennantIcon,
   SettingsDialIcon,
   TrackHomeIcon,
 } from './components/NavIcons';
+import { AssessmentsView } from './components/AssessmentsView';
 import { CoachChatView } from './components/CoachChatView';
 import { LoginView } from './components/LoginView';
 import { RacesView } from './components/RacesView';
@@ -33,7 +35,7 @@ import { SettingsView, type SettingsTab } from './components/SettingsView';
 import { TrainingView } from './components/TrainingView';
 import { WeeklyReviewLoadingBanner } from './components/WeeklyReviewLoadingBanner';
 
-type TabKey = 'training' | 'coach' | 'races' | 'settings';
+type TabKey = 'training' | 'assessments' | 'coach' | 'races' | 'settings';
 
 interface AppRoute {
   tab: TabKey;
@@ -52,6 +54,9 @@ function parseRouteFromPathname(pathname: string): AppRoute {
   if (first === 'reviews') {
     return { tab: 'training', settingsTab: 'general', focusReview: true };
   }
+  if (first === 'assessments' || first === 'assessment') {
+    return { tab: 'assessments', settingsTab: 'general' };
+  }
   if (first === 'chat' || first === 'coach') return { tab: 'coach', settingsTab: 'general' };
   if (first === 'races') return { tab: 'races', settingsTab: 'general' };
   if (first === 'settings') {
@@ -69,6 +74,8 @@ function parseRouteFromPathname(pathname: string): AppRoute {
 
 function routeToPathname(route: AppRoute): string {
   switch (route.tab) {
+    case 'assessments':
+      return '/assessments';
     case 'coach':
       return '/chat';
     case 'races':
@@ -113,6 +120,7 @@ const NAV_ITEMS: ReadonlyArray<{
   renderIcon: (active: boolean) => React.ReactNode;
 }> = [
   { id: 'training', label: 'Training', renderIcon: (a) => <TrackHomeIcon active={a} /> },
+  { id: 'assessments', label: 'Assessments', renderIcon: (a) => <AssessmentsIcon active={a} /> },
   { id: 'coach', label: 'Chat', renderIcon: (a) => <CoachWhistleIcon active={a} /> },
   { id: 'races', label: 'Races', renderIcon: (a) => <RacePennantIcon active={a} /> },
   { id: 'settings', label: 'Settings', renderIcon: (a) => <SettingsDialIcon active={a} /> },
@@ -134,6 +142,8 @@ export default function App() {
   const [authError, setAuthError] = useState<string | null>(null);
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [reports, setReports] = useState<WeeklyReportRecord[]>([]);
+  const [assessments, setAssessments] = useState<AssessmentRecord[]>([]);
+  const [selectedAssessmentId, setSelectedAssessmentId] = useState<string | null>(null);
   const [persistedRuns, setPersistedRuns] = useState<StravaRun[]>([]);
   const [races, setRaces] = useState<RaceEvent[]>([]);
   const [scheduler, setScheduler] = useState<SchedulerStatus | null>(null);
@@ -143,6 +153,7 @@ export default function App() {
   const [syncError, setSyncError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [isGenerating, setIsGenerating] = useState(false);
+  const [isGeneratingAssessment, setIsGeneratingAssessment] = useState(false);
   const [isAutoAmending, setIsAutoAmending] = useState(false);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
   const [infoBanner, setInfoBanner] = useState<string | null>(null);
@@ -195,9 +206,10 @@ export default function App() {
   const loadAll = useCallback(async () => {
     setLoading(true);
     try {
-      const [s, r, sched, racesRes, runsRes] = await Promise.all([
+      const [s, r, a, sched, racesRes, runsRes] = await Promise.all([
         api.getSettings(),
         api.getReports(),
+        api.getAssessments(),
         api.getSchedulerStatus(),
         api.getRaces(),
         api.getRuns(),
@@ -205,6 +217,7 @@ export default function App() {
       setSettings(s);
       applyTheme(s.themeColor, s.themeMode);
       setReports(r.reports);
+      setAssessments(a.assessments);
       setScheduler(sched);
       setRaces(racesRes.races);
       setPersistedRuns(runsRes.runs);
@@ -219,6 +232,8 @@ export default function App() {
   const clearAuthenticatedState = useCallback(() => {
     setSettings(null);
     setReports([]);
+    setAssessments([]);
+    setSelectedAssessmentId(null);
     setPersistedRuns([]);
     setRaces([]);
     setScheduler(null);
@@ -421,6 +436,16 @@ export default function App() {
     [navigate]
   );
 
+  const openAssessment = useCallback(
+    (assessmentId?: string) => {
+      if (assessmentId) {
+        setSelectedAssessmentId(assessmentId);
+      }
+      navigate({ tab: 'assessments', settingsTab: 'general' }, { scrollToTop: true });
+    },
+    [navigate]
+  );
+
   const handleGenerateReview = async () => {
     setErrorBanner(null);
     setInfoBanner(null);
@@ -431,22 +456,92 @@ export default function App() {
     try {
       const res = await api.generateReview({ allowDemoFallback: true });
       setReports((prev) => [res.report, ...prev.filter((r) => r.id !== res.report.id)]);
+      if (res.assessment) {
+        setAssessments((prev) => [
+          res.assessment!,
+          ...prev.filter((a) => a.id !== res.assessment!.id),
+        ]);
+        setSelectedAssessmentId(res.assessment.id);
+      }
       setScheduler(res.scheduler);
       void refreshPersistedRuns();
       void syncLiveRuns(false);
       navigate({ tab: 'training', settingsTab: 'general' });
-      const spanDays = getReportSpanDays(res.report.weekStartDate, res.report.weekEndDate);
-      const isBaseline = settings && spanDays > (settings.schedule.lookbackDays ?? 7);
-      const planLabel = isBaseline ? `Initial ${spanDays}-day baseline plan` : 'New weekly plan';
-      setInfoBanner(
-        res.report.generatorMode !== 'demo_fallback'
-          ? `${planLabel} generated by ${res.report.modelUsed}.`
-          : 'Generated preview plan (check Settings to verify Antigravity CLI).'
-      );
+
+      if (res.report.generatorMode === 'demo_fallback') {
+        setInfoBanner(
+          res.assessment?.triggerType === 'initial'
+            ? 'Generated preview Initial Assessment & first plan (check Settings to verify Antigravity CLI).'
+            : 'Generated preview plan (check Settings to verify Antigravity CLI).'
+        );
+      } else if (res.assessment?.triggerType === 'initial') {
+        const planDays = res.report.analysis.plan.length;
+        const planDesc = planDays < 7 ? `${planDays}-day partial first plan` : 'first weekly plan';
+        setInfoBanner(
+          `Initial Assessment & ${planDesc} generated by ${res.report.modelUsed}. View your full assessment in the Assessments tab.`
+        );
+      } else if (res.assessment) {
+        const kindLabel =
+          res.assessment.triggerType === 'post_race'
+            ? 'Post-Race Assessment'
+            : res.assessment.triggerType === 'end_of_cycle'
+              ? 'End-of-Cycle Assessment'
+              : 'Multi-Week Assessment';
+        setInfoBanner(
+          `Weekly plan & ${kindLabel} generated by ${res.report.modelUsed}.`
+        );
+      } else {
+        setInfoBanner(`New weekly plan generated by ${res.report.modelUsed}.`);
+      }
     } catch (err) {
       setErrorBanner(err instanceof Error ? err.message : String(err));
     } finally {
       setIsGenerating(false);
+    }
+  };
+
+  const handleGenerateAssessment = async (opts: { lookbackDays: number; reason?: string }) => {
+    setErrorBanner(null);
+    setInfoBanner(null);
+    setIsGeneratingAssessment(true);
+    if (window.scrollY > 120) {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+    try {
+      const res = await api.generateAssessment({
+        allowDemoFallback: true,
+        lookbackDays: opts.lookbackDays,
+        reason: opts.reason,
+      });
+      setAssessments((prev) => [res.assessment, ...prev.filter((a) => a.id !== res.assessment.id)]);
+      setSelectedAssessmentId(res.assessment.id);
+      setScheduler(res.scheduler);
+      void refreshPersistedRuns();
+      const wks = Math.max(1, Math.round(res.assessment.lookbackDays / 7));
+      setInfoBanner(
+        res.assessment.generatorMode !== 'demo_fallback'
+          ? `${wks}-week assessment generated by ${res.assessment.modelUsed}.`
+          : `Generated preview ${wks}-week assessment (check Settings to verify Antigravity CLI).`
+      );
+    } catch (err) {
+      setErrorBanner(err instanceof Error ? err.message : String(err));
+    } finally {
+      setIsGeneratingAssessment(false);
+    }
+  };
+
+  const handleDeleteAssessment = async (id: string) => {
+    try {
+      await api.deleteAssessment(id);
+      setAssessments((prev) => prev.filter((a) => a.id !== id));
+      setReports((prev) =>
+        prev.map((r) => (r.assessmentId === id ? { ...r, assessmentId: undefined } : r))
+      );
+      if (selectedAssessmentId === id) {
+        setSelectedAssessmentId(null);
+      }
+    } catch (err) {
+      setErrorBanner(err instanceof Error ? err.message : String(err));
     }
   };
 
@@ -739,7 +834,7 @@ export default function App() {
         >
           <div className={isCoachFullScreen ? 'flex min-h-0 flex-1 flex-col overflow-hidden' : 'mx-auto w-full max-w-[1440px]'}>
           {/* Global Banners */}
-          {(errorBanner || infoBanner || isGenerating) && (
+          {(errorBanner || infoBanner || isGenerating || isGeneratingAssessment) && (
             <div className={isCoachFullScreen ? 'shrink-0 space-y-2 border-b border-black/[0.06] bg-slop-canvas px-4 py-2.5 dark:border-white/[0.08] sm:px-6' : 'mb-5 space-y-3'}>
               {errorBanner && (
                 <div className="slop-surface flex items-center justify-between gap-3 rounded-2xl bg-rose-50 px-4 py-3 text-xs font-semibold text-rose-950 dark:bg-rose-950/60 dark:text-rose-200 sm:text-sm">
@@ -769,7 +864,18 @@ export default function App() {
                 </div>
               )}
 
-              {isGenerating && <WeeklyReviewLoadingBanner settings={settings} />}
+              {(isGenerating || isGeneratingAssessment) && (
+                <WeeklyReviewLoadingBanner
+                  settings={settings}
+                  mode={
+                    isGeneratingAssessment
+                      ? 'assessment'
+                      : reports.filter((r) => r.dataSource === settings?.dataSource).length === 0
+                        ? 'initial_assessment'
+                        : 'weekly_review'
+                  }
+                />
+              )}
             </div>
           )}
 
@@ -783,20 +889,37 @@ export default function App() {
               {tab === 'training' && (
                 <TrainingView
                   reports={reports}
+                  assessments={assessments}
                   persistedRuns={persistedRuns}
                   settings={settings}
                   races={races}
                   liveSync={liveSync}
                   isBackfillingRuns={isBackfillingRuns}
-                  isGenerating={isGenerating}
+                  isGenerating={isGenerating || isGeneratingAssessment}
                   focusReviewSignal={focusReviewSignal}
                   onBackfillRuns={handleBackfillRuns}
                   onOpenRaces={() => switchTab('races')}
+                  onOpenAssessment={openAssessment}
                   onGenerateReview={handleGenerateReview}
                   onDeleteReport={handleDeleteReport}
                   onToggleWorkout={handleToggleWorkout}
                   onToggleStrength={handleToggleStrength}
                   onRevertRunCorrection={handleRevertRunCorrection}
+                />
+              )}
+
+              {tab === 'assessments' && (
+                <AssessmentsView
+                  assessments={assessments}
+                  hasReports={reports.some((r) => r.dataSource === settings.dataSource)}
+                  settings={settings}
+                  selectedAssessmentId={selectedAssessmentId}
+                  isGeneratingAssessment={isGeneratingAssessment}
+                  isGeneratingReview={isGenerating}
+                  onSelectAssessmentId={setSelectedAssessmentId}
+                  onGenerateAssessment={handleGenerateAssessment}
+                  onRunInitialAssessmentAndPlan={handleGenerateReview}
+                  onDeleteAssessment={handleDeleteAssessment}
                 />
               )}
 
@@ -807,7 +930,7 @@ export default function App() {
                   }
                   races={races}
                   settings={settings}
-                  isGenerating={isGenerating}
+                  isGenerating={isGenerating || isGeneratingAssessment}
                   onSettingsUpdated={(next) => {
                     const sourceChanged = settings.dataSource !== next.dataSource;
                     setSettings(next);
@@ -820,6 +943,13 @@ export default function App() {
                     setReports((prev) =>
                       prev.map((r) => (r.id === updated.id ? updated : r))
                     );
+                  }}
+                  onAssessmentCreated={(created) => {
+                    setAssessments((prev) => [
+                      created,
+                      ...prev.filter((a) => a.id !== created.id),
+                    ]);
+                    setSelectedAssessmentId(created.id);
                   }}
                   onRacesUpdated={(next) => setRaces(next)}
                   onLiveSyncUpdated={(next) => {
@@ -838,6 +968,7 @@ export default function App() {
                     navigate({ tab: 'training', settingsTab: 'general' });
                     setFocusReviewSignal((n) => n + 1);
                   }}
+                  onOpenAssessment={openAssessment}
                   onOpenRaces={() => switchTab('races')}
                   onGenerateReview={handleGenerateReview}
                 />
@@ -851,7 +982,7 @@ export default function App() {
                 <SettingsView
                   settings={settings}
                   scheduler={scheduler}
-                  isGenerating={isGenerating}
+                  isGenerating={isGenerating || isGeneratingAssessment}
                   isBackfillingRuns={isBackfillingRuns}
                   authRequired={authRequired}
                   activeTab={settingsTab}
@@ -880,7 +1011,7 @@ export default function App() {
           aria-label="Mobile navigation"
           className="fixed inset-x-0 bottom-0 z-30 border-t border-black/[0.08] bg-slop-surface px-1.5 pb-[env(safe-area-inset-bottom)] after:pointer-events-none after:absolute after:inset-x-0 after:top-full after:h-24 after:bg-slop-surface dark:border-white/[0.08] lg:hidden"
         >
-          <div className="grid h-[58px] grid-cols-4 items-center">
+          <div className="grid h-[58px] grid-cols-5 items-center">
             {NAV_ITEMS.map((item) => {
               const active = tab === item.id;
               return (
@@ -889,12 +1020,14 @@ export default function App() {
                   type="button"
                   onClick={() => switchTab(item.id)}
                   aria-current={active ? 'page' : undefined}
-                  className={`flex flex-col items-center justify-center gap-0.5 rounded-2xl py-1 transition ${
+                  className={`flex min-w-0 flex-col items-center justify-center gap-0.5 rounded-2xl px-0.5 py-1 transition ${
                     active ? 'bg-slop-soft-tint text-slop-accent' : 'text-stone-500 dark:text-stone-400'
                   }`}
                 >
                   {item.renderIcon(active)}
-                  <span className="text-[10px] font-bold leading-none">{item.label}</span>
+                  <span className="max-w-full truncate text-[10px] font-bold leading-none">
+                    {item.label}
+                  </span>
                 </button>
               );
             })}

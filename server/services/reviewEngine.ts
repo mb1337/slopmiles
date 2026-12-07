@@ -1,7 +1,12 @@
 import crypto from 'node:crypto';
 import type {
+  AssessmentRecord,
+  AssessmentTriggerType,
+  AthleteProfile,
   DataSourceMode,
   LiveRunsSyncState,
+  PlannedWorkout,
+  RaceEvent,
   RunCorrection,
   ScheduleConfig,
   StravaRun,
@@ -12,6 +17,12 @@ import {
   runCorrectionOverridesEqual,
   stripRunCorrection,
 } from '../../shared/runCorrections.js';
+import {
+  addDaysIso,
+  diffDaysIso,
+  getFirstPlanDates,
+  mergeRunsById,
+} from '../../shared/trainingWeeks.js';
 import { matchSyncedRunsToPlan } from '../../shared/workoutUtils.js';
 import {
   appendSchedulerLog,
@@ -21,20 +32,23 @@ import {
   getLiveRunsCache,
   getScheduleConfig,
   getWeeklyReportById,
+  listAssessments,
   listCoachMemories,
   listRaces,
   listRunCorrections,
   listSyncedRuns,
   listWeeklyReports,
   reconcileSyncedRunsInWindow,
+  saveAssessment,
   saveLiveRunsCache,
   saveWeeklyReport,
 } from '../db.js';
 import { checkWorkspaceCoachAvailability } from './aiProvider.js';
-import type { ReviewAmendmentContext } from './coachWorkspace.js';
+import type { CoachAssessmentTrigger, ReviewAmendmentContext } from './coachWorkspace.js';
 import { getDemoRuns } from './demoData.js';
 import { fetchStravaRunsViaApi } from './strava.js';
 import {
+  generateMultiWeekAssessment,
   generateWeeklyCoachingReview,
   getAlignedPlanWeekDates,
   getLocalDateIso,
@@ -47,9 +61,151 @@ export async function fetchRunsForSource(
   lookbackDays: number
 ): Promise<StravaRun[]> {
   if (source === 'strava_api') {
-    return fetchStravaRunsViaApi(lookbackDays);
+    const detailsCount = lookbackDays > 14 ? 10 : 5;
+    return fetchStravaRunsViaApi(lookbackDays, detailsCount);
   }
   return getDemoRuns(lookbackDays);
+}
+
+const NON_MAJOR_RACE_RE = /\b(tune[- ]?up|b[- ]?race|c[- ]?race|training\s+run|workout\s+race)\b/i;
+const EXPLICIT_MAJOR_RACE_RE = /\b(a[- ]?race|goal\s+race|target\s+race|key\s+race|peak\s+race)\b/i;
+const MAJOR_DISTANCE_RE =
+  /\b(half\s*marathon|marathon|ultra|100\s*mi|50\s*mi|100k|50k|30k|25k|20k|15k|10\s*mi(?:le)?s?|13\.1|26\.2)\b/i;
+
+export function isMajorRace(race: RaceEvent, athlete?: AthleteProfile): boolean {
+  const notes = (race.notes ?? '').trim();
+  if (notes && NON_MAJOR_RACE_RE.test(notes)) return false;
+  if (notes && EXPLICIT_MAJOR_RACE_RE.test(notes)) return true;
+
+  const distText = `${race.distance ?? ''} ${race.name ?? ''}`;
+  if (MAJOR_DISTANCE_RE.test(distText)) return true;
+  if (race.goalTime?.trim()) return true;
+
+  const goalEvent = athlete?.goalEvent?.trim().toLowerCase();
+  if (goalEvent && goalEvent.length >= 3) {
+    const raceName = race.name.trim().toLowerCase();
+    const raceDist = race.distance.trim().toLowerCase();
+    if (
+      (raceName.length >= 3 && goalEvent.includes(raceName)) ||
+      (raceDist.length >= 2 && goalEvent.includes(raceDist))
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export interface AutomaticAssessmentDecision {
+  triggerType: 'post_race' | 'end_of_cycle' | 'coach';
+  lookbackDays: number;
+  reason: string;
+  race?: RaceEvent;
+}
+
+export function detectAutomaticAssessmentTrigger(params: {
+  coachTrigger?: CoachAssessmentTrigger;
+  races: RaceEvent[];
+  athlete: AthleteProfile;
+  reviewedWeekStart: string;
+  reviewedWeekEnd: string;
+  todayIso: string;
+  previousAssessments: AssessmentRecord[];
+  defaultLookbackDays: number;
+}): AutomaticAssessmentDecision | null {
+  const {
+    coachTrigger,
+    races,
+    athlete,
+    reviewedWeekStart,
+    reviewedWeekEnd,
+    todayIso,
+    previousAssessments,
+    defaultLookbackDays,
+  } = params;
+
+  const racesInReviewedWeek = races.filter(
+    (r) => r.date >= reviewedWeekStart && r.date <= reviewedWeekEnd && r.date <= todayIso
+  );
+
+  const alreadyAssessedRace = (race: RaceEvent) =>
+    previousAssessments.some(
+      (a) =>
+        a.raceId === race.id ||
+        (a.triggerType === 'post_race' && a.windowEndDate >= race.date)
+    );
+
+  // 1. Honor explicit coach decision from weekly review workspace
+  if (coachTrigger) {
+    if (coachTrigger.triggerType === 'post_race') {
+      const matchedRace =
+        (coachTrigger.raceId ? races.find((r) => r.id === coachTrigger.raceId) : undefined) ??
+        racesInReviewedWeek.find((r) => isMajorRace(r, athlete)) ??
+        racesInReviewedWeek[0];
+      if (matchedRace && alreadyAssessedRace(matchedRace)) {
+        return null;
+      }
+      return {
+        triggerType: 'post_race',
+        lookbackDays: coachTrigger.lookbackDays || defaultLookbackDays,
+        reason:
+          coachTrigger.reason ||
+          (matchedRace
+            ? `Post-race assessment after ${matchedRace.name} (${matchedRace.distance})`
+            : 'Post-race assessment'),
+        race: matchedRace,
+      };
+    }
+
+    // Avoid duplicating an assessment created within the last 3 days
+    const latest = previousAssessments[0];
+    if (latest && diffDaysIso(todayIso, latest.windowEndDate) < 3) {
+      return null;
+    }
+
+    return {
+      triggerType: coachTrigger.triggerType,
+      lookbackDays: coachTrigger.lookbackDays || defaultLookbackDays,
+      reason: coachTrigger.reason,
+    };
+  }
+
+  // 2. Deterministic post-race trigger for major races completed in the reviewed week
+  const completedMajorRace = racesInReviewedWeek.find(
+    (r) => isMajorRace(r, athlete) && !alreadyAssessedRace(r)
+  );
+  if (completedMajorRace) {
+    return {
+      triggerType: 'post_race',
+      lookbackDays: defaultLookbackDays,
+      reason: `Post-race assessment after ${completedMajorRace.name} (${completedMajorRace.distance})`,
+      race: completedMajorRace,
+    };
+  }
+
+  // 3. Deterministic end-of-cycle trigger when >= defaultLookbackDays have elapsed since last assessment
+  const latestAssessment = previousAssessments[0];
+  if (latestAssessment) {
+    const daysSinceLast = diffDaysIso(todayIso, latestAssessment.windowEndDate);
+    if (daysSinceLast >= defaultLookbackDays) {
+      // Wait for post-race assessment if a major race is imminent within 14 days
+      const imminentMajorRace = races.some(
+        (r) =>
+          r.date > todayIso &&
+          diffDaysIso(r.date, todayIso) <= 14 &&
+          isMajorRace(r, athlete)
+      );
+      if (!imminentMajorRace) {
+        const weeksCount = Math.max(1, Math.round(defaultLookbackDays / 7));
+        return {
+          triggerType: 'end_of_cycle',
+          lookbackDays: defaultLookbackDays,
+          reason: `End of ${weeksCount}-week training cycle`,
+        };
+      }
+    }
+  }
+
+  return null;
 }
 
 export function getLiveRunsWithCorrections(): LiveRunsSyncState | null {
@@ -642,6 +798,7 @@ export async function amendWeeklyReviewReport(options: {
         schedule,
         lookbackDays: spanDays,
         isInitialReview,
+        assessments: listAssessments(8, dataSource),
         memories,
         runCorrections,
         now,
@@ -745,6 +902,129 @@ export async function amendWeeklyReviewReport(options: {
   }
 }
 
+export async function runAssessmentJob(options?: {
+  triggerType?: AssessmentTriggerType;
+  reason?: string;
+  race?: RaceEvent;
+  lookbackDaysOverride?: number;
+  dataSourceOverride?: DataSourceMode;
+  allowDemoFallback?: boolean;
+  now?: Date;
+  fetchRunsOverride?: (source: DataSourceMode, lookbackDays: number) => Promise<StravaRun[]>;
+}): Promise<AssessmentRecord> {
+  const triggerType: AssessmentTriggerType = options?.triggerType ?? 'manual';
+  const now = options?.now ?? new Date();
+  const schedule = getScheduleConfig();
+  const dataSource = options?.dataSourceOverride ?? getDataSource();
+  const standardLookbackDays = schedule.lookbackDays ?? 7;
+  const lookbackDays = Math.max(
+    14,
+    Math.min(365, Math.round(options?.lookbackDaysOverride ?? schedule.assessmentLookbackDays ?? 84))
+  );
+  const athlete = getAthleteProfile();
+  const fetchRuns = options?.fetchRunsOverride ?? fetchRunsForSource;
+  const todayIso = getLocalDateIso(now, schedule.timezone);
+  const windowEndDate = todayIso;
+  const windowStartDate = addDaysIso(windowEndDate, -(lookbackDays - 1));
+
+  try {
+    const rawRuns = (await fetchRuns(dataSource, lookbackDays)).map(stripRunCorrection);
+    updateLiveRunsCacheFromFetch(
+      dataSource,
+      rawRuns,
+      lookbackDays,
+      standardLookbackDays,
+      now,
+      schedule.timezone
+    );
+
+    const runCorrections = listRunCorrections();
+    const persistedInWindow = listSyncedRuns({
+      source: dataSource,
+      startDate: windowStartDate,
+      endDate: windowEndDate,
+      applyCorrections: true,
+    });
+    const fetchedCorrected = applyRunCorrections(rawRuns, runCorrections);
+    const runs = mergeRunsById(persistedInWindow, fetchedCorrected);
+
+    const races = listRaces();
+    const memories = listCoachMemories();
+    const previousReports = listWeeklyReports(16, dataSource);
+    const previousAssessments = listAssessments(8, dataSource);
+
+    const { markdown, generatorMode, modelUsed } = await generateMultiWeekAssessment({
+      runs,
+      athlete,
+      previousReports,
+      previousAssessments,
+      races,
+      memories,
+      runCorrections,
+      lookbackDays,
+      windowStartDate,
+      windowEndDate,
+      triggerType,
+      triggerReason: options?.reason?.trim() || undefined,
+      race: options?.race,
+      todayIso,
+      allowDemoFallback: options?.allowDemoFallback ?? true,
+    });
+
+    const stats = computeRunStats(runs);
+    const assessment: AssessmentRecord = {
+      id: crypto.randomUUID(),
+      createdAt: now.toISOString(),
+      windowStartDate,
+      windowEndDate,
+      lookbackDays,
+      dataSource,
+      generatorMode,
+      modelUsed,
+      triggerType,
+      triggerReason: options?.reason?.trim() || undefined,
+      raceId: options?.race?.id,
+      raceName: options?.race?.name,
+      runsCount: runs.length,
+      totalDistanceKm: stats.totalDistanceKm,
+      totalMovingSeconds: stats.totalMovingSeconds,
+      totalElevationMeters: stats.totalElevationMeters,
+      avgHeartrate: stats.avgHeartrate,
+      markdown,
+    };
+
+    saveAssessment(assessment);
+
+    const logTrigger =
+      triggerType === 'post_race' || triggerType === 'end_of_cycle' ? 'scheduled' : 'manual';
+    const weeksLabel = `${Math.max(1, Math.round(lookbackDays / 7))}w`;
+    appendSchedulerLog({
+      id: crypto.randomUUID(),
+      timestamp: now.toISOString(),
+      triggerType: logTrigger,
+      status: 'success',
+      message: `Generated ${triggerType} assessment (${weeksLabel}, ${runs.length} runs, ${stats.totalDistanceKm.toFixed(1)} km) via ${dataSource} + ${modelUsed}`,
+    });
+
+    return assessment;
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    appendSchedulerLog({
+      id: crypto.randomUUID(),
+      timestamp: new Date().toISOString(),
+      triggerType: triggerType === 'post_race' || triggerType === 'end_of_cycle' ? 'scheduled' : 'manual',
+      status: 'error',
+      message: `Assessment failed: ${message}`,
+    });
+    throw err;
+  }
+}
+
+export interface WeeklyReviewJobResult {
+  report: WeeklyReportRecord;
+  assessment?: AssessmentRecord;
+}
+
 export async function runWeeklyReviewJob(options?: {
   triggerType?: 'manual' | 'scheduled' | 'webhook';
   dataSourceOverride?: DataSourceMode;
@@ -752,14 +1032,15 @@ export async function runWeeklyReviewJob(options?: {
   allowDemoFallback?: boolean;
   now?: Date;
   fetchRunsOverride?: (source: DataSourceMode, lookbackDays: number) => Promise<StravaRun[]>;
-}): Promise<WeeklyReportRecord> {
+}): Promise<WeeklyReviewJobResult> {
   const triggerType = options?.triggerType ?? 'manual';
   const now = options?.now ?? new Date();
   const schedule = getScheduleConfig();
   const dataSource = options?.dataSourceOverride ?? getDataSource();
-  const previousReports = listWeeklyReports(5, dataSource);
+  const previousReports = listWeeklyReports(12, dataSource);
+  const previousAssessments = listAssessments(8, dataSource);
   const standardLookbackDays = schedule.lookbackDays ?? 7;
-  const initialLookbackDays = schedule.initialLookbackDays ?? 21;
+  const assessmentLookbackDays = schedule.assessmentLookbackDays ?? 84;
   const athlete = getAthleteProfile();
   const fetchRuns = options?.fetchRunsOverride ?? fetchRunsForSource;
   const todayIso = getLocalDateIso(now, schedule.timezone);
@@ -781,14 +1062,13 @@ export async function runWeeklyReviewJob(options?: {
       now,
       fetchRunsOverride: options?.fetchRunsOverride,
     });
-    return report;
+    return { report };
   }
 
   try {
-
     const isInitialReview = previousReports.length === 0;
     const lookbackDays =
-      options?.lookbackDaysOverride ?? (isInitialReview ? initialLookbackDays : standardLookbackDays);
+      options?.lookbackDaysOverride ?? (isInitialReview ? assessmentLookbackDays : standardLookbackDays);
 
     const rawRuns = (await fetchRuns(dataSource, lookbackDays)).map(stripRunCorrection);
     updateLiveRunsCacheFromFetch(
@@ -801,30 +1081,155 @@ export async function runWeeklyReviewJob(options?: {
     );
 
     const runCorrections = listRunCorrections();
-    const runs = applyRunCorrections(rawRuns, runCorrections);
+    const fetchedCorrected = applyRunCorrections(rawRuns, runCorrections);
     const races = listRaces();
     const memories = listCoachMemories();
 
-    const { analysis, generatorMode, modelUsed } = await generateWeeklyCoachingReview(
-      runs,
-      athlete,
-      previousReports,
-      races,
-      {
+    if (isInitialReview) {
+      const windowEndDate = todayIso;
+      const windowStartDate = addDaysIso(windowEndDate, -(lookbackDays - 1));
+      const persistedInWindow = listSyncedRuns({
+        source: dataSource,
+        startDate: windowStartDate,
+        endDate: windowEndDate,
+        applyCorrections: true,
+      });
+      const runs = mergeRunsById(persistedInWindow, fetchedCorrected);
+      const firstPlan = getFirstPlanDates(schedule.dayOfWeek, todayIso);
+
+      const { analysis, assessmentMarkdown, generatorMode, modelUsed } =
+        await generateWeeklyCoachingReview(runs, athlete, previousReports, races, {
+          allowDemoFallback: options?.allowDemoFallback ?? true,
+          schedule,
+          lookbackDays,
+          isInitialReview: true,
+          assessments: previousAssessments,
+          planDates: firstPlan.dates,
+          isPartialFirstWeek: firstPlan.isPartialWeek,
+          windowStartDate,
+          windowEndDate,
+          memories,
+          runCorrections,
+          now,
+        });
+
+      const stats = computeRunStats(runs);
+      const assessment: AssessmentRecord = {
+        id: crypto.randomUUID(),
+        createdAt: now.toISOString(),
+        windowStartDate,
+        windowEndDate,
+        lookbackDays,
+        dataSource,
+        generatorMode,
+        modelUsed,
+        triggerType: 'initial',
+        triggerReason: 'Initial multi-week baseline assessment',
+        runsCount: runs.length,
+        totalDistanceKm: stats.totalDistanceKm,
+        totalMovingSeconds: stats.totalMovingSeconds,
+        totalElevationMeters: stats.totalElevationMeters,
+        avgHeartrate: stats.avgHeartrate,
+        markdown: assessmentMarkdown?.trim() || analysis.reviewMarkdown || '# Initial Assessment',
+      };
+      saveAssessment(assessment);
+
+      const matchedPlan = matchSyncedRunsToPlan(analysis.plan, runs, {
+        timezone: schedule.timezone,
+        dataSource,
+      });
+
+      const report: WeeklyReportRecord = {
+        id: crypto.randomUUID(),
+        createdAt: now.toISOString(),
+        assessmentId: assessment.id,
+        weekStartDate: windowStartDate,
+        weekEndDate: windowEndDate,
+        planStartDate: matchedPlan.plan[0]?.date ?? firstPlan.dates[0].date,
+        planEndDate:
+          matchedPlan.plan[matchedPlan.plan.length - 1]?.date ??
+          firstPlan.dates[firstPlan.dates.length - 1].date,
+        dataSource,
+        generatorMode,
+        modelUsed,
+        triggerType,
+        runsCount: runs.length,
+        totalDistanceKm: stats.totalDistanceKm,
+        totalMovingSeconds: stats.totalMovingSeconds,
+        totalElevationMeters: stats.totalElevationMeters,
+        avgHeartrate: stats.avgHeartrate,
+        runsSnapshot: runs,
+        analysis: {
+          ...analysis,
+          reviewMarkdown: '', // Initial review is saved as an Assessment, not a weekly review
+          plan: matchedPlan.plan,
+        },
+      };
+      saveWeeklyReport(report);
+
+      const weeksLabel = `${Math.max(1, Math.round(lookbackDays / 7))}w`;
+      const planLabel = firstPlan.isPartialWeek
+        ? `${matchedPlan.plan.length}-day partial first plan`
+        : `${matchedPlan.plan.length}-day first plan`;
+      appendSchedulerLog({
+        id: crypto.randomUUID(),
+        timestamp: now.toISOString(),
+        triggerType,
+        status: 'success',
+        message: `Generated Initial Assessment (${weeksLabel}) + ${planLabel} (${runs.length} runs, ${stats.totalDistanceKm.toFixed(1)} km) via ${dataSource} + ${modelUsed}`,
+        reportId: report.id,
+      });
+
+      return { report, assessment };
+    }
+
+    // Subsequent weekly review: review ONLY if the immediately preceding week had a plan
+    const nextPlanDates = getAlignedPlanWeekDates(schedule.dayOfWeek, schedule.timezone, now);
+    const reviewedWeekStart = addDaysIso(nextPlanDates[0].date, -7);
+    const reviewedWeekEnd = addDaysIso(nextPlanDates[0].date, -1);
+
+    // Collect planned workouts from the most recent report(s) covering the reviewed week
+    const previousPlanByDate = new Map<string, PlannedWorkout>();
+    for (const rep of previousReports) {
+      for (const workout of rep.analysis.plan ?? []) {
+        if (
+          workout.date >= reviewedWeekStart &&
+          workout.date <= reviewedWeekEnd &&
+          !previousPlanByDate.has(workout.date)
+        ) {
+          previousPlanByDate.set(workout.date, workout);
+        }
+      }
+    }
+    const previousPlanWorkouts = Array.from(previousPlanByDate.values()).sort((a, b) =>
+      a.date.localeCompare(b.date)
+    );
+    const hasPlannedPreviousWeek = previousPlanWorkouts.length > 0;
+
+    const runs = fetchedCorrected;
+
+    const { analysis, assessmentTrigger, generatorMode, modelUsed } =
+      await generateWeeklyCoachingReview(runs, athlete, previousReports, races, {
         allowDemoFallback: options?.allowDemoFallback ?? true,
         schedule,
         lookbackDays,
-        isInitialReview,
+        isInitialReview: false,
+        assessments: previousAssessments,
+        previousPlanWorkouts,
+        hasPlannedPreviousWeek,
+        planDates: nextPlanDates,
+        isPartialFirstWeek: false,
         memories,
         runCorrections,
         now,
-      }
-    );
+      });
 
-    const weekEndDate = todayIso;
-    const weekStartAnchor = new Date(`${weekEndDate}T12:00:00Z`);
-    weekStartAnchor.setUTCDate(weekStartAnchor.getUTCDate() - (lookbackDays - 1));
-    const weekStartDate = weekStartAnchor.toISOString().slice(0, 10);
+    // Anchor reviewed window strictly inside the reviewed week so TrainingView attaches it accurately
+    const weekStartDate = hasPlannedPreviousWeek
+      ? previousPlanWorkouts[0].date
+      : reviewedWeekStart;
+    const weekEndDate =
+      todayIso >= reviewedWeekStart && todayIso <= reviewedWeekEnd ? todayIso : reviewedWeekEnd;
 
     const matchedPlan = matchSyncedRunsToPlan(analysis.plan, runs, {
       timezone: schedule.timezone,
@@ -837,8 +1242,10 @@ export async function runWeeklyReviewJob(options?: {
       createdAt: now.toISOString(),
       weekStartDate,
       weekEndDate,
-      planStartDate: matchedPlan.plan[0]?.date ?? weekEndDate,
-      planEndDate: matchedPlan.plan[matchedPlan.plan.length - 1]?.date ?? weekEndDate,
+      planStartDate: matchedPlan.plan[0]?.date ?? nextPlanDates[0].date,
+      planEndDate:
+        matchedPlan.plan[matchedPlan.plan.length - 1]?.date ??
+        nextPlanDates[nextPlanDates.length - 1].date,
       dataSource,
       generatorMode,
       modelUsed,
@@ -851,6 +1258,7 @@ export async function runWeeklyReviewJob(options?: {
       runsSnapshot: runs,
       analysis: {
         ...analysis,
+        reviewMarkdown: hasPlannedPreviousWeek ? analysis.reviewMarkdown : '',
         plan: matchedPlan.plan,
       },
     };
@@ -862,11 +1270,48 @@ export async function runWeeklyReviewJob(options?: {
       timestamp: now.toISOString(),
       triggerType,
       status: 'success',
-      message: `Generated ${isInitialReview ? `initial ${lookbackDays}d baseline` : `weekly (${lookbackDays}d)`} review (${runs.length} runs, ${stats.totalDistanceKm.toFixed(1)} km) via ${dataSource} + ${modelUsed}`,
+      message: hasPlannedPreviousWeek
+        ? `Generated brief weekly review + next plan (${runs.length} runs, ${stats.totalDistanceKm.toFixed(1)} km) via ${dataSource} + ${modelUsed}`
+        : `Generated next weekly plan (no prior plan to review; ${runs.length} runs) via ${dataSource} + ${modelUsed}`,
       reportId: report.id,
     });
 
-    return report;
+    // Check for automatic post-race, end-of-cycle, or coach-triggered multi-week assessment
+    let triggeredAssessment: AssessmentRecord | undefined;
+    const autoDecision = detectAutomaticAssessmentTrigger({
+      coachTrigger: assessmentTrigger,
+      races,
+      athlete,
+      reviewedWeekStart,
+      reviewedWeekEnd,
+      todayIso,
+      previousAssessments,
+      defaultLookbackDays: assessmentLookbackDays,
+    });
+
+    if (autoDecision) {
+      try {
+        triggeredAssessment = await runAssessmentJob({
+          triggerType: autoDecision.triggerType,
+          reason: autoDecision.reason,
+          race: autoDecision.race,
+          lookbackDaysOverride: autoDecision.lookbackDays,
+          dataSourceOverride: dataSource,
+          allowDemoFallback: options?.allowDemoFallback ?? true,
+          now,
+          fetchRunsOverride: options?.fetchRunsOverride,
+        });
+        report.assessmentId = triggeredAssessment.id;
+        saveWeeklyReport(report);
+      } catch (assessErr) {
+        console.error('[reviewEngine] Automatic assessment trigger failed:', assessErr);
+      }
+    }
+
+    return {
+      report,
+      ...(triggeredAssessment ? { assessment: triggeredAssessment } : {}),
+    };
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     appendSchedulerLog({

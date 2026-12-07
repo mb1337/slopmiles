@@ -36,7 +36,7 @@ export function ScheduleView({
 }: ScheduleViewProps) {
   const [form, setForm] = useState<ScheduleConfig>({
     ...settings.schedule,
-    initialLookbackDays: settings.schedule.initialLookbackDays ?? 21,
+    assessmentLookbackDays: settings.schedule.assessmentLookbackDays ?? 84,
   });
   const [agyModels, setAgyModels] = useState<AgyModelInfo[]>(DEFAULT_AGY_MODELS);
   const [loadingModels, setLoadingModels] = useState(false);
@@ -48,7 +48,7 @@ export function ScheduleView({
   useEffect(() => {
     setForm({
       ...settings.schedule,
-      initialLookbackDays: settings.schedule.initialLookbackDays ?? 21,
+      assessmentLookbackDays: settings.schedule.assessmentLookbackDays ?? 84,
     });
   }, [settings.schedule]);
 
@@ -238,26 +238,31 @@ export function ScheduleView({
             </div>
 
             <div className="min-w-0">
-              <label className="block text-xs font-bold text-stone-600 dark:text-stone-400">Initial Lookback</label>
+              <label className="block text-xs font-bold text-stone-600 dark:text-stone-400">
+                Assessment Window
+              </label>
               <select
-                value={form.initialLookbackDays}
-                onChange={(e) => setForm({ ...form, initialLookbackDays: Number(e.target.value) })}
+                value={form.assessmentLookbackDays}
+                onChange={(e) =>
+                  setForm({ ...form, assessmentLookbackDays: Number(e.target.value) })
+                }
                 className="slop-input appearance-none mt-1.5 w-full rounded-2xl py-2 pl-3.5 pr-9 text-sm font-medium text-slop-ink"
               >
-                <option value={7}>Last 7 days (1w)</option>
-                <option value={14}>Last 14 days (2w)</option>
-                <option value={21}>Last 21 days (3w)</option>
-                <option value={28}>Last 28 days (4w)</option>
-                <option value={35}>Last 35 days (5w)</option>
-                <option value={42}>Last 42 days (6w)</option>
-                <option value={56}>Last 56 days (8w)</option>
-                <option value={84}>Last 84 days (12w)</option>
-                {![7, 14, 21, 28, 35, 42, 56, 84].includes(form.initialLookbackDays) && (
-                  <option value={form.initialLookbackDays}>
-                    Last {form.initialLookbackDays} days
+                <option value={28}>Last 4 weeks (28d)</option>
+                <option value={42}>Last 6 weeks (42d)</option>
+                <option value={56}>Last 8 weeks (56d)</option>
+                <option value={84}>Last 12 weeks (84d)</option>
+                <option value={112}>Last 16 weeks (112d)</option>
+                <option value={168}>Last 24 weeks (168d)</option>
+                {![28, 42, 56, 84, 112, 168].includes(form.assessmentLookbackDays) && (
+                  <option value={form.assessmentLookbackDays}>
+                    Last {form.assessmentLookbackDays} days
                   </option>
                 )}
               </select>
+              <p className="mt-1 text-[11px] text-stone-500 dark:text-stone-400">
+                Used for initial, post-race, and end-of-cycle assessments
+              </p>
             </div>
 
             <div className="min-w-0 sm:col-span-2">

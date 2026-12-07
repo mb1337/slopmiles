@@ -235,6 +235,64 @@ export function getDemoRuns(lookbackDays = 7): StravaRun[] {
     },
   ];
 
+  // Synthesize deterministic older weeks (weeks 4..24) when longer assessment lookbacks are requested
+  const totalWeeksNeeded = Math.min(24, Math.ceil(lookbackDays / 7));
+  for (let weekIdx = 4; weekIdx <= totalWeeksNeeded; weekIdx++) {
+    const baseDaysAgo = (weekIdx - 1) * 7;
+    const isCutback = weekIdx % 4 === 0;
+    const scale = isCutback ? 0.8 : Math.max(0.72, 1 - (weekIdx - 3) * 0.025);
+    const weeklyTemplates = [
+      {
+        dayOffset: 5,
+        name: `Week -${weekIdx} Aerobic Base Run`,
+        dist: Math.round(7800 * scale),
+        speed: 2.95,
+        hr: 144,
+        elev: 45,
+        workoutType: 'easy',
+      },
+      {
+        dayOffset: 3,
+        name: `Week -${weekIdx} Tempo / Strides`,
+        dist: Math.round(9800 * scale),
+        speed: 3.3,
+        hr: 160,
+        elev: 62,
+        workoutType: 'workout',
+      },
+      {
+        dayOffset: 1,
+        name: `Week -${weekIdx} Sunday Long Run`,
+        dist: Math.round(15200 * scale),
+        speed: 3.0,
+        hr: 150,
+        elev: 105,
+        workoutType: 'long',
+      },
+    ];
+    for (let j = 0; j < weeklyTemplates.length; j++) {
+      const t = weeklyTemplates[j];
+      const movingSec = Math.round(t.dist / t.speed);
+      allDemoRuns.push({
+        id: `demo-run-w${weekIdx}-${j + 1}`,
+        name: t.name,
+        sportType: 'Run',
+        startDate: daysAgoIso(baseDaysAgo + t.dayOffset, 7, 15),
+        distanceMeters: t.dist,
+        movingTimeSeconds: movingSec,
+        elapsedTimeSeconds: movingSec + 60,
+        totalElevationGainMeters: t.elev,
+        averageSpeedMps: t.dist / movingSec,
+        averageHeartrate: t.hr,
+        maxHeartrate: t.hr + 14,
+        averageCadence: 86,
+        sufferScore: Math.round(movingSec / 55),
+        workoutType: t.workoutType,
+        source: 'demo',
+      });
+    }
+  }
+
   const cutoff = Date.now() - lookbackDays * 86400_000;
   return allDemoRuns
     .filter((r) => new Date(r.startDate).getTime() >= cutoff)

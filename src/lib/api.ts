@@ -2,6 +2,7 @@ import type {
   AgyModelInfo,
   AiProviderMode,
   AppSettings,
+  AssessmentRecord,
   AthleteProfile,
   AuthSessionSummary,
   AuthStatusResponse,
@@ -211,13 +212,34 @@ export const api = {
   getReports: () => apiRequest<{ reports: WeeklyReportRecord[] }>('/api/reports'),
 
   generateReview: (opts?: { allowDemoFallback?: boolean; lookbackDays?: number }) =>
-    apiRequest<{ report: WeeklyReportRecord; scheduler: SchedulerStatus }>(
-      '/api/reviews/generate',
+    apiRequest<{
+      report: WeeklyReportRecord;
+      assessment?: AssessmentRecord;
+      scheduler: SchedulerStatus;
+    }>('/api/reviews/generate', {
+      method: 'POST',
+      body: JSON.stringify(opts ?? { allowDemoFallback: true }),
+    }),
+
+  getAssessments: () => apiRequest<{ assessments: AssessmentRecord[] }>('/api/assessments'),
+
+  generateAssessment: (opts?: {
+    allowDemoFallback?: boolean;
+    lookbackDays?: number;
+    reason?: string;
+  }) =>
+    apiRequest<{ assessment: AssessmentRecord; scheduler: SchedulerStatus }>(
+      '/api/assessments/generate',
       {
         method: 'POST',
         body: JSON.stringify(opts ?? { allowDemoFallback: true }),
       }
     ),
+
+  deleteAssessment: (id: string) =>
+    apiRequest<{ ok: boolean }>(`/api/assessments/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
 
   updateWorkoutCompletion: (
     reportId: string,
@@ -284,6 +306,7 @@ export const api = {
     apiRequest<{
       message: CoachChatMessage;
       updatedReport: WeeklyReportRecord | null;
+      createdAssessment?: AssessmentRecord | null;
       races: RaceEvent[];
       memories: CoachMemory[];
       liveSync: LiveRunsSyncState | null;

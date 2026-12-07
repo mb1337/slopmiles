@@ -3,10 +3,13 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type {
+  AssessmentRecord,
+  AssessmentTriggerType,
   AthleteProfile,
   CoachMemory,
   CoachMemoryCategory,
   PlannedWorkout,
+  ProposedAssessmentRequest,
   ProposedNoteRemoval,
   ProposedRaceAddition,
   ProposedRaceRemoval,
@@ -220,7 +223,11 @@ export function cleanupStaleWorkspaces(): void {
     if (!fs.existsSync(root)) continue;
     try {
       for (const entry of fs.readdirSync(root)) {
-        if (entry.startsWith('chat-') || entry.startsWith('review-')) {
+        if (
+          entry.startsWith('chat-') ||
+          entry.startsWith('review-') ||
+          entry.startsWith('assessment-')
+        ) {
           fs.rmSync(path.join(root, entry), { recursive: true, force: true });
         }
       }
@@ -291,9 +298,10 @@ function extractReviewHeadline(markdown: string): string {
 }
 
 function buildContextReports(reports: WeeklyReportRecord[]) {
-  return reports.slice(0, 8).map((r) => ({
+  return reports.slice(0, 12).map((r) => ({
     id: r.id,
     createdAt: r.createdAt,
+    assessmentId: r.assessmentId,
     weekStartDate: r.weekStartDate,
     weekEndDate: r.weekEndDate,
     planStartDate: r.planStartDate,
@@ -320,11 +328,41 @@ function buildContextReports(reports: WeeklyReportRecord[]) {
   }));
 }
 
+function buildContextAssessments(assessments: AssessmentRecord[]) {
+  return assessments.slice(0, 8).map((a) => ({
+    id: a.id,
+    createdAt: a.createdAt,
+    windowStartDate: a.windowStartDate,
+    windowEndDate: a.windowEndDate,
+    lookbackDays: a.lookbackDays,
+    triggerType: a.triggerType,
+    triggerReason: a.triggerReason,
+    raceId: a.raceId,
+    raceName: a.raceName,
+    runsCount: a.runsCount,
+    totalDistanceKm: a.totalDistanceKm,
+    totalMovingMinutes: Math.round(a.totalMovingSeconds / 60),
+    totalElevationMeters: a.totalElevationMeters,
+    avgHeartrate: a.avgHeartrate,
+    headline: extractReviewHeadline(a.markdown),
+    markdown: a.markdown,
+  }));
+}
+
+type CommonToolsMode = 'chat' | 'weekly_review' | 'initial_assessment' | 'assessment';
+
 function writeCommonTools(
   workspaceDir: string,
-  mode: 'chat' | 'review',
-  initialCorrectionRunIds: string[] = []
+  mode: CommonToolsMode,
+  options?: {
+    initialCorrectionRunIds?: string[];
+    expectedPlanDays?: number;
+    requireReviewMarkdown?: boolean;
+  }
 ): void {
+  const initialCorrectionRunIds = options?.initialCorrectionRunIds ?? [];
+  const expectedPlanDays = options?.expectedPlanDays ?? 7;
+  const requireReviewMarkdown = options?.requireReviewMarkdown ?? mode === 'weekly_review';
   const toolsDir = path.join(workspaceDir, 'tools');
   fs.mkdirSync(toolsDir, { recursive: true });
 
@@ -532,6 +570,50 @@ for (const r of slice) {
 }
 `;
 
+  const assessmentsTool = `#!/usr/bin/env node
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const filePath = path.join(root, 'context', 'assessments.json');
+const assessments = fs.existsSync(filePath) ? JSON.parse(fs.readFileSync(filePath, 'utf8')) : [];
+
+const args = process.argv.slice(2);
+const hasFlag = (f) => args.includes(f);
+const getOpt = (f) => {
+  const idx = args.indexOf(f);
+  return idx >= 0 && idx + 1 < args.length ? args[idx + 1] : null;
+};
+
+let filtered = assessments;
+const idOpt = getOpt('--id');
+if (idOpt) filtered = filtered.filter((a) => a.id === idOpt);
+
+const limit = Number(getOpt('--limit')) || 4;
+const full = hasFlag('--full') || Boolean(idOpt);
+const slice = filtered.slice(0, limit);
+
+if (slice.length === 0) {
+  console.log('No prior assessments found.');
+  process.exit(0);
+}
+
+for (const a of slice) {
+  const headlinePart = a.headline ? \` "\${a.headline}"\` : '';
+  const racePart = a.raceName ? \` | Race: \${a.raceName}\` : '';
+  const reasonPart = a.triggerReason ? \` | Reason: \${a.triggerReason}\` : '';
+  console.log(
+    \`[\${a.windowStartDate}..\${a.windowEndDate}] (\${a.triggerType}, \${a.lookbackDays}d, id=\${a.id})\${headlinePart} | \${a.runsCount} runs, \${a.totalMovingMinutes}m, \${a.totalDistanceKm.toFixed(1)}km\${racePart}\${reasonPart}\`
+  );
+  if (full && a.markdown) {
+    console.log('--- Assessment ---');
+    console.log(a.markdown);
+    console.log('--- End Assessment ---');
+  }
+}
+`;
+
   const validateTool =
     mode === 'chat'
       ? `#!/usr/bin/env node
@@ -727,19 +809,70 @@ if (fs.existsSync(amendPath)) {
   }
 }
 
+const triggerAssessPath = path.join(root, 'trigger_assessment.json');
+if (fs.existsSync(triggerAssessPath)) {
+  const obj = readJson('trigger_assessment.json');
+  if (obj !== null) {
+    if (!obj || typeof obj !== 'object' || Array.isArray(obj)) {
+      errors.push('trigger_assessment.json: must be a JSON object { "trigger": boolean, "lookbackWeeks": number, "reason": string }');
+    } else {
+      if (typeof obj.trigger !== 'boolean') {
+        errors.push('trigger_assessment.json: "trigger" must be true or false');
+      }
+      if (obj.trigger) {
+        if (typeof obj.reason !== 'string' || !obj.reason.trim()) {
+          errors.push('trigger_assessment.json: non-empty "reason" is required when "trigger" is true');
+        }
+        if (obj.lookbackWeeks !== undefined && (typeof obj.lookbackWeeks !== 'number' || obj.lookbackWeeks < 2 || obj.lookbackWeeks > 52)) {
+          errors.push('trigger_assessment.json: "lookbackWeeks" must be a number between 2 and 52');
+        }
+      }
+    }
+  }
+}
+
 if (errors.length > 0) {
   console.error('VALIDATION FAILED:\\n- ' + errors.join('\\n- '));
   process.exit(1);
 }
 console.log('VALIDATION OK');
 `
-      : `#!/usr/bin/env node
+      : mode === 'assessment'
+        ? `#!/usr/bin/env node
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const errors = [];
+
+const assessmentMdPath = path.join(root, 'output', 'assessment.md');
+if (!fs.existsSync(assessmentMdPath)) {
+  errors.push('output/assessment.md: file missing');
+} else {
+  const md = fs.readFileSync(assessmentMdPath, 'utf8').trim();
+  if (!md) {
+    errors.push('output/assessment.md: must contain non-empty Markdown');
+  }
+}
+
+if (errors.length > 0) {
+  console.error('VALIDATION FAILED:\\n- ' + errors.join('\\n- '));
+  process.exit(1);
+}
+console.log('VALIDATION OK');
+`
+        : `#!/usr/bin/env node
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const VALID_TYPES = new Set(['easy','recovery','tempo','intervals','long','hills','race','strength','cross','rest']);
+const VALID_TRIGGER_TYPES = new Set(['coach', 'post_race', 'end_of_cycle']);
+const EXPECTED_PLAN_DAYS = ${expectedPlanDays};
+const REQUIRE_REVIEW_MD = ${requireReviewMarkdown ? 'true' : 'false'};
+const IS_INITIAL_ASSESSMENT = ${mode === 'initial_assessment' ? 'true' : 'false'};
 const errors = [];
 
 function readJson(rel) {
@@ -751,20 +884,32 @@ function readJson(rel) {
   }
 }
 
-const reviewMdPath = path.join(root, 'output', 'review.md');
-if (!fs.existsSync(reviewMdPath)) {
-  errors.push('output/review.md: file missing');
-} else {
-  const reviewMd = fs.readFileSync(reviewMdPath, 'utf8').trim();
-  if (!reviewMd) {
-    errors.push('output/review.md: must contain non-empty Markdown');
+if (IS_INITIAL_ASSESSMENT) {
+  const assessmentMdPath = path.join(root, 'output', 'assessment.md');
+  if (!fs.existsSync(assessmentMdPath)) {
+    errors.push('output/assessment.md: file missing');
+  } else {
+    const assessmentMd = fs.readFileSync(assessmentMdPath, 'utf8').trim();
+    if (!assessmentMd) {
+      errors.push('output/assessment.md: must contain non-empty Markdown');
+    }
+  }
+} else if (REQUIRE_REVIEW_MD) {
+  const reviewMdPath = path.join(root, 'output', 'review.md');
+  if (!fs.existsSync(reviewMdPath)) {
+    errors.push('output/review.md: file missing');
+  } else {
+    const reviewMd = fs.readFileSync(reviewMdPath, 'utf8').trim();
+    if (!reviewMd) {
+      errors.push('output/review.md: must contain non-empty Markdown');
+    }
   }
 }
 
 const schedule = readJson('output/schedule.json');
 if (schedule) {
-  if (!Array.isArray(schedule) || schedule.length !== 7) {
-    errors.push('output/schedule.json: must contain exactly 7 daily entries');
+  if (!Array.isArray(schedule) || schedule.length !== EXPECTED_PLAN_DAYS) {
+    errors.push(\`output/schedule.json: must contain exactly \${EXPECTED_PLAN_DAYS} daily entries\`);
   } else {
     for (const [i, w] of schedule.entries()) {
       if (!w || typeof w.title !== 'string' || !w.title.trim()) {
@@ -792,6 +937,26 @@ if (schedule) {
   }
 }
 
+const assessTriggerPath = path.join(root, 'output', 'assessment_trigger.json');
+if (fs.existsSync(assessTriggerPath)) {
+  const triggerObj = readJson('output/assessment_trigger.json');
+  if (triggerObj !== null) {
+    if (!triggerObj || typeof triggerObj !== 'object' || Array.isArray(triggerObj)) {
+      errors.push('output/assessment_trigger.json: must be a JSON object');
+    } else if (triggerObj.trigger === true) {
+      if (typeof triggerObj.reason !== 'string' || !triggerObj.reason.trim()) {
+        errors.push('output/assessment_trigger.json: non-empty "reason" is required when trigger is true');
+      }
+      if (triggerObj.triggerType !== undefined && !VALID_TRIGGER_TYPES.has(triggerObj.triggerType)) {
+        errors.push('output/assessment_trigger.json: invalid triggerType');
+      }
+      if (triggerObj.lookbackWeeks !== undefined && (typeof triggerObj.lookbackWeeks !== 'number' || triggerObj.lookbackWeeks < 2 || triggerObj.lookbackWeeks > 52)) {
+        errors.push('output/assessment_trigger.json: lookbackWeeks must be between 2 and 52');
+      }
+    }
+  }
+}
+
 if (errors.length > 0) {
   console.error('VALIDATION FAILED:\\n- ' + errors.join('\\n- '));
   process.exit(1);
@@ -801,6 +966,7 @@ console.log('VALIDATION OK');
 
   fs.writeFileSync(path.join(toolsDir, 'runs.mjs'), runsTool, 'utf8');
   fs.writeFileSync(path.join(toolsDir, 'reports.mjs'), reportsTool, 'utf8');
+  fs.writeFileSync(path.join(toolsDir, 'assessments.mjs'), assessmentsTool, 'utf8');
   fs.writeFileSync(path.join(toolsDir, 'validate.mjs'), validateTool, 'utf8');
 }
 
@@ -890,6 +1056,7 @@ export interface ChatWorkspaceChanges {
   runCorrections: ProposedRunCorrection[];
   runCorrectionsRemoved: ProposedRunCorrectionRemoval[];
   reviewAmendment?: ProposedReviewAmendment;
+  assessmentRequest?: ProposedAssessmentRequest;
 }
 
 export function createChatWorkspace(params: {
@@ -897,6 +1064,7 @@ export function createChatWorkspace(params: {
   athlete: AthleteProfile;
   activeReport: WeeklyReportRecord | null;
   allReports: WeeklyReportRecord[];
+  assessments?: AssessmentRecord[];
   liveRuns: StravaRun[];
   races: RaceEvent[];
   memories: CoachMemory[];
@@ -1037,6 +1205,11 @@ export function createChatWorkspace(params: {
     JSON.stringify(buildContextReports(params.allReports), null, 2),
     'utf8'
   );
+  fs.writeFileSync(
+    path.join(dir, 'context', 'assessments.json'),
+    JSON.stringify(buildContextAssessments(params.assessments ?? []), null, 2),
+    'utf8'
+  );
 
   const initialRunCorrectionEntries = existingRunCorrections.map((c) => ({
     runId: c.runId,
@@ -1057,11 +1230,19 @@ export function createChatWorkspace(params: {
     );
   }
 
-  writeCommonTools(
-    dir,
-    'chat',
-    existingRunCorrections.map((c) => c.runId)
+  fs.writeFileSync(
+    path.join(dir, 'trigger_assessment.json'),
+    JSON.stringify(
+      { trigger: false, lookbackWeeks: 12, triggerType: 'coach', reason: '' },
+      null,
+      2
+    ),
+    'utf8'
   );
+
+  writeCommonTools(dir, 'chat', {
+    initialCorrectionRunIds: existingRunCorrections.map((c) => c.runId),
+  });
 
   const instructions = `# Coach Chat Workspace
 
@@ -1072,6 +1253,7 @@ Units: ${params.athlete.units} (use ${params.athlete.units} in text/paces; keep 
 Run these with Node only when you need deeper history:
 - \`node tools/runs.mjs [--days N] [--limit N] [--splits] [--search TEXT] [--id ID] [--summary]\`
 - \`node tools/reports.mjs [--limit N] [--id ID] [--full]\`
+- \`node tools/assessments.mjs [--limit N] [--id ID] [--full]\` — inspect past multi-week assessments
 - \`node tools/validate.mjs\` — run after editing any file to verify format
 
 ## Workspace Files
@@ -1097,11 +1279,12 @@ ${
     ? `- \`amend_review.json\` (editable, **staged for user approval**): Set \`{ "amend": true, "reason": "<concise summary>" }\` **ONLY** when the athlete asks to amend/refresh/re-evaluate the active review itself (${params.activeReport.weekStartDate}–${params.activeReport.weekEndDate}) with newly logged runs or updated data. When applied, SlopMiles syncs fresh runs and amends the review & upcoming plan in place (preserving completed/past days). Do **not** set \`amend: true\` for ordinary single-day workout tweaks—edit \`plan/schedule.json\` instead. If the athlete also requested run corrections, race edits, or notes in the same turn, edit those files too; they will be applied first before amending the review.`
     : ''
 }
+- \`trigger_assessment.json\` (editable, **staged for user approval**): Set \`{ "trigger": true, "lookbackWeeks": 12, "triggerType": "coach" | "post_race" | "end_of_cycle", "reason": "<concise focus/reason>" }\` when the athlete asks for a multi-week assessment (e.g., 12-week training review, post-race debrief, or end-of-cycle evaluation) OR when you judge a multi-week assessment is warranted. When applied, SlopMiles generates a full standalone Markdown assessment saved in the Assessments tab.
 
 ## Behavior
 - Follow \`coachingPhilosophy\` in \`profile.json\` for tone and coaching decisions.
-- Plan edits, race edits, synced run corrections/reverts, note removals, and review amendments you make in this workspace are shown to the user as a proposal to **Apply** or **Discard**; new and updated Field Notes are saved automatically.
-- Your final plain-text response is sent directly to the athlete in chat—mention any proposed plan/race/run-correction/note/review-amendment changes or saved notes clearly.
+- Plan edits, race edits, synced run corrections/reverts, note removals, review amendments, and assessment triggers you make in this workspace are shown to the user as a proposal to **Apply** or **Discard**; new and updated Field Notes are saved automatically.
+- Your final plain-text response is sent directly to the athlete in chat—mention any proposed plan/race/run-correction/note/review-amendment/assessment changes or saved notes clearly.
 `;
 
   fs.writeFileSync(path.join(dir, 'INSTRUCTIONS.md'), instructions, 'utf8');
@@ -1549,6 +1732,45 @@ ${
       }
     }
 
+    // 6. Check trigger_assessment.json (staged for user approval)
+    let assessmentRequest: ProposedAssessmentRequest | undefined;
+    const triggerAssessPath = path.join(dir, 'trigger_assessment.json');
+    if (fs.existsSync(triggerAssessPath)) {
+      try {
+        const parsed = JSON.parse(fs.readFileSync(triggerAssessPath, 'utf8')) as {
+          trigger?: unknown;
+          lookbackWeeks?: unknown;
+          lookbackDays?: unknown;
+          triggerType?: unknown;
+          reason?: unknown;
+        };
+        if (parsed && parsed.trigger === true) {
+          const rawWeeks =
+            typeof parsed.lookbackWeeks === 'number' && Number.isFinite(parsed.lookbackWeeks)
+              ? parsed.lookbackWeeks
+              : typeof parsed.lookbackDays === 'number' && Number.isFinite(parsed.lookbackDays)
+                ? parsed.lookbackDays / 7
+                : 12;
+          const clampedDays = Math.max(14, Math.min(365, Math.round(rawWeeks * 7)));
+          const triggerType: ProposedAssessmentRequest['triggerType'] =
+            parsed.triggerType === 'post_race' || parsed.triggerType === 'end_of_cycle'
+              ? parsed.triggerType
+              : 'coach';
+          const reason =
+            typeof parsed.reason === 'string' && parsed.reason.trim()
+              ? parsed.reason.trim()
+              : `Multi-week (${Math.round(clampedDays / 7)}-week) training assessment`;
+          assessmentRequest = {
+            lookbackDays: clampedDays,
+            triggerType,
+            reason,
+          };
+        }
+      } catch (err) {
+        console.warn('[coach-workspace] Failed to parse edited trigger_assessment.json:', err);
+      }
+    }
+
     return {
       workouts,
       racesAdded,
@@ -1560,10 +1782,24 @@ ${
       runCorrections,
       runCorrectionsRemoved,
       ...(reviewAmendment ? { reviewAmendment } : {}),
+      ...(assessmentRequest ? { assessmentRequest } : {}),
     };
   };
 
   return { dir, cleanup, readChanges };
+}
+
+export interface CoachAssessmentTrigger {
+  triggerType: 'post_race' | 'end_of_cycle' | 'coach';
+  lookbackDays: number;
+  reason: string;
+  raceId?: string;
+}
+
+export interface WeeklyReviewWorkspaceResult {
+  analysis: WeeklyReviewAnalysis;
+  assessmentMarkdown?: string;
+  assessmentTrigger?: CoachAssessmentTrigger;
 }
 
 export function createWeeklyReviewWorkspace(params: {
@@ -1573,16 +1809,42 @@ export function createWeeklyReviewWorkspace(params: {
   athlete: AthleteProfile;
   runs: StravaRun[];
   previousReports: WeeklyReportRecord[];
+  assessments?: AssessmentRecord[];
   races: RaceEvent[];
   memories: CoachMemory[];
   runCorrections?: RunCorrection[];
-  nextSevenDays: Array<{ dayOfWeek: string; date: string }>;
+  planDates?: Array<{ dayOfWeek: string; date: string }>;
+  nextSevenDays?: Array<{ dayOfWeek: string; date: string }>;
+  isPartialFirstWeek?: boolean;
+  previousPlanWorkouts?: PlannedWorkout[];
+  hasPlannedPreviousWeek?: boolean;
   amendment?: ReviewAmendmentContext;
 }): {
   dir: string;
   cleanup: () => void;
   readAnalysis: () => WeeklyReviewAnalysis;
+  readResult: () => WeeklyReviewWorkspaceResult;
 } {
+  const planDates = params.planDates ?? params.nextSevenDays ?? [];
+  if (planDates.length === 0) {
+    throw new Error('planDates must contain at least one calendar day.');
+  }
+
+  const amendment = params.amendment;
+  const isInitialAssessmentMode = Boolean(params.isInitialReview && !amendment);
+  const previousPlanWorkouts = params.previousPlanWorkouts ?? [];
+  const requireReviewMarkdown = isInitialAssessmentMode
+    ? false
+    : amendment
+      ? Boolean(amendment.baseReport.analysis.reviewMarkdown?.trim())
+      : params.hasPlannedPreviousWeek !== undefined
+        ? params.hasPlannedPreviousWeek
+        : params.previousPlanWorkouts !== undefined
+          ? previousPlanWorkouts.length > 0
+          : true;
+
+  const isPartialFirstWeek = Boolean(params.isPartialFirstWeek ?? planDates.length < 7);
+
   const dir = path.join(getWorkspacesRoot(), `review-${crypto.randomUUID()}`);
   fs.mkdirSync(path.join(dir, 'context'), { recursive: true, mode: 0o700 });
   fs.mkdirSync(path.join(dir, 'output', 'workouts'), { recursive: true, mode: 0o700 });
@@ -1618,7 +1880,6 @@ export function createWeeklyReviewWorkspace(params: {
     'utf8'
   );
 
-  const amendment = params.amendment;
   const contextRuns = buildContextRuns(
     params.runs,
     params.previousReports,
@@ -1635,6 +1896,46 @@ export function createWeeklyReviewWorkspace(params: {
     JSON.stringify(buildContextReports(params.previousReports), null, 2),
     'utf8'
   );
+  fs.writeFileSync(
+    path.join(dir, 'context', 'assessments.json'),
+    JSON.stringify(buildContextAssessments(params.assessments ?? []), null, 2),
+    'utf8'
+  );
+
+  if (previousPlanWorkouts.length > 0) {
+    fs.writeFileSync(
+      path.join(dir, 'previous_plan.json'),
+      JSON.stringify(
+        previousPlanWorkouts.map((w) => ({
+          date: w.date,
+          dayOfWeek: w.dayOfWeek,
+          title: w.title,
+          workoutType: w.workoutType,
+          targetDurationMinutes: w.targetDurationMinutes,
+          targetDistanceKm: w.targetDistanceKm,
+          targetPaceDescription: w.targetPaceDescription,
+          completed: Boolean(w.completed),
+          completionSource: w.completionSource ?? null,
+          matchedRun: w.matchedRun
+            ? {
+                runId: w.matchedRun.runId,
+                name: w.matchedRun.name,
+                distanceKm: Math.round((w.matchedRun.distanceMeters / 1000) * 100) / 100,
+                movingMinutes: Math.round(w.matchedRun.movingTimeSeconds / 60),
+                averageHeartrate: w.matchedRun.averageHeartrate ?? null,
+              }
+            : null,
+          ...(hasSeparateStrengthAddon(w)
+            ? { strengthCompleted: Boolean(w.strengthCompleted) }
+            : {}),
+          ...(w.athleteNotes ? { athleteNotes: w.athleteNotes } : {}),
+        })),
+        null,
+        2
+      ),
+      'utf8'
+    );
+  }
 
   const existingPlanByDate = new Map<string, PlannedWorkout>();
   if (amendment) {
@@ -1678,7 +1979,7 @@ export function createWeeklyReviewWorkspace(params: {
   }
 
   const lockedDates = new Set<string>();
-  const scheduleTemplate: WorkspaceScheduleEntry[] = params.nextSevenDays.map((d) => {
+  const scheduleTemplate: WorkspaceScheduleEntry[] = planDates.map((d) => {
     const existing = existingPlanByDate.get(d.date);
     if (existing) {
       const isLocked = Boolean(existing.completed) || existing.date < params.todayIso;
@@ -1716,7 +2017,7 @@ export function createWeeklyReviewWorkspace(params: {
     'utf8'
   );
 
-  for (const d of params.nextSevenDays) {
+  for (const d of planDates) {
     const existing = existingPlanByDate.get(d.date);
     fs.writeFileSync(
       path.join(dir, 'output', 'workouts', `${d.date}.md`),
@@ -1732,37 +2033,68 @@ export function createWeeklyReviewWorkspace(params: {
     );
   }
 
-  // Pre-seed output/review.md (existing review in amend mode, or empty file for a fresh review)
-  fs.writeFileSync(
-    path.join(dir, 'output', 'review.md'),
-    amendment ? `${amendment.baseReport.analysis.reviewMarkdown.trim()}\n` : '',
-    'utf8'
-  );
+  if (isInitialAssessmentMode) {
+    fs.writeFileSync(path.join(dir, 'output', 'assessment.md'), '', 'utf8');
+  } else {
+    if (requireReviewMarkdown) {
+      fs.writeFileSync(
+        path.join(dir, 'output', 'review.md'),
+        amendment ? `${amendment.baseReport.analysis.reviewMarkdown.trim()}\n` : '',
+        'utf8'
+      );
+    }
+    if (!amendment) {
+      fs.writeFileSync(
+        path.join(dir, 'output', 'assessment_trigger.json'),
+        JSON.stringify(
+          {
+            trigger: false,
+            triggerType: 'coach',
+            lookbackWeeks: 12,
+            reason: '',
+            raceId: null,
+          },
+          null,
+          2
+        ),
+        'utf8'
+      );
+    }
+  }
 
-  writeCommonTools(dir, 'review');
+  writeCommonTools(dir, isInitialAssessmentMode ? 'initial_assessment' : 'weekly_review', {
+    expectedPlanDays: planDates.length,
+    requireReviewMarkdown,
+  });
 
   const strengthRule =
     params.athlete.strengthDaysPerWeek > 0
-      ? `Include ${params.athlete.strengthDaysPerWeek} strength sessions using only equipment in \`profile.json\` (as dedicated \`strength\` days or in \`## Strength Add-on\`).`
+      ? isPartialFirstWeek
+        ? `Scale strength sessions proportionally for this ${planDates.length}-day partial week (profile target is ${params.athlete.strengthDaysPerWeek}/full week) using only equipment in \`profile.json\` (as dedicated \`strength\` days or in \`## Strength Add-on\`).`
+        : `Include ${params.athlete.strengthDaysPerWeek} strength sessions using only equipment in \`profile.json\` (as dedicated \`strength\` days or in \`## Strength Add-on\`).`
       : 'Do not schedule strength sessions; leave `## Strength Add-on` empty.';
 
-  const reviewKindLabel = params.isInitialReview ? 'Initial Baseline Review' : 'Weekly Review';
-  const instructions = amendment
-    ? `# Weekly Coaching Review Workspace (Amendment to ${reviewKindLabel})
+  const planDaysCount = planDates.length;
+  const reviewKindLabel = params.isInitialReview ? 'Initial Plan' : 'Weekly Review';
+  let instructions: string;
+
+  if (amendment) {
+    instructions = `# Weekly Coaching Review Workspace (Amendment to ${reviewKindLabel})
 
 Today: ${params.todayIso}
-Extended Review Window: ${amendment.baseReport.weekStartDate} through ${amendment.extendedWeekEndDate} (${params.lookbackDays} days — amending the ${params.isInitialReview ? 'initial baseline' : 'weekly'} review from ${amendment.baseReport.weekEndDate})
+Extended Review Window: ${amendment.baseReport.weekStartDate} through ${amendment.extendedWeekEndDate} (${params.lookbackDays} days — amending the ${params.isInitialReview ? 'initial plan' : 'weekly review'} from ${amendment.baseReport.weekEndDate})
 ${amendment.chatReason ? `${amendment.autoTriggered ? 'Trigger Reason' : 'Athlete Request (from Coach Chat)'}: ${amendment.chatReason}\n` : ''}Units: ${params.athlete.units} (use ${params.athlete.units} in text/paces; keep numeric \`targetDistanceKm\` in km)
 
 ## What Is Pre-Populated
-- \`output/review.md\`, \`output/schedule.json\`, and \`output/workouts/<date>.md\` are **pre-populated** with the existing review and 7-day plan for this week.
-- \`context/amendment.json\` lists what extra data arrived or changed since the prior review (${amendment.sinceIso}).
+- ${requireReviewMarkdown ? '`output/review.md`, ' : ''}\`output/schedule.json\`, and \`output/workouts/<date>.md\` are **pre-populated** with the existing ${requireReviewMarkdown ? 'review and ' : ''}${planDaysCount}-day plan for this week.
+- \`context/amendment.json\` lists what extra data arrived or changed since the prior run (${amendment.sinceIso}).
 - \`context/reports.json\` preserves the original pre-amendment snapshot for reference.
 
 ## Lookup Tools
 - \`node tools/runs.mjs --new --splits\` — runs added or updated since the prior review (tagged \`NEW\` / \`UPDATED\`)
 - \`node tools/runs.mjs --window --splits\` — all runs across the full extended review window
 - \`node tools/runs.mjs --summary\` — weekly volume breakdown across all available history
+- \`node tools/assessments.mjs --limit 2 --full\` — inspect recent multi-week assessments
 - \`node tools/validate.mjs\` — validate all output files before finishing
 
 ## Read-Only Input Files
@@ -1772,32 +2104,36 @@ ${amendment.chatReason ? `${amendment.autoTriggered ? 'Trigger Reason' : 'Athlet
 - \`context/amendment.json\` — summary of data added/updated since the prior review
 
 ## Amendment Rules
-1. \`output/review.md\`:
-   - Amend the existing Markdown review in place so it accurately incorporates the extra data added since the prior review across the full ${amendment.baseReport.weekStartDate}–${amendment.extendedWeekEndDate} window.
-2. \`output/schedule.json\` & \`output/workouts/<date>.md\`:
-   - Keep the exact 7 dates & \`dayOfWeek\` entries in order.
+${
+  requireReviewMarkdown
+    ? `1. \`output/review.md\`:
+   - Amend the existing **brief** Markdown weekly review in place (~100–180 words) so it accurately incorporates the extra data added across ${amendment.baseReport.weekStartDate}–${amendment.extendedWeekEndDate}.
+`
+    : ''
+}${requireReviewMarkdown ? '2' : '1'}. \`output/schedule.json\` & \`output/workouts/<date>.md\`:
+   - Keep the exact ${planDaysCount} dates & \`dayOfWeek\` entries in order.
    - ${lockedDates.size > 0 ? 'Never modify days marked `readOnly: true` (already completed or in the past). ' : ''}**Amend in place rather than rewriting from scratch**: preserve existing workouts and structure that still fit well, and adjust only the upcoming days/targets that warrant changes based on the newly added runs, notes, races, corrections, or athlete request.
    - Valid \`workoutType\`: \`easy | recovery | tempo | intervals | long | hills | race | strength | cross | rest\`. Set distance & duration to \`0\` for \`rest\`, and \`targetDistanceKm: 0\` for \`strength\`/\`cross\`.
-   - If a race in \`races.json\` falls on one of the 7 dates, set \`workoutType: "race"\` on that date.
+   - If a race in \`races.json\` falls on one of the plan dates, set \`workoutType: "race"\` on that date.
    - Keep the four \`##\` headings in each workout Markdown file: \`## Warm-up\`, \`## Main Set\`, \`## Cool-down\`, \`## Strength Add-on\`. Leave \`## Strength Add-on\` empty when unused (including on dedicated \`strength\` days).
 
 ## Requirements
 - Follow \`coachingPhilosophy\` in \`profile.json\` for tone and training design. Respect all constraints, injuries, races, and Field Notes.
 - ${strengthRule}
-- Ground the amended review in all logged runs across the window. Runs marked \`CORRECTED\` reflect athlete-confirmed corrections while preserving original synced data; treat corrected totals as authoritative.
+- Ground updates in all logged runs across the window. Runs marked \`CORRECTED\` reflect athlete-confirmed corrections while preserving original synced data; treat corrected totals as authoritative.
 - Run \`node tools/validate.mjs\` before finishing and fix any reported issues.
-`
-    : `# Weekly Coaching Review Workspace
+`;
+  } else if (isInitialAssessmentMode) {
+    instructions = `# Initial Assessment & First Plan Workspace
 
 Today: ${params.todayIso}
-Review Window: last ${params.lookbackDays} days${params.isInitialReview ? ' (initial baseline review)' : ''}
+Assessment Window: last ${params.lookbackDays} days (~${Math.round(params.lookbackDays / 7)} weeks)
+First Plan: ${planDaysCount} ${planDaysCount === 1 ? 'day' : 'days'} (${planDates[0].dayOfWeek} ${planDates[0].date} – ${planDates[planDates.length - 1].dayOfWeek} ${planDates[planDates.length - 1].date})${isPartialFirstWeek ? ' — **partial intro week** bridging into the regular weekly cycle' : ''}
 Units: ${params.athlete.units} (use ${params.athlete.units} in text/paces; keep numeric \`targetDistanceKm\` in km)
 
 ## Lookup Tools
-- \`node tools/runs.mjs --window --splits\` — all runs in this review window with splits, HR, and notes
-- \`node tools/runs.mjs --summary\` — weekly volume breakdown across all available history
-- \`node tools/runs.mjs --days 42 --splits\` — inspect older runs if needed
-- \`node tools/reports.mjs --limit 4 --full\` — inspect prior weekly reviews
+- \`node tools/runs.mjs --summary\` — weekly volume breakdown across the full assessment window
+- \`node tools/runs.mjs --window --splits --limit 40\` — inspect runs with splits, HR, and notes
 - \`node tools/validate.mjs\` — validate all output files before finishing
 
 ## Read-Only Input Files
@@ -1806,23 +2142,72 @@ Units: ${params.athlete.units} (use ${params.athlete.units} in text/paces; keep 
 - \`notes.json\` — Coach's Notebook (Field Notes)
 
 ## Output Files to Fill
-1. \`output/review.md\`:
-   - Write the weekly review as a single, clear, well-structured Markdown document (start with a short \`#\` title, then use headings/bullets/bolding naturally).
-   - Cover what matters most from the logged runs: overall takeaway, volume & effort/pacing observations, key highlights or watchouts, recovery/constraints, and the focus for next week. Keep it concise, grounded in the actual numbers, and in the voice of \`coachingPhilosophy\`.
+1. \`output/assessment.md\` (Initial Multi-Week Assessment — pure Markdown):
+   - Write a thorough, insightful **Initial Assessment** covering the athlete's recent ~${Math.round(params.lookbackDays / 7)}-week training history. Start with a clear \`#\` title and organize cleanly with \`##\` sections, bullets, and bolding (tables are welcome if helpful).
+   - Cover: overall fitness baseline & consistency, weekly volume trajectory & long-run buildup, aerobic efficiency (pace vs HR / effort distribution), strengths & limiters, injury/durability watchouts, readiness relative to upcoming races/goals, and a high-level roadmap for the next training block.
+   - Ground every observation in the actual numbers from \`runs.mjs\`.
 2. \`output/schedule.json\`:
-   - Keep the exact 7 dates & \`dayOfWeek\` entries in order.
+   - Keep the exact ${planDaysCount} dates & \`dayOfWeek\` entries in order.${isPartialFirstWeek ? `\n   - Because this is a **${planDaysCount}-day partial first week**, scale volume and key sessions proportionally to ${planDaysCount}/7 of a normal week (do not cram 7 days of mileage into ${planDaysCount} days).` : ''}
    - Valid \`workoutType\`: \`easy | recovery | tempo | intervals | long | hills | race | strength | cross | rest\`. Set distance & duration to \`0\` for \`rest\`, and \`targetDistanceKm: 0\` for \`strength\`/\`cross\`.
-   - If a race in \`races.json\` falls on one of the 7 dates, set \`workoutType: "race"\` on that date.
+   - If a race in \`races.json\` falls on one of the plan dates, set \`workoutType: "race"\` on that date.
 3. \`output/workouts/<date>.md\`:
-   - Fill all 7 pre-seeded Markdown files keeping the four \`##\` headings: \`## Warm-up\`, \`## Main Set\`, \`## Cool-down\`, \`## Strength Add-on\`.
+   - Fill all ${planDaysCount} pre-seeded Markdown files keeping the four \`##\` headings: \`## Warm-up\`, \`## Main Set\`, \`## Cool-down\`, \`## Strength Add-on\`.
    - Use concise Markdown (\`- \` bullets, \`**bold**\`; for strength routines: bold header + exercise bullets). Leave \`## Strength Add-on\` empty when unused (including on dedicated \`strength\` days).
 
 ## Requirements
 - Follow \`coachingPhilosophy\` in \`profile.json\` for tone and training design. Respect all constraints, injuries, races, and Field Notes.
 - ${strengthRule}
-- Ground the review in the logged runs. Runs marked \`CORRECTED\` reflect athlete-confirmed corrections (e.g., treadmill calibration or missed watch start) while preserving original synced data; treat corrected totals as authoritative and note that \`Splits (raw watch)\` reflect the uncorrected watch recording.
+- Runs marked \`CORRECTED\` reflect athlete-confirmed corrections while preserving original synced data; treat corrected totals as authoritative.
 - Run \`node tools/validate.mjs\` before finishing and fix any reported issues.
 `;
+  } else {
+    instructions = `# Weekly Coaching Review Workspace
+
+Today: ${params.todayIso}
+Review Window: last ${params.lookbackDays} days${requireReviewMarkdown ? ' (reviewing the completed planned week)' : ' (no prior plan for last week — build next week plan only)'}
+Units: ${params.athlete.units} (use ${params.athlete.units} in text/paces; keep numeric \`targetDistanceKm\` in km)
+
+## Lookup Tools
+- \`node tools/runs.mjs --window --splits\` — all runs in this review window with splits, HR, and notes
+- \`node tools/runs.mjs --summary\` — weekly volume breakdown across all available history
+- \`node tools/reports.mjs --limit 4 --full\` — inspect prior weekly reviews
+- \`node tools/assessments.mjs --limit 2 --full\` — inspect recent multi-week assessments & block roadmap
+- \`node tools/validate.mjs\` — validate all output files before finishing
+
+## Read-Only Input Files
+- \`profile.json\` — athlete config & \`coachingPhilosophy\`
+- \`races.json\` — Race Calendar
+- \`notes.json\` — Coach's Notebook (Field Notes)
+${previousPlanWorkouts.length > 0 ? '- `previous_plan.json` — the planned workouts for the week you are reviewing (with completion status, matched runs, and athlete notes)\n' : ''}
+## Output Files to Fill
+${
+  requireReviewMarkdown
+    ? `1. \`output/review.md\` (**keep this brief!**):
+   - Write a **brief, focused weekly review** (~100–180 words) as Markdown: start with a short \`#\` title, followed by a tight plan-vs-actual takeaway (what got done, how effort/pacing looked vs \`previous_plan.json\`), 1–2 concise watchouts or recovery notes if relevant, and the single main focus for next week.
+   - Save multi-week deep dives and long-horizon trend analysis for **Assessments** — weekly reviews should be quick to scan in 30 seconds.
+`
+    : `1. *(No \`output/review.md\` needed — the previous week had no plan, and weekly reviews are only for weeks that have a plan.)*
+`
+}2. \`output/schedule.json\`:
+   - Keep the exact ${planDaysCount} dates & \`dayOfWeek\` entries in order.
+   - Valid \`workoutType\`: \`easy | recovery | tempo | intervals | long | hills | race | strength | cross | rest\`. Set distance & duration to \`0\` for \`rest\`, and \`targetDistanceKm: 0\` for \`strength\`/\`cross\`.
+   - If a race in \`races.json\` falls on one of the ${planDaysCount} dates, set \`workoutType: "race"\` on that date.
+3. \`output/workouts/<date>.md\`:
+   - Fill all ${planDaysCount} pre-seeded Markdown files keeping the four \`##\` headings: \`## Warm-up\`, \`## Main Set\`, \`## Cool-down\`, \`## Strength Add-on\`.
+   - Use concise Markdown (\`- \` bullets, \`**bold**\`; for strength routines: bold header + exercise bullets). Leave \`## Strength Add-on\` empty when unused (including on dedicated \`strength\` days).
+4. \`output/assessment_trigger.json\` (optional — leave \`"trigger": false\` on ordinary weeks):
+   - Set \`"trigger": true\` **only** when a multi-week Assessment (~12 weeks) should run right after this weekly plan:
+     - \`"triggerType": "post_race"\` (and \`"raceId"\`) if a big/goal race from \`races.json\` just took place during this reviewed week.
+     - \`"triggerType": "end_of_cycle"\` if a training block/cycle just concluded (or ~12+ weeks have passed since the last assessment in \`tools/assessments.mjs\`).
+     - \`"triggerType": "coach"\` if you see a major trend/inflection (injury setback, fitness breakthrough, goal pivot) that warrants a multi-week recalibration.
+
+## Requirements
+- Follow \`coachingPhilosophy\` in \`profile.json\` for tone and training design. Respect all constraints, injuries, races, and Field Notes.
+- ${strengthRule}
+- Ground the review in the logged runs. Runs marked \`CORRECTED\` reflect athlete-confirmed corrections while preserving original synced data; treat corrected totals as authoritative and note that \`Splits (raw watch)\` reflect the uncorrected watch recording.
+- Run \`node tools/validate.mjs\` before finishing and fix any reported issues.
+`;
+  }
 
   fs.writeFileSync(path.join(dir, 'INSTRUCTIONS.md'), instructions, 'utf8');
 
@@ -1834,24 +2219,39 @@ Units: ${params.athlete.units} (use ${params.athlete.units} in text/paces; keep 
     }
   };
 
-  const readAnalysis = (): WeeklyReviewAnalysis => {
-    const reviewMdPath = path.join(dir, 'output', 'review.md');
-    const reviewMarkdown = fs.existsSync(reviewMdPath)
-      ? fs.readFileSync(reviewMdPath, 'utf8').trim()
-      : '';
-    if (!reviewMarkdown) {
-      throw new Error('Coach output/review.md is missing or empty.');
+  const readResult = (): WeeklyReviewWorkspaceResult => {
+    let reviewMarkdown = '';
+    let assessmentMarkdown: string | undefined;
+
+    if (isInitialAssessmentMode) {
+      const assessmentMdPath = path.join(dir, 'output', 'assessment.md');
+      assessmentMarkdown = fs.existsSync(assessmentMdPath)
+        ? fs.readFileSync(assessmentMdPath, 'utf8').trim()
+        : '';
+      if (!assessmentMarkdown) {
+        throw new Error('Coach output/assessment.md is missing or empty.');
+      }
+    } else if (requireReviewMarkdown) {
+      const reviewMdPath = path.join(dir, 'output', 'review.md');
+      reviewMarkdown = fs.existsSync(reviewMdPath)
+        ? fs.readFileSync(reviewMdPath, 'utf8').trim()
+        : '';
+      if (!reviewMarkdown) {
+        throw new Error('Coach output/review.md is missing or empty.');
+      }
     }
 
     const scheduleRaw = JSON.parse(
       fs.readFileSync(path.join(dir, 'output', 'schedule.json'), 'utf8')
     ) as WorkspaceScheduleEntry[];
 
-    if (!Array.isArray(scheduleRaw) || scheduleRaw.length !== 7) {
-      throw new Error('Coach output/schedule.json did not contain 7 daily plan entries.');
+    if (!Array.isArray(scheduleRaw) || scheduleRaw.length !== planDates.length) {
+      throw new Error(
+        `Coach output/schedule.json did not contain ${planDates.length} daily plan entries.`
+      );
     }
 
-    const plan: PlannedWorkout[] = params.nextSevenDays.map((day, idx) => {
+    const plan: PlannedWorkout[] = planDates.map((day, idx) => {
       const entry = scheduleRaw.find((s) => s?.date === day.date) ?? scheduleRaw[idx];
       if (!entry || !entry.title?.trim()) {
         throw new Error(`Coach output/schedule.json is missing a valid entry for ${day.date}.`);
@@ -1931,13 +2331,209 @@ Units: ${params.athlete.units} (use ${params.athlete.units} in text/paces; keep 
     const computedDistKm =
       Math.round(plan.reduce((acc, p) => acc + p.targetDistanceKm, 0) * 10) / 10;
 
+    let assessmentTrigger: CoachAssessmentTrigger | undefined;
+    const triggerPath = path.join(dir, 'output', 'assessment_trigger.json');
+    if (!isInitialAssessmentMode && !amendment && fs.existsSync(triggerPath)) {
+      try {
+        const parsed = JSON.parse(fs.readFileSync(triggerPath, 'utf8')) as {
+          trigger?: unknown;
+          triggerType?: unknown;
+          lookbackWeeks?: unknown;
+          lookbackDays?: unknown;
+          reason?: unknown;
+          raceId?: unknown;
+        };
+        if (parsed && parsed.trigger === true) {
+          const triggerType: CoachAssessmentTrigger['triggerType'] =
+            parsed.triggerType === 'post_race' || parsed.triggerType === 'end_of_cycle'
+              ? parsed.triggerType
+              : 'coach';
+          const rawWeeks =
+            typeof parsed.lookbackWeeks === 'number' && Number.isFinite(parsed.lookbackWeeks)
+              ? parsed.lookbackWeeks
+              : typeof parsed.lookbackDays === 'number' && Number.isFinite(parsed.lookbackDays)
+                ? parsed.lookbackDays / 7
+                : 12;
+          const lookbackDays = Math.max(14, Math.min(365, Math.round(rawWeeks * 7)));
+          const reason =
+            typeof parsed.reason === 'string' && parsed.reason.trim()
+              ? parsed.reason.trim()
+              : triggerType === 'post_race'
+                ? 'Post-race multi-week assessment'
+                : triggerType === 'end_of_cycle'
+                  ? 'End of training cycle assessment'
+                  : 'Coach-initiated multi-week assessment';
+          const raceId =
+            typeof parsed.raceId === 'string' && parsed.raceId.trim()
+              ? parsed.raceId.trim()
+              : undefined;
+          assessmentTrigger = { triggerType, lookbackDays, reason, raceId };
+        }
+      } catch (err) {
+        console.warn('[coach-workspace] Failed to parse output/assessment_trigger.json:', err);
+      }
+    }
+
     return {
-      reviewMarkdown,
-      nextWeekTargetMinutes: computedRunMinutes,
-      nextWeekTargetDistanceKm: computedDistKm,
-      plan,
+      analysis: {
+        reviewMarkdown,
+        nextWeekTargetMinutes: computedRunMinutes,
+        nextWeekTargetDistanceKm: computedDistKm,
+        plan,
+      },
+      ...(assessmentMarkdown ? { assessmentMarkdown } : {}),
+      ...(assessmentTrigger ? { assessmentTrigger } : {}),
     };
   };
 
-  return { dir, cleanup, readAnalysis };
+  const readAnalysis = (): WeeklyReviewAnalysis => readResult().analysis;
+
+  return { dir, cleanup, readAnalysis, readResult };
+}
+
+export function createAssessmentWorkspace(params: {
+  todayIso: string;
+  windowStartDate: string;
+  windowEndDate: string;
+  lookbackDays: number;
+  triggerType: AssessmentTriggerType;
+  triggerReason?: string;
+  race?: RaceEvent;
+  athlete: AthleteProfile;
+  runs: StravaRun[];
+  previousReports: WeeklyReportRecord[];
+  previousAssessments: AssessmentRecord[];
+  races: RaceEvent[];
+  memories: CoachMemory[];
+  runCorrections?: RunCorrection[];
+}): {
+  dir: string;
+  cleanup: () => void;
+  readMarkdown: () => string;
+} {
+  const dir = path.join(getWorkspacesRoot(), `assessment-${crypto.randomUUID()}`);
+  fs.mkdirSync(path.join(dir, 'context'), { recursive: true, mode: 0o700 });
+  fs.mkdirSync(path.join(dir, 'output'), { recursive: true, mode: 0o700 });
+
+  fs.writeFileSync(path.join(dir, 'profile.json'), JSON.stringify(params.athlete, null, 2), 'utf8');
+  fs.writeFileSync(
+    path.join(dir, 'races.json'),
+    JSON.stringify(
+      params.races.map((r) => ({
+        id: r.id,
+        name: r.name,
+        date: r.date,
+        distance: r.distance,
+        goalTime: r.goalTime ?? '',
+        notes: r.notes ?? '',
+      })),
+      null,
+      2
+    ),
+    'utf8'
+  );
+  fs.writeFileSync(
+    path.join(dir, 'notes.json'),
+    JSON.stringify(
+      params.memories.map((m) => ({
+        category: m.category,
+        content: m.content,
+        updatedAt: m.updatedAt.slice(0, 10),
+      })),
+      null,
+      2
+    ),
+    'utf8'
+  );
+
+  const contextRuns = buildContextRuns(
+    params.runs,
+    params.previousReports,
+    params.runCorrections ?? []
+  );
+  fs.writeFileSync(
+    path.join(dir, 'context', 'runs.json'),
+    JSON.stringify(contextRuns, null, 2),
+    'utf8'
+  );
+  fs.writeFileSync(
+    path.join(dir, 'context', 'reports.json'),
+    JSON.stringify(buildContextReports(params.previousReports), null, 2),
+    'utf8'
+  );
+  fs.writeFileSync(
+    path.join(dir, 'context', 'assessments.json'),
+    JSON.stringify(buildContextAssessments(params.previousAssessments), null, 2),
+    'utf8'
+  );
+  if (params.race) {
+    fs.writeFileSync(
+      path.join(dir, 'context', 'race.json'),
+      JSON.stringify(params.race, null, 2),
+      'utf8'
+    );
+  }
+
+  fs.writeFileSync(path.join(dir, 'output', 'assessment.md'), '', 'utf8');
+  writeCommonTools(dir, 'assessment');
+
+  const weeksApprox = Math.max(1, Math.round(params.lookbackDays / 7));
+  const triggerGuidance =
+    params.triggerType === 'post_race'
+      ? `This is a **Post-Race Assessment**${params.race ? ` following **${params.race.name}** (${params.race.distance} on ${params.race.date}${params.race.goalTime ? `, goal ${params.race.goalTime}` : ''})` : ''}. Debrief the race execution (splits, pacing, HR, fueling), analyze how the ${weeksApprox}-week build prepared the athlete, outline immediate post-race recovery priorities, and recommend direction for the next training cycle.`
+      : params.triggerType === 'end_of_cycle'
+        ? `This is an **End-of-Cycle Assessment** reviewing the past ${weeksApprox} weeks. Evaluate overall block progression, plan adherence, aerobic fitness & speed gains, durability/fatigue signals, and strategic priorities for the next cycle.`
+        : params.triggerType === 'initial'
+          ? `This is an **Initial Baseline Assessment** over the last ${weeksApprox} weeks. Establish the athlete's baseline volume, aerobic efficiency, long-run readiness, consistency, durability watchouts, and multi-week roadmap.`
+          : `This is a **Multi-Week Assessment** (${params.triggerType === 'coach' ? 'coach-initiated' : 'ad-hoc'}) over the last ${weeksApprox} weeks.${params.triggerReason ? ` Pay special attention to the stated focus: "${params.triggerReason}".` : ''}`;
+
+  const instructions = `# Multi-Week Training Assessment Workspace
+
+Today: ${params.todayIso}
+Assessment Window: ${params.windowStartDate} through ${params.windowEndDate} (${params.lookbackDays} days / ~${weeksApprox} weeks)
+Trigger: ${params.triggerType}${params.triggerReason ? ` — ${params.triggerReason}` : ''}
+Units: ${params.athlete.units} (use ${params.athlete.units} in text and paces)
+
+## Lookup Tools
+- \`node tools/runs.mjs --summary\` — weekly volume breakdown across the assessment window
+- \`node tools/runs.mjs --window --splits --limit 60\` — inspect logged runs with splits, HR, and notes
+- \`node tools/reports.mjs --limit 12 --full\` — inspect weekly plans & execution notes across the block
+- \`node tools/assessments.mjs --limit 4 --full\` — compare against prior assessments
+- \`node tools/validate.mjs\` — validate \`output/assessment.md\` before finishing
+
+## Read-Only Input Files
+- \`profile.json\` — athlete config & \`coachingPhilosophy\`
+- \`races.json\` — Race Calendar${params.race ? ' (see `context/race.json` for the highlighted race)' : ''}
+- \`notes.json\` — Coach's Notebook (Field Notes)
+
+## Output File to Fill
+- \`output/assessment.md\` (pure Markdown document):
+  - ${triggerGuidance}
+  - Start with a clear \`#\` title, then use \`##\` sections, bullets, bolding, and optional compact Markdown tables to make multi-week trends easy to scan.
+  - Cover what matters most over the ${weeksApprox}-week arc: volume & consistency trajectory, aerobic efficiency (pace vs HR / intensity distribution), key breakthroughs or race execution, durability/injury signals, and concrete strategic priorities for the coming weeks.
+  - Ground every claim in actual data from \`runs.mjs\`, \`reports.mjs\`, and \`notes.json\`. Runs marked \`CORRECTED\` reflect athlete-confirmed corrections; treat corrected totals as authoritative.
+  - Follow \`coachingPhilosophy\` in \`profile.json\` for voice and coaching philosophy.
+  - Run \`node tools/validate.mjs\` before finishing and fix any reported issues.
+`;
+
+  fs.writeFileSync(path.join(dir, 'INSTRUCTIONS.md'), instructions, 'utf8');
+
+  const cleanup = () => {
+    try {
+      fs.rmSync(dir, { recursive: true, force: true });
+    } catch {
+      // best effort cleanup
+    }
+  };
+
+  const readMarkdown = (): string => {
+    const mdPath = path.join(dir, 'output', 'assessment.md');
+    const md = fs.existsSync(mdPath) ? fs.readFileSync(mdPath, 'utf8').trim() : '';
+    if (!md) {
+      throw new Error('Coach output/assessment.md is missing or empty.');
+    }
+    return md;
+  };
+
+  return { dir, cleanup, readMarkdown };
 }

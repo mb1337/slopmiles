@@ -6,6 +6,7 @@ import {
   buildTrainingWeeks,
   getDefaultDayDateForWeek,
   getDefaultTrainingWeekId,
+  getFirstPlanDates,
   getWeekStartDow,
   getWeekStartForDate,
 } from '../shared/trainingWeeks.js';
@@ -89,14 +90,21 @@ describe('trainingWeeks utilities', () => {
     assert.equal(getWeekStartForDate('2026-12-07', 1), '2026-12-07');
   });
 
-  it('builds contiguous weeks covering past runs, current week, and upcoming plan', () => {
-    const repNextWeek = makeReport({
-      id: 'rep-next',
-      weekStartDate: '2026-11-16',
-      weekEndDate: '2026-12-04',
+  it('builds contiguous weeks covering past runs, current week, and upcoming plan without attaching reviews to unplanned weeks', () => {
+    const repInitialPlan = makeReport({
+      id: 'rep-initial',
+      assessmentId: 'assess-initial-1',
+      weekStartDate: '2026-09-14',
+      weekEndDate: '2026-12-05',
       planStartDate: '2026-12-07',
       planEndDate: '2026-12-13',
       createdAt: '2026-12-05T02:00:00Z',
+      analysis: {
+        reviewMarkdown: '',
+        nextWeekTargetMinutes: 270,
+        nextWeekTargetDistanceKm: 48,
+        plan: makePlanForWeek('2026-12-07'),
+      },
     });
 
     const runs = [
@@ -111,7 +119,7 @@ describe('trainingWeeks utilities', () => {
     ];
 
     const weeks = buildTrainingWeeks({
-      reports: [repNextWeek],
+      reports: [repInitialPlan],
       runs,
       todayIso: '2026-12-05',
       reviewDayOfWeek: 0,
@@ -119,25 +127,26 @@ describe('trainingWeeks utilities', () => {
       dataSource: 'strava_api',
     });
 
-    // Weeks: Dec 7-13, Nov 30-Dec 6, Nov 23-29, Nov 16-22 (newest first)
+    // Weeks span from earliest run (Nov 23) through upcoming plan (Dec 7-13) without ghost weeks
     assert.deepEqual(
       weeks.map((w) => w.startDate),
-      ['2026-12-07', '2026-11-30', '2026-11-23', '2026-11-16']
+      ['2026-12-07', '2026-11-30', '2026-11-23']
     );
 
     const upcoming = weeks[0];
     assert.equal(upcoming.isFutureWeek, true);
-    assert.equal(upcoming.planReport?.id, 'rep-next');
+    assert.equal(upcoming.planReport?.id, 'rep-initial');
     assert.equal(upcoming.reviewReport, null);
     assert.equal(upcoming.reviewRelationship, null);
     assert.equal(upcoming.stats.runsCount, 0);
     assert.equal(upcoming.stats.targetMinutes, 270);
 
+    // Unplanned week (Nov 30 - Dec 6) has no planReport and MUST NOT show a weekly review
     const thisWeek = weeks[1];
     assert.equal(thisWeek.isCurrentWeek, true);
     assert.equal(thisWeek.planReport, null);
-    assert.equal(thisWeek.reviewReport?.id, 'rep-next');
-    assert.equal(thisWeek.reviewRelationship, 'week_review');
+    assert.equal(thisWeek.reviewReport, null);
+    assert.equal(thisWeek.reviewRelationship, null);
     assert.equal(thisWeek.stats.runsCount, 1);
     assert.equal(thisWeek.stats.totalMovingSeconds, 3000);
     const thu = thisWeek.days.find((d) => d.date === '2026-12-03');
@@ -150,6 +159,107 @@ describe('trainingWeeks utilities', () => {
     // For past week, default day picks the latest day with a logged run
     const lastWeek = weeks[2];
     assert.equal(getDefaultDayDateForWeek(lastWeek, '2026-12-05'), '2026-11-25');
+  });
+
+  it('supports partial first week and attaches subsequent weekly review to that partial week only', () => {
+    // Initial partial plan created Wednesday Dec 2 for Wed Dec 2 - Sun Dec 6 (5 days)
+    const partialPlan: PlannedWorkout[] = makePlanForWeek('2026-11-30').slice(2);
+    const repInitialPartial = makeReport({
+      id: 'rep-partial-1',
+      assessmentId: 'assess-1',
+      weekStartDate: '2026-09-10',
+      weekEndDate: '2026-12-02',
+      planStartDate: '2026-12-02',
+      planEndDate: '2026-12-06',
+      createdAt: '2026-12-02T14:00:00Z',
+      analysis: {
+        reviewMarkdown: '',
+        nextWeekTargetMinutes: 225,
+        nextWeekTargetDistanceKm: 40,
+        plan: partialPlan,
+      },
+    });
+
+    // Before Sunday review, partial week has a planReport and NO reviewReport (never self-attaches)
+    const weeksMidWeek = buildTrainingWeeks({
+      reports: [repInitialPartial],
+      runs: [],
+      todayIso: '2026-12-03',
+      reviewDayOfWeek: 0,
+      timezone: 'America/Chicago',
+      dataSource: 'strava_api',
+    });
+    const partialWeekBefore = weeksMidWeek.find((w) => w.startDate === '2026-11-30')!;
+    assert.equal(partialWeekBefore.planReport?.id, 'rep-partial-1');
+    assert.equal(partialWeekBefore.reviewReport, null);
+
+    // Sunday Dec 6 evening: weekly review of partial first week + next full week (Dec 7-13)
+    const repWeek2 = makeReport({
+      id: 'rep-week-2',
+      weekStartDate: '2026-12-02',
+      weekEndDate: '2026-12-06',
+      planStartDate: '2026-12-07',
+      planEndDate: '2026-12-13',
+      createdAt: '2026-12-06T23:00:00Z',
+      analysis: {
+        reviewMarkdown: '# Solid Partial Intro Week\n\nHit 4/5 sessions cleanly.',
+        nextWeekTargetMinutes: 270,
+        nextWeekTargetDistanceKm: 48,
+        plan: makePlanForWeek('2026-12-07'),
+      },
+    });
+
+    const weeksAfter = buildTrainingWeeks({
+      reports: [repInitialPartial, repWeek2],
+      runs: [],
+      todayIso: '2026-12-08',
+      reviewDayOfWeek: 0,
+      timezone: 'America/Chicago',
+      dataSource: 'strava_api',
+    });
+
+    const partialWeekAfter = weeksAfter.find((w) => w.startDate === '2026-11-30')!;
+    assert.equal(partialWeekAfter.planReport?.id, 'rep-partial-1');
+    assert.equal(partialWeekAfter.reviewReport?.id, 'rep-week-2');
+    assert.equal(partialWeekAfter.reviewRelationship, 'week_review');
+  });
+
+  it('computes partial vs full first plan dates depending on days remaining in the week', () => {
+    // Sunday (0) review -> Monday..Sunday week
+    // Monday Dec 7 -> 7 days remaining -> full week Dec 7..Dec 13
+    const mon = getFirstPlanDates(0, '2026-12-07');
+    assert.equal(mon.isPartialWeek, false);
+    assert.equal(mon.dates.length, 7);
+    assert.equal(mon.dates[0].date, '2026-12-07');
+    assert.equal(mon.dates[6].date, '2026-12-13');
+
+    // Wednesday Dec 9 -> 5 days remaining -> partial week Dec 9..Dec 13
+    const wed = getFirstPlanDates(0, '2026-12-09');
+    assert.equal(wed.isPartialWeek, true);
+    assert.equal(wed.dates.length, 5);
+    assert.equal(wed.dates[0].date, '2026-12-09');
+    assert.equal(wed.dates[4].date, '2026-12-13');
+
+    // Friday Dec 11 -> 3 days remaining (threshold) -> partial week Dec 11..Dec 13
+    const fri = getFirstPlanDates(0, '2026-12-11');
+    assert.equal(fri.isPartialWeek, true);
+    assert.equal(fri.dates.length, 3);
+    assert.equal(fri.dates[0].date, '2026-12-11');
+    assert.equal(fri.dates[2].date, '2026-12-13');
+
+    // Saturday Dec 12 -> only 2 days left -> next full week Dec 14..Dec 20
+    const sat = getFirstPlanDates(0, '2026-12-12');
+    assert.equal(sat.isPartialWeek, false);
+    assert.equal(sat.dates.length, 7);
+    assert.equal(sat.dates[0].date, '2026-12-14');
+    assert.equal(sat.dates[6].date, '2026-12-20');
+
+    // Sunday Dec 13 -> review day (1 day left) -> next full week Dec 14..Dec 20
+    const sun = getFirstPlanDates(0, '2026-12-13');
+    assert.equal(sun.isPartialWeek, false);
+    assert.equal(sun.dates.length, 7);
+    assert.equal(sun.dates[0].date, '2026-12-14');
+    assert.equal(sun.dates[6].date, '2026-12-20');
   });
 
   it('shows review only on weeks it reviewed, not on the upcoming plan week', () => {

@@ -52,8 +52,65 @@ export interface TrainingWeek {
   runs: StravaRun[];
   planReport: WeeklyReportRecord | null;
   reviewReport: WeeklyReportRecord | null;
-  reviewRelationship: 'week_review' | 'baseline_overlap' | null;
+  reviewRelationship: 'week_review' | null;
   stats: TrainingWeekStats;
+}
+
+export const DEFAULT_MIN_PARTIAL_FIRST_WEEK_DAYS = 3;
+
+export function hasWeeklyReview(report: WeeklyReportRecord | null | undefined): boolean {
+  return Boolean(report?.analysis?.reviewMarkdown?.trim());
+}
+
+/**
+ * Computes the calendar dates for an athlete's very first training plan.
+ * If enough days remain in the current training week (default >= 3 days, inclusive of today),
+ * returns the remaining days of the current week (a partial week if < 7 days, or full week if today is week start).
+ * Otherwise, starts cleanly on the next full 7-day training week.
+ */
+export function getFirstPlanDates(
+  reviewDayOfWeek: number,
+  todayIso: string,
+  minPartialDays = DEFAULT_MIN_PARTIAL_FIRST_WEEK_DAYS
+): {
+  dates: Array<{ dayOfWeek: string; date: string }>;
+  isPartialWeek: boolean;
+  weekStartDate: string;
+  weekEndDate: string;
+} {
+  const weekStartDow = getWeekStartDow(reviewDayOfWeek);
+  const currentWeekStart = getWeekStartForDate(todayIso, weekStartDow);
+  const currentWeekEnd = addDaysIso(currentWeekStart, 6);
+  const remainingDays = diffDaysIso(currentWeekEnd, todayIso) + 1;
+  const clampedMin = Math.max(1, Math.min(7, Math.floor(minPartialDays)));
+
+  if (remainingDays >= clampedMin) {
+    const dates: Array<{ dayOfWeek: string; date: string }> = [];
+    for (let i = 0; i < remainingDays; i++) {
+      const date = addDaysIso(todayIso, i);
+      dates.push({ dayOfWeek: getDayOfWeekName(date), date });
+    }
+    return {
+      dates,
+      isPartialWeek: remainingDays < 7,
+      weekStartDate: currentWeekStart,
+      weekEndDate: currentWeekEnd,
+    };
+  }
+
+  const nextWeekStart = addDaysIso(currentWeekEnd, 1);
+  const nextWeekEnd = addDaysIso(nextWeekStart, 6);
+  const dates: Array<{ dayOfWeek: string; date: string }> = [];
+  for (let i = 0; i < 7; i++) {
+    const date = addDaysIso(nextWeekStart, i);
+    dates.push({ dayOfWeek: getDayOfWeekName(date), date });
+  }
+  return {
+    dates,
+    isPartialWeek: false,
+    weekStartDate: nextWeekStart,
+    weekEndDate: nextWeekEnd,
+  };
 }
 
 export function addDaysIso(dateIso: string, deltaDays: number): string {
@@ -189,10 +246,12 @@ export function buildTrainingWeeks(options: BuildTrainingWeeksOptions): Training
   }
 
   for (const rep of sortedReports) {
-    trackDate(rep.weekStartDate);
-    trackDate(rep.weekEndDate);
     trackDate(rep.planStartDate);
     trackDate(rep.planEndDate);
+    if (hasWeeklyReview(rep) && diffDaysIso(rep.weekEndDate, rep.weekStartDate) <= 13) {
+      trackDate(rep.weekStartDate);
+      trackDate(rep.weekEndDate);
+    }
   }
 
   // Index races by date
@@ -286,25 +345,22 @@ export function buildTrainingWeeks(options: BuildTrainingWeeksOptions): Training
 
     weekRuns.sort((a, b) => new Date(b.startDate).getTime() - new Date(a.startDate).getTime());
 
-    // Resolve Coach Review ONLY if a report's reviewed window (weekStartDate..weekEndDate) covers this week.
-    // Upcoming plan weeks do not have a review until they are reviewed.
-    const postWeekReview =
-      sortedReports.find((r) => r.weekEndDate >= startDate && r.weekEndDate <= endDate) ?? null;
-    const baselineOverlapReview = !postWeekReview
-      ? (sortedReports.find((r) => r.weekStartDate <= endDate && r.weekEndDate >= startDate) ??
-        null)
+    // Weekly reviews only apply to weeks that actually had a plan, and come from a
+    // subsequent report with non-empty reviewMarkdown covering this week.
+    const postWeekReview = planReport
+      ? (sortedReports.find(
+          (r) =>
+            r.id !== planReport.id &&
+            hasWeeklyReview(r) &&
+            r.weekEndDate >= startDate &&
+            r.weekEndDate <= endDate
+        ) ?? null)
       : null;
 
-    let reviewReport: WeeklyReportRecord | null = null;
-    let reviewRelationship: TrainingWeek['reviewRelationship'] = null;
-
-    if (postWeekReview) {
-      reviewReport = postWeekReview;
-      reviewRelationship = 'week_review';
-    } else if (baselineOverlapReview) {
-      reviewReport = baselineOverlapReview;
-      reviewRelationship = 'baseline_overlap';
-    }
+    const reviewReport: WeeklyReportRecord | null = postWeekReview;
+    const reviewRelationship: TrainingWeek['reviewRelationship'] = postWeekReview
+      ? 'week_review'
+      : null;
 
     const totalDistanceKm =
       Math.round(weekRuns.reduce((acc, r) => acc + r.distanceMeters / 1000, 0) * 100) / 100;

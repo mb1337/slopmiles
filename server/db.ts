@@ -5,6 +5,8 @@ import path from 'node:path';
 import type {
   AiProviderMode,
   AppSettings,
+  AssessmentRecord,
+  AssessmentTriggerType,
   AthleteProfile,
   AuthSessionSummary,
   CoachChatActions,
@@ -61,6 +63,7 @@ db.exec(`
     id TEXT PRIMARY KEY,
     created_at TEXT NOT NULL,
     amended_at TEXT,
+    assessment_id TEXT,
     week_start_date TEXT NOT NULL,
     week_end_date TEXT NOT NULL,
     plan_start_date TEXT NOT NULL,
@@ -76,6 +79,28 @@ db.exec(`
     avg_heartrate REAL,
     runs_snapshot_json TEXT NOT NULL,
     analysis_json TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS assessments (
+    id TEXT PRIMARY KEY,
+    created_at TEXT NOT NULL,
+    updated_at TEXT,
+    window_start_date TEXT NOT NULL,
+    window_end_date TEXT NOT NULL,
+    lookback_days INTEGER NOT NULL,
+    data_source TEXT NOT NULL,
+    generator_mode TEXT NOT NULL,
+    model_used TEXT NOT NULL,
+    trigger_type TEXT NOT NULL,
+    trigger_reason TEXT,
+    race_id TEXT,
+    race_name TEXT,
+    runs_count INTEGER NOT NULL,
+    total_distance_km REAL NOT NULL,
+    total_moving_seconds INTEGER NOT NULL,
+    total_elevation_meters REAL NOT NULL,
+    avg_heartrate REAL,
+    markdown TEXT NOT NULL
   );
 
   CREATE TABLE IF NOT EXISTS scheduler_logs (
@@ -168,6 +193,7 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_auth_sessions_expires ON auth_sessions (expires_at);
   CREATE INDEX IF NOT EXISTS idx_synced_runs_source_start ON synced_runs (source, start_date DESC);
   CREATE INDEX IF NOT EXISTS idx_synced_runs_source_local ON synced_runs (source, local_date DESC);
+  CREATE INDEX IF NOT EXISTS idx_assessments_source_created ON assessments (data_source, created_at DESC);
 `);
 
 // Migrate existing coach_chat_sessions & coach_chat_messages tables cleanly
@@ -231,6 +257,9 @@ function migrateWeeklyReports(): void {
   if (!columns.some((c) => c.name === 'amended_at')) {
     db.exec('ALTER TABLE weekly_reports ADD COLUMN amended_at TEXT;');
   }
+  if (!columns.some((c) => c.name === 'assessment_id')) {
+    db.exec('ALTER TABLE weekly_reports ADD COLUMN assessment_id TEXT;');
+  }
 }
 
 migrateWeeklyReports();
@@ -271,7 +300,8 @@ const DEFAULT_SCHEDULE: ScheduleConfig = {
   minute: 0,
   timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'America/Chicago',
   lookbackDays: 7,
-  initialLookbackDays: 21, // 3 weeks when there are no previous reviews
+  assessmentLookbackDays: 84, // 12 weeks default for multi-week & initial assessments
+  initialLookbackDays: 84,
 };
 
 function getKv<T>(key: string): T | null {
@@ -370,30 +400,35 @@ function normalizePositiveInt(value: unknown, fallback: number, min: number, max
 }
 
 export function getScheduleConfig(): ScheduleConfig {
-  const raw = { ...DEFAULT_SCHEDULE, ...(getKv<Partial<ScheduleConfig>>('schedule_config') ?? {}) };
+  const stored = getKv<Partial<ScheduleConfig>>('schedule_config') ?? {};
+  const raw = { ...DEFAULT_SCHEDULE, ...stored };
+  const assessmentLookbackDays = normalizePositiveInt(
+    stored.assessmentLookbackDays ?? DEFAULT_SCHEDULE.assessmentLookbackDays,
+    DEFAULT_SCHEDULE.assessmentLookbackDays,
+    14,
+    365
+  );
   return {
     ...raw,
     lookbackDays: normalizePositiveInt(raw.lookbackDays, DEFAULT_SCHEDULE.lookbackDays, 1, 90),
-    initialLookbackDays: normalizePositiveInt(
-      raw.initialLookbackDays,
-      DEFAULT_SCHEDULE.initialLookbackDays,
-      1,
-      180
-    ),
+    assessmentLookbackDays,
+    initialLookbackDays: assessmentLookbackDays,
   };
 }
 
 export function saveScheduleConfig(patch: Partial<ScheduleConfig>): ScheduleConfig {
   const merged = { ...getScheduleConfig(), ...patch };
+  const assessmentLookbackDays = normalizePositiveInt(
+    patch.assessmentLookbackDays ?? merged.assessmentLookbackDays,
+    DEFAULT_SCHEDULE.assessmentLookbackDays,
+    14,
+    365
+  );
   const next: ScheduleConfig = {
     ...merged,
     lookbackDays: normalizePositiveInt(merged.lookbackDays, DEFAULT_SCHEDULE.lookbackDays, 1, 90),
-    initialLookbackDays: normalizePositiveInt(
-      merged.initialLookbackDays,
-      DEFAULT_SCHEDULE.initialLookbackDays,
-      1,
-      180
-    ),
+    assessmentLookbackDays,
+    initialLookbackDays: assessmentLookbackDays,
   };
   setKv('schedule_config', next);
   return next;
@@ -771,6 +806,7 @@ interface ReportRow {
   id: string;
   created_at: string;
   amended_at?: string | null;
+  assessment_id?: string | null;
   week_start_date: string;
   week_end_date: string;
   plan_start_date: string;
@@ -800,6 +836,7 @@ function rowToReport(row: ReportRow): WeeklyReportRecord {
     id: row.id,
     createdAt: row.created_at,
     amendedAt: row.amended_at ?? undefined,
+    assessmentId: row.assessment_id ?? undefined,
     weekStartDate: row.week_start_date,
     weekEndDate: row.week_end_date,
     planStartDate: row.plan_start_date,
@@ -821,13 +858,14 @@ function rowToReport(row: ReportRow): WeeklyReportRecord {
 export function saveWeeklyReport(report: WeeklyReportRecord): void {
   db.prepare(
     `INSERT INTO weekly_reports (
-      id, created_at, amended_at, week_start_date, week_end_date, plan_start_date, plan_end_date,
+      id, created_at, amended_at, assessment_id, week_start_date, week_end_date, plan_start_date, plan_end_date,
       data_source, generator_mode, model_used, trigger_type,
       runs_count, total_distance_km, total_moving_seconds, total_elevation_meters, avg_heartrate,
       runs_snapshot_json, analysis_json
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(id) DO UPDATE SET
       amended_at = excluded.amended_at,
+      assessment_id = excluded.assessment_id,
       week_start_date = excluded.week_start_date,
       week_end_date = excluded.week_end_date,
       plan_start_date = excluded.plan_start_date,
@@ -845,6 +883,7 @@ export function saveWeeklyReport(report: WeeklyReportRecord): void {
     report.id,
     report.createdAt,
     report.amendedAt ?? null,
+    report.assessmentId ?? null,
     report.weekStartDate,
     report.weekEndDate,
     report.planStartDate,
@@ -957,6 +996,192 @@ export function deleteWeeklyReport(id: string): boolean {
   const res = db.prepare('DELETE FROM weekly_reports WHERE id = ?').run(id);
   return res.changes > 0;
 }
+
+interface AssessmentRow {
+  id: string;
+  created_at: string;
+  updated_at?: string | null;
+  window_start_date: string;
+  window_end_date: string;
+  lookback_days: number;
+  data_source: DataSourceMode;
+  generator_mode: GeneratorMode;
+  model_used: string;
+  trigger_type: AssessmentTriggerType;
+  trigger_reason?: string | null;
+  race_id?: string | null;
+  race_name?: string | null;
+  runs_count: number;
+  total_distance_km: number;
+  total_moving_seconds: number;
+  total_elevation_meters: number;
+  avg_heartrate: number | null;
+  markdown: string;
+}
+
+function rowToAssessment(row: AssessmentRow): AssessmentRecord {
+  return {
+    id: row.id,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at ?? undefined,
+    windowStartDate: row.window_start_date,
+    windowEndDate: row.window_end_date,
+    lookbackDays: row.lookback_days,
+    dataSource: row.data_source,
+    generatorMode: row.generator_mode,
+    modelUsed: row.model_used,
+    triggerType: row.trigger_type,
+    triggerReason: row.trigger_reason ?? undefined,
+    raceId: row.race_id ?? undefined,
+    raceName: row.race_name ?? undefined,
+    runsCount: row.runs_count,
+    totalDistanceKm: row.total_distance_km,
+    totalMovingSeconds: row.total_moving_seconds,
+    totalElevationMeters: row.total_elevation_meters,
+    avgHeartrate: row.avg_heartrate,
+    markdown: row.markdown,
+  };
+}
+
+export function saveAssessment(assessment: AssessmentRecord): AssessmentRecord {
+  db.prepare(
+    `INSERT INTO assessments (
+      id, created_at, updated_at, window_start_date, window_end_date, lookback_days,
+      data_source, generator_mode, model_used, trigger_type, trigger_reason,
+      race_id, race_name, runs_count, total_distance_km, total_moving_seconds,
+      total_elevation_meters, avg_heartrate, markdown
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(id) DO UPDATE SET
+      updated_at = excluded.updated_at,
+      window_start_date = excluded.window_start_date,
+      window_end_date = excluded.window_end_date,
+      lookback_days = excluded.lookback_days,
+      generator_mode = excluded.generator_mode,
+      model_used = excluded.model_used,
+      trigger_type = excluded.trigger_type,
+      trigger_reason = excluded.trigger_reason,
+      race_id = excluded.race_id,
+      race_name = excluded.race_name,
+      runs_count = excluded.runs_count,
+      total_distance_km = excluded.total_distance_km,
+      total_moving_seconds = excluded.total_moving_seconds,
+      total_elevation_meters = excluded.total_elevation_meters,
+      avg_heartrate = excluded.avg_heartrate,
+      markdown = excluded.markdown`
+  ).run(
+    assessment.id,
+    assessment.createdAt,
+    assessment.updatedAt ?? null,
+    assessment.windowStartDate,
+    assessment.windowEndDate,
+    assessment.lookbackDays,
+    assessment.dataSource,
+    assessment.generatorMode,
+    assessment.modelUsed,
+    assessment.triggerType,
+    assessment.triggerReason ?? null,
+    assessment.raceId ?? null,
+    assessment.raceName ?? null,
+    assessment.runsCount,
+    assessment.totalDistanceKm,
+    assessment.totalMovingSeconds,
+    assessment.totalElevationMeters,
+    assessment.avgHeartrate,
+    assessment.markdown
+  );
+  return assessment;
+}
+
+export function listAssessments(
+  limit = 50,
+  dataSource?: DataSourceMode
+): AssessmentRecord[] {
+  const rows = dataSource
+    ? (db
+        .prepare('SELECT * FROM assessments WHERE data_source = ? ORDER BY created_at DESC LIMIT ?')
+        .all(dataSource, limit) as unknown as AssessmentRow[])
+    : (db
+        .prepare('SELECT * FROM assessments ORDER BY created_at DESC LIMIT ?')
+        .all(limit) as unknown as AssessmentRow[]);
+  return rows.map(rowToAssessment);
+}
+
+export function getAssessmentById(id: string): AssessmentRecord | null {
+  const row = db
+    .prepare('SELECT * FROM assessments WHERE id = ?')
+    .get(id) as unknown as AssessmentRow | undefined;
+  return row ? rowToAssessment(row) : null;
+}
+
+export function deleteAssessment(id: string): boolean {
+  return withTransaction(() => {
+    db.prepare('UPDATE weekly_reports SET assessment_id = NULL WHERE assessment_id = ?').run(id);
+    const res = db.prepare('DELETE FROM assessments WHERE id = ?').run(id);
+    return res.changes > 0;
+  });
+}
+
+function migrateInitialBaselineReportsToAssessments(): void {
+  if (getKv<boolean>('assessments_migrated_v1')) return;
+  withTransaction(() => {
+    const existingCountRow = db
+      .prepare('SELECT COUNT(*) AS cnt FROM assessments')
+      .get() as { cnt: number } | undefined;
+    if ((existingCountRow?.cnt ?? 0) === 0) {
+      const reportRows = db
+        .prepare('SELECT * FROM weekly_reports ORDER BY created_at ASC')
+        .all() as unknown as ReportRow[];
+
+      const seenSources = new Set<string>();
+      for (const row of reportRows) {
+        if (seenSources.has(row.data_source)) continue;
+        seenSources.add(row.data_source);
+        const startMs = new Date(`${row.week_start_date}T12:00:00Z`).getTime();
+        const endMs = new Date(`${row.week_end_date}T12:00:00Z`).getTime();
+        const spanDays =
+          Number.isFinite(startMs) && Number.isFinite(endMs) && endMs >= startMs
+            ? Math.round((endMs - startMs) / 86400_000) + 1
+            : 0;
+        let reviewMarkdown = '';
+        try {
+          const parsed = JSON.parse(row.analysis_json) as WeeklyReviewAnalysis;
+          reviewMarkdown = typeof parsed.reviewMarkdown === 'string' ? parsed.reviewMarkdown.trim() : '';
+        } catch {
+          reviewMarkdown = '';
+        }
+        if (spanDays >= 13 && reviewMarkdown) {
+          const assessmentId = crypto.randomUUID();
+          saveAssessment({
+            id: assessmentId,
+            createdAt: row.created_at,
+            updatedAt: row.amended_at ?? undefined,
+            windowStartDate: row.week_start_date,
+            windowEndDate: row.week_end_date,
+            lookbackDays: spanDays,
+            dataSource: row.data_source,
+            generatorMode: row.generator_mode,
+            modelUsed: row.model_used,
+            triggerType: 'initial',
+            triggerReason: 'Initial baseline assessment',
+            runsCount: row.runs_count,
+            totalDistanceKm: row.total_distance_km,
+            totalMovingSeconds: row.total_moving_seconds,
+            totalElevationMeters: row.total_elevation_meters,
+            avgHeartrate: row.avg_heartrate,
+            markdown: reviewMarkdown,
+          });
+          db.prepare('UPDATE weekly_reports SET assessment_id = ? WHERE id = ?').run(
+            assessmentId,
+            row.id
+          );
+        }
+      }
+    }
+    setKv('assessments_migrated_v1', true);
+  });
+}
+
+migrateInitialBaselineReportsToAssessments();
 
 export function appendSchedulerLog(entry: SchedulerLogEntry): void {
   db.prepare(

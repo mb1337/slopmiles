@@ -22,6 +22,7 @@ import {
 import type {
   AgyModelInfo,
   AppSettings,
+  AssessmentRecord,
   CoachChatMessage,
   CoachChatSession,
   CoachMemory,
@@ -66,6 +67,7 @@ interface CoachChatViewProps {
   isGenerating: boolean;
   onSettingsUpdated: (next: AppSettings) => void;
   onReportUpdated: (report: WeeklyReportRecord) => void;
+  onAssessmentCreated?: (assessment: AssessmentRecord) => void;
   onRacesUpdated: (races: RaceEvent[]) => void;
   onLiveSyncUpdated?: (liveSync: LiveRunsSyncState | null) => void;
   onAutoAmendmentStarted?: () => void;
@@ -73,6 +75,7 @@ interface CoachChatViewProps {
   onToggleStrength: (reportId: string, workoutId: string, strengthCompleted: boolean) => void;
   onOpenDashboard: () => void;
   onOpenReviews?: () => void;
+  onOpenAssessment?: (assessmentId?: string) => void;
   onOpenRaces: () => void;
   onGenerateReview: () => void;
 }
@@ -125,6 +128,7 @@ export function CoachChatView({
   isGenerating,
   onSettingsUpdated,
   onReportUpdated,
+  onAssessmentCreated,
   onRacesUpdated,
   onLiveSyncUpdated,
   onAutoAmendmentStarted,
@@ -132,6 +136,7 @@ export function CoachChatView({
   onToggleStrength,
   onOpenDashboard,
   onOpenReviews,
+  onOpenAssessment,
   onOpenRaces,
   onGenerateReview,
 }: CoachChatViewProps) {
@@ -494,6 +499,9 @@ export function CoachChatView({
         if (adjusted.length > 0) {
           setRecentlyAdjustedDates(new Set(adjusted.map((u) => u.date)));
         }
+      }
+      if (res.createdAssessment) {
+        onAssessmentCreated?.(res.createdAssessment);
       }
       if (
         (res.message.actions?.runCorrectionsApplied?.length ?? 0) > 0 ||
@@ -1573,6 +1581,17 @@ export function CoachChatView({
                                       Review <ArrowRight className="h-3 w-3" />
                                     </button>
                                   )}
+                                  {proposal.assessmentRequest && onOpenAssessment && (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        onOpenAssessment(proposal.assessmentRequest?.assessmentId)
+                                      }
+                                      className="inline-flex items-center gap-1 rounded-xl bg-slop-surface px-2 py-0.5 text-[11px] font-bold text-emerald-900 shadow-2xs dark:text-emerald-300"
+                                    >
+                                      Assessment <ArrowRight className="h-3 w-3" />
+                                    </button>
+                                  )}
                                   {(proposal.workouts?.length ?? 0) === 0 &&
                                     !proposal.reviewAmendment &&
                                     ((proposal.runCorrections?.length ?? 0) > 0 ||
@@ -1937,6 +1956,31 @@ export function CoachChatView({
                                     )}
                                   </div>
                                 )}
+
+                                {proposal.assessmentRequest && (
+                                  <div className="rounded-xl bg-slop-surface/95 px-2.5 py-2">
+                                    <div className="flex flex-wrap items-center gap-1.5 font-bold text-slop-ink">
+                                      <span className="rounded-full bg-violet-100 px-1.5 py-0.5 text-[10px] text-violet-900 dark:bg-violet-500/20 dark:text-violet-300">
+                                        Multi-Week Assessment
+                                      </span>
+                                      <span className="font-mono-num text-[11px] text-stone-700 dark:text-stone-300">
+                                        {proposal.assessmentRequest.windowStartDate &&
+                                        proposal.assessmentRequest.windowEndDate
+                                          ? `${formatShortDate(proposal.assessmentRequest.windowStartDate)} – ${formatShortDate(proposal.assessmentRequest.windowEndDate)}`
+                                          : `Last ${Math.max(1, Math.round(proposal.assessmentRequest.lookbackDays / 7))} weeks`}
+                                      </span>
+                                    </div>
+                                    <p className="mt-1 text-[11px] text-stone-700 dark:text-stone-300">
+                                      {proposal.assessmentRequest.reason}
+                                    </p>
+                                    {proposal.status === 'pending' && (
+                                      <p className="mt-0.5 text-[10px] text-stone-500 dark:text-stone-400">
+                                        Generates a standalone multi-week Markdown assessment in the
+                                        Assessments tab.
+                                      </p>
+                                    )}
+                                  </div>
+                                )}
                               </div>
                             )}
 
@@ -1948,16 +1992,20 @@ export function CoachChatView({
                                   onClick={() => void handleApplyProposal(msg.id)}
                                   className="slop-btn bg-slop-accent inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-bold text-white shadow-2xs disabled:opacity-50"
                                 >
-                                  {isDeciding && proposal.reviewAmendment ? (
+                                  {isDeciding &&
+                                  (proposal.reviewAmendment || proposal.assessmentRequest) ? (
                                     <RefreshCw className="h-3.5 w-3.5 animate-spin" />
                                   ) : (
                                     <Check className="h-3.5 w-3.5 stroke-[2.8]" />
                                   )}
                                   {isDeciding
-                                    ? proposal.reviewAmendment
-                                      ? 'Amending review...'
-                                      : 'Applying...'
-                                    : proposal.reviewAmendment &&
+                                    ? proposal.assessmentRequest
+                                      ? 'Generating assessment...'
+                                      : proposal.reviewAmendment
+                                        ? 'Amending review...'
+                                        : 'Applying...'
+                                    : proposal.assessmentRequest &&
+                                        !proposal.reviewAmendment &&
                                         !(proposal.workouts?.length) &&
                                         !(proposal.racesAdded?.length) &&
                                         !(proposal.racesUpdated?.length) &&
@@ -1965,8 +2013,18 @@ export function CoachChatView({
                                         !(proposal.notesRemoved?.length) &&
                                         !(proposal.runCorrections?.length) &&
                                         !(proposal.runCorrectionsRemoved?.length)
-                                      ? 'Amend Review'
-                                      : 'Apply Changes'}
+                                      ? 'Run Assessment'
+                                      : proposal.reviewAmendment &&
+                                          !proposal.assessmentRequest &&
+                                          !(proposal.workouts?.length) &&
+                                          !(proposal.racesAdded?.length) &&
+                                          !(proposal.racesUpdated?.length) &&
+                                          !(proposal.racesRemoved?.length) &&
+                                          !(proposal.notesRemoved?.length) &&
+                                          !(proposal.runCorrections?.length) &&
+                                          !(proposal.runCorrectionsRemoved?.length)
+                                        ? 'Amend Review'
+                                        : 'Apply Changes'}
                                 </button>
                                 <button
                                   type="button"

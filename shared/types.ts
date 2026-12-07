@@ -131,6 +131,35 @@ export interface PlannedWorkout {
   athleteNotes?: string;
 }
 
+export type AssessmentTriggerType =
+  | 'initial'
+  | 'manual'
+  | 'coach'
+  | 'post_race'
+  | 'end_of_cycle';
+
+export interface AssessmentRecord {
+  id: string;
+  createdAt: string;
+  updatedAt?: string;
+  windowStartDate: string; // YYYY-MM-DD
+  windowEndDate: string; // YYYY-MM-DD
+  lookbackDays: number;
+  dataSource: DataSourceMode;
+  generatorMode: GeneratorMode;
+  modelUsed: string;
+  triggerType: AssessmentTriggerType;
+  triggerReason?: string;
+  raceId?: string;
+  raceName?: string;
+  runsCount: number;
+  totalDistanceKm: number;
+  totalMovingSeconds: number;
+  totalElevationMeters: number;
+  avgHeartrate: number | null;
+  markdown: string;
+}
+
 export interface WeeklyReviewAnalysis {
   reviewMarkdown: string;
   nextWeekTargetMinutes?: number;
@@ -142,6 +171,7 @@ export interface WeeklyReportRecord {
   id: string;
   createdAt: string;
   amendedAt?: string;
+  assessmentId?: string;
   weekStartDate: string; // Reviewed week start YYYY-MM-DD
   weekEndDate: string; // Reviewed week end YYYY-MM-DD
   planStartDate: string; // Next week plan start YYYY-MM-DD
@@ -197,7 +227,8 @@ export interface ScheduleConfig {
   minute: number; // 0-59
   timezone: string;
   lookbackDays: number;
-  initialLookbackDays: number; // Used when there are no previous reviews (default 21 = 3 weeks)
+  assessmentLookbackDays: number; // Default multi-week assessment window (default 84 = 12 weeks)
+  initialLookbackDays?: number; // Legacy field retained for backwards compatibility
 }
 
 export interface AgyModelInfo {
@@ -359,6 +390,16 @@ export interface ProposedReviewAmendment {
   summary?: string;
 }
 
+export interface ProposedAssessmentRequest {
+  lookbackDays: number;
+  reason: string;
+  triggerType: 'coach' | 'post_race' | 'end_of_cycle';
+  assessmentId?: string;
+  createdAt?: string;
+  windowStartDate?: string;
+  windowEndDate?: string;
+}
+
 export interface CoachChatProposal {
   status: ProposalStatus;
   reportId?: string;
@@ -371,6 +412,7 @@ export interface CoachChatProposal {
   runCorrections?: ProposedRunCorrection[];
   runCorrectionsRemoved?: ProposedRunCorrectionRemoval[];
   reviewAmendment?: ProposedReviewAmendment;
+  assessmentRequest?: ProposedAssessmentRequest;
 }
 
 export interface AuthSessionSummary {
@@ -400,6 +442,7 @@ export interface CoachChatActions {
   runCorrectionsApplied?: ProposedRunCorrection[];
   runCorrectionsRemoved?: ProposedRunCorrectionRemoval[];
   reviewAmended?: ProposedReviewAmendment;
+  assessmentCreated?: ProposedAssessmentRequest;
   proposal?: CoachChatProposal;
 }
 

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Check, Copy, RefreshCw, Sparkles, Trash2 } from 'lucide-react';
+import { ArrowRight, Check, Copy, RefreshCw, Sparkles, Trash2 } from 'lucide-react';
 import {
   Area,
   AreaChart,
@@ -9,7 +9,7 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import type { AppSettings, WeeklyReportRecord } from '../../shared/types';
+import type { AppSettings, AssessmentRecord, WeeklyReportRecord } from '../../shared/types';
 import type { TrainingWeek } from '../../shared/trainingWeeks';
 import { formatDateTime, formatShortDate, getReportSpanDays } from '../lib/format';
 import { getThemePalette, useResolvedThemeMode } from '../lib/themes';
@@ -19,10 +19,12 @@ interface CoachReviewSectionProps {
   selectedWeek: TrainingWeek;
   weeks: TrainingWeek[];
   reports: WeeklyReportRecord[];
+  assessments: AssessmentRecord[];
   settings: AppSettings;
   isGenerating: boolean;
   onGenerateReview: () => void;
   onDeleteReport: (id: string) => void;
+  onOpenAssessment: (assessmentId: string) => void;
   onSelectWeek: (weekId: string) => void;
 }
 
@@ -30,16 +32,21 @@ export function CoachReviewSection({
   selectedWeek,
   weeks,
   reports,
+  assessments,
   settings,
   isGenerating,
   onGenerateReview,
   onDeleteReport,
+  onOpenAssessment,
   onSelectWeek,
 }: CoachReviewSectionProps) {
   const [confirmingDeleteId, setConfirmingDeleteId] = useState<string | null>(null);
   const [copiedReview, setCopiedReview] = useState(false);
   const activeReport = selectedWeek.reviewReport;
-  const activeRelationship = selectedWeek.reviewRelationship;
+  const linkedAssessment = useMemo(() => {
+    if (!activeReport?.assessmentId) return null;
+    return assessments.find((a) => a.id === activeReport.assessmentId) ?? null;
+  }, [activeReport?.assessmentId, assessments]);
   const resolvedMode = useResolvedThemeMode();
   const isDark = resolvedMode === 'dark';
   const theme = getThemePalette(settings.themeColor, resolvedMode);
@@ -88,9 +95,6 @@ export function CoachReviewSection({
     return null;
   }
 
-  const relationshipBadge =
-    activeRelationship === 'baseline_overlap' ? 'Baseline Review' : "Coach's Review";
-
   const handleCopyReview = async () => {
     if (!activeReport?.analysis.reviewMarkdown) return;
     await navigator.clipboard.writeText(activeReport.analysis.reviewMarkdown);
@@ -105,13 +109,13 @@ export function CoachReviewSection({
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <div>
               <span className="rounded-full bg-slop-soft-tint px-2.5 py-0.5 text-[11px] font-bold uppercase tracking-wider text-slop-accent">
-                Coach&apos;s Review
+                Get Started
               </span>
               <h2 className="font-display mt-2 text-lg font-bold text-slop-ink">
-                Ready for your first coaching review
+                Ready for your initial assessment &amp; first plan
               </h2>
               <p className="mt-1 text-xs text-stone-500 dark:text-stone-400">
-                Run a weekly review to analyze your recent runs and generate your next 7-day plan.
+                Analyze your recent training history in a multi-week assessment and generate your first plan.
               </p>
             </div>
             <button
@@ -121,7 +125,7 @@ export function CoachReviewSection({
               className="slop-btn bg-slop-accent inline-flex w-full shrink-0 items-center justify-center gap-2 rounded-2xl px-4 py-2.5 text-xs font-bold text-white shadow-xs disabled:opacity-60 sm:w-auto"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${isGenerating ? 'animate-spin' : ''}`} />
-              {isGenerating ? 'Generating...' : 'Run Weekly Review'}
+              {isGenerating ? 'Generating...' : 'Run Assessment & First Plan'}
             </button>
           </div>
         </section>
@@ -137,7 +141,7 @@ export function CoachReviewSection({
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
                 <span className="rounded-full bg-slop-soft-tint px-2.5 py-0.5 text-[11px] font-bold uppercase tracking-wider text-slop-accent">
-                  {relationshipBadge}
+                  Weekly Review
                 </span>
                 <span className="font-mono-num text-xs font-semibold text-stone-500 dark:text-stone-400">
                   Reviewed {formatShortDate(activeReport.weekStartDate)} –{' '}
@@ -151,6 +155,22 @@ export function CoachReviewSection({
                       : 'Preview'}
                   </span>
                 </span>
+                {linkedAssessment && (
+                  <button
+                    type="button"
+                    onClick={() => onOpenAssessment(linkedAssessment.id)}
+                    className="inline-flex items-center gap-1 rounded-full bg-slop-soft-tint px-2.5 py-0.5 text-[10px] font-bold text-slop-accent transition hover:bg-slop-accent hover:text-white"
+                  >
+                    <span>
+                      {linkedAssessment.triggerType === 'post_race'
+                        ? 'Post-Race Assessment'
+                        : linkedAssessment.triggerType === 'end_of_cycle'
+                          ? 'Cycle Assessment'
+                          : 'Assessment'}
+                    </span>
+                    <ArrowRight className="h-2.5 w-2.5" />
+                  </button>
+                )}
               </div>
               <p className="mt-1.5 text-[11px] font-medium text-stone-400 dark:text-stone-500">
                 Generated {formatDateTime(activeReport.createdAt)}

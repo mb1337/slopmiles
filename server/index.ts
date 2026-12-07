@@ -18,6 +18,7 @@ import {
   closeDb,
   consumeAuthLoginCode,
   createCoachChatSession,
+  deleteAssessment,
   deleteAuthSessionById,
   deleteAuthSessionByToken,
   deleteCoachChatSession,
@@ -27,11 +28,13 @@ import {
   deleteWeeklyReport,
   getAgyCliPath,
   getAppSettings,
+  getAssessmentById,
   getCoachChatSessionById,
   getCoachMemoryById,
   getDataSource,
   getRaceById,
   getWeeklyReportById,
+  listAssessments,
   listAuthSessions,
   listCoachChatMessages,
   listCoachChatSessions,
@@ -98,6 +101,7 @@ import {
   getSchedulerStatus,
   maybeTriggerAutoAmendmentForPreviousWeek,
   refreshWeeklyScheduler,
+  runManualOrCoachAssessment,
   runManualOrWebhookReview,
   stopWeeklyScheduler,
 } from './services/scheduler.js';
@@ -246,10 +250,13 @@ app.post('/api/cron/weekly-review', async (req, res) => {
   }
 
   try {
-    const report = await runManualOrWebhookReview('webhook', { allowDemoFallback: false });
+    const { report, assessment } = await runManualOrWebhookReview('webhook', {
+      allowDemoFallback: false,
+    });
     res.json({
       ok: true,
       reportId: report.id,
+      assessmentId: assessment?.id ?? null,
       createdAt: report.createdAt,
       amendedAt: report.amendedAt ?? null,
     });
@@ -642,20 +649,69 @@ app.delete('/api/reports/:id', (req, res) => {
   res.json({ ok: true });
 });
 
-// Trigger a weekly review now
+// Trigger a weekly review (or Initial Assessment + first plan when no plans exist yet)
 app.post('/api/reviews/generate', async (req, res) => {
   try {
     const allowDemoFallback = req.body?.allowDemoFallback !== false;
     const lookbackDaysOverride =
       typeof req.body?.lookbackDays === 'number' ? req.body.lookbackDays : undefined;
-    const report = await runManualOrWebhookReview('manual', {
+    const { report, assessment } = await runManualOrWebhookReview('manual', {
       allowDemoFallback,
       lookbackDaysOverride,
     });
-    res.json({ report, scheduler: getSchedulerStatus() });
+    res.json({
+      report,
+      ...(assessment ? { assessment } : {}),
+      scheduler: getSchedulerStatus(),
+    });
   } catch (err) {
     res.status(400).json({ error: err instanceof Error ? err.message : String(err) });
   }
+});
+
+// Multi-Week Assessments
+app.get('/api/assessments', (_req, res) => {
+  res.json({ assessments: listAssessments(100) });
+});
+
+app.get('/api/assessments/:id', (req, res) => {
+  const assessment = getAssessmentById(req.params.id);
+  if (!assessment) {
+    res.status(404).json({ error: 'Assessment not found' });
+    return;
+  }
+  res.json({ assessment });
+});
+
+app.post('/api/assessments/generate', async (req, res) => {
+  try {
+    const body = req.body ?? {};
+    const allowDemoFallback = body.allowDemoFallback !== false;
+    const lookbackDaysOverride =
+      typeof body.lookbackDays === 'number' && Number.isFinite(body.lookbackDays)
+        ? body.lookbackDays
+        : undefined;
+    const reason =
+      typeof body.reason === 'string' && body.reason.trim() ? body.reason.trim() : undefined;
+    const assessment = await runManualOrCoachAssessment({
+      triggerType: 'manual',
+      reason,
+      lookbackDaysOverride,
+      allowDemoFallback,
+    });
+    res.json({ assessment, scheduler: getSchedulerStatus() });
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+app.delete('/api/assessments/:id', (req, res) => {
+  const deleted = deleteAssessment(req.params.id);
+  if (!deleted) {
+    res.status(404).json({ error: 'Assessment not found' });
+    return;
+  }
+  res.json({ ok: true });
 });
 
 // Toggle workout / strength completion / notes
