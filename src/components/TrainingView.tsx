@@ -320,10 +320,6 @@ export function TrainingView({
       ) ?? null
     );
   }, [planReport, selectedWeek, weeks]);
-  const originAssessment = useMemo(() => {
-    if (!planReport?.assessmentId || originReviewWeek) return null;
-    return assessments.find((a) => a.id === planReport.assessmentId) ?? null;
-  }, [planReport, originReviewWeek, assessments]);
   const weekDays = selectedWeek?.days ?? [];
   const plannedDays = useMemo(
     () => weekDays.filter((d) => d.workout !== null),
@@ -629,16 +625,6 @@ export function TrainingView({
                     Prior review
                   </button>
                 )}
-                {originAssessment && (
-                  <button
-                    type="button"
-                    onClick={() => onOpenAssessment(originAssessment.id)}
-                    className="inline-flex items-center gap-1 text-xs font-bold text-slop-accent hover:underline"
-                  >
-                    <Sparkles className="h-3 w-3" />
-                    View Assessment
-                  </button>
-                )}
               </>
             ) : (
               <span className="text-xs font-semibold text-stone-500 dark:text-stone-400">
@@ -678,10 +664,11 @@ export function TrainingView({
                 </span>
                 <a
                   href={`/api/reports/${planReport.id}/export.ics`}
-                  className="slop-btn inline-flex items-center gap-1.5 rounded-xl bg-[#1F1D1A] px-3 py-1.5 text-xs font-bold text-white hover:bg-stone-800 dark:bg-stone-100 dark:text-[#171614] dark:hover:bg-white"
+                  aria-label="Add to calendar"
+                  title="Add to calendar"
+                  className="slop-btn inline-flex h-8 w-8 items-center justify-center rounded-xl bg-[#1F1D1A] text-white hover:bg-stone-800 dark:bg-stone-100 dark:text-[#171614] dark:hover:bg-white"
                 >
-                  <CalendarPlus className="h-3.5 w-3.5" />
-                  <span>Add to calendar</span>
+                  <CalendarPlus aria-hidden="true" className="h-4 w-4" />
                 </a>
               </>
             )}
