@@ -304,6 +304,29 @@ a.bg-slop-accent:hover {
     }
   }
 
+  dialog:modal {
+    overscroll-behavior: contain;
+  }
+
+  dialog::backdrop {
+    overflow: hidden;
+    overscroll-behavior: contain;
+  }
+
+  /* Native <dialog> confirmation modal */
+  .slop-confirm-dialog {
+    inline-size: min(calc(100dvw - 2rem), 25rem);
+    max-inline-size: calc(100dvw - 2rem);
+    max-block-size: calc(100dvh - 2rem);
+    margin: auto;
+    padding: 0;
+    border: 1px solid var(--slop-border);
+    border-radius: 1.5rem;
+    background-color: var(--slop-surface);
+    color: var(--slop-ink);
+    box-shadow: var(--slop-shadow-lg);
+  }
+
   /* Native <dialog> mobile slide-over drawer */
   .slop-drawer-dialog {
     inset: 0;
@@ -418,6 +441,65 @@ a.bg-slop-accent:hover {
   }
 }
 
+/* Native <dialog> confirmation modal top-layer transitions */
+.slop-confirm-dialog {
+  opacity: 0;
+  transition-property: opacity, transform, display, overlay;
+  transition-duration: 180ms;
+  transition-timing-function: ease-out;
+  transition-behavior: allow-discrete;
+}
+
+.slop-confirm-dialog[open] {
+  opacity: 1;
+}
+
+.slop-confirm-dialog::backdrop {
+  background-color: rgba(0, 0, 0, 0);
+  backdrop-filter: blur(2px);
+  transition-property: background-color, display, overlay;
+  transition-duration: 180ms;
+  transition-timing-function: ease-out;
+  transition-behavior: allow-discrete;
+}
+
+.slop-confirm-dialog[open]::backdrop {
+  background-color: light-dark(rgba(0, 0, 0, 0.34), rgba(0, 0, 0, 0.62));
+}
+
+@starting-style {
+  .slop-confirm-dialog[open] {
+    opacity: 0;
+  }
+
+  .slop-confirm-dialog[open]::backdrop {
+    background-color: rgba(0, 0, 0, 0);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .slop-confirm-dialog {
+    transform: scale(0.96);
+  }
+
+  .slop-confirm-dialog[open] {
+    transform: scale(1);
+  }
+
+  @starting-style {
+    .slop-confirm-dialog[open] {
+      transform: scale(0.96);
+    }
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .slop-confirm-dialog,
+  .slop-confirm-dialog::backdrop {
+    transition-duration: 100ms;
+  }
+}
+
 /* Clean form input base */
 .slop-input {
   border: 1px solid var(--slop-input-border);
@@ -456,7 +538,8 @@ a.bg-slop-accent:hover {
 
   .slop-surface,
   .slop-surface-subtle,
-  .slop-input {
+  .slop-input,
+  .slop-confirm-dialog {
     border: 1px solid ButtonBorder;
     box-shadow: none;
   }

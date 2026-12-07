@@ -1,4 +1,4 @@
-import { useId, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
   Check,
   ChevronLeft,
@@ -51,9 +51,13 @@ export function RacesView({ races, timezone, onRacesChange }: RacesViewProps) {
   const nameInputId = useId();
   const goalTimeInputId = useId();
   const notesInputId = useId();
+  const deleteDialogTitleId = useId();
+  const deleteDialogDescId = useId();
 
   const dateInputRef = useRef<HTMLInputElement | null>(null);
   const distanceInputRef = useRef<HTMLInputElement | null>(null);
+  const deleteDialogRef = useRef<HTMLDialogElement | null>(null);
+  const cancelDeleteBtnRef = useRef<HTMLButtonElement | null>(null);
 
   const todayIso = useMemo(() => getTodayIsoInTimezone(timezone), [timezone]);
   const [todayYear, todayMonth] = useMemo(() => {
@@ -72,8 +76,48 @@ export function RacesView({ races, timezone, onRacesChange }: RacesViewProps) {
   const [notes, setNotes] = useState('');
 
   const [saving, setSaving] = useState(false);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [pendingDeleteRace, setPendingDeleteRace] = useState<RaceEvent | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [savedNotice, setSavedNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    cancelDeleteBtnRef.current?.setAttribute('autofocus', '');
+  }, []);
+
+  useEffect(() => {
+    const dialog = deleteDialogRef.current;
+    if (!dialog || 'closedBy' in HTMLDialogElement.prototype) return;
+
+    const isOutside = (e: PointerEvent) => {
+      const rect = dialog.getBoundingClientRect();
+      return (
+        e.clientX < rect.left ||
+        e.clientX > rect.right ||
+        e.clientY < rect.top ||
+        e.clientY > rect.bottom
+      );
+    };
+
+    let pressedOutside = false;
+    const handlePointerDown = (e: PointerEvent) => {
+      if (!dialog.open) return;
+      pressedOutside = isOutside(e);
+    };
+    const handlePointerUp = (e: PointerEvent) => {
+      if (dialog.open && pressedOutside && isOutside(e)) {
+        dialog.close();
+      }
+      pressedOutside = false;
+    };
+
+    dialog.addEventListener('pointerdown', handlePointerDown);
+    dialog.addEventListener('pointerup', handlePointerUp);
+    return () => {
+      dialog.removeEventListener('pointerdown', handlePointerDown);
+      dialog.removeEventListener('pointerup', handlePointerUp);
+    };
+  }, []);
 
   const racesByDate = useMemo(() => Map.groupBy(races, (r) => r.date), [races]);
 
@@ -177,6 +221,7 @@ export function RacesView({ races, timezone, onRacesChange }: RacesViewProps) {
   };
 
   const handleDelete = async (id: string) => {
+    setDeletingId(id);
     try {
       const res = await api.deleteRace(id);
       onRacesChange(res.races);
@@ -185,6 +230,27 @@ export function RacesView({ races, timezone, onRacesChange }: RacesViewProps) {
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setDeletingId((curr) => (curr === id ? null : curr));
+    }
+  };
+
+  const requestDeletePastRace = (race: RaceEvent) => {
+    setPendingDeleteRace(race);
+    const dialog = deleteDialogRef.current;
+    if (dialog && !dialog.open) {
+      dialog.returnValue = '';
+      dialog.showModal();
+    }
+  };
+
+  const handleDeleteDialogClose = () => {
+    const dialog = deleteDialogRef.current;
+    if (!dialog) return;
+    const choice = dialog.returnValue;
+    dialog.returnValue = '';
+    if (choice === 'delete' && pendingDeleteRace) {
+      void handleDelete(pendingDeleteRace.id);
     }
   };
 
@@ -618,17 +684,66 @@ export function RacesView({ races, timezone, onRacesChange }: RacesViewProps) {
                 </div>
                 <button
                   type="button"
-                  onClick={() => void handleDelete(race.id)}
+                  disabled={deletingId === race.id}
+                  onClick={() => requestDeletePastRace(race)}
                   aria-label={`Delete ${race.name}`}
-                  className="shrink-0 rounded-xl px-2.5 py-1 text-[0.6875rem] font-bold text-stone-600 hover:bg-rose-50 hover:text-rose-700 dark:text-stone-400 dark:hover:bg-rose-500/20 dark:hover:text-rose-300"
+                  className="shrink-0 rounded-xl px-2.5 py-1 text-[0.6875rem] font-bold text-stone-600 hover:bg-rose-50 hover:text-rose-700 disabled:opacity-50 dark:text-stone-400 dark:hover:bg-rose-500/20 dark:hover:text-rose-300"
                 >
-                  Delete
+                  {deletingId === race.id ? 'Deleting...' : 'Delete'}
                 </button>
               </div>
             ))}
           </div>
         </section>
       )}
+
+      <dialog
+        ref={deleteDialogRef}
+        aria-labelledby={deleteDialogTitleId}
+        aria-describedby={deleteDialogDescId}
+        onClose={handleDeleteDialogClose}
+        className="slop-confirm-dialog"
+        {...({ closedby: 'any' } as Record<string, unknown>)}
+      >
+        <form method="dialog" className="p-5 sm:p-6">
+          <h1 id={deleteDialogTitleId} className="font-display text-lg font-bold text-slop-ink">
+            Delete past race?
+          </h1>
+          <p
+            id={deleteDialogDescId}
+            className="mt-2 break-words text-sm leading-relaxed text-stone-600 dark:text-stone-300"
+          >
+            {pendingDeleteRace && (
+              <>
+                Remove{' '}
+                <strong className="font-semibold text-slop-ink">{pendingDeleteRace.name}</strong> (
+                {pendingDeleteRace.name !== pendingDeleteRace.distance
+                  ? `${pendingDeleteRace.distance}, `
+                  : ''}
+                {formatShortDate(pendingDeleteRace.date)}, {pendingDeleteRace.date.slice(0, 4)})
+                from your race history? This can&apos;t be undone.
+              </>
+            )}
+          </p>
+          <div className="mt-5 flex items-center justify-end gap-2">
+            <button
+              ref={cancelDeleteBtnRef}
+              type="submit"
+              value="cancel"
+              className="slop-btn rounded-2xl bg-slop-canvas px-4 py-2 text-xs font-bold text-stone-700 hover:bg-black/[0.06] dark:text-stone-300 dark:hover:bg-white/[0.08]"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              value="delete"
+              className="slop-btn rounded-2xl bg-rose-600 px-4 py-2 text-xs font-bold text-white shadow-2xs hover:bg-rose-700"
+            >
+              Delete Race
+            </button>
+          </div>
+        </form>
+      </dialog>
     </div>
   );
 }
