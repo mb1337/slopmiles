@@ -56,3 +56,63 @@ export function supportsAnchorPositionArea(): boolean {
     ? CSS.supports('position-area: block-end')
     : false;
 }
+
+export interface AccordionRevealScrollResult {
+  /** Synchronous scroll target to cancel layout shift from collapsing an earlier item. */
+  anchorScrollTop: number | null;
+  /** Follow-up scroll target so the opened item sits cleanly within [safeTop, safeBottom]. */
+  revealScrollTop: number | null;
+}
+
+export function computeAccordionRevealScroll(params: {
+  scrollY: number;
+  prevTop: number;
+  nextTop: number;
+  nextBottom: number;
+  safeTop: number;
+  safeBottom: number;
+  driftThreshold?: number;
+}): AccordionRevealScrollResult {
+  const {
+    scrollY,
+    prevTop,
+    nextTop,
+    nextBottom,
+    safeTop,
+    safeBottom,
+    driftThreshold = 1,
+  } = params;
+
+  const drift = nextTop - prevTop;
+  let effectiveScrollY = scrollY;
+  let anchorScrollTop: number | null = null;
+
+  if (Math.abs(drift) > driftThreshold) {
+    const candidate = Math.max(0, scrollY + drift);
+    if (Math.abs(candidate - scrollY) > driftThreshold) {
+      effectiveScrollY = candidate;
+      anchorScrollTop = candidate;
+    }
+  }
+
+  const appliedShift = effectiveScrollY - scrollY;
+  const anchoredTop = nextTop - appliedShift;
+  const anchoredBottom = nextBottom - appliedShift;
+
+  let revealDelta = 0;
+  if (anchoredTop < safeTop) {
+    revealDelta = anchoredTop - safeTop;
+  } else if (anchoredBottom > safeBottom) {
+    revealDelta = Math.max(0, Math.min(anchoredTop - safeTop, anchoredBottom - safeBottom));
+  }
+
+  let revealScrollTop: number | null = null;
+  if (Math.abs(revealDelta) > driftThreshold) {
+    const candidate = Math.max(0, effectiveScrollY + revealDelta);
+    if (Math.abs(candidate - effectiveScrollY) > driftThreshold) {
+      revealScrollTop = candidate;
+    }
+  }
+
+  return { anchorScrollTop, revealScrollTop };
+}

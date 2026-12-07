@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   CalendarPlus,
@@ -35,7 +35,11 @@ import {
   isWorkoutFullyComplete,
   normalizeStrengthAddon,
 } from '../../shared/workoutUtils';
-import { copyTextToClipboard, getScrollBehavior } from '../lib/browser';
+import {
+  computeAccordionRevealScroll,
+  copyTextToClipboard,
+  getScrollBehavior,
+} from '../lib/browser';
 import {
   formatDistance,
   formatDistanceFromMeters,
@@ -111,10 +115,14 @@ export function TrainingView({
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastHandledFocusSignalRef = useRef(0);
   const lastHandledFocusDateSeqRef = useRef(0);
+  const mobileDayRefs = useRef<Map<string, HTMLDivElement>>(new Map());
+  const pendingMobileScrollRef = useRef<{ date: string; prevTop: number } | null>(null);
+  const revealRafRef = useRef<number | null>(null);
 
   useEffect(() => {
     return () => {
       if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+      if (revealRafRef.current !== null) window.cancelAnimationFrame(revealRafRef.current);
     };
   }, []);
 
@@ -233,12 +241,82 @@ export function TrainingView({
       setExpandedAccordionDate(targetDate);
     }
     const timer = window.setTimeout(() => {
+      const mobileDayEl = mobileDayRefs.current.get(targetDate);
+      if (mobileDayEl && mobileDayEl.getClientRects().length > 0) {
+        mobileDayEl.scrollIntoView({ behavior: getScrollBehavior(), block: 'start' });
+        return;
+      }
       document
         .getElementById('week-schedule-section')
         ?.scrollIntoView({ behavior: getScrollBehavior(), block: 'start' });
     }, 100);
     return () => window.clearTimeout(timer);
   }, [focusDateSignal, weeks]);
+
+  // Keep a newly opened mobile accordion day anchored and comfortably in view
+  // (prevents collapsing an earlier day from shooting the tapped day off-screen).
+  useLayoutEffect(() => {
+    const pending = pendingMobileScrollRef.current;
+    if (!pending || expandedAccordionDate !== pending.date) return;
+    pendingMobileScrollRef.current = null;
+
+    const itemEl = mobileDayRefs.current.get(pending.date);
+    if (!itemEl || itemEl.getClientRects().length === 0) return;
+
+    if (revealRafRef.current !== null) {
+      window.cancelAnimationFrame(revealRafRef.current);
+      revealRafRef.current = null;
+    }
+
+    const headerRect = document.querySelector<HTMLElement>('header')?.getBoundingClientRect();
+    const headerBottom = headerRect && headerRect.height > 0 ? Math.max(0, headerRect.bottom) : 0;
+    const mobileNavRect = document
+      .querySelector<HTMLElement>('nav[aria-label="Mobile"]')
+      ?.getBoundingClientRect();
+    const viewportBottom =
+      mobileNavRect && mobileNavRect.height > 0
+        ? Math.min(window.innerHeight, mobileNavRect.top)
+        : window.innerHeight;
+
+    const safeTop = headerBottom + 12;
+    const safeBottom = viewportBottom - 12;
+
+    const rect = itemEl.getBoundingClientRect();
+    const { anchorScrollTop } = computeAccordionRevealScroll({
+      scrollY: window.scrollY,
+      prevTop: pending.prevTop,
+      nextTop: rect.top,
+      nextBottom: rect.bottom,
+      safeTop,
+      safeBottom,
+    });
+
+    if (anchorScrollTop !== null) {
+      window.scrollTo({ top: anchorScrollTop, behavior: 'instant' });
+    }
+
+    const postRect = anchorScrollTop !== null ? itemEl.getBoundingClientRect() : rect;
+    const { revealScrollTop } = computeAccordionRevealScroll({
+      scrollY: window.scrollY,
+      prevTop: postRect.top,
+      nextTop: postRect.top,
+      nextBottom: postRect.bottom,
+      safeTop,
+      safeBottom,
+    });
+
+    if (revealScrollTop !== null) {
+      const behavior = getScrollBehavior();
+      if (behavior === 'auto') {
+        window.scrollTo({ top: revealScrollTop, behavior: 'instant' });
+      } else {
+        revealRafRef.current = window.requestAnimationFrame(() => {
+          revealRafRef.current = null;
+          window.scrollTo({ top: revealScrollTop, behavior });
+        });
+      }
+    }
+  }, [expandedAccordionDate]);
 
   const selectWeek = useCallback(
     (weekId: string, preferredDate?: string) => {
@@ -676,7 +754,7 @@ export function TrainingView({
         </div>
 
         {/* ==================== SMALL VIEWPORTS (< lg): UNIFIED DAY LIST ==================== */}
-        <div className="mt-3.5 divide-y divide-black/[0.07] overflow-hidden rounded-xl border border-black/[0.08] dark:divide-white/[0.08] dark:border-white/[0.1] lg:hidden">
+        <div className="mt-3.5 divide-y divide-black/[0.07] overflow-hidden rounded-xl border border-black/[0.08] [overflow-anchor:none] dark:divide-white/[0.08] dark:border-white/[0.1] lg:hidden">
           {weekDays.map((day) => {
             const isOpen = expandedAccordionDate === day.date;
             const w = day.workout;
@@ -704,7 +782,14 @@ export function TrainingView({
             return (
               <div
                 key={day.date}
-                className={`transition ${
+                ref={(node) => {
+                  if (node) {
+                    mobileDayRefs.current.set(day.date, node);
+                  } else {
+                    mobileDayRefs.current.delete(day.date);
+                  }
+                }}
+                className={`scroll-mt-[calc(66px+env(safe-area-inset-top))] transition ${
                   isOpen
                     ? 'bg-slop-panel/60'
                     : isMissed
@@ -717,6 +802,18 @@ export function TrainingView({
                   aria-expanded={isOpen}
                   onClick={() => {
                     const next = isOpen ? null : day.date;
+                    if (revealRafRef.current !== null) {
+                      window.cancelAnimationFrame(revealRafRef.current);
+                      revealRafRef.current = null;
+                    }
+                    if (next) {
+                      const itemEl = mobileDayRefs.current.get(day.date);
+                      pendingMobileScrollRef.current = itemEl
+                        ? { date: next, prevTop: itemEl.getBoundingClientRect().top }
+                        : null;
+                    } else {
+                      pendingMobileScrollRef.current = null;
+                    }
                     setExpandedAccordionDate(next);
                     if (next) setSelectedDate(next);
                   }}
