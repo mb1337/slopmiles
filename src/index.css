@@ -531,6 +531,18 @@ a.bg-slop-accent:hover {
   }
 }
 
+/* Prevent iOS Safari automatic viewport zoom when focusing form controls (< 16px).
+ * Kept unlayered so Tailwind @layer utilities (e.g. text-sm, sm:text-xs) cannot drop
+ * mobile or touch inputs below 1rem, including iPhone landscape and iPad, while
+ * preserving user pinch-to-zoom and desktop sizing. */
+@media (max-width: 639px), (hover: none), (pointer: coarse) {
+  input:not([type='checkbox'], [type='radio'], [type='range']),
+  select,
+  textarea {
+    font-size: max(1rem, 1em);
+  }
+}
+
 @keyframes slop-msg-in {
   from {
     opacity: 0;

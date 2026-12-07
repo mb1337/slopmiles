@@ -205,7 +205,7 @@ export function LoginView({ initialError, onAuthenticated }: LoginViewProps) {
                   if (error) setError(null);
                 }}
                 placeholder="Paste code or full magic link..."
-                className="slop-input w-full rounded-xl px-3.5 py-2.5 font-mono text-sm text-slop-ink placeholder:font-sans placeholder:text-stone-500 dark:placeholder:text-stone-400"
+                className="slop-input w-full rounded-xl px-3.5 py-2.5 font-mono text-base text-slop-ink placeholder:font-sans placeholder:text-stone-500 dark:placeholder:text-stone-400 sm:text-sm"
               />
             </div>
 

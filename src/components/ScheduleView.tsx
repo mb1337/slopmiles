@@ -193,7 +193,7 @@ export function ScheduleView({
                   name="agyModel"
                   value={activeReviewModel}
                   onChange={(e) => void handleSelectReviewModel(e.target.value)}
-                  className="slop-input mt-1.5 w-full rounded-xl py-2 pl-3.5 pr-9 text-sm font-medium text-slop-ink"
+                  className="slop-input mt-1.5 w-full rounded-xl py-2 pl-3.5 pr-9 text-base font-medium text-slop-ink sm:text-sm"
                 >
                   {!availableModels.some((m) => m.id === activeReviewModel) && activeReviewModel && (
                     <option value={activeReviewModel}>{activeReviewModel}</option>
@@ -227,7 +227,7 @@ export function ScheduleView({
                   aria-describedby={dayHintId}
                   value={form.dayOfWeek}
                   onChange={(e) => setForm({ ...form, dayOfWeek: Number(e.target.value) })}
-                  className="slop-input mt-1.5 w-full rounded-xl py-2 pl-3.5 pr-9 text-sm font-medium text-slop-ink"
+                  className="slop-input mt-1.5 w-full rounded-xl py-2 pl-3.5 pr-9 text-base font-medium text-slop-ink sm:text-sm"
                 >
                   {DAYS_OF_WEEK.map((day, idx) => (
                     <option key={day} value={idx}>
@@ -258,7 +258,7 @@ export function ScheduleView({
                     max={23}
                     value={form.hour}
                     onChange={(e) => setForm({ ...form, hour: Number(e.target.value) })}
-                    className="slop-input mt-1.5 w-full rounded-xl px-3 py-2 font-mono-num text-sm font-semibold"
+                    className="slop-input mt-1.5 w-full rounded-xl px-3 py-2 font-mono-num text-base font-semibold sm:text-sm"
                   />
                 </div>
                 <div className="min-w-0">
@@ -277,7 +277,7 @@ export function ScheduleView({
                     max={59}
                     value={form.minute}
                     onChange={(e) => setForm({ ...form, minute: Number(e.target.value) })}
-                    className="slop-input mt-1.5 w-full rounded-xl px-3 py-2 font-mono-num text-sm font-semibold"
+                    className="slop-input mt-1.5 w-full rounded-xl px-3 py-2 font-mono-num text-base font-semibold sm:text-sm"
                   />
                 </div>
               </div>
@@ -294,7 +294,7 @@ export function ScheduleView({
                   name="lookbackDays"
                   value={form.lookbackDays}
                   onChange={(e) => setForm({ ...form, lookbackDays: Number(e.target.value) })}
-                  className="slop-input mt-1.5 w-full rounded-xl py-2 pl-3.5 pr-9 text-sm font-medium text-slop-ink"
+                  className="slop-input mt-1.5 w-full rounded-xl py-2 pl-3.5 pr-9 text-base font-medium text-slop-ink sm:text-sm"
                 >
                   <option value={7}>Last 7 days</option>
                   <option value={10}>Last 10 days</option>
@@ -317,7 +317,7 @@ export function ScheduleView({
                   onChange={(e) =>
                     setForm({ ...form, assessmentLookbackDays: Number(e.target.value) })
                   }
-                  className="slop-input mt-1.5 w-full rounded-xl py-2 pl-3.5 pr-9 text-sm font-medium text-slop-ink"
+                  className="slop-input mt-1.5 w-full rounded-xl py-2 pl-3.5 pr-9 text-base font-medium text-slop-ink sm:text-sm"
                 >
                   <option value={28}>Last 4 weeks (28d)</option>
                   <option value={42}>Last 6 weeks (42d)</option>
@@ -356,7 +356,7 @@ export function ScheduleView({
                   value={form.timezone}
                   onChange={(e) => setForm({ ...form, timezone: e.target.value })}
                   placeholder="America/Chicago"
-                  className="slop-input mt-1.5 w-full rounded-xl px-3 py-2 text-sm font-medium"
+                  className="slop-input mt-1.5 w-full rounded-xl px-3 py-2 text-base font-medium sm:text-sm"
                 />
               </div>
             </div>

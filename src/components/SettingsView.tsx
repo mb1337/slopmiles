@@ -828,7 +828,7 @@ export function SettingsView({
                   value={athlete.name}
                   onChange={(e) => updateAthlete({ name: e.target.value }, 'debounced')}
                   onBlur={() => void flushAthleteSave()}
-                  className="slop-input mt-1 w-full rounded-xl px-3 py-2 text-sm font-medium"
+                  className="slop-input mt-1 w-full rounded-xl px-3 py-2 text-base font-medium sm:text-sm"
                 />
               </div>
 
@@ -847,7 +847,7 @@ export function SettingsView({
                   onChange={(e) => updateAthlete({ goalEvent: e.target.value }, 'debounced')}
                   onBlur={() => void flushAthleteSave()}
                   placeholder="Build aerobic base, stay un-injured..."
-                  className="slop-input mt-1 w-full rounded-xl px-3 py-2 text-sm font-medium"
+                  className="slop-input mt-1 w-full rounded-xl px-3 py-2 text-base font-medium sm:text-sm"
                 />
               </div>
 
@@ -868,7 +868,7 @@ export function SettingsView({
                       'immediate'
                     )
                   }
-                  className="slop-input mt-1 w-full rounded-xl py-2 pl-3.5 pr-9 text-sm font-medium text-slop-ink"
+                  className="slop-input mt-1 w-full rounded-xl py-2 pl-3.5 pr-9 text-base font-medium text-slop-ink sm:text-sm"
                 >
                   <option value="">Flexible</option>
                   {[2, 3, 4, 5, 6, 7].map((n) => (
@@ -893,7 +893,7 @@ export function SettingsView({
                   onChange={(e) =>
                     updateAthlete({ preferredLongRunDay: e.target.value }, 'immediate')
                   }
-                  className="slop-input mt-1 w-full rounded-xl py-2 pl-3.5 pr-9 text-sm font-medium text-slop-ink"
+                  className="slop-input mt-1 w-full rounded-xl py-2 pl-3.5 pr-9 text-base font-medium text-slop-ink sm:text-sm"
                 >
                   <option value="">No preference</option>
                   {DAYS_OF_WEEK.map((d) => (
@@ -918,7 +918,7 @@ export function SettingsView({
                   onChange={(e) =>
                     updateAthlete({ units: e.target.value as 'mi' | 'km' }, 'immediate')
                   }
-                  className="slop-input mt-1 w-full rounded-xl py-2 pl-3.5 pr-9 text-sm font-medium text-slop-ink"
+                  className="slop-input mt-1 w-full rounded-xl py-2 pl-3.5 pr-9 text-base font-medium text-slop-ink sm:text-sm"
                 >
                   <option value="mi">Miles (mi &amp; min/mi)</option>
                   <option value="km">Kilometers (km &amp; min/km)</option>
@@ -942,7 +942,7 @@ export function SettingsView({
                   }
                   onBlur={() => void flushAthleteSave()}
                   placeholder="Describe your training methodology and preferred coaching tone (e.g. polarized 80/20, time-on-feet progression, direct and data-focused)..."
-                  className="slop-input mt-1 w-full rounded-xl px-3 py-2 text-sm"
+                  className="slop-input mt-1 w-full rounded-xl px-3 py-2 text-base sm:text-sm"
                 />
               </div>
 
@@ -962,7 +962,7 @@ export function SettingsView({
                     updateAthlete({ injuriesOrConstraints: e.target.value }, 'debounced')
                   }
                   onBlur={() => void flushAthleteSave()}
-                  className="slop-input mt-1 w-full rounded-xl px-3 py-2 text-sm"
+                  className="slop-input mt-1 w-full rounded-xl px-3 py-2 text-base sm:text-sm"
                 />
               </div>
             </div>
@@ -998,7 +998,7 @@ export function SettingsView({
                       updateAthlete({ strengthDaysPerWeek: clamped }, 'debounced');
                     }}
                     onBlur={() => void flushAthleteSave()}
-                    className="slop-input mt-1 w-full rounded-xl px-3 py-2 font-mono-num text-sm font-semibold text-slop-ink"
+                    className="slop-input mt-1 w-full rounded-xl px-3 py-2 font-mono-num text-base font-semibold text-slop-ink sm:text-sm"
                   />
                 </div>
 
@@ -1019,7 +1019,7 @@ export function SettingsView({
                     }
                     onBlur={() => void flushAthleteSave()}
                     placeholder="Dumbbells, kettlebell, bands..."
-                    className="slop-input mt-1 w-full rounded-xl px-3 py-2 text-sm text-slop-ink"
+                    className="slop-input mt-1 w-full rounded-xl px-3 py-2 text-base text-slop-ink sm:text-sm"
                   />
                   <div className="mt-2 flex flex-wrap gap-1.5">
                     {[
@@ -1077,7 +1077,7 @@ export function SettingsView({
                     onChange={(e) => updateAthlete({ strengthNotes: e.target.value }, 'debounced')}
                     onBlur={() => void flushAthleteSave()}
                     placeholder="20 min post-run sessions, glute medius, eccentric calf raises..."
-                    className="slop-input mt-1 w-full rounded-xl px-3 py-2 text-sm text-slop-ink"
+                    className="slop-input mt-1 w-full rounded-xl px-3 py-2 text-base text-slop-ink sm:text-sm"
                   />
                 </div>
               </div>
@@ -1283,7 +1283,7 @@ export function SettingsView({
                 onChange={(e) => setAgyCliPath(e.target.value)}
                 onBlur={() => void persistInstant({ agyCliPath }, 'CLI path saved')}
                 placeholder="/usr/local/bin/agy"
-                className="slop-input mt-1.5 w-full rounded-xl px-3 py-2 font-mono-num text-sm text-slop-ink"
+                className="slop-input mt-1.5 w-full rounded-xl px-3 py-2 font-mono-num text-base text-slop-ink sm:text-sm"
               />
               <p className="mt-2 text-xs text-stone-500 dark:text-stone-400">
                 Choose models directly in <strong>Chat</strong> and{' '}
@@ -1393,7 +1393,7 @@ export function SettingsView({
                       value={stravaClientId}
                       onChange={(e) => setStravaClientId(e.target.value)}
                       placeholder={settings.stravaClientIdConfigured ? '••••••••' : '123456'}
-                      className="slop-input mt-1 w-full rounded-xl px-3 py-2 text-sm text-slop-ink"
+                      className="slop-input mt-1 w-full rounded-xl px-3 py-2 text-base text-slop-ink sm:text-sm"
                     />
                   </div>
                   <div className="min-w-0">
@@ -1415,7 +1415,7 @@ export function SettingsView({
                         value={stravaClientSecret}
                         onChange={(e) => setStravaClientSecret(e.target.value)}
                         placeholder={settings.stravaClientIdConfigured ? '••••••••' : 'Secret'}
-                        className="slop-input w-full rounded-xl py-2 pl-3 pr-10 text-sm text-slop-ink"
+                        className="slop-input w-full rounded-xl py-2 pl-3 pr-10 text-base text-slop-ink sm:text-sm"
                       />
                       <button
                         type="button"
@@ -1451,7 +1451,7 @@ export function SettingsView({
                         value={stravaRefreshToken}
                         onChange={(e) => setStravaRefreshToken(e.target.value)}
                         placeholder={settings.stravaConnected ? '••••••••' : 'Via Authorize'}
-                        className="slop-input w-full rounded-xl py-2 pl-3 pr-10 text-sm text-slop-ink"
+                        className="slop-input w-full rounded-xl py-2 pl-3 pr-10 text-base text-slop-ink sm:text-sm"
                       />
                       <button
                         type="button"

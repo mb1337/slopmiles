@@ -455,7 +455,7 @@ export function RacesView({ races, timezone, onRacesChange }: RacesViewProps) {
                     setViewMonth(parsed.getMonth());
                   }
                 }}
-                className="slop-input mt-1 block w-full rounded-xl px-3 py-2 font-mono-num text-sm font-semibold"
+                className="slop-input mt-1 block w-full rounded-xl px-3 py-2 font-mono-num text-base font-semibold sm:text-sm"
               />
             </div>
 
@@ -480,7 +480,7 @@ export function RacesView({ races, timezone, onRacesChange }: RacesViewProps) {
                   if (error) setError(null);
                 }}
                 placeholder="5K, Half Marathon..."
-                className="slop-input mt-1 w-full rounded-xl px-3 py-2 text-sm font-medium"
+                className="slop-input mt-1 w-full rounded-xl px-3 py-2 text-base font-medium sm:text-sm"
               />
               <div className="mt-2 flex flex-wrap gap-1.5">
                 {DISTANCE_PRESETS.map((preset) => (
@@ -518,7 +518,7 @@ export function RacesView({ races, timezone, onRacesChange }: RacesViewProps) {
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 placeholder="Lakefront Half"
-                className="slop-input mt-1 w-full rounded-xl px-3 py-2 text-sm"
+                className="slop-input mt-1 w-full rounded-xl px-3 py-2 text-base sm:text-sm"
               />
             </div>
 
@@ -536,7 +536,7 @@ export function RacesView({ races, timezone, onRacesChange }: RacesViewProps) {
                 value={goalTime}
                 onChange={(e) => setGoalTime(e.target.value)}
                 placeholder="1:40:00"
-                className="slop-input mt-1 w-full rounded-xl px-3 py-2 font-mono-num text-sm"
+                className="slop-input mt-1 w-full rounded-xl px-3 py-2 font-mono-num text-base sm:text-sm"
               />
             </div>
 
@@ -554,7 +554,7 @@ export function RacesView({ races, timezone, onRacesChange }: RacesViewProps) {
                 value={notes}
                 onChange={(e) => setNotes(e.target.value)}
                 placeholder="A-race, hilly back half..."
-                className="slop-input mt-1 w-full rounded-xl px-3 py-2 text-sm"
+                className="slop-input mt-1 w-full rounded-xl px-3 py-2 text-base sm:text-sm"
               />
             </div>
 
