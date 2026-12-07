@@ -11,8 +11,10 @@ import type {
   RaceEvent,
   ScheduleConfig,
   ScheduledAssessment,
+  StravaRun,
   WeeklyReportRecord,
 } from '../shared/types.js';
+import { computeCurrentAssessmentPeriod } from '../shared/assessmentPeriod.js';
 import {
   createAssessmentWorkspace,
   createChatWorkspace,
@@ -523,5 +525,151 @@ describe('assessments and scheduled assessment SQLite persistence', () => {
     assert.equal(dbModule.getScheduledAssessment('demo')?.scheduledDate, '2027-01-17');
     // Strava schedule untouched
     assert.equal(dbModule.getScheduledAssessment('strava_api')?.scheduledDate, '2027-03-14');
+  });
+});
+
+describe('computeCurrentAssessmentPeriod', () => {
+  function makeRun(overrides: Partial<StravaRun> & { id: string; startDate: string }): StravaRun {
+    return {
+      name: 'Easy Run',
+      sportType: 'Run',
+      distanceMeters: 8000,
+      movingTimeSeconds: 2400,
+      elapsedTimeSeconds: 2450,
+      totalElevationGainMeters: 80,
+      averageSpeedMps: 8000 / 2400,
+      averageHeartrate: 145,
+      source: 'strava_api',
+      ...overrides,
+    };
+  }
+
+  it('computes elapsed days, remaining days, and run stats since the latest assessment', () => {
+    const latest = makeAssessment({
+      windowStartDate: '2026-09-14',
+      windowEndDate: '2026-12-06',
+      lookbackDays: 84,
+    });
+    const scheduled = makeScheduled({
+      scheduledDate: '2027-02-28',
+      lookbackDays: 84,
+    });
+    const runs: StravaRun[] = [
+      // Prior period — excluded
+      makeRun({ id: 'r-old', startDate: '2026-12-06T14:00:00Z', startDateLocal: '2026-12-06T08:00:00' }),
+      // Current period — included
+      makeRun({
+        id: 'r-1',
+        startDate: '2026-12-07T14:00:00Z',
+        startDateLocal: '2026-12-07T08:00:00',
+        distanceMeters: 10000,
+        movingTimeSeconds: 3000,
+        totalElevationGainMeters: 100,
+        averageHeartrate: 140,
+      }),
+      makeRun({
+        id: 'r-2',
+        startDate: '2027-01-17T14:00:00Z',
+        startDateLocal: '2027-01-17T08:00:00',
+        distanceMeters: 14000,
+        movingTimeSeconds: 4200,
+        totalElevationGainMeters: 150,
+        averageHeartrate: 150,
+      }),
+      // Wrong dataSource — excluded
+      makeRun({
+        id: 'r-demo',
+        startDate: '2026-12-10T14:00:00Z',
+        startDateLocal: '2026-12-10T08:00:00',
+        source: 'demo',
+      }),
+      // Future date beyond todayIso — excluded
+      makeRun({
+        id: 'r-future',
+        startDate: '2027-01-18T14:00:00Z',
+        startDateLocal: '2027-01-18T08:00:00',
+      }),
+    ];
+
+    const period = computeCurrentAssessmentPeriod({
+      scheduledAssessment: scheduled,
+      latestAssessment: latest,
+      runs,
+      todayIso: '2027-01-17',
+      timezone: 'America/Chicago',
+      dataSource: 'strava_api',
+    });
+
+    assert.equal(period.periodStartDate, '2026-12-07');
+    assert.equal(period.scheduledDate, '2027-02-28');
+    assert.equal(period.totalDays, 84);
+    assert.equal(period.elapsedDays, 42);
+    assert.equal(period.daysUntil, 42);
+    assert.equal(period.progressPct, 50);
+    assert.equal(period.stats.runsCount, 2);
+    assert.equal(period.stats.totalDistanceKm, 24);
+    assert.equal(period.stats.totalMovingSeconds, 7200);
+    assert.equal(period.stats.totalElevationMeters, 250);
+    assert.equal(period.stats.avgHeartrate, 145);
+    assert.ok(Math.abs(period.stats.avgSpeedMps - 24000 / 7200) < 0.001);
+  });
+
+  it('starts at 0% on the day the latest assessment completed and clamps to 100% when overdue', () => {
+    const latest = makeAssessment({ windowEndDate: '2026-12-06' });
+    const scheduled = makeScheduled({ scheduledDate: '2027-01-17', lookbackDays: 84 });
+
+    const dayZero = computeCurrentAssessmentPeriod({
+      scheduledAssessment: scheduled,
+      latestAssessment: latest,
+      runs: [
+        makeRun({
+          id: 'r-today',
+          startDate: '2026-12-06T14:00:00Z',
+          startDateLocal: '2026-12-06T08:00:00',
+        }),
+      ],
+      todayIso: '2026-12-06',
+      dataSource: 'strava_api',
+    });
+    assert.equal(dayZero.totalDays, 42);
+    assert.equal(dayZero.elapsedDays, 0);
+    assert.equal(dayZero.daysUntil, 42);
+    assert.equal(dayZero.progressPct, 0);
+    assert.equal(dayZero.stats.runsCount, 0);
+
+    const overdue = computeCurrentAssessmentPeriod({
+      scheduledAssessment: scheduled,
+      latestAssessment: latest,
+      runs: [
+        makeRun({
+          id: 'r-late',
+          startDate: '2027-01-19T14:00:00Z',
+          startDateLocal: '2027-01-19T08:00:00',
+        }),
+      ],
+      todayIso: '2027-01-19',
+      dataSource: 'strava_api',
+    });
+    assert.equal(overdue.elapsedDays, 42);
+    assert.equal(overdue.daysUntil, -2);
+    assert.equal(overdue.progressPct, 100);
+    assert.equal(overdue.stats.runsCount, 1);
+  });
+
+  it('falls back to scheduled lookbackDays when no prior assessment exists', () => {
+    const scheduled = makeScheduled({ scheduledDate: '2027-02-28', lookbackDays: 56 });
+    const period = computeCurrentAssessmentPeriod({
+      scheduledAssessment: scheduled,
+      latestAssessment: null,
+      runs: [],
+      todayIso: '2027-01-31',
+      dataSource: 'strava_api',
+    });
+
+    assert.equal(period.periodStartDate, '2027-01-04');
+    assert.equal(period.totalDays, 56);
+    assert.equal(period.elapsedDays, 28);
+    assert.equal(period.daysUntil, 28);
+    assert.equal(period.progressPct, 50);
   });
 });

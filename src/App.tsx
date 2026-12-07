@@ -434,9 +434,13 @@ export default function App() {
     return () => window.removeEventListener('popstate', handlePopState);
   }, []);
 
-  // Auto-pull latest Strava data when navigating to Training if >15 min stale
+  // Auto-pull latest Strava data when navigating to Training or Assessments if >15 min stale
   useEffect(() => {
-    if (authState === 'authenticated' && tab === 'training' && !loading) {
+    if (
+      authState === 'authenticated' &&
+      (tab === 'training' || tab === 'assessments') &&
+      !loading
+    ) {
       void syncLiveRuns(false);
     }
   }, [authState, tab, loading, syncLiveRuns]);
@@ -1169,6 +1173,8 @@ export default function App() {
                 <AssessmentsView
                   assessments={assessments}
                   scheduledAssessment={scheduledAssessment}
+                  persistedRuns={persistedRuns}
+                  liveSync={liveSync}
                   todayIso={todayIso}
                   hasReports={reports.some((r) => r.dataSource === settings.dataSource)}
                   settings={settings}

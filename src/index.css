@@ -578,7 +578,10 @@ a.bg-slop-accent:hover {
     border: 1px solid ButtonBorder;
   }
 
-  .slop-progress::-webkit-progress-value,
+  .slop-progress::-webkit-progress-value {
+    background-color: Highlight;
+  }
+
   .slop-progress::-moz-progress-bar {
     background-color: Highlight;
   }

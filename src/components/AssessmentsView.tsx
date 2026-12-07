@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowRight,
-  CalendarClock,
   Check,
   Copy,
   Flag,
@@ -12,13 +11,19 @@ import {
 import type {
   AppSettings,
   AssessmentRecord,
+  LiveRunsSyncState,
   ScheduledAssessment,
+  StravaRun,
 } from '../../shared/types';
+import { computeCurrentAssessmentPeriod } from '../../shared/assessmentPeriod';
+import { mergeRunsById } from '../../shared/trainingWeeks';
 import { copyTextToClipboard } from '../lib/browser';
 import {
   formatDateTime,
   formatDistance,
+  formatElevation,
   formatMinutes,
+  formatPace,
   formatShortDate,
 } from '../lib/format';
 import { getThemePalette, useResolvedThemeMode } from '../lib/themes';
@@ -29,6 +34,8 @@ import { MascotImage } from './MascotImage';
 interface AssessmentsViewProps {
   assessments: AssessmentRecord[];
   scheduledAssessment: ScheduledAssessment | null;
+  persistedRuns: StravaRun[];
+  liveSync: LiveRunsSyncState | null;
   todayIso: string;
   hasReports: boolean;
   settings: AppSettings;
@@ -43,6 +50,8 @@ interface AssessmentsViewProps {
 export function AssessmentsView({
   assessments,
   scheduledAssessment,
+  persistedRuns,
+  liveSync,
   todayIso,
   hasReports,
   settings,
@@ -67,13 +76,31 @@ export function AssessmentsView({
     [assessments, settings.dataSource]
   );
 
-  const daysUntilScheduled = useMemo(() => {
+  const combinedRuns = useMemo(() => {
+    const liveRuns = liveSync && liveSync.source === settings.dataSource ? liveSync.runs : [];
+    return mergeRunsById(liveRuns, persistedRuns);
+  }, [liveSync, persistedRuns, settings.dataSource]);
+
+  const latestAssessment = sourceAssessments[0] ?? null;
+
+  const currentPeriod = useMemo(() => {
     if (!scheduledAssessment) return null;
-    const schedMs = new Date(`${scheduledAssessment.scheduledDate}T12:00:00Z`).getTime();
-    const todayMs = new Date(`${todayIso}T12:00:00Z`).getTime();
-    if (!Number.isFinite(schedMs) || !Number.isFinite(todayMs)) return null;
-    return Math.round((schedMs - todayMs) / 86400_000);
-  }, [scheduledAssessment, todayIso]);
+    return computeCurrentAssessmentPeriod({
+      scheduledAssessment,
+      latestAssessment,
+      runs: combinedRuns,
+      todayIso,
+      timezone: settings.schedule.timezone,
+      dataSource: settings.dataSource,
+    });
+  }, [
+    scheduledAssessment,
+    latestAssessment,
+    combinedRuns,
+    todayIso,
+    settings.schedule.timezone,
+    settings.dataSource,
+  ]);
 
   useEffect(() => {
     if (sourceAssessments.length === 0) {
@@ -131,89 +158,137 @@ export function AssessmentsView({
 
   return (
     <div className="space-y-5 sm:space-y-6">
-      {/* Page Header + Week-Selector-Style Assessment Picker */}
-      <div className="flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
-        <div>
-          <h1 className="font-display text-2xl font-bold text-slop-ink sm:text-3xl">
-            Assessments
-          </h1>
+      <h1 className="sr-only">Assessments</h1>
+
+      {/* ==================== TOP BAR: ASSESSMENT SELECTOR + NEXT ASSESSMENT PROGRESS & STATS ==================== */}
+      {(selectedAssessment || (scheduledAssessment && currentPeriod)) && (
+        <div className="flex flex-col gap-3 xl:flex-row xl:items-center xl:gap-5">
           {selectedAssessment && (
-            <p className="mt-0.5 text-xs font-medium text-stone-500 dark:text-stone-400">
-              {currentIndex === 0
-                ? 'Latest assessment'
-                : `Assessment ${sourceAssessments.length - currentIndex} of ${sourceAssessments.length}`}{' '}
-              · {formatDateTime(selectedAssessment.createdAt)}
-            </p>
+            <div className="flex shrink-0 flex-col gap-2">
+              <AssessmentSelector
+                assessments={sourceAssessments}
+                selectedAssessment={selectedAssessment}
+                latestAssessmentId={latestAssessmentId}
+                units={units}
+                hasOlderAssessment={hasOlder}
+                hasNewerAssessment={hasNewer}
+                onStepAssessment={stepAssessment}
+                onSelectAssessment={(id) => onSelectAssessmentId(id)}
+              />
+            </div>
+          )}
+
+          {scheduledAssessment && currentPeriod && (
+            <section
+              aria-label="Next assessment progress and current period stats"
+              className="slop-surface min-w-0 flex-1 rounded-3xl px-4 py-3.5 sm:px-5"
+            >
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:gap-5">
+                {/* Days Until Next Assessment Progress */}
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-baseline justify-between gap-x-2.5 gap-y-0.5">
+                    <div className="flex flex-wrap items-baseline gap-1.5">
+                      <span className="text-[0.6875rem] font-bold uppercase tracking-wider text-stone-600 dark:text-stone-400">
+                        Next assessment
+                      </span>
+                      <span className="font-mono-num text-xl font-bold text-slop-ink sm:text-2xl">
+                        {currentPeriod.daysUntil <= 0 ? (
+                          'Due'
+                        ) : (
+                          <>
+                            {currentPeriod.daysUntil}{' '}
+                            <span className="text-xs font-semibold text-stone-600 dark:text-stone-400">
+                              {currentPeriod.daysUntil === 1 ? 'day' : 'days'}
+                            </span>
+                          </>
+                        )}
+                      </span>
+                      <time
+                        dateTime={scheduledAssessment.scheduledDate}
+                        className="text-[0.6875rem] font-medium text-stone-600 dark:text-stone-400"
+                      >
+                        ({formatShortDate(scheduledAssessment.scheduledDate)})
+                      </time>
+                    </div>
+
+                    <span className="font-mono-num text-[0.6875rem] font-bold text-slop-accent">
+                      {currentPeriod.daysUntil <= 0
+                        ? `Next review · ${currentPeriod.totalDays}d`
+                        : `${currentPeriod.progressPct}% · ${currentPeriod.elapsedDays}/${currentPeriod.totalDays}d`}
+                    </span>
+                  </div>
+
+                  <progress
+                    className="slop-progress mt-2"
+                    value={currentPeriod.progressPct}
+                    max={100}
+                    aria-label={
+                      currentPeriod.daysUntil <= 0
+                        ? `Next assessment due on next review (${formatShortDate(scheduledAssessment.scheduledDate)})`
+                        : `Next assessment in ${currentPeriod.daysUntil} ${currentPeriod.daysUntil === 1 ? 'day' : 'days'} on ${formatShortDate(scheduledAssessment.scheduledDate)}: ${currentPeriod.elapsedDays} of ${currentPeriod.totalDays} days elapsed (${currentPeriod.progressPct}%)`
+                    }
+                  />
+
+                  {(scheduledAssessment.raceName || scheduledAssessment.reason) && (
+                    <div className="mt-1.5 flex min-w-0 flex-wrap items-center gap-1.5 text-[0.6875rem] text-stone-600 dark:text-stone-400">
+                      {scheduledAssessment.raceName && (
+                        <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-fuchsia-100 px-2 py-0.5 text-[10px] font-bold text-fuchsia-900 dark:bg-fuchsia-500/20 dark:text-fuchsia-300">
+                          <Flag aria-hidden="true" className="h-2.5 w-2.5" />
+                          {scheduledAssessment.raceName}
+                        </span>
+                      )}
+                      {scheduledAssessment.reason && (
+                        <span className="min-w-0 break-words">{scheduledAssessment.reason}</span>
+                      )}
+                    </div>
+                  )}
+                </div>
+
+                {/* 3-Column Current Period Stat Strip */}
+                <div className="grid shrink-0 grid-cols-3 gap-3 border-t border-black/[0.06] pt-2.5 text-xs dark:border-white/[0.08] sm:gap-5 sm:border-l sm:border-t-0 sm:pl-5 sm:pt-0">
+                  <div className="min-w-0">
+                    <div className="text-[0.6875rem] font-medium text-stone-600 dark:text-stone-400">
+                      Distance
+                    </div>
+                    <div className="font-mono-num mt-0.5 truncate text-xs font-bold text-slop-ink sm:text-sm">
+                      {formatDistance(currentPeriod.stats.totalDistanceKm, units)}
+                    </div>
+                    <div className="text-[0.6875rem] text-stone-600 dark:text-stone-400">
+                      {currentPeriod.stats.runsCount}{' '}
+                      {currentPeriod.stats.runsCount === 1 ? 'run' : 'runs'}
+                    </div>
+                  </div>
+                  <div className="min-w-0">
+                    <div className="text-[0.6875rem] font-medium text-stone-600 dark:text-stone-400">
+                      Avg Pace
+                    </div>
+                    <div className="font-mono-num mt-0.5 truncate text-xs font-bold text-slop-ink sm:text-sm">
+                      {formatPace(currentPeriod.stats.avgSpeedMps, units)}
+                    </div>
+                    <div className="text-[0.6875rem] text-stone-600 dark:text-stone-400">
+                      {currentPeriod.stats.totalMovingSeconds > 0
+                        ? formatMinutes(Math.round(currentPeriod.stats.totalMovingSeconds / 60))
+                        : 'logged'}
+                    </div>
+                  </div>
+                  <div className="min-w-0">
+                    <div className="text-[0.6875rem] font-medium text-stone-600 dark:text-stone-400">
+                      Avg HR
+                    </div>
+                    <div className="font-mono-num mt-0.5 truncate text-xs font-bold text-slop-ink sm:text-sm">
+                      {currentPeriod.stats.avgHeartrate
+                        ? `${Math.round(currentPeriod.stats.avgHeartrate)} bpm`
+                        : '—'}
+                    </div>
+                    <div className="truncate text-[0.6875rem] text-stone-600 dark:text-stone-400">
+                      +{formatElevation(currentPeriod.stats.totalElevationMeters, units)}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </section>
           )}
         </div>
-
-        {selectedAssessment && (
-          <AssessmentSelector
-            assessments={sourceAssessments}
-            selectedAssessment={selectedAssessment}
-            latestAssessmentId={latestAssessmentId}
-            units={units}
-            hasOlderAssessment={hasOlder}
-            hasNewerAssessment={hasNewer}
-            onStepAssessment={stepAssessment}
-            onSelectAssessment={(id) => onSelectAssessmentId(id)}
-          />
-        )}
-      </div>
-
-      {/* Next Scheduled Assessment Banner */}
-      {scheduledAssessment && (
-        <section
-          aria-label="Next scheduled assessment"
-          className="slop-surface flex flex-col gap-3 rounded-3xl bg-slop-soft-tint/70 p-4 sm:flex-row sm:items-center sm:justify-between sm:px-5"
-        >
-          <div className="flex min-w-0 items-start gap-3">
-            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-2xl bg-slop-surface text-slop-accent shadow-2xs">
-              <CalendarClock aria-hidden="true" className="h-4 w-4" />
-            </div>
-            <div className="min-w-0">
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="text-[0.6875rem] font-bold uppercase tracking-wider text-slop-accent">
-                  Next Assessment
-                </span>
-                <time
-                  dateTime={scheduledAssessment.scheduledDate}
-                  className="font-mono-num text-xs font-bold text-slop-ink"
-                >
-                  {formatShortDate(scheduledAssessment.scheduledDate)}
-                </time>
-                {daysUntilScheduled !== null && (
-                  <span className="font-mono-num rounded-full bg-slop-surface px-2 py-0.5 text-[0.6875rem] font-bold text-stone-700 shadow-2xs dark:text-stone-200">
-                    {daysUntilScheduled <= 0 ? 'Next review' : `in ${daysUntilScheduled}d`}
-                  </span>
-                )}
-                <span className="font-mono-num text-[0.6875rem] font-semibold text-stone-600 dark:text-stone-400">
-                  {Math.max(1, Math.round(scheduledAssessment.lookbackDays / 7))}w window
-                </span>
-                {scheduledAssessment.raceName && (
-                  <span className="inline-flex items-center gap-1 rounded-full bg-fuchsia-100 px-2 py-0.5 text-[10px] font-bold text-fuchsia-900 dark:bg-fuchsia-500/20 dark:text-fuchsia-300">
-                    <Flag aria-hidden="true" className="h-2.5 w-2.5" />
-                    {scheduledAssessment.raceName}
-                  </span>
-                )}
-              </div>
-              {scheduledAssessment.reason && (
-                <p className="mt-1 text-xs text-stone-600 dark:text-stone-300">
-                  {scheduledAssessment.reason}
-                </p>
-              )}
-            </div>
-          </div>
-
-          <button
-            type="button"
-            onClick={onOpenCoach}
-            className="slop-btn inline-flex shrink-0 items-center justify-center gap-1.5 self-start rounded-2xl bg-slop-surface px-3.5 py-2 text-xs font-bold text-slop-ink shadow-2xs hover:text-slop-accent sm:self-center"
-          >
-            <span>Change in Chat</span>
-            <ArrowRight aria-hidden="true" className="h-3.5 w-3.5" />
-          </button>
-        </section>
       )}
 
       {/* Selected Assessment Markdown Document */}
@@ -297,7 +372,8 @@ export function AssessmentsView({
                 {formatDistance(selectedAssessment.totalDistanceKm, units)}
                 {selectedAssessment.avgHeartrate
                   ? ` · ${Math.round(selectedAssessment.avgHeartrate)} bpm avg`
-                  : ''}
+                  : ''}{' '}
+                · Generated {formatDateTime(selectedAssessment.createdAt)}
               </p>
 
               {selectedAssessment.triggerReason && (

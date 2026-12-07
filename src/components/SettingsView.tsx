@@ -620,19 +620,17 @@ export function SettingsView({
 
   return (
     <div className="max-w-5xl space-y-5 sm:space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <h1 className="font-display text-2xl font-bold text-slop-ink sm:text-3xl">Settings</h1>
-        {autoSavedLabel && (
-          <span
-            role="status"
-            aria-live="polite"
-            className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-3 py-1 text-xs font-bold text-emerald-900 dark:bg-emerald-500/20 dark:text-emerald-300"
-          >
-            <Check aria-hidden="true" className="h-3 w-3" />
-            {autoSavedLabel}
-          </span>
-        )}
-      </div>
+      <h1 className="sr-only">Settings</h1>
+      {autoSavedLabel && (
+        <span
+          role="status"
+          aria-live="polite"
+          className="pointer-events-none fixed right-4 bottom-[calc(4.75rem+env(safe-area-inset-bottom))] z-40 inline-flex items-center gap-1 rounded-full bg-emerald-100 px-3 py-1 text-xs font-bold text-emerald-900 shadow-md ring-1 ring-emerald-500/20 dark:bg-emerald-950/90 dark:text-emerald-200 lg:right-8 lg:bottom-6"
+        >
+          <Check aria-hidden="true" className="h-3 w-3" />
+          {autoSavedLabel}
+        </span>
+      )}
 
       {/* Sub-Navigation inside Settings */}
       <nav aria-label="Settings">
