@@ -2,7 +2,10 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import type { PlannedWorkout, StravaRun } from '../shared/types.js';
 import {
+  formatTimestampLocalDate,
+  formatTimestampLocalDateTime,
   getRunLocalDateIso,
+  getRunLocalTimestamp,
   hasSeparateStrengthAddon,
   isEligibleSyncedRun,
   isStrengthTrainingCompleted,
@@ -60,6 +63,37 @@ describe('getRunLocalDateIso', () => {
 
   it('falls back to converting startDate in schedule timezone when startDateLocal is absent', () => {
     assert.equal(getRunLocalDateIso('2026-12-09T01:30:00Z', 'America/Chicago'), '2026-12-08');
+  });
+});
+
+describe('getRunLocalTimestamp and local timestamp formatters', () => {
+  it('strips trailing Z from Strava startDateLocal and preserves wall-clock date/time', () => {
+    assert.deepEqual(
+      getRunLocalTimestamp('2026-12-04T03:30:00Z', 'America/Chicago', '2026-12-03T21:30:15Z'),
+      {
+        date: '2026-12-03',
+        time: '21:30',
+        dateTime: '2026-12-03T21:30:15',
+      }
+    );
+  });
+
+  it('converts UTC startDate into schedule timezone when startDateLocal is absent', () => {
+    assert.deepEqual(getRunLocalTimestamp('2026-12-04T03:30:00Z', 'America/Chicago'), {
+      date: '2026-12-03',
+      time: '21:30',
+      dateTime: '2026-12-03T21:30:00',
+    });
+  });
+
+  it('formats UTC timestamps to local date and local date-time without shifting date-only strings', () => {
+    assert.equal(formatTimestampLocalDate('2026-12-04T03:30:00Z', 'America/Chicago'), '2026-12-03');
+    assert.equal(formatTimestampLocalDate('2026-12-03', 'America/Chicago'), '2026-12-03');
+    assert.equal(
+      formatTimestampLocalDateTime('2026-12-04T03:30:00Z', 'America/Chicago'),
+      '2026-12-03 21:30'
+    );
+    assert.equal(formatTimestampLocalDateTime('2026-12-03', 'America/Chicago'), '2026-12-03');
   });
 });
 

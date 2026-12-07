@@ -16,7 +16,8 @@ import type {
   WeeklyReviewAnalysis,
   WorkoutType,
 } from '../../shared/types.js';
-import { getFirstPlanDates } from '../../shared/trainingWeeks.js';
+import { getDayOfWeekName, getFirstPlanDates } from '../../shared/trainingWeeks.js';
+import { formatTimestampLocalDateTime } from '../../shared/workoutUtils.js';
 import { getScheduleConfig } from '../db.js';
 import { checkWorkspaceCoachAvailability, runWorkspaceCoachPrompt } from './aiProvider.js';
 import {
@@ -37,6 +38,10 @@ function formatDist(meters: number, units: 'mi' | 'km'): string {
   return units === 'mi'
     ? `${(meters / 1609.344).toFixed(2)} mi`
     : `${(meters / 1000).toFixed(2)} km`;
+}
+
+function formatElev(meters: number, units: 'mi' | 'km'): string {
+  return units === 'mi' ? `+${Math.round(meters * 3.28084)} ft` : `+${Math.round(meters)}m`;
 }
 
 export function getLocalDateIso(now = new Date(), timezone?: string): string {
@@ -131,6 +136,7 @@ function summarizeAmendmentChanges(
 
 function buildWeeklyReviewPrompt(params: {
   todayIso: string;
+  timezone?: string;
   runs: StravaRun[];
   athlete: AthleteProfile;
   previousReportsCount: number;
@@ -148,6 +154,7 @@ function buildWeeklyReviewPrompt(params: {
 }): string {
   const {
     todayIso,
+    timezone,
     runs,
     athlete,
     previousReportsCount,
@@ -167,29 +174,31 @@ function buildWeeklyReviewPrompt(params: {
   const units = athlete.units;
   const totalMeters = runs.reduce((acc, r) => acc + r.distanceMeters, 0);
   const totalMinutes = Math.round(runs.reduce((acc, r) => acc + r.movingTimeSeconds, 0) / 60);
-  const totalElev = Math.round(runs.reduce((acc, r) => acc + r.totalElevationGainMeters, 0));
+  const totalElev = runs.reduce((acc, r) => acc + r.totalElevationGainMeters, 0);
   const isMultiWeek = lookbackDays > 7;
   const avgWeeklyMinutes = Math.round(totalMinutes / Math.max(1, lookbackDays / 7));
   const weeksLabel = formatWeeksLabel(lookbackDays);
   const calendarList = planDates.map((d) => `${d.dayOfWeek} (${d.date})`).join(', ');
   const planDaysCount = planDates.length;
+  const todayLabel = `${todayIso} (${getDayOfWeekName(todayIso)}${timezone ? `, ${timezone}` : ''})`;
 
   if (amendment) {
     const deltaSummary = summarizeAmendmentChanges(amendment, units);
     const hasRunChanges = amendment.addedRuns.length > 0 || amendment.updatedRuns.length > 0;
     const hasExistingReview = Boolean(amendment.baseReport.analysis.reviewMarkdown?.trim());
     const reviewLabel = isInitialReview ? 'initial plan' : 'weekly review';
+    const sinceLocal = formatTimestampLocalDateTime(amendment.sinceIso, timezone);
     const triggerLabel = amendment.autoTriggered
       ? `an **automatic amendment** (${amendment.chatReason || 'previous week data changed'})`
       : amendment.chatReason
         ? `an amendment (requested via Coach Chat: "${amendment.chatReason}")`
         : 'a **scheduled amendment**';
-    return `You are a running coach conducting ${triggerLabel} to the athlete's ${reviewLabel} (originally from ${amendment.baseReport.weekEndDate} for the ${planDaysCount}-day plan ${calendarList}). Today is ${todayIso}.
+    return `You are a running coach conducting ${triggerLabel} to the athlete's ${reviewLabel} (originally from ${amendment.baseReport.weekEndDate} for the ${planDaysCount}-day plan ${calendarList}). Today is ${todayLabel}.
 
 ## What Changed Since the Prior Review
-- Added/changed since ${amendment.sinceIso}: ${deltaSummary}${amendment.chatReason ? `\n- Athlete request: ${amendment.chatReason}` : ''}
+- Added/changed since ${sinceLocal}: ${deltaSummary}${amendment.chatReason ? `\n- Athlete request: ${amendment.chatReason}` : ''}
 - Extended review window: ${amendment.baseReport.weekStartDate} through ${amendment.extendedWeekEndDate} (${lookbackDays} days / ${weeksLabel})
-- Full window totals: ${runs.length} runs | ${totalMinutes}m${isMultiWeek ? ` (~${avgWeeklyMinutes}m/wk avg — plan for ${planDaysCount} days)` : ''} | ${formatDist(totalMeters, units)} | +${totalElev}m
+- Full window totals: ${runs.length} runs | ${totalMinutes}m${isMultiWeek ? ` (~${avgWeeklyMinutes}m/wk avg — plan for ${planDaysCount} days)` : ''} | ${formatDist(totalMeters, units)} | ${formatElev(totalElev, units)}
 - Input files: \`profile.json\`, \`races.json\` (${upcomingRacesCount} upcoming), \`notes.json\` (${memoriesCount} notes), \`context/amendment.json\`
 
 ## Workspace Overview
@@ -203,11 +212,11 @@ ${hasExistingReview ? '5.' : '4.'} Run \`node tools/validate.mjs\` and fix any e
   }
 
   if (isInitialReview) {
-    return `You are a running coach conducting an **Initial Multi-Week Assessment** over the last ${lookbackDays} days (${weeksLabel}) and building the athlete's **first ${isPartialFirstWeek ? `${planDaysCount}-day partial-week ` : `${planDaysCount}-day `}plan** (${calendarList}). Today is ${todayIso}.
+    return `You are a running coach conducting an **Initial Multi-Week Assessment** over the last ${lookbackDays} days (${weeksLabel}) and building the athlete's **first ${isPartialFirstWeek ? `${planDaysCount}-day partial-week ` : `${planDaysCount}-day `}plan** (${calendarList}). Today is ${todayLabel}.
 
 ## Workspace Overview
 Read \`INSTRUCTIONS.md\` first.
-- Assessment window totals: ${runs.length} runs | ${totalMinutes}m (~${avgWeeklyMinutes}m/wk avg) | ${formatDist(totalMeters, units)} | +${totalElev}m
+- Assessment window totals: ${runs.length} runs | ${totalMinutes}m (~${avgWeeklyMinutes}m/wk avg) | ${formatDist(totalMeters, units)} | ${formatElev(totalElev, units)}
 - First plan: ${planDaysCount} days${isPartialFirstWeek ? ` (partial intro week — scale volume to ~${planDaysCount}/7 of a normal week)` : ''}
 - Input files: \`profile.json\`, \`races.json\` (${upcomingRacesCount} upcoming), \`notes.json\` (${memoriesCount} notes)
 - Lookup tools: \`node tools/runs.mjs --summary\`, \`node tools/runs.mjs --window --splits --limit 40\`
@@ -229,11 +238,11 @@ Read \`INSTRUCTIONS.md\` first.
     hasPlannedPreviousWeek
       ? `conducting a **brief weekly review** of the completed planned week (last ${lookbackDays} days) and building the next ${planDaysCount}-day plan`
       : `building the next ${planDaysCount}-day plan based on recent running (last ${lookbackDays} days — the prior week had no plan, so no weekly review is needed)`
-  } (${calendarList}). Today is ${todayIso}.
+  } (${calendarList}). Today is ${todayLabel}.
 
 ## Workspace Overview
 Read \`INSTRUCTIONS.md\` first.
-- Window totals: ${runs.length} runs | ${totalMinutes}m | ${formatDist(totalMeters, units)} | +${totalElev}m
+- Window totals: ${runs.length} runs | ${totalMinutes}m | ${formatDist(totalMeters, units)} | ${formatElev(totalElev, units)}
 ${nextAssessmentLine}
 - Input files: \`profile.json\`, \`races.json\` (${upcomingRacesCount} upcoming), \`notes.json\` (${memoriesCount} notes)${hasPlannedPreviousWeek ? ', `previous_plan.json`' : ''}
 - Lookup tools: \`node tools/runs.mjs --window --splits\`, \`node tools/runs.mjs --summary\`${previousReportsCount > 0 ? `, \`node tools/reports.mjs --limit 4 --full\` (${previousReportsCount} prior reports)` : ''}${previousAssessmentsCount > 0 ? `, \`node tools/assessments.mjs --limit 2 --full\` (${previousAssessmentsCount} assessments)` : ''}
@@ -654,6 +663,8 @@ export async function generateWeeklyCoachingReview(
 
   const workspace = createWeeklyReviewWorkspace({
     todayIso,
+    timezone: schedule.timezone,
+    reviewDayOfWeek: schedule.dayOfWeek,
     lookbackDays,
     isInitialReview,
     athlete,
@@ -678,6 +689,7 @@ export async function generateWeeklyCoachingReview(
     const upcomingRacesCount = races.filter((r) => r.date >= todayIso).length;
     const prompt = buildWeeklyReviewPrompt({
       todayIso,
+      timezone: schedule.timezone,
       runs,
       athlete,
       previousReportsCount: previousReports.length,
@@ -817,6 +829,8 @@ export async function generateMultiWeekAssessment(params: {
 
   const workspace = createAssessmentWorkspace({
     todayIso,
+    timezone: schedule.timezone,
+    reviewDayOfWeek: schedule.dayOfWeek,
     windowStartDate,
     windowEndDate,
     lookbackDays,
@@ -839,15 +853,16 @@ export async function generateMultiWeekAssessment(params: {
     const units = athlete.units;
     const totalMeters = runs.reduce((acc, r) => acc + r.distanceMeters, 0);
     const totalMinutes = Math.round(runs.reduce((acc, r) => acc + r.movingTimeSeconds, 0) / 60);
-    const totalElev = Math.round(runs.reduce((acc, r) => acc + r.totalElevationGainMeters, 0));
+    const totalElev = runs.reduce((acc, r) => acc + r.totalElevationGainMeters, 0);
     const weeksLabel = formatWeeksLabel(lookbackDays);
     const avgWeeklyMinutes = Math.round(totalMinutes / Math.max(1, lookbackDays / 7));
+    const todayLabel = `${todayIso} (${getDayOfWeekName(todayIso)}${schedule.timezone ? `, ${schedule.timezone}` : ''})`;
 
-    const prompt = `You are a running coach conducting a **scheduled multi-week training assessment**${race ? ` (${race.name} ${race.distance})` : ''} covering ${windowStartDate} through ${windowEndDate} (${lookbackDays} days / ${weeksLabel}). Today is ${todayIso}.
+    const prompt = `You are a running coach conducting a **scheduled multi-week training assessment**${race ? ` (${race.name} ${race.distance})` : ''} covering ${windowStartDate} through ${windowEndDate} (${lookbackDays} days / ${weeksLabel}). Today is ${todayLabel}.
 
 ## Workspace Overview
 Read \`INSTRUCTIONS.md\` first.
-- Window totals: ${runs.length} runs | ${totalMinutes}m (~${avgWeeklyMinutes}m/wk avg) | ${formatDist(totalMeters, units)} | +${totalElev}m${triggerReason ? `\n- Focus: ${triggerReason}` : ''}
+- Window totals: ${runs.length} runs | ${totalMinutes}m (~${avgWeeklyMinutes}m/wk avg) | ${formatDist(totalMeters, units)} | ${formatElev(totalElev, units)}${triggerReason ? `\n- Focus: ${triggerReason}` : ''}
 - Input files: \`profile.json\`, \`races.json\` (${races.length} races), \`notes.json\` (${memories.length} notes)${race ? ', `context/race.json`' : ''}
 - Lookup tools: \`node tools/runs.mjs --summary\`, \`node tools/runs.mjs --window --splits --limit 60\`${previousReports.length > 0 ? `, \`node tools/reports.mjs --limit 12 --full\`` : ''}${previousAssessments.length > 0 ? `, \`node tools/assessments.mjs --limit 4 --full\`` : ''}
 

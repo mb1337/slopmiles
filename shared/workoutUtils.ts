@@ -105,29 +105,123 @@ export function isEligibleSyncedRun(run: StravaRun): boolean {
   );
 }
 
+export interface RunLocalTimestamp {
+  date: string; // Local YYYY-MM-DD (or '' if unparseable)
+  time: string; // Local 24h HH:MM (e.g. '20:30', or '' if unavailable)
+  dateTime: string; // Clean wall-clock local ISO without trailing 'Z' (e.g. '2026-12-03T20:30:00')
+}
+
+function formatDateInTimezone(date: Date, timezone?: string): RunLocalTimestamp {
+  try {
+    const parts = new Intl.DateTimeFormat('en-CA', {
+      timeZone: timezone || undefined,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hourCycle: 'h23',
+    }).formatToParts(date);
+    const get = (type: Intl.DateTimeFormatPartTypes) =>
+      parts.find((p) => p.type === type)?.value ?? '';
+    const year = get('year');
+    const month = get('month');
+    const day = get('day');
+    const rawHour = get('hour');
+    const hour = rawHour === '24' ? '00' : rawHour;
+    const minute = get('minute');
+    const second = get('second') || '00';
+    if (year && month && day) {
+      const dateStr = `${year}-${month}-${day}`;
+      if (hour && minute) {
+        const timeStr = `${hour}:${minute}`;
+        return {
+          date: dateStr,
+          time: timeStr,
+          dateTime: `${dateStr}T${timeStr}:${second}`,
+        };
+      }
+      return { date: dateStr, time: '', dateTime: dateStr };
+    }
+  } catch {
+    // Fall through to UTC ISO fallback when timezone is invalid
+  }
+  const iso = date.toISOString();
+  const dateStr = iso.slice(0, 10);
+  const timeStr = iso.slice(11, 16);
+  return {
+    date: dateStr,
+    time: timeStr,
+    dateTime: iso.slice(0, 19),
+  };
+}
+
+export function getRunLocalTimestamp(
+  startDate: string,
+  timezone?: string,
+  startDateLocal?: string
+): RunLocalTimestamp {
+  // Prefer Strava's local wall-clock timestamp when available so travel runs keep the
+  // date & time where they occurred. Strip Strava's misleading trailing 'Z'.
+  if (startDateLocal) {
+    const match = startDateLocal
+      .trim()
+      .match(/^(\d{4}-\d{2}-\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2}))?)?/);
+    if (match) {
+      const dateStr = match[1];
+      if (match[2] !== undefined && match[3] !== undefined) {
+        const hour = match[2] === '24' ? '00' : match[2];
+        const minute = match[3];
+        const second = match[4] ?? '00';
+        const timeStr = `${hour}:${minute}`;
+        return {
+          date: dateStr,
+          time: timeStr,
+          dateTime: `${dateStr}T${timeStr}:${second}`,
+        };
+      }
+      return { date: dateStr, time: '', dateTime: dateStr };
+    }
+  }
+
+  const parsed = new Date(startDate);
+  if (Number.isNaN(parsed.getTime())) {
+    const dateOnly = /^\d{4}-\d{2}-\d{2}/.test(startDate) ? startDate.slice(0, 10) : '';
+    return { date: dateOnly, time: '', dateTime: dateOnly };
+  }
+  return formatDateInTimezone(parsed, timezone);
+}
+
 export function getRunLocalDateIso(
   startDate: string,
   timezone?: string,
   startDateLocal?: string
 ): string {
-  // Prefer Strava's local wall-clock timestamp when available so travel runs match the date where they occurred.
-  if (startDateLocal && /^\d{4}-\d{2}-\d{2}/.test(startDateLocal)) {
-    return startDateLocal.slice(0, 10);
-  }
-  const parsed = new Date(startDate);
+  return getRunLocalTimestamp(startDate, timezone, startDateLocal).date;
+}
+
+export function formatTimestampLocalDate(iso: string, timezone?: string): string {
+  const trimmed = (iso ?? '').trim();
+  if (!trimmed) return '';
+  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return trimmed;
+  const parsed = new Date(trimmed);
   if (Number.isNaN(parsed.getTime())) {
-    return /^\d{4}-\d{2}-\d{2}/.test(startDate) ? startDate.slice(0, 10) : '';
+    return /^\d{4}-\d{2}-\d{2}/.test(trimmed) ? trimmed.slice(0, 10) : '';
   }
-  try {
-    return new Intl.DateTimeFormat('en-CA', {
-      timeZone: timezone || undefined,
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit',
-    }).format(parsed);
-  } catch {
-    return parsed.toISOString().slice(0, 10);
+  return formatDateInTimezone(parsed, timezone).date;
+}
+
+export function formatTimestampLocalDateTime(iso: string, timezone?: string): string {
+  const trimmed = (iso ?? '').trim();
+  if (!trimmed) return '';
+  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return trimmed;
+  const parsed = new Date(trimmed);
+  if (Number.isNaN(parsed.getTime())) {
+    return /^\d{4}-\d{2}-\d{2}/.test(trimmed) ? trimmed.slice(0, 10) : trimmed;
   }
+  const local = formatDateInTimezone(parsed, timezone);
+  return local.time ? `${local.date} ${local.time}` : local.date;
 }
 
 export function toMatchedSyncedRun(run: StravaRun): MatchedSyncedRun {

@@ -8,6 +8,7 @@ import type {
   AthleteProfile,
   CoachMemory,
   CoachMemoryCategory,
+  DataSourceMode,
   PlannedWorkout,
   ProposedNoteRemoval,
   ProposedRaceAddition,
@@ -22,9 +23,13 @@ import type {
   RaceEvent,
   RaceUpdateSummary,
   RunCorrection,
+  RunCorrectionFields,
+  RunCorrectionOriginal,
   RunNote,
+  RunSplit,
   ScheduledAssessment,
   StravaRun,
+  UnitPreference,
   WeeklyReportRecord,
   WeeklyReviewAnalysis,
   WorkoutType,
@@ -38,8 +43,12 @@ import {
   sanitizeRunCorrectionFields,
 } from '../../shared/runCorrections.js';
 import { applyRunNotes } from '../../shared/runNotes.js';
+import { getDayOfWeekName, getWeekStartDow } from '../../shared/trainingWeeks.js';
 import {
+  formatTimestampLocalDate,
+  formatTimestampLocalDateTime,
   getRunLocalDateIso,
+  getRunLocalTimestamp,
   hasSeparateStrengthAddon,
   isRunWorkoutType,
   normalizeStrengthAddon,
@@ -170,6 +179,138 @@ interface ContextRunEntry extends StravaRun {
   updatedSinceInitial?: boolean;
 }
 
+interface WorkspaceContextRun {
+  id: string;
+  date: string; // Local YYYY-MM-DD (where run occurred or athlete timezone)
+  dayOfWeek: string; // Monday..Sunday
+  startTimeLocal?: string; // Local 24h HH:MM (e.g. "20:30")
+  startDateLocal?: string; // Clean local wall-clock ISO without trailing 'Z'
+  name: string;
+  sportType: string;
+  workoutType?: string;
+  movingMinutes: number;
+  elapsedMinutes: number;
+  distanceDisplay: string;
+  paceDisplay: string;
+  elevationDisplay: string;
+  cadenceSpm?: number;
+  distanceMeters: number;
+  movingTimeSeconds: number;
+  elapsedTimeSeconds: number;
+  totalElevationGainMeters: number;
+  averageSpeedMps: number;
+  maxSpeedMps?: number;
+  averageHeartrate?: number;
+  maxHeartrate?: number;
+  sufferScore?: number;
+  perceivedExertion?: number;
+  description?: string;
+  splits?: RunSplit[];
+  source: DataSourceMode;
+  correction?: {
+    reason: string;
+    correctedDate: string; // Local YYYY-MM-DD
+    source: 'coach_chat' | 'manual';
+    overrides: RunCorrectionFields;
+    original: RunCorrectionOriginal;
+  };
+  notes?: Array<{
+    id: string;
+    content: string;
+    source: 'coach_chat' | 'manual';
+    date: string; // Local YYYY-MM-DD
+  }>;
+  inReviewWindow: boolean;
+  addedSinceInitial?: boolean;
+  updatedSinceInitial?: boolean;
+}
+
+function formatPaceForUnits(mps: number, units: UnitPreference): string {
+  if (!mps || mps <= 0) return 'N/A';
+  const sec = units === 'mi' ? 1609.344 / mps : 1000 / mps;
+  const m = Math.floor(sec / 60);
+  const s = Math.round(sec % 60);
+  return s === 60 ? `${m + 1}:00/${units}` : `${m}:${String(s).padStart(2, '0')}/${units}`;
+}
+
+function formatDistanceForUnits(meters: number, units: UnitPreference): string {
+  return units === 'mi'
+    ? `${(meters / 1609.344).toFixed(2)} mi`
+    : `${(meters / 1000).toFixed(2)} km`;
+}
+
+function formatElevationForUnits(meters: number, units: UnitPreference): string {
+  return units === 'mi' ? `+${Math.round(meters * 3.28084)} ft` : `+${Math.round(meters)}m`;
+}
+
+function toWorkspaceContextRun(
+  entry: ContextRunEntry,
+  timezone: string | undefined,
+  units: UnitPreference
+): WorkspaceContextRun {
+  const localTs = getRunLocalTimestamp(entry.startDate, timezone, entry.startDateLocal);
+  const date = localTs.date || entry.startDate.slice(0, 10);
+  const dayOfWeek = date && /^\d{4}-\d{2}-\d{2}$/.test(date) ? getDayOfWeekName(date) : '';
+
+  return {
+    id: entry.id,
+    date,
+    dayOfWeek,
+    ...(localTs.time ? { startTimeLocal: localTs.time } : {}),
+    ...(localTs.dateTime ? { startDateLocal: localTs.dateTime } : {}),
+    name: entry.name,
+    sportType: entry.sportType,
+    ...(entry.workoutType ? { workoutType: entry.workoutType } : {}),
+    movingMinutes: Math.round(entry.movingTimeSeconds / 60),
+    elapsedMinutes: Math.round(entry.elapsedTimeSeconds / 60),
+    distanceDisplay: formatDistanceForUnits(entry.distanceMeters, units),
+    paceDisplay: formatPaceForUnits(entry.averageSpeedMps, units),
+    elevationDisplay: formatElevationForUnits(entry.totalElevationGainMeters, units),
+    ...(typeof entry.averageCadence === 'number' && entry.averageCadence > 0
+      ? { cadenceSpm: Math.round(entry.averageCadence * 2) }
+      : {}),
+    distanceMeters: entry.distanceMeters,
+    movingTimeSeconds: entry.movingTimeSeconds,
+    elapsedTimeSeconds: entry.elapsedTimeSeconds,
+    totalElevationGainMeters: entry.totalElevationGainMeters,
+    averageSpeedMps: entry.averageSpeedMps,
+    ...(entry.maxSpeedMps !== undefined ? { maxSpeedMps: entry.maxSpeedMps } : {}),
+    ...(entry.averageHeartrate !== undefined ? { averageHeartrate: entry.averageHeartrate } : {}),
+    ...(entry.maxHeartrate !== undefined ? { maxHeartrate: entry.maxHeartrate } : {}),
+    ...(entry.sufferScore !== undefined ? { sufferScore: entry.sufferScore } : {}),
+    ...(entry.perceivedExertion !== undefined
+      ? { perceivedExertion: entry.perceivedExertion }
+      : {}),
+    ...(entry.description ? { description: entry.description } : {}),
+    ...(entry.splits?.length ? { splits: entry.splits } : {}),
+    source: entry.source,
+    ...(entry.correction
+      ? {
+          correction: {
+            reason: entry.correction.reason,
+            correctedDate: formatTimestampLocalDate(entry.correction.correctedAt, timezone),
+            source: entry.correction.source,
+            overrides: entry.correction.overrides,
+            original: entry.correction.original,
+          },
+        }
+      : {}),
+    ...(entry.notes?.length
+      ? {
+          notes: entry.notes.map((n) => ({
+            id: n.id,
+            content: n.content,
+            source: n.source,
+            date: formatTimestampLocalDate(n.updatedAt || n.createdAt, timezone),
+          })),
+        }
+      : {}),
+    inReviewWindow: entry.inReviewWindow,
+    ...(entry.addedSinceInitial ? { addedSinceInitial: true } : {}),
+    ...(entry.updatedSinceInitial ? { updatedSinceInitial: true } : {}),
+  };
+}
+
 export interface ReviewAmendmentContext {
   baseReport: WeeklyReportRecord;
   sinceIso: string;
@@ -280,10 +421,10 @@ function extractReviewHeadline(markdown: string): string {
   return '';
 }
 
-function buildContextReports(reports: WeeklyReportRecord[]) {
+function buildContextReports(reports: WeeklyReportRecord[], timezone?: string) {
   return reports.slice(0, 12).map((r) => ({
     id: r.id,
-    createdAt: r.createdAt,
+    createdAt: formatTimestampLocalDateTime(r.createdAt, timezone),
     assessmentId: r.assessmentId,
     weekStartDate: r.weekStartDate,
     weekEndDate: r.weekEndDate,
@@ -311,10 +452,10 @@ function buildContextReports(reports: WeeklyReportRecord[]) {
   }));
 }
 
-function buildContextAssessments(assessments: AssessmentRecord[]) {
+function buildContextAssessments(assessments: AssessmentRecord[], timezone?: string) {
   return assessments.slice(0, 8).map((a) => ({
     id: a.id,
-    createdAt: a.createdAt,
+    createdAt: formatTimestampLocalDateTime(a.createdAt, timezone),
     windowStartDate: a.windowStartDate,
     windowEndDate: a.windowEndDate,
     lookbackDays: a.lookbackDays,
@@ -343,6 +484,7 @@ function writeCommonTools(
     expectedPlanDays?: number;
     requireReviewMarkdown?: boolean;
     todayIso?: string;
+    weekStartDow?: number;
     baselineScheduledDate?: string | null;
   }
 ): void {
@@ -351,6 +493,7 @@ function writeCommonTools(
   const expectedPlanDays = options?.expectedPlanDays ?? 7;
   const requireReviewMarkdown = options?.requireReviewMarkdown ?? mode === 'weekly_review';
   const todayIso = options?.todayIso ?? '';
+  const weekStartDow = ((Math.floor(options?.weekStartDow ?? 1) % 7) + 7) % 7;
   const baselineScheduledDate = options?.baselineScheduledDate ?? '';
   const toolsDir = path.join(workspaceDir, 'tools');
   fs.mkdirSync(toolsDir, { recursive: true });
@@ -364,6 +507,8 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const profile = JSON.parse(fs.readFileSync(path.join(root, 'profile.json'), 'utf8'));
 const runs = JSON.parse(fs.readFileSync(path.join(root, 'context', 'runs.json'), 'utf8'));
 const units = profile.units === 'km' ? 'km' : 'mi';
+const TODAY_ISO = ${JSON.stringify(todayIso)};
+const WEEK_START_DOW = ${weekStartDow};
 
 const args = process.argv.slice(2);
 const hasFlag = (f) => args.includes(f);
@@ -371,6 +516,23 @@ const getOpt = (f) => {
   const idx = args.indexOf(f);
   return idx >= 0 && idx + 1 < args.length ? args[idx + 1] : null;
 };
+
+function addDaysIso(dateIso, delta) {
+  const d = new Date(dateIso + 'T12:00:00Z');
+  d.setUTCDate(d.getUTCDate() + delta);
+  return d.toISOString().slice(0, 10);
+}
+
+function getWeekStartIso(dateIso) {
+  const d = new Date(dateIso + 'T12:00:00Z');
+  const offset = (d.getUTCDay() - WEEK_START_DOW + 7) % 7;
+  d.setUTCDate(d.getUTCDate() - offset);
+  return d.toISOString().slice(0, 10);
+}
+
+function getRunDate(r) {
+  return r.date || (r.startDateLocal || r.startDate || '').slice(0, 10);
+}
 
 function fmtPace(mps) {
   if (!mps || mps <= 0) return 'N/A';
@@ -386,6 +548,18 @@ function fmtDist(meters) {
     : \`\${(meters / 1000).toFixed(2)} km\`;
 }
 
+function fmtElev(meters) {
+  return units === 'mi'
+    ? \`+\${Math.round(meters * 3.28084)} ft\`
+    : \`+\${Math.round(meters)}m\`;
+}
+
+function fmtElevDiff(meters) {
+  const val = units === 'mi' ? Math.round(meters * 3.28084) : Math.round(meters);
+  const suffix = units === 'mi' ? 'ft' : 'm';
+  return \`\${val >= 0 ? '+' : ''}\${val}\${suffix}\`;
+}
+
 let filtered = runs;
 if (hasFlag('--window')) {
   filtered = filtered.filter((r) => r.inReviewWindow);
@@ -397,8 +571,12 @@ const daysOpt = getOpt('--days');
 if (daysOpt) {
   const days = Number(daysOpt);
   if (Number.isFinite(days) && days > 0) {
-    const cutoff = Date.now() - days * 86400_000;
-    filtered = filtered.filter((r) => new Date(r.startDate).getTime() >= cutoff);
+    const baseToday = TODAY_ISO || new Date().toISOString().slice(0, 10);
+    const cutoffDate = addDaysIso(baseToday, -(Math.max(1, Math.floor(days)) - 1));
+    filtered = filtered.filter((r) => {
+      const rd = getRunDate(r);
+      return rd && rd >= cutoffDate;
+    });
   }
 }
 const searchOpt = getOpt('--search');
@@ -409,6 +587,8 @@ if (searchOpt) {
       (r.name || '').toLowerCase().includes(q) ||
       (r.description || '').toLowerCase().includes(q) ||
       (r.sportType || '').toLowerCase().includes(q) ||
+      getRunDate(r).toLowerCase().includes(q) ||
+      (r.dayOfWeek || '').toLowerCase().includes(q) ||
       (Array.isArray(r.notes) && r.notes.some((n) => (n.content || '').toLowerCase().includes(q)))
   );
 }
@@ -420,20 +600,19 @@ if (idOpt) {
 if (hasFlag('--summary')) {
   const totalMin = Math.round(filtered.reduce((a, r) => a + r.movingTimeSeconds, 0) / 60);
   const totalMeters = filtered.reduce((a, r) => a + r.distanceMeters, 0);
-  const totalElev = Math.round(filtered.reduce((a, r) => a + r.totalElevationGainMeters, 0));
+  const totalElev = filtered.reduce((a, r) => a + r.totalElevationGainMeters, 0);
   const hrRuns = filtered.filter((r) => typeof r.averageHeartrate === 'number');
   const avgHr = hrRuns.length
     ? Math.round(hrRuns.reduce((a, r) => a + r.averageHeartrate, 0) / hrRuns.length)
     : null;
   console.log(
-    \`Runs: \${filtered.length} | Time: \${totalMin}m | Distance: \${fmtDist(totalMeters)} | Elev: +\${totalElev}m\${avgHr ? \` | Avg HR: \${avgHr} bpm\` : ''}\`
+    \`Runs: \${filtered.length} | Time: \${totalMin}m | Distance: \${fmtDist(totalMeters)} | Elev: \${fmtElev(totalElev)}\${avgHr ? \` | Avg HR: \${avgHr} bpm\` : ''}\`
   );
   const byWeek = new Map();
   for (const r of filtered) {
-    const d = new Date(r.startDate);
-    const day = (d.getUTCDay() + 6) % 7;
-    const mon = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() - day));
-    const key = mon.toISOString().slice(0, 10);
+    const rd = getRunDate(r);
+    if (!/^\\d{4}-\\d{2}-\\d{2}$/.test(rd)) continue;
+    const key = getWeekStartIso(rd);
     const cur = byWeek.get(key) || { count: 0, sec: 0, meters: 0 };
     cur.count += 1;
     cur.sec += r.movingTimeSeconds;
@@ -441,7 +620,7 @@ if (hasFlag('--summary')) {
     byWeek.set(key, cur);
   }
   for (const [wk, st] of Array.from(byWeek.entries()).sort((a, b) => b[0].localeCompare(a[0]))) {
-    console.log(\`- Week of \${wk}: \${st.count} runs, \${Math.round(st.sec / 60)}m, \${fmtDist(st.meters)}\`);
+    console.log(\`- Week of \${wk}..\${addDaysIso(wk, 6)}: \${st.count} runs, \${Math.round(st.sec / 60)}m, \${fmtDist(st.meters)}\`);
   }
   process.exit(0);
 }
@@ -460,7 +639,12 @@ for (const r of slice) {
   const hr = r.averageHeartrate
     ? \` | HR \${Math.round(r.averageHeartrate)}\${r.maxHeartrate ? \`/\${Math.round(r.maxHeartrate)}\` : ''}\`
     : '';
-  const cadence = r.averageCadence ? \` | Cadence \${Math.round(r.averageCadence * 2)} spm\` : '';
+  const cadenceSpm = typeof r.cadenceSpm === 'number'
+    ? r.cadenceSpm
+    : r.averageCadence
+      ? Math.round(r.averageCadence * 2)
+      : null;
+  const cadence = cadenceSpm ? \` | Cadence \${cadenceSpm} spm\` : '';
   const suffer = r.sufferScore ? \` | Suffer \${r.sufferScore}\` : '';
   const flags = [
     r.inReviewWindow ? 'window' : '',
@@ -469,8 +653,15 @@ for (const r of slice) {
   ]
     .filter(Boolean)
     .join(', ');
+  const dateStamp = [
+    getRunDate(r),
+    r.dayOfWeek ? r.dayOfWeek.slice(0, 3) : '',
+    r.startTimeLocal || '',
+  ]
+    .filter(Boolean)
+    .join(' ');
   console.log(
-    \`[\${r.startDate.slice(0, 10)}] (id=\${r.id}\${flags ? \`, \${flags}\` : ''}) "\${r.name}" (\${r.sportType}) \${min}m, \${fmtDist(r.distanceMeters)} @ \${fmtPace(r.averageSpeedMps)}, +\${Math.round(r.totalElevationGainMeters)}m\${hr}\${cadence}\${suffer}\`
+    \`[\${dateStamp}] (id=\${r.id}\${flags ? \`, \${flags}\` : ''}) "\${r.name}" (\${r.sportType}) \${min}m, \${fmtDist(r.distanceMeters)} @ \${fmtPace(r.averageSpeedMps)}, \${fmtElev(r.totalElevationGainMeters)}\${hr}\${cadence}\${suffer}\`
   );
   if (r.correction) {
     const orig = r.correction.original;
@@ -480,7 +671,7 @@ for (const r of slice) {
       : '';
     console.log(\`  Correction: \${r.correction.reason}\`);
     console.log(
-      \`  Original (synced): \${origMin}m, \${fmtDist(orig.distanceMeters)} @ \${fmtPace(orig.averageSpeedMps)}, +\${Math.round(orig.totalElevationGainMeters)}m\${origHr}\`
+      \`  Original (synced): \${origMin}m, \${fmtDist(orig.distanceMeters)} @ \${fmtPace(orig.averageSpeedMps)}, \${fmtElev(orig.totalElevationGainMeters)}\${origHr}\`
     );
   }
   if (idOpt) {
@@ -499,13 +690,13 @@ for (const r of slice) {
   }
   if (Array.isArray(r.notes) && r.notes.length > 0) {
     for (const n of r.notes) {
-      const dt = (n.updatedAt || n.createdAt || '').slice(0, 10);
+      const dt = n.date || (n.updatedAt || n.createdAt || '').slice(0, 10);
       console.log(\`  Run Note (id=\${n.id}\${dt ? \`, \${dt}\` : ''}): \${n.content}\`);
     }
   }
   if (showSplits && Array.isArray(r.splits) && r.splits.length > 0) {
     const parts = r.splits.map(
-      (s) => \`#\${s.splitNumber}:\${fmtPace(s.averageSpeedMps)}\${s.averageHeartrate ? \`@\${Math.round(s.averageHeartrate)}\` : ''}\${typeof s.elevationDiffMeters === 'number' ? \`(\${s.elevationDiffMeters >= 0 ? '+' : ''}\${Math.round(s.elevationDiffMeters)}m)\` : ''}\`
+      (s) => \`#\${s.splitNumber}:\${fmtPace(s.averageSpeedMps)}\${s.averageHeartrate ? \`@\${Math.round(s.averageHeartrate)}\` : ''}\${typeof s.elevationDiffMeters === 'number' ? \`(\${fmtElevDiff(s.elevationDiffMeters)})\` : ''}\`
     );
     const splitsLabel =
       r.correction &&
@@ -524,7 +715,10 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const profile = JSON.parse(fs.readFileSync(path.join(root, 'profile.json'), 'utf8'));
 const reports = JSON.parse(fs.readFileSync(path.join(root, 'context', 'reports.json'), 'utf8'));
+const units = profile.units === 'km' ? 'km' : 'mi';
+const fmtDistKm = (km) => units === 'mi' ? \`\${(km / 1.609344).toFixed(1)} mi\` : \`\${km.toFixed(1)} km\`;
 
 const args = process.argv.slice(2);
 const hasFlag = (f) => args.includes(f);
@@ -549,7 +743,7 @@ if (slice.length === 0) {
 for (const r of slice) {
   const headlinePart = r.headline ? \` "\${r.headline}"\` : '';
   console.log(
-    \`[\${r.weekStartDate}..\${r.weekEndDate}] (id=\${r.id})\${headlinePart} | \${r.runsCount} runs, \${r.totalMovingMinutes}m, \${r.totalDistanceKm.toFixed(1)}km | Target \${r.nextWeekTargetMinutes ?? '?'}m\`
+    \`[\${r.weekStartDate}..\${r.weekEndDate}] (id=\${r.id})\${headlinePart} | \${r.runsCount} runs, \${r.totalMovingMinutes}m, \${fmtDistKm(r.totalDistanceKm)} | Target \${r.nextWeekTargetMinutes ?? '?'}m\`
   );
   if (full) {
     if (r.reviewMarkdown) {
@@ -572,8 +766,11 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const profile = JSON.parse(fs.readFileSync(path.join(root, 'profile.json'), 'utf8'));
 const filePath = path.join(root, 'context', 'assessments.json');
 const assessments = fs.existsSync(filePath) ? JSON.parse(fs.readFileSync(filePath, 'utf8')) : [];
+const units = profile.units === 'km' ? 'km' : 'mi';
+const fmtDistKm = (km) => units === 'mi' ? \`\${(km / 1.609344).toFixed(1)} mi\` : \`\${km.toFixed(1)} km\`;
 
 const args = process.argv.slice(2);
 const hasFlag = (f) => args.includes(f);
@@ -600,7 +797,7 @@ for (const a of slice) {
   const racePart = a.raceName ? \` | Race: \${a.raceName}\` : '';
   const reasonPart = a.triggerReason ? \` | Reason: \${a.triggerReason}\` : '';
   console.log(
-    \`[\${a.windowStartDate}..\${a.windowEndDate}] (\${a.triggerType}, \${a.lookbackDays}d, id=\${a.id})\${headlinePart} | \${a.runsCount} runs, \${a.totalMovingMinutes}m, \${a.totalDistanceKm.toFixed(1)}km\${racePart}\${reasonPart}\`
+    \`[\${a.windowStartDate}..\${a.windowEndDate}] (\${a.triggerType}, \${a.lookbackDays}d, id=\${a.id})\${headlinePart} | \${a.runsCount} runs, \${a.totalMovingMinutes}m, \${fmtDistKm(a.totalDistanceKm)}\${racePart}\${reasonPart}\`
   );
   if (full && a.markdown) {
     console.log('--- Assessment ---');
@@ -1256,6 +1453,7 @@ export interface ChatWorkspaceChanges {
 export function createChatWorkspace(params: {
   todayIso: string;
   timezone?: string;
+  reviewDayOfWeek?: number;
   athlete: AthleteProfile;
   activeReport: WeeklyReportRecord | null;
   allReports: WeeklyReportRecord[];
@@ -1278,6 +1476,8 @@ export function createChatWorkspace(params: {
   const existingRunNotes = params.runNotes ?? [];
   const defaultAssessmentLookbackDays = params.defaultAssessmentLookbackDays ?? 84;
   const reviewDayName = params.reviewDayName ?? 'Sunday';
+  const weekStartDow = getWeekStartDow(params.reviewDayOfWeek ?? 0);
+  const todayDow = getDayOfWeekName(params.todayIso);
   const dir = path.join(getWorkspacesRoot(), `chat-${crypto.randomUUID()}`);
   fs.mkdirSync(path.join(dir, 'context'), { recursive: true, mode: 0o700 });
 
@@ -1290,7 +1490,7 @@ export function createChatWorkspace(params: {
     id: m.id,
     category: m.category,
     content: m.content,
-    updatedAt: m.updatedAt.slice(0, 10),
+    updatedAt: formatTimestampLocalDate(m.updatedAt, params.timezone),
   }));
   fs.writeFileSync(path.join(dir, 'notes.json'), JSON.stringify(initialNotes, null, 2), 'utf8');
 
@@ -1398,10 +1598,16 @@ export function createChatWorkspace(params: {
     existingRunNotes
   );
   const contextRunsById = new Map(contextRuns.map((r) => [r.id, r]));
+  const workspaceRuns = contextRuns.map((r) =>
+    toWorkspaceContextRun(r, params.timezone, params.athlete.units)
+  );
   const resolveRunMeta = (runId: string, fallbackDate: string) => {
     const run = contextRunsById.get(runId);
     if (!run) {
-      return { runName: `Run ${runId}`, runDate: fallbackDate.slice(0, 10) };
+      return {
+        runName: `Run ${runId}`,
+        runDate: formatTimestampLocalDate(fallbackDate, params.timezone) || fallbackDate.slice(0, 10),
+      };
     }
     const localDate =
       getRunLocalDateIso(run.startDate, params.timezone, run.startDateLocal) ||
@@ -1410,17 +1616,17 @@ export function createChatWorkspace(params: {
   };
   fs.writeFileSync(
     path.join(dir, 'context', 'runs.json'),
-    JSON.stringify(contextRuns, null, 2),
+    JSON.stringify(workspaceRuns, null, 2),
     'utf8'
   );
   fs.writeFileSync(
     path.join(dir, 'context', 'reports.json'),
-    JSON.stringify(buildContextReports(params.allReports), null, 2),
+    JSON.stringify(buildContextReports(params.allReports, params.timezone), null, 2),
     'utf8'
   );
   fs.writeFileSync(
     path.join(dir, 'context', 'assessments.json'),
-    JSON.stringify(buildContextAssessments(params.assessments ?? []), null, 2),
+    JSON.stringify(buildContextAssessments(params.assessments ?? [], params.timezone), null, 2),
     'utf8'
   );
 
@@ -1443,7 +1649,7 @@ export function createChatWorkspace(params: {
       runName: meta.runName,
       runDate: meta.runDate,
       content: n.content,
-      updatedAt: n.updatedAt.slice(0, 10),
+      updatedAt: formatTimestampLocalDate(n.updatedAt, params.timezone),
     };
   });
   fs.writeFileSync(
@@ -1474,13 +1680,15 @@ export function createChatWorkspace(params: {
     initialCorrectionRunIds: existingRunCorrections.map((c) => c.runId),
     initialRunNoteRunIds: existingRunNotes.map((n) => n.runId),
     todayIso: params.todayIso,
+    weekStartDow,
     baselineScheduledDate: params.scheduledAssessment?.scheduledDate ?? '',
   });
 
   const instructions = `# Coach Chat Workspace
 
-Today: ${params.todayIso}
+Today: ${params.todayIso} (${todayDow})${params.timezone ? ` · Timezone: ${params.timezone}` : ''}
 Units: ${params.athlete.units} (use ${params.athlete.units} in text/paces; keep numeric \`targetDistanceKm\` in km)
+Timestamps: All dates and times in this workspace (\`tools/runs.mjs\`, \`context/runs.json\`, plans, notes, history) are already normalized to local time — do not convert from UTC.
 
 ## Lookup Tools (read-only)
 Run these with Node only when you need deeper history:
@@ -1971,8 +2179,8 @@ ${
             }
 
             seenRunIds.add(runId);
-            const runName = contextRun ? original.name : original.name;
-            const runDate = contextRun ? contextRun.startDate : existing?.createdAt ?? params.todayIso;
+            const runName = original.name;
+            const runDate = resolveRunMeta(runId, existing?.createdAt ?? params.todayIso).runDate;
 
             if (existing) {
               const changed =
@@ -2024,7 +2232,7 @@ ${
               runCorrectionsRemoved.push({
                 runId: existing.runId,
                 runName: original?.name ?? `Run ${existing.runId}`,
-                runDate: contextRun?.startDate ?? existing.createdAt,
+                runDate: resolveRunMeta(existing.runId, existing.createdAt).runDate,
                 previousReason: existing.reason,
                 previousOverrides: existing.overrides,
                 original,
@@ -2131,6 +2339,8 @@ export interface WeeklyReviewWorkspaceResult {
 
 export function createWeeklyReviewWorkspace(params: {
   todayIso: string;
+  timezone?: string;
+  reviewDayOfWeek?: number;
   lookbackDays: number;
   isInitialReview: boolean;
   athlete: AthleteProfile;
@@ -2165,6 +2375,8 @@ export function createWeeklyReviewWorkspace(params: {
   const isInitialAssessmentMode = Boolean(params.isInitialReview && !amendment);
   const defaultAssessmentLookbackDays = params.defaultAssessmentLookbackDays ?? 84;
   const reviewDayName = params.reviewDayName ?? 'Sunday';
+  const weekStartDow = getWeekStartDow(params.reviewDayOfWeek ?? 0);
+  const todayDow = getDayOfWeekName(params.todayIso);
   const previousPlanWorkouts = params.previousPlanWorkouts ?? [];
   const requireReviewMarkdown = isInitialAssessmentMode
     ? false
@@ -2205,7 +2417,7 @@ export function createWeeklyReviewWorkspace(params: {
       params.memories.map((m) => ({
         category: m.category,
         content: m.content,
-        updatedAt: m.updatedAt.slice(0, 10),
+        updatedAt: formatTimestampLocalDate(m.updatedAt, params.timezone),
       })),
       null,
       2
@@ -2220,19 +2432,23 @@ export function createWeeklyReviewWorkspace(params: {
     params.runNotes ?? [],
     amendment
   );
+  const workspaceRuns = contextRuns.map((r) =>
+    toWorkspaceContextRun(r, params.timezone, params.athlete.units)
+  );
+  const workspaceRunsById = new Map(workspaceRuns.map((r) => [r.id, r]));
   fs.writeFileSync(
     path.join(dir, 'context', 'runs.json'),
-    JSON.stringify(contextRuns, null, 2),
+    JSON.stringify(workspaceRuns, null, 2),
     'utf8'
   );
   fs.writeFileSync(
     path.join(dir, 'context', 'reports.json'),
-    JSON.stringify(buildContextReports(params.previousReports), null, 2),
+    JSON.stringify(buildContextReports(params.previousReports, params.timezone), null, 2),
     'utf8'
   );
   fs.writeFileSync(
     path.join(dir, 'context', 'assessments.json'),
-    JSON.stringify(buildContextAssessments(params.assessments ?? []), null, 2),
+    JSON.stringify(buildContextAssessments(params.assessments ?? [], params.timezone), null, 2),
     'utf8'
   );
 
@@ -2240,30 +2456,44 @@ export function createWeeklyReviewWorkspace(params: {
     fs.writeFileSync(
       path.join(dir, 'previous_plan.json'),
       JSON.stringify(
-        previousPlanWorkouts.map((w) => ({
-          date: w.date,
-          dayOfWeek: w.dayOfWeek,
-          title: w.title,
-          workoutType: w.workoutType,
-          targetDurationMinutes: w.targetDurationMinutes,
-          targetDistanceKm: w.targetDistanceKm,
-          targetPaceDescription: w.targetPaceDescription,
-          completed: Boolean(w.completed),
-          completionSource: w.completionSource ?? null,
-          matchedRun: w.matchedRun
-            ? {
-                runId: w.matchedRun.runId,
-                name: w.matchedRun.name,
-                distanceKm: Math.round((w.matchedRun.distanceMeters / 1000) * 100) / 100,
-                movingMinutes: Math.round(w.matchedRun.movingTimeSeconds / 60),
-                averageHeartrate: w.matchedRun.averageHeartrate ?? null,
-              }
-            : null,
-          ...(hasSeparateStrengthAddon(w)
-            ? { strengthCompleted: Boolean(w.strengthCompleted) }
-            : {}),
-          ...(w.athleteNotes ? { athleteNotes: w.athleteNotes } : {}),
-        })),
+        previousPlanWorkouts.map((w) => {
+          const matchedCtx = w.matchedRun ? workspaceRunsById.get(w.matchedRun.runId) : undefined;
+          return {
+            date: w.date,
+            dayOfWeek: w.dayOfWeek,
+            title: w.title,
+            workoutType: w.workoutType,
+            targetDurationMinutes: w.targetDurationMinutes,
+            targetDistanceKm: w.targetDistanceKm,
+            targetPaceDescription: w.targetPaceDescription,
+            completed: Boolean(w.completed),
+            completionSource: w.completionSource ?? null,
+            matchedRun: w.matchedRun
+              ? {
+                  runId: w.matchedRun.runId,
+                  name: w.matchedRun.name,
+                  ...(matchedCtx?.startTimeLocal
+                    ? { startTimeLocal: matchedCtx.startTimeLocal }
+                    : {}),
+                  distanceDisplay: formatDistanceForUnits(
+                    w.matchedRun.distanceMeters,
+                    params.athlete.units
+                  ),
+                  paceDisplay: formatPaceForUnits(
+                    w.matchedRun.averageSpeedMps,
+                    params.athlete.units
+                  ),
+                  distanceKm: Math.round((w.matchedRun.distanceMeters / 1000) * 100) / 100,
+                  movingMinutes: Math.round(w.matchedRun.movingTimeSeconds / 60),
+                  averageHeartrate: w.matchedRun.averageHeartrate ?? null,
+                }
+              : null,
+            ...(hasSeparateStrengthAddon(w)
+              ? { strengthCompleted: Boolean(w.strengthCompleted) }
+              : {}),
+            ...(w.athleteNotes ? { athleteNotes: w.athleteNotes } : {}),
+          };
+        }),
         null,
         2
       ),
@@ -2271,6 +2501,9 @@ export function createWeeklyReviewWorkspace(params: {
     );
   }
 
+  const amendmentSinceLocal = amendment
+    ? formatTimestampLocalDateTime(amendment.sinceIso, params.timezone)
+    : '';
   const existingPlanByDate = new Map<string, PlannedWorkout>();
   if (amendment) {
     for (const workout of amendment.baseReport.analysis.plan) {
@@ -2281,8 +2514,11 @@ export function createWeeklyReviewWorkspace(params: {
       JSON.stringify(
         {
           initialReportId: amendment.baseReport.id,
-          initialCreatedAt: amendment.baseReport.createdAt,
-          sinceIso: amendment.sinceIso,
+          initialCreatedAt: formatTimestampLocalDateTime(
+            amendment.baseReport.createdAt,
+            params.timezone
+          ),
+          since: amendmentSinceLocal,
           previousWeekStartDate: amendment.baseReport.weekStartDate,
           previousWeekEndDate: amendment.baseReport.weekEndDate,
           extendedWeekEndDate: amendment.extendedWeekEndDate,
@@ -2291,7 +2527,7 @@ export function createWeeklyReviewWorkspace(params: {
           addedOrUpdatedMemories: amendment.addedOrUpdatedMemories.map((m) => ({
             category: m.category,
             content: m.content,
-            updatedAt: m.updatedAt,
+            updatedAt: formatTimestampLocalDate(m.updatedAt, params.timezone),
           })),
           addedRaces: amendment.addedRaces.map((r) => ({
             name: r.name,
@@ -2404,6 +2640,7 @@ export function createWeeklyReviewWorkspace(params: {
     expectedPlanDays: planDates.length,
     requireReviewMarkdown,
     todayIso: params.todayIso,
+    weekStartDow,
   });
 
   const strengthRule =
@@ -2415,18 +2652,22 @@ export function createWeeklyReviewWorkspace(params: {
 
   const planDaysCount = planDates.length;
   const reviewKindLabel = params.isInitialReview ? 'Initial Plan' : 'Weekly Review';
+  const todayHeader = `Today: ${params.todayIso} (${todayDow})${params.timezone ? ` · Timezone: ${params.timezone}` : ''}`;
+  const timestampsNote =
+    'Timestamps: All dates and times in this workspace (`tools/runs.mjs`, `context/runs.json`, plans, notes) are already normalized to local time — do not convert from UTC.';
   let instructions: string;
 
   if (amendment) {
     instructions = `# Weekly Coaching Review Workspace (Amendment to ${reviewKindLabel})
 
-Today: ${params.todayIso}
+${todayHeader}
 Extended Review Window: ${amendment.baseReport.weekStartDate} through ${amendment.extendedWeekEndDate} (${params.lookbackDays} days — amending the ${params.isInitialReview ? 'initial plan' : 'weekly review'} from ${amendment.baseReport.weekEndDate})
 ${amendment.chatReason ? `${amendment.autoTriggered ? 'Trigger Reason' : 'Athlete Request (from Coach Chat)'}: ${amendment.chatReason}\n` : ''}Units: ${params.athlete.units} (use ${params.athlete.units} in text/paces; keep numeric \`targetDistanceKm\` in km)
+${timestampsNote}
 
 ## What Is Pre-Populated
 - ${requireReviewMarkdown ? '`output/review.md`, ' : ''}\`output/schedule.json\`, and \`output/workouts/<date>.md\` are **pre-populated** with the existing ${requireReviewMarkdown ? 'review and ' : ''}${planDaysCount}-day plan for this week.
-- \`context/amendment.json\` lists what extra data arrived or changed since the prior run (${amendment.sinceIso}).
+- \`context/amendment.json\` lists what extra data arrived or changed since the prior run (${amendmentSinceLocal}).
 - \`context/reports.json\` preserves the original pre-amendment snapshot for reference.
 
 ## Lookup Tools
@@ -2465,10 +2706,11 @@ ${
   } else if (isInitialAssessmentMode) {
     instructions = `# Initial Assessment & First Plan Workspace
 
-Today: ${params.todayIso}
+${todayHeader}
 Assessment Window: last ${params.lookbackDays} days (~${Math.round(params.lookbackDays / 7)} weeks)
 First Plan: ${planDaysCount} ${planDaysCount === 1 ? 'day' : 'days'} (${planDates[0].dayOfWeek} ${planDates[0].date} – ${planDates[planDates.length - 1].dayOfWeek} ${planDates[planDates.length - 1].date})${isPartialFirstWeek ? ' — **partial intro week** bridging into the regular weekly cycle' : ''}
 Units: ${params.athlete.units} (use ${params.athlete.units} in text/paces; keep numeric \`targetDistanceKm\` in km)
+${timestampsNote}
 
 ## Lookup Tools
 - \`node tools/runs.mjs --summary\` — weekly volume breakdown across the full assessment window
@@ -2505,9 +2747,10 @@ Units: ${params.athlete.units} (use ${params.athlete.units} in text/paces; keep 
   } else {
     instructions = `# Weekly Coaching Review Workspace
 
-Today: ${params.todayIso}
+${todayHeader}
 Review Window: last ${params.lookbackDays} days${requireReviewMarkdown ? ' (reviewing the completed planned week)' : ' (no prior plan for last week — build next week plan only)'}
 Units: ${params.athlete.units} (use ${params.athlete.units} in text/paces; keep numeric \`targetDistanceKm\` in km)
+${timestampsNote}
 
 ## Lookup Tools
 - \`node tools/runs.mjs --window --splits\` — all runs in this review window with splits, HR, and notes
@@ -2727,6 +2970,8 @@ export interface AssessmentWorkspaceResult {
 
 export function createAssessmentWorkspace(params: {
   todayIso: string;
+  timezone?: string;
+  reviewDayOfWeek?: number;
   windowStartDate: string;
   windowEndDate: string;
   lookbackDays: number;
@@ -2751,6 +2996,8 @@ export function createAssessmentWorkspace(params: {
 } {
   const defaultAssessmentLookbackDays = params.defaultAssessmentLookbackDays ?? 84;
   const reviewDayName = params.reviewDayName ?? 'Sunday';
+  const weekStartDow = getWeekStartDow(params.reviewDayOfWeek ?? 0);
+  const todayDow = getDayOfWeekName(params.todayIso);
   const dir = path.join(getWorkspacesRoot(), `assessment-${crypto.randomUUID()}`);
   fs.mkdirSync(path.join(dir, 'context'), { recursive: true, mode: 0o700 });
   fs.mkdirSync(path.join(dir, 'output'), { recursive: true, mode: 0o700 });
@@ -2778,7 +3025,7 @@ export function createAssessmentWorkspace(params: {
       params.memories.map((m) => ({
         category: m.category,
         content: m.content,
-        updatedAt: m.updatedAt.slice(0, 10),
+        updatedAt: formatTimestampLocalDate(m.updatedAt, params.timezone),
       })),
       null,
       2
@@ -2792,25 +3039,39 @@ export function createAssessmentWorkspace(params: {
     params.runCorrections ?? [],
     params.runNotes ?? []
   );
+  const workspaceRuns = contextRuns.map((r) =>
+    toWorkspaceContextRun(r, params.timezone, params.athlete.units)
+  );
   fs.writeFileSync(
     path.join(dir, 'context', 'runs.json'),
-    JSON.stringify(contextRuns, null, 2),
+    JSON.stringify(workspaceRuns, null, 2),
     'utf8'
   );
   fs.writeFileSync(
     path.join(dir, 'context', 'reports.json'),
-    JSON.stringify(buildContextReports(params.previousReports), null, 2),
+    JSON.stringify(buildContextReports(params.previousReports, params.timezone), null, 2),
     'utf8'
   );
   fs.writeFileSync(
     path.join(dir, 'context', 'assessments.json'),
-    JSON.stringify(buildContextAssessments(params.previousAssessments), null, 2),
+    JSON.stringify(buildContextAssessments(params.previousAssessments, params.timezone), null, 2),
     'utf8'
   );
   if (params.race) {
     fs.writeFileSync(
       path.join(dir, 'context', 'race.json'),
-      JSON.stringify(params.race, null, 2),
+      JSON.stringify(
+        {
+          id: params.race.id,
+          name: params.race.name,
+          date: params.race.date,
+          distance: params.race.distance,
+          goalTime: params.race.goalTime ?? '',
+          notes: params.race.notes ?? '',
+        },
+        null,
+        2
+      ),
       'utf8'
     );
   }
@@ -2825,7 +3086,7 @@ export function createAssessmentWorkspace(params: {
     ),
     'utf8'
   );
-  writeCommonTools(dir, 'assessment', { todayIso: params.todayIso });
+  writeCommonTools(dir, 'assessment', { todayIso: params.todayIso, weekStartDow });
 
   const weeksApprox = Math.max(1, Math.round(params.lookbackDays / 7));
   const defaultNextWeeks = Math.max(2, Math.min(52, Math.round(defaultAssessmentLookbackDays / 7)));
@@ -2835,9 +3096,10 @@ export function createAssessmentWorkspace(params: {
 
   const instructions = `# Multi-Week Training Assessment Workspace
 
-Today: ${params.todayIso}
+Today: ${params.todayIso} (${todayDow})${params.timezone ? ` · Timezone: ${params.timezone}` : ''}
 Assessment Window: ${params.windowStartDate} through ${params.windowEndDate} (${params.lookbackDays} days / ~${weeksApprox} weeks)
 ${params.triggerReason ? `Focus: ${params.triggerReason}\n` : ''}Units: ${params.athlete.units} (use ${params.athlete.units} in text and paces)
+Timestamps: All dates and times in this workspace (\`tools/runs.mjs\`, \`context/runs.json\`, plans, notes) are already normalized to local time — do not convert from UTC.
 
 ## Lookup Tools
 - \`node tools/runs.mjs --summary\` — weekly volume breakdown across the assessment window

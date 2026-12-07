@@ -40,8 +40,9 @@ import {
   runCorrectionOverridesEqual,
   sanitizeRunCorrectionFields,
 } from '../../shared/runCorrections.js';
-import { addDaysIso, getPlanTargetMinutes } from '../../shared/trainingWeeks.js';
+import { addDaysIso, getDayOfWeekName, getPlanTargetMinutes } from '../../shared/trainingWeeks.js';
 import {
+  formatTimestampLocalDateTime,
   getRunLocalDateIso,
   hasSeparateStrengthAddon,
   isRunWorkoutType,
@@ -117,7 +118,11 @@ const MAX_INLINE_HISTORY_MESSAGES = 8;
 const MAX_INLINE_HISTORY_CHARS = 8_000;
 const MAX_INLINE_MESSAGE_CHARS = 12_000;
 
-function formatChatMessageLine(m: CoachChatMessage, athleteName: string): string {
+function formatChatMessageLine(
+  m: CoachChatMessage,
+  athleteName: string,
+  timezone?: string
+): string {
   const speaker = m.role === 'user' ? athleteName || 'Athlete' : 'Coach';
   const tags: string[] = [];
   if (m.role === 'assistant' && m.actions) {
@@ -200,16 +205,21 @@ function formatChatMessageLine(m: CoachChatMessage, athleteName: string): string
       );
     }
   }
-  return `${speaker} (${m.createdAt.slice(0, 16)}): ${m.content}${tags.length ? ` ${tags.join(' ')}` : ''}`;
+  const timestamp = formatTimestampLocalDateTime(m.createdAt, timezone);
+  return `${speaker} (${timestamp}): ${m.content}${tags.length ? ` ${tags.join(' ')}` : ''}`;
 }
 
-function formatHistoryMarkdown(history: CoachChatMessage[], athleteName: string): string {
+function formatHistoryMarkdown(
+  history: CoachChatMessage[],
+  athleteName: string,
+  timezone?: string
+): string {
   if (history.length === 0) return '';
   const header = `# Chat Session History (${history.length} prior ${history.length === 1 ? 'message' : 'messages'})\n\n`;
   return (
     header +
     history
-      .map((m, idx) => `### ${idx + 1}. ${formatChatMessageLine(m, athleteName)}`)
+      .map((m, idx) => `### ${idx + 1}. ${formatChatMessageLine(m, athleteName, timezone)}`)
       .join('\n\n') +
     '\n'
   );
@@ -217,6 +227,8 @@ function formatHistoryMarkdown(history: CoachChatMessage[], athleteName: string)
 
 function buildCoachChatPrompt(params: {
   todayIso: string;
+  nowLocalDateTime?: string;
+  timezone?: string;
   athlete: AthleteProfile;
   report: WeeklyReportRecord | null;
   races: RaceEvent[];
@@ -232,6 +244,8 @@ function buildCoachChatPrompt(params: {
 }): string {
   const {
     todayIso,
+    nowLocalDateTime,
+    timezone,
     athlete,
     report,
     races,
@@ -301,7 +315,7 @@ function buildCoachChatPrompt(params: {
   let recentChars = 0;
   const recentCandidates = history.slice(-MAX_INLINE_HISTORY_MESSAGES);
   for (let i = recentCandidates.length - 1; i >= 0; i--) {
-    let line = formatChatMessageLine(recentCandidates[i], athlete.name);
+    let line = formatChatMessageLine(recentCandidates[i], athlete.name, timezone);
     if (line.length > 1500) {
       line = `${line.slice(0, 1480)}... [truncated; see context/history.md]`;
     }
@@ -326,8 +340,12 @@ function buildCoachChatPrompt(params: {
   }
   const runMetaSuffix = runMetaParts.length > 0 ? ` (${runMetaParts.join('; ')})` : '';
 
+  const todayDow = getDayOfWeekName(todayIso);
+  const localTimePart = nowLocalDateTime?.split(' ')[1];
+  const todayLabel = `${todayIso} (${todayDow}${localTimePart ? ` ${localTimePart}` : ''}${timezone ? `, ${timezone}` : ''})`;
+
   const sections: string[] = [
-    `You are the athlete's running coach in SlopMiles. Today is ${todayIso}. Read \`INSTRUCTIONS.md\` in this workspace before using tools or editing files.`,
+    `You are the athlete's running coach in SlopMiles. Today is ${todayLabel}. All dates and timestamps in this workspace are already in local time. Read \`INSTRUCTIONS.md\` in this workspace before using tools or editing files.`,
     `## Athlete Config\n${profileLines.join('\n')}`,
     `## Current Snapshot\n- ${nextRaceLine}\n- ${nextAssessmentLine}\n- Field Notes in \`notes.json\`: ${memoriesCount}\n- Runs available via \`node tools/runs.mjs\`: ${runsCount}${runMetaSuffix}\n\n${planSnapshot}`,
   ];
@@ -494,7 +512,9 @@ function buildFallbackCoachReply(params: {
       changes.runCorrections.push({
         runId: targetRun.id,
         runName: base.name,
-        runDate: targetRun.startDate,
+        runDate:
+          getRunLocalDateIso(targetRun.startDate, params.schedule.timezone, targetRun.startDateLocal) ||
+          targetRun.startDate.slice(0, 10),
         reason,
         overrides,
         original: base,
@@ -979,6 +999,7 @@ export async function runCoachChatTurn(options: {
     const workspace = createChatWorkspace({
       todayIso,
       timezone: schedule.timezone,
+      reviewDayOfWeek: schedule.dayOfWeek,
       athlete,
       activeReport,
       allReports,
@@ -991,7 +1012,7 @@ export async function runCoachChatTurn(options: {
       memories: existingMemories,
       runCorrections,
       runNotes: existingRunNotes,
-      historyMarkdown: formatHistoryMarkdown(history, athlete.name),
+      historyMarkdown: formatHistoryMarkdown(history, athlete.name, schedule.timezone),
     });
 
     try {
@@ -1007,6 +1028,8 @@ export async function runCoachChatTurn(options: {
 
       const prompt = buildCoachChatPrompt({
         todayIso,
+        nowLocalDateTime: formatTimestampLocalDateTime(userCreatedAt, schedule.timezone),
+        timezone: schedule.timezone,
         athlete,
         report: activeReport,
         races,

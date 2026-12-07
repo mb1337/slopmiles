@@ -26,7 +26,7 @@ import {
   getFirstPlanDates,
   mergeRunsById,
 } from '../../shared/trainingWeeks.js';
-import { matchSyncedRunsToPlan } from '../../shared/workoutUtils.js';
+import { getRunLocalDateIso, matchSyncedRunsToPlan } from '../../shared/workoutUtils.js';
 import {
   appendSchedulerLog,
   getAthleteProfile,
@@ -464,7 +464,9 @@ export function mergeInitialRunsWithRecent(params: {
         description: recent.description ?? existing.description,
       });
     } else {
-      const runLocalDate = getLocalDateIso(new Date(recent.startDate), timezone);
+      const runLocalDate =
+        getRunLocalDateIso(recent.startDate, timezone, recent.startDateLocal) ||
+        recent.startDate.slice(0, 10);
       if (runLocalDate >= weekStartDate && (!weekEndDate || runLocalDate <= weekEndDate)) {
         mergedRawById.set(recent.id, recent);
       }
