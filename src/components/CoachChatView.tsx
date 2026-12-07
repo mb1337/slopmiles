@@ -15,6 +15,7 @@ import {
   RefreshCw,
   RotateCcw,
   Send,
+  StickyNote,
   Trash2,
   X,
 } from 'lucide-react';
@@ -75,6 +76,7 @@ interface CoachChatViewProps {
   onToggleWorkout: (reportId: string, workoutId: string, completed: boolean) => void;
   onToggleStrength: (reportId: string, workoutId: string, strengthCompleted: boolean) => void;
   onOpenDashboard: () => void;
+  onOpenRunDate?: (dateIso: string) => void;
   onOpenReviews?: () => void;
   onOpenAssessment?: (assessmentId?: string) => void;
   onOpenRaces: () => void;
@@ -136,6 +138,7 @@ export function CoachChatView({
   onToggleWorkout,
   onToggleStrength,
   onOpenDashboard,
+  onOpenRunDate,
   onOpenReviews,
   onOpenAssessment,
   onOpenRaces,
@@ -366,6 +369,12 @@ export function CoachChatView({
           setRecentlyAdjustedDates(new Set(adjusted.map((u) => u.date)));
         }
       }
+      if (
+        (res.assistantMessage.actions?.runNotesAdded?.length ?? 0) > 0 ||
+        (res.assistantMessage.actions?.runNotesUpdated?.length ?? 0) > 0
+      ) {
+        onLiveSyncUpdated?.(res.liveSync ?? null);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
       setDraft(text);
@@ -521,6 +530,7 @@ export function CoachChatView({
       if (
         (res.message.actions?.runCorrectionsApplied?.length ?? 0) > 0 ||
         (res.message.actions?.runCorrectionsRemoved?.length ?? 0) > 0 ||
+        (res.message.actions?.runNotesRemoved?.length ?? 0) > 0 ||
         Boolean(res.message.actions?.reviewAmended)
       ) {
         onLiveSyncUpdated?.(res.liveSync ?? null);
@@ -1649,6 +1659,8 @@ export function CoachChatView({
                   const memoriesAdded = msg.actions?.memoriesAdded ?? [];
                   const memoriesUpdated = msg.actions?.memoriesUpdated ?? [];
                   const memoriesRemoved = msg.actions?.memoriesRemoved ?? [];
+                  const runNotesAdded = msg.actions?.runNotesAdded ?? [];
+                  const runNotesUpdated = msg.actions?.runNotesUpdated ?? [];
                   const isDeciding = decidingMessageId === msg.id;
 
                   return (
@@ -1723,7 +1735,8 @@ export function CoachChatView({
                                   {(proposal.workouts?.length ?? 0) === 0 &&
                                     !proposal.reviewAmendment &&
                                     ((proposal.runCorrections?.length ?? 0) > 0 ||
-                                      (proposal.runCorrectionsRemoved?.length ?? 0) > 0) && (
+                                      (proposal.runCorrectionsRemoved?.length ?? 0) > 0 ||
+                                      (proposal.runNotesRemoved?.length ?? 0) > 0) && (
                                       <button
                                         type="button"
                                         onClick={onOpenDashboard}
@@ -1910,6 +1923,31 @@ export function CoachChatView({
                                             {n.content}
                                           </span>
                                         </div>
+                                      </li>
+                                    ))}
+                                  </ul>
+                                )}
+
+                                {(proposal.runNotesRemoved?.length ?? 0) > 0 && (
+                                  <ul className="space-y-1.5">
+                                    {(proposal.runNotesRemoved ?? []).map((n) => (
+                                      <li
+                                        key={`${msg.id}-prnrem-${n.id}`}
+                                        className="rounded-xl bg-slop-surface/95 px-2.5 py-1.5"
+                                      >
+                                        <div className="flex flex-wrap items-center gap-1.5 font-bold text-slop-ink">
+                                          <StickyNote className="h-3 w-3 shrink-0 text-rose-600 dark:text-rose-400" />
+                                          <span className="rounded-full bg-rose-100 px-1.5 py-0.5 text-[10px] text-rose-800 dark:bg-rose-500/20 dark:text-rose-300">
+                                            Remove Run Note
+                                          </span>
+                                          <span className="truncate">{n.runName}</span>
+                                          <span className="font-mono-num text-[11px] text-stone-500 dark:text-stone-400">
+                                            · {formatShortDate(n.runDate)}
+                                          </span>
+                                        </div>
+                                        <p className="mt-0.5 text-[11px] line-through text-stone-500 dark:text-stone-400">
+                                          {n.content}
+                                        </p>
                                       </li>
                                     ))}
                                   </ul>
@@ -2143,6 +2181,7 @@ export function CoachChatView({
                                         !(proposal.racesUpdated?.length) &&
                                         !(proposal.racesRemoved?.length) &&
                                         !(proposal.notesRemoved?.length) &&
+                                        !(proposal.runNotesRemoved?.length) &&
                                         !(proposal.runCorrections?.length) &&
                                         !(proposal.runCorrectionsRemoved?.length)
                                       ? 'Update Schedule'
@@ -2153,6 +2192,7 @@ export function CoachChatView({
                                           !(proposal.racesUpdated?.length) &&
                                           !(proposal.racesRemoved?.length) &&
                                           !(proposal.notesRemoved?.length) &&
+                                          !(proposal.runNotesRemoved?.length) &&
                                           !(proposal.runCorrections?.length) &&
                                           !(proposal.runCorrectionsRemoved?.length)
                                         ? 'Amend Review'
@@ -2275,6 +2315,88 @@ export function CoachChatView({
                                   </div>
                                   <p className="mt-0.5 text-[11px] text-stone-600 dark:text-stone-400">
                                     {r.changeSummary}
+                                  </p>
+                                </li>
+                              ))}
+                            </ul>
+                          </div>
+                        )}
+
+                        {/* Inline Run Notes Card (auto-applied notes attached to specific runs) */}
+                        {!isUser && (runNotesAdded.length > 0 || runNotesUpdated.length > 0) && (
+                          <div className="mt-2.5 rounded-2xl bg-sky-50/90 p-3 text-xs text-sky-950 ring-1 ring-sky-200/75 dark:bg-sky-950/45 dark:text-sky-200 dark:ring-sky-500/25">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <span className="inline-flex items-center gap-1.5 font-display font-bold">
+                                <StickyNote className="h-3.5 w-3.5 text-sky-600 dark:text-sky-400" />
+                                {runNotesAdded.length > 0 && runNotesUpdated.length === 0
+                                  ? runNotesAdded.length === 1
+                                    ? 'Attached Note to Run'
+                                    : `Attached ${runNotesAdded.length} Run Notes`
+                                  : runNotesUpdated.length > 0 && runNotesAdded.length === 0
+                                    ? runNotesUpdated.length === 1
+                                      ? 'Updated Run Note'
+                                      : `Updated ${runNotesUpdated.length} Run Notes`
+                                    : 'Updated Run Notes'}
+                              </span>
+                            </div>
+                            <ul className="mt-2 space-y-1.5">
+                              {runNotesAdded.map((n) => (
+                                <li
+                                  key={`${msg.id}-rnadd-${n.id}`}
+                                  className="rounded-xl bg-slop-surface/95 px-2.5 py-2"
+                                >
+                                  <div className="flex flex-wrap items-center justify-between gap-1.5">
+                                    <div className="flex min-w-0 flex-wrap items-center gap-1.5 font-bold text-slop-ink">
+                                      <span className="rounded-full bg-sky-100 px-1.5 py-0.5 text-[10px] text-sky-900 dark:bg-sky-500/20 dark:text-sky-300">
+                                        Run Note
+                                      </span>
+                                      <span className="truncate">{n.runName}</span>
+                                      <span className="font-mono-num text-[11px] font-semibold text-stone-500 dark:text-stone-400">
+                                        · {formatShortDate(n.runDate)}
+                                      </span>
+                                    </div>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        onOpenRunDate ? onOpenRunDate(n.runDate) : onOpenDashboard()
+                                      }
+                                      className="inline-flex shrink-0 items-center gap-1 rounded-xl bg-sky-50 px-2 py-0.5 text-[11px] font-bold text-sky-900 transition hover:bg-sky-100 dark:bg-sky-500/20 dark:text-sky-300 dark:hover:bg-sky-500/30"
+                                    >
+                                      View Run <ArrowRight className="h-3 w-3" />
+                                    </button>
+                                  </div>
+                                  <p className="mt-1 whitespace-pre-wrap break-words text-[11px] leading-relaxed text-stone-700 dark:text-stone-300">
+                                    {n.content}
+                                  </p>
+                                </li>
+                              ))}
+                              {runNotesUpdated.map((n) => (
+                                <li
+                                  key={`${msg.id}-rnupd-${n.id}`}
+                                  className="rounded-xl bg-slop-surface/95 px-2.5 py-2"
+                                >
+                                  <div className="flex flex-wrap items-center justify-between gap-1.5">
+                                    <div className="flex min-w-0 flex-wrap items-center gap-1.5 font-bold text-slop-ink">
+                                      <span className="rounded-full bg-sky-100 px-1.5 py-0.5 text-[10px] text-sky-900 dark:bg-sky-500/20 dark:text-sky-300">
+                                        Updated Note
+                                      </span>
+                                      <span className="truncate">{n.runName}</span>
+                                      <span className="font-mono-num text-[11px] font-semibold text-stone-500 dark:text-stone-400">
+                                        · {formatShortDate(n.runDate)}
+                                      </span>
+                                    </div>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        onOpenRunDate ? onOpenRunDate(n.runDate) : onOpenDashboard()
+                                      }
+                                      className="inline-flex shrink-0 items-center gap-1 rounded-xl bg-sky-50 px-2 py-0.5 text-[11px] font-bold text-sky-900 transition hover:bg-sky-100 dark:bg-sky-500/20 dark:text-sky-300 dark:hover:bg-sky-500/30"
+                                    >
+                                      View Run <ArrowRight className="h-3 w-3" />
+                                    </button>
+                                  </div>
+                                  <p className="mt-1 whitespace-pre-wrap break-words text-[11px] leading-relaxed text-stone-700 dark:text-stone-300">
+                                    {n.content}
                                   </p>
                                 </li>
                               ))}

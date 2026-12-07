@@ -15,12 +15,14 @@ import type {
   ProposedReviewAmendment,
   ProposedRunCorrection,
   ProposedRunCorrectionRemoval,
+  ProposedRunNoteRemoval,
   ProposedScheduledAssessmentChange,
   ProposedWorkoutChange,
   ProposedWorkoutPatch,
   RaceEvent,
   RaceUpdateSummary,
   RunCorrection,
+  RunNote,
   ScheduledAssessment,
   StravaRun,
   WeeklyReportRecord,
@@ -35,7 +37,9 @@ import {
   runCorrectionOverridesEqual,
   sanitizeRunCorrectionFields,
 } from '../../shared/runCorrections.js';
+import { applyRunNotes } from '../../shared/runNotes.js';
 import {
+  getRunLocalDateIso,
   hasSeparateStrengthAddon,
   isRunWorkoutType,
   normalizeStrengthAddon,
@@ -151,6 +155,15 @@ interface WorkspaceNoteEntry {
   updatedAt?: string;
 }
 
+interface WorkspaceRunNoteEntry {
+  id?: string;
+  runId: string;
+  runName?: string;
+  runDate?: string;
+  content: string;
+  updatedAt?: string;
+}
+
 interface ContextRunEntry extends StravaRun {
   inReviewWindow: boolean;
   addedSinceInitial?: boolean;
@@ -213,6 +226,7 @@ function buildContextRuns(
   primaryRuns: StravaRun[],
   reports: WeeklyReportRecord[],
   runCorrections: RunCorrection[] = [],
+  runNotes: RunNote[] = [],
   amendment?: ReviewAmendmentContext
 ): ContextRunEntry[] {
   const byId = new Map<string, { run: StravaRun; inReviewWindow: boolean }>();
@@ -229,9 +243,12 @@ function buildContextRuns(
   const addedIds = new Set(amendment?.addedRuns.map((r) => r.id) ?? []);
   const updatedIds = new Set(amendment?.updatedRuns.map((r) => r.id) ?? []);
   const entries = Array.from(byId.values());
-  const effectiveRuns = applyRunCorrections(
-    entries.map((e) => e.run),
-    runCorrections
+  const effectiveRuns = applyRunNotes(
+    applyRunCorrections(
+      entries.map((e) => e.run),
+      runCorrections
+    ),
+    runNotes
   );
   return effectiveRuns
     .map((run, idx) => ({
@@ -322,6 +339,7 @@ function writeCommonTools(
   mode: CommonToolsMode,
   options?: {
     initialCorrectionRunIds?: string[];
+    initialRunNoteRunIds?: string[];
     expectedPlanDays?: number;
     requireReviewMarkdown?: boolean;
     todayIso?: string;
@@ -329,6 +347,7 @@ function writeCommonTools(
   }
 ): void {
   const initialCorrectionRunIds = options?.initialCorrectionRunIds ?? [];
+  const initialRunNoteRunIds = options?.initialRunNoteRunIds ?? [];
   const expectedPlanDays = options?.expectedPlanDays ?? 7;
   const requireReviewMarkdown = options?.requireReviewMarkdown ?? mode === 'weekly_review';
   const todayIso = options?.todayIso ?? '';
@@ -389,7 +408,8 @@ if (searchOpt) {
     (r) =>
       (r.name || '').toLowerCase().includes(q) ||
       (r.description || '').toLowerCase().includes(q) ||
-      (r.sportType || '').toLowerCase().includes(q)
+      (r.sportType || '').toLowerCase().includes(q) ||
+      (Array.isArray(r.notes) && r.notes.some((n) => (n.content || '').toLowerCase().includes(q)))
   );
 }
 const idOpt = getOpt('--id');
@@ -476,6 +496,12 @@ for (const r of slice) {
   }
   if (r.description) {
     console.log(\`  Notes: \${r.description}\`);
+  }
+  if (Array.isArray(r.notes) && r.notes.length > 0) {
+    for (const n of r.notes) {
+      const dt = (n.updatedAt || n.createdAt || '').slice(0, 10);
+      console.log(\`  Run Note (id=\${n.id}\${dt ? \`, \${dt}\` : ''}): \${n.content}\`);
+    }
   }
   if (showSplits && Array.isArray(r.splits) && r.splits.length > 0) {
     const parts = r.splits.map(
@@ -762,6 +788,55 @@ if (fs.existsSync(corrPath)) {
         }
         if (c.perceivedExertion !== undefined && c.perceivedExertion !== null && (typeof c.perceivedExertion !== 'number' || c.perceivedExertion < 1 || c.perceivedExertion > 10)) {
           errors.push(\`run_corrections.json[\${i}]: perceivedExertion must be null or 1..10\`);
+        }
+      });
+    }
+  }
+}
+
+const runNotesPath = path.join(root, 'run_notes.json');
+if (fs.existsSync(runNotesPath)) {
+  const runNotes = readJson('run_notes.json');
+  const runsCtx = readJson('context/runs.json') || [];
+  const validRunNoteRunIds = new Set([
+    ...${JSON.stringify(initialRunNoteRunIds)},
+    ...(Array.isArray(runsCtx) ? runsCtx.map((r) => String(r.id)) : []),
+  ]);
+  const ALLOWED_RUN_NOTE_KEYS = new Set([
+    'id',
+    'runId',
+    'content',
+    'runName',
+    'runDate',
+    'updatedAt',
+  ]);
+  if (runNotes !== null) {
+    if (!Array.isArray(runNotes)) errors.push('run_notes.json: must be an array');
+    else {
+      runNotes.forEach((n, i) => {
+        if (!n || typeof n !== 'object') {
+          errors.push(\`run_notes.json[\${i}]: must be an object\`);
+          return;
+        }
+        const runId = typeof n.runId === 'string' ? n.runId.trim() : '';
+        if (!runId) {
+          errors.push(\`run_notes.json[\${i}]: runId is required\`);
+        } else if (!validRunNoteRunIds.has(runId)) {
+          errors.push(\`run_notes.json[\${i}]: unknown runId "\${runId}" (look up exact id via node tools/runs.mjs)\`);
+        }
+        if (typeof n.content !== 'string' || !n.content.trim()) {
+          errors.push(\`run_notes.json[\${i}]: non-empty content is required\`);
+        }
+        for (const key of Object.keys(n)) {
+          if (!ALLOWED_RUN_NOTE_KEYS.has(key)) {
+            if (key === 'note' || key === 'text' || key === 'body') {
+              errors.push(\`run_notes.json[\${i}]: use "content" instead of "\${key}"\`);
+            } else if (key === 'activityId' || key === 'workoutId') {
+              errors.push(\`run_notes.json[\${i}]: use "runId" instead of "\${key}"\`);
+            } else {
+              errors.push(\`run_notes.json[\${i}]: unknown field "\${key}"\`);
+            }
+          }
         }
       });
     }
@@ -1162,6 +1237,16 @@ export interface ChatWorkspaceChanges {
   notesAdded: Array<{ category: CoachMemoryCategory; content: string }>;
   notesUpdated: Array<{ id: string; category: CoachMemoryCategory; content: string }>;
   notesRemoved: ProposedNoteRemoval[];
+  runNotesAdded: Array<{ runId: string; runName: string; runDate: string; content: string }>;
+  runNotesUpdated: Array<{
+    id: string;
+    runId: string;
+    runName: string;
+    runDate: string;
+    content: string;
+    previousContent: string;
+  }>;
+  runNotesRemoved: ProposedRunNoteRemoval[];
   runCorrections: ProposedRunCorrection[];
   runCorrectionsRemoved: ProposedRunCorrectionRemoval[];
   reviewAmendment?: ProposedReviewAmendment;
@@ -1170,6 +1255,7 @@ export interface ChatWorkspaceChanges {
 
 export function createChatWorkspace(params: {
   todayIso: string;
+  timezone?: string;
   athlete: AthleteProfile;
   activeReport: WeeklyReportRecord | null;
   allReports: WeeklyReportRecord[];
@@ -1181,6 +1267,7 @@ export function createChatWorkspace(params: {
   races: RaceEvent[];
   memories: CoachMemory[];
   runCorrections?: RunCorrection[];
+  runNotes?: RunNote[];
   historyMarkdown?: string;
 }): {
   dir: string;
@@ -1188,6 +1275,7 @@ export function createChatWorkspace(params: {
   readChanges: () => ChatWorkspaceChanges;
 } {
   const existingRunCorrections = params.runCorrections ?? [];
+  const existingRunNotes = params.runNotes ?? [];
   const defaultAssessmentLookbackDays = params.defaultAssessmentLookbackDays ?? 84;
   const reviewDayName = params.reviewDayName ?? 'Sunday';
   const dir = path.join(getWorkspacesRoot(), `chat-${crypto.randomUUID()}`);
@@ -1303,8 +1391,23 @@ export function createChatWorkspace(params: {
     );
   }
 
-  const contextRuns = buildContextRuns(params.liveRuns, params.allReports, existingRunCorrections);
+  const contextRuns = buildContextRuns(
+    params.liveRuns,
+    params.allReports,
+    existingRunCorrections,
+    existingRunNotes
+  );
   const contextRunsById = new Map(contextRuns.map((r) => [r.id, r]));
+  const resolveRunMeta = (runId: string, fallbackDate: string) => {
+    const run = contextRunsById.get(runId);
+    if (!run) {
+      return { runName: `Run ${runId}`, runDate: fallbackDate.slice(0, 10) };
+    }
+    const localDate =
+      getRunLocalDateIso(run.startDate, params.timezone, run.startDateLocal) ||
+      run.startDate.slice(0, 10);
+    return { runName: run.name, runDate: localDate };
+  };
   fs.writeFileSync(
     path.join(dir, 'context', 'runs.json'),
     JSON.stringify(contextRuns, null, 2),
@@ -1332,6 +1435,23 @@ export function createChatWorkspace(params: {
     'utf8'
   );
 
+  const initialRunNoteEntries: WorkspaceRunNoteEntry[] = existingRunNotes.map((n) => {
+    const meta = resolveRunMeta(n.runId, n.createdAt);
+    return {
+      id: n.id,
+      runId: n.runId,
+      runName: meta.runName,
+      runDate: meta.runDate,
+      content: n.content,
+      updatedAt: n.updatedAt.slice(0, 10),
+    };
+  });
+  fs.writeFileSync(
+    path.join(dir, 'run_notes.json'),
+    JSON.stringify(initialRunNoteEntries, null, 2),
+    'utf8'
+  );
+
   if (params.activeReport) {
     fs.writeFileSync(
       path.join(dir, 'amend_review.json'),
@@ -1352,6 +1472,7 @@ export function createChatWorkspace(params: {
 
   writeCommonTools(dir, 'chat', {
     initialCorrectionRunIds: existingRunCorrections.map((c) => c.runId),
+    initialRunNoteRunIds: existingRunNotes.map((n) => n.runId),
     todayIso: params.todayIso,
     baselineScheduledDate: params.scheduledAssessment?.scheduledDate ?? '',
   });
@@ -1371,7 +1492,11 @@ Run these with Node only when you need deeper history:
 ## Workspace Files
 - \`profile.json\` (read-only): athlete settings and \`coachingPhilosophy\`.
 - \`context/history.md\` (read-only, present when prior messages exist): full transcript of this chat session.
-- \`notes.json\` (editable): Field Notes array \`[{ id?, category, content }]\`. Categories: \`injury | schedule | preference | goal | general\`. Adding or editing notes is **auto-applied**; removing notes is **staged for user approval**. Always keep every existing note's \`id\`; omit \`id\` only for brand-new notes. Include date \`${params.todayIso}\` for injuries/niggles.
+- \`notes.json\` (editable): Durable athlete-wide Field Notes array \`[{ id?, category, content }]\`. Categories: \`injury | schedule | preference | goal | general\`. Adding or editing notes is **auto-applied**; removing notes is **staged for user approval**. Always keep every existing note's \`id\`; omit \`id\` only for brand-new notes. Include date \`${params.todayIso}\` for injuries/niggles.
+- \`run_notes.json\` (editable): Notes attached to **specific logged runs** \`[{ id?, runId, content }]\` (e.g., how the run felt, weather/terrain, shoes, fueling, workout context, or a coach debrief takeaway for that run). Adding or updating run notes is **auto-applied** (just like \`notes.json\`); removing an existing run note is **staged for user approval**.
+  - First look up the exact run with \`node tools/runs.mjs --days 14\` (or \`--search\` / \`--limit\`) to verify its \`runId\`.
+  - Omit \`id\` for brand-new run notes; always preserve every existing entry and its \`id\` unless updating or removing it.
+  - Use \`run_notes.json\` (not \`run_corrections.json\`) when attaching context/notes to a run whose watch metrics are accurate.
 - \`races.json\` (editable, **staged for user approval**): Race Calendar array \`[{ id?, name, date, distance, goalTime, notes }]\`. Add only when given a concrete \`YYYY-MM-DD\` date and distance (never invent dates); omit \`id\` for new races. Always preserve all existing races and their \`id\`s unless the athlete asked to remove one.
 - \`run_corrections.json\` (editable, **staged for user approval**): Non-destructive corrections overlaid onto synced Strava runs (**original synced data is always preserved**).
   - **ONLY edit \`run_corrections.json\` when the athlete explicitly asks to correct/fix a synced workout** (e.g., forgot to start watch, inaccurate treadmill distance, bad HR reading) **or revert a previous correction**. Never edit synced runs unprompted.
@@ -1395,8 +1520,8 @@ ${
 
 ## Behavior
 - Follow \`coachingPhilosophy\` in \`profile.json\` for tone and coaching decisions.
-- Plan edits, race edits, synced run corrections/reverts, note removals, review amendments, and assessment schedule updates you make in this workspace are shown to the user as a proposal to **Apply** or **Discard**; new and updated Field Notes are saved automatically.
-- Your final plain-text response is sent directly to the athlete in chat—mention any proposed plan/race/run-correction/note/review-amendment/assessment-schedule changes or saved notes clearly.
+- Plan edits, race edits, synced run corrections/reverts, note removals (Field Notes and Run Notes), review amendments, and assessment schedule updates you make in this workspace are shown to the user as a proposal to **Apply** or **Discard**; new and updated Field Notes and Run Notes are saved automatically.
+- Your final plain-text response is sent directly to the athlete in chat—mention any proposed changes or saved Field Notes / attached Run Notes clearly.
 `;
 
   fs.writeFileSync(path.join(dir, 'INSTRUCTIONS.md'), instructions, 'utf8');
@@ -1417,6 +1542,17 @@ ${
     const notesAdded: Array<{ category: CoachMemoryCategory; content: string }> = [];
     const notesUpdated: Array<{ id: string; category: CoachMemoryCategory; content: string }> = [];
     const notesRemoved: ProposedNoteRemoval[] = [];
+    const runNotesAdded: Array<{ runId: string; runName: string; runDate: string; content: string }> =
+      [];
+    const runNotesUpdated: Array<{
+      id: string;
+      runId: string;
+      runName: string;
+      runDate: string;
+      content: string;
+      previousContent: string;
+    }> = [];
+    const runNotesRemoved: ProposedRunNoteRemoval[] = [];
     const runCorrections: ProposedRunCorrection[] = [];
     const runCorrectionsRemoved: ProposedRunCorrectionRemoval[] = [];
 
@@ -1714,6 +1850,95 @@ ${
       }
     }
 
+    // 3b. Diff run_notes.json (additions/updates auto-applied; removals staged; reconcile dropped ids)
+    const runNotesPath = path.join(dir, 'run_notes.json');
+    if (fs.existsSync(runNotesPath)) {
+      try {
+        const editedRunNotes = JSON.parse(fs.readFileSync(runNotesPath, 'utf8')) as unknown;
+        if (Array.isArray(editedRunNotes)) {
+          const existingById = new Map(existingRunNotes.map((n) => [n.id, n]));
+          const existingRunIds = new Set(existingRunNotes.map((n) => n.runId));
+          const seenIds = new Set<string>();
+          const unmatchedRunNotes: Array<{ runId: string; content: string }> = [];
+
+          // Pass 1: match entries with an existing id
+          for (const raw of editedRunNotes) {
+            if (!raw || typeof raw !== 'object') continue;
+            const entry = raw as Partial<WorkspaceRunNoteEntry>;
+            const content = typeof entry.content === 'string' ? entry.content.trim() : '';
+            if (!content) continue;
+            const id = typeof entry.id === 'string' ? entry.id.trim() : '';
+            const rawRunId = typeof entry.runId === 'string' ? entry.runId.trim() : '';
+
+            if (id && existingById.has(id) && !seenIds.has(id)) {
+              const existing = existingById.get(id)!;
+              const targetRunId = rawRunId || existing.runId;
+              if (targetRunId === existing.runId) {
+                seenIds.add(id);
+                if (existing.content.trim() !== content) {
+                  const meta = resolveRunMeta(existing.runId, existing.createdAt);
+                  runNotesUpdated.push({
+                    id,
+                    runId: existing.runId,
+                    runName: meta.runName,
+                    runDate: meta.runDate,
+                    content,
+                    previousContent: existing.content,
+                  });
+                }
+                continue;
+              }
+            }
+
+            if (rawRunId && (contextRunsById.has(rawRunId) || existingRunIds.has(rawRunId))) {
+              unmatchedRunNotes.push({ runId: rawRunId, content });
+            }
+          }
+
+          // Pass 2: reconcile entries whose id was dropped by (runId, normalized content)
+          const addedKeys = new Set<string>();
+          for (const entry of unmatchedRunNotes) {
+            const norm = entry.content.toLowerCase();
+            const reconciled = existingRunNotes.find(
+              (ex) =>
+                !seenIds.has(ex.id) &&
+                ex.runId === entry.runId &&
+                ex.content.trim().toLowerCase() === norm
+            );
+            if (reconciled) {
+              seenIds.add(reconciled.id);
+            } else {
+              const dedupeKey = `${entry.runId}|${norm}`;
+              if (addedKeys.has(dedupeKey)) continue;
+              addedKeys.add(dedupeKey);
+              const meta = resolveRunMeta(entry.runId, params.todayIso);
+              runNotesAdded.push({
+                runId: entry.runId,
+                runName: meta.runName,
+                runDate: meta.runDate,
+                content: entry.content,
+              });
+            }
+          }
+
+          for (const existing of existingRunNotes) {
+            if (!seenIds.has(existing.id)) {
+              const meta = resolveRunMeta(existing.runId, existing.createdAt);
+              runNotesRemoved.push({
+                id: existing.id,
+                runId: existing.runId,
+                runName: meta.runName,
+                runDate: meta.runDate,
+                content: existing.content,
+              });
+            }
+          }
+        }
+      } catch (err) {
+        console.warn('[coach-workspace] Failed to parse edited run_notes.json:', err);
+      }
+    }
+
     // 4. Diff run_corrections.json (additions, updates, and removals staged for user approval)
     const corrPath = path.join(dir, 'run_corrections.json');
     if (fs.existsSync(corrPath)) {
@@ -1884,6 +2109,9 @@ ${
       notesAdded,
       notesUpdated,
       notesRemoved,
+      runNotesAdded,
+      runNotesUpdated,
+      runNotesRemoved,
       runCorrections,
       runCorrectionsRemoved,
       ...(reviewAmendment ? { reviewAmendment } : {}),
@@ -1915,6 +2143,7 @@ export function createWeeklyReviewWorkspace(params: {
   races: RaceEvent[];
   memories: CoachMemory[];
   runCorrections?: RunCorrection[];
+  runNotes?: RunNote[];
   planDates?: Array<{ dayOfWeek: string; date: string }>;
   nextSevenDays?: Array<{ dayOfWeek: string; date: string }>;
   isPartialFirstWeek?: boolean;
@@ -1988,6 +2217,7 @@ export function createWeeklyReviewWorkspace(params: {
     params.runs,
     params.previousReports,
     params.runCorrections ?? [],
+    params.runNotes ?? [],
     amendment
   );
   fs.writeFileSync(
@@ -2512,6 +2742,7 @@ export function createAssessmentWorkspace(params: {
   races: RaceEvent[];
   memories: CoachMemory[];
   runCorrections?: RunCorrection[];
+  runNotes?: RunNote[];
 }): {
   dir: string;
   cleanup: () => void;
@@ -2558,7 +2789,8 @@ export function createAssessmentWorkspace(params: {
   const contextRuns = buildContextRuns(
     params.runs,
     params.previousReports,
-    params.runCorrections ?? []
+    params.runCorrections ?? [],
+    params.runNotes ?? []
   );
   fs.writeFileSync(
     path.join(dir, 'context', 'runs.json'),

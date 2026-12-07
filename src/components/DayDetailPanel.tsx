@@ -7,6 +7,8 @@ import {
   Flag,
   Pencil,
   RotateCcw,
+  StickyNote,
+  Trash2,
 } from 'lucide-react';
 import type { PlannedWorkout, StravaRun, UnitPreference } from '../../shared/types';
 import type { TrainingDay } from '../../shared/trainingWeeks';
@@ -34,6 +36,7 @@ export interface DayDetailContentProps {
   onToggleWorkout: (reportId: string, workoutId: string, completed: boolean) => void;
   onToggleStrength: (reportId: string, workoutId: string, strengthCompleted: boolean) => void;
   onRevertRunCorrection?: (runId: string) => Promise<void>;
+  onDeleteRunNote?: (noteId: string) => Promise<void>;
   compact?: boolean;
 }
 
@@ -130,13 +133,17 @@ function LoggedRunDetailCard({
   units,
   isMatchedToWorkout,
   onRevertRunCorrection,
+  onDeleteRunNote,
 }: {
   run: StravaRun;
   units: UnitPreference;
   isMatchedToWorkout: boolean;
   onRevertRunCorrection?: (runId: string) => Promise<void>;
+  onDeleteRunNote?: (noteId: string) => Promise<void>;
 }) {
   const [reverting, setReverting] = useState(false);
+  const [deletingNoteId, setDeletingNoteId] = useState<string | null>(null);
+  const runNotes = run.notes ?? [];
 
   return (
     <div className="rounded-2xl bg-slop-surface p-3.5 shadow-2xs ring-1 ring-black/[0.06] dark:ring-white/[0.08] sm:p-4">
@@ -162,6 +169,12 @@ function LoggedRunDetailCard({
             <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-900 dark:bg-amber-500/20 dark:text-amber-300">
               <Pencil className="h-2.5 w-2.5" />
               Corrected
+            </span>
+          )}
+          {runNotes.length > 0 && (
+            <span className="inline-flex items-center gap-1 rounded-full bg-sky-100 px-2 py-0.5 text-[10px] font-bold text-sky-900 dark:bg-sky-500/20 dark:text-sky-300">
+              <StickyNote className="h-2.5 w-2.5" />
+              {runNotes.length === 1 ? 'Note' : `${runNotes.length} Notes`}
             </span>
           )}
         </div>
@@ -288,6 +301,60 @@ function LoggedRunDetailCard({
         </p>
       )}
 
+      {/* Attached Run Notes (from Coach Chat or manual) */}
+      {runNotes.length > 0 && (
+        <div className="mt-3 rounded-xl bg-sky-50/85 px-3 py-2.5 text-xs text-sky-950 ring-1 ring-sky-200/75 dark:bg-sky-950/40 dark:text-sky-100 dark:ring-sky-500/25">
+          <div className="flex items-center gap-1.5 text-[11px] font-bold text-sky-900 dark:text-sky-300">
+            <StickyNote className="h-3 w-3 shrink-0 text-sky-600 dark:text-sky-400" />
+            <span>{runNotes.length === 1 ? 'Run Note' : `Run Notes (${runNotes.length})`}</span>
+          </div>
+          <ul className="mt-1.5 space-y-2">
+            {runNotes.map((note) => {
+              const isDeleting = deletingNoteId === note.id;
+              return (
+                <li
+                  key={note.id}
+                  className="flex items-start justify-between gap-2 rounded-lg bg-slop-surface/85 px-2.5 py-2 ring-1 ring-black/[0.04] dark:ring-white/[0.06]"
+                >
+                  <div className="min-w-0 flex-1">
+                    <p className="whitespace-pre-wrap break-words text-xs leading-relaxed text-slop-ink">
+                      {note.content}
+                    </p>
+                    <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[10px] font-semibold text-stone-500 dark:text-stone-400">
+                      {note.source === 'coach_chat' && (
+                        <span className="rounded-full bg-sky-100 px-1.5 py-0.5 text-sky-900 dark:bg-sky-500/20 dark:text-sky-300">
+                          Coach
+                        </span>
+                      )}
+                      <span>{formatShortDate(note.updatedAt)}</span>
+                    </div>
+                  </div>
+                  {onDeleteRunNote && (
+                    <button
+                      type="button"
+                      disabled={isDeleting}
+                      onClick={async () => {
+                        setDeletingNoteId(note.id);
+                        try {
+                          await onDeleteRunNote(note.id);
+                        } finally {
+                          setDeletingNoteId(null);
+                        }
+                      }}
+                      aria-label="Delete run note"
+                      title="Delete run note"
+                      className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-stone-400 transition hover:bg-rose-50 hover:text-rose-700 disabled:opacity-45 dark:text-stone-500 dark:hover:bg-rose-500/20 dark:hover:text-rose-300"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      )}
+
       {run.splits && run.splits.length > 0 && (
         <div className="mt-3 space-y-1.5">
           <div className="text-[0.6875rem] font-bold uppercase tracking-wider text-stone-600 dark:text-stone-400">
@@ -323,6 +390,7 @@ export function DayDetailContent({
   onToggleWorkout,
   onToggleStrength,
   onRevertRunCorrection,
+  onDeleteRunNote,
   compact = false,
 }: DayDetailContentProps) {
   const workout = day.workout;
@@ -518,6 +586,7 @@ export function DayDetailContent({
                 units={units}
                 isMatchedToWorkout={workout?.matchedRun?.runId === run.id}
                 onRevertRunCorrection={onRevertRunCorrection}
+                onDeleteRunNote={onDeleteRunNote}
               />
             ))}
           </div>
@@ -543,6 +612,7 @@ export function DayDetailPanel({
   onToggleWorkout,
   onToggleStrength,
   onRevertRunCorrection,
+  onDeleteRunNote,
 }: DayDetailPanelProps) {
   const workout = day.workout;
   const style = workout ? (WORKOUT_STYLES[workout.workoutType] ?? WORKOUT_STYLES.easy) : null;
@@ -613,6 +683,7 @@ export function DayDetailPanel({
         onToggleWorkout={onToggleWorkout}
         onToggleStrength={onToggleStrength}
         onRevertRunCorrection={onRevertRunCorrection}
+        onDeleteRunNote={onDeleteRunNote}
       />
     </div>
   );

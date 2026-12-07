@@ -211,6 +211,7 @@ export default function App() {
   const [focusReviewSignal, setFocusReviewSignal] = useState(() =>
     parseRouteFromPathname(window.location.pathname).focusReview ? 1 : 0
   );
+  const [focusDateSignal, setFocusDateSignal] = useState<{ date: string; seq: number } | null>(null);
   const [authState, setAuthState] = useState<'checking' | 'authenticated' | 'unauthenticated'>(
     'checking'
   );
@@ -802,6 +803,25 @@ export default function App() {
     }
   };
 
+  const handleDeleteRunNote = async (noteId: string) => {
+    setErrorBanner(null);
+    try {
+      const res = await api.deleteRunNote(noteId);
+      if (res.liveSync) {
+        setLiveSync(res.liveSync);
+      } else {
+        void syncLiveRuns(false);
+      }
+      if (res.runs) {
+        setPersistedRuns(res.runs);
+      } else {
+        void refreshPersistedRuns();
+      }
+    } catch (err) {
+      setErrorBanner(err instanceof Error ? err.message : String(err));
+    }
+  };
+
   const resolvedThemeMode = useResolvedThemeMode();
 
   const handleToggleDarkMode = useCallback(() => {
@@ -1132,6 +1152,7 @@ export default function App() {
                   isBackfillingRuns={isBackfillingRuns}
                   isGenerating={effectiveIsBusy}
                   focusReviewSignal={focusReviewSignal}
+                  focusDateSignal={focusDateSignal}
                   onBackfillRuns={handleBackfillRuns}
                   onOpenRaces={() => switchTab('races')}
                   onOpenAssessment={openAssessment}
@@ -1140,6 +1161,7 @@ export default function App() {
                   onToggleWorkout={handleToggleWorkout}
                   onToggleStrength={handleToggleStrength}
                   onRevertRunCorrection={handleRevertRunCorrection}
+                  onDeleteRunNote={handleDeleteRunNote}
                 />
               )}
 
@@ -1207,6 +1229,10 @@ export default function App() {
                   onToggleWorkout={handleToggleWorkout}
                   onToggleStrength={handleToggleStrength}
                   onOpenDashboard={() => switchTab('training')}
+                  onOpenRunDate={(dateIso) => {
+                    setFocusDateSignal((prev) => ({ date: dateIso, seq: (prev?.seq ?? 0) + 1 }));
+                    navigate({ tab: 'training', settingsTab: 'general' });
+                  }}
                   onOpenReviews={() => {
                     navigate({ tab: 'training', settingsTab: 'general' });
                     setFocusReviewSignal((n) => n + 1);

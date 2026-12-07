@@ -15,6 +15,7 @@ import type {
   LiveRunsSyncState,
   RaceEvent,
   RunCorrection,
+  RunNote,
   ScheduleConfig,
   ScheduledAssessment,
   SchedulerStatus,
@@ -186,6 +187,43 @@ export const api = {
       method: 'DELETE',
     }),
 
+  getRunNotes: (runId?: string) =>
+    apiRequest<{ notes: RunNote[] }>(
+      `/api/run-notes${runId ? `?runId=${encodeURIComponent(runId)}` : ''}`
+    ),
+
+  createRunNote: (runId: string, content: string) =>
+    apiRequest<{
+      note: RunNote;
+      notes: RunNote[];
+      liveSync: LiveRunsSyncState | null;
+      runs?: StravaRun[];
+    }>(`/api/runs/${encodeURIComponent(runId)}/notes`, {
+      method: 'POST',
+      body: JSON.stringify({ content }),
+    }),
+
+  updateRunNote: (id: string, content: string) =>
+    apiRequest<{
+      note: RunNote;
+      notes: RunNote[];
+      liveSync: LiveRunsSyncState | null;
+      runs?: StravaRun[];
+    }>(`/api/run-notes/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: JSON.stringify({ content }),
+    }),
+
+  deleteRunNote: (id: string) =>
+    apiRequest<{
+      ok: boolean;
+      notes: RunNote[];
+      liveSync: LiveRunsSyncState | null;
+      runs?: StravaRun[];
+    }>(`/api/run-notes/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
+
   getRaces: () => apiRequest<{ races: RaceEvent[] }>('/api/races'),
 
   createRace: (payload: {
@@ -300,6 +338,7 @@ export const api = {
       updatedReport: WeeklyReportRecord | null;
       memories: CoachMemory[];
       races: RaceEvent[];
+      liveSync?: LiveRunsSyncState | null;
     }>('/api/coach/chat', {
       method: 'POST',
       body: JSON.stringify(payload),

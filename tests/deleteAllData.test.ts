@@ -99,6 +99,14 @@ describe('deleteAllUserData', () => {
       createdAt: '2026-11-28T15:00:00Z',
       updatedAt: '2026-11-28T15:00:00Z',
     });
+    db.saveRunNote({
+      id: 'run-note-1',
+      runId: 'run-1',
+      content: 'Felt great on trails',
+      source: 'coach_chat',
+      createdAt: '2026-11-28T16:00:00Z',
+      updatedAt: '2026-11-28T16:00:00Z',
+    });
     db.saveWeeklyReport({
       id: 'report-1',
       createdAt: '2026-11-29T19:00:00Z',
@@ -209,6 +217,7 @@ describe('deleteAllUserData', () => {
     assert.deepEqual(deleted, {
       syncedRuns: 2,
       runCorrections: 1,
+      runNotes: 1,
       weeklyReports: 1,
       assessments: 1,
       coachMemories: 1,
@@ -223,6 +232,7 @@ describe('deleteAllUserData', () => {
     assert.equal(db.listSyncedRuns({ source: 'demo' }).length, 0);
     assert.equal(db.getLiveRunsCache(), null);
     assert.equal(db.listRunCorrections().length, 0);
+    assert.equal(db.listRunNotes().length, 0);
     assert.equal(db.listWeeklyReports(100).length, 0);
     assert.equal(db.listAssessments(100).length, 0);
     assert.equal(db.getScheduledAssessment('strava_api'), null);

@@ -24,6 +24,7 @@ import type {
   RunCorrection,
   RunCorrectionFields,
   RunCorrectionOriginal,
+  RunNote,
   ScheduleConfig,
   ScheduledAssessment,
   SchedulerLogEntry,
@@ -34,6 +35,7 @@ import type {
   WeeklyReviewAnalysis,
 } from '../shared/types.js';
 import { applyRunCorrections, stripRunCorrection } from '../shared/runCorrections.js';
+import { applyRunNotes, stripRunNotes } from '../shared/runNotes.js';
 import {
   getRunLocalDateIso,
   normalizeStrengthAddon,
@@ -187,6 +189,16 @@ db.exec(`
     updated_at TEXT NOT NULL
   );
 
+  CREATE TABLE IF NOT EXISTS run_notes (
+    id TEXT PRIMARY KEY,
+    run_id TEXT NOT NULL,
+    content TEXT NOT NULL,
+    source TEXT NOT NULL,
+    session_id TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+
   CREATE TABLE IF NOT EXISTS synced_runs (
     id TEXT NOT NULL,
     source TEXT NOT NULL,
@@ -200,6 +212,7 @@ db.exec(`
   );
 
   CREATE INDEX IF NOT EXISTS idx_auth_sessions_expires ON auth_sessions (expires_at);
+  CREATE INDEX IF NOT EXISTS idx_run_notes_run_id ON run_notes (run_id, created_at ASC);
   CREATE INDEX IF NOT EXISTS idx_synced_runs_source_start ON synced_runs (source, start_date DESC);
   CREATE INDEX IF NOT EXISTS idx_synced_runs_source_local ON synced_runs (source, local_date DESC);
   CREATE INDEX IF NOT EXISTS idx_assessments_source_created ON assessments (data_source, created_at DESC);
@@ -467,9 +480,9 @@ interface SyncedRunRow {
 }
 
 function mergePersistedRunDetails(existing: StravaRun | null, incoming: StravaRun): StravaRun {
-  const cleanIncoming = stripRunCorrection(incoming);
+  const cleanIncoming = stripRunNotes(stripRunCorrection(incoming));
   if (!existing) return cleanIncoming;
-  const cleanExisting = stripRunCorrection(existing);
+  const cleanExisting = stripRunNotes(stripRunCorrection(existing));
   return {
     ...cleanExisting,
     ...cleanIncoming,
@@ -649,7 +662,7 @@ export function listSyncedRuns(options?: {
   if (options?.applyCorrections === false) {
     return runs;
   }
-  return applyRunCorrections(runs, listRunCorrections());
+  return applyRunNotes(applyRunCorrections(runs, listRunCorrections()), listRunNotes());
 }
 
 export function getSyncedRunById(
@@ -665,7 +678,8 @@ export function getSyncedRunById(
   try {
     const parsed = JSON.parse(row.run_json) as StravaRun;
     if (!shouldApplyCorrections) return parsed;
-    return applyRunCorrections([parsed], listRunCorrections())[0] ?? parsed;
+    const withCorrection = applyRunCorrections([parsed], listRunCorrections())[0] ?? parsed;
+    return applyRunNotes([withCorrection], listRunNotes(parsed.id))[0] ?? withCorrection;
   } catch {
     return null;
   }
@@ -1521,6 +1535,88 @@ export function deleteRunCorrection(runId: string): boolean {
   return res.changes > 0;
 }
 
+// Run Notes (notes attached to specific synced runs from chat or manually)
+interface RunNoteRow {
+  id: string;
+  run_id: string;
+  content: string;
+  source: 'coach_chat' | 'manual';
+  session_id: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+function rowToRunNote(row: RunNoteRow): RunNote {
+  return {
+    id: row.id,
+    runId: row.run_id,
+    content: row.content,
+    source: row.source === 'manual' ? 'manual' : 'coach_chat',
+    ...(row.session_id ? { sessionId: row.session_id } : {}),
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+export function listRunNotes(runId?: string): RunNote[] {
+  const rows = runId
+    ? (db
+        .prepare('SELECT * FROM run_notes WHERE run_id = ? ORDER BY created_at ASC, id ASC')
+        .all(runId) as unknown as RunNoteRow[])
+    : (db
+        .prepare('SELECT * FROM run_notes ORDER BY created_at ASC, id ASC')
+        .all() as unknown as RunNoteRow[]);
+  return rows.map(rowToRunNote);
+}
+
+export function getRunNoteById(id: string): RunNote | null {
+  const row = db
+    .prepare('SELECT * FROM run_notes WHERE id = ?')
+    .get(id) as unknown as RunNoteRow | undefined;
+  return row ? rowToRunNote(row) : null;
+}
+
+export function saveRunNote(note: RunNote): RunNote {
+  const existing = getRunNoteById(note.id);
+  const createdAt = existing?.createdAt ?? note.createdAt;
+  const runId = existing?.runId ?? note.runId;
+  const source = existing?.source ?? note.source;
+  const sessionId = existing?.sessionId ?? note.sessionId ?? null;
+  db.prepare(
+    `INSERT INTO run_notes (id, run_id, content, source, session_id, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT(id) DO UPDATE SET
+       content = excluded.content,
+       updated_at = excluded.updated_at`
+  ).run(
+    note.id,
+    runId,
+    note.content.trim(),
+    source,
+    sessionId,
+    createdAt,
+    note.updatedAt
+  );
+  touchCoachContextUpdatedAt();
+  return (
+    getRunNoteById(note.id) ?? {
+      ...note,
+      runId,
+      source,
+      ...(sessionId ? { sessionId } : {}),
+      createdAt,
+    }
+  );
+}
+
+export function deleteRunNote(id: string): boolean {
+  const res = db.prepare('DELETE FROM run_notes WHERE id = ?').run(id);
+  if (res.changes > 0) {
+    touchCoachContextUpdatedAt();
+  }
+  return res.changes > 0;
+}
+
 // Coach Chat Sessions & Messages
 interface CoachChatSessionRow {
   id: string;
@@ -1622,6 +1718,7 @@ export function updateCoachChatSession(
 }
 
 export function deleteCoachChatSession(id: string): boolean {
+  db.prepare('UPDATE run_notes SET session_id = NULL WHERE session_id = ?').run(id);
   db.prepare('DELETE FROM coach_chat_messages WHERE session_id = ?').run(id);
   const res = db.prepare('DELETE FROM coach_chat_sessions WHERE id = ?').run(id);
   return res.changes > 0;
@@ -1900,6 +1997,7 @@ export function deleteAllUserData(): DeletedDataCounts {
   return withTransaction(() => {
     const syncedRuns = Number(db.prepare('DELETE FROM synced_runs').run().changes) || 0;
     const runCorrections = Number(db.prepare('DELETE FROM run_corrections').run().changes) || 0;
+    const runNotes = Number(db.prepare('DELETE FROM run_notes').run().changes) || 0;
     const weeklyReports = Number(db.prepare('DELETE FROM weekly_reports').run().changes) || 0;
     const assessments = Number(db.prepare('DELETE FROM assessments').run().changes) || 0;
     const coachMemories = Number(db.prepare('DELETE FROM coach_memories').run().changes) || 0;
@@ -1920,6 +2018,7 @@ export function deleteAllUserData(): DeletedDataCounts {
     return {
       syncedRuns,
       runCorrections,
+      runNotes,
       weeklyReports,
       assessments,
       coachMemories,

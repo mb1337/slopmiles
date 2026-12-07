@@ -19,6 +19,7 @@ import {
   runCorrectionOverridesEqual,
   stripRunCorrection,
 } from '../../shared/runCorrections.js';
+import { applyRunNotes, stripRunNotes } from '../../shared/runNotes.js';
 import {
   addDaysIso,
   diffDaysIso,
@@ -39,6 +40,7 @@ import {
   listCoachMemories,
   listRaces,
   listRunCorrections,
+  listRunNotes,
   listSyncedRuns,
   listWeeklyReports,
   reconcileSyncedRunsInWindow,
@@ -202,9 +204,10 @@ export function getLiveRunsWithCorrections(): LiveRunsSyncState | null {
   const cached = getLiveRunsCache();
   if (!cached) return null;
   const corrections = listRunCorrections();
+  const runNotes = listRunNotes();
   return {
     ...cached,
-    runs: applyRunCorrections(cached.runs, corrections),
+    runs: applyRunNotes(applyRunCorrections(cached.runs, corrections), runNotes),
     fromCache: true,
   };
 }
@@ -273,6 +276,7 @@ export async function syncLiveRuns(options?: {
   const lookbackDays = options?.lookbackDaysOverride ?? schedule.lookbackDays ?? 7;
   const maxAgeMs = options?.maxAgeMs ?? FIFTEEN_MINUTES_MS;
   const corrections = listRunCorrections();
+  const runNotes = listRunNotes();
 
   if (!options?.force) {
     const cached = getLiveRunsCache();
@@ -282,7 +286,7 @@ export async function syncLiveRuns(options?: {
       cached.lookbackDays === lookbackDays &&
       Date.now() - new Date(cached.fetchedAt).getTime() < maxAgeMs
     ) {
-      const correctedRuns = applyRunCorrections(cached.runs, corrections);
+      const correctedRuns = applyRunNotes(applyRunCorrections(cached.runs, corrections), runNotes);
       const updatedReports = syncMatchedRunsToReports({
         dataSource: source,
         runs: correctedRuns,
@@ -298,7 +302,9 @@ export async function syncLiveRuns(options?: {
   }
 
   const fetchStartedMs = Date.now();
-  const rawRuns = (await fetchRunsForSource(source, lookbackDays)).map(stripRunCorrection);
+  const rawRuns = (await fetchRunsForSource(source, lookbackDays)).map((r) =>
+    stripRunNotes(stripRunCorrection(r))
+  );
   // 60s safety margin inside the fetched lookback boundary so boundary runs aren't pruned
   const windowStartIso = new Date(
     fetchStartedMs - lookbackDays * 86400_000 + 60_000
@@ -316,7 +322,7 @@ export async function syncLiveRuns(options?: {
     fromCache: false,
   };
   saveLiveRunsCache(freshRaw);
-  const correctedRuns = applyRunCorrections(rawRuns, corrections);
+  const correctedRuns = applyRunNotes(applyRunCorrections(rawRuns, corrections), runNotes);
   const updatedReports = syncMatchedRunsToReports({
     dataSource: source,
     runs: correctedRuns,
@@ -345,10 +351,11 @@ export async function backfillRunHistory(options?: {
   const schedule = getScheduleConfig();
   const days = Math.max(7, Math.min(365, Math.round(options?.days ?? 90)));
   const fetchStartedMs = Date.now();
-  const rawRuns =
+  const rawRuns = (
     source === 'strava_api'
-      ? (await fetchStravaRunsViaApi(days, 10)).map(stripRunCorrection)
-      : getDemoRuns(days).map(stripRunCorrection);
+      ? await fetchStravaRunsViaApi(days, 10)
+      : getDemoRuns(days)
+  ).map((r) => stripRunNotes(stripRunCorrection(r)));
 
   const windowStartIso = new Date(fetchStartedMs - days * 86400_000 + 60_000).toISOString();
   const { deletedIds } = reconcileSyncedRunsInWindow(rawRuns, {
@@ -691,7 +698,9 @@ export async function amendWeeklyReviewReport(options: {
     const fetchLookbackDays = extendWindowToToday
       ? Math.max(standardLookbackDays, daysSinceInitialEnd + 2)
       : Math.min(35, Math.max(standardLookbackDays, daysSinceWeekStart + 1));
-    const rawRecentRuns = (await fetchRuns(dataSource, fetchLookbackDays)).map(stripRunCorrection);
+    const rawRecentRuns = (await fetchRuns(dataSource, fetchLookbackDays)).map((r) =>
+      stripRunNotes(stripRunCorrection(r))
+    );
     updateLiveRunsCacheFromFetch(
       dataSource,
       rawRecentRuns,
@@ -702,6 +711,7 @@ export async function amendWeeklyReviewReport(options: {
     );
 
     const runCorrections = listRunCorrections();
+    const runNotes = listRunNotes();
     const races = listRaces();
     const memories = listCoachMemories();
     const { mergedRuns, addedRuns, updatedRuns } = mergeInitialRunsWithRecent({
@@ -791,6 +801,7 @@ export async function amendWeeklyReviewReport(options: {
         assessments: listAssessments(8, dataSource),
         memories,
         runCorrections,
+        runNotes,
         now,
         amendment,
       }
@@ -923,7 +934,9 @@ export async function runAssessmentJob(options?: {
   const windowStartDate = addDaysIso(windowEndDate, -(lookbackDays - 1));
 
   try {
-    const rawRuns = (await fetchRuns(dataSource, lookbackDays)).map(stripRunCorrection);
+    const rawRuns = (await fetchRuns(dataSource, lookbackDays)).map((r) =>
+      stripRunNotes(stripRunCorrection(r))
+    );
     updateLiveRunsCacheFromFetch(
       dataSource,
       rawRuns,
@@ -934,13 +947,14 @@ export async function runAssessmentJob(options?: {
     );
 
     const runCorrections = listRunCorrections();
+    const runNotes = listRunNotes();
     const persistedInWindow = listSyncedRuns({
       source: dataSource,
       startDate: windowStartDate,
       endDate: windowEndDate,
       applyCorrections: true,
     });
-    const fetchedCorrected = applyRunCorrections(rawRuns, runCorrections);
+    const fetchedCorrected = applyRunNotes(applyRunCorrections(rawRuns, runCorrections), runNotes);
     const runs = mergeRunsById(persistedInWindow, fetchedCorrected);
 
     const races = listRaces();
@@ -957,6 +971,7 @@ export async function runAssessmentJob(options?: {
         races,
         memories,
         runCorrections,
+        runNotes,
         lookbackDays,
         windowStartDate,
         windowEndDate,
@@ -1078,7 +1093,9 @@ export async function runWeeklyReviewJob(options?: {
     const lookbackDays =
       options?.lookbackDaysOverride ?? (isInitialReview ? assessmentLookbackDays : standardLookbackDays);
 
-    const rawRuns = (await fetchRuns(dataSource, lookbackDays)).map(stripRunCorrection);
+    const rawRuns = (await fetchRuns(dataSource, lookbackDays)).map((r) =>
+      stripRunNotes(stripRunCorrection(r))
+    );
     updateLiveRunsCacheFromFetch(
       dataSource,
       rawRuns,
@@ -1089,7 +1106,8 @@ export async function runWeeklyReviewJob(options?: {
     );
 
     const runCorrections = listRunCorrections();
-    const fetchedCorrected = applyRunCorrections(rawRuns, runCorrections);
+    const runNotes = listRunNotes();
+    const fetchedCorrected = applyRunNotes(applyRunCorrections(rawRuns, runCorrections), runNotes);
     const races = listRaces();
     const memories = listCoachMemories();
 
@@ -1118,6 +1136,7 @@ export async function runWeeklyReviewJob(options?: {
           windowEndDate,
           memories,
           runCorrections,
+          runNotes,
           now,
         });
 
@@ -1243,6 +1262,7 @@ export async function runWeeklyReviewJob(options?: {
         isPartialFirstWeek: false,
         memories,
         runCorrections,
+        runNotes,
         now,
       });
 

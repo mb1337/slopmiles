@@ -10,6 +10,7 @@ import {
   History,
   RefreshCw,
   Sparkles,
+  StickyNote,
 } from 'lucide-react';
 import type {
   AppSettings,
@@ -62,6 +63,7 @@ interface TrainingViewProps {
   isBackfillingRuns: boolean;
   isGenerating: boolean;
   focusReviewSignal?: number;
+  focusDateSignal?: { date: string; seq: number } | null;
   onBackfillRuns: (days?: number) => Promise<void>;
   onOpenRaces: () => void;
   onOpenAssessment: (assessmentId: string) => void;
@@ -70,6 +72,7 @@ interface TrainingViewProps {
   onToggleWorkout: (reportId: string, workoutId: string, completed: boolean) => void;
   onToggleStrength: (reportId: string, workoutId: string, strengthCompleted: boolean) => void;
   onRevertRunCorrection?: (runId: string) => Promise<void>;
+  onDeleteRunNote?: (noteId: string) => Promise<void>;
 }
 
 function getDayPrimaryTitle(day: TrainingDay): string {
@@ -90,6 +93,7 @@ export function TrainingView({
   isBackfillingRuns,
   isGenerating,
   focusReviewSignal = 0,
+  focusDateSignal = null,
   onBackfillRuns,
   onOpenRaces,
   onOpenAssessment,
@@ -98,6 +102,7 @@ export function TrainingView({
   onToggleWorkout,
   onToggleStrength,
   onRevertRunCorrection,
+  onDeleteRunNote,
 }: TrainingViewProps) {
   const [selectedWeekId, setSelectedWeekId] = useState<string | null>(null);
   const [selectedDate, setSelectedDate] = useState<string | null>(null);
@@ -105,6 +110,7 @@ export function TrainingView({
   const [copiedMarkdown, setCopiedMarkdown] = useState<'idle' | 'copied' | 'failed'>('idle');
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastHandledFocusSignalRef = useRef(0);
+  const lastHandledFocusDateSeqRef = useRef(0);
 
   useEffect(() => {
     return () => {
@@ -213,6 +219,26 @@ export function TrainingView({
     }, 100);
     return () => window.clearTimeout(timer);
   }, [focusReviewSignal, weeks]);
+
+  // When triggered externally (e.g. from Chat run note link), jump ONCE per signal to that date
+  useEffect(() => {
+    if (!focusDateSignal || focusDateSignal.seq === lastHandledFocusDateSeqRef.current) return;
+    if (weeks.length === 0) return;
+    lastHandledFocusDateSeqRef.current = focusDateSignal.seq;
+    const targetDate = focusDateSignal.date.slice(0, 10);
+    const targetWeek = weeks.find((w) => targetDate >= w.startDate && targetDate <= w.endDate);
+    if (targetWeek) {
+      setSelectedWeekId(targetWeek.id);
+      setSelectedDate(targetDate);
+      setExpandedAccordionDate(targetDate);
+    }
+    const timer = window.setTimeout(() => {
+      document
+        .getElementById('week-schedule-section')
+        ?.scrollIntoView({ behavior: getScrollBehavior(), block: 'start' });
+    }, 100);
+    return () => window.clearTimeout(timer);
+  }, [focusDateSignal, weeks]);
 
   const selectWeek = useCallback(
     (weekId: string, preferredDate?: string) => {
@@ -776,6 +802,12 @@ export function TrainingView({
                           Race
                         </span>
                       )}
+                      {day.runs.some((r) => (r.notes?.length ?? 0) > 0) && (
+                        <span className="inline-flex items-center gap-0.5 rounded-full bg-sky-100 px-1.5 py-0.5 text-[10px] font-bold text-sky-900 dark:bg-sky-500/20 dark:text-sky-300">
+                          <StickyNote className="h-2.5 w-2.5" />
+                          Note
+                        </span>
+                      )}
                     </div>
 
                     <div
@@ -843,6 +875,7 @@ export function TrainingView({
                       onToggleWorkout={onToggleWorkout}
                       onToggleStrength={onToggleStrength}
                       onRevertRunCorrection={onRevertRunCorrection}
+                      onDeleteRunNote={onDeleteRunNote}
                     />
                   </div>
                 )}
@@ -939,6 +972,14 @@ export function TrainingView({
                             className="flex h-4 w-4 items-center justify-center rounded-full bg-fuchsia-100 text-fuchsia-700 dark:bg-fuchsia-500/20 dark:text-fuchsia-300"
                           >
                             <Flag className="h-2.5 w-2.5" />
+                          </span>
+                        )}
+                        {day.runs.some((r) => (r.notes?.length ?? 0) > 0) && (
+                          <span
+                            title="Run has attached note"
+                            className="flex h-4 w-4 items-center justify-center rounded-full bg-sky-100 text-sky-700 dark:bg-sky-500/20 dark:text-sky-300"
+                          >
+                            <StickyNote className="h-2.5 w-2.5" />
                           </span>
                         )}
                         {w && hasSeparateStrengthAddon(w) && (
@@ -1053,6 +1094,7 @@ export function TrainingView({
               onToggleWorkout={onToggleWorkout}
               onToggleStrength={onToggleStrength}
               onRevertRunCorrection={onRevertRunCorrection}
+              onDeleteRunNote={onDeleteRunNote}
             />
           )}
         </div>

@@ -10,6 +10,7 @@ import type {
   CoachMemoryCategory,
   DataSourceMode,
   RaceEvent,
+  RunNote,
   ThemeColorId,
   ThemeMode,
   WeeklyReportRecord,
@@ -26,6 +27,7 @@ import {
   deleteCoachMemory,
   deleteRace,
   deleteRunCorrection,
+  deleteRunNote,
   deleteWeeklyReport,
   getAgyCliPath,
   getAppSettings,
@@ -34,6 +36,7 @@ import {
   getCoachMemoryById,
   getDataSource,
   getRaceById,
+  getRunNoteById,
   getScheduledAssessment,
   getWeeklyReportById,
   listAssessments,
@@ -43,6 +46,7 @@ import {
   listCoachMemories,
   listRaces,
   listRunCorrections,
+  listRunNotes,
   listSyncedRuns,
   listWeeklyReports,
   purgeExpiredAuthRecords,
@@ -56,6 +60,7 @@ import {
   saveDataSource,
   saveLiveRunsCache,
   saveRace,
+  saveRunNote,
   saveScheduleConfig,
   saveSecrets,
   saveStravaTokens,
@@ -605,6 +610,88 @@ app.delete('/api/run-corrections/:runId', (req, res) => {
     runs: persistedRuns,
     ...(updatedReports.length > 0 ? { updatedReports } : {}),
     ...(autoAmend.triggered ? { autoAmendmentStarted: true } : {}),
+  });
+});
+
+// Run Notes (notes attached to specific synced runs)
+app.get('/api/run-notes', (req, res) => {
+  const runId =
+    typeof req.query.runId === 'string' && req.query.runId.trim()
+      ? req.query.runId.trim()
+      : undefined;
+  res.json({ notes: listRunNotes(runId) });
+});
+
+app.post('/api/runs/:runId/notes', (req, res) => {
+  const runId = String(req.params.runId || '').trim();
+  const content = typeof req.body?.content === 'string' ? req.body.content.trim() : '';
+  if (!runId) {
+    res.status(400).json({ error: 'Run ID is required.' });
+    return;
+  }
+  if (!content) {
+    res.status(400).json({ error: 'Note content is required.' });
+    return;
+  }
+  const nowIso = new Date().toISOString();
+  const note: RunNote = saveRunNote({
+    id: crypto.randomUUID(),
+    runId,
+    content,
+    source: 'manual',
+    createdAt: nowIso,
+    updatedAt: nowIso,
+  });
+  const liveSync = getLiveRunsWithCorrections();
+  const persistedRuns = listSyncedRuns({ applyCorrections: true });
+  res.status(201).json({
+    note,
+    notes: listRunNotes(runId),
+    liveSync,
+    runs: persistedRuns,
+  });
+});
+
+app.put('/api/run-notes/:id', (req, res) => {
+  const existing = getRunNoteById(req.params.id);
+  if (!existing) {
+    res.status(404).json({ error: 'Run note not found' });
+    return;
+  }
+  const content = typeof req.body?.content === 'string' ? req.body.content.trim() : '';
+  if (!content) {
+    res.status(400).json({ error: 'Note content is required.' });
+    return;
+  }
+  const updated = saveRunNote({
+    ...existing,
+    content,
+    updatedAt: new Date().toISOString(),
+  });
+  const liveSync = getLiveRunsWithCorrections();
+  const persistedRuns = listSyncedRuns({ applyCorrections: true });
+  res.json({
+    note: updated,
+    notes: listRunNotes(updated.runId),
+    liveSync,
+    runs: persistedRuns,
+  });
+});
+
+app.delete('/api/run-notes/:id', (req, res) => {
+  const existing = getRunNoteById(req.params.id);
+  if (!existing) {
+    res.status(404).json({ error: 'Run note not found' });
+    return;
+  }
+  deleteRunNote(existing.id);
+  const liveSync = getLiveRunsWithCorrections();
+  const persistedRuns = listSyncedRuns({ applyCorrections: true });
+  res.json({
+    ok: true,
+    notes: listRunNotes(existing.runId),
+    liveSync,
+    runs: persistedRuns,
   });
 });
 

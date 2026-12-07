@@ -71,6 +71,16 @@ export interface StravaRunCorrectionInfo {
   original: RunCorrectionOriginal;
 }
 
+export interface RunNote {
+  id: string;
+  runId: string;
+  content: string;
+  source: 'coach_chat' | 'manual';
+  sessionId?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface StravaRun {
   id: string;
   name: string;
@@ -93,6 +103,7 @@ export interface StravaRun {
   splits?: RunSplit[];
   source: DataSourceMode;
   correction?: StravaRunCorrectionInfo;
+  notes?: RunNote[];
 }
 
 export type WorkoutCompletionSource = 'manual' | 'synced_run';
@@ -395,6 +406,23 @@ export interface ProposedNoteRemoval {
   category: CoachMemoryCategory;
 }
 
+export interface RunNoteActionSummary {
+  id: string;
+  runId: string;
+  runName: string;
+  runDate: string; // YYYY-MM-DD (local date of the run)
+  content: string;
+  previousContent?: string;
+}
+
+export interface ProposedRunNoteRemoval {
+  id: string;
+  runId: string;
+  runName: string;
+  runDate: string; // YYYY-MM-DD (local date of the run)
+  content: string;
+}
+
 export interface ProposedRunCorrection {
   runId: string;
   runName: string;
@@ -450,6 +478,7 @@ export interface CoachChatProposal {
   racesUpdated?: RaceUpdateSummary[];
   racesRemoved?: ProposedRaceRemoval[];
   notesRemoved?: ProposedNoteRemoval[];
+  runNotesRemoved?: ProposedRunNoteRemoval[];
   runCorrections?: ProposedRunCorrection[];
   runCorrectionsRemoved?: ProposedRunCorrectionRemoval[];
   reviewAmendment?: ProposedReviewAmendment;
@@ -477,6 +506,9 @@ export interface CoachChatActions {
   memoriesAdded?: CoachMemory[];
   memoriesUpdated?: CoachMemory[];
   memoriesRemoved?: Array<{ id: string; content: string }>;
+  runNotesAdded?: RunNoteActionSummary[];
+  runNotesUpdated?: RunNoteActionSummary[];
+  runNotesRemoved?: ProposedRunNoteRemoval[];
   racesAdded?: RaceEvent[];
   racesUpdated?: RaceUpdateSummary[];
   racesRemoved?: ProposedRaceRemoval[];
@@ -512,6 +544,7 @@ export interface CoachChatMessage {
 export interface DeletedDataCounts {
   syncedRuns: number;
   runCorrections: number;
+  runNotes: number;
   weeklyReports: number;
   assessments: number;
   coachMemories: number;

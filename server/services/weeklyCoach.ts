@@ -8,6 +8,7 @@ import type {
   PlannedWorkout,
   RaceEvent,
   RunCorrection,
+  RunNote,
   ScheduleConfig,
   ScheduledAssessment,
   StravaRun,
@@ -586,6 +587,7 @@ export async function generateWeeklyCoachingReview(
     windowEndDate?: string;
     memories?: CoachMemory[];
     runCorrections?: RunCorrection[];
+    runNotes?: RunNote[];
     now?: Date;
     amendment?: ReviewAmendmentContext;
   }
@@ -621,6 +623,7 @@ export async function generateWeeklyCoachingReview(
 
   const memories = options?.memories ?? [];
   const runCorrections = options?.runCorrections ?? [];
+  const runNotes = options?.runNotes ?? [];
   const assessments = options?.assessments ?? [];
   const previousPlanWorkouts = options?.previousPlanWorkouts ?? [];
   const hasPlannedPreviousWeek =
@@ -663,6 +666,7 @@ export async function generateWeeklyCoachingReview(
     races,
     memories,
     runCorrections,
+    runNotes,
     planDates,
     isPartialFirstWeek,
     previousPlanWorkouts,
@@ -758,6 +762,7 @@ export async function generateMultiWeekAssessment(params: {
   races: RaceEvent[];
   memories: CoachMemory[];
   runCorrections: RunCorrection[];
+  runNotes?: RunNote[];
   lookbackDays: number;
   windowStartDate: string;
   windowEndDate: string;
@@ -776,6 +781,7 @@ export async function generateMultiWeekAssessment(params: {
     races,
     memories,
     runCorrections,
+    runNotes = [],
     lookbackDays,
     windowStartDate,
     windowEndDate,
@@ -826,6 +832,7 @@ export async function generateMultiWeekAssessment(params: {
     races,
     memories,
     runCorrections,
+    runNotes,
   });
 
   try {

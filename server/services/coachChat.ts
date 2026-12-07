@@ -18,11 +18,14 @@ import type {
   ProposedReviewAmendment,
   ProposedRunCorrection,
   ProposedRunCorrectionRemoval,
+  ProposedRunNoteRemoval,
   ProposedScheduledAssessmentChange,
   ProposedWorkoutChange,
   RaceEvent,
   RaceUpdateSummary,
   RunCorrection,
+  RunNote,
+  RunNoteActionSummary,
   ScheduleConfig,
   ScheduledAssessment,
   StravaRun,
@@ -39,6 +42,7 @@ import {
 } from '../../shared/runCorrections.js';
 import { addDaysIso, getPlanTargetMinutes } from '../../shared/trainingWeeks.js';
 import {
+  getRunLocalDateIso,
   hasSeparateStrengthAddon,
   isRunWorkoutType,
   normalizeStrengthAddon,
@@ -50,6 +54,7 @@ import {
   deleteCoachMemory,
   deleteRace,
   deleteRunCorrection,
+  deleteRunNote,
   getAthleteProfile,
   getCoachChatMessageById,
   getCoachChatSessionById,
@@ -57,6 +62,7 @@ import {
   getLiveRunsCache,
   getRaceById,
   getRunCorrectionByRunId,
+  getRunNoteById,
   getScheduleConfig,
   getScheduledAssessment,
   getWeeklyReportById,
@@ -66,11 +72,13 @@ import {
   listCoachMemories,
   listRaces,
   listRunCorrections,
+  listRunNotes,
   listSyncedRuns,
   listWeeklyReports,
   saveCoachMemory,
   saveRace,
   saveRunCorrection,
+  saveRunNote,
   saveScheduledAssessment,
   saveWeeklyReport,
   updateCoachChatMessageActions,
@@ -131,6 +139,13 @@ function formatChatMessageLine(m: CoachChatMessage, athleteName: string): string
       if (p.notesRemoved?.length) {
         pItems.push(p.notesRemoved.map((n) => `-note "${n.content.slice(0, 60)}"`).join('; '));
       }
+      if (p.runNotesRemoved?.length) {
+        pItems.push(
+          p.runNotesRemoved
+            .map((n) => `-run note on ${n.runName} "${n.content.slice(0, 60)}"`)
+            .join('; ')
+        );
+      }
       if (p.runCorrections?.length) {
         pItems.push(
           p.runCorrections.map((c) => `~run ${c.runName}: ${c.changeSummary}`).join('; ')
@@ -174,6 +189,16 @@ function formatChatMessageLine(m: CoachChatMessage, athleteName: string): string
         `[Saved note: ${m.actions.memoriesAdded.map((mem) => mem.content).join('; ')}]`
       );
     }
+    if (m.actions.runNotesAdded?.length) {
+      tags.push(
+        `[Attached run note: ${m.actions.runNotesAdded.map((n) => `${n.runName} (${n.runDate}): ${n.content}`).join('; ')}]`
+      );
+    }
+    if (m.actions.runNotesUpdated?.length) {
+      tags.push(
+        `[Updated run note: ${m.actions.runNotesUpdated.map((n) => `${n.runName} (${n.runDate}): ${n.content}`).join('; ')}]`
+      );
+    }
   }
   return `${speaker} (${m.createdAt.slice(0, 16)}): ${m.content}${tags.length ? ` ${tags.join(' ')}` : ''}`;
 }
@@ -200,6 +225,7 @@ function buildCoachChatPrompt(params: {
   memoriesCount: number;
   runsCount: number;
   runCorrectionsCount: number;
+  runNotesCount: number;
   history: CoachChatMessage[];
   userMessage: string;
   userMessageInFile?: boolean;
@@ -214,6 +240,7 @@ function buildCoachChatPrompt(params: {
     memoriesCount,
     runsCount,
     runCorrectionsCount,
+    runNotesCount,
     history,
     userMessage,
     userMessageInFile,
@@ -290,10 +317,19 @@ function buildCoachChatPrompt(params: {
     ? `Next scheduled assessment: ${scheduledAssessment.scheduledDate} (${Math.max(1, Math.round(scheduledAssessment.lookbackDays / 7))}w window — "${scheduledAssessment.reason}")`
     : 'Next scheduled assessment: none set yet';
 
+  const runMetaParts: string[] = [];
+  if (runCorrectionsCount > 0) {
+    runMetaParts.push(`${runCorrectionsCount} corrected in \`run_corrections.json\``);
+  }
+  if (runNotesCount > 0) {
+    runMetaParts.push(`${runNotesCount} attached ${runNotesCount === 1 ? 'note' : 'notes'} in \`run_notes.json\``);
+  }
+  const runMetaSuffix = runMetaParts.length > 0 ? ` (${runMetaParts.join('; ')})` : '';
+
   const sections: string[] = [
     `You are the athlete's running coach in SlopMiles. Today is ${todayIso}. Read \`INSTRUCTIONS.md\` in this workspace before using tools or editing files.`,
     `## Athlete Config\n${profileLines.join('\n')}`,
-    `## Current Snapshot\n- ${nextRaceLine}\n- ${nextAssessmentLine}\n- Field Notes in \`notes.json\`: ${memoriesCount}\n- Runs available via \`node tools/runs.mjs\`: ${runsCount}${runCorrectionsCount > 0 ? ` (${runCorrectionsCount} corrected in \`run_corrections.json\`)` : ''}\n\n${planSnapshot}`,
+    `## Current Snapshot\n- ${nextRaceLine}\n- ${nextAssessmentLine}\n- Field Notes in \`notes.json\`: ${memoriesCount}\n- Runs available via \`node tools/runs.mjs\`: ${runsCount}${runMetaSuffix}\n\n${planSnapshot}`,
   ];
 
   if (recentLines.length > 0) {
@@ -315,7 +351,8 @@ function buildCoachChatPrompt(params: {
   sections.push(
     `## Action Rules
 - Use \`node tools/runs.mjs\`, \`node tools/reports.mjs\`, or \`node tools/assessments.mjs\`, or read \`notes.json\`, \`races.json\`, \`context/history.md\`, \`plan/review.md\`, \`plan/workouts/<date>.md\`, only when needed to answer accurately.
-- Edit \`notes.json\` for durable Field Notes (additions/updates are saved automatically; removals are staged for approval — always preserve existing \`id\` fields).
+- Edit \`notes.json\` for durable athlete-wide Field Notes (additions/updates are saved automatically; removals are staged for approval — always preserve existing \`id\` fields).
+- Edit \`run_notes.json\` to attach or update a note on a specific logged run (e.g., how it felt, terrain/weather, shoes, fueling, or a coach debrief takeaway for that run — additions/updates are saved automatically; removals are staged for approval). Look up the exact \`runId\` via \`node tools/runs.mjs\` first and keep existing entries and their \`id\`s.
 - Edit \`plan/schedule.json\`, \`plan/workouts/<date>.md\`, or \`races.json\` only when proposing plan or race changes (staged for the athlete to Apply or Discard). Never edit \`readOnly: true\` days. Always keep existing races and their \`id\`s in \`races.json\`.
 - Edit \`run_corrections.json\` ONLY when the athlete explicitly asks to correct a synced workout (e.g., forgot to start watch, inaccurate treadmill distance, bad HR reading) or revert a correction (staged for Apply or Discard; original synced data is always preserved). Look up the exact \`runId\` via \`node tools/runs.mjs\` first and keep all existing entries unless updating/reverting one.${
       report
@@ -342,6 +379,7 @@ function buildFallbackCoachReply(params: {
   memories: CoachMemory[];
   runs: StravaRun[];
   runCorrections: RunCorrection[];
+  runNotes: RunNote[];
 }): { reply: string; changes: ChatWorkspaceChanges } {
   const lower = params.userMessage.toLowerCase();
   const units = params.athlete.units;
@@ -353,6 +391,9 @@ function buildFallbackCoachReply(params: {
     notesAdded: [],
     notesUpdated: [],
     notesRemoved: [],
+    runNotesAdded: [],
+    runNotesUpdated: [],
+    runNotesRemoved: [],
     runCorrections: [],
     runCorrectionsRemoved: [],
   };
@@ -466,6 +507,45 @@ function buildFallbackCoachReply(params: {
           units,
           existingCorr?.overrides
         ),
+      });
+    }
+  }
+
+  const mentionsRunNote =
+    changes.runCorrections.length === 0 &&
+    /\b(?:attach|add|save|leave|put|log)\b.*\bnote\b.*\b(?:to|on|for)\b.*\b(?:run|workout|jog|session)\b|\bnote\s+(?:on|for|to)\s+(?:my|the|that|today'?s?|yesterday'?s?)\s+(?:run|workout|jog|session)\b/.test(
+      lower
+    );
+  if (mentionsRunNote && params.runs.length > 0) {
+    const explicitRunDate = params.userMessage.match(/\b(\d{4}-\d{2}-\d{2})\b/)?.[1];
+    const targetRun =
+      (explicitRunDate
+        ? params.runs.find(
+            (r) =>
+              (getRunLocalDateIso(r.startDate, params.schedule.timezone, r.startDateLocal) ||
+                r.startDate.slice(0, 10)) === explicitRunDate
+          )
+        : undefined) ??
+      params.runs.find((r) => lower.includes(r.name.toLowerCase())) ??
+      params.runs[0];
+    const targetDate =
+      getRunLocalDateIso(targetRun.startDate, params.schedule.timezone, targetRun.startDateLocal) ||
+      targetRun.startDate.slice(0, 10);
+    const extracted =
+      params.userMessage
+        .match(/(?:that|saying|content|:)\s*(.+)$/i)?.[1]
+        ?.trim()
+        .replace(/^["'“”]+|["'“”]+$/g, '') || params.userMessage.trim();
+    const content = extracted.slice(0, 280);
+    const alreadyExists = params.runNotes.some(
+      (n) => n.runId === targetRun.id && n.content.trim().toLowerCase() === content.toLowerCase()
+    );
+    if (content && !alreadyExists) {
+      changes.runNotesAdded.push({
+        runId: targetRun.id,
+        runName: targetRun.name,
+        runDate: targetDate,
+        content,
       });
     }
   }
@@ -596,6 +676,7 @@ function buildFallbackCoachReply(params: {
     changes.racesAdded.length === 0 &&
     changes.racesUpdated.length === 0 &&
     changes.runCorrections.length === 0 &&
+    changes.runNotesAdded.length === 0 &&
     (mentionsRemember || /\b(calf|achilles|knee|shin|hamstring|injury|pain|travel)\b/.test(lower))
   ) {
     const category: CoachMemoryCategory = /\b(calf|achilles|knee|shin|hamstring|injury|pain|tight|sore)\b/.test(
@@ -656,6 +737,12 @@ function buildFallbackCoachReply(params: {
   if (changes.scheduledAssessment) {
     parts.push(
       `Preview coach response: I staged scheduling your next assessment for ${changes.scheduledAssessment.scheduledDate} — click Apply below to update the schedule.`
+    );
+  }
+  if (changes.runNotesAdded.length > 0) {
+    const attached = changes.runNotesAdded[0];
+    parts.push(
+      `Preview coach response: I attached a note to "${attached.runName}" (${attached.runDate}).`
     );
   }
   if (parts.length === 0) {
@@ -721,6 +808,69 @@ function applyAutoNotes(changes: ChatWorkspaceChanges): {
   return { memoriesAdded, memoriesUpdated };
 }
 
+function applyAutoRunNotes(
+  changes: ChatWorkspaceChanges,
+  sessionId: string
+): {
+  runNotesAdded: RunNoteActionSummary[];
+  runNotesUpdated: RunNoteActionSummary[];
+} {
+  const runNotesUpdated: RunNoteActionSummary[] = [];
+  const nowIso = new Date().toISOString();
+  for (const item of changes.runNotesUpdated) {
+    const existing = getRunNoteById(item.id);
+    if (!existing) continue;
+    const content = item.content.trim();
+    if (!content) continue;
+    const saved = saveRunNote({
+      ...existing,
+      content,
+      updatedAt: nowIso,
+    });
+    runNotesUpdated.push({
+      id: saved.id,
+      runId: saved.runId,
+      runName: item.runName,
+      runDate: item.runDate,
+      content: saved.content,
+      previousContent: item.previousContent,
+    });
+  }
+
+  const runNotesAdded: RunNoteActionSummary[] = [];
+  const currentAfter = listRunNotes();
+  const existingKeys = new Set(
+    currentAfter.map((n) => `${n.runId}|${n.content.trim().toLowerCase()}`)
+  );
+
+  for (const item of changes.runNotesAdded) {
+    const content = item.content.trim();
+    if (!content || !item.runId.trim()) continue;
+    const key = `${item.runId}|${content.toLowerCase()}`;
+    if (existingKeys.has(key)) continue;
+    existingKeys.add(key);
+
+    const saved = saveRunNote({
+      id: crypto.randomUUID(),
+      runId: item.runId,
+      content,
+      source: 'coach_chat',
+      sessionId,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    });
+    runNotesAdded.push({
+      id: saved.id,
+      runId: saved.runId,
+      runName: item.runName,
+      runDate: item.runDate,
+      content: saved.content,
+    });
+  }
+
+  return { runNotesAdded, runNotesUpdated };
+}
+
 export interface CoachChatTurnResult {
   session: CoachChatSession;
   sessions: CoachChatSession[];
@@ -729,6 +879,7 @@ export interface CoachChatTurnResult {
   updatedReport: WeeklyReportRecord | null;
   memories: CoachMemory[];
   races: RaceEvent[];
+  liveSync?: LiveRunsSyncState | null;
 }
 
 export async function runCoachChatTurn(options: {
@@ -751,6 +902,7 @@ export async function runCoachChatTurn(options: {
   const races = listRaces();
   const existingMemories = listCoachMemories();
   const runCorrections = listRunCorrections();
+  const existingRunNotes = listRunNotes();
   let cachedLive = getLiveRunsCache();
   if (!cachedLive) {
     cachedLive = await syncLiveRuns({ force: false }).catch(() => null);
@@ -814,6 +966,7 @@ export async function runCoachChatTurn(options: {
         memories: existingMemories,
         runs: liveRuns,
         runCorrections,
+        runNotes: existingRunNotes,
       });
       replyText = fallback.reply;
       changes = fallback.changes;
@@ -825,6 +978,7 @@ export async function runCoachChatTurn(options: {
   } else {
     const workspace = createChatWorkspace({
       todayIso,
+      timezone: schedule.timezone,
       athlete,
       activeReport,
       allReports,
@@ -836,6 +990,7 @@ export async function runCoachChatTurn(options: {
       races,
       memories: existingMemories,
       runCorrections,
+      runNotes: existingRunNotes,
       historyMarkdown: formatHistoryMarkdown(history, athlete.name),
     });
 
@@ -860,6 +1015,7 @@ export async function runCoachChatTurn(options: {
         memoriesCount: existingMemories.length,
         runsCount: totalContextRuns,
         runCorrectionsCount: runCorrections.length,
+        runNotesCount: existingRunNotes.length,
         history,
         userMessage: trimmedMessage,
         userMessageInFile,
@@ -886,6 +1042,7 @@ export async function runCoachChatTurn(options: {
             memories: existingMemories,
             runs: liveRuns,
             runCorrections,
+            runNotes: existingRunNotes,
           });
           replyText = fallback.reply;
           changes = fallback.changes;
@@ -905,8 +1062,16 @@ export async function runCoachChatTurn(options: {
     }
   }
 
-  // Auto-apply non-destructive Field Notes additions & updates; removals are staged below
+  if (!session) {
+    session = createCoachChatSession(deriveSessionTitle(trimmedMessage));
+  } else if (history.length === 0 && session.title === 'New Chat') {
+    session =
+      updateCoachChatSession(session.id, { title: deriveSessionTitle(trimmedMessage) }) ?? session;
+  }
+
+  // Auto-apply non-destructive Field Notes & Run Notes additions/updates; removals are staged below
   const { memoriesAdded, memoriesUpdated } = applyAutoNotes(changes);
+  const { runNotesAdded, runNotesUpdated } = applyAutoRunNotes(changes, session.id);
 
   // Stage plan edits, race edits, run corrections, and note removals as a pending proposal for user approval
   const hasProposal =
@@ -915,6 +1080,7 @@ export async function runCoachChatTurn(options: {
     changes.racesUpdated.length > 0 ||
     changes.racesRemoved.length > 0 ||
     changes.notesRemoved.length > 0 ||
+    changes.runNotesRemoved.length > 0 ||
     changes.runCorrections.length > 0 ||
     changes.runCorrectionsRemoved.length > 0 ||
     Boolean(changes.reviewAmendment) ||
@@ -929,6 +1095,7 @@ export async function runCoachChatTurn(options: {
         racesUpdated: changes.racesUpdated.length > 0 ? changes.racesUpdated : undefined,
         racesRemoved: changes.racesRemoved.length > 0 ? changes.racesRemoved : undefined,
         notesRemoved: changes.notesRemoved.length > 0 ? changes.notesRemoved : undefined,
+        runNotesRemoved: changes.runNotesRemoved.length > 0 ? changes.runNotesRemoved : undefined,
         runCorrections: changes.runCorrections.length > 0 ? changes.runCorrections : undefined,
         runCorrectionsRemoved:
           changes.runCorrectionsRemoved.length > 0 ? changes.runCorrectionsRemoved : undefined,
@@ -938,20 +1105,19 @@ export async function runCoachChatTurn(options: {
     : undefined;
 
   const actions: CoachChatActions | undefined =
-    proposal || memoriesAdded.length > 0 || memoriesUpdated.length > 0
+    proposal ||
+    memoriesAdded.length > 0 ||
+    memoriesUpdated.length > 0 ||
+    runNotesAdded.length > 0 ||
+    runNotesUpdated.length > 0
       ? {
           memoriesAdded: memoriesAdded.length > 0 ? memoriesAdded : undefined,
           memoriesUpdated: memoriesUpdated.length > 0 ? memoriesUpdated : undefined,
+          runNotesAdded: runNotesAdded.length > 0 ? runNotesAdded : undefined,
+          runNotesUpdated: runNotesUpdated.length > 0 ? runNotesUpdated : undefined,
           proposal,
         }
       : undefined;
-
-  if (!session) {
-    session = createCoachChatSession(deriveSessionTitle(trimmedMessage));
-  } else if (history.length === 0 && session.title === 'New Chat') {
-    session =
-      updateCoachChatSession(session.id, { title: deriveSessionTitle(trimmedMessage) }) ?? session;
-  }
 
   const userMessage: CoachChatMessage = appendCoachChatMessage({
     id: crypto.randomUUID(),
@@ -979,6 +1145,7 @@ export async function runCoachChatTurn(options: {
   });
 
   const updatedSession = getCoachChatSessionById(session.id) ?? session;
+  const runNotesChanged = runNotesAdded.length > 0 || runNotesUpdated.length > 0;
 
   return {
     session: updatedSession,
@@ -988,6 +1155,7 @@ export async function runCoachChatTurn(options: {
     updatedReport: null, // plan changes are staged until user clicks Apply
     memories: listCoachMemories(),
     races: listRaces(),
+    ...(runNotesChanged ? { liveSync: getLiveRunsWithCorrections() } : {}),
   };
 }
 
@@ -1138,6 +1306,20 @@ export async function applyCoachChatProposal(
     }
   }
 
+  if (proposal.runNotesRemoved?.length) {
+    for (const rem of proposal.runNotesRemoved) {
+      const existing = getRunNoteById(rem.id);
+      if (!existing) {
+        throw new Error(`Cannot apply: the run note on "${rem.runName}" was already removed.`);
+      }
+      if (existing.content.trim() !== rem.content.trim()) {
+        throw new Error(
+          `Cannot apply: the run note on "${rem.runName}" has been edited since this proposal was created.`
+        );
+      }
+    }
+  }
+
   if (proposal.runCorrections?.length) {
     for (const corr of proposal.runCorrections) {
       const existing = getRunCorrectionByRunId(corr.runId);
@@ -1217,6 +1399,7 @@ export async function applyCoachChatProposal(
     (proposal.racesUpdated?.length ?? 0) +
     pendingRaceAdds.length +
     (proposal.notesRemoved?.length ?? 0) +
+    (proposal.runNotesRemoved?.length ?? 0) +
     (proposal.runCorrections?.length ?? 0) +
     (proposal.runCorrectionsRemoved?.length ?? 0) +
     (proposal.reviewAmendment ? 1 : 0) +
@@ -1360,12 +1543,21 @@ export async function applyCoachChatProposal(
     }
   }
 
-  // 5. Apply staged Field Note removals
+  // 5. Apply staged Field Note & Run Note removals
   const memoriesRemoved: Array<{ id: string; content: string }> = [];
   if (proposal.notesRemoved?.length) {
     for (const rem of proposal.notesRemoved) {
       if (deleteCoachMemory(rem.id)) {
         memoriesRemoved.push({ id: rem.id, content: rem.content });
+      }
+    }
+  }
+
+  const runNotesRemoved: ProposedRunNoteRemoval[] = [];
+  if (proposal.runNotesRemoved?.length) {
+    for (const rem of proposal.runNotesRemoved) {
+      if (deleteRunNote(rem.id)) {
+        runNotesRemoved.push(rem);
       }
     }
   }
@@ -1467,6 +1659,8 @@ export async function applyCoachChatProposal(
     racesRemoved: racesRemoved.length > 0 ? racesRemoved : undefined,
     memoriesRemoved:
       memoriesRemoved.length > 0 ? memoriesRemoved : existingMsg.actions?.memoriesRemoved,
+    runNotesRemoved:
+      runNotesRemoved.length > 0 ? runNotesRemoved : existingMsg.actions?.runNotesRemoved,
     runCorrectionsApplied:
       runCorrectionsApplied.length > 0 ? runCorrectionsApplied : undefined,
     runCorrectionsRemoved:
