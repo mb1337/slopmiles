@@ -126,7 +126,7 @@ describe('assessment workspaces and triggers', () => {
       for (const d of partialDays) {
         fs.writeFileSync(
           path.join(ws.dir, 'output', 'workouts', `${d.date}.md`),
-          '## Warm-up\n5m walk\n\n## Main Set\nSteady easy effort.\n\n## Cool-down\n5m walk\n\n## Strength Add-on\n',
+          '5m walk, then steady easy effort, finish with 5m walk.',
           'utf8'
         );
       }
@@ -194,7 +194,7 @@ describe('assessment workspaces and triggers', () => {
       for (const d of days) {
         fs.writeFileSync(
           path.join(ws.dir, 'output', 'workouts', `${d.date}.md`),
-          '## Warm-up\n5m\n\n## Main Set\nEasy\n\n## Cool-down\n5m\n\n## Strength Add-on\n',
+          'Easy aerobic run.',
           'utf8'
         );
       }

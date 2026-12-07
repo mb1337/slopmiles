@@ -73,83 +73,48 @@ export function isValidIsoDate(value: string): boolean {
 }
 
 export interface WorkoutMarkdownSections {
-  warmup: string;
-  mainSet: string;
-  cooldown: string;
+  details: string;
   strengthAddon: string;
 }
 
 export function serializeWorkoutMarkdown(sections: Partial<WorkoutMarkdownSections>): string {
-  const warmup = (sections.warmup ?? '').trim();
-  const mainSet = (sections.mainSet ?? '').trim();
-  const cooldown = (sections.cooldown ?? '').trim();
+  const details = (sections.details ?? '').replace(/\r\n/g, '\n').trim();
   const strength = normalizeStrengthAddon(sections.strengthAddon) ?? '';
 
-  return [
-    '## Warm-up',
-    warmup,
-    '',
-    '## Main Set',
-    mainSet,
-    '',
-    '## Cool-down',
-    cooldown,
-    '',
-    '## Strength Add-on',
-    strength,
-    '',
-  ].join('\n');
+  if (strength) {
+    return `${details ? `${details}\n\n` : ''}## Strength Add-on\n${strength}\n`;
+  }
+  return details ? `${details}\n` : '';
 }
 
 export function parseWorkoutMarkdown(markdown: string): WorkoutMarkdownSections {
-  const result: WorkoutMarkdownSections = {
-    warmup: '',
-    mainSet: '',
-    cooldown: '',
-    strengthAddon: '',
-  };
-
-  let currentKey: keyof WorkoutMarkdownSections | null = null;
-  const buffers: Record<keyof WorkoutMarkdownSections, string[]> = {
-    warmup: [],
-    mainSet: [],
-    cooldown: [],
-    strengthAddon: [],
-  };
+  const detailLines: string[] = [];
+  const strengthLines: string[] = [];
+  let inStrengthAddon = false;
 
   for (const line of markdown.replace(/\r\n/g, '\n').split('\n')) {
     const headingMatch = line.match(/^##\s+(.+?)\s*$/);
     if (headingMatch) {
       const normalized = headingMatch[1].toLowerCase().replace(/[^a-z]/g, '');
-      if (normalized === 'warmup') {
-        currentKey = 'warmup';
-        continue;
-      } else if (normalized === 'mainset' || normalized === 'main') {
-        currentKey = 'mainSet';
-        continue;
-      } else if (normalized === 'cooldown') {
-        currentKey = 'cooldown';
-        continue;
-      } else if (
-        normalized === 'strengthaddon' ||
-        normalized === 'strength' ||
-        normalized === 'strengthstability'
-      ) {
-        currentKey = 'strengthAddon';
+      if (normalized === 'strengthaddon') {
+        inStrengthAddon = true;
         continue;
       }
-      // Unrecognized ## heading inside a workout section: preserve as content
+      if (inStrengthAddon) {
+        inStrengthAddon = false;
+      }
     }
-    if (currentKey) {
-      buffers[currentKey].push(line);
+    if (inStrengthAddon) {
+      strengthLines.push(line);
+    } else {
+      detailLines.push(line);
     }
   }
 
-  result.warmup = buffers.warmup.join('\n').trim();
-  result.mainSet = buffers.mainSet.join('\n').trim();
-  result.cooldown = buffers.cooldown.join('\n').trim();
-  result.strengthAddon = normalizeStrengthAddon(buffers.strengthAddon.join('\n').trim()) ?? '';
-  return result;
+  return {
+    details: detailLines.join('\n').trim(),
+    strengthAddon: normalizeStrengthAddon(strengthLines.join('\n').trim()) ?? '',
+  };
 }
 
 interface WorkspaceScheduleEntry {
@@ -684,6 +649,12 @@ if (fs.existsSync(schedPath)) {
           const mdPath = path.join(root, 'plan', w.workoutFile);
           if (!fs.existsSync(mdPath)) {
             errors.push(\`plan/\${w.workoutFile}: file missing\`);
+          } else {
+            const md = fs.readFileSync(mdPath, 'utf8');
+            const bodyBeforeAddon = md.split(/^##\\s+Strength\\s+Add-?on\\s*$/im)[0].trim();
+            if (!bodyBeforeAddon) {
+              errors.push(\`plan/\${w.workoutFile}: workout Markdown must not be empty\`);
+            }
           }
         }
       });
@@ -929,8 +900,9 @@ if (schedule) {
         errors.push(\`Missing workout markdown: \${path.relative(root, mdPath)}\`);
       } else {
         const md = fs.readFileSync(mdPath, 'utf8');
-        if (!/^##\\s+Main Set/im.test(md)) {
-          errors.push(\`\${path.relative(root, mdPath)}: missing "## Main Set" heading\`);
+        const bodyBeforeAddon = md.split(/^##\\s+Strength\\s+Add-?on\\s*$/im)[0].trim();
+        if (!bodyBeforeAddon) {
+          errors.push(\`\${path.relative(root, mdPath)}: workout Markdown must not be empty\`);
         }
       }
     }
@@ -1002,7 +974,7 @@ function buildWorkoutChangeSummary(prev: PlannedWorkout, next: PlannedWorkout): 
   }
   if (parts.length > 0) return parts.join(' · ');
   if (prev.strengthAddon !== next.strengthAddon) return 'Updated strength add-on';
-  if (prev.mainSet !== next.mainSet) return 'Updated main set details';
+  if (prev.details !== next.details) return 'Updated workout details';
   return `Updated ${next.title}`;
 }
 
@@ -1018,9 +990,7 @@ export function workoutToComparablePatch(w: PlannedWorkout): ProposedWorkoutPatc
     targetDurationMinutes: Math.round(Number(w.targetDurationMinutes) || 0),
     targetPaceDescription: normalizeTextField(w.targetPaceDescription),
     targetHrZone: normalizeTextField(w.targetHrZone),
-    warmup: normalizeTextField(w.warmup),
-    mainSet: normalizeTextField(w.mainSet),
-    cooldown: normalizeTextField(w.cooldown),
+    details: normalizeTextField(w.details),
     strengthAddon: normalizeStrengthAddon(w.strengthAddon) ?? '',
     rationale: normalizeTextField(w.rationale),
   };
@@ -1036,9 +1006,7 @@ export function workoutPatchesDiffer(a: ProposedWorkoutPatch, b: ProposedWorkout
       Math.round(Number(b.targetDurationMinutes) || 0) ||
     normalizeTextField(a.targetPaceDescription) !== normalizeTextField(b.targetPaceDescription) ||
     normalizeTextField(a.targetHrZone) !== normalizeTextField(b.targetHrZone) ||
-    normalizeTextField(a.warmup) !== normalizeTextField(b.warmup) ||
-    normalizeTextField(a.mainSet) !== normalizeTextField(b.mainSet) ||
-    normalizeTextField(a.cooldown) !== normalizeTextField(b.cooldown) ||
+    normalizeTextField(a.details) !== normalizeTextField(b.details) ||
     (normalizeStrengthAddon(a.strengthAddon) ?? '') !==
       (normalizeStrengthAddon(b.strengthAddon) ?? '') ||
     normalizeTextField(a.rationale) !== normalizeTextField(b.rationale)
@@ -1137,17 +1105,13 @@ export function createChatWorkspace(params: {
       const isEditable = !w.completed && w.date >= params.todayIso;
       if (isEditable) {
         const serializedMd = serializeWorkoutMarkdown({
-          warmup: w.warmup,
-          mainSet: w.mainSet,
-          cooldown: w.cooldown,
+          details: w.details,
           strengthAddon: w.strengthAddon,
         });
         const roundTrippedMd = parseWorkoutMarkdown(serializedMd);
         const baselinePatch: ProposedWorkoutPatch = {
           ...workoutToComparablePatch(w),
-          warmup: roundTrippedMd.warmup,
-          mainSet: roundTrippedMd.mainSet,
-          cooldown: roundTrippedMd.cooldown,
+          details: roundTrippedMd.details,
           strengthAddon: roundTrippedMd.strengthAddon,
         };
         editableByDate.set(w.date, { original: w, baselinePatch });
@@ -1273,7 +1237,7 @@ Run these with Node only when you need deeper history:
   - Only edit days where \`readOnly: false\`. Never modify \`readOnly: true\` days.
   - Edit metadata (\`title\`, \`workoutType\`, \`targetDurationMinutes\`, \`targetDistanceKm\`, \`targetPaceDescription\`, \`targetHrZone\`, \`rationale\`) in \`plan/schedule.json\`.
   - Valid \`workoutType\`: \`easy | recovery | tempo | intervals | long | hills | race | strength | cross | rest\`. Set distance & duration to \`0\` for \`rest\`.
-  - Edit Markdown workout details in \`plan/workouts/<date>.md\` keeping the four \`##\` headings: \`## Warm-up\`, \`## Main Set\`, \`## Cool-down\`, \`## Strength Add-on\` (leave \`## Strength Add-on\` empty if none; use only equipment listed in \`profile.json\`).
+  - Edit Markdown workout details in \`plan/workouts/<date>.md\` as a single free-form Markdown document (organize with your own headings, lists, or sections such as Warm-up / Main Set / Cool-down if helpful for the workout, or keep it simple for easy/rest days). To include a separately tracked post-run strength routine on a non-strength day, add a final \`## Strength Add-on\` section using only equipment listed in \`profile.json\` (omit it if none or on dedicated \`strength\` days).
 ${
   params.activeReport
     ? `- \`amend_review.json\` (editable, **staged for user approval**): Set \`{ "amend": true, "reason": "<concise summary>" }\` **ONLY** when the athlete asks to amend/refresh/re-evaluate the active review itself (${params.activeReport.weekStartDate}–${params.activeReport.weekEndDate}) with newly logged runs or updated data. When applied, SlopMiles syncs fresh runs and amends the review & upcoming plan in place (preserving completed/past days). Do **not** set \`amend: true\` for ordinary single-day workout tweaks—edit \`plan/schedule.json\` instead. If the athlete also requested run corrections, race edits, or notes in the same turn, edit those files too; they will be applied first before amending the review.`
@@ -1326,9 +1290,7 @@ ${
             const mdSections = fs.existsSync(mdPath)
               ? parseWorkoutMarkdown(fs.readFileSync(mdPath, 'utf8'))
               : {
-                  warmup: baselinePatch.warmup,
-                  mainSet: baselinePatch.mainSet,
-                  cooldown: baselinePatch.cooldown,
+                  details: baselinePatch.details,
                   strengthAddon: baselinePatch.strengthAddon,
                 };
 
@@ -1377,9 +1339,7 @@ ${
                 typeof entry.targetHrZone === 'string'
                   ? normalizeTextField(entry.targetHrZone)
                   : baselinePatch.targetHrZone,
-              warmup: mdSections.warmup,
-              mainSet: mdSections.mainSet,
-              cooldown: mdSections.cooldown,
+              details: mdSections.details,
               strengthAddon: normalizeStrengthAddon(mdSections.strengthAddon) ?? '',
               rationale:
                 typeof entry.rationale === 'string'
@@ -2023,12 +1983,10 @@ export function createWeeklyReviewWorkspace(params: {
       path.join(dir, 'output', 'workouts', `${d.date}.md`),
       existing
         ? serializeWorkoutMarkdown({
-            warmup: existing.warmup,
-            mainSet: existing.mainSet,
-            cooldown: existing.cooldown,
+            details: existing.details,
             strengthAddon: existing.strengthAddon,
           })
-        : serializeWorkoutMarkdown({}),
+        : '',
       'utf8'
     );
   }
@@ -2072,7 +2030,7 @@ export function createWeeklyReviewWorkspace(params: {
       ? isPartialFirstWeek
         ? `Scale strength sessions proportionally for this ${planDates.length}-day partial week (profile target is ${params.athlete.strengthDaysPerWeek}/full week) using only equipment in \`profile.json\` (as dedicated \`strength\` days or in \`## Strength Add-on\`).`
         : `Include ${params.athlete.strengthDaysPerWeek} strength sessions using only equipment in \`profile.json\` (as dedicated \`strength\` days or in \`## Strength Add-on\`).`
-      : 'Do not schedule strength sessions; leave `## Strength Add-on` empty.';
+      : 'Do not schedule strength sessions; omit `## Strength Add-on`.';
 
   const planDaysCount = planDates.length;
   const reviewKindLabel = params.isInitialReview ? 'Initial Plan' : 'Weekly Review';
@@ -2115,7 +2073,7 @@ ${
    - ${lockedDates.size > 0 ? 'Never modify days marked `readOnly: true` (already completed or in the past). ' : ''}**Amend in place rather than rewriting from scratch**: preserve existing workouts and structure that still fit well, and adjust only the upcoming days/targets that warrant changes based on the newly added runs, notes, races, corrections, or athlete request.
    - Valid \`workoutType\`: \`easy | recovery | tempo | intervals | long | hills | race | strength | cross | rest\`. Set distance & duration to \`0\` for \`rest\`, and \`targetDistanceKm: 0\` for \`strength\`/\`cross\`.
    - If a race in \`races.json\` falls on one of the plan dates, set \`workoutType: "race"\` on that date.
-   - Keep the four \`##\` headings in each workout Markdown file: \`## Warm-up\`, \`## Main Set\`, \`## Cool-down\`, \`## Strength Add-on\`. Leave \`## Strength Add-on\` empty when unused (including on dedicated \`strength\` days).
+   - Write each workout Markdown file as a single free-form Markdown document (add sections like Warm-up / Main Set / Cool-down only when useful for the workout). If scheduling a separately tracked post-run strength routine on a non-strength day, add a final \`## Strength Add-on\` section (omit it when unused or on dedicated \`strength\` days).
 
 ## Requirements
 - Follow \`coachingPhilosophy\` in \`profile.json\` for tone and training design. Respect all constraints, injuries, races, and Field Notes.
@@ -2151,8 +2109,8 @@ Units: ${params.athlete.units} (use ${params.athlete.units} in text/paces; keep 
    - Valid \`workoutType\`: \`easy | recovery | tempo | intervals | long | hills | race | strength | cross | rest\`. Set distance & duration to \`0\` for \`rest\`, and \`targetDistanceKm: 0\` for \`strength\`/\`cross\`.
    - If a race in \`races.json\` falls on one of the plan dates, set \`workoutType: "race"\` on that date.
 3. \`output/workouts/<date>.md\`:
-   - Fill all ${planDaysCount} pre-seeded Markdown files keeping the four \`##\` headings: \`## Warm-up\`, \`## Main Set\`, \`## Cool-down\`, \`## Strength Add-on\`.
-   - Use concise Markdown (\`- \` bullets, \`**bold**\`; for strength routines: bold header + exercise bullets). Leave \`## Strength Add-on\` empty when unused (including on dedicated \`strength\` days).
+   - Write each of the ${planDaysCount} workout Markdown files as a single concise Markdown document (use \`- \` bullets, \`**bold**\`, and optional headings like \`### Warm-up\` / \`### Main Set\` / \`### Cool-down\` only when helpful for the workout).
+   - If adding a separately tracked post-run strength routine on a non-strength day, append a final \`## Strength Add-on\` section (bold header + exercise bullets). Omit \`## Strength Add-on\` when unused (including on dedicated \`strength\` days).
 
 ## Requirements
 - Follow \`coachingPhilosophy\` in \`profile.json\` for tone and training design. Respect all constraints, injuries, races, and Field Notes.
@@ -2193,8 +2151,8 @@ ${
    - Valid \`workoutType\`: \`easy | recovery | tempo | intervals | long | hills | race | strength | cross | rest\`. Set distance & duration to \`0\` for \`rest\`, and \`targetDistanceKm: 0\` for \`strength\`/\`cross\`.
    - If a race in \`races.json\` falls on one of the ${planDaysCount} dates, set \`workoutType: "race"\` on that date.
 3. \`output/workouts/<date>.md\`:
-   - Fill all ${planDaysCount} pre-seeded Markdown files keeping the four \`##\` headings: \`## Warm-up\`, \`## Main Set\`, \`## Cool-down\`, \`## Strength Add-on\`.
-   - Use concise Markdown (\`- \` bullets, \`**bold**\`; for strength routines: bold header + exercise bullets). Leave \`## Strength Add-on\` empty when unused (including on dedicated \`strength\` days).
+   - Write each of the ${planDaysCount} workout Markdown files as a single concise Markdown document (use \`- \` bullets, \`**bold**\`, and optional headings like \`### Warm-up\` / \`### Main Set\` / \`### Cool-down\` only when helpful for the workout).
+   - If adding a separately tracked post-run strength routine on a non-strength day, append a final \`## Strength Add-on\` section (bold header + exercise bullets). Omit \`## Strength Add-on\` when unused (including on dedicated \`strength\` days).
 4. \`output/assessment_trigger.json\` (optional — leave \`"trigger": false\` on ordinary weeks):
    - Set \`"trigger": true\` **only** when a multi-week Assessment (~12 weeks) should run right after this weekly plan:
      - \`"triggerType": "post_race"\` (and \`"raceId"\`) if a big/goal race from \`races.json\` just took place during this reviewed week.
@@ -2260,7 +2218,7 @@ ${
       const mdPath = path.join(dir, 'output', 'workouts', `${day.date}.md`);
       const mdSections = fs.existsSync(mdPath)
         ? parseWorkoutMarkdown(fs.readFileSync(mdPath, 'utf8'))
-        : { warmup: '', mainSet: '', cooldown: '', strengthAddon: '' };
+        : { details: '', strengthAddon: '' };
 
       const workoutType: WorkoutType = VALID_WORKOUT_TYPES.includes(entry.workoutType)
         ? entry.workoutType
@@ -2297,9 +2255,7 @@ ${
         targetDurationMinutes,
         targetPaceDescription: (entry.targetPaceDescription ?? '').trim(),
         targetHrZone: (entry.targetHrZone ?? '').trim(),
-        warmup: mdSections.warmup,
-        mainSet: mdSections.mainSet,
-        cooldown: mdSections.cooldown,
+        details: mdSections.details,
         strengthAddon: normalizedStrengthAddon,
         rationale: (entry.rationale ?? '').trim(),
         completed: resetSyncedCompletion ? false : (existingWorkout?.completed ?? false),

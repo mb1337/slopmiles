@@ -811,13 +811,11 @@ function buildIcsForReport(report: WeeklyReportRecord): string {
         : 'Rest Day',
       `Target Pace / Effort: ${w.targetPaceDescription}`,
       `HR / Zone: ${w.targetHrZone}`,
-      `Warmup: ${w.warmup}`,
-      `Main Set: ${w.mainSet}`,
-      `Cooldown: ${w.cooldown}`,
+      w.details ? w.details.trim() : '',
       normalizeStrengthAddon(w.strengthAddon)
-        ? `Strength / Stability: ${normalizeStrengthAddon(w.strengthAddon)}`
+        ? `Strength / Stability:\n${normalizeStrengthAddon(w.strengthAddon)}`
         : '',
-      `Coach Rationale: ${w.rationale}`,
+      w.rationale ? `Coach Rationale: ${w.rationale}` : '',
     ]
       .filter(Boolean)
       .join('\n')

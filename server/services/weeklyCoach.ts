@@ -323,9 +323,7 @@ function buildDeterministicPreviewAnalysis(
     fixedMin?: number;
     pace: string;
     zone: string;
-    warmup: string;
-    mainSet: string;
-    cooldown: string;
+    details: string;
     strengthAddon: string;
     rationale: string;
   }> = [
@@ -335,9 +333,8 @@ function buildDeterministicPreviewAnalysis(
       share: 0.16,
       pace: unit === 'mi' ? '8:50–9:15 /mi' : '5:30–5:45 /km',
       zone: 'Zone 2 (138–148 bpm)',
-      warmup: '5 min brisk walk + dynamic leg swings',
-      mainSet: 'Steady conversational running on flat terrain.',
-      cooldown: '5 min easy jog + mobility',
+      details:
+        'Start with a 5 min brisk walk and dynamic leg swings, then settle into steady conversational running on flat terrain. Finish with 5 min easy jog and light mobility.',
       strengthAddon: '',
       rationale: 'Builds steady volume without excess stress.',
     },
@@ -347,9 +344,16 @@ function buildDeterministicPreviewAnalysis(
       share: 0.2,
       pace: unit === 'mi' ? '7:05–7:15 /mi' : '4:24–4:30 /km',
       zone: 'Zone 4 (165–174 bpm)',
-      warmup: '15 min easy + 4 x 15s accelerations',
-      mainSet: '3 x 10 min at controlled threshold effort with 2 min easy jog recoveries.',
-      cooldown: '10 min easy jog',
+      details: [
+        '### Warm-up',
+        '15 min easy + 4 x 15s accelerations',
+        '',
+        '### Main Set',
+        '3 x 10 min at controlled threshold effort with 2 min easy jog recoveries.',
+        '',
+        '### Cool-down',
+        '10 min easy jog',
+      ].join('\n'),
       strengthAddon: `**20 min post-run strength** (${equip})\n- **Bulgarian split squats:** 3x10/side\n- **Eccentric calf raises:** 3x15/side\n- **Side planks:** 3x30s/side`,
       rationale: 'Develops threshold efficiency alongside scheduled strength work.',
     },
@@ -360,9 +364,20 @@ function buildDeterministicPreviewAnalysis(
       fixedMin: 30,
       pace: 'Controlled Tempo',
       zone: 'Strength / RPE 6',
-      warmup: '- 5 min hip circles\n- Glute bridges & ankle rocks',
-      mainSet: `Using ${equip}:\n- **Single-leg Romanian deadlifts:** 3x10/side\n- **Step-ups:** 3x12/side\n- **Banded monster walks:** 3x15/side\n- **Calf raises:** 3x15/side\n- **Dead bugs:** 3x30s`,
-      cooldown: '5 min mobility & stretching',
+      details: [
+        '### Warm-up',
+        '- 5 min hip circles, glute bridges & ankle rocks',
+        '',
+        `### Circuit (${equip})`,
+        '- **Single-leg Romanian deadlifts:** 3x10/side',
+        '- **Step-ups:** 3x12/side',
+        '- **Banded monster walks:** 3x15/side',
+        '- **Calf raises:** 3x15/side',
+        '- **Dead bugs:** 3x30s',
+        '',
+        '### Cool-down',
+        '5 min mobility & stretching',
+      ].join('\n'),
       strengthAddon: '',
       rationale: 'Builds durability without running impact.',
     },
@@ -372,9 +387,8 @@ function buildDeterministicPreviewAnalysis(
       share: 0.17,
       pace: unit === 'mi' ? '8:45–9:10 /mi' : '5:26–5:42 /km',
       zone: 'Zone 2 (140–150 bpm)',
-      warmup: '5 min easy jog',
-      mainSet: 'Relaxed aerobic minutes followed by 4 x 20s smooth strides.',
-      cooldown: '5 min walk + ankle mobility',
+      details:
+        'Start with 5 min easy jog, run relaxed aerobic minutes, and finish with **4 x 20s smooth strides** followed by 5 min walk + ankle mobility.',
       strengthAddon: '',
       rationale: 'Maintains neuromuscular turnover.',
     },
@@ -384,9 +398,8 @@ function buildDeterministicPreviewAnalysis(
       share: 0.12,
       pace: unit === 'mi' ? '9:10–9:35 /mi' : '5:42–5:58 /km',
       zone: 'Zone 1–2 (<142 bpm)',
-      warmup: '5 min dynamic drills',
-      mainSet: 'Keep effort strictly conversational.',
-      cooldown: 'Light stretching',
+      details:
+        '5 min dynamic drills, then keep effort strictly conversational throughout. Finish with light stretching.',
       strengthAddon: '',
       rationale: 'Preps legs for the long run while keeping fatigue low.',
     },
@@ -397,9 +410,7 @@ function buildDeterministicPreviewAnalysis(
       fixedMin: 0,
       pace: 'Rest',
       zone: 'Recovery',
-      warmup: 'Optional 15 min walk',
-      mainSet: 'Full rest day with light mobility and hydration.',
-      cooldown: 'Prioritize sleep',
+      details: 'Full rest day with light mobility, hydration, and sleep. Optional 15 min walk.',
       strengthAddon: '',
       rationale: 'Supports adaptation and recovery.',
     },
@@ -433,9 +444,7 @@ function buildDeterministicPreviewAnalysis(
         targetDurationMinutes: durMin,
         targetPaceDescription: unit === 'mi' ? '8:35–9:05 /mi' : '5:20–5:38 /km',
         targetHrZone: 'Zone 2 → low Zone 3 finish',
-        warmup: 'First 15 min deliberately easy',
-        mainSet: `Steady ${durMin}-minute endurance run.`,
-        cooldown: '10 min walk + recovery snack',
+        details: `Ease into the first 15 min deliberately easy, then settle into a steady ${durMin}-minute endurance run. Finish with a 10 min walk and recovery snack.`,
         strengthAddon: '',
         rationale: 'Builds aerobic endurance.',
         completed: false,
@@ -459,9 +468,7 @@ function buildDeterministicPreviewAnalysis(
       targetDurationMinutes: durMin,
       targetPaceDescription: tmpl.pace,
       targetHrZone: tmpl.zone,
-      warmup: tmpl.warmup,
-      mainSet: tmpl.mainSet,
-      cooldown: tmpl.cooldown,
+      details: tmpl.details,
       strengthAddon: tmpl.strengthAddon,
       rationale: tmpl.rationale,
       completed: false,

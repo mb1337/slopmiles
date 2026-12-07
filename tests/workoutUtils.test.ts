@@ -8,6 +8,7 @@ import {
   isStrengthTrainingCompleted,
   isWorkoutFullyComplete,
   matchSyncedRunsToPlan,
+  normalizeWorkoutDetails,
 } from '../shared/workoutUtils.js';
 
 function makeWorkout(overrides: Partial<PlannedWorkout> = {}): PlannedWorkout {
@@ -21,9 +22,7 @@ function makeWorkout(overrides: Partial<PlannedWorkout> = {}): PlannedWorkout {
     targetDurationMinutes: overrides.targetDurationMinutes ?? 45,
     targetPaceDescription: '9:00 /mi',
     targetHrZone: 'Zone 2',
-    warmup: '5 min walk',
-    mainSet: '45 min easy',
-    cooldown: '5 min walk',
+    details: overrides.details ?? '45 min easy',
     strengthAddon: overrides.strengthAddon ?? '',
     rationale: 'Aerobic base',
     completed: overrides.completed ?? false,
@@ -343,5 +342,29 @@ describe('matchSyncedRunsToPlan', () => {
     assert.equal(res.changed, true);
     assert.equal(res.plan[0].completed, false);
     assert.equal(res.plan[0].matchedRun, undefined);
+  });
+});
+
+describe('normalizeWorkoutDetails', () => {
+  it('returns details directly when present', () => {
+    assert.equal(
+      normalizeWorkoutDetails({ details: '  40 min easy run.  ', warmup: 'ignored' }),
+      '40 min easy run.'
+    );
+  });
+
+  it('combines legacy warmup, mainSet, and cooldown sections into markdown', () => {
+    assert.equal(
+      normalizeWorkoutDetails({
+        warmup: '10 min easy',
+        mainSet: '3 x 10 min tempo',
+        cooldown: '10 min easy',
+      }),
+      '### Warm-up\n10 min easy\n\n### Main Set\n3 x 10 min tempo\n\n### Cool-down\n10 min easy'
+    );
+    assert.equal(
+      normalizeWorkoutDetails({ warmup: '', mainSet: 'Easy 30 min', cooldown: '' }),
+      'Easy 30 min'
+    );
   });
 });

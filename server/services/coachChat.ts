@@ -41,6 +41,7 @@ import {
   hasSeparateStrengthAddon,
   isRunWorkoutType,
   normalizeStrengthAddon,
+  normalizeWorkoutDetails,
 } from '../../shared/workoutUtils.js';
 import {
   appendCoachChatMessage,
@@ -545,9 +546,7 @@ function buildFallbackCoachReply(params: {
           targetDurationMinutes: reducedMinutes,
           targetPaceDescription: units === 'mi' ? '9:15–9:45 /mi' : '5:45–6:05 /km',
           targetHrZone: 'Zone 1–2 (<142 bpm / RPE 3)',
-          warmup: '5 min brisk walk + gentle mobility',
-          mainSet: `${reducedMinutes} min easy conversational running on flat ground.`,
-          cooldown: '5 min walk + light stretching',
+          details: `Start with 5 min brisk walk + gentle mobility, then ${reducedMinutes} min easy conversational running on flat ground. Finish with 5 min walk + light stretching.`,
           strengthAddon: '',
           rationale: 'Proposed adjustment based on chat to manage fatigue.',
         },
@@ -1200,9 +1199,7 @@ export async function applyCoachChatProposal(
         targetDurationMinutes: nextDuration,
         targetPaceDescription: p.targetPaceDescription.trim(),
         targetHrZone: p.targetHrZone.trim(),
-        warmup: p.warmup.trim(),
-        mainSet: p.mainSet.trim(),
-        cooldown: p.cooldown.trim(),
+        details: normalizeWorkoutDetails(p),
         strengthAddon: nextStrengthAddon,
         rationale: p.rationale.trim(),
       };

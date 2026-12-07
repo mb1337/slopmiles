@@ -17,6 +17,8 @@ import type {
   DataSourceMode,
   GeneratorMode,
   LiveRunsSyncState,
+  PlannedWorkout,
+  ProposedWorkoutPatch,
   RaceEvent,
   RunCorrection,
   RunCorrectionFields,
@@ -30,7 +32,12 @@ import type {
   WeeklyReviewAnalysis,
 } from '../shared/types.js';
 import { applyRunCorrections, stripRunCorrection } from '../shared/runCorrections.js';
-import { getRunLocalDateIso, normalizeStrengthAddon } from '../shared/workoutUtils.js';
+import {
+  getRunLocalDateIso,
+  normalizeStrengthAddon,
+  normalizeWorkoutDetails,
+  type LegacyWorkoutSections,
+} from '../shared/workoutUtils.js';
 import { isAgyCliInstalled, resolveAgyCliPath } from './services/agyCli.js';
 
 const DATA_DIR = path.resolve(process.env.DATA_DIR || path.join(process.cwd(), 'data'));
@@ -824,13 +831,32 @@ interface ReportRow {
   analysis_json: string;
 }
 
+function normalizeStoredWorkout(workout: PlannedWorkout & LegacyWorkoutSections): PlannedWorkout {
+  const { warmup: _w, mainSet: _m, cooldown: _c, ...rest } = workout;
+  return {
+    ...rest,
+    details: normalizeWorkoutDetails(workout),
+    strengthAddon: normalizeStrengthAddon(workout.strengthAddon),
+  };
+}
+
+function normalizeStoredWorkoutPatch(
+  patch: ProposedWorkoutPatch & LegacyWorkoutSections
+): ProposedWorkoutPatch {
+  const { warmup: _w, mainSet: _m, cooldown: _c, ...rest } = patch;
+  return {
+    ...rest,
+    details: normalizeWorkoutDetails(patch),
+    strengthAddon: normalizeStrengthAddon(patch.strengthAddon),
+  };
+}
+
 function rowToReport(row: ReportRow): WeeklyReportRecord {
   const analysis = JSON.parse(row.analysis_json) as WeeklyReviewAnalysis;
   if (Array.isArray(analysis.plan)) {
-    analysis.plan = analysis.plan.map((workout) => ({
-      ...workout,
-      strengthAddon: normalizeStrengthAddon(workout.strengthAddon),
-    }));
+    analysis.plan = analysis.plan.map((workout) =>
+      normalizeStoredWorkout(workout as PlannedWorkout & LegacyWorkoutSections)
+    );
   }
   return {
     id: row.id,
@@ -1556,7 +1582,20 @@ function rowToCoachChatMessage(row: CoachChatMessageRow): CoachChatMessage {
   let actions: CoachChatMessage['actions'];
   if (row.actions_json) {
     try {
-      actions = JSON.parse(row.actions_json);
+      actions = JSON.parse(row.actions_json) as CoachChatMessage['actions'];
+      if (actions?.proposal?.workouts && Array.isArray(actions.proposal.workouts)) {
+        actions.proposal.workouts = actions.proposal.workouts.map((w) => ({
+          ...w,
+          patch: normalizeStoredWorkoutPatch(w.patch as ProposedWorkoutPatch & LegacyWorkoutSections),
+          ...(w.expectedPrevious
+            ? {
+                expectedPrevious: normalizeStoredWorkoutPatch(
+                  w.expectedPrevious as ProposedWorkoutPatch & LegacyWorkoutSections
+                ),
+              }
+            : {}),
+        }));
+      }
     } catch {
       actions = undefined;
     }

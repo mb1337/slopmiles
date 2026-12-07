@@ -4,7 +4,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 import type { AthleteProfile, PlannedWorkout, WeeklyReportRecord } from '../shared/types.js';
-import { createWeeklyReviewWorkspace } from '../server/services/coachWorkspace.js';
+import {
+  createWeeklyReviewWorkspace,
+  parseWorkoutMarkdown,
+  serializeWorkoutMarkdown,
+} from '../server/services/coachWorkspace.js';
 
 function makeAthlete(): AthleteProfile {
   return {
@@ -44,9 +48,7 @@ function makePlan(): PlannedWorkout[] {
     targetDurationMinutes: idx === 0 ? 0 : idx === 6 ? 90 : 45,
     targetPaceDescription: idx === 0 ? 'Rest' : '9:00 /mi',
     targetHrZone: idx === 0 ? 'Recovery' : 'Zone 2',
-    warmup: '5 min walk',
-    mainSet: idx === 0 ? 'Full rest.' : 'Steady aerobic miles.',
-    cooldown: '5 min walk',
+    details: idx === 0 ? 'Full rest.' : 'Steady aerobic miles.',
     strengthAddon: '',
     rationale: 'Build base.',
     completed: false,
@@ -94,10 +96,12 @@ describe('weekly review workspace single-markdown output', () => {
         'utf8'
       );
 
-      for (const d of days) {
+      for (const [idx, d] of days.entries()) {
         fs.writeFileSync(
           path.join(workspace.dir, 'output', 'workouts', `${d.date}.md`),
-          '## Warm-up\n5 min walk\n\n## Main Set\nEasy running.\n\n## Cool-down\n5 min walk\n\n## Strength Add-on\n',
+          idx === 1
+            ? '## Warm-up\n10 min easy\n\n## Main Set\n20 min tempo\n\n## Cool-down\n10 min easy\n\n## Strength Add-on\n- Split squats 3x10'
+            : 'Easy running on flat terrain.',
           'utf8'
         );
       }
@@ -114,6 +118,13 @@ describe('weekly review workspace single-markdown output', () => {
       assert.equal(analysis.nextWeekTargetMinutes, 240);
       assert.equal(analysis.nextWeekTargetDistanceKm, 42);
       assert.equal(analysis.plan.length, 7);
+      assert.equal(analysis.plan[0].details, 'Easy running on flat terrain.');
+      assert.equal(analysis.plan[0].strengthAddon, '');
+      assert.equal(
+        analysis.plan[1].details,
+        '## Warm-up\n10 min easy\n\n## Main Set\n20 min tempo\n\n## Cool-down\n10 min easy'
+      );
+      assert.equal(analysis.plan[1].strengthAddon, '- Split squats 3x10');
     } finally {
       workspace.cleanup();
     }
@@ -179,5 +190,40 @@ describe('weekly review workspace single-markdown output', () => {
     } finally {
       workspace.cleanup();
     }
+  });
+
+  it('round-trips free-form workout markdown and preserves coach-authored headings', () => {
+    const structured = [
+      '### Warm-up',
+      '15 min easy + 4 x 15s strides',
+      '',
+      '### Main Set',
+      '3 x 10 min @ threshold',
+      '',
+      '### Cool-down',
+      '10 min easy',
+    ].join('\n');
+
+    const withAddon = serializeWorkoutMarkdown({
+      details: structured,
+      strengthAddon: '- Split squats 3x10\n- Planks 3x45s',
+    });
+    const parsedWithAddon = parseWorkoutMarkdown(withAddon);
+    assert.equal(parsedWithAddon.details, structured);
+    assert.equal(parsedWithAddon.strengthAddon, '- Split squats 3x10\n- Planks 3x45s');
+
+    // Dedicated strength day with a `## Strength` heading must stay in `details`
+    const strengthDay = '## Strength\n- RDLs 3x10\n- Calf raises 3x15';
+    const parsedStrength = parseWorkoutMarkdown(strengthDay);
+    assert.equal(parsedStrength.details, strengthDay);
+    assert.equal(parsedStrength.strengthAddon, '');
+
+    // Simple prose workout with no headings
+    const simple = serializeWorkoutMarkdown({ details: '40 min easy run.', strengthAddon: '' });
+    assert.equal(simple, '40 min easy run.\n');
+    assert.deepEqual(parseWorkoutMarkdown(simple), {
+      details: '40 min easy run.',
+      strengthAddon: '',
+    });
   });
 });

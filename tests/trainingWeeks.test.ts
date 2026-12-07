@@ -23,9 +23,7 @@ function makePlanForWeek(weekStartDate: string): PlannedWorkout[] {
     targetDurationMinutes: i === 0 ? 0 : 45,
     targetPaceDescription: '9:00 /mi',
     targetHrZone: 'Zone 2',
-    warmup: '5m walk',
-    mainSet: 'Steady run',
-    cooldown: '5m walk',
+    details: i === 0 ? 'Full rest.' : 'Steady run',
     rationale: 'Build base',
     completed: false,
   }));

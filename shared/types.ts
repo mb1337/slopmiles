@@ -118,9 +118,7 @@ export interface PlannedWorkout {
   targetDurationMinutes: number;
   targetPaceDescription: string;
   targetHrZone: string;
-  warmup: string;
-  mainSet: string;
-  cooldown: string;
+  details: string;
   strengthAddon?: string;
   rationale: string;
   completed?: boolean;
@@ -322,9 +320,7 @@ export interface ProposedWorkoutPatch {
   targetDurationMinutes: number;
   targetPaceDescription: string;
   targetHrZone: string;
-  warmup: string;
-  mainSet: string;
-  cooldown: string;
+  details: string;
   strengthAddon: string;
   rationale: string;
 }

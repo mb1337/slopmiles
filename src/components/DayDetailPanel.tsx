@@ -448,38 +448,15 @@ export function DayDetailContent({
             )}
           </div>
 
-          {/* Warm-up / Main Set / Cool-down */}
-          <div className="mt-3 grid grid-cols-1 gap-2.5 text-xs md:grid-cols-3 sm:gap-3 sm:text-sm">
-            <div className="rounded-2xl bg-slop-surface p-3.5 ring-1 ring-black/[0.06] dark:ring-white/[0.08]">
-              <div className="text-[0.6875rem] font-bold uppercase tracking-wider text-stone-600 dark:text-stone-400">
-                Warm-up
-              </div>
+          {/* Workout Details */}
+          {workout.details && (
+            <div className="mt-3 rounded-2xl bg-slop-surface p-3.5 text-xs ring-1 ring-black/[0.06] dark:ring-white/[0.08] sm:p-4 sm:text-sm">
               <MarkdownContent
-                content={workout.warmup}
-                className="mt-1 leading-relaxed text-stone-700 dark:text-stone-300"
+                content={workout.details}
+                className="leading-relaxed text-stone-700 dark:text-stone-300"
               />
             </div>
-
-            <div className="rounded-2xl bg-slop-surface p-3.5 ring-1 ring-slop-accent/35">
-              <div className="text-[0.6875rem] font-bold uppercase tracking-wider text-slop-accent">
-                Main Set
-              </div>
-              <MarkdownContent
-                content={workout.mainSet}
-                className="mt-1 font-medium leading-relaxed text-slop-ink"
-              />
-            </div>
-
-            <div className="rounded-2xl bg-slop-surface p-3.5 ring-1 ring-black/[0.06] dark:ring-white/[0.08]">
-              <div className="text-[0.6875rem] font-bold uppercase tracking-wider text-stone-600 dark:text-stone-400">
-                Cool-down
-              </div>
-              <MarkdownContent
-                content={workout.cooldown}
-                className="mt-1 leading-relaxed text-stone-700 dark:text-stone-300"
-              />
-            </div>
-          </div>
+          )}
 
           {/* Strength Add-on */}
           {strengthContent && (

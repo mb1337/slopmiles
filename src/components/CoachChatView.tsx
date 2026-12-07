@@ -1364,7 +1364,7 @@ export function CoachChatView({
                                 ✓ Matched: {workout.matchedRun.name}
                               </div>
                             )}
-                            <MarkdownContent content={workout.mainSet} />
+                            {workout.details && <MarkdownContent content={workout.details} />}
                             {strengthAddon && (
                               <div
                                 className={`rounded-lg p-2 ${
@@ -1811,29 +1811,8 @@ export function CoachChatView({
                                                     : ''}
                                                 </div>
                                               )}
-                                              {u.patch.warmup && (
-                                                <div>
-                                                  <span className="font-bold text-stone-500 dark:text-stone-400">
-                                                    Warm-up:{' '}
-                                                  </span>
-                                                  <MarkdownContent content={u.patch.warmup} />
-                                                </div>
-                                              )}
-                                              {u.patch.mainSet && (
-                                                <div>
-                                                  <span className="font-bold text-stone-500 dark:text-stone-400">
-                                                    Main Set:{' '}
-                                                  </span>
-                                                  <MarkdownContent content={u.patch.mainSet} />
-                                                </div>
-                                              )}
-                                              {u.patch.cooldown && (
-                                                <div>
-                                                  <span className="font-bold text-stone-500 dark:text-stone-400">
-                                                    Cool-down:{' '}
-                                                  </span>
-                                                  <MarkdownContent content={u.patch.cooldown} />
-                                                </div>
+                                              {u.patch.details && (
+                                                <MarkdownContent content={u.patch.details} />
                                               )}
                                               {strength && (
                                                 <div className="rounded-lg bg-violet-50 px-2 py-1 text-violet-950 dark:bg-violet-950/45 dark:text-violet-200">

@@ -353,8 +353,13 @@ export function TrainingView({
         const dist =
           w.targetDistanceKm > 0 ? ` · ~${formatDistance(w.targetDistanceKm, units)}` : '';
         const strengthAddon = normalizeStrengthAddon(w.strengthAddon);
-        const strengthLine = strengthAddon ? `\n  - Strength & Stability: ${strengthAddon}` : '';
-        return `- **${w.dayOfWeek} (${w.date}) — ${w.title}** [${w.workoutType.toUpperCase()} · ${dur}${dist} · ${w.targetPaceDescription}]\n  - Warmup: ${w.warmup}\n  - Main Set: ${w.mainSet}\n  - Cooldown: ${w.cooldown}${strengthLine}`;
+        const sections = [
+          `## ${w.dayOfWeek} (${w.date}) — ${w.title}`,
+          `*${w.workoutType.toUpperCase()} · ${dur}${dist}${w.targetPaceDescription ? ` · ${w.targetPaceDescription}` : ''}*`,
+          w.details ? `\n${w.details}` : '',
+          strengthAddon ? `\n**Strength & Stability**\n${strengthAddon}` : '',
+        ].filter(Boolean);
+        return `${sections.join('\n')}\n`;
       }),
     ];
     if (copyTimerRef.current) clearTimeout(copyTimerRef.current);

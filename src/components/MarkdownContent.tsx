@@ -235,7 +235,14 @@ export function MarkdownContent({
         if (block.type === 'heading') {
           if (!isArticle) {
             return (
-              <div key={idx} className="font-bold">
+              <div
+                key={idx}
+                className={
+                  block.level <= 2
+                    ? 'font-display pt-2 font-bold text-slop-ink first:pt-0'
+                    : 'pt-1.5 font-bold text-slop-ink first:pt-0'
+                }
+              >
                 {renderInline(block.text, `h${idx}`)}
               </div>
             );
