@@ -273,6 +273,11 @@ export function AssessmentsView({
                 <X className="h-3.5 w-3.5" />
                 <span>Cancel</span>
               </>
+            ) : isGeneratingAssessment ? (
+              <>
+                <RefreshCw className="h-3.5 w-3.5 animate-spin" />
+                <span>Generating...</span>
+              </>
             ) : (
               <>
                 <Plus className="h-3.5 w-3.5 stroke-[2.6]" />
@@ -404,8 +409,17 @@ export function AssessmentsView({
                 disabled={isBusy}
                 className="slop-btn bg-slop-accent inline-flex items-center gap-2 rounded-2xl px-5 py-3 text-sm font-bold text-white shadow-sm disabled:opacity-60"
               >
-                <Plus className="h-4 w-4 stroke-[2.5]" />
-                Run First Assessment
+                {isGeneratingAssessment ? (
+                  <>
+                    <RefreshCw className="h-4 w-4 animate-spin" />
+                    Generating...
+                  </>
+                ) : (
+                  <>
+                    <Plus className="h-4 w-4 stroke-[2.5]" />
+                    Run First Assessment
+                  </>
+                )}
               </button>
             )}
           </div>

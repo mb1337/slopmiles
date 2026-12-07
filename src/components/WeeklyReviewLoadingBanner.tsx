@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { RefreshCw, Sparkles } from 'lucide-react';
 import type { AppSettings } from '../../shared/types';
 import {
@@ -8,29 +8,49 @@ import {
 import { getThemePalette, useResolvedThemeMode } from '../lib/themes';
 import { MascotImage } from './MascotImage';
 
+export type LoadingBannerMode =
+  | 'weekly_review'
+  | 'initial_assessment'
+  | 'assessment'
+  | 'amendment';
+
 interface WeeklyReviewLoadingBannerProps {
   settings: AppSettings | null;
-  mode?: 'weekly_review' | 'initial_assessment' | 'assessment';
+  mode?: LoadingBannerMode;
+  startedAt?: string | null;
+}
+
+function computeElapsedSeconds(startedAtMs: number): number {
+  return Math.max(0, Math.floor((Date.now() - startedAtMs) / 1000));
 }
 
 export function WeeklyReviewLoadingBanner({
   settings,
   mode = 'weekly_review',
+  startedAt,
 }: WeeklyReviewLoadingBannerProps) {
   const { message, tick } = useRotatingLoadingMessage(
     WEEKLY_REVIEW_LOADING_MESSAGES,
     true,
     3200
   );
-  const [elapsedSec, setElapsedSec] = useState(0);
+  const startedAtMs = useMemo(() => {
+    if (startedAt) {
+      const parsed = Date.parse(startedAt);
+      if (Number.isFinite(parsed)) return parsed;
+    }
+    return Date.now();
+  }, [startedAt]);
+
+  const [elapsedSec, setElapsedSec] = useState(() => computeElapsedSeconds(startedAtMs));
 
   useEffect(() => {
-    const startedAt = Date.now();
+    setElapsedSec(computeElapsedSeconds(startedAtMs));
     const timer = window.setInterval(() => {
-      setElapsedSec(Math.floor((Date.now() - startedAt) / 1000));
+      setElapsedSec(computeElapsedSeconds(startedAtMs));
     }, 1000);
     return () => window.clearInterval(timer);
-  }, []);
+  }, [startedAtMs]);
 
   const resolvedMode = useResolvedThemeMode();
   const palette = getThemePalette(settings?.themeColor, resolvedMode);
@@ -40,7 +60,9 @@ export function WeeklyReviewLoadingBanner({
       ? 'Building your multi-week assessment'
       : mode === 'initial_assessment'
         ? 'Building your initial assessment & first plan'
-        : 'Building your weekly review';
+        : mode === 'amendment'
+          ? 'Updating your weekly review'
+          : 'Building your weekly review';
 
   return (
     <div className="slop-surface overflow-hidden rounded-3xl bg-slop-soft-tint px-4 py-3.5 sm:px-5 sm:py-4">

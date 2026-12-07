@@ -260,11 +260,37 @@ export interface SchedulerLogEntry {
   reportId?: string;
 }
 
+export type ActiveGenerationJobKind =
+  | 'assessment'
+  | 'initial_assessment'
+  | 'weekly_review'
+  | 'amendment'
+  | 'auto_amendment';
+
+export interface ActiveGenerationJob {
+  id: string;
+  kind: ActiveGenerationJobKind;
+  startedAt: string; // ISO timestamp
+}
+
+export interface CompletedGenerationJob {
+  id: string;
+  kind: ActiveGenerationJobKind;
+  startedAt: string;
+  finishedAt: string;
+  status: 'success' | 'error';
+  message?: string;
+  reportId?: string;
+  assessmentId?: string;
+}
+
 export interface SchedulerStatus {
   cronExpression: string;
   enabled: boolean;
   nextRunIso: string | null;
   isRunningNow: boolean;
+  activeJob: ActiveGenerationJob | null;
+  lastCompletedJob?: CompletedGenerationJob | null;
   recentLogs: SchedulerLogEntry[];
 }
 

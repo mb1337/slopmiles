@@ -1,7 +1,11 @@
+import crypto from 'node:crypto';
 import cron, { type ScheduledTask } from 'node-cron';
 import type {
+  ActiveGenerationJob,
+  ActiveGenerationJobKind,
   AssessmentRecord,
   AssessmentTriggerType,
+  CompletedGenerationJob,
   DataSourceMode,
   RaceEvent,
   ScheduleConfig,
@@ -26,8 +30,51 @@ import {
 } from './reviewEngine.js';
 
 let activeTask: ScheduledTask | null = null;
-let isRunningNow = false;
+let activeJob: ActiveGenerationJob | null = null;
+let lastCompletedJob: CompletedGenerationJob | null = null;
 let activeReviewPromise: Promise<unknown> | null = null;
+
+function beginActiveJob(kind: ActiveGenerationJobKind): ActiveGenerationJob {
+  const job: ActiveGenerationJob = {
+    id: crypto.randomUUID(),
+    kind,
+    startedAt: new Date().toISOString(),
+  };
+  activeJob = job;
+  return job;
+}
+
+function finishActiveJob(
+  job: ActiveGenerationJob,
+  outcome: {
+    status: 'success' | 'error';
+    message?: string;
+    reportId?: string;
+    assessmentId?: string;
+  }
+): void {
+  lastCompletedJob = {
+    id: job.id,
+    kind: job.kind,
+    startedAt: job.startedAt,
+    finishedAt: new Date().toISOString(),
+    status: outcome.status,
+    ...(outcome.message ? { message: outcome.message } : {}),
+    ...(outcome.reportId ? { reportId: outcome.reportId } : {}),
+    ...(outcome.assessmentId ? { assessmentId: outcome.assessmentId } : {}),
+  };
+  if (activeJob?.id === job.id) {
+    activeJob = null;
+  }
+  activeReviewPromise = null;
+  drainPendingAutoAmend();
+}
+
+function inferWeeklyReviewJobKind(): 'initial_assessment' | 'weekly_review' {
+  return listWeeklyReports(1, getDataSource()).length === 0
+    ? 'initial_assessment'
+    : 'weekly_review';
+}
 
 interface QueuedAutoAmend {
   reportId: string;
@@ -41,11 +88,12 @@ let pendingAutoAmend: QueuedAutoAmend | null = null;
 const lastAutoAmendFingerprintByReportId = new Map<string, string>();
 
 function startBackgroundAutoAmend(job: QueuedAutoAmend): void {
-  isRunningNow = true;
+  const runningJob = beginActiveJob('auto_amendment');
   console.log(`[scheduler] Auto-amending review ${job.reportId}: ${job.reason}`);
   const runPromise = (async () => {
+    let outcome: Parameters<typeof finishActiveJob>[1] = { status: 'success' };
     try {
-      await amendWeeklyReviewReport({
+      const res = await amendWeeklyReviewReport({
         reportId: job.reportId,
         triggerType: 'scheduled',
         reason: job.reason,
@@ -56,19 +104,26 @@ function startBackgroundAutoAmend(job: QueuedAutoAmend): void {
         now: job.now,
         fetchRunsOverride: job.fetchRunsOverride,
       });
+      outcome = {
+        status: 'success',
+        reportId: res.report.id,
+        message: res.summary,
+      };
     } catch (err) {
       console.error('[scheduler] Auto-amendment failed:', err);
+      outcome = {
+        status: 'error',
+        message: err instanceof Error ? err.message : String(err),
+      };
     } finally {
-      isRunningNow = false;
-      activeReviewPromise = null;
-      drainPendingAutoAmend();
+      finishActiveJob(runningJob, outcome);
     }
   })();
   activeReviewPromise = runPromise;
 }
 
 function drainPendingAutoAmend(): void {
-  if (isRunningNow || !pendingAutoAmend) return;
+  if (activeJob || !pendingAutoAmend) return;
   const next = pendingAutoAmend;
   pendingAutoAmend = null;
   startBackgroundAutoAmend(next);
@@ -124,21 +179,32 @@ export function refreshWeeklyScheduler(): void {
   activeTask = cron.schedule(
     expr,
     async () => {
-      if (isRunningNow) {
+      if (activeJob) {
         console.log('[scheduler] Skipping overlapping scheduled run.');
         return;
       }
-      isRunningNow = true;
+      const runningJob = beginActiveJob(inferWeeklyReviewJobKind());
       console.log(`[scheduler] Triggering scheduled weekly Strava + Gemini review (${expr})`);
       const p = (async () => {
+        let outcome: Parameters<typeof finishActiveJob>[1] = { status: 'success' };
         try {
-          await runWeeklyReviewJob({ triggerType: 'scheduled', allowDemoFallback: true });
+          const res = await runWeeklyReviewJob({
+            triggerType: 'scheduled',
+            allowDemoFallback: true,
+          });
+          outcome = {
+            status: 'success',
+            reportId: res.report.id,
+            assessmentId: res.assessment?.id,
+          };
         } catch (err) {
           console.error('[scheduler] Scheduled weekly review failed:', err);
+          outcome = {
+            status: 'error',
+            message: err instanceof Error ? err.message : String(err),
+          };
         } finally {
-          isRunningNow = false;
-          activeReviewPromise = null;
-          drainPendingAutoAmend();
+          finishActiveJob(runningJob, outcome);
         }
       })();
       activeReviewPromise = p;
@@ -163,31 +229,51 @@ export function getSchedulerStatus(): SchedulerStatus {
     cronExpression: buildCronExpression(cfg),
     enabled: cfg.enabled,
     nextRunIso: computeNextRunIso(cfg),
-    isRunningNow,
+    isRunningNow: Boolean(activeJob),
+    activeJob,
+    lastCompletedJob,
     recentLogs: listSchedulerLogs(20),
   };
 }
 
 export async function runManualOrWebhookReview(
   triggerType: 'manual' | 'webhook',
-  opts?: { allowDemoFallback?: boolean; lookbackDaysOverride?: number }
+  opts?: {
+    allowDemoFallback?: boolean;
+    lookbackDaysOverride?: number;
+    now?: Date;
+    fetchRunsOverride?: NonNullable<Parameters<typeof runWeeklyReviewJob>[0]>['fetchRunsOverride'];
+  }
 ): Promise<WeeklyReviewJobResult> {
-  if (isRunningNow) {
+  if (activeJob) {
     throw new Error('A review or assessment is already in progress. Please wait a moment.');
   }
-  isRunningNow = true;
+  const runningJob = beginActiveJob(inferWeeklyReviewJobKind());
   const p = runWeeklyReviewJob({
     triggerType,
     allowDemoFallback: opts?.allowDemoFallback ?? true,
     lookbackDaysOverride: opts?.lookbackDaysOverride,
+    now: opts?.now,
+    fetchRunsOverride: opts?.fetchRunsOverride,
   });
   activeReviewPromise = p;
+  let outcome: Parameters<typeof finishActiveJob>[1] = { status: 'success' };
   try {
-    return await p;
+    const res = await p;
+    outcome = {
+      status: 'success',
+      reportId: res.report.id,
+      assessmentId: res.assessment?.id,
+    };
+    return res;
+  } catch (err) {
+    outcome = {
+      status: 'error',
+      message: err instanceof Error ? err.message : String(err),
+    };
+    throw err;
   } finally {
-    isRunningNow = false;
-    activeReviewPromise = null;
-    drainPendingAutoAmend();
+    finishActiveJob(runningJob, outcome);
   }
 }
 
@@ -200,10 +286,10 @@ export async function runManualOrCoachAssessment(opts?: {
   now?: Date;
   fetchRunsOverride?: NonNullable<Parameters<typeof runAssessmentJob>[0]>['fetchRunsOverride'];
 }): Promise<AssessmentRecord> {
-  if (isRunningNow) {
+  if (activeJob) {
     throw new Error('A review or assessment is already in progress. Please wait a moment.');
   }
-  isRunningNow = true;
+  const runningJob = beginActiveJob('assessment');
   const p = runAssessmentJob({
     triggerType: opts?.triggerType ?? 'manual',
     reason: opts?.reason,
@@ -214,12 +300,22 @@ export async function runManualOrCoachAssessment(opts?: {
     fetchRunsOverride: opts?.fetchRunsOverride,
   });
   activeReviewPromise = p;
+  let outcome: Parameters<typeof finishActiveJob>[1] = { status: 'success' };
   try {
-    return await p;
+    const assessment = await p;
+    outcome = {
+      status: 'success',
+      assessmentId: assessment.id,
+    };
+    return assessment;
+  } catch (err) {
+    outcome = {
+      status: 'error',
+      message: err instanceof Error ? err.message : String(err),
+    };
+    throw err;
   } finally {
-    isRunningNow = false;
-    activeReviewPromise = null;
-    drainPendingAutoAmend();
+    finishActiveJob(runningJob, outcome);
   }
 }
 
@@ -230,10 +326,10 @@ export async function runChatReviewAmendment(opts: {
   now?: Date;
   fetchRunsOverride?: Parameters<typeof amendWeeklyReviewReport>[0]['fetchRunsOverride'];
 }): Promise<AmendReviewResult> {
-  if (isRunningNow) {
+  if (activeJob) {
     throw new Error('A weekly review is already in progress. Please wait a moment.');
   }
-  isRunningNow = true;
+  const runningJob = beginActiveJob('amendment');
   const p = amendWeeklyReviewReport({
     reportId: opts.reportId,
     triggerType: 'manual',
@@ -244,12 +340,23 @@ export async function runChatReviewAmendment(opts: {
     fetchRunsOverride: opts.fetchRunsOverride,
   });
   activeReviewPromise = p;
+  let outcome: Parameters<typeof finishActiveJob>[1] = { status: 'success' };
   try {
-    return await p;
+    const res = await p;
+    outcome = {
+      status: 'success',
+      reportId: res.report.id,
+      message: res.summary,
+    };
+    return res;
+  } catch (err) {
+    outcome = {
+      status: 'error',
+      message: err instanceof Error ? err.message : String(err),
+    };
+    throw err;
   } finally {
-    isRunningNow = false;
-    activeReviewPromise = null;
-    drainPendingAutoAmend();
+    finishActiveJob(runningJob, outcome);
   }
 }
 
@@ -296,7 +403,7 @@ export function maybeTriggerAutoAmendmentForPreviousWeek(options?: {
     fetchRunsOverride: options?.fetchRunsOverride,
   };
 
-  if (isRunningNow) {
+  if (activeJob) {
     pendingAutoAmend = job;
     console.log(`[scheduler] Queued auto-amendment for review ${latestReport.id}: ${detection.reason}`);
     return {

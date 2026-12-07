@@ -35,6 +35,15 @@ export class AuthRequiredError extends Error {
   }
 }
 
+export class ApiError extends Error {
+  status: number;
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+  }
+}
+
 async function apiRequest<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, {
     credentials: 'same-origin',
@@ -47,7 +56,7 @@ async function apiRequest<T>(url: string, init?: RequestInit): Promise<T> {
       onAuthRequiredCallback?.();
       throw new AuthRequiredError(data.error || 'Authentication required');
     }
-    throw new Error(data.error || `Request failed (${res.status})`);
+    throw new ApiError(data.error || `Request failed (${res.status})`, res.status);
   }
   return data as T;
 }
