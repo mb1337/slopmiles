@@ -1323,7 +1323,7 @@ export default function App() {
                     }`}
                   >
                     {item.renderIcon(active)}
-                    <span className="max-w-full truncate text-[0.625rem] font-bold leading-none">
+                    <span className="max-w-full truncate text-[0.625rem] font-bold leading-normal">
                       {item.label}
                     </span>
                   </a>
