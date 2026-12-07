@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowRight, Check, Copy, RefreshCw, Sparkles, Trash2 } from 'lucide-react';
 import {
   Area,
@@ -11,6 +11,7 @@ import {
 } from 'recharts';
 import type { AppSettings, AssessmentRecord, WeeklyReportRecord } from '../../shared/types';
 import type { TrainingWeek } from '../../shared/trainingWeeks';
+import { copyTextToClipboard } from '../lib/browser';
 import { formatDateTime, formatShortDate, getReportSpanDays } from '../lib/format';
 import { getThemePalette, useResolvedThemeMode } from '../lib/themes';
 import { MarkdownContent } from './MarkdownContent';
@@ -41,7 +42,8 @@ export function CoachReviewSection({
   onSelectWeek,
 }: CoachReviewSectionProps) {
   const [confirmingDeleteId, setConfirmingDeleteId] = useState<string | null>(null);
-  const [copiedReview, setCopiedReview] = useState(false);
+  const [copiedReview, setCopiedReview] = useState<'idle' | 'copied' | 'failed'>('idle');
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const activeReport = selectedWeek.reviewReport;
   const linkedAssessment = useMemo(() => {
     if (!activeReport?.assessmentId) return null;
@@ -53,13 +55,19 @@ export function CoachReviewSection({
 
   useEffect(() => {
     setConfirmingDeleteId(null);
-    setCopiedReview(false);
+    setCopiedReview('idle');
   }, [selectedWeek.id, activeReport?.id]);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    };
+  }, []);
 
   // Build evenly-spaced weekly volume trend (oldest -> newest, keeping zero-run gap weeks)
   const trendData = useMemo(() => {
-    const orderedNonFuture = [...weeks]
-      .reverse()
+    const orderedNonFuture = weeks
+      .toReversed()
       .filter((w) => !w.isFutureWeek || w.stats.totalMovingSeconds > 0);
 
     // Trim leading empty weeks before first activity/review, but preserve interior zero-run weeks for honest x-axis spacing
@@ -70,7 +78,7 @@ export function CoachReviewSection({
 
     if (spanWeeks.length < 2) {
       if (reports.length < 2) return [];
-      return [...reports].reverse().map((r) => {
+      return reports.toReversed().map((r) => {
         const spanDays = getReportSpanDays(r.weekStartDate, r.weekEndDate);
         const totalMinutes = Math.round(r.totalMovingSeconds / 60);
         const weeklyMinutes =
@@ -97,9 +105,10 @@ export function CoachReviewSection({
 
   const handleCopyReview = async () => {
     if (!activeReport?.analysis.reviewMarkdown) return;
-    await navigator.clipboard.writeText(activeReport.analysis.reviewMarkdown);
-    setCopiedReview(true);
-    window.setTimeout(() => setCopiedReview(false), 2000);
+    if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    const ok = await copyTextToClipboard(activeReport.analysis.reviewMarkdown);
+    setCopiedReview(ok ? 'copied' : 'failed');
+    copyTimerRef.current = setTimeout(() => setCopiedReview('idle'), 2000);
   };
 
   return (
@@ -172,7 +181,7 @@ export function CoachReviewSection({
                   </button>
                 )}
               </div>
-              <p className="mt-1.5 text-[11px] font-medium text-stone-400 dark:text-stone-500">
+              <p className="mt-1.5 text-[0.6875rem] font-medium text-stone-600 dark:text-stone-400">
                 Generated {formatDateTime(activeReport.createdAt)}
                 {activeReport.amendedAt
                   ? ` · Amended ${formatDateTime(activeReport.amendedAt)}`
@@ -214,28 +223,37 @@ export function CoachReviewSection({
                     onClick={() => void handleCopyReview()}
                     aria-label="Copy review as Markdown"
                     title="Copy review as Markdown"
-                    className="slop-btn inline-flex items-center gap-1.5 rounded-xl bg-slop-canvas px-3 py-2 text-[11px] font-bold text-stone-600 hover:text-slop-ink dark:text-stone-300"
+                    className="slop-btn inline-flex items-center gap-1.5 rounded-xl bg-slop-canvas px-3 py-2 text-[0.6875rem] font-bold text-stone-700 hover:text-slop-ink dark:text-stone-300"
                   >
-                    {copiedReview ? (
+                    {copiedReview === 'copied' ? (
                       <>
-                        <Check className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
+                        <Check aria-hidden="true" className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
                         <span>Copied</span>
                       </>
+                    ) : copiedReview === 'failed' ? (
+                      <span>Copy failed</span>
                     ) : (
                       <>
-                        <Copy className="h-3.5 w-3.5" />
+                        <Copy aria-hidden="true" className="h-3.5 w-3.5" />
                         <span>Copy</span>
                       </>
                     )}
                   </button>
+                  <span role="status" aria-live="polite" className="sr-only">
+                    {copiedReview === 'copied'
+                      ? 'Review copied to clipboard'
+                      : copiedReview === 'failed'
+                        ? 'Copy failed'
+                        : ''}
+                  </span>
                   <button
                     type="button"
                     onClick={() => setConfirmingDeleteId(activeReport.id)}
                     aria-label="Delete review and plan"
                     title="Delete review and associated plan"
-                    className="slop-btn inline-flex items-center gap-1.5 rounded-xl bg-slop-canvas px-3 py-2 text-[11px] font-bold text-stone-500 hover:bg-rose-50 hover:text-rose-700 dark:text-stone-400 dark:hover:bg-rose-500/20 dark:hover:text-rose-300"
+                    className="slop-btn inline-flex items-center gap-1.5 rounded-xl bg-slop-canvas px-3 py-2 text-[0.6875rem] font-bold text-stone-600 hover:bg-rose-50 hover:text-rose-700 dark:text-stone-300 dark:hover:bg-rose-500/20 dark:hover:text-rose-300"
                   >
-                    <Trash2 className="h-3.5 w-3.5" />
+                    <Trash2 aria-hidden="true" className="h-3.5 w-3.5" />
                     <span>Delete</span>
                   </button>
                 </>
@@ -260,73 +278,130 @@ export function CoachReviewSection({
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h2 className="font-display text-lg font-bold text-slop-ink">Weekly Volume</h2>
-              <p className="text-[11px] text-stone-400 dark:text-stone-500">
-                Tap a week on the chart to jump there
+              <p className="text-[0.6875rem] text-stone-600 dark:text-stone-400">
+                Select a week on the chart or table below to jump there
               </p>
             </div>
-            <span className="text-xs font-medium text-stone-400 dark:text-stone-500">
+            <span className="text-xs font-medium text-stone-600 dark:text-stone-400">
               {trendData.length} weeks
             </span>
           </div>
-          <div className="mt-4 h-52 w-full sm:h-56">
-            <ResponsiveContainer width="100%" height="100%">
-              <AreaChart
-                data={trendData}
-                margin={{ top: 8, right: 12, left: -18, bottom: 0 }}
-                onClick={(state) => {
-                  const idx =
-                    typeof state?.activeTooltipIndex === 'number'
-                      ? state.activeTooltipIndex
-                      : -1;
-                  const point = idx >= 0 ? trendData[idx] : null;
-                  if (point?.weekId) {
-                    onSelectWeek(point.weekId);
-                  }
-                }}
-              >
-                <CartesianGrid strokeDasharray="4 4" stroke={theme.canvasDot} vertical={false} />
-                <XAxis
-                  dataKey="label"
-                  tick={{ fontSize: 11, fill: isDark ? '#A8A29E' : '#78716C' }}
-                  axisLine={false}
-                  tickLine={false}
-                />
-                <YAxis
-                  tick={{ fontSize: 11, fill: isDark ? '#A8A29E' : '#78716C' }}
-                  axisLine={false}
-                  tickLine={false}
-                />
-                <Tooltip
-                  contentStyle={{
-                    borderRadius: 16,
-                    backgroundColor: theme.surface,
-                    color: isDark ? '#F4F1EA' : '#1F1D1A',
-                    border: isDark
-                      ? '1px solid rgba(255,255,255,0.1)'
-                      : '1px solid rgba(31,29,26,0.08)',
-                    boxShadow: isDark
-                      ? '0 10px 28px -8px rgba(0,0,0,0.65)'
-                      : '0 8px 24px -8px rgba(31,29,26,0.16)',
-                    fontSize: 12,
+          <figure className="mt-4">
+            <div className="h-52 w-full sm:h-56" aria-hidden="true">
+              <ResponsiveContainer width="100%" height="100%">
+                <AreaChart
+                  data={trendData}
+                  margin={{ top: 8, right: 12, left: -18, bottom: 0 }}
+                  onClick={(state) => {
+                    const idx =
+                      typeof state?.activeTooltipIndex === 'number'
+                        ? state.activeTooltipIndex
+                        : -1;
+                    const point = idx >= 0 ? trendData[idx] : null;
+                    if (point?.weekId) {
+                      onSelectWeek(point.weekId);
+                    }
                   }}
-                  labelStyle={{
-                    color: isDark ? '#D6D3D1' : '#57534E',
-                    fontWeight: 700,
-                    marginBottom: 4,
-                  }}
-                />
-                <Area
-                  type="monotone"
-                  dataKey="minutes"
-                  name="Volume (min)"
-                  stroke={theme.accent}
-                  fill={theme.accentSoft}
-                  fillOpacity={isDark ? 0.55 : 0.65}
-                  strokeWidth={2.5}
-                />
-              </AreaChart>
-            </ResponsiveContainer>
-          </div>
+                >
+                  <CartesianGrid strokeDasharray="4 4" stroke={theme.canvasDot} vertical={false} />
+                  <XAxis
+                    dataKey="label"
+                    tick={{ fontSize: 11, fill: isDark ? '#A8A29E' : '#57534E' }}
+                    axisLine={false}
+                    tickLine={false}
+                  />
+                  <YAxis
+                    tick={{ fontSize: 11, fill: isDark ? '#A8A29E' : '#57534E' }}
+                    axisLine={false}
+                    tickLine={false}
+                  />
+                  <Tooltip
+                    contentStyle={{
+                      borderRadius: 16,
+                      backgroundColor: theme.surface,
+                      color: isDark ? '#F4F1EA' : '#1F1D1A',
+                      border: isDark
+                        ? '1px solid rgba(255,255,255,0.1)'
+                        : '1px solid rgba(31,29,26,0.08)',
+                      boxShadow: isDark
+                        ? '0 10px 28px -8px rgba(0,0,0,0.65)'
+                        : '0 8px 24px -8px rgba(31,29,26,0.16)',
+                      fontSize: 12,
+                    }}
+                    labelStyle={{
+                      color: isDark ? '#D6D3D1' : '#57534E',
+                      fontWeight: 700,
+                      marginBottom: 4,
+                    }}
+                  />
+                  <Area
+                    type="monotone"
+                    dataKey="minutes"
+                    name="Volume (min)"
+                    stroke={theme.accent}
+                    fill={theme.accentSoft}
+                    fillOpacity={isDark ? 0.55 : 0.65}
+                    strokeWidth={2.5}
+                  />
+                </AreaChart>
+              </ResponsiveContainer>
+            </div>
+            <figcaption className="mt-3">
+              <details className="rounded-2xl border border-black/[0.06] bg-slop-canvas/55 px-3.5 py-2 text-xs dark:border-white/[0.08]">
+                <summary className="cursor-pointer font-bold text-stone-700 dark:text-stone-300">
+                  View weekly volume data table ({trendData.length} weeks)
+                </summary>
+                <div
+                  tabIndex={0}
+                  role="region"
+                  aria-label="Weekly volume data"
+                  className="mt-2 overflow-x-auto"
+                >
+                  <table className="w-full border-collapse text-left text-xs">
+                    <thead>
+                      <tr className="border-b border-black/[0.08] dark:border-white/[0.1]">
+                        <th scope="col" className="py-1.5 pr-4 font-bold text-slop-ink">
+                          Week
+                        </th>
+                        <th scope="col" className="py-1.5 pr-4 font-bold text-slop-ink">
+                          Volume (min)
+                        </th>
+                        <th scope="col" className="py-1.5 font-bold text-slop-ink">
+                          Action
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {trendData.map((point, idx) => (
+                        <tr
+                          key={point.weekId ?? `${point.label}-${idx}`}
+                          className="border-b border-black/[0.05] last:border-b-0 dark:border-white/[0.06]"
+                        >
+                          <td className="py-1.5 pr-4 font-medium text-slop-ink">{point.label}</td>
+                          <td className="font-mono-num py-1.5 pr-4 text-stone-700 dark:text-stone-300">
+                            {point.minutes} min
+                          </td>
+                          <td className="py-1.5">
+                            {point.weekId ? (
+                              <button
+                                type="button"
+                                onClick={() => onSelectWeek(point.weekId!)}
+                                className="font-bold text-slop-accent hover:underline"
+                              >
+                                Jump to {point.label}
+                              </button>
+                            ) : (
+                              <span className="text-stone-600 dark:text-stone-400">—</span>
+                            )}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </details>
+            </figcaption>
+          </figure>
         </section>
       )}
     </div>

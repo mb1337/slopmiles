@@ -5,6 +5,7 @@ export type ResolvedThemeMode = 'light' | 'dark';
 
 export interface ThemeTokens {
   accent: string;
+  accentSolid: string;
   accentHover: string;
   accentSoft: string;
   softTint: string;
@@ -24,12 +25,14 @@ export interface ThemePalette extends ThemeTokens {
   id: ThemeColorId;
   name: string;
   mascotSrc: string;
+  mascotAvifSrc: string;
 }
 
 interface ThemeDefinition {
   id: ThemeColorId;
   name: string;
   mascotSrc: string;
+  mascotAvifSrc: string;
   light: ThemeTokens;
   dark: ThemeTokens;
 }
@@ -39,9 +42,11 @@ const THEME_DEFINITIONS: Record<ThemeColorId, ThemeDefinition> = {
     id: 'tangerine',
     name: 'Tangerine',
     mascotSrc: '/mascot-tangerine.png',
+    mascotAvifSrc: '/mascot-tangerine.avif',
     light: {
-      accent: '#FF5D1F',
-      accentHover: '#E84D12',
+      accent: '#C93B04',
+      accentSolid: '#C93B04',
+      accentHover: '#A83002',
       accentSoft: '#FFE8DC',
       softTint: '#FFF1E8',
       highlight: '#FFE082',
@@ -56,8 +61,9 @@ const THEME_DEFINITIONS: Record<ThemeColorId, ThemeDefinition> = {
       kpi4: '#FFE8F3',
     },
     dark: {
-      accent: '#F4652A',
-      accentHover: '#E0541B',
+      accent: '#FF7842',
+      accentSolid: '#C93B04',
+      accentHover: '#B03202',
       accentSoft: '#3B2117',
       softTint: '#2B1B14',
       highlight: '#4A3A16',
@@ -76,8 +82,10 @@ const THEME_DEFINITIONS: Record<ThemeColorId, ThemeDefinition> = {
     id: 'cobalt',
     name: 'Track Blue',
     mascotSrc: '/mascot-cobalt.png',
+    mascotAvifSrc: '/mascot-cobalt.avif',
     light: {
       accent: '#2563EB',
+      accentSolid: '#2563EB',
       accentHover: '#1D4ED8',
       accentSoft: '#DBEAFE',
       softTint: '#EBF2FF',
@@ -93,8 +101,9 @@ const THEME_DEFINITIONS: Record<ThemeColorId, ThemeDefinition> = {
       kpi4: '#FEF3C7',
     },
     dark: {
-      accent: '#3B82F6',
-      accentHover: '#2563EB',
+      accent: '#60A5FA',
+      accentSolid: '#2563EB',
+      accentHover: '#1D4ED8',
       accentSoft: '#1B2D4D',
       softTint: '#17243D',
       highlight: '#1E3A5F',
@@ -113,9 +122,11 @@ const THEME_DEFINITIONS: Record<ThemeColorId, ThemeDefinition> = {
     id: 'matcha',
     name: 'Trail Mint',
     mascotSrc: '/mascot-matcha.png',
+    mascotAvifSrc: '/mascot-matcha.avif',
     light: {
-      accent: '#059669',
-      accentHover: '#047857',
+      accent: '#047857',
+      accentSolid: '#047857',
+      accentHover: '#065F46',
       accentSoft: '#D1FAE5',
       softTint: '#E7F9F0',
       highlight: '#A7F3D0',
@@ -130,8 +141,9 @@ const THEME_DEFINITIONS: Record<ThemeColorId, ThemeDefinition> = {
       kpi4: '#FEF3C7',
     },
     dark: {
-      accent: '#10A373',
-      accentHover: '#0B8A60',
+      accent: '#34D399',
+      accentSolid: '#047857',
+      accentHover: '#065F46',
       accentSoft: '#14362A',
       softTint: '#132B22',
       highlight: '#194434',
@@ -150,9 +162,11 @@ const THEME_DEFINITIONS: Record<ThemeColorId, ThemeDefinition> = {
     id: 'berry',
     name: 'Berry Pop',
     mascotSrc: '/mascot-berry.png',
+    mascotAvifSrc: '/mascot-berry.avif',
     light: {
-      accent: '#E11D48',
-      accentHover: '#BE123C',
+      accent: '#BE123C',
+      accentSolid: '#BE123C',
+      accentHover: '#9F1239',
       accentSoft: '#FCE7F3',
       softTint: '#FFF0F5',
       highlight: '#FBCFE8',
@@ -167,8 +181,9 @@ const THEME_DEFINITIONS: Record<ThemeColorId, ThemeDefinition> = {
       kpi4: '#E0E7FF',
     },
     dark: {
-      accent: '#F43F5E',
-      accentHover: '#E11D48',
+      accent: '#FB7185',
+      accentSolid: '#BE123C',
+      accentHover: '#9F1239',
       accentSoft: '#421925',
       softTint: '#321720',
       highlight: '#4F1F30',
@@ -187,9 +202,11 @@ const THEME_DEFINITIONS: Record<ThemeColorId, ThemeDefinition> = {
     id: 'grape',
     name: 'Ultraviolet',
     mascotSrc: '/mascot-grape.png',
+    mascotAvifSrc: '/mascot-grape.avif',
     light: {
-      accent: '#7C3AED',
-      accentHover: '#6D28D9',
+      accent: '#6D28D9',
+      accentSolid: '#6D28D9',
+      accentHover: '#5B21B6',
       accentSoft: '#EDE9FE',
       softTint: '#F2EEFF',
       highlight: '#DDD6FE',
@@ -204,8 +221,9 @@ const THEME_DEFINITIONS: Record<ThemeColorId, ThemeDefinition> = {
       kpi4: '#FEF3C7',
     },
     dark: {
-      accent: '#8B5CF6',
-      accentHover: '#7C3AED',
+      accent: '#A78BFA',
+      accentSolid: '#6D28D9',
+      accentHover: '#5B21B6',
       accentSoft: '#2E214F',
       softTint: '#241B3D',
       highlight: '#392A61',
@@ -224,8 +242,10 @@ const THEME_DEFINITIONS: Record<ThemeColorId, ThemeDefinition> = {
     id: 'slate',
     name: 'Carbon',
     mascotSrc: '/mascot-slate.png',
+    mascotAvifSrc: '/mascot-slate.avif',
     light: {
       accent: '#1E293B',
+      accentSolid: '#1E293B',
       accentHover: '#0F172A',
       accentSoft: '#E2E8F0',
       softTint: '#E8EDF3',
@@ -241,8 +261,9 @@ const THEME_DEFINITIONS: Record<ThemeColorId, ThemeDefinition> = {
       kpi4: '#FEF3C7',
     },
     dark: {
-      accent: '#7E93AD',
-      accentHover: '#6D829C',
+      accent: '#94A3B8',
+      accentSolid: '#334155',
+      accentHover: '#475569',
       accentSoft: '#252D38',
       softTint: '#1F2630',
       highlight: '#2D3644',
@@ -262,7 +283,16 @@ const THEME_DEFINITIONS: Record<ThemeColorId, ThemeDefinition> = {
 export const THEME_PALETTES: Record<ThemeColorId, ThemePalette> = Object.fromEntries(
   (Object.keys(THEME_DEFINITIONS) as ThemeColorId[]).map((id) => {
     const def = THEME_DEFINITIONS[id];
-    return [id, { id: def.id, name: def.name, mascotSrc: def.mascotSrc, ...def.light }];
+    return [
+      id,
+      {
+        id: def.id,
+        name: def.name,
+        mascotSrc: def.mascotSrc,
+        mascotAvifSrc: def.mascotAvifSrc,
+        ...def.light,
+      },
+    ];
   })
 ) as Record<ThemeColorId, ThemePalette>;
 
@@ -274,7 +304,7 @@ const MODE_STORAGE_KEY = 'slopmiles_theme_mode';
 let currentThemeColor: ThemeColorId = 'tangerine';
 let currentThemeMode: ThemeMode = 'system';
 let currentResolvedMode: ResolvedThemeMode = 'light';
-let mediaListenerAttached = false;
+let systemListenersAttached = false;
 
 const listeners = new Set<() => void>();
 
@@ -316,6 +346,17 @@ export function resolveThemeMode(mode: ThemeMode): ResolvedThemeMode {
   return getSystemPrefersDark() ? 'dark' : 'light';
 }
 
+/**
+ * Two-state quick toggle behavior per Modern Web Guidance:
+ * toggles to the opposite of what is currently rendered, and returns to 'system'
+ * when the target matches the current OS preference so the user isn't invisibly pinned.
+ */
+export function getNextQuickToggleThemeMode(resolvedMode: ResolvedThemeMode): ThemeMode {
+  const target: ResolvedThemeMode = resolvedMode === 'dark' ? 'light' : 'dark';
+  const systemMode: ResolvedThemeMode = getSystemPrefersDark() ? 'dark' : 'light';
+  return target === systemMode ? 'system' : target;
+}
+
 export function getStoredThemeColor(): ThemeColorId {
   try {
     const saved = localStorage.getItem(COLOR_STORAGE_KEY);
@@ -331,7 +372,7 @@ export function getStoredThemeColor(): ThemeColorId {
 export function getStoredThemeMode(): ThemeMode {
   try {
     const saved = localStorage.getItem(MODE_STORAGE_KEY);
-    if (saved === 'light' || saved === 'dark' || saved === 'system') {
+    if (saved === 'light' || saved === 'dark') {
       return saved;
     }
   } catch {
@@ -353,6 +394,7 @@ export function getThemePalette(
     id: def.id,
     name: def.name,
     mascotSrc: def.mascotSrc,
+    mascotAvifSrc: def.mascotAvifSrc,
     ...tokens,
   };
 }
@@ -361,8 +403,10 @@ function writeThemeToDom(colorId: ThemeColorId, mode: ThemeMode): {
   palette: ThemePalette;
   resolvedMode: ResolvedThemeMode;
 } {
+  const def =
+    colorId in THEME_DEFINITIONS ? THEME_DEFINITIONS[colorId] : THEME_DEFINITIONS.tangerine;
   const resolvedMode = resolveThemeMode(mode);
-  const palette = getThemePalette(colorId, resolvedMode);
+  const palette = getThemePalette(def.id, resolvedMode);
 
   currentThemeColor = palette.id;
   currentThemeMode = mode;
@@ -370,23 +414,57 @@ function writeThemeToDom(colorId: ThemeColorId, mode: ThemeMode): {
 
   if (typeof document !== 'undefined') {
     const root = document.documentElement;
-    root.classList.toggle('dark', resolvedMode === 'dark');
-    root.style.colorScheme = resolvedMode;
 
-    root.style.setProperty('--slop-accent', palette.accent);
-    root.style.setProperty('--slop-accent-hover', palette.accentHover);
-    root.style.setProperty('--slop-accent-soft', palette.accentSoft);
-    root.style.setProperty('--slop-soft-tint', palette.softTint);
-    root.style.setProperty('--slop-highlight', palette.highlight);
-    root.style.setProperty('--slop-highlight-soft', palette.highlightSoft);
-    root.style.setProperty('--slop-canvas', palette.canvas);
-    root.style.setProperty('--slop-canvas-dot', palette.canvasDot);
-    root.style.setProperty('--slop-surface', palette.surface);
-    root.style.setProperty('--slop-surface-subtle', palette.surfaceSubtle);
-    root.style.setProperty('--slop-kpi-1', palette.kpi1);
-    root.style.setProperty('--slop-kpi-2', palette.kpi2);
-    root.style.setProperty('--slop-kpi-3', palette.kpi3);
-    root.style.setProperty('--slop-kpi-4', palette.kpi4);
+    const metaScheme = document.querySelector<HTMLMetaElement>('meta[name="color-scheme"]');
+    if (metaScheme) {
+      metaScheme.content = mode === 'dark' || mode === 'light' ? mode : 'light dark';
+    }
+
+    root.classList.toggle('dark', resolvedMode === 'dark');
+
+    // Write light-dark() pairs so CSS color-scheme drives resolution natively
+    root.style.setProperty('--slop-accent', `light-dark(${def.light.accent}, ${def.dark.accent})`);
+    root.style.setProperty(
+      '--slop-accent-solid',
+      `light-dark(${def.light.accentSolid}, ${def.dark.accentSolid})`
+    );
+    root.style.setProperty(
+      '--slop-accent-hover',
+      `light-dark(${def.light.accentHover}, ${def.dark.accentHover})`
+    );
+    root.style.setProperty(
+      '--slop-accent-soft',
+      `light-dark(${def.light.accentSoft}, ${def.dark.accentSoft})`
+    );
+    root.style.setProperty(
+      '--slop-soft-tint',
+      `light-dark(${def.light.softTint}, ${def.dark.softTint})`
+    );
+    root.style.setProperty(
+      '--slop-highlight',
+      `light-dark(${def.light.highlight}, ${def.dark.highlight})`
+    );
+    root.style.setProperty(
+      '--slop-highlight-soft',
+      `light-dark(${def.light.highlightSoft}, ${def.dark.highlightSoft})`
+    );
+    root.style.setProperty('--slop-canvas', `light-dark(${def.light.canvas}, ${def.dark.canvas})`);
+    root.style.setProperty(
+      '--slop-canvas-dot',
+      `light-dark(${def.light.canvasDot}, ${def.dark.canvasDot})`
+    );
+    root.style.setProperty(
+      '--slop-surface',
+      `light-dark(${def.light.surface}, ${def.dark.surface})`
+    );
+    root.style.setProperty(
+      '--slop-surface-subtle',
+      `light-dark(${def.light.surfaceSubtle}, ${def.dark.surfaceSubtle})`
+    );
+    root.style.setProperty('--slop-kpi-1', `light-dark(${def.light.kpi1}, ${def.dark.kpi1})`);
+    root.style.setProperty('--slop-kpi-2', `light-dark(${def.light.kpi2}, ${def.dark.kpi2})`);
+    root.style.setProperty('--slop-kpi-3', `light-dark(${def.light.kpi3}, ${def.dark.kpi3})`);
+    root.style.setProperty('--slop-kpi-4', `light-dark(${def.light.kpi4}, ${def.dark.kpi4})`);
 
     const favicon = document.querySelector<HTMLLinkElement>('link[rel="icon"]');
     if (favicon) {
@@ -410,7 +488,11 @@ export function applyTheme(
   const result = writeThemeToDom(colorId, mode);
   try {
     localStorage.setItem(COLOR_STORAGE_KEY, result.palette.id);
-    localStorage.setItem(MODE_STORAGE_KEY, mode);
+    if (mode === 'system') {
+      localStorage.removeItem(MODE_STORAGE_KEY);
+    } else {
+      localStorage.setItem(MODE_STORAGE_KEY, mode);
+    }
   } catch {
     // ignore storage quota/privacy errors
   }
@@ -430,22 +512,24 @@ export function applyInitialStoredTheme(): void {
   const mode = getStoredThemeMode();
   writeThemeToDom(color, mode);
 
-  if (
-    !mediaListenerAttached &&
-    typeof window !== 'undefined' &&
-    typeof window.matchMedia === 'function'
-  ) {
-    mediaListenerAttached = true;
-    const mq = window.matchMedia('(prefers-color-scheme: dark)');
-    const handleChange = () => {
-      if (currentThemeMode === 'system') {
-        writeThemeToDom(currentThemeColor, 'system');
-      }
-    };
-    if (typeof mq.addEventListener === 'function') {
+  if (!systemListenersAttached && typeof window !== 'undefined') {
+    systemListenersAttached = true;
+
+    if (typeof window.matchMedia === 'function') {
+      const mq = window.matchMedia('(prefers-color-scheme: dark)');
+      const handleChange = () => {
+        if (currentThemeMode === 'system') {
+          writeThemeToDom(currentThemeColor, 'system');
+        }
+      };
       mq.addEventListener('change', handleChange);
-    } else if (typeof mq.addListener === 'function') {
-      mq.addListener(handleChange);
     }
+
+    // Keep multiple open tabs synchronized when theme settings change
+    window.addEventListener('storage', (event) => {
+      if (event.key === COLOR_STORAGE_KEY || event.key === MODE_STORAGE_KEY) {
+        writeThemeToDom(getStoredThemeColor(), getStoredThemeMode());
+      }
+    });
   }
 }

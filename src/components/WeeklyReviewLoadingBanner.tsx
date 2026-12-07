@@ -6,6 +6,7 @@ import {
   WEEKLY_REVIEW_LOADING_MESSAGES,
 } from '../lib/loadingMessages';
 import { getThemePalette, useResolvedThemeMode } from '../lib/themes';
+import { MascotImage } from './MascotImage';
 
 interface WeeklyReviewLoadingBannerProps {
   settings: AppSettings | null;
@@ -42,38 +43,47 @@ export function WeeklyReviewLoadingBanner({
         : 'Building your weekly review';
 
   return (
-    <div
-      role="status"
-      aria-live="polite"
-      className="slop-surface overflow-hidden rounded-3xl bg-slop-soft-tint px-4 py-3.5 sm:px-5 sm:py-4"
-    >
+    <div className="slop-surface overflow-hidden rounded-3xl bg-slop-soft-tint px-4 py-3.5 sm:px-5 sm:py-4">
       <div className="flex items-center gap-3.5 sm:gap-4">
         <div
           className="h-11 w-11 shrink-0 overflow-hidden rounded-2xl shadow-xs sm:h-12 sm:w-12"
           style={{ backgroundColor: palette.highlight }}
         >
-          <img
+          <MascotImage
             src={palette.mascotSrc}
-            alt="SlopMiles mascot jogging"
-            className="h-full w-full scale-105 object-cover"
+            avifSrc={palette.mascotAvifSrc}
+            alt=""
+            ariaHidden={true}
           />
         </div>
 
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-            <span className="inline-flex items-center gap-1.5 font-display text-sm font-bold text-slop-ink sm:text-base">
-              <RefreshCw className="h-3.5 w-3.5 shrink-0 animate-spin text-slop-accent" />
+            {/* Only announce the stable heading in a live region — keep the 1s timer and
+                rotating copy outside so screen readers aren't spammed every second. */}
+            <span
+              role="status"
+              aria-live="polite"
+              className="inline-flex items-center gap-1.5 font-display text-sm font-bold text-slop-ink sm:text-base"
+            >
+              <RefreshCw
+                aria-hidden="true"
+                className="h-3.5 w-3.5 shrink-0 animate-spin text-slop-accent"
+              />
               {headingLabel}
             </span>
 
             {activeModel && (
-              <span className="inline-flex max-w-full items-center gap-1 rounded-full bg-slop-surface px-2.5 py-0.5 text-[10px] font-bold text-stone-700 shadow-2xs dark:text-stone-200">
-                <Sparkles className="h-2.5 w-2.5 shrink-0 text-slop-accent" />
+              <span className="inline-flex max-w-full items-center gap-1 rounded-full bg-slop-surface px-2.5 py-0.5 text-[0.6875rem] font-bold text-stone-700 shadow-2xs dark:text-stone-200">
+                <Sparkles aria-hidden="true" className="h-2.5 w-2.5 shrink-0 text-slop-accent" />
                 <span className="truncate">{activeModel}</span>
               </span>
             )}
 
-            <span className="ml-auto rounded-full bg-slop-surface/80 px-2.5 py-0.5 font-mono-num text-[10px] font-bold text-stone-600 dark:text-stone-300">
+            <span
+              aria-label={`Elapsed time: ${elapsedSec} seconds`}
+              className="ml-auto rounded-full bg-slop-surface/80 px-2.5 py-0.5 font-mono-num text-[0.6875rem] font-bold text-stone-700 dark:text-stone-300"
+            >
               {elapsedSec}s
             </span>
           </div>

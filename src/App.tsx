@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import { LogOut, Moon, RefreshCw, Sun, X } from 'lucide-react';
 import type {
   AppSettings,
@@ -9,17 +9,24 @@ import type {
   SchedulerStatus,
   StravaRun,
   ThemeColorId,
-  ThemeMode,
   WeeklyReportRecord,
 } from '../shared/types';
 import { mergeRunsById } from '../shared/trainingWeeks';
 import { api, AuthRequiredError, setOnAuthRequired } from './lib/api';
+import { getScrollBehavior } from './lib/browser';
 import {
   formatShortDate,
   formatTimeAgo,
   getTodayIsoInTimezone,
 } from './lib/format';
-import { applyTheme, applyThemeMode, getThemePalette, useResolvedThemeMode } from './lib/themes';
+import {
+  applyTheme,
+  applyThemeMode,
+  getNextQuickToggleThemeMode,
+  getThemePalette,
+  useResolvedThemeMode,
+} from './lib/themes';
+import { MascotImage } from './components/MascotImage';
 import {
   AssessmentsIcon,
   CoachWhistleIcon,
@@ -27,13 +34,27 @@ import {
   SettingsDialIcon,
   TrackHomeIcon,
 } from './components/NavIcons';
-import { AssessmentsView } from './components/AssessmentsView';
-import { CoachChatView } from './components/CoachChatView';
-import { LoginView } from './components/LoginView';
-import { RacesView } from './components/RacesView';
-import { SettingsView, type SettingsTab } from './components/SettingsView';
-import { TrainingView } from './components/TrainingView';
+import type { SettingsTab } from './components/SettingsView';
 import { WeeklyReviewLoadingBanner } from './components/WeeklyReviewLoadingBanner';
+
+const AssessmentsView = lazy(() =>
+  import('./components/AssessmentsView').then((m) => ({ default: m.AssessmentsView }))
+);
+const CoachChatView = lazy(() =>
+  import('./components/CoachChatView').then((m) => ({ default: m.CoachChatView }))
+);
+const LoginView = lazy(() =>
+  import('./components/LoginView').then((m) => ({ default: m.LoginView }))
+);
+const RacesView = lazy(() =>
+  import('./components/RacesView').then((m) => ({ default: m.RacesView }))
+);
+const SettingsView = lazy(() =>
+  import('./components/SettingsView').then((m) => ({ default: m.SettingsView }))
+);
+const TrainingView = lazy(() =>
+  import('./components/TrainingView').then((m) => ({ default: m.TrainingView }))
+);
 
 type TabKey = 'training' | 'assessments' | 'coach' | 'races' | 'settings';
 
@@ -90,6 +111,35 @@ function routeToPathname(route: AppRoute): string {
   }
 }
 
+function getDocumentTitle(authState: 'checking' | 'authenticated' | 'unauthenticated', route: AppRoute): string {
+  if (authState === 'unauthenticated') return 'Sign In | SlopMiles';
+  switch (route.tab) {
+    case 'assessments':
+      return 'Assessments | SlopMiles';
+    case 'coach':
+      return 'Chat | SlopMiles';
+    case 'races':
+      return 'Races | SlopMiles';
+    case 'settings':
+      if (route.settingsTab === 'auto_review') return 'Auto-Review · Settings | SlopMiles';
+      if (route.settingsTab === 'connections') return 'Connections · Settings | SlopMiles';
+      return 'Settings | SlopMiles';
+    case 'training':
+    default:
+      return 'Training | SlopMiles';
+  }
+}
+
+function isPlainLeftClick(event: React.MouseEvent<HTMLAnchorElement>): boolean {
+  return (
+    event.button === 0 &&
+    !event.metaKey &&
+    !event.ctrlKey &&
+    !event.shiftKey &&
+    !event.altKey
+  );
+}
+
 function SlopMascotLogo({
   themeColor,
   size = 'md',
@@ -102,13 +152,14 @@ function SlopMascotLogo({
   const dim = size === 'sm' ? 'h-8 w-8 rounded-xl' : 'h-10 w-10 rounded-2xl';
   return (
     <div
-      className={`${dim} shrink-0 overflow-hidden shadow-xs transition-transform duration-150 hover:rotate-3`}
+      className={`${dim} shrink-0 overflow-hidden shadow-xs transition-transform duration-150 motion-safe:hover:rotate-3`}
       style={{ backgroundColor: palette.highlight }}
     >
-      <img
+      <MascotImage
         src={palette.mascotSrc}
-        alt="SlopMiles mascot"
-        className="h-full w-full scale-105 object-cover"
+        avifSrc={palette.mascotAvifSrc}
+        alt=""
+        ariaHidden={true}
       />
     </div>
   );
@@ -337,6 +388,10 @@ export default function App() {
   }, [clearAuthenticatedState]);
 
   useEffect(() => {
+    document.title = getDocumentTitle(authState, route);
+  }, [authState, route]);
+
+  useEffect(() => {
     const handlePopState = () => {
       setRoute(parseRouteFromPathname(window.location.pathname));
     };
@@ -412,7 +467,7 @@ export default function App() {
       window.history.pushState({}, '', nextPath);
     }
     if (options?.scrollToTop) {
-      window.scrollTo({ top: 0, behavior: 'smooth' });
+      window.scrollTo({ top: 0, behavior: getScrollBehavior() });
     }
   }, []);
 
@@ -451,7 +506,7 @@ export default function App() {
     setInfoBanner(null);
     setIsGenerating(true);
     if (window.scrollY > 120) {
-      window.scrollTo({ top: 0, behavior: 'smooth' });
+      window.scrollTo({ top: 0, behavior: getScrollBehavior() });
     }
     try {
       const res = await api.generateReview({ allowDemoFallback: true });
@@ -505,7 +560,7 @@ export default function App() {
     setInfoBanner(null);
     setIsGeneratingAssessment(true);
     if (window.scrollY > 120) {
-      window.scrollTo({ top: 0, behavior: 'smooth' });
+      window.scrollTo({ top: 0, behavior: getScrollBehavior() });
     }
     try {
       const res = await api.generateAssessment({
@@ -617,7 +672,7 @@ export default function App() {
   const resolvedThemeMode = useResolvedThemeMode();
 
   const handleToggleDarkMode = useCallback(() => {
-    const nextMode: ThemeMode = resolvedThemeMode === 'dark' ? 'light' : 'dark';
+    const nextMode = getNextQuickToggleThemeMode(resolvedThemeMode);
     applyThemeMode(nextMode);
     setSettings((prev) => (prev ? { ...prev, themeMode: nextMode } : prev));
     void api
@@ -646,10 +701,17 @@ export default function App() {
 
   const isCoachFullScreen = tab === 'coach' && !loading && Boolean(settings);
 
+  const viewLoadingFallback = (
+    <div className="flex items-center justify-center py-24 text-sm font-semibold text-stone-600 dark:text-stone-400">
+      <RefreshCw aria-hidden="true" className="mr-2 h-4 w-4 animate-spin text-slop-accent" />
+      Loading...
+    </div>
+  );
+
   if (authState === 'checking') {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-slop-canvas text-sm font-semibold text-stone-500 dark:text-stone-400">
-        <RefreshCw className="mr-2 h-4 w-4 animate-spin text-slop-accent" />
+      <div className="flex min-h-dvh items-center justify-center bg-slop-canvas text-sm font-semibold text-stone-600 dark:text-stone-400">
+        <RefreshCw aria-hidden="true" className="mr-2 h-4 w-4 animate-spin text-slop-accent" />
         Loading SlopMiles...
       </div>
     );
@@ -657,99 +719,126 @@ export default function App() {
 
   if (authState === 'unauthenticated') {
     return (
-      <LoginView
-        initialError={authError}
-        onAuthenticated={() => {
-          setAuthError(null);
-          setAuthState('authenticated');
-          void loadAll();
-        }}
-      />
+      <Suspense fallback={viewLoadingFallback}>
+        <LoginView
+          initialError={authError}
+          onAuthenticated={() => {
+            setAuthError(null);
+            setAuthState('authenticated');
+            void loadAll();
+          }}
+        />
+      </Suspense>
     );
   }
 
   return (
     <div className="min-h-dvh bg-slop-canvas text-slop-ink">
+      <a href="#main-content" className="skip-link">
+        Skip to main content
+      </a>
       <div className="flex min-h-dvh w-full flex-col lg:flex-row">
         {/* ==================== DESKTOP PERSISTENT SIDEBAR RAIL ==================== */}
-        <aside className="sticky top-0 hidden h-screen w-64 shrink-0 flex-col justify-between border-r border-black/[0.06] bg-slop-surface/80 px-4 py-6 backdrop-blur-sm dark:border-white/[0.08] lg:flex">
+        <aside className="sticky top-0 hidden h-dvh w-64 shrink-0 flex-col justify-between border-r border-black/[0.06] bg-slop-surface/80 px-4 py-6 backdrop-blur-sm dark:border-white/[0.08] lg:flex">
           <div className="space-y-7">
             {/* Brand + Quick Theme Toggle */}
             <div className="flex items-center justify-between gap-2 px-2">
-              <button
-                type="button"
-                onClick={() => switchTab('training')}
-                className="flex min-w-0 items-center gap-3 text-left"
+              <a
+                href="/"
+                onClick={(e) => {
+                  if (isPlainLeftClick(e)) {
+                    e.preventDefault();
+                    switchTab('training');
+                  }
+                }}
+                className="flex min-w-0 items-center gap-3 rounded-xl text-left"
               >
                 <SlopMascotLogo themeColor={settings?.themeColor} />
                 <span className="font-display text-xl font-bold leading-none tracking-tight text-slop-ink">
                   Slop<span className="text-slop-accent">Miles</span>
                 </span>
-              </button>
+              </a>
 
               <button
                 type="button"
                 onClick={handleToggleDarkMode}
                 aria-label={resolvedThemeMode === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
                 title={resolvedThemeMode === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
-                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl text-stone-500 transition hover:bg-black/[0.05] hover:text-slop-ink dark:text-stone-400 dark:hover:bg-white/[0.07]"
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl text-stone-600 transition hover:bg-black/[0.05] hover:text-slop-ink dark:text-stone-300 dark:hover:bg-white/[0.07]"
               >
                 {resolvedThemeMode === 'dark' ? (
-                  <Sun className="h-4 w-4" />
+                  <Sun aria-hidden="true" className="h-4 w-4" />
                 ) : (
-                  <Moon className="h-4 w-4" />
+                  <Moon aria-hidden="true" className="h-4 w-4" />
                 )}
               </button>
             </div>
 
             {/* Primary Navigation */}
-            <nav aria-label="Primary navigation" className="space-y-1.5">
-              {NAV_ITEMS.map((item) => {
-                const active = tab === item.id;
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => switchTab(item.id)}
-                    aria-current={active ? 'page' : undefined}
-                    className={`flex w-full items-center gap-3 rounded-2xl px-3 py-2.5 text-left text-[13px] font-bold transition ${
-                      active
-                        ? 'bg-slop-soft-tint text-slop-accent shadow-2xs'
-                        : 'text-stone-600 hover:bg-black/[0.04] hover:text-slop-ink dark:text-stone-400 dark:hover:bg-white/[0.06]'
-                    }`}
-                  >
-                    {item.renderIcon(active)}
-                    <span>{item.label}</span>
-                  </button>
-                );
-              })}
+            <nav aria-label="Primary">
+              <ul className="space-y-1.5">
+                {NAV_ITEMS.map((item) => {
+                  const active = tab === item.id;
+                  const href = routeToPathname({
+                    tab: item.id,
+                    settingsTab: item.id === 'settings' ? settingsTab : 'general',
+                  });
+                  return (
+                    <li key={item.id}>
+                      <a
+                        href={href}
+                        onClick={(e) => {
+                          if (isPlainLeftClick(e)) {
+                            e.preventDefault();
+                            switchTab(item.id);
+                          }
+                        }}
+                        aria-current={active ? 'page' : undefined}
+                        className={`flex w-full items-center gap-3 rounded-2xl border-l-2 px-3 py-2.5 text-left text-[0.8125rem] font-bold transition ${
+                          active
+                            ? 'border-slop-accent bg-slop-soft-tint text-slop-accent shadow-2xs'
+                            : 'border-transparent text-stone-700 hover:bg-black/[0.04] hover:text-slop-ink dark:text-stone-300 dark:hover:bg-white/[0.06]'
+                        }`}
+                      >
+                        {item.renderIcon(active)}
+                        <span>{item.label}</span>
+                      </a>
+                    </li>
+                  );
+                })}
+              </ul>
             </nav>
           </div>
 
           {/* Sidebar Footer: Next Race Card + Strava Sync */}
           <div className="space-y-3">
             {nextRace && (
-              <button
-                type="button"
-                onClick={() => switchTab('races')}
-                className="block w-full rounded-3xl bg-slop-soft-tint p-4 text-left transition hover:scale-[1.01]"
+              <a
+                href="/races"
+                onClick={(e) => {
+                  if (isPlainLeftClick(e)) {
+                    e.preventDefault();
+                    switchTab('races');
+                  }
+                }}
+                className="block w-full rounded-3xl bg-slop-soft-tint p-4 text-left transition motion-safe:hover:scale-[1.01]"
               >
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-[11px] font-bold uppercase tracking-wider text-slop-accent">
+                  <span className="text-[0.6875rem] font-bold uppercase tracking-wider text-slop-accent">
                     Next Race
                   </span>
-                  <span className="font-mono-num shrink-0 rounded-full bg-slop-surface px-2 py-0.5 text-[11px] font-bold text-slop-ink shadow-2xs">
+                  <span className="font-mono-num shrink-0 rounded-full bg-slop-surface px-2 py-0.5 text-[0.6875rem] font-bold text-slop-ink shadow-2xs">
                     {nextRaceDays === 0 ? 'Today' : `${nextRaceDays}d`}
                   </span>
                 </div>
                 <div className="font-display mt-1.5 truncate text-sm font-bold text-slop-ink">
                   {nextRace.name}
                 </div>
-                <div className="mt-0.5 truncate text-[11px] text-stone-600 dark:text-stone-400">
+                <div className="mt-0.5 truncate text-[0.6875rem] text-stone-600 dark:text-stone-400">
                   {formatShortDate(nextRace.date)}
                   {nextRace.goalTime ? ` · ${nextRace.goalTime}` : ` · ${nextRace.distance}`}
                 </div>
-              </button>
+              </a>
             )}
 
             <button
@@ -760,13 +849,13 @@ export default function App() {
               className="flex w-full items-center justify-between gap-2 rounded-2xl bg-slop-surface px-3.5 py-2.5 text-xs font-semibold text-stone-700 shadow-2xs ring-1 ring-black/[0.05] transition hover:shadow-sm disabled:opacity-60 dark:text-stone-200 dark:ring-white/[0.08]"
             >
               <span className="flex min-w-0 items-center gap-2">
-                <span className={`h-2 w-2 shrink-0 rounded-full ${syncStatusDot}`} />
+                <span aria-hidden="true" className={`h-2 w-2 shrink-0 rounded-full ${syncStatusDot}`} />
                 <span className="truncate">
                   {settings?.dataSource === 'strava_api' ? 'Strava' : 'Demo'} · {syncLabel}
                 </span>
               </span>
               <span className="inline-flex shrink-0 items-center gap-1 font-bold text-slop-accent">
-                <RefreshCw className={`h-3 w-3 ${isSyncingRuns ? 'animate-spin' : ''}`} />
+                <RefreshCw aria-hidden="true" className={`h-3 w-3 ${isSyncingRuns ? 'animate-spin' : ''}`} />
                 Sync
               </span>
             </button>
@@ -775,9 +864,9 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => void handleLogout()}
-                className="flex w-full items-center justify-center gap-1.5 rounded-2xl px-3 py-2 text-xs font-semibold text-stone-500 transition hover:bg-black/[0.04] hover:text-slop-ink dark:text-stone-400 dark:hover:bg-white/[0.06]"
+                className="flex w-full items-center justify-center gap-1.5 rounded-2xl px-3 py-2 text-xs font-semibold text-stone-600 transition hover:bg-black/[0.04] hover:text-slop-ink dark:text-stone-300 dark:hover:bg-white/[0.06]"
               >
-                <LogOut className="h-3.5 w-3.5" />
+                <LogOut aria-hidden="true" className="h-3.5 w-3.5" />
                 Sign out
               </button>
             )}
@@ -785,29 +874,34 @@ export default function App() {
         </aside>
 
         {/* ==================== MOBILE SLIM TOP HEADER (< lg) ==================== */}
-        <header className="sticky top-0 z-30 flex h-[calc(54px+env(safe-area-inset-top))] shrink-0 items-center justify-between border-b border-black/[0.06] bg-slop-surface px-4 pt-[env(safe-area-inset-top)] dark:border-white/[0.08] lg:hidden">
-          <button
-            type="button"
-            onClick={() => switchTab('training')}
-            className="flex items-center gap-2 text-left"
+        <header className="sticky top-0 z-30 flex min-h-[calc(54px+env(safe-area-inset-top))] shrink-0 items-center justify-between border-b border-black/[0.06] bg-slop-surface px-4 pt-[env(safe-area-inset-top)] dark:border-white/[0.08] lg:hidden">
+          <a
+            href="/"
+            onClick={(e) => {
+              if (isPlainLeftClick(e)) {
+                e.preventDefault();
+                switchTab('training');
+              }
+            }}
+            className="flex items-center gap-2 rounded-xl text-left"
           >
             <SlopMascotLogo themeColor={settings?.themeColor} size="sm" />
             <span className="font-display text-lg font-bold leading-none text-slop-ink">
               Slop<span className="text-slop-accent">Miles</span>
             </span>
-          </button>
+          </a>
 
           <div className="flex items-center gap-2">
             <button
               type="button"
               onClick={handleToggleDarkMode}
               aria-label={resolvedThemeMode === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
-              className="flex h-8 w-8 items-center justify-center rounded-full bg-slop-canvas text-stone-600 transition active:scale-95 dark:text-stone-300"
+              className="flex h-8 w-8 items-center justify-center rounded-full bg-slop-canvas text-stone-700 transition active:scale-95 dark:text-stone-300"
             >
               {resolvedThemeMode === 'dark' ? (
-                <Sun className="h-3.5 w-3.5" />
+                <Sun aria-hidden="true" className="h-3.5 w-3.5" />
               ) : (
-                <Moon className="h-3.5 w-3.5" />
+                <Moon aria-hidden="true" className="h-3.5 w-3.5" />
               )}
             </button>
 
@@ -815,21 +909,27 @@ export default function App() {
               type="button"
               onClick={() => void syncLiveRuns(true)}
               disabled={isSyncingRuns}
-              className="inline-flex items-center gap-1.5 rounded-full bg-slop-canvas px-3 py-1 text-[11px] font-bold text-stone-700 transition active:scale-95 disabled:opacity-60 dark:text-stone-200"
+              aria-label="Sync Strava runs"
+              className="inline-flex min-h-8 items-center gap-1.5 rounded-full bg-slop-canvas px-3 py-1 text-[0.6875rem] font-bold text-stone-700 transition active:scale-95 disabled:opacity-60 dark:text-stone-200"
             >
-              <span className={`h-2 w-2 rounded-full ${syncStatusDot}`} />
+              <span aria-hidden="true" className={`h-2 w-2 rounded-full ${syncStatusDot}`} />
               <span>{syncLabel}</span>
-              <RefreshCw className={`h-3 w-3 text-slop-accent ${isSyncingRuns ? 'animate-spin' : ''}`} />
+              <RefreshCw
+                aria-hidden="true"
+                className={`h-3 w-3 text-slop-accent ${isSyncingRuns ? 'animate-spin' : ''}`}
+              />
             </button>
           </div>
         </header>
 
         {/* ==================== MAIN CONTENT WORKSPACE ==================== */}
         <main
+          id="main-content"
+          tabIndex={-1}
           className={
             isCoachFullScreen
-              ? 'fixed inset-x-0 top-[calc(54px+env(safe-area-inset-top))] bottom-[calc(58px+env(safe-area-inset-bottom))] z-10 flex flex-col overflow-hidden lg:static lg:h-screen lg:min-w-0 lg:flex-1'
-              : 'min-w-0 flex-1 overflow-x-clip px-4 pb-[calc(5.5rem+env(safe-area-inset-bottom))] pt-4 sm:px-6 sm:pt-6 lg:px-8 lg:pb-10 lg:pt-8'
+              ? 'fixed inset-x-0 top-[calc(54px+env(safe-area-inset-top))] bottom-[calc(58px+env(safe-area-inset-bottom))] z-10 flex flex-col overflow-hidden focus:outline-none lg:static lg:h-dvh lg:min-w-0 lg:flex-1'
+              : 'min-w-0 flex-1 overflow-x-clip px-4 pb-[calc(5.5rem+env(safe-area-inset-bottom))] pt-4 focus:outline-none sm:px-6 sm:pt-6 lg:px-8 lg:pb-10 lg:pt-8'
           }
         >
           <div className={isCoachFullScreen ? 'flex min-h-0 flex-1 flex-col overflow-hidden' : 'mx-auto w-full max-w-[1440px]'}>
@@ -837,7 +937,10 @@ export default function App() {
           {(errorBanner || infoBanner || isGenerating || isGeneratingAssessment) && (
             <div className={isCoachFullScreen ? 'shrink-0 space-y-2 border-b border-black/[0.06] bg-slop-canvas px-4 py-2.5 dark:border-white/[0.08] sm:px-6' : 'mb-5 space-y-3'}>
               {errorBanner && (
-                <div className="slop-surface flex items-center justify-between gap-3 rounded-2xl bg-rose-50 px-4 py-3 text-xs font-semibold text-rose-950 dark:bg-rose-950/60 dark:text-rose-200 sm:text-sm">
+                <div
+                  role="alert"
+                  className="slop-surface flex items-center justify-between gap-3 rounded-2xl bg-rose-50 px-4 py-3 text-xs font-semibold text-rose-950 dark:bg-rose-950/60 dark:text-rose-200 sm:text-sm"
+                >
                   <span className="min-w-0 flex-1 break-words">{errorBanner}</span>
                   <button
                     type="button"
@@ -845,13 +948,17 @@ export default function App() {
                     aria-label="Dismiss error"
                     className="shrink-0 rounded-lg p-1 text-rose-700 hover:bg-rose-100 dark:text-rose-300 dark:hover:bg-rose-900/60"
                   >
-                    <X className="h-4 w-4" />
+                    <X aria-hidden="true" className="h-4 w-4" />
                   </button>
                 </div>
               )}
 
               {infoBanner && (
-                <div className="slop-surface flex items-center justify-between gap-3 rounded-2xl bg-emerald-50 px-4 py-3 text-xs font-semibold text-emerald-950 dark:bg-emerald-950/60 dark:text-emerald-200 sm:text-sm">
+                <div
+                  role="status"
+                  aria-live="polite"
+                  className="slop-surface flex items-center justify-between gap-3 rounded-2xl bg-emerald-50 px-4 py-3 text-xs font-semibold text-emerald-950 dark:bg-emerald-950/60 dark:text-emerald-200 sm:text-sm"
+                >
                   <span className="min-w-0 flex-1 break-words">{infoBanner}</span>
                   <button
                     type="button"
@@ -859,7 +966,7 @@ export default function App() {
                     aria-label="Dismiss notice"
                     className="shrink-0 rounded-lg p-1 text-emerald-700 hover:bg-emerald-100 dark:text-emerald-300 dark:hover:bg-emerald-900/60"
                   >
-                    <X className="h-4 w-4" />
+                    <X aria-hidden="true" className="h-4 w-4" />
                   </button>
                 </div>
               )}
@@ -880,12 +987,12 @@ export default function App() {
           )}
 
           {loading || !settings ? (
-            <div className="flex items-center justify-center py-24 text-sm font-semibold text-stone-500 dark:text-stone-400">
-              <RefreshCw className="mr-2 h-4 w-4 animate-spin text-slop-accent" />
+            <div className="flex items-center justify-center py-24 text-sm font-semibold text-stone-600 dark:text-stone-400">
+              <RefreshCw aria-hidden="true" className="mr-2 h-4 w-4 animate-spin text-slop-accent" />
               Loading SlopMiles...
             </div>
           ) : (
-            <>
+            <Suspense fallback={viewLoadingFallback}>
               {tab === 'training' && (
                 <TrainingView
                   reports={reports}
@@ -975,7 +1082,11 @@ export default function App() {
               )}
 
               {tab === 'races' && (
-                <RacesView races={races} onRacesChange={(next) => setRaces(next)} />
+                <RacesView
+                  races={races}
+                  timezone={settings.schedule.timezone}
+                  onRacesChange={(next) => setRaces(next)}
+                />
               )}
 
               {tab === 'settings' && (
@@ -1001,37 +1112,49 @@ export default function App() {
                   onLogout={handleLogout}
                 />
               )}
-            </>
+            </Suspense>
           )}
           </div>
         </main>
 
         {/* ==================== MOBILE FIXED BOTTOM TAB BAR (< lg) ==================== */}
         <nav
-          aria-label="Mobile navigation"
+          aria-label="Mobile"
           className="fixed inset-x-0 bottom-0 z-30 border-t border-black/[0.08] bg-slop-surface px-1.5 pb-[env(safe-area-inset-bottom)] after:pointer-events-none after:absolute after:inset-x-0 after:top-full after:h-24 after:bg-slop-surface dark:border-white/[0.08] lg:hidden"
         >
-          <div className="grid h-[58px] grid-cols-5 items-center">
+          <ul className="grid min-h-[58px] grid-cols-5 items-center">
             {NAV_ITEMS.map((item) => {
               const active = tab === item.id;
+              const href = routeToPathname({
+                tab: item.id,
+                settingsTab: item.id === 'settings' ? settingsTab : 'general',
+              });
               return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => switchTab(item.id)}
-                  aria-current={active ? 'page' : undefined}
-                  className={`flex min-w-0 flex-col items-center justify-center gap-0.5 rounded-2xl px-0.5 py-1 transition ${
-                    active ? 'bg-slop-soft-tint text-slop-accent' : 'text-stone-500 dark:text-stone-400'
-                  }`}
-                >
-                  {item.renderIcon(active)}
-                  <span className="max-w-full truncate text-[10px] font-bold leading-none">
-                    {item.label}
-                  </span>
-                </button>
+                <li key={item.id} className="min-w-0">
+                  <a
+                    href={href}
+                    onClick={(e) => {
+                      if (isPlainLeftClick(e)) {
+                        e.preventDefault();
+                        switchTab(item.id);
+                      }
+                    }}
+                    aria-current={active ? 'page' : undefined}
+                    className={`flex min-w-0 flex-col items-center justify-center gap-0.5 rounded-2xl border-t-2 px-0.5 py-1 transition ${
+                      active
+                        ? 'border-slop-accent bg-slop-soft-tint text-slop-accent'
+                        : 'border-transparent text-stone-600 dark:text-stone-400'
+                    }`}
+                  >
+                    {item.renderIcon(active)}
+                    <span className="max-w-full truncate text-[0.625rem] font-bold leading-none">
+                      {item.label}
+                    </span>
+                  </a>
+                </li>
               );
             })}
-          </div>
+          </ul>
         </nav>
       </div>
     </div>

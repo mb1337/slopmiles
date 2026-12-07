@@ -3,24 +3,26 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="color-scheme" content="light dark" />
     <meta name="theme-color" content="#F5F2EB" />
     <link rel="icon" type="image/png" href="/mascot-tangerine.png" />
     <title>SlopMiles</title>
     <script>
       (function () {
         try {
-          var mode = localStorage.getItem('slopmiles_theme_mode') || 'system';
+          var mode = localStorage.getItem('slopmiles_theme_mode');
+          var schemeMeta = document.querySelector('meta[name="color-scheme"]');
+          if (schemeMeta) {
+            schemeMeta.content = mode === 'dark' || mode === 'light' ? mode : 'light dark';
+          }
           var dark =
             mode === 'dark' ||
             (mode !== 'light' &&
               window.matchMedia &&
               window.matchMedia('(prefers-color-scheme: dark)').matches);
-          if (dark) {
-            document.documentElement.classList.add('dark');
-            document.documentElement.style.colorScheme = 'dark';
-            var meta = document.querySelector('meta[name="theme-color"]');
-            if (meta) meta.setAttribute('content', '#141210');
-          }
+          document.documentElement.classList.toggle('dark', dark);
+          var themeMeta = document.querySelector('meta[name="theme-color"]');
+          if (themeMeta && dark) themeMeta.setAttribute('content', '#141210');
         } catch (_) {}
       })();
     </script>

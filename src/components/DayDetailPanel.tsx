@@ -170,7 +170,7 @@ function LoggedRunDetailCard({
       {/* Primary 4-metric strip: 2x2 on mobile, 4-col on sm+ */}
       <div className="mt-3 grid grid-cols-2 gap-2 rounded-2xl bg-slop-canvas/85 p-3 sm:grid-cols-4">
         <div className="min-w-0">
-          <div className="text-[10px] font-medium uppercase tracking-wider text-stone-400 dark:text-stone-500">
+          <div className="text-[0.6875rem] font-medium uppercase tracking-wider text-stone-600 dark:text-stone-400">
             Distance
           </div>
           <div className="font-mono-num mt-0.5 text-sm font-bold text-slop-ink">
@@ -178,7 +178,7 @@ function LoggedRunDetailCard({
           </div>
         </div>
         <div className="min-w-0">
-          <div className="text-[10px] font-medium uppercase tracking-wider text-stone-400 dark:text-stone-500">
+          <div className="text-[0.6875rem] font-medium uppercase tracking-wider text-stone-600 dark:text-stone-400">
             Moving Time
           </div>
           <div className="font-mono-num mt-0.5 text-sm font-bold text-slop-ink">
@@ -186,7 +186,7 @@ function LoggedRunDetailCard({
           </div>
         </div>
         <div className="min-w-0">
-          <div className="text-[10px] font-medium uppercase tracking-wider text-stone-400 dark:text-stone-500">
+          <div className="text-[0.6875rem] font-medium uppercase tracking-wider text-stone-600 dark:text-stone-400">
             Avg Pace
           </div>
           <div className="font-mono-num mt-0.5 text-sm font-bold text-slop-ink">
@@ -194,7 +194,7 @@ function LoggedRunDetailCard({
           </div>
         </div>
         <div className="min-w-0">
-          <div className="text-[10px] font-medium uppercase tracking-wider text-stone-400 dark:text-stone-500">
+          <div className="text-[0.6875rem] font-medium uppercase tracking-wider text-stone-600 dark:text-stone-400">
             {typeof run.averageHeartrate === 'number' && run.averageHeartrate > 0
               ? 'Avg HR'
               : 'Elevation'}
@@ -290,7 +290,7 @@ function LoggedRunDetailCard({
 
       {run.splits && run.splits.length > 0 && (
         <div className="mt-3 space-y-1.5">
-          <div className="text-[10px] font-bold uppercase tracking-wider text-stone-400 dark:text-stone-500">
+          <div className="text-[0.6875rem] font-bold uppercase tracking-wider text-stone-600 dark:text-stone-400">
             {run.correction &&
             (run.correction.overrides.distanceMeters !== undefined ||
               run.correction.overrides.movingTimeSeconds !== undefined)
@@ -301,9 +301,9 @@ function LoggedRunDetailCard({
             {run.splits.map((s) => (
               <span
                 key={s.splitNumber}
-                className="font-mono-num rounded-xl bg-slop-canvas px-2.5 py-1 text-[11px] font-semibold text-slop-ink"
+                className="font-mono-num rounded-xl bg-slop-canvas px-2.5 py-1 text-[0.6875rem] font-semibold text-slop-ink"
               >
-                <span className="text-stone-400 dark:text-stone-500">#{s.splitNumber}</span>{' '}
+                <span className="text-stone-600 dark:text-stone-400">#{s.splitNumber}</span>{' '}
                 {formatPace(s.averageSpeedMps, units)}
                 {typeof s.averageHeartrate === 'number' && s.averageHeartrate > 0 && (
                   <span className="ml-1 text-rose-600 dark:text-rose-400">{Math.round(s.averageHeartrate)}♥</span>
@@ -450,8 +450,8 @@ export function DayDetailContent({
 
           {/* Warm-up / Main Set / Cool-down */}
           <div className="mt-3 grid grid-cols-1 gap-2.5 text-xs md:grid-cols-3 sm:gap-3 sm:text-sm">
-            <div className="rounded-2xl bg-slop-surface p-3.5 ring-1 ring-black/[0.04] dark:ring-white/[0.07]">
-              <div className="text-[10px] font-bold uppercase tracking-wider text-stone-400 dark:text-stone-500">
+            <div className="rounded-2xl bg-slop-surface p-3.5 ring-1 ring-black/[0.06] dark:ring-white/[0.08]">
+              <div className="text-[0.6875rem] font-bold uppercase tracking-wider text-stone-600 dark:text-stone-400">
                 Warm-up
               </div>
               <MarkdownContent
@@ -460,8 +460,8 @@ export function DayDetailContent({
               />
             </div>
 
-            <div className="rounded-2xl bg-slop-surface p-3.5 ring-1 ring-slop-accent/30">
-              <div className="text-[10px] font-bold uppercase tracking-wider text-slop-accent">
+            <div className="rounded-2xl bg-slop-surface p-3.5 ring-1 ring-slop-accent/35">
+              <div className="text-[0.6875rem] font-bold uppercase tracking-wider text-slop-accent">
                 Main Set
               </div>
               <MarkdownContent
@@ -470,8 +470,8 @@ export function DayDetailContent({
               />
             </div>
 
-            <div className="rounded-2xl bg-slop-surface p-3.5 ring-1 ring-black/[0.04] dark:ring-white/[0.07]">
-              <div className="text-[10px] font-bold uppercase tracking-wider text-stone-400 dark:text-stone-500">
+            <div className="rounded-2xl bg-slop-surface p-3.5 ring-1 ring-black/[0.06] dark:ring-white/[0.08]">
+              <div className="text-[0.6875rem] font-bold uppercase tracking-wider text-stone-600 dark:text-stone-400">
                 Cool-down
               </div>
               <MarkdownContent

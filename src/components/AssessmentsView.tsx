@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
   ChevronLeft,
@@ -16,6 +16,7 @@ import type {
   AssessmentRecord,
   AssessmentTriggerType,
 } from '../../shared/types';
+import { copyTextToClipboard } from '../lib/browser';
 import {
   formatDateTime,
   formatDistance,
@@ -24,6 +25,7 @@ import {
 } from '../lib/format';
 import { getThemePalette, useResolvedThemeMode } from '../lib/themes';
 import { MarkdownContent } from './MarkdownContent';
+import { MascotImage } from './MascotImage';
 
 interface AssessmentsViewProps {
   assessments: AssessmentRecord[];
@@ -94,8 +96,9 @@ export function AssessmentsView({
   const [composerOpen, setComposerOpen] = useState(false);
   const [lookbackDays, setLookbackDays] = useState<number>(defaultLookbackDays);
   const [reason, setReason] = useState('');
-  const [copiedMarkdown, setCopiedMarkdown] = useState(false);
+  const [copiedMarkdown, setCopiedMarkdown] = useState<'idle' | 'copied' | 'failed'>('idle');
   const [confirmingDeleteId, setConfirmingDeleteId] = useState<string | null>(null);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const units = settings.athlete.units;
   const resolvedMode = useResolvedThemeMode();
@@ -134,9 +137,15 @@ export function AssessmentsView({
   const hasNewer = currentIndex > 0;
 
   useEffect(() => {
-    setCopiedMarkdown(false);
+    setCopiedMarkdown('idle');
     setConfirmingDeleteId(null);
   }, [selectedAssessment?.id]);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    };
+  }, []);
 
   const duplicateRangeCounts = useMemo(() => {
     const counts = new Map<string, number>();
@@ -159,9 +168,10 @@ export function AssessmentsView({
 
   const handleCopyMarkdown = async () => {
     if (!selectedAssessment?.markdown) return;
-    await navigator.clipboard.writeText(selectedAssessment.markdown);
-    setCopiedMarkdown(true);
-    window.setTimeout(() => setCopiedMarkdown(false), 2000);
+    if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    const ok = await copyTextToClipboard(selectedAssessment.markdown);
+    setCopiedMarkdown(ok ? 'copied' : 'failed');
+    copyTimerRef.current = setTimeout(() => setCopiedMarkdown('idle'), 2000);
   };
 
   const handleSubmitNewAssessment = async (e: React.FormEvent) => {
@@ -218,7 +228,7 @@ export function AssessmentsView({
                 aria-label="Select assessment by date"
                 value={selectedAssessment.id}
                 onChange={(e) => onSelectAssessmentId(e.target.value)}
-                className="!min-h-0 h-8 max-w-[230px] truncate rounded-xl bg-slop-canvas/75 py-0 pl-3 pr-8 text-xs font-bold text-slop-ink transition hover:bg-slop-canvas focus:outline-none sm:max-w-[300px]"
+                className="!min-h-8 max-w-[230px] truncate rounded-xl bg-slop-canvas/75 py-1 pl-3 pr-8 text-xs font-bold text-slop-ink transition hover:bg-slop-canvas sm:max-w-[300px]"
               >
                 {sourceAssessments.map((item, idx) => {
                   const rangeKey = `${item.windowStartDate}:${item.windowEndDate}`;
@@ -256,7 +266,7 @@ export function AssessmentsView({
             type="button"
             onClick={() => setComposerOpen((prev) => !prev)}
             disabled={isBusy}
-            className="slop-btn bg-slop-accent inline-flex h-10 shrink-0 items-center gap-1.5 rounded-2xl px-4 text-xs font-bold text-white shadow-xs disabled:opacity-60"
+            className="slop-btn bg-slop-accent inline-flex min-h-10 shrink-0 items-center gap-1.5 rounded-2xl px-4 py-2 text-xs font-bold text-white shadow-xs disabled:opacity-60"
           >
             {composerOpen ? (
               <>
@@ -362,10 +372,11 @@ export function AssessmentsView({
             className="mx-auto mb-5 h-20 w-20 overflow-hidden rounded-3xl shadow-sm sm:h-24 sm:w-24"
             style={{ backgroundColor: theme.highlight }}
           >
-            <img
+            <MascotImage
               src={theme.mascotSrc}
-              alt="SlopMiles mascot"
-              className="h-full w-full scale-105 object-cover"
+              avifSrc={theme.mascotAvifSrc}
+              alt=""
+              ariaHidden={true}
             />
           </div>
           <h2 className="font-display text-xl font-bold text-slop-ink sm:text-2xl">
@@ -433,7 +444,7 @@ export function AssessmentsView({
                 </span>
               </div>
 
-              <p className="font-mono-num mt-1.5 text-[11px] font-medium text-stone-400 dark:text-stone-500">
+              <p className="font-mono-num mt-1.5 text-[0.6875rem] font-medium text-stone-600 dark:text-stone-400">
                 {selectedAssessment.runsCount}{' '}
                 {selectedAssessment.runsCount === 1 ? 'run' : 'runs'} ·{' '}
                 {formatMinutes(Math.round(selectedAssessment.totalMovingSeconds / 60))} ·{' '}
@@ -481,28 +492,37 @@ export function AssessmentsView({
                     onClick={() => void handleCopyMarkdown()}
                     aria-label="Copy assessment as Markdown"
                     title="Copy assessment as Markdown"
-                    className="slop-btn inline-flex items-center gap-1.5 rounded-xl bg-slop-canvas px-3 py-2 text-[11px] font-bold text-stone-600 hover:text-slop-ink dark:text-stone-300"
+                    className="slop-btn inline-flex items-center gap-1.5 rounded-xl bg-slop-canvas px-3 py-2 text-[0.6875rem] font-bold text-stone-700 hover:text-slop-ink dark:text-stone-300"
                   >
-                    {copiedMarkdown ? (
+                    {copiedMarkdown === 'copied' ? (
                       <>
-                        <Check className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
+                        <Check aria-hidden="true" className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
                         <span>Copied</span>
                       </>
+                    ) : copiedMarkdown === 'failed' ? (
+                      <span>Copy failed</span>
                     ) : (
                       <>
-                        <Copy className="h-3.5 w-3.5" />
+                        <Copy aria-hidden="true" className="h-3.5 w-3.5" />
                         <span>Copy</span>
                       </>
                     )}
                   </button>
+                  <span role="status" aria-live="polite" className="sr-only">
+                    {copiedMarkdown === 'copied'
+                      ? 'Assessment copied to clipboard'
+                      : copiedMarkdown === 'failed'
+                        ? 'Copy failed'
+                        : ''}
+                  </span>
                   <button
                     type="button"
                     onClick={() => setConfirmingDeleteId(selectedAssessment.id)}
                     aria-label="Delete assessment"
                     title="Delete assessment"
-                    className="slop-btn inline-flex items-center gap-1.5 rounded-xl bg-slop-canvas px-3 py-2 text-[11px] font-bold text-stone-500 hover:bg-rose-50 hover:text-rose-700 dark:text-stone-400 dark:hover:bg-rose-500/20 dark:hover:text-rose-300"
+                    className="slop-btn inline-flex items-center gap-1.5 rounded-xl bg-slop-canvas px-3 py-2 text-[0.6875rem] font-bold text-stone-600 hover:bg-rose-50 hover:text-rose-700 dark:text-stone-300 dark:hover:bg-rose-500/20 dark:hover:text-rose-300"
                   >
-                    <Trash2 className="h-3.5 w-3.5" />
+                    <Trash2 aria-hidden="true" className="h-3.5 w-3.5" />
                     <span>Delete</span>
                   </button>
                 </>

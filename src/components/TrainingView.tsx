@@ -34,6 +34,7 @@ import {
   isWorkoutFullyComplete,
   normalizeStrengthAddon,
 } from '../../shared/workoutUtils';
+import { copyTextToClipboard, getScrollBehavior } from '../lib/browser';
 import {
   formatDistance,
   formatDistanceFromMeters,
@@ -48,6 +49,7 @@ import {
 import { getThemePalette, useResolvedThemeMode } from '../lib/themes';
 import { CoachReviewSection } from './CoachReviewSection';
 import { DayDetailContent, DayDetailPanel } from './DayDetailPanel';
+import { MascotImage } from './MascotImage';
 import { WeekSelector } from './WeekSelector';
 
 interface TrainingViewProps {
@@ -100,8 +102,15 @@ export function TrainingView({
   const [selectedWeekId, setSelectedWeekId] = useState<string | null>(null);
   const [selectedDate, setSelectedDate] = useState<string | null>(null);
   const [expandedAccordionDate, setExpandedAccordionDate] = useState<string | null>(null);
-  const [copiedMarkdown, setCopiedMarkdown] = useState(false);
+  const [copiedMarkdown, setCopiedMarkdown] = useState<'idle' | 'copied' | 'failed'>('idle');
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastHandledFocusSignalRef = useRef(0);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    };
+  }, []);
 
   const todayIso = useMemo(
     () => getTodayIsoInTimezone(settings.schedule.timezone),
@@ -200,7 +209,7 @@ export function TrainingView({
     const timer = window.setTimeout(() => {
       document
         .getElementById('coach-review-section')
-        ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        ?.scrollIntoView({ behavior: getScrollBehavior(), block: 'start' });
     }, 100);
     return () => window.clearTimeout(timer);
   }, [focusReviewSignal, weeks]);
@@ -348,9 +357,10 @@ export function TrainingView({
         return `- **${w.dayOfWeek} (${w.date}) — ${w.title}** [${w.workoutType.toUpperCase()} · ${dur}${dist} · ${w.targetPaceDescription}]\n  - Warmup: ${w.warmup}\n  - Main Set: ${w.mainSet}\n  - Cooldown: ${w.cooldown}${strengthLine}`;
       }),
     ];
-    await navigator.clipboard.writeText(lines.join('\n'));
-    setCopiedMarkdown(true);
-    setTimeout(() => setCopiedMarkdown(false), 2000);
+    if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    const ok = await copyTextToClipboard(lines.join('\n'));
+    setCopiedMarkdown(ok ? 'copied' : 'failed');
+    copyTimerRef.current = setTimeout(() => setCopiedMarkdown('idle'), 2000);
   };
 
   // True empty state: no plans and no synced runs yet
@@ -361,10 +371,11 @@ export function TrainingView({
           className="mx-auto mb-5 h-20 w-20 overflow-hidden rounded-3xl shadow-sm sm:h-24 sm:w-24"
           style={{ backgroundColor: theme.highlight }}
         >
-          <img
+          <MascotImage
             src={theme.mascotSrc}
-            alt="SlopMiles mascot"
-            className="h-full w-full scale-105 object-cover"
+            avifSrc={theme.mascotAvifSrc}
+            alt=""
+            ariaHidden={true}
           />
         </div>
         <h1 className="font-display text-2xl font-bold text-slop-ink sm:text-3xl">
@@ -404,8 +415,16 @@ export function TrainingView({
   const targetPct =
     targetMinutes > 0 ? Math.min(150, Math.round((loggedMinutes / targetMinutes) * 100)) : 0;
 
+  const progressValue =
+    targetMinutes > 0
+      ? Math.min(100, targetPct)
+      : loggedMinutes > 0
+        ? 100
+        : 0;
+
   return (
     <div className="space-y-5 sm:space-y-6">
+      <h1 className="sr-only">Training</h1>
       {/* ==================== TOP BAR: PROFESSIONAL WEEK SELECTOR + WEEKLY VOLUME BANNER ==================== */}
       <div className="flex flex-col gap-3 xl:flex-row xl:items-center xl:gap-5">
         <div className="flex shrink-0 flex-col gap-2">
@@ -443,74 +462,70 @@ export function TrainingView({
             <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-baseline justify-between gap-x-2.5 gap-y-0.5">
                 <div className="flex flex-wrap items-baseline gap-1.5">
-                  <span className="text-[10px] font-bold uppercase tracking-wider text-stone-400 dark:text-stone-500">
+                  <span className="text-[0.6875rem] font-bold uppercase tracking-wider text-stone-600 dark:text-stone-400">
                     {selectedWeek.isCurrentWeek ? 'This week' : 'Volume'}
                   </span>
                   <span className="font-mono-num text-xl font-bold text-slop-ink sm:text-2xl">
                     {loggedMinutes}{' '}
-                    <span className="text-xs font-semibold text-stone-400 dark:text-stone-500">min</span>
+                    <span className="text-xs font-semibold text-stone-600 dark:text-stone-400">min</span>
                   </span>
-                  <span className="text-[11px] font-medium text-stone-500 dark:text-stone-400">
+                  <span className="text-[0.6875rem] font-medium text-stone-600 dark:text-stone-400">
                     ({formatMinutes(loggedMinutes)})
                   </span>
                 </div>
 
                 {targetMinutes > 0 ? (
-                  <span className="font-mono-num text-[11px] font-bold text-slop-accent">
+                  <span className="font-mono-num text-[0.6875rem] font-bold text-slop-accent">
                     {targetPct}% of {targetMinutes}m
                   </span>
                 ) : (
-                  <span className="text-[11px] font-medium text-stone-400 dark:text-stone-500">No plan target</span>
+                  <span className="text-[0.6875rem] font-medium text-stone-600 dark:text-stone-400">No plan target</span>
                 )}
               </div>
 
-              <div className="mt-2 h-2 w-full overflow-hidden rounded-full bg-[var(--slop-track)]">
-                <div
-                  className="bg-slop-accent h-full rounded-full transition-all duration-500"
-                  style={{
-                    width: `${
-                      targetMinutes > 0
-                        ? Math.min(100, targetPct)
-                        : loggedMinutes > 0
-                          ? 100
-                          : 0
-                    }%`,
-                  }}
-                />
-              </div>
+              <progress
+                className="slop-progress mt-2"
+                value={progressValue}
+                max={100}
+                aria-label={
+                  targetMinutes > 0
+                    ? `Weekly volume progress: ${loggedMinutes} of ${targetMinutes} minutes (${targetPct}%)`
+                    : `Weekly volume logged: ${loggedMinutes} minutes`
+                }
+              />
             </div>
 
             {/* 3-Column Stat Strip */}
             <div className="grid shrink-0 grid-cols-3 gap-3 border-t border-black/[0.06] pt-2.5 text-xs dark:border-white/[0.08] sm:gap-5 sm:border-l sm:border-t-0 sm:pl-5 sm:pt-0">
               <div className="min-w-0">
-                <div className="text-[10px] font-medium text-stone-400 dark:text-stone-500">Distance</div>
+                <div className="text-[0.6875rem] font-medium text-stone-600 dark:text-stone-400">Distance</div>
                 <div className="font-mono-num mt-0.5 truncate text-xs font-bold text-slop-ink sm:text-sm">
                   {formatDistance(selectedWeek.stats.totalDistanceKm, units)}
                 </div>
-                <div className="text-[10px] text-stone-500 dark:text-stone-400">
+                <div className="text-[0.6875rem] text-stone-600 dark:text-stone-400">
                   {selectedWeek.stats.runsCount}{' '}
                   {selectedWeek.stats.runsCount === 1 ? 'run' : 'runs'}
                 </div>
               </div>
               <div className="min-w-0">
-                <div className="text-[10px] font-medium text-stone-400 dark:text-stone-500">Avg Pace</div>
+                <div className="text-[0.6875rem] font-medium text-stone-600 dark:text-stone-400">Avg Pace</div>
                 <div className="font-mono-num mt-0.5 truncate text-xs font-bold text-slop-ink sm:text-sm">
                   {formatPace(selectedWeek.stats.avgSpeedMps, units)}
                 </div>
-                <div className="text-[10px] text-stone-500 dark:text-stone-400">
+                <div className="text-[0.6875rem] text-stone-600 dark:text-stone-400">
                   {selectedWeek.isFutureWeek && selectedWeek.stats.runsCount === 0
                     ? 'upcoming'
                     : 'logged'}
                 </div>
               </div>
               <div className="min-w-0">
-                <div className="text-[10px] font-medium text-stone-400 dark:text-stone-500">Avg HR</div>
+                <div className="text-[0.6875rem] font-medium text-stone-600 dark:text-stone-400">Avg HR</div>
                 <div className="font-mono-num mt-0.5 truncate text-xs font-bold text-slop-ink sm:text-sm">
                   {selectedWeek.stats.avgHeartrate
                     ? `${Math.round(selectedWeek.stats.avgHeartrate)} bpm`
                     : '—'}
                 </div>
-                <div className="truncate text-[10px] text-stone-500 dark:text-stone-400">
+                <div className="truncate text-[0.6875rem] text-stone-600 dark:text-stone-400">
                   +{formatElevation(selectedWeek.stats.totalElevationMeters, units)}
                 </div>
               </div>
@@ -575,7 +590,7 @@ export function TrainingView({
                       window.setTimeout(() => {
                         document
                           .getElementById('coach-review-section')
-                          ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                          ?.scrollIntoView({ behavior: getScrollBehavior(), block: 'start' });
                       }, 100);
                     }}
                     className="inline-flex items-center gap-1 rounded-full bg-slop-soft-tint px-2.5 py-1 text-[11px] font-bold text-slop-accent transition hover:bg-slop-accent hover:text-white"
@@ -609,21 +624,30 @@ export function TrainingView({
               <>
                 <button
                   type="button"
-                  onClick={copyPlanAsMarkdown}
+                  onClick={() => void copyPlanAsMarkdown()}
                   className="slop-btn hidden items-center gap-1.5 rounded-xl bg-black/[0.05] px-3 py-1.5 text-xs font-bold text-stone-700 hover:bg-black/[0.09] dark:bg-white/[0.08] dark:text-stone-200 dark:hover:bg-white/[0.12] sm:inline-flex"
                 >
-                  {copiedMarkdown ? (
+                  {copiedMarkdown === 'copied' ? (
                     <>
-                      <Check className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
+                      <Check aria-hidden="true" className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
                       Copied
                     </>
+                  ) : copiedMarkdown === 'failed' ? (
+                    'Copy failed'
                   ) : (
                     <>
-                      <Copy className="h-3.5 w-3.5" />
+                      <Copy aria-hidden="true" className="h-3.5 w-3.5" />
                       Copy plan
                     </>
                   )}
                 </button>
+                <span role="status" aria-live="polite" className="sr-only">
+                  {copiedMarkdown === 'copied'
+                    ? 'Weekly plan copied to clipboard'
+                    : copiedMarkdown === 'failed'
+                      ? 'Copy failed'
+                      : ''}
+                </span>
                 <a
                   href={`/api/reports/${planReport.id}/export.ics`}
                   className="slop-btn inline-flex items-center gap-1.5 rounded-xl bg-[#1F1D1A] px-3 py-1.5 text-xs font-bold text-white hover:bg-stone-800 dark:bg-stone-100 dark:text-[#171614] dark:hover:bg-white"
@@ -694,12 +718,12 @@ export function TrainingView({
                     }`}
                   >
                     <span
-                      className={`text-[9px] font-bold uppercase tracking-wider ${
+                      className={`text-[0.625rem] font-bold uppercase tracking-wider ${
                         day.isToday
-                          ? 'text-white/85'
+                          ? 'text-white/90'
                           : isOpen
-                            ? 'text-slop-accent/80'
-                            : 'text-stone-400 dark:text-stone-500'
+                            ? 'text-slop-accent'
+                            : 'text-stone-600 dark:text-stone-400'
                       }`}
                     >
                       {day.dayOfWeek.slice(0, 3)}
@@ -1044,7 +1068,7 @@ export function TrainingView({
         onOpenAssessment={onOpenAssessment}
         onSelectWeek={(weekId) => {
           selectWeek(weekId);
-          window.scrollTo({ top: 0, behavior: 'smooth' });
+          window.scrollTo({ top: 0, behavior: getScrollBehavior() });
         }}
       />
     </div>

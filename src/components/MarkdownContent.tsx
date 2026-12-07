@@ -224,7 +224,9 @@ export function MarkdownContent({
   const isArticle = variant === 'article';
 
   return (
-    <div className={`${isArticle ? 'space-y-3' : 'space-y-1.5'} break-words ${className}`}>
+    <div
+      className={`${isArticle ? 'slop-prose space-y-3' : 'space-y-1.5'} break-words ${className}`}
+    >
       {blocks.map((block, idx) => {
         if (block.type === 'hr') {
           return <hr key={idx} className="my-3 border-black/[0.08] dark:border-white/[0.1]" />;
@@ -287,12 +289,18 @@ export function MarkdownContent({
 
         if (block.type === 'table') {
           return (
-            <div key={idx} className="overflow-x-auto rounded-xl border border-black/[0.06] dark:border-white/[0.08]">
+            <div
+              key={idx}
+              tabIndex={0}
+              role="region"
+              aria-label="Data table"
+              className="overflow-x-auto rounded-xl border border-black/[0.08] dark:border-white/[0.1]"
+            >
               <table className="w-full border-collapse text-left text-xs sm:text-sm">
                 <thead>
-                  <tr className="border-b border-black/[0.06] bg-slop-canvas/80 dark:border-white/[0.08]">
+                  <tr className="border-b border-black/[0.08] bg-slop-canvas/80 dark:border-white/[0.1]">
                     {block.headers.map((header, hIdx) => (
-                      <th key={hIdx} className="px-3 py-2 font-bold text-slop-ink">
+                      <th key={hIdx} scope="col" className="px-3 py-2 font-bold text-slop-ink">
                         {renderInline(header, `th${idx}-${hIdx}`)}
                       </th>
                     ))}

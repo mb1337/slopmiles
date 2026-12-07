@@ -1,5 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   Archive,
   ArchiveRestore,
@@ -34,6 +33,7 @@ import type {
 import { CHAT_SESSION_INACTIVITY_MS, resolveDefaultChatSession } from '../../shared/chatSessions';
 import { computeEffectiveRunValues } from '../../shared/runCorrections';
 import { api } from '../lib/api';
+import { getScrollBehavior, supportsAnchorPositionArea } from '../lib/browser';
 import {
   formatDateTime,
   formatDistance,
@@ -58,6 +58,7 @@ import {
 import { DEFAULT_AGY_MODELS } from '../lib/models';
 import { getThemePalette, useResolvedThemeMode } from '../lib/themes';
 import { MarkdownContent } from './MarkdownContent';
+import { MascotImage } from './MascotImage';
 import { FieldNotesIcon } from './NavIcons';
 
 interface CoachChatViewProps {
@@ -140,6 +141,13 @@ export function CoachChatView({
   onOpenRaces,
   onGenerateReview,
 }: CoachChatViewProps) {
+  const modelPopoverId = useId();
+  const composerInputId = useId();
+  const newMemoryInputId = useId();
+  const editMemoryInputId = useId();
+  const desktopSidebarId = useId();
+  const mobileDrawerId = useId();
+
   const [sessions, setSessions] = useState<CoachChatSession[]>([]);
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
   const [messages, setMessages] = useState<CoachChatMessage[]>([]);
@@ -153,6 +161,10 @@ export function CoachChatView({
   const [agyModels, setAgyModels] = useState<AgyModelInfo[]>(DEFAULT_AGY_MODELS);
   const [savingModel, setSavingModel] = useState(false);
   const [modelMenuOpen, setModelMenuOpen] = useState(false);
+  const [highlightedModelIdx, setHighlightedModelIdx] = useState(0);
+  const [isDesktopViewport, setIsDesktopViewport] = useState(() =>
+    typeof window !== 'undefined' ? window.matchMedia('(min-width: 1024px)').matches : true
+  );
 
   // Push-over sidebar state (accordion: Sessions, Field Notes, Remaining This Week)
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -185,7 +197,10 @@ export function CoachChatView({
   const sessionsRef = useRef(sessions);
   sessionsRef.current = sessions;
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
-  const modelMenuRef = useRef<HTMLDivElement | null>(null);
+  const modelTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const modelPopoverRef = useRef<HTMLDivElement | null>(null);
+  const modelOptionRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const mobileDrawerRef = useRef<HTMLDialogElement | null>(null);
   const onRacesUpdatedRef = useRef(onRacesUpdated);
   onRacesUpdatedRef.current = onRacesUpdated;
 
@@ -245,7 +260,7 @@ export function CoachChatView({
       hasInitialScrolledRef.current = true;
       return;
     }
-    el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
+    el.scrollTo({ top: el.scrollHeight, behavior: getScrollBehavior() });
   }, [loading, loadingSession, messages.length, pendingUserText, sending]);
 
   const activeSessions = useMemo(
@@ -603,31 +618,123 @@ export function CoachChatView({
 
   const activeChatModel = settings.agyChatModel;
   const availableChatModels = agyModels;
+  const modelOptions = useMemo(() => {
+    const list = availableChatModels.map((m) => ({ id: m.id, label: m.label }));
+    if (activeChatModel && !list.some((m) => m.id === activeChatModel)) {
+      return [{ id: activeChatModel, label: activeChatModel }, ...list];
+    }
+    return list;
+  }, [availableChatModels, activeChatModel]);
   const activeChatModelLabel = useMemo(() => {
     const match = availableChatModels.find((m) => m.id === activeChatModel);
     return match?.label ?? activeChatModel ?? 'Model';
   }, [availableChatModels, activeChatModel]);
 
   useEffect(() => {
-    if (!modelMenuOpen) return;
-    const handlePointerDown = (e: PointerEvent) => {
-      if (modelMenuRef.current && !modelMenuRef.current.contains(e.target as Node)) {
-        setModelMenuOpen(false);
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const mq = window.matchMedia('(min-width: 1024px)');
+    const handleChange = () => setIsDesktopViewport(mq.matches);
+    handleChange();
+    mq.addEventListener('change', handleChange);
+    return () => mq.removeEventListener('change', handleChange);
+  }, []);
+
+  // Synchronize native modal <dialog> for mobile drawer (< lg)
+  useEffect(() => {
+    const dialog = mobileDrawerRef.current;
+    if (!dialog) return;
+    const shouldShowMobileModal = sidebarOpen && !isDesktopViewport;
+    if (shouldShowMobileModal && !dialog.open) {
+      dialog.showModal();
+    } else if (!shouldShowMobileModal && dialog.open) {
+      dialog.close();
+    }
+  }, [sidebarOpen, isDesktopViewport]);
+
+  const positionModelFallbackPopover = useCallback(() => {
+    const pop = modelPopoverRef.current;
+    const trigger = modelTriggerRef.current;
+    if (!pop || !trigger || supportsAnchorPositionArea()) return;
+    const rect = trigger.getBoundingClientRect();
+    const popWidth = Math.min(260, window.innerWidth - 32);
+    const left = Math.max(16, Math.min(rect.left, window.innerWidth - popWidth - 16));
+    pop.style.position = 'fixed';
+    pop.style.inset = 'auto';
+    pop.style.top = `${rect.bottom + 6}px`;
+    pop.style.left = `${left}px`;
+    pop.style.minWidth = `${Math.min(230, popWidth)}px`;
+  }, []);
+
+  useEffect(() => {
+    const pop = modelPopoverRef.current;
+    if (!pop) return;
+    const handleToggle = (e: Event) => {
+      const toggleEvent = e as ToggleEvent;
+      const isNowOpen = toggleEvent.newState === 'open';
+      setModelMenuOpen(isNowOpen);
+      if (isNowOpen) {
+        positionModelFallbackPopover();
+        const selectedIdx = Math.max(
+          0,
+          modelOptions.findIndex((m) => m.id === activeChatModel)
+        );
+        setHighlightedModelIdx(selectedIdx);
+        window.requestAnimationFrame(() => {
+          modelOptionRefs.current[selectedIdx]?.focus();
+        });
       }
     };
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setModelMenuOpen(false);
-    };
-    document.addEventListener('pointerdown', handlePointerDown);
-    document.addEventListener('keydown', handleKeyDown);
+    pop.addEventListener('toggle', handleToggle);
+    return () => pop.removeEventListener('toggle', handleToggle);
+  }, [modelOptions, activeChatModel, positionModelFallbackPopover]);
+
+  useEffect(() => {
+    if (!modelMenuOpen || supportsAnchorPositionArea()) return;
+    const update = () => positionModelFallbackPopover();
+    window.addEventListener('resize', update);
+    window.addEventListener('scroll', update, true);
     return () => {
-      document.removeEventListener('pointerdown', handlePointerDown);
-      document.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('resize', update);
+      window.removeEventListener('scroll', update, true);
     };
-  }, [modelMenuOpen]);
+  }, [modelMenuOpen, positionModelFallbackPopover]);
+
+  const closeModelPopover = (restoreFocus = false) => {
+    modelPopoverRef.current?.hidePopover?.();
+    if (restoreFocus) {
+      modelTriggerRef.current?.focus();
+    }
+  };
+
+  const handleModelListboxKeyDown = (e: React.KeyboardEvent) => {
+    if (modelOptions.length === 0) return;
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      const next = (highlightedModelIdx + 1) % modelOptions.length;
+      setHighlightedModelIdx(next);
+      modelOptionRefs.current[next]?.focus();
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      const next = (highlightedModelIdx - 1 + modelOptions.length) % modelOptions.length;
+      setHighlightedModelIdx(next);
+      modelOptionRefs.current[next]?.focus();
+    } else if (e.key === 'Home') {
+      e.preventDefault();
+      setHighlightedModelIdx(0);
+      modelOptionRefs.current[0]?.focus();
+    } else if (e.key === 'End') {
+      e.preventDefault();
+      const last = modelOptions.length - 1;
+      setHighlightedModelIdx(last);
+      modelOptionRefs.current[last]?.focus();
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      closeModelPopover(true);
+    }
+  };
 
   const handleSelectChatModel = async (nextModel: string) => {
-    setModelMenuOpen(false);
+    closeModelPopover(true);
     if (nextModel === activeChatModel) return;
     setSavingModel(true);
     setError(null);
@@ -870,12 +977,17 @@ export function CoachChatView({
                 className="shrink-0 border-b border-black/[0.06] bg-slop-surface/85 px-4 py-3 dark:border-white/[0.08]"
               >
                 <div className="flex items-center gap-2">
+                  <label htmlFor={newMemoryInputId} className="sr-only">
+                    Add a field note for Coach
+                  </label>
                   <input
+                    id={newMemoryInputId}
+                    name="newMemory"
                     type="text"
                     value={newMemoryText}
                     onChange={(e) => setNewMemoryText(e.target.value)}
                     placeholder="Jot a note for Coach..."
-                    className="slop-input h-9 min-h-0 min-w-0 flex-1 rounded-xl px-3 text-base font-medium text-slop-ink placeholder:text-stone-400 dark:placeholder:text-stone-500 sm:text-xs"
+                    className="slop-input min-h-9 min-w-0 flex-1 rounded-xl px-3 py-1.5 text-base font-medium text-slop-ink placeholder:text-stone-500 dark:placeholder:text-stone-400 sm:text-xs"
                   />
                   <button
                     type="submit"
@@ -989,14 +1101,16 @@ export function CoachChatView({
                               <button
                                 type="button"
                                 onClick={() => startEditMemory(mem)}
-                                className="rounded-lg px-1.5 py-0.5 text-[11px] font-semibold text-stone-400 transition hover:bg-black/[0.05] hover:text-slop-ink dark:text-stone-500 dark:hover:bg-white/[0.08]"
+                                aria-label={`Edit field note: ${mem.content.slice(0, 40)}`}
+                                className="rounded-lg px-1.5 py-0.5 text-[0.6875rem] font-semibold text-stone-600 transition hover:bg-black/[0.05] hover:text-slop-ink dark:text-stone-400 dark:hover:bg-white/[0.08]"
                               >
                                 Edit
                               </button>
                               <button
                                 type="button"
                                 onClick={() => void handleRetireMemory(mem.id)}
-                                className="rounded-lg px-1.5 py-0.5 text-[11px] font-semibold text-stone-400 transition hover:bg-rose-50 hover:text-rose-700 dark:text-stone-500 dark:hover:bg-rose-500/20 dark:hover:text-rose-300"
+                                aria-label={`Retire field note: ${mem.content.slice(0, 40)}`}
+                                className="rounded-lg px-1.5 py-0.5 text-[0.6875rem] font-semibold text-stone-600 transition hover:bg-rose-50 hover:text-rose-700 dark:text-stone-400 dark:hover:bg-rose-500/20 dark:hover:text-rose-300"
                               >
                                 Retire
                               </button>
@@ -1009,7 +1123,12 @@ export function CoachChatView({
                             onSubmit={(e) => void handleSaveEditMemory(e, mem.id)}
                             className="mt-2 space-y-2"
                           >
+                            <label htmlFor={editMemoryInputId} className="sr-only">
+                              Edit field note
+                            </label>
                             <textarea
+                              id={editMemoryInputId}
+                              name="editMemory"
                               rows={2}
                               value={editingMemoryText}
                               onChange={(e) => setEditingMemoryText(e.target.value)}
@@ -1144,18 +1263,19 @@ export function CoachChatView({
                                 ? `Mark ${workout.title} strength complete`
                                 : `Mark ${workout.title} complete`
                             }
-                            className={`flex h-4 w-4 shrink-0 items-center justify-center rounded border ${
+                            aria-pressed={workout.completed}
+                            className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-md border ${
                               workout.completed
                                 ? 'border-emerald-500 bg-emerald-500 text-white'
                                 : workout.workoutType === 'strength'
-                                  ? 'border-violet-300 bg-violet-50 text-violet-600 dark:border-violet-500/40 dark:bg-violet-500/15 dark:text-violet-300'
-                                  : 'border-stone-300 bg-slop-surface text-transparent dark:border-stone-600'
+                                  ? 'border-violet-400 bg-violet-50 text-violet-700 dark:border-violet-500/50 dark:bg-violet-500/15 dark:text-violet-300'
+                                  : 'border-stone-400 bg-slop-surface text-transparent dark:border-stone-500'
                             }`}
                           >
                             {workout.workoutType === 'strength' && !workout.completed ? (
-                              <Dumbbell className="h-2.5 w-2.5" />
+                              <Dumbbell aria-hidden="true" className="h-3 w-3" />
                             ) : (
-                              <Check className="h-2.5 w-2.5 stroke-[3]" />
+                              <Check aria-hidden="true" className="h-3.5 w-3.5 stroke-[3]" />
                             )}
                           </button>
 
@@ -1331,10 +1451,11 @@ export function CoachChatView({
               className="hidden h-9 w-9 shrink-0 overflow-hidden rounded-2xl shadow-2xs lg:block"
               style={{ backgroundColor: theme.highlight }}
             >
-              <img
+              <MascotImage
                 src={theme.mascotSrc}
-                alt="SlopMiles Coach"
-                className="h-full w-full scale-105 object-cover"
+                avifSrc={theme.mascotAvifSrc}
+                alt=""
+                ariaHidden={true}
               />
             </div>
 
@@ -1342,64 +1463,67 @@ export function CoachChatView({
               Chat
             </h1>
 
-            <div ref={modelMenuRef} className="relative min-w-0 max-w-full sm:max-w-[260px]">
+            <div className="relative min-w-0 max-w-full sm:max-w-[260px]">
               <button
+                ref={modelTriggerRef}
                 type="button"
+                popoverTarget={modelPopoverId}
                 aria-label="Chat model"
                 aria-haspopup="listbox"
                 aria-expanded={modelMenuOpen}
+                aria-controls={modelPopoverId}
                 disabled={savingModel || sending}
-                onClick={() => setModelMenuOpen((prev) => !prev)}
-                className="inline-flex h-9 max-w-full items-center gap-1.5 rounded-xl border border-black/[0.08] bg-slop-surface-subtle px-3 text-xs font-semibold text-stone-700 transition hover:bg-slop-canvas focus:border-slop-accent focus:outline-none disabled:opacity-60 dark:border-white/[0.1] dark:text-stone-200"
+                onKeyDown={(e) => {
+                  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+                    e.preventDefault();
+                    modelPopoverRef.current?.showPopover?.();
+                  }
+                }}
+                className="inline-flex min-h-9 max-w-full items-center gap-1.5 rounded-xl border border-black/[0.1] bg-slop-surface-subtle px-3 py-1.5 text-xs font-semibold text-stone-700 transition hover:bg-slop-canvas disabled:opacity-60 dark:border-white/[0.12] dark:text-stone-200"
               >
                 <span className="truncate">{activeChatModelLabel}</span>
                 <ChevronDown
-                  className={`h-3.5 w-3.5 shrink-0 text-stone-500 transition-transform duration-150 dark:text-stone-400 ${
+                  aria-hidden="true"
+                  className={`h-3.5 w-3.5 shrink-0 text-stone-600 transition-transform duration-150 dark:text-stone-400 ${
                     modelMenuOpen ? 'rotate-180' : ''
                   }`}
                 />
               </button>
 
-              {modelMenuOpen && (
-                <div
-                  role="listbox"
-                  aria-label="Select chat model"
-                  className="absolute left-0 top-full z-30 mt-1.5 max-h-64 min-w-[230px] max-w-[calc(100vw-2rem)] overflow-y-auto rounded-2xl border border-black/[0.08] bg-slop-surface p-1.5 shadow-lg dark:border-white/[0.1]"
-                >
-                  {!availableChatModels.some((m) => m.id === activeChatModel) && activeChatModel && (
+              <div
+                ref={modelPopoverRef}
+                id={modelPopoverId}
+                popover="auto"
+                role="listbox"
+                aria-label="Select chat model"
+                onKeyDown={handleModelListboxKeyDown}
+                className="slop-popover slop-msg-in max-h-64 min-w-[230px] max-w-[calc(100dvw-2rem)] overflow-y-auto rounded-2xl border border-black/[0.1] bg-slop-surface p-1.5 shadow-lg dark:border-white/[0.12]"
+              >
+                {modelOptions.map((m, idx) => {
+                  const selected = m.id === activeChatModel;
+                  return (
                     <button
+                      key={m.id}
+                      ref={(el) => {
+                        modelOptionRefs.current[idx] = el;
+                      }}
                       type="button"
                       role="option"
-                      aria-selected={true}
-                      onClick={() => void handleSelectChatModel(activeChatModel)}
-                      className="bg-slop-soft-tint text-slop-accent flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-left text-xs font-bold"
+                      aria-selected={selected}
+                      onMouseEnter={() => setHighlightedModelIdx(idx)}
+                      onClick={() => void handleSelectChatModel(m.id)}
+                      className={`flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-left text-xs transition ${
+                        selected
+                          ? 'bg-slop-soft-tint text-slop-accent font-bold'
+                          : 'font-medium text-stone-700 hover:bg-slop-surface-subtle hover:text-slop-ink dark:text-stone-300'
+                      }`}
                     >
-                      <span className="truncate">{activeChatModel}</span>
-                      <Check className="h-3.5 w-3.5 shrink-0" />
+                      <span className="truncate">{m.label}</span>
+                      {selected && <Check aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />}
                     </button>
-                  )}
-                  {availableChatModels.map((m) => {
-                    const selected = m.id === activeChatModel;
-                    return (
-                      <button
-                        key={m.id}
-                        type="button"
-                        role="option"
-                        aria-selected={selected}
-                        onClick={() => void handleSelectChatModel(m.id)}
-                        className={`flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-left text-xs transition ${
-                          selected
-                            ? 'bg-slop-soft-tint text-slop-accent font-bold'
-                            : 'font-medium text-stone-700 hover:bg-slop-surface-subtle hover:text-slop-ink dark:text-stone-300'
-                        }`}
-                      >
-                        <span className="truncate">{m.label}</span>
-                        {selected && <Check className="h-3.5 w-3.5 shrink-0" />}
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
+                  );
+                })}
+              </div>
             </div>
           </div>
 
@@ -1431,11 +1555,13 @@ export function CoachChatView({
 
             <button
               type="button"
+              aria-expanded={sidebarOpen}
+              aria-controls={isDesktopViewport ? desktopSidebarId : mobileDrawerId}
               onClick={() => setSidebarOpen((prev) => !prev)}
-              className={`slop-btn inline-flex h-9 shrink-0 items-center gap-1.5 rounded-xl border px-2.5 text-xs font-bold text-slop-ink transition sm:gap-2 sm:px-3 ${
+              className={`slop-btn inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-bold text-slop-ink transition sm:gap-2 sm:px-3 ${
                 sidebarOpen
                   ? 'border-slop-accent bg-slop-soft-tint'
-                  : 'border-black/[0.08] bg-slop-surface-subtle hover:bg-slop-canvas dark:border-white/[0.1]'
+                  : 'border-black/[0.1] bg-slop-surface-subtle hover:bg-slop-canvas dark:border-white/[0.12]'
               }`}
             >
               <FieldNotesIcon />
@@ -1469,7 +1595,10 @@ export function CoachChatView({
 
         {/* Error notice */}
         {error && (
-          <div className="flex shrink-0 items-center justify-between gap-3 border-b border-rose-200 bg-rose-50 px-4 py-2.5 text-xs font-semibold text-rose-900 dark:border-rose-500/30 dark:bg-rose-950/60 dark:text-rose-200 sm:px-6">
+          <div
+            role="alert"
+            className="flex shrink-0 items-center justify-between gap-3 border-b border-rose-200 bg-rose-50 px-4 py-2.5 text-xs font-semibold text-rose-900 dark:border-rose-500/30 dark:bg-rose-950/60 dark:text-rose-200 sm:px-6"
+          >
             <span className="min-w-0 flex-1 break-words">{error}</span>
             <button
               type="button"
@@ -1498,10 +1627,11 @@ export function CoachChatView({
                   className="mb-4 h-16 w-16 overflow-hidden rounded-3xl shadow-sm"
                   style={{ backgroundColor: theme.highlight }}
                 >
-                  <img
+                  <MascotImage
                     src={theme.mascotSrc}
-                    alt="SlopMiles Coach"
-                    className="h-full w-full scale-105 object-cover"
+                    avifSrc={theme.mascotAvifSrc}
+                    alt=""
+                    ariaHidden={true}
                   />
                 </div>
                 <h2 className="font-display text-xl font-bold text-slop-ink">
@@ -2192,7 +2322,7 @@ export function CoachChatView({
                           )}
                       </div>
 
-                      <div className="mt-1 px-2 text-[10px] font-medium text-stone-400 dark:text-stone-500">
+                      <div className="mt-1 px-2 text-[0.6875rem] font-medium text-stone-600 dark:text-stone-400">
                         {formatDateTime(msg.createdAt)}
                       </div>
                     </div>
@@ -2221,11 +2351,11 @@ export function CoachChatView({
                           className="h-6 w-6 shrink-0 overflow-hidden rounded-lg"
                           style={{ backgroundColor: theme.highlight }}
                         >
-                          <img
+                          <MascotImage
                             src={theme.mascotSrc}
+                            avifSrc={theme.mascotAvifSrc}
                             alt=""
-                            aria-hidden="true"
-                            className="h-full w-full scale-105 object-cover"
+                            ariaHidden={true}
                           />
                         </div>
                         <RefreshCw className="h-3.5 w-3.5 shrink-0 animate-spin text-slop-accent" />
@@ -2250,31 +2380,40 @@ export function CoachChatView({
           className="shrink-0 border-t border-black/[0.06] bg-slop-surface px-4 py-3 dark:border-white/[0.08] sm:px-6"
         >
           <div className="mx-auto flex max-w-3xl items-end gap-2">
+            <label htmlFor={composerInputId} className="sr-only">
+              Message Coach
+            </label>
             <textarea
               ref={textareaRef}
+              id={composerInputId}
+              name="message"
               rows={1}
+              enterKeyHint="send"
               value={draft}
               onChange={(e) => setDraft(e.target.value)}
               onKeyDown={(e) => {
                 if (e.key === 'Enter' && !e.shiftKey) {
                   e.preventDefault();
+                  if (e.nativeEvent.isComposing || e.keyCode === 229) {
+                    return;
+                  }
                   void sendMessage();
                 }
               }}
               disabled={sending}
               placeholder="Message Coach..."
-              className="slop-input min-h-[44px] max-h-32 min-w-0 flex-1 resize-none rounded-2xl px-4 py-2.5 text-base leading-snug font-medium text-slop-ink placeholder:text-stone-400 disabled:opacity-60 dark:placeholder:text-stone-500 sm:text-sm sm:leading-normal"
+              className="slop-input slop-autogrow-textarea min-w-0 flex-1 resize-none rounded-2xl px-4 py-2.5 text-base leading-snug font-medium text-slop-ink placeholder:text-stone-500 disabled:opacity-60 dark:placeholder:text-stone-400 sm:text-sm sm:leading-normal"
             />
             <button
               type="submit"
               disabled={sending || !draft.trim()}
               aria-label={sending ? 'Sending message' : 'Send message'}
-              className="slop-btn bg-slop-accent inline-flex h-11 w-11 shrink-0 items-center justify-center gap-1.5 rounded-2xl text-xs font-bold text-white shadow-2xs disabled:opacity-45 sm:w-auto sm:px-5"
+              className="slop-btn bg-slop-accent inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center gap-1.5 rounded-2xl text-xs font-bold text-white shadow-2xs disabled:opacity-45 sm:w-auto sm:px-5"
             >
               {sending ? (
-                <RefreshCw className="h-4 w-4 animate-spin" />
+                <RefreshCw aria-hidden="true" className="h-4 w-4 animate-spin" />
               ) : (
-                <Send className="h-4 w-4" />
+                <Send aria-hidden="true" className="h-4 w-4" />
               )}
               <span className="hidden sm:inline">{sending ? 'Sending' : 'Send'}</span>
             </button>
@@ -2284,41 +2423,36 @@ export function CoachChatView({
 
       {/* ==================== DESKTOP PUSH-OVER RIGHT SIDEBAR (lg+) ==================== */}
       <aside
+        id={desktopSidebarId}
         aria-label="Sessions and Field Notes"
-        className="slop-push-sidebar hidden shrink-0 overflow-hidden border-black/[0.08] dark:border-white/[0.08] lg:block"
+        inert={!sidebarOpen || !isDesktopViewport}
+        className="slop-push-sidebar hidden shrink-0 overflow-hidden border-black/[0.08] dark:border-white/[0.08] lg:grid"
         style={{
-          width: sidebarOpen ? '384px' : '0px',
+          gridTemplateColumns: sidebarOpen ? '384px' : '0px',
           opacity: sidebarOpen ? 1 : 0,
           borderLeftWidth: sidebarOpen ? '1px' : '0px',
         }}
       >
-        <div className="h-full w-[384px]">{renderSidebarContent()}</div>
+        <div className="h-full w-[384px] min-w-0 overflow-hidden">{renderSidebarContent()}</div>
       </aside>
 
-      {/* ==================== MOBILE SLIDE-OVER SHEET (< lg) ==================== */}
-      {/* Portaled to <body> so it escapes the fixed z-10 <main> stacking context;
-          otherwise the app header and bottom tab bar paint over the sheet. */}
-      {createPortal(
-      <>
-      <div
-        className={`fixed inset-0 z-40 bg-black/25 backdrop-blur-[1px] transition-opacity duration-200 dark:bg-black/55 lg:hidden ${
-          sidebarOpen
-            ? 'pointer-events-auto visible opacity-100'
-            : 'pointer-events-none invisible opacity-0'
-        }`}
-        onClick={() => setSidebarOpen(false)}
-      />
-      <aside
+      {/* ==================== MOBILE MODAL SLIDE-OVER DRAWER (< lg) ==================== */}
+      <dialog
+        ref={mobileDrawerRef}
+        id={mobileDrawerId}
         aria-label="Sessions and Field Notes"
-        className={`fixed bottom-0 right-0 top-0 z-50 w-[90%] max-w-[360px] border-l border-black/10 bg-slop-surface-subtle pb-[env(safe-area-inset-bottom)] pt-[env(safe-area-inset-top)] shadow-2xl transition-transform duration-250 dark:border-white/10 lg:hidden ${
-          sidebarOpen ? 'visible translate-x-0' : 'invisible translate-x-full'
-        }`}
+        onClose={() => {
+          if (!isDesktopViewport) setSidebarOpen(false);
+        }}
+        onClick={(e) => {
+          if (e.target === mobileDrawerRef.current) {
+            setSidebarOpen(false);
+          }
+        }}
+        className="slop-drawer-dialog lg:hidden"
       >
-        {renderSidebarContent()}
-      </aside>
-      </>,
-      document.body,
-      )}
+        <div className="slop-drawer-sheet">{renderSidebarContent()}</div>
+      </dialog>
     </div>
   );
 }

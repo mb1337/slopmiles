@@ -137,7 +137,7 @@ function pickBestMatchingRun(candidates: StravaRun[], workout: PlannedWorkout): 
   const targetSec = workout.targetDurationMinutes > 0 ? workout.targetDurationMinutes * 60 : 0;
   const targetMeters = workout.targetDistanceKm > 0 ? workout.targetDistanceKm * 1000 : 0;
 
-  return [...candidates].sort((a, b) => {
+  return candidates.toSorted((a, b) => {
     if (targetSec > 0) {
       const diffA = Math.abs(a.movingTimeSeconds - targetSec);
       const diffB = Math.abs(b.movingTimeSeconds - targetSec);

@@ -199,7 +199,7 @@ export function buildTrainingWeeks(options: BuildTrainingWeeksOptions): Training
     : options.reports;
 
   // Sort newest first by createdAt
-  const sortedReports = [...filteredReports].sort(
+  const sortedReports = filteredReports.toSorted(
     (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
   );
 

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import {
   Check,
   CheckCircle2,
@@ -6,6 +6,8 @@ import {
   Database,
   Dumbbell,
   ExternalLink,
+  Eye,
+  EyeOff,
   History,
   LogOut,
   Monitor,
@@ -30,14 +32,17 @@ import type {
   ThemeMode,
 } from '../../shared/types';
 import { api } from '../lib/api';
+import { copyTextToClipboard } from '../lib/browser';
 import { DAYS_OF_WEEK, formatDistanceFromMeters, formatShortDate } from '../lib/format';
 import {
   applyThemeColor,
   applyThemeMode,
+  getSystemPrefersDark,
   getThemePalette,
   THEME_LIST,
   useResolvedThemeMode,
 } from '../lib/themes';
+import { MascotImage } from './MascotImage';
 import { ScheduleView } from './ScheduleView';
 
 export type SettingsTab = 'general' | 'auto_review' | 'connections';
@@ -76,6 +81,21 @@ export function SettingsView({
   onLogout,
 }: SettingsViewProps) {
 
+  const nameId = useId();
+  const goalEventId = useId();
+  const runDaysId = useId();
+  const longRunDayId = useId();
+  const unitsId = useId();
+  const philosophyId = useId();
+  const injuriesId = useId();
+  const strengthDaysId = useId();
+  const strengthEquipId = useId();
+  const strengthNotesId = useId();
+  const agyCliPathId = useId();
+  const stravaClientIdInputId = useId();
+  const stravaSecretInputId = useId();
+  const stravaRefreshInputId = useId();
+
   const [aiProvider, setAiProvider] = useState<AiProviderMode>(settings.aiProvider);
   const [agyCliPath, setAgyCliPath] = useState(settings.agyCliPath);
   const [modelsLive, setModelsLive] = useState<boolean | null>(null);
@@ -84,6 +104,8 @@ export function SettingsView({
   const [stravaClientId, setStravaClientId] = useState('');
   const [stravaClientSecret, setStravaClientSecret] = useState('');
   const [stravaRefreshToken, setStravaRefreshToken] = useState('');
+  const [showStravaSecret, setShowStravaSecret] = useState(false);
+  const [showStravaRefresh, setShowStravaRefresh] = useState(false);
   const [athlete, setAthlete] = useState<AthleteProfile>(settings.athlete);
 
   const [saving, setSaving] = useState(false);
@@ -475,10 +497,14 @@ export function SettingsView({
     try {
       await saveTypedStravaCredentialsIfAny();
       const { url } = await api.getStravaAuthUrl();
-      await navigator.clipboard.writeText(url);
-      setCopiedAuthUrl(true);
-      setTimeout(() => setCopiedAuthUrl(false), 3000);
-      showToast('ok', 'Auth URL copied.');
+      const ok = await copyTextToClipboard(url);
+      if (ok) {
+        setCopiedAuthUrl(true);
+        setTimeout(() => setCopiedAuthUrl(false), 3000);
+        showToast('ok', 'Auth URL copied.');
+      } else {
+        showToast('err', 'Could not copy Auth URL to clipboard.');
+      }
     } catch (err) {
       showToast('err', err instanceof Error ? err.message : String(err));
     }
@@ -517,39 +543,57 @@ export function SettingsView({
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="font-display text-2xl font-bold text-slop-ink sm:text-3xl">Settings</h1>
         {autoSavedLabel && (
-          <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-3 py-1 text-xs font-bold text-emerald-900 dark:bg-emerald-500/20 dark:text-emerald-300">
-            <Check className="h-3 w-3" />
+          <span
+            role="status"
+            aria-live="polite"
+            className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-3 py-1 text-xs font-bold text-emerald-900 dark:bg-emerald-500/20 dark:text-emerald-300"
+          >
+            <Check aria-hidden="true" className="h-3 w-3" />
             {autoSavedLabel}
           </span>
         )}
       </div>
 
-      {/* Sub-Navigation inside Settings (Auto-Review lives cleanly right here!) */}
-      <div className="flex gap-1.5 overflow-x-auto rounded-2xl bg-black/[0.05] p-1 text-xs font-bold dark:bg-white/[0.06]">
-        {(
-          [
-            { id: 'general', label: 'Theme & Profile' },
-            { id: 'auto_review', label: 'Auto-Review' },
-            { id: 'connections', label: 'Strava & AI' },
-          ] as const
-        ).map((tb) => (
-          <button
-            key={tb.id}
-            type="button"
-            onClick={() => handleSelectTab(tb.id)}
-            className={`flex-1 whitespace-nowrap rounded-xl px-4 py-2 transition ${
-              activeTab === tb.id
-                ? 'bg-slop-surface text-slop-ink shadow-2xs'
-                : 'text-stone-500 hover:text-slop-ink dark:text-stone-400'
-            }`}
-          >
-            {tb.label}
-          </button>
-        ))}
-      </div>
+      {/* Sub-Navigation inside Settings */}
+      <nav aria-label="Settings">
+        <ul className="flex gap-1.5 overflow-x-auto rounded-2xl bg-black/[0.05] p-1 text-xs font-bold dark:bg-white/[0.06]">
+          {(
+            [
+              { id: 'general', label: 'Theme & Profile', href: '/settings' },
+              { id: 'auto_review', label: 'Auto-Review', href: '/settings/auto-review' },
+              { id: 'connections', label: 'Strava & AI', href: '/settings/connections' },
+            ] as const
+          ).map((tb) => {
+            const isCurrent = activeTab === tb.id;
+            return (
+              <li key={tb.id} className="flex flex-1">
+                <a
+                  href={tb.href}
+                  aria-current={isCurrent ? 'page' : undefined}
+                  onClick={(e) => {
+                    if (e.button === 0 && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+                      e.preventDefault();
+                      handleSelectTab(tb.id);
+                    }
+                  }}
+                  className={`flex-1 whitespace-nowrap rounded-xl border-b-2 px-4 py-2 text-center transition ${
+                    isCurrent
+                      ? 'border-slop-accent bg-slop-surface text-slop-ink shadow-2xs'
+                      : 'border-transparent text-stone-600 hover:text-slop-ink dark:text-stone-400'
+                  }`}
+                >
+                  {tb.label}
+                </a>
+              </li>
+            );
+          })}
+        </ul>
+      </nav>
 
       {toast && (
         <div
+          role={toast.type === 'err' ? 'alert' : 'status'}
+          aria-live={toast.type === 'err' ? 'assertive' : 'polite'}
           className={`slop-surface break-words rounded-2xl px-4 py-3 text-xs font-bold sm:text-sm ${
             toast.type === 'ok'
               ? 'bg-emerald-50 text-emerald-950 dark:bg-emerald-950/60 dark:text-emerald-200'
@@ -576,7 +620,11 @@ export function SettingsView({
               >
                 {(
                   [
-                    { id: 'system' as const, label: 'System', icon: Monitor },
+                    {
+                      id: 'system' as const,
+                      label: `System (${getSystemPrefersDark() ? 'Dark' : 'Light'})`,
+                      icon: Monitor,
+                    },
                     { id: 'light' as const, label: 'Light', icon: Sun },
                     { id: 'dark' as const, label: 'Dark', icon: Moon },
                   ] as const
@@ -593,10 +641,10 @@ export function SettingsView({
                       className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 transition ${
                         active
                           ? 'bg-slop-surface text-slop-ink shadow-2xs'
-                          : 'text-stone-500 hover:text-slop-ink dark:text-stone-400'
+                          : 'text-stone-600 hover:text-slop-ink dark:text-stone-400'
                       }`}
                     >
-                      <Icon className="h-3.5 w-3.5" />
+                      <Icon aria-hidden="true" className="h-3.5 w-3.5" />
                       <span>{opt.label}</span>
                     </button>
                   );
@@ -612,6 +660,7 @@ export function SettingsView({
                   <button
                     key={t.id}
                     type="button"
+                    aria-pressed={active}
                     onClick={() => handleSelectThemeColor(t.id)}
                     className={`flex min-w-0 flex-col items-start gap-2.5 rounded-2xl p-3 text-left transition ${
                       active
@@ -631,16 +680,19 @@ export function SettingsView({
                         className="h-9 w-9 overflow-hidden rounded-xl shadow-2xs"
                         style={{ backgroundColor: resolvedPalette.highlight }}
                       >
-                        <img
+                        <MascotImage
                           src={t.mascotSrc}
-                          alt={t.name}
-                          className="h-full w-full scale-105 object-cover"
+                          avifSrc={t.mascotAvifSrc}
+                          alt=""
+                          ariaHidden={true}
+                          loading="lazy"
                         />
                       </div>
                       {active && (
                         <span
+                          aria-hidden="true"
                           className="flex h-5 w-5 items-center justify-center rounded-full text-white"
-                          style={{ backgroundColor: resolvedPalette.accent }}
+                          style={{ backgroundColor: resolvedPalette.accentSolid }}
                         >
                           <Check className="h-3 w-3 stroke-[3]" />
                         </span>
@@ -657,34 +709,44 @@ export function SettingsView({
           <section className="slop-surface rounded-3xl p-5 sm:p-6">
             <div className="flex min-h-[28px] flex-wrap items-center justify-between gap-2">
               <h2 className="font-display text-lg font-bold text-slop-ink">Training Profile</h2>
-              {profileSaveStatus === 'saving' && (
-                <span className="inline-flex items-center gap-1.5 rounded-full bg-slop-canvas px-3 py-1 text-xs font-bold text-stone-600 dark:text-stone-300">
-                  <RefreshCw className="h-3 w-3 animate-spin" />
-                  Saving...
-                </span>
-              )}
-              {profileSaveStatus === 'saved' && (
-                <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-3 py-1 text-xs font-bold text-emerald-900 dark:bg-emerald-500/20 dark:text-emerald-300">
-                  <Check className="h-3 w-3" />
-                  Saved
-                </span>
-              )}
-              {profileSaveStatus === 'error' && (
-                <button
-                  type="button"
-                  onClick={() => void flushAthleteSave()}
-                  className="inline-flex items-center gap-1.5 rounded-full bg-rose-100 px-3 py-1 text-xs font-bold text-rose-900 transition hover:bg-rose-200 dark:bg-rose-500/20 dark:text-rose-200 dark:hover:bg-rose-500/30"
-                >
-                  Save failed · Retry
-                </button>
-              )}
+              <div role="status" aria-live="polite">
+                {profileSaveStatus === 'saving' && (
+                  <span className="inline-flex items-center gap-1.5 rounded-full bg-slop-canvas px-3 py-1 text-xs font-bold text-stone-700 dark:text-stone-300">
+                    <RefreshCw aria-hidden="true" className="h-3 w-3 animate-spin" />
+                    Saving...
+                  </span>
+                )}
+                {profileSaveStatus === 'saved' && (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-3 py-1 text-xs font-bold text-emerald-900 dark:bg-emerald-500/20 dark:text-emerald-300">
+                    <Check aria-hidden="true" className="h-3 w-3" />
+                    Saved
+                  </span>
+                )}
+                {profileSaveStatus === 'error' && (
+                  <button
+                    type="button"
+                    onClick={() => void flushAthleteSave()}
+                    className="inline-flex items-center gap-1.5 rounded-full bg-rose-100 px-3 py-1 text-xs font-bold text-rose-900 transition hover:bg-rose-200 dark:bg-rose-500/20 dark:text-rose-200 dark:hover:bg-rose-500/30"
+                  >
+                    Save failed · Retry
+                  </button>
+                )}
+              </div>
             </div>
 
             <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
               <div className="min-w-0">
-                <label className="block text-xs font-bold text-stone-600 dark:text-stone-400">Name</label>
+                <label
+                  htmlFor={nameId}
+                  className="block text-xs font-bold text-stone-700 dark:text-stone-300"
+                >
+                  Name
+                </label>
                 <input
+                  id={nameId}
+                  name="name"
                   type="text"
+                  autoComplete="name"
                   value={athlete.name}
                   onChange={(e) => updateAthlete({ name: e.target.value }, 'debounced')}
                   onBlur={() => void flushAthleteSave()}
@@ -693,8 +755,15 @@ export function SettingsView({
               </div>
 
               <div className="min-w-0 sm:col-span-2">
-                <label className="block text-xs font-bold text-stone-600 dark:text-stone-400">General Goal</label>
+                <label
+                  htmlFor={goalEventId}
+                  className="block text-xs font-bold text-stone-700 dark:text-stone-300"
+                >
+                  General Goal
+                </label>
                 <input
+                  id={goalEventId}
+                  name="goalEvent"
                   type="text"
                   value={athlete.goalEvent ?? ''}
                   onChange={(e) => updateAthlete({ goalEvent: e.target.value }, 'debounced')}
@@ -705,8 +774,15 @@ export function SettingsView({
               </div>
 
               <div className="min-w-0">
-                <label className="block text-xs font-bold text-stone-600 dark:text-stone-400">Run Days / Week</label>
+                <label
+                  htmlFor={runDaysId}
+                  className="block text-xs font-bold text-stone-700 dark:text-stone-300"
+                >
+                  Run Days / Week
+                </label>
                 <select
+                  id={runDaysId}
+                  name="runDaysPerWeek"
                   value={athlete.runDaysPerWeek ?? ''}
                   onChange={(e) =>
                     updateAthlete(
@@ -714,7 +790,7 @@ export function SettingsView({
                       'immediate'
                     )
                   }
-                  className="slop-input appearance-none mt-1 w-full rounded-2xl py-2 pl-3.5 pr-9 text-sm font-medium text-slop-ink"
+                  className="slop-input mt-1 w-full rounded-2xl py-2 pl-3.5 pr-9 text-sm font-medium text-slop-ink"
                 >
                   <option value="">Flexible</option>
                   {[2, 3, 4, 5, 6, 7].map((n) => (
@@ -726,13 +802,20 @@ export function SettingsView({
               </div>
 
               <div className="min-w-0">
-                <label className="block text-xs font-bold text-stone-600 dark:text-stone-400">Long Run Day</label>
+                <label
+                  htmlFor={longRunDayId}
+                  className="block text-xs font-bold text-stone-700 dark:text-stone-300"
+                >
+                  Long Run Day
+                </label>
                 <select
+                  id={longRunDayId}
+                  name="preferredLongRunDay"
                   value={athlete.preferredLongRunDay ?? ''}
                   onChange={(e) =>
                     updateAthlete({ preferredLongRunDay: e.target.value }, 'immediate')
                   }
-                  className="slop-input appearance-none mt-1 w-full rounded-2xl py-2 pl-3.5 pr-9 text-sm font-medium text-slop-ink"
+                  className="slop-input mt-1 w-full rounded-2xl py-2 pl-3.5 pr-9 text-sm font-medium text-slop-ink"
                 >
                   <option value="">No preference</option>
                   {DAYS_OF_WEEK.map((d) => (
@@ -744,13 +827,20 @@ export function SettingsView({
               </div>
 
               <div className="min-w-0">
-                <label className="block text-xs font-bold text-stone-600 dark:text-stone-400">Units</label>
+                <label
+                  htmlFor={unitsId}
+                  className="block text-xs font-bold text-stone-700 dark:text-stone-300"
+                >
+                  Units
+                </label>
                 <select
+                  id={unitsId}
+                  name="units"
                   value={athlete.units}
                   onChange={(e) =>
                     updateAthlete({ units: e.target.value as 'mi' | 'km' }, 'immediate')
                   }
-                  className="slop-input appearance-none mt-1 w-full rounded-2xl py-2 pl-3.5 pr-9 text-sm font-medium text-slop-ink"
+                  className="slop-input mt-1 w-full rounded-2xl py-2 pl-3.5 pr-9 text-sm font-medium text-slop-ink"
                 >
                   <option value="mi">Miles (mi &amp; min/mi)</option>
                   <option value="km">Kilometers (km &amp; min/km)</option>
@@ -758,10 +848,15 @@ export function SettingsView({
               </div>
 
               <div className="min-w-0 sm:col-span-2 lg:col-span-3">
-                <label className="block text-xs font-bold text-stone-600 dark:text-stone-400">
+                <label
+                  htmlFor={philosophyId}
+                  className="block text-xs font-bold text-stone-700 dark:text-stone-300"
+                >
                   Coaching Style &amp; Philosophy
                 </label>
                 <textarea
+                  id={philosophyId}
+                  name="coachingPhilosophy"
                   rows={3}
                   value={athlete.coachingPhilosophy}
                   onChange={(e) =>
@@ -774,10 +869,15 @@ export function SettingsView({
               </div>
 
               <div className="min-w-0 sm:col-span-2 lg:col-span-3">
-                <label className="block text-xs font-bold text-stone-600 dark:text-stone-400">
+                <label
+                  htmlFor={injuriesId}
+                  className="block text-xs font-bold text-stone-700 dark:text-stone-300"
+                >
                   Injuries &amp; Constraints
                 </label>
                 <textarea
+                  id={injuriesId}
+                  name="injuriesOrConstraints"
                   rows={2}
                   value={athlete.injuriesOrConstraints}
                   onChange={(e) =>
@@ -792,17 +892,23 @@ export function SettingsView({
             {/* Strength & Stability */}
             <div className="mt-6 rounded-2xl bg-violet-50/75 p-4 dark:bg-violet-950/35 dark:ring-1 dark:ring-violet-500/20 sm:p-5">
               <div className="flex items-center gap-2 font-display text-base font-bold text-violet-950 dark:text-violet-200">
-                <Dumbbell className="h-4 w-4 shrink-0 text-violet-700 dark:text-violet-400" />
+                <Dumbbell aria-hidden="true" className="h-4 w-4 shrink-0 text-violet-700 dark:text-violet-400" />
                 Strength &amp; Stability
               </div>
 
               <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-3">
                 <div className="min-w-0">
-                  <label className="block text-xs font-bold text-stone-600 dark:text-stone-400">
+                  <label
+                    htmlFor={strengthDaysId}
+                    className="block text-xs font-bold text-stone-700 dark:text-stone-300"
+                  >
                     Sessions / Week
                   </label>
                   <input
+                    id={strengthDaysId}
+                    name="strengthDaysPerWeek"
                     type="number"
+                    inputMode="numeric"
                     min={0}
                     max={7}
                     value={athlete.strengthDaysPerWeek}
@@ -814,13 +920,20 @@ export function SettingsView({
                       updateAthlete({ strengthDaysPerWeek: clamped }, 'debounced');
                     }}
                     onBlur={() => void flushAthleteSave()}
-                    className="mt-1 w-full rounded-2xl border border-black/10 bg-slop-surface px-3 py-2 font-mono-num text-sm font-semibold text-slop-ink focus:border-slop-accent focus:outline-none dark:border-white/12"
+                    className="slop-input mt-1 w-full rounded-2xl bg-slop-surface px-3 py-2 font-mono-num text-sm font-semibold text-slop-ink"
                   />
                 </div>
 
                 <div className="min-w-0 sm:col-span-2">
-                  <label className="block text-xs font-bold text-stone-600 dark:text-stone-400">Equipment</label>
+                  <label
+                    htmlFor={strengthEquipId}
+                    className="block text-xs font-bold text-stone-700 dark:text-stone-300"
+                  >
+                    Equipment
+                  </label>
                   <input
+                    id={strengthEquipId}
+                    name="strengthEquipment"
                     type="text"
                     value={athlete.strengthEquipment}
                     onChange={(e) =>
@@ -828,7 +941,7 @@ export function SettingsView({
                     }
                     onBlur={() => void flushAthleteSave()}
                     placeholder="Dumbbells, kettlebell, bands..."
-                    className="mt-1 w-full rounded-2xl border border-black/10 bg-slop-surface px-3 py-2 text-sm text-slop-ink focus:border-slop-accent focus:outline-none dark:border-white/12"
+                    className="slop-input mt-1 w-full rounded-2xl bg-slop-surface px-3 py-2 text-sm text-slop-ink"
                   />
                   <div className="mt-2 flex flex-wrap gap-1.5">
                     {[
@@ -850,16 +963,17 @@ export function SettingsView({
                         <button
                           key={item}
                           type="button"
+                          aria-pressed={already}
                           onClick={() => {
                             if (already) return;
                             const current = athleteRef.current.strengthEquipment.trim();
                             const next = current ? `${current}, ${item}` : item;
                             updateAthlete({ strengthEquipment: next }, 'immediate');
                           }}
-                          className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold transition ${
+                          className={`rounded-full px-2.5 py-0.5 text-[0.6875rem] font-bold transition ${
                             already
                               ? 'bg-slop-accent text-white'
-                              : 'bg-slop-surface text-stone-600 hover:bg-slop-surface/80 dark:text-stone-300 dark:ring-1 dark:ring-white/10'
+                              : 'bg-slop-surface text-stone-700 hover:bg-slop-surface/80 dark:text-stone-300 dark:ring-1 dark:ring-white/10'
                           }`}
                         >
                           {already ? '✓ ' : '+ '}
@@ -871,14 +985,21 @@ export function SettingsView({
                 </div>
 
                 <div className="min-w-0 sm:col-span-3">
-                  <label className="block text-xs font-bold text-stone-600 dark:text-stone-400">Strength Notes</label>
+                  <label
+                    htmlFor={strengthNotesId}
+                    className="block text-xs font-bold text-stone-700 dark:text-stone-300"
+                  >
+                    Strength Notes
+                  </label>
                   <textarea
+                    id={strengthNotesId}
+                    name="strengthNotes"
                     rows={2}
                     value={athlete.strengthNotes}
                     onChange={(e) => updateAthlete({ strengthNotes: e.target.value }, 'debounced')}
                     onBlur={() => void flushAthleteSave()}
                     placeholder="20 min post-run sessions, glute medius, eccentric calf raises..."
-                    className="mt-1 w-full rounded-2xl border border-black/10 bg-slop-surface px-3 py-2 text-sm text-slop-ink focus:border-slop-accent focus:outline-none dark:border-white/12"
+                    className="slop-input mt-1 w-full rounded-2xl bg-slop-surface px-3 py-2 text-sm text-slop-ink"
                   />
                 </div>
               </div>
@@ -1032,16 +1153,24 @@ export function SettingsView({
 
             <div className="mt-4 rounded-2xl bg-slop-canvas p-4">
               <div className="min-w-0">
-                <label className="block text-xs font-bold text-stone-600 dark:text-stone-400">
+                <label
+                  htmlFor={agyCliPathId}
+                  className="block text-xs font-bold text-stone-700 dark:text-stone-300"
+                >
                   <code>agy</code> Binary Path
                 </label>
                 <input
+                  id={agyCliPathId}
+                  name="agyCliPath"
                   type="text"
+                  autoCorrect="off"
+                  autoCapitalize="none"
+                  spellCheck={false}
                   value={agyCliPath}
                   onChange={(e) => setAgyCliPath(e.target.value)}
                   onBlur={() => void persistInstant({ agyCliPath }, 'CLI path saved')}
                   placeholder="/usr/local/bin/agy"
-                  className="mt-1.5 w-full rounded-2xl border border-black/10 bg-slop-surface px-3 py-2 font-mono-num text-sm text-slop-ink focus:border-slop-accent focus:outline-none dark:border-white/12"
+                  className="slop-input mt-1.5 w-full rounded-2xl bg-slop-surface px-3 py-2 font-mono-num text-sm text-slop-ink"
                 />
               </div>
               <p className="mt-2.5 text-[11px] text-stone-500 dark:text-stone-400">
@@ -1136,40 +1265,96 @@ export function SettingsView({
 
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                   <div className="min-w-0">
-                    <label className="block text-xs font-bold text-stone-600 dark:text-stone-400">
+                    <label
+                      htmlFor={stravaClientIdInputId}
+                      className="block text-xs font-bold text-stone-700 dark:text-stone-300"
+                    >
                       Client ID {settings.stravaClientIdConfigured && '✓'}
                     </label>
                     <input
+                      id={stravaClientIdInputId}
+                      name="stravaClientId"
                       type="text"
+                      autoCorrect="off"
+                      autoCapitalize="none"
+                      spellCheck={false}
                       value={stravaClientId}
                       onChange={(e) => setStravaClientId(e.target.value)}
                       placeholder={settings.stravaClientIdConfigured ? '••••••••' : '123456'}
-                      className="mt-1 w-full rounded-2xl border border-black/10 bg-slop-surface px-3 py-2 text-sm text-slop-ink focus:border-slop-accent focus:outline-none dark:border-white/12"
+                      className="slop-input mt-1 w-full rounded-2xl bg-slop-surface px-3 py-2 text-sm text-slop-ink"
                     />
                   </div>
                   <div className="min-w-0">
-                    <label className="block text-xs font-bold text-stone-600 dark:text-stone-400">
+                    <label
+                      htmlFor={stravaSecretInputId}
+                      className="block text-xs font-bold text-stone-700 dark:text-stone-300"
+                    >
                       Client Secret {settings.stravaClientIdConfigured && '✓'}
                     </label>
-                    <input
-                      type="password"
-                      value={stravaClientSecret}
-                      onChange={(e) => setStravaClientSecret(e.target.value)}
-                      placeholder={settings.stravaClientIdConfigured ? '••••••••' : 'Secret'}
-                      className="mt-1 w-full rounded-2xl border border-black/10 bg-slop-surface px-3 py-2 text-sm text-slop-ink focus:border-slop-accent focus:outline-none dark:border-white/12"
-                    />
+                    <div className="relative mt-1">
+                      <input
+                        id={stravaSecretInputId}
+                        name="stravaClientSecret"
+                        type={showStravaSecret ? 'text' : 'password'}
+                        autoComplete="off"
+                        autoCorrect="off"
+                        autoCapitalize="none"
+                        spellCheck={false}
+                        value={stravaClientSecret}
+                        onChange={(e) => setStravaClientSecret(e.target.value)}
+                        placeholder={settings.stravaClientIdConfigured ? '••••••••' : 'Secret'}
+                        className="slop-input w-full rounded-2xl bg-slop-surface py-2 pl-3 pr-10 text-sm text-slop-ink"
+                      />
+                      <button
+                        type="button"
+                        aria-pressed={showStravaSecret}
+                        aria-label={showStravaSecret ? 'Hide Client Secret' : 'Show Client Secret'}
+                        onClick={() => setShowStravaSecret((v) => !v)}
+                        className="absolute inset-y-0 right-1.5 my-auto flex h-8 w-8 items-center justify-center rounded-xl text-stone-600 hover:text-slop-ink dark:text-stone-400"
+                      >
+                        {showStravaSecret ? (
+                          <EyeOff aria-hidden="true" className="h-4 w-4" />
+                        ) : (
+                          <Eye aria-hidden="true" className="h-4 w-4" />
+                        )}
+                      </button>
+                    </div>
                   </div>
                   <div className="min-w-0">
-                    <label className="block text-xs font-bold text-stone-600 dark:text-stone-400">
+                    <label
+                      htmlFor={stravaRefreshInputId}
+                      className="block text-xs font-bold text-stone-700 dark:text-stone-300"
+                    >
                       Refresh Token (optional)
                     </label>
-                    <input
-                      type="password"
-                      value={stravaRefreshToken}
-                      onChange={(e) => setStravaRefreshToken(e.target.value)}
-                      placeholder={settings.stravaConnected ? '••••••••' : 'Via Authorize'}
-                      className="mt-1 w-full rounded-2xl border border-black/10 bg-slop-surface px-3 py-2 text-sm text-slop-ink focus:border-slop-accent focus:outline-none dark:border-white/12"
-                    />
+                    <div className="relative mt-1">
+                      <input
+                        id={stravaRefreshInputId}
+                        name="stravaRefreshToken"
+                        type={showStravaRefresh ? 'text' : 'password'}
+                        autoComplete="off"
+                        autoCorrect="off"
+                        autoCapitalize="none"
+                        spellCheck={false}
+                        value={stravaRefreshToken}
+                        onChange={(e) => setStravaRefreshToken(e.target.value)}
+                        placeholder={settings.stravaConnected ? '••••••••' : 'Via Authorize'}
+                        className="slop-input w-full rounded-2xl bg-slop-surface py-2 pl-3 pr-10 text-sm text-slop-ink"
+                      />
+                      <button
+                        type="button"
+                        aria-pressed={showStravaRefresh}
+                        aria-label={showStravaRefresh ? 'Hide Refresh Token' : 'Show Refresh Token'}
+                        onClick={() => setShowStravaRefresh((v) => !v)}
+                        className="absolute inset-y-0 right-1.5 my-auto flex h-8 w-8 items-center justify-center rounded-xl text-stone-600 hover:text-slop-ink dark:text-stone-400"
+                      >
+                        {showStravaRefresh ? (
+                          <EyeOff aria-hidden="true" className="h-4 w-4" />
+                        ) : (
+                          <Eye aria-hidden="true" className="h-4 w-4" />
+                        )}
+                      </button>
+                    </div>
                   </div>
                 </div>
 

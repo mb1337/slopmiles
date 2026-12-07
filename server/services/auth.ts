@@ -43,7 +43,7 @@ export function getAuthenticatedSession(req: express.Request): AuthSessionSummar
   return getAuthSessionByToken(token);
 }
 
-function isSecureRequest(req: express.Request): boolean {
+export function isSecureRequest(req: express.Request): boolean {
   if (req.secure) return true;
   const proto = req.headers['x-forwarded-proto'];
   if (typeof proto === 'string' && proto.split(',')[0].trim().toLowerCase() === 'https') {
@@ -175,6 +175,11 @@ export function consumeStravaOAuthState(state: string | null, sessionId: string 
 
 // Same-origin check for state-changing cookie-authenticated API calls
 export function isAllowedMutationOrigin(req: express.Request): boolean {
+  const secFetchSite = req.get('sec-fetch-site')?.trim().toLowerCase();
+  if (secFetchSite === 'cross-site') {
+    return false;
+  }
+
   const originHeader = req.get('origin');
   if (!originHeader) {
     return true;

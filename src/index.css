@@ -4,6 +4,7 @@
 
 @theme inline {
   --color-slop-accent: var(--slop-accent);
+  --color-slop-accent-solid: var(--slop-accent-solid);
   --color-slop-accent-hover: var(--slop-accent-hover);
   --color-slop-accent-soft: var(--slop-accent-soft);
   --color-slop-soft-tint: var(--slop-soft-tint);
@@ -17,55 +18,47 @@
 }
 
 :root {
-  color-scheme: light;
-  --slop-accent: #FF5D1F;
-  --slop-accent-hover: #E84D12;
-  --slop-accent-soft: #FFE8DC;
-  --slop-soft-tint: #FFF1E8;
-  --slop-highlight: #FFE082;
-  --slop-highlight-soft: #FFF6D6;
-  --slop-canvas: #F5F2EB;
-  --slop-canvas-dot: #E2DBD0;
-  --slop-surface: #FFFFFF;
-  --slop-surface-subtle: #FAF7F0;
-  --slop-ink: #1F1D1A;
-  --slop-border: rgba(31, 29, 26, 0.06);
-  --slop-input-border: rgba(31, 29, 26, 0.12);
-  --slop-shadow: 0 1px 2px rgba(31, 29, 26, 0.04), 0 10px 26px -12px rgba(31, 29, 26, 0.08);
-  --slop-track: #EFECE3;
-  --slop-nav-stroke: #57534E;
-  --slop-nav-fill: #F1EDE4;
-  --slop-nav-dot: #A8A29E;
-  --slop-kpi-1: #FFF6D6;
-  --slop-kpi-2: #E4F4FF;
-  --slop-kpi-3: #E7FBEF;
-  --slop-kpi-4: #FFE8F3;
-}
+  color-scheme: light dark;
+  accent-color: var(--slop-accent);
 
-:root.dark {
-  color-scheme: dark;
-  --slop-accent: #F4652A;
-  --slop-accent-hover: #E0541B;
-  --slop-accent-soft: #3B2117;
-  --slop-soft-tint: #2B1B14;
-  --slop-highlight: #4A3A16;
-  --slop-highlight-soft: #2B2313;
-  --slop-canvas: #141210;
-  --slop-canvas-dot: #2A2622;
-  --slop-surface: #1D1B18;
-  --slop-surface-subtle: #26231F;
-  --slop-ink: #F4F1EA;
-  --slop-border: rgba(255, 255, 255, 0.08);
-  --slop-input-border: rgba(255, 255, 255, 0.12);
-  --slop-shadow: 0 1px 2px rgba(0, 0, 0, 0.28), 0 12px 28px -12px rgba(0, 0, 0, 0.55);
-  --slop-track: #2D2924;
-  --slop-nav-stroke: #A8A29E;
-  --slop-nav-fill: #2B2723;
-  --slop-nav-dot: #78716C;
-  --slop-kpi-1: #302916;
-  --slop-kpi-2: #172736;
-  --slop-kpi-3: #152B22;
-  --slop-kpi-4: #301A26;
+  --slop-accent: light-dark(#C93B04, #FF7842);
+  --slop-accent-solid: light-dark(#C93B04, #C93B04);
+  --slop-accent-hover: light-dark(#A83002, #B03202);
+  --slop-accent-soft: light-dark(#FFE8DC, #3B2117);
+  --slop-soft-tint: light-dark(#FFF1E8, #2B1B14);
+  --slop-highlight: light-dark(#FFE082, #4A3A16);
+  --slop-highlight-soft: light-dark(#FFF6D6, #2B2313);
+  --slop-canvas: light-dark(#F5F2EB, #141210);
+  --slop-canvas-dot: light-dark(#E2DBD0, #2A2622);
+  --slop-surface: light-dark(#FFFFFF, #1D1B18);
+  --slop-surface-subtle: light-dark(#FAF7F0, #26231F);
+  --slop-ink: light-dark(#1F1D1A, #F4F1EA);
+  --slop-border: light-dark(rgba(31, 29, 26, 0.08), rgba(255, 255, 255, 0.1));
+  --slop-input-border: light-dark(rgba(31, 29, 26, 0.42), rgba(244, 241, 234, 0.36));
+  --slop-shadow: light-dark(
+    0 1px 2px rgba(31, 29, 26, 0.04),
+    0 1px 2px rgba(0, 0, 0, 0.28)
+  );
+  --slop-shadow-lg: light-dark(
+    0 10px 26px -12px rgba(31, 29, 26, 0.08),
+    0 12px 28px -12px rgba(0, 0, 0, 0.55)
+  );
+  --slop-track: light-dark(#E6E1D6, #2D2924);
+  --slop-nav-stroke: light-dark(#57534E, #A8A29E);
+  --slop-nav-fill: light-dark(#F1EDE4, #2B2723);
+  --slop-nav-dot: light-dark(#78716C, #A8A29E);
+  --slop-kpi-1: light-dark(#FFF6D6, #302916);
+  --slop-kpi-2: light-dark(#E4F4FF, #172736);
+  --slop-kpi-3: light-dark(#E7FBEF, #152B22);
+  --slop-kpi-4: light-dark(#FFE8F3, #301A26);
+
+  &:has(> head > meta[name="color-scheme"][content="dark"]) {
+    color-scheme: dark;
+  }
+
+  &:has(> head > meta[name="color-scheme"][content="light"]) {
+    color-scheme: light;
+  }
 }
 
 @layer base {
@@ -77,7 +70,13 @@
     font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
     background-color: var(--slop-canvas);
     color: var(--slop-ink);
+    line-height: 1.5;
     transition: background-color 180ms ease, color 180ms ease;
+  }
+
+  :where(a[href], button, input, select, textarea, summary, [tabindex]):focus-visible {
+    outline: 2px solid var(--slop-accent);
+    outline-offset: 2px;
   }
 
   input,
@@ -85,13 +84,22 @@
   textarea {
     min-width: 0;
     max-width: 100%;
+    font-size: max(1rem, 1em);
+  }
+
+  @media (min-width: 640px) and (hover: hover) and (pointer: fine) {
+    input,
+    select,
+    textarea {
+      font-size: inherit;
+    }
   }
 
   select {
     -webkit-appearance: none;
     -moz-appearance: none;
     appearance: none;
-    min-height: 2.625rem;
+    min-block-size: 2.625rem;
     line-height: 1.35;
     background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%2357534E' stroke-width='2.25' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
     background-repeat: no-repeat;
@@ -101,17 +109,13 @@
   }
 
   .dark select {
-    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%23A8A29E' stroke-width='2.25' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
-  }
-
-  select::picker-icon {
-    display: none;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%23D6D3D1' stroke-width='2.25' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
   }
 
   input[type='date'] {
     -webkit-appearance: none;
     appearance: none;
-    min-height: 2.625rem;
+    min-block-size: 2.625rem;
     line-height: 1.35;
   }
 
@@ -124,7 +128,7 @@
   input[type='number'] {
     -webkit-appearance: none;
     appearance: none;
-    min-height: 2.625rem;
+    min-block-size: 2.625rem;
   }
 
   h1,
@@ -133,6 +137,13 @@
   .font-display {
     font-family: 'Fredoka', ui-rounded, 'SF Pro Rounded', 'Plus Jakarta Sans', sans-serif;
     letter-spacing: -0.015em;
+  }
+
+  h1,
+  h2,
+  h3,
+  th {
+    text-wrap: balance;
   }
 
   .font-mono-num {
@@ -145,7 +156,38 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* Interactive accent button hover */
+/* Visually hidden utility that becomes visible when focused (skip links) */
+.skip-link:where(:not(:focus-within, :active)) {
+  position: absolute !important;
+  clip-path: inset(50%) !important;
+  overflow: hidden !important;
+  width: 1px !important;
+  height: 1px !important;
+  margin: -1px !important;
+  padding: 0 !important;
+  border: 0 !important;
+  white-space: nowrap !important;
+}
+
+.skip-link:focus-visible {
+  position: fixed;
+  inset-block-start: 0.75rem;
+  inset-inline-start: 0.75rem;
+  z-index: 100;
+  border-radius: 0.75rem;
+  background-color: var(--slop-surface);
+  color: var(--slop-ink);
+  padding: 0.625rem 1rem;
+  font-size: 0.875rem;
+  font-weight: 700;
+  box-shadow: var(--slop-shadow), var(--slop-shadow-lg);
+}
+
+/* High-contrast filled accent backgrounds paired with white text */
+.bg-slop-accent.text-white {
+  background-color: var(--slop-accent-solid);
+}
+
 button.bg-slop-accent:hover:not(:disabled),
 a.bg-slop-accent:hover {
   background-color: var(--slop-accent-hover);
@@ -156,35 +198,224 @@ a.bg-slop-accent:hover {
   .slop-surface {
     background-color: var(--slop-surface);
     border: 1px solid var(--slop-border);
-    box-shadow: var(--slop-shadow);
+    box-shadow: var(--slop-shadow), var(--slop-shadow-lg);
   }
 
   .slop-surface-subtle {
-    background-color: color-mix(in srgb, var(--slop-surface) 76%, transparent);
+    background-color: color-mix(in oklab, var(--slop-surface) 76%, transparent);
     border: 1px solid var(--slop-border);
+  }
+
+  /* Article Markdown prose */
+  .slop-prose p,
+  .slop-prose blockquote {
+    text-wrap: pretty;
+    max-inline-size: 68ch;
+  }
+
+  .slop-prose ul,
+  .slop-prose ol {
+    max-inline-size: 68ch;
+  }
+
+  /* Auto-sizing chat composer textarea */
+  .slop-autogrow-textarea {
+    field-sizing: content;
+    inline-size: 100%;
+    block-size: auto;
+    min-block-size: 2.75rem;
+    max-block-size: 8rem;
+  }
+
+  /* Semantic native <progress> bar */
+  .slop-progress {
+    appearance: none;
+    display: block;
+    inline-size: 100%;
+    block-size: 0.5rem;
+    border: 0;
+    border-radius: 9999px;
+    overflow: hidden;
+    background-color: var(--slop-track);
+    color: var(--slop-accent-solid);
+  }
+
+  .slop-progress::-webkit-progress-bar {
+    background-color: var(--slop-track);
+    border-radius: 9999px;
+  }
+
+  .slop-progress::-webkit-progress-value {
+    background-color: var(--slop-accent-solid);
+    border-radius: 9999px;
+  }
+
+  .slop-progress::-moz-progress-bar {
+    background-color: var(--slop-accent-solid);
+    border-radius: 9999px;
+  }
+
+  /* Accessible native checkbox styled as a switch in browsers without native <input switch> */
+  .slop-switch-fallback {
+    appearance: none;
+    position: relative;
+    inline-size: 2.25rem;
+    block-size: 1.25rem;
+    border-radius: 9999px;
+    background-color: light-dark(#A8A29E, #57534E);
+    cursor: pointer;
+    flex-shrink: 0;
+    margin: 0;
+    transition: background-color 150ms ease;
+  }
+
+  .slop-switch-fallback::before {
+    content: '';
+    position: absolute;
+    inset-block-start: 0.1875rem;
+    inset-inline-start: 0.1875rem;
+    inline-size: 0.875rem;
+    block-size: 0.875rem;
+    border-radius: 9999px;
+    background-color: #FFFFFF;
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.2);
+  }
+
+  .slop-switch-fallback:checked {
+    background-color: var(--slop-accent-solid);
+  }
+
+  .slop-switch-fallback:checked::before {
+    translate: 1rem 0;
+  }
+
+  /* Native popover dropdown with CSS Anchor Positioning where supported */
+  .slop-popover {
+    margin: 0;
+    color: var(--slop-ink);
+  }
+
+  @supports (position-area: block-end) {
+    .slop-popover {
+      inset: auto;
+      position-area: block-end span-inline-end;
+      position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline;
+      margin-block-start: 0.375rem;
+    }
+  }
+
+  /* Native <dialog> mobile slide-over drawer */
+  .slop-drawer-dialog {
+    inset: 0;
+    inline-size: 100%;
+    block-size: 100svh;
+    max-inline-size: none;
+    max-block-size: none;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: var(--slop-ink);
+    overflow: hidden;
+    overscroll-behavior: contain;
+  }
+
+  .slop-drawer-dialog::backdrop {
+    background-color: light-dark(rgba(0, 0, 0, 0.28), rgba(0, 0, 0, 0.58));
+    backdrop-filter: blur(2px);
+  }
+
+  .slop-drawer-sheet {
+    position: fixed;
+    inset-block: 0;
+    inset-inline-end: 0;
+    inline-size: min(90dvw, 22.5rem);
+    block-size: 100svh;
+    border-inline-start: 1px solid var(--slop-border);
+    background-color: var(--slop-surface-subtle);
+    padding-block-start: env(safe-area-inset-top);
+    padding-block-end: env(safe-area-inset-bottom);
+    box-shadow: -8px 0 32px rgba(0, 0, 0, 0.22);
+    overscroll-behavior: contain;
   }
 }
 
 /* Playful tactile buttons */
 .slop-btn {
-  transition: transform 130ms cubic-bezier(0.22, 1, 0.36, 1),
+  transition:
     box-shadow 130ms ease,
     background-color 130ms ease,
     border-color 130ms ease;
 }
 
-.slop-btn:hover:not(:disabled) {
-  transform: translateY(-1px);
+@media (prefers-reduced-motion: no-preference) {
+  .slop-btn {
+    transition:
+      transform 130ms cubic-bezier(0.22, 1, 0.36, 1),
+      box-shadow 130ms ease,
+      background-color 130ms ease,
+      border-color 130ms ease;
+  }
+
+  .slop-btn:hover:not(:disabled) {
+    transform: translateY(-1px);
+  }
+
+  .slop-btn:active:not(:disabled) {
+    transform: translateY(1px) scale(0.985);
+  }
+
+  .slop-switch-fallback::before {
+    transition: translate 150ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .slop-progress::-webkit-progress-value {
+    transition: inline-size 350ms ease, width 350ms ease;
+  }
+
+  .slop-msg-in {
+    animation: slop-msg-in 200ms ease-out both;
+  }
+
+  .slop-push-sidebar {
+    transition:
+      grid-template-columns 240ms cubic-bezier(0.22, 1, 0.36, 1),
+      opacity 180ms ease;
+  }
+
+  .slop-drawer-dialog {
+    opacity: 1;
+    transition:
+      opacity 180ms ease,
+      display 180ms ease,
+      overlay 180ms ease;
+    transition-behavior: allow-discrete;
+  }
+
+  .slop-drawer-dialog .slop-drawer-sheet {
+    translate: 0 0;
+    transition: translate 220ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  @starting-style {
+    .slop-drawer-dialog[open] {
+      opacity: 0;
+    }
+
+    .slop-drawer-dialog[open] .slop-drawer-sheet {
+      translate: 100% 0;
+    }
+  }
 }
 
-.slop-btn:active:not(:disabled) {
-  transform: translateY(1px) scale(0.985);
-}
+@media (prefers-reduced-motion: reduce) {
+  .animate-spin {
+    animation-duration: 6s;
+  }
 
-/* Push-over Field Notes right sidebar transition */
-.slop-push-sidebar {
-  transition: width 260ms cubic-bezier(0.22, 1, 0.36, 1),
-    opacity 200ms ease;
+  .animate-pulse {
+    animation: none;
+  }
 }
 
 /* Clean form input base */
@@ -198,38 +429,74 @@ a.bg-slop-accent:hover {
 .slop-input:focus {
   background-color: var(--slop-surface);
   border-color: var(--slop-accent);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--slop-accent) 18%, transparent);
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--slop-accent) 22%, transparent);
+}
+
+.slop-input:focus:not(:focus-visible) {
   outline: none;
 }
 
 @keyframes slop-msg-in {
   from {
     opacity: 0;
-    transform: translateY(4px);
+    translate: 0 4px;
   }
   to {
     opacity: 1;
-    transform: translateY(0);
+    translate: 0 0;
   }
 }
 
-.slop-msg-in {
-  animation: slop-msg-in 200ms ease-out both;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .slop-msg-in,
-  .slop-push-sidebar {
-    animation: none;
-    transition: none;
-  }
-}
-
-/* Prevent iOS Safari automatic viewport zoom when focusing form controls (< 16px) */
-@media (max-width: 639px), (hover: none) and (pointer: coarse) {
-  input:not([type='checkbox']):not([type='radio']),
-  textarea,
+/* Forced Colors Mode (Windows High Contrast) */
+@media (forced-colors: active) {
   select {
-    font-size: 16px;
+    appearance: auto;
+    background-image: none;
+  }
+
+  .slop-surface,
+  .slop-surface-subtle,
+  .slop-input {
+    border: 1px solid ButtonBorder;
+    box-shadow: none;
+  }
+
+  :where(a[href], button, input, select, textarea, summary, [tabindex]):focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: 2px;
+  }
+
+  [aria-current="page"],
+  [aria-selected="true"],
+  [aria-pressed="true"] {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+
+  .slop-switch-fallback {
+    border: 1px solid ButtonText;
+    background-color: Canvas;
+  }
+
+  .slop-switch-fallback::before {
+    background-color: ButtonText;
+  }
+
+  .slop-switch-fallback:checked {
+    background-color: Highlight;
+    border-color: Highlight;
+  }
+
+  .slop-switch-fallback:checked::before {
+    background-color: HighlightText;
+  }
+
+  .slop-progress {
+    border: 1px solid ButtonBorder;
+  }
+
+  .slop-progress::-webkit-progress-value,
+  .slop-progress::-moz-progress-bar {
+    background-color: Highlight;
   }
 }

@@ -76,6 +76,7 @@ import {
   getSessionTokenFromRequest,
   isAllowedMutationOrigin,
   isAuthDisabled,
+  isSecureRequest,
   safeSecretEqual,
   SESSION_TTL_DAYS,
   setSessionCookie,
@@ -125,8 +126,58 @@ interface AuthenticatedRequest extends express.Request {
 }
 
 const app = express();
+app.disable('x-powered-by');
 app.set('trust proxy', true);
 app.use(express.json({ limit: '2mb' }));
+
+const clientDist = path.resolve(process.cwd(), 'dist/client');
+const clientIndexPath = path.join(clientDist, 'index.html');
+
+function computeInlineScriptHashes(htmlPath: string): string[] {
+  try {
+    if (!fs.existsSync(htmlPath)) return [];
+    const html = fs.readFileSync(htmlPath, 'utf8');
+    const hashes: string[] = [];
+    const re = /<script(?![^>]*\bsrc\b)[^>]*>([\s\S]*?)<\/script>/gi;
+    let match: RegExpExecArray | null;
+    while ((match = re.exec(html)) !== null) {
+      const body = match[1];
+      if (!body) continue;
+      const digest = crypto.createHash('sha256').update(body, 'utf8').digest('base64');
+      hashes.push(`'sha256-${digest}'`);
+    }
+    return hashes;
+  } catch {
+    return [];
+  }
+}
+
+const inlineScriptHashes = computeInlineScriptHashes(clientIndexPath);
+const cspHeader = [
+  "default-src 'self'",
+  `script-src 'self'${inlineScriptHashes.length ? ` ${inlineScriptHashes.join(' ')}` : ''}`,
+  "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+  "font-src 'self' https://fonts.gstatic.com",
+  "img-src 'self' data:",
+  "connect-src 'self'",
+  "object-src 'none'",
+  "base-uri 'none'",
+  "frame-ancestors 'none'",
+  "form-action 'self'",
+].join('; ');
+
+app.use((req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('Referrer-Policy', 'no-referrer');
+  res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=()');
+  res.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
+  res.setHeader('Content-Security-Policy', cspHeader);
+  if (isSecureRequest(req)) {
+    res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+  }
+  next();
+});
 
 // Health check (always public for Docker HEALTHCHECK)
 app.get('/api/health', (_req, res) => {
@@ -292,6 +343,7 @@ app.post('/api/auth/logout', (req, res) => {
     deleteAuthSessionByToken(token);
   }
   clearSessionCookie(req, res);
+  res.setHeader('Clear-Site-Data', '"cookies", "storage", "cache"');
   res.json({ ok: true });
 });
 
@@ -1000,11 +1052,15 @@ app.get('/favicon.ico', (_req, res) => {
   res.status(204).end();
 });
 
-const clientDist = path.resolve(process.cwd(), 'dist/client');
 if (fs.existsSync(clientDist)) {
-  app.use(express.static(clientDist));
+  const assetsDir = path.join(clientDist, 'assets');
+  if (fs.existsSync(assetsDir)) {
+    app.use('/assets', express.static(assetsDir, { maxAge: '1y', immutable: true }));
+  }
+  app.use(express.static(clientDist, { index: false }));
   app.get('/{*splat}', (_req, res) => {
-    res.sendFile(path.join(clientDist, 'index.html'));
+    res.setHeader('Cache-Control', 'no-cache');
+    res.sendFile(clientIndexPath);
   });
 }
 
