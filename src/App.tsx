@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { LogOut, Moon, RefreshCw, Sun, X } from 'lucide-react';
 import type {
   AppSettings,
@@ -15,6 +15,7 @@ import type {
 import { mergeRunsById } from '../shared/trainingWeeks';
 import { api, ApiError, AuthRequiredError, setOnAuthRequired } from './lib/api';
 import { getScrollBehavior } from './lib/browser';
+import { useMobileKeyboard } from './lib/mobileKeyboard';
 import {
   formatShortDate,
   formatTimeAgo,
@@ -857,6 +858,37 @@ export default function App() {
           : 'Demo';
 
   const isCoachFullScreen = tab === 'coach' && !loading && Boolean(settings);
+  const mobileHeaderRef = useRef<HTMLElement | null>(null);
+  const mobileKeyboard = useMobileKeyboard({ trackViewportGeometry: isCoachFullScreen });
+
+  useEffect(() => {
+    const root = document.documentElement;
+    if (mobileKeyboard.isKeyboardOpen) {
+      root.dataset.mobileKeyboard = 'open';
+    } else {
+      delete root.dataset.mobileKeyboard;
+    }
+    return () => {
+      delete root.dataset.mobileKeyboard;
+    };
+  }, [mobileKeyboard.isKeyboardOpen]);
+
+  const coachMobileMainStyle = useMemo<React.CSSProperties | undefined>(() => {
+    if (!isCoachFullScreen || !mobileKeyboard.isKeyboardOpen || !mobileKeyboard.isViewportShrunk) {
+      return undefined;
+    }
+    const headerHeight = mobileHeaderRef.current?.offsetHeight ?? 54;
+    return {
+      top: mobileKeyboard.visualTop > headerHeight ? `${mobileKeyboard.visualTop}px` : undefined,
+      bottom: `${mobileKeyboard.visualBottomInset}px`,
+    };
+  }, [
+    isCoachFullScreen,
+    mobileKeyboard.isKeyboardOpen,
+    mobileKeyboard.isViewportShrunk,
+    mobileKeyboard.visualTop,
+    mobileKeyboard.visualBottomInset,
+  ]);
 
   const viewLoadingFallback = (
     <div className="flex items-center justify-center py-24 text-sm font-semibold text-stone-600 dark:text-stone-400">
@@ -1033,7 +1065,10 @@ export default function App() {
         </aside>
 
         {/* ==================== MOBILE SLIM TOP HEADER (< lg) ==================== */}
-        <header className="sticky top-0 z-30 flex min-h-[calc(54px+env(safe-area-inset-top))] shrink-0 items-center justify-between border-b border-black/[0.07] bg-slop-ground/95 px-4 pt-[env(safe-area-inset-top)] backdrop-blur-sm dark:border-white/[0.08] lg:hidden">
+        <header
+          ref={mobileHeaderRef}
+          className="sticky top-0 z-30 flex min-h-[calc(54px+env(safe-area-inset-top))] shrink-0 items-center justify-between border-b border-black/[0.07] bg-slop-ground/95 px-4 pt-[env(safe-area-inset-top)] backdrop-blur-sm dark:border-white/[0.08] lg:hidden"
+        >
           <a
             href="/"
             onClick={(e) => {
@@ -1085,9 +1120,14 @@ export default function App() {
         <main
           id="main-content"
           tabIndex={-1}
+          style={coachMobileMainStyle}
           className={
             isCoachFullScreen
-              ? 'fixed inset-x-0 top-[calc(54px+env(safe-area-inset-top))] bottom-[calc(58px+env(safe-area-inset-bottom))] z-10 flex flex-col overflow-hidden focus:outline-none lg:static lg:h-dvh lg:min-w-0 lg:flex-1'
+              ? `fixed inset-x-0 top-[calc(54px+env(safe-area-inset-top))] ${
+                  mobileKeyboard.isKeyboardOpen
+                    ? 'bottom-0'
+                    : 'bottom-[calc(58px+env(safe-area-inset-bottom))]'
+                } z-10 flex flex-col overflow-hidden focus:outline-none lg:static lg:h-dvh lg:min-w-0 lg:flex-1`
               : 'min-w-0 flex-1 overflow-x-clip px-4 pb-[calc(5.5rem+env(safe-area-inset-bottom))] pt-5 focus:outline-none sm:px-8 sm:pt-7 lg:px-10 lg:pb-12 lg:pt-8'
           }
         >
@@ -1298,7 +1338,12 @@ export default function App() {
         {/* ==================== MOBILE FIXED BOTTOM TAB BAR (< lg) ==================== */}
         <nav
           aria-label="Mobile"
-          className="fixed inset-x-0 bottom-0 z-30 border-t border-black/[0.08] bg-slop-ground/95 px-1.5 pb-[env(safe-area-inset-bottom)] backdrop-blur-sm after:pointer-events-none after:absolute after:inset-x-0 after:top-full after:h-24 after:bg-slop-ground dark:border-white/[0.08] lg:hidden"
+          hidden={mobileKeyboard.isKeyboardOpen}
+          className={
+            mobileKeyboard.isKeyboardOpen
+              ? 'hidden'
+              : 'fixed inset-x-0 bottom-0 z-30 border-t border-black/[0.08] bg-slop-ground/95 px-1.5 pb-[env(safe-area-inset-bottom)] backdrop-blur-sm after:pointer-events-none after:absolute after:inset-x-0 after:top-full after:h-24 after:bg-slop-ground dark:border-white/[0.08] lg:hidden'
+          }
         >
           <ul className="grid min-h-[58px] grid-cols-5 items-center">
             {NAV_ITEMS.map((item) => {

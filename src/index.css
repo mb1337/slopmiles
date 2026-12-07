@@ -71,6 +71,19 @@
 @layer base {
   html {
     background-color: var(--slop-ground);
+    scroll-padding-block-start: calc(54px + env(safe-area-inset-top, 0px) + 0.75rem);
+    scroll-padding-block-end: calc(58px + env(safe-area-inset-bottom, 0px) + 0.75rem);
+  }
+
+  html[data-mobile-keyboard='open'] {
+    scroll-padding-block-end: 0.75rem;
+  }
+
+  @media (min-width: 1024px) {
+    html {
+      scroll-padding-block-start: 1rem;
+      scroll-padding-block-end: 1rem;
+    }
   }
 
   body {
