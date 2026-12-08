@@ -1146,7 +1146,10 @@ export function SettingsView({
                         </div>
                         <div className="font-mono-num mt-0.5 text-[11px] text-stone-500 dark:text-stone-400">
                           Signed in {formatShortDate(s.createdAt)} · Last active{' '}
-                          {formatShortDate(s.lastSeenAt)} · Expires {formatShortDate(s.expiresAt)}
+                          {formatShortDate(s.lastSeenAt)} ·{' '}
+                          {s.expiresAt.startsWith('9999-')
+                            ? 'Never expires'
+                            : `Expires ${formatShortDate(s.expiresAt)}`}
                         </div>
                       </div>
                       <button

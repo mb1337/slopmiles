@@ -94,7 +94,16 @@ Or pass your server's LAN URL (or set `APP_URL=http://YOUR_UBUNTU_IP:3001` in `.
 docker compose exec slopmiles npm run auth:link -- --url http://YOUR_UBUNTU_IP:3001
 ```
 
-Open the link on your laptop or phone to sign in automatically (sessions stay signed in for 90 days and can be viewed or revoked in **Settings → General**, or via `--list-sessions` / `--revoke-all`).
+Open the link on your laptop or phone to sign in automatically (sessions stay signed in indefinitely via sliding 400-day browser cookies until revoked in **Settings → General**, or via `--list-sessions` / `--revoke-all`).
+
+### Installable PWA & Offline Current Week (iOS Safari via Tailscale HTTPS)
+To install SlopMiles on your iPhone Home Screen with offline current-week support, expose the container over Tailscale HTTPS (automatic Let's Encrypt certificate):
+
+```bash
+tailscale serve --bg 3001
+```
+
+Then open your `https://<machine>.<tailnet>.ts.net` URL in Safari, tap **Share → Add to Home Screen**, open the installed app, and paste a one-time login code from `npm run auth:link` (iOS Home Screen apps use an isolated cookie jar from regular Safari).
 
 ---
 

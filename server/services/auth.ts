@@ -4,10 +4,43 @@ import type { AuthSessionSummary } from '../../shared/types.js';
 import { getAuthSessionByToken } from '../db.js';
 
 export const SESSION_COOKIE_NAME = 'slopmiles_session';
-export const SESSION_TTL_DAYS = Math.max(
-  1,
-  Math.min(365, Math.round(Number(process.env.AUTH_SESSION_DAYS) || 90))
-);
+// RFC 6265bis caps browser cookie Max-Age at 400 days.
+export const MAX_COOKIE_DAYS = 400;
+export const COOKIE_REFRESH_INTERVAL_MS = 12 * 60 * 60_000; // Re-issue cookie at most once per 12h
+
+export interface SessionTtlConfig {
+  /** null means sessions never expire in SQLite (sliding 400-day browser cookie) */
+  sessionTtlDays: number | null;
+  /** Max-Age in days sent on Set-Cookie (capped at 400 days per browser spec) */
+  cookieMaxAgeDays: number;
+}
+
+export function parseSessionTtlConfig(raw?: string): SessionTtlConfig {
+  const normalized = (raw ?? '').trim().toLowerCase();
+  if (!normalized || normalized === '0' || normalized === 'never' || normalized === 'none' || normalized === 'infinite') {
+    return { sessionTtlDays: null, cookieMaxAgeDays: MAX_COOKIE_DAYS };
+  }
+  const parsed = Number(normalized);
+  if (!Number.isFinite(parsed) || parsed <= 0) {
+    return { sessionTtlDays: null, cookieMaxAgeDays: MAX_COOKIE_DAYS };
+  }
+  const clamped = Math.max(1, Math.min(MAX_COOKIE_DAYS, Math.round(parsed)));
+  return { sessionTtlDays: clamped, cookieMaxAgeDays: clamped };
+}
+
+const sessionTtlConfig = parseSessionTtlConfig(process.env.AUTH_SESSION_DAYS);
+export const SESSION_TTL_DAYS: number | null = sessionTtlConfig.sessionTtlDays;
+export const SESSION_COOKIE_MAX_AGE_DAYS: number = sessionTtlConfig.cookieMaxAgeDays;
+
+const lastCookieRefreshMsBySessionId = new Map<string, number>();
+
+export function clearSessionRefreshTracker(sessionId?: string): void {
+  if (sessionId) {
+    lastCookieRefreshMsBySessionId.delete(sessionId);
+  } else {
+    lastCookieRefreshMsBySessionId.clear();
+  }
+}
 
 export function isAuthDisabled(): boolean {
   return ['true', '1'].includes((process.env.AUTH_DISABLED || '').trim().toLowerCase());
@@ -37,10 +70,17 @@ export function getSessionTokenFromRequest(req: express.Request): string | null 
   return token && token.trim() ? token.trim() : null;
 }
 
-export function getAuthenticatedSession(req: express.Request): AuthSessionSummary | null {
+export function getAuthenticatedSession(
+  req: express.Request,
+  res?: express.Response
+): AuthSessionSummary | null {
   const token = getSessionTokenFromRequest(req);
   if (!token) return null;
-  return getAuthSessionByToken(token);
+  const session = getAuthSessionByToken(token, SESSION_TTL_DAYS);
+  if (session && res) {
+    maybeRefreshSessionCookie(req, res, session.id, token);
+  }
+  return session;
 }
 
 export function isSecureRequest(req: express.Request): boolean {
@@ -53,7 +93,7 @@ export function isSecureRequest(req: express.Request): boolean {
 }
 
 export function setSessionCookie(req: express.Request, res: express.Response, token: string): void {
-  const maxAgeSec = SESSION_TTL_DAYS * 86400;
+  const maxAgeSec = SESSION_COOKIE_MAX_AGE_DAYS * 86400;
   const parts = [
     `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}`,
     'Path=/',
@@ -65,6 +105,29 @@ export function setSessionCookie(req: express.Request, res: express.Response, to
     parts.push('Secure');
   }
   res.setHeader('Set-Cookie', parts.join('; '));
+}
+
+export function maybeRefreshSessionCookie(
+  req: express.Request,
+  res: express.Response,
+  sessionId: string,
+  token: string,
+  nowMs = Date.now()
+): boolean {
+  const lastRefresh = lastCookieRefreshMsBySessionId.get(sessionId);
+  if (lastRefresh !== undefined && nowMs - lastRefresh < COOKIE_REFRESH_INTERVAL_MS) {
+    return false;
+  }
+  setSessionCookie(req, res, token);
+  lastCookieRefreshMsBySessionId.set(sessionId, nowMs);
+  if (lastCookieRefreshMsBySessionId.size > 200) {
+    for (const [id, ts] of lastCookieRefreshMsBySessionId.entries()) {
+      if (nowMs - ts >= COOKIE_REFRESH_INTERVAL_MS) {
+        lastCookieRefreshMsBySessionId.delete(id);
+      }
+    }
+  }
+  return true;
 }
 
 export function clearSessionCookie(req: express.Request, res: express.Response): void {

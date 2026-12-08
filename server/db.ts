@@ -1893,10 +1893,16 @@ export function createAuthLoginCode(options?: {
   return { code, expiresAt, label };
 }
 
+export const NEVER_EXPIRES_ISO = '9999-12-31T23:59:59.000Z';
+
+export function isNeverExpiringSession(expiresAt: string): boolean {
+  return expiresAt.startsWith('9999-');
+}
+
 export function consumeAuthLoginCode(
   rawCode: string,
   fallbackSessionLabel: string,
-  sessionTtlDays = 90
+  sessionTtlDays: number | null = null
 ): { sessionToken: string; session: AuthSessionSummary } | null {
   const trimmed = rawCode.trim();
   if (!trimmed || trimmed.length > 256) return null;
@@ -1926,7 +1932,10 @@ export function consumeAuthLoginCode(
   const sessionToken = crypto.randomBytes(32).toString('base64url');
   const tokenHash = sha256Hex(sessionToken);
   const label = (codeRow?.label?.trim() || fallbackSessionLabel || 'Web Browser').slice(0, 80);
-  const expiresAt = new Date(now + sessionTtlDays * 86400_000).toISOString();
+  const expiresAt =
+    sessionTtlDays === null
+      ? NEVER_EXPIRES_ISO
+      : new Date(now + sessionTtlDays * 86400_000).toISOString();
 
   db.prepare(
     `INSERT INTO auth_sessions (id, token_hash, label, created_at, last_seen_at, expires_at)
@@ -1946,7 +1955,10 @@ export function consumeAuthLoginCode(
   };
 }
 
-export function getAuthSessionByToken(rawToken: string): AuthSessionSummary | null {
+export function getAuthSessionByToken(
+  rawToken: string,
+  slidingTtlDays?: number | null
+): AuthSessionSummary | null {
   const trimmed = rawToken.trim();
   if (!trimmed || trimmed.length > 256) return null;
 
@@ -1960,11 +1972,30 @@ export function getAuthSessionByToken(rawToken: string): AuthSessionSummary | nu
 
   if (!row) return null;
 
-  // Throttle last_seen_at writes to once every 5 minutes
+  // Throttle last_seen_at writes to once every 5 minutes, and keep expires_at sliding
   const lastSeenMs = new Date(row.last_seen_at).getTime();
-  if (!Number.isFinite(lastSeenMs) || now - lastSeenMs > 5 * 60_000) {
-    db.prepare('UPDATE auth_sessions SET last_seen_at = ? WHERE id = ?').run(nowIso, row.id);
-    row.last_seen_at = nowIso;
+  const shouldUpdateLastSeen = !Number.isFinite(lastSeenMs) || now - lastSeenMs > 5 * 60_000;
+
+  let nextExpiresAt = row.expires_at;
+  if (slidingTtlDays === null && !isNeverExpiringSession(row.expires_at)) {
+    nextExpiresAt = NEVER_EXPIRES_ISO;
+  } else if (typeof slidingTtlDays === 'number' && slidingTtlDays > 0) {
+    const targetExpiresMs = now + slidingTtlDays * 86400_000;
+    const currentExpiresMs = new Date(row.expires_at).getTime();
+    if (!Number.isFinite(currentExpiresMs) || targetExpiresMs - currentExpiresMs > 86400_000) {
+      nextExpiresAt = new Date(targetExpiresMs).toISOString();
+    }
+  }
+
+  if (shouldUpdateLastSeen || nextExpiresAt !== row.expires_at) {
+    const nextLastSeen = shouldUpdateLastSeen ? nowIso : row.last_seen_at;
+    db.prepare('UPDATE auth_sessions SET last_seen_at = ?, expires_at = ? WHERE id = ?').run(
+      nextLastSeen,
+      nextExpiresAt,
+      row.id
+    );
+    row.last_seen_at = nextLastSeen;
+    row.expires_at = nextExpiresAt;
   }
 
   return rowToAuthSession(row, row.id);

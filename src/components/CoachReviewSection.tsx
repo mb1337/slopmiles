@@ -23,6 +23,7 @@ interface CoachReviewSectionProps {
   assessments: AssessmentRecord[];
   settings: AppSettings;
   isGenerating: boolean;
+  isOffline?: boolean;
   onGenerateReview: () => void;
   onDeleteReport: (id: string) => void;
   onOpenAssessment: (assessmentId: string) => void;
@@ -36,6 +37,7 @@ export function CoachReviewSection({
   assessments,
   settings,
   isGenerating,
+  isOffline = false,
   onGenerateReview,
   onDeleteReport,
   onOpenAssessment,
@@ -130,7 +132,7 @@ export function CoachReviewSection({
             <button
               type="button"
               onClick={onGenerateReview}
-              disabled={isGenerating}
+              disabled={isGenerating || isOffline}
               className="slop-btn bg-slop-accent inline-flex w-full shrink-0 items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-xs font-bold text-white disabled:opacity-60 sm:w-auto"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${isGenerating ? 'animate-spin' : ''}`} />
@@ -240,16 +242,18 @@ export function CoachReviewSection({
                         ? 'Copy failed'
                         : ''}
                   </span>
-                  <button
-                    type="button"
-                    onClick={() => setConfirmingDeleteId(activeReport.id)}
-                    aria-label="Delete review and plan"
-                    title="Delete review and associated plan"
-                    className="slop-btn inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[0.6875rem] font-bold text-stone-500 hover:bg-rose-50 hover:text-rose-700 dark:text-stone-400 dark:hover:bg-rose-500/20 dark:hover:text-rose-300"
-                  >
-                    <Trash2 aria-hidden="true" className="h-3.5 w-3.5" />
-                    <span>Delete</span>
-                  </button>
+                  {!isOffline && (
+                    <button
+                      type="button"
+                      onClick={() => setConfirmingDeleteId(activeReport.id)}
+                      aria-label="Delete review and plan"
+                      title="Delete review and associated plan"
+                      className="slop-btn inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[0.6875rem] font-bold text-stone-500 hover:bg-rose-50 hover:text-rose-700 dark:text-stone-400 dark:hover:bg-rose-500/20 dark:hover:text-rose-300"
+                    >
+                      <Trash2 aria-hidden="true" className="h-3.5 w-3.5" />
+                      <span>Delete</span>
+                    </button>
+                  )}
                 </>
               )}
             </div>

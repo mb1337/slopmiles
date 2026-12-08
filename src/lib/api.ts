@@ -47,12 +47,28 @@ export class ApiError extends Error {
   }
 }
 
+export class OfflineNetworkError extends Error {
+  constructor(message = 'Unable to reach your SlopMiles server. Check your connection.') {
+    super(message);
+    this.name = 'OfflineNetworkError';
+  }
+}
+
+export function isOfflineNetworkError(err: unknown): err is OfflineNetworkError {
+  return err instanceof OfflineNetworkError;
+}
+
 async function apiRequest<T>(url: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(url, {
-    credentials: 'same-origin',
-    headers: { 'Content-Type': 'application/json', ...(init?.headers ?? {}) },
-    ...init,
-  });
+  let res: Response;
+  try {
+    res = await fetch(url, {
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json', ...(init?.headers ?? {}) },
+      ...init,
+    });
+  } catch {
+    throw new OfflineNetworkError();
+  }
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
     if (res.status === 401 && data.code === 'AUTH_REQUIRED') {

@@ -68,6 +68,7 @@ interface TrainingViewProps {
   liveSync: LiveRunsSyncState | null;
   isBackfillingRuns: boolean;
   isGenerating: boolean;
+  isOffline?: boolean;
   focusReviewSignal?: number;
   focusDateSignal?: { date: string; seq: number } | null;
   onBackfillRuns: (days?: number) => Promise<void>;
@@ -98,6 +99,7 @@ export function TrainingView({
   liveSync,
   isBackfillingRuns,
   isGenerating,
+  isOffline = false,
   focusReviewSignal = 0,
   focusDateSignal = null,
   onBackfillRuns,
@@ -499,7 +501,7 @@ export function TrainingView({
           <button
             type="button"
             onClick={onGenerateReview}
-            disabled={isGenerating}
+            disabled={isGenerating || isOffline}
             className="slop-btn bg-slop-accent inline-flex items-center gap-2 rounded-xl px-5 py-2.5 text-sm font-bold text-white disabled:opacity-60"
           >
             <RefreshCw className={`h-4 w-4 ${isGenerating ? 'animate-spin' : ''}`} />
@@ -509,7 +511,7 @@ export function TrainingView({
             <button
               type="button"
               onClick={() => void onBackfillRuns(90)}
-              disabled={isBackfillingRuns}
+              disabled={isBackfillingRuns || isOffline}
               className="slop-btn inline-flex items-center gap-2 rounded-xl border border-black/[0.1] bg-slop-ground px-4 py-2.5 text-sm font-bold text-slop-ink hover:bg-slop-panel disabled:opacity-60 dark:border-white/[0.12]"
             >
               <History className={`h-4 w-4 ${isBackfillingRuns ? 'animate-spin' : ''}`} />
@@ -659,7 +661,7 @@ export function TrainingView({
           <button
             type="button"
             onClick={onGenerateReview}
-            disabled={isGenerating}
+            disabled={isGenerating || isOffline}
             className="slop-btn bg-slop-accent inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-bold text-white disabled:opacity-60"
           >
             {isGenerating && <RefreshCw className="h-3.5 w-3.5 animate-spin" />}
@@ -971,8 +973,8 @@ export function TrainingView({
                       compact
                       onToggleWorkout={onToggleWorkout}
                       onToggleStrength={onToggleStrength}
-                      onRevertRunCorrection={onRevertRunCorrection}
-                      onDeleteRunNote={onDeleteRunNote}
+                      onRevertRunCorrection={isOffline ? undefined : onRevertRunCorrection}
+                      onDeleteRunNote={isOffline ? undefined : onDeleteRunNote}
                     />
                   </div>
                 )}
@@ -1198,8 +1200,8 @@ export function TrainingView({
               onStepDay={stepSelectedDay}
               onToggleWorkout={onToggleWorkout}
               onToggleStrength={onToggleStrength}
-              onRevertRunCorrection={onRevertRunCorrection}
-              onDeleteRunNote={onDeleteRunNote}
+              onRevertRunCorrection={isOffline ? undefined : onRevertRunCorrection}
+              onDeleteRunNote={isOffline ? undefined : onDeleteRunNote}
             />
           )}
         </div>
@@ -1213,6 +1215,7 @@ export function TrainingView({
         assessments={assessments}
         settings={settings}
         isGenerating={isGenerating}
+        isOffline={isOffline}
         onGenerateReview={onGenerateReview}
         onDeleteReport={onDeleteReport}
         onOpenAssessment={onOpenAssessment}

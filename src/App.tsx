@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { LogOut, Moon, RefreshCw, Sun, X } from 'lucide-react';
+import { LogOut, Moon, RefreshCw, Sun, WifiOff, X } from 'lucide-react';
 import type {
   AppSettings,
   AssessmentRecord,
@@ -13,10 +13,28 @@ import type {
   WeeklyReportRecord,
 } from '../shared/types';
 import { mergeRunsById } from '../shared/trainingWeeks';
-import { api, ApiError, AuthRequiredError, setOnAuthRequired } from './lib/api';
+import {
+  api,
+  ApiError,
+  AuthRequiredError,
+  isOfflineNetworkError,
+  setOnAuthRequired,
+} from './lib/api';
 import { getScrollBehavior } from './lib/browser';
 import { clearCoachDraft } from './lib/coachDraft';
 import { useMobileKeyboard } from './lib/mobileKeyboard';
+import {
+  applyWorkoutPatchesToReports,
+  applyWorkoutPatchToReports,
+  buildOfflineCurrentWeekSnapshot,
+  clearAllOfflineState,
+  enqueuePendingWorkoutPatch,
+  loadOfflineSnapshot,
+  loadPendingWorkoutQueue,
+  saveOfflineSnapshot,
+  savePendingWorkoutQueue,
+} from './lib/offlineCache';
+import { clearPwaCaches } from './lib/pwa';
 import {
   formatShortDate,
   formatTimeAgo,
@@ -237,6 +255,18 @@ export default function App() {
   const [isAutoAmending, setIsAutoAmending] = useState(false);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
   const [infoBanner, setInfoBanner] = useState<string | null>(null);
+  const [isOfflineMode, setIsOfflineMode] = useState(false);
+  const [offlineSavedAt, setOfflineSavedAt] = useState<string | null>(() => {
+    const snap = loadOfflineSnapshot();
+    return snap?.savedAt ?? null;
+  });
+  const [pendingOfflineCount, setPendingOfflineCount] = useState<number>(
+    () => loadPendingWorkoutQueue().length
+  );
+  const [isReconnecting, setIsReconnecting] = useState(false);
+  const [offlineUnavailableOnBoot, setOfflineUnavailableOnBoot] = useState(false);
+  const isFlushingQueueRef = useRef(false);
+  const isReconnectingRef = useRef(false);
 
   const notifyAutoAmendmentStarted = useCallback(() => {
     setIsAutoAmending(true);
@@ -252,8 +282,87 @@ export default function App() {
     }
   }, []);
 
+  const hydrateFromOfflineSnapshot = useCallback((): boolean => {
+    const snapshot = loadOfflineSnapshot();
+    if (!snapshot) return false;
+    const pendingQueue = loadPendingWorkoutQueue();
+    const hydratedReports = applyWorkoutPatchesToReports(snapshot.reports, pendingQueue);
+    setAuthRequired(snapshot.authRequired);
+    setSettings(snapshot.settings);
+    applyTheme(snapshot.settings.themeColor, snapshot.settings.themeMode);
+    setReports(hydratedReports);
+    setAssessments(snapshot.assessments);
+    setScheduledAssessment(null);
+    setPersistedRuns(snapshot.runs);
+    setRaces(snapshot.races);
+    setLiveSync(snapshot.liveSync);
+    setScheduler(null);
+    setOfflineSavedAt(snapshot.savedAt);
+    setPendingOfflineCount(pendingQueue.length);
+    setIsOfflineMode(true);
+    setOfflineUnavailableOnBoot(false);
+    setSyncError(null);
+    setErrorBanner(null);
+    setAuthState('authenticated');
+    setLoading(false);
+    return true;
+  }, []);
+
+  const flushPendingWorkoutQueue = useCallback(async (): Promise<{
+    flushed: number;
+    authFailed: boolean;
+    networkFailed: boolean;
+  }> => {
+    if (isFlushingQueueRef.current) {
+      return { flushed: 0, authFailed: false, networkFailed: false };
+    }
+    const initialQueue = loadPendingWorkoutQueue();
+    if (initialQueue.length === 0) {
+      setPendingOfflineCount(0);
+      return { flushed: 0, authFailed: false, networkFailed: false };
+    }
+
+    isFlushingQueueRef.current = true;
+    let remaining = [...initialQueue];
+    let flushed = 0;
+
+    try {
+      while (remaining.length > 0) {
+        const next = remaining[0];
+        const patch: { completed?: boolean; strengthCompleted?: boolean } = {};
+        if (next.completed !== undefined) patch.completed = next.completed;
+        if (next.strengthCompleted !== undefined) {
+          patch.strengthCompleted = next.strengthCompleted;
+        }
+        try {
+          const res = await api.updateWorkoutCompletion(next.reportId, next.workoutId, patch);
+          flushed += 1;
+          remaining = remaining.slice(1);
+          savePendingWorkoutQueue(remaining);
+          setPendingOfflineCount(remaining.length);
+          setReports((prev) => prev.map((r) => (r.id === res.report.id ? res.report : r)));
+        } catch (err) {
+          if (err instanceof AuthRequiredError) {
+            return { flushed, authFailed: true, networkFailed: false };
+          }
+          if (isOfflineNetworkError(err)) {
+            return { flushed, authFailed: false, networkFailed: true };
+          }
+          // Server rejected a stale/missing report or workout; drop this entry and continue
+          remaining = remaining.slice(1);
+          savePendingWorkoutQueue(remaining);
+          setPendingOfflineCount(remaining.length);
+        }
+      }
+      return { flushed, authFailed: false, networkFailed: false };
+    } finally {
+      isFlushingQueueRef.current = false;
+    }
+  }, []);
+
   const syncLiveRuns = useCallback(
     async (force = false) => {
+      if (isOfflineMode) return;
       setIsSyncingRuns(true);
       setSyncError(null);
       try {
@@ -275,12 +384,17 @@ export default function App() {
         }
       } catch (err) {
         if (err instanceof AuthRequiredError) return;
+        if (isOfflineNetworkError(err)) {
+          setIsOfflineMode(true);
+          setSyncError(null);
+          return;
+        }
         setSyncError(err instanceof Error ? err.message : String(err));
       } finally {
         setIsSyncingRuns(false);
       }
     },
-    [notifyAutoAmendmentStarted]
+    [isOfflineMode, notifyAutoAmendmentStarted]
   );
 
   const loadAll = useCallback(async () => {
@@ -294,9 +408,10 @@ export default function App() {
         api.getRaces(),
         api.getRuns(),
       ]);
+      const pendingQueue = loadPendingWorkoutQueue();
       setSettings(s);
       applyTheme(s.themeColor, s.themeMode);
-      setReports(r.reports);
+      setReports(applyWorkoutPatchesToReports(r.reports, pendingQueue));
       setAssessments(a.assessments);
       setScheduledAssessment(a.scheduledAssessment ?? null);
       setScheduler(sched);
@@ -306,16 +421,23 @@ export default function App() {
       }
       setRaces(racesRes.races);
       setPersistedRuns(runsRes.runs);
+      setIsOfflineMode(false);
+      setOfflineUnavailableOnBoot(false);
     } catch (err) {
       if (err instanceof AuthRequiredError) return;
+      if (isOfflineNetworkError(err) && hydrateFromOfflineSnapshot()) {
+        return;
+      }
       setErrorBanner(err instanceof Error ? err.message : String(err));
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [hydrateFromOfflineSnapshot]);
 
   const clearAuthenticatedState = useCallback(() => {
     clearCoachDraft();
+    clearAllOfflineState();
+    clearPwaCaches();
     setSettings(null);
     setReports([]);
     setAssessments([]);
@@ -330,8 +452,72 @@ export default function App() {
     setIsGenerating(false);
     setLocalGenerationStartedAt(null);
     setIsAutoAmending(false);
+    setIsOfflineMode(false);
+    setOfflineSavedAt(null);
+    setPendingOfflineCount(0);
+    setOfflineUnavailableOnBoot(false);
     setLoading(false);
   }, []);
+
+  const handleReconnect = useCallback(
+    async (options?: { silent?: boolean }) => {
+      if (isReconnectingRef.current) return;
+      isReconnectingRef.current = true;
+      setIsReconnecting(true);
+      if (!options?.silent) {
+        setErrorBanner(null);
+      }
+      try {
+        const status = await api.getAuthStatus();
+        setAuthRequired(status.authRequired);
+        if (!status.authenticated) {
+          clearAuthenticatedState();
+          setAuthState('unauthenticated');
+          return;
+        }
+        setOfflineUnavailableOnBoot(false);
+        setAuthState('authenticated');
+        const flushResult = await flushPendingWorkoutQueue();
+        if (flushResult.authFailed) {
+          clearAuthenticatedState();
+          setAuthState('unauthenticated');
+          return;
+        }
+        if (flushResult.networkFailed) {
+          setIsOfflineMode(true);
+          return;
+        }
+        await loadAll();
+        setIsOfflineMode(false);
+        setSyncError(null);
+        if (flushResult.flushed > 0) {
+          setInfoBanner(
+            `Back online — synced ${flushResult.flushed} offline workout ${flushResult.flushed === 1 ? 'update' : 'updates'}.`
+          );
+        }
+      } catch (err) {
+        if (err instanceof AuthRequiredError) return;
+        if (isOfflineNetworkError(err)) {
+          if (!settings && !hydrateFromOfflineSnapshot()) {
+            setOfflineUnavailableOnBoot(true);
+          } else {
+            setIsOfflineMode(true);
+          }
+          if (!options?.silent) {
+            setErrorBanner('Still offline — unable to reach your SlopMiles server.');
+          }
+          return;
+        }
+        if (!options?.silent) {
+          setErrorBanner(err instanceof Error ? err.message : String(err));
+        }
+      } finally {
+        isReconnectingRef.current = false;
+        setIsReconnecting(false);
+      }
+    },
+    [clearAuthenticatedState, flushPendingWorkoutQueue, hydrateFromOfflineSnapshot, loadAll, settings]
+  );
 
   const handleBackfillRuns = useCallback(async (days = 90) => {
     setErrorBanner(null);
@@ -379,16 +565,35 @@ export default function App() {
     let active = true;
     api
       .getAuthStatus()
-      .then((status) => {
+      .then(async (status) => {
         if (!active) return;
         setAuthRequired(status.authRequired);
         if (!status.authenticated) {
+          clearAllOfflineState();
+          setPendingOfflineCount(0);
+          setIsOfflineMode(false);
+          setOfflineUnavailableOnBoot(false);
           setAuthState('unauthenticated');
           setLoading(false);
           return;
         }
+        setIsOfflineMode(false);
+        setOfflineUnavailableOnBoot(false);
         setAuthState('authenticated');
-        void loadAll();
+        const flushResult = await flushPendingWorkoutQueue();
+        if (!active) return;
+        if (flushResult.authFailed) {
+          clearAuthenticatedState();
+          setAuthState('unauthenticated');
+          return;
+        }
+        await loadAll();
+        if (!active) return;
+        if (flushResult.flushed > 0) {
+          setInfoBanner(
+            `Synced ${flushResult.flushed} offline workout ${flushResult.flushed === 1 ? 'update' : 'updates'}.`
+          );
+        }
 
         const stravaStatus = params.get('strava');
         if (stravaStatus === 'connected') {
@@ -404,6 +609,14 @@ export default function App() {
       })
       .catch((err) => {
         if (!active) return;
+        if (isOfflineNetworkError(err)) {
+          if (hydrateFromOfflineSnapshot()) {
+            return;
+          }
+          setOfflineUnavailableOnBoot(true);
+          setLoading(false);
+          return;
+        }
         setAuthError(err instanceof Error ? err.message : String(err));
         setAuthState('unauthenticated');
         setLoading(false);
@@ -412,7 +625,14 @@ export default function App() {
     return () => {
       active = false;
     };
-  }, [loadAll, syncLiveRuns, handleBackfillRuns]);
+  }, [
+    clearAuthenticatedState,
+    flushPendingWorkoutQueue,
+    handleBackfillRuns,
+    hydrateFromOfflineSnapshot,
+    loadAll,
+    syncLiveRuns,
+  ]);
 
   const handleLogout = useCallback(async () => {
     try {
@@ -441,12 +661,52 @@ export default function App() {
   useEffect(() => {
     if (
       authState === 'authenticated' &&
+      !isOfflineMode &&
       (tab === 'training' || tab === 'assessments') &&
       !loading
     ) {
       void syncLiveRuns(false);
     }
-  }, [authState, tab, loading, syncLiveRuns]);
+  }, [authState, isOfflineMode, tab, loading, syncLiveRuns]);
+
+  // Listen for browser connectivity changes & app foreground return to sync offline changes
+  useEffect(() => {
+    const handleOfflineEvent = () => {
+      if (authState === 'authenticated' && settings) {
+        setIsOfflineMode(true);
+      }
+    };
+    const handleOnlineEvent = () => {
+      if (isOfflineMode || offlineUnavailableOnBoot || pendingOfflineCount > 0) {
+        void handleReconnect({ silent: true });
+      }
+    };
+    const handleVisibilityChange = () => {
+      if (
+        document.visibilityState === 'visible' &&
+        navigator.onLine &&
+        (isOfflineMode || offlineUnavailableOnBoot || pendingOfflineCount > 0)
+      ) {
+        void handleReconnect({ silent: true });
+      }
+    };
+
+    window.addEventListener('offline', handleOfflineEvent);
+    window.addEventListener('online', handleOnlineEvent);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => {
+      window.removeEventListener('offline', handleOfflineEvent);
+      window.removeEventListener('online', handleOnlineEvent);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
+  }, [
+    authState,
+    handleReconnect,
+    isOfflineMode,
+    offlineUnavailableOnBoot,
+    pendingOfflineCount,
+    settings,
+  ]);
 
   const serverActiveJob = scheduler?.isRunningNow
     ? (scheduler.activeJob ?? {
@@ -485,6 +745,7 @@ export default function App() {
     : null;
   const shouldPollScheduler =
     authState === 'authenticated' &&
+    !isOfflineMode &&
     !isGenerating &&
     (isAutoAmending || Boolean(scheduler?.isRunningNow));
 
@@ -611,6 +872,36 @@ export default function App() {
     [settings?.schedule.timezone]
   );
 
+  // Persist a compact offline snapshot of the current week whenever online data updates
+  useEffect(() => {
+    if (authState !== 'authenticated' || loading || isOfflineMode || !settings) return;
+    const snapshot = buildOfflineCurrentWeekSnapshot({
+      settings,
+      reports,
+      assessments,
+      persistedRuns,
+      races,
+      liveSync,
+      todayIso,
+      authRequired,
+    });
+    if (saveOfflineSnapshot(snapshot)) {
+      setOfflineSavedAt(snapshot.savedAt);
+    }
+  }, [
+    authRequired,
+    authState,
+    assessments,
+    isOfflineMode,
+    liveSync,
+    loading,
+    persistedRuns,
+    races,
+    reports,
+    settings,
+    todayIso,
+  ]);
+
   const nextRace = useMemo(() => {
     const upcoming = races.filter((r) => r.date >= todayIso);
     return upcoming[0] ?? null;
@@ -725,15 +1016,44 @@ export default function App() {
     }
   };
 
+  const queueOfflineWorkoutUpdate = useCallback(
+    (
+      reportId: string,
+      workoutId: string,
+      patch: { completed?: boolean; strengthCompleted?: boolean }
+    ) => {
+      setReports((prev) =>
+        applyWorkoutPatchToReports(prev, { reportId, workoutId, ...patch })
+      );
+      const nextQueue = enqueuePendingWorkoutPatch({
+        reportId,
+        workoutId,
+        ...patch,
+        queuedAt: new Date().toISOString(),
+      });
+      setPendingOfflineCount(nextQueue.length);
+      setIsOfflineMode(true);
+    },
+    []
+  );
+
   const handleToggleWorkout = async (
     reportId: string,
     workoutId: string,
     completed: boolean
   ) => {
+    if (isOfflineMode) {
+      queueOfflineWorkoutUpdate(reportId, workoutId, { completed });
+      return;
+    }
     try {
       const res = await api.updateWorkoutCompletion(reportId, workoutId, { completed });
       setReports((prev) => prev.map((r) => (r.id === reportId ? res.report : r)));
     } catch (err) {
+      if (isOfflineNetworkError(err)) {
+        queueOfflineWorkoutUpdate(reportId, workoutId, { completed });
+        return;
+      }
       setErrorBanner(err instanceof Error ? err.message : String(err));
     }
   };
@@ -743,10 +1063,18 @@ export default function App() {
     workoutId: string,
     strengthCompleted: boolean
   ) => {
+    if (isOfflineMode) {
+      queueOfflineWorkoutUpdate(reportId, workoutId, { strengthCompleted });
+      return;
+    }
     try {
       const res = await api.updateWorkoutCompletion(reportId, workoutId, { strengthCompleted });
       setReports((prev) => prev.map((r) => (r.id === reportId ? res.report : r)));
     } catch (err) {
+      if (isOfflineNetworkError(err)) {
+        queueOfflineWorkoutUpdate(reportId, workoutId, { strengthCompleted });
+        return;
+      }
       setErrorBanner(err instanceof Error ? err.message : String(err));
     }
   };
@@ -770,6 +1098,9 @@ export default function App() {
     setErrorBanner(null);
     const res = await api.deleteAllData();
     clearCoachDraft();
+    clearAllOfflineState();
+    setPendingOfflineCount(0);
+    setOfflineSavedAt(null);
     setReports([]);
     setAssessments([]);
     setScheduledAssessment(null);
@@ -842,25 +1173,31 @@ export default function App() {
       .catch(() => undefined);
   }, [resolvedThemeMode]);
 
-  const syncStatusDot = syncError
-    ? 'bg-rose-500'
-    : isSyncingRuns
-      ? 'animate-pulse bg-slop-accent'
-      : 'bg-emerald-500';
-
-  const syncLabel = isSyncingRuns
-    ? 'Syncing...'
+  const syncStatusDot = isOfflineMode
+    ? 'bg-amber-500'
     : syncError
-      ? 'Sync error'
-      : liveSync
-        ? formatTimeAgo(liveSync.fetchedAt)
-        : settings?.dataSource === 'strava_api'
-          ? settings.stravaConnected
-            ? 'Strava'
-            : 'Setup Strava'
-          : 'Demo';
+      ? 'bg-rose-500'
+      : isSyncingRuns
+        ? 'animate-pulse bg-slop-accent'
+        : 'bg-emerald-500';
 
-  const isCoachFullScreen = tab === 'coach' && !loading && Boolean(settings);
+  const syncLabel = isOfflineMode
+    ? isReconnecting
+      ? 'Reconnecting...'
+      : 'Offline'
+    : isSyncingRuns
+      ? 'Syncing...'
+      : syncError
+        ? 'Sync error'
+        : liveSync
+          ? formatTimeAgo(liveSync.fetchedAt)
+          : settings?.dataSource === 'strava_api'
+            ? settings.stravaConnected
+              ? 'Strava'
+              : 'Setup Strava'
+            : 'Demo';
+
+  const isCoachFullScreen = tab === 'coach' && !isOfflineMode && !loading && Boolean(settings);
   const mobileHeaderRef = useRef<HTMLElement | null>(null);
   const mobileKeyboard = useMobileKeyboard({ trackViewportGeometry: isCoachFullScreen });
 
@@ -899,6 +1236,33 @@ export default function App() {
       Loading...
     </div>
   );
+
+  if (offlineUnavailableOnBoot) {
+    return (
+      <main className="flex min-h-dvh items-center justify-center bg-slop-ground px-4 py-10 text-slop-ink">
+        <div className="w-full max-w-sm space-y-5 text-center">
+          <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-amber-100 text-amber-800 dark:bg-amber-500/20 dark:text-amber-300">
+            <WifiOff aria-hidden="true" className="h-6 w-6" />
+          </div>
+          <div className="space-y-1.5">
+            <h1 className="font-display text-xl font-bold text-slop-ink">You’re offline</h1>
+            <p className="text-sm text-stone-600 dark:text-stone-400">
+              Open SlopMiles once while connected to your server to cache your current week for offline access.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => void handleReconnect()}
+            disabled={isReconnecting}
+            className="slop-btn bg-slop-accent inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-bold text-white disabled:opacity-60"
+          >
+            <RefreshCw aria-hidden="true" className={`h-4 w-4 ${isReconnecting ? 'animate-spin' : ''}`} />
+            {isReconnecting ? 'Checking connection...' : 'Retry Connection'}
+          </button>
+        </div>
+      </main>
+    );
+  }
 
   if (authState === 'checking') {
     return (
@@ -1036,20 +1400,25 @@ export default function App() {
             <div className={nextRace ? 'border-t border-black/[0.06] pt-2 dark:border-white/[0.08]' : ''}>
               <button
                 type="button"
-                onClick={() => void syncLiveRuns(true)}
-                disabled={isSyncingRuns}
-                title={syncError || 'Sync Strava runs'}
+                onClick={() => (isOfflineMode ? void handleReconnect() : void syncLiveRuns(true))}
+                disabled={isSyncingRuns || isReconnecting}
+                title={isOfflineMode ? 'Retry connection to SlopMiles server' : syncError || 'Sync Strava runs'}
                 className="flex w-full items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-xs font-semibold text-stone-700 transition hover:bg-black/[0.04] hover:text-slop-ink disabled:opacity-60 dark:text-stone-300 dark:hover:bg-white/[0.06]"
               >
                 <span className="flex min-w-0 items-center gap-2">
                   <span aria-hidden="true" className={`h-2 w-2 shrink-0 rounded-full ${syncStatusDot}`} />
                   <span className="truncate">
-                    {settings?.dataSource === 'strava_api' ? 'Strava' : 'Demo'} · {syncLabel}
+                    {isOfflineMode
+                      ? syncLabel
+                      : `${settings?.dataSource === 'strava_api' ? 'Strava' : 'Demo'} · ${syncLabel}`}
                   </span>
                 </span>
                 <span className="inline-flex shrink-0 items-center gap-1 font-bold text-slop-accent">
-                  <RefreshCw aria-hidden="true" className={`h-3 w-3 ${isSyncingRuns ? 'animate-spin' : ''}`} />
-                  Sync
+                  <RefreshCw
+                    aria-hidden="true"
+                    className={`h-3 w-3 ${isSyncingRuns || isReconnecting ? 'animate-spin' : ''}`}
+                  />
+                  {isOfflineMode ? 'Retry' : 'Sync'}
                 </span>
               </button>
 
@@ -1104,16 +1473,16 @@ export default function App() {
 
             <button
               type="button"
-              onClick={() => void syncLiveRuns(true)}
-              disabled={isSyncingRuns}
-              aria-label="Sync Strava runs"
+              onClick={() => (isOfflineMode ? void handleReconnect() : void syncLiveRuns(true))}
+              disabled={isSyncingRuns || isReconnecting}
+              aria-label={isOfflineMode ? 'Retry connection' : 'Sync Strava runs'}
               className="inline-flex min-h-8 items-center gap-1.5 rounded-lg border border-black/[0.08] bg-slop-panel px-2.5 py-1 text-[0.6875rem] font-bold text-stone-700 transition active:scale-95 disabled:opacity-60 dark:border-white/[0.1] dark:text-stone-200"
             >
               <span aria-hidden="true" className={`h-2 w-2 rounded-full ${syncStatusDot}`} />
               <span>{syncLabel}</span>
               <RefreshCw
                 aria-hidden="true"
-                className={`h-3 w-3 text-slop-accent ${isSyncingRuns ? 'animate-spin' : ''}`}
+                className={`h-3 w-3 text-slop-accent ${isSyncingRuns || isReconnecting ? 'animate-spin' : ''}`}
               />
             </button>
           </div>
@@ -1136,8 +1505,36 @@ export default function App() {
         >
           <div className={isCoachFullScreen ? 'flex min-h-0 flex-1 flex-col overflow-hidden' : 'mx-auto w-full max-w-[1320px]'}>
           {/* Global Banners */}
-          {(errorBanner || infoBanner || loadingBannerMode) && (
+          {(isOfflineMode || errorBanner || infoBanner || loadingBannerMode) && (
             <div className={isCoachFullScreen ? 'shrink-0 space-y-2 border-b border-black/[0.07] bg-slop-ground px-4 py-2.5 dark:border-white/[0.08] sm:px-6' : 'mb-6 space-y-2.5'}>
+              {isOfflineMode && (
+                <div
+                  role="status"
+                  aria-live="polite"
+                  className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-amber-300/80 border-l-3 border-l-amber-500 bg-amber-50/80 px-4 py-2.5 text-xs font-semibold text-amber-950 dark:border-amber-500/30 dark:border-l-amber-400 dark:bg-amber-950/40 dark:text-amber-100 sm:text-sm"
+                >
+                  <div className="flex min-w-0 flex-1 items-center gap-2">
+                    <WifiOff aria-hidden="true" className="h-4 w-4 shrink-0 text-amber-700 dark:text-amber-300" />
+                    <span className="min-w-0 break-words">
+                      <strong>Offline</strong> · Viewing saved current week
+                      {offlineSavedAt ? ` (saved ${formatTimeAgo(offlineSavedAt)})` : ''}
+                      {pendingOfflineCount > 0
+                        ? ` · ${pendingOfflineCount} ${pendingOfflineCount === 1 ? 'update' : 'updates'} pending sync`
+                        : ''}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void handleReconnect()}
+                    disabled={isReconnecting}
+                    className="slop-btn inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-amber-400/70 bg-slop-ground px-3 py-1 text-xs font-bold text-amber-950 hover:bg-amber-100/70 disabled:opacity-60 dark:border-amber-400/35 dark:text-amber-100 dark:hover:bg-amber-900/40"
+                  >
+                    <RefreshCw aria-hidden="true" className={`h-3 w-3 ${isReconnecting ? 'animate-spin' : ''}`} />
+                    {isReconnecting ? 'Retrying...' : 'Retry'}
+                  </button>
+                </div>
+              )}
+
               {errorBanner && (
                 <div
                   role="alert"
@@ -1200,6 +1597,7 @@ export default function App() {
                   liveSync={liveSync}
                   isBackfillingRuns={isBackfillingRuns}
                   isGenerating={effectiveIsBusy}
+                  isOffline={isOfflineMode}
                   focusReviewSignal={focusReviewSignal}
                   focusDateSignal={focusDateSignal}
                   onBackfillRuns={handleBackfillRuns}
@@ -1214,7 +1612,46 @@ export default function App() {
                 />
               )}
 
-              {tab === 'assessments' && (
+              {tab !== 'training' && isOfflineMode && (
+                <section className="slop-surface mx-auto max-w-lg rounded-2xl p-6 text-center sm:p-8">
+                  <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-amber-100 text-amber-800 dark:bg-amber-500/20 dark:text-amber-300">
+                    <WifiOff aria-hidden="true" className="h-5 w-5" />
+                  </div>
+                  <h1 className="font-display mt-4 text-xl font-bold text-slop-ink">
+                    Offline Mode
+                  </h1>
+                  <p className="mt-2 text-sm text-stone-600 dark:text-stone-400">
+                    {tab === 'coach'
+                      ? 'Coach Chat'
+                      : tab === 'assessments'
+                        ? 'Assessments'
+                        : tab === 'races'
+                          ? 'Races'
+                          : 'Settings'}{' '}
+                    needs a connection to your SlopMiles server. Your current training week and workout check-offs remain available offline.
+                  </p>
+                  <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() => switchTab('training')}
+                      className="slop-btn bg-slop-accent inline-flex min-h-10 items-center justify-center rounded-xl px-4 py-2 text-xs font-bold text-white"
+                    >
+                      View Current Week
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleReconnect()}
+                      disabled={isReconnecting}
+                      className="slop-btn inline-flex min-h-10 items-center justify-center gap-1.5 rounded-xl border border-black/[0.1] bg-slop-ground px-4 py-2 text-xs font-bold text-slop-ink hover:bg-slop-panel disabled:opacity-60 dark:border-white/[0.12]"
+                    >
+                      <RefreshCw aria-hidden="true" className={`h-3.5 w-3.5 ${isReconnecting ? 'animate-spin' : ''}`} />
+                      {isReconnecting ? 'Checking...' : 'Retry Connection'}
+                    </button>
+                  </div>
+                </section>
+              )}
+
+              {tab === 'assessments' && !isOfflineMode && (
                 <AssessmentsView
                   assessments={assessments}
                   scheduledAssessment={scheduledAssessment}
@@ -1236,7 +1673,7 @@ export default function App() {
                 />
               )}
 
-              {tab === 'coach' && (
+              {tab === 'coach' && !isOfflineMode && (
                 <CoachChatView
                   report={
                     reports.find((r) => r.dataSource === settings.dataSource) ?? reports[0] ?? null
@@ -1294,7 +1731,7 @@ export default function App() {
                 />
               )}
 
-              {tab === 'races' && (
+              {tab === 'races' && !isOfflineMode && (
                 <RacesView
                   races={races}
                   timezone={settings.schedule.timezone}
@@ -1302,7 +1739,7 @@ export default function App() {
                 />
               )}
 
-              {tab === 'settings' && (
+              {tab === 'settings' && !isOfflineMode && (
                 <SettingsView
                   settings={settings}
                   scheduler={scheduler}

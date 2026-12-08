@@ -85,8 +85,9 @@ function main(): void {
       console.log(`Active SlopMiles sessions (${sessions.length}):\n`);
       for (const s of sessions) {
         console.log(`- ${s.label} (id=${s.id})`);
+        const expiryLabel = s.expiresAt.startsWith('9999-') ? 'Never' : s.expiresAt.slice(0, 10);
         console.log(
-          `  Created: ${s.createdAt.slice(0, 16).replace('T', ' ')} UTC | Last seen: ${s.lastSeenAt.slice(0, 16).replace('T', ' ')} UTC | Expires: ${s.expiresAt.slice(0, 10)}`
+          `  Created: ${s.createdAt.slice(0, 16).replace('T', ' ')} UTC | Last seen: ${s.lastSeenAt.slice(0, 16).replace('T', ' ')} UTC | Expires: ${expiryLabel}`
         );
       }
       return;

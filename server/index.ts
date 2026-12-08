@@ -76,6 +76,7 @@ import { listAgyModels } from './services/agyCli.js';
 import {
   checkAuthRateLimit,
   clearSessionCookie,
+  clearSessionRefreshTracker,
   consumeStravaOAuthState,
   createStravaOAuthState,
   describeUserAgent,
@@ -167,6 +168,8 @@ const cspHeader = [
   "font-src 'self' https://fonts.gstatic.com",
   "img-src 'self' data:",
   "connect-src 'self'",
+  "worker-src 'self'",
+  "manifest-src 'self'",
   "object-src 'none'",
   "base-uri 'none'",
   "frame-ancestors 'none'",
@@ -240,7 +243,7 @@ app.get('/api/auth/status', (req, res) => {
     res.json({ authRequired: false, authenticated: true, session: null });
     return;
   }
-  const session = getAuthenticatedSession(req);
+  const session = getAuthenticatedSession(req, res);
   res.json({
     authRequired: true,
     authenticated: Boolean(session),
@@ -295,7 +298,8 @@ app.post('/api/cron/weekly-review', async (req, res) => {
     const hasValidCronSecret = Boolean(
       expectedSecret && bearerToken && safeSecretEqual(bearerToken, expectedSecret)
     );
-    const hasValidSession = Boolean(getAuthenticatedSession(req)) && isAllowedMutationOrigin(req);
+    const hasValidSession =
+      Boolean(getAuthenticatedSession(req, res)) && isAllowedMutationOrigin(req);
 
     if (!hasValidCronSecret && !hasValidSession) {
       res.status(401).json({
@@ -331,7 +335,8 @@ app.use('/api', (req: AuthenticatedRequest, res, next) => {
     next();
     return;
   }
-  const session = getAuthenticatedSession(req);
+  const isLogoutRoute = req.method === 'POST' && req.path === '/auth/logout';
+  const session = getAuthenticatedSession(req, isLogoutRoute ? undefined : res);
   if (!session) {
     res.status(401).json({ error: 'Authentication required', code: 'AUTH_REQUIRED' });
     return;
@@ -345,13 +350,16 @@ app.use('/api', (req: AuthenticatedRequest, res, next) => {
 });
 
 // Session management endpoints (authenticated)
-app.post('/api/auth/logout', (req, res) => {
+app.post('/api/auth/logout', (req: AuthenticatedRequest, res) => {
   const token = getSessionTokenFromRequest(req);
   if (token) {
     deleteAuthSessionByToken(token);
   }
+  clearSessionRefreshTracker(req.authSession?.id);
   clearSessionCookie(req, res);
-  res.setHeader('Clear-Site-Data', '"cookies", "storage", "cache"');
+  if (isSecureRequest(req)) {
+    res.setHeader('Clear-Site-Data', '"cookies", "storage", "cache"');
+  }
   res.json({ ok: true });
 });
 
@@ -366,6 +374,7 @@ app.delete('/api/auth/sessions/:id', (req: AuthenticatedRequest, res) => {
     res.status(404).json({ error: 'Session not found' });
     return;
   }
+  clearSessionRefreshTracker(id);
   if (req.authSession?.id === id) {
     clearSessionCookie(req, res);
   }
@@ -378,6 +387,7 @@ app.post('/api/auth/sessions/revoke-others', (req: AuthenticatedRequest, res) =>
     return;
   }
   const revoked = revokeOtherAuthSessions(req.authSession.id);
+  clearSessionRefreshTracker();
   res.json({ ok: true, revoked, sessions: listAuthSessions(req.authSession.id) });
 });
 
@@ -1142,6 +1152,26 @@ app.get('/favicon.ico', (_req, res) => {
 });
 
 if (fs.existsSync(clientDist)) {
+  const swPath = path.join(clientDist, 'sw.js');
+  const manifestPath = path.join(clientDist, 'manifest.webmanifest');
+  app.get('/sw.js', (_req, res, next) => {
+    if (!fs.existsSync(swPath)) {
+      next();
+      return;
+    }
+    res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+    res.sendFile(swPath);
+  });
+  app.get('/manifest.webmanifest', (_req, res, next) => {
+    if (!fs.existsSync(manifestPath)) {
+      next();
+      return;
+    }
+    res.setHeader('Content-Type', 'application/manifest+json; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache');
+    res.sendFile(manifestPath);
+  });
   const assetsDir = path.join(clientDist, 'assets');
   if (fs.existsSync(assetsDir)) {
     app.use('/assets', express.static(assetsDir, { maxAge: '1y', immutable: true }));
