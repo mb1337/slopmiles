@@ -31,7 +31,9 @@ import {
 } from '../../shared/trainingWeeks';
 import {
   hasSeparateStrengthAddon,
+  isCompletableWorkout,
   isStrengthTrainingCompleted,
+  isWorkoutCompleted,
   isWorkoutFullyComplete,
   normalizeStrengthAddon,
 } from '../../shared/workoutUtils';
@@ -403,9 +405,13 @@ export function TrainingView({
     () => weekDays.filter((d) => d.workout !== null),
     [weekDays]
   );
-  const completedCount = useMemo(
-    () => plannedDays.filter((d) => Boolean(d.workout?.completed)).length,
+  const completableDays = useMemo(
+    () => plannedDays.filter((d) => d.workout !== null && isCompletableWorkout(d.workout)),
     [plannedDays]
+  );
+  const completedCount = useMemo(
+    () => completableDays.filter((d) => d.workout !== null && isWorkoutCompleted(d.workout)).length,
+    [completableDays]
   );
   const activeDaysCount = useMemo(
     () => weekDays.filter((d) => d.runs.length > 0).length,
@@ -669,10 +675,18 @@ export function TrainingView({
           <div className="flex flex-wrap items-center gap-2.5 text-xs">
             {planReport ? (
               <>
-                <span className="font-mono-num font-bold text-slop-ink">
-                  {completedCount}/{plannedDays.length}{' '}
-                  <span className="font-semibold text-stone-500 dark:text-stone-400">days done</span>
-                </span>
+                {completableDays.length > 0 ? (
+                  <span className="font-mono-num font-bold text-slop-ink">
+                    {completedCount}/{completableDays.length}{' '}
+                    <span className="font-semibold text-stone-500 dark:text-stone-400">
+                      {completableDays.length === 1 ? 'workout done' : 'workouts done'}
+                    </span>
+                  </span>
+                ) : (
+                  <span className="font-semibold text-stone-500 dark:text-stone-400">
+                    Rest week
+                  </span>
+                )}
                 {strengthProgress.total > 0 && (
                   <span
                     title="Strength training sessions completed"
@@ -935,7 +949,7 @@ export function TrainingView({
 
                   {/* Right status check + accordion chevron */}
                   <div className="flex shrink-0 items-center gap-2">
-                    {(w?.completed || (!w && hasRuns)) && (
+                    {((w && isWorkoutCompleted(w)) || (!w && hasRuns)) && (
                       <span className="flex h-5 w-5 items-center justify-center rounded-full bg-emerald-500 text-white">
                         <Check className="h-3 w-3 stroke-[3]" />
                       </span>
@@ -1089,7 +1103,7 @@ export function TrainingView({
                             <Dumbbell className="h-2.5 w-2.5" />
                           </span>
                         )}
-                        {(w?.completed || (!w && hasRuns)) && (
+                        {((w && isWorkoutCompleted(w)) || (!w && hasRuns)) && (
                           <span
                             title={
                               hasRuns

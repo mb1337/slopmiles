@@ -67,6 +67,16 @@ export function isRunWorkoutType(workoutType: WorkoutType): boolean {
   return !NON_RUN_WORKOUT_TYPES.has(workoutType);
 }
 
+export function isCompletableWorkout(workout: Pick<PlannedWorkout, 'workoutType'>): boolean {
+  return workout.workoutType !== 'rest';
+}
+
+export function isWorkoutCompleted(
+  workout: Pick<PlannedWorkout, 'workoutType' | 'completed'>
+): boolean {
+  return isCompletableWorkout(workout) && Boolean(workout.completed);
+}
+
 export function hasSeparateStrengthAddon(
   workout: Pick<PlannedWorkout, 'workoutType' | 'strengthAddon'>
 ): boolean {
@@ -84,6 +94,9 @@ export function isStrengthTrainingCompleted(
 export function isWorkoutFullyComplete(
   workout: Pick<PlannedWorkout, 'workoutType' | 'strengthAddon' | 'completed' | 'strengthCompleted'>
 ): boolean {
+  if (!isCompletableWorkout(workout)) {
+    return false;
+  }
   if (hasSeparateStrengthAddon(workout)) {
     return Boolean(workout.completed) && Boolean(workout.strengthCompleted);
   }

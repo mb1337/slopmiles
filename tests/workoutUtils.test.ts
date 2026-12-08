@@ -7,8 +7,10 @@ import {
   getRunLocalDateIso,
   getRunLocalTimestamp,
   hasSeparateStrengthAddon,
+  isCompletableWorkout,
   isEligibleSyncedRun,
   isStrengthTrainingCompleted,
+  isWorkoutCompleted,
   isWorkoutFullyComplete,
   matchSyncedRunsToPlan,
   normalizeWorkoutDetails,
@@ -131,6 +133,27 @@ describe('strength completion helpers', () => {
     assert.equal(hasSeparateStrengthAddon(runWithAddon), true);
     assert.equal(isStrengthTrainingCompleted(runWithAddon), false);
     assert.equal(isWorkoutFullyComplete(runWithAddon), false);
+  });
+
+  it('treats rest days as non-completable even if legacy data has completed=true', () => {
+    const restDay = makeWorkout({
+      workoutType: 'rest',
+      targetDurationMinutes: 0,
+      targetDistanceKm: 0,
+      completed: true,
+    });
+    assert.equal(isCompletableWorkout(restDay), false);
+    assert.equal(isWorkoutCompleted(restDay), false);
+    assert.equal(isWorkoutFullyComplete(restDay), false);
+
+    const easyRun = makeWorkout({ workoutType: 'easy', completed: true });
+    assert.equal(isCompletableWorkout(easyRun), true);
+    assert.equal(isWorkoutCompleted(easyRun), true);
+    assert.equal(isWorkoutFullyComplete(easyRun), true);
+
+    const crossDay = makeWorkout({ workoutType: 'cross', completed: false });
+    assert.equal(isCompletableWorkout(crossDay), true);
+    assert.equal(isWorkoutCompleted(crossDay), false);
   });
 });
 

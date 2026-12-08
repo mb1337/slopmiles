@@ -45,7 +45,9 @@ import {
   formatTimestampLocalDateTime,
   getRunLocalDateIso,
   hasSeparateStrengthAddon,
+  isCompletableWorkout,
   isRunWorkoutType,
+  isWorkoutCompleted,
   normalizeStrengthAddon,
   normalizeWorkoutDetails,
 } from '../../shared/workoutUtils.js';
@@ -293,7 +295,7 @@ function buildCoachChatPrompt(params: {
   if (report) {
     const days = report.analysis.plan
       .map((w) => {
-        const baseState = w.completed
+        const baseState = isWorkoutCompleted(w)
           ? w.matchedRun
             ? 'DONE (synced run)'
             : 'DONE'
@@ -960,7 +962,7 @@ export async function runCoachChatTurn(options: {
       : (activeReport?.runsSnapshot ?? []);
 
   const remainingWorkouts: PlannedWorkout[] = activeReport
-    ? activeReport.analysis.plan.filter((w) => !w.completed && w.date >= todayIso)
+    ? activeReport.analysis.plan.filter((w) => !isWorkoutCompleted(w) && w.date >= todayIso)
     : [];
 
   const userCreatedAt = new Date().toISOString();
@@ -1235,7 +1237,7 @@ export async function applyCoachChatProposal(
           `Cannot apply: ${change.dayOfWeek} (${change.date}) is not in your current weekly plan.`
         );
       }
-      if (current.completed || current.date < todayIso) {
+      if (isWorkoutCompleted(current) || current.date < todayIso) {
         throw new Error(
           `Cannot apply: ${change.dayOfWeek} (${change.date}) is already completed or in the past. You can discard this proposal.`
         );
@@ -1474,7 +1476,7 @@ export async function applyCoachChatProposal(
       };
       if (!isRunWorkoutType(nextType)) {
         delete nextWorkout.matchedRun;
-        if (nextWorkout.completionSource === 'synced_run') {
+        if (!isCompletableWorkout({ workoutType: nextType }) || nextWorkout.completionSource === 'synced_run') {
           delete nextWorkout.completionSource;
           nextWorkout.completed = false;
         }

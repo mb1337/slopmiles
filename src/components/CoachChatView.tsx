@@ -57,7 +57,9 @@ import {
 } from '../lib/format';
 import {
   hasSeparateStrengthAddon,
+  isCompletableWorkout,
   isStrengthTrainingCompleted,
+  isWorkoutCompleted,
   isWorkoutFullyComplete,
   normalizeStrengthAddon,
 } from '../../shared/workoutUtils';
@@ -356,7 +358,7 @@ export function CoachChatView({
 
   const adjustableWorkouts = useMemo(() => {
     if (!report) return [];
-    return report.analysis.plan.filter((w) => !w.completed && w.date >= todayIso);
+    return report.analysis.plan.filter((w) => !isWorkoutCompleted(w) && w.date >= todayIso);
   }, [report, todayIso]);
 
   const visibleMemories = useMemo(() => {
@@ -1280,7 +1282,9 @@ export function CoachChatView({
                   {report.analysis.plan.map((workout) => {
                     const style = WORKOUT_STYLES[workout.workoutType] ?? WORKOUT_STYLES.easy;
                     const isPast = workout.date < todayIso;
-                    const isLocked = Boolean(workout.completed || isPast);
+                    const isCompletable = isCompletableWorkout(workout);
+                    const isCompleted = isWorkoutCompleted(workout);
+                    const isLocked = Boolean(isCompleted || isPast);
                     const isAdjusted = recentlyAdjustedDates.has(workout.date);
                     const isOpen = expandedWorkoutId === workout.id;
                     const hasAddon = hasSeparateStrengthAddon(workout);
@@ -1295,37 +1299,46 @@ export function CoachChatView({
                         }`}
                       >
                         <div className="flex items-center gap-2">
-                          <button
-                            type="button"
-                            onClick={() =>
-                              workout.workoutType === 'strength'
-                                ? onToggleStrength(
-                                    report.id,
-                                    workout.id,
-                                    !isStrengthTrainingCompleted(workout)
-                                  )
-                                : onToggleWorkout(report.id, workout.id, !workout.completed)
-                            }
-                            aria-label={
-                              workout.workoutType === 'strength'
-                                ? `Mark ${workout.title} strength complete`
-                                : `Mark ${workout.title} complete`
-                            }
-                            aria-pressed={workout.completed}
-                            className={`flex h-5.5 w-5.5 shrink-0 items-center justify-center rounded-md border ${
-                              workout.completed
-                                ? 'border-emerald-500 bg-emerald-500 text-white'
-                                : workout.workoutType === 'strength'
-                                  ? 'border-violet-400 bg-violet-50 text-violet-700 dark:border-violet-500/50 dark:bg-violet-500/15 dark:text-violet-300'
-                                  : 'border-stone-400 bg-slop-ground text-transparent dark:border-stone-500'
-                            }`}
-                          >
-                            {workout.workoutType === 'strength' && !workout.completed ? (
-                              <Dumbbell aria-hidden="true" className="h-3 w-3" />
-                            ) : (
-                              <Check aria-hidden="true" className="h-3 w-3 stroke-[3]" />
-                            )}
-                          </button>
+                          {isCompletable ? (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                workout.workoutType === 'strength'
+                                  ? onToggleStrength(
+                                      report.id,
+                                      workout.id,
+                                      !isStrengthTrainingCompleted(workout)
+                                    )
+                                  : onToggleWorkout(report.id, workout.id, !workout.completed)
+                              }
+                              aria-label={
+                                workout.workoutType === 'strength'
+                                  ? `Mark ${workout.title} strength complete`
+                                  : `Mark ${workout.title} complete`
+                              }
+                              aria-pressed={workout.completed}
+                              className={`flex h-5.5 w-5.5 shrink-0 items-center justify-center rounded-md border ${
+                                workout.completed
+                                  ? 'border-emerald-500 bg-emerald-500 text-white'
+                                  : workout.workoutType === 'strength'
+                                    ? 'border-violet-400 bg-violet-50 text-violet-700 dark:border-violet-500/50 dark:bg-violet-500/15 dark:text-violet-300'
+                                    : 'border-stone-400 bg-slop-ground text-transparent dark:border-stone-500'
+                              }`}
+                            >
+                              {workout.workoutType === 'strength' && !workout.completed ? (
+                                <Dumbbell aria-hidden="true" className="h-3 w-3" />
+                              ) : (
+                                <Check aria-hidden="true" className="h-3 w-3 stroke-[3]" />
+                              )}
+                            </button>
+                          ) : (
+                            <span
+                              aria-hidden="true"
+                              className="flex h-5.5 w-5.5 shrink-0 items-center justify-center text-stone-300 dark:text-stone-600"
+                            >
+                              —
+                            </span>
+                          )}
 
                           <button
                             type="button"

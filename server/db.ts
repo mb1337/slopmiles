@@ -38,6 +38,7 @@ import { applyRunCorrections, stripRunCorrection } from '../shared/runCorrection
 import { applyRunNotes, stripRunNotes } from '../shared/runNotes.js';
 import {
   getRunLocalDateIso,
+  isCompletableWorkout,
   normalizeStrengthAddon,
   normalizeWorkoutDetails,
   type LegacyWorkoutSections,
@@ -849,11 +850,17 @@ interface ReportRow {
 
 function normalizeStoredWorkout(workout: PlannedWorkout & LegacyWorkoutSections): PlannedWorkout {
   const { warmup: _w, mainSet: _m, cooldown: _c, ...rest } = workout;
-  return {
+  const normalized: PlannedWorkout = {
     ...rest,
     details: normalizeWorkoutDetails(workout),
     strengthAddon: normalizeStrengthAddon(workout.strengthAddon),
   };
+  if (!isCompletableWorkout(normalized)) {
+    normalized.completed = false;
+    delete normalized.completionSource;
+    delete normalized.matchedRun;
+  }
+  return normalized;
 }
 
 function normalizeStoredWorkoutPatch(
@@ -989,17 +996,23 @@ export function updateWorkoutCompletion(
     let next = { ...item };
 
     if (patch.completed !== undefined) {
-      next.completed = patch.completed;
-      if (patch.completed) {
-        next.completionSource = next.matchedRun ? (next.completionSource ?? 'manual') : 'manual';
-      } else {
-        if (next.matchedRun) {
-          const dismissed = new Set(next.dismissedMatchedRunIds ?? []);
-          dismissed.add(next.matchedRun.runId);
-          next.dismissedMatchedRunIds = Array.from(dismissed);
-        }
+      if (!isCompletableWorkout(next)) {
+        next.completed = false;
         delete next.matchedRun;
         delete next.completionSource;
+      } else {
+        next.completed = patch.completed;
+        if (patch.completed) {
+          next.completionSource = next.matchedRun ? (next.completionSource ?? 'manual') : 'manual';
+        } else {
+          if (next.matchedRun) {
+            const dismissed = new Set(next.dismissedMatchedRunIds ?? []);
+            dismissed.add(next.matchedRun.runId);
+            next.dismissedMatchedRunIds = Array.from(dismissed);
+          }
+          delete next.matchedRun;
+          delete next.completionSource;
+        }
       }
     }
 

@@ -50,7 +50,9 @@ import {
   getRunLocalDateIso,
   getRunLocalTimestamp,
   hasSeparateStrengthAddon,
+  isCompletableWorkout,
   isRunWorkoutType,
+  isWorkoutCompleted,
   normalizeStrengthAddon,
 } from '../../shared/workoutUtils.js';
 
@@ -445,7 +447,7 @@ function buildContextReports(reports: WeeklyReportRecord[], timezone?: string) {
       title: w.title,
       workoutType: w.workoutType,
       targetDurationMinutes: w.targetDurationMinutes,
-      completed: Boolean(w.completed),
+      ...(isCompletableWorkout(w) ? { completed: Boolean(w.completed) } : {}),
       ...(hasSeparateStrengthAddon(w) ? { strengthCompleted: Boolean(w.strengthCompleted) } : {}),
       ...(w.matchedRun ? { matchedRunId: w.matchedRun.runId } : {}),
     })),
@@ -1536,7 +1538,7 @@ export function createChatWorkspace(params: {
     );
 
     const scheduleEntries: WorkspaceScheduleEntry[] = params.activeReport.analysis.plan.map((w) => {
-      const isEditable = !w.completed && w.date >= params.todayIso;
+      const isEditable = !isWorkoutCompleted(w) && w.date >= params.todayIso;
       if (isEditable) {
         const serializedMd = serializeWorkoutMarkdown({
           details: w.details,
@@ -1571,7 +1573,7 @@ export function createChatWorkspace(params: {
         date: w.date,
         dayOfWeek: w.dayOfWeek,
         readOnly: true,
-        status: w.completed ? 'completed' : 'past',
+        status: isWorkoutCompleted(w) ? 'completed' : 'past',
         ...(hasSeparateStrengthAddon(w) ? { strengthCompleted: Boolean(w.strengthCompleted) } : {}),
         ...(w.matchedRun ? { matchedRunId: w.matchedRun.runId } : {}),
         title: w.title,
@@ -2466,28 +2468,32 @@ export function createWeeklyReviewWorkspace(params: {
             targetDurationMinutes: w.targetDurationMinutes,
             targetDistanceKm: w.targetDistanceKm,
             targetPaceDescription: w.targetPaceDescription,
-            completed: Boolean(w.completed),
-            completionSource: w.completionSource ?? null,
-            matchedRun: w.matchedRun
+            ...(isCompletableWorkout(w)
               ? {
-                  runId: w.matchedRun.runId,
-                  name: w.matchedRun.name,
-                  ...(matchedCtx?.startTimeLocal
-                    ? { startTimeLocal: matchedCtx.startTimeLocal }
-                    : {}),
-                  distanceDisplay: formatDistanceForUnits(
-                    w.matchedRun.distanceMeters,
-                    params.athlete.units
-                  ),
-                  paceDisplay: formatPaceForUnits(
-                    w.matchedRun.averageSpeedMps,
-                    params.athlete.units
-                  ),
-                  distanceKm: Math.round((w.matchedRun.distanceMeters / 1000) * 100) / 100,
-                  movingMinutes: Math.round(w.matchedRun.movingTimeSeconds / 60),
-                  averageHeartrate: w.matchedRun.averageHeartrate ?? null,
+                  completed: Boolean(w.completed),
+                  completionSource: w.completionSource ?? null,
+                  matchedRun: w.matchedRun
+                    ? {
+                        runId: w.matchedRun.runId,
+                        name: w.matchedRun.name,
+                        ...(matchedCtx?.startTimeLocal
+                          ? { startTimeLocal: matchedCtx.startTimeLocal }
+                          : {}),
+                        distanceDisplay: formatDistanceForUnits(
+                          w.matchedRun.distanceMeters,
+                          params.athlete.units
+                        ),
+                        paceDisplay: formatPaceForUnits(
+                          w.matchedRun.averageSpeedMps,
+                          params.athlete.units
+                        ),
+                        distanceKm: Math.round((w.matchedRun.distanceMeters / 1000) * 100) / 100,
+                        movingMinutes: Math.round(w.matchedRun.movingTimeSeconds / 60),
+                        averageHeartrate: w.matchedRun.averageHeartrate ?? null,
+                      }
+                    : null,
                 }
-              : null,
+              : {}),
             ...(hasSeparateStrengthAddon(w)
               ? { strengthCompleted: Boolean(w.strengthCompleted) }
               : {}),
@@ -2552,12 +2558,12 @@ export function createWeeklyReviewWorkspace(params: {
   const scheduleTemplate: WorkspaceScheduleEntry[] = planDates.map((d) => {
     const existing = existingPlanByDate.get(d.date);
     if (existing) {
-      const isLocked = Boolean(existing.completed) || existing.date < params.todayIso;
+      const isLocked = isWorkoutCompleted(existing) || existing.date < params.todayIso;
       if (isLocked) lockedDates.add(d.date);
       return {
         date: d.date,
         dayOfWeek: d.dayOfWeek,
-        ...(isLocked ? { readOnly: true, status: existing.completed ? 'completed' : 'past' } : {}),
+        ...(isLocked ? { readOnly: true, status: isWorkoutCompleted(existing) ? 'completed' : 'past' } : {}),
         title: existing.title,
         workoutType: existing.workoutType,
         targetDurationMinutes: existing.targetDurationMinutes,
@@ -2871,8 +2877,9 @@ ${
 
       const normalizedStrengthAddon = normalizeStrengthAddon(mdSections.strengthAddon) ?? '';
       const preserveRunMatch = isRunWorkoutType(workoutType);
-      const resetSyncedCompletion =
-        !preserveRunMatch && existingWorkout?.completionSource === 'synced_run';
+      const isCompletable = isCompletableWorkout({ workoutType });
+      const resetCompletion =
+        !isCompletable || (!preserveRunMatch && existingWorkout?.completionSource === 'synced_run');
 
       return {
         id: existingWorkout?.id ?? crypto.randomUUID(),
@@ -2887,8 +2894,8 @@ ${
         details: mdSections.details,
         strengthAddon: normalizedStrengthAddon,
         rationale: (entry.rationale ?? '').trim(),
-        completed: resetSyncedCompletion ? false : (existingWorkout?.completed ?? false),
-        ...(!resetSyncedCompletion &&
+        completed: resetCompletion ? false : (existingWorkout?.completed ?? false),
+        ...(!resetCompletion &&
         existingWorkout?.completionSource &&
         (preserveRunMatch || existingWorkout.completionSource === 'manual')
           ? { completionSource: existingWorkout.completionSource }

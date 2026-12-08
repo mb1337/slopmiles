@@ -14,6 +14,7 @@ import type { PlannedWorkout, StravaRun, UnitPreference } from '../../shared/typ
 import type { TrainingDay } from '../../shared/trainingWeeks';
 import {
   hasSeparateStrengthAddon,
+  isCompletableWorkout,
   isRunWorkoutType,
   isStrengthTrainingCompleted,
   isWorkoutFullyComplete,
@@ -491,7 +492,7 @@ export function DayDetailContent({
               )}
             </div>
 
-            {reportId && (
+            {reportId && isCompletableWorkout(workout) && (
               <button
                 type="button"
                 disabled={isFutureIncomplete}
