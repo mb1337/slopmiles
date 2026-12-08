@@ -146,6 +146,33 @@ describe('deleteAllUserData', () => {
       avgHeartrate: 148,
       markdown: '# Initial Assessment',
     });
+    db.saveRoadmap({
+      id: 'roadmap-1',
+      createdAt: '2026-11-29T19:00:00Z',
+      dataSource: 'strava_api',
+      generatorMode: 'antigravity_cli',
+      modelUsed: 'gemini-4-neon-high',
+      title: 'Spring Half Build',
+      summary: '12-week aerobic progression.',
+      startDate: '2026-11-30',
+      endDate: '2027-02-21',
+      sourceAssessmentId: 'assess-1',
+      phases: [
+        {
+          id: 'phase-1',
+          name: 'Base',
+          phaseType: 'base',
+          startDate: '2026-11-30',
+          endDate: '2027-02-21',
+          weeksCount: 12,
+          targetWeeklyMinutesMin: 220,
+          targetWeeklyMinutesMax: 260,
+          focus: 'Consistent easy mileage.',
+          keyWorkouts: ['Easy runs + strides'],
+          details: 'Keep easy days conversational.',
+        },
+      ],
+    });
     db.saveScheduledAssessment(
       {
         scheduledDate: '2026-12-20',
@@ -220,6 +247,7 @@ describe('deleteAllUserData', () => {
       runNotes: 1,
       weeklyReports: 1,
       assessments: 1,
+      roadmaps: 1,
       coachMemories: 1,
       chatSessions: 1,
       chatMessages: 2,
@@ -235,6 +263,7 @@ describe('deleteAllUserData', () => {
     assert.equal(db.listRunNotes().length, 0);
     assert.equal(db.listWeeklyReports(100).length, 0);
     assert.equal(db.listAssessments(100).length, 0);
+    assert.equal(db.listRoadmaps(100).length, 0);
     assert.equal(db.getScheduledAssessment('strava_api'), null);
     assert.equal(db.getScheduledAssessment('demo'), null);
     assert.equal(db.listCoachMemories().length, 0);

@@ -5,8 +5,12 @@ import type {
   AthleteProfile,
   CoachMemory,
   GeneratorMode,
+  MacrocycleRoadmap,
   PlannedWorkout,
+  ProposedRoadmapDraft,
   RaceEvent,
+  RoadmapMilestone,
+  RoadmapPhase,
   RunCorrection,
   RunNote,
   ScheduleConfig,
@@ -16,7 +20,7 @@ import type {
   WeeklyReviewAnalysis,
   WorkoutType,
 } from '../../shared/types.js';
-import { getDayOfWeekName, getFirstPlanDates } from '../../shared/trainingWeeks.js';
+import { addDaysIso, diffDaysIso, getDayOfWeekName, getFirstPlanDates } from '../../shared/trainingWeeks.js';
 import { formatTimestampLocalDateTime } from '../../shared/workoutUtils.js';
 import { getScheduleConfig } from '../db.js';
 import { checkWorkspaceCoachAvailability, runWorkspaceCoachPrompt } from './aiProvider.js';
@@ -148,6 +152,7 @@ function buildWeeklyReviewPrompt(params: {
   hasPlannedPreviousWeek: boolean;
   lookbackDays: number;
   isInitialReview: boolean;
+  activeRoadmap?: MacrocycleRoadmap | null;
   scheduledAssessment?: ScheduledAssessment | null;
   reviewDayName: string;
   amendment?: ReviewAmendmentContext;
@@ -166,6 +171,7 @@ function buildWeeklyReviewPrompt(params: {
     hasPlannedPreviousWeek,
     lookbackDays,
     isInitialReview,
+    activeRoadmap,
     scheduledAssessment,
     reviewDayName,
     amendment,
@@ -225,14 +231,18 @@ Read \`INSTRUCTIONS.md\` first.
 1. Read \`INSTRUCTIONS.md\` and \`profile.json\` (follow \`coachingPhilosophy\` for tone and training design), plus \`races.json\` and \`notes.json\` if non-empty.
 2. Inspect the multi-week history with \`node tools/runs.mjs --summary\` and \`node tools/runs.mjs --window --splits --limit 40\`.
 3. Write the thorough Initial Assessment to \`output/assessment.md\` (pure Markdown).
-4. Fill \`output/schedule.json\` (${planDaysCount} entries) and all ${planDaysCount} Markdown files in \`output/workouts/<date>.md\`.
-5. Schedule the next multi-week assessment in \`output/next_assessment.json\` (weekly reviews run on ${reviewDayName}; pick a concrete date strictly after ${todayIso}).
-6. Run \`node tools/validate.mjs\` and fix any errors before finishing.`;
+4. Schedule the next multi-week assessment in \`output/next_assessment.json\` (weekly reviews run on ${reviewDayName}; pick a concrete date strictly after ${todayIso}).
+5. Design the upcoming macrocycle roadmap in \`output/roadmap.json\` spanning \`${planDates[0].date}\` through your chosen \`scheduledDate\`.
+6. Fill \`output/schedule.json\` (${planDaysCount} entries, aligned with Phase 1 of \`output/roadmap.json\`) and all ${planDaysCount} Markdown files in \`output/workouts/<date>.md\`.
+7. Run \`node tools/validate.mjs\` and fix any errors before finishing.`;
   }
 
   const nextAssessmentLine = scheduledAssessment
     ? `- Next scheduled assessment: ${scheduledAssessment.scheduledDate} (${Math.max(1, Math.round(scheduledAssessment.lookbackDays / 7))}w — "${scheduledAssessment.reason}")`
     : '- Next scheduled assessment: none set yet (set one in `output/next_assessment.json`)';
+  const activeRoadmapLine = activeRoadmap
+    ? `- Active macrocycle roadmap (\`roadmap.json\`): "${activeRoadmap.title}" (${activeRoadmap.startDate} – ${activeRoadmap.endDate})`
+    : '';
 
   return `You are a running coach ${
     hasPlannedPreviousWeek
@@ -243,13 +253,13 @@ Read \`INSTRUCTIONS.md\` first.
 ## Workspace Overview
 Read \`INSTRUCTIONS.md\` first.
 - Window totals: ${runs.length} runs | ${totalMinutes}m | ${formatDist(totalMeters, units)} | ${formatElev(totalElev, units)}
-${nextAssessmentLine}
-- Input files: \`profile.json\`, \`races.json\` (${upcomingRacesCount} upcoming), \`notes.json\` (${memoriesCount} notes)${hasPlannedPreviousWeek ? ', `previous_plan.json`' : ''}
+${nextAssessmentLine}${activeRoadmapLine ? `\n${activeRoadmapLine}` : ''}
+- Input files: \`profile.json\`, \`races.json\` (${upcomingRacesCount} upcoming), \`notes.json\` (${memoriesCount} notes)${activeRoadmap ? ', `roadmap.json`' : ''}${hasPlannedPreviousWeek ? ', `previous_plan.json`' : ''}
 - Lookup tools: \`node tools/runs.mjs --window --splits\`, \`node tools/runs.mjs --summary\`${previousReportsCount > 0 ? `, \`node tools/reports.mjs --limit 4 --full\` (${previousReportsCount} prior reports)` : ''}${previousAssessmentsCount > 0 ? `, \`node tools/assessments.mjs --limit 2 --full\` (${previousAssessmentsCount} assessments)` : ''}
 
 ## Task
-1. Read \`INSTRUCTIONS.md\`, \`profile.json\`${hasPlannedPreviousWeek ? ', and `previous_plan.json`' : ''} (plus \`races.json\` and \`notes.json\` if non-empty).
-2. Inspect the runs with \`node tools/runs.mjs --window --splits\`${previousAssessmentsCount > 0 ? ' and check the active roadmap via `node tools/assessments.mjs --limit 1 --full` if helpful' : ''}.
+1. Read \`INSTRUCTIONS.md\`, \`profile.json\`${activeRoadmap ? ', `roadmap.json`' : ''}${hasPlannedPreviousWeek ? ', and `previous_plan.json`' : ''} (plus \`races.json\` and \`notes.json\` if non-empty).
+2. Inspect the runs with \`node tools/runs.mjs --window --splits\`.
 3. ${hasPlannedPreviousWeek ? `Write a **brief** (~100–180 words) plan-vs-actual review to \`output/review.md\`, then fill \`output/schedule.json\` and all ${planDaysCount} files in \`output/workouts/<date>.md\`.` : `Fill \`output/schedule.json\` and all ${planDaysCount} files in \`output/workouts/<date>.md\`.`}
 4. Review \`output/next_assessment.json\` — leave it unchanged if the scheduled assessment date still fits, or update it if you want to reschedule/adjust the next assessment (set \`scheduledDate\` to \`${todayIso}\` if an assessment should run right after this review).
 5. Run \`node tools/validate.mjs\` and fix any errors before finishing.`;
@@ -567,9 +577,253 @@ function buildDeterministicPreviewAnalysis(
   };
 }
 
+export function buildDeterministicRoadmapDraft(params: {
+  runs: StravaRun[];
+  athlete: AthleteProfile;
+  races: RaceEvent[];
+  startDate: string;
+  endDate: string;
+  lookbackDays: number;
+}): ProposedRoadmapDraft {
+  const { runs, athlete, races, startDate, endDate, lookbackDays } = params;
+  const totalMin = Math.round(runs.reduce((acc, r) => acc + r.movingTimeSeconds, 0) / 60);
+  const weeklyBaselineMin = Math.max(
+    150,
+    Math.round((totalMin / Math.max(1, lookbackDays / 7)) / 5) * 5
+  );
+  const totalDays = Math.max(14, diffDaysIso(endDate, startDate) + 1);
+  const totalWeeks = Math.max(2, Math.round(totalDays / 7));
+
+  const targetRace = races
+    .filter((r) => r.date >= startDate && r.date <= endDate)
+    .sort((a, b) => b.date.localeCompare(a.date))[0];
+
+  const baseMin = Math.round((weeklyBaselineMin * 0.95) / 5) * 5;
+  const baseMax = Math.round((weeklyBaselineMin * 1.1) / 5) * 5;
+  const buildMin = Math.round((weeklyBaselineMin * 1.05) / 5) * 5;
+  const buildMax = Math.round((weeklyBaselineMin * 1.2) / 5) * 5;
+  const peakMin = Math.round((weeklyBaselineMin * 1.15) / 5) * 5;
+  const peakMax = Math.round((weeklyBaselineMin * 1.25) / 5) * 5;
+  const taperMin = Math.round((weeklyBaselineMin * 0.7) / 5) * 5;
+  const taperMax = Math.round((weeklyBaselineMin * 0.9) / 5) * 5;
+
+  const phases: RoadmapPhase[] = [];
+  if (targetRace && totalWeeks >= 6) {
+    const taperWeeks = Math.max(1, Math.min(2, Math.round(totalWeeks * 0.17)));
+    const peakWeeks = Math.max(1, Math.min(3, Math.round(totalWeeks * 0.22)));
+    const baseWeeks = Math.max(2, Math.round((totalWeeks - taperWeeks - peakWeeks) * 0.5));
+    const buildWeeks = Math.max(1, totalWeeks - baseWeeks - peakWeeks - taperWeeks);
+
+    const p1Start = startDate;
+    const p1End = addDaysIso(p1Start, baseWeeks * 7 - 1);
+    const p2Start = addDaysIso(p1End, 1);
+    const p2End = addDaysIso(p2Start, buildWeeks * 7 - 1);
+    const p3Start = addDaysIso(p2End, 1);
+    const p3End = addDaysIso(p3Start, peakWeeks * 7 - 1);
+    const p4Start = addDaysIso(p3End, 1);
+    const p4End = endDate >= p4Start ? endDate : p3End;
+
+    phases.push(
+      {
+        id: 'phase-1',
+        name: 'Aerobic Base & Durability',
+        phaseType: 'base',
+        startDate: p1Start,
+        endDate: p1End,
+        weeksCount: baseWeeks,
+        targetWeeklyMinutesMin: baseMin,
+        targetWeeklyMinutesMax: baseMax,
+        focus: 'Establish steady easy volume, neuromuscular strides, and tissue resilience.',
+        keyWorkouts: [
+          'Conversational Zone 2 aerobic runs',
+          'Weekly strides (4–6 x 20s) for relaxed turnover',
+          'Steady aerobic long run building gradually',
+        ],
+        details:
+          'Keep easy days genuinely easy and build consistency before layering race-specific intensity.',
+      },
+      {
+        id: 'phase-2',
+        name: 'Threshold & Aerobic Strength',
+        phaseType: 'build',
+        startDate: p2Start,
+        endDate: p2End,
+        weeksCount: buildWeeks,
+        targetWeeklyMinutesMin: buildMin,
+        targetWeeklyMinutesMax: buildMax,
+        focus: `Raise lactate threshold and sustained aerobic strength toward ${targetRace.distance}.`,
+        keyWorkouts: [
+          'Cruise threshold intervals (e.g. 3 x 10 min)',
+          'Moderate progression long run',
+          'Scheduled cutback week every 3–4 weeks',
+        ],
+        details:
+          'Introduce controlled threshold volume while keeping 80% of total weekly time easy.',
+      },
+      {
+        id: 'phase-3',
+        name: 'Race-Specific Peak',
+        phaseType: 'peak',
+        startDate: p3Start,
+        endDate: p3End,
+        weeksCount: peakWeeks,
+        targetWeeklyMinutesMin: peakMin,
+        targetWeeklyMinutesMax: peakMax,
+        focus: `Rehearse ${targetRace.name} goal pacing, fueling, and peak long-run endurance.`,
+        keyWorkouts: [
+          `Goal-pace ${targetRace.distance} segments inside long runs`,
+          'Threshold maintenance sessions with controlled recovery',
+        ],
+        details:
+          'Hit peak training stimulus while protecting sleep, nutrition, and recovery between key days.',
+      },
+      {
+        id: 'phase-4',
+        name: 'Taper & Race Execution',
+        phaseType: 'taper',
+        startDate: p4Start,
+        endDate: p4End,
+        weeksCount: Math.max(1, Math.round((diffDaysIso(p4End, p4Start) + 1) / 7)),
+        targetWeeklyMinutesMin: taperMin,
+        targetWeeklyMinutesMax: taperMax,
+        focus: `Shed fatigue while staying sharp for ${targetRace.name} on ${targetRace.date}.`,
+        keyWorkouts: [
+          'Short race-pace sharpeners to maintain leg pop',
+          'Easy shakeouts with reduced total volume',
+        ],
+        details:
+          'Reduce total weekly minutes 25–40% while maintaining light touchpoints at goal pace.',
+      }
+    );
+  } else {
+    const baseWeeks = Math.max(1, Math.round(totalWeeks * 0.45));
+    const buildWeeks = Math.max(1, Math.round(totalWeeks * 0.4));
+    const consolWeeks = Math.max(1, totalWeeks - baseWeeks - buildWeeks);
+
+    const p1Start = startDate;
+    const p1End = addDaysIso(p1Start, baseWeeks * 7 - 1);
+    const p2Start = addDaysIso(p1End, 1);
+    const p2End =
+      p2Start <= endDate ? addDaysIso(p2Start, buildWeeks * 7 - 1) : endDate;
+    const clampedP2End = p2End <= endDate ? p2End : endDate;
+    const p3Start = addDaysIso(clampedP2End, 1);
+
+    phases.push({
+      id: 'phase-1',
+      name: 'Aerobic Base & Consistency',
+      phaseType: 'base',
+      startDate: p1Start,
+      endDate: p1End <= endDate ? p1End : endDate,
+      weeksCount: baseWeeks,
+      targetWeeklyMinutesMin: baseMin,
+      targetWeeklyMinutesMax: baseMax,
+      focus: 'Stabilize weekly frequency and keep easy days strictly aerobic.',
+      keyWorkouts: [
+        'Conversational Zone 2 aerobic runs',
+        'Short post-run strides for relaxed form',
+        'Steady aerobic long run',
+      ],
+      details: 'Focus on repeatable volume and durable soft-tissue adaptation.',
+    });
+
+    if (p2Start <= endDate) {
+      phases.push({
+        id: 'phase-2',
+        name: 'Threshold & Endurance Build',
+        phaseType: 'build',
+        startDate: p2Start,
+        endDate: clampedP2End,
+        weeksCount: buildWeeks,
+        targetWeeklyMinutesMin: buildMin,
+        targetWeeklyMinutesMax: buildMax,
+        focus: 'Layer controlled threshold work and gradually extend the weekly long run.',
+        keyWorkouts: [
+          'Controlled tempo / cruise intervals',
+          'Endurance long run with strong aerobic finish',
+        ],
+        details: 'Progress weekly minutes conservatively with a planned cutback every 3–4 weeks.',
+      });
+    }
+
+    if (p3Start <= endDate) {
+      phases.push({
+        id: 'phase-3',
+        name: 'Consolidation & Assessment Prep',
+        phaseType: 'recovery',
+        startDate: p3Start,
+        endDate,
+        weeksCount: consolWeeks,
+        targetWeeklyMinutesMin: Math.round((weeklyBaselineMin * 0.9) / 5) * 5,
+        targetWeeklyMinutesMax: Math.round((weeklyBaselineMin * 1.05) / 5) * 5,
+        focus: 'Absorb fitness gains and enter the end-of-block assessment fresh.',
+        keyWorkouts: [
+          'Aerobic maintenance runs',
+          'Optional light benchmark effort to gauge progress',
+        ],
+        details: 'Consolidate gains and gather clean pacing/HR data before the next macrocycle.',
+      });
+    }
+  }
+
+  const milestones: RoadmapMilestone[] = [];
+  if (totalWeeks >= 6) {
+    milestones.push({
+      date: addDaysIso(startDate, Math.min(27, Math.floor(totalDays / 3))),
+      title: 'First Cutback Week',
+      kind: 'cutback',
+      notes: 'Trim weekly volume ~15–20% to absorb early block load.',
+    });
+  }
+  if (targetRace) {
+    milestones.push({
+      date: targetRace.date,
+      title: targetRace.name,
+      kind: 'race',
+      notes: `${targetRace.distance}${targetRace.goalTime ? ` · Goal ${targetRace.goalTime}` : ''}`,
+    });
+  }
+  milestones.push({
+    date: endDate,
+    title: 'Macrocycle Assessment',
+    kind: 'checkpoint',
+    notes: 'Multi-week deep dive reviewing this roadmap and planning the next block.',
+  });
+  milestones.sort((a, b) => a.date.localeCompare(b.date));
+
+  const guardrails = [
+    'Keep easy days genuinely conversational so quality sessions stay sharp.',
+    'Schedule a 15–20% volume cutback every 3–4 weeks to protect durability.',
+    athlete.injuriesOrConstraints?.trim()
+      ? `Protect active constraint: ${athlete.injuriesOrConstraints.trim()}`
+      : 'Prioritize sleep, fueling, and consistency over single hero workouts.',
+  ];
+
+  return {
+    title: targetRace
+      ? `${targetRace.name} ${totalWeeks}-Week Build`
+      : `${totalWeeks}-Week Aerobic Progression Block`,
+    summary: targetRace
+      ? `A ${totalWeeks}-week structured build targeting **${targetRace.name}** (${targetRace.distance} on ${targetRace.date}), progressing from aerobic base into race-specific work and a sharp taper.`
+      : `A ${totalWeeks}-week aerobic development macrocycle building durable weekly time-on-feet and threshold efficiency before your next multi-week assessment.`,
+    startDate,
+    endDate,
+    ...(targetRace
+      ? {
+          goalRaceId: targetRace.id,
+          goalRaceName: targetRace.name,
+          goalRaceDate: targetRace.date,
+        }
+      : {}),
+    phases,
+    milestones,
+    guardrails,
+  };
+}
+
 export interface GenerateReviewResult {
   analysis: WeeklyReviewAnalysis;
   assessmentMarkdown?: string;
+  roadmapDraft?: ProposedRoadmapDraft;
   nextAssessment?: CoachScheduledAssessmentInput;
   scheduledAssessmentUpdate?: CoachScheduledAssessmentInput;
   generatorMode: GeneratorMode;
@@ -587,6 +841,8 @@ export async function generateWeeklyCoachingReview(
     lookbackDays?: number;
     isInitialReview?: boolean;
     assessments?: AssessmentRecord[];
+    activeRoadmap?: MacrocycleRoadmap | null;
+    roadmaps?: MacrocycleRoadmap[];
     scheduledAssessment?: ScheduledAssessment | null;
     previousPlanWorkouts?: PlannedWorkout[];
     hasPlannedPreviousWeek?: boolean;
@@ -652,8 +908,25 @@ export async function generateWeeklyCoachingReview(
         options?.windowEndDate,
         amendment
       );
+      const previewRoadmapStart = planDates[0]?.date ?? addDaysIso(todayIso, 1);
+      const previewRoadmapEnd = addDaysIso(
+        previewRoadmapStart,
+        (schedule.assessmentLookbackDays ?? 84) - 1
+      );
+      const roadmapDraft =
+        isInitialReview && !amendment
+          ? buildDeterministicRoadmapDraft({
+              runs,
+              athlete,
+              races,
+              startDate: previewRoadmapStart,
+              endDate: previewRoadmapEnd,
+              lookbackDays,
+            })
+          : undefined;
       return {
         ...preview,
+        ...(roadmapDraft ? { roadmapDraft } : {}),
         generatorMode: 'demo_fallback',
         modelUsed: availability.previewModelLabel,
       };
@@ -671,6 +944,8 @@ export async function generateWeeklyCoachingReview(
     runs,
     previousReports,
     assessments,
+    activeRoadmap: options?.activeRoadmap,
+    roadmaps: options?.roadmaps,
     scheduledAssessment: options?.scheduledAssessment,
     defaultAssessmentLookbackDays: schedule.assessmentLookbackDays ?? 84,
     reviewDayName,
@@ -701,6 +976,7 @@ export async function generateWeeklyCoachingReview(
       hasPlannedPreviousWeek,
       lookbackDays,
       isInitialReview,
+      activeRoadmap: options?.activeRoadmap,
       scheduledAssessment: options?.scheduledAssessment,
       reviewDayName,
       amendment,
@@ -734,8 +1010,25 @@ export async function generateWeeklyCoachingReview(
           options?.windowEndDate,
           amendment
         );
+        const previewRoadmapStart = planDates[0]?.date ?? addDaysIso(todayIso, 1);
+        const previewRoadmapEnd = addDaysIso(
+          previewRoadmapStart,
+          (schedule.assessmentLookbackDays ?? 84) - 1
+        );
+        const roadmapDraft =
+          isInitialReview && !amendment
+            ? buildDeterministicRoadmapDraft({
+                runs,
+                athlete,
+                races,
+                startDate: previewRoadmapStart,
+                endDate: previewRoadmapEnd,
+                lookbackDays,
+              })
+            : undefined;
         return {
           ...preview,
+          ...(roadmapDraft ? { roadmapDraft } : {}),
           generatorMode: 'demo_fallback',
           modelUsed: outcome.previewModelLabel,
         };
@@ -747,6 +1040,7 @@ export async function generateWeeklyCoachingReview(
     return {
       analysis: result.analysis,
       ...(result.assessmentMarkdown ? { assessmentMarkdown: result.assessmentMarkdown } : {}),
+      ...(result.roadmapDraft ? { roadmapDraft: result.roadmapDraft } : {}),
       ...(result.nextAssessment ? { nextAssessment: result.nextAssessment } : {}),
       ...(result.scheduledAssessmentUpdate
         ? { scheduledAssessmentUpdate: result.scheduledAssessmentUpdate }
@@ -761,6 +1055,7 @@ export async function generateWeeklyCoachingReview(
 
 export interface GenerateAssessmentResult {
   markdown: string;
+  roadmapDraft?: ProposedRoadmapDraft;
   nextAssessment?: CoachScheduledAssessmentInput;
   generatorMode: GeneratorMode;
   modelUsed: string;
@@ -771,6 +1066,8 @@ export async function generateMultiWeekAssessment(params: {
   athlete: AthleteProfile;
   previousReports: WeeklyReportRecord[];
   previousAssessments: AssessmentRecord[];
+  previousRoadmap?: MacrocycleRoadmap | null;
+  previousRoadmaps?: MacrocycleRoadmap[];
   races: RaceEvent[];
   memories: CoachMemory[];
   runCorrections: RunCorrection[];
@@ -790,6 +1087,8 @@ export async function generateMultiWeekAssessment(params: {
     athlete,
     previousReports,
     previousAssessments,
+    previousRoadmap = null,
+    previousRoadmaps = [],
     races,
     memories,
     runCorrections,
@@ -805,6 +1104,11 @@ export async function generateMultiWeekAssessment(params: {
   } = params;
   const schedule = params.schedule ?? getScheduleConfig();
   const reviewDayName = getReviewDayName(schedule.dayOfWeek);
+  const defaultNextRoadmapStart = addDaysIso(todayIso, 1);
+  const defaultNextRoadmapEnd = addDaysIso(
+    defaultNextRoadmapStart,
+    (schedule.assessmentLookbackDays ?? 84) - 1
+  );
 
   const availability = checkWorkspaceCoachAvailability('weekly_review');
   if (!availability.available) {
@@ -819,6 +1123,14 @@ export async function generateMultiWeekAssessment(params: {
           triggerType,
           triggerReason,
           race,
+        }),
+        roadmapDraft: buildDeterministicRoadmapDraft({
+          runs,
+          athlete,
+          races,
+          startDate: defaultNextRoadmapStart,
+          endDate: defaultNextRoadmapEnd,
+          lookbackDays,
         }),
         generatorMode: 'demo_fallback',
         modelUsed: availability.previewModelLabel,
@@ -843,6 +1155,8 @@ export async function generateMultiWeekAssessment(params: {
     runs,
     previousReports,
     previousAssessments,
+    previousRoadmap,
+    previousRoadmaps,
     races,
     memories,
     runCorrections,
@@ -858,20 +1172,21 @@ export async function generateMultiWeekAssessment(params: {
     const avgWeeklyMinutes = Math.round(totalMinutes / Math.max(1, lookbackDays / 7));
     const todayLabel = `${todayIso} (${getDayOfWeekName(todayIso)}${schedule.timezone ? `, ${schedule.timezone}` : ''})`;
 
-    const prompt = `You are a running coach conducting a **scheduled multi-week training assessment**${race ? ` (${race.name} ${race.distance})` : ''} covering ${windowStartDate} through ${windowEndDate} (${lookbackDays} days / ${weeksLabel}). Today is ${todayLabel}.
+    const prompt = `You are a running coach conducting a **scheduled multi-week training assessment**${race ? ` (${race.name} ${race.distance})` : ''} covering ${windowStartDate} through ${windowEndDate} (${lookbackDays} days / ${weeksLabel}) and designing the **next macrocycle roadmap**. Today is ${todayLabel}.
 
 ## Workspace Overview
 Read \`INSTRUCTIONS.md\` first.
-- Window totals: ${runs.length} runs | ${totalMinutes}m (~${avgWeeklyMinutes}m/wk avg) | ${formatDist(totalMeters, units)} | ${formatElev(totalElev, units)}${triggerReason ? `\n- Focus: ${triggerReason}` : ''}
-- Input files: \`profile.json\`, \`races.json\` (${races.length} races), \`notes.json\` (${memories.length} notes)${race ? ', `context/race.json`' : ''}
-- Lookup tools: \`node tools/runs.mjs --summary\`, \`node tools/runs.mjs --window --splits --limit 60\`${previousReports.length > 0 ? `, \`node tools/reports.mjs --limit 12 --full\`` : ''}${previousAssessments.length > 0 ? `, \`node tools/assessments.mjs --limit 4 --full\`` : ''}
+- Window totals: ${runs.length} runs | ${totalMinutes}m (~${avgWeeklyMinutes}m/wk avg) | ${formatDist(totalMeters, units)} | ${formatElev(totalElev, units)}${triggerReason ? `\n- Focus: ${triggerReason}` : ''}${previousRoadmap ? `\n- Completed roadmap (\`previous_roadmap.json\`): "${previousRoadmap.title}" (${previousRoadmap.startDate} – ${previousRoadmap.endDate})` : ''}
+- Input files: \`profile.json\`, \`races.json\` (${races.length} races), \`notes.json\` (${memories.length} notes)${previousRoadmap ? ', `previous_roadmap.json`' : ''}${race ? ', `context/race.json`' : ''}
+- Lookup tools: \`node tools/runs.mjs --summary\`, \`node tools/runs.mjs --window --splits --limit 60\`${previousReports.length > 0 ? `, \`node tools/reports.mjs --limit 12 --full\`` : ''}${previousAssessments.length > 0 ? `, \`node tools/assessments.mjs --limit 4 --full\`` : ''}${previousRoadmaps.length > 0 ? `, \`node tools/roadmaps.mjs --limit 4 --full\`` : ''}
 
 ## Task
-1. Read \`INSTRUCTIONS.md\` and \`profile.json\` (plus \`races.json\`, \`notes.json\`${race ? ', and `context/race.json`' : ''}).
+1. Read \`INSTRUCTIONS.md\` and \`profile.json\` (plus \`races.json\`, \`notes.json\`${previousRoadmap ? ', `previous_roadmap.json`' : ''}${race ? ', and `context/race.json`' : ''}).
 2. Inspect the multi-week data with \`node tools/runs.mjs --summary\` and \`node tools/runs.mjs --window --splits --limit 60\`${previousReports.length > 0 ? ', plus `node tools/reports.mjs --limit 8`' : ''}.
-3. Write the complete Markdown assessment to \`output/assessment.md\`.
+3. Write the complete Markdown assessment to \`output/assessment.md\`${previousRoadmap ? ' (evaluating execution against `previous_roadmap.json`)' : ''}.
 4. Schedule the next multi-week assessment in \`output/next_assessment.json\` (weekly reviews run on ${reviewDayName}; pick a concrete date strictly after ${todayIso}).
-5. Run \`node tools/validate.mjs\` and fix any errors before finishing.`;
+5. Design the next macrocycle roadmap in \`output/roadmap.json\` spanning \`${defaultNextRoadmapStart}\` through your chosen \`scheduledDate\`.
+6. Run \`node tools/validate.mjs\` and fix any errors before finishing.`;
 
     const outcome = await runWorkspaceCoachPrompt({
       task: 'weekly_review',
@@ -893,6 +1208,14 @@ Read \`INSTRUCTIONS.md\` first.
             triggerReason,
             race,
           }),
+          roadmapDraft: buildDeterministicRoadmapDraft({
+            runs,
+            athlete,
+            races,
+            startDate: defaultNextRoadmapStart,
+            endDate: defaultNextRoadmapEnd,
+            lookbackDays,
+          }),
           generatorMode: 'demo_fallback',
           modelUsed: outcome.previewModelLabel,
         };
@@ -903,6 +1226,7 @@ Read \`INSTRUCTIONS.md\` first.
     const result = workspace.readResult();
     return {
       markdown: result.markdown,
+      ...(result.roadmapDraft ? { roadmapDraft: result.roadmapDraft } : {}),
       ...(result.nextAssessment ? { nextAssessment: result.nextAssessment } : {}),
       generatorMode: outcome.generatorMode,
       modelUsed: outcome.modelUsed,

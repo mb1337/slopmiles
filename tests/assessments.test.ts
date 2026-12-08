@@ -131,6 +131,7 @@ describe('assessment workspaces and scheduling', () => {
     try {
       assert.equal(fs.existsSync(path.join(ws.dir, 'output', 'assessment.md')), true);
       assert.equal(fs.existsSync(path.join(ws.dir, 'output', 'next_assessment.json')), true);
+      assert.equal(fs.existsSync(path.join(ws.dir, 'output', 'roadmap.json')), true);
       assert.equal(fs.existsSync(path.join(ws.dir, 'output', 'review.md')), false);
 
       const assessmentMd = '# Initial 12-Week Assessment\n\nSteady base across 12 weeks.';
@@ -142,6 +143,45 @@ describe('assessment workspaces and scheduling', () => {
           lookbackWeeks: 12,
           reason: 'Post-race debrief after Spring Half',
           raceId: 'race-spring',
+        }),
+        'utf8'
+      );
+      fs.writeFileSync(
+        path.join(ws.dir, 'output', 'roadmap.json'),
+        JSON.stringify({
+          title: 'Spring Half Marathon Build',
+          summary: '12-week progressive build toward Spring Half.',
+          startDate: '2026-12-03',
+          endDate: '2027-02-21',
+          goalRaceId: 'race-spring',
+          phases: [
+            {
+              id: 'phase-1',
+              name: 'Aerobic Base',
+              phaseType: 'base',
+              startDate: '2026-12-03',
+              endDate: '2027-01-10',
+              weeksCount: 6,
+              targetWeeklyMinutesMin: 210,
+              targetWeeklyMinutesMax: 250,
+              focus: 'Consistent easy volume.',
+              keyWorkouts: ['Easy runs + strides'],
+              details: 'Build durability first.',
+            },
+            {
+              id: 'phase-2',
+              name: 'Half Marathon Build & Taper',
+              phaseType: 'build',
+              startDate: '2027-01-11',
+              endDate: '2027-02-21',
+              weeksCount: 6,
+              targetWeeklyMinutesMin: 240,
+              targetWeeklyMinutesMax: 280,
+              focus: 'Threshold + race pace specificity.',
+              keyWorkouts: ['3x10 min threshold'],
+              details: 'Taper final 10 days.',
+            },
+          ],
         }),
         'utf8'
       );
@@ -178,6 +218,9 @@ describe('assessment workspaces and scheduling', () => {
 
       const result = ws.readResult();
       assert.equal(result.assessmentMarkdown, assessmentMd);
+      assert.equal(result.roadmapDraft?.title, 'Spring Half Marathon Build');
+      assert.equal(result.roadmapDraft?.goalRaceName, 'Spring Half');
+      assert.equal(result.roadmapDraft?.phases.length, 2);
       assert.equal(result.analysis.reviewMarkdown, '');
       assert.equal(result.analysis.plan.length, 4);
       assert.equal(result.analysis.nextWeekTargetMinutes, 195);
@@ -308,12 +351,39 @@ describe('assessment workspaces and scheduling', () => {
         }),
         'utf8'
       );
+      fs.writeFileSync(
+        path.join(ws.dir, 'output', 'roadmap.json'),
+        JSON.stringify({
+          title: 'Winter Base Macrocycle',
+          summary: '12-week aerobic foundation.',
+          startDate: '2026-12-07',
+          endDate: '2027-02-28',
+          goalRaceId: null,
+          phases: [
+            {
+              id: 'phase-1',
+              name: 'Aerobic Base',
+              phaseType: 'base',
+              startDate: '2026-12-07',
+              endDate: '2027-02-28',
+              weeksCount: 12,
+              targetWeeklyMinutesMin: 240,
+              targetWeeklyMinutesMax: 290,
+              focus: 'Steady aerobic mileage.',
+              keyWorkouts: ['Long run up to 105m'],
+              details: 'Keep 80%+ easy.',
+            },
+          ],
+        }),
+        'utf8'
+      );
       const out = execFileSync(process.execPath, [path.join(ws.dir, 'tools', 'validate.mjs')], {
         encoding: 'utf8',
       });
       assert.ok(out.includes('VALIDATION OK'));
       const res = ws.readResult();
       assert.equal(res.markdown, md);
+      assert.equal(res.roadmapDraft?.title, 'Winter Base Macrocycle');
       assert.equal(res.nextAssessment?.scheduledDate, '2027-02-28');
       assert.equal(res.nextAssessment?.lookbackDays, 84);
     } finally {

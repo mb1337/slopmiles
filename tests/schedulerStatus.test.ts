@@ -47,6 +47,42 @@ if (fs.existsSync(nextAssessPath) && configuredNextDate) {
     'utf8'
   );
 }
+const roadmapPath = path.join(outputDir, 'roadmap.json');
+if (fs.existsSync(roadmapPath)) {
+  const existingRm = JSON.parse(fs.readFileSync(roadmapPath, 'utf8'));
+  const startDate = existingRm.startDate || '2026-12-07';
+  const endDate = configuredNextDate || existingRm.endDate || '2027-02-28';
+  fs.writeFileSync(
+    roadmapPath,
+    JSON.stringify(
+      {
+        title: 'Mock Macrocycle Roadmap',
+        summary: 'Structured aerobic progression.',
+        startDate,
+        endDate,
+        goalRaceId: null,
+        phases: [
+          {
+            id: 'phase-1',
+            name: 'Aerobic Base',
+            phaseType: 'base',
+            startDate,
+            endDate,
+            weeksCount: 8,
+            targetWeeklyMinutesMin: 220,
+            targetWeeklyMinutesMax: 260,
+            focus: 'Consistent easy volume.',
+            keyWorkouts: ['Zone 2 aerobic runs'],
+            details: 'Build durability.',
+          },
+        ],
+      },
+      null,
+      2
+    ),
+    'utf8'
+  );
+}
 const schedulePath = path.join(outputDir, 'schedule.json');
 if (fs.existsSync(schedulePath)) {
   const existing = JSON.parse(fs.readFileSync(schedulePath, 'utf8'));
@@ -148,6 +184,11 @@ describe('scheduler active job status and scheduled assessments lifecycle', () =
     assert.equal(afterFirst.lastCompletedJob?.assessmentId, firstResult.assessment?.id);
     assert.equal(firstResult.scheduledAssessment?.scheduledDate, '2026-12-27');
     assert.equal(dbModule.getScheduledAssessment('demo')?.scheduledDate, '2026-12-27');
+    // Initial assessment has no roadmapId of its own, and creates the first upcoming roadmap
+    assert.equal(firstResult.assessment?.triggerType, 'initial');
+    assert.equal(firstResult.assessment?.roadmapId, undefined);
+    assert.ok(firstResult.roadmap);
+    assert.equal(firstResult.roadmap.sourceAssessmentId, firstResult.assessment?.id);
 
     // 2. Weekly review on 2026-12-13 -> coach reschedules next assessment earlier to 2026-12-20
     fs.writeFileSync(mockNextAssessmentDatePath, '2026-12-20', 'utf8');
@@ -191,6 +232,11 @@ describe('scheduler active job status and scheduled assessments lifecycle', () =
 
     assert.ok(thirdResult.assessment);
     assert.equal(thirdResult.report.assessmentId, thirdResult.assessment.id);
+    // Scheduled assessment evaluates the first roadmap and produces the next roadmap
+    assert.equal(thirdResult.assessment.roadmapId, firstResult.roadmap?.id);
+    assert.ok(thirdResult.roadmap);
+    assert.equal(thirdResult.roadmap.sourceAssessmentId, thirdResult.assessment.id);
+    assert.notEqual(thirdResult.roadmap.id, firstResult.roadmap?.id);
     assert.ok(thirdResult.scheduledAssessment);
     assert.ok(thirdResult.scheduledAssessment.scheduledDate > '2026-12-20');
     assert.equal(thirdResult.scheduledAssessment.source, 'assessment');

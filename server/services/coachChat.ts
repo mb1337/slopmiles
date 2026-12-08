@@ -11,6 +11,7 @@ import type {
   CoachMemoryCategory,
   GeneratorMode,
   LiveRunsSyncState,
+  MacrocycleRoadmap,
   PlannedWorkout,
   ProposedNoteRemoval,
   ProposedRaceAddition,
@@ -58,12 +59,15 @@ import {
   deleteRace,
   deleteRunCorrection,
   deleteRunNote,
+  getActiveRoadmap,
   getAthleteProfile,
   getCoachChatMessageById,
   getCoachChatSessionById,
   getCoachMemoryById,
+  getDataSource,
   getLiveRunsCache,
   getRaceById,
+  getRoadmapById,
   getRunCorrectionByRunId,
   getRunNoteById,
   getScheduleConfig,
@@ -74,12 +78,14 @@ import {
   listCoachChatSessions,
   listCoachMemories,
   listRaces,
+  listRoadmaps,
   listRunCorrections,
   listRunNotes,
   listSyncedRuns,
   listWeeklyReports,
   saveCoachMemory,
   saveRace,
+  saveRoadmap,
   saveRunCorrection,
   saveRunNote,
   saveScheduledAssessment,
@@ -92,6 +98,7 @@ import {
   type ChatWorkspaceChanges,
   createChatWorkspace,
   isValidIsoDate,
+  normalizeRoadmapDraft,
   VALID_MEMORY_CATEGORIES,
   VALID_WORKOUT_TYPES,
   workoutPatchesDiffer,
@@ -171,6 +178,9 @@ function formatChatMessageLine(
           `schedule assessment ${p.scheduledAssessment.scheduledDate} (${Math.max(1, Math.round(p.scheduledAssessment.lookbackDays / 7))}w: ${p.scheduledAssessment.reason})`
         );
       }
+      if (p.roadmap) {
+        pItems.push(`roadmap: ${p.roadmap.changeSummary}`);
+      }
       if (pItems.length > 0) {
         tags.push(`[Proposal (${p.status}): ${pItems.join(' | ')}]`);
       }
@@ -233,6 +243,7 @@ function buildCoachChatPrompt(params: {
   timezone?: string;
   athlete: AthleteProfile;
   report: WeeklyReportRecord | null;
+  activeRoadmap?: MacrocycleRoadmap | null;
   races: RaceEvent[];
   scheduledAssessment: ScheduledAssessment | null;
   reviewDayName: string;
@@ -250,6 +261,7 @@ function buildCoachChatPrompt(params: {
     timezone,
     athlete,
     report,
+    activeRoadmap,
     races,
     scheduledAssessment,
     reviewDayName,
@@ -333,6 +345,19 @@ function buildCoachChatPrompt(params: {
     ? `Next scheduled assessment: ${scheduledAssessment.scheduledDate} (${Math.max(1, Math.round(scheduledAssessment.lookbackDays / 7))}w window — "${scheduledAssessment.reason}")`
     : 'Next scheduled assessment: none set yet';
 
+  let activeRoadmapLine = 'Active macrocycle roadmap: none set yet';
+  if (activeRoadmap) {
+    const activePhase =
+      activeRoadmap.phases.find((p) => todayIso >= p.startDate && todayIso <= p.endDate) ??
+      activeRoadmap.phases.find((p) => p.endDate >= todayIso) ??
+      activeRoadmap.phases[0];
+    activeRoadmapLine = `Active macrocycle roadmap: "${activeRoadmap.title}" (${activeRoadmap.startDate}..${activeRoadmap.endDate}, ${activeRoadmap.phases.length} phases${
+      activePhase
+        ? ` · current phase: ${activePhase.name}, ${activePhase.targetWeeklyMinutesMin}–${activePhase.targetWeeklyMinutesMax}m/wk`
+        : ''
+    })`;
+  }
+
   const runMetaParts: string[] = [];
   if (runCorrectionsCount > 0) {
     runMetaParts.push(`${runCorrectionsCount} corrected in \`run_corrections.json\``);
@@ -349,7 +374,7 @@ function buildCoachChatPrompt(params: {
   const sections: string[] = [
     `You are the athlete's running coach in SlopMiles. Today is ${todayLabel}. All dates and timestamps in this workspace are already in local time. Read \`INSTRUCTIONS.md\` in this workspace before using tools or editing files.`,
     `## Athlete Config\n${profileLines.join('\n')}`,
-    `## Current Snapshot\n- ${nextRaceLine}\n- ${nextAssessmentLine}\n- Field Notes in \`notes.json\`: ${memoriesCount}\n- Runs available via \`node tools/runs.mjs\`: ${runsCount}${runMetaSuffix}\n\n${planSnapshot}`,
+    `## Current Snapshot\n- ${nextRaceLine}\n- ${activeRoadmapLine}\n- ${nextAssessmentLine}\n- Field Notes in \`notes.json\`: ${memoriesCount}\n- Runs available via \`node tools/runs.mjs\`: ${runsCount}${runMetaSuffix}\n\n${planSnapshot}`,
   ];
 
   if (recentLines.length > 0) {
@@ -370,10 +395,10 @@ function buildCoachChatPrompt(params: {
 
   sections.push(
     `## Action Rules
-- Use \`node tools/runs.mjs\`, \`node tools/reports.mjs\`, or \`node tools/assessments.mjs\`, or read \`notes.json\`, \`races.json\`, \`context/history.md\`, \`plan/review.md\`, \`plan/workouts/<date>.md\`, only when needed to answer accurately.
+- Use \`node tools/runs.mjs\`, \`node tools/reports.mjs\`, \`node tools/assessments.mjs\`, or \`node tools/roadmaps.mjs\`, or read \`notes.json\`, \`races.json\`, \`roadmap.json\`, \`context/history.md\`, \`plan/review.md\`, \`plan/workouts/<date>.md\`, only when needed to answer accurately.
 - Edit \`notes.json\` for durable athlete-wide Field Notes (additions/updates are saved automatically; removals are staged for approval — always preserve existing \`id\` fields).
 - Edit \`run_notes.json\` to attach or update a note on a specific logged run (e.g., how it felt, terrain/weather, shoes, fueling, or a coach debrief takeaway for that run — additions/updates are saved automatically; removals are staged for approval). Look up the exact \`runId\` via \`node tools/runs.mjs\` first and keep existing entries and their \`id\`s.
-- Edit \`plan/schedule.json\`, \`plan/workouts/<date>.md\`, or \`races.json\` only when proposing plan or race changes (staged for the athlete to Apply or Discard). Never edit \`readOnly: true\` days. Always keep existing races and their \`id\`s in \`races.json\`.
+- Edit \`plan/schedule.json\`, \`plan/workouts/<date>.md\`, \`roadmap.json\`, or \`races.json\` only when proposing plan, macrocycle roadmap, or race changes (staged for the athlete to Apply or Discard). Never edit \`readOnly: true\` days. Always keep existing races and their \`id\`s in \`races.json\`.
 - Edit \`run_corrections.json\` ONLY when the athlete explicitly asks to correct a synced workout (e.g., forgot to start watch, inaccurate treadmill distance, bad HR reading) or revert a correction (staged for Apply or Discard; original synced data is always preserved). Look up the exact \`runId\` via \`node tools/runs.mjs\` first and keep all existing entries unless updating/reverting one.${
       report
         ? `\n- Edit \`amend_review.json\` (\`{ "amend": true, "reason": "<concise summary>" }\`) ONLY when the athlete asks to amend/refresh/re-evaluate the active review (${report.weekStartDate}–${report.weekEndDate}) with newly logged runs or updated coaching data (staged for Apply or Discard). Do not use this for simple single-day workout tweaks.`
@@ -939,6 +964,8 @@ export async function runCoachChatTurn(options: {
   }
   const allReports = listWeeklyReports(8);
   const recentAssessments = listAssessments(8);
+  const recentRoadmaps = listRoadmaps(8);
+  const activeRoadmap = getActiveRoadmap();
   const currentScheduledAssessment = getScheduledAssessment();
   const reviewDayName = getReviewDayName(schedule.dayOfWeek);
 
@@ -1006,6 +1033,8 @@ export async function runCoachChatTurn(options: {
       activeReport,
       allReports,
       assessments: recentAssessments,
+      activeRoadmap,
+      roadmaps: recentRoadmaps,
       scheduledAssessment: currentScheduledAssessment,
       defaultAssessmentLookbackDays: schedule.assessmentLookbackDays ?? 84,
       reviewDayName,
@@ -1034,6 +1063,7 @@ export async function runCoachChatTurn(options: {
         timezone: schedule.timezone,
         athlete,
         report: activeReport,
+        activeRoadmap,
         races,
         scheduledAssessment: currentScheduledAssessment,
         reviewDayName,
@@ -1109,7 +1139,8 @@ export async function runCoachChatTurn(options: {
     changes.runCorrections.length > 0 ||
     changes.runCorrectionsRemoved.length > 0 ||
     Boolean(changes.reviewAmendment) ||
-    Boolean(changes.scheduledAssessment);
+    Boolean(changes.scheduledAssessment) ||
+    Boolean(changes.roadmap);
 
   const proposal: CoachChatProposal | undefined = hasProposal
     ? {
@@ -1126,6 +1157,7 @@ export async function runCoachChatTurn(options: {
           changes.runCorrectionsRemoved.length > 0 ? changes.runCorrectionsRemoved : undefined,
         reviewAmendment: changes.reviewAmendment,
         scheduledAssessment: changes.scheduledAssessment,
+        roadmap: changes.roadmap,
       }
     : undefined;
 
@@ -1194,6 +1226,7 @@ export async function applyCoachChatProposal(
 ): Promise<{
   message: CoachChatMessage;
   updatedReport: WeeklyReportRecord | null;
+  updatedRoadmap?: MacrocycleRoadmap | null;
   scheduledAssessment?: ScheduledAssessment | null;
   races: RaceEvent[];
   memories: CoachMemory[];
@@ -1418,6 +1451,31 @@ export async function applyCoachChatProposal(
     }
   }
 
+  let existingRoadmapForUpdate: MacrocycleRoadmap | null = null;
+  if (proposal.roadmap) {
+    const normalizedDraft = normalizeRoadmapDraft(proposal.roadmap.draft, listRaces());
+    if (!normalizedDraft) {
+      throw new Error('Cannot apply: proposed macrocycle roadmap is invalid or incomplete.');
+    }
+    if (proposal.roadmap.roadmapId) {
+      existingRoadmapForUpdate = getRoadmapById(proposal.roadmap.roadmapId);
+      if (!existingRoadmapForUpdate) {
+        throw new Error(
+          'Cannot apply: the target macrocycle roadmap no longer exists. Discard this proposal or ask Coach to create a new roadmap.'
+        );
+      }
+      const currentStamp = existingRoadmapForUpdate.updatedAt ?? existingRoadmapForUpdate.createdAt;
+      if (
+        proposal.roadmap.previousUpdatedAt &&
+        currentStamp !== proposal.roadmap.previousUpdatedAt
+      ) {
+        throw new Error(
+          'Cannot apply: the macrocycle roadmap has been modified since this proposal was created. Discard this proposal or ask Coach for an updated roadmap.'
+        );
+      }
+    }
+  }
+
   const totalPlannedMutations =
     (proposal.workouts?.length ?? 0) +
     (proposal.racesRemoved?.length ?? 0) +
@@ -1428,7 +1486,8 @@ export async function applyCoachChatProposal(
     (proposal.runCorrections?.length ?? 0) +
     (proposal.runCorrectionsRemoved?.length ?? 0) +
     (proposal.reviewAmendment ? 1 : 0) +
-    (proposal.scheduledAssessment ? 1 : 0);
+    (proposal.scheduledAssessment ? 1 : 0) +
+    (proposal.roadmap ? 1 : 0);
 
   if (totalPlannedMutations === 0) {
     throw new Error(
@@ -1671,6 +1730,58 @@ export async function applyCoachChatProposal(
     };
   }
 
+  // 9. Apply staged macrocycle roadmap creation or update if requested
+  let updatedRoadmap: MacrocycleRoadmap | null | undefined;
+  let roadmapUpdated: CoachChatActions['roadmapUpdated'];
+  if (proposal.roadmap) {
+    const normalizedDraft = normalizeRoadmapDraft(proposal.roadmap.draft, listRaces());
+    if (normalizedDraft) {
+      const nowIso = new Date().toISOString();
+      const target: MacrocycleRoadmap = existingRoadmapForUpdate
+        ? {
+            ...existingRoadmapForUpdate,
+            updatedAt: nowIso,
+            generatorMode: existingMsg.generatorMode ?? existingRoadmapForUpdate.generatorMode,
+            modelUsed: existingMsg.modelUsed ?? existingRoadmapForUpdate.modelUsed,
+            title: normalizedDraft.title,
+            summary: normalizedDraft.summary,
+            startDate: normalizedDraft.startDate,
+            endDate: normalizedDraft.endDate,
+            goalRaceId: normalizedDraft.goalRaceId,
+            goalRaceName: normalizedDraft.goalRaceName,
+            goalRaceDate: normalizedDraft.goalRaceDate,
+            phases: normalizedDraft.phases,
+            milestones: normalizedDraft.milestones,
+            guardrails: normalizedDraft.guardrails,
+          }
+        : {
+            id: crypto.randomUUID(),
+            createdAt: nowIso,
+            dataSource: getDataSource(),
+            generatorMode: existingMsg.generatorMode ?? 'antigravity_cli',
+            modelUsed: existingMsg.modelUsed ?? 'coach_chat',
+            title: normalizedDraft.title,
+            summary: normalizedDraft.summary,
+            startDate: normalizedDraft.startDate,
+            endDate: normalizedDraft.endDate,
+            goalRaceId: normalizedDraft.goalRaceId,
+            goalRaceName: normalizedDraft.goalRaceName,
+            goalRaceDate: normalizedDraft.goalRaceDate,
+            phases: normalizedDraft.phases,
+            milestones: normalizedDraft.milestones,
+            guardrails: normalizedDraft.guardrails,
+          };
+      updatedRoadmap = saveRoadmap(target);
+      roadmapUpdated = {
+        id: updatedRoadmap.id,
+        title: updatedRoadmap.title,
+        startDate: updatedRoadmap.startDate,
+        endDate: updatedRoadmap.endDate,
+        changeSummary: proposal.roadmap.changeSummary,
+      };
+    }
+  }
+
   const nextActions: CoachChatActions = {
     ...existingMsg.actions,
     planUpdated:
@@ -1692,6 +1803,7 @@ export async function applyCoachChatProposal(
       runCorrectionsRemoved.length > 0 ? runCorrectionsRemoved : undefined,
     reviewAmended,
     scheduledAssessmentUpdated,
+    roadmapUpdated,
     proposal: {
       ...proposal,
       ...(reviewAmended ? { reviewAmendment: reviewAmended } : {}),
@@ -1729,6 +1841,7 @@ export async function applyCoachChatProposal(
   return {
     message: updatedMsg,
     updatedReport,
+    ...(updatedRoadmap !== undefined ? { updatedRoadmap } : {}),
     ...(updatedScheduledAssessment !== undefined
       ? { scheduledAssessment: updatedScheduledAssessment }
       : {}),

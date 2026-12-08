@@ -9,11 +9,15 @@ import type {
   CoachMemory,
   CoachMemoryCategory,
   DataSourceMode,
+  MacrocyclePhaseType,
+  MacrocycleRoadmap,
   PlannedWorkout,
   ProposedNoteRemoval,
   ProposedRaceAddition,
   ProposedRaceRemoval,
   ProposedReviewAmendment,
+  ProposedRoadmapChange,
+  ProposedRoadmapDraft,
   ProposedRunCorrection,
   ProposedRunCorrectionRemoval,
   ProposedRunNoteRemoval,
@@ -22,6 +26,9 @@ import type {
   ProposedWorkoutPatch,
   RaceEvent,
   RaceUpdateSummary,
+  RoadmapMilestone,
+  RoadmapMilestoneKind,
+  RoadmapPhase,
   RunCorrection,
   RunCorrectionFields,
   RunCorrectionOriginal,
@@ -43,7 +50,7 @@ import {
   sanitizeRunCorrectionFields,
 } from '../../shared/runCorrections.js';
 import { applyRunNotes } from '../../shared/runNotes.js';
-import { getDayOfWeekName, getWeekStartDow } from '../../shared/trainingWeeks.js';
+import { addDaysIso, diffDaysIso, getDayOfWeekName, getWeekStartDow } from '../../shared/trainingWeeks.js';
 import {
   formatTimestampLocalDate,
   formatTimestampLocalDateTime,
@@ -75,6 +82,24 @@ export const VALID_MEMORY_CATEGORIES: readonly CoachMemoryCategory[] = [
   'preference',
   'goal',
   'general',
+];
+
+export const VALID_MACROCYCLE_PHASE_TYPES: readonly MacrocyclePhaseType[] = [
+  'base',
+  'build',
+  'peak',
+  'taper',
+  'recovery',
+  'transition',
+  'race',
+];
+
+export const VALID_ROADMAP_MILESTONE_KINDS: readonly RoadmapMilestoneKind[] = [
+  'race',
+  'cutback',
+  'benchmark',
+  'checkpoint',
+  'peak',
 ];
 
 export function isValidIsoDate(value: string): boolean {
@@ -465,6 +490,7 @@ function buildContextAssessments(assessments: AssessmentRecord[], timezone?: str
     triggerReason: a.triggerReason,
     raceId: a.raceId,
     raceName: a.raceName,
+    roadmapId: a.roadmapId,
     runsCount: a.runsCount,
     totalDistanceKm: a.totalDistanceKm,
     totalMovingMinutes: Math.round(a.totalMovingSeconds / 60),
@@ -473,6 +499,291 @@ function buildContextAssessments(assessments: AssessmentRecord[], timezone?: str
     headline: extractReviewHeadline(a.markdown),
     markdown: a.markdown,
   }));
+}
+
+function buildContextRoadmaps(roadmaps: MacrocycleRoadmap[], timezone?: string) {
+  return roadmaps.slice(0, 8).map((r) => ({
+    id: r.id,
+    createdAt: formatTimestampLocalDateTime(r.createdAt, timezone),
+    updatedAt: r.updatedAt ? formatTimestampLocalDateTime(r.updatedAt, timezone) : undefined,
+    title: r.title,
+    summary: r.summary,
+    startDate: r.startDate,
+    endDate: r.endDate,
+    goalRaceId: r.goalRaceId,
+    goalRaceName: r.goalRaceName,
+    goalRaceDate: r.goalRaceDate,
+    sourceAssessmentId: r.sourceAssessmentId,
+    phases: r.phases,
+    milestones: r.milestones ?? [],
+    guardrails: r.guardrails ?? [],
+  }));
+}
+
+function buildRoadmapTemplate(
+  current: MacrocycleRoadmap | null | undefined,
+  defaultStartDate = '',
+  defaultEndDate = ''
+) {
+  if (!current) {
+    return {
+      title: '',
+      summary: '',
+      startDate: defaultStartDate,
+      endDate: defaultEndDate,
+      goalRaceId: null as string | null,
+      phases: [] as RoadmapPhase[],
+      milestones: [] as RoadmapMilestone[],
+      guardrails: [] as string[],
+    };
+  }
+  return {
+    title: current.title,
+    summary: current.summary,
+    startDate: current.startDate,
+    endDate: current.endDate,
+    goalRaceId: current.goalRaceId ?? null,
+    phases: current.phases.map((p) => ({
+      id: p.id,
+      name: p.name,
+      phaseType: p.phaseType,
+      startDate: p.startDate,
+      endDate: p.endDate,
+      weeksCount: p.weeksCount,
+      targetWeeklyMinutesMin: p.targetWeeklyMinutesMin,
+      targetWeeklyMinutesMax: p.targetWeeklyMinutesMax,
+      ...(p.targetWeeklyDistanceKmMin !== undefined
+        ? { targetWeeklyDistanceKmMin: p.targetWeeklyDistanceKmMin }
+        : {}),
+      ...(p.targetWeeklyDistanceKmMax !== undefined
+        ? { targetWeeklyDistanceKmMax: p.targetWeeklyDistanceKmMax }
+        : {}),
+      focus: p.focus,
+      keyWorkouts: p.keyWorkouts,
+      details: p.details,
+    })),
+    milestones: (current.milestones ?? []).map((m) => ({
+      date: m.date,
+      title: m.title,
+      kind: m.kind,
+      ...(m.notes ? { notes: m.notes } : {}),
+    })),
+    guardrails: current.guardrails ?? [],
+  };
+}
+
+export function normalizeRoadmapDraft(
+  raw: unknown,
+  races: RaceEvent[] = []
+): ProposedRoadmapDraft | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const obj = raw as Record<string, unknown>;
+  const title = typeof obj.title === 'string' ? obj.title.trim() : '';
+  const startDate = typeof obj.startDate === 'string' ? obj.startDate.trim() : '';
+  const endDate = typeof obj.endDate === 'string' ? obj.endDate.trim() : '';
+  if (!title || !isValidIsoDate(startDate) || !isValidIsoDate(endDate) || endDate < startDate) {
+    return undefined;
+  }
+
+  const rawPhases = Array.isArray(obj.phases) ? obj.phases : [];
+  const phases: RoadmapPhase[] = [];
+  rawPhases.forEach((item, idx) => {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) return;
+    const p = item as Record<string, unknown>;
+    const name = typeof p.name === 'string' ? p.name.trim() : '';
+    const pStart = typeof p.startDate === 'string' ? p.startDate.trim() : '';
+    const pEnd = typeof p.endDate === 'string' ? p.endDate.trim() : '';
+    if (!name || !isValidIsoDate(pStart) || !isValidIsoDate(pEnd) || pEnd < pStart) return;
+
+    const phaseType: MacrocyclePhaseType = VALID_MACROCYCLE_PHASE_TYPES.includes(
+      p.phaseType as MacrocyclePhaseType
+    )
+      ? (p.phaseType as MacrocyclePhaseType)
+      : 'build';
+
+    const computedWeeks = Math.max(1, Math.round((diffDaysIso(pEnd, pStart) + 1) / 7));
+    const weeksCount =
+      typeof p.weeksCount === 'number' && Number.isFinite(p.weeksCount) && p.weeksCount >= 1
+        ? Math.max(1, Math.round(p.weeksCount))
+        : computedWeeks;
+
+    const minMinRaw =
+      typeof p.targetWeeklyMinutesMin === 'number' && Number.isFinite(p.targetWeeklyMinutesMin)
+        ? Math.max(0, Math.round(p.targetWeeklyMinutesMin))
+        : typeof p.targetWeeklyMinutesMax === 'number' && Number.isFinite(p.targetWeeklyMinutesMax)
+          ? Math.max(0, Math.round(p.targetWeeklyMinutesMax))
+          : 0;
+    const maxMinRaw =
+      typeof p.targetWeeklyMinutesMax === 'number' && Number.isFinite(p.targetWeeklyMinutesMax)
+        ? Math.max(minMinRaw, Math.round(p.targetWeeklyMinutesMax))
+        : minMinRaw;
+
+    const minDist =
+      typeof p.targetWeeklyDistanceKmMin === 'number' &&
+      Number.isFinite(p.targetWeeklyDistanceKmMin) &&
+      p.targetWeeklyDistanceKmMin >= 0
+        ? Math.round(p.targetWeeklyDistanceKmMin * 10) / 10
+        : undefined;
+    const maxDist =
+      typeof p.targetWeeklyDistanceKmMax === 'number' &&
+      Number.isFinite(p.targetWeeklyDistanceKmMax) &&
+      p.targetWeeklyDistanceKmMax >= 0
+        ? Math.round(Math.max(minDist ?? 0, p.targetWeeklyDistanceKmMax) * 10) / 10
+        : undefined;
+
+    const keyWorkouts = Array.isArray(p.keyWorkouts)
+      ? p.keyWorkouts
+          .map((w) => (typeof w === 'string' ? w.trim() : ''))
+          .filter(Boolean)
+          .slice(0, 8)
+      : [];
+
+    const id =
+      typeof p.id === 'string' && p.id.trim() ? p.id.trim() : `phase-${idx + 1}`;
+
+    phases.push({
+      id,
+      name,
+      phaseType,
+      startDate: pStart,
+      endDate: pEnd,
+      weeksCount,
+      targetWeeklyMinutesMin: minMinRaw,
+      targetWeeklyMinutesMax: maxMinRaw,
+      ...(minDist !== undefined ? { targetWeeklyDistanceKmMin: minDist } : {}),
+      ...(maxDist !== undefined ? { targetWeeklyDistanceKmMax: maxDist } : {}),
+      focus: typeof p.focus === 'string' ? p.focus.trim() : '',
+      keyWorkouts,
+      details: typeof p.details === 'string' ? p.details.replace(/\r\n/g, '\n').trim() : '',
+    });
+  });
+
+  if (phases.length === 0) return undefined;
+
+  const milestones: RoadmapMilestone[] = [];
+  if (Array.isArray(obj.milestones)) {
+    for (const item of obj.milestones) {
+      if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+      const m = item as Record<string, unknown>;
+      const date = typeof m.date === 'string' ? m.date.trim() : '';
+      const mTitle = typeof m.title === 'string' ? m.title.trim() : '';
+      if (!isValidIsoDate(date) || !mTitle) continue;
+      const kind: RoadmapMilestoneKind = VALID_ROADMAP_MILESTONE_KINDS.includes(
+        m.kind as RoadmapMilestoneKind
+      )
+        ? (m.kind as RoadmapMilestoneKind)
+        : 'checkpoint';
+      const notes = typeof m.notes === 'string' && m.notes.trim() ? m.notes.trim() : undefined;
+      milestones.push({ date, title: mTitle, kind, ...(notes ? { notes } : {}) });
+    }
+    milestones.sort((a, b) => a.date.localeCompare(b.date));
+  }
+
+  const guardrails = Array.isArray(obj.guardrails)
+    ? obj.guardrails
+        .map((g) => (typeof g === 'string' ? g.trim() : ''))
+        .filter(Boolean)
+        .slice(0, 10)
+    : [];
+
+  const goalRaceId =
+    typeof obj.goalRaceId === 'string' && obj.goalRaceId.trim() ? obj.goalRaceId.trim() : undefined;
+  const matchedRace = goalRaceId ? races.find((r) => r.id === goalRaceId) : undefined;
+  const goalRaceName =
+    matchedRace?.name ??
+    (typeof obj.goalRaceName === 'string' && obj.goalRaceName.trim()
+      ? obj.goalRaceName.trim()
+      : undefined);
+  const goalRaceDate =
+    matchedRace?.date ??
+    (typeof obj.goalRaceDate === 'string' && isValidIsoDate(obj.goalRaceDate.trim())
+      ? obj.goalRaceDate.trim()
+      : undefined);
+
+  const summary =
+    typeof obj.summary === 'string' ? obj.summary.replace(/\r\n/g, '\n').trim() : '';
+
+  return {
+    title,
+    summary,
+    startDate,
+    endDate,
+    ...(goalRaceId ? { goalRaceId } : {}),
+    ...(goalRaceName ? { goalRaceName } : {}),
+    ...(goalRaceDate ? { goalRaceDate } : {}),
+    phases,
+    ...(milestones.length > 0 ? { milestones } : {}),
+    ...(guardrails.length > 0 ? { guardrails } : {}),
+  };
+}
+
+function parseRoadmapFile(
+  filePath: string,
+  races: RaceEvent[] = []
+): ProposedRoadmapDraft | undefined {
+  if (!fs.existsSync(filePath)) return undefined;
+  try {
+    const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+    return normalizeRoadmapDraft(parsed, races);
+  } catch (err) {
+    console.warn(`[coach-workspace] Failed to parse ${path.basename(filePath)}:`, err);
+    return undefined;
+  }
+}
+
+function roadmapDraftToComparableJson(draft: ProposedRoadmapDraft): string {
+  return JSON.stringify({
+    title: draft.title.trim(),
+    summary: draft.summary.trim(),
+    startDate: draft.startDate,
+    endDate: draft.endDate,
+    goalRaceId: draft.goalRaceId ?? null,
+    phases: draft.phases.map((p) => ({
+      name: p.name.trim(),
+      phaseType: p.phaseType,
+      startDate: p.startDate,
+      endDate: p.endDate,
+      weeksCount: p.weeksCount,
+      targetWeeklyMinutesMin: p.targetWeeklyMinutesMin,
+      targetWeeklyMinutesMax: p.targetWeeklyMinutesMax,
+      targetWeeklyDistanceKmMin: p.targetWeeklyDistanceKmMin ?? null,
+      targetWeeklyDistanceKmMax: p.targetWeeklyDistanceKmMax ?? null,
+      focus: p.focus.trim(),
+      keyWorkouts: p.keyWorkouts.map((k) => k.trim()),
+      details: p.details.trim(),
+    })),
+    milestones: (draft.milestones ?? []).map((m) => ({
+      date: m.date,
+      title: m.title.trim(),
+      kind: m.kind,
+      notes: m.notes?.trim() ?? null,
+    })),
+    guardrails: (draft.guardrails ?? []).map((g) => g.trim()),
+  });
+}
+
+function buildRoadmapChangeSummary(
+  prev: MacrocycleRoadmap | null | undefined,
+  next: ProposedRoadmapDraft
+): string {
+  const phaseLabel = `${next.phases.length} ${next.phases.length === 1 ? 'phase' : 'phases'}`;
+  if (!prev) {
+    return `Create "${next.title}" (${next.startDate} – ${next.endDate}, ${phaseLabel})`;
+  }
+  const parts: string[] = [];
+  if (prev.title.trim() !== next.title.trim()) {
+    parts.push(`Renamed to "${next.title}"`);
+  }
+  if (prev.startDate !== next.startDate || prev.endDate !== next.endDate) {
+    parts.push(`Window ${next.startDate} – ${next.endDate}`);
+  }
+  if (prev.phases.length !== next.phases.length) {
+    parts.push(`${prev.phases.length} → ${next.phases.length} phases`);
+  }
+  if (parts.length === 0) {
+    parts.push(`Updated "${next.title}" (${phaseLabel})`);
+  }
+  return parts.join(' · ');
 }
 
 type CommonToolsMode = 'chat' | 'weekly_review' | 'initial_assessment' | 'assessment';
@@ -809,6 +1120,134 @@ for (const a of slice) {
 }
 `;
 
+  const roadmapsTool = `#!/usr/bin/env node
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const filePath = path.join(root, 'context', 'roadmaps.json');
+const roadmaps = fs.existsSync(filePath) ? JSON.parse(fs.readFileSync(filePath, 'utf8')) : [];
+
+const args = process.argv.slice(2);
+const hasFlag = (f) => args.includes(f);
+const getOpt = (f) => {
+  const idx = args.indexOf(f);
+  return idx >= 0 && idx + 1 < args.length ? args[idx + 1] : null;
+};
+
+let filtered = roadmaps;
+const idOpt = getOpt('--id');
+if (idOpt) filtered = filtered.filter((r) => r.id === idOpt);
+
+const limit = Number(getOpt('--limit')) || 4;
+const full = hasFlag('--full') || Boolean(idOpt);
+const slice = filtered.slice(0, limit);
+
+if (slice.length === 0) {
+  console.log('No macrocycle roadmaps found.');
+  process.exit(0);
+}
+
+for (const r of slice) {
+  const racePart = r.goalRaceName ? \` | Goal: \${r.goalRaceName}\${r.goalRaceDate ? \` (\${r.goalRaceDate})\` : ''}\` : '';
+  console.log(
+    \`[\${r.startDate}..\${r.endDate}] (id=\${r.id}) "\${r.title}" | \${(r.phases || []).length} phases\${racePart}\`
+  );
+  if (full) {
+    if (r.summary) console.log(\`  Summary: \${r.summary}\`);
+    for (const p of r.phases || []) {
+      console.log(
+        \`  - [\${p.startDate}..\${p.endDate}] \${p.name} (\${p.phaseType}, \${p.weeksCount}w, \${p.targetWeeklyMinutesMin}-\${p.targetWeeklyMinutesMax}m/wk): \${p.focus}\`
+      );
+      if (p.keyWorkouts?.length) {
+        console.log(\`    Key workouts: \${p.keyWorkouts.join('; ')}\`);
+      }
+      if (p.details) {
+        console.log(\`    Details: \${p.details}\`);
+      }
+    }
+    if (r.milestones?.length) {
+      console.log(
+        \`  Milestones: \${r.milestones.map((m) => \`\${m.date} \${m.title} (\${m.kind})\`).join(' | ')}\`
+      );
+    }
+    if (r.guardrails?.length) {
+      console.log(\`  Guardrails: \${r.guardrails.join(' | ')}\`);
+    }
+  }
+}
+`;
+
+  const roadmapValidatorSnippet = `
+function validateRoadmapObj(obj, label, requirePopulated) {
+  const VALID_PHASES = new Set(['base','build','peak','taper','recovery','transition','race']);
+  const VALID_MILESTONES = new Set(['race','cutback','benchmark','checkpoint','peak']);
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) {
+    errors.push(\`\${label}: must be a JSON object\`);
+    return;
+  }
+  const title = typeof obj.title === 'string' ? obj.title.trim() : '';
+  const phases = Array.isArray(obj.phases) ? obj.phases : [];
+  if (!requirePopulated && !title && phases.length === 0) {
+    return;
+  }
+  if (!title) errors.push(\`\${label}: non-empty "title" is required\`);
+  const startDate = typeof obj.startDate === 'string' ? obj.startDate.trim() : '';
+  const endDate = typeof obj.endDate === 'string' ? obj.endDate.trim() : '';
+  if (!ISO_RE.test(startDate)) errors.push(\`\${label}: "startDate" (YYYY-MM-DD) is required\`);
+  if (!ISO_RE.test(endDate)) errors.push(\`\${label}: "endDate" (YYYY-MM-DD) is required\`);
+  if (ISO_RE.test(startDate) && ISO_RE.test(endDate) && endDate < startDate) {
+    errors.push(\`\${label}: "endDate" must be on or after "startDate"\`);
+  }
+  if (!Array.isArray(obj.phases) || obj.phases.length === 0) {
+    errors.push(\`\${label}: "phases" must be a non-empty array\`);
+  } else {
+    obj.phases.forEach((p, i) => {
+      if (!p || typeof p !== 'object') {
+        errors.push(\`\${label}.phases[\${i}]: must be an object\`);
+        return;
+      }
+      if (typeof p.name !== 'string' || !p.name.trim()) {
+        errors.push(\`\${label}.phases[\${i}]: non-empty "name" is required\`);
+      }
+      if (!VALID_PHASES.has(p.phaseType)) {
+        errors.push(\`\${label}.phases[\${i}]: invalid phaseType "\${p.phaseType}" (use base|build|peak|taper|recovery|transition|race)\`);
+      }
+      const pStart = typeof p.startDate === 'string' ? p.startDate.trim() : '';
+      const pEnd = typeof p.endDate === 'string' ? p.endDate.trim() : '';
+      if (!ISO_RE.test(pStart) || !ISO_RE.test(pEnd) || pEnd < pStart) {
+        errors.push(\`\${label}.phases[\${i}]: valid startDate and endDate (YYYY-MM-DD, endDate >= startDate) required\`);
+      }
+      if (typeof p.targetWeeklyMinutesMin !== 'number' || p.targetWeeklyMinutesMin < 0) {
+        errors.push(\`\${label}.phases[\${i}]: targetWeeklyMinutesMin must be a number >= 0\`);
+      }
+      if (typeof p.targetWeeklyMinutesMax !== 'number' || p.targetWeeklyMinutesMax < (p.targetWeeklyMinutesMin ?? 0)) {
+        errors.push(\`\${label}.phases[\${i}]: targetWeeklyMinutesMax must be >= targetWeeklyMinutesMin\`);
+      }
+    });
+  }
+  if (obj.milestones !== undefined) {
+    if (!Array.isArray(obj.milestones)) {
+      errors.push(\`\${label}.milestones: must be an array\`);
+    } else {
+      obj.milestones.forEach((m, i) => {
+        if (!m || typeof m !== 'object') return;
+        if (typeof m.date !== 'string' || !ISO_RE.test(m.date.trim())) {
+          errors.push(\`\${label}.milestones[\${i}]: valid date (YYYY-MM-DD) required\`);
+        }
+        if (typeof m.title !== 'string' || !m.title.trim()) {
+          errors.push(\`\${label}.milestones[\${i}]: non-empty title required\`);
+        }
+        if (m.kind && !VALID_MILESTONES.has(m.kind)) {
+          errors.push(\`\${label}.milestones[\${i}]: invalid kind "\${m.kind}"\`);
+        }
+      });
+    }
+  }
+}
+`;
+
   const validateTool =
     mode === 'chat'
       ? `#!/usr/bin/env node
@@ -1086,6 +1525,16 @@ if (fs.existsSync(schedAssessPath)) {
   }
 }
 
+const roadmapPath = path.join(root, 'roadmap.json');
+if (fs.existsSync(roadmapPath)) {
+  const rmObj = readJson('roadmap.json');
+  if (rmObj !== null) {
+    validateRoadmapObj(rmObj, 'roadmap.json', false);
+  }
+}
+
+${roadmapValidatorSnippet}
+
 if (errors.length > 0) {
   console.error('VALIDATION FAILED:\\n- ' + errors.join('\\n- '));
   process.exit(1);
@@ -1102,6 +1551,8 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const ISO_RE = /^\\d{4}-\\d{2}-\\d{2}$/;
 const TODAY_ISO = ${JSON.stringify(todayIso)};
 const errors = [];
+
+${roadmapValidatorSnippet}
 
 const assessmentMdPath = path.join(root, 'output', 'assessment.md');
 if (!fs.existsSync(assessmentMdPath)) {
@@ -1140,6 +1591,18 @@ if (!fs.existsSync(nextAssessPath)) {
   }
 }
 
+const roadmapOutPath = path.join(root, 'output', 'roadmap.json');
+if (!fs.existsSync(roadmapOutPath)) {
+  errors.push('output/roadmap.json: file missing');
+} else {
+  try {
+    const rmObj = JSON.parse(fs.readFileSync(roadmapOutPath, 'utf8'));
+    validateRoadmapObj(rmObj, 'output/roadmap.json', true);
+  } catch (err) {
+    errors.push(\`output/roadmap.json: invalid JSON (\${err.message})\`);
+  }
+}
+
 if (errors.length > 0) {
   console.error('VALIDATION FAILED:\\n- ' + errors.join('\\n- '));
   process.exit(1);
@@ -1160,6 +1623,8 @@ const IS_INITIAL_ASSESSMENT = ${mode === 'initial_assessment' ? 'true' : 'false'
 const TODAY_ISO = ${JSON.stringify(todayIso)};
 const errors = [];
 
+${roadmapValidatorSnippet}
+
 function readJson(rel) {
   try {
     return JSON.parse(fs.readFileSync(path.join(root, rel), 'utf8'));
@@ -1177,6 +1642,15 @@ if (IS_INITIAL_ASSESSMENT) {
     const assessmentMd = fs.readFileSync(assessmentMdPath, 'utf8').trim();
     if (!assessmentMd) {
       errors.push('output/assessment.md: must contain non-empty Markdown');
+    }
+  }
+  const roadmapOutPath = path.join(root, 'output', 'roadmap.json');
+  if (!fs.existsSync(roadmapOutPath)) {
+    errors.push('output/roadmap.json: file missing');
+  } else {
+    const rmObj = readJson('output/roadmap.json');
+    if (rmObj !== null) {
+      validateRoadmapObj(rmObj, 'output/roadmap.json', true);
     }
   }
 } else if (REQUIRE_REVIEW_MD) {
@@ -1267,6 +1741,7 @@ console.log('VALIDATION OK');
   fs.writeFileSync(path.join(toolsDir, 'runs.mjs'), runsTool, 'utf8');
   fs.writeFileSync(path.join(toolsDir, 'reports.mjs'), reportsTool, 'utf8');
   fs.writeFileSync(path.join(toolsDir, 'assessments.mjs'), assessmentsTool, 'utf8');
+  fs.writeFileSync(path.join(toolsDir, 'roadmaps.mjs'), roadmapsTool, 'utf8');
   fs.writeFileSync(path.join(toolsDir, 'validate.mjs'), validateTool, 'utf8');
 }
 
@@ -1450,6 +1925,7 @@ export interface ChatWorkspaceChanges {
   runCorrectionsRemoved: ProposedRunCorrectionRemoval[];
   reviewAmendment?: ProposedReviewAmendment;
   scheduledAssessment?: ProposedScheduledAssessmentChange;
+  roadmap?: ProposedRoadmapChange;
 }
 
 export function createChatWorkspace(params: {
@@ -1460,6 +1936,8 @@ export function createChatWorkspace(params: {
   activeReport: WeeklyReportRecord | null;
   allReports: WeeklyReportRecord[];
   assessments?: AssessmentRecord[];
+  activeRoadmap?: MacrocycleRoadmap | null;
+  roadmaps?: MacrocycleRoadmap[];
   scheduledAssessment?: ScheduledAssessment | null;
   defaultAssessmentLookbackDays?: number;
   reviewDayName?: string;
@@ -1631,6 +2109,11 @@ export function createChatWorkspace(params: {
     JSON.stringify(buildContextAssessments(params.assessments ?? [], params.timezone), null, 2),
     'utf8'
   );
+  fs.writeFileSync(
+    path.join(dir, 'context', 'roadmaps.json'),
+    JSON.stringify(buildContextRoadmaps(params.roadmaps ?? [], params.timezone), null, 2),
+    'utf8'
+  );
 
   const initialRunCorrectionEntries = existingRunCorrections.map((c) => ({
     runId: c.runId,
@@ -1678,6 +2161,19 @@ export function createChatWorkspace(params: {
     'utf8'
   );
 
+  const defaultRoadmapEndDate =
+    params.scheduledAssessment?.scheduledDate ||
+    addDaysIso(params.todayIso, defaultAssessmentLookbackDays);
+  fs.writeFileSync(
+    path.join(dir, 'roadmap.json'),
+    JSON.stringify(
+      buildRoadmapTemplate(params.activeRoadmap, params.todayIso, defaultRoadmapEndDate),
+      null,
+      2
+    ),
+    'utf8'
+  );
+
   writeCommonTools(dir, 'chat', {
     initialCorrectionRunIds: existingRunCorrections.map((c) => c.runId),
     initialRunNoteRunIds: existingRunNotes.map((n) => n.runId),
@@ -1697,6 +2193,7 @@ Run these with Node only when you need deeper history:
 - \`node tools/runs.mjs [--days N] [--limit N] [--splits] [--search TEXT] [--id ID] [--summary]\`
 - \`node tools/reports.mjs [--limit N] [--id ID] [--full]\`
 - \`node tools/assessments.mjs [--limit N] [--id ID] [--full]\` — inspect past multi-week assessments
+- \`node tools/roadmaps.mjs [--limit N] [--id ID] [--full]\` — inspect active and past macrocycle roadmaps
 - \`node tools/validate.mjs\` — run after editing any file to verify format
 
 ## Workspace Files
@@ -1727,10 +2224,11 @@ ${
     : ''
 }
 - \`scheduled_assessment.json\` (editable, **staged for user approval**): Controls when the athlete's **next multi-week assessment** is scheduled (\`{ "scheduledDate": "YYYY-MM-DD", "lookbackWeeks": 12, "reason": "<concise focus/rationale>", "raceId": "<optional race id or null>" }\`). Assessments run automatically alongside the weekly review on or after \`scheduledDate\` (weekly reviews run on **${reviewDayName}**, so prefer aligning \`scheduledDate\` to a ${reviewDayName} — or the review day right after a target race). Edit this file when the athlete asks to schedule, move, or adjust the next assessment, or when you recommend rescheduling it. Ad-hoc standalone assessments are not available; if the athlete asks for an assessment sooner, reschedule \`scheduledDate\` to the upcoming weekly review (or today \`${params.todayIso}\` so it runs on the next review).
+- \`roadmap.json\` (editable, **staged for user approval**): The active **Macrocycle Roadmap** (multi-week training phases, target weekly volume ranges, key workouts, milestones, and guardrails leading up to the next assessment or goal race). Edit this file only when the athlete asks to create, update, or adjust their macrocycle roadmap, or when a major schedule/race/injury shift warrants revising the multi-week block. Valid \`phaseType\` values: \`base | build | peak | taper | recovery | transition | race\`. Valid milestone \`kind\` values: \`race | cutback | benchmark | checkpoint | peak\`.
 
 ## Behavior
 - Follow \`coachingPhilosophy\` in \`profile.json\` for tone and coaching decisions.
-- Plan edits, race edits, synced run corrections/reverts, note removals (Field Notes and Run Notes), review amendments, and assessment schedule updates you make in this workspace are shown to the user as a proposal to **Apply** or **Discard**; new and updated Field Notes and Run Notes are saved automatically.
+- Plan edits, macrocycle roadmap edits, race edits, synced run corrections/reverts, note removals (Field Notes and Run Notes), review amendments, and assessment schedule updates you make in this workspace are shown to the user as a proposal to **Apply** or **Discard**; new and updated Field Notes and Run Notes are saved automatically.
 - Your final plain-text response is sent directly to the athlete in chat—mention any proposed changes or saved Field Notes / attached Run Notes clearly.
 `;
 
@@ -2311,6 +2809,30 @@ ${
       }
     }
 
+    // 7. Diff roadmap.json (staged for user approval)
+    let roadmap: ProposedRoadmapChange | undefined;
+    const roadmapPath = path.join(dir, 'roadmap.json');
+    const parsedRoadmap = parseRoadmapFile(roadmapPath, params.races);
+    if (parsedRoadmap) {
+      const prev = params.activeRoadmap ?? null;
+      const baselineDraft = prev
+        ? normalizeRoadmapDraft(buildRoadmapTemplate(prev), params.races)
+        : undefined;
+      const changed =
+        !baselineDraft ||
+        roadmapDraftToComparableJson(baselineDraft) !==
+          roadmapDraftToComparableJson(parsedRoadmap);
+
+      if (changed) {
+        roadmap = {
+          ...(prev ? { roadmapId: prev.id, previousTitle: prev.title, previousUpdatedAt: prev.updatedAt ?? prev.createdAt } : {}),
+          isNew: !prev,
+          draft: parsedRoadmap,
+          changeSummary: buildRoadmapChangeSummary(prev, parsedRoadmap),
+        };
+      }
+    }
+
     return {
       workouts,
       racesAdded,
@@ -2326,6 +2848,7 @@ ${
       runCorrectionsRemoved,
       ...(reviewAmendment ? { reviewAmendment } : {}),
       ...(scheduledAssessment ? { scheduledAssessment } : {}),
+      ...(roadmap ? { roadmap } : {}),
     };
   };
 
@@ -2335,6 +2858,7 @@ ${
 export interface WeeklyReviewWorkspaceResult {
   analysis: WeeklyReviewAnalysis;
   assessmentMarkdown?: string;
+  roadmapDraft?: ProposedRoadmapDraft;
   nextAssessment?: CoachScheduledAssessmentInput;
   scheduledAssessmentUpdate?: CoachScheduledAssessmentInput;
 }
@@ -2349,6 +2873,8 @@ export function createWeeklyReviewWorkspace(params: {
   runs: StravaRun[];
   previousReports: WeeklyReportRecord[];
   assessments?: AssessmentRecord[];
+  activeRoadmap?: MacrocycleRoadmap | null;
+  roadmaps?: MacrocycleRoadmap[];
   scheduledAssessment?: ScheduledAssessment | null;
   defaultAssessmentLookbackDays?: number;
   reviewDayName?: string;
@@ -2453,6 +2979,49 @@ export function createWeeklyReviewWorkspace(params: {
     JSON.stringify(buildContextAssessments(params.assessments ?? [], params.timezone), null, 2),
     'utf8'
   );
+  fs.writeFileSync(
+    path.join(dir, 'context', 'roadmaps.json'),
+    JSON.stringify(buildContextRoadmaps(params.roadmaps ?? [], params.timezone), null, 2),
+    'utf8'
+  );
+  if (!isInitialAssessmentMode && params.activeRoadmap) {
+    const activePhase =
+      params.activeRoadmap.phases.find(
+        (p) => params.todayIso >= p.startDate && params.todayIso <= p.endDate
+      ) ??
+      params.activeRoadmap.phases.find((p) => p.endDate >= params.todayIso) ??
+      params.activeRoadmap.phases[0] ??
+      null;
+    fs.writeFileSync(
+      path.join(dir, 'roadmap.json'),
+      JSON.stringify(
+        {
+          id: params.activeRoadmap.id,
+          title: params.activeRoadmap.title,
+          summary: params.activeRoadmap.summary,
+          startDate: params.activeRoadmap.startDate,
+          endDate: params.activeRoadmap.endDate,
+          ...(params.activeRoadmap.goalRaceId
+            ? { goalRaceId: params.activeRoadmap.goalRaceId }
+            : {}),
+          ...(params.activeRoadmap.goalRaceName
+            ? { goalRaceName: params.activeRoadmap.goalRaceName }
+            : {}),
+          ...(params.activeRoadmap.goalRaceDate
+            ? { goalRaceDate: params.activeRoadmap.goalRaceDate }
+            : {}),
+          currentPhaseId: activePhase?.id ?? null,
+          currentPhaseName: activePhase?.name ?? null,
+          phases: params.activeRoadmap.phases,
+          milestones: params.activeRoadmap.milestones ?? [],
+          guardrails: params.activeRoadmap.guardrails ?? [],
+        },
+        null,
+        2
+      ),
+      'utf8'
+    );
+  }
 
   if (previousPlanWorkouts.length > 0) {
     fs.writeFileSync(
@@ -2618,6 +3187,13 @@ export function createWeeklyReviewWorkspace(params: {
       ),
       'utf8'
     );
+    const defaultRoadmapStart = planDates[0]?.date ?? addDaysIso(params.todayIso, 1);
+    const defaultRoadmapEnd = addDaysIso(defaultRoadmapStart, defaultAssessmentLookbackDays - 1);
+    fs.writeFileSync(
+      path.join(dir, 'output', 'roadmap.json'),
+      JSON.stringify(buildRoadmapTemplate(null, defaultRoadmapStart, defaultRoadmapEnd), null, 2),
+      'utf8'
+    );
   } else {
     if (requireReviewMarkdown) {
       fs.writeFileSync(
@@ -2730,19 +3306,28 @@ ${timestampsNote}
 
 ## Output Files to Fill
 1. \`output/assessment.md\` (Initial Multi-Week Assessment — pure Markdown):
-   - Write a thorough, insightful **Initial Assessment** covering the athlete's recent ~${Math.round(params.lookbackDays / 7)}-week training history. Start with a clear \`#\` title and organize cleanly with \`##\` sections, bullets, and bolding (tables are welcome if helpful).
-   - Cover: overall fitness baseline & consistency, weekly volume trajectory & long-run buildup, aerobic efficiency (pace vs HR / effort distribution), strengths & limiters, injury/durability watchouts, readiness relative to upcoming races/goals, and a high-level roadmap for the next training block.
+   - Write a thorough, insightful **Initial Assessment** covering the athlete's recent ~${Math.round(params.lookbackDays / 7)}-week training history (this historical period had no prior roadmap). Start with a clear \`#\` title and organize cleanly with \`##\` sections, bullets, and bolding (tables are welcome if helpful).
+   - Cover: overall fitness baseline & consistency, weekly volume trajectory & long-run buildup, aerobic efficiency (pace vs HR / effort distribution), strengths & limiters, injury/durability watchouts, and readiness relative to upcoming races/goals.
    - Ground every observation in the actual numbers from \`runs.mjs\`.
-2. \`output/schedule.json\`:
-   - Keep the exact ${planDaysCount} dates & \`dayOfWeek\` entries in order.${isPartialFirstWeek ? `\n   - Because this is a **${planDaysCount}-day partial first week**, scale volume and key sessions proportionally to ${planDaysCount}/7 of a normal week (do not cram 7 days of mileage into ${planDaysCount} days).` : ''}
-   - Valid \`workoutType\`: \`easy | recovery | tempo | intervals | long | hills | race | strength | cross | rest\`. Set distance & duration to \`0\` for \`rest\`, and \`targetDistanceKm: 0\` for \`strength\`/\`cross\`.
-   - If a race in \`races.json\` falls on one of the plan dates, set \`workoutType: "race"\` on that date.
-3. \`output/workouts/<date>.md\`:
-   - Write each of the ${planDaysCount} workout Markdown files as a single concise Markdown document (use \`- \` bullets, \`**bold**\`, and optional headings like \`### Warm-up\` / \`### Main Set\` / \`### Cool-down\` only when helpful for the workout).
-   - If adding a separately tracked post-run strength routine on a non-strength day, append a final \`## Strength Add-on\` section (bold header + exercise bullets). Omit \`## Strength Add-on\` when unused (including on dedicated \`strength\` days).
-4. \`output/next_assessment.json\` (REQUIRED — schedule the next multi-week assessment):
+2. \`output/next_assessment.json\` (REQUIRED — schedule the next multi-week assessment):
    - Set \`scheduledDate\` (\`YYYY-MM-DD\`, strictly after \`${params.todayIso}\`), \`lookbackWeeks\` (2–52, typically \`${Math.max(2, Math.min(52, Math.round(defaultAssessmentLookbackDays / 7)))}\`), \`reason\` (concise rationale/focus), and optional \`raceId\` (matching an \`id\` in \`races.json\`, or \`null\`).
    - Assessments run automatically alongside the weekly review on or after \`scheduledDate\` (weekly reviews run on **${reviewDayName}**, so align \`scheduledDate\` to a ${reviewDayName} — e.g., right after an upcoming goal race from \`races.json\`, or ~8–12 weeks out at the end of the next training block).
+3. \`output/roadmap.json\` (REQUIRED — forward-looking **Macrocycle Roadmap** for the upcoming training block):
+   - Design the athlete's structured multi-week macrocycle roadmap starting on \`${planDates[0].date}\` and ending on the \`scheduledDate\` you chose in \`output/next_assessment.json\`.
+   - Fields:
+     - \`title\`: concise macrocycle name (e.g., "Spring Half Marathon Build" or "12-Week Aerobic Base Block")
+     - \`summary\`: 2–4 sentence Markdown strategic arc explaining how this block progresses from today's baseline to the goal/checkpoint
+     - \`startDate\` (\`YYYY-MM-DD\`), \`endDate\` (\`YYYY-MM-DD\`), \`goalRaceId\` (matching an \`id\` in \`races.json\` or \`null\`)
+     - \`phases\`: 2–5 chronological phases covering \`startDate..endDate\`, each with \`id\`, \`name\`, \`phaseType\` (\`base | build | peak | taper | recovery | transition | race\`), \`startDate\`, \`endDate\`, \`weeksCount\`, \`targetWeeklyMinutesMin\`, \`targetWeeklyMinutesMax\`, optional \`targetWeeklyDistanceKmMin\`/\`Max\`, \`focus\` (1 concise sentence), \`keyWorkouts\` (2–4 bullet strings), and \`details\` (concise Markdown guidance & cutback rhythm)
+     - \`milestones\`: key dates (\`{ date, title, kind: "race" | "cutback" | "benchmark" | "checkpoint" | "peak", notes? }\`)
+     - \`guardrails\`: 2–4 macrocycle-level coaching rules (progression cap, easy-day discipline, durability/injury protection)
+4. \`output/schedule.json\`:
+   - Keep the exact ${planDaysCount} dates & \`dayOfWeek\` entries in order, aligned with Phase 1 of \`output/roadmap.json\`.${isPartialFirstWeek ? `\n   - Because this is a **${planDaysCount}-day partial first week**, scale volume and key sessions proportionally to ${planDaysCount}/7 of a normal week (do not cram 7 days of mileage into ${planDaysCount} days).` : ''}
+   - Valid \`workoutType\`: \`easy | recovery | tempo | intervals | long | hills | race | strength | cross | rest\`. Set distance & duration to \`0\` for \`rest\`, and \`targetDistanceKm: 0\` for \`strength\`/\`cross\`.
+   - If a race in \`races.json\` falls on one of the plan dates, set \`workoutType: "race"\` on that date.
+5. \`output/workouts/<date>.md\`:
+   - Write each of the ${planDaysCount} workout Markdown files as a single concise Markdown document (use \`- \` bullets, \`**bold**\`, and optional headings like \`### Warm-up\` / \`### Main Set\` / \`### Cool-down\` only when helpful for the workout).
+   - If adding a separately tracked post-run strength routine on a non-strength day, append a final \`## Strength Add-on\` section (bold header + exercise bullets). Omit \`## Strength Add-on\` when unused (including on dedicated \`strength\` days).
 
 ## Requirements
 - Follow \`coachingPhilosophy\` in \`profile.json\` for tone and training design. Respect all constraints, injuries, races, and Field Notes.
@@ -2762,14 +3347,15 @@ ${timestampsNote}
 - \`node tools/runs.mjs --window --splits\` — all runs in this review window with splits, HR, and notes
 - \`node tools/runs.mjs --summary\` — weekly volume breakdown across all available history
 - \`node tools/reports.mjs --limit 4 --full\` — inspect prior weekly reviews
-- \`node tools/assessments.mjs --limit 2 --full\` — inspect recent multi-week assessments & block roadmap
+- \`node tools/assessments.mjs --limit 2 --full\` — inspect recent multi-week assessments
+- \`node tools/roadmaps.mjs --limit 2 --full\` — inspect macrocycle roadmaps
 - \`node tools/validate.mjs\` — validate all output files before finishing
 
 ## Read-Only Input Files
 - \`profile.json\` — athlete config & \`coachingPhilosophy\`
 - \`races.json\` — Race Calendar
 - \`notes.json\` — Coach's Notebook (Field Notes)
-${previousPlanWorkouts.length > 0 ? '- `previous_plan.json` — the planned workouts for the week you are reviewing (with completion status, matched runs, and athlete notes)\n' : ''}
+${params.activeRoadmap ? '- `roadmap.json` — the active **Macrocycle Roadmap** (current phase, target weekly volume range, key workouts, milestones, and guardrails — align next week\'s plan with this phase while adapting to actual fatigue/recovery)\n' : ''}${previousPlanWorkouts.length > 0 ? '- `previous_plan.json` — the planned workouts for the week you are reviewing (with completion status, matched runs, and athlete notes)\n' : ''}
 ## Output Files to Fill
 ${
   requireReviewMarkdown
@@ -2780,15 +3366,12 @@ ${
     : `1. *(No \`output/review.md\` needed — the previous week had no plan, and weekly reviews are only for weeks that have a plan.)*
 `
 }2. \`output/schedule.json\`:
-   - Keep the exact ${planDaysCount} dates & \`dayOfWeek\` entries in order.
+   - Keep the exact ${planDaysCount} dates & \`dayOfWeek\` entries in order.${params.activeRoadmap ? ' Align volume and workout selection with the current phase in `roadmap.json` unless fatigue, injury, or schedule constraints warrant an adjustment.' : ''}
    - Valid \`workoutType\`: \`easy | recovery | tempo | intervals | long | hills | race | strength | cross | rest\`. Set distance & duration to \`0\` for \`rest\`, and \`targetDistanceKm: 0\` for \`strength\`/\`cross\`.
    - If a race in \`races.json\` falls on one of the ${planDaysCount} dates, set \`workoutType: "race"\` on that date.
 3. \`output/workouts/<date>.md\`:
    - Write each of the ${planDaysCount} workout Markdown files as a single concise Markdown document (use \`- \` bullets, \`**bold**\`, and optional headings like \`### Warm-up\` / \`### Main Set\` / \`### Cool-down\` only when helpful for the workout).
    - If adding a separately tracked post-run strength routine on a non-strength day, append a final \`## Strength Add-on\` section (bold header + exercise bullets). Omit \`## Strength Add-on\` when unused (including on dedicated \`strength\` days).
-4. \`output/next_assessment.json\` (REQUIRED — schedule the next multi-week assessment):
-   - Set \`scheduledDate\` (\`YYYY-MM-DD\`, strictly after \`${params.todayIso}\`), \`lookbackWeeks\` (2–52, typically \`${Math.max(2, Math.min(52, Math.round(defaultAssessmentLookbackDays / 7)))}\`), \`reason\` (concise rationale/focus), and optional \`raceId\` (matching an \`id\` in \`races.json\`, or \`null\`).
-   - Assessments run automatically alongside the weekly review on or after \`scheduledDate\` (weekly reviews run on **${reviewDayName}**, so align \`scheduledDate\` to a ${reviewDayName} — e.g., right after an upcoming goal race from \`races.json\`, or ~8–12 weeks out at the end of the next training block).
 4. \`output/next_assessment.json\` (pre-populated with the currently scheduled next assessment):
    - Leave this file unchanged on ordinary weeks if the current scheduled assessment date and focus still fit well.
    - Edit \`scheduledDate\` (\`YYYY-MM-DD\`), \`lookbackWeeks\` (2–52), \`reason\`, and optional \`raceId\` if you decide to **reschedule or adjust** the next assessment (for example: a goal race was added/moved, an injury or training pivot warrants an earlier/later check-in, or no assessment is scheduled yet).
@@ -2952,6 +3535,10 @@ ${
       }
     }
 
+    const roadmapDraft = isInitialAssessmentMode
+      ? parseRoadmapFile(path.join(dir, 'output', 'roadmap.json'), params.races)
+      : undefined;
+
     return {
       analysis: {
         reviewMarkdown,
@@ -2960,6 +3547,7 @@ ${
         plan,
       },
       ...(assessmentMarkdown ? { assessmentMarkdown } : {}),
+      ...(roadmapDraft ? { roadmapDraft } : {}),
       ...(nextAssessment ? { nextAssessment } : {}),
       ...(scheduledAssessmentUpdate ? { scheduledAssessmentUpdate } : {}),
     };
@@ -2972,6 +3560,7 @@ ${
 
 export interface AssessmentWorkspaceResult {
   markdown: string;
+  roadmapDraft?: ProposedRoadmapDraft;
   nextAssessment?: CoachScheduledAssessmentInput;
 }
 
@@ -2991,6 +3580,8 @@ export function createAssessmentWorkspace(params: {
   runs: StravaRun[];
   previousReports: WeeklyReportRecord[];
   previousAssessments: AssessmentRecord[];
+  previousRoadmap?: MacrocycleRoadmap | null;
+  previousRoadmaps?: MacrocycleRoadmap[];
   races: RaceEvent[];
   memories: CoachMemory[];
   runCorrections?: RunCorrection[];
@@ -3064,6 +3655,18 @@ export function createAssessmentWorkspace(params: {
     JSON.stringify(buildContextAssessments(params.previousAssessments, params.timezone), null, 2),
     'utf8'
   );
+  fs.writeFileSync(
+    path.join(dir, 'context', 'roadmaps.json'),
+    JSON.stringify(buildContextRoadmaps(params.previousRoadmaps ?? [], params.timezone), null, 2),
+    'utf8'
+  );
+  if (params.previousRoadmap) {
+    fs.writeFileSync(
+      path.join(dir, 'previous_roadmap.json'),
+      JSON.stringify(buildRoadmapTemplate(params.previousRoadmap), null, 2),
+      'utf8'
+    );
+  }
   if (params.race) {
     fs.writeFileSync(
       path.join(dir, 'context', 'race.json'),
@@ -3093,6 +3696,13 @@ export function createAssessmentWorkspace(params: {
     ),
     'utf8'
   );
+  const nextRoadmapStart = addDaysIso(params.todayIso, 1);
+  const nextRoadmapEnd = addDaysIso(nextRoadmapStart, defaultAssessmentLookbackDays - 1);
+  fs.writeFileSync(
+    path.join(dir, 'output', 'roadmap.json'),
+    JSON.stringify(buildRoadmapTemplate(null, nextRoadmapStart, nextRoadmapEnd), null, 2),
+    'utf8'
+  );
   writeCommonTools(dir, 'assessment', { todayIso: params.todayIso, weekStartDow });
 
   const weeksApprox = Math.max(1, Math.round(params.lookbackDays / 7));
@@ -3113,23 +3723,27 @@ Timestamps: All dates and times in this workspace (\`tools/runs.mjs\`, \`context
 - \`node tools/runs.mjs --window --splits --limit 60\` — inspect logged runs with splits, HR, and notes
 - \`node tools/reports.mjs --limit 12 --full\` — inspect weekly plans & execution notes across the block
 - \`node tools/assessments.mjs --limit 4 --full\` — compare against prior assessments
-- \`node tools/validate.mjs\` — validate \`output/assessment.md\` and \`output/next_assessment.json\` before finishing
+- \`node tools/roadmaps.mjs --limit 4 --full\` — inspect prior macrocycle roadmaps
+- \`node tools/validate.mjs\` — validate \`output/assessment.md\`, \`output/next_assessment.json\`, and \`output/roadmap.json\` before finishing
 
 ## Read-Only Input Files
 - \`profile.json\` — athlete config & \`coachingPhilosophy\`
 - \`races.json\` — Race Calendar${params.race ? ' (see `context/race.json` for the highlighted race)' : ''}
-- \`notes.json\` — Coach's Notebook (Field Notes)
+- \`notes.json\` — Coach's Notebook (Field Notes)${params.previousRoadmap ? '\n- `previous_roadmap.json` — the **Macrocycle Roadmap** for the block you are assessing (evaluate planned phases/targets vs actual execution)' : ''}
 
 ## Output Files to Fill
 1. \`output/assessment.md\` (pure Markdown document):
-   - ${focusGuidance}
+   - ${focusGuidance}${params.previousRoadmap ? ' Directly evaluate how the completed block executed against `previous_roadmap.json` (volume targets, phase progression, milestones, and guardrails).' : ''}
    - Start with a clear \`#\` title, then use \`##\` sections, bullets, bolding, and optional compact Markdown tables to make multi-week trends easy to scan.
-   - Cover what matters most over the ${weeksApprox}-week arc: volume & consistency trajectory, aerobic efficiency (pace vs HR / intensity distribution), key breakthroughs or race execution, durability/injury signals, and concrete strategic priorities for the coming weeks.
+   - Cover what matters most over the ${weeksApprox}-week arc: volume & consistency trajectory, aerobic efficiency (pace vs HR / intensity distribution), key breakthroughs or race execution, durability/injury signals, and key lessons carried into the next macrocycle.
    - Ground every claim in actual data from \`runs.mjs\`, \`reports.mjs\`, and \`notes.json\`. Runs marked \`CORRECTED\` reflect athlete-confirmed corrections; treat corrected totals as authoritative.
    - Follow \`coachingPhilosophy\` in \`profile.json\` for voice and coaching philosophy.
 2. \`output/next_assessment.json\` (REQUIRED — schedule the next multi-week assessment):
    - Set \`scheduledDate\` (\`YYYY-MM-DD\`, strictly after \`${params.todayIso}\`), \`lookbackWeeks\` (2–52, typically \`${defaultNextWeeks}\`), \`reason\` (concise rationale/focus), and optional \`raceId\` (matching an \`id\` in \`races.json\`, or \`null\`).
    - Weekly reviews run on **${reviewDayName}**, and scheduled assessments run automatically with the weekly review on or after \`scheduledDate\` (align \`scheduledDate\` to a ${reviewDayName} — e.g., right after the next goal race or at the end of the upcoming training block).
+3. \`output/roadmap.json\` (REQUIRED — forward-looking **Macrocycle Roadmap** for the NEXT training block):
+   - Design the next multi-week macrocycle roadmap starting \`${nextRoadmapStart}\` and ending on the \`scheduledDate\` you chose in \`output/next_assessment.json\`.
+   - Fields: \`title\`, \`summary\` (2–4 sentence Markdown arc), \`startDate\`, \`endDate\`, \`goalRaceId\` (matching \`races.json\` or \`null\`), \`phases\` (2–5 chronological phases with \`id\`, \`name\`, \`phaseType\` in \`base | build | peak | taper | recovery | transition | race\`, \`startDate\`, \`endDate\`, \`weeksCount\`, \`targetWeeklyMinutesMin\`, \`targetWeeklyMinutesMax\`, optional \`targetWeeklyDistanceKmMin\`/\`Max\`, \`focus\`, \`keyWorkouts\`, \`details\`), \`milestones\` (\`{ date, title, kind: "race" | "cutback" | "benchmark" | "checkpoint" | "peak", notes? }\`), and \`guardrails\` (2–4 strings).
 - Run \`node tools/validate.mjs\` before finishing and fix any reported issues.
 `;
 
@@ -3154,6 +3768,7 @@ Timestamps: All dates and times in this workspace (\`tools/runs.mjs\`, \`context
 
   const readResult = (): AssessmentWorkspaceResult => {
     const markdown = readMarkdown();
+    const roadmapDraft = parseRoadmapFile(path.join(dir, 'output', 'roadmap.json'), params.races);
     const parsedNext = parseNextAssessmentFile(
       path.join(dir, 'output', 'next_assessment.json'),
       defaultAssessmentLookbackDays
@@ -3162,6 +3777,7 @@ Timestamps: All dates and times in this workspace (\`tools/runs.mjs\`, \`context
       parsedNext && parsedNext.scheduledDate > params.todayIso ? parsedNext : undefined;
     return {
       markdown,
+      ...(roadmapDraft ? { roadmapDraft } : {}),
       ...(nextAssessment ? { nextAssessment } : {}),
     };
   };

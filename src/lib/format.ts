@@ -1,4 +1,9 @@
-import type { UnitPreference, WorkoutType } from '../../shared/types';
+import type {
+  MacrocyclePhaseType,
+  RoadmapMilestoneKind,
+  UnitPreference,
+  WorkoutType,
+} from '../../shared/types';
 
 export function formatDistance(km: number, units: UnitPreference): string {
   if (units === 'mi') {
@@ -193,6 +198,116 @@ export const WORKOUT_STYLES: Record<
     dot: 'bg-stone-400',
     hex: '#A8A29E',
     tintHex: '#F2EFE9',
+  },
+};
+
+export const PHASE_STYLES: Record<
+  MacrocyclePhaseType,
+  {
+    label: string;
+    bg: string;
+    text: string;
+    border: string;
+    dot: string;
+    hex: string;
+  }
+> = {
+  base: {
+    label: 'Base',
+    bg: 'bg-emerald-50 dark:bg-emerald-500/15',
+    text: 'text-emerald-800 dark:text-emerald-300',
+    border: 'border-emerald-200 dark:border-emerald-500/30',
+    dot: 'bg-emerald-500',
+    hex: '#10B981',
+  },
+  build: {
+    label: 'Build',
+    bg: 'bg-amber-50 dark:bg-amber-500/15',
+    text: 'text-amber-900 dark:text-amber-300',
+    border: 'border-amber-200 dark:border-amber-500/30',
+    dot: 'bg-amber-500',
+    hex: '#F59E0B',
+  },
+  peak: {
+    label: 'Peak',
+    bg: 'bg-orange-50 dark:bg-orange-500/15',
+    text: 'text-orange-900 dark:text-orange-300',
+    border: 'border-orange-200 dark:border-orange-500/30',
+    dot: 'bg-orange-500',
+    hex: '#EA580C',
+  },
+  taper: {
+    label: 'Taper',
+    bg: 'bg-sky-50 dark:bg-sky-500/15',
+    text: 'text-sky-900 dark:text-sky-300',
+    border: 'border-sky-200 dark:border-sky-500/30',
+    dot: 'bg-sky-500',
+    hex: '#0284C7',
+  },
+  race: {
+    label: 'Race',
+    bg: 'bg-fuchsia-50 dark:bg-fuchsia-500/15',
+    text: 'text-fuchsia-900 dark:text-fuchsia-300',
+    border: 'border-fuchsia-200 dark:border-fuchsia-500/30',
+    dot: 'bg-fuchsia-600',
+    hex: '#C026D3',
+  },
+  recovery: {
+    label: 'Recovery',
+    bg: 'bg-teal-50 dark:bg-teal-500/15',
+    text: 'text-teal-800 dark:text-teal-300',
+    border: 'border-teal-200 dark:border-teal-500/30',
+    dot: 'bg-teal-500',
+    hex: '#14B8A6',
+  },
+  transition: {
+    label: 'Transition',
+    bg: 'bg-stone-100 dark:bg-white/[0.08]',
+    text: 'text-stone-700 dark:text-stone-300',
+    border: 'border-stone-200 dark:border-white/[0.12]',
+    dot: 'bg-stone-400',
+    hex: '#78716C',
+  },
+};
+
+export const MILESTONE_STYLES: Record<
+  RoadmapMilestoneKind,
+  {
+    label: string;
+    bg: string;
+    text: string;
+    hex: string;
+  }
+> = {
+  race: {
+    label: 'Race',
+    bg: 'bg-fuchsia-100 dark:bg-fuchsia-500/20',
+    text: 'text-fuchsia-900 dark:text-fuchsia-300',
+    hex: '#C026D3',
+  },
+  peak: {
+    label: 'Peak',
+    bg: 'bg-orange-100 dark:bg-orange-500/20',
+    text: 'text-orange-900 dark:text-orange-300',
+    hex: '#EA580C',
+  },
+  benchmark: {
+    label: 'Benchmark',
+    bg: 'bg-amber-100 dark:bg-amber-500/20',
+    text: 'text-amber-900 dark:text-amber-300',
+    hex: '#D97706',
+  },
+  cutback: {
+    label: 'Cutback',
+    bg: 'bg-teal-100 dark:bg-teal-500/20',
+    text: 'text-teal-900 dark:text-teal-300',
+    hex: '#14B8A6',
+  },
+  checkpoint: {
+    label: 'Assessment',
+    bg: 'bg-violet-100 dark:bg-violet-500/20',
+    text: 'text-violet-900 dark:text-violet-300',
+    hex: '#7C3AED',
   },
 };
 

@@ -57,9 +57,9 @@ export function WeeklyReviewLoadingBanner({
   const activeModel = settings?.agyModel ?? null;
   const headingLabel =
     mode === 'assessment'
-      ? 'Building your multi-week assessment'
+      ? 'Building your assessment & next roadmap'
       : mode === 'initial_assessment'
-        ? 'Building your initial assessment & first plan'
+        ? 'Building your initial assessment, roadmap & first plan'
         : mode === 'amendment'
           ? 'Updating your weekly review'
           : 'Building your weekly review';

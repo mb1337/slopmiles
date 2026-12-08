@@ -13,6 +13,7 @@ import type {
   DataSourceMode,
   DeleteAllDataResponse,
   LiveRunsSyncState,
+  MacrocycleRoadmap,
   RaceEvent,
   RunCorrection,
   RunNote,
@@ -280,6 +281,7 @@ export const api = {
     apiRequest<{
       report: WeeklyReportRecord;
       assessment?: AssessmentRecord;
+      roadmap?: MacrocycleRoadmap;
       scheduledAssessment?: ScheduledAssessment | null;
       scheduler: SchedulerStatus;
     }>('/api/reviews/generate', {
@@ -290,11 +292,24 @@ export const api = {
   getAssessments: () =>
     apiRequest<{
       assessments: AssessmentRecord[];
+      roadmaps?: MacrocycleRoadmap[];
       scheduledAssessment: ScheduledAssessment | null;
     }>('/api/assessments'),
 
+  getRoadmaps: () =>
+    apiRequest<{
+      roadmaps: MacrocycleRoadmap[];
+      assessments: AssessmentRecord[];
+      scheduledAssessment: ScheduledAssessment | null;
+    }>('/api/roadmaps'),
+
   deleteAssessment: (id: string) =>
     apiRequest<{ ok: boolean }>(`/api/assessments/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
+
+  deleteRoadmap: (id: string) =>
+    apiRequest<{ ok: boolean }>(`/api/roadmaps/${encodeURIComponent(id)}`, {
       method: 'DELETE',
     }),
 
@@ -364,6 +379,7 @@ export const api = {
     apiRequest<{
       message: CoachChatMessage;
       updatedReport: WeeklyReportRecord | null;
+      updatedRoadmap?: MacrocycleRoadmap | null;
       scheduledAssessment?: ScheduledAssessment | null;
       races: RaceEvent[];
       memories: CoachMemory[];

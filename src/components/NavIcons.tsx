@@ -95,6 +95,27 @@ export function HistoryMedalIcon({ active = false, className = 'h-5 w-5 shrink-0
   );
 }
 
+export function RoadmapIcon({ active = false, className = 'h-5 w-5 shrink-0' }: NavIconProps) {
+  const stroke = active ? 'var(--slop-accent)' : 'var(--slop-nav-stroke)';
+  const fill = active ? 'var(--slop-accent-soft)' : 'var(--slop-nav-fill)';
+  const dot = active ? 'var(--slop-accent)' : 'var(--slop-nav-dot)';
+
+  return (
+    <svg className={className} viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <path
+        d="M5.5 18.5C5.5 14.5 9 14.5 12 12C15 9.5 18.5 9.5 18.5 5.5"
+        stroke={stroke}
+        strokeWidth="2"
+        strokeLinecap="round"
+        strokeDasharray="2.8 2.4"
+      />
+      <circle cx="5.5" cy="18.5" r="2.6" fill={fill} stroke={stroke} strokeWidth="1.9" />
+      <circle cx="12" cy="12" r="2.2" fill={fill} stroke={stroke} strokeWidth="1.8" />
+      <circle cx="18.5" cy="5.5" r="2.8" fill={dot} stroke={stroke} strokeWidth="1.8" />
+    </svg>
+  );
+}
+
 export function AssessmentsIcon({ active = false, className = 'h-5 w-5 shrink-0' }: NavIconProps) {
   const stroke = active ? 'var(--slop-accent)' : 'var(--slop-nav-stroke)';
   const fill = active ? 'var(--slop-accent-soft)' : 'var(--slop-nav-fill)';

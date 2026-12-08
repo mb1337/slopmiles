@@ -18,9 +18,12 @@ import type {
   DeletedDataCounts,
   GeneratorMode,
   LiveRunsSyncState,
+  MacrocycleRoadmap,
   PlannedWorkout,
   ProposedWorkoutPatch,
   RaceEvent,
+  RoadmapMilestone,
+  RoadmapPhase,
   RunCorrection,
   RunCorrectionFields,
   RunCorrectionOriginal,
@@ -107,12 +110,33 @@ db.exec(`
     trigger_reason TEXT,
     race_id TEXT,
     race_name TEXT,
+    roadmap_id TEXT,
     runs_count INTEGER NOT NULL,
     total_distance_km REAL NOT NULL,
     total_moving_seconds INTEGER NOT NULL,
     total_elevation_meters REAL NOT NULL,
     avg_heartrate REAL,
     markdown TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS roadmaps (
+    id TEXT PRIMARY KEY,
+    created_at TEXT NOT NULL,
+    updated_at TEXT,
+    data_source TEXT NOT NULL,
+    generator_mode TEXT NOT NULL,
+    model_used TEXT NOT NULL,
+    title TEXT NOT NULL,
+    summary TEXT NOT NULL,
+    start_date TEXT NOT NULL,
+    end_date TEXT NOT NULL,
+    goal_race_id TEXT,
+    goal_race_name TEXT,
+    goal_race_date TEXT,
+    source_assessment_id TEXT,
+    phases_json TEXT NOT NULL,
+    milestones_json TEXT,
+    guardrails_json TEXT
   );
 
   CREATE TABLE IF NOT EXISTS scheduler_logs (
@@ -217,6 +241,7 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_synced_runs_source_start ON synced_runs (source, start_date DESC);
   CREATE INDEX IF NOT EXISTS idx_synced_runs_source_local ON synced_runs (source, local_date DESC);
   CREATE INDEX IF NOT EXISTS idx_assessments_source_created ON assessments (data_source, created_at DESC);
+  CREATE INDEX IF NOT EXISTS idx_roadmaps_source_end ON roadmaps (data_source, end_date DESC, created_at DESC);
 `);
 
 // Migrate existing coach_chat_sessions & coach_chat_messages tables cleanly
@@ -286,6 +311,17 @@ function migrateWeeklyReports(): void {
 }
 
 migrateWeeklyReports();
+
+function migrateAssessments(): void {
+  const columns = db
+    .prepare('PRAGMA table_info(assessments)')
+    .all() as unknown as Array<{ name: string }>;
+  if (!columns.some((c) => c.name === 'roadmap_id')) {
+    db.exec('ALTER TABLE assessments ADD COLUMN roadmap_id TEXT;');
+  }
+}
+
+migrateAssessments();
 
 export interface StravaTokenRecord {
   accessToken: string;
@@ -1066,6 +1102,7 @@ interface AssessmentRow {
   trigger_reason?: string | null;
   race_id?: string | null;
   race_name?: string | null;
+  roadmap_id?: string | null;
   runs_count: number;
   total_distance_km: number;
   total_moving_seconds: number;
@@ -1089,6 +1126,7 @@ function rowToAssessment(row: AssessmentRow): AssessmentRecord {
     triggerReason: row.trigger_reason ?? undefined,
     raceId: row.race_id ?? undefined,
     raceName: row.race_name ?? undefined,
+    roadmapId: row.roadmap_id ?? undefined,
     runsCount: row.runs_count,
     totalDistanceKm: row.total_distance_km,
     totalMovingSeconds: row.total_moving_seconds,
@@ -1103,9 +1141,9 @@ export function saveAssessment(assessment: AssessmentRecord): AssessmentRecord {
     `INSERT INTO assessments (
       id, created_at, updated_at, window_start_date, window_end_date, lookback_days,
       data_source, generator_mode, model_used, trigger_type, trigger_reason,
-      race_id, race_name, runs_count, total_distance_km, total_moving_seconds,
+      race_id, race_name, roadmap_id, runs_count, total_distance_km, total_moving_seconds,
       total_elevation_meters, avg_heartrate, markdown
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(id) DO UPDATE SET
       updated_at = excluded.updated_at,
       window_start_date = excluded.window_start_date,
@@ -1117,6 +1155,7 @@ export function saveAssessment(assessment: AssessmentRecord): AssessmentRecord {
       trigger_reason = excluded.trigger_reason,
       race_id = excluded.race_id,
       race_name = excluded.race_name,
+      roadmap_id = excluded.roadmap_id,
       runs_count = excluded.runs_count,
       total_distance_km = excluded.total_distance_km,
       total_moving_seconds = excluded.total_moving_seconds,
@@ -1137,6 +1176,7 @@ export function saveAssessment(assessment: AssessmentRecord): AssessmentRecord {
     assessment.triggerReason ?? null,
     assessment.raceId ?? null,
     assessment.raceName ?? null,
+    assessment.roadmapId ?? null,
     assessment.runsCount,
     assessment.totalDistanceKm,
     assessment.totalMovingSeconds,
@@ -1171,7 +1211,172 @@ export function getAssessmentById(id: string): AssessmentRecord | null {
 export function deleteAssessment(id: string): boolean {
   return withTransaction(() => {
     db.prepare('UPDATE weekly_reports SET assessment_id = NULL WHERE assessment_id = ?').run(id);
+    db.prepare('UPDATE roadmaps SET source_assessment_id = NULL WHERE source_assessment_id = ?').run(
+      id
+    );
     const res = db.prepare('DELETE FROM assessments WHERE id = ?').run(id);
+    return res.changes > 0;
+  });
+}
+
+interface RoadmapRow {
+  id: string;
+  created_at: string;
+  updated_at?: string | null;
+  data_source: DataSourceMode;
+  generator_mode: GeneratorMode;
+  model_used: string;
+  title: string;
+  summary: string;
+  start_date: string;
+  end_date: string;
+  goal_race_id?: string | null;
+  goal_race_name?: string | null;
+  goal_race_date?: string | null;
+  source_assessment_id?: string | null;
+  phases_json: string;
+  milestones_json?: string | null;
+  guardrails_json?: string | null;
+}
+
+function rowToRoadmap(row: RoadmapRow): MacrocycleRoadmap {
+  let phases: RoadmapPhase[] = [];
+  try {
+    const parsed = JSON.parse(row.phases_json);
+    if (Array.isArray(parsed)) phases = parsed as RoadmapPhase[];
+  } catch {
+    phases = [];
+  }
+
+  let milestones: RoadmapMilestone[] | undefined;
+  if (row.milestones_json) {
+    try {
+      const parsed = JSON.parse(row.milestones_json);
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        milestones = parsed as RoadmapMilestone[];
+      }
+    } catch {
+      milestones = undefined;
+    }
+  }
+
+  let guardrails: string[] | undefined;
+  if (row.guardrails_json) {
+    try {
+      const parsed = JSON.parse(row.guardrails_json);
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        guardrails = parsed as string[];
+      }
+    } catch {
+      guardrails = undefined;
+    }
+  }
+
+  return {
+    id: row.id,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at ?? undefined,
+    dataSource: row.data_source,
+    generatorMode: row.generator_mode,
+    modelUsed: row.model_used,
+    title: row.title,
+    summary: row.summary,
+    startDate: row.start_date,
+    endDate: row.end_date,
+    goalRaceId: row.goal_race_id ?? undefined,
+    goalRaceName: row.goal_race_name ?? undefined,
+    goalRaceDate: row.goal_race_date ?? undefined,
+    sourceAssessmentId: row.source_assessment_id ?? undefined,
+    phases,
+    ...(milestones ? { milestones } : {}),
+    ...(guardrails ? { guardrails } : {}),
+  };
+}
+
+export function saveRoadmap(roadmap: MacrocycleRoadmap): MacrocycleRoadmap {
+  db.prepare(
+    `INSERT INTO roadmaps (
+      id, created_at, updated_at, data_source, generator_mode, model_used,
+      title, summary, start_date, end_date,
+      goal_race_id, goal_race_name, goal_race_date, source_assessment_id,
+      phases_json, milestones_json, guardrails_json
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(id) DO UPDATE SET
+      updated_at = excluded.updated_at,
+      generator_mode = excluded.generator_mode,
+      model_used = excluded.model_used,
+      title = excluded.title,
+      summary = excluded.summary,
+      start_date = excluded.start_date,
+      end_date = excluded.end_date,
+      goal_race_id = excluded.goal_race_id,
+      goal_race_name = excluded.goal_race_name,
+      goal_race_date = excluded.goal_race_date,
+      source_assessment_id = excluded.source_assessment_id,
+      phases_json = excluded.phases_json,
+      milestones_json = excluded.milestones_json,
+      guardrails_json = excluded.guardrails_json`
+  ).run(
+    roadmap.id,
+    roadmap.createdAt,
+    roadmap.updatedAt ?? null,
+    roadmap.dataSource,
+    roadmap.generatorMode,
+    roadmap.modelUsed,
+    roadmap.title,
+    roadmap.summary,
+    roadmap.startDate,
+    roadmap.endDate,
+    roadmap.goalRaceId ?? null,
+    roadmap.goalRaceName ?? null,
+    roadmap.goalRaceDate ?? null,
+    roadmap.sourceAssessmentId ?? null,
+    JSON.stringify(roadmap.phases ?? []),
+    roadmap.milestones?.length ? JSON.stringify(roadmap.milestones) : null,
+    roadmap.guardrails?.length ? JSON.stringify(roadmap.guardrails) : null
+  );
+  return roadmap;
+}
+
+export function listRoadmaps(
+  limit = 50,
+  dataSource?: DataSourceMode
+): MacrocycleRoadmap[] {
+  const rows = dataSource
+    ? (db
+        .prepare(
+          'SELECT * FROM roadmaps WHERE data_source = ? ORDER BY end_date DESC, created_at DESC LIMIT ?'
+        )
+        .all(dataSource, limit) as unknown as RoadmapRow[])
+    : (db
+        .prepare('SELECT * FROM roadmaps ORDER BY end_date DESC, created_at DESC LIMIT ?')
+        .all(limit) as unknown as RoadmapRow[]);
+  return rows.map(rowToRoadmap);
+}
+
+export function getRoadmapById(id: string): MacrocycleRoadmap | null {
+  const row = db
+    .prepare('SELECT * FROM roadmaps WHERE id = ?')
+    .get(id) as unknown as RoadmapRow | undefined;
+  return row ? rowToRoadmap(row) : null;
+}
+
+export function getActiveRoadmap(dataSource?: DataSourceMode): MacrocycleRoadmap | null {
+  const source = dataSource ?? getDataSource();
+  const roadmaps = listRoadmaps(10, source);
+  if (roadmaps.length === 0) return null;
+  const assessedIds = new Set(
+    listAssessments(20, source)
+      .map((a) => a.roadmapId)
+      .filter((id): id is string => Boolean(id))
+  );
+  return roadmaps.find((r) => !assessedIds.has(r.id)) ?? roadmaps[0] ?? null;
+}
+
+export function deleteRoadmap(id: string): boolean {
+  return withTransaction(() => {
+    db.prepare('UPDATE assessments SET roadmap_id = NULL WHERE roadmap_id = ?').run(id);
+    const res = db.prepare('DELETE FROM roadmaps WHERE id = ?').run(id);
     return res.changes > 0;
   });
 }
@@ -2044,6 +2249,7 @@ export function deleteAllUserData(): DeletedDataCounts {
     const runNotes = Number(db.prepare('DELETE FROM run_notes').run().changes) || 0;
     const weeklyReports = Number(db.prepare('DELETE FROM weekly_reports').run().changes) || 0;
     const assessments = Number(db.prepare('DELETE FROM assessments').run().changes) || 0;
+    const roadmaps = Number(db.prepare('DELETE FROM roadmaps').run().changes) || 0;
     const coachMemories = Number(db.prepare('DELETE FROM coach_memories').run().changes) || 0;
     const chatMessages = Number(db.prepare('DELETE FROM coach_chat_messages').run().changes) || 0;
     const chatSessions = Number(db.prepare('DELETE FROM coach_chat_sessions').run().changes) || 0;
@@ -2065,6 +2271,7 @@ export function deleteAllUserData(): DeletedDataCounts {
       runNotes,
       weeklyReports,
       assessments,
+      roadmaps,
       coachMemories,
       chatSessions,
       chatMessages,

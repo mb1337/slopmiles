@@ -1183,7 +1183,7 @@ export function SettingsView({
                   </h2>
                 </div>
                 <p className="mt-1.5 max-w-2xl text-xs leading-relaxed text-stone-600 dark:text-stone-400 sm:text-sm">
-                  Permanently remove all synced runs, training plans, weekly reviews, assessments,
+                  Permanently remove all synced runs, training plans, weekly reviews, roadmaps, assessments,
                   coach notes, chat history, and races. Your Strava &amp; AI connections, training
                   profile, theme, and schedule settings will stay intact.
                 </p>
@@ -1603,7 +1603,7 @@ export function SettingsView({
             <ul className="list-disc space-y-1 pl-5 text-xs text-stone-700 dark:text-stone-300 sm:text-sm">
               <li>Synced runs &amp; run corrections</li>
               <li>Training plans &amp; weekly reviews</li>
-              <li>Assessments &amp; scheduled assessments</li>
+              <li>Macrocycle roadmaps, assessments &amp; scheduled assessments</li>
               <li>Coach notes &amp; chat history</li>
               <li>Races &amp; review logs</li>
             </ul>

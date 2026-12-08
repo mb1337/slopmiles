@@ -126,7 +126,7 @@ export function CoachReviewSection({
                 Ready for your initial assessment &amp; first plan
               </h2>
               <p className="mt-1 text-xs text-stone-500 dark:text-stone-400">
-                Analyze your recent training history in a multi-week assessment and generate your first plan.
+                Analyze your recent training history in a multi-week assessment and generate your macrocycle roadmap and first weekly plan.
               </p>
             </div>
             <button

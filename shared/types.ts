@@ -178,12 +178,72 @@ export interface AssessmentRecord {
   triggerReason?: string;
   raceId?: string;
   raceName?: string;
+  roadmapId?: string; // The macrocycle roadmap evaluated by this assessment (undefined for initial/legacy)
   runsCount: number;
   totalDistanceKm: number;
   totalMovingSeconds: number;
   totalElevationMeters: number;
   avgHeartrate: number | null;
   markdown: string;
+}
+
+export type MacrocyclePhaseType =
+  | 'base'
+  | 'build'
+  | 'peak'
+  | 'taper'
+  | 'recovery'
+  | 'transition'
+  | 'race';
+
+export interface RoadmapPhase {
+  id: string;
+  name: string;
+  phaseType: MacrocyclePhaseType;
+  startDate: string; // YYYY-MM-DD
+  endDate: string; // YYYY-MM-DD
+  weeksCount: number;
+  targetWeeklyMinutesMin: number;
+  targetWeeklyMinutesMax: number;
+  targetWeeklyDistanceKmMin?: number;
+  targetWeeklyDistanceKmMax?: number;
+  focus: string;
+  keyWorkouts: string[];
+  details: string;
+}
+
+export type RoadmapMilestoneKind =
+  | 'race'
+  | 'cutback'
+  | 'benchmark'
+  | 'checkpoint'
+  | 'peak';
+
+export interface RoadmapMilestone {
+  date: string; // YYYY-MM-DD
+  title: string;
+  kind: RoadmapMilestoneKind;
+  notes?: string;
+}
+
+export interface MacrocycleRoadmap {
+  id: string;
+  createdAt: string;
+  updatedAt?: string;
+  dataSource: DataSourceMode;
+  generatorMode: GeneratorMode;
+  modelUsed: string;
+  title: string;
+  summary: string;
+  startDate: string; // YYYY-MM-DD
+  endDate: string; // YYYY-MM-DD
+  goalRaceId?: string;
+  goalRaceName?: string;
+  goalRaceDate?: string;
+  sourceAssessmentId?: string; // Assessment that generated this upcoming roadmap
+  phases: RoadmapPhase[];
+  milestones?: RoadmapMilestone[];
+  guardrails?: string[];
 }
 
 export interface WeeklyReviewAnalysis {
@@ -469,6 +529,28 @@ export interface ProposedScheduledAssessmentChange {
   changeSummary: string;
 }
 
+export interface ProposedRoadmapDraft {
+  title: string;
+  summary: string;
+  startDate: string;
+  endDate: string;
+  goalRaceId?: string;
+  goalRaceName?: string;
+  goalRaceDate?: string;
+  phases: RoadmapPhase[];
+  milestones?: RoadmapMilestone[];
+  guardrails?: string[];
+}
+
+export interface ProposedRoadmapChange {
+  roadmapId?: string; // Existing roadmap id if updating, undefined if creating new
+  isNew: boolean;
+  draft: ProposedRoadmapDraft;
+  previousTitle?: string;
+  previousUpdatedAt?: string;
+  changeSummary: string;
+}
+
 export interface CoachChatProposal {
   status: ProposalStatus;
   reportId?: string;
@@ -483,6 +565,7 @@ export interface CoachChatProposal {
   runCorrectionsRemoved?: ProposedRunCorrectionRemoval[];
   reviewAmendment?: ProposedReviewAmendment;
   scheduledAssessment?: ProposedScheduledAssessmentChange;
+  roadmap?: ProposedRoadmapChange;
 }
 
 export interface AuthSessionSummary {
@@ -516,6 +599,13 @@ export interface CoachChatActions {
   runCorrectionsRemoved?: ProposedRunCorrectionRemoval[];
   reviewAmended?: ProposedReviewAmendment;
   scheduledAssessmentUpdated?: ProposedScheduledAssessmentChange;
+  roadmapUpdated?: {
+    id: string;
+    title: string;
+    startDate: string;
+    endDate: string;
+    changeSummary: string;
+  };
   proposal?: CoachChatProposal;
 }
 
@@ -547,6 +637,7 @@ export interface DeletedDataCounts {
   runNotes: number;
   weeklyReports: number;
   assessments: number;
+  roadmaps: number;
   coachMemories: number;
   chatSessions: number;
   chatMessages: number;
