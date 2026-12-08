@@ -15,6 +15,7 @@ import type {
 import { mergeRunsById } from '../shared/trainingWeeks';
 import { api, ApiError, AuthRequiredError, setOnAuthRequired } from './lib/api';
 import { getScrollBehavior } from './lib/browser';
+import { clearCoachDraft } from './lib/coachDraft';
 import { useMobileKeyboard } from './lib/mobileKeyboard';
 import {
   formatShortDate,
@@ -314,6 +315,7 @@ export default function App() {
   }, []);
 
   const clearAuthenticatedState = useCallback(() => {
+    clearCoachDraft();
     setSettings(null);
     setReports([]);
     setAssessments([]);
@@ -767,6 +769,7 @@ export default function App() {
   const handleDeleteAllData = useCallback(async () => {
     setErrorBanner(null);
     const res = await api.deleteAllData();
+    clearCoachDraft();
     setReports([]);
     setAssessments([]);
     setScheduledAssessment(null);

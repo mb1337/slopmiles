@@ -36,6 +36,15 @@ import { computeEffectiveRunValues } from '../../shared/runCorrections';
 import { api } from '../lib/api';
 import { getScrollBehavior, supportsAnchorPositionArea } from '../lib/browser';
 import {
+  applyInitialCoachChatLoad,
+  clearCoachDraft,
+  loadCoachDraft,
+  resolveInitialCoachSessionRequest,
+  saveCoachDraft,
+  type CoachDraftSessionTarget,
+  type CoachDraftState,
+} from '../lib/coachDraft';
+import {
   formatDateTime,
   formatDistance,
   formatDistanceFromMeters,
@@ -151,6 +160,7 @@ export function CoachChatView({
   const desktopSidebarId = useId();
   const mobileDrawerId = useId();
 
+  const [initialDraft] = useState<CoachDraftState>(() => loadCoachDraft());
   const [sessions, setSessions] = useState<CoachChatSession[]>([]);
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
   const [messages, setMessages] = useState<CoachChatMessage[]>([]);
@@ -159,7 +169,7 @@ export function CoachChatView({
   const [loadingSession, setLoadingSession] = useState(false);
   const [sending, setSending] = useState(false);
   const [pendingUserText, setPendingUserText] = useState<string | null>(null);
-  const [draft, setDraft] = useState('');
+  const [draft, setDraft] = useState(initialDraft.text);
   const [error, setError] = useState<string | null>(null);
   const [agyModels, setAgyModels] = useState<AgyModelInfo[]>(DEFAULT_AGY_MODELS);
   const [savingModel, setSavingModel] = useState(false);
@@ -229,14 +239,16 @@ export function CoachChatView({
   useEffect(() => {
     let active = true;
     setLoading(true);
+    const requestedSessionId = resolveInitialCoachSessionRequest(initialDraft);
     api
-      .getCoachChat()
+      .getCoachChat(requestedSessionId)
       .then((res) => {
         if (!active) return;
-        sessionFocusTimeRef.current = null;
+        const resolved = applyInitialCoachChatLoad(initialDraft, draftRef.current, res);
+        sessionFocusTimeRef.current = resolved.focusTimeMs;
         setSessions(res.sessions);
-        setActiveSessionId(res.activeSessionId);
-        setMessages(res.messages);
+        setActiveSessionId(resolved.activeSessionId);
+        setMessages(resolved.messages);
         setMemories(res.memories);
         if (Array.isArray(res.races)) {
           onRacesUpdatedRef.current(res.races);
@@ -252,7 +264,21 @@ export function CoachChatView({
     return () => {
       active = false;
     };
-  }, []);
+  }, [initialDraft]);
+
+  useEffect(() => {
+    if (sending) return;
+    if (draft.length === 0) {
+      clearCoachDraft();
+      return;
+    }
+    const sessionTarget: CoachDraftSessionTarget = loading
+      ? initialDraft.sessionTarget
+      : activeSessionId
+        ? { kind: 'session', sessionId: activeSessionId }
+        : { kind: 'new' };
+    saveCoachDraft({ text: draft, sessionTarget });
+  }, [draft, activeSessionId, loading, sending, initialDraft]);
 
   useLayoutEffect(() => {
     if (loading || loadingSession) return;
@@ -340,17 +366,19 @@ export function CoachChatView({
 
   const sendMessage = async () => {
     const text = draft.trim();
-    if (!text || sending) return;
+    if (!text || sending || loading || loadingSession) return;
 
+    const targetSessionId = activeSessionId;
     setError(null);
     setSending(true);
     setPendingUserText(text);
     setDraft('');
+    clearCoachDraft();
 
     try {
       const res = await api.sendCoachMessage({
         message: text,
-        sessionId: activeSessionId ?? undefined,
+        sessionId: targetSessionId ?? undefined,
         reportId: report?.id,
         allowDemoFallback: true,
       });
@@ -376,6 +404,12 @@ export function CoachChatView({
         onLiveSyncUpdated?.(res.liveSync ?? null);
       }
     } catch (err) {
+      saveCoachDraft({
+        text,
+        sessionTarget: targetSessionId
+          ? { kind: 'session', sessionId: targetSessionId }
+          : { kind: 'new' },
+      });
       setError(err instanceof Error ? err.message : String(err));
       setDraft(text);
     } finally {
@@ -2534,7 +2568,7 @@ export function CoachChatView({
             />
             <button
               type="submit"
-              disabled={sending || !draft.trim()}
+              disabled={sending || loading || loadingSession || !draft.trim()}
               aria-label={sending ? 'Sending message' : 'Send message'}
               className="slop-btn bg-slop-accent inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center gap-1.5 rounded-xl text-xs font-bold text-white disabled:opacity-45 sm:w-auto sm:px-5"
             >
