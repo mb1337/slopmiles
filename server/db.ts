@@ -15,12 +15,15 @@ import type {
   CoachMemory,
   CoachMemoryCategory,
   DataSourceMode,
+  DefaultWorkoutTimes,
   DeletedDataCounts,
   GeneratorMode,
   LiveRunsSyncState,
   MacrocycleRoadmap,
   PlannedWorkout,
   ProposedWorkoutPatch,
+  PushNotificationConfig,
+  PushSubscriptionSummary,
   RaceEvent,
   RoadmapMilestone,
   RoadmapPhase,
@@ -40,7 +43,11 @@ import { applyRunCorrections, stripRunCorrection } from '../shared/runCorrection
 import { applyRunNotes, stripRunNotes } from '../shared/runNotes.js';
 import {
   getRunLocalDateIso,
+  getWeekdayKeyFromDateIso,
+  hasScheduledWorkoutActivity,
   isCompletableWorkout,
+  normalizeDefaultWorkoutTimes,
+  normalizeScheduledTime,
   normalizeStrengthAddon,
   normalizeWorkoutDetails,
   type LegacyWorkoutSections,
@@ -235,12 +242,26 @@ db.exec(`
     PRIMARY KEY (id, source)
   );
 
+  CREATE TABLE IF NOT EXISTS push_subscriptions (
+    id TEXT PRIMARY KEY,
+    endpoint TEXT UNIQUE NOT NULL,
+    p256dh TEXT NOT NULL,
+    auth TEXT NOT NULL,
+    label TEXT NOT NULL,
+    user_agent TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    last_sent_at TEXT,
+    last_error TEXT
+  );
+
   CREATE INDEX IF NOT EXISTS idx_auth_sessions_expires ON auth_sessions (expires_at);
   CREATE INDEX IF NOT EXISTS idx_run_notes_run_id ON run_notes (run_id, created_at ASC);
   CREATE INDEX IF NOT EXISTS idx_synced_runs_source_start ON synced_runs (source, start_date DESC);
   CREATE INDEX IF NOT EXISTS idx_synced_runs_source_local ON synced_runs (source, local_date DESC);
   CREATE INDEX IF NOT EXISTS idx_assessments_source_created ON assessments (data_source, created_at DESC);
   CREATE INDEX IF NOT EXISTS idx_roadmaps_source_end ON roadmaps (data_source, end_date DESC, created_at DESC);
+  CREATE INDEX IF NOT EXISTS idx_push_subscriptions_updated ON push_subscriptions (updated_at DESC);
 `);
 
 // Migrate existing coach_chat_sessions & coach_chat_messages tables cleanly
@@ -361,6 +382,33 @@ const DEFAULT_SCHEDULE: ScheduleConfig = {
   assessmentLookbackDays: 84, // 12 weeks default for multi-week & initial assessments
   initialLookbackDays: 84,
 };
+
+const DEFAULT_PUSH_NOTIFICATION_CONFIG: PushNotificationConfig = {
+  workoutsEnabled: true,
+  workoutLeadMinutes: 30,
+  weeklyReviewsEnabled: true,
+  assessmentsEnabled: true,
+};
+
+export interface StoredVapidKeys {
+  publicKey: string;
+  privateKey: string;
+  subject: string;
+  createdAt: string;
+}
+
+export interface StoredPushSubscription {
+  id: string;
+  endpoint: string;
+  p256dh: string;
+  auth: string;
+  label: string;
+  userAgent: string | null;
+  createdAt: string;
+  updatedAt: string;
+  lastSentAt?: string;
+  lastError?: string;
+}
 
 function getKv<T>(key: string): T | null {
   const row = db.prepare('SELECT value FROM kv_store WHERE key = ?').get(key) as
@@ -490,6 +538,146 @@ export function saveScheduleConfig(patch: Partial<ScheduleConfig>): ScheduleConf
   };
   setKv('schedule_config', next);
   return next;
+}
+
+export function getDefaultWorkoutTimes(): DefaultWorkoutTimes {
+  const stored = getKv<Partial<DefaultWorkoutTimes>>('default_workout_times');
+  return normalizeDefaultWorkoutTimes(stored);
+}
+
+function getLocalTodayIso(timezone?: string): string {
+  try {
+    return new Intl.DateTimeFormat('en-CA', {
+      timeZone: timezone || undefined,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(new Date());
+  } catch {
+    return new Date().toISOString().slice(0, 10);
+  }
+}
+
+export function saveDefaultWorkoutTimes(
+  patch: Partial<DefaultWorkoutTimes>,
+  options?: { syncUpcomingPlans?: boolean; todayIso?: string }
+): { defaultWorkoutTimes: DefaultWorkoutTimes; updatedReports: WeeklyReportRecord[] } {
+  const current = getDefaultWorkoutTimes();
+  const next = normalizeDefaultWorkoutTimes({ ...current, ...patch });
+  setKv('default_workout_times', next);
+
+  const updatedReports: WeeklyReportRecord[] = [];
+  if (options?.syncUpcomingPlans !== false) {
+    const todayIso = options?.todayIso ?? getLocalTodayIso(getScheduleConfig().timezone);
+    const reports = listWeeklyReports(12);
+    for (const report of reports) {
+      let changed = false;
+      const updatedPlan = report.analysis.plan.map((workout) => {
+        if (!hasScheduledWorkoutActivity(workout)) return workout;
+        if (workout.date < todayIso || workout.completed || workout.scheduledTimeCustomized) {
+          return workout;
+        }
+        const expected = next[getWeekdayKeyFromDateIso(workout.date)];
+        if (workout.scheduledTime === expected) return workout;
+        changed = true;
+        return {
+          ...workout,
+          scheduledTime: expected,
+        };
+      });
+      if (changed) {
+        const updatedReport: WeeklyReportRecord = {
+          ...report,
+          analysis: {
+            ...report.analysis,
+            plan: updatedPlan,
+          },
+        };
+        saveWeeklyReport(updatedReport);
+        updatedReports.push(updatedReport);
+      }
+    }
+  }
+
+  return { defaultWorkoutTimes: next, updatedReports };
+}
+
+export function getPushNotificationConfig(): PushNotificationConfig {
+  const stored = getKv<Partial<PushNotificationConfig>>('push_notification_config') ?? {};
+  const merged = { ...DEFAULT_PUSH_NOTIFICATION_CONFIG, ...stored };
+  return {
+    workoutsEnabled: Boolean(merged.workoutsEnabled),
+    workoutLeadMinutes: normalizePositiveInt(
+      merged.workoutLeadMinutes,
+      DEFAULT_PUSH_NOTIFICATION_CONFIG.workoutLeadMinutes,
+      0,
+      1440
+    ),
+    weeklyReviewsEnabled: Boolean(merged.weeklyReviewsEnabled),
+    assessmentsEnabled: Boolean(merged.assessmentsEnabled),
+  };
+}
+
+export function savePushNotificationConfig(
+  patch: Partial<PushNotificationConfig>
+): PushNotificationConfig {
+  const current = getPushNotificationConfig();
+  const next: PushNotificationConfig = {
+    workoutsEnabled:
+      patch.workoutsEnabled !== undefined ? Boolean(patch.workoutsEnabled) : current.workoutsEnabled,
+    workoutLeadMinutes: normalizePositiveInt(
+      patch.workoutLeadMinutes ?? current.workoutLeadMinutes,
+      current.workoutLeadMinutes,
+      0,
+      1440
+    ),
+    weeklyReviewsEnabled:
+      patch.weeklyReviewsEnabled !== undefined
+        ? Boolean(patch.weeklyReviewsEnabled)
+        : current.weeklyReviewsEnabled,
+    assessmentsEnabled:
+      patch.assessmentsEnabled !== undefined
+        ? Boolean(patch.assessmentsEnabled)
+        : current.assessmentsEnabled,
+  };
+  setKv('push_notification_config', next);
+  return next;
+}
+
+export function getStoredVapidKeys(): StoredVapidKeys | null {
+  return getKv<StoredVapidKeys>('push_vapid_keys');
+}
+
+export function saveStoredVapidKeys(keys: StoredVapidKeys): void {
+  setKv('push_vapid_keys', keys);
+}
+
+export function hasSentWorkoutPush(dataSource: DataSourceMode, dedupKey: string): boolean {
+  const raw = getKv<Record<string, string> | string>(`push_workout_sent:${dataSource}`);
+  if (!raw || typeof raw !== 'object') return false;
+  return Object.hasOwn(raw, dedupKey);
+}
+
+export function markSentWorkoutPush(
+  dataSource: DataSourceMode,
+  dedupKey: string,
+  workoutDateIso: string
+): void {
+  const raw = getKv<Record<string, string> | string>(`push_workout_sent:${dataSource}`);
+  const map: Record<string, string> =
+    raw && typeof raw === 'object' ? { ...raw } : {};
+  map[dedupKey] = workoutDateIso;
+
+  // Prune sent markers older than 7 days so the kv entry stays tiny
+  const cutoffDate = new Date(`${workoutDateIso.slice(0, 10)}T12:00:00Z`);
+  if (!Number.isNaN(cutoffDate.getTime())) {
+    cutoffDate.setUTCDate(cutoffDate.getUTCDate() - 7);
+    const cutoffIso = cutoffDate.toISOString().slice(0, 10);
+    for (const [k, d] of Object.entries(map)) {
+      if (d < cutoffIso) delete map[k];
+    }
+  }
+  setKv(`push_workout_sent:${dataSource}`, map);
 }
 
 export function getLiveRunsCache(): LiveRunsSyncState | null {
@@ -858,6 +1046,8 @@ export function getAppSettings(): AppSettings {
     stravaTokenExpiresAt: stravaTokens?.expiresAt ?? null,
     athlete: getAthleteProfile(),
     schedule: getScheduleConfig(),
+    defaultWorkoutTimes: getDefaultWorkoutTimes(),
+    notifications: getPushNotificationConfig(),
   };
 }
 
@@ -890,6 +1080,18 @@ function normalizeStoredWorkout(workout: PlannedWorkout & LegacyWorkoutSections)
     details: normalizeWorkoutDetails(workout),
     strengthAddon: normalizeStrengthAddon(workout.strengthAddon),
   };
+  const validTime = normalizeScheduledTime(workout.scheduledTime);
+  if (hasScheduledWorkoutActivity(normalized) && validTime) {
+    normalized.scheduledTime = validTime;
+    if (workout.scheduledTimeCustomized) {
+      normalized.scheduledTimeCustomized = true;
+    } else {
+      delete normalized.scheduledTimeCustomized;
+    }
+  } else {
+    delete normalized.scheduledTime;
+    delete normalized.scheduledTimeCustomized;
+  }
   if (!isCompletableWorkout(normalized)) {
     normalized.completed = false;
     delete normalized.completionSource;
@@ -1014,6 +1216,7 @@ export interface WorkoutCompletionPatch {
   completed?: boolean;
   strengthCompleted?: boolean;
   athleteNotes?: string;
+  scheduledTime?: string | null;
 }
 
 export function updateWorkoutCompletion(
@@ -1072,6 +1275,29 @@ export function updateWorkoutCompletion(
 
     if (patch.athleteNotes !== undefined) {
       next.athleteNotes = patch.athleteNotes;
+    }
+
+    if (patch.scheduledTime !== undefined) {
+      const defaults = getDefaultWorkoutTimes();
+      const defaultForDay = defaults[getWeekdayKeyFromDateIso(next.date)];
+      if (!hasScheduledWorkoutActivity(next)) {
+        delete next.scheduledTime;
+        delete next.scheduledTimeCustomized;
+      } else if (patch.scheduledTime === null || patch.scheduledTime.trim() === '') {
+        next.scheduledTime = defaultForDay;
+        delete next.scheduledTimeCustomized;
+      } else {
+        const normalizedTime = normalizeScheduledTime(patch.scheduledTime);
+        if (!normalizedTime) {
+          throw new Error('Scheduled time must be in HH:MM (24-hour) format.');
+        }
+        next.scheduledTime = normalizedTime;
+        if (normalizedTime !== defaultForDay) {
+          next.scheduledTimeCustomized = true;
+        } else {
+          delete next.scheduledTimeCustomized;
+        }
+      }
     }
 
     return next;
@@ -2177,6 +2403,143 @@ export function revokeAllAuthSessions(): number {
   return Number(res.changes) || 0;
 }
 
+interface PushSubscriptionRow {
+  id: string;
+  endpoint: string;
+  p256dh: string;
+  auth: string;
+  label: string;
+  user_agent: string | null;
+  created_at: string;
+  updated_at: string;
+  last_sent_at: string | null;
+  last_error: string | null;
+}
+
+function rowToStoredPushSubscription(row: PushSubscriptionRow): StoredPushSubscription {
+  return {
+    id: row.id,
+    endpoint: row.endpoint,
+    p256dh: row.p256dh,
+    auth: row.auth,
+    label: row.label,
+    userAgent: row.user_agent,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+    ...(row.last_sent_at ? { lastSentAt: row.last_sent_at } : {}),
+    ...(row.last_error ? { lastError: row.last_error } : {}),
+  };
+}
+
+function getEndpointHost(endpoint: string): string {
+  try {
+    return new URL(endpoint).hostname;
+  } catch {
+    return 'push service';
+  }
+}
+
+export function toPushSubscriptionSummary(sub: StoredPushSubscription): PushSubscriptionSummary {
+  return {
+    id: sub.id,
+    endpoint: sub.endpoint,
+    endpointHost: getEndpointHost(sub.endpoint),
+    label: sub.label,
+    createdAt: sub.createdAt,
+    updatedAt: sub.updatedAt,
+    ...(sub.lastSentAt ? { lastSentAt: sub.lastSentAt } : {}),
+    ...(sub.lastError ? { lastError: sub.lastError } : {}),
+  };
+}
+
+export function upsertPushSubscription(input: {
+  endpoint: string;
+  p256dh: string;
+  auth: string;
+  label: string;
+  userAgent?: string | null;
+}): PushSubscriptionSummary {
+  const nowIso = new Date().toISOString();
+  const existing = db
+    .prepare('SELECT id FROM push_subscriptions WHERE endpoint = ?')
+    .get(input.endpoint) as { id: string } | undefined;
+
+  const id = existing?.id ?? crypto.randomUUID();
+  const cleanLabel = (input.label || 'PWA Device').replace(/\s+/g, ' ').trim().slice(0, 80);
+
+  db.prepare(
+    `INSERT INTO push_subscriptions (
+      id, endpoint, p256dh, auth, label, user_agent, created_at, updated_at, last_sent_at, last_error
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL)
+    ON CONFLICT(endpoint) DO UPDATE SET
+      p256dh = excluded.p256dh,
+      auth = excluded.auth,
+      label = excluded.label,
+      user_agent = excluded.user_agent,
+      updated_at = excluded.updated_at,
+      last_error = NULL`
+  ).run(
+    id,
+    input.endpoint,
+    input.p256dh,
+    input.auth,
+    cleanLabel,
+    input.userAgent ?? null,
+    nowIso,
+    nowIso
+  );
+
+  const row = db
+    .prepare('SELECT * FROM push_subscriptions WHERE id = ?')
+    .get(id) as unknown as PushSubscriptionRow;
+  return toPushSubscriptionSummary(rowToStoredPushSubscription(row));
+}
+
+export function listPushSubscriptions(): StoredPushSubscription[] {
+  const rows = db
+    .prepare('SELECT * FROM push_subscriptions ORDER BY updated_at DESC, created_at DESC')
+    .all() as unknown as PushSubscriptionRow[];
+  return rows.map(rowToStoredPushSubscription);
+}
+
+export function listPushSubscriptionSummaries(): PushSubscriptionSummary[] {
+  return listPushSubscriptions().map(toPushSubscriptionSummary);
+}
+
+export function getPushSubscriptionByEndpoint(endpoint: string): StoredPushSubscription | null {
+  const row = db
+    .prepare('SELECT * FROM push_subscriptions WHERE endpoint = ?')
+    .get(endpoint) as unknown as PushSubscriptionRow | undefined;
+  return row ? rowToStoredPushSubscription(row) : null;
+}
+
+export function deletePushSubscriptionById(id: string): boolean {
+  const res = db.prepare('DELETE FROM push_subscriptions WHERE id = ?').run(id);
+  return res.changes > 0;
+}
+
+export function deletePushSubscriptionByEndpoint(endpoint: string): boolean {
+  const res = db.prepare('DELETE FROM push_subscriptions WHERE endpoint = ?').run(endpoint);
+  return res.changes > 0;
+}
+
+export function recordPushDeliveryResult(
+  id: string,
+  result: { ok: boolean; error?: string }
+): void {
+  const nowIso = new Date().toISOString();
+  if (result.ok) {
+    db.prepare(
+      'UPDATE push_subscriptions SET last_sent_at = ?, last_error = NULL WHERE id = ?'
+    ).run(nowIso, id);
+  } else {
+    db.prepare('UPDATE push_subscriptions SET last_error = ? WHERE id = ?').run(
+      (result.error || 'Delivery failed').slice(0, 300),
+      id
+    );
+  }
+}
+
 /**
  * Permanently deletes all user training data (synced runs & corrections, weekly plans & reviews,
  * roadmaps & assessments, coach notes/memories, chat sessions & messages, races,
@@ -2202,6 +2565,8 @@ export function deleteAllUserData(): DeletedDataCounts {
     );
     // Clean up any legacy scheduled_assessment:* keys from older versions
     db.prepare("DELETE FROM kv_store WHERE key LIKE 'scheduled_assessment:%'").run();
+    // Reset workout reminder dedup markers so fresh plans can notify again
+    db.prepare("DELETE FROM kv_store WHERE key LIKE 'push_workout_sent:%'").run();
 
     return {
       syncedRuns,

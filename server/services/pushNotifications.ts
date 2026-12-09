@@ -1,0 +1,695 @@
+import type {
+  AssessmentRecord,
+  DataSourceMode,
+  MacrocycleRoadmap,
+  PlannedWorkout,
+  PushNotificationCategory,
+  PushTestResult,
+  UnitPreference,
+  WeeklyReportRecord,
+} from '../../shared/types.js';
+import { addDaysIso, diffDaysIso } from '../../shared/trainingWeeks.js';
+import {
+  formatScheduledTime12h,
+  hasScheduledWorkoutActivity,
+  hasSeparateStrengthAddon,
+  isWorkoutFullyComplete,
+  parseScheduledTimeMinutes,
+  resolveWorkoutScheduledTime,
+} from '../../shared/workoutUtils.js';
+import {
+  deletePushSubscriptionById,
+  getAthleteProfile,
+  getDataSource,
+  getDefaultWorkoutTimes,
+  getPushNotificationConfig,
+  getScheduleConfig,
+  hasSentWorkoutPush,
+  listPushSubscriptions,
+  listWeeklyReports,
+  markSentWorkoutPush,
+  recordPushDeliveryResult,
+  type StoredPushSubscription,
+} from '../db.js';
+import { sendWebPushMessage, type FetchLike } from './webPush.js';
+
+export interface PushNotificationPayload {
+  title: string;
+  body: string;
+  url: string;
+  tag: string;
+  category: PushNotificationCategory;
+  timestamp: number;
+}
+
+const REMINDER_GRACE_WINDOW_MINUTES = 15;
+
+function formatDistanceLabel(km: number, units: UnitPreference): string {
+  if (units === 'mi') {
+    return `${(km / 1.609344).toFixed(1)} mi`;
+  }
+  return `${km.toFixed(1)} km`;
+}
+
+function formatDurationMinutes(totalMinutes: number): string {
+  const rounded = Math.max(0, Math.round(totalMinutes));
+  const h = Math.floor(rounded / 60);
+  const m = rounded % 60;
+  if (h > 0 && m > 0) return `${h}h ${m}m`;
+  if (h > 0) return `${h}h`;
+  return `${m} min`;
+}
+
+function formatLeadTimePhrase(leadMinutes: number, timeLabel: string, isTomorrow: boolean): string {
+  if (leadMinutes <= 0) return 'Scheduled now';
+  if (leadMinutes === 1440) {
+    return timeLabel ? `Tomorrow at ${timeLabel}` : 'In 24 hours';
+  }
+  if (leadMinutes < 60) {
+    return `Starts in ${leadMinutes} min`;
+  }
+  if (leadMinutes % 60 === 0) {
+    const hrs = leadMinutes / 60;
+    return isTomorrow && timeLabel
+      ? `Tomorrow at ${timeLabel}`
+      : `Starts in ${hrs} ${hrs === 1 ? 'hr' : 'hrs'}`;
+  }
+  const hrs = Math.floor(leadMinutes / 60);
+  const mins = leadMinutes % 60;
+  return `Starts in ${hrs}h ${mins}m`;
+}
+
+function formatShortIsoRange(startIso: string, endIso: string): string {
+  try {
+    const fmt = (iso: string) =>
+      new Date(`${iso}T12:00:00Z`).toLocaleDateString('en-US', {
+        month: 'short',
+        day: 'numeric',
+        timeZone: 'UTC',
+      });
+    return `${fmt(startIso)}–${fmt(endIso)}`;
+  } catch {
+    return `${startIso}–${endIso}`;
+  }
+}
+
+export function getLocalDateAndMinuteOfDay(
+  now = new Date(),
+  timezone?: string
+): { dateIso: string; minuteOfDay: number } {
+  try {
+    const parts = new Intl.DateTimeFormat('en-CA', {
+      timeZone: timezone || undefined,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      hourCycle: 'h23',
+    }).formatToParts(now);
+    const get = (type: Intl.DateTimeFormatPartTypes) =>
+      parts.find((p) => p.type === type)?.value ?? '';
+    const year = get('year');
+    const month = get('month');
+    const day = get('day');
+    const rawHour = Number(get('hour'));
+    const hour = rawHour === 24 ? 0 : rawHour;
+    const minute = Number(get('minute'));
+    if (year && month && day && Number.isFinite(hour) && Number.isFinite(minute)) {
+      return {
+        dateIso: `${year}-${month}-${day}`,
+        minuteOfDay: hour * 60 + minute,
+      };
+    }
+  } catch {
+    // Fall back to UTC below
+  }
+  return {
+    dateIso: now.toISOString().slice(0, 10),
+    minuteOfDay: now.getUTCHours() * 60 + now.getUTCMinutes(),
+  };
+}
+
+export function computeWorkoutReminderTrigger(params: {
+  workoutDateIso: string;
+  scheduledTime: string;
+  leadMinutes: number;
+}): { triggerDateIso: string; triggerMinuteOfDay: number } | null {
+  const scheduledMinutes = parseScheduledTimeMinutes(params.scheduledTime);
+  if (scheduledMinutes === null) return null;
+  const safeLead = Math.max(0, Math.min(1440, Math.round(params.leadMinutes)));
+  const rawTriggerMinutes = scheduledMinutes - safeLead;
+  const dayShift = Math.floor(rawTriggerMinutes / 1440);
+  const triggerDateIso = addDaysIso(params.workoutDateIso, dayShift);
+  const triggerMinuteOfDay = ((rawTriggerMinutes % 1440) + 1440) % 1440;
+  return { triggerDateIso, triggerMinuteOfDay };
+}
+
+export function isWithinReminderTriggerWindow(params: {
+  nowDateIso: string;
+  nowMinuteOfDay: number;
+  triggerDateIso: string;
+  triggerMinuteOfDay: number;
+  graceMinutes?: number;
+}): boolean {
+  const grace = params.graceMinutes ?? REMINDER_GRACE_WINDOW_MINUTES;
+  const deltaMinutes =
+    diffDaysIso(params.nowDateIso, params.triggerDateIso) * 1440 +
+    (params.nowMinuteOfDay - params.triggerMinuteOfDay);
+  return deltaMinutes >= 0 && deltaMinutes <= grace;
+}
+
+export function describePushDeviceLabel(
+  userAgent?: string | null,
+  isStandalone?: boolean
+): string {
+  const ua = userAgent || '';
+  const os = /iPhone/i.test(ua)
+    ? 'iPhone'
+    : /iPad/i.test(ua)
+      ? 'iPad'
+      : /Android/i.test(ua)
+        ? 'Android'
+        : /Macintosh|Mac OS X/i.test(ua)
+          ? 'macOS'
+          : /Windows/i.test(ua)
+            ? 'Windows'
+            : /Linux/i.test(ua)
+              ? 'Linux'
+              : 'Device';
+
+  const browser = /Edg\//i.test(ua)
+    ? 'Edge'
+    : /Firefox\//i.test(ua)
+      ? 'Firefox'
+      : /CriOS|Chrome\//i.test(ua)
+        ? 'Chrome'
+        : /Safari\//i.test(ua) || os === 'iPhone' || os === 'iPad'
+          ? 'Safari'
+          : 'Browser';
+
+  return isStandalone ? `${os} · ${browser} PWA` : `${os} · ${browser}`;
+}
+
+export function findPlannedWorkoutForDate(
+  reports: WeeklyReportRecord[],
+  dateIso: string
+): PlannedWorkout | null {
+  for (const report of reports) {
+    const match = report.analysis?.plan?.find((w) => w.date === dateIso);
+    if (match) return match;
+  }
+  return null;
+}
+
+export function isWorkoutEligibleForReminder(
+  workout: PlannedWorkout | null
+): workout is PlannedWorkout {
+  if (!workout) return false;
+  // Skip pure rest days without strength add-on
+  if (!hasScheduledWorkoutActivity(workout)) {
+    return false;
+  }
+  // Skip workouts that are already fully completed (run + optional strength)
+  if (isWorkoutFullyComplete(workout)) {
+    return false;
+  }
+  return true;
+}
+
+export function buildWorkoutReminderNotification(params: {
+  workout: PlannedWorkout;
+  dateIso: string;
+  scheduledTime: string;
+  leadMinutes: number;
+  todayIso?: string;
+  units: UnitPreference;
+  now?: Date;
+}): PushNotificationPayload {
+  const { workout, dateIso, scheduledTime, leadMinutes, units } = params;
+  const isTomorrow = Boolean(params.todayIso && dateIso > params.todayIso);
+  const timeLabel = formatScheduledTime12h(scheduledTime);
+  const dayPrefix = isTomorrow ? "Tomorrow's" : "Today's";
+  const prefix =
+    workout.workoutType === 'race'
+      ? isTomorrow
+        ? 'Race Tomorrow'
+        : 'Race Day'
+      : workout.workoutType === 'strength' || workout.workoutType === 'rest'
+        ? `${dayPrefix} Strength`
+        : `${dayPrefix} Workout`;
+
+  const title = timeLabel ? `${prefix} (${timeLabel}): ${workout.title}` : `${prefix}: ${workout.title}`;
+
+  const parts: string[] = [formatLeadTimePhrase(leadMinutes, timeLabel, isTomorrow)];
+  if (workout.targetDurationMinutes > 0) {
+    parts.push(formatDurationMinutes(workout.targetDurationMinutes));
+  }
+  if (
+    workout.targetDistanceKm > 0 &&
+    workout.workoutType !== 'strength' &&
+    workout.workoutType !== 'rest'
+  ) {
+    parts.push(formatDistanceLabel(workout.targetDistanceKm, units));
+  }
+  if (workout.targetHrZone?.trim() && workout.workoutType !== 'rest') {
+    parts.push(workout.targetHrZone.trim());
+  } else if (workout.targetPaceDescription?.trim() && workout.workoutType !== 'rest') {
+    parts.push(workout.targetPaceDescription.trim());
+  }
+  if (hasSeparateStrengthAddon(workout)) {
+    parts.push('+ Strength');
+  } else if (workout.workoutType === 'rest' && workout.strengthAddon?.trim()) {
+    parts.push(workout.strengthAddon.trim().slice(0, 90));
+  }
+
+  return {
+    title,
+    body: parts.join(' · '),
+    url: `/?date=${encodeURIComponent(dateIso)}`,
+    tag: `slopmiles-workout-${dateIso}`,
+    category: 'workout',
+    timestamp: (params.now ?? new Date()).getTime(),
+  };
+}
+
+export function buildWeeklyReviewNotification(params: {
+  report: WeeklyReportRecord;
+  units: UnitPreference;
+  amended?: boolean;
+  summary?: string;
+  now?: Date;
+}): PushNotificationPayload {
+  const { report, units, amended, summary } = params;
+  const hasReview = Boolean(report.analysis.reviewMarkdown?.trim());
+
+  if (amended) {
+    return {
+      title: 'Weekly Review Updated',
+      body:
+        summary?.trim() ||
+        'Your weekly coaching review and training plan were updated with your latest runs.',
+      url: hasReview ? '/reviews' : '/',
+      tag: `slopmiles-review-${report.id}`,
+      category: 'weekly_review',
+      timestamp: (params.now ?? new Date()).getTime(),
+    };
+  }
+
+  const planRange = formatShortIsoRange(report.planStartDate, report.planEndDate);
+  const runsLabel = `${report.runsCount} ${report.runsCount === 1 ? 'run' : 'runs'}`;
+  const distLabel = formatDistanceLabel(report.totalDistanceKm, units);
+
+  const title = hasReview ? 'Weekly Review Ready' : 'New Weekly Plan Ready';
+  const body = hasReview
+    ? `${runsLabel} (${distLabel}) reviewed. Your ${planRange} plan is ready.`
+    : `Your ${planRange} training plan is ready. Tap to view your schedule.`;
+
+  return {
+    title,
+    body,
+    url: hasReview ? '/reviews' : '/',
+    tag: `slopmiles-review-${report.id}`,
+    category: 'weekly_review',
+    timestamp: (params.now ?? new Date()).getTime(),
+  };
+}
+
+export function buildAssessmentNotification(params: {
+  assessment: AssessmentRecord;
+  roadmap?: MacrocycleRoadmap;
+  units: UnitPreference;
+  includesFirstPlan?: boolean;
+  now?: Date;
+}): PushNotificationPayload {
+  const { assessment, roadmap, units, includesFirstPlan } = params;
+  const isInitial = assessment.triggerType === 'initial';
+  const weeks = Math.max(1, Math.round(assessment.lookbackDays / 7));
+  const runsLabel = `${assessment.runsCount} ${assessment.runsCount === 1 ? 'run' : 'runs'}`;
+  const distLabel = formatDistanceLabel(assessment.totalDistanceKm, units);
+
+  const title = isInitial ? 'Initial Assessment Ready' : 'Training Assessment Ready';
+  const extras: string[] = [];
+  if (roadmap?.title) {
+    extras.push(`"${roadmap.title}" roadmap`);
+  }
+  if (includesFirstPlan) {
+    extras.push('first weekly plan');
+  }
+  const suffix = extras.length > 0 ? ` · ${extras.join(' & ')} ready.` : ' is ready to view.';
+
+  return {
+    title,
+    body: `${weeks}w review (${runsLabel}, ${distLabel})${suffix}`,
+    url: `/roadmap?assessment=${encodeURIComponent(assessment.id)}`,
+    tag: `slopmiles-assessment-${assessment.id}`,
+    category: 'assessment',
+    timestamp: (params.now ?? new Date()).getTime(),
+  };
+}
+
+export async function broadcastPushNotification(
+  payload: PushNotificationPayload,
+  options?: {
+    targetEndpoint?: string;
+    ttlSeconds?: number;
+    urgency?: 'very-low' | 'low' | 'normal' | 'high';
+    topic?: string;
+    fetchImpl?: FetchLike;
+  }
+): Promise<PushTestResult> {
+  const allSubs = listPushSubscriptions();
+  const targets: StoredPushSubscription[] = options?.targetEndpoint
+    ? allSubs.filter((s) => s.endpoint === options.targetEndpoint)
+    : allSubs;
+
+  if (targets.length === 0) {
+    return {
+      ok: false,
+      sent: 0,
+      failed: 0,
+      removed: 0,
+      error: options?.targetEndpoint
+        ? 'This device is not currently subscribed to push notifications.'
+        : 'No devices are subscribed to push notifications.',
+    };
+  }
+
+  let sent = 0;
+  let failed = 0;
+  let removed = 0;
+  let firstError: string | undefined;
+
+  await Promise.all(
+    targets.map(async (sub) => {
+      const res = await sendWebPushMessage(sub, payload, {
+        ttlSeconds: options?.ttlSeconds ?? 86_400,
+        urgency: options?.urgency ?? 'normal',
+        topic: options?.topic,
+        fetchImpl: options?.fetchImpl,
+      });
+
+      if (res.ok) {
+        sent += 1;
+        recordPushDeliveryResult(sub.id, { ok: true });
+        return;
+      }
+
+      failed += 1;
+      if (!firstError && res.error) {
+        firstError = res.error;
+      }
+      if (res.expired) {
+        deletePushSubscriptionById(sub.id);
+        removed += 1;
+        console.log(
+          `[push] Removed expired push subscription (${sub.label}, HTTP ${res.statusCode}).`
+        );
+      } else {
+        recordPushDeliveryResult(sub.id, { ok: false, error: res.error });
+        console.warn(
+          `[push] Failed to deliver ${payload.category} push to ${sub.label}: ${res.error}`
+        );
+      }
+    })
+  );
+
+  return {
+    ok: sent > 0,
+    sent,
+    failed,
+    removed,
+    ...(sent === 0 && firstError ? { error: firstError } : {}),
+  };
+}
+
+export async function notifyWeeklyReviewCompleted(params: {
+  report: WeeklyReportRecord;
+  assessment?: AssessmentRecord;
+  roadmap?: MacrocycleRoadmap;
+  isInitialSetup?: boolean;
+  fetchImpl?: FetchLike;
+}): Promise<void> {
+  const config = getPushNotificationConfig();
+  if (listPushSubscriptions().length === 0) return;
+  const units = getAthleteProfile().units;
+
+  const isInitialSetup =
+    params.isInitialSetup ??
+    Boolean(params.assessment && !params.report.analysis.reviewMarkdown?.trim());
+
+  if (isInitialSetup) {
+    if (params.assessment && config.assessmentsEnabled) {
+      const payload = buildAssessmentNotification({
+        assessment: params.assessment,
+        roadmap: params.roadmap,
+        units,
+        includesFirstPlan: true,
+      });
+      await broadcastPushNotification(payload, {
+        ttlSeconds: 86_400,
+        urgency: 'normal',
+        topic: 'assessment-ready',
+        fetchImpl: params.fetchImpl,
+      });
+      return;
+    }
+    if (config.weeklyReviewsEnabled) {
+      const payload = buildWeeklyReviewNotification({
+        report: params.report,
+        units,
+      });
+      await broadcastPushNotification(payload, {
+        ttlSeconds: 86_400,
+        urgency: 'normal',
+        topic: 'weekly-review-ready',
+        fetchImpl: params.fetchImpl,
+      });
+    }
+    return;
+  }
+
+  if (config.weeklyReviewsEnabled) {
+    const reviewPayload = buildWeeklyReviewNotification({
+      report: params.report,
+      units,
+    });
+    await broadcastPushNotification(reviewPayload, {
+      ttlSeconds: 86_400,
+      urgency: 'normal',
+      topic: 'weekly-review-ready',
+      fetchImpl: params.fetchImpl,
+    });
+  }
+
+  if (params.assessment && config.assessmentsEnabled) {
+    const assessmentPayload = buildAssessmentNotification({
+      assessment: params.assessment,
+      roadmap: params.roadmap,
+      units,
+    });
+    await broadcastPushNotification(assessmentPayload, {
+      ttlSeconds: 86_400,
+      urgency: 'normal',
+      topic: 'assessment-ready',
+      fetchImpl: params.fetchImpl,
+    });
+  }
+}
+
+export async function notifyWeeklyReviewAmended(params: {
+  report: WeeklyReportRecord;
+  summary?: string;
+  fetchImpl?: FetchLike;
+}): Promise<void> {
+  const config = getPushNotificationConfig();
+  if (!config.weeklyReviewsEnabled) return;
+  if (listPushSubscriptions().length === 0) return;
+  const units = getAthleteProfile().units;
+
+  const payload = buildWeeklyReviewNotification({
+    report: params.report,
+    units,
+    amended: true,
+    summary: params.summary,
+  });
+  await broadcastPushNotification(payload, {
+    ttlSeconds: 86_400,
+    urgency: 'normal',
+    topic: 'weekly-review-ready',
+    fetchImpl: params.fetchImpl,
+  });
+}
+
+export async function notifyAssessmentCompleted(params: {
+  assessment: AssessmentRecord;
+  roadmap?: MacrocycleRoadmap;
+  fetchImpl?: FetchLike;
+}): Promise<void> {
+  const config = getPushNotificationConfig();
+  if (!config.assessmentsEnabled) return;
+  if (listPushSubscriptions().length === 0) return;
+  const units = getAthleteProfile().units;
+
+  const payload = buildAssessmentNotification({
+    assessment: params.assessment,
+    roadmap: params.roadmap,
+    units,
+  });
+  await broadcastPushNotification(payload, {
+    ttlSeconds: 86_400,
+    urgency: 'normal',
+    topic: 'assessment-ready',
+    fetchImpl: params.fetchImpl,
+  });
+}
+
+export interface WorkoutReminderCheckResult {
+  sent: boolean;
+  sentDates: string[];
+  reason:
+    | 'sent'
+    | 'disabled'
+    | 'no_subscriptions'
+    | 'no_due_workout'
+    | 'already_sent'
+    | 'delivery_failed';
+  dateIso: string;
+  delivery?: PushTestResult;
+}
+
+export async function runScheduledWorkoutReminderCheck(options?: {
+  now?: Date;
+  dataSource?: DataSourceMode;
+  force?: boolean;
+  fetchImpl?: FetchLike;
+}): Promise<WorkoutReminderCheckResult> {
+  const now = options?.now ?? new Date();
+  const schedule = getScheduleConfig();
+  const { dateIso: todayIso, minuteOfDay: nowMinuteOfDay } = getLocalDateAndMinuteOfDay(
+    now,
+    schedule.timezone
+  );
+  const config = getPushNotificationConfig();
+
+  if (!options?.force && !config.workoutsEnabled) {
+    return { sent: false, sentDates: [], reason: 'disabled', dateIso: todayIso };
+  }
+  if (listPushSubscriptions().length === 0) {
+    return { sent: false, sentDates: [], reason: 'no_subscriptions', dateIso: todayIso };
+  }
+
+  const dataSource = options?.dataSource ?? getDataSource();
+  const defaultWorkoutTimes = getDefaultWorkoutTimes();
+  const reports = listWeeklyReports(8, dataSource);
+  const units = getAthleteProfile().units;
+
+  // Check both today and tomorrow so reminders that cross midnight (e.g., 12h or 24h before
+  // an early morning run) fire accurately on the previous evening.
+  const candidateDates = [todayIso, addDaysIso(todayIso, 1)];
+  const sentDates: string[] = [];
+  let sawAlreadySent = false;
+  let sawFailure = false;
+  let lastDelivery: PushTestResult | undefined;
+
+  for (const candidateDate of candidateDates) {
+    const workout = findPlannedWorkoutForDate(reports, candidateDate);
+    if (!isWorkoutEligibleForReminder(workout)) continue;
+
+    const scheduledTime = resolveWorkoutScheduledTime(workout, defaultWorkoutTimes);
+    if (!scheduledTime) continue;
+
+    const trigger = computeWorkoutReminderTrigger({
+      workoutDateIso: candidateDate,
+      scheduledTime,
+      leadMinutes: config.workoutLeadMinutes,
+    });
+    if (!trigger) continue;
+
+    const isDue =
+      (options?.force && candidateDate === todayIso) ||
+      isWithinReminderTriggerWindow({
+        nowDateIso: todayIso,
+        nowMinuteOfDay,
+        triggerDateIso: trigger.triggerDateIso,
+        triggerMinuteOfDay: trigger.triggerMinuteOfDay,
+      });
+
+    if (!isDue) continue;
+
+    const dedupKey = `${workout.id || candidateDate}@${candidateDate}@${scheduledTime}#${config.workoutLeadMinutes}`;
+    if (!options?.force && hasSentWorkoutPush(dataSource, dedupKey)) {
+      sawAlreadySent = true;
+      continue;
+    }
+
+    const payload = buildWorkoutReminderNotification({
+      workout,
+      dateIso: candidateDate,
+      scheduledTime,
+      leadMinutes: config.workoutLeadMinutes,
+      todayIso,
+      units,
+      now,
+    });
+
+    const delivery = await broadcastPushNotification(payload, {
+      ttlSeconds: Math.max(900, Math.min(12 * 3600, Math.max(config.workoutLeadMinutes, 60) * 60)),
+      urgency: 'normal',
+      topic: `workout-${candidateDate}`,
+      fetchImpl: options?.fetchImpl,
+    });
+    lastDelivery = delivery;
+
+    if (delivery.sent > 0) {
+      markSentWorkoutPush(dataSource, dedupKey, candidateDate);
+      sentDates.push(candidateDate);
+    } else {
+      sawFailure = true;
+    }
+  }
+
+  if (sentDates.length > 0) {
+    return {
+      sent: true,
+      sentDates,
+      reason: 'sent',
+      dateIso: todayIso,
+      delivery: lastDelivery,
+    };
+  }
+  if (sawFailure) {
+    return {
+      sent: false,
+      sentDates: [],
+      reason: 'delivery_failed',
+      dateIso: todayIso,
+      delivery: lastDelivery,
+    };
+  }
+  if (sawAlreadySent) {
+    return { sent: false, sentDates: [], reason: 'already_sent', dateIso: todayIso };
+  }
+  return { sent: false, sentDates: [], reason: 'no_due_workout', dateIso: todayIso };
+}
+
+export async function sendTestPushNotification(options?: {
+  endpoint?: string;
+  fetchImpl?: FetchLike;
+}): Promise<PushTestResult> {
+  const payload: PushNotificationPayload = {
+    title: 'SlopMiles Push Notifications',
+    body: 'Notifications are active on this device for workouts, weekly reviews, and assessments.',
+    url: '/settings/notifications',
+    tag: 'slopmiles-test',
+    category: 'test',
+    timestamp: Date.now(),
+  };
+  return broadcastPushNotification(payload, {
+    targetEndpoint: options?.endpoint,
+    ttlSeconds: 300,
+    urgency: 'high',
+    topic: 'slopmiles-test',
+    fetchImpl: options?.fetchImpl,
+  });
+}

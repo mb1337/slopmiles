@@ -183,6 +183,186 @@ self.addEventListener('fetch', (event) => {
     })
   );
 });
+
+function urlBase64ToUint8Array(base64String) {
+  const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
+  const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
+  const rawData = atob(base64);
+  const outputArray = new Uint8Array(rawData.length);
+  for (let i = 0; i < rawData.length; i += 1) {
+    outputArray[i] = rawData.charCodeAt(i);
+  }
+  return outputArray;
+}
+
+self.addEventListener('push', (event) => {
+  let payload = {
+    title: 'SlopMiles',
+    body: 'You have a new training update.',
+    url: '/',
+    tag: 'slopmiles-update',
+    category: 'general',
+    timestamp: Date.now(),
+  };
+
+  if (event.data) {
+    try {
+      const parsed = event.data.json();
+      if (parsed && typeof parsed === 'object') {
+        payload = {
+          title: typeof parsed.title === 'string' && parsed.title.trim() ? parsed.title : payload.title,
+          body: typeof parsed.body === 'string' && parsed.body.trim() ? parsed.body : payload.body,
+          url: typeof parsed.url === 'string' && parsed.url.trim() ? parsed.url : '/',
+          tag: typeof parsed.tag === 'string' && parsed.tag.trim() ? parsed.tag : payload.tag,
+          category: typeof parsed.category === 'string' ? parsed.category : payload.category,
+          timestamp: typeof parsed.timestamp === 'number' ? parsed.timestamp : Date.now(),
+        };
+      }
+    } catch {
+      try {
+        const text = event.data.text();
+        if (text && text.trim()) {
+          payload.body = text.trim();
+        }
+      } catch {
+        // Keep fallback payload — iOS Safari requires every push to show a visible notification
+      }
+    }
+  }
+
+  event.waitUntil(
+    (async () => {
+      try {
+        if (self.navigator && typeof self.navigator.setAppBadge === 'function') {
+          await self.navigator.setAppBadge(1);
+        }
+      } catch {
+        // Ignore unsupported badge errors
+      }
+      await self.registration.showNotification(payload.title, {
+        body: payload.body,
+        icon: '/pwa-192.png',
+        badge: '/pwa-192.png',
+        tag: payload.tag,
+        timestamp: payload.timestamp,
+        data: {
+          url: payload.url,
+          category: payload.category,
+        },
+      });
+    })()
+  );
+});
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  const rawUrl =
+    event.notification.data && typeof event.notification.data.url === 'string'
+      ? event.notification.data.url
+      : '/';
+
+  let safeAbsoluteUrl = self.location.origin + '/';
+  let safeRelativeUrl = '/';
+  try {
+    const parsed = new URL(rawUrl, self.location.origin);
+    if (parsed.origin === self.location.origin) {
+      safeAbsoluteUrl = parsed.href;
+      safeRelativeUrl = parsed.pathname + parsed.search + parsed.hash;
+    }
+  } catch {
+    // Keep default root URL
+  }
+
+  event.waitUntil(
+    (async () => {
+      try {
+        if (self.navigator && typeof self.navigator.clearAppBadge === 'function') {
+          await self.navigator.clearAppBadge();
+        }
+      } catch {
+        // Ignore unsupported badge errors
+      }
+
+      const clientList = await self.clients.matchAll({
+        type: 'window',
+        includeUncontrolled: true,
+      });
+      const sameOriginClients = clientList.filter((client) => {
+        try {
+          return new URL(client.url).origin === self.location.origin;
+        } catch {
+          return false;
+        }
+      });
+      const targetClient = sameOriginClients.find((c) => c.focused) || sameOriginClients[0];
+
+      if (targetClient) {
+        try {
+          await targetClient.focus();
+        } catch {
+          // Ignore focus failures
+        }
+        try {
+          targetClient.postMessage({
+            type: 'NOTIFICATION_NAVIGATE',
+            url: safeRelativeUrl,
+          });
+        } catch {
+          // Ignore postMessage failures
+        }
+        return;
+      }
+
+      if (typeof self.clients.openWindow === 'function') {
+        await self.clients.openWindow(safeAbsoluteUrl);
+      }
+    })()
+  );
+});
+
+self.addEventListener('pushsubscriptionchange', (event) => {
+  event.waitUntil(
+    (async () => {
+      try {
+        let applicationServerKey =
+          event.oldSubscription && event.oldSubscription.options
+            ? event.oldSubscription.options.applicationServerKey
+            : null;
+
+        if (!applicationServerKey) {
+          const statusRes = await fetch('/api/push/status', { credentials: 'same-origin' });
+          if (statusRes.ok) {
+            const status = await statusRes.json();
+            if (status && typeof status.vapidPublicKey === 'string' && status.vapidPublicKey) {
+              applicationServerKey = urlBase64ToUint8Array(status.vapidPublicKey);
+            }
+          }
+        }
+        if (!applicationServerKey) return;
+
+        const nextSub = await self.registration.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey,
+        });
+        const json = nextSub.toJSON();
+        if (!json || !json.endpoint || !json.keys || !json.keys.p256dh || !json.keys.auth) return;
+
+        await fetch('/api/push/subscribe', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            endpoint: json.endpoint,
+            keys: json.keys,
+            isStandalone: true,
+          }),
+        });
+      } catch {
+        // Ignore silent re-subscription failures (e.g., if user revoked permission or signed out)
+      }
+    })()
+  );
+});
 `;
 }
 

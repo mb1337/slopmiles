@@ -30,12 +30,14 @@ import {
   type TrainingDay,
 } from '../../shared/trainingWeeks';
 import {
+  formatScheduledTime12h,
   hasSeparateStrengthAddon,
   isCompletableWorkout,
   isStrengthTrainingCompleted,
   isWorkoutCompleted,
   isWorkoutFullyComplete,
   normalizeStrengthAddon,
+  resolveWorkoutScheduledTime,
 } from '../../shared/workoutUtils';
 import {
   computeAccordionRevealScroll,
@@ -78,6 +80,11 @@ interface TrainingViewProps {
   onDeleteReport: (id: string) => void;
   onToggleWorkout: (reportId: string, workoutId: string, completed: boolean) => void;
   onToggleStrength: (reportId: string, workoutId: string, strengthCompleted: boolean) => void;
+  onUpdateWorkoutTime?: (
+    reportId: string,
+    workoutId: string,
+    scheduledTime: string | null
+  ) => Promise<void>;
   onRevertRunCorrection?: (runId: string) => Promise<void>;
   onDeleteRunNote?: (noteId: string) => Promise<void>;
 }
@@ -109,6 +116,7 @@ export function TrainingView({
   onDeleteReport,
   onToggleWorkout,
   onToggleStrength,
+  onUpdateWorkoutTime,
   onRevertRunCorrection,
   onDeleteRunNote,
 }: TrainingViewProps) {
@@ -461,8 +469,11 @@ export function TrainingView({
         const dist =
           w.targetDistanceKm > 0 ? ` · ~${formatDistance(w.targetDistanceKm, units)}` : '';
         const strengthAddon = normalizeStrengthAddon(w.strengthAddon);
+        const scheduledTime = formatScheduledTime12h(
+          resolveWorkoutScheduledTime(w, settings.defaultWorkoutTimes)
+        );
         const sections = [
-          `## ${w.dayOfWeek} (${w.date}) — ${w.title}`,
+          `## ${w.dayOfWeek} (${w.date}${scheduledTime ? ` · ${scheduledTime}` : ''}) — ${w.title}`,
           `*${w.workoutType.toUpperCase()} · ${dur}${dist}${w.targetPaceDescription ? ` · ${w.targetPaceDescription}` : ''}*`,
           w.details ? `\n${w.details}` : '',
           strengthAddon ? `\n**Strength & Stability**\n${strengthAddon}` : '',
@@ -937,7 +948,20 @@ export function TrainingView({
                         )}
                       </div>
                     ) : w && (w.targetDurationMinutes > 0 || w.targetDistanceKm > 0) ? (
-                      <div className="font-mono-num mt-0.5 flex items-center gap-2 text-[11px] font-medium text-stone-500 dark:text-stone-400">
+                      <div className="font-mono-num mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] font-medium text-stone-500 dark:text-stone-400">
+                        {(() => {
+                          const scheduledLabel = formatScheduledTime12h(
+                            resolveWorkoutScheduledTime(w, settings.defaultWorkoutTimes)
+                          );
+                          return scheduledLabel ? (
+                            <>
+                              <span className="font-semibold text-stone-600 dark:text-stone-300">
+                                {scheduledLabel}
+                              </span>
+                              <span className="text-stone-300 dark:text-stone-600">·</span>
+                            </>
+                          ) : null;
+                        })()}
                         {w.targetDurationMinutes > 0 && <span>{w.targetDurationMinutes} min</span>}
                         {w.targetDistanceKm > 0 && (
                           <>
@@ -970,9 +994,11 @@ export function TrainingView({
                     <DayDetailContent
                       day={day}
                       units={units}
+                      defaultWorkoutTimes={settings.defaultWorkoutTimes}
                       compact
                       onToggleWorkout={onToggleWorkout}
                       onToggleStrength={onToggleStrength}
+                      onUpdateWorkoutTime={isOffline ? undefined : onUpdateWorkoutTime}
                       onRevertRunCorrection={isOffline ? undefined : onRevertRunCorrection}
                       onDeleteRunNote={isOffline ? undefined : onDeleteRunNote}
                     />
@@ -1134,6 +1160,16 @@ export function TrainingView({
                     >
                       {title}
                     </div>
+                    {!hasRuns && w && (() => {
+                      const scheduledLabel = formatScheduledTime12h(
+                        resolveWorkoutScheduledTime(w, settings.defaultWorkoutTimes)
+                      );
+                      return scheduledLabel ? (
+                        <div className="font-mono-num mt-1 text-[10px] font-semibold text-stone-500 dark:text-stone-400">
+                          {scheduledLabel}
+                        </div>
+                      ) : null;
+                    })()}
                   </div>
 
                   {/* Bottom load bar + crisp metrics */}
@@ -1195,11 +1231,13 @@ export function TrainingView({
             <DayDetailPanel
               day={selectedDay}
               units={units}
+              defaultWorkoutTimes={settings.defaultWorkoutTimes}
               canStepPrev={canStepPrevDay}
               canStepNext={canStepNextDay}
               onStepDay={stepSelectedDay}
               onToggleWorkout={onToggleWorkout}
               onToggleStrength={onToggleStrength}
+              onUpdateWorkoutTime={isOffline ? undefined : onUpdateWorkoutTime}
               onRevertRunCorrection={isOffline ? undefined : onRevertRunCorrection}
               onDeleteRunNote={isOffline ? undefined : onDeleteRunNote}
             />

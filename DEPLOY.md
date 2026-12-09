@@ -105,6 +105,9 @@ tailscale serve --bg 3001
 
 Then open your `https://<machine>.<tailnet>.ts.net` URL in Safari, tap **Share → Add to Home Screen**, open the installed app, and paste a one-time login code from `npm run auth:link` (iOS Home Screen apps use an isolated cookie jar from regular Safari).
 
+### iOS & PWA Push Notifications
+Once opened from your iPhone/iPad Home Screen over Tailscale HTTPS (iOS 16.4+), go to **Settings → Notifications** and tap **Enable Push on This Device** to receive push alerts for daily workouts, weekly reviews, and assessments. VAPID keys are generated automatically and persisted in `./data/slopmiles.db` (you can optionally set `VAPID_SUBJECT=mailto:you@example.com` in `.env`).
+
 ---
 
 ## 7. Access on Your Local Network & Restrict Firewall

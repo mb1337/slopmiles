@@ -1,8 +1,9 @@
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import {
   Check,
   ChevronLeft,
   ChevronRight,
+  Clock,
   Dumbbell,
   Flag,
   Pencil,
@@ -10,15 +11,26 @@ import {
   StickyNote,
   Trash2,
 } from 'lucide-react';
-import type { PlannedWorkout, StravaRun, UnitPreference } from '../../shared/types';
+import type {
+  DefaultWorkoutTimes,
+  PlannedWorkout,
+  StravaRun,
+  UnitPreference,
+} from '../../shared/types';
 import type { TrainingDay } from '../../shared/trainingWeeks';
 import {
+  formatScheduledTime12h,
+  getWeekdayKeyFromDateIso,
+  hasScheduledWorkoutActivity,
   hasSeparateStrengthAddon,
   isCompletableWorkout,
   isRunWorkoutType,
   isStrengthTrainingCompleted,
   isWorkoutFullyComplete,
+  normalizeDefaultWorkoutTimes,
+  normalizeScheduledTime,
   normalizeStrengthAddon,
+  resolveWorkoutScheduledTime,
 } from '../../shared/workoutUtils';
 import {
   formatDistance,
@@ -34,8 +46,14 @@ import { MarkdownContent } from './MarkdownContent';
 export interface DayDetailContentProps {
   day: TrainingDay;
   units: UnitPreference;
+  defaultWorkoutTimes?: DefaultWorkoutTimes;
   onToggleWorkout: (reportId: string, workoutId: string, completed: boolean) => void;
   onToggleStrength: (reportId: string, workoutId: string, strengthCompleted: boolean) => void;
+  onUpdateWorkoutTime?: (
+    reportId: string,
+    workoutId: string,
+    scheduledTime: string | null
+  ) => Promise<void>;
   onRevertRunCorrection?: (runId: string) => Promise<void>;
   onDeleteRunNote?: (noteId: string) => Promise<void>;
   compact?: boolean;
@@ -386,12 +404,16 @@ function LoggedRunDetailCard({
 export function DayDetailContent({
   day,
   units,
+  defaultWorkoutTimes,
   onToggleWorkout,
   onToggleStrength,
+  onUpdateWorkoutTime,
   onRevertRunCorrection,
   onDeleteRunNote,
   compact = false,
 }: DayDetailContentProps) {
+  const scheduledTimeInputId = useId();
+  const [savingTime, setSavingTime] = useState(false);
   const workout = day.workout;
   const reportId = day.workoutReportId;
   const strengthContent = workout ? normalizeStrengthAddon(workout.strengthAddon) : '';
@@ -402,6 +424,41 @@ export function DayDetailContent({
 
   const showPacePill = workout && isMeaningfulMetricLabel(workout, workout.targetPaceDescription);
   const showHrPill = workout && isMeaningfulMetricLabel(workout, workout.targetHrZone);
+  const hasActiveSchedule = workout ? hasScheduledWorkoutActivity(workout) : false;
+  const effectiveScheduledTime = workout
+    ? resolveWorkoutScheduledTime(workout, defaultWorkoutTimes)
+    : undefined;
+  const defaultDayTime = workout
+    ? normalizeDefaultWorkoutTimes(defaultWorkoutTimes)[getWeekdayKeyFromDateIso(workout.date)]
+    : undefined;
+  const isTimeCustomized = Boolean(
+    workout?.scheduledTimeCustomized &&
+      effectiveScheduledTime &&
+      defaultDayTime &&
+      effectiveScheduledTime !== defaultDayTime
+  );
+
+  const handleTimeChange = async (nextRaw: string) => {
+    if (!workout || !reportId || !onUpdateWorkoutTime) return;
+    const normalized = normalizeScheduledTime(nextRaw);
+    if (!normalized || normalized === effectiveScheduledTime) return;
+    setSavingTime(true);
+    try {
+      await onUpdateWorkoutTime(reportId, workout.id, normalized);
+    } finally {
+      setSavingTime(false);
+    }
+  };
+
+  const handleResetTime = async () => {
+    if (!workout || !reportId || !onUpdateWorkoutTime) return;
+    setSavingTime(true);
+    try {
+      await onUpdateWorkoutTime(reportId, workout.id, null);
+    } finally {
+      setSavingTime(false);
+    }
+  };
 
   return (
     <div className={compact ? 'space-y-3.5' : 'space-y-5'}>
@@ -487,6 +544,48 @@ export function DayDetailContent({
                         {workout.targetHrZone}
                       </span>
                     </>
+                  )}
+                </div>
+              )}
+
+              {/* Scheduled Workout Time */}
+              {hasActiveSchedule && effectiveScheduledTime && (
+                <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
+                  {reportId && onUpdateWorkoutTime ? (
+                    <>
+                      <label
+                        htmlFor={scheduledTimeInputId}
+                        className="inline-flex items-center gap-1 text-[11px] font-bold text-stone-600 dark:text-stone-400"
+                      >
+                        <Clock aria-hidden="true" className="h-3.5 w-3.5 text-slop-accent" />
+                        <span>Scheduled</span>
+                      </label>
+                      <input
+                        id={scheduledTimeInputId}
+                        type="time"
+                        disabled={savingTime}
+                        value={effectiveScheduledTime}
+                        onChange={(e) => void handleTimeChange(e.target.value)}
+                        className="slop-input !min-h-8 w-auto rounded-lg px-2 py-0.5 font-mono-num text-base font-bold text-slop-ink disabled:opacity-55 sm:text-xs"
+                      />
+                      {isTimeCustomized && defaultDayTime && (
+                        <button
+                          type="button"
+                          disabled={savingTime}
+                          onClick={() => void handleResetTime()}
+                          title={`Reset to ${day.dayOfWeek} default (${formatScheduledTime12h(defaultDayTime)})`}
+                          className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-bold text-stone-500 transition hover:bg-slop-panel hover:text-slop-ink disabled:opacity-50 dark:text-stone-400"
+                        >
+                          <RotateCcw aria-hidden="true" className="h-3 w-3" />
+                          Reset
+                        </button>
+                      )}
+                    </>
+                  ) : (
+                    <span className="inline-flex items-center gap-1 font-mono-num text-[11px] font-semibold text-stone-600 dark:text-stone-400">
+                      <Clock aria-hidden="true" className="h-3 w-3 text-slop-accent" />
+                      {formatScheduledTime12h(effectiveScheduledTime)}
+                    </span>
                   )}
                 </div>
               )}
@@ -621,11 +720,13 @@ export function DayDetailContent({
 export function DayDetailPanel({
   day,
   units,
+  defaultWorkoutTimes,
   canStepPrev,
   canStepNext,
   onStepDay,
   onToggleWorkout,
   onToggleStrength,
+  onUpdateWorkoutTime,
   onRevertRunCorrection,
   onDeleteRunNote,
 }: DayDetailPanelProps) {
@@ -692,8 +793,10 @@ export function DayDetailPanel({
       <DayDetailContent
         day={day}
         units={units}
+        defaultWorkoutTimes={defaultWorkoutTimes}
         onToggleWorkout={onToggleWorkout}
         onToggleStrength={onToggleStrength}
+        onUpdateWorkoutTime={onUpdateWorkoutTime}
         onRevertRunCorrection={onRevertRunCorrection}
         onDeleteRunNote={onDeleteRunNote}
       />

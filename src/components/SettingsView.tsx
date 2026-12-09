@@ -27,10 +27,12 @@ import type {
   AthleteProfile,
   AuthSessionSummary,
   DataSourceMode,
+  DefaultWorkoutTimes,
   ScheduleConfig,
   SchedulerStatus,
   ThemeColorId,
   ThemeMode,
+  WeeklyReportRecord,
 } from '../../shared/types';
 import { api, AuthRequiredError } from '../lib/api';
 import { copyTextToClipboard } from '../lib/browser';
@@ -43,10 +45,12 @@ import {
   THEME_LIST,
   useResolvedThemeMode,
 } from '../lib/themes';
+import { DefaultWorkoutTimesEditor } from './DefaultWorkoutTimesEditor';
 import { MascotImage } from './MascotImage';
+import { NotificationsView } from './NotificationsView';
 import { ScheduleView } from './ScheduleView';
 
-export type SettingsTab = 'general' | 'auto_review' | 'connections';
+export type SettingsTab = 'general' | 'auto_review' | 'notifications' | 'connections';
 
 interface SettingsViewProps {
   settings: AppSettings;
@@ -56,7 +60,7 @@ interface SettingsViewProps {
   authRequired: boolean;
   activeTab: SettingsTab;
   onTabChange: (next: SettingsTab) => void;
-  onUpdated: (next: AppSettings) => void;
+  onUpdated: (next: AppSettings, updatedReports?: WeeklyReportRecord[]) => void;
   onSaveSchedule: (schedule: ScheduleConfig) => Promise<void>;
   onRunNow: () => void;
   onBackfillRuns: (days?: number) => Promise<void>;
@@ -414,11 +418,15 @@ export function SettingsView({
   ) => {
     try {
       const res = await api.updateSettings(patch);
-      onUpdated(res.settings);
+      onUpdated(res.settings, res.updatedReports);
       flashAutoSaved(label);
     } catch (err) {
       showToast('err', err instanceof Error ? err.message : String(err));
     }
+  };
+
+  const handleUpdateDefaultWorkoutTimes = (patch: Partial<DefaultWorkoutTimes>) => {
+    void persistInstant({ defaultWorkoutTimes: patch }, 'Times saved');
   };
 
   const handleSelectAiProvider = (next: AiProviderMode) => {
@@ -639,6 +647,7 @@ export function SettingsView({
             [
               { id: 'general', label: 'Theme & Profile', href: '/settings' },
               { id: 'auto_review', label: 'Auto-Review', href: '/settings/auto-review' },
+              { id: 'notifications', label: 'Notifications', href: '/settings/notifications' },
               { id: 'connections', label: 'Strava & AI', href: '/settings/connections' },
             ] as const
           ).map((tb) => {
@@ -1082,6 +1091,14 @@ export function SettingsView({
                 </div>
               </div>
             </div>
+
+            {/* Default Scheduled Workout Times per Weekday */}
+            <div className="mt-7 border-t border-black/[0.06] pt-6 dark:border-white/[0.08]">
+              <DefaultWorkoutTimesEditor
+                value={settings.defaultWorkoutTimes}
+                onChange={handleUpdateDefaultWorkoutTimes}
+              />
+            </div>
           </section>
 
           {authRequired && (
@@ -1217,6 +1234,17 @@ export function SettingsView({
             onUpdated={onUpdated}
             onSaveSchedule={onSaveSchedule}
             onRunNow={onRunNow}
+          />
+        </div>
+      )}
+
+      {/* ==================== TAB 3: PUSH NOTIFICATIONS ==================== */}
+      {activeTab === 'notifications' && (
+        <div className="slop-msg-in">
+          <NotificationsView
+            settings={settings}
+            onUpdated={onUpdated}
+            onOpenScheduleTab={() => handleSelectTab('auto_review')}
           />
         </div>
       )}

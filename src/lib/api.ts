@@ -11,9 +11,14 @@ import type {
   CoachMemory,
   CoachMemoryCategory,
   DataSourceMode,
+  DefaultWorkoutTimes,
   DeleteAllDataResponse,
   LiveRunsSyncState,
   MacrocycleRoadmap,
+  PushNotificationConfig,
+  PushStatusResponse,
+  PushSubscriptionSummary,
+  PushTestResult,
   RaceEvent,
   RunCorrection,
   RunNote,
@@ -118,6 +123,8 @@ export const api = {
       agyCliPath?: string;
       athlete?: Partial<AthleteProfile>;
       schedule?: Partial<ScheduleConfig>;
+      defaultWorkoutTimes?: Partial<DefaultWorkoutTimes>;
+      notifications?: Partial<PushNotificationConfig>;
       secrets?: {
         stravaClientId?: string;
         stravaClientSecret?: string;
@@ -126,7 +133,11 @@ export const api = {
     },
     options?: { keepalive?: boolean }
   ) =>
-    apiRequest<{ settings: AppSettings; scheduler: SchedulerStatus }>('/api/settings', {
+    apiRequest<{
+      settings: AppSettings;
+      scheduler: SchedulerStatus;
+      updatedReports?: WeeklyReportRecord[];
+    }>('/api/settings', {
       method: 'PUT',
       body: JSON.stringify(payload),
       keepalive: options?.keepalive,
@@ -312,7 +323,12 @@ export const api = {
   updateWorkoutCompletion: (
     reportId: string,
     workoutId: string,
-    patch: { completed?: boolean; strengthCompleted?: boolean; athleteNotes?: string }
+    patch: {
+      completed?: boolean;
+      strengthCompleted?: boolean;
+      athleteNotes?: string;
+      scheduledTime?: string | null;
+    }
   ) =>
     apiRequest<{ report: WeeklyReportRecord }>(
       `/api/reports/${reportId}/workouts/${workoutId}`,
@@ -326,6 +342,50 @@ export const api = {
     apiRequest<{ ok: boolean }>(`/api/reports/${id}`, { method: 'DELETE' }),
 
   getSchedulerStatus: () => apiRequest<SchedulerStatus>('/api/scheduler/status'),
+
+  getPushStatus: () => apiRequest<PushStatusResponse>('/api/push/status'),
+
+  updatePushConfig: (patch: Partial<PushNotificationConfig>) =>
+    apiRequest<{ config: PushNotificationConfig; settings: AppSettings }>('/api/push/config', {
+      method: 'PUT',
+      body: JSON.stringify(patch),
+    }),
+
+  subscribePush: (payload: {
+    endpoint: string;
+    keys: { p256dh: string; auth: string };
+    isStandalone?: boolean;
+    label?: string;
+  }) =>
+    apiRequest<{
+      subscription: PushSubscriptionSummary;
+      subscriptions: PushSubscriptionSummary[];
+    }>('/api/push/subscribe', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  unsubscribePush: (payload: { endpoint?: string; id?: string }) =>
+    apiRequest<{
+      ok: boolean;
+      removed: boolean;
+      subscriptions: PushSubscriptionSummary[];
+    }>('/api/push/unsubscribe', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  deletePushSubscription: (id: string) =>
+    apiRequest<{ ok: boolean; subscriptions: PushSubscriptionSummary[] }>(
+      `/api/push/subscriptions/${encodeURIComponent(id)}`,
+      { method: 'DELETE' }
+    ),
+
+  sendTestPush: (endpoint?: string) =>
+    apiRequest<PushTestResult & { subscriptions?: PushSubscriptionSummary[] }>('/api/push/test', {
+      method: 'POST',
+      body: JSON.stringify(endpoint ? { endpoint } : {}),
+    }),
 
   getCoachChat: (sessionId?: string) =>
     apiRequest<{

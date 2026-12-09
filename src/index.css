@@ -132,14 +132,16 @@
     background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%23D6D3D1' stroke-width='2.25' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
   }
 
-  input[type='date'] {
+  input[type='date'],
+  input[type='time'] {
     -webkit-appearance: none;
     appearance: none;
     min-block-size: 2.625rem;
     line-height: 1.35;
   }
 
-  input[type='date']::-webkit-date-and-time-value {
+  input[type='date']::-webkit-date-and-time-value,
+  input[type='time']::-webkit-date-and-time-value {
     text-align: left;
   }
 

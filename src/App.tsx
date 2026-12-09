@@ -34,7 +34,11 @@ import {
   saveOfflineSnapshot,
   savePendingWorkoutQueue,
 } from './lib/offlineCache';
-import { clearPwaCaches } from './lib/pwa';
+import {
+  clearAppBadge,
+  clearPwaCaches,
+  unsubscribeCurrentDeviceFromPush,
+} from './lib/pwa';
 import {
   formatShortDate,
   formatTimeAgo,
@@ -109,6 +113,9 @@ function parseRouteFromPathname(pathname: string): AppRoute {
     if (second === 'auto-review' || second === 'auto_review') {
       return { tab: 'settings', settingsTab: 'auto_review' };
     }
+    if (second === 'notifications' || second === 'push') {
+      return { tab: 'settings', settingsTab: 'notifications' };
+    }
     if (second === 'connections') {
       return { tab: 'settings', settingsTab: 'connections' };
     }
@@ -127,6 +134,7 @@ function routeToPathname(route: AppRoute): string {
       return '/races';
     case 'settings':
       if (route.settingsTab === 'auto_review') return '/settings/auto-review';
+      if (route.settingsTab === 'notifications') return '/settings/notifications';
       if (route.settingsTab === 'connections') return '/settings/connections';
       return '/settings';
     case 'training':
@@ -146,6 +154,7 @@ function getDocumentTitle(authState: 'checking' | 'authenticated' | 'unauthentic
       return 'Races | SlopMiles';
     case 'settings':
       if (route.settingsTab === 'auto_review') return 'Auto-Review · Settings | SlopMiles';
+      if (route.settingsTab === 'notifications') return 'Notifications · Settings | SlopMiles';
       if (route.settingsTab === 'connections') return 'Connections · Settings | SlopMiles';
       return 'Settings | SlopMiles';
     case 'training':
@@ -232,7 +241,16 @@ export default function App() {
   const [focusReviewSignal, setFocusReviewSignal] = useState(() =>
     parseRouteFromPathname(window.location.pathname).focusReview ? 1 : 0
   );
-  const [focusDateSignal, setFocusDateSignal] = useState<{ date: string; seq: number } | null>(null);
+  const [focusDateSignal, setFocusDateSignal] = useState<{ date: string; seq: number } | null>(() => {
+    const dateParam = new URLSearchParams(window.location.search).get('date');
+    return dateParam && /^\d{4}-\d{2}-\d{2}$/.test(dateParam)
+      ? { date: dateParam, seq: 1 }
+      : null;
+  });
+  const [pendingAssessmentId, setPendingAssessmentId] = useState<string | null>(() => {
+    const param = new URLSearchParams(window.location.search).get('assessment')?.trim();
+    return param || null;
+  });
   const [authState, setAuthState] = useState<'checking' | 'authenticated' | 'unauthenticated'>(
     'checking'
   );
@@ -606,6 +624,8 @@ export default function App() {
           window.history.replaceState({}, '', '/');
         } else if (window.location.pathname.toLowerCase().replace(/^\/+|\/+$/g, '') === 'reviews') {
           window.history.replaceState({}, '', '/');
+        } else if (params.has('date') || params.has('assessment')) {
+          window.history.replaceState({}, '', window.location.pathname || '/');
         }
       })
       .catch((err) => {
@@ -637,6 +657,14 @@ export default function App() {
 
   const handleLogout = useCallback(async () => {
     try {
+      const removedEndpoint = await unsubscribeCurrentDeviceFromPush();
+      if (removedEndpoint) {
+        await api.unsubscribePush({ endpoint: removedEndpoint }).catch(() => undefined);
+      }
+    } catch {
+      // ignore push cleanup errors during logout
+    }
+    try {
       await api.logout();
     } catch {
       // ignore error and clear local state anyway
@@ -657,6 +685,82 @@ export default function App() {
     window.addEventListener('popstate', handlePopState);
     return () => window.removeEventListener('popstate', handlePopState);
   }, []);
+
+  // Clear PWA app badge on open & when returning to foreground
+  useEffect(() => {
+    clearAppBadge();
+    const handleBadgeClear = () => {
+      if (document.visibilityState === 'visible') {
+        clearAppBadge();
+      }
+    };
+    document.addEventListener('visibilitychange', handleBadgeClear);
+    window.addEventListener('focus', clearAppBadge);
+    return () => {
+      document.removeEventListener('visibilitychange', handleBadgeClear);
+      window.removeEventListener('focus', clearAppBadge);
+    };
+  }, []);
+
+  // Resolve pending assessment deep link once assessments have loaded
+  useEffect(() => {
+    if (!pendingAssessmentId || assessments.length === 0) return;
+    const matched = assessments.find((a) => a.id === pendingAssessmentId);
+    if (matched) {
+      if (matched.roadmapId && matched.triggerType !== 'initial') {
+        setSelectedMacrocycleId(`roadmap:${matched.roadmapId}`);
+      } else {
+        const linkedRoadmap = roadmaps.find((rm) => rm.sourceAssessmentId === matched.id);
+        setSelectedMacrocycleId(
+          linkedRoadmap ? `roadmap:${linkedRoadmap.id}` : `assessment:${matched.id}`
+        );
+      }
+    }
+    setPendingAssessmentId(null);
+  }, [assessments, pendingAssessmentId, roadmaps]);
+
+  // Listen for Service Worker notification click navigation messages in an already-open PWA
+  useEffect(() => {
+    if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return;
+    const handleSwMessage = (event: MessageEvent) => {
+      const data = event.data;
+      if (!data || typeof data !== 'object' || data.type !== 'NOTIFICATION_NAVIGATE') return;
+      const rawUrl = typeof data.url === 'string' ? data.url : '/';
+      clearAppBadge();
+      try {
+        const parsed = new URL(rawUrl, window.location.origin);
+        const nextRoute = parseRouteFromPathname(parsed.pathname);
+        const dateParam = parsed.searchParams.get('date');
+        const assessmentParam = parsed.searchParams.get('assessment')?.trim();
+
+        setRoute(nextRoute);
+        const canonicalPath = routeToPathname(nextRoute);
+        if (window.location.pathname !== canonicalPath || window.location.search) {
+          window.history.pushState({}, '', canonicalPath);
+        }
+
+        if (nextRoute.focusReview) {
+          setFocusReviewSignal((n) => n + 1);
+        }
+        if (dateParam && /^\d{4}-\d{2}-\d{2}$/.test(dateParam)) {
+          setFocusDateSignal((prev) => ({ date: dateParam, seq: (prev?.seq ?? 0) + 1 }));
+        }
+        if (assessmentParam) {
+          setPendingAssessmentId(assessmentParam);
+        }
+
+        if (authState === 'authenticated' && navigator.onLine) {
+          void loadAll();
+        }
+      } catch {
+        // Ignore malformed notification URLs
+      }
+    };
+    navigator.serviceWorker.addEventListener('message', handleSwMessage);
+    return () => {
+      navigator.serviceWorker.removeEventListener('message', handleSwMessage);
+    };
+  }, [authState, loadAll]);
 
   // Auto-pull latest Strava data when navigating to Training or Roadmap if >15 min stale
   useEffect(() => {
@@ -1125,6 +1229,20 @@ export default function App() {
         queueOfflineWorkoutUpdate(reportId, workoutId, { strengthCompleted });
         return;
       }
+      setErrorBanner(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handleUpdateWorkoutTime = async (
+    reportId: string,
+    workoutId: string,
+    scheduledTime: string | null
+  ) => {
+    try {
+      const res = await api.updateWorkoutCompletion(reportId, workoutId, { scheduledTime });
+      setReports((prev) => prev.map((r) => (r.id === reportId ? res.report : r)));
+    } catch (err) {
+      if (err instanceof AuthRequiredError) return;
       setErrorBanner(err instanceof Error ? err.message : String(err));
     }
   };
@@ -1657,6 +1775,7 @@ export default function App() {
                   onDeleteReport={handleDeleteReport}
                   onToggleWorkout={handleToggleWorkout}
                   onToggleStrength={handleToggleStrength}
+                  onUpdateWorkoutTime={handleUpdateWorkoutTime}
                   onRevertRunCorrection={handleRevertRunCorrection}
                   onDeleteRunNote={handleDeleteRunNote}
                 />
@@ -1804,9 +1923,13 @@ export default function App() {
                   authRequired={authRequired}
                   activeTab={settingsTab}
                   onTabChange={switchSettingsTab}
-                  onUpdated={(next) => {
+                  onUpdated={(next, updatedReports) => {
                     const sourceChanged = settings.dataSource !== next.dataSource;
                     setSettings(next);
+                    if (updatedReports && updatedReports.length > 0) {
+                      const byId = new Map(updatedReports.map((r) => [r.id, r]));
+                      setReports((prev) => prev.map((r) => byId.get(r.id) ?? r));
+                    }
                     if (sourceChanged) {
                       setLiveSync(null);
                       void refreshPersistedRuns();

@@ -1,10 +1,80 @@
 import type {
   DataSourceMode,
+  DefaultWorkoutTimes,
   MatchedSyncedRun,
   PlannedWorkout,
   StravaRun,
+  WeekdayKey,
   WorkoutType,
 } from './types.js';
+
+export const WEEKDAY_KEYS: readonly WeekdayKey[] = [
+  'sunday',
+  'monday',
+  'tuesday',
+  'wednesday',
+  'thursday',
+  'friday',
+  'saturday',
+];
+
+export const DEFAULT_WORKOUT_TIMES: DefaultWorkoutTimes = {
+  sunday: '08:00',
+  monday: '07:00',
+  tuesday: '07:00',
+  wednesday: '07:00',
+  thursday: '07:00',
+  friday: '07:00',
+  saturday: '08:00',
+};
+
+export function normalizeScheduledTime(value?: string | null): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const match = /^(\d{1,2}):(\d{2})$/.exec(value.trim());
+  if (!match) return undefined;
+  const hour = Number(match[1]);
+  const minute = Number(match[2]);
+  if (!Number.isInteger(hour) || !Number.isInteger(minute)) return undefined;
+  if (hour < 0 || hour > 23 || minute < 0 || minute > 59) return undefined;
+  return `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`;
+}
+
+export function parseScheduledTimeMinutes(value?: string | null): number | null {
+  const normalized = normalizeScheduledTime(value);
+  if (!normalized) return null;
+  const [h, m] = normalized.split(':').map(Number);
+  return h * 60 + m;
+}
+
+export function formatScheduledTime12h(value?: string | null): string {
+  const normalized = normalizeScheduledTime(value);
+  if (!normalized) return '';
+  const [hour, minute] = normalized.split(':').map(Number);
+  const period = hour >= 12 ? 'PM' : 'AM';
+  const h12 = hour % 12 || 12;
+  return `${h12}:${String(minute).padStart(2, '0')} ${period}`;
+}
+
+export function getWeekdayKeyFromDateIso(dateIso: string): WeekdayKey {
+  const parsed = new Date(`${dateIso.slice(0, 10)}T12:00:00Z`);
+  const idx = Number.isNaN(parsed.getTime()) ? 1 : parsed.getUTCDay();
+  return WEEKDAY_KEYS[idx] ?? 'monday';
+}
+
+export function normalizeDefaultWorkoutTimes(
+  input?: Partial<Record<WeekdayKey, unknown>> | null
+): DefaultWorkoutTimes {
+  const result: DefaultWorkoutTimes = { ...DEFAULT_WORKOUT_TIMES };
+  if (!input || typeof input !== 'object') return result;
+  for (const key of WEEKDAY_KEYS) {
+    const raw = input[key];
+    if (typeof raw === 'string') {
+      const normalized = normalizeScheduledTime(raw);
+      if (normalized) result[key] = normalized;
+    }
+  }
+  return result;
+}
 
 const EMPTY_STRENGTH_ADDON_RE =
   /^(none|n\/?a|nil|null|[-–—]+|no\s+strength(\s+(add-?on|routine|training|session|work|today))?|none\s*([—–\-:(,].*|\b(today|scheduled|needed|required|planned)\b.*))\.?$/i;
@@ -69,6 +139,23 @@ export function isRunWorkoutType(workoutType: WorkoutType): boolean {
 
 export function isCompletableWorkout(workout: Pick<PlannedWorkout, 'workoutType'>): boolean {
   return workout.workoutType !== 'rest';
+}
+
+export function hasScheduledWorkoutActivity(
+  workout: Pick<PlannedWorkout, 'workoutType' | 'strengthAddon'>
+): boolean {
+  return isCompletableWorkout(workout) || Boolean(normalizeStrengthAddon(workout.strengthAddon));
+}
+
+export function resolveWorkoutScheduledTime(
+  workout: Pick<PlannedWorkout, 'date' | 'workoutType' | 'strengthAddon' | 'scheduledTime'>,
+  defaultTimes?: DefaultWorkoutTimes | null
+): string | undefined {
+  if (!hasScheduledWorkoutActivity(workout)) return undefined;
+  const explicit = normalizeScheduledTime(workout.scheduledTime);
+  if (explicit) return explicit;
+  const defaults = defaultTimes ? normalizeDefaultWorkoutTimes(defaultTimes) : DEFAULT_WORKOUT_TIMES;
+  return defaults[getWeekdayKeyFromDateIso(workout.date)];
 }
 
 export function isWorkoutCompleted(

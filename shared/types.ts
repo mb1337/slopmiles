@@ -5,6 +5,16 @@ export type GeneratorMode = AiProviderMode | 'demo_fallback';
 export type ThemeColorId = 'tangerine' | 'cobalt' | 'matcha' | 'berry' | 'grape' | 'slate';
 export type ThemeMode = 'system' | 'light' | 'dark';
 export type UnitPreference = 'mi' | 'km';
+export type WeekdayKey =
+  | 'sunday'
+  | 'monday'
+  | 'tuesday'
+  | 'wednesday'
+  | 'thursday'
+  | 'friday'
+  | 'saturday';
+
+export type DefaultWorkoutTimes = Record<WeekdayKey, string>; // Local 24h "HH:MM" per weekday
 export type WorkoutType =
   | 'easy'
   | 'recovery'
@@ -123,6 +133,8 @@ export interface PlannedWorkout {
   id: string;
   dayOfWeek: string; // Monday..Sunday
   date: string; // YYYY-MM-DD
+  scheduledTime?: string; // Local 24h "HH:MM" (e.g. "07:00")
+  scheduledTimeCustomized?: boolean; // True when manually overridden from weekday default
   title: string;
   workoutType: WorkoutType;
   targetDistanceKm: number;
@@ -306,6 +318,40 @@ export interface AgyModelInfo {
   label: string;
 }
 
+export type PushNotificationCategory = 'workout' | 'weekly_review' | 'assessment' | 'test';
+
+export interface PushNotificationConfig {
+  workoutsEnabled: boolean;
+  workoutLeadMinutes: number; // Minutes before workout's scheduledTime (0..1440)
+  weeklyReviewsEnabled: boolean;
+  assessmentsEnabled: boolean;
+}
+
+export interface PushSubscriptionSummary {
+  id: string;
+  endpoint: string;
+  endpointHost: string;
+  label: string;
+  createdAt: string;
+  updatedAt: string;
+  lastSentAt?: string;
+  lastError?: string;
+}
+
+export interface PushStatusResponse {
+  vapidPublicKey: string;
+  config: PushNotificationConfig;
+  subscriptions: PushSubscriptionSummary[];
+}
+
+export interface PushTestResult {
+  ok: boolean;
+  sent: number;
+  failed: number;
+  removed: number;
+  error?: string;
+}
+
 export interface AppSettings {
   dataSource: DataSourceMode;
   aiProvider: AiProviderMode;
@@ -321,6 +367,8 @@ export interface AppSettings {
   stravaTokenExpiresAt: number | null;
   athlete: AthleteProfile;
   schedule: ScheduleConfig;
+  defaultWorkoutTimes?: DefaultWorkoutTimes;
+  notifications?: PushNotificationConfig;
 }
 
 export interface SchedulerLogEntry {

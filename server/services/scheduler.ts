@@ -12,11 +12,17 @@ import type {
 import {
   getDataSource,
   getLiveRunsCache,
+  getPushNotificationConfig,
   getScheduleConfig,
   listRunCorrections,
   listSchedulerLogs,
   listWeeklyReports,
 } from '../db.js';
+import {
+  notifyWeeklyReviewAmended,
+  notifyWeeklyReviewCompleted,
+  runScheduledWorkoutReminderCheck,
+} from './pushNotifications.js';
 import {
   amendWeeklyReviewReport,
   detectPreviousWeekDataChanges,
@@ -26,6 +32,8 @@ import {
 } from './reviewEngine.js';
 
 let activeTask: ScheduledTask | null = null;
+let workoutReminderTask: ScheduledTask | null = null;
+let workoutReminderCheckInFlight = false;
 let activeJob: ActiveGenerationJob | null = null;
 let lastCompletedJob: CompletedGenerationJob | null = null;
 let activeReviewPromise: Promise<unknown> | null = null;
@@ -105,6 +113,14 @@ function startBackgroundAutoAmend(job: QueuedAutoAmend): void {
         reportId: res.report.id,
         message: res.summary,
       };
+      if (res.amended) {
+        void notifyWeeklyReviewAmended({
+          report: res.report,
+          summary: res.summary,
+        }).catch((pushErr) => {
+          console.error('[push] Failed to send auto-amendment notification:', pushErr);
+        });
+      }
     } catch (err) {
       console.error('[scheduler] Auto-amendment failed:', err);
       outcome = {
@@ -154,6 +170,49 @@ export function computeNextRunIso(cfg: ScheduleConfig): string | null {
   return candidate.toISOString();
 }
 
+export function refreshWorkoutReminderScheduler(): void {
+  if (workoutReminderTask) {
+    workoutReminderTask.stop();
+    workoutReminderTask = null;
+  }
+
+  const pushCfg = getPushNotificationConfig();
+  if (!pushCfg.workoutsEnabled) {
+    console.log('[push] Workout reminder notifications are disabled.');
+    return;
+  }
+
+  const schedule = getScheduleConfig();
+  const options: { timezone?: string } = {};
+  if (schedule.timezone) {
+    options.timezone = schedule.timezone;
+  }
+
+  // Check every minute against each workout's scheduledTime minus workoutLeadMinutes
+  workoutReminderTask = cron.schedule(
+    '* * * * *',
+    async () => {
+      if (workoutReminderCheckInFlight) return;
+      workoutReminderCheckInFlight = true;
+      try {
+        const res = await runScheduledWorkoutReminderCheck();
+        if (res.sent) {
+          console.log(`[push] Sent scheduled workout reminder for ${res.sentDates.join(', ')}.`);
+        }
+      } catch (err) {
+        console.error('[push] Scheduled workout reminder check failed:', err);
+      } finally {
+        workoutReminderCheckInFlight = false;
+      }
+    },
+    options
+  );
+
+  console.log(
+    `[push] Scheduled relative workout reminders (${pushCfg.workoutLeadMinutes}m before scheduled time, ${schedule.timezone || 'system TZ'})`
+  );
+}
+
 export function refreshWeeklyScheduler(): void {
   if (activeTask) {
     activeTask.stop();
@@ -163,6 +222,7 @@ export function refreshWeeklyScheduler(): void {
   const cfg = getScheduleConfig();
   if (!cfg.enabled) {
     console.log('[scheduler] Weekly automatic review is disabled.');
+    refreshWorkoutReminderScheduler();
     return;
   }
 
@@ -193,6 +253,14 @@ export function refreshWeeklyScheduler(): void {
             reportId: res.report.id,
             assessmentId: res.assessment?.id,
           };
+          void notifyWeeklyReviewCompleted({
+            report: res.report,
+            assessment: res.assessment,
+            roadmap: res.roadmap,
+            isInitialSetup: runningJob.kind === 'initial_assessment',
+          }).catch((pushErr) => {
+            console.error('[push] Failed to send scheduled review notification:', pushErr);
+          });
         } catch (err) {
           console.error('[scheduler] Scheduled weekly review failed:', err);
           outcome = {
@@ -210,12 +278,17 @@ export function refreshWeeklyScheduler(): void {
   );
 
   console.log(`[scheduler] Scheduled weekly review: "${expr}" (${cfg.timezone || 'system TZ'})`);
+  refreshWorkoutReminderScheduler();
 }
 
 export function stopWeeklyScheduler(): void {
   if (activeTask) {
     activeTask.stop();
     activeTask = null;
+  }
+  if (workoutReminderTask) {
+    workoutReminderTask.stop();
+    workoutReminderTask = null;
   }
 }
 
@@ -267,6 +340,14 @@ export async function runManualOrWebhookReview(
       reportId: res.report.id,
       assessmentId: res.assessment?.id,
     };
+    void notifyWeeklyReviewCompleted({
+      report: res.report,
+      assessment: res.assessment,
+      roadmap: res.roadmap,
+      isInitialSetup: runningJob.kind === 'initial_assessment',
+    }).catch((pushErr) => {
+      console.error('[push] Failed to send review completion notification:', pushErr);
+    });
     return res;
   } catch (err) {
     outcome = {
@@ -308,6 +389,14 @@ export async function runChatReviewAmendment(opts: {
       reportId: res.report.id,
       message: res.summary,
     };
+    if (res.amended) {
+      void notifyWeeklyReviewAmended({
+        report: res.report,
+        summary: res.summary,
+      }).catch((pushErr) => {
+        console.error('[push] Failed to send amendment notification:', pushErr);
+      });
+    }
     return res;
   } catch (err) {
     outcome = {

@@ -25,12 +25,19 @@ import {
   getFirstPlanDates,
   mergeRunsById,
 } from '../../shared/trainingWeeks.js';
-import { getRunLocalDateIso, matchSyncedRunsToPlan } from '../../shared/workoutUtils.js';
+import {
+  getRunLocalDateIso,
+  getWeekdayKeyFromDateIso,
+  hasScheduledWorkoutActivity,
+  matchSyncedRunsToPlan,
+  normalizeScheduledTime,
+} from '../../shared/workoutUtils.js';
 import {
   appendSchedulerLog,
   getActiveRoadmap,
   getAthleteProfile,
   getDataSource,
+  getDefaultWorkoutTimes,
   getKvUpdatedAt,
   getLiveRunsCache,
   getScheduleConfig,
@@ -456,6 +463,37 @@ export function detectPreviousWeekDataChanges(params: {
   };
 }
 
+function applyDefaultScheduledTimesToPlan(
+  plan: PlannedWorkout[],
+  previousPlan?: PlannedWorkout[]
+): PlannedWorkout[] {
+  const defaultTimes = getDefaultWorkoutTimes();
+  const prevByDate = new Map<string, PlannedWorkout>();
+  for (const prev of previousPlan ?? []) {
+    if (prev.date) prevByDate.set(prev.date, prev);
+  }
+  return plan.map((workout) => {
+    if (!hasScheduledWorkoutActivity(workout)) {
+      const { scheduledTime: _t, scheduledTimeCustomized: _c, ...rest } = workout;
+      return rest;
+    }
+    const prev = prevByDate.get(workout.date);
+    if (prev?.scheduledTimeCustomized && normalizeScheduledTime(prev.scheduledTime)) {
+      return {
+        ...workout,
+        scheduledTime: normalizeScheduledTime(prev.scheduledTime),
+        scheduledTimeCustomized: true,
+      };
+    }
+    const explicit = normalizeScheduledTime(workout.scheduledTime);
+    const defaultForDay = defaultTimes[getWeekdayKeyFromDateIso(workout.date)];
+    return {
+      ...workout,
+      scheduledTime: explicit ?? defaultForDay,
+    };
+  });
+}
+
 function computeRunStats(runs: StravaRun[]) {
   const totalDistanceKm =
     Math.round(runs.reduce((acc, r) => acc + r.distanceMeters / 1000, 0) * 100) / 100;
@@ -694,10 +732,14 @@ export async function amendWeeklyReviewReport(options: {
     const matchingRunsById = new Map<string, StravaRun>();
     for (const r of mergedRuns) matchingRunsById.set(r.id, r);
     for (const r of recentCorrected) matchingRunsById.set(r.id, r);
-    const matchedPlan = matchSyncedRunsToPlan(analysis.plan, Array.from(matchingRunsById.values()), {
-      timezone: schedule.timezone,
-      dataSource,
-    });
+    const matchedPlan = matchSyncedRunsToPlan(
+      applyDefaultScheduledTimesToPlan(analysis.plan, amendTarget.analysis.plan),
+      Array.from(matchingRunsById.values()),
+      {
+        timezone: schedule.timezone,
+        dataSource,
+      }
+    );
 
     const stats = computeRunStats(mergedRuns);
     const amendedReport: WeeklyReportRecord = {
@@ -1130,10 +1172,14 @@ export async function runWeeklyReviewJob(options?: {
         guardrails: effectiveRoadmapDraft.guardrails,
       });
 
-      const matchedPlan = matchSyncedRunsToPlan(analysis.plan, runs, {
-        timezone: schedule.timezone,
-        dataSource,
-      });
+      const matchedPlan = matchSyncedRunsToPlan(
+        applyDefaultScheduledTimesToPlan(analysis.plan),
+        runs,
+        {
+          timezone: schedule.timezone,
+          dataSource,
+        }
+      );
 
       const report: WeeklyReportRecord = {
         id: crypto.randomUUID(),
@@ -1236,10 +1282,14 @@ export async function runWeeklyReviewJob(options?: {
     const weekEndDate =
       todayIso >= reviewedWeekStart && todayIso <= reviewedWeekEnd ? todayIso : reviewedWeekEnd;
 
-    const matchedPlan = matchSyncedRunsToPlan(analysis.plan, runs, {
-      timezone: schedule.timezone,
-      dataSource,
-    });
+    const matchedPlan = matchSyncedRunsToPlan(
+      applyDefaultScheduledTimesToPlan(analysis.plan),
+      runs,
+      {
+        timezone: schedule.timezone,
+        dataSource,
+      }
+    );
     const stats = computeRunStats(runs);
 
     const report: WeeklyReportRecord = {

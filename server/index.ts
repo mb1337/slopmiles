@@ -25,6 +25,8 @@ import {
   deleteAuthSessionByToken,
   deleteCoachChatSession,
   deleteCoachMemory,
+  deletePushSubscriptionByEndpoint,
+  deletePushSubscriptionById,
   deleteRace,
   deleteRoadmap,
   deleteRunCorrection,
@@ -36,15 +38,19 @@ import {
   getCoachChatSessionById,
   getCoachMemoryById,
   getDataSource,
+  getDefaultWorkoutTimes,
+  getPushNotificationConfig,
   getRaceById,
   getRoadmapById,
   getRunNoteById,
+  getScheduleConfig,
   getWeeklyReportById,
   listAssessments,
   listAuthSessions,
   listCoachChatMessages,
   listCoachChatSessions,
   listCoachMemories,
+  listPushSubscriptionSummaries,
   listRaces,
   listRoadmaps,
   listRunCorrections,
@@ -60,7 +66,9 @@ import {
   saveAthleteProfile,
   saveCoachMemory,
   saveDataSource,
+  saveDefaultWorkoutTimes,
   saveLiveRunsCache,
+  savePushNotificationConfig,
   saveRace,
   saveRunNote,
   saveScheduleConfig,
@@ -71,9 +79,14 @@ import {
   SUPPORTED_AI_PROVIDERS,
   updateCoachChatSession,
   updateWorkoutCompletion,
+  upsertPushSubscription,
 } from './db.js';
 import { resolveDefaultChatSession } from '../shared/chatSessions.js';
-import { normalizeStrengthAddon } from '../shared/workoutUtils.js';
+import {
+  normalizeStrengthAddon,
+  parseScheduledTimeMinutes,
+  resolveWorkoutScheduledTime,
+} from '../shared/workoutUtils.js';
 import { listAgyModels } from './services/agyCli.js';
 import {
   checkAuthRateLimit,
@@ -112,10 +125,19 @@ import {
   getSchedulerStatus,
   maybeTriggerAutoAmendmentForPreviousWeek,
   refreshWeeklyScheduler,
+  refreshWorkoutReminderScheduler,
   resetSchedulerRunState,
   runManualOrWebhookReview,
   stopWeeklyScheduler,
 } from './services/scheduler.js';
+import {
+  describePushDeviceLabel,
+  sendTestPushNotification,
+} from './services/pushNotifications.js';
+import {
+  getOrCreateVapidKeys,
+  validatePushSubscriptionInput,
+} from './services/webPush.js';
 
 const PORT = Number(process.env.PORT || 3001);
 const HOST = process.env.HOST || '0.0.0.0';
@@ -444,6 +466,15 @@ app.put('/api/settings', (req, res) => {
       saveScheduleConfig(body.schedule);
       refreshWeeklyScheduler();
     }
+    let updatedReports: WeeklyReportRecord[] = [];
+    if (body.defaultWorkoutTimes && typeof body.defaultWorkoutTimes === 'object') {
+      const savedTimes = saveDefaultWorkoutTimes(body.defaultWorkoutTimes);
+      updatedReports = savedTimes.updatedReports;
+    }
+    if (body.notifications && typeof body.notifications === 'object') {
+      savePushNotificationConfig(body.notifications);
+      refreshWorkoutReminderScheduler();
+    }
     if (body.secrets && typeof body.secrets === 'object') {
       saveSecrets(body.secrets);
       if (typeof body.secrets.stravaRefreshToken === 'string' && body.secrets.stravaRefreshToken.trim()) {
@@ -460,6 +491,7 @@ app.put('/api/settings', (req, res) => {
     res.json({
       settings: getAppSettings(),
       scheduler: getSchedulerStatus(),
+      ...(updatedReports.length > 0 ? { updatedReports } : {}),
     });
   } catch (err) {
     res.status(400).json({ error: err instanceof Error ? err.message : String(err) });
@@ -881,32 +913,54 @@ app.delete('/api/roadmaps/:id', (req, res) => {
   res.json({ ok: true });
 });
 
-// Toggle workout / strength completion / notes
+// Toggle workout / strength completion / notes / scheduled time
 app.patch('/api/reports/:reportId/workouts/:workoutId', (req, res) => {
   const { reportId, workoutId } = req.params;
   const hasCompleted = typeof req.body?.completed === 'boolean';
   const hasStrengthCompleted = typeof req.body?.strengthCompleted === 'boolean';
   const hasAthleteNotes = typeof req.body?.athleteNotes === 'string';
+  const hasScheduledTime =
+    req.body?.scheduledTime === null || typeof req.body?.scheduledTime === 'string';
 
-  if (!hasCompleted && !hasStrengthCompleted && !hasAthleteNotes) {
-    res.status(400).json({ error: 'Provide completed, strengthCompleted, or athleteNotes.' });
+  if (!hasCompleted && !hasStrengthCompleted && !hasAthleteNotes && !hasScheduledTime) {
+    res
+      .status(400)
+      .json({ error: 'Provide completed, strengthCompleted, athleteNotes, or scheduledTime.' });
     return;
   }
 
-  const updated = updateWorkoutCompletion(reportId, workoutId, {
-    ...(hasCompleted ? { completed: req.body.completed } : {}),
-    ...(hasStrengthCompleted ? { strengthCompleted: req.body.strengthCompleted } : {}),
-    ...(hasAthleteNotes ? { athleteNotes: req.body.athleteNotes } : {}),
-  });
-  if (!updated) {
-    res.status(404).json({ error: 'Report or workout not found' });
-    return;
+  try {
+    const updated = updateWorkoutCompletion(reportId, workoutId, {
+      ...(hasCompleted ? { completed: req.body.completed } : {}),
+      ...(hasStrengthCompleted ? { strengthCompleted: req.body.strengthCompleted } : {}),
+      ...(hasAthleteNotes ? { athleteNotes: req.body.athleteNotes } : {}),
+      ...(hasScheduledTime ? { scheduledTime: req.body.scheduledTime } : {}),
+    });
+    if (!updated) {
+      res.status(404).json({ error: 'Report or workout not found' });
+      return;
+    }
+    res.json({ report: updated });
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : String(err) });
   }
-  res.json({ report: updated });
 });
 
 // Export training plan as iCalendar (.ics)
+function formatIcsLocalDateTime(dateIso: string, totalMinutes: number): string {
+  const dayOffset = Math.floor(totalMinutes / 1440);
+  const minuteOfDay = ((totalMinutes % 1440) + 1440) % 1440;
+  const base = new Date(`${dateIso}T12:00:00Z`);
+  base.setUTCDate(base.getUTCDate() + dayOffset);
+  const ymd = base.toISOString().slice(0, 10).replace(/-/g, '');
+  const hh = String(Math.floor(minuteOfDay / 60)).padStart(2, '0');
+  const mm = String(minuteOfDay % 60).padStart(2, '0');
+  return `${ymd}T${hh}${mm}00`;
+}
+
 function buildIcsForReport(report: WeeklyReportRecord): string {
+  const defaultTimes = getDefaultWorkoutTimes();
+  const timezone = getScheduleConfig().timezone || 'UTC';
   const lines = [
     'BEGIN:VCALENDAR',
     'VERSION:2.0',
@@ -919,6 +973,9 @@ function buildIcsForReport(report: WeeklyReportRecord): string {
     const nextDay = new Date(`${w.date}T00:00:00Z`);
     nextDay.setUTCDate(nextDay.getUTCDate() + 1);
     const nextCompact = nextDay.toISOString().slice(0, 10).replace(/-/g, '');
+    const scheduledTime = resolveWorkoutScheduledTime(w, defaultTimes);
+    const startMinutes = parseScheduledTimeMinutes(scheduledTime);
+    const durationMin = w.targetDurationMinutes > 0 ? w.targetDurationMinutes : 45;
     const desc = [
       `Type: ${w.workoutType.toUpperCase()}`,
       w.targetDurationMinutes > 0
@@ -939,11 +996,20 @@ function buildIcsForReport(report: WeeklyReportRecord): string {
       .replace(/;/g, '\\;')
       .replace(/,/g, '\\,');
 
+    const dtStartLine =
+      startMinutes !== null
+        ? `DTSTART;TZID=${timezone}:${formatIcsLocalDateTime(w.date, startMinutes)}`
+        : `DTSTART;VALUE=DATE:${dateCompact}`;
+    const dtEndLine =
+      startMinutes !== null
+        ? `DTEND;TZID=${timezone}:${formatIcsLocalDateTime(w.date, startMinutes + durationMin)}`
+        : `DTEND;VALUE=DATE:${nextCompact}`;
+
     lines.push(
       'BEGIN:VEVENT',
       `UID:${w.id}@slopmiles.local`,
-      `DTSTART;VALUE=DATE:${dateCompact}`,
-      `DTEND;VALUE=DATE:${nextCompact}`,
+      dtStartLine,
+      dtEndLine,
       `SUMMARY:${w.title.replace(/,/g, '\\,')}`,
       `DESCRIPTION:${desc}`,
       'END:VEVENT'
@@ -1158,6 +1224,127 @@ app.delete('/api/coach/memories/:id', (req, res) => {
 // Scheduler status
 app.get('/api/scheduler/status', (_req, res) => {
   res.json(getSchedulerStatus());
+});
+
+// PWA Web Push notifications
+app.get('/api/push/status', (_req, res) => {
+  try {
+    const vapid = getOrCreateVapidKeys();
+    res.json({
+      vapidPublicKey: vapid.publicKey,
+      config: getPushNotificationConfig(),
+      subscriptions: listPushSubscriptionSummaries(),
+    });
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+app.put('/api/push/config', (req, res) => {
+  try {
+    const body = req.body ?? {};
+    const config = savePushNotificationConfig({
+      ...(typeof body.workoutsEnabled === 'boolean'
+        ? { workoutsEnabled: body.workoutsEnabled }
+        : {}),
+      ...(body.workoutLeadMinutes !== undefined
+        ? { workoutLeadMinutes: Number(body.workoutLeadMinutes) }
+        : {}),
+      ...(typeof body.weeklyReviewsEnabled === 'boolean'
+        ? { weeklyReviewsEnabled: body.weeklyReviewsEnabled }
+        : {}),
+      ...(typeof body.assessmentsEnabled === 'boolean'
+        ? { assessmentsEnabled: body.assessmentsEnabled }
+        : {}),
+    });
+    refreshWorkoutReminderScheduler();
+    res.json({
+      config,
+      settings: getAppSettings(),
+    });
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+app.post('/api/push/subscribe', (req, res) => {
+  try {
+    const body = req.body ?? {};
+    const validated = validatePushSubscriptionInput({
+      endpoint: body.endpoint,
+      keys: body.keys,
+    });
+    const userAgent = req.get('user-agent') || null;
+    const isStandalone = Boolean(body.isStandalone);
+    const customLabel =
+      typeof body.label === 'string' && body.label.trim() ? body.label.trim() : null;
+    const label = customLabel || describePushDeviceLabel(userAgent, isStandalone);
+
+    const subscription = upsertPushSubscription({
+      ...validated,
+      label,
+      userAgent,
+    });
+    console.log(`[push] Subscribed device "${subscription.label}" (${subscription.endpointHost})`);
+    res.status(201).json({
+      subscription,
+      subscriptions: listPushSubscriptionSummaries(),
+    });
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+app.post('/api/push/unsubscribe', (req, res) => {
+  const endpoint = typeof req.body?.endpoint === 'string' ? req.body.endpoint.trim() : '';
+  const id = typeof req.body?.id === 'string' ? req.body.id.trim() : '';
+  if (!endpoint && !id) {
+    res.status(400).json({ error: 'Provide endpoint or id to unsubscribe.' });
+    return;
+  }
+  const removed = endpoint
+    ? deletePushSubscriptionByEndpoint(endpoint)
+    : deletePushSubscriptionById(id);
+  res.json({
+    ok: true,
+    removed,
+    subscriptions: listPushSubscriptionSummaries(),
+  });
+});
+
+app.delete('/api/push/subscriptions/:id', (req, res) => {
+  const id = String(req.params.id || '').trim();
+  const deleted = deletePushSubscriptionById(id);
+  if (!deleted) {
+    res.status(404).json({ error: 'Push subscription not found.' });
+    return;
+  }
+  res.json({
+    ok: true,
+    subscriptions: listPushSubscriptionSummaries(),
+  });
+});
+
+app.post('/api/push/test', async (req, res) => {
+  try {
+    const endpoint =
+      typeof req.body?.endpoint === 'string' && req.body.endpoint.trim()
+        ? req.body.endpoint.trim()
+        : undefined;
+    const result = await sendTestPushNotification({ endpoint });
+    res.json({
+      ...result,
+      subscriptions: listPushSubscriptionSummaries(),
+    });
+  } catch (err) {
+    res.status(500).json({
+      ok: false,
+      sent: 0,
+      failed: 1,
+      removed: 0,
+      error: err instanceof Error ? err.message : String(err),
+    });
+  }
 });
 
 // Permanently delete all user training data while preserving connections, settings, and auth
