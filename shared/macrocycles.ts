@@ -4,7 +4,6 @@ import type {
   MacrocyclePhaseType,
   MacrocycleRoadmap,
   RaceEvent,
-  RoadmapMilestone,
   RoadmapPhase,
   StravaRun,
   UnitPreference,
@@ -42,7 +41,6 @@ export interface MacrocycleWeekPoint {
   isCurrentWeek: boolean;
   isPastWeek: boolean;
   isFutureWeek: boolean;
-  milestones: RoadmapMilestone[];
   races: RaceEvent[];
 }
 
@@ -333,9 +331,6 @@ export function buildMacrocycles(options: BuildMacrocyclesOptions): MacrocyclePe
         isCurrentWeek: cursor <= todayIso && weekEnd >= todayIso,
         isPastWeek: weekEnd < todayIso,
         isFutureWeek: cursor > todayIso,
-        milestones: (roadmap.milestones ?? []).filter(
-          (m) => m.date >= cursor && m.date <= weekEnd
-        ),
         races: races.filter((r) => r.date >= cursor && r.date <= weekEnd),
       });
 
@@ -443,6 +438,21 @@ export function getDefaultMacrocycleId(
   return periods[0].id;
 }
 
+export function normalizeRoadmapPhaseDetails(phase: {
+  focus?: unknown;
+  keyWorkouts?: unknown;
+  details?: unknown;
+}): string {
+  const focus = typeof phase.focus === 'string' ? phase.focus.trim() : '';
+  const workouts = Array.isArray(phase.keyWorkouts)
+    ? phase.keyWorkouts.flatMap((workout) =>
+        typeof workout === 'string' && workout.trim() ? [`- ${workout.trim()}`] : []
+      )
+    : [];
+  const details = typeof phase.details === 'string' ? phase.details.trim() : '';
+  return [focus, workouts.join('\n'), details].filter(Boolean).join('\n\n').replace(/\r\n/g, '\n');
+}
+
 export function formatRoadmapAsMarkdown(
   roadmap: MacrocycleRoadmap,
   units: UnitPreference
@@ -479,35 +489,9 @@ export function formatRoadmapAsMarkdown(
       `*${phase.phaseType.toUpperCase()} · Target: ${volText}${distText}*`,
       ''
     );
-    if (phase.focus.trim()) {
-      lines.push(`**Focus:** ${phase.focus.trim()}`, '');
-    }
-    if (phase.keyWorkouts.length > 0) {
-      lines.push('**Key Workouts:**');
-      for (const kw of phase.keyWorkouts) {
-        lines.push(`- ${kw}`);
-      }
-      lines.push('');
-    }
     if (phase.details.trim()) {
       lines.push(phase.details.trim(), '');
     }
-  }
-
-  if (roadmap.milestones && roadmap.milestones.length > 0) {
-    lines.push('## Milestones', '');
-    for (const m of roadmap.milestones) {
-      lines.push(`- **${m.date}** — ${m.title} (${m.kind})${m.notes ? `: ${m.notes}` : ''}`);
-    }
-    lines.push('');
-  }
-
-  if (roadmap.guardrails && roadmap.guardrails.length > 0) {
-    lines.push('## Guardrails', '');
-    for (const g of roadmap.guardrails) {
-      lines.push(`- ${g}`);
-    }
-    lines.push('');
   }
 
   return lines.join('\n').trim() + '\n';

@@ -85,9 +85,6 @@ describe('weekly review workspace single-markdown output', () => {
         workoutType: i === 0 ? 'rest' : 'easy',
         targetDurationMinutes: i === 0 ? 0 : 40,
         targetDistanceKm: i === 0 ? 0 : 7,
-        targetPaceDescription: i === 0 ? 'Rest' : '9:00 /mi',
-        targetHrZone: i === 0 ? 'Recovery' : 'Zone 2',
-        rationale: 'Steady base.',
         workoutFile: `workouts/${d.date}.md`,
       }));
       fs.writeFileSync(
@@ -96,15 +93,11 @@ describe('weekly review workspace single-markdown output', () => {
         'utf8'
       );
 
-      for (const [idx, d] of days.entries()) {
-        fs.writeFileSync(
-          path.join(workspace.dir, 'output', 'workouts', `${d.date}.md`),
-          idx === 1
-            ? '## Warm-up\n10 min easy\n\n## Main Set\n20 min tempo\n\n## Cool-down\n10 min easy\n\n## Strength Add-on\n- Split squats 3x10'
-            : 'Easy running on flat terrain.',
-          'utf8'
-        );
-      }
+      fs.writeFileSync(
+        path.join(workspace.dir, 'output', 'workouts', `${days[1].date}.md`),
+        'Build to **tempo effort** for 20 minutes. Jog easy before and after.\n\n## Strength Add-on\n- Split squats 3x10',
+        'utf8'
+      );
 
       const validateOut = execFileSync(
         process.execPath,
@@ -118,11 +111,12 @@ describe('weekly review workspace single-markdown output', () => {
       assert.equal(analysis.nextWeekTargetMinutes, 240);
       assert.equal(analysis.nextWeekTargetDistanceKm, 42);
       assert.equal(analysis.plan.length, 7);
-      assert.equal(analysis.plan[0].details, 'Easy running on flat terrain.');
+      assert.equal(analysis.plan[0].details, '');
       assert.equal(analysis.plan[0].strengthAddon, '');
+      assert.equal(analysis.plan[2].details, '');
       assert.equal(
         analysis.plan[1].details,
-        '## Warm-up\n10 min easy\n\n## Main Set\n20 min tempo\n\n## Cool-down\n10 min easy'
+        'Build to **tempo effort** for 20 minutes. Jog easy before and after.'
       );
       assert.equal(analysis.plan[1].strengthAddon, '- Split squats 3x10');
     } finally {

@@ -1602,8 +1602,6 @@ function stageCoachChatProposal(
               goalRaceName: normalizedDraft.goalRaceName,
               goalRaceDate: normalizedDraft.goalRaceDate,
               phases: normalizedDraft.phases,
-              milestones: normalizedDraft.milestones,
-              guardrails: normalizedDraft.guardrails,
             }
           : {
               id: crypto.randomUUID(),
@@ -1619,8 +1617,6 @@ function stageCoachChatProposal(
               goalRaceName: normalizedDraft.goalRaceName,
               goalRaceDate: normalizedDraft.goalRaceDate,
               phases: normalizedDraft.phases,
-              milestones: normalizedDraft.milestones,
-              guardrails: normalizedDraft.guardrails,
             };
         updatedRoadmap = saveRoadmap(target);
         roadmapUpdated = {

@@ -203,23 +203,7 @@ export interface RoadmapPhase {
   targetWeeklyMinutesMax: number;
   targetWeeklyDistanceKmMin?: number;
   targetWeeklyDistanceKmMax?: number;
-  focus: string;
-  keyWorkouts: string[];
-  details: string;
-}
-
-export type RoadmapMilestoneKind =
-  | 'race'
-  | 'cutback'
-  | 'benchmark'
-  | 'checkpoint'
-  | 'peak';
-
-export interface RoadmapMilestone {
-  date: string; // YYYY-MM-DD
-  title: string;
-  kind: RoadmapMilestoneKind;
-  notes?: string;
+  details: string; // Markdown
 }
 
 export interface MacrocycleRoadmap {
@@ -238,8 +222,6 @@ export interface MacrocycleRoadmap {
   goalRaceDate?: string;
   sourceAssessmentId?: string; // Assessment that generated this upcoming roadmap
   phases: RoadmapPhase[];
-  milestones?: RoadmapMilestone[];
-  guardrails?: string[];
 }
 
 export interface WeeklyReviewAnalysis {
@@ -569,8 +551,6 @@ export interface ProposedRoadmapDraft {
   goalRaceName?: string;
   goalRaceDate?: string;
   phases: RoadmapPhase[];
-  milestones?: RoadmapMilestone[];
-  guardrails?: string[];
 }
 
 export interface ProposedRoadmapChange {

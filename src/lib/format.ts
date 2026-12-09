@@ -1,6 +1,5 @@
 import type {
   MacrocyclePhaseType,
-  RoadmapMilestoneKind,
   UnitPreference,
   WorkoutType,
 } from '../../shared/types';
@@ -267,47 +266,6 @@ export const PHASE_STYLES: Record<
     border: 'border-stone-200 dark:border-white/[0.12]',
     dot: 'bg-stone-400',
     hex: '#78716C',
-  },
-};
-
-export const MILESTONE_STYLES: Record<
-  RoadmapMilestoneKind,
-  {
-    label: string;
-    bg: string;
-    text: string;
-    hex: string;
-  }
-> = {
-  race: {
-    label: 'Race',
-    bg: 'bg-fuchsia-100 dark:bg-fuchsia-500/20',
-    text: 'text-fuchsia-900 dark:text-fuchsia-300',
-    hex: '#C026D3',
-  },
-  peak: {
-    label: 'Peak',
-    bg: 'bg-orange-100 dark:bg-orange-500/20',
-    text: 'text-orange-900 dark:text-orange-300',
-    hex: '#EA580C',
-  },
-  benchmark: {
-    label: 'Benchmark',
-    bg: 'bg-amber-100 dark:bg-amber-500/20',
-    text: 'text-amber-900 dark:text-amber-300',
-    hex: '#D97706',
-  },
-  cutback: {
-    label: 'Cutback',
-    bg: 'bg-teal-100 dark:bg-teal-500/20',
-    text: 'text-teal-900 dark:text-teal-300',
-    hex: '#14B8A6',
-  },
-  checkpoint: {
-    label: 'Assessment',
-    bg: 'bg-violet-100 dark:bg-violet-500/20',
-    text: 'text-violet-900 dark:text-violet-300',
-    hex: '#7C3AED',
   },
 };
 

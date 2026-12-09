@@ -21,11 +21,11 @@ import type {
   LiveRunsSyncState,
   MacrocycleRoadmap,
   PlannedWorkout,
+  ProposedRoadmapDraft,
   ProposedWorkoutPatch,
   PushNotificationConfig,
   PushSubscriptionSummary,
   RaceEvent,
-  RoadmapMilestone,
   RoadmapPhase,
   RunCorrection,
   RunCorrectionFields,
@@ -39,6 +39,7 @@ import type {
   WeeklyReportRecord,
   WeeklyReviewAnalysis,
 } from '../shared/types.js';
+import { normalizeRoadmapPhaseDetails } from '../shared/macrocycles.js';
 import { applyRunCorrections, stripRunCorrection } from '../shared/runCorrections.js';
 import { applyRunNotes, stripRunNotes } from '../shared/runNotes.js';
 import {
@@ -141,9 +142,7 @@ db.exec(`
     goal_race_name TEXT,
     goal_race_date TEXT,
     source_assessment_id TEXT,
-    phases_json TEXT NOT NULL,
-    milestones_json TEXT,
-    guardrails_json TEXT
+    phases_json TEXT NOT NULL
   );
 
   CREATE TABLE IF NOT EXISTS scheduler_logs (
@@ -1573,41 +1572,24 @@ interface RoadmapRow {
   goal_race_date?: string | null;
   source_assessment_id?: string | null;
   phases_json: string;
-  milestones_json?: string | null;
-  guardrails_json?: string | null;
+}
+
+type StoredRoadmapPhase = RoadmapPhase & { focus?: unknown; keyWorkouts?: unknown };
+
+function normalizeStoredRoadmapPhases(phases: StoredRoadmapPhase[]): RoadmapPhase[] {
+  return phases.map(({ focus, keyWorkouts, ...phase }) => ({
+    ...phase,
+    details: normalizeRoadmapPhaseDetails({ focus, keyWorkouts, details: phase.details }),
+  }));
 }
 
 function rowToRoadmap(row: RoadmapRow): MacrocycleRoadmap {
   let phases: RoadmapPhase[] = [];
   try {
     const parsed = JSON.parse(row.phases_json);
-    if (Array.isArray(parsed)) phases = parsed as RoadmapPhase[];
+    if (Array.isArray(parsed)) phases = normalizeStoredRoadmapPhases(parsed);
   } catch {
     phases = [];
-  }
-
-  let milestones: RoadmapMilestone[] | undefined;
-  if (row.milestones_json) {
-    try {
-      const parsed = JSON.parse(row.milestones_json);
-      if (Array.isArray(parsed) && parsed.length > 0) {
-        milestones = parsed as RoadmapMilestone[];
-      }
-    } catch {
-      milestones = undefined;
-    }
-  }
-
-  let guardrails: string[] | undefined;
-  if (row.guardrails_json) {
-    try {
-      const parsed = JSON.parse(row.guardrails_json);
-      if (Array.isArray(parsed) && parsed.length > 0) {
-        guardrails = parsed as string[];
-      }
-    } catch {
-      guardrails = undefined;
-    }
   }
 
   return {
@@ -1626,8 +1608,6 @@ function rowToRoadmap(row: RoadmapRow): MacrocycleRoadmap {
     goalRaceDate: row.goal_race_date ?? undefined,
     sourceAssessmentId: row.source_assessment_id ?? undefined,
     phases,
-    ...(milestones ? { milestones } : {}),
-    ...(guardrails ? { guardrails } : {}),
   };
 }
 
@@ -1637,8 +1617,8 @@ export function saveRoadmap(roadmap: MacrocycleRoadmap): MacrocycleRoadmap {
       id, created_at, updated_at, data_source, generator_mode, model_used,
       title, summary, start_date, end_date,
       goal_race_id, goal_race_name, goal_race_date, source_assessment_id,
-      phases_json, milestones_json, guardrails_json
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      phases_json
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(id) DO UPDATE SET
       updated_at = excluded.updated_at,
       generator_mode = excluded.generator_mode,
@@ -1651,9 +1631,7 @@ export function saveRoadmap(roadmap: MacrocycleRoadmap): MacrocycleRoadmap {
       goal_race_name = excluded.goal_race_name,
       goal_race_date = excluded.goal_race_date,
       source_assessment_id = excluded.source_assessment_id,
-      phases_json = excluded.phases_json,
-      milestones_json = excluded.milestones_json,
-      guardrails_json = excluded.guardrails_json`
+      phases_json = excluded.phases_json`
   ).run(
     roadmap.id,
     roadmap.createdAt,
@@ -1669,9 +1647,7 @@ export function saveRoadmap(roadmap: MacrocycleRoadmap): MacrocycleRoadmap {
     roadmap.goalRaceName ?? null,
     roadmap.goalRaceDate ?? null,
     roadmap.sourceAssessmentId ?? null,
-    JSON.stringify(roadmap.phases ?? []),
-    roadmap.milestones?.length ? JSON.stringify(roadmap.milestones) : null,
-    roadmap.guardrails?.length ? JSON.stringify(roadmap.guardrails) : null
+    JSON.stringify(roadmap.phases)
   );
   return roadmap;
 }
@@ -2250,6 +2226,14 @@ function rowToCoachChatMessage(row: CoachChatMessageRow): CoachChatMessage {
               }
             : {}),
         }));
+      }
+      const roadmap = actions?.proposal?.roadmap;
+      if (roadmap && Array.isArray(roadmap.draft?.phases)) {
+        const { milestones, guardrails, ...draft } = roadmap.draft as ProposedRoadmapDraft & {
+          milestones?: unknown;
+          guardrails?: unknown;
+        };
+        roadmap.draft = { ...draft, phases: normalizeStoredRoadmapPhases(draft.phases) };
       }
     } catch {
       actions = undefined;

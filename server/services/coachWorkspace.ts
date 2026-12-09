@@ -25,8 +25,6 @@ import type {
   ProposedWorkoutPatch,
   RaceEvent,
   RaceUpdateSummary,
-  RoadmapMilestone,
-  RoadmapMilestoneKind,
   RoadmapPhase,
   RunCorrection,
   RunCorrectionFields,
@@ -39,6 +37,7 @@ import type {
   WeeklyReviewAnalysis,
   WorkoutType,
 } from '../../shared/types.js';
+import { normalizeRoadmapPhaseDetails } from '../../shared/macrocycles.js';
 import {
   applyRunCorrections,
   buildRunCorrectionChangeSummary,
@@ -92,13 +91,14 @@ export const VALID_MACROCYCLE_PHASE_TYPES: readonly MacrocyclePhaseType[] = [
   'race',
 ];
 
-export const VALID_ROADMAP_MILESTONE_KINDS: readonly RoadmapMilestoneKind[] = [
-  'race',
-  'cutback',
-  'benchmark',
-  'checkpoint',
-  'peak',
-];
+const roadmapFieldsGuidance = `Use \`title\`, \`startDate\`, \`endDate\`, and chronological \`phases\` covering the block. Use YYYY-MM-DD dates. Add a Markdown \`summary\` or a \`goalRaceId\` from \`races.json\` if relevant.
+   - Each phase needs \`name\`, \`phaseType\` (${VALID_MACROCYCLE_PHASE_TYPES.map((type) => `\`${type}\``).join(' | ')}), \`startDate\`, and \`endDate\`. Preserve existing phase IDs when editing.
+   - Keep weekly volume in \`targetWeeklyMinutesMin\` and \`targetWeeklyMinutesMax\`, with optional \`targetWeeklyDistanceKmMin\` and \`targetWeeklyDistanceKmMax\`.
+   - Write any phase guidance as free-form Markdown in \`details\`.`;
+
+const workoutMarkdownGuidance = `Use free-form Markdown for workout instructions. Leave the file empty if the schedule entry is enough. For separately tracked post-run strength, add a final \`## Strength Add-on\` section using only equipment listed in \`profile.json\`.`;
+
+const workoutScheduleGuidance = `Valid \`workoutType\`: \`${VALID_WORKOUT_TYPES.join(' | ')}\`. Set duration and distance to \`0\` for \`rest\`, and distance to \`0\` for \`strength\` and \`cross\`.`;
 
 export function isValidIsoDate(value: string): boolean {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
@@ -167,9 +167,9 @@ interface WorkspaceScheduleEntry {
   workoutType: WorkoutType;
   targetDurationMinutes: number;
   targetDistanceKm: number;
-  targetPaceDescription: string;
-  targetHrZone: string;
-  rationale: string;
+  targetPaceDescription?: string;
+  targetHrZone?: string;
+  rationale?: string;
   workoutFile?: string;
 }
 
@@ -517,8 +517,6 @@ function buildContextRoadmaps(roadmaps: MacrocycleRoadmap[], timezone?: string) 
     goalRaceDate: r.goalRaceDate,
     sourceAssessmentId: r.sourceAssessmentId,
     phases: r.phases,
-    milestones: r.milestones ?? [],
-    guardrails: r.guardrails ?? [],
   }));
 }
 
@@ -535,8 +533,6 @@ function buildRoadmapTemplate(
       endDate: defaultEndDate,
       goalRaceId: null as string | null,
       phases: [] as RoadmapPhase[],
-      milestones: [] as RoadmapMilestone[],
-      guardrails: [] as string[],
     };
   }
   return {
@@ -545,32 +541,7 @@ function buildRoadmapTemplate(
     startDate: current.startDate,
     endDate: current.endDate,
     goalRaceId: current.goalRaceId ?? null,
-    phases: current.phases.map((p) => ({
-      id: p.id,
-      name: p.name,
-      phaseType: p.phaseType,
-      startDate: p.startDate,
-      endDate: p.endDate,
-      weeksCount: p.weeksCount,
-      targetWeeklyMinutesMin: p.targetWeeklyMinutesMin,
-      targetWeeklyMinutesMax: p.targetWeeklyMinutesMax,
-      ...(p.targetWeeklyDistanceKmMin !== undefined
-        ? { targetWeeklyDistanceKmMin: p.targetWeeklyDistanceKmMin }
-        : {}),
-      ...(p.targetWeeklyDistanceKmMax !== undefined
-        ? { targetWeeklyDistanceKmMax: p.targetWeeklyDistanceKmMax }
-        : {}),
-      focus: p.focus,
-      keyWorkouts: p.keyWorkouts,
-      details: p.details,
-    })),
-    milestones: (current.milestones ?? []).map((m) => ({
-      date: m.date,
-      title: m.title,
-      kind: m.kind,
-      ...(m.notes ? { notes: m.notes } : {}),
-    })),
-    guardrails: current.guardrails ?? [],
+    phases: current.phases,
   };
 }
 
@@ -633,13 +604,6 @@ export function normalizeRoadmapDraft(
         ? Math.round(Math.max(minDist ?? 0, p.targetWeeklyDistanceKmMax) * 10) / 10
         : undefined;
 
-    const keyWorkouts = Array.isArray(p.keyWorkouts)
-      ? p.keyWorkouts
-          .map((w) => (typeof w === 'string' ? w.trim() : ''))
-          .filter(Boolean)
-          .slice(0, 8)
-      : [];
-
     const id =
       typeof p.id === 'string' && p.id.trim() ? p.id.trim() : `phase-${idx + 1}`;
 
@@ -654,39 +618,11 @@ export function normalizeRoadmapDraft(
       targetWeeklyMinutesMax: maxMinRaw,
       ...(minDist !== undefined ? { targetWeeklyDistanceKmMin: minDist } : {}),
       ...(maxDist !== undefined ? { targetWeeklyDistanceKmMax: maxDist } : {}),
-      focus: typeof p.focus === 'string' ? p.focus.trim() : '',
-      keyWorkouts,
-      details: typeof p.details === 'string' ? p.details.replace(/\r\n/g, '\n').trim() : '',
+      details: normalizeRoadmapPhaseDetails(p),
     });
   });
 
   if (phases.length === 0) return undefined;
-
-  const milestones: RoadmapMilestone[] = [];
-  if (Array.isArray(obj.milestones)) {
-    for (const item of obj.milestones) {
-      if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
-      const m = item as Record<string, unknown>;
-      const date = typeof m.date === 'string' ? m.date.trim() : '';
-      const mTitle = typeof m.title === 'string' ? m.title.trim() : '';
-      if (!isValidIsoDate(date) || !mTitle) continue;
-      const kind: RoadmapMilestoneKind = VALID_ROADMAP_MILESTONE_KINDS.includes(
-        m.kind as RoadmapMilestoneKind
-      )
-        ? (m.kind as RoadmapMilestoneKind)
-        : 'checkpoint';
-      const notes = typeof m.notes === 'string' && m.notes.trim() ? m.notes.trim() : undefined;
-      milestones.push({ date, title: mTitle, kind, ...(notes ? { notes } : {}) });
-    }
-    milestones.sort((a, b) => a.date.localeCompare(b.date));
-  }
-
-  const guardrails = Array.isArray(obj.guardrails)
-    ? obj.guardrails
-        .map((g) => (typeof g === 'string' ? g.trim() : ''))
-        .filter(Boolean)
-        .slice(0, 10)
-    : [];
 
   const goalRaceId =
     typeof obj.goalRaceId === 'string' && obj.goalRaceId.trim() ? obj.goalRaceId.trim() : undefined;
@@ -714,8 +650,6 @@ export function normalizeRoadmapDraft(
     ...(goalRaceName ? { goalRaceName } : {}),
     ...(goalRaceDate ? { goalRaceDate } : {}),
     phases,
-    ...(milestones.length > 0 ? { milestones } : {}),
-    ...(guardrails.length > 0 ? { guardrails } : {}),
   };
 }
 
@@ -750,17 +684,8 @@ function roadmapDraftToComparableJson(draft: ProposedRoadmapDraft): string {
       targetWeeklyMinutesMax: p.targetWeeklyMinutesMax,
       targetWeeklyDistanceKmMin: p.targetWeeklyDistanceKmMin ?? null,
       targetWeeklyDistanceKmMax: p.targetWeeklyDistanceKmMax ?? null,
-      focus: p.focus.trim(),
-      keyWorkouts: p.keyWorkouts.map((k) => k.trim()),
       details: p.details.trim(),
     })),
-    milestones: (draft.milestones ?? []).map((m) => ({
-      date: m.date,
-      title: m.title.trim(),
-      kind: m.kind,
-      notes: m.notes?.trim() ?? null,
-    })),
-    guardrails: (draft.guardrails ?? []).map((g) => g.trim()),
   });
 }
 
@@ -1158,22 +1083,11 @@ for (const r of slice) {
     if (r.summary) console.log(\`  Summary: \${r.summary}\`);
     for (const p of r.phases || []) {
       console.log(
-        \`  - [\${p.startDate}..\${p.endDate}] \${p.name} (\${p.phaseType}, \${p.weeksCount}w, \${p.targetWeeklyMinutesMin}-\${p.targetWeeklyMinutesMax}m/wk): \${p.focus}\`
+        \`  - [\${p.startDate}..\${p.endDate}] \${p.name} (\${p.phaseType}, \${p.weeksCount}w, \${p.targetWeeklyMinutesMin}-\${p.targetWeeklyMinutesMax}m/wk)\`
       );
-      if (p.keyWorkouts?.length) {
-        console.log(\`    Key workouts: \${p.keyWorkouts.join('; ')}\`);
-      }
       if (p.details) {
-        console.log(\`    Details: \${p.details}\`);
+        console.log(\`\n\${p.details}\n\`);
       }
-    }
-    if (r.milestones?.length) {
-      console.log(
-        \`  Milestones: \${r.milestones.map((m) => \`\${m.date} \${m.title} (\${m.kind})\`).join(' | ')}\`
-      );
-    }
-    if (r.guardrails?.length) {
-      console.log(\`  Guardrails: \${r.guardrails.join(' | ')}\`);
     }
   }
 }
@@ -1182,7 +1096,6 @@ for (const r of slice) {
   const roadmapValidatorSnippet = `
 function validateRoadmapObj(obj, label, requirePopulated, requireFutureEndDate = false) {
   const VALID_PHASES = new Set(['base','build','peak','taper','recovery','transition','race']);
-  const VALID_MILESTONES = new Set(['race','cutback','benchmark','checkpoint','peak']);
   if (!obj || typeof obj !== 'object' || Array.isArray(obj)) {
     errors.push(\`\${label}: must be a JSON object\`);
     return { populated: false, startDate: '', endDate: '' };
@@ -1239,27 +1152,12 @@ function validateRoadmapObj(obj, label, requirePopulated, requireFutureEndDate =
       if (typeof p.targetWeeklyMinutesMax !== 'number' || p.targetWeeklyMinutesMax < (p.targetWeeklyMinutesMin ?? 0)) {
         errors.push(\`\${label}.phases[\${i}]: targetWeeklyMinutesMax must be >= targetWeeklyMinutesMin\`);
       }
+      if (p.details !== undefined && typeof p.details !== 'string') {
+        errors.push(\`\${label}.phases[\${i}]: details must be a Markdown string\`);
+      }
     });
     if (ISO_RE.test(endDate) && maxPhaseEnd && maxPhaseEnd !== endDate) {
       errors.push(\`\${label}: final phase endDate (\${maxPhaseEnd}) must match roadmap endDate (\${endDate})\`);
-    }
-  }
-  if (obj.milestones !== undefined) {
-    if (!Array.isArray(obj.milestones)) {
-      errors.push(\`\${label}.milestones: must be an array\`);
-    } else {
-      obj.milestones.forEach((m, i) => {
-        if (!m || typeof m !== 'object') return;
-        if (typeof m.date !== 'string' || !ISO_RE.test(m.date.trim())) {
-          errors.push(\`\${label}.milestones[\${i}]: valid date (YYYY-MM-DD) required\`);
-        }
-        if (typeof m.title !== 'string' || !m.title.trim()) {
-          errors.push(\`\${label}.milestones[\${i}]: non-empty title required\`);
-        }
-        if (m.kind && !VALID_MILESTONES.has(m.kind)) {
-          errors.push(\`\${label}.milestones[\${i}]: invalid kind "\${m.kind}"\`);
-        }
-      });
     }
   }
   return { populated: true, startDate, endDate };
@@ -1336,12 +1234,6 @@ if (fs.existsSync(schedPath)) {
           const mdPath = path.join(root, 'plan', w.workoutFile);
           if (!fs.existsSync(mdPath)) {
             errors.push(\`plan/\${w.workoutFile}: file missing\`);
-          } else {
-            const md = fs.readFileSync(mdPath, 'utf8');
-            const bodyBeforeAddon = md.split(/^##\\s+Strength\\s+Add-?on\\s*$/im)[0].trim();
-            if (!bodyBeforeAddon) {
-              errors.push(\`plan/\${w.workoutFile}: workout Markdown must not be empty\`);
-            }
           }
         }
       });
@@ -1651,12 +1543,6 @@ if (schedule) {
       const mdPath = path.join(root, 'output', w?.workoutFile || \`workouts/\${w?.date}.md\`);
       if (!fs.existsSync(mdPath)) {
         errors.push(\`Missing workout markdown: \${path.relative(root, mdPath)}\`);
-      } else {
-        const md = fs.readFileSync(mdPath, 'utf8');
-        const bodyBeforeAddon = md.split(/^##\\s+Strength\\s+Add-?on\\s*$/im)[0].trim();
-        if (!bodyBeforeAddon) {
-          errors.push(\`\${path.relative(root, mdPath)}: workout Markdown must not be empty\`);
-        }
       }
     }
   }
@@ -2043,16 +1929,15 @@ Run these with Node only when you need deeper history:
   - Always preserve existing entries in \`run_corrections.json\` unless the athlete asks to update or remove (revert) one.
 - \`plan/review.md\` (read-only, present when a weekly review exists): the active weekly coaching review in Markdown.
 - \`plan/schedule.json\` & \`plan/workouts/<date>.md\` (editable, **staged for user approval**):
-  - Only edit days where \`readOnly: false\`. Never modify \`readOnly: true\` days.
-  - Edit metadata (\`title\`, \`workoutType\`, \`targetDurationMinutes\`, \`targetDistanceKm\`, \`targetPaceDescription\`, \`targetHrZone\`, \`rationale\`) in \`plan/schedule.json\`.
-  - Valid \`workoutType\`: \`easy | recovery | tempo | intervals | long | hills | race | strength | cross | rest\`. Set distance & duration to \`0\` for \`rest\`.
-  - Edit Markdown workout details in \`plan/workouts/<date>.md\` as a single free-form Markdown document (organize with your own headings, lists, or sections such as Warm-up / Main Set / Cool-down if helpful for the workout, or keep it simple for easy/rest days). To include a separately tracked post-run strength routine on a non-strength day, add a final \`## Strength Add-on\` section using only equipment listed in \`profile.json\` (omit it if none or on dedicated \`strength\` days).
+  - Edit workouts where \`readOnly: false\`. ${workoutScheduleGuidance}
+  - ${workoutMarkdownGuidance}
 ${
   params.activeReport
     ? `- \`amend_review.json\` (editable, **staged for user approval**): Set \`{ "amend": true, "reason": "<concise summary>" }\` **ONLY** when the athlete asks to amend/refresh/re-evaluate the active review itself (${params.activeReport.weekStartDate}–${params.activeReport.weekEndDate}) with newly logged runs or updated data. When applied, SlopMiles syncs fresh runs and amends the review & upcoming plan in place (preserving completed/past days). Do **not** set \`amend: true\` for ordinary single-day workout tweaks—edit \`plan/schedule.json\` instead. If the athlete also requested run corrections, race edits, or notes in the same turn, edit those files too; they will be applied first before amending the review.`
     : ''
 }
-- \`roadmap.json\` (editable, **staged for user approval**): The active **Macrocycle Roadmap** (multi-week training phases, target weekly volume ranges, key workouts, milestones, and guardrails). **Assessments happen automatically at the end of a macrocycle (\`endDate\`) — there is no separate assessment date, and assessments never happen in the middle of a cycle.** Weekly reviews run on **${reviewDayName}**, so prefer aligning \`endDate\` to a ${reviewDayName} (e.g., right after a goal race or at the end of the block) and ensure the final phase ends on \`endDate\`. Edit this file when the athlete asks to create, update, shorten, or extend their macrocycle roadmap, or when a major schedule/race/injury shift warrants revising the multi-week block. If the athlete asks for a mid-block progress check, answer directly in chat using \`tools/runs.mjs\` and \`tools/reports.mjs\`. Valid \`phaseType\` values: \`base | build | peak | taper | recovery | transition | race\`. Valid milestone \`kind\` values: \`race | cutback | benchmark | checkpoint | peak\`.
+- \`roadmap.json\` (editable, **staged for user approval**): Edit the macrocycle when the athlete asks for a roadmap change or a major shift warrants it. Answer mid-cycle progress checks in chat. An assessment runs when the macrocycle ends. Match the final phase's end date to \`endDate\` and prefer a ${reviewDayName} end date.
+   - ${roadmapFieldsGuidance}
 
 ## Behavior
 - Follow \`coachingPhilosophy\` in \`profile.json\` for tone and coaching decisions.
@@ -2809,8 +2694,6 @@ export function createWeeklyReviewWorkspace(params: {
           currentPhaseId: activePhase?.id ?? null,
           currentPhaseName: activePhase?.name ?? null,
           phases: params.activeRoadmap.phases,
-          milestones: params.activeRoadmap.milestones ?? [],
-          guardrails: params.activeRoadmap.guardrails ?? [],
         },
         null,
         2
@@ -2946,9 +2829,6 @@ export function createWeeklyReviewWorkspace(params: {
       workoutType: 'easy',
       targetDurationMinutes: 0,
       targetDistanceKm: 0,
-      targetPaceDescription: '',
-      targetHrZone: '',
-      rationale: '',
       workoutFile: `workouts/${d.date}.md`,
     };
   });
@@ -3046,9 +2926,9 @@ ${
 }${requireReviewMarkdown ? '2' : '1'}. \`output/schedule.json\` & \`output/workouts/<date>.md\`:
    - Keep the exact ${planDaysCount} dates & \`dayOfWeek\` entries in order.
    - ${lockedDates.size > 0 ? 'Never modify days marked `readOnly: true` (already completed or in the past). ' : ''}**Amend in place rather than rewriting from scratch**: preserve existing workouts and structure that still fit well, and adjust only the upcoming days/targets that warrant changes based on the newly added runs, notes, races, corrections, or athlete request.
-   - Valid \`workoutType\`: \`easy | recovery | tempo | intervals | long | hills | race | strength | cross | rest\`. Set distance & duration to \`0\` for \`rest\`, and \`targetDistanceKm: 0\` for \`strength\`/\`cross\`.
+   - ${workoutScheduleGuidance}
    - If a race in \`races.json\` falls on one of the plan dates, set \`workoutType: "race"\` on that date.
-   - Write each workout Markdown file as a single free-form Markdown document (add sections like Warm-up / Main Set / Cool-down only when useful for the workout). If scheduling a separately tracked post-run strength routine on a non-strength day, add a final \`## Strength Add-on\` section (omit it when unused or on dedicated \`strength\` days).
+   - ${workoutMarkdownGuidance}
 
 ## Requirements
 - Follow \`coachingPhilosophy\` in \`profile.json\` for tone and training design. Respect all constraints, injuries, races, and Field Notes.
@@ -3083,20 +2963,13 @@ ${timestampsNote}
 2. \`output/roadmap.json\` (REQUIRED — forward-looking **Macrocycle Roadmap** for the upcoming training block):
    - Design the athlete's structured multi-week macrocycle roadmap starting on \`${planDates[0].date}\` and ending on a **${reviewDayName}** strictly after \`${params.todayIso}\` (e.g., right after an upcoming goal race from \`races.json\`, or ~${Math.max(2, Math.min(52, Math.round(defaultAssessmentLookbackDays / 7)))} weeks out at the end of the training block).
    - **Assessments always happen automatically at the end of a macrocycle (\`endDate\`), never in the middle** — there is no separate assessment date. Make sure the final phase ends on \`endDate\`.
-   - Fields:
-     - \`title\`: concise macrocycle name (e.g., "Spring Half Marathon Build" or "12-Week Aerobic Base Block")
-     - \`summary\`: 2–4 sentence Markdown strategic arc explaining how this block progresses from today's baseline to the goal/checkpoint
-     - \`startDate\` (\`YYYY-MM-DD\`), \`endDate\` (\`YYYY-MM-DD\`), \`goalRaceId\` (matching an \`id\` in \`races.json\` or \`null\`)
-     - \`phases\`: 2–5 chronological phases covering \`startDate..endDate\`, each with \`id\`, \`name\`, \`phaseType\` (\`base | build | peak | taper | recovery | transition | race\`), \`startDate\`, \`endDate\`, \`weeksCount\`, \`targetWeeklyMinutesMin\`, \`targetWeeklyMinutesMax\`, optional \`targetWeeklyDistanceKmMin\`/\`Max\`, \`focus\` (1 concise sentence), \`keyWorkouts\` (2–4 bullet strings), and \`details\` (concise Markdown guidance & cutback rhythm)
-     - \`milestones\`: key training dates (\`{ date, title, kind: "race" | "cutback" | "benchmark" | "checkpoint" | "peak", notes? }\`)
-     - \`guardrails\`: 2–4 macrocycle-level coaching rules (progression cap, easy-day discipline, durability/injury protection)
+   - ${roadmapFieldsGuidance}
 3. \`output/schedule.json\`:
    - Keep the exact ${planDaysCount} dates & \`dayOfWeek\` entries in order, aligned with Phase 1 of \`output/roadmap.json\`.${isPartialFirstWeek ? `\n   - Because this is a **${planDaysCount}-day partial first week**, scale volume and key sessions proportionally to ${planDaysCount}/7 of a normal week (do not cram 7 days of mileage into ${planDaysCount} days).` : ''}
-   - Valid \`workoutType\`: \`easy | recovery | tempo | intervals | long | hills | race | strength | cross | rest\`. Set distance & duration to \`0\` for \`rest\`, and \`targetDistanceKm: 0\` for \`strength\`/\`cross\`.
+   - ${workoutScheduleGuidance}
    - If a race in \`races.json\` falls on one of the plan dates, set \`workoutType: "race"\` on that date.
 4. \`output/workouts/<date>.md\`:
-   - Write each of the ${planDaysCount} workout Markdown files as a single concise Markdown document (use \`- \` bullets, \`**bold**\`, and optional headings like \`### Warm-up\` / \`### Main Set\` / \`### Cool-down\` only when helpful for the workout).
-   - If adding a separately tracked post-run strength routine on a non-strength day, append a final \`## Strength Add-on\` section (bold header + exercise bullets). Omit \`## Strength Add-on\` when unused (including on dedicated \`strength\` days).
+   - ${workoutMarkdownGuidance}
 
 ## Requirements
 - Follow \`coachingPhilosophy\` in \`profile.json\` for tone and training design. Respect all constraints, injuries, races, and Field Notes.
@@ -3124,7 +2997,7 @@ ${timestampsNote}
 - \`profile.json\` — athlete config & \`coachingPhilosophy\`
 - \`races.json\` — Race Calendar
 - \`notes.json\` — Coach's Notebook (Field Notes)
-${params.activeRoadmap ? '- `roadmap.json` — the active **Macrocycle Roadmap** (current phase, target weekly volume range, key workouts, milestones, and guardrails — align next week\'s plan with this phase while adapting to actual fatigue/recovery)\n' : ''}${previousPlanWorkouts.length > 0 ? '- `previous_plan.json` — the planned workouts for the week you are reviewing (with completion status, matched runs, and athlete notes)\n' : ''}
+${params.activeRoadmap ? '- `roadmap.json` — the active **Macrocycle Roadmap** (current phase guidance and weekly volume targets)\n' : ''}${previousPlanWorkouts.length > 0 ? '- `previous_plan.json` — the planned workouts for the week you are reviewing (with completion status, matched runs, and athlete notes)\n' : ''}
 ## Output Files to Fill
 ${
   requireReviewMarkdown
@@ -3136,11 +3009,10 @@ ${
 `
 }2. \`output/schedule.json\`:
    - Keep the exact ${planDaysCount} dates & \`dayOfWeek\` entries in order.${params.activeRoadmap ? ' Align volume and workout selection with the current phase in `roadmap.json` unless fatigue, injury, or schedule constraints warrant an adjustment.' : ''}
-   - Valid \`workoutType\`: \`easy | recovery | tempo | intervals | long | hills | race | strength | cross | rest\`. Set distance & duration to \`0\` for \`rest\`, and \`targetDistanceKm: 0\` for \`strength\`/\`cross\`.
+   - ${workoutScheduleGuidance}
    - If a race in \`races.json\` falls on one of the ${planDaysCount} dates, set \`workoutType: "race"\` on that date.
 3. \`output/workouts/<date>.md\`:
-   - Write each of the ${planDaysCount} workout Markdown files as a single concise Markdown document (use \`- \` bullets, \`**bold**\`, and optional headings like \`### Warm-up\` / \`### Main Set\` / \`### Cool-down\` only when helpful for the workout).
-   - If adding a separately tracked post-run strength routine on a non-strength day, append a final \`## Strength Add-on\` section (bold header + exercise bullets). Omit \`## Strength Add-on\` when unused (including on dedicated \`strength\` days).${
+   - ${workoutMarkdownGuidance}${
      params.activeRoadmap
        ? `\n\n## Macrocycle Lifecycle\n- An end-of-cycle assessment runs automatically when the active macrocycle ends (\`${params.activeRoadmap.endDate}\`) — assessments always happen at the end of a cycle, never in the middle. If a major race shift or injury warrants shortening or extending the macrocycle, mention it in your review so the athlete can adjust the roadmap in Coach Chat.`
        : ''
@@ -3461,7 +3333,7 @@ Timestamps: All dates and times in this workspace (\`tools/runs.mjs\`, \`context
 
 ## Output Files to Fill
 1. \`output/assessment.md\` (pure Markdown document):
-   - ${focusGuidance}${params.previousRoadmap ? ' Directly evaluate how the completed block executed against `previous_roadmap.json` (volume targets, phase progression, milestones, and guardrails).' : ''}
+   - ${focusGuidance}${params.previousRoadmap ? ' Directly evaluate how the completed block executed against `previous_roadmap.json` (phase guidance and weekly volume targets).' : ''}
    - Start with a clear \`#\` title, then use \`##\` sections, bullets, bolding, and optional compact Markdown tables to make multi-week trends easy to scan.
    - Cover what matters most over the ${weeksApprox}-week arc: volume & consistency trajectory, aerobic efficiency (pace vs HR / intensity distribution), key breakthroughs or race execution, durability/injury signals, and key lessons carried into the next macrocycle.
    - Ground every claim in actual data from \`runs.mjs\`, \`reports.mjs\`, and \`notes.json\`. Runs marked \`CORRECTED\` reflect athlete-confirmed corrections; treat corrected totals as authoritative.
@@ -3469,7 +3341,7 @@ Timestamps: All dates and times in this workspace (\`tools/runs.mjs\`, \`context
 2. \`output/roadmap.json\` (REQUIRED — forward-looking **Macrocycle Roadmap** for the NEXT training block):
    - Design the next multi-week macrocycle roadmap starting \`${nextRoadmapStart}\` and ending on a **${reviewDayName}** strictly after \`${params.todayIso}\` (e.g., right after the next goal race or ~${defaultNextWeeks} weeks out at the end of the upcoming training block).
    - **Assessments always happen automatically at the end of a macrocycle (\`endDate\`), never in the middle** — there is no separate assessment date. Make sure the final phase ends on \`endDate\`.
-   - Fields: \`title\`, \`summary\` (2–4 sentence Markdown arc), \`startDate\`, \`endDate\`, \`goalRaceId\` (matching \`races.json\` or \`null\`), \`phases\` (2–5 chronological phases with \`id\`, \`name\`, \`phaseType\` in \`base | build | peak | taper | recovery | transition | race\`, \`startDate\`, \`endDate\`, \`weeksCount\`, \`targetWeeklyMinutesMin\`, \`targetWeeklyMinutesMax\`, optional \`targetWeeklyDistanceKmMin\`/\`Max\`, \`focus\`, \`keyWorkouts\`, \`details\`), \`milestones\` (\`{ date, title, kind: "race" | "cutback" | "benchmark" | "checkpoint" | "peak", notes? }\`), and \`guardrails\` (2–4 strings).
+   - ${roadmapFieldsGuidance}
 - Run \`node tools/validate.mjs\` before finishing and fix any reported issues.
 `;
 

@@ -3,6 +3,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { after, describe, it } from 'node:test';
 import type {
   AssessmentRecord,
@@ -110,9 +111,7 @@ function makeRoadmap(overrides: Partial<MacrocycleRoadmap> = {}): MacrocycleRoad
         weeksCount: 5,
         targetWeeklyMinutesMin: 220,
         targetWeeklyMinutesMax: 260,
-        focus: 'Consistent easy volume and strides.',
-        keyWorkouts: ['Easy runs + 4x20s strides', 'Long run up to 95 min'],
-        details: 'Keep 80%+ strictly easy.',
+        details: 'Consistent easy volume and strides.\n\n- Easy runs + 4x20s strides\n- Long run up to 95 min\n\nKeep 80%+ strictly easy.',
       },
       {
         id: 'phase-2',
@@ -123,9 +122,7 @@ function makeRoadmap(overrides: Partial<MacrocycleRoadmap> = {}): MacrocycleRoad
         weeksCount: 4,
         targetWeeklyMinutesMin: 250,
         targetWeeklyMinutesMax: 290,
-        focus: 'Threshold cruise intervals and half-marathon pacing.',
-        keyWorkouts: ['3x10 min threshold', 'Progressive long run'],
-        details: 'Include a cutback week in W8.',
+        details: 'Threshold cruise intervals and half-marathon pacing.\n\n- 3x10 min threshold\n- Progressive long run\n\nInclude a cutback week in W8.',
       },
       {
         id: 'phase-3',
@@ -136,16 +133,9 @@ function makeRoadmap(overrides: Partial<MacrocycleRoadmap> = {}): MacrocycleRoad
         weeksCount: 2,
         targetWeeklyMinutesMin: 160,
         targetWeeklyMinutesMax: 210,
-        focus: 'Freshen up while staying sharp for race day.',
-        keyWorkouts: ['Race-pace sharpeners'],
-        details: 'Prioritize sleep and carb loading.',
+        details: 'Freshen up while staying sharp for race day.\n\n- Race-pace sharpeners\n\nPrioritize sleep and carb loading.',
       },
     ],
-    milestones: overrides.milestones ?? [
-      { date: '2027-01-03', title: 'Cutback Week', kind: 'cutback', notes: 'Drop volume 15%' },
-      { date: '2027-02-21', title: 'Spring Half', kind: 'race', notes: 'Goal 1:32:00' },
-    ],
-    guardrails: overrides.guardrails ?? ['Keep easy days conversational.'],
   };
 }
 
@@ -263,9 +253,7 @@ describe('buildMacrocycles pairing (assessments are to roadmaps what weekly revi
           weeksCount: 2,
           targetWeeklyMinutesMin: 120,
           targetWeeklyMinutesMax: 160,
-          focus: 'Recover from half marathon.',
-          keyWorkouts: ['Short easy jogs'],
-          details: 'No workouts for 10 days.',
+          details: 'Recover from half marathon.\n\n- Short easy jogs\n\nNo workouts for 10 days.',
         },
       ],
     });
@@ -332,8 +320,9 @@ describe('buildMacrocycles pairing (assessments are to roadmaps what weekly revi
     assert.match(md, /# Spring Half Marathon Build/);
     assert.match(md, /### Aerobic Base/);
     assert.match(md, /220–260 min\/wk/);
-    assert.match(md, /## Milestones/);
-    assert.match(md, /## Guardrails/);
+    assert.match(md, /- Easy runs \+ 4x20s strides/);
+    assert.match(md, /Keep 80%\+ strictly easy\./);
+    assert.doesNotMatch(md, /## (Milestones|Guardrails)/);
   });
 });
 
@@ -381,6 +370,69 @@ describe('roadmap SQLite persistence, workspaces, and Coach Chat proposals', () 
     assert.equal(dbModule.getRoadmapById('rm-db-2')?.sourceAssessmentId, undefined);
   });
 
+  it('loads old phase text as Markdown and leaves retired roadmap sections out', () => {
+    const roadmap = makeRoadmap({ id: 'rm-legacy' });
+    dbModule.saveRoadmap(roadmap);
+    const legacyPhase = {
+      ...roadmap.phases[0],
+      focus: 'Build an aerobic base.',
+      keyWorkouts: ['Easy runs', 'Short strides'],
+      details: '**Keep it relaxed.**',
+    };
+    const legacyRoadmap = {
+      ...roadmap,
+      phases: [legacyPhase, ...roadmap.phases.slice(1)],
+      milestones: [{ date: '2027-01-03', title: 'Cutback Week', kind: 'cutback' }],
+      guardrails: ['Keep easy days conversational.'],
+    };
+    const connection = new DatabaseSync(path.join(tempDataDir, 'slopmiles.db'));
+    try {
+      connection.exec(`
+        ALTER TABLE roadmaps ADD COLUMN milestones_json TEXT;
+        ALTER TABLE roadmaps ADD COLUMN guardrails_json TEXT;
+      `);
+      connection.prepare(`
+        UPDATE roadmaps SET phases_json = ?, milestones_json = ?, guardrails_json = ? WHERE id = ?
+      `).run(
+        JSON.stringify(legacyRoadmap.phases),
+        JSON.stringify(legacyRoadmap.milestones),
+        JSON.stringify(legacyRoadmap.guardrails),
+        roadmap.id
+      );
+    } finally {
+      connection.close();
+    }
+
+    const saved = dbModule.getRoadmapById(roadmap.id);
+    const details = 'Build an aerobic base.\n\n- Easy runs\n- Short strides\n\n**Keep it relaxed.**';
+    assert.ok(saved);
+    assert.deepEqual(saved.phases[0], { ...roadmap.phases[0], details });
+    assert.equal('milestones' in saved, false);
+    assert.equal('guardrails' in saved, false);
+    dbModule.saveRoadmap(saved);
+    assert.deepEqual(dbModule.getRoadmapById(roadmap.id)?.phases, saved.phases);
+
+    const session = dbModule.createCoachChatSession('Old Roadmap');
+    const message = dbModule.appendCoachChatMessage({
+      id: 'chat-rm-legacy',
+      sessionId: session.id,
+      role: 'assistant',
+      content: 'I prepared a roadmap.',
+      createdAt: '2026-12-15T12:00:00Z',
+      actions: {
+        proposal: {
+          status: 'pending',
+          roadmap: { isNew: true, draft: legacyRoadmap, changeSummary: 'Create roadmap' },
+        },
+      },
+    });
+    const draft = dbModule.getCoachChatMessageById(message.id)?.actions?.proposal?.roadmap?.draft;
+    assert.ok(draft);
+    assert.deepEqual(draft.phases[0], saved.phases[0]);
+    assert.equal('milestones' in draft, false);
+    assert.equal('guardrails' in draft, false);
+  });
+
   it('writes read-only roadmap.json in weekly review workspace and previous_roadmap.json in assessment workspace', () => {
     const activeRm = makeRoadmap({ id: 'rm-ws-1' });
     const days = [
@@ -413,7 +465,14 @@ describe('roadmap SQLite persistence, workspaces, and Coach Chat proposals', () 
       const parsed = JSON.parse(fs.readFileSync(rmFile, 'utf8'));
       assert.equal(parsed.currentPhaseId, 'phase-1');
       assert.equal(parsed.currentPhaseName, 'Aerobic Base');
-      assert.equal(fs.existsSync(path.join(reviewWs.dir, 'tools', 'roadmaps.mjs')), true);
+      assert.deepEqual(parsed.phases, activeRm.phases);
+      const lookup = execFileSync(
+        process.execPath,
+        [path.join(reviewWs.dir, 'tools', 'roadmaps.mjs'), '--full'],
+        { encoding: 'utf8' }
+      );
+      assert.match(lookup, /220-260m\/wk/);
+      assert.match(lookup, /Keep 80%\+ strictly easy\./);
     } finally {
       reviewWs.cleanup();
     }
@@ -479,7 +538,10 @@ describe('roadmap SQLite persistence, workspaces, and Coach Chat proposals', () 
         /final phase endDate/i
       );
 
-      // Coach updates phase 2 volume target & title cleanly
+      edited.phases[1].details = '## A lighter build\n\nUse controlled threshold work.';
+      fs.writeFileSync(path.join(ws.dir, 'roadmap.json'), JSON.stringify(edited, null, 2), 'utf8');
+      assert.equal(ws.readChanges().roadmap?.draft.phases[1].details, edited.phases[1].details);
+
       edited.title = 'Spring Half Build (Adjusted)';
       edited.phases[1].targetWeeklyMinutesMax = 310;
       fs.writeFileSync(path.join(ws.dir, 'roadmap.json'), JSON.stringify(edited, null, 2), 'utf8');
@@ -516,6 +578,7 @@ describe('roadmap SQLite persistence, workspaces, and Coach Chat proposals', () 
       assert.equal(applied.updatedRoadmap?.id, 'rm-chat-1');
       assert.equal(applied.updatedRoadmap?.title, 'Spring Half Build (Adjusted)');
       assert.equal(applied.updatedRoadmap?.phases[1].targetWeeklyMinutesMax, 310);
+      assert.equal(applied.updatedRoadmap?.phases[1].details, edited.phases[1].details);
       assert.equal(dbModule.getRoadmapById('rm-chat-1')?.title, 'Spring Half Build (Adjusted)');
     } finally {
       ws.cleanup();

@@ -1000,7 +1000,6 @@ export async function runAssessmentJob(options?: {
         ? roadmapDraft
         : buildDeterministicRoadmapDraft({
             runs,
-            athlete,
             races,
             startDate: fallbackNextStart,
             endDate: computeDefaultRoadmapEndDate({
@@ -1028,8 +1027,6 @@ export async function runAssessmentJob(options?: {
       goalRaceDate: effectiveRoadmapDraft.goalRaceDate,
       sourceAssessmentId: assessment.id,
       phases: effectiveRoadmapDraft.phases,
-      milestones: effectiveRoadmapDraft.milestones,
-      guardrails: effectiveRoadmapDraft.guardrails,
     });
 
     const weeksLabel = `${Math.max(1, Math.round(lookbackDays / 7))}w`;
@@ -1196,7 +1193,6 @@ export async function runWeeklyReviewJob(options?: {
           ? roadmapDraft
           : buildDeterministicRoadmapDraft({
               runs,
-              athlete,
               races,
               startDate: firstRoadmapStart,
               endDate: computeDefaultRoadmapEndDate({
@@ -1224,8 +1220,6 @@ export async function runWeeklyReviewJob(options?: {
         goalRaceDate: effectiveRoadmapDraft.goalRaceDate,
         sourceAssessmentId: assessment.id,
         phases: effectiveRoadmapDraft.phases,
-        milestones: effectiveRoadmapDraft.milestones,
-        guardrails: effectiveRoadmapDraft.guardrails,
       });
 
       const matchedPlan = matchSyncedRunsToPlan(

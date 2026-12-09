@@ -2306,6 +2306,14 @@ export function CoachChatView({
                                                 ? `${phase.targetWeeklyMinutesMin}m/wk`
                                                 : `${phase.targetWeeklyMinutesMin}–${phase.targetWeeklyMinutesMax}m/wk`}
                                             </span>
+                                            {phase.details && (
+                                              <details className="basis-full">
+                                                <summary className="w-fit cursor-pointer font-semibold">
+                                                  Guidance for {phase.name}
+                                                </summary>
+                                                <MarkdownContent content={phase.details} className="mt-1" />
+                                              </details>
+                                            )}
                                           </li>
                                         ))}
                                       </ul>

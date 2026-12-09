@@ -9,9 +9,7 @@ import {
   Compass,
   Copy,
   Flag,
-  Milestone,
   RefreshCw,
-  ShieldCheck,
   Sparkles,
   Trash2,
 } from 'lucide-react';
@@ -49,7 +47,6 @@ import {
   formatMinutes,
   formatPace,
   formatShortDate,
-  MILESTONE_STYLES,
   PHASE_STYLES,
 } from '../lib/format';
 import { getThemePalette, useResolvedThemeMode } from '../lib/themes';
@@ -450,8 +447,8 @@ export function RoadmapView({
             No roadmap yet
           </h2>
           <p className="mx-auto mt-2 max-w-md text-sm text-stone-500 dark:text-stone-400">
-            Your macrocycle roadmap maps out multi-week training phases, target volume, and
-            milestones. Coach builds your initial assessment and first roadmap during setup, then
+            Your macrocycle roadmap maps out multi-week training phases and target volume. Coach
+            builds your initial assessment and first roadmap during setup, then
             assesses each completed cycle and designs the next one automatically.
           </p>
           <div className="mt-6 flex flex-wrap items-center justify-center gap-2.5">
@@ -655,9 +652,6 @@ export function RoadmapView({
                       phase.targetWeeklyDistanceKmMax,
                       units
                     );
-                    const phaseMilestones = (selectedRoadmap.milestones ?? []).filter(
-                      (m) => m.date >= phase.startDate && m.date <= phase.endDate
-                    );
 
                     return (
                       <div
@@ -727,44 +721,11 @@ export function RoadmapView({
                                 Est. distance: <span className="text-slop-ink">{distRange}</span>
                               </div>
                             )}
-                            {phase.focus && (
-                              <p className="text-sm font-medium text-slop-ink">{phase.focus}</p>
-                            )}
-                            {phase.keyWorkouts.length > 0 && (
-                              <div>
-                                <div className="text-[11px] font-bold uppercase tracking-wider text-stone-500 dark:text-stone-400">
-                                  Key Workouts
-                                </div>
-                                <ul className="mt-1.5 list-disc space-y-1 pl-4 text-xs text-stone-700 dark:text-stone-300">
-                                  {phase.keyWorkouts.map((kw, i) => (
-                                    <li key={i}>{kw}</li>
-                                  ))}
-                                </ul>
-                              </div>
-                            )}
                             {phase.details && (
                               <MarkdownContent
                                 content={phase.details}
-                                className="text-xs text-stone-600 dark:text-stone-400"
+                                className="text-sm text-stone-700 dark:text-stone-300"
                               />
-                            )}
-                            {phaseMilestones.length > 0 && (
-                              <div className="flex flex-wrap gap-1.5 pt-1">
-                                {phaseMilestones.map((m, i) => {
-                                  const mStyle =
-                                    MILESTONE_STYLES[m.kind] ?? MILESTONE_STYLES.checkpoint;
-                                  return (
-                                    <span
-                                      key={`${m.date}-${i}`}
-                                      className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[10px] font-bold ${mStyle.bg} ${mStyle.text}`}
-                                    >
-                                      <span>{formatShortDate(m.date)}</span>
-                                      <span>·</span>
-                                      <span>{m.title}</span>
-                                    </span>
-                                  );
-                                })}
-                              </div>
                             )}
                           </div>
                         )}
@@ -875,10 +836,6 @@ export function RoadmapView({
                           selectedPhase.targetWeeklyDistanceKmMax,
                           units
                         );
-                        const phaseMilestones = (selectedRoadmap.milestones ?? []).filter(
-                          (m) =>
-                            m.date >= selectedPhase.startDate && m.date <= selectedPhase.endDate
-                        );
 
                         return (
                           <div className="space-y-4">
@@ -963,181 +920,15 @@ export function RoadmapView({
                               </div>
                             </div>
 
-                            {selectedPhase.focus && (
-                              <p className="text-sm font-medium text-slop-ink">
-                                {selectedPhase.focus}
-                              </p>
+                            {selectedPhase.details && (
+                              <MarkdownContent
+                                content={selectedPhase.details}
+                                className="text-sm text-stone-700 dark:text-stone-300"
+                              />
                             )}
-
-                            <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
-                              {selectedPhase.keyWorkouts.length > 0 && (
-                                <div className="lg:col-span-5">
-                                  <div className="text-[11px] font-bold uppercase tracking-wider text-stone-500 dark:text-stone-400">
-                                    Key Sessions
-                                  </div>
-                                  <ul className="mt-2 space-y-1.5 text-sm text-stone-700 dark:text-stone-300">
-                                    {selectedPhase.keyWorkouts.map((kw, i) => (
-                                      <li key={i} className="flex items-start gap-2">
-                                        <span
-                                          aria-hidden="true"
-                                          className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full"
-                                          style={{ backgroundColor: style.hex }}
-                                        />
-                                        <span>{kw}</span>
-                                      </li>
-                                    ))}
-                                  </ul>
-                                </div>
-                              )}
-
-                              {(selectedPhase.details || phaseMilestones.length > 0) && (
-                                <div
-                                  className={
-                                    selectedPhase.keyWorkouts.length > 0
-                                      ? 'lg:col-span-7'
-                                      : 'lg:col-span-12'
-                                  }
-                                >
-                                  {selectedPhase.details && (
-                                    <div>
-                                      <div className="text-[11px] font-bold uppercase tracking-wider text-stone-500 dark:text-stone-400">
-                                        Phase Guidance
-                                      </div>
-                                      <div className="mt-1.5">
-                                        <MarkdownContent
-                                          content={selectedPhase.details}
-                                          className="text-sm text-stone-700 dark:text-stone-300"
-                                        />
-                                      </div>
-                                    </div>
-                                  )}
-
-                                  {phaseMilestones.length > 0 && (
-                                    <div className={selectedPhase.details ? 'mt-4' : ''}>
-                                      <div className="text-[11px] font-bold uppercase tracking-wider text-stone-500 dark:text-stone-400">
-                                        Milestones in This Phase
-                                      </div>
-                                      <div className="mt-2 flex flex-wrap gap-2">
-                                        {phaseMilestones.map((m, i) => {
-                                          const mStyle =
-                                            MILESTONE_STYLES[m.kind] ??
-                                            MILESTONE_STYLES.checkpoint;
-                                          return (
-                                            <span
-                                              key={`${m.date}-${i}`}
-                                              className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-bold ${mStyle.bg} ${mStyle.text}`}
-                                            >
-                                              <span className="font-mono-num">
-                                                {formatShortDate(m.date)}
-                                              </span>
-                                              <span aria-hidden="true">·</span>
-                                              <span>{m.title}</span>
-                                            </span>
-                                          );
-                                        })}
-                                      </div>
-                                    </div>
-                                  )}
-                                </div>
-                              )}
-                            </div>
                           </div>
                         );
                       })()}
-                    </div>
-                  )}
-                </div>
-              )}
-
-              {/* ==================== MILESTONES & GUARDRAILS ==================== */}
-              {((selectedRoadmap.milestones?.length ?? 0) > 0 ||
-                (selectedRoadmap.guardrails?.length ?? 0) > 0) && (
-                <div className="grid grid-cols-1 gap-6 border-t border-black/[0.08] pt-6 dark:border-white/[0.08] lg:grid-cols-12">
-                  {(selectedRoadmap.milestones?.length ?? 0) > 0 && (
-                    <div
-                      className={
-                        (selectedRoadmap.guardrails?.length ?? 0) > 0
-                          ? 'lg:col-span-7'
-                          : 'lg:col-span-12'
-                      }
-                    >
-                      <h3 className="flex items-center gap-1.5 font-display text-base font-bold text-slop-ink">
-                        <Milestone aria-hidden="true" className="h-4 w-4 text-slop-accent" />
-                        <span>Milestones</span>
-                      </h3>
-                      <ol className="mt-3 divide-y divide-black/[0.06] dark:divide-white/[0.08]">
-                        {selectedRoadmap.milestones!.map((m, idx) => {
-                          const mStyle =
-                            MILESTONE_STYLES[m.kind] ?? MILESTONE_STYLES.checkpoint;
-                          const isPastMilestone = m.date < todayIso;
-                          return (
-                            <li
-                              key={`${m.date}-${idx}`}
-                              className="flex flex-wrap items-baseline justify-between gap-2 py-2.5 first:pt-0 last:pb-0"
-                            >
-                              <div className="flex min-w-0 flex-1 items-baseline gap-2.5">
-                                <time
-                                  dateTime={m.date}
-                                  className={`font-mono-num w-14 shrink-0 text-xs font-bold ${
-                                    isPastMilestone
-                                      ? 'text-stone-400 dark:text-stone-500'
-                                      : 'text-slop-ink'
-                                  }`}
-                                >
-                                  {formatShortDate(m.date)}
-                                </time>
-                                <div className="min-w-0">
-                                  <span
-                                    className={`text-sm font-bold ${
-                                      isPastMilestone
-                                        ? 'text-stone-500 line-through dark:text-stone-400'
-                                        : 'text-slop-ink'
-                                    }`}
-                                  >
-                                    {m.title}
-                                  </span>
-                                  {m.notes && (
-                                    <p className="mt-0.5 text-xs text-stone-500 dark:text-stone-400">
-                                      {m.notes}
-                                    </p>
-                                  )}
-                                </div>
-                              </div>
-                              <span
-                                className={`shrink-0 rounded-md px-2 py-0.5 text-[10px] font-bold ${mStyle.bg} ${mStyle.text}`}
-                              >
-                                {mStyle.label}
-                              </span>
-                            </li>
-                          );
-                        })}
-                      </ol>
-                    </div>
-                  )}
-
-                  {(selectedRoadmap.guardrails?.length ?? 0) > 0 && (
-                    <div
-                      className={
-                        (selectedRoadmap.milestones?.length ?? 0) > 0
-                          ? 'border-t border-black/[0.07] pt-5 dark:border-white/[0.08] lg:col-span-5 lg:border-l lg:border-t-0 lg:pl-6 lg:pt-0'
-                          : 'lg:col-span-12'
-                      }
-                    >
-                      <h3 className="flex items-center gap-1.5 font-display text-base font-bold text-slop-ink">
-                        <ShieldCheck aria-hidden="true" className="h-4 w-4 text-slop-accent" />
-                        <span>Block Guardrails</span>
-                      </h3>
-                      <ul className="mt-3 space-y-2 text-sm text-stone-700 dark:text-stone-300">
-                        {selectedRoadmap.guardrails!.map((g, idx) => (
-                          <li key={idx} className="flex items-start gap-2">
-                            <span
-                              aria-hidden="true"
-                              className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-slop-accent"
-                            />
-                            <span>{g}</span>
-                          </li>
-                        ))}
-                      </ul>
                     </div>
                   )}
                 </div>

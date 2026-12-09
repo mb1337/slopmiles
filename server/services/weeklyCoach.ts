@@ -9,7 +9,6 @@ import type {
   PlannedWorkout,
   ProposedRoadmapDraft,
   RaceEvent,
-  RoadmapMilestone,
   RoadmapPhase,
   RunCorrection,
   RunNote,
@@ -297,7 +296,7 @@ Read \`INSTRUCTIONS.md\` first.
 2. Inspect the multi-week history with \`node tools/runs.mjs --summary\` and \`node tools/runs.mjs --window --splits --limit 40\`.
 3. Write the thorough Initial Assessment to \`output/assessment.md\` (pure Markdown).
 4. Design the upcoming macrocycle roadmap in \`output/roadmap.json\` starting on \`${planDates[0].date}\` and ending on a ${reviewDayName} strictly after \`${todayIso}\` (an assessment automatically runs at the end of the cycle, never mid-cycle).
-5. Fill \`output/schedule.json\` (${planDaysCount} entries, aligned with Phase 1 of \`output/roadmap.json\`) and all ${planDaysCount} Markdown files in \`output/workouts/<date>.md\`.
+5. Fill \`output/schedule.json\` (${planDaysCount} entries, aligned with Phase 1 of \`output/roadmap.json\`) and add workout instructions in \`output/workouts/<date>.md\` as needed.
 6. Run \`node tools/validate.mjs\` and fix any errors before finishing.`;
   }
 
@@ -320,7 +319,7 @@ Read \`INSTRUCTIONS.md\` first.
 ## Task
 1. Read \`INSTRUCTIONS.md\`, \`profile.json\`${activeRoadmap ? ', `roadmap.json`' : ''}${hasPlannedPreviousWeek ? ', and `previous_plan.json`' : ''} (plus \`races.json\` and \`notes.json\` if non-empty).
 2. Inspect the runs with \`node tools/runs.mjs --window --splits\`.
-3. ${hasPlannedPreviousWeek ? `Write a **brief** (~100–180 words) plan-vs-actual review to \`output/review.md\`, then fill \`output/schedule.json\` and all ${planDaysCount} files in \`output/workouts/<date>.md\`.` : `Fill \`output/schedule.json\` and all ${planDaysCount} files in \`output/workouts/<date>.md\`.`}
+3. ${hasPlannedPreviousWeek ? `Write a **brief** (~100–180 words) plan-vs-actual review to \`output/review.md\`, then fill \`output/schedule.json\` and add workout instructions in \`output/workouts/<date>.md\` as needed.` : `Fill \`output/schedule.json\` and add workout instructions in \`output/workouts/<date>.md\` as needed.`}
 4. Run \`node tools/validate.mjs\` and fix any errors before finishing.`;
 }
 
@@ -638,13 +637,12 @@ function buildDeterministicPreviewAnalysis(
 
 export function buildDeterministicRoadmapDraft(params: {
   runs: StravaRun[];
-  athlete: AthleteProfile;
   races: RaceEvent[];
   startDate: string;
   endDate: string;
   lookbackDays: number;
 }): ProposedRoadmapDraft {
-  const { runs, athlete, races, startDate, endDate, lookbackDays } = params;
+  const { runs, races, startDate, endDate, lookbackDays } = params;
   const totalMin = Math.round(runs.reduce((acc, r) => acc + r.movingTimeSeconds, 0) / 60);
   const weeklyBaselineMin = Math.max(
     150,
@@ -697,14 +695,15 @@ export function buildDeterministicRoadmapDraft(params: {
         weeksCount: baseWeeks,
         targetWeeklyMinutesMin: baseMin,
         targetWeeklyMinutesMax: baseMax,
-        focus: 'Establish steady easy volume, neuromuscular strides, and tissue resilience.',
-        keyWorkouts: [
-          'Conversational Zone 2 aerobic runs',
-          'Weekly strides (4–6 x 20s) for relaxed turnover',
-          'Steady aerobic long run building gradually',
-        ],
-        details:
+        details: [
+          'Establish steady easy volume, neuromuscular strides, and tissue resilience.',
+          '',
+          '- Conversational Zone 2 aerobic runs',
+          '- Weekly strides (4–6 x 20s) for relaxed turnover',
+          '- Steady aerobic long run building gradually',
+          '',
           'Keep easy days genuinely easy and build consistency before layering race-specific intensity.',
+        ].join('\n'),
       },
       {
         id: 'phase-2',
@@ -715,14 +714,15 @@ export function buildDeterministicRoadmapDraft(params: {
         weeksCount: buildWeeks,
         targetWeeklyMinutesMin: buildMin,
         targetWeeklyMinutesMax: buildMax,
-        focus: `Raise lactate threshold and sustained aerobic strength toward ${targetRace.distance}.`,
-        keyWorkouts: [
-          'Cruise threshold intervals (e.g. 3 x 10 min)',
-          'Moderate progression long run',
-          'Scheduled cutback week every 3–4 weeks',
-        ],
-        details:
+        details: [
+          `Raise lactate threshold and sustained aerobic strength toward ${targetRace.distance}.`,
+          '',
+          '- Cruise threshold intervals (e.g. 3 x 10 min)',
+          '- Moderate progression long run',
+          '- Scheduled cutback week every 3–4 weeks',
+          '',
           'Introduce controlled threshold volume while keeping 80% of total weekly time easy.',
+        ].join('\n'),
       },
       {
         id: 'phase-3',
@@ -733,13 +733,14 @@ export function buildDeterministicRoadmapDraft(params: {
         weeksCount: peakWeeks,
         targetWeeklyMinutesMin: peakMin,
         targetWeeklyMinutesMax: peakMax,
-        focus: `Rehearse ${targetRace.name} goal pacing, fueling, and peak long-run endurance.`,
-        keyWorkouts: [
-          `Goal-pace ${targetRace.distance} segments inside long runs`,
-          'Threshold maintenance sessions with controlled recovery',
-        ],
-        details:
+        details: [
+          `Rehearse ${targetRace.name} goal pacing, fueling, and peak long-run endurance.`,
+          '',
+          `- Goal-pace ${targetRace.distance} segments inside long runs`,
+          '- Threshold maintenance sessions with controlled recovery',
+          '',
           'Hit peak training stimulus while protecting sleep, nutrition, and recovery between key days.',
+        ].join('\n'),
       },
       {
         id: 'phase-4',
@@ -750,13 +751,14 @@ export function buildDeterministicRoadmapDraft(params: {
         weeksCount: Math.max(1, Math.round((diffDaysIso(p4End, p4Start) + 1) / 7)),
         targetWeeklyMinutesMin: taperMin,
         targetWeeklyMinutesMax: taperMax,
-        focus: `Shed fatigue while staying sharp for ${targetRace.name} on ${targetRace.date}.`,
-        keyWorkouts: [
-          'Short race-pace sharpeners to maintain leg pop',
-          'Easy shakeouts with reduced total volume',
-        ],
-        details:
+        details: [
+          `Shed fatigue while staying sharp for ${targetRace.name} on ${targetRace.date}.`,
+          '',
+          '- Short race-pace sharpeners to maintain leg pop',
+          '- Easy shakeouts with reduced total volume',
+          '',
           'Reduce total weekly minutes 25–40% while maintaining light touchpoints at goal pace.',
+        ].join('\n'),
       }
     );
   } else {
@@ -781,13 +783,15 @@ export function buildDeterministicRoadmapDraft(params: {
       weeksCount: baseWeeks,
       targetWeeklyMinutesMin: baseMin,
       targetWeeklyMinutesMax: baseMax,
-      focus: 'Stabilize weekly frequency and keep easy days strictly aerobic.',
-      keyWorkouts: [
-        'Conversational Zone 2 aerobic runs',
-        'Short post-run strides for relaxed form',
-        'Steady aerobic long run',
-      ],
-      details: 'Focus on repeatable volume and durable soft-tissue adaptation.',
+      details: [
+        'Stabilize weekly frequency and keep easy days strictly aerobic.',
+        '',
+        '- Conversational Zone 2 aerobic runs',
+        '- Short post-run strides for relaxed form',
+        '- Steady aerobic long run',
+        '',
+        'Focus on repeatable volume and durable soft-tissue adaptation.',
+      ].join('\n'),
     });
 
     if (p2Start <= endDate) {
@@ -800,12 +804,14 @@ export function buildDeterministicRoadmapDraft(params: {
         weeksCount: buildWeeks,
         targetWeeklyMinutesMin: buildMin,
         targetWeeklyMinutesMax: buildMax,
-        focus: 'Layer controlled threshold work and gradually extend the weekly long run.',
-        keyWorkouts: [
-          'Controlled tempo / cruise intervals',
-          'Endurance long run with strong aerobic finish',
-        ],
-        details: 'Progress weekly minutes conservatively with a planned cutback every 3–4 weeks.',
+        details: [
+          'Layer controlled threshold work and gradually extend the weekly long run.',
+          '',
+          '- Controlled tempo / cruise intervals',
+          '- Endurance long run with strong aerobic finish',
+          '',
+          'Progress weekly minutes conservatively with a planned cutback every 3–4 weeks.',
+        ].join('\n'),
       });
     }
 
@@ -819,42 +825,17 @@ export function buildDeterministicRoadmapDraft(params: {
         weeksCount: consolWeeks,
         targetWeeklyMinutesMin: Math.round((weeklyBaselineMin * 0.9) / 5) * 5,
         targetWeeklyMinutesMax: Math.round((weeklyBaselineMin * 1.05) / 5) * 5,
-        focus: 'Absorb fitness gains and enter the end-of-block assessment fresh.',
-        keyWorkouts: [
-          'Aerobic maintenance runs',
-          'Optional light benchmark effort to gauge progress',
-        ],
-        details: 'Consolidate gains and gather clean pacing/HR data before the next macrocycle.',
+        details: [
+          'Absorb fitness gains and enter the end-of-block assessment fresh.',
+          '',
+          '- Aerobic maintenance runs',
+          '- Optional light benchmark effort to gauge progress',
+          '',
+          'Consolidate gains and gather clean pacing/HR data before the next macrocycle.',
+        ].join('\n'),
       });
     }
   }
-
-  const milestones: RoadmapMilestone[] = [];
-  if (totalWeeks >= 6) {
-    milestones.push({
-      date: addDaysIso(startDate, Math.min(27, Math.floor(totalDays / 3))),
-      title: 'First Cutback Week',
-      kind: 'cutback',
-      notes: 'Trim weekly volume ~15–20% to absorb early block load.',
-    });
-  }
-  if (targetRace) {
-    milestones.push({
-      date: targetRace.date,
-      title: targetRace.name,
-      kind: 'race',
-      notes: `${targetRace.distance}${targetRace.goalTime ? ` · Goal ${targetRace.goalTime}` : ''}`,
-    });
-  }
-  milestones.sort((a, b) => a.date.localeCompare(b.date));
-
-  const guardrails = [
-    'Keep easy days genuinely conversational so quality sessions stay sharp.',
-    'Schedule a 15–20% volume cutback every 3–4 weeks to protect durability.',
-    athlete.injuriesOrConstraints?.trim()
-      ? `Protect active constraint: ${athlete.injuriesOrConstraints.trim()}`
-      : 'Prioritize sleep, fueling, and consistency over single hero workouts.',
-  ];
 
   return {
     title: targetRace
@@ -873,8 +854,6 @@ export function buildDeterministicRoadmapDraft(params: {
         }
       : {}),
     phases,
-    milestones,
-    guardrails,
   };
 }
 
@@ -976,7 +955,6 @@ export async function generateWeeklyCoachingReview(
         isInitialReview && !amendment
           ? buildDeterministicRoadmapDraft({
               runs,
-              athlete,
               races,
               startDate: previewRoadmapStart,
               endDate: previewRoadmapEnd,
@@ -1080,7 +1058,6 @@ export async function generateWeeklyCoachingReview(
           isInitialReview && !amendment
             ? buildDeterministicRoadmapDraft({
                 runs,
-                athlete,
                 races,
                 startDate: previewRoadmapStart,
                 endDate: previewRoadmapEnd,
@@ -1185,7 +1162,6 @@ export async function generateMultiWeekAssessment(params: {
         }),
         roadmapDraft: buildDeterministicRoadmapDraft({
           runs,
-          athlete,
           races,
           startDate: defaultNextRoadmapStart,
           endDate: defaultNextRoadmapEnd,
@@ -1268,7 +1244,6 @@ Read \`INSTRUCTIONS.md\` first.
           }),
           roadmapDraft: buildDeterministicRoadmapDraft({
             runs,
-            athlete,
             races,
             startDate: defaultNextRoadmapStart,
             endDate: defaultNextRoadmapEnd,

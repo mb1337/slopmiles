@@ -167,9 +167,7 @@ describe('deleteAllUserData', () => {
           weeksCount: 12,
           targetWeeklyMinutesMin: 220,
           targetWeeklyMinutesMax: 260,
-          focus: 'Consistent easy mileage.',
-          keyWorkouts: ['Easy runs + strides'],
-          details: 'Keep easy days conversational.',
+          details: 'Consistent easy mileage.\n\n- Easy runs + strides\n\nKeep easy days conversational.',
         },
       ],
     });
