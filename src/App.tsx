@@ -1782,7 +1782,6 @@ export default function App() {
                   focusReviewSignal={focusReviewSignal}
                   focusDateSignal={focusDateSignal}
                   onBackfillRuns={handleBackfillRuns}
-                  onOpenRaces={() => switchTab('races')}
                   onOpenAssessment={openAssessment}
                   onGenerateReview={handleGenerateReview}
                   onDeleteReport={handleDeleteReport}

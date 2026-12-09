@@ -311,7 +311,7 @@ export function RoadmapView({
               <div className="flex flex-col gap-3.5 sm:flex-row sm:items-center sm:gap-6">
                 {/* Macrocycle Progress */}
                 <div className="min-w-0 flex-1">
-                  {showActiveCycleProgress && selectedRoadmap ? (
+                  {showActiveCycleProgress ? (
                     <>
                       <div className="flex flex-wrap items-baseline justify-between gap-x-2.5 gap-y-0.5">
                         <div className="flex flex-wrap items-baseline gap-1.5">
@@ -351,18 +351,6 @@ export function RoadmapView({
                             : `Macrocycle progress: ${selectedMacrocycle.progress.elapsedDays} of ${selectedMacrocycle.progress.totalDays} days elapsed (${selectedMacrocycle.progress.progressPct}%), ${selectedMacrocycle.progress.daysUntil} ${selectedMacrocycle.progress.daysUntil === 1 ? 'day' : 'days'} remaining`
                         }
                       />
-
-                      {selectedRoadmap.goalRaceName && (
-                        <div className="mt-1.5 flex min-w-0 flex-wrap items-center gap-1.5 text-[0.6875rem] text-stone-500 dark:text-stone-400">
-                          <span className="inline-flex shrink-0 items-center gap-1 rounded-md bg-fuchsia-100 px-1.5 py-0.5 text-[10px] font-bold text-fuchsia-900 dark:bg-fuchsia-500/20 dark:text-fuchsia-300">
-                            <Flag aria-hidden="true" className="h-2.5 w-2.5" />
-                            {selectedRoadmap.goalRaceName}
-                            {selectedRoadmap.goalRaceDate
-                              ? ` · ${formatShortDate(selectedRoadmap.goalRaceDate)}`
-                              : ''}
-                          </span>
-                        </div>
-                      )}
                     </>
                   ) : (
                     <>

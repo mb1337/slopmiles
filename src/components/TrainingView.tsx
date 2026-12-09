@@ -75,7 +75,6 @@ interface TrainingViewProps {
   focusReviewSignal?: number;
   focusDateSignal?: { date: string; seq: number } | null;
   onBackfillRuns: (days?: number) => Promise<void>;
-  onOpenRaces: () => void;
   onOpenAssessment: (assessmentId: string) => void;
   onGenerateReview: () => void;
   onDeleteReport: (id: string) => void;
@@ -111,7 +110,6 @@ export function TrainingView({
   focusReviewSignal = 0,
   focusDateSignal = null,
   onBackfillRuns,
-  onOpenRaces,
   onOpenAssessment,
   onGenerateReview,
   onDeleteReport,
@@ -388,20 +386,6 @@ export function TrainingView({
     [selectedDay, weeks]
   );
 
-  const nextRace = useMemo(() => {
-    const upcoming = races.filter((r) => r.date >= todayIso);
-    return upcoming[0] ?? null;
-  }, [races, todayIso]);
-
-  const nextRaceDays = useMemo(() => {
-    if (!nextRace) return null;
-    return Math.round(
-      (new Date(`${nextRace.date}T12:00:00Z`).getTime() -
-        new Date(`${todayIso}T12:00:00Z`).getTime()) /
-        86400_000
-    );
-  }, [nextRace, todayIso]);
-
   const planReport = selectedWeek?.planReport ?? null;
   const originReviewWeek = useMemo(() => {
     if (!planReport || selectedWeek?.reviewReport) return null;
@@ -552,7 +536,7 @@ export function TrainingView({
       <h1 className="sr-only">Training</h1>
       {/* ==================== TOP HEADER BAND: WEEK SELECTOR + WEEKLY VOLUME & STATS ==================== */}
       <div className="flex flex-col gap-4 border-b border-black/[0.08] pb-5 dark:border-white/[0.08] xl:flex-row xl:items-center xl:gap-8">
-        <div className="flex shrink-0 flex-col gap-2">
+        <div className="shrink-0">
           <WeekSelector
             weeks={weeks}
             selectedWeek={selectedWeek}
@@ -563,22 +547,6 @@ export function TrainingView({
             onStepWeek={stepWeek}
             onSelectWeek={(id) => selectWeek(id)}
           />
-
-          {nextRace && (
-            <div className="flex items-center lg:hidden">
-              <button
-                type="button"
-                onClick={onOpenRaces}
-                className="inline-flex items-center gap-1.5 text-xs font-bold text-slop-accent hover:underline"
-              >
-                <Flag aria-hidden="true" className="h-3 w-3 shrink-0" />
-                <span className="max-w-[180px] truncate">{nextRace.name}</span>
-                <span className="font-mono-num text-[11px] text-stone-600 dark:text-stone-400">
-                  · {nextRaceDays === 0 ? 'Today' : `${nextRaceDays}d`}
-                </span>
-              </button>
-            </div>
-          )}
         </div>
 
         {/* Open Weekly Volume & Stats Strip (No Card Shell) */}
