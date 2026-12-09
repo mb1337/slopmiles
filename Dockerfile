@@ -20,6 +20,7 @@ RUN npm run build
 FROM node:24-bookworm-slim AS runtime
 
 ARG INSTALL_AGY=true
+ARG INSTALL_CODEX=true
 
 WORKDIR /app
 
@@ -34,11 +35,17 @@ RUN if [ "$INSTALL_AGY" = "true" ]; then \
       if [ -f /root/.local/bin/agy ]; then ln -sf /root/.local/bin/agy /usr/local/bin/agy; fi; \
     fi
 
+# Install OpenAI Codex CLI (codex) inside the container
+RUN if [ "$INSTALL_CODEX" = "true" ]; then \
+      npm install -g @openai/codex && npm cache clean --force; \
+    fi
+
 ENV NODE_ENV=production \
     HOST=0.0.0.0 \
     PORT=3001 \
     DATA_DIR=/app/data \
     AGY_CLI_PATH=/usr/local/bin/agy \
+    CODEX_CLI_PATH=/usr/local/bin/codex \
     PATH="/root/.local/bin:/usr/local/bin:${PATH}"
 
 COPY package.json package-lock.json ./
@@ -47,7 +54,7 @@ RUN npm ci --omit=dev && npm cache clean --force
 COPY --from=builder /app/dist ./dist
 COPY scripts ./scripts
 
-RUN mkdir -p /app/data /root/.gemini
+RUN mkdir -p /app/data /root/.gemini /root/.codex
 
 EXPOSE 3001
 

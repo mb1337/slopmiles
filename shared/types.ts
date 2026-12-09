@@ -1,6 +1,6 @@
 export type DataSourceMode = 'demo' | 'strava_api';
-// Extensible for future CLI/agent providers (e.g. 'codex' | 'claude_code')
-export type AiProviderMode = 'antigravity_cli';
+// Supported local AI CLI providers
+export type AiProviderMode = 'antigravity_cli' | 'codex_cli';
 export type GeneratorMode = AiProviderMode | 'demo_fallback';
 export type ThemeColorId = 'tangerine' | 'cobalt' | 'matcha' | 'berry' | 'grape' | 'slate';
 export type ThemeMode = 'system' | 'light' | 'dark';
@@ -316,7 +316,12 @@ export interface ScheduleConfig {
 export interface AgyModelInfo {
   id: string;
   label: string;
+  reasoningEfforts?: string[];
+  defaultReasoningEffort?: string;
+  isDefault?: boolean;
 }
+
+export type AiModelInfo = AgyModelInfo;
 
 export type PushNotificationCategory = 'workout' | 'weekly_review' | 'assessment' | 'test';
 
@@ -361,6 +366,12 @@ export interface AppSettings {
   agyChatModel: string;
   agyCliPath: string;
   agyCliAvailable: boolean;
+  codexModel: string;
+  codexChatModel: string;
+  codexReasoningEffort: string;
+  codexChatReasoningEffort: string;
+  codexCliPath: string;
+  codexCliAvailable: boolean;
   stravaConnected: boolean;
   stravaAthleteName: string | null;
   stravaClientIdConfigured: boolean;

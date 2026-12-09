@@ -15,7 +15,12 @@ import type {
 } from '../../shared/types';
 import { api } from '../lib/api';
 import { DAYS_OF_WEEK, formatDateTime } from '../lib/format';
-import { DEFAULT_AGY_MODELS } from '../lib/models';
+import {
+  DEFAULT_AGY_MODELS,
+  DEFAULT_CODEX_MODELS,
+  DEFAULT_CODEX_REASONING_EFFORTS,
+  formatReasoningEffortLabel,
+} from '../lib/models';
 
 interface ScheduleViewProps {
   settings: AppSettings;
@@ -39,6 +44,7 @@ export function ScheduleView({
 }: ScheduleViewProps) {
   const enabledId = useId();
   const modelId = useId();
+  const effortId = useId();
   const dayId = useId();
   const dayHintId = useId();
   const hourId = useId();
@@ -53,8 +59,10 @@ export function ScheduleView({
     assessmentLookbackDays: settings.schedule.assessmentLookbackDays ?? 84,
   });
   const [agyModels, setAgyModels] = useState<AgyModelInfo[]>(DEFAULT_AGY_MODELS);
+  const [codexModels, setCodexModels] = useState<AgyModelInfo[]>(DEFAULT_CODEX_MODELS);
   const [loadingModels, setLoadingModels] = useState(false);
   const [modelSavedNotice, setModelSavedNotice] = useState(false);
+  const [effortSavedNotice, setEffortSavedNotice] = useState(false);
   const [modelError, setModelError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [savedNotice, setSavedNotice] = useState(false);
@@ -66,8 +74,20 @@ export function ScheduleView({
     });
   }, [settings.schedule]);
 
+  const isCodex = settings.aiProvider === 'codex_cli';
+
   useEffect(() => {
-    if (settings.agyCliAvailable) {
+    setModelError(null);
+    if (isCodex) {
+      if (settings.codexCliAvailable) {
+        void api
+          .listCodexModels()
+          .then((res) => {
+            if (res.models.length > 0) setCodexModels(res.models);
+          })
+          .catch(() => undefined);
+      }
+    } else if (settings.agyCliAvailable) {
       void api
         .listAgyModels()
         .then((res) => {
@@ -75,15 +95,34 @@ export function ScheduleView({
         })
         .catch(() => undefined);
     }
-  }, [settings.agyCliAvailable]);
+  }, [isCodex, settings.agyCliAvailable, settings.codexCliAvailable]);
 
-  const activeReviewModel = settings.agyModel;
-  const availableModels = agyModels;
+  const activeReviewModel = isCodex ? settings.codexModel : settings.agyModel;
+  const availableModels = isCodex ? codexModels : agyModels;
+  const defaultCodexModel = codexModels.find((m) => m.isDefault);
+  const selectedCodexModelObj = isCodex
+    ? codexModels.find((m) => m.id === settings.codexModel) ?? defaultCodexModel
+    : undefined;
+  const availableCodexEfforts = (() => {
+    const base =
+      selectedCodexModelObj?.reasoningEfforts && selectedCodexModelObj.reasoningEfforts.length > 0
+        ? [...selectedCodexModelObj.reasoningEfforts]
+        : [...DEFAULT_CODEX_REASONING_EFFORTS];
+    if (
+      settings.codexReasoningEffort &&
+      !base.includes(settings.codexReasoningEffort)
+    ) {
+      base.push(settings.codexReasoningEffort);
+    }
+    return base;
+  })();
 
   const handleSelectReviewModel = async (nextModel: string) => {
     setModelError(null);
     try {
-      const res = await api.updateSettings({ agyModel: nextModel });
+      const res = await api.updateSettings(
+        isCodex ? { codexModel: nextModel } : { agyModel: nextModel }
+      );
       onUpdated(res.settings);
       setModelSavedNotice(true);
       setTimeout(() => setModelSavedNotice(false), 2000);
@@ -92,16 +131,34 @@ export function ScheduleView({
     }
   };
 
-  const handleRefreshAgyModels = async () => {
+  const handleSelectReviewEffort = async (nextEffort: string) => {
+    setModelError(null);
+    try {
+      const res = await api.updateSettings({ codexReasoningEffort: nextEffort });
+      onUpdated(res.settings);
+      setEffortSavedNotice(true);
+      setTimeout(() => setEffortSavedNotice(false), 2000);
+    } catch (err) {
+      setModelError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handleRefreshModels = async () => {
     setLoadingModels(true);
     setModelError(null);
     try {
-      const res = await api.listAgyModels();
+      const res = isCodex ? await api.listCodexModels() : await api.listAgyModels();
       if (res.models.length > 0) {
-        setAgyModels(res.models);
+        if (isCodex) {
+          setCodexModels(res.models);
+        } else {
+          setAgyModels(res.models);
+        }
       }
       if (!res.live && res.error) {
-        setModelError(`Could not fetch live agy models: ${res.error}`);
+        setModelError(
+          `Could not fetch live ${isCodex ? 'codex' : 'agy'} models: ${res.error}`
+        );
       }
     } catch (err) {
       setModelError(err instanceof Error ? err.message : String(err));
@@ -157,7 +214,7 @@ export function ScheduleView({
 
             <div className="mt-5 grid grid-cols-1 gap-4 sm:grid-cols-2">
               {/* Weekly Review Model */}
-              <div className="min-w-0 sm:col-span-2">
+              <div className={isCodex ? 'min-w-0' : 'min-w-0 sm:col-span-2'}>
                 <div className="flex items-center justify-between gap-2">
                   <label
                     htmlFor={modelId}
@@ -177,7 +234,7 @@ export function ScheduleView({
                   </label>
                   <button
                     type="button"
-                    onClick={() => void handleRefreshAgyModels()}
+                    onClick={() => void handleRefreshModels()}
                     disabled={loadingModels}
                     className="inline-flex items-center gap-1 text-[0.6875rem] font-bold text-slop-accent hover:underline disabled:opacity-50"
                   >
@@ -190,11 +247,18 @@ export function ScheduleView({
                 </div>
                 <select
                   id={modelId}
-                  name="agyModel"
+                  name={isCodex ? 'codexModel' : 'agyModel'}
                   value={activeReviewModel}
                   onChange={(e) => void handleSelectReviewModel(e.target.value)}
                   className="slop-input mt-1.5 w-full rounded-xl py-2 pl-3.5 pr-9 text-base font-medium text-slop-ink sm:text-sm"
                 >
+                  {isCodex && (
+                    <option value="">
+                      {defaultCodexModel
+                        ? `Default (${defaultCodexModel.label})`
+                        : 'Default (Codex CLI)'}
+                    </option>
+                  )}
                   {!availableModels.some((m) => m.id === activeReviewModel) && activeReviewModel && (
                     <option value={activeReviewModel}>{activeReviewModel}</option>
                   )}
@@ -213,6 +277,41 @@ export function ScheduleView({
                   </p>
                 )}
               </div>
+
+              {isCodex && (
+                <div className="min-w-0">
+                  <label
+                    htmlFor={effortId}
+                    className="block text-xs font-bold text-stone-700 dark:text-stone-300"
+                  >
+                    Reasoning Effort
+                    {effortSavedNotice && (
+                      <span
+                        role="status"
+                        aria-live="polite"
+                        className="ml-2 inline-flex items-center gap-0.5 text-[0.6875rem] font-bold text-emerald-700 dark:text-emerald-400"
+                      >
+                        <Check aria-hidden="true" className="h-3 w-3" />
+                        Saved
+                      </span>
+                    )}
+                  </label>
+                  <select
+                    id={effortId}
+                    name="codexReasoningEffort"
+                    value={settings.codexReasoningEffort}
+                    onChange={(e) => void handleSelectReviewEffort(e.target.value)}
+                    className="slop-input mt-1.5 w-full rounded-xl py-2 pl-3.5 pr-9 text-base font-medium text-slop-ink sm:text-sm"
+                  >
+                    <option value="">Default (CLI)</option>
+                    {availableCodexEfforts.map((effort) => (
+                      <option key={effort} value={effort}>
+                        {formatReasoningEffortLabel(effort)}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
 
               <div className="min-w-0">
                 <label

@@ -4,12 +4,22 @@ import {
   getAgyCliPath,
   getAgyModel,
   getAiProvider,
+  getCodexChatModel,
+  getCodexChatReasoningEffort,
+  getCodexCliPath,
+  getCodexModel,
+  getCodexReasoningEffort,
 } from '../db.js';
 import {
   getModelDisplayLabel,
   isAgyCliInstalled,
   runAgyWorkspacePrompt,
 } from './agyCli.js';
+import {
+  getCodexModelDisplayLabel,
+  isCodexCliInstalled,
+  runCodexWorkspacePrompt,
+} from './codexCli.js';
 
 export type CoachTaskKind = 'weekly_review' | 'coach_chat';
 
@@ -37,16 +47,33 @@ export type WorkspacePromptOutcome =
 export type WorkspaceCoachAvailability =
   | {
       available: true;
-      generatorMode: AiProviderMode;
+      generatorMode: 'antigravity_cli';
       model: string;
       modelUsed: string;
       agyCliPath: string;
+    }
+  | {
+      available: true;
+      generatorMode: 'codex_cli';
+      model: string;
+      reasoningEffort: string;
+      modelUsed: string;
+      codexCliPath: string;
     }
   | {
       available: false;
       previewModelLabel: string;
       unavailableError: string;
     };
+
+export function getActiveAiProviderLabel(provider: AiProviderMode = getAiProvider()): string {
+  switch (provider) {
+    case 'codex_cli':
+      return 'Codex CLI (`codex`)';
+    case 'antigravity_cli':
+      return 'Antigravity CLI (`agy`)';
+  }
+}
 
 export function checkWorkspaceCoachAvailability(
   task: CoachTaskKind
@@ -74,6 +101,30 @@ export function checkWorkspaceCoachAvailability(
         agyCliPath,
       };
     }
+
+    case 'codex_cli': {
+      const codexCliPath = getCodexCliPath();
+      const model = task === 'coach_chat' ? getCodexChatModel() : getCodexModel();
+      const reasoningEffort =
+        task === 'coach_chat' ? getCodexChatReasoningEffort() : getCodexReasoningEffort();
+
+      if (!isCodexCliInstalled(codexCliPath)) {
+        return {
+          available: false,
+          previewModelLabel: 'local-preview (codex CLI not found)',
+          unavailableError: `Codex CLI not found at "${codexCliPath}". Install @openai/codex or update its path in Settings.`,
+        };
+      }
+
+      return {
+        available: true,
+        generatorMode: 'codex_cli',
+        model,
+        reasoningEffort,
+        modelUsed: getCodexModelDisplayLabel(model, reasoningEffort),
+        codexCliPath,
+      };
+    }
   }
 }
 
@@ -85,19 +136,42 @@ export async function runWorkspaceCoachPrompt(
     return availability;
   }
 
-  const { response } = await runAgyWorkspacePrompt({
-    cwd: request.cwd,
-    prompt: request.prompt,
-    model: availability.model,
-    agyCliPath: availability.agyCliPath,
-    timeoutMs: request.timeoutMs,
-    logLabel: request.logLabel,
-  });
+  switch (availability.generatorMode) {
+    case 'antigravity_cli': {
+      const { response } = await runAgyWorkspacePrompt({
+        cwd: request.cwd,
+        prompt: request.prompt,
+        model: availability.model,
+        agyCliPath: availability.agyCliPath,
+        timeoutMs: request.timeoutMs,
+        logLabel: request.logLabel,
+      });
 
-  return {
-    available: true,
-    response,
-    generatorMode: availability.generatorMode,
-    modelUsed: availability.modelUsed,
-  };
+      return {
+        available: true,
+        response,
+        generatorMode: availability.generatorMode,
+        modelUsed: availability.modelUsed,
+      };
+    }
+
+    case 'codex_cli': {
+      const { response } = await runCodexWorkspacePrompt({
+        cwd: request.cwd,
+        prompt: request.prompt,
+        model: availability.model,
+        reasoningEffort: availability.reasoningEffort,
+        codexCliPath: availability.codexCliPath,
+        timeoutMs: request.timeoutMs,
+        logLabel: request.logLabel,
+      });
+
+      return {
+        available: true,
+        response,
+        generatorMode: availability.generatorMode,
+        modelUsed: availability.modelUsed,
+      };
+    }
+  }
 }

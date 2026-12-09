@@ -99,6 +99,7 @@ export function SettingsView({
   const strengthEquipId = useId();
   const strengthNotesId = useId();
   const agyCliPathId = useId();
+  const codexCliPathId = useId();
   const stravaClientIdInputId = useId();
   const stravaSecretInputId = useId();
   const stravaRefreshInputId = useId();
@@ -110,7 +111,9 @@ export function SettingsView({
 
   const [aiProvider, setAiProvider] = useState<AiProviderMode>(settings.aiProvider);
   const [agyCliPath, setAgyCliPath] = useState(settings.agyCliPath);
-  const [modelsLive, setModelsLive] = useState<boolean | null>(null);
+  const [codexCliPath, setCodexCliPath] = useState(settings.codexCliPath);
+  const [agyModelsLive, setAgyModelsLive] = useState<boolean | null>(null);
+  const [codexModelsLive, setCodexModelsLive] = useState<boolean | null>(null);
 
   const [dataSource, setDataSource] = useState<DataSourceMode>(settings.dataSource);
   const [stravaClientId, setStravaClientId] = useState('');
@@ -180,6 +183,10 @@ export function SettingsView({
   useEffect(() => {
     setAgyCliPath(settings.agyCliPath);
   }, [settings.agyCliPath]);
+
+  useEffect(() => {
+    setCodexCliPath(settings.codexCliPath);
+  }, [settings.codexCliPath]);
 
   useEffect(() => {
     setDataSource(settings.dataSource);
@@ -456,11 +463,26 @@ export function SettingsView({
       void api
         .listAgyModels()
         .then((res) => {
-          setModelsLive(res.live);
+          setAgyModelsLive(res.live);
         })
         .catch(() => undefined);
+    } else {
+      setAgyModelsLive(false);
     }
-  }, [settings.agyCliAvailable]);
+  }, [settings.agyCliAvailable, settings.agyCliPath]);
+
+  useEffect(() => {
+    if (settings.codexCliAvailable) {
+      void api
+        .listCodexModels()
+        .then((res) => {
+          setCodexModelsLive(res.live);
+        })
+        .catch(() => undefined);
+    } else {
+      setCodexModelsLive(false);
+    }
+  }, [settings.codexCliAvailable, settings.codexCliPath]);
 
   const saveTypedStravaCredentialsIfAny = async () => {
     const secrets: {
@@ -1256,25 +1278,36 @@ export function SettingsView({
           <section>
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="font-display text-lg font-bold text-slop-ink">AI Provider</h2>
-              <span
-                className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-bold ${
-                  settings.agyCliAvailable
-                    ? 'bg-emerald-100 text-emerald-900 dark:bg-emerald-500/20 dark:text-emerald-300'
-                    : 'bg-amber-100 text-amber-900 dark:bg-amber-500/20 dark:text-amber-300'
-                }`}
-              >
-                <Terminal className="h-3.5 w-3.5" />
-                {settings.agyCliAvailable
-                  ? modelsLive
-                    ? 'agy signed in'
-                    : 'agy detected'
-                  : 'agy not found'}
-              </span>
+              {(() => {
+                const isCodex = aiProvider === 'codex_cli';
+                const cliAvailable = isCodex
+                  ? settings.codexCliAvailable
+                  : settings.agyCliAvailable;
+                const cliSignedIn = isCodex ? codexModelsLive : agyModelsLive;
+                const cliName = isCodex ? 'codex' : 'agy';
+                return (
+                  <span
+                    className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-bold ${
+                      cliAvailable
+                        ? 'bg-emerald-100 text-emerald-900 dark:bg-emerald-500/20 dark:text-emerald-300'
+                        : 'bg-amber-100 text-amber-900 dark:bg-amber-500/20 dark:text-amber-300'
+                    }`}
+                  >
+                    <Terminal className="h-3.5 w-3.5" />
+                    {cliAvailable
+                      ? cliSignedIn
+                        ? `${cliName} signed in`
+                        : `${cliName} detected`
+                      : `${cliName} not found`}
+                  </span>
+                );
+              })()}
             </div>
 
             <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
               <button
                 type="button"
+                aria-pressed={aiProvider === 'antigravity_cli'}
                 onClick={() => handleSelectAiProvider('antigravity_cli')}
                 className={`rounded-xl border p-3.5 text-left transition ${
                   aiProvider === 'antigravity_cli'
@@ -1294,40 +1327,98 @@ export function SettingsView({
                   Antigravity CLI (<code>agy</code>)
                 </div>
               </button>
+
+              <button
+                type="button"
+                aria-pressed={aiProvider === 'codex_cli'}
+                onClick={() => handleSelectAiProvider('codex_cli')}
+                className={`rounded-xl border p-3.5 text-left transition ${
+                  aiProvider === 'codex_cli'
+                    ? 'border-slop-accent bg-slop-soft-tint/65'
+                    : 'border-black/[0.08] bg-slop-panel/60 hover:bg-slop-panel dark:border-white/[0.1]'
+                }`}
+              >
+                <div className="flex items-center justify-between">
+                  <Terminal className="h-4.5 w-4.5 text-slop-ink" />
+                  {aiProvider === 'codex_cli' && (
+                    <span className="bg-slop-accent rounded-md px-2 py-0.5 text-[10px] font-bold text-white">
+                      Active
+                    </span>
+                  )}
+                </div>
+                <div className="font-display mt-2 text-base font-bold text-slop-ink">
+                  Codex CLI (<code>codex</code>)
+                </div>
+              </button>
             </div>
 
-            <div className="mt-4 max-w-xl">
-              <label
-                htmlFor={agyCliPathId}
-                className="block text-xs font-bold text-stone-700 dark:text-stone-300"
-              >
-                <code>agy</code> Binary Path
-              </label>
-              <input
-                id={agyCliPathId}
-                name="agyCliPath"
-                type="text"
-                autoCorrect="off"
-                autoCapitalize="none"
-                spellCheck={false}
-                value={agyCliPath}
-                onChange={(e) => setAgyCliPath(e.target.value)}
-                onBlur={() => void persistInstant({ agyCliPath }, 'CLI path saved')}
-                placeholder="/usr/local/bin/agy"
-                className="slop-input mt-1.5 w-full rounded-xl px-3 py-2 font-mono-num text-base text-slop-ink sm:text-sm"
-              />
-              <p className="mt-2 text-xs text-stone-500 dark:text-stone-400">
-                Choose models directly in <strong>Chat</strong> and{' '}
-                <button
-                  type="button"
-                  onClick={() => handleSelectTab('auto_review')}
-                  className="font-bold text-slop-accent hover:underline"
+            {aiProvider === 'antigravity_cli' ? (
+              <div className="mt-4 max-w-xl">
+                <label
+                  htmlFor={agyCliPathId}
+                  className="block text-xs font-bold text-stone-700 dark:text-stone-300"
                 >
-                  Auto-Review
-                </button>
-                .
-              </p>
-            </div>
+                  <code>agy</code> Binary Path
+                </label>
+                <input
+                  id={agyCliPathId}
+                  name="agyCliPath"
+                  type="text"
+                  autoCorrect="off"
+                  autoCapitalize="none"
+                  spellCheck={false}
+                  value={agyCliPath}
+                  onChange={(e) => setAgyCliPath(e.target.value)}
+                  onBlur={() => void persistInstant({ agyCliPath }, 'CLI path saved')}
+                  placeholder="/usr/local/bin/agy"
+                  className="slop-input mt-1.5 w-full rounded-xl px-3 py-2 font-mono-num text-base text-slop-ink sm:text-sm"
+                />
+                <p className="mt-2 text-xs text-stone-500 dark:text-stone-400">
+                  Choose models directly in <strong>Chat</strong> and{' '}
+                  <button
+                    type="button"
+                    onClick={() => handleSelectTab('auto_review')}
+                    className="font-bold text-slop-accent hover:underline"
+                  >
+                    Auto-Review
+                  </button>
+                  .
+                </p>
+              </div>
+            ) : (
+              <div className="mt-4 max-w-xl">
+                <label
+                  htmlFor={codexCliPathId}
+                  className="block text-xs font-bold text-stone-700 dark:text-stone-300"
+                >
+                  <code>codex</code> Binary Path
+                </label>
+                <input
+                  id={codexCliPathId}
+                  name="codexCliPath"
+                  type="text"
+                  autoCorrect="off"
+                  autoCapitalize="none"
+                  spellCheck={false}
+                  value={codexCliPath}
+                  onChange={(e) => setCodexCliPath(e.target.value)}
+                  onBlur={() => void persistInstant({ codexCliPath }, 'CLI path saved')}
+                  placeholder="/usr/local/bin/codex"
+                  className="slop-input mt-1.5 w-full rounded-xl px-3 py-2 font-mono-num text-base text-slop-ink sm:text-sm"
+                />
+                <p className="mt-2 text-xs text-stone-500 dark:text-stone-400">
+                  Choose models and reasoning effort directly in <strong>Chat</strong> and{' '}
+                  <button
+                    type="button"
+                    onClick={() => handleSelectTab('auto_review')}
+                    className="font-bold text-slop-accent hover:underline"
+                  >
+                    Auto-Review
+                  </button>
+                  .
+                </p>
+              </div>
+            )}
           </section>
 
           {/* Strava Data Source */}

@@ -5,6 +5,7 @@ import {
   useRotatingLoadingMessage,
   WEEKLY_REVIEW_LOADING_MESSAGES,
 } from '../lib/loadingMessages';
+import { getActiveReviewModelLabel } from '../lib/models';
 import { getThemePalette, useResolvedThemeMode } from '../lib/themes';
 import { MascotImage } from './MascotImage';
 
@@ -54,7 +55,7 @@ export function WeeklyReviewLoadingBanner({
 
   const resolvedMode = useResolvedThemeMode();
   const palette = getThemePalette(settings?.themeColor, resolvedMode);
-  const activeModel = settings?.agyModel ?? null;
+  const activeModel = getActiveReviewModelLabel(settings);
   const headingLabel =
     mode === 'assessment'
       ? 'Building your assessment & next roadmap'

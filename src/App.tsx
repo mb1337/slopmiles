@@ -201,13 +201,14 @@ function SlopMascotLogo({
 function formatReviewCompletionBanner(
   report: WeeklyReportRecord,
   assessment?: AssessmentRecord,
-  roadmap?: MacrocycleRoadmap
+  roadmap?: MacrocycleRoadmap,
+  providerName = 'AI CLI'
 ): string {
   const isFirstSetup = Boolean(assessment && !report.analysis.reviewMarkdown?.trim());
   if (report.generatorMode === 'demo_fallback') {
     return isFirstSetup
-      ? 'Generated preview assessment, roadmap & first plan (check Settings to verify Antigravity CLI).'
-      : 'Generated preview plan (check Settings to verify Antigravity CLI).';
+      ? `Generated preview assessment, roadmap & first plan (check Settings to verify ${providerName}).`
+      : `Generated preview plan (check Settings to verify ${providerName}).`;
   }
   if (isFirstSetup) {
     const planDays = report.analysis.plan.length;
@@ -941,7 +942,12 @@ export default function App() {
             createdReport
           ) {
             setInfoBanner(
-              formatReviewCompletionBanner(createdReport, createdAssessment, createdRoadmap)
+              formatReviewCompletionBanner(
+                createdReport,
+                createdAssessment,
+                createdRoadmap,
+                settings?.aiProvider === 'codex_cli' ? 'Codex CLI' : 'Antigravity CLI'
+              )
             );
           } else if (finishedKind === 'auto_amendment') {
             setInfoBanner('Review amended with updated previous-week data.');
@@ -1116,7 +1122,14 @@ export default function App() {
       void refreshPersistedRuns();
       void syncLiveRuns(false);
       navigate({ tab: 'training', settingsTab: 'general' });
-      setInfoBanner(formatReviewCompletionBanner(res.report, res.assessment, res.roadmap));
+      setInfoBanner(
+        formatReviewCompletionBanner(
+          res.report,
+          res.assessment,
+          res.roadmap,
+          settings?.aiProvider === 'codex_cli' ? 'Codex CLI' : 'Antigravity CLI'
+        )
+      );
     } catch (err) {
       if (err instanceof AuthRequiredError) return;
       if (!(err instanceof ApiError)) {

@@ -121,6 +121,11 @@ export const api = {
       agyModel?: string;
       agyChatModel?: string;
       agyCliPath?: string;
+      codexModel?: string;
+      codexChatModel?: string;
+      codexReasoningEffort?: string;
+      codexChatReasoningEffort?: string;
+      codexCliPath?: string;
       athlete?: Partial<AthleteProfile>;
       schedule?: Partial<ScheduleConfig>;
       defaultWorkoutTimes?: Partial<DefaultWorkoutTimes>;
@@ -145,6 +150,9 @@ export const api = {
 
   listAgyModels: () =>
     apiRequest<{ models: AgyModelInfo[]; live: boolean; error?: string }>('/api/agy/models'),
+
+  listCodexModels: () =>
+    apiRequest<{ models: AgyModelInfo[]; live: boolean; error?: string }>('/api/codex/models'),
 
   getStravaAuthUrl: () => apiRequest<{ url: string; callbackUrl: string }>('/api/strava/auth-url'),
 

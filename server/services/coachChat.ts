@@ -58,6 +58,7 @@ import {
   deleteRunCorrection,
   deleteRunNote,
   getActiveRoadmap,
+  getAiProvider,
   getAthleteProfile,
   getCoachChatMessageById,
   getCoachChatSessionById,
@@ -89,7 +90,11 @@ import {
   updateCoachChatMessageActions,
   updateCoachChatSession,
 } from '../db.js';
-import { checkWorkspaceCoachAvailability, runWorkspaceCoachPrompt } from './aiProvider.js';
+import {
+  checkWorkspaceCoachAvailability,
+  getActiveAiProviderLabel,
+  runWorkspaceCoachPrompt,
+} from './aiProvider.js';
 import {
   type ChatWorkspaceChanges,
   createChatWorkspace,
@@ -729,7 +734,7 @@ function buildFallbackCoachReply(params: {
   }
   if (parts.length === 0) {
     parts.push(
-      `Preview coach response: Configure Antigravity CLI (agy) in Settings for full live AI coaching conversations.`
+      `Preview coach response: Configure ${getActiveAiProviderLabel().replace(/`/g, '')} in Settings for full live AI coaching conversations.`
     );
   }
   if (changes.notesAdded.length > 0) {
@@ -1640,7 +1645,7 @@ export async function applyCoachChatProposal(
             id: crypto.randomUUID(),
             createdAt: nowIso,
             dataSource: getDataSource(),
-            generatorMode: existingMsg.generatorMode ?? 'antigravity_cli',
+            generatorMode: existingMsg.generatorMode ?? getAiProvider(),
             modelUsed: existingMsg.modelUsed ?? 'coach_chat',
             title: normalizedDraft.title,
             summary: normalizedDraft.summary,

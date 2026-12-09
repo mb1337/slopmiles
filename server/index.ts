@@ -37,6 +37,7 @@ import {
   getAssessmentById,
   getCoachChatSessionById,
   getCoachMemoryById,
+  getCodexCliPath,
   getDataSource,
   getDefaultWorkoutTimes,
   getPushNotificationConfig,
@@ -67,6 +68,11 @@ import {
   saveAiProvider,
   saveAthleteProfile,
   saveCoachMemory,
+  saveCodexChatModel,
+  saveCodexChatReasoningEffort,
+  saveCodexCliPath,
+  saveCodexModel,
+  saveCodexReasoningEffort,
   saveDataSource,
   saveDefaultWorkoutTimes,
   saveLiveRunsCache,
@@ -96,6 +102,7 @@ import {
   resolveWorkoutScheduledTime,
 } from '../shared/workoutUtils.js';
 import { listAgyModels } from './services/agyCli.js';
+import { listCodexModels } from './services/codexCli.js';
 import {
   checkAuthRateLimit,
   clearSessionCookie,
@@ -464,6 +471,21 @@ app.put('/api/settings', (req, res) => {
     if (typeof body.agyCliPath === 'string' && body.agyCliPath.trim()) {
       saveAgyCliPath(body.agyCliPath.trim());
     }
+    if (typeof body.codexModel === 'string') {
+      saveCodexModel(body.codexModel);
+    }
+    if (typeof body.codexChatModel === 'string') {
+      saveCodexChatModel(body.codexChatModel);
+    }
+    if (typeof body.codexReasoningEffort === 'string') {
+      saveCodexReasoningEffort(body.codexReasoningEffort);
+    }
+    if (typeof body.codexChatReasoningEffort === 'string') {
+      saveCodexChatReasoningEffort(body.codexChatReasoningEffort);
+    }
+    if (typeof body.codexCliPath === 'string' && body.codexCliPath.trim()) {
+      saveCodexCliPath(body.codexCliPath.trim());
+    }
     if (body.athlete && typeof body.athlete === 'object') {
       saveAthleteProfile(body.athlete);
     }
@@ -571,6 +593,12 @@ app.post('/api/strava/disconnect', (_req, res) => {
 // List available Antigravity CLI models from Google AI Pro account
 app.get('/api/agy/models', async (_req, res) => {
   const result = await listAgyModels(getAgyCliPath());
+  res.json(result);
+});
+
+// List available OpenAI Codex CLI models
+app.get('/api/codex/models', async (_req, res) => {
+  const result = await listCodexModels(getCodexCliPath());
   res.json(result);
 });
 

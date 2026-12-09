@@ -22,7 +22,11 @@ import type {
 import { addDaysIso, diffDaysIso, getDayOfWeekName, getFirstPlanDates } from '../../shared/trainingWeeks.js';
 import { formatTimestampLocalDateTime } from '../../shared/workoutUtils.js';
 import { getScheduleConfig } from '../db.js';
-import { checkWorkspaceCoachAvailability, runWorkspaceCoachPrompt } from './aiProvider.js';
+import {
+  checkWorkspaceCoachAvailability,
+  getActiveAiProviderLabel,
+  runWorkspaceCoachPrompt,
+} from './aiProvider.js';
 import {
   createAssessmentWorkspace,
   createWeeklyReviewWorkspace,
@@ -370,7 +374,7 @@ function buildDeterministicAssessmentMarkdown(params: {
       : '- Keep weekly volume progressions steady with planned cutback weeks every 3–4 weeks.',
     '- Prioritize sleep, hydration, and fueling on long runs and quality sessions.',
     '',
-    '*Preview assessment — verify Antigravity CLI (`agy`) in Settings to generate a live AI assessment.*',
+    `*Preview assessment — verify ${getActiveAiProviderLabel()} in Settings to generate a live AI assessment.*`,
   ];
 
   return lines.join('\n');
@@ -619,7 +623,7 @@ function buildDeterministicPreviewAnalysis(
     `- **Next week target:** ${sumRunMin} running minutes focused on consistent execution.`,
     athlete.injuriesOrConstraints
       ? `- **Watchout:** Monitor ${athlete.injuriesOrConstraints}.`
-      : '- **Watchout:** Keep easy days conversational and verify Antigravity CLI (`agy`) in Settings for live AI reviews.',
+      : `- **Watchout:** Keep easy days conversational and verify ${getActiveAiProviderLabel()} in Settings for live AI reviews.`,
   ].join('\n');
 
   return {

@@ -67,7 +67,12 @@ import {
   COACH_CHAT_LOADING_MESSAGES,
   useRotatingLoadingMessage,
 } from '../lib/loadingMessages';
-import { DEFAULT_AGY_MODELS } from '../lib/models';
+import {
+  DEFAULT_AGY_MODELS,
+  DEFAULT_CODEX_MODELS,
+  DEFAULT_CODEX_REASONING_EFFORTS,
+  formatReasoningEffortLabel,
+} from '../lib/models';
 import { getThemePalette, useResolvedThemeMode } from '../lib/themes';
 import { MarkdownContent } from './MarkdownContent';
 import { MascotImage } from './MascotImage';
@@ -174,6 +179,7 @@ export function CoachChatView({
   const [draft, setDraft] = useState(initialDraft.text);
   const [error, setError] = useState<string | null>(null);
   const [agyModels, setAgyModels] = useState<AgyModelInfo[]>(DEFAULT_AGY_MODELS);
+  const [codexModels, setCodexModels] = useState<AgyModelInfo[]>(DEFAULT_CODEX_MODELS);
   const [savingModel, setSavingModel] = useState(false);
   const [modelMenuOpen, setModelMenuOpen] = useState(false);
   const [highlightedModelIdx, setHighlightedModelIdx] = useState(0);
@@ -651,8 +657,19 @@ export function CoachChatView({
     }
   };
 
+  const isCodex = settings.aiProvider === 'codex_cli';
+
   useEffect(() => {
-    if (settings.agyCliAvailable) {
+    if (isCodex) {
+      if (settings.codexCliAvailable) {
+        void api
+          .listCodexModels()
+          .then((res) => {
+            if (res.models.length > 0) setCodexModels(res.models);
+          })
+          .catch(() => undefined);
+      }
+    } else if (settings.agyCliAvailable) {
       void api
         .listAgyModels()
         .then((res) => {
@@ -660,21 +677,61 @@ export function CoachChatView({
         })
         .catch(() => undefined);
     }
-  }, [settings.agyCliAvailable]);
+  }, [isCodex, settings.agyCliAvailable, settings.codexCliAvailable]);
 
-  const activeChatModel = settings.agyChatModel;
-  const availableChatModels = agyModels;
+  const activeChatModel = isCodex ? settings.codexChatModel : settings.agyChatModel;
+  const activeChatEffort = isCodex ? settings.codexChatReasoningEffort : '';
+  const availableChatModels = isCodex ? codexModels : agyModels;
+  const defaultCodexModel = useMemo(
+    () => codexModels.find((m) => m.isDefault),
+    [codexModels]
+  );
+  const availableCodexChatEfforts = useMemo(() => {
+    if (!isCodex) return [] as string[];
+    const selectedObj =
+      codexModels.find((m) => m.id === settings.codexChatModel) ?? defaultCodexModel;
+    const base =
+      selectedObj?.reasoningEfforts && selectedObj.reasoningEfforts.length > 0
+        ? [...selectedObj.reasoningEfforts]
+        : [...DEFAULT_CODEX_REASONING_EFFORTS];
+    if (
+      settings.codexChatReasoningEffort &&
+      !base.includes(settings.codexChatReasoningEffort)
+    ) {
+      base.push(settings.codexChatReasoningEffort);
+    }
+    return base;
+  }, [isCodex, codexModels, defaultCodexModel, settings.codexChatModel, settings.codexChatReasoningEffort]);
+
   const modelOptions = useMemo(() => {
     const list = availableChatModels.map((m) => ({ id: m.id, label: m.label }));
+    if (isCodex) {
+      const defaultEntry = {
+        id: '',
+        label: defaultCodexModel
+          ? `Default (${defaultCodexModel.label})`
+          : 'Default (Codex CLI)',
+      };
+      const withCustom =
+        activeChatModel && !list.some((m) => m.id === activeChatModel)
+          ? [{ id: activeChatModel, label: activeChatModel }, ...list]
+          : list;
+      return [defaultEntry, ...withCustom];
+    }
     if (activeChatModel && !list.some((m) => m.id === activeChatModel)) {
       return [{ id: activeChatModel, label: activeChatModel }, ...list];
     }
     return list;
-  }, [availableChatModels, activeChatModel]);
+  }, [isCodex, availableChatModels, activeChatModel, defaultCodexModel]);
+
   const activeChatModelLabel = useMemo(() => {
-    const match = availableChatModels.find((m) => m.id === activeChatModel);
-    return match?.label ?? activeChatModel ?? 'Model';
-  }, [availableChatModels, activeChatModel]);
+    const match = modelOptions.find((m) => m.id === activeChatModel);
+    const baseLabel = match?.label ?? (activeChatModel || 'Codex CLI');
+    if (isCodex && activeChatEffort) {
+      return `${baseLabel} · ${formatReasoningEffortLabel(activeChatEffort)}`;
+    }
+    return baseLabel;
+  }, [modelOptions, activeChatModel, isCodex, activeChatEffort]);
 
   useEffect(() => {
     if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
@@ -785,7 +842,24 @@ export function CoachChatView({
     setSavingModel(true);
     setError(null);
     try {
-      const res = await api.updateSettings({ agyChatModel: nextModel });
+      const res = await api.updateSettings(
+        isCodex ? { codexChatModel: nextModel } : { agyChatModel: nextModel }
+      );
+      onSettingsUpdated(res.settings);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setSavingModel(false);
+    }
+  };
+
+  const handleSelectChatEffort = async (nextEffort: string) => {
+    closeModelPopover(true);
+    if (nextEffort === activeChatEffort) return;
+    setSavingModel(true);
+    setError(null);
+    try {
+      const res = await api.updateSettings({ codexChatReasoningEffort: nextEffort });
       onSettingsUpdated(res.settings);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -1530,7 +1604,7 @@ export function CoachChatView({
                 type="button"
                 popoverTarget={modelPopoverId}
                 aria-label="Chat model"
-                aria-haspopup="listbox"
+                aria-haspopup={isCodex ? 'dialog' : 'listbox'}
                 aria-expanded={modelMenuOpen}
                 aria-controls={modelPopoverId}
                 disabled={savingModel || sending}
@@ -1555,35 +1629,73 @@ export function CoachChatView({
                 ref={modelPopoverRef}
                 id={modelPopoverId}
                 popover="auto"
-                role="listbox"
-                aria-label="Select chat model"
-                onKeyDown={handleModelListboxKeyDown}
-                className="slop-popover slop-msg-in max-h-64 min-w-[230px] max-w-[calc(100dvw-2rem)] overflow-y-auto rounded-2xl border border-black/[0.1] bg-slop-surface p-1.5 shadow-lg dark:border-white/[0.12]"
+                role={isCodex ? 'dialog' : undefined}
+                aria-label={isCodex ? 'Chat model and reasoning effort' : undefined}
+                className="slop-popover slop-msg-in max-h-80 min-w-[230px] max-w-[calc(100dvw-2rem)] overflow-y-auto rounded-2xl border border-black/[0.1] bg-slop-surface p-1.5 shadow-lg dark:border-white/[0.12]"
               >
-                {modelOptions.map((m, idx) => {
-                  const selected = m.id === activeChatModel;
-                  return (
-                    <button
-                      key={m.id}
-                      ref={(el) => {
-                        modelOptionRefs.current[idx] = el;
-                      }}
-                      type="button"
-                      role="option"
-                      aria-selected={selected}
-                      onMouseEnter={() => setHighlightedModelIdx(idx)}
-                      onClick={() => void handleSelectChatModel(m.id)}
-                      className={`flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-left text-xs transition ${
-                        selected
-                          ? 'bg-slop-soft-tint text-slop-accent font-bold'
-                          : 'font-medium text-stone-700 hover:bg-slop-panel hover:text-slop-ink dark:text-stone-300'
-                      }`}
+                <div
+                  role="listbox"
+                  aria-label="Select chat model"
+                  onKeyDown={handleModelListboxKeyDown}
+                >
+                  {modelOptions.map((m, idx) => {
+                    const selected = m.id === activeChatModel;
+                    return (
+                      <button
+                        key={m.id || '__default__'}
+                        ref={(el) => {
+                          modelOptionRefs.current[idx] = el;
+                        }}
+                        type="button"
+                        role="option"
+                        aria-selected={selected}
+                        onMouseEnter={() => setHighlightedModelIdx(idx)}
+                        onClick={() => void handleSelectChatModel(m.id)}
+                        className={`flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-left text-xs transition ${
+                          selected
+                            ? 'bg-slop-soft-tint text-slop-accent font-bold'
+                            : 'font-medium text-stone-700 hover:bg-slop-panel hover:text-slop-ink dark:text-stone-300'
+                        }`}
+                      >
+                        <span className="truncate">{m.label}</span>
+                        {selected && <Check aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {isCodex && (
+                  <div className="mt-1.5 border-t border-black/[0.08] px-2 pb-1 pt-2 dark:border-white/[0.1]">
+                    <div className="text-[0.625rem] font-bold uppercase tracking-wider text-stone-500 dark:text-stone-400">
+                      Reasoning Effort
+                    </div>
+                    <div
+                      role="radiogroup"
+                      aria-label="Reasoning effort"
+                      className="mt-1.5 flex flex-wrap gap-1"
                     >
-                      <span className="truncate">{m.label}</span>
-                      {selected && <Check aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />}
-                    </button>
-                  );
-                })}
+                      {['', ...availableCodexChatEfforts].map((effort) => {
+                        const selected = effort === activeChatEffort;
+                        return (
+                          <button
+                            key={effort || '__default__'}
+                            type="button"
+                            role="radio"
+                            aria-checked={selected}
+                            onClick={() => void handleSelectChatEffort(effort)}
+                            className={`rounded-lg px-2 py-1 text-[0.6875rem] font-semibold transition ${
+                              selected
+                                ? 'bg-slop-accent text-white'
+                                : 'bg-slop-panel text-stone-700 hover:bg-black/[0.08] dark:text-stone-300 dark:hover:bg-white/[0.1]'
+                            }`}
+                          >
+                            {formatReasoningEffortLabel(effort)}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
               </div>
             </div>
           </div>

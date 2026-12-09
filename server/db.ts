@@ -53,6 +53,7 @@ import {
   type LegacyWorkoutSections,
 } from '../shared/workoutUtils.js';
 import { isAgyCliInstalled, resolveAgyCliPath } from './services/agyCli.js';
+import { isCodexCliInstalled, resolveCodexCliPath } from './services/codexCli.js';
 
 const DATA_DIR = path.resolve(process.env.DATA_DIR || path.join(process.cwd(), 'data'));
 if (!fs.existsSync(DATA_DIR)) {
@@ -978,12 +979,16 @@ export function saveThemeMode(mode: ThemeMode): void {
   setKv('theme_mode', mode);
 }
 
-export const SUPPORTED_AI_PROVIDERS: readonly AiProviderMode[] = ['antigravity_cli'];
+export const SUPPORTED_AI_PROVIDERS: readonly AiProviderMode[] = ['antigravity_cli', 'codex_cli'];
 
 export function getAiProvider(): AiProviderMode {
   const stored = getKv<string>('ai_provider');
   if (stored && (SUPPORTED_AI_PROVIDERS as readonly string[]).includes(stored)) {
     return stored as AiProviderMode;
+  }
+  const envProvider = process.env.AI_PROVIDER?.trim();
+  if (envProvider && (SUPPORTED_AI_PROVIDERS as readonly string[]).includes(envProvider)) {
+    return envProvider as AiProviderMode;
   }
   return 'antigravity_cli';
 }
@@ -1026,10 +1031,78 @@ export function saveAgyCliPath(cliPath: string): void {
   setKv('agy_cli_path', cliPath.trim());
 }
 
+export function getCodexModel(): string {
+  const stored = getKv<string>('codex_model');
+  if (stored !== null) return stored;
+  return process.env.CODEX_MODEL?.trim() || '';
+}
+
+export function saveCodexModel(model: string): void {
+  if (getKv<string>('codex_chat_model') === null) {
+    setKv('codex_chat_model', getCodexModel());
+  }
+  setKv('codex_model', model.trim());
+}
+
+export function getCodexChatModel(): string {
+  const stored = getKv<string>('codex_chat_model');
+  if (stored !== null) return stored;
+  if (process.env.CODEX_CHAT_MODEL !== undefined) {
+    return process.env.CODEX_CHAT_MODEL.trim();
+  }
+  return getCodexModel();
+}
+
+export function saveCodexChatModel(model: string): void {
+  setKv('codex_chat_model', model.trim());
+}
+
+export function getCodexReasoningEffort(): string {
+  const stored = getKv<string>('codex_reasoning_effort');
+  if (stored !== null) return stored;
+  return process.env.CODEX_REASONING_EFFORT?.trim().toLowerCase() || '';
+}
+
+export function saveCodexReasoningEffort(effort: string): void {
+  if (getKv<string>('codex_chat_reasoning_effort') === null) {
+    setKv('codex_chat_reasoning_effort', getCodexReasoningEffort());
+  }
+  setKv('codex_reasoning_effort', effort.trim().toLowerCase());
+}
+
+export function getCodexChatReasoningEffort(): string {
+  const stored = getKv<string>('codex_chat_reasoning_effort');
+  if (stored !== null) return stored;
+  if (process.env.CODEX_CHAT_REASONING_EFFORT !== undefined) {
+    return process.env.CODEX_CHAT_REASONING_EFFORT.trim().toLowerCase();
+  }
+  return getCodexReasoningEffort();
+}
+
+export function saveCodexChatReasoningEffort(effort: string): void {
+  setKv('codex_chat_reasoning_effort', effort.trim().toLowerCase());
+}
+
+export function getCodexCliPath(): string {
+  if (process.env.CODEX_CLI_PATH?.trim() && fs.existsSync(process.env.CODEX_CLI_PATH.trim())) {
+    return process.env.CODEX_CLI_PATH.trim();
+  }
+  const stored = getKv<string>('codex_cli_path');
+  if (stored && fs.existsSync(stored)) {
+    return stored;
+  }
+  return resolveCodexCliPath(stored) || 'codex';
+}
+
+export function saveCodexCliPath(cliPath: string): void {
+  setKv('codex_cli_path', cliPath.trim());
+}
+
 export function getAppSettings(): AppSettings {
   const stravaClient = getEffectiveStravaClient();
   const stravaTokens = getStravaTokens();
   const agyCliPath = getAgyCliPath();
+  const codexCliPath = getCodexCliPath();
 
   return {
     dataSource: getDataSource(),
@@ -1040,6 +1113,12 @@ export function getAppSettings(): AppSettings {
     agyChatModel: getAgyChatModel(),
     agyCliPath,
     agyCliAvailable: isAgyCliInstalled(agyCliPath),
+    codexModel: getCodexModel(),
+    codexChatModel: getCodexChatModel(),
+    codexReasoningEffort: getCodexReasoningEffort(),
+    codexChatReasoningEffort: getCodexChatReasoningEffort(),
+    codexCliPath,
+    codexCliAvailable: isCodexCliInstalled(codexCliPath),
     stravaConnected: Boolean(stravaTokens?.refreshToken),
     stravaAthleteName: stravaTokens?.athleteName ?? null,
     stravaClientIdConfigured: Boolean(stravaClient.clientId && stravaClient.clientSecret),

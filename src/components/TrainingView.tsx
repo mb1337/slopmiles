@@ -44,6 +44,7 @@ import {
   copyTextToClipboard,
   getScrollBehavior,
 } from '../lib/browser';
+import { getActiveReviewModelLabel } from '../lib/models';
 import {
   formatDistance,
   formatDistanceFromMeters,
@@ -666,7 +667,7 @@ export function TrainingView({
             <Sparkles className="h-4 w-4 shrink-0 text-slop-accent" />
             <span className="min-w-0 break-words">
               <strong>Preview Mode:</strong> Run a live review with{' '}
-              <strong>{settings.agyModel}</strong>.
+              <strong>{getActiveReviewModelLabel(settings)}</strong>.
             </span>
           </div>
           <button

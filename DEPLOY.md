@@ -1,6 +1,6 @@
 # Deploying SlopMiles on Ubuntu (Docker · Local Network Only)
 
-This guide gets **SlopMiles** running inside an isolated Docker container on your Ubuntu server, accessible only on your local network, with persistent SQLite storage and your Google AI Pro (`agy`) session preserved across container rebuilds.
+This guide gets **SlopMiles** running inside an isolated Docker container on your Ubuntu server, accessible only on your local network, with persistent SQLite storage and your AI CLI sessions (**Antigravity `agy`** and/or **OpenAI `codex`**) preserved across container rebuilds.
 
 ---
 
@@ -22,7 +22,7 @@ docker --version && docker compose version
 ```bash
 git clone git@github.com:mb1337/slopmiles.git ~/slopmiles
 cd ~/slopmiles
-mkdir -p data agy-home
+mkdir -p data agy-home codex-home
 ```
 
 ---
@@ -64,9 +64,12 @@ You should see:
 
 ---
 
-## 5. One-Time Google AI Pro Sign-In (`agy`)
+## 5. One-Time AI CLI Sign-In (`agy` and/or `codex`)
 
-Sign into your Google AI Pro account inside the container once. The session is stored in `./agy-home` (mounted to `/root/.gemini`), so it persists across restarts and image rebuilds:
+Sign into whichever AI CLI provider you plan to use (you can sign into both and switch anytime in **Settings → Strava & AI**):
+
+### Option A: Antigravity CLI (`agy` · Google AI Pro)
+The session is stored in `./agy-home` (mounted to `/root/.gemini`), so it persists across restarts and image rebuilds:
 
 ```bash
 docker compose exec -it slopmiles agy
@@ -77,6 +80,23 @@ Follow the sign-in prompt in your terminal, then press `Ctrl+D` twice (or `/exit
 ```bash
 docker compose exec slopmiles agy models
 ```
+
+### Option B: OpenAI Codex CLI (`codex` · ChatGPT or API Key)
+The session is stored in `./codex-home` (mounted to `/root/.codex`), so it persists across restarts and image rebuilds. For headless servers, use device-code sign-in:
+
+```bash
+docker compose exec -it slopmiles codex login --device-auth
+```
+
+*(Alternatively, set `OPENAI_API_KEY` in `.env` or run `printenv OPENAI_API_KEY | docker compose exec -T slopmiles codex login --with-api-key`.)*
+
+Verify Codex CLI authentication:
+
+```bash
+docker compose exec slopmiles codex login status
+```
+
+*(If your container runtime blocks Linux sandboxing/user namespaces for `codex exec`, set `CODEX_SANDBOX=false` in `.env` and restart.)*
 
 ---
 
