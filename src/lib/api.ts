@@ -18,7 +18,6 @@ import type {
   RunCorrection,
   RunNote,
   ScheduleConfig,
-  ScheduledAssessment,
   SchedulerStatus,
   StravaRun,
   ThemeColorId,
@@ -282,7 +281,6 @@ export const api = {
       report: WeeklyReportRecord;
       assessment?: AssessmentRecord;
       roadmap?: MacrocycleRoadmap;
-      scheduledAssessment?: ScheduledAssessment | null;
       scheduler: SchedulerStatus;
     }>('/api/reviews/generate', {
       method: 'POST',
@@ -293,14 +291,12 @@ export const api = {
     apiRequest<{
       assessments: AssessmentRecord[];
       roadmaps?: MacrocycleRoadmap[];
-      scheduledAssessment: ScheduledAssessment | null;
     }>('/api/assessments'),
 
   getRoadmaps: () =>
     apiRequest<{
       roadmaps: MacrocycleRoadmap[];
       assessments: AssessmentRecord[];
-      scheduledAssessment: ScheduledAssessment | null;
     }>('/api/roadmaps'),
 
   deleteAssessment: (id: string) =>
@@ -380,7 +376,6 @@ export const api = {
       message: CoachChatMessage;
       updatedReport: WeeklyReportRecord | null;
       updatedRoadmap?: MacrocycleRoadmap | null;
-      scheduledAssessment?: ScheduledAssessment | null;
       races: RaceEvent[];
       memories: CoachMemory[];
       liveSync: LiveRunsSyncState | null;

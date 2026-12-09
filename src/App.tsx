@@ -7,7 +7,6 @@ import type {
   MacrocycleRoadmap,
   RaceEvent,
   ScheduleConfig,
-  ScheduledAssessment,
   SchedulerStatus,
   StravaRun,
   ThemeColorId,
@@ -243,7 +242,6 @@ export default function App() {
   const [reports, setReports] = useState<WeeklyReportRecord[]>([]);
   const [assessments, setAssessments] = useState<AssessmentRecord[]>([]);
   const [roadmaps, setRoadmaps] = useState<MacrocycleRoadmap[]>([]);
-  const [scheduledAssessment, setScheduledAssessment] = useState<ScheduledAssessment | null>(null);
   const [selectedMacrocycleId, setSelectedMacrocycleId] = useState<string | null>(null);
   const [persistedRuns, setPersistedRuns] = useState<StravaRun[]>([]);
   const [races, setRaces] = useState<RaceEvent[]>([]);
@@ -296,7 +294,6 @@ export default function App() {
     setReports(hydratedReports);
     setAssessments(snapshot.assessments);
     setRoadmaps([]);
-    setScheduledAssessment(null);
     setPersistedRuns(snapshot.runs);
     setRaces(snapshot.races);
     setLiveSync(snapshot.liveSync);
@@ -418,7 +415,6 @@ export default function App() {
       setReports(applyWorkoutPatchesToReports(r.reports, pendingQueue));
       setAssessments(a.assessments);
       setRoadmaps(a.roadmaps ?? []);
-      setScheduledAssessment(a.scheduledAssessment ?? null);
       setScheduler(sched);
       if (sched.isRunningNow && sched.activeJob?.kind === 'auto_amendment') {
         setIsAutoAmending(true);
@@ -447,7 +443,6 @@ export default function App() {
     setReports([]);
     setAssessments([]);
     setRoadmaps([]);
-    setScheduledAssessment(null);
     setSelectedMacrocycleId(null);
     setPersistedRuns([]);
     setRaces([]);
@@ -786,7 +781,6 @@ export default function App() {
         setReports(reportsRes.reports);
         setAssessments(assessmentsRes.assessments);
         setRoadmaps(assessmentsRes.roadmaps ?? []);
-        setScheduledAssessment(assessmentsRes.scheduledAssessment ?? null);
         setScheduler(sched);
         void refreshPersistedRuns();
 
@@ -1014,9 +1008,6 @@ export default function App() {
             : `assessment:${res.assessment.id}`
         );
       }
-      if (res.scheduledAssessment !== undefined) {
-        setScheduledAssessment(res.scheduledAssessment ?? null);
-      }
       setScheduler(res.scheduler);
       void refreshPersistedRuns();
       void syncLiveRuns(false);
@@ -1163,7 +1154,6 @@ export default function App() {
     setReports([]);
     setAssessments([]);
     setRoadmaps([]);
-    setScheduledAssessment(null);
     setSelectedMacrocycleId(null);
     setPersistedRuns([]);
     setRaces([]);
@@ -1715,7 +1705,6 @@ export default function App() {
                 <RoadmapView
                   roadmaps={roadmaps}
                   assessments={assessments}
-                  scheduledAssessment={scheduledAssessment}
                   persistedRuns={persistedRuns}
                   races={races}
                   liveSync={liveSync}
@@ -1755,7 +1744,6 @@ export default function App() {
                         .then((res) => {
                           setAssessments(res.assessments);
                           setRoadmaps(res.roadmaps ?? []);
-                          setScheduledAssessment(res.scheduledAssessment ?? null);
                         })
                         .catch(() => undefined);
                     }
@@ -1771,9 +1759,6 @@ export default function App() {
                       ...prev.filter((rm) => rm.id !== updated.id),
                     ]);
                     setSelectedMacrocycleId(`roadmap:${updated.id}`);
-                  }}
-                  onScheduledAssessmentUpdated={(next) => {
-                    setScheduledAssessment(next);
                   }}
                   onRacesUpdated={(next) => setRaces(next)}
                   onLiveSyncUpdated={(next) => {
@@ -1830,7 +1815,6 @@ export default function App() {
                         .then((res) => {
                           setAssessments(res.assessments);
                           setRoadmaps(res.roadmaps ?? []);
-                          setScheduledAssessment(res.scheduledAssessment ?? null);
                         })
                         .catch(() => undefined);
                     }

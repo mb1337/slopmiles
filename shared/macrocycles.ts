@@ -6,11 +6,9 @@ import type {
   RaceEvent,
   RoadmapMilestone,
   RoadmapPhase,
-  ScheduledAssessment,
   StravaRun,
   UnitPreference,
 } from './types.js';
-import type { AssessmentPeriodStats } from './assessmentPeriod.js';
 import {
   addDaysIso,
   diffDaysIso,
@@ -18,6 +16,15 @@ import {
   getWeekStartForDate,
 } from './trainingWeeks.js';
 import { getRunLocalDateIso } from './workoutUtils.js';
+
+export interface AssessmentPeriodStats {
+  runsCount: number;
+  totalDistanceKm: number;
+  totalMovingSeconds: number;
+  totalElevationMeters: number;
+  avgHeartrate: number | null;
+  avgSpeedMps: number;
+}
 
 export interface MacrocycleWeekPoint {
   weekStartDate: string; // YYYY-MM-DD
@@ -44,7 +51,6 @@ export interface MacrocycleProgress {
   elapsedDays: number;
   daysUntil: number;
   progressPct: number;
-  scheduledDate: string | null;
 }
 
 export interface MacrocyclePeriod {
@@ -68,7 +74,6 @@ export interface MacrocyclePeriod {
 export interface BuildMacrocyclesOptions {
   roadmaps: MacrocycleRoadmap[];
   assessments: AssessmentRecord[];
-  scheduledAssessment?: ScheduledAssessment | null;
   runs: StravaRun[];
   races?: RaceEvent[];
   todayIso: string;
@@ -158,9 +163,19 @@ export function findActivePhaseId(
   return upcoming?.id ?? roadmap.phases[0].id;
 }
 
+export function getMacrocycleLookbackDays(
+  roadmap: Pick<MacrocycleRoadmap, 'startDate' | 'endDate'>,
+  fallbackDays = 84
+): number {
+  const span = diffDaysIso(roadmap.endDate, roadmap.startDate) + 1;
+  if (!Number.isFinite(span) || span <= 0) {
+    return Math.max(14, Math.min(365, Math.round(fallbackDays)));
+  }
+  return Math.max(14, Math.min(365, Math.round(span)));
+}
+
 export function buildMacrocycles(options: BuildMacrocyclesOptions): MacrocyclePeriod[] {
   const {
-    scheduledAssessment = null,
     todayIso,
     reviewDayOfWeek = 0,
     timezone,
@@ -226,8 +241,11 @@ export function buildMacrocycles(options: BuildMacrocyclesOptions): MacrocyclePe
   }
 
   // Pass 2: date-window fallback for non-initial assessments without an explicit roadmapId
+  // Assessments always happen at the end of a macrocycle, never in the middle.
   for (const roadmap of filteredRoadmaps) {
     if (matchedAssessmentByRoadmapId.has(roadmap.id)) continue;
+    const minEndDate = addDaysIso(roadmap.endDate, -7);
+    const earliestValidEnd = minEndDate > roadmap.startDate ? minEndDate : roadmap.startDate;
     const endTolerance = addDaysIso(roadmap.endDate, 14);
     const fallback = filteredAssessments.find(
       (a) =>
@@ -235,7 +253,7 @@ export function buildMacrocycles(options: BuildMacrocyclesOptions): MacrocyclePe
         a.triggerType !== 'initial' &&
         !a.roadmapId &&
         a.id !== roadmap.sourceAssessmentId &&
-        a.windowEndDate >= roadmap.startDate &&
+        a.windowEndDate >= earliestValidEnd &&
         a.windowEndDate <= endTolerance
     );
     if (fallback) {
@@ -250,17 +268,10 @@ export function buildMacrocycles(options: BuildMacrocyclesOptions): MacrocyclePe
   for (const roadmap of filteredRoadmaps) {
     const assessment = matchedAssessmentByRoadmapId.get(roadmap.id) ?? null;
     const isLatestUnassessed = roadmap.id === latestRoadmapId && !assessment;
-    const effectiveScheduledDate =
-      isLatestUnassessed && scheduledAssessment?.scheduledDate
-        ? scheduledAssessment.scheduledDate
-        : assessment
-          ? null
-          : roadmap.endDate;
 
     const anchorDate = addDaysIso(roadmap.startDate, -1);
-    const progressEndDate = effectiveScheduledDate ?? roadmap.endDate;
-    const totalDays = Math.max(1, diffDaysIso(progressEndDate, anchorDate));
-    const daysUntil = diffDaysIso(progressEndDate, todayIso);
+    const totalDays = Math.max(1, diffDaysIso(roadmap.endDate, anchorDate));
+    const daysUntil = diffDaysIso(roadmap.endDate, todayIso);
     const elapsedDays = assessment
       ? totalDays
       : Math.max(0, Math.min(totalDays, diffDaysIso(todayIso, anchorDate)));
@@ -337,7 +348,7 @@ export function buildMacrocycles(options: BuildMacrocyclesOptions): MacrocyclePe
     );
     const isCurrent =
       !assessment &&
-      ((todayIso >= roadmap.startDate && todayIso <= progressEndDate) ||
+      ((todayIso >= roadmap.startDate && todayIso <= roadmap.endDate) ||
         isLatestUnassessed);
     const isPast = Boolean(assessment) || (!isLatestUnassessed && roadmap.endDate < todayIso);
     const isFuture = !isCurrent && !isPast && roadmap.startDate > todayIso;
@@ -360,7 +371,6 @@ export function buildMacrocycles(options: BuildMacrocyclesOptions): MacrocyclePe
         elapsedDays,
         daysUntil,
         progressPct,
-        scheduledDate: effectiveScheduledDate,
       },
       stats,
       weeks,
@@ -394,7 +404,6 @@ export function buildMacrocycles(options: BuildMacrocyclesOptions): MacrocyclePe
         elapsedDays: totalDays,
         daysUntil: diffDaysIso(assessment.windowEndDate, todayIso),
         progressPct: 100,
-        scheduledDate: null,
       },
       stats: statsFromAssessment(assessment),
       weeks: [],

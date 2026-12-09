@@ -173,26 +173,6 @@ describe('deleteAllUserData', () => {
         },
       ],
     });
-    db.saveScheduledAssessment(
-      {
-        scheduledDate: '2026-12-20',
-        lookbackDays: 84,
-        reason: 'Post-race reassessment',
-        source: 'weekly_review',
-        updatedAt: '2026-11-29T19:00:00Z',
-      },
-      'strava_api'
-    );
-    db.saveScheduledAssessment(
-      {
-        scheduledDate: '2026-12-27',
-        lookbackDays: 84,
-        reason: 'Demo reassessment',
-        source: 'weekly_review',
-        updatedAt: '2026-11-29T19:00:00Z',
-      },
-      'demo'
-    );
     db.saveCoachMemory({
       id: 'mem-1',
       content: 'Prefers morning runs before 7am',
@@ -253,7 +233,6 @@ describe('deleteAllUserData', () => {
       chatMessages: 2,
       races: 1,
       schedulerLogs: 1,
-      scheduledAssessments: 2,
     });
 
     assert.equal(db.listSyncedRuns({ source: 'strava_api' }).length, 0);
@@ -264,8 +243,6 @@ describe('deleteAllUserData', () => {
     assert.equal(db.listWeeklyReports(100).length, 0);
     assert.equal(db.listAssessments(100).length, 0);
     assert.equal(db.listRoadmaps(100).length, 0);
-    assert.equal(db.getScheduledAssessment('strava_api'), null);
-    assert.equal(db.getScheduledAssessment('demo'), null);
     assert.equal(db.listCoachMemories().length, 0);
     assert.equal(db.listCoachChatSessions().length, 0);
     assert.equal(db.listCoachChatMessages(chatSession.id).length, 0);

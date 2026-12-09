@@ -10,11 +10,8 @@ import type {
   PlannedWorkout,
   RaceEvent,
   ScheduleConfig,
-  ScheduledAssessment,
-  StravaRun,
   WeeklyReportRecord,
 } from '../shared/types.js';
-import { computeCurrentAssessmentPeriod } from '../shared/assessmentPeriod.js';
 import {
   createAssessmentWorkspace,
   createChatWorkspace,
@@ -26,7 +23,6 @@ process.env.DATA_DIR = tempDataDir;
 
 const dbModule = await import('../server/db.js');
 const reviewEngineModule = await import('../server/services/reviewEngine.js');
-const coachChatModule = await import('../server/services/coachChat.js');
 
 after(() => {
   dbModule.closeDb();
@@ -95,20 +91,8 @@ function makeAssessment(overrides: Partial<AssessmentRecord> = {}): AssessmentRe
   };
 }
 
-function makeScheduled(overrides: Partial<ScheduledAssessment> = {}): ScheduledAssessment {
-  return {
-    scheduledDate: overrides.scheduledDate ?? '2027-02-28',
-    lookbackDays: overrides.lookbackDays ?? 84,
-    reason: overrides.reason ?? 'End of 12-week winter base block',
-    raceId: overrides.raceId,
-    raceName: overrides.raceName,
-    source: overrides.source ?? 'initial_assessment',
-    updatedAt: overrides.updatedAt ?? '2026-12-06T12:00:00Z',
-  };
-}
-
-describe('assessment workspaces and scheduling', () => {
-  it('supports initial assessment + partial 4-day first plan + scheduling the next assessment', () => {
+describe('assessment workspaces (end-of-macrocycle model, no separate assessment date)', () => {
+  it('supports initial assessment + partial 4-day first plan + macrocycle roadmap without next_assessment.json', () => {
     const partialDays = [
       { dayOfWeek: 'Thursday', date: '2026-12-03' },
       { dayOfWeek: 'Friday', date: '2026-12-04' },
@@ -130,22 +114,12 @@ describe('assessment workspaces and scheduling', () => {
 
     try {
       assert.equal(fs.existsSync(path.join(ws.dir, 'output', 'assessment.md')), true);
-      assert.equal(fs.existsSync(path.join(ws.dir, 'output', 'next_assessment.json')), true);
       assert.equal(fs.existsSync(path.join(ws.dir, 'output', 'roadmap.json')), true);
+      assert.equal(fs.existsSync(path.join(ws.dir, 'output', 'next_assessment.json')), false);
       assert.equal(fs.existsSync(path.join(ws.dir, 'output', 'review.md')), false);
 
       const assessmentMd = '# Initial 12-Week Assessment\n\nSteady base across 12 weeks.';
       fs.writeFileSync(path.join(ws.dir, 'output', 'assessment.md'), assessmentMd, 'utf8');
-      fs.writeFileSync(
-        path.join(ws.dir, 'output', 'next_assessment.json'),
-        JSON.stringify({
-          scheduledDate: '2027-02-21',
-          lookbackWeeks: 12,
-          reason: 'Post-race debrief after Spring Half',
-          raceId: 'race-spring',
-        }),
-        'utf8'
-      );
       fs.writeFileSync(
         path.join(ws.dir, 'output', 'roadmap.json'),
         JSON.stringify({
@@ -220,19 +194,17 @@ describe('assessment workspaces and scheduling', () => {
       assert.equal(result.assessmentMarkdown, assessmentMd);
       assert.equal(result.roadmapDraft?.title, 'Spring Half Marathon Build');
       assert.equal(result.roadmapDraft?.goalRaceName, 'Spring Half');
+      assert.equal(result.roadmapDraft?.endDate, '2027-02-21');
       assert.equal(result.roadmapDraft?.phases.length, 2);
       assert.equal(result.analysis.reviewMarkdown, '');
       assert.equal(result.analysis.plan.length, 4);
       assert.equal(result.analysis.nextWeekTargetMinutes, 195);
-      assert.equal(result.nextAssessment?.scheduledDate, '2027-02-21');
-      assert.equal(result.nextAssessment?.lookbackDays, 84);
-      assert.equal(result.nextAssessment?.raceId, 'race-spring');
     } finally {
       ws.cleanup();
     }
   });
 
-  it('pre-populates next_assessment.json in weekly review workspace and detects coach schedule updates', () => {
+  it('omits next_assessment.json in ordinary weekly review workspaces', () => {
     const days = [
       { dayOfWeek: 'Monday', date: '2026-12-07' },
       { dayOfWeek: 'Tuesday', date: '2026-12-08' },
@@ -242,11 +214,6 @@ describe('assessment workspaces and scheduling', () => {
       { dayOfWeek: 'Saturday', date: '2026-12-12' },
       { dayOfWeek: 'Sunday', date: '2026-12-13' },
     ];
-    const existingScheduled = makeScheduled({
-      scheduledDate: '2027-02-28',
-      lookbackDays: 84,
-      reason: 'Original winter block review',
-    });
 
     const ws = createWeeklyReviewWorkspace({
       todayIso: '2026-12-06',
@@ -254,7 +221,6 @@ describe('assessment workspaces and scheduling', () => {
       isInitialReview: false,
       hasPlannedPreviousWeek: false,
       previousPlanWorkouts: [],
-      scheduledAssessment: existingScheduled,
       athlete: makeAthlete(),
       runs: [],
       previousReports: [],
@@ -265,7 +231,7 @@ describe('assessment workspaces and scheduling', () => {
 
     try {
       assert.equal(fs.existsSync(path.join(ws.dir, 'output', 'review.md')), false);
-      assert.equal(fs.existsSync(path.join(ws.dir, 'output', 'next_assessment.json')), true);
+      assert.equal(fs.existsSync(path.join(ws.dir, 'output', 'next_assessment.json')), false);
 
       const schedule = days.map((d) => ({
         date: d.date,
@@ -292,22 +258,6 @@ describe('assessment workspaces and scheduling', () => {
         );
       }
 
-      // Unchanged next_assessment.json -> no update reported
-      const unchanged = ws.readResult();
-      assert.equal(unchanged.scheduledAssessmentUpdate, undefined);
-
-      // Coach changes scheduled assessment during weekly review
-      fs.writeFileSync(
-        path.join(ws.dir, 'output', 'next_assessment.json'),
-        JSON.stringify({
-          scheduledDate: '2026-12-06',
-          lookbackWeeks: 12,
-          reason: 'Completed Chicago Marathon — evaluate full build',
-          raceId: 'race-1',
-        }),
-        'utf8'
-      );
-
       const out = execFileSync(process.execPath, [path.join(ws.dir, 'tools', 'validate.mjs')], {
         encoding: 'utf8',
       });
@@ -315,15 +265,13 @@ describe('assessment workspaces and scheduling', () => {
 
       const result = ws.readResult();
       assert.equal(result.analysis.reviewMarkdown, '');
-      assert.equal(result.scheduledAssessmentUpdate?.scheduledDate, '2026-12-06');
-      assert.equal(result.scheduledAssessmentUpdate?.lookbackDays, 84);
-      assert.equal(result.scheduledAssessmentUpdate?.raceId, 'race-1');
+      assert.equal(result.analysis.plan.length, 7);
     } finally {
       ws.cleanup();
     }
   });
 
-  it('validates and reads scheduled assessment workspace markdown and next_assessment.json', () => {
+  it('validates and reads end-of-cycle assessment workspace markdown and next roadmap', () => {
     const ws = createAssessmentWorkspace({
       todayIso: '2026-12-06',
       windowStartDate: '2026-09-14',
@@ -339,18 +287,48 @@ describe('assessment workspaces and scheduling', () => {
     });
 
     try {
+      assert.equal(fs.existsSync(path.join(ws.dir, 'output', 'next_assessment.json')), false);
+
       const md = '# 12-Week Block Review\n\n## Aerobic Trend\n- HR dropped 5 bpm at easy pace.';
       fs.writeFileSync(path.join(ws.dir, 'output', 'assessment.md'), md, 'utf8');
+
+      // Roadmap ending on or before todayIso should fail validation
       fs.writeFileSync(
-        path.join(ws.dir, 'output', 'next_assessment.json'),
+        path.join(ws.dir, 'output', 'roadmap.json'),
         JSON.stringify({
-          scheduledDate: '2027-02-28',
-          lookbackWeeks: 12,
-          reason: 'End of winter base cycle',
-          raceId: null,
+          title: 'Invalid Past Roadmap',
+          summary: 'Ends too early.',
+          startDate: '2026-12-01',
+          endDate: '2026-12-06',
+          goalRaceId: null,
+          phases: [
+            {
+              id: 'phase-1',
+              name: 'Base',
+              phaseType: 'base',
+              startDate: '2026-12-01',
+              endDate: '2026-12-06',
+              weeksCount: 1,
+              targetWeeklyMinutesMin: 200,
+              targetWeeklyMinutesMax: 240,
+              focus: 'Easy volume.',
+              keyWorkouts: ['Easy runs'],
+              details: 'Keep easy.',
+            },
+          ],
         }),
         'utf8'
       );
+      assert.throws(
+        () =>
+          execFileSync(process.execPath, [path.join(ws.dir, 'tools', 'validate.mjs')], {
+            encoding: 'utf8',
+            stdio: 'pipe',
+          }),
+        /strictly after 2026-12-06/i
+      );
+
+      // Valid future macrocycle roadmap passes validation
       fs.writeFileSync(
         path.join(ws.dir, 'output', 'roadmap.json'),
         JSON.stringify({
@@ -384,68 +362,35 @@ describe('assessment workspaces and scheduling', () => {
       const res = ws.readResult();
       assert.equal(res.markdown, md);
       assert.equal(res.roadmapDraft?.title, 'Winter Base Macrocycle');
-      assert.equal(res.nextAssessment?.scheduledDate, '2027-02-28');
-      assert.equal(res.nextAssessment?.lookbackDays, 84);
+      assert.equal(res.roadmapDraft?.endDate, '2027-02-28');
     } finally {
       ws.cleanup();
     }
   });
 
-  it('parses scheduled_assessment.json changes in Coach Chat workspace', () => {
-    const currentScheduled = makeScheduled({
-      scheduledDate: '2027-02-28',
-      lookbackDays: 84,
-      reason: 'Original block review',
-    });
+  it('exposes roadmap.json without any scheduled_assessment.json in Coach Chat workspace', () => {
     const ws = createChatWorkspace({
       todayIso: '2026-12-06',
       athlete: makeAthlete(),
       activeReport: null,
       allReports: [],
       assessments: [makeAssessment()],
-      scheduledAssessment: currentScheduled,
       liveRuns: [],
       races: [makeRace({ id: 'race-half', name: 'Spring Half', date: '2027-01-31', distance: 'Half Marathon' })],
       memories: [],
     });
 
     try {
-      assert.equal(fs.existsSync(path.join(ws.dir, 'scheduled_assessment.json')), true);
+      assert.equal(fs.existsSync(path.join(ws.dir, 'roadmap.json')), true);
+      assert.equal(fs.existsSync(path.join(ws.dir, 'scheduled_assessment.json')), false);
       assert.equal(fs.existsSync(path.join(ws.dir, 'trigger_assessment.json')), false);
-
-      // Unchanged -> no proposal
-      assert.equal(ws.readChanges().scheduledAssessment, undefined);
-
-      // Coach updates scheduled_assessment.json
-      fs.writeFileSync(
-        path.join(ws.dir, 'scheduled_assessment.json'),
-        JSON.stringify({
-          scheduledDate: '2027-01-31',
-          lookbackWeeks: 8,
-          reason: 'Review build after Spring Half',
-          raceId: 'race-half',
-        }),
-        'utf8'
-      );
-      const out = execFileSync(process.execPath, [path.join(ws.dir, 'tools', 'validate.mjs')], {
-        encoding: 'utf8',
-      });
-      assert.ok(out.includes('VALIDATION OK'));
-
-      const changes = ws.readChanges();
-      assert.equal(changes.scheduledAssessment?.scheduledDate, '2027-01-31');
-      assert.equal(changes.scheduledAssessment?.previousScheduledDate, '2027-02-28');
-      assert.equal(changes.scheduledAssessment?.lookbackDays, 56);
-      assert.equal(changes.scheduledAssessment?.raceId, 'race-half');
-      assert.equal(changes.scheduledAssessment?.raceName, 'Spring Half');
-      assert.equal(changes.scheduledAssessment?.reason, 'Review build after Spring Half');
     } finally {
       ws.cleanup();
     }
   });
 });
 
-describe('default next assessment computation', () => {
+describe('default macrocycle end date computation', () => {
   it('identifies major races vs tune-up races accurately', () => {
     const athlete = makeAthlete();
     assert.equal(reviewEngineModule.isMajorRace(makeRace({ distance: 'Marathon' }), athlete), true);
@@ -476,38 +421,34 @@ describe('default next assessment computation', () => {
     );
   });
 
-  it('schedules after an upcoming major race aligned to the review day, or defaults to lookbackDays out', () => {
+  it('ends after an upcoming major race aligned to the review day, or defaults to lookbackDays out', () => {
     const athlete = makeAthlete();
     const schedule = makeSchedule({ dayOfWeek: 0, assessmentLookbackDays: 84 });
 
     // Saturday marathon -> aligns to Sunday the next day
     const saturdayRace = makeRace({ id: 'race-sat', name: 'Spring Marathon', date: '2027-02-13', distance: 'Marathon' });
-    const raceScheduled = reviewEngineModule.computeDefaultNextAssessment({
+    const raceEndDate = reviewEngineModule.computeDefaultRoadmapEndDate({
       todayIso: '2026-12-06',
+      startDate: '2026-12-07',
       races: [saturdayRace],
       athlete,
       schedule,
-      source: 'initial_assessment',
     });
-    assert.equal(raceScheduled.scheduledDate, '2027-02-14'); // Sunday
-    assert.equal(raceScheduled.raceId, 'race-sat');
-    assert.equal(raceScheduled.raceName, 'Spring Marathon');
+    assert.equal(raceEndDate, '2027-02-14'); // Sunday
 
     // No major race -> 12 weeks from Sunday 2026-12-06 -> Sunday 2027-02-28
-    const defaultScheduled = reviewEngineModule.computeDefaultNextAssessment({
+    const defaultEndDate = reviewEngineModule.computeDefaultRoadmapEndDate({
       todayIso: '2026-12-06',
+      startDate: '2026-12-07',
       races: [],
       athlete,
       schedule,
-      source: 'initial_assessment',
     });
-    assert.equal(defaultScheduled.scheduledDate, '2027-02-28');
-    assert.equal(defaultScheduled.lookbackDays, 84);
-    assert.equal(defaultScheduled.raceId, undefined);
+    assert.equal(defaultEndDate, '2027-02-28');
   });
 });
 
-describe('assessments and scheduled assessment SQLite persistence', () => {
+describe('assessments SQLite persistence', () => {
   it('saves, lists, fetches, and deletes assessments while clearing weekly_reports links', () => {
     const assess = makeAssessment({ id: 'assess-db-1' });
     dbModule.saveAssessment(assess);
@@ -548,198 +489,5 @@ describe('assessments and scheduled assessment SQLite persistence', () => {
     assert.equal(dbModule.deleteAssessment('assess-db-1'), true);
     assert.equal(dbModule.getAssessmentById('assess-db-1'), null);
     assert.equal(dbModule.getWeeklyReportById('rep-linked-1')?.assessmentId, undefined);
-  });
-
-  it('persists scheduled assessment per data source and applies coach chat reschedule proposals', async () => {
-    dbModule.saveDataSource('demo');
-    dbModule.saveScheduledAssessment(
-      makeScheduled({ scheduledDate: '2027-02-28', reason: 'Demo block check-in' }),
-      'demo'
-    );
-    dbModule.saveScheduledAssessment(
-      makeScheduled({ scheduledDate: '2027-03-14', reason: 'Strava block check-in' }),
-      'strava_api'
-    );
-
-    assert.equal(dbModule.getScheduledAssessment('demo')?.scheduledDate, '2027-02-28');
-    assert.equal(dbModule.getScheduledAssessment('strava_api')?.scheduledDate, '2027-03-14');
-
-    // Stage a chat proposal to reschedule demo's assessment and apply it
-    const session = dbModule.createCoachChatSession('Reschedule Assessment');
-    const msg = dbModule.appendCoachChatMessage({
-      id: 'chat-resched-1',
-      sessionId: session.id,
-      role: 'assistant',
-      content: 'I staged moving your next assessment to 2027-01-17.',
-      createdAt: '2026-12-06T12:00:00Z',
-      actions: {
-        proposal: {
-          status: 'pending',
-          scheduledAssessment: {
-            scheduledDate: '2027-01-17',
-            lookbackDays: 56,
-            reason: 'Mid-block check-in before half marathon',
-            previousScheduledDate: '2027-02-28',
-            previousLookbackDays: 84,
-            previousReason: 'Demo block check-in',
-            changeSummary: 'Date 2027-02-28 → 2027-01-17 · window 12w → 8w',
-          },
-        },
-      },
-    });
-
-    const applied = await coachChatModule.applyCoachChatProposal(msg.id);
-    assert.equal(applied.scheduledAssessment?.scheduledDate, '2027-01-17');
-    assert.equal(applied.scheduledAssessment?.lookbackDays, 56);
-    assert.equal(applied.scheduledAssessment?.source, 'coach_chat');
-    assert.equal(dbModule.getScheduledAssessment('demo')?.scheduledDate, '2027-01-17');
-    // Strava schedule untouched
-    assert.equal(dbModule.getScheduledAssessment('strava_api')?.scheduledDate, '2027-03-14');
-  });
-});
-
-describe('computeCurrentAssessmentPeriod', () => {
-  function makeRun(overrides: Partial<StravaRun> & { id: string; startDate: string }): StravaRun {
-    return {
-      name: 'Easy Run',
-      sportType: 'Run',
-      distanceMeters: 8000,
-      movingTimeSeconds: 2400,
-      elapsedTimeSeconds: 2450,
-      totalElevationGainMeters: 80,
-      averageSpeedMps: 8000 / 2400,
-      averageHeartrate: 145,
-      source: 'strava_api',
-      ...overrides,
-    };
-  }
-
-  it('computes elapsed days, remaining days, and run stats since the latest assessment', () => {
-    const latest = makeAssessment({
-      windowStartDate: '2026-09-14',
-      windowEndDate: '2026-12-06',
-      lookbackDays: 84,
-    });
-    const scheduled = makeScheduled({
-      scheduledDate: '2027-02-28',
-      lookbackDays: 84,
-    });
-    const runs: StravaRun[] = [
-      // Prior period — excluded
-      makeRun({ id: 'r-old', startDate: '2026-12-06T14:00:00Z', startDateLocal: '2026-12-06T08:00:00' }),
-      // Current period — included
-      makeRun({
-        id: 'r-1',
-        startDate: '2026-12-07T14:00:00Z',
-        startDateLocal: '2026-12-07T08:00:00',
-        distanceMeters: 10000,
-        movingTimeSeconds: 3000,
-        totalElevationGainMeters: 100,
-        averageHeartrate: 140,
-      }),
-      makeRun({
-        id: 'r-2',
-        startDate: '2027-01-17T14:00:00Z',
-        startDateLocal: '2027-01-17T08:00:00',
-        distanceMeters: 14000,
-        movingTimeSeconds: 4200,
-        totalElevationGainMeters: 150,
-        averageHeartrate: 150,
-      }),
-      // Wrong dataSource — excluded
-      makeRun({
-        id: 'r-demo',
-        startDate: '2026-12-10T14:00:00Z',
-        startDateLocal: '2026-12-10T08:00:00',
-        source: 'demo',
-      }),
-      // Future date beyond todayIso — excluded
-      makeRun({
-        id: 'r-future',
-        startDate: '2027-01-18T14:00:00Z',
-        startDateLocal: '2027-01-18T08:00:00',
-      }),
-    ];
-
-    const period = computeCurrentAssessmentPeriod({
-      scheduledAssessment: scheduled,
-      latestAssessment: latest,
-      runs,
-      todayIso: '2027-01-17',
-      timezone: 'America/Chicago',
-      dataSource: 'strava_api',
-    });
-
-    assert.equal(period.periodStartDate, '2026-12-07');
-    assert.equal(period.scheduledDate, '2027-02-28');
-    assert.equal(period.totalDays, 84);
-    assert.equal(period.elapsedDays, 42);
-    assert.equal(period.daysUntil, 42);
-    assert.equal(period.progressPct, 50);
-    assert.equal(period.stats.runsCount, 2);
-    assert.equal(period.stats.totalDistanceKm, 24);
-    assert.equal(period.stats.totalMovingSeconds, 7200);
-    assert.equal(period.stats.totalElevationMeters, 250);
-    assert.equal(period.stats.avgHeartrate, 145);
-    assert.ok(Math.abs(period.stats.avgSpeedMps - 24000 / 7200) < 0.001);
-  });
-
-  it('starts at 0% on the day the latest assessment completed and clamps to 100% when overdue', () => {
-    const latest = makeAssessment({ windowEndDate: '2026-12-06' });
-    const scheduled = makeScheduled({ scheduledDate: '2027-01-17', lookbackDays: 84 });
-
-    const dayZero = computeCurrentAssessmentPeriod({
-      scheduledAssessment: scheduled,
-      latestAssessment: latest,
-      runs: [
-        makeRun({
-          id: 'r-today',
-          startDate: '2026-12-06T14:00:00Z',
-          startDateLocal: '2026-12-06T08:00:00',
-        }),
-      ],
-      todayIso: '2026-12-06',
-      dataSource: 'strava_api',
-    });
-    assert.equal(dayZero.totalDays, 42);
-    assert.equal(dayZero.elapsedDays, 0);
-    assert.equal(dayZero.daysUntil, 42);
-    assert.equal(dayZero.progressPct, 0);
-    assert.equal(dayZero.stats.runsCount, 0);
-
-    const overdue = computeCurrentAssessmentPeriod({
-      scheduledAssessment: scheduled,
-      latestAssessment: latest,
-      runs: [
-        makeRun({
-          id: 'r-late',
-          startDate: '2027-01-19T14:00:00Z',
-          startDateLocal: '2027-01-19T08:00:00',
-        }),
-      ],
-      todayIso: '2027-01-19',
-      dataSource: 'strava_api',
-    });
-    assert.equal(overdue.elapsedDays, 42);
-    assert.equal(overdue.daysUntil, -2);
-    assert.equal(overdue.progressPct, 100);
-    assert.equal(overdue.stats.runsCount, 1);
-  });
-
-  it('falls back to scheduled lookbackDays when no prior assessment exists', () => {
-    const scheduled = makeScheduled({ scheduledDate: '2027-02-28', lookbackDays: 56 });
-    const period = computeCurrentAssessmentPeriod({
-      scheduledAssessment: scheduled,
-      latestAssessment: null,
-      runs: [],
-      todayIso: '2027-01-31',
-      dataSource: 'strava_api',
-    });
-
-    assert.equal(period.periodStartDate, '2027-01-04');
-    assert.equal(period.totalDays, 56);
-    assert.equal(period.elapsedDays, 28);
-    assert.equal(period.daysUntil, 28);
-    assert.equal(period.progressPct, 50);
   });
 });

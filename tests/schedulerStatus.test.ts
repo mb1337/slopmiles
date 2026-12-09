@@ -7,7 +7,7 @@ import type { StravaRun } from '../shared/types.js';
 
 const tempDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'slopmiles-scheduler-status-test-'));
 const mockAgyPath = path.join(tempDataDir, 'mock-agy.mjs');
-const mockNextAssessmentDatePath = path.join(tempDataDir, 'mock-next-date.txt');
+const mockRoadmapEndDatePath = path.join(tempDataDir, 'mock-roadmap-end.txt');
 
 fs.writeFileSync(
   mockAgyPath,
@@ -16,42 +16,24 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 const outputDir = path.join(process.cwd(), 'output');
-const nextDateFile = ${JSON.stringify(mockNextAssessmentDatePath)};
-const configuredNextDate = fs.existsSync(nextDateFile)
-  ? fs.readFileSync(nextDateFile, 'utf8').trim()
+const endDateFile = ${JSON.stringify(mockRoadmapEndDatePath)};
+const configuredEndDate = fs.existsSync(endDateFile)
+  ? fs.readFileSync(endDateFile, 'utf8').trim()
   : '';
 
 const assessmentPath = path.join(outputDir, 'assessment.md');
-const isAssessmentWorkspace = fs.existsSync(assessmentPath);
-if (isAssessmentWorkspace) {
+if (fs.existsSync(assessmentPath)) {
   fs.writeFileSync(assessmentPath, '# Mock Assessment\\n\\nSolid base progression.', 'utf8');
 }
 const reviewPath = path.join(outputDir, 'review.md');
 if (fs.existsSync(reviewPath)) {
   fs.writeFileSync(reviewPath, '## Weekly Review\\n\\nConsistent mileage.', 'utf8');
 }
-const nextAssessPath = path.join(outputDir, 'next_assessment.json');
-if (fs.existsSync(nextAssessPath) && configuredNextDate) {
-  fs.writeFileSync(
-    nextAssessPath,
-    JSON.stringify(
-      {
-        scheduledDate: configuredNextDate,
-        lookbackWeeks: 12,
-        reason: 'Coach scheduled check-in',
-        raceId: null,
-      },
-      null,
-      2
-    ),
-    'utf8'
-  );
-}
 const roadmapPath = path.join(outputDir, 'roadmap.json');
 if (fs.existsSync(roadmapPath)) {
   const existingRm = JSON.parse(fs.readFileSync(roadmapPath, 'utf8'));
   const startDate = existingRm.startDate || '2026-12-07';
-  const endDate = configuredNextDate || existingRm.endDate || '2027-02-28';
+  const endDate = configuredEndDate || existingRm.endDate || '2027-02-28';
   fs.writeFileSync(
     roadmapPath,
     JSON.stringify(
@@ -68,7 +50,7 @@ if (fs.existsSync(roadmapPath)) {
             phaseType: 'base',
             startDate,
             endDate,
-            weeksCount: 8,
+            weeksCount: 3,
             targetWeeklyMinutesMin: 220,
             targetWeeklyMinutesMax: 260,
             focus: 'Consistent easy volume.',
@@ -142,10 +124,10 @@ function makeRun(id: string, dateIso: string): StravaRun {
   };
 }
 
-describe('scheduler active job status and scheduled assessments lifecycle', () => {
-  it('runs initial assessment, schedules next assessment, allows weekly review reschedule, and runs scheduled assessment when due', async () => {
-    // 1. Initial assessment on 2026-12-06 -> coach schedules next assessment for 2026-12-27
-    fs.writeFileSync(mockNextAssessmentDatePath, '2026-12-27', 'utf8');
+describe('scheduler active job status and end-of-macrocycle assessment lifecycle', () => {
+  it('runs initial assessment + roadmap, never runs mid-cycle assessments, and runs end-of-cycle assessment when the macrocycle ends', async () => {
+    // 1. Initial assessment on 2026-12-06 -> coach designs first macrocycle ending 2026-12-27
+    fs.writeFileSync(mockRoadmapEndDatePath, '2026-12-27', 'utf8');
 
     let resolveFirst!: (runs: StravaRun[]) => void;
     const firstRuns = new Promise<StravaRun[]>((resolve) => {
@@ -182,17 +164,14 @@ describe('scheduler active job status and scheduled assessments lifecycle', () =
     assert.equal(afterFirst.lastCompletedJob?.status, 'success');
     assert.equal(afterFirst.lastCompletedJob?.reportId, firstResult.report.id);
     assert.equal(afterFirst.lastCompletedJob?.assessmentId, firstResult.assessment?.id);
-    assert.equal(firstResult.scheduledAssessment?.scheduledDate, '2026-12-27');
-    assert.equal(dbModule.getScheduledAssessment('demo')?.scheduledDate, '2026-12-27');
     // Initial assessment has no roadmapId of its own, and creates the first upcoming roadmap
     assert.equal(firstResult.assessment?.triggerType, 'initial');
     assert.equal(firstResult.assessment?.roadmapId, undefined);
     assert.ok(firstResult.roadmap);
     assert.equal(firstResult.roadmap.sourceAssessmentId, firstResult.assessment?.id);
+    assert.equal(firstResult.roadmap.endDate, '2026-12-27');
 
-    // 2. Weekly review on 2026-12-13 -> coach reschedules next assessment earlier to 2026-12-20
-    fs.writeFileSync(mockNextAssessmentDatePath, '2026-12-20', 'utf8');
-
+    // 2. Weekly review on 2026-12-13 (mid-cycle) -> NO assessment runs
     let resolveSecond!: (runs: StravaRun[]) => void;
     const secondRuns = new Promise<StravaRun[]>((resolve) => {
       resolveSecond = resolve;
@@ -212,38 +191,40 @@ describe('scheduler active job status and scheduled assessments lifecycle', () =
     const secondResult = await secondPromise;
 
     assert.equal(secondResult.assessment, undefined);
-    assert.equal(secondResult.scheduledAssessment?.scheduledDate, '2026-12-20');
-    assert.equal(secondResult.scheduledAssessment?.source, 'weekly_review');
-    assert.equal(dbModule.getScheduledAssessment('demo')?.scheduledDate, '2026-12-20');
+    assert.equal(secondResult.roadmap, undefined);
+    assert.equal(dbModule.getActiveRoadmap('demo')?.id, firstResult.roadmap.id);
 
-    // 3. Weekly review on 2026-12-20 -> scheduled assessment is DUE, runs automatically, and schedules the following one (2027-03-14)
-    fs.writeFileSync(mockNextAssessmentDatePath, '2027-03-14', 'utf8');
-    // Don't let weekly review overwrite 2026-12-20 before due check: wait — in our mock,
-    // writing 2027-03-14 on weekly review would reschedule it away! Instead, clear the override
-    // so weekly review leaves 2026-12-20 unchanged, triggers the assessment, and the assessment
-    // falls back to computing a strictly future next scheduled date.
-    fs.writeFileSync(mockNextAssessmentDatePath, '', 'utf8');
-
+    // 3. Weekly review on 2026-12-20 (still before 2026-12-27) -> still NO assessment
     const thirdResult = await schedulerModule.runManualOrWebhookReview('manual', {
       allowDemoFallback: true,
       now: new Date('2026-12-20T12:00:00Z'),
       fetchRunsOverride: async () => [makeRun('run-wk-3', '2026-12-18')],
     });
+    assert.equal(thirdResult.assessment, undefined);
+    assert.equal(thirdResult.roadmap, undefined);
 
-    assert.ok(thirdResult.assessment);
-    assert.equal(thirdResult.report.assessmentId, thirdResult.assessment.id);
-    // Scheduled assessment evaluates the first roadmap and produces the next roadmap
-    assert.equal(thirdResult.assessment.roadmapId, firstResult.roadmap?.id);
-    assert.ok(thirdResult.roadmap);
-    assert.equal(thirdResult.roadmap.sourceAssessmentId, thirdResult.assessment.id);
-    assert.notEqual(thirdResult.roadmap.id, firstResult.roadmap?.id);
-    assert.ok(thirdResult.scheduledAssessment);
-    assert.ok(thirdResult.scheduledAssessment.scheduledDate > '2026-12-20');
-    assert.equal(thirdResult.scheduledAssessment.source, 'assessment');
-    assert.equal(
-      dbModule.getScheduledAssessment('demo')?.scheduledDate,
-      thirdResult.scheduledAssessment.scheduledDate
-    );
+    // 4. Weekly review on 2026-12-27 (end of macrocycle!) -> assessment runs automatically and creates next roadmap
+    fs.writeFileSync(mockRoadmapEndDatePath, '2027-03-21', 'utf8');
+
+    const fourthResult = await schedulerModule.runManualOrWebhookReview('manual', {
+      allowDemoFallback: true,
+      now: new Date('2026-12-27T12:00:00Z'),
+      fetchRunsOverride: async () => [makeRun('run-wk-4', '2026-12-25')],
+    });
+
+    assert.ok(fourthResult.assessment);
+    assert.equal(fourthResult.assessment.triggerType, 'end_of_cycle');
+    assert.equal(fourthResult.assessment.windowStartDate, firstResult.roadmap.startDate);
+    assert.equal(fourthResult.assessment.windowEndDate, '2026-12-27');
+    assert.equal(fourthResult.report.assessmentId, fourthResult.assessment.id);
+    // End-of-cycle assessment evaluates the first roadmap and produces the next roadmap
+    assert.equal(fourthResult.assessment.roadmapId, firstResult.roadmap.id);
+    assert.ok(fourthResult.roadmap);
+    assert.equal(fourthResult.roadmap.sourceAssessmentId, fourthResult.assessment.id);
+    assert.notEqual(fourthResult.roadmap.id, firstResult.roadmap.id);
+    assert.equal(fourthResult.roadmap.startDate, '2026-12-28');
+    assert.equal(fourthResult.roadmap.endDate, '2027-03-21');
+    assert.equal(dbModule.getActiveRoadmap('demo')?.id, fourthResult.roadmap.id);
   });
 
   it('clears activeJob and records error details when a weekly review fails', async () => {

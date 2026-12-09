@@ -29,7 +29,6 @@ import type {
   RunCorrectionOriginal,
   RunNote,
   ScheduleConfig,
-  ScheduledAssessment,
   SchedulerLogEntry,
   StravaRun,
   ThemeColorId,
@@ -1370,7 +1369,7 @@ export function getActiveRoadmap(dataSource?: DataSourceMode): MacrocycleRoadmap
       .map((a) => a.roadmapId)
       .filter((id): id is string => Boolean(id))
   );
-  return roadmaps.find((r) => !assessedIds.has(r.id)) ?? roadmaps[0] ?? null;
+  return roadmaps.find((r) => !assessedIds.has(r.id)) ?? null;
 }
 
 export function deleteRoadmap(id: string): boolean {
@@ -1379,65 +1378,6 @@ export function deleteRoadmap(id: string): boolean {
     const res = db.prepare('DELETE FROM roadmaps WHERE id = ?').run(id);
     return res.changes > 0;
   });
-}
-
-function getScheduledAssessmentKey(dataSource: DataSourceMode): string {
-  return `scheduled_assessment:${dataSource}`;
-}
-
-export function getScheduledAssessment(dataSource?: DataSourceMode): ScheduledAssessment | null {
-  const source = dataSource ?? getDataSource();
-  const stored = getKv<ScheduledAssessment>(getScheduledAssessmentKey(source));
-  if (
-    !stored ||
-    typeof stored.scheduledDate !== 'string' ||
-    !/^\d{4}-\d{2}-\d{2}$/.test(stored.scheduledDate)
-  ) {
-    return null;
-  }
-  return {
-    ...stored,
-    lookbackDays: normalizePositiveInt(
-      stored.lookbackDays,
-      getScheduleConfig().assessmentLookbackDays ?? 84,
-      14,
-      365
-    ),
-    reason: typeof stored.reason === 'string' ? stored.reason.trim() : '',
-    raceId: typeof stored.raceId === 'string' && stored.raceId.trim() ? stored.raceId.trim() : undefined,
-    raceName:
-      typeof stored.raceName === 'string' && stored.raceName.trim()
-        ? stored.raceName.trim()
-        : undefined,
-  };
-}
-
-export function saveScheduledAssessment(
-  scheduled: ScheduledAssessment | null,
-  dataSource?: DataSourceMode
-): ScheduledAssessment | null {
-  const source = dataSource ?? getDataSource();
-  const key = getScheduledAssessmentKey(source);
-  if (!scheduled) {
-    db.prepare('DELETE FROM kv_store WHERE key = ?').run(key);
-    return null;
-  }
-  const normalized: ScheduledAssessment = {
-    scheduledDate: scheduled.scheduledDate,
-    lookbackDays: normalizePositiveInt(
-      scheduled.lookbackDays,
-      getScheduleConfig().assessmentLookbackDays ?? 84,
-      14,
-      365
-    ),
-    reason: scheduled.reason.trim() || 'Scheduled multi-week assessment',
-    ...(scheduled.raceId?.trim() ? { raceId: scheduled.raceId.trim() } : {}),
-    ...(scheduled.raceName?.trim() ? { raceName: scheduled.raceName.trim() } : {}),
-    source: scheduled.source,
-    updatedAt: scheduled.updatedAt || new Date().toISOString(),
-  };
-  setKv(key, normalized);
-  return normalized;
 }
 
 function migrateInitialBaselineReportsToAssessments(): void {
@@ -2239,7 +2179,7 @@ export function revokeAllAuthSessions(): number {
 
 /**
  * Permanently deletes all user training data (synced runs & corrections, weekly plans & reviews,
- * assessments & scheduled assessments, coach notes/memories, chat sessions & messages, races,
+ * roadmaps & assessments, coach notes/memories, chat sessions & messages, races,
  * live runs cache, and scheduler run logs) while preserving connections, settings, and auth sessions.
  */
 export function deleteAllUserData(): DeletedDataCounts {
@@ -2260,10 +2200,8 @@ export function deleteAllUserData(): DeletedDataCounts {
       'live_runs_cache',
       'coach_context_updated_at'
     );
-    const scheduledAssessments =
-      Number(
-        db.prepare("DELETE FROM kv_store WHERE key LIKE 'scheduled_assessment:%'").run().changes
-      ) || 0;
+    // Clean up any legacy scheduled_assessment:* keys from older versions
+    db.prepare("DELETE FROM kv_store WHERE key LIKE 'scheduled_assessment:%'").run();
 
     return {
       syncedRuns,
@@ -2277,7 +2215,6 @@ export function deleteAllUserData(): DeletedDataCounts {
       chatMessages,
       races,
       schedulerLogs,
-      scheduledAssessments,
     };
   });
 }

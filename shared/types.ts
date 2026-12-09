@@ -148,22 +148,6 @@ export type AssessmentTriggerType =
   | 'post_race'
   | 'end_of_cycle';
 
-export type ScheduledAssessmentSource =
-  | 'initial_assessment'
-  | 'assessment'
-  | 'weekly_review'
-  | 'coach_chat';
-
-export interface ScheduledAssessment {
-  scheduledDate: string; // YYYY-MM-DD (runs on weekly review on/after this date)
-  lookbackDays: number;
-  reason: string;
-  raceId?: string;
-  raceName?: string;
-  source: ScheduledAssessmentSource;
-  updatedAt: string; // ISO timestamp
-}
-
 export interface AssessmentRecord {
   id: string;
   createdAt: string;
@@ -517,18 +501,6 @@ export interface ProposedReviewAmendment {
   summary?: string;
 }
 
-export interface ProposedScheduledAssessmentChange {
-  scheduledDate: string; // YYYY-MM-DD
-  lookbackDays: number;
-  reason: string;
-  raceId?: string;
-  raceName?: string;
-  previousScheduledDate?: string;
-  previousLookbackDays?: number;
-  previousReason?: string;
-  changeSummary: string;
-}
-
 export interface ProposedRoadmapDraft {
   title: string;
   summary: string;
@@ -564,7 +536,6 @@ export interface CoachChatProposal {
   runCorrections?: ProposedRunCorrection[];
   runCorrectionsRemoved?: ProposedRunCorrectionRemoval[];
   reviewAmendment?: ProposedReviewAmendment;
-  scheduledAssessment?: ProposedScheduledAssessmentChange;
   roadmap?: ProposedRoadmapChange;
 }
 
@@ -598,7 +569,6 @@ export interface CoachChatActions {
   runCorrectionsApplied?: ProposedRunCorrection[];
   runCorrectionsRemoved?: ProposedRunCorrectionRemoval[];
   reviewAmended?: ProposedReviewAmendment;
-  scheduledAssessmentUpdated?: ProposedScheduledAssessmentChange;
   roadmapUpdated?: {
     id: string;
     title: string;
@@ -643,7 +613,6 @@ export interface DeletedDataCounts {
   chatMessages: number;
   races: number;
   schedulerLogs: number;
-  scheduledAssessments: number;
 }
 
 export interface DeleteAllDataResponse {

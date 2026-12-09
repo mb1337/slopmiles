@@ -32,10 +32,8 @@ import type {
   MacrocycleRoadmap,
   RaceEvent,
   RoadmapPhase,
-  ScheduledAssessment,
   StravaRun,
 } from '../../shared/types';
-import { computeCurrentAssessmentPeriod } from '../../shared/assessmentPeriod';
 import {
   buildMacrocycles,
   formatRoadmapAsMarkdown,
@@ -62,7 +60,6 @@ import { RoadmapSelector } from './RoadmapSelector';
 interface RoadmapViewProps {
   roadmaps: MacrocycleRoadmap[];
   assessments: AssessmentRecord[];
-  scheduledAssessment: ScheduledAssessment | null;
   persistedRuns: StravaRun[];
   races: RaceEvent[];
   liveSync: LiveRunsSyncState | null;
@@ -101,7 +98,6 @@ function formatDistanceRange(
 export function RoadmapView({
   roadmaps,
   assessments,
-  scheduledAssessment,
   persistedRuns,
   races,
   liveSync,
@@ -141,7 +137,6 @@ export function RoadmapView({
       buildMacrocycles({
         roadmaps,
         assessments,
-        scheduledAssessment,
         runs: combinedRuns,
         races,
         todayIso,
@@ -152,7 +147,6 @@ export function RoadmapView({
     [
       roadmaps,
       assessments,
-      scheduledAssessment,
       combinedRuns,
       races,
       todayIso,
@@ -194,31 +188,6 @@ export function RoadmapView({
     () => macrocycles.some((m) => m.roadmap !== null),
     [macrocycles]
   );
-
-  const latestAssessment = useMemo(() => {
-    const sourceAssessments = assessments.filter((a) => a.dataSource === settings.dataSource);
-    return sourceAssessments[0] ?? null;
-  }, [assessments, settings.dataSource]);
-
-  // Fallback countdown/stats when user has a scheduled assessment but no roadmap yet (upgraded DB)
-  const fallbackCurrentPeriod = useMemo(() => {
-    if (!scheduledAssessment) return null;
-    return computeCurrentAssessmentPeriod({
-      scheduledAssessment,
-      latestAssessment,
-      runs: combinedRuns,
-      todayIso,
-      timezone: settings.schedule.timezone,
-      dataSource: settings.dataSource,
-    });
-  }, [
-    scheduledAssessment,
-    latestAssessment,
-    combinedRuns,
-    todayIso,
-    settings.schedule.timezone,
-    settings.dataSource,
-  ]);
 
   // Reset selected phase & confirmations when switching macrocycles
   useEffect(() => {
@@ -311,62 +280,28 @@ export function RoadmapView({
     }));
   }, [selectedMacrocycle]);
 
-  const headerStats = selectedMacrocycle
-    ? !selectedMacrocycle.roadmap &&
-      !hasAnyRoadmap &&
-      scheduledAssessment &&
-      fallbackCurrentPeriod
-      ? fallbackCurrentPeriod.stats
-      : selectedMacrocycle.stats
-    : fallbackCurrentPeriod?.stats ?? null;
-
-  const showActiveCountdown = Boolean(
-    selectedMacrocycle
-      ? selectedMacrocycle.isCurrent && selectedMacrocycle.progress.scheduledDate
-      : scheduledAssessment && fallbackCurrentPeriod
-  );
-
-  const showLegacyCountdown = Boolean(
-    selectedMacrocycle &&
-      !selectedMacrocycle.roadmap &&
-      !hasAnyRoadmap &&
-      scheduledAssessment &&
-      fallbackCurrentPeriod
-  );
-
-  const activeCountdown = showLegacyCountdown
-    ? fallbackCurrentPeriod
-    : showActiveCountdown && selectedMacrocycle
-      ? {
-          scheduledDate: selectedMacrocycle.progress.scheduledDate!,
-          totalDays: selectedMacrocycle.progress.totalDays,
-          daysUntil: selectedMacrocycle.progress.daysUntil,
-          elapsedDays: selectedMacrocycle.progress.elapsedDays,
-          progressPct: selectedMacrocycle.progress.progressPct,
-        }
-      : null;
+  const headerStats = selectedMacrocycle?.stats ?? null;
+  const showActiveCycleProgress = Boolean(selectedMacrocycle?.isCurrent && selectedRoadmap);
 
   return (
     <div className="space-y-7 sm:space-y-8">
       <h1 className="sr-only">Roadmap</h1>
 
       {/* ==================== TOP HEADER BAND: MACROCYCLE SELECTOR + PROGRESS & STATS ==================== */}
-      {(selectedMacrocycle || (scheduledAssessment && fallbackCurrentPeriod)) && (
+      {selectedMacrocycle && (
         <div className="flex flex-col gap-4 border-b border-black/[0.08] pb-5 dark:border-white/[0.08] xl:flex-row xl:items-center xl:gap-8">
-          {selectedMacrocycle && (
-            <div className="flex shrink-0 flex-col gap-2">
-              <RoadmapSelector
-                macrocycles={macrocycles}
-                selectedMacrocycle={selectedMacrocycle}
-                defaultMacrocycleId={defaultMacrocycleId}
-                units={units}
-                hasOlderMacrocycle={hasOlder}
-                hasNewerMacrocycle={hasNewer}
-                onStepMacrocycle={stepMacrocycle}
-                onSelectMacrocycle={(id) => onSelectMacrocycleId(id)}
-              />
-            </div>
-          )}
+          <div className="flex shrink-0 flex-col gap-2">
+            <RoadmapSelector
+              macrocycles={macrocycles}
+              selectedMacrocycle={selectedMacrocycle}
+              defaultMacrocycleId={defaultMacrocycleId}
+              units={units}
+              hasOlderMacrocycle={hasOlder}
+              hasNewerMacrocycle={hasNewer}
+              onStepMacrocycle={stepMacrocycle}
+              onSelectMacrocycle={(id) => onSelectMacrocycleId(id)}
+            />
+          </div>
 
           {headerStats && (
             <section
@@ -374,71 +309,62 @@ export function RoadmapView({
               className="min-w-0 flex-1"
             >
               <div className="flex flex-col gap-3.5 sm:flex-row sm:items-center sm:gap-6">
-                {/* Progress / Countdown */}
+                {/* Macrocycle Progress */}
                 <div className="min-w-0 flex-1">
-                  {activeCountdown ? (
+                  {showActiveCycleProgress && selectedRoadmap ? (
                     <>
                       <div className="flex flex-wrap items-baseline justify-between gap-x-2.5 gap-y-0.5">
                         <div className="flex flex-wrap items-baseline gap-1.5">
                           <span className="text-[0.6875rem] font-bold uppercase tracking-wider text-stone-500 dark:text-stone-400">
-                            Next assessment
+                            Current cycle
                           </span>
                           <span className="font-mono-num text-xl font-bold text-slop-ink sm:text-2xl">
-                            {activeCountdown.daysUntil <= 0 ? (
-                              'Due'
+                            {selectedMacrocycle.progress.daysUntil <= 0 ? (
+                              'Cycle complete'
                             ) : (
                               <>
-                                {activeCountdown.daysUntil}{' '}
+                                {selectedMacrocycle.progress.daysUntil}{' '}
                                 <span className="text-xs font-semibold text-stone-500 dark:text-stone-400">
-                                  {activeCountdown.daysUntil === 1 ? 'day' : 'days'}
+                                  {selectedMacrocycle.progress.daysUntil === 1
+                                    ? 'day left'
+                                    : 'days left'}
                                 </span>
                               </>
                             )}
                           </span>
-                          <time
-                            dateTime={activeCountdown.scheduledDate}
-                            className="text-[0.6875rem] font-medium text-stone-500 dark:text-stone-400"
-                          >
-                            ({formatShortDate(activeCountdown.scheduledDate)})
-                          </time>
                         </div>
 
                         <span className="font-mono-num text-[0.6875rem] font-bold text-slop-accent">
-                          {activeCountdown.daysUntil <= 0
-                            ? `Next review · ${activeCountdown.totalDays}d`
-                            : `${activeCountdown.progressPct}% · ${activeCountdown.elapsedDays}/${activeCountdown.totalDays}d`}
+                          {selectedMacrocycle.progress.daysUntil <= 0
+                            ? `Assessment on next review · ${selectedMacrocycle.progress.totalDays}d`
+                            : `${selectedMacrocycle.progress.progressPct}% · ${selectedMacrocycle.progress.elapsedDays}/${selectedMacrocycle.progress.totalDays}d`}
                         </span>
                       </div>
 
                       <progress
                         className="slop-progress mt-2"
-                        value={activeCountdown.progressPct}
+                        value={selectedMacrocycle.progress.progressPct}
                         max={100}
                         aria-label={
-                          activeCountdown.daysUntil <= 0
-                            ? `Next assessment due on next review (${formatShortDate(activeCountdown.scheduledDate)})`
-                            : `Next assessment in ${activeCountdown.daysUntil} ${activeCountdown.daysUntil === 1 ? 'day' : 'days'} on ${formatShortDate(activeCountdown.scheduledDate)}: ${activeCountdown.elapsedDays} of ${activeCountdown.totalDays} days elapsed (${activeCountdown.progressPct}%)`
+                          selectedMacrocycle.progress.daysUntil <= 0
+                            ? `Macrocycle complete (${selectedMacrocycle.progress.totalDays} days); end-of-cycle assessment runs on next weekly review`
+                            : `Macrocycle progress: ${selectedMacrocycle.progress.elapsedDays} of ${selectedMacrocycle.progress.totalDays} days elapsed (${selectedMacrocycle.progress.progressPct}%), ${selectedMacrocycle.progress.daysUntil} ${selectedMacrocycle.progress.daysUntil === 1 ? 'day' : 'days'} remaining`
                         }
                       />
 
-                      {scheduledAssessment &&
-                        (scheduledAssessment.raceName || scheduledAssessment.reason) && (
-                          <div className="mt-1.5 flex min-w-0 flex-wrap items-center gap-1.5 text-[0.6875rem] text-stone-500 dark:text-stone-400">
-                            {scheduledAssessment.raceName && (
-                              <span className="inline-flex shrink-0 items-center gap-1 rounded-md bg-fuchsia-100 px-1.5 py-0.5 text-[10px] font-bold text-fuchsia-900 dark:bg-fuchsia-500/20 dark:text-fuchsia-300">
-                                <Flag aria-hidden="true" className="h-2.5 w-2.5" />
-                                {scheduledAssessment.raceName}
-                              </span>
-                            )}
-                            {scheduledAssessment.reason && (
-                              <span className="min-w-0 break-words">
-                                {scheduledAssessment.reason}
-                              </span>
-                            )}
-                          </div>
-                        )}
+                      {selectedRoadmap.goalRaceName && (
+                        <div className="mt-1.5 flex min-w-0 flex-wrap items-center gap-1.5 text-[0.6875rem] text-stone-500 dark:text-stone-400">
+                          <span className="inline-flex shrink-0 items-center gap-1 rounded-md bg-fuchsia-100 px-1.5 py-0.5 text-[10px] font-bold text-fuchsia-900 dark:bg-fuchsia-500/20 dark:text-fuchsia-300">
+                            <Flag aria-hidden="true" className="h-2.5 w-2.5" />
+                            {selectedRoadmap.goalRaceName}
+                            {selectedRoadmap.goalRaceDate
+                              ? ` · ${formatShortDate(selectedRoadmap.goalRaceDate)}`
+                              : ''}
+                          </span>
+                        </div>
+                      )}
                     </>
-                  ) : selectedMacrocycle ? (
+                  ) : (
                     <>
                       <div className="flex flex-wrap items-baseline justify-between gap-x-2.5 gap-y-0.5">
                         <div className="flex flex-wrap items-baseline gap-1.5">
@@ -468,7 +394,7 @@ export function RoadmapView({
                         aria-label={`Macrocycle progress: ${selectedMacrocycle.progress.progressPct}%`}
                       />
                     </>
-                  ) : null}
+                  )}
                 </div>
 
                 {/* 3-Column Period Stat Strip */}
@@ -538,7 +464,7 @@ export function RoadmapView({
           <p className="mx-auto mt-2 max-w-md text-sm text-stone-500 dark:text-stone-400">
             Your macrocycle roadmap maps out multi-week training phases, target volume, and
             milestones. Coach builds your initial assessment and first roadmap during setup, then
-            reviews and updates it automatically at each assessment.
+            assesses each completed cycle and designs the next one automatically.
           </p>
           <div className="mt-6 flex flex-wrap items-center justify-center gap-2.5">
             {!hasReports ? (
@@ -565,14 +491,14 @@ export function RoadmapView({
         </div>
       ) : (
         <div key={selectedMacrocycle.id} className="slop-msg-in space-y-8">
-          {/* Gentle banner ONLY for upgraded existing DBs that have an assessment & schedule but zero roadmaps yet */}
-          {!selectedRoadmap && !hasAnyRoadmap && scheduledAssessment && (
+          {/* Gentle banner ONLY for upgraded existing DBs that have an assessment but zero roadmaps yet */}
+          {!selectedRoadmap && !hasAnyRoadmap && (
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-black/[0.08] bg-slop-panel px-4 py-3 text-xs dark:border-white/[0.1]">
               <div className="flex min-w-0 items-center gap-2.5">
                 <Compass aria-hidden="true" className="h-4 w-4 shrink-0 text-slop-accent" />
                 <span className="min-w-0 text-stone-700 dark:text-stone-300">
                   No macrocycle roadmap has been created for your current block yet. Ask Coach in
-                  Chat to design one now, or one will be created at your next assessment.
+                  Chat to design one now.
                 </span>
               </div>
               <button

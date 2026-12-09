@@ -9,7 +9,6 @@ import type {
   AthleteProfile,
   MacrocycleRoadmap,
   RaceEvent,
-  ScheduledAssessment,
   StravaRun,
 } from '../shared/types.js';
 import {
@@ -181,15 +180,6 @@ describe('buildMacrocycles pairing (assessments are to roadmaps what weekly revi
       startDate: '2026-12-07',
       endDate: '2027-02-21',
     });
-    const scheduled: ScheduledAssessment = {
-      scheduledDate: '2027-02-21',
-      lookbackDays: 77,
-      reason: 'Post-race debrief after Spring Half',
-      raceId: 'race-half',
-      raceName: 'Spring Half',
-      source: 'initial_assessment',
-      updatedAt: '2026-12-06T12:00:00Z',
-    };
 
     const runs = [
       makeRun('r1', '2026-12-08', 45),
@@ -199,7 +189,6 @@ describe('buildMacrocycles pairing (assessments are to roadmaps what weekly revi
     const macrocycles = buildMacrocycles({
       roadmaps: [roadmap1],
       assessments: [initialAssessment],
-      scheduledAssessment: scheduled,
       runs,
       races: [makeRace()],
       todayIso: '2026-12-12',
@@ -310,6 +299,34 @@ describe('buildMacrocycles pairing (assessments are to roadmaps what weekly revi
     assert.equal(macrocycles[2].isInitialBaseline, true);
   });
 
+  it('does not pair a mid-cycle unlinked assessment to an unfinished macrocycle', () => {
+    const roadmap1 = makeRoadmap({
+      id: 'rm-1',
+      startDate: '2026-12-07',
+      endDate: '2027-02-21',
+    });
+    const midCycleUnlinked = makeAssessment({
+      id: 'assess-mid',
+      triggerType: 'scheduled',
+      windowStartDate: '2026-12-07',
+      windowEndDate: '2027-01-10',
+      roadmapId: undefined,
+    });
+
+    const macrocycles = buildMacrocycles({
+      roadmaps: [roadmap1],
+      assessments: [midCycleUnlinked],
+      runs: [],
+      todayIso: '2027-01-15',
+      dataSource: 'strava_api',
+    });
+
+    const active = macrocycles.find((m) => m.id === 'roadmap:rm-1');
+    assert.ok(active);
+    assert.equal(active.assessment, null);
+    assert.equal(active.isCurrent, true);
+  });
+
   it('formats a roadmap cleanly as Markdown', () => {
     const md = formatRoadmapAsMarkdown(makeRoadmap(), 'mi');
     assert.match(md, /# Spring Half Marathon Build/);
@@ -332,15 +349,16 @@ describe('roadmap SQLite persistence, workspaces, and Coach Chat proposals', () 
     assert.equal(dbModule.getRoadmapById('rm-db-1')?.title, 'Spring Half Marathon Build');
     assert.equal(dbModule.getActiveRoadmap('strava_api')?.id, 'rm-db-1');
 
-    // Attach an assessment reviewing rm-db-1 and create rm-db-2
+    // Attach an assessment reviewing rm-db-1 (before rm-db-2 exists -> no active unassessed roadmap)
     const reviewAssess = makeAssessment({
       id: 'assess-db-2',
-      triggerType: 'scheduled',
+      triggerType: 'end_of_cycle',
       roadmapId: 'rm-db-1',
       windowStartDate: '2026-12-07',
       windowEndDate: '2027-02-21',
     });
     dbModule.saveAssessment(reviewAssess);
+    assert.equal(dbModule.getActiveRoadmap('strava_api'), null);
 
     const rm2 = makeRoadmap({
       id: 'rm-db-2',
@@ -447,8 +465,21 @@ describe('roadmap SQLite persistence, workspaces, and Coach Chat proposals', () 
       // Unchanged -> no roadmap proposal
       assert.equal(ws.readChanges().roadmap, undefined);
 
-      // Coach updates phase 2 volume target & title
       const edited = JSON.parse(fs.readFileSync(path.join(ws.dir, 'roadmap.json'), 'utf8'));
+      // Reject phases that do not span through roadmap endDate
+      const badPhaseEnd = structuredClone(edited);
+      badPhaseEnd.phases[2].endDate = '2027-02-14';
+      fs.writeFileSync(path.join(ws.dir, 'roadmap.json'), JSON.stringify(badPhaseEnd, null, 2), 'utf8');
+      assert.throws(
+        () =>
+          execFileSync(process.execPath, [path.join(ws.dir, 'tools', 'validate.mjs')], {
+            encoding: 'utf8',
+            stdio: 'pipe',
+          }),
+        /final phase endDate/i
+      );
+
+      // Coach updates phase 2 volume target & title cleanly
       edited.title = 'Spring Half Build (Adjusted)';
       edited.phases[1].targetWeeklyMinutesMax = 310;
       fs.writeFileSync(path.join(ws.dir, 'roadmap.json'), JSON.stringify(edited, null, 2), 'utf8');

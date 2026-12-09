@@ -307,7 +307,7 @@ export function ScheduleView({
                   htmlFor={assessmentWindowId}
                   className="block text-xs font-bold text-stone-700 dark:text-stone-300"
                 >
-                  Assessment Window
+                  Default Cycle Window
                 </label>
                 <select
                   id={assessmentWindowId}
@@ -335,7 +335,7 @@ export function ScheduleView({
                   id={assessmentWindowHintId}
                   className="mt-1 text-[0.6875rem] text-stone-500 dark:text-stone-400"
                 >
-                  Default lookback window for scheduled assessments
+                  Default lookback for initial assessment and macrocycle length
                 </p>
               </div>
 

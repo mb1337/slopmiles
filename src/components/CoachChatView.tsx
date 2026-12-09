@@ -29,7 +29,6 @@ import type {
   LiveRunsSyncState,
   MacrocycleRoadmap,
   RaceEvent,
-  ScheduledAssessment,
   WeeklyReportRecord,
 } from '../../shared/types';
 import { CHAT_SESSION_INACTIVITY_MS, resolveDefaultChatSession } from '../../shared/chatSessions';
@@ -82,7 +81,6 @@ interface CoachChatViewProps {
   onSettingsUpdated: (next: AppSettings) => void;
   onReportUpdated: (report: WeeklyReportRecord) => void;
   onRoadmapUpdated?: (roadmap: MacrocycleRoadmap) => void;
-  onScheduledAssessmentUpdated?: (scheduled: ScheduledAssessment | null) => void;
   onRacesUpdated: (races: RaceEvent[]) => void;
   onLiveSyncUpdated?: (liveSync: LiveRunsSyncState | null) => void;
   onAutoAmendmentStarted?: () => void;
@@ -145,7 +143,6 @@ export function CoachChatView({
   onSettingsUpdated,
   onReportUpdated,
   onRoadmapUpdated,
-  onScheduledAssessmentUpdated,
   onRacesUpdated,
   onLiveSyncUpdated,
   onAutoAmendmentStarted,
@@ -565,9 +562,6 @@ export function CoachChatView({
       }
       if (res.updatedRoadmap) {
         onRoadmapUpdated?.(res.updatedRoadmap);
-      }
-      if (res.scheduledAssessment !== undefined) {
-        onScheduledAssessmentUpdated?.(res.scheduledAssessment);
       }
       if (
         (res.message.actions?.runCorrectionsApplied?.length ?? 0) > 0 ||
@@ -1780,7 +1774,7 @@ export function CoachChatView({
                                       Review <ArrowRight className="h-3 w-3" />
                                     </button>
                                   )}
-                                  {(proposal.scheduledAssessment || proposal.roadmap) && onOpenAssessment && (
+                                  {proposal.roadmap && onOpenAssessment && (
                                     <button
                                       type="button"
                                       onClick={() => onOpenAssessment()}
@@ -2206,59 +2200,6 @@ export function CoachChatView({
                                     )}
                                   </div>
                                 )}
-
-                                {proposal.scheduledAssessment && (
-                                  <div className="py-1">
-                                    <div className="flex flex-wrap items-center gap-1.5 font-bold text-slop-ink">
-                                      <span className="rounded bg-violet-100 px-1.5 py-0.5 text-[10px] text-violet-900 dark:bg-violet-500/20 dark:text-violet-300">
-                                        Next Assessment
-                                      </span>
-                                      {proposal.scheduledAssessment.previousScheduledDate &&
-                                      proposal.scheduledAssessment.previousScheduledDate !==
-                                        proposal.scheduledAssessment.scheduledDate ? (
-                                        <span className="font-mono-num text-[11px] text-stone-700 dark:text-stone-300">
-                                          <span className="text-stone-400 line-through dark:text-stone-500">
-                                            {formatShortDate(
-                                              proposal.scheduledAssessment.previousScheduledDate
-                                            )}
-                                          </span>{' '}
-                                          →{' '}
-                                          {formatShortDate(
-                                            proposal.scheduledAssessment.scheduledDate
-                                          )}
-                                        </span>
-                                      ) : (
-                                        <span className="font-mono-num text-[11px] text-stone-700 dark:text-stone-300">
-                                          {formatShortDate(
-                                            proposal.scheduledAssessment.scheduledDate
-                                          )}
-                                        </span>
-                                      )}
-                                      <span className="font-mono-num text-[11px] font-normal text-stone-500 dark:text-stone-400">
-                                        ·{' '}
-                                        {Math.max(
-                                          1,
-                                          Math.round(proposal.scheduledAssessment.lookbackDays / 7)
-                                        )}
-                                        w window
-                                      </span>
-                                      {proposal.scheduledAssessment.raceName && (
-                                        <span className="rounded bg-fuchsia-100 px-1.5 py-0.5 text-[10px] text-fuchsia-900 dark:bg-fuchsia-500/20 dark:text-fuchsia-300">
-                                          {proposal.scheduledAssessment.raceName}
-                                        </span>
-                                      )}
-                                    </div>
-                                    <p className="mt-1 text-[11px] text-stone-700 dark:text-stone-300">
-                                      {proposal.scheduledAssessment.reason}
-                                    </p>
-                                    {proposal.status === 'pending' && (
-                                      <p className="mt-0.5 text-[10px] text-stone-500 dark:text-stone-400">
-                                        Runs automatically with your weekly review on or after this
-                                        date.
-                                      </p>
-                                    )}
-                                  </div>
-                                )}
                               </div>
                             )}
 
@@ -2280,7 +2221,6 @@ export function CoachChatView({
                                       ? 'Amending review...'
                                       : 'Applying...'
                                     : proposal.roadmap &&
-                                        !proposal.scheduledAssessment &&
                                         !proposal.reviewAmendment &&
                                         !(proposal.workouts?.length) &&
                                         !(proposal.racesAdded?.length) &&
@@ -2293,21 +2233,8 @@ export function CoachChatView({
                                       ? proposal.roadmap.isNew
                                         ? 'Create Roadmap'
                                         : 'Update Roadmap'
-                                      : proposal.scheduledAssessment &&
-                                        !proposal.roadmap &&
-                                        !proposal.reviewAmendment &&
-                                        !(proposal.workouts?.length) &&
-                                        !(proposal.racesAdded?.length) &&
-                                        !(proposal.racesUpdated?.length) &&
-                                        !(proposal.racesRemoved?.length) &&
-                                        !(proposal.notesRemoved?.length) &&
-                                        !(proposal.runNotesRemoved?.length) &&
-                                        !(proposal.runCorrections?.length) &&
-                                        !(proposal.runCorrectionsRemoved?.length)
-                                      ? 'Update Schedule'
                                       : proposal.reviewAmendment &&
                                           !proposal.roadmap &&
-                                          !proposal.scheduledAssessment &&
                                           !(proposal.workouts?.length) &&
                                           !(proposal.racesAdded?.length) &&
                                           !(proposal.racesUpdated?.length) &&

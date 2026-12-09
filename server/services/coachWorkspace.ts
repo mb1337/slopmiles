@@ -21,7 +21,6 @@ import type {
   ProposedRunCorrection,
   ProposedRunCorrectionRemoval,
   ProposedRunNoteRemoval,
-  ProposedScheduledAssessmentChange,
   ProposedWorkoutChange,
   ProposedWorkoutPatch,
   RaceEvent,
@@ -34,7 +33,6 @@ import type {
   RunCorrectionOriginal,
   RunNote,
   RunSplit,
-  ScheduledAssessment,
   StravaRun,
   UnitPreference,
   WeeklyReportRecord,
@@ -798,7 +796,6 @@ function writeCommonTools(
     requireReviewMarkdown?: boolean;
     todayIso?: string;
     weekStartDow?: number;
-    baselineScheduledDate?: string | null;
   }
 ): void {
   const initialCorrectionRunIds = options?.initialCorrectionRunIds ?? [];
@@ -807,7 +804,6 @@ function writeCommonTools(
   const requireReviewMarkdown = options?.requireReviewMarkdown ?? mode === 'weekly_review';
   const todayIso = options?.todayIso ?? '';
   const weekStartDow = ((Math.floor(options?.weekStartDow ?? 1) % 7) + 7) % 7;
-  const baselineScheduledDate = options?.baselineScheduledDate ?? '';
   const toolsDir = path.join(workspaceDir, 'tools');
   fs.mkdirSync(toolsDir, { recursive: true });
 
@@ -1180,17 +1176,17 @@ for (const r of slice) {
 `;
 
   const roadmapValidatorSnippet = `
-function validateRoadmapObj(obj, label, requirePopulated) {
+function validateRoadmapObj(obj, label, requirePopulated, requireFutureEndDate = false) {
   const VALID_PHASES = new Set(['base','build','peak','taper','recovery','transition','race']);
   const VALID_MILESTONES = new Set(['race','cutback','benchmark','checkpoint','peak']);
   if (!obj || typeof obj !== 'object' || Array.isArray(obj)) {
     errors.push(\`\${label}: must be a JSON object\`);
-    return;
+    return { populated: false, startDate: '', endDate: '' };
   }
   const title = typeof obj.title === 'string' ? obj.title.trim() : '';
   const phases = Array.isArray(obj.phases) ? obj.phases : [];
   if (!requirePopulated && !title && phases.length === 0) {
-    return;
+    return { populated: false, startDate: '', endDate: '' };
   }
   if (!title) errors.push(\`\${label}: non-empty "title" is required\`);
   const startDate = typeof obj.startDate === 'string' ? obj.startDate.trim() : '';
@@ -1200,9 +1196,13 @@ function validateRoadmapObj(obj, label, requirePopulated) {
   if (ISO_RE.test(startDate) && ISO_RE.test(endDate) && endDate < startDate) {
     errors.push(\`\${label}: "endDate" must be on or after "startDate"\`);
   }
+  if (requireFutureEndDate && TODAY_ISO && ISO_RE.test(endDate) && endDate <= TODAY_ISO) {
+    errors.push(\`\${label}: "endDate" must be strictly after \${TODAY_ISO}\`);
+  }
   if (!Array.isArray(obj.phases) || obj.phases.length === 0) {
     errors.push(\`\${label}: "phases" must be a non-empty array\`);
   } else {
+    let maxPhaseEnd = '';
     obj.phases.forEach((p, i) => {
       if (!p || typeof p !== 'object') {
         errors.push(\`\${label}.phases[\${i}]: must be an object\`);
@@ -1218,6 +1218,16 @@ function validateRoadmapObj(obj, label, requirePopulated) {
       const pEnd = typeof p.endDate === 'string' ? p.endDate.trim() : '';
       if (!ISO_RE.test(pStart) || !ISO_RE.test(pEnd) || pEnd < pStart) {
         errors.push(\`\${label}.phases[\${i}]: valid startDate and endDate (YYYY-MM-DD, endDate >= startDate) required\`);
+      } else {
+        if (ISO_RE.test(startDate) && pStart < startDate) {
+          errors.push(\`\${label}.phases[\${i}]: startDate (\${pStart}) cannot be before roadmap startDate (\${startDate})\`);
+        }
+        if (ISO_RE.test(endDate) && pEnd > endDate) {
+          errors.push(\`\${label}.phases[\${i}]: endDate (\${pEnd}) cannot exceed roadmap endDate (\${endDate})\`);
+        }
+        if (!maxPhaseEnd || pEnd > maxPhaseEnd) {
+          maxPhaseEnd = pEnd;
+        }
       }
       if (typeof p.targetWeeklyMinutesMin !== 'number' || p.targetWeeklyMinutesMin < 0) {
         errors.push(\`\${label}.phases[\${i}]: targetWeeklyMinutesMin must be a number >= 0\`);
@@ -1226,6 +1236,9 @@ function validateRoadmapObj(obj, label, requirePopulated) {
         errors.push(\`\${label}.phases[\${i}]: targetWeeklyMinutesMax must be >= targetWeeklyMinutesMin\`);
       }
     });
+    if (ISO_RE.test(endDate) && maxPhaseEnd && maxPhaseEnd !== endDate) {
+      errors.push(\`\${label}: final phase endDate (\${maxPhaseEnd}) must match roadmap endDate (\${endDate})\`);
+    }
   }
   if (obj.milestones !== undefined) {
     if (!Array.isArray(obj.milestones)) {
@@ -1245,6 +1258,7 @@ function validateRoadmapObj(obj, label, requirePopulated) {
       });
     }
   }
+  return { populated: true, startDate, endDate };
 }
 `;
 
@@ -1498,38 +1512,12 @@ if (fs.existsSync(amendPath)) {
   }
 }
 
-const schedAssessPath = path.join(root, 'scheduled_assessment.json');
 const TODAY_ISO = ${JSON.stringify(todayIso)};
-const BASELINE_SCHEDULED_DATE = ${JSON.stringify(baselineScheduledDate)};
-if (fs.existsSync(schedAssessPath)) {
-  const obj = readJson('scheduled_assessment.json');
-  if (obj !== null) {
-    if (!obj || typeof obj !== 'object' || Array.isArray(obj)) {
-      errors.push('scheduled_assessment.json: must be a JSON object { "scheduledDate": "YYYY-MM-DD", "lookbackWeeks": number, "reason": string, "raceId": string | null }');
-    } else {
-      const dateStr = typeof obj.scheduledDate === 'string' ? obj.scheduledDate.trim() : '';
-      if (dateStr) {
-        if (!ISO_RE.test(dateStr)) {
-          errors.push('scheduled_assessment.json: "scheduledDate" must be YYYY-MM-DD');
-        } else if (TODAY_ISO && dateStr < TODAY_ISO && dateStr !== BASELINE_SCHEDULED_DATE) {
-          errors.push(\`scheduled_assessment.json: "scheduledDate" must be on or after \${TODAY_ISO}\`);
-        }
-        if (typeof obj.reason !== 'string' || !obj.reason.trim()) {
-          errors.push('scheduled_assessment.json: non-empty "reason" is required when "scheduledDate" is set');
-        }
-        if (obj.lookbackWeeks !== undefined && (typeof obj.lookbackWeeks !== 'number' || obj.lookbackWeeks < 2 || obj.lookbackWeeks > 52)) {
-          errors.push('scheduled_assessment.json: "lookbackWeeks" must be a number between 2 and 52');
-        }
-      }
-    }
-  }
-}
-
 const roadmapPath = path.join(root, 'roadmap.json');
 if (fs.existsSync(roadmapPath)) {
   const rmObj = readJson('roadmap.json');
   if (rmObj !== null) {
-    validateRoadmapObj(rmObj, 'roadmap.json', false);
+    validateRoadmapObj(rmObj, 'roadmap.json', false, false);
   }
 }
 
@@ -1564,40 +1552,13 @@ if (!fs.existsSync(assessmentMdPath)) {
   }
 }
 
-const nextAssessPath = path.join(root, 'output', 'next_assessment.json');
-if (!fs.existsSync(nextAssessPath)) {
-  errors.push('output/next_assessment.json: file missing');
-} else {
-  try {
-    const obj = JSON.parse(fs.readFileSync(nextAssessPath, 'utf8'));
-    if (!obj || typeof obj !== 'object' || Array.isArray(obj)) {
-      errors.push('output/next_assessment.json: must be a JSON object');
-    } else {
-      const dateStr = typeof obj.scheduledDate === 'string' ? obj.scheduledDate.trim() : '';
-      if (!ISO_RE.test(dateStr)) {
-        errors.push('output/next_assessment.json: "scheduledDate" (YYYY-MM-DD) is required');
-      } else if (TODAY_ISO && dateStr <= TODAY_ISO) {
-        errors.push(\`output/next_assessment.json: "scheduledDate" must be strictly after \${TODAY_ISO}\`);
-      }
-      if (typeof obj.reason !== 'string' || !obj.reason.trim()) {
-        errors.push('output/next_assessment.json: non-empty "reason" is required');
-      }
-      if (obj.lookbackWeeks !== undefined && (typeof obj.lookbackWeeks !== 'number' || obj.lookbackWeeks < 2 || obj.lookbackWeeks > 52)) {
-        errors.push('output/next_assessment.json: "lookbackWeeks" must be between 2 and 52');
-      }
-    }
-  } catch (err) {
-    errors.push(\`output/next_assessment.json: invalid JSON (\${err.message})\`);
-  }
-}
-
 const roadmapOutPath = path.join(root, 'output', 'roadmap.json');
 if (!fs.existsSync(roadmapOutPath)) {
   errors.push('output/roadmap.json: file missing');
 } else {
   try {
     const rmObj = JSON.parse(fs.readFileSync(roadmapOutPath, 'utf8'));
-    validateRoadmapObj(rmObj, 'output/roadmap.json', true);
+    validateRoadmapObj(rmObj, 'output/roadmap.json', true, true);
   } catch (err) {
     errors.push(\`output/roadmap.json: invalid JSON (\${err.message})\`);
   }
@@ -1650,7 +1611,7 @@ if (IS_INITIAL_ASSESSMENT) {
   } else {
     const rmObj = readJson('output/roadmap.json');
     if (rmObj !== null) {
-      validateRoadmapObj(rmObj, 'output/roadmap.json', true);
+      validateRoadmapObj(rmObj, 'output/roadmap.json', true, true);
     }
   }
 } else if (REQUIRE_REVIEW_MD) {
@@ -1692,40 +1653,6 @@ if (schedule) {
         if (!bodyBeforeAddon) {
           errors.push(\`\${path.relative(root, mdPath)}: workout Markdown must not be empty\`);
         }
-      }
-    }
-  }
-}
-
-const nextAssessPath = path.join(root, 'output', 'next_assessment.json');
-if (IS_INITIAL_ASSESSMENT && !fs.existsSync(nextAssessPath)) {
-  errors.push('output/next_assessment.json: file missing');
-} else if (fs.existsSync(nextAssessPath)) {
-  const nextObj = readJson('output/next_assessment.json');
-  if (nextObj !== null) {
-    if (!nextObj || typeof nextObj !== 'object' || Array.isArray(nextObj)) {
-      errors.push('output/next_assessment.json: must be a JSON object');
-    } else {
-      const dateStr = typeof nextObj.scheduledDate === 'string' ? nextObj.scheduledDate.trim() : '';
-      if (IS_INITIAL_ASSESSMENT) {
-        if (!ISO_RE.test(dateStr)) {
-          errors.push('output/next_assessment.json: "scheduledDate" (YYYY-MM-DD) is required');
-        } else if (TODAY_ISO && dateStr <= TODAY_ISO) {
-          errors.push(\`output/next_assessment.json: "scheduledDate" must be strictly after \${TODAY_ISO}\`);
-        }
-        if (typeof nextObj.reason !== 'string' || !nextObj.reason.trim()) {
-          errors.push('output/next_assessment.json: non-empty "reason" is required');
-        }
-      } else if (dateStr) {
-        if (!ISO_RE.test(dateStr)) {
-          errors.push('output/next_assessment.json: "scheduledDate" must be YYYY-MM-DD');
-        }
-        if (typeof nextObj.reason !== 'string' || !nextObj.reason.trim()) {
-          errors.push('output/next_assessment.json: non-empty "reason" is required when scheduledDate is set');
-        }
-      }
-      if (nextObj.lookbackWeeks !== undefined && (typeof nextObj.lookbackWeeks !== 'number' || nextObj.lookbackWeeks < 2 || nextObj.lookbackWeeks > 52)) {
-        errors.push('output/next_assessment.json: lookbackWeeks must be between 2 and 52');
       }
     }
   }
@@ -1816,93 +1743,6 @@ export function workoutPatchesDiffer(a: ProposedWorkoutPatch, b: ProposedWorkout
   );
 }
 
-export interface CoachScheduledAssessmentInput {
-  scheduledDate: string; // YYYY-MM-DD
-  lookbackDays: number;
-  reason: string;
-  raceId?: string;
-}
-
-function buildScheduledAssessmentTemplate(
-  current: ScheduledAssessment | null | undefined,
-  defaultLookbackDays: number
-) {
-  const defaultWeeks = Math.max(2, Math.min(52, Math.round(defaultLookbackDays / 7)));
-  if (!current) {
-    return {
-      scheduledDate: '',
-      lookbackWeeks: defaultWeeks,
-      reason: '',
-      raceId: null as string | null,
-    };
-  }
-  return {
-    scheduledDate: current.scheduledDate,
-    lookbackWeeks: Math.max(2, Math.min(52, Math.round(current.lookbackDays / 7))),
-    reason: current.reason,
-    raceId: current.raceId ?? null,
-  };
-}
-
-function parseNextAssessmentFile(
-  filePath: string,
-  defaultLookbackDays: number
-): CoachScheduledAssessmentInput | undefined {
-  if (!fs.existsSync(filePath)) return undefined;
-  try {
-    const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8')) as {
-      scheduledDate?: unknown;
-      lookbackWeeks?: unknown;
-      lookbackDays?: unknown;
-      reason?: unknown;
-      raceId?: unknown;
-    };
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return undefined;
-    const scheduledDate =
-      typeof parsed.scheduledDate === 'string' ? parsed.scheduledDate.trim() : '';
-    if (!isValidIsoDate(scheduledDate)) return undefined;
-    const rawWeeks =
-      typeof parsed.lookbackWeeks === 'number' && Number.isFinite(parsed.lookbackWeeks)
-        ? parsed.lookbackWeeks
-        : typeof parsed.lookbackDays === 'number' && Number.isFinite(parsed.lookbackDays)
-          ? parsed.lookbackDays / 7
-          : defaultLookbackDays / 7;
-    const lookbackDays = Math.max(14, Math.min(365, Math.round(rawWeeks * 7)));
-    const reason =
-      typeof parsed.reason === 'string' && parsed.reason.trim()
-        ? parsed.reason.trim()
-        : `Scheduled ${Math.max(1, Math.round(lookbackDays / 7))}-week assessment`;
-    const raceId =
-      typeof parsed.raceId === 'string' && parsed.raceId.trim() ? parsed.raceId.trim() : undefined;
-    return { scheduledDate, lookbackDays, reason, raceId };
-  } catch (err) {
-    console.warn(`[coach-workspace] Failed to parse ${path.basename(filePath)}:`, err);
-    return undefined;
-  }
-}
-
-function buildScheduledAssessmentChangeSummary(
-  previous: ScheduledAssessment | null | undefined,
-  next: { scheduledDate: string; lookbackDays: number; reason: string }
-): string {
-  const nextWeeks = Math.max(1, Math.round(next.lookbackDays / 7));
-  if (!previous) {
-    return `Scheduled for ${next.scheduledDate} (${nextWeeks}w window)`;
-  }
-  const prevWeeks = Math.max(1, Math.round(previous.lookbackDays / 7));
-  const parts: string[] = [];
-  if (previous.scheduledDate !== next.scheduledDate) {
-    parts.push(`Date ${previous.scheduledDate} → ${next.scheduledDate}`);
-  }
-  if (prevWeeks !== nextWeeks) {
-    parts.push(`window ${prevWeeks}w → ${nextWeeks}w`);
-  }
-  if (parts.length === 0 && previous.reason.trim() !== next.reason.trim()) {
-    return `Updated focus for ${next.scheduledDate}`;
-  }
-  return parts.length > 0 ? parts.join(' · ') : `Scheduled for ${next.scheduledDate} (${nextWeeks}w)`;
-}
-
 export interface ChatWorkspaceChanges {
   workouts: ProposedWorkoutChange[];
   racesAdded: ProposedRaceAddition[];
@@ -1924,7 +1764,6 @@ export interface ChatWorkspaceChanges {
   runCorrections: ProposedRunCorrection[];
   runCorrectionsRemoved: ProposedRunCorrectionRemoval[];
   reviewAmendment?: ProposedReviewAmendment;
-  scheduledAssessment?: ProposedScheduledAssessmentChange;
   roadmap?: ProposedRoadmapChange;
 }
 
@@ -1938,7 +1777,6 @@ export function createChatWorkspace(params: {
   assessments?: AssessmentRecord[];
   activeRoadmap?: MacrocycleRoadmap | null;
   roadmaps?: MacrocycleRoadmap[];
-  scheduledAssessment?: ScheduledAssessment | null;
   defaultAssessmentLookbackDays?: number;
   reviewDayName?: string;
   liveRuns: StravaRun[];
@@ -2151,19 +1989,7 @@ export function createChatWorkspace(params: {
     );
   }
 
-  fs.writeFileSync(
-    path.join(dir, 'scheduled_assessment.json'),
-    JSON.stringify(
-      buildScheduledAssessmentTemplate(params.scheduledAssessment, defaultAssessmentLookbackDays),
-      null,
-      2
-    ),
-    'utf8'
-  );
-
-  const defaultRoadmapEndDate =
-    params.scheduledAssessment?.scheduledDate ||
-    addDaysIso(params.todayIso, defaultAssessmentLookbackDays);
+  const defaultRoadmapEndDate = addDaysIso(params.todayIso, defaultAssessmentLookbackDays);
   fs.writeFileSync(
     path.join(dir, 'roadmap.json'),
     JSON.stringify(
@@ -2179,7 +2005,6 @@ export function createChatWorkspace(params: {
     initialRunNoteRunIds: existingRunNotes.map((n) => n.runId),
     todayIso: params.todayIso,
     weekStartDow,
-    baselineScheduledDate: params.scheduledAssessment?.scheduledDate ?? '',
   });
 
   const instructions = `# Coach Chat Workspace
@@ -2223,12 +2048,11 @@ ${
     ? `- \`amend_review.json\` (editable, **staged for user approval**): Set \`{ "amend": true, "reason": "<concise summary>" }\` **ONLY** when the athlete asks to amend/refresh/re-evaluate the active review itself (${params.activeReport.weekStartDate}–${params.activeReport.weekEndDate}) with newly logged runs or updated data. When applied, SlopMiles syncs fresh runs and amends the review & upcoming plan in place (preserving completed/past days). Do **not** set \`amend: true\` for ordinary single-day workout tweaks—edit \`plan/schedule.json\` instead. If the athlete also requested run corrections, race edits, or notes in the same turn, edit those files too; they will be applied first before amending the review.`
     : ''
 }
-- \`scheduled_assessment.json\` (editable, **staged for user approval**): Controls when the athlete's **next multi-week assessment** is scheduled (\`{ "scheduledDate": "YYYY-MM-DD", "lookbackWeeks": 12, "reason": "<concise focus/rationale>", "raceId": "<optional race id or null>" }\`). Assessments run automatically alongside the weekly review on or after \`scheduledDate\` (weekly reviews run on **${reviewDayName}**, so prefer aligning \`scheduledDate\` to a ${reviewDayName} — or the review day right after a target race). Edit this file when the athlete asks to schedule, move, or adjust the next assessment, or when you recommend rescheduling it. Ad-hoc standalone assessments are not available; if the athlete asks for an assessment sooner, reschedule \`scheduledDate\` to the upcoming weekly review (or today \`${params.todayIso}\` so it runs on the next review).
-- \`roadmap.json\` (editable, **staged for user approval**): The active **Macrocycle Roadmap** (multi-week training phases, target weekly volume ranges, key workouts, milestones, and guardrails leading up to the next assessment or goal race). Edit this file only when the athlete asks to create, update, or adjust their macrocycle roadmap, or when a major schedule/race/injury shift warrants revising the multi-week block. Valid \`phaseType\` values: \`base | build | peak | taper | recovery | transition | race\`. Valid milestone \`kind\` values: \`race | cutback | benchmark | checkpoint | peak\`.
+- \`roadmap.json\` (editable, **staged for user approval**): The active **Macrocycle Roadmap** (multi-week training phases, target weekly volume ranges, key workouts, milestones, and guardrails). **Assessments happen automatically at the end of a macrocycle (\`endDate\`) — there is no separate assessment date, and assessments never happen in the middle of a cycle.** Weekly reviews run on **${reviewDayName}**, so prefer aligning \`endDate\` to a ${reviewDayName} (e.g., right after a goal race or at the end of the block) and ensure the final phase ends on \`endDate\`. Edit this file when the athlete asks to create, update, shorten, or extend their macrocycle roadmap, or when a major schedule/race/injury shift warrants revising the multi-week block. If the athlete asks for a mid-block progress check, answer directly in chat using \`tools/runs.mjs\` and \`tools/reports.mjs\`. Valid \`phaseType\` values: \`base | build | peak | taper | recovery | transition | race\`. Valid milestone \`kind\` values: \`race | cutback | benchmark | checkpoint | peak\`.
 
 ## Behavior
 - Follow \`coachingPhilosophy\` in \`profile.json\` for tone and coaching decisions.
-- Plan edits, macrocycle roadmap edits, race edits, synced run corrections/reverts, note removals (Field Notes and Run Notes), review amendments, and assessment schedule updates you make in this workspace are shown to the user as a proposal to **Apply** or **Discard**; new and updated Field Notes and Run Notes are saved automatically.
+- Plan edits, macrocycle roadmap edits, race edits, synced run corrections/reverts, note removals (Field Notes and Run Notes), and review amendments you make in this workspace are shown to the user as a proposal to **Apply** or **Discard**; new and updated Field Notes and Run Notes are saved automatically.
 - Your final plain-text response is sent directly to the athlete in chat—mention any proposed changes or saved Field Notes / attached Run Notes clearly.
 `;
 
@@ -2773,43 +2597,7 @@ ${
       }
     }
 
-    // 6. Diff scheduled_assessment.json (staged for user approval)
-    let scheduledAssessment: ProposedScheduledAssessmentChange | undefined;
-    const schedAssessPath = path.join(dir, 'scheduled_assessment.json');
-    const parsedSched = parseNextAssessmentFile(schedAssessPath, defaultAssessmentLookbackDays);
-    if (parsedSched) {
-      const prev = params.scheduledAssessment ?? null;
-      const prevWeeks = prev ? Math.max(2, Math.min(52, Math.round(prev.lookbackDays / 7))) : null;
-      const nextWeeks = Math.max(2, Math.min(52, Math.round(parsedSched.lookbackDays / 7)));
-      const changed =
-        !prev ||
-        prev.scheduledDate !== parsedSched.scheduledDate ||
-        prevWeeks !== nextWeeks ||
-        prev.reason.trim() !== parsedSched.reason.trim() ||
-        (prev.raceId ?? undefined) !== (parsedSched.raceId ?? undefined);
-
-      if (changed && parsedSched.scheduledDate >= params.todayIso) {
-        const matchedRace = parsedSched.raceId
-          ? params.races.find((r) => r.id === parsedSched.raceId)
-          : undefined;
-        scheduledAssessment = {
-          scheduledDate: parsedSched.scheduledDate,
-          lookbackDays: parsedSched.lookbackDays,
-          reason: parsedSched.reason,
-          ...(matchedRace ? { raceId: matchedRace.id, raceName: matchedRace.name } : parsedSched.raceId ? { raceId: parsedSched.raceId } : {}),
-          ...(prev
-            ? {
-                previousScheduledDate: prev.scheduledDate,
-                previousLookbackDays: prev.lookbackDays,
-                previousReason: prev.reason,
-              }
-            : {}),
-          changeSummary: buildScheduledAssessmentChangeSummary(prev, parsedSched),
-        };
-      }
-    }
-
-    // 7. Diff roadmap.json (staged for user approval)
+    // 6. Diff roadmap.json (staged for user approval)
     let roadmap: ProposedRoadmapChange | undefined;
     const roadmapPath = path.join(dir, 'roadmap.json');
     const parsedRoadmap = parseRoadmapFile(roadmapPath, params.races);
@@ -2825,7 +2613,13 @@ ${
 
       if (changed) {
         roadmap = {
-          ...(prev ? { roadmapId: prev.id, previousTitle: prev.title, previousUpdatedAt: prev.updatedAt ?? prev.createdAt } : {}),
+          ...(prev
+            ? {
+                roadmapId: prev.id,
+                previousTitle: prev.title,
+                previousUpdatedAt: prev.updatedAt ?? prev.createdAt,
+              }
+            : {}),
           isNew: !prev,
           draft: parsedRoadmap,
           changeSummary: buildRoadmapChangeSummary(prev, parsedRoadmap),
@@ -2847,7 +2641,6 @@ ${
       runCorrections,
       runCorrectionsRemoved,
       ...(reviewAmendment ? { reviewAmendment } : {}),
-      ...(scheduledAssessment ? { scheduledAssessment } : {}),
       ...(roadmap ? { roadmap } : {}),
     };
   };
@@ -2859,8 +2652,6 @@ export interface WeeklyReviewWorkspaceResult {
   analysis: WeeklyReviewAnalysis;
   assessmentMarkdown?: string;
   roadmapDraft?: ProposedRoadmapDraft;
-  nextAssessment?: CoachScheduledAssessmentInput;
-  scheduledAssessmentUpdate?: CoachScheduledAssessmentInput;
 }
 
 export function createWeeklyReviewWorkspace(params: {
@@ -2875,7 +2666,6 @@ export function createWeeklyReviewWorkspace(params: {
   assessments?: AssessmentRecord[];
   activeRoadmap?: MacrocycleRoadmap | null;
   roadmaps?: MacrocycleRoadmap[];
-  scheduledAssessment?: ScheduledAssessment | null;
   defaultAssessmentLookbackDays?: number;
   reviewDayName?: string;
   races: RaceEvent[];
@@ -3178,15 +2968,6 @@ export function createWeeklyReviewWorkspace(params: {
 
   if (isInitialAssessmentMode) {
     fs.writeFileSync(path.join(dir, 'output', 'assessment.md'), '', 'utf8');
-    fs.writeFileSync(
-      path.join(dir, 'output', 'next_assessment.json'),
-      JSON.stringify(
-        buildScheduledAssessmentTemplate(null, defaultAssessmentLookbackDays),
-        null,
-        2
-      ),
-      'utf8'
-    );
     const defaultRoadmapStart = planDates[0]?.date ?? addDaysIso(params.todayIso, 1);
     const defaultRoadmapEnd = addDaysIso(defaultRoadmapStart, defaultAssessmentLookbackDays - 1);
     fs.writeFileSync(
@@ -3194,28 +2975,12 @@ export function createWeeklyReviewWorkspace(params: {
       JSON.stringify(buildRoadmapTemplate(null, defaultRoadmapStart, defaultRoadmapEnd), null, 2),
       'utf8'
     );
-  } else {
-    if (requireReviewMarkdown) {
-      fs.writeFileSync(
-        path.join(dir, 'output', 'review.md'),
-        amendment ? `${amendment.baseReport.analysis.reviewMarkdown.trim()}\n` : '',
-        'utf8'
-      );
-    }
-    if (!amendment) {
-      fs.writeFileSync(
-        path.join(dir, 'output', 'next_assessment.json'),
-        JSON.stringify(
-          buildScheduledAssessmentTemplate(
-            params.scheduledAssessment,
-            defaultAssessmentLookbackDays
-          ),
-          null,
-          2
-        ),
-        'utf8'
-      );
-    }
+  } else if (requireReviewMarkdown) {
+    fs.writeFileSync(
+      path.join(dir, 'output', 'review.md'),
+      amendment ? `${amendment.baseReport.analysis.reviewMarkdown.trim()}\n` : '',
+      'utf8'
+    );
   }
 
   writeCommonTools(dir, isInitialAssessmentMode ? 'initial_assessment' : 'weekly_review', {
@@ -3309,23 +3074,21 @@ ${timestampsNote}
    - Write a thorough, insightful **Initial Assessment** covering the athlete's recent ~${Math.round(params.lookbackDays / 7)}-week training history (this historical period had no prior roadmap). Start with a clear \`#\` title and organize cleanly with \`##\` sections, bullets, and bolding (tables are welcome if helpful).
    - Cover: overall fitness baseline & consistency, weekly volume trajectory & long-run buildup, aerobic efficiency (pace vs HR / effort distribution), strengths & limiters, injury/durability watchouts, and readiness relative to upcoming races/goals.
    - Ground every observation in the actual numbers from \`runs.mjs\`.
-2. \`output/next_assessment.json\` (REQUIRED — schedule the next multi-week assessment):
-   - Set \`scheduledDate\` (\`YYYY-MM-DD\`, strictly after \`${params.todayIso}\`), \`lookbackWeeks\` (2–52, typically \`${Math.max(2, Math.min(52, Math.round(defaultAssessmentLookbackDays / 7)))}\`), \`reason\` (concise rationale/focus), and optional \`raceId\` (matching an \`id\` in \`races.json\`, or \`null\`).
-   - Assessments run automatically alongside the weekly review on or after \`scheduledDate\` (weekly reviews run on **${reviewDayName}**, so align \`scheduledDate\` to a ${reviewDayName} — e.g., right after an upcoming goal race from \`races.json\`, or ~8–12 weeks out at the end of the next training block).
-3. \`output/roadmap.json\` (REQUIRED — forward-looking **Macrocycle Roadmap** for the upcoming training block):
-   - Design the athlete's structured multi-week macrocycle roadmap starting on \`${planDates[0].date}\` and ending on the \`scheduledDate\` you chose in \`output/next_assessment.json\`.
+2. \`output/roadmap.json\` (REQUIRED — forward-looking **Macrocycle Roadmap** for the upcoming training block):
+   - Design the athlete's structured multi-week macrocycle roadmap starting on \`${planDates[0].date}\` and ending on a **${reviewDayName}** strictly after \`${params.todayIso}\` (e.g., right after an upcoming goal race from \`races.json\`, or ~${Math.max(2, Math.min(52, Math.round(defaultAssessmentLookbackDays / 7)))} weeks out at the end of the training block).
+   - **Assessments always happen automatically at the end of a macrocycle (\`endDate\`), never in the middle** — there is no separate assessment date. Make sure the final phase ends on \`endDate\`.
    - Fields:
      - \`title\`: concise macrocycle name (e.g., "Spring Half Marathon Build" or "12-Week Aerobic Base Block")
      - \`summary\`: 2–4 sentence Markdown strategic arc explaining how this block progresses from today's baseline to the goal/checkpoint
      - \`startDate\` (\`YYYY-MM-DD\`), \`endDate\` (\`YYYY-MM-DD\`), \`goalRaceId\` (matching an \`id\` in \`races.json\` or \`null\`)
      - \`phases\`: 2–5 chronological phases covering \`startDate..endDate\`, each with \`id\`, \`name\`, \`phaseType\` (\`base | build | peak | taper | recovery | transition | race\`), \`startDate\`, \`endDate\`, \`weeksCount\`, \`targetWeeklyMinutesMin\`, \`targetWeeklyMinutesMax\`, optional \`targetWeeklyDistanceKmMin\`/\`Max\`, \`focus\` (1 concise sentence), \`keyWorkouts\` (2–4 bullet strings), and \`details\` (concise Markdown guidance & cutback rhythm)
-     - \`milestones\`: key dates (\`{ date, title, kind: "race" | "cutback" | "benchmark" | "checkpoint" | "peak", notes? }\`)
+     - \`milestones\`: key training dates (\`{ date, title, kind: "race" | "cutback" | "benchmark" | "checkpoint" | "peak", notes? }\`)
      - \`guardrails\`: 2–4 macrocycle-level coaching rules (progression cap, easy-day discipline, durability/injury protection)
-4. \`output/schedule.json\`:
+3. \`output/schedule.json\`:
    - Keep the exact ${planDaysCount} dates & \`dayOfWeek\` entries in order, aligned with Phase 1 of \`output/roadmap.json\`.${isPartialFirstWeek ? `\n   - Because this is a **${planDaysCount}-day partial first week**, scale volume and key sessions proportionally to ${planDaysCount}/7 of a normal week (do not cram 7 days of mileage into ${planDaysCount} days).` : ''}
    - Valid \`workoutType\`: \`easy | recovery | tempo | intervals | long | hills | race | strength | cross | rest\`. Set distance & duration to \`0\` for \`rest\`, and \`targetDistanceKm: 0\` for \`strength\`/\`cross\`.
    - If a race in \`races.json\` falls on one of the plan dates, set \`workoutType: "race"\` on that date.
-5. \`output/workouts/<date>.md\`:
+4. \`output/workouts/<date>.md\`:
    - Write each of the ${planDaysCount} workout Markdown files as a single concise Markdown document (use \`- \` bullets, \`**bold**\`, and optional headings like \`### Warm-up\` / \`### Main Set\` / \`### Cool-down\` only when helpful for the workout).
    - If adding a separately tracked post-run strength routine on a non-strength day, append a final \`## Strength Add-on\` section (bold header + exercise bullets). Omit \`## Strength Add-on\` when unused (including on dedicated \`strength\` days).
 
@@ -3371,11 +3134,11 @@ ${
    - If a race in \`races.json\` falls on one of the ${planDaysCount} dates, set \`workoutType: "race"\` on that date.
 3. \`output/workouts/<date>.md\`:
    - Write each of the ${planDaysCount} workout Markdown files as a single concise Markdown document (use \`- \` bullets, \`**bold**\`, and optional headings like \`### Warm-up\` / \`### Main Set\` / \`### Cool-down\` only when helpful for the workout).
-   - If adding a separately tracked post-run strength routine on a non-strength day, append a final \`## Strength Add-on\` section (bold header + exercise bullets). Omit \`## Strength Add-on\` when unused (including on dedicated \`strength\` days).
-4. \`output/next_assessment.json\` (pre-populated with the currently scheduled next assessment):
-   - Leave this file unchanged on ordinary weeks if the current scheduled assessment date and focus still fit well.
-   - Edit \`scheduledDate\` (\`YYYY-MM-DD\`), \`lookbackWeeks\` (2–52), \`reason\`, and optional \`raceId\` if you decide to **reschedule or adjust** the next assessment (for example: a goal race was added/moved, an injury or training pivot warrants an earlier/later check-in, or no assessment is scheduled yet).
-   - Weekly reviews run on **${reviewDayName}**, and scheduled assessments run automatically during the weekly review on or after \`scheduledDate\`. If you decide an assessment should run **immediately after this weekly review**, set \`scheduledDate\` to \`${params.todayIso}\`.
+   - If adding a separately tracked post-run strength routine on a non-strength day, append a final \`## Strength Add-on\` section (bold header + exercise bullets). Omit \`## Strength Add-on\` when unused (including on dedicated \`strength\` days).${
+     params.activeRoadmap
+       ? `\n\n## Macrocycle Lifecycle\n- An end-of-cycle assessment runs automatically when the active macrocycle ends (\`${params.activeRoadmap.endDate}\`) — assessments always happen at the end of a cycle, never in the middle. If a major race shift or injury warrants shortening or extending the macrocycle, mention it in your review so the athlete can adjust the roadmap in Coach Chat.`
+       : ''
+   }
 
 ## Requirements
 - Follow \`coachingPhilosophy\` in \`profile.json\` for tone and training design. Respect all constraints, injuries, races, and Field Notes.
@@ -3506,35 +3269,6 @@ ${
     const computedDistKm =
       Math.round(plan.reduce((acc, p) => acc + p.targetDistanceKm, 0) * 10) / 10;
 
-    let nextAssessment: CoachScheduledAssessmentInput | undefined;
-    let scheduledAssessmentUpdate: CoachScheduledAssessmentInput | undefined;
-    const nextAssessPath = path.join(dir, 'output', 'next_assessment.json');
-    if (!amendment && fs.existsSync(nextAssessPath)) {
-      const parsedNext = parseNextAssessmentFile(nextAssessPath, defaultAssessmentLookbackDays);
-      if (parsedNext) {
-        if (isInitialAssessmentMode) {
-          if (parsedNext.scheduledDate > params.todayIso) {
-            nextAssessment = parsedNext;
-          }
-        } else {
-          const prev = params.scheduledAssessment ?? null;
-          const prevWeeks = prev
-            ? Math.max(2, Math.min(52, Math.round(prev.lookbackDays / 7)))
-            : null;
-          const nextWeeks = Math.max(2, Math.min(52, Math.round(parsedNext.lookbackDays / 7)));
-          const changed =
-            !prev ||
-            prev.scheduledDate !== parsedNext.scheduledDate ||
-            prevWeeks !== nextWeeks ||
-            prev.reason.trim() !== parsedNext.reason.trim() ||
-            (prev.raceId ?? undefined) !== (parsedNext.raceId ?? undefined);
-          if (changed) {
-            scheduledAssessmentUpdate = parsedNext;
-          }
-        }
-      }
-    }
-
     const roadmapDraft = isInitialAssessmentMode
       ? parseRoadmapFile(path.join(dir, 'output', 'roadmap.json'), params.races)
       : undefined;
@@ -3548,8 +3282,6 @@ ${
       },
       ...(assessmentMarkdown ? { assessmentMarkdown } : {}),
       ...(roadmapDraft ? { roadmapDraft } : {}),
-      ...(nextAssessment ? { nextAssessment } : {}),
-      ...(scheduledAssessmentUpdate ? { scheduledAssessmentUpdate } : {}),
     };
   };
 
@@ -3561,7 +3293,6 @@ ${
 export interface AssessmentWorkspaceResult {
   markdown: string;
   roadmapDraft?: ProposedRoadmapDraft;
-  nextAssessment?: CoachScheduledAssessmentInput;
 }
 
 export function createAssessmentWorkspace(params: {
@@ -3687,15 +3418,6 @@ export function createAssessmentWorkspace(params: {
   }
 
   fs.writeFileSync(path.join(dir, 'output', 'assessment.md'), '', 'utf8');
-  fs.writeFileSync(
-    path.join(dir, 'output', 'next_assessment.json'),
-    JSON.stringify(
-      buildScheduledAssessmentTemplate(null, defaultAssessmentLookbackDays),
-      null,
-      2
-    ),
-    'utf8'
-  );
   const nextRoadmapStart = addDaysIso(params.todayIso, 1);
   const nextRoadmapEnd = addDaysIso(nextRoadmapStart, defaultAssessmentLookbackDays - 1);
   fs.writeFileSync(
@@ -3708,8 +3430,8 @@ export function createAssessmentWorkspace(params: {
   const weeksApprox = Math.max(1, Math.round(params.lookbackDays / 7));
   const defaultNextWeeks = Math.max(2, Math.min(52, Math.round(defaultAssessmentLookbackDays / 7)));
   const focusGuidance = params.race
-    ? `This scheduled assessment follows **${params.race.name}** (${params.race.distance} on ${params.race.date}${params.race.goalTime ? `, goal ${params.race.goalTime}` : ''}). Debrief the race execution (splits, pacing, HR, fueling), analyze how the ${weeksApprox}-week build prepared the athlete, outline immediate post-race recovery priorities, and recommend direction for the next training cycle.${params.triggerReason ? ` Stated focus: "${params.triggerReason}".` : ''}`
-    : `This is a scheduled multi-week assessment over the last ${weeksApprox} weeks.${params.triggerReason ? ` Pay special attention to the stated focus: "${params.triggerReason}".` : ''} Evaluate overall block progression, plan adherence, aerobic fitness & speed gains, durability/fatigue signals, and strategic priorities for the next cycle.`;
+    ? `This end-of-macrocycle assessment follows **${params.race.name}** (${params.race.distance} on ${params.race.date}${params.race.goalTime ? `, goal ${params.race.goalTime}` : ''}). Debrief the race execution (splits, pacing, HR, fueling), analyze how the ${weeksApprox}-week build prepared the athlete, outline immediate post-race recovery priorities, and recommend direction for the next training cycle.${params.triggerReason ? ` Stated focus: "${params.triggerReason}".` : ''}`
+    : `This is an end-of-macrocycle assessment over the completed ${weeksApprox}-week cycle.${params.triggerReason ? ` Focus: "${params.triggerReason}".` : ''} Evaluate overall block progression, plan adherence, aerobic fitness & speed gains, durability/fatigue signals, and strategic priorities for the next cycle.`;
 
   const instructions = `# Multi-Week Training Assessment Workspace
 
@@ -3724,7 +3446,7 @@ Timestamps: All dates and times in this workspace (\`tools/runs.mjs\`, \`context
 - \`node tools/reports.mjs --limit 12 --full\` — inspect weekly plans & execution notes across the block
 - \`node tools/assessments.mjs --limit 4 --full\` — compare against prior assessments
 - \`node tools/roadmaps.mjs --limit 4 --full\` — inspect prior macrocycle roadmaps
-- \`node tools/validate.mjs\` — validate \`output/assessment.md\`, \`output/next_assessment.json\`, and \`output/roadmap.json\` before finishing
+- \`node tools/validate.mjs\` — validate \`output/assessment.md\` and \`output/roadmap.json\` before finishing
 
 ## Read-Only Input Files
 - \`profile.json\` — athlete config & \`coachingPhilosophy\`
@@ -3738,11 +3460,9 @@ Timestamps: All dates and times in this workspace (\`tools/runs.mjs\`, \`context
    - Cover what matters most over the ${weeksApprox}-week arc: volume & consistency trajectory, aerobic efficiency (pace vs HR / intensity distribution), key breakthroughs or race execution, durability/injury signals, and key lessons carried into the next macrocycle.
    - Ground every claim in actual data from \`runs.mjs\`, \`reports.mjs\`, and \`notes.json\`. Runs marked \`CORRECTED\` reflect athlete-confirmed corrections; treat corrected totals as authoritative.
    - Follow \`coachingPhilosophy\` in \`profile.json\` for voice and coaching philosophy.
-2. \`output/next_assessment.json\` (REQUIRED — schedule the next multi-week assessment):
-   - Set \`scheduledDate\` (\`YYYY-MM-DD\`, strictly after \`${params.todayIso}\`), \`lookbackWeeks\` (2–52, typically \`${defaultNextWeeks}\`), \`reason\` (concise rationale/focus), and optional \`raceId\` (matching an \`id\` in \`races.json\`, or \`null\`).
-   - Weekly reviews run on **${reviewDayName}**, and scheduled assessments run automatically with the weekly review on or after \`scheduledDate\` (align \`scheduledDate\` to a ${reviewDayName} — e.g., right after the next goal race or at the end of the upcoming training block).
-3. \`output/roadmap.json\` (REQUIRED — forward-looking **Macrocycle Roadmap** for the NEXT training block):
-   - Design the next multi-week macrocycle roadmap starting \`${nextRoadmapStart}\` and ending on the \`scheduledDate\` you chose in \`output/next_assessment.json\`.
+2. \`output/roadmap.json\` (REQUIRED — forward-looking **Macrocycle Roadmap** for the NEXT training block):
+   - Design the next multi-week macrocycle roadmap starting \`${nextRoadmapStart}\` and ending on a **${reviewDayName}** strictly after \`${params.todayIso}\` (e.g., right after the next goal race or ~${defaultNextWeeks} weeks out at the end of the upcoming training block).
+   - **Assessments always happen automatically at the end of a macrocycle (\`endDate\`), never in the middle** — there is no separate assessment date. Make sure the final phase ends on \`endDate\`.
    - Fields: \`title\`, \`summary\` (2–4 sentence Markdown arc), \`startDate\`, \`endDate\`, \`goalRaceId\` (matching \`races.json\` or \`null\`), \`phases\` (2–5 chronological phases with \`id\`, \`name\`, \`phaseType\` in \`base | build | peak | taper | recovery | transition | race\`, \`startDate\`, \`endDate\`, \`weeksCount\`, \`targetWeeklyMinutesMin\`, \`targetWeeklyMinutesMax\`, optional \`targetWeeklyDistanceKmMin\`/\`Max\`, \`focus\`, \`keyWorkouts\`, \`details\`), \`milestones\` (\`{ date, title, kind: "race" | "cutback" | "benchmark" | "checkpoint" | "peak", notes? }\`), and \`guardrails\` (2–4 strings).
 - Run \`node tools/validate.mjs\` before finishing and fix any reported issues.
 `;
@@ -3769,16 +3489,9 @@ Timestamps: All dates and times in this workspace (\`tools/runs.mjs\`, \`context
   const readResult = (): AssessmentWorkspaceResult => {
     const markdown = readMarkdown();
     const roadmapDraft = parseRoadmapFile(path.join(dir, 'output', 'roadmap.json'), params.races);
-    const parsedNext = parseNextAssessmentFile(
-      path.join(dir, 'output', 'next_assessment.json'),
-      defaultAssessmentLookbackDays
-    );
-    const nextAssessment =
-      parsedNext && parsedNext.scheduledDate > params.todayIso ? parsedNext : undefined;
     return {
       markdown,
       ...(roadmapDraft ? { roadmapDraft } : {}),
-      ...(nextAssessment ? { nextAssessment } : {}),
     };
   };
 

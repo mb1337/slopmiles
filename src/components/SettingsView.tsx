@@ -1603,7 +1603,7 @@ export function SettingsView({
             <ul className="list-disc space-y-1 pl-5 text-xs text-stone-700 dark:text-stone-300 sm:text-sm">
               <li>Synced runs &amp; run corrections</li>
               <li>Training plans &amp; weekly reviews</li>
-              <li>Macrocycle roadmaps, assessments &amp; scheduled assessments</li>
+              <li>Macrocycle roadmaps &amp; assessments</li>
               <li>Coach notes &amp; chat history</li>
               <li>Races &amp; review logs</li>
             </ul>

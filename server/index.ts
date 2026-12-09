@@ -39,7 +39,6 @@ import {
   getRaceById,
   getRoadmapById,
   getRunNoteById,
-  getScheduledAssessment,
   getWeeklyReportById,
   listAssessments,
   listAuthSessions,
@@ -315,7 +314,7 @@ app.post('/api/cron/weekly-review', async (req, res) => {
   }
 
   try {
-    const { report, assessment, roadmap, scheduledAssessment } = await runManualOrWebhookReview(
+    const { report, assessment, roadmap } = await runManualOrWebhookReview(
       'webhook',
       {
         allowDemoFallback: false,
@@ -326,7 +325,6 @@ app.post('/api/cron/weekly-review', async (req, res) => {
       reportId: report.id,
       assessmentId: assessment?.id ?? null,
       roadmapId: roadmap?.id ?? null,
-      scheduledAssessment: scheduledAssessment ?? null,
       createdAt: report.createdAt,
       amendedAt: report.amendedAt ?? null,
     });
@@ -814,7 +812,7 @@ app.post('/api/reviews/generate', async (req, res) => {
     const allowDemoFallback = req.body?.allowDemoFallback !== false;
     const lookbackDaysOverride =
       typeof req.body?.lookbackDays === 'number' ? req.body.lookbackDays : undefined;
-    const { report, assessment, roadmap, scheduledAssessment } = await runManualOrWebhookReview(
+    const { report, assessment, roadmap } = await runManualOrWebhookReview(
       'manual',
       {
         allowDemoFallback,
@@ -825,7 +823,6 @@ app.post('/api/reviews/generate', async (req, res) => {
       report,
       ...(assessment ? { assessment } : {}),
       ...(roadmap ? { roadmap } : {}),
-      scheduledAssessment: scheduledAssessment ?? null,
       scheduler: getSchedulerStatus(),
     });
   } catch (err) {
@@ -838,7 +835,6 @@ app.get('/api/assessments', (_req, res) => {
   res.json({
     assessments: listAssessments(100),
     roadmaps: listRoadmaps(100),
-    scheduledAssessment: getScheduledAssessment(),
   });
 });
 
@@ -864,7 +860,6 @@ app.get('/api/roadmaps', (_req, res) => {
   res.json({
     roadmaps: listRoadmaps(100),
     assessments: listAssessments(100),
-    scheduledAssessment: getScheduledAssessment(),
   });
 });
 
