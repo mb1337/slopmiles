@@ -513,7 +513,7 @@ function buildDeterministicPreviewAnalysis(
   );
 
   let nonLongIndex = 0;
-  const plan: PlannedWorkout[] = amendment?.baseReport.analysis.plan ?? planDates.map((day) => {
+  const plan: PlannedWorkout[] = planDates.map((day) => {
     const existing = existingPlanByDate.get(day.date);
     if (existing) {
       return {

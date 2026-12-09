@@ -52,15 +52,26 @@ describe('synced_runs SQLite persistence', () => {
       const url = new URL(input);
       if (url.pathname !== '/api/v3/athlete/activities') return new Response(null, { status: 404 });
       const page = Number(url.searchParams.get('page'));
+      const perPage = Number(url.searchParams.get('per_page'));
       pages.push(page);
       if (failLaterPage && page === 4) return new Response('Rate limited', { status: 429 });
       if (page > 6) return Response.json([]);
-      return Response.json([{
-        id: page === 6 ? 'after-original-page-limit' : `ride-${page}`,
-        name: page === 6 ? 'Old run from Strava' : 'Bike ride',
-        sport_type: page === 6 ? 'Run' : 'Ride',
-        start_date: page === 6 ? olderDate : recentDate,
-      }]);
+      if (page === 6) {
+        return Response.json([{
+          id: 'after-original-page-limit',
+          name: 'Old run from Strava',
+          sport_type: 'Run',
+          start_date: olderDate,
+        }]);
+      }
+      return Response.json(
+        Array.from({ length: perPage }, (_, idx) => ({
+          id: `ride-${page}-${idx}`,
+          name: 'Bike ride',
+          sport_type: 'Ride',
+          start_date: recentDate,
+        }))
+      );
     });
 
     await assert.rejects(backfillRunHistory({ days: 365, source: 'strava_api' }), /429/);
@@ -70,7 +81,7 @@ describe('synced_runs SQLite persistence', () => {
     pages.length = 0;
     failLaterPage = false;
     await backfillRunHistory({ days: 365, source: 'strava_api' });
-    assert.deepEqual(pages, [1, 2, 3, 4, 5, 6, 7]);
+    assert.deepEqual(pages, [1, 2, 3, 4, 5, 6]);
     assert.equal(db.getSyncedRunById('after-original-page-limit', 'strava_api')?.name, 'Old run from Strava');
     db.reconcileSyncedRunsInWindow([], { source: 'strava_api', windowStartIso: olderDate });
   });

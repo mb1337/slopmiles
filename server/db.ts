@@ -767,15 +767,18 @@ function mergePersistedRunDetails(existing: StravaRun | null, incoming: StravaRu
   };
 }
 
+let transactionSavepointSeq = 0;
+
 export function withTransaction<T>(fn: () => T): T {
-  db.exec('SAVEPOINT slopmiles_write');
+  const savepoint = `slopmiles_write_${++transactionSavepointSeq}`;
+  db.exec(`SAVEPOINT ${savepoint}`);
   try {
     const result = fn();
-    db.exec('RELEASE slopmiles_write');
+    db.exec(`RELEASE ${savepoint}`);
     return result;
   } catch (err) {
     try {
-      db.exec('ROLLBACK TO slopmiles_write; RELEASE slopmiles_write');
+      db.exec(`ROLLBACK TO ${savepoint}; RELEASE ${savepoint}`);
     } catch {
       // ignore rollback failure
     }

@@ -222,11 +222,12 @@ export async function fetchStravaRunsViaApi(
   const accessToken = await getValidStravaAccessToken();
   const afterEpoch = Math.floor((Date.now() - lookbackDays * 86400_000) / 1000);
 
+  const perPage = 200;
   const activities = new Map<RawStravaActivity['id'], RawStravaActivity>();
   for (let page = 1; ; page++) {
     const url = new URL(`${STRAVA_API_BASE}/athlete/activities`);
     url.searchParams.set('after', String(afterEpoch));
-    url.searchParams.set('per_page', '200');
+    url.searchParams.set('per_page', String(perPage));
     url.searchParams.set('page', String(page));
 
     const res = await fetch(url.toString(), {
@@ -246,7 +247,6 @@ export async function fetchStravaRunsViaApi(
     }
 
     const batch = (await res.json()) as RawStravaActivity[];
-    // Strava can return a short page before the end of the activity list.
     if (batch.length === 0) break;
     const previousCount = activities.size;
     for (const activity of batch) {
@@ -255,6 +255,7 @@ export async function fetchStravaRunsViaApi(
     if (activities.size === previousCount) {
       throw new Error('Strava returned a repeated activity page. Please retry the sync.');
     }
+    if (batch.length < perPage) break;
   }
 
   const runs = Array.from(activities.values())
