@@ -506,6 +506,20 @@ function normalizePositiveInt(value: unknown, fallback: number, min: number, max
   return Math.max(min, Math.min(max, Math.round(num)));
 }
 
+function isScheduleInteger(value: unknown, max: number): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= max;
+}
+
+function isScheduleTimezone(value: unknown): value is string {
+  if (typeof value !== 'string') return false;
+  try {
+    if (value.trim()) new Intl.DateTimeFormat('en', { timeZone: value.trim() });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function getScheduleConfig(): ScheduleConfig {
   const stored = getKv<Partial<ScheduleConfig>>('schedule_config') ?? {};
   const raw = { ...DEFAULT_SCHEDULE, ...stored };
@@ -517,6 +531,11 @@ export function getScheduleConfig(): ScheduleConfig {
   );
   return {
     ...raw,
+    enabled: typeof raw.enabled === 'boolean' ? raw.enabled : DEFAULT_SCHEDULE.enabled,
+    dayOfWeek: isScheduleInteger(raw.dayOfWeek, 6) ? raw.dayOfWeek : DEFAULT_SCHEDULE.dayOfWeek,
+    hour: isScheduleInteger(raw.hour, 23) ? raw.hour : DEFAULT_SCHEDULE.hour,
+    minute: isScheduleInteger(raw.minute, 59) ? raw.minute : DEFAULT_SCHEDULE.minute,
+    timezone: isScheduleTimezone(raw.timezone) ? raw.timezone.trim() : DEFAULT_SCHEDULE.timezone,
     lookbackDays: normalizePositiveInt(raw.lookbackDays, DEFAULT_SCHEDULE.lookbackDays, 1, 90),
     assessmentLookbackDays,
     initialLookbackDays: assessmentLookbackDays,
@@ -525,6 +544,17 @@ export function getScheduleConfig(): ScheduleConfig {
 
 export function saveScheduleConfig(patch: Partial<ScheduleConfig>): ScheduleConfig {
   const merged = { ...getScheduleConfig(), ...patch };
+  if (!isScheduleTimezone(merged.timezone)) {
+    throw new Error('Enter a valid timezone, such as America/Chicago.');
+  }
+  if (
+    typeof merged.enabled !== 'boolean' ||
+    !isScheduleInteger(merged.dayOfWeek, 6) ||
+    !isScheduleInteger(merged.hour, 23) ||
+    !isScheduleInteger(merged.minute, 59)
+  ) {
+    throw new Error('Enter a valid review day and time.');
+  }
   const assessmentLookbackDays = normalizePositiveInt(
     patch.assessmentLookbackDays ?? merged.assessmentLookbackDays,
     DEFAULT_SCHEDULE.assessmentLookbackDays,
@@ -533,6 +563,7 @@ export function saveScheduleConfig(patch: Partial<ScheduleConfig>): ScheduleConf
   );
   const next: ScheduleConfig = {
     ...merged,
+    timezone: merged.timezone.trim(),
     lookbackDays: normalizePositiveInt(merged.lookbackDays, DEFAULT_SCHEDULE.lookbackDays, 1, 90),
     assessmentLookbackDays,
     initialLookbackDays: assessmentLookbackDays,
@@ -736,15 +767,15 @@ function mergePersistedRunDetails(existing: StravaRun | null, incoming: StravaRu
   };
 }
 
-function withTransaction<T>(fn: () => T): T {
-  db.exec('BEGIN');
+export function withTransaction<T>(fn: () => T): T {
+  db.exec('SAVEPOINT slopmiles_write');
   try {
     const result = fn();
-    db.exec('COMMIT');
+    db.exec('RELEASE slopmiles_write');
     return result;
   } catch (err) {
     try {
-      db.exec('ROLLBACK');
+      db.exec('ROLLBACK TO slopmiles_write; RELEASE slopmiles_write');
     } catch {
       // ignore rollback failure
     }

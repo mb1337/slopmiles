@@ -18,7 +18,6 @@ import {
   createChatWorkspace,
   createWeeklyReviewWorkspace,
 } from '../server/services/coachWorkspace.js';
-import { mergeInitialRunsWithRecent } from '../server/services/reviewEngine.js';
 
 const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'slopmiles-coach-norm-test-'));
 const capturedPromptPath = path.join(tmpDir, 'captured-prompt.txt');
@@ -47,6 +46,7 @@ process.env.DATA_DIR = tmpDir;
 process.env.AGY_CLI_PATH = mockAgyPath;
 
 const db = await import('../server/db.js');
+const { mergeInitialRunsWithRecent } = await import('../server/services/reviewEngine.js');
 const coachChat = await import('../server/services/coachChat.js');
 
 after(() => {

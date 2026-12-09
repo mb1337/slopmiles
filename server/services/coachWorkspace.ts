@@ -393,11 +393,15 @@ function buildContextRuns(
   reports: WeeklyReportRecord[],
   runCorrections: RunCorrection[] = [],
   runNotes: RunNote[] = [],
-  amendment?: ReviewAmendmentContext
+  amendment?: ReviewAmendmentContext,
+  recentRuns: StravaRun[] = []
 ): ContextRunEntry[] {
   const byId = new Map<string, { run: StravaRun; inReviewWindow: boolean }>();
   for (const run of primaryRuns) {
     byId.set(run.id, { run, inReviewWindow: true });
+  }
+  for (const run of recentRuns) {
+    if (!byId.has(run.id)) byId.set(run.id, { run, inReviewWindow: false });
   }
   for (const report of reports) {
     for (const run of report.runsSnapshot ?? []) {
@@ -2662,6 +2666,7 @@ export function createWeeklyReviewWorkspace(params: {
   isInitialReview: boolean;
   athlete: AthleteProfile;
   runs: StravaRun[];
+  recentRuns?: StravaRun[];
   previousReports: WeeklyReportRecord[];
   assessments?: AssessmentRecord[];
   activeRoadmap?: MacrocycleRoadmap | null;
@@ -2748,7 +2753,8 @@ export function createWeeklyReviewWorkspace(params: {
     params.previousReports,
     params.runCorrections ?? [],
     params.runNotes ?? [],
-    amendment
+    amendment,
+    params.recentRuns
   );
   const workspaceRuns = contextRuns.map((r) =>
     toWorkspaceContextRun(r, params.timezone, params.athlete.units)

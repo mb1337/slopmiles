@@ -513,7 +513,7 @@ function buildDeterministicPreviewAnalysis(
   );
 
   let nonLongIndex = 0;
-  const plan: PlannedWorkout[] = planDates.map((day) => {
+  const plan: PlannedWorkout[] = amendment?.baseReport.analysis.plan ?? planDates.map((day) => {
     const existing = existingPlanByDate.get(day.date);
     if (existing) {
       return {
@@ -905,6 +905,7 @@ export async function generateWeeklyCoachingReview(
     isPartialFirstWeek?: boolean;
     windowStartDate?: string;
     windowEndDate?: string;
+    recentRuns?: StravaRun[];
     memories?: CoachMemory[];
     runCorrections?: RunCorrection[];
     runNotes?: RunNote[];
@@ -1000,6 +1001,7 @@ export async function generateWeeklyCoachingReview(
     isInitialReview,
     athlete,
     runs,
+    recentRuns: options?.recentRuns,
     previousReports,
     assessments,
     activeRoadmap: options?.activeRoadmap,

@@ -9,6 +9,7 @@ const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'slopmiles-runs-test-'));
 process.env.DATA_DIR = tmpDir;
 
 const db = await import('../server/db.js');
+const { backfillRunHistory } = await import('../server/services/reviewEngine.js');
 
 after(() => {
   db.closeDb();
@@ -34,6 +35,46 @@ function makeRun(overrides: Partial<StravaRun>): StravaRun {
 }
 
 describe('synced_runs SQLite persistence', () => {
+  it('reconciles only after reaching the end of Strava activity pages', async (t) => {
+    db.saveStravaTokens({
+      accessToken: 'test-access-token',
+      refreshToken: 'test-refresh-token',
+      expiresAt: Math.floor(Date.now() / 1000) + 3600,
+      athleteName: null,
+      athleteId: null,
+    });
+    const recentDate = new Date(Date.now() - 24 * 3600_000).toISOString();
+    const olderDate = new Date(Date.now() - 100 * 24 * 3600_000).toISOString();
+    db.upsertSyncedRuns([makeRun({ id: 'after-original-page-limit', startDate: olderDate, startDateLocal: olderDate })]);
+    const pages: number[] = [];
+    let failLaterPage = true;
+    t.mock.method(globalThis, 'fetch', async (input: string) => {
+      const url = new URL(input);
+      if (url.pathname !== '/api/v3/athlete/activities') return new Response(null, { status: 404 });
+      const page = Number(url.searchParams.get('page'));
+      pages.push(page);
+      if (failLaterPage && page === 4) return new Response('Rate limited', { status: 429 });
+      if (page > 6) return Response.json([]);
+      return Response.json([{
+        id: page === 6 ? 'after-original-page-limit' : `ride-${page}`,
+        name: page === 6 ? 'Old run from Strava' : 'Bike ride',
+        sport_type: page === 6 ? 'Run' : 'Ride',
+        start_date: page === 6 ? olderDate : recentDate,
+      }]);
+    });
+
+    await assert.rejects(backfillRunHistory({ days: 365, source: 'strava_api' }), /429/);
+    assert.deepEqual(pages, [1, 2, 3, 4]);
+    assert.equal(db.getSyncedRunById('after-original-page-limit', 'strava_api')?.name, 'Morning Easy Run');
+
+    pages.length = 0;
+    failLaterPage = false;
+    await backfillRunHistory({ days: 365, source: 'strava_api' });
+    assert.deepEqual(pages, [1, 2, 3, 4, 5, 6, 7]);
+    assert.equal(db.getSyncedRunById('after-original-page-limit', 'strava_api')?.name, 'Old run from Strava');
+    db.reconcileSyncedRunsInWindow([], { source: 'strava_api', windowStartIso: olderDate });
+  });
+
   it('persists synced runs and preserves enriched splits/description on summary-only updates', () => {
     const detailed = makeRun({
       id: 'run-preserve-1',

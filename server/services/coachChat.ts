@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import type {
   AthleteProfile,
   CoachChatActions,
@@ -89,6 +90,7 @@ import {
   saveWeeklyReport,
   updateCoachChatMessageActions,
   updateCoachChatSession,
+  withTransaction,
 } from '../db.js';
 import {
   checkWorkspaceCoachAvailability,
@@ -106,10 +108,11 @@ import {
   workoutToComparablePatch,
 } from './coachWorkspace.js';
 import {
+  type AmendReviewResult,
+  type amendWeeklyReviewReport,
   getLiveRunsWithCorrections,
   syncLiveRuns,
   syncMatchedRunsToReports,
-  type amendWeeklyReviewReport,
 } from './reviewEngine.js';
 import {
   maybeTriggerAutoAmendmentForPreviousWeek,
@@ -1149,22 +1152,11 @@ export async function runCoachChatTurn(options: {
   };
 }
 
-export async function applyCoachChatProposal(
+function stageCoachChatProposal(
   messageId: string,
-  options?: {
-    allowDemoFallback?: boolean;
-    now?: Date;
-    fetchRunsOverride?: Parameters<typeof amendWeeklyReviewReport>[0]['fetchRunsOverride'];
-  }
-): Promise<{
-  message: CoachChatMessage;
-  updatedReport: WeeklyReportRecord | null;
-  updatedRoadmap?: MacrocycleRoadmap | null;
-  races: RaceEvent[];
-  memories: CoachMemory[];
-  liveSync: LiveRunsSyncState | null;
-  autoAmendmentStarted?: boolean;
-}> {
+  nowIso: string,
+  raceIds: Map<string, string>
+) {
   const existingMsg = getCoachChatMessageById(messageId);
   if (!existingMsg) {
     throw new Error('Chat message not found.');
@@ -1410,9 +1402,7 @@ export async function applyCoachChatProposal(
     );
   }
 
-  // --- APPLY MUTATIONS ---
-  // 1. Apply workout updates onto current report
-  let updatedReport: WeeklyReportRecord | null = null;
+  let proposedReport: WeeklyReportRecord | null = null;
   const appliedWorkoutSummaries: WorkoutAdjustmentSummary[] = [];
 
   if (proposal.workouts && proposal.workouts.length > 0 && targetReport) {
@@ -1481,7 +1471,7 @@ export async function applyCoachChatProposal(
       const sumDistKm =
         Math.round(nextPlan.reduce((acc, p) => acc + (p.targetDistanceKm || 0), 0) * 10) / 10;
 
-      updatedReport = {
+      proposedReport = {
         ...targetReport,
         analysis: {
           ...targetReport.analysis,
@@ -1490,247 +1480,259 @@ export async function applyCoachChatProposal(
           nextWeekTargetDistanceKm: sumDistKm,
         },
       };
-      saveWeeklyReport(updatedReport);
     }
   }
 
-  // 2. Apply race removals
-  const racesRemoved: ProposedRaceRemoval[] = [];
-  if (proposal.racesRemoved?.length) {
-    for (const rem of proposal.racesRemoved) {
-      if (deleteRace(rem.id)) {
-        racesRemoved.push(rem);
-      }
-    }
-  }
+  const racesRemoved = proposal.racesRemoved ?? [];
+  const racesById = new Map(listRaces().map((race) => [race.id, race]));
+  for (const race of racesRemoved) racesById.delete(race.id);
 
-  // 3. Apply race updates
   const racesUpdated: RaceUpdateSummary[] = [];
-  if (proposal.racesUpdated?.length) {
-    for (const upd of proposal.racesUpdated) {
-      const existing = getRaceById(upd.id);
-      if (!existing) continue;
-      const next: RaceEvent = {
-        ...existing,
-        name: upd.name.trim() || existing.name,
-        date: isValidIsoDate(upd.date) ? upd.date : existing.date,
-        distance: upd.distance.trim() || existing.distance,
-        goalTime: upd.goalTime?.trim() || undefined,
-        notes: upd.notes?.trim() || undefined,
-      };
-      saveRace(next);
-      racesUpdated.push(upd);
-    }
-  }
-
-  // 4. Apply race additions
-  const racesAdded: RaceEvent[] = [];
-  if (pendingRaceAdds.length > 0) {
-    const nowIso = new Date().toISOString();
-    for (const item of pendingRaceAdds) {
-      const created: RaceEvent = {
-        id: crypto.randomUUID(),
-        name: item.name,
-        date: item.date,
-        distance: item.distance.trim(),
-        goalTime: item.goalTime?.trim() || undefined,
-        notes: item.notes?.trim() || undefined,
-        createdAt: nowIso,
-      };
-      saveRace(created);
-      racesAdded.push(created);
-    }
-  }
-
-  // 5. Apply staged Field Note & Run Note removals
-  const memoriesRemoved: Array<{ id: string; content: string }> = [];
-  if (proposal.notesRemoved?.length) {
-    for (const rem of proposal.notesRemoved) {
-      if (deleteCoachMemory(rem.id)) {
-        memoriesRemoved.push({ id: rem.id, content: rem.content });
-      }
-    }
-  }
-
-  const runNotesRemoved: ProposedRunNoteRemoval[] = [];
-  if (proposal.runNotesRemoved?.length) {
-    for (const rem of proposal.runNotesRemoved) {
-      if (deleteRunNote(rem.id)) {
-        runNotesRemoved.push(rem);
-      }
-    }
-  }
-
-  // 6. Apply staged synced run corrections & reverts (original data always preserved)
-  const runCorrectionsApplied: ProposedRunCorrection[] = [];
-  if (proposal.runCorrections?.length) {
-    const nowIso = new Date().toISOString();
-    for (const corr of proposal.runCorrections) {
-      const sanitized = sanitizeRunCorrectionFields(corr.overrides, corr.original);
-      if (!hasRunCorrectionOverrides(sanitized)) continue;
-      const saved: RunCorrection = {
-        runId: corr.runId,
-        reason: corr.reason.trim(),
-        overrides: sanitized,
-        originalSnapshot: corr.original,
-        source: 'coach_chat',
-        createdAt: nowIso,
-        updatedAt: nowIso,
-      };
-      saveRunCorrection(saved);
-      runCorrectionsApplied.push({ ...corr, overrides: sanitized });
-    }
-  }
-
-  const runCorrectionsRemoved: ProposedRunCorrectionRemoval[] = [];
-  if (proposal.runCorrectionsRemoved?.length) {
-    for (const rem of proposal.runCorrectionsRemoved) {
-      if (deleteRunCorrection(rem.runId)) {
-        runCorrectionsRemoved.push(rem);
-      }
-    }
-  }
-
-  // 7. Apply staged review amendment last so it incorporates newly applied corrections, races, and notes
-  let reviewAmended: ProposedReviewAmendment | undefined;
-  let autoAmendmentStarted = false;
-  if (proposal.reviewAmendment) {
-    const amendOutcome = await runChatReviewAmendment({
-      reportId: proposal.reviewAmendment.reportId,
-      reason: proposal.reviewAmendment.reason,
-      allowDemoFallback: options?.allowDemoFallback ?? true,
-      now: options?.now,
-      fetchRunsOverride: options?.fetchRunsOverride,
-    });
-    updatedReport = amendOutcome.report;
-    reviewAmended = {
-      ...proposal.reviewAmendment,
-      amendedAt: amendOutcome.report.amendedAt,
-      extendedWeekEndDate: amendOutcome.report.weekEndDate,
-      summary: amendOutcome.summary,
+  const raceUpdates: RaceEvent[] = [];
+  for (const upd of proposal.racesUpdated ?? []) {
+    const existing = racesById.get(upd.id);
+    if (!existing) continue;
+    const next: RaceEvent = {
+      ...existing,
+      name: upd.name.trim() || existing.name,
+      date: isValidIsoDate(upd.date) ? upd.date : existing.date,
+      distance: upd.distance.trim() || existing.distance,
+      goalTime: upd.goalTime?.trim() || undefined,
+      notes: upd.notes?.trim() || undefined,
     };
-  } else if (runCorrectionsApplied.length > 0 || runCorrectionsRemoved.length > 0) {
-    const autoAmend = maybeTriggerAutoAmendmentForPreviousWeek({
-      now: options?.now,
-      fetchRunsOverride: options?.fetchRunsOverride,
+    racesById.set(next.id, next);
+    raceUpdates.push(next);
+    racesUpdated.push(upd);
+  }
+
+  const racesAdded = pendingRaceAdds.map((item): RaceEvent => {
+    const key = raceKey(item);
+    const id = raceIds.get(key) ?? crypto.randomUUID();
+    raceIds.set(key, id);
+    const race = {
+      id,
+      name: item.name,
+      date: item.date,
+      distance: item.distance.trim(),
+      goalTime: item.goalTime?.trim() || undefined,
+      notes: item.notes?.trim() || undefined,
+      createdAt: nowIso,
+    };
+    racesById.set(id, race);
+    return race;
+  });
+
+  const memoriesRemoved = proposal.notesRemoved ?? [];
+  const runNotesRemoved = proposal.runNotesRemoved ?? [];
+  const runCorrectionsRemoved = proposal.runCorrectionsRemoved ?? [];
+  const runCorrectionsApplied: ProposedRunCorrection[] = [];
+  const correctionUpdates: RunCorrection[] = [];
+  for (const corr of proposal.runCorrections ?? []) {
+    const sanitized = sanitizeRunCorrectionFields(corr.overrides, corr.original);
+    if (!hasRunCorrectionOverrides(sanitized)) continue;
+    correctionUpdates.push({
+      runId: corr.runId,
+      reason: corr.reason.trim(),
+      overrides: sanitized,
+      originalSnapshot: corr.original,
+      source: 'coach_chat',
+      createdAt: getRunCorrectionByRunId(corr.runId)?.createdAt ?? nowIso,
+      updatedAt: nowIso,
     });
-    autoAmendmentStarted = autoAmend.triggered;
+    runCorrectionsApplied.push({ ...corr, overrides: sanitized });
   }
 
-  // 8. Apply staged macrocycle roadmap creation or update if requested
-  let updatedRoadmap: MacrocycleRoadmap | null | undefined;
-  let roadmapUpdated: CoachChatActions['roadmapUpdated'];
-  if (proposal.roadmap) {
-    const normalizedDraft = normalizeRoadmapDraft(proposal.roadmap.draft, listRaces());
-    if (normalizedDraft) {
-      const nowIso = new Date().toISOString();
-      const target: MacrocycleRoadmap = existingRoadmapForUpdate
-        ? {
-            ...existingRoadmapForUpdate,
-            updatedAt: nowIso,
-            generatorMode: existingMsg.generatorMode ?? existingRoadmapForUpdate.generatorMode,
-            modelUsed: existingMsg.modelUsed ?? existingRoadmapForUpdate.modelUsed,
-            title: normalizedDraft.title,
-            summary: normalizedDraft.summary,
-            startDate: normalizedDraft.startDate,
-            endDate: normalizedDraft.endDate,
-            goalRaceId: normalizedDraft.goalRaceId,
-            goalRaceName: normalizedDraft.goalRaceName,
-            goalRaceDate: normalizedDraft.goalRaceDate,
-            phases: normalizedDraft.phases,
-            milestones: normalizedDraft.milestones,
-            guardrails: normalizedDraft.guardrails,
-          }
-        : {
-            id: crypto.randomUUID(),
-            createdAt: nowIso,
-            dataSource: getDataSource(),
-            generatorMode: existingMsg.generatorMode ?? getAiProvider(),
-            modelUsed: existingMsg.modelUsed ?? 'coach_chat',
-            title: normalizedDraft.title,
-            summary: normalizedDraft.summary,
-            startDate: normalizedDraft.startDate,
-            endDate: normalizedDraft.endDate,
-            goalRaceId: normalizedDraft.goalRaceId,
-            goalRaceName: normalizedDraft.goalRaceName,
-            goalRaceDate: normalizedDraft.goalRaceDate,
-            phases: normalizedDraft.phases,
-            milestones: normalizedDraft.milestones,
-            guardrails: normalizedDraft.guardrails,
-          };
-      updatedRoadmap = saveRoadmap(target);
-      roadmapUpdated = {
-        id: updatedRoadmap.id,
-        title: updatedRoadmap.title,
-        startDate: updatedRoadmap.startDate,
-        endDate: updatedRoadmap.endDate,
-        changeSummary: proposal.roadmap.changeSummary,
-      };
+  const reviewAmendment = proposal.reviewAmendment;
+  const races = Array.from(racesById.values()).sort((a, b) => a.date.localeCompare(b.date));
+  let inputs: Parameters<typeof amendWeeklyReviewReport>[0]['inputs'];
+  if (reviewAmendment) {
+    const removedMemories = new Set(memoriesRemoved.map((note) => note.id));
+    const removedRunNotes = new Set(runNotesRemoved.map((note) => note.id));
+    const correctionsByRunId = new Map(listRunCorrections().map((corr) => [corr.runId, corr]));
+    for (const corr of correctionUpdates) correctionsByRunId.set(corr.runId, corr);
+    for (const corr of runCorrectionsRemoved) correctionsByRunId.delete(corr.runId);
+    inputs = {
+      report: proposedReport?.id === reviewAmendment.reportId ? proposedReport : undefined,
+      races,
+      memories: listCoachMemories().filter((note) => !removedMemories.has(note.id)),
+      runNotes: listRunNotes().filter((note) => !removedRunNotes.has(note.id)),
+      runCorrections: Array.from(correctionsByRunId.values()),
+    };
+  }
+
+  const commit = (amendment?: AmendReviewResult) => {
+    if (proposedReport && proposedReport.id !== amendment?.report.id) {
+      saveWeeklyReport(proposedReport);
     }
-  }
+    for (const race of racesRemoved) deleteRace(race.id);
+    for (const race of raceUpdates) saveRace(race);
+    for (const race of racesAdded) saveRace(race);
+    for (const note of memoriesRemoved) deleteCoachMemory(note.id);
+    for (const note of runNotesRemoved) deleteRunNote(note.id);
+    for (const corr of correctionUpdates) saveRunCorrection(corr);
+    for (const corr of runCorrectionsRemoved) deleteRunCorrection(corr.runId);
 
-  const nextActions: CoachChatActions = {
-    ...existingMsg.actions,
-    planUpdated:
-      appliedWorkoutSummaries.length > 0 || Boolean(reviewAmended)
-        ? true
-        : existingMsg.actions?.planUpdated,
-    updatedWorkouts:
-      appliedWorkoutSummaries.length > 0 ? appliedWorkoutSummaries : undefined,
-    racesAdded: racesAdded.length > 0 ? racesAdded : undefined,
-    racesUpdated: racesUpdated.length > 0 ? racesUpdated : undefined,
-    racesRemoved: racesRemoved.length > 0 ? racesRemoved : undefined,
-    memoriesRemoved:
-      memoriesRemoved.length > 0 ? memoriesRemoved : existingMsg.actions?.memoriesRemoved,
-    runNotesRemoved:
-      runNotesRemoved.length > 0 ? runNotesRemoved : existingMsg.actions?.runNotesRemoved,
-    runCorrectionsApplied:
-      runCorrectionsApplied.length > 0 ? runCorrectionsApplied : undefined,
-    runCorrectionsRemoved:
-      runCorrectionsRemoved.length > 0 ? runCorrectionsRemoved : undefined,
-    reviewAmended,
-    roadmapUpdated,
-    proposal: {
-      ...proposal,
-      ...(reviewAmended ? { reviewAmendment: reviewAmended } : {}),
-      status: 'applied',
-      decidedAt: new Date().toISOString(),
-    },
-  };
+    const reviewAmended = reviewAmendment && amendment
+      ? {
+          ...reviewAmendment,
+          amendedAt: amendment.report.amendedAt,
+          extendedWeekEndDate: amendment.report.weekEndDate,
+          summary: amendment.summary,
+        }
+      : undefined;
+    let updatedReport = amendment?.report ?? proposedReport;
 
-  const updatedMsg = updateCoachChatMessageActions(existingMsg.id, nextActions) ?? {
-    ...existingMsg,
-    actions: nextActions,
-  };
-
-  const liveSync = getLiveRunsWithCorrections();
-  if (
-    appliedWorkoutSummaries.length > 0 ||
-    runCorrectionsApplied.length > 0 ||
-    runCorrectionsRemoved.length > 0
-  ) {
-    const syncedReports = liveSync
-      ? syncMatchedRunsToReports({ dataSource: liveSync.source, runs: liveSync.runs })
-      : [];
-    if (syncedReports.length > 0) {
-      const targetId = updatedReport?.id ?? targetReport?.id;
-      const matchingSynced = targetId
-        ? syncedReports.find((r) => r.id === targetId)
-        : syncedReports[0];
-      if (matchingSynced) {
-        updatedReport = matchingSynced;
+    // Save the roadmap after applying its proposed race changes.
+    let updatedRoadmap: MacrocycleRoadmap | null | undefined;
+    let roadmapUpdated: CoachChatActions['roadmapUpdated'];
+    if (proposal.roadmap) {
+      const normalizedDraft = normalizeRoadmapDraft(proposal.roadmap.draft, races);
+      if (normalizedDraft) {
+        const target: MacrocycleRoadmap = existingRoadmapForUpdate
+          ? {
+              ...existingRoadmapForUpdate,
+              updatedAt: nowIso,
+              generatorMode: existingMsg.generatorMode ?? existingRoadmapForUpdate.generatorMode,
+              modelUsed: existingMsg.modelUsed ?? existingRoadmapForUpdate.modelUsed,
+              title: normalizedDraft.title,
+              summary: normalizedDraft.summary,
+              startDate: normalizedDraft.startDate,
+              endDate: normalizedDraft.endDate,
+              goalRaceId: normalizedDraft.goalRaceId,
+              goalRaceName: normalizedDraft.goalRaceName,
+              goalRaceDate: normalizedDraft.goalRaceDate,
+              phases: normalizedDraft.phases,
+              milestones: normalizedDraft.milestones,
+              guardrails: normalizedDraft.guardrails,
+            }
+          : {
+              id: crypto.randomUUID(),
+              createdAt: nowIso,
+              dataSource: getDataSource(),
+              generatorMode: existingMsg.generatorMode ?? getAiProvider(),
+              modelUsed: existingMsg.modelUsed ?? 'coach_chat',
+              title: normalizedDraft.title,
+              summary: normalizedDraft.summary,
+              startDate: normalizedDraft.startDate,
+              endDate: normalizedDraft.endDate,
+              goalRaceId: normalizedDraft.goalRaceId,
+              goalRaceName: normalizedDraft.goalRaceName,
+              goalRaceDate: normalizedDraft.goalRaceDate,
+              phases: normalizedDraft.phases,
+              milestones: normalizedDraft.milestones,
+              guardrails: normalizedDraft.guardrails,
+            };
+        updatedRoadmap = saveRoadmap(target);
+        roadmapUpdated = {
+          id: updatedRoadmap.id,
+          title: updatedRoadmap.title,
+          startDate: updatedRoadmap.startDate,
+          endDate: updatedRoadmap.endDate,
+          changeSummary: proposal.roadmap.changeSummary,
+        };
       }
     }
-  }
 
+    const nextActions: CoachChatActions = {
+      ...existingMsg.actions,
+      planUpdated:
+        appliedWorkoutSummaries.length > 0 || Boolean(reviewAmended)
+          ? true
+          : existingMsg.actions?.planUpdated,
+      updatedWorkouts:
+        appliedWorkoutSummaries.length > 0 ? appliedWorkoutSummaries : undefined,
+      racesAdded: racesAdded.length > 0 ? racesAdded : undefined,
+      racesUpdated: racesUpdated.length > 0 ? racesUpdated : undefined,
+      racesRemoved: racesRemoved.length > 0 ? racesRemoved : undefined,
+      memoriesRemoved:
+        memoriesRemoved.length > 0 ? memoriesRemoved : existingMsg.actions?.memoriesRemoved,
+      runNotesRemoved:
+        runNotesRemoved.length > 0 ? runNotesRemoved : existingMsg.actions?.runNotesRemoved,
+      runCorrectionsApplied:
+        runCorrectionsApplied.length > 0 ? runCorrectionsApplied : undefined,
+      runCorrectionsRemoved:
+        runCorrectionsRemoved.length > 0 ? runCorrectionsRemoved : undefined,
+      reviewAmended,
+      roadmapUpdated,
+      proposal: {
+        ...proposal,
+        ...(reviewAmended ? { reviewAmendment: reviewAmended } : {}),
+        status: 'applied',
+        decidedAt: new Date().toISOString(),
+      },
+    };
+
+    const message = updateCoachChatMessageActions(messageId, nextActions);
+    if (!message) throw new Error('Chat message not found.');
+
+    const workoutsChanged = appliedWorkoutSummaries.length > 0;
+    const correctionsChanged = runCorrectionsApplied.length > 0 || runCorrectionsRemoved.length > 0;
+    if (workoutsChanged || correctionsChanged) {
+      const liveSync = getLiveRunsWithCorrections();
+      const syncedReports = liveSync
+        ? syncMatchedRunsToReports({ dataSource: liveSync.source, runs: liveSync.runs })
+        : [];
+      if (!amendment && syncedReports.length > 0) {
+        const targetId = updatedReport?.id ?? targetReport?.id;
+        updatedReport = (targetId
+          ? syncedReports.find((report) => report.id === targetId)
+          : syncedReports[0]) ?? updatedReport;
+      }
+    }
+    return { message, updatedReport, updatedRoadmap, correctionsChanged };
+  };
+
+  return { reviewAmendment, inputs, commit };
+}
+
+export async function applyCoachChatProposal(
+  messageId: string,
+  options?: {
+    allowDemoFallback?: boolean;
+    now?: Date;
+    fetchRunsOverride?: Parameters<typeof amendWeeklyReviewReport>[0]['fetchRunsOverride'];
+  }
+) {
+  const nowIso = new Date().toISOString();
+  const raceIds = new Map<string, string>();
+  const staged = stageCoachChatProposal(messageId, nowIso, raceIds);
+  const reviewAmendment = staged.reviewAmendment;
+  let applied: ReturnType<typeof staged.commit> | undefined;
+  if (reviewAmendment) {
+    await runChatReviewAmendment({
+      reportId: reviewAmendment.reportId,
+      reason: reviewAmendment.reason,
+      allowDemoFallback: options?.allowDemoFallback,
+      now: options?.now,
+      fetchRunsOverride: options?.fetchRunsOverride,
+      inputs: staged.inputs,
+      commitProposal(result) {
+        const current = stageCoachChatProposal(messageId, nowIso, raceIds);
+        if (!isDeepStrictEqual(staged.inputs, current.inputs)) {
+          throw new Error('Coaching data changed during the amendment. Retry to include your latest edits.');
+        }
+        applied = current.commit(result);
+      },
+    });
+  } else {
+    applied = withTransaction(() => staged.commit());
+  }
+  if (!applied) throw new Error('The proposal could not be applied.');
+
+  const autoAmend = !reviewAmendment && applied.correctionsChanged
+    ? maybeTriggerAutoAmendmentForPreviousWeek({
+        now: options?.now,
+        fetchRunsOverride: options?.fetchRunsOverride,
+      })
+    : null;
   return {
-    message: updatedMsg,
-    updatedReport,
-    ...(updatedRoadmap !== undefined ? { updatedRoadmap } : {}),
+    message: applied.message,
+    updatedReport: applied.updatedReport,
+    ...(applied.updatedRoadmap !== undefined ? { updatedRoadmap: applied.updatedRoadmap } : {}),
     races: listRaces(),
     memories: listCoachMemories(),
-    liveSync,
-    ...(autoAmendmentStarted ? { autoAmendmentStarted: true } : {}),
+    liveSync: getLiveRunsWithCorrections(),
+    ...(autoAmend?.triggered ? { autoAmendmentStarted: true } : {}),
   };
 }
 

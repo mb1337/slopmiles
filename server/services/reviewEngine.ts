@@ -1,14 +1,17 @@
 import crypto from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import type {
   AssessmentRecord,
   AssessmentTriggerType,
   AthleteProfile,
+  CoachMemory,
   DataSourceMode,
   LiveRunsSyncState,
   MacrocycleRoadmap,
   PlannedWorkout,
   RaceEvent,
   RunCorrection,
+  RunNote,
   ScheduleConfig,
   StravaRun,
   WeeklyReportRecord,
@@ -55,6 +58,7 @@ import {
   saveLiveRunsCache,
   saveRoadmap,
   saveWeeklyReport,
+  withTransaction,
 } from '../db.js';
 import { checkWorkspaceCoachAvailability } from './aiProvider.js';
 import type { ReviewAmendmentContext } from './coachWorkspace.js';
@@ -350,19 +354,17 @@ export function mergeInitialRunsWithRecent(params: {
         description: recent.description ?? existing.description,
       });
     } else {
-      const runLocalDate =
-        getRunLocalDateIso(recent.startDate, timezone, recent.startDateLocal) ||
-        recent.startDate.slice(0, 10);
-      if (runLocalDate >= weekStartDate && (!weekEndDate || runLocalDate <= weekEndDate)) {
-        mergedRawById.set(recent.id, recent);
-      }
+      mergedRawById.set(recent.id, recent);
     }
   }
 
   const mergedRawRuns = Array.from(mergedRawById.values()).sort(
     (a, b) => new Date(b.startDate).getTime() - new Date(a.startDate).getTime()
   );
-  const mergedRuns = applyRunCorrections(mergedRawRuns, runCorrections);
+  const mergedRuns = applyRunCorrections(
+    filterRunsToWindow(mergedRawRuns, weekStartDate, weekEndDate, timezone),
+    runCorrections
+  );
 
   const addedRuns: StravaRun[] = [];
   const updatedRuns: StravaRun[] = [];
@@ -510,6 +512,18 @@ function computeRunStats(runs: StravaRun[]) {
   return { totalDistanceKm, totalMovingSeconds, totalElevationMeters, avgHeartrate };
 }
 
+function filterRunsToWindow(
+  runs: StravaRun[],
+  startDate: string,
+  endDate: string | undefined,
+  timezone?: string
+): StravaRun[] {
+  return runs.filter((run) => {
+    const date = getRunLocalDateIso(run.startDate, timezone, run.startDateLocal);
+    return date >= startDate && (!endDate || date <= endDate);
+  });
+}
+
 function getInclusiveSpanDays(startIso: string, endIso: string): number {
   const startMs = new Date(`${startIso}T12:00:00Z`).getTime();
   const endMs = new Date(`${endIso}T12:00:00Z`).getTime();
@@ -561,6 +575,14 @@ export interface AmendReviewResult {
   summary: string;
 }
 
+interface ReviewAmendmentInputs {
+  report?: WeeklyReportRecord;
+  races: RaceEvent[];
+  memories: CoachMemory[];
+  runCorrections: RunCorrection[];
+  runNotes: RunNote[];
+}
+
 export async function amendWeeklyReviewReport(options: {
   reportId: string;
   triggerType: 'manual' | 'scheduled' | 'webhook';
@@ -571,6 +593,8 @@ export async function amendWeeklyReviewReport(options: {
   allowDemoFallback?: boolean;
   now?: Date;
   fetchRunsOverride?: (source: DataSourceMode, lookbackDays: number) => Promise<StravaRun[]>;
+  inputs?: ReviewAmendmentInputs;
+  commitProposal?: (result: AmendReviewResult) => void;
 }): Promise<AmendReviewResult> {
   const {
     reportId,
@@ -586,10 +610,11 @@ export async function amendWeeklyReviewReport(options: {
   const fetchRuns = options.fetchRunsOverride ?? fetchRunsForSource;
   const todayIso = getLocalDateIso(now, schedule.timezone);
 
-  const amendTarget = getWeeklyReportById(reportId);
-  if (!amendTarget) {
+  const originalReport = getWeeklyReportById(reportId);
+  if (!originalReport) {
     throw new Error('Target weekly review report not found.');
   }
+  const amendTarget = options.inputs?.report ?? originalReport;
 
   const dataSource = amendTarget.dataSource;
   const previousReports = listWeeklyReports(5, dataSource);
@@ -620,25 +645,21 @@ export async function amendWeeklyReviewReport(options: {
     const rawRecentRuns = (await fetchRuns(dataSource, fetchLookbackDays)).map((r) =>
       stripRunNotes(stripRunCorrection(r))
     );
-    updateLiveRunsCacheFromFetch(
-      dataSource,
-      rawRecentRuns,
-      fetchLookbackDays,
-      standardLookbackDays,
-      now,
-      schedule.timezone
-    );
-
-    const runCorrections = listRunCorrections();
-    const runNotes = listRunNotes();
-    const races = listRaces();
-    const memories = listCoachMemories();
+    const runCorrections = options.inputs?.runCorrections ?? listRunCorrections();
+    const runNotes = options.inputs?.runNotes ?? listRunNotes();
+    const races = options.inputs?.races ?? listRaces();
+    const memories = options.inputs?.memories ?? listCoachMemories();
+    const weekStartDate = amendTarget.weekStartDate;
+    const weekEndDate =
+      extendWindowToToday && todayIso > amendTarget.weekEndDate
+        ? todayIso
+        : amendTarget.weekEndDate;
     const { mergedRuns, addedRuns, updatedRuns } = mergeInitialRunsWithRecent({
       initialSnapshot: amendTarget.runsSnapshot,
       rawRecentRuns,
       runCorrections,
-      weekStartDate: amendTarget.weekStartDate,
-      weekEndDate: extendWindowToToday ? undefined : amendTarget.weekEndDate,
+      weekStartDate,
+      weekEndDate,
       timezone: schedule.timezone,
     });
 
@@ -658,18 +679,33 @@ export async function amendWeeklyReviewReport(options: {
       amendTarget.generatorMode === 'demo_fallback' &&
       checkWorkspaceCoachAvailability('weekly_review').available;
 
-    const hasExtraData = autoTriggered
-      ? addedRuns.length > 0 || updatedRuns.length > 0
-      : addedRuns.length > 0 ||
-        updatedRuns.length > 0 ||
-        addedOrUpdatedMemories.length > 0 ||
-        addedRaces.length > 0 ||
-        addedOrUpdatedCorrections.length > 0 ||
-        athleteProfileUpdated ||
-        otherContextUpdated ||
-        canUpgradePreview;
+    const runsChanged =
+      addedRuns.length > 0 ||
+      updatedRuns.length > 0 ||
+      mergedRuns.length !== amendTarget.runsSnapshot.length;
+    const contextChanged =
+      addedOrUpdatedMemories.length > 0 ||
+      addedRaces.length > 0 ||
+      addedOrUpdatedCorrections.length > 0 ||
+      athleteProfileUpdated ||
+      otherContextUpdated ||
+      canUpgradePreview;
+    const hasExtraData = runsChanged || (!autoTriggered && contextChanged);
+
+    const updateRunCache = () =>
+      updateLiveRunsCacheFromFetch(
+        dataSource,
+        rawRecentRuns,
+        fetchLookbackDays,
+        standardLookbackDays,
+        now,
+        schedule.timezone
+      );
 
     if (!hasExtraData && !force) {
+      const currentReport = getWeeklyReportById(reportId);
+      if (!currentReport) throw new Error('Target weekly review report was deleted.');
+      updateRunCache();
       const summary = `No new runs or coaching data added since ${isInitialReview ? 'initial' : 'prior'} review (${amendTarget.weekStartDate}–${amendTarget.weekEndDate}); kept review unchanged.`;
       appendSchedulerLog({
         id: crypto.randomUUID(),
@@ -681,14 +717,9 @@ export async function amendWeeklyReviewReport(options: {
           : summary,
         reportId: amendTarget.id,
       });
-      return { report: amendTarget, amended: false, summary };
+      return { report: currentReport, amended: false, summary };
     }
 
-    const weekStartDate = amendTarget.weekStartDate;
-    const weekEndDate =
-      extendWindowToToday && todayIso > amendTarget.weekEndDate
-        ? todayIso
-        : amendTarget.weekEndDate;
     const spanDays = getInclusiveSpanDays(weekStartDate, weekEndDate);
     const trimmedReason = reason?.trim() || undefined;
 
@@ -764,8 +795,6 @@ export async function amendWeeklyReviewReport(options: {
       },
     };
 
-    saveWeeklyReport(amendedReport);
-
     const deltaParts: string[] = [];
     if (addedRuns.length > 0) {
       const addedKm =
@@ -805,16 +834,25 @@ export async function amendWeeklyReviewReport(options: {
     const verb = autoTriggered ? 'Auto-amended' : 'Amended';
     const summary = `${verb} ${reviewLabel} (${weekStartDate}–${weekEndDate}) with ${deltaLabel}`;
 
-    appendSchedulerLog({
-      id: crypto.randomUUID(),
-      timestamp: now.toISOString(),
-      triggerType,
-      status: 'success',
-      message: `${verb} ${reviewLabel} (${spanDays}d) with ${deltaLabel} (${mergedRuns.length} total runs, ${stats.totalDistanceKm.toFixed(1)} km) via ${dataSource} + ${modelUsed}`,
-      reportId: amendedReport.id,
+    const result = { report: amendedReport, amended: true, summary };
+    withTransaction(() => {
+      if (!isDeepStrictEqual(getWeeklyReportById(reportId), originalReport)) {
+        throw new Error('The report changed during the amendment. Retry to include your latest edits.');
+      }
+      updateRunCache();
+      options.commitProposal?.(result);
+      saveWeeklyReport(amendedReport);
+      appendSchedulerLog({
+        id: crypto.randomUUID(),
+        timestamp: now.toISOString(),
+        triggerType,
+        status: 'success',
+        message: `${verb} ${reviewLabel} (${spanDays}d) with ${deltaLabel} (${mergedRuns.length} total runs, ${stats.totalDistanceKm.toFixed(1)} km) via ${dataSource} + ${modelUsed}`,
+        reportId: amendedReport.id,
+      });
     });
 
-    return { report: amendedReport, amended: true, summary };
+    return result;
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     appendSchedulerLog({
@@ -871,7 +909,7 @@ export async function runAssessmentJob(options?: {
     );
     windowStartDate = addDaysIso(windowEndDate, -(lookbackDays - 1));
   }
-  const fetchLookbackDays = Math.max(14, Math.min(365, lookbackDays));
+  const fetchLookbackDays = Math.max(14, lookbackDays + 1);
 
   try {
     const rawRuns = (await fetchRuns(dataSource, fetchLookbackDays)).map((r) =>
@@ -895,7 +933,12 @@ export async function runAssessmentJob(options?: {
       applyCorrections: true,
     });
     const fetchedCorrected = applyRunNotes(applyRunCorrections(rawRuns, runCorrections), runNotes);
-    const runs = mergeRunsById(persistedInWindow, fetchedCorrected);
+    const runs = filterRunsToWindow(
+      mergeRunsById(persistedInWindow, fetchedCorrected),
+      windowStartDate,
+      windowEndDate,
+      schedule.timezone
+    );
 
     const races = listRaces();
     const memories = listCoachMemories();
@@ -1066,13 +1109,21 @@ export async function runWeeklyReviewJob(options?: {
     const lookbackDays =
       options?.lookbackDaysOverride ?? (isInitialReview ? assessmentLookbackDays : standardLookbackDays);
 
-    const rawRuns = (await fetchRuns(dataSource, lookbackDays)).map((r) =>
+    const nextPlanDates = getAlignedPlanWeekDates(schedule.dayOfWeek, schedule.timezone, now);
+    const reviewedWeekStart = addDaysIso(nextPlanDates[0].date, -7);
+    const reviewedWeekEnd = addDaysIso(nextPlanDates[0].date, -1);
+    // Fetch through the start of the oldest local date, including a buffer for
+    // the difference between calendar-day and elapsed-time boundaries.
+    const fetchLookbackDays = isInitialReview
+      ? lookbackDays + 1
+      : Math.max(lookbackDays, diffDaysIso(todayIso, reviewedWeekStart) + 2);
+    const rawRuns = (await fetchRuns(dataSource, fetchLookbackDays)).map((r) =>
       stripRunNotes(stripRunCorrection(r))
     );
     updateLiveRunsCacheFromFetch(
       dataSource,
       rawRuns,
-      lookbackDays,
+      fetchLookbackDays,
       standardLookbackDays,
       now,
       schedule.timezone
@@ -1093,7 +1144,12 @@ export async function runWeeklyReviewJob(options?: {
         endDate: windowEndDate,
         applyCorrections: true,
       });
-      const runs = mergeRunsById(persistedInWindow, fetchedCorrected);
+      const runs = filterRunsToWindow(
+        mergeRunsById(persistedInWindow, fetchedCorrected),
+        windowStartDate,
+        windowEndDate,
+        schedule.timezone
+      );
       const firstPlan = getFirstPlanDates(schedule.dayOfWeek, todayIso);
 
       const { analysis, assessmentMarkdown, roadmapDraft, generatorMode, modelUsed } =
@@ -1230,10 +1286,6 @@ export async function runWeeklyReviewJob(options?: {
     }
 
     // Subsequent weekly review: review ONLY if the immediately preceding week had a plan
-    const nextPlanDates = getAlignedPlanWeekDates(schedule.dayOfWeek, schedule.timezone, now);
-    const reviewedWeekStart = addDaysIso(nextPlanDates[0].date, -7);
-    const reviewedWeekEnd = addDaysIso(nextPlanDates[0].date, -1);
-
     // Collect planned workouts from the most recent report(s) covering the reviewed week
     const previousPlanByDate = new Map<string, PlannedWorkout>();
     for (const rep of previousReports) {
@@ -1252,7 +1304,13 @@ export async function runWeeklyReviewJob(options?: {
     );
     const hasPlannedPreviousWeek = previousPlanWorkouts.length > 0;
 
-    const runs = fetchedCorrected;
+    // Keep both the review inputs and its stored totals inside the attached week.
+    const weekStartDate = hasPlannedPreviousWeek
+      ? previousPlanWorkouts[0].date
+      : reviewedWeekStart;
+    const weekEndDate =
+      todayIso >= reviewedWeekStart && todayIso <= reviewedWeekEnd ? todayIso : reviewedWeekEnd;
+    const runs = filterRunsToWindow(fetchedCorrected, weekStartDate, weekEndDate, schedule.timezone);
     const activeRoadmap = getActiveRoadmap(dataSource);
     const previousRoadmaps = listRoadmaps(8, dataSource);
 
@@ -1260,7 +1318,8 @@ export async function runWeeklyReviewJob(options?: {
       await generateWeeklyCoachingReview(runs, athlete, previousReports, races, {
         allowDemoFallback: options?.allowDemoFallback ?? true,
         schedule,
-        lookbackDays,
+        lookbackDays: getInclusiveSpanDays(weekStartDate, weekEndDate),
+        recentRuns: fetchedCorrected,
         isInitialReview: false,
         assessments: previousAssessments,
         activeRoadmap,
@@ -1275,16 +1334,9 @@ export async function runWeeklyReviewJob(options?: {
         now,
       });
 
-    // Anchor reviewed window strictly inside the reviewed week so TrainingView attaches it accurately
-    const weekStartDate = hasPlannedPreviousWeek
-      ? previousPlanWorkouts[0].date
-      : reviewedWeekStart;
-    const weekEndDate =
-      todayIso >= reviewedWeekStart && todayIso <= reviewedWeekEnd ? todayIso : reviewedWeekEnd;
-
     const matchedPlan = matchSyncedRunsToPlan(
       applyDefaultScheduledTimesToPlan(analysis.plan),
-      runs,
+      fetchedCorrected,
       {
         timezone: schedule.timezone,
         dataSource,

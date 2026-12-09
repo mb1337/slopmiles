@@ -82,6 +82,7 @@ function inferWeeklyReviewJobKind(): 'initial_assessment' | 'weekly_review' {
 
 interface QueuedAutoAmend {
   reportId: string;
+  fingerprint: string;
   reason: string;
   allowDemoFallback: boolean;
   now?: Date;
@@ -122,6 +123,9 @@ function startBackgroundAutoAmend(job: QueuedAutoAmend): void {
         });
       }
     } catch (err) {
+      if (lastAutoAmendFingerprintByReportId.get(job.reportId) === job.fingerprint) {
+        lastAutoAmendFingerprintByReportId.delete(job.reportId);
+      }
       console.error('[scheduler] Auto-amendment failed:', err);
       outcome = {
         status: 'error',
@@ -360,25 +364,17 @@ export async function runManualOrWebhookReview(
   }
 }
 
-export async function runChatReviewAmendment(opts: {
-  reportId: string;
-  reason?: string;
-  allowDemoFallback?: boolean;
-  now?: Date;
-  fetchRunsOverride?: Parameters<typeof amendWeeklyReviewReport>[0]['fetchRunsOverride'];
-}): Promise<AmendReviewResult> {
+export async function runChatReviewAmendment(
+  opts: Omit<Parameters<typeof amendWeeklyReviewReport>[0], 'triggerType' | 'force'>
+): Promise<AmendReviewResult> {
   if (activeJob) {
     throw new Error('A weekly review is already in progress. Please wait a moment.');
   }
   const runningJob = beginActiveJob('amendment');
   const p = amendWeeklyReviewReport({
-    reportId: opts.reportId,
+    ...opts,
     triggerType: 'manual',
-    reason: opts.reason,
     force: true,
-    allowDemoFallback: opts.allowDemoFallback ?? true,
-    now: opts.now,
-    fetchRunsOverride: opts.fetchRunsOverride,
   });
   activeReviewPromise = p;
   let outcome: Parameters<typeof finishActiveJob>[1] = { status: 'success' };
@@ -446,6 +442,7 @@ export function maybeTriggerAutoAmendmentForPreviousWeek(options?: {
 
   const job: QueuedAutoAmend = {
     reportId: latestReport.id,
+    fingerprint: detection.fingerprint,
     reason: detection.reason,
     allowDemoFallback: latestReport.generatorMode === 'demo_fallback',
     now: options?.now,

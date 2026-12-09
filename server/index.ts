@@ -441,6 +441,10 @@ app.get('/api/settings', (_req, res) => {
 app.put('/api/settings', (req, res) => {
   try {
     const body = req.body ?? {};
+    if (body.schedule && typeof body.schedule === 'object') {
+      saveScheduleConfig(body.schedule);
+      refreshWeeklyScheduler();
+    }
     if (body.dataSource && ['demo', 'strava_api'].includes(body.dataSource)) {
       if (body.dataSource !== getDataSource()) {
         saveLiveRunsCache(null);
@@ -488,10 +492,6 @@ app.put('/api/settings', (req, res) => {
     }
     if (body.athlete && typeof body.athlete === 'object') {
       saveAthleteProfile(body.athlete);
-    }
-    if (body.schedule && typeof body.schedule === 'object') {
-      saveScheduleConfig(body.schedule);
-      refreshWeeklyScheduler();
     }
     let updatedReports: WeeklyReportRecord[] = [];
     if (body.defaultWorkoutTimes && typeof body.defaultWorkoutTimes === 'object') {

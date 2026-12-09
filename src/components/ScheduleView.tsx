@@ -66,6 +66,7 @@ export function ScheduleView({
   const [modelError, setModelError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [savedNotice, setSavedNotice] = useState(false);
+  const [scheduleError, setScheduleError] = useState<string | null>(null);
 
   useEffect(() => {
     setForm({
@@ -170,10 +171,14 @@ export function ScheduleView({
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     setSaving(true);
+    setScheduleError(null);
+    setSavedNotice(false);
     try {
       await onSaveSchedule(form);
       setSavedNotice(true);
       setTimeout(() => setSavedNotice(false), 2500);
+    } catch (err) {
+      setScheduleError(err instanceof Error ? err.message : String(err));
     } finally {
       setSaving(false);
     }
@@ -493,6 +498,11 @@ export function ScheduleView({
                 {isGenerating ? 'Generating...' : 'Run Now'}
               </button>
             </div>
+            {scheduleError && (
+              <p role="alert" className="mt-3 text-xs text-rose-700 dark:text-rose-300">
+                {scheduleError}
+              </p>
+            )}
           </form>
         </section>
 
