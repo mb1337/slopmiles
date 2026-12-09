@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from 'react';
+import { getPwaIconPaths, getPwaManifestHref } from '../../shared/pwaIcons';
 import type { ThemeColorId, ThemeMode } from '../../shared/types';
 
 export type ResolvedThemeMode = 'light' | 'dark';
@@ -478,9 +479,22 @@ function writeThemeToDom(colorId: ThemeColorId, mode: ThemeMode): {
     root.style.setProperty('--slop-kpi-3', `light-dark(${def.light.kpi3}, ${def.dark.kpi3})`);
     root.style.setProperty('--slop-kpi-4', `light-dark(${def.light.kpi4}, ${def.dark.kpi4})`);
 
+    const pwaIcons = getPwaIconPaths(palette.id);
+
     const favicon = document.querySelector<HTMLLinkElement>('link[rel="icon"]');
-    if (favicon) {
-      favicon.href = palette.mascotSrc;
+    if (favicon && favicon.getAttribute('href') !== pwaIcons.favicon) {
+      favicon.setAttribute('href', pwaIcons.favicon);
+    }
+
+    const touchIcon = document.querySelector<HTMLLinkElement>('link[rel="apple-touch-icon"]');
+    if (touchIcon && touchIcon.getAttribute('href') !== pwaIcons.appleTouchIcon) {
+      touchIcon.setAttribute('href', pwaIcons.appleTouchIcon);
+    }
+
+    const manifestLink = document.querySelector<HTMLLinkElement>('link[rel="manifest"]');
+    const targetManifestHref = getPwaManifestHref(palette.id);
+    if (manifestLink && manifestLink.getAttribute('href') !== targetManifestHref) {
+      manifestLink.setAttribute('href', targetManifestHref);
     }
 
     const metaTheme = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');

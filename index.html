@@ -18,6 +18,16 @@
       (function () {
         try {
           var mode = localStorage.getItem('slopmiles_theme_mode');
+          var color = localStorage.getItem('slopmiles_theme_color');
+          var darkCanvas = {
+            tangerine: '#141210',
+            cobalt: '#10141B',
+            matcha: '#101613',
+            berry: '#171114',
+            grape: '#13111A',
+            slate: '#111317',
+          };
+          var validColor = color && Object.prototype.hasOwnProperty.call(darkCanvas, color) ? color : null;
           var schemeMeta = document.querySelector('meta[name="color-scheme"]');
           if (schemeMeta) {
             schemeMeta.content = mode === 'dark' || mode === 'light' ? mode : 'light dark';
@@ -29,7 +39,17 @@
               window.matchMedia('(prefers-color-scheme: dark)').matches);
           document.documentElement.classList.toggle('dark', dark);
           var themeMeta = document.querySelector('meta[name="theme-color"]');
-          if (themeMeta && dark) themeMeta.setAttribute('content', '#141210');
+          if (themeMeta && dark) {
+            themeMeta.setAttribute('content', validColor ? darkCanvas[validColor] : '#141210');
+          }
+          if (validColor) {
+            var favicon = document.querySelector('link[rel="icon"]');
+            if (favicon) favicon.setAttribute('href', '/mascot-' + validColor + '.png');
+            var touchIcon = document.querySelector('link[rel="apple-touch-icon"]');
+            if (touchIcon) touchIcon.setAttribute('href', '/pwa-icons/' + validColor + '-apple-touch-icon.png');
+            var manifest = document.querySelector('link[rel="manifest"]');
+            if (manifest) manifest.setAttribute('href', '/manifest.webmanifest?theme=' + validColor);
+          }
         } catch (_) {}
       })();
     </script>

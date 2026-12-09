@@ -44,6 +44,8 @@ import {
   getRoadmapById,
   getRunNoteById,
   getScheduleConfig,
+  getThemeColor,
+  getThemeMode,
   getWeeklyReportById,
   listAssessments,
   listAuthSessions,
@@ -82,6 +84,12 @@ import {
   upsertPushSubscription,
 } from './db.js';
 import { resolveDefaultChatSession } from '../shared/chatSessions.js';
+import {
+  buildWebAppManifest,
+  getPwaIconFileName,
+  isThemeColorId,
+  type PwaIconVariant,
+} from '../shared/pwaIcons.js';
 import {
   normalizeStrengthAddon,
   parseScheduledTimeMinutes,
@@ -438,11 +446,8 @@ app.put('/api/settings', (req, res) => {
     ) {
       saveAiProvider(body.aiProvider as AiProviderMode);
     }
-    if (
-      body.themeColor &&
-      ['tangerine', 'cobalt', 'matcha', 'berry', 'grape', 'slate'].includes(body.themeColor)
-    ) {
-      saveThemeColor(body.themeColor as ThemeColorId);
+    if (isThemeColorId(body.themeColor)) {
+      saveThemeColor(body.themeColor);
     }
     if (
       body.themeMode &&
@@ -1366,6 +1371,56 @@ app.delete('/api/data', (_req, res) => {
   });
 });
 
+// Dynamic PWA manifest and themed fallback icons (always reflects active theme)
+const publicDir = path.resolve(process.cwd(), 'public');
+
+function resolveRequestedThemeColor(req: express.Request): ThemeColorId {
+  const queryTheme = typeof req.query.theme === 'string' ? req.query.theme.trim() : '';
+  return isThemeColorId(queryTheme) ? queryTheme : getThemeColor();
+}
+
+function resolvePwaIconAssetPath(themeColor: ThemeColorId, variant: PwaIconVariant): string | null {
+  const fileName = getPwaIconFileName(themeColor, variant);
+  const candidates = [
+    path.join(clientDist, 'pwa-icons', fileName),
+    path.join(publicDir, 'pwa-icons', fileName),
+  ];
+  for (const candidate of candidates) {
+    if (fs.existsSync(candidate)) return candidate;
+  }
+  return null;
+}
+
+app.get('/manifest.webmanifest', (req, res) => {
+  const themeColor = resolveRequestedThemeColor(req);
+  const themeMode = getThemeMode();
+  const manifest = buildWebAppManifest(themeColor, themeMode);
+  res.setHeader('Content-Type', 'application/manifest+json; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-cache');
+  res.send(JSON.stringify(manifest, null, 2));
+});
+
+const dynamicPwaIconRoutes: Array<{ route: string; variant: PwaIconVariant }> = [
+  { route: '/apple-touch-icon.png', variant: 'apple-touch-icon' },
+  { route: '/pwa-192.png', variant: '192' },
+  { route: '/pwa-512.png', variant: '512' },
+  { route: '/pwa-maskable-512.png', variant: 'maskable-512' },
+];
+
+for (const { route, variant } of dynamicPwaIconRoutes) {
+  app.get(route, (req, res, next) => {
+    const themeColor = resolveRequestedThemeColor(req);
+    const iconPath = resolvePwaIconAssetPath(themeColor, variant);
+    if (!iconPath) {
+      next();
+      return;
+    }
+    res.setHeader('Content-Type', 'image/png');
+    res.setHeader('Cache-Control', 'no-cache');
+    res.sendFile(iconPath);
+  });
+}
+
 // Serve built frontend in production
 app.get('/favicon.ico', (_req, res) => {
   res.status(204).end();
@@ -1373,7 +1428,6 @@ app.get('/favicon.ico', (_req, res) => {
 
 if (fs.existsSync(clientDist)) {
   const swPath = path.join(clientDist, 'sw.js');
-  const manifestPath = path.join(clientDist, 'manifest.webmanifest');
   app.get('/sw.js', (_req, res, next) => {
     if (!fs.existsSync(swPath)) {
       next();
@@ -1382,15 +1436,6 @@ if (fs.existsSync(clientDist)) {
     res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
     res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
     res.sendFile(swPath);
-  });
-  app.get('/manifest.webmanifest', (_req, res, next) => {
-    if (!fs.existsSync(manifestPath)) {
-      next();
-      return;
-    }
-    res.setHeader('Content-Type', 'application/manifest+json; charset=utf-8');
-    res.setHeader('Cache-Control', 'no-cache');
-    res.sendFile(manifestPath);
   });
   const assetsDir = path.join(clientDist, 'assets');
   if (fs.existsSync(assetsDir)) {

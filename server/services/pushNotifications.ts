@@ -8,6 +8,7 @@ import type {
   UnitPreference,
   WeeklyReportRecord,
 } from '../../shared/types.js';
+import { getPwaIconPaths } from '../../shared/pwaIcons.js';
 import { addDaysIso, diffDaysIso } from '../../shared/trainingWeeks.js';
 import {
   formatScheduledTime12h,
@@ -24,6 +25,7 @@ import {
   getDefaultWorkoutTimes,
   getPushNotificationConfig,
   getScheduleConfig,
+  getThemeColor,
   hasSentWorkoutPush,
   listPushSubscriptions,
   listWeeklyReports,
@@ -39,6 +41,7 @@ export interface PushNotificationPayload {
   url: string;
   tag: string;
   category: PushNotificationCategory;
+  icon?: string;
   timestamp: number;
 }
 
@@ -375,6 +378,11 @@ export async function broadcastPushNotification(
     };
   }
 
+  const enrichedPayload: PushNotificationPayload = {
+    ...payload,
+    icon: payload.icon || getPwaIconPaths(getThemeColor()).icon192,
+  };
+
   let sent = 0;
   let failed = 0;
   let removed = 0;
@@ -382,7 +390,7 @@ export async function broadcastPushNotification(
 
   await Promise.all(
     targets.map(async (sub) => {
-      const res = await sendWebPushMessage(sub, payload, {
+      const res = await sendWebPushMessage(sub, enrichedPayload, {
         ttlSeconds: options?.ttlSeconds ?? 86_400,
         urgency: options?.urgency ?? 'normal',
         topic: options?.topic,

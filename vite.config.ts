@@ -27,6 +27,13 @@ const CACHE_VERSION = ${JSON.stringify(cacheVersion)};
 const SHELL_CACHE = 'slopmiles-shell-' + CACHE_VERSION;
 const FONT_CACHE = 'slopmiles-fonts-v1';
 const PRECACHE_URLS = ${JSON.stringify(precacheUrls, null, 2)};
+const DYNAMIC_PWA_PATHS = new Set([
+  '/manifest.webmanifest',
+  '/apple-touch-icon.png',
+  '/pwa-192.png',
+  '/pwa-512.png',
+  '/pwa-maskable-512.png',
+]);
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
@@ -144,8 +151,8 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Manifest: network-first with cache fallback
-  if (url.pathname === '/manifest.webmanifest') {
+  // Dynamic manifest & themed fallback icons: network-first with cache fallback
+  if (DYNAMIC_PWA_PATHS.has(url.pathname)) {
     event.respondWith(
       fetch(request)
         .then((response) => {
@@ -160,7 +167,11 @@ self.addEventListener('fetch', (event) => {
         })
         .catch(async () => {
           const cache = await caches.open(SHELL_CACHE);
-          return (await cache.match(request)) || new Response('', { status: 504 });
+          return (
+            (await cache.match(request)) ||
+            (await cache.match(url.pathname, { ignoreSearch: true })) ||
+            new Response('', { status: 504 })
+          );
         })
     );
     return;
@@ -202,6 +213,7 @@ self.addEventListener('push', (event) => {
     url: '/',
     tag: 'slopmiles-update',
     category: 'general',
+    icon: '/pwa-192.png',
     timestamp: Date.now(),
   };
 
@@ -209,12 +221,19 @@ self.addEventListener('push', (event) => {
     try {
       const parsed = event.data.json();
       if (parsed && typeof parsed === 'object') {
+        const safeIcon =
+          typeof parsed.icon === 'string' &&
+          parsed.icon.startsWith('/') &&
+          !parsed.icon.startsWith('//')
+            ? parsed.icon
+            : payload.icon;
         payload = {
           title: typeof parsed.title === 'string' && parsed.title.trim() ? parsed.title : payload.title,
           body: typeof parsed.body === 'string' && parsed.body.trim() ? parsed.body : payload.body,
           url: typeof parsed.url === 'string' && parsed.url.trim() ? parsed.url : '/',
           tag: typeof parsed.tag === 'string' && parsed.tag.trim() ? parsed.tag : payload.tag,
           category: typeof parsed.category === 'string' ? parsed.category : payload.category,
+          icon: safeIcon,
           timestamp: typeof parsed.timestamp === 'number' ? parsed.timestamp : Date.now(),
         };
       }
@@ -241,8 +260,8 @@ self.addEventListener('push', (event) => {
       }
       await self.registration.showNotification(payload.title, {
         body: payload.body,
-        icon: '/pwa-192.png',
-        badge: '/pwa-192.png',
+        icon: payload.icon,
+        badge: payload.icon,
         tag: payload.tag,
         timestamp: payload.timestamp,
         data: {
@@ -401,6 +420,14 @@ export default defineConfig({
         changeOrigin: true,
       },
       '/auth': {
+        target: 'http://localhost:3001',
+        changeOrigin: true,
+      },
+      '/manifest.webmanifest': {
+        target: 'http://localhost:3001',
+        changeOrigin: true,
+      },
+      '/apple-touch-icon.png': {
         target: 'http://localhost:3001',
         changeOrigin: true,
       },
