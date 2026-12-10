@@ -278,8 +278,10 @@ describe('offlineCache', () => {
     });
 
     const report = makeReport('rep-current', '2026-11-30', '2026-12-06', '2026-12-07', '2026-12-13');
+    // A stale offline toggle must not undo a run that has since synced.
+    report.analysis.plan[0].completed = true;
     const patched = applyWorkoutPatchesToReports([report], queue);
-    assert.equal(patched[0].analysis.plan[0].completed, false);
+    assert.equal(patched[0].analysis.plan[0].completed, true);
     assert.equal(patched[0].analysis.plan[0].strengthCompleted, true);
     // Original report remains untouched
     assert.equal(report.analysis.plan[0].strengthCompleted, false);

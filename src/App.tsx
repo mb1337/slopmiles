@@ -991,10 +991,18 @@ export default function App() {
     refreshPersistedRuns,
   ]);
 
-  const todayIso = useMemo(
-    () => getTodayIsoInTimezone(settings?.schedule.timezone),
-    [settings?.schedule.timezone]
-  );
+  const timezone = settings?.schedule.timezone;
+  const [todayIso, setTodayIso] = useState(() => getTodayIsoInTimezone(timezone));
+  useEffect(() => {
+    const refreshDate = () => setTodayIso(getTodayIsoInTimezone(timezone));
+    refreshDate();
+    const interval = window.setInterval(refreshDate, 60_000);
+    document.addEventListener('visibilitychange', refreshDate);
+    return () => {
+      window.clearInterval(interval);
+      document.removeEventListener('visibilitychange', refreshDate);
+    };
+  }, [timezone]);
 
   // Persist a compact offline snapshot of the current week whenever online data updates
   useEffect(() => {
@@ -1770,6 +1778,7 @@ export default function App() {
             <Suspense fallback={viewLoadingFallback}>
               {tab === 'training' && (
                 <TrainingView
+                  todayIso={todayIso}
                   reports={reports}
                   assessments={assessments}
                   persistedRuns={persistedRuns}
@@ -1858,6 +1867,7 @@ export default function App() {
 
               {tab === 'coach' && !isOfflineMode && (
                 <CoachChatView
+                  todayIso={todayIso}
                   report={
                     reports.find((r) => r.dataSource === settings.dataSource) ?? reports[0] ?? null
                   }

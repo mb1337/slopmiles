@@ -5,7 +5,7 @@ import type {
   StravaRun,
   WeeklyReportRecord,
 } from './types.js';
-import { getRunLocalDateIso, isRunWorkoutType } from './workoutUtils.js';
+import { getRunLocalDateIso, isRunWorkoutType, withRestDayCompletion } from './workoutUtils.js';
 
 const DAY_NAMES = [
   'Sunday',
@@ -334,7 +334,7 @@ export function buildTrainingWeeks(options: BuildTrainingWeeksOptions): Training
         isToday: date === todayIso,
         isPast: date < todayIso,
         isFuture: date > todayIso,
-        workout: planWorkout,
+        workout: planWorkout && withRestDayCompletion(planWorkout, todayIso),
         workoutReportId,
         runs: dayRuns,
         races: racesByDate.get(date) ?? [],

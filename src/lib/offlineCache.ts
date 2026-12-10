@@ -13,6 +13,8 @@ import {
   mergeRunsById,
 } from '../../shared/trainingWeeks.js';
 
+import { canManuallyCompleteWorkout } from '../../shared/workoutUtils.js';
+
 export const OFFLINE_SNAPSHOT_STORAGE_KEY = 'slopmiles_offline_current_week_v1';
 export const OFFLINE_QUEUE_STORAGE_KEY = 'slopmiles_offline_workout_queue_v1';
 
@@ -260,7 +262,9 @@ export function applyWorkoutPatchToReports(
       changed = true;
       return {
         ...workout,
-        ...(patch.completed !== undefined ? { completed: patch.completed } : {}),
+        ...(patch.completed !== undefined && canManuallyCompleteWorkout(workout)
+          ? { completed: patch.completed }
+          : {}),
         ...(patch.strengthCompleted !== undefined
           ? { strengthCompleted: patch.strengthCompleted }
           : {}),

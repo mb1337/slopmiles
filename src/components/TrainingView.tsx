@@ -35,7 +35,7 @@ import {
   isCompletableWorkout,
   isStrengthTrainingCompleted,
   isWorkoutCompleted,
-  isWorkoutFullyComplete,
+  isWorkoutTitleCrossedOff,
   normalizeStrengthAddon,
   resolveWorkoutScheduledTime,
 } from '../../shared/workoutUtils';
@@ -53,7 +53,6 @@ import {
   formatMinutes,
   formatPace,
   formatShortDate,
-  getTodayIsoInTimezone,
   WORKOUT_STYLES,
 } from '../lib/format';
 import { getThemePalette, useResolvedThemeMode } from '../lib/themes';
@@ -63,6 +62,7 @@ import { MascotImage } from './MascotImage';
 import { WeekSelector } from './WeekSelector';
 
 interface TrainingViewProps {
+  todayIso: string;
   reports: WeeklyReportRecord[];
   assessments: AssessmentRecord[];
   persistedRuns: StravaRun[];
@@ -98,6 +98,7 @@ function getDayPrimaryTitle(day: TrainingDay): string {
 }
 
 export function TrainingView({
+  todayIso,
   reports,
   assessments,
   persistedRuns,
@@ -136,11 +137,6 @@ export function TrainingView({
       if (revealRafRef.current !== null) window.cancelAnimationFrame(revealRafRef.current);
     };
   }, []);
-
-  const todayIso = useMemo(
-    () => getTodayIsoInTimezone(settings.schedule.timezone),
-    [settings.schedule.timezone]
-  );
 
   const units = settings.athlete.units;
   const resolvedMode = useResolvedThemeMode();
@@ -892,10 +888,10 @@ export function TrainingView({
                     <div
                       className={`mt-0.5 truncate text-sm font-bold ${
                         isEmptyRest
-                          ? 'font-medium text-stone-400 dark:text-stone-500'
+                          ? `font-medium text-stone-400 dark:text-stone-500 ${day.isPast ? 'line-through' : ''}`
                           : isMissed
                             ? 'text-stone-500 dark:text-stone-400'
-                            : w && isWorkoutFullyComplete(w)
+                            : w && isWorkoutTitleCrossedOff(w)
                               ? 'text-slop-ink line-through opacity-55'
                               : 'text-slop-ink'
                       }`}
@@ -1119,10 +1115,10 @@ export function TrainingView({
                     <div
                       className={`mt-2 line-clamp-2 text-[12px] font-bold leading-snug ${
                         isEmptyRest
-                          ? 'font-medium text-stone-400 dark:text-stone-500'
+                          ? `font-medium text-stone-400 dark:text-stone-500 ${day.isPast ? 'line-through' : ''}`
                           : isMissed
                             ? 'text-stone-500 dark:text-stone-400'
-                            : w && isWorkoutFullyComplete(w)
+                            : w && isWorkoutTitleCrossedOff(w)
                               ? 'text-slop-ink line-through opacity-55'
                               : 'text-slop-ink'
                       }`}

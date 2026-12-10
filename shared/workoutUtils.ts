@@ -141,6 +141,16 @@ export function isCompletableWorkout(workout: Pick<PlannedWorkout, 'workoutType'
   return workout.workoutType !== 'rest';
 }
 
+export function canManuallyCompleteWorkout(workout: Pick<PlannedWorkout, 'workoutType'>): boolean {
+  return workout.workoutType === 'cross' || workout.workoutType === 'strength';
+}
+
+export function withRestDayCompletion(workout: PlannedWorkout, todayIso: string): PlannedWorkout {
+  if (workout.workoutType !== 'rest') return workout;
+  const { completionSource, matchedRun, ...rest } = workout;
+  return { ...rest, completed: workout.date < todayIso };
+}
+
 export function hasScheduledWorkoutActivity(
   workout: Pick<PlannedWorkout, 'workoutType' | 'strengthAddon'>
 ): boolean {
@@ -161,7 +171,7 @@ export function resolveWorkoutScheduledTime(
 export function isWorkoutCompleted(
   workout: Pick<PlannedWorkout, 'workoutType' | 'completed'>
 ): boolean {
-  return isCompletableWorkout(workout) && Boolean(workout.completed);
+  return Boolean(workout.completed);
 }
 
 export function hasSeparateStrengthAddon(
@@ -181,13 +191,15 @@ export function isStrengthTrainingCompleted(
 export function isWorkoutFullyComplete(
   workout: Pick<PlannedWorkout, 'workoutType' | 'strengthAddon' | 'completed' | 'strengthCompleted'>
 ): boolean {
-  if (!isCompletableWorkout(workout)) {
-    return false;
-  }
   if (hasSeparateStrengthAddon(workout)) {
     return Boolean(workout.completed) && Boolean(workout.strengthCompleted);
   }
   return Boolean(workout.completed);
+}
+
+// Strength on a rest day has its own status, independent of the rest-day title.
+export function isWorkoutTitleCrossedOff(workout: PlannedWorkout): boolean {
+  return workout.workoutType === 'rest' ? isWorkoutCompleted(workout) : isWorkoutFullyComplete(workout);
 }
 
 export function isRunningSportType(sportType?: string | null): boolean {

@@ -23,10 +23,9 @@ import {
   getWeekdayKeyFromDateIso,
   hasScheduledWorkoutActivity,
   hasSeparateStrengthAddon,
-  isCompletableWorkout,
-  isRunWorkoutType,
+  canManuallyCompleteWorkout,
   isStrengthTrainingCompleted,
-  isWorkoutFullyComplete,
+  isWorkoutTitleCrossedOff,
   normalizeDefaultWorkoutTimes,
   normalizeScheduledTime,
   normalizeStrengthAddon,
@@ -80,12 +79,6 @@ function isMeaningfulMetricLabel(workout: PlannedWorkout, value?: string): boole
 function getPrimaryActionLabel(workout: PlannedWorkout): string {
   if (workout.workoutType === 'strength') {
     return isStrengthTrainingCompleted(workout) ? 'Strength Completed' : 'Mark Strength Complete';
-  }
-  if (isRunWorkoutType(workout.workoutType)) {
-    if (workout.completed) {
-      return workout.matchedRun ? 'Run Synced' : 'Run Completed';
-    }
-    return 'Complete Run';
   }
   return workout.completed ? 'Completed' : 'Mark Complete';
 }
@@ -495,7 +488,7 @@ export function DayDetailContent({
               {!compact && (
                 <h3
                   className={`font-display break-words text-lg font-bold text-slop-ink sm:text-xl ${
-                    isWorkoutFullyComplete(workout) ? 'line-through opacity-55' : ''
+                    isWorkoutTitleCrossedOff(workout) ? 'line-through opacity-55' : ''
                   }`}
                 >
                   {workout.title}
@@ -591,7 +584,7 @@ export function DayDetailContent({
               )}
             </div>
 
-            {reportId && isCompletableWorkout(workout) && (
+            {reportId && canManuallyCompleteWorkout(workout) && (
               <button
                 type="button"
                 disabled={isFutureIncomplete}
@@ -604,13 +597,7 @@ export function DayDetailContent({
                       )
                     : onToggleWorkout(reportId, workout.id, !workout.completed)
                 }
-                title={
-                  isFutureIncomplete
-                    ? 'Available once this day arrives'
-                    : workout.matchedRun
-                      ? `Matched to "${workout.matchedRun.name}" — click to mark incomplete`
-                      : undefined
-                }
+                title={isFutureIncomplete ? 'Available once this day arrives' : undefined}
                 className={`slop-btn inline-flex w-full shrink-0 items-center justify-center gap-1.5 rounded-xl px-4 py-2 text-xs font-bold disabled:cursor-not-allowed disabled:opacity-45 sm:w-auto ${
                   workout.completed
                     ? 'bg-emerald-600 text-white hover:bg-emerald-700'

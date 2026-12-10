@@ -75,34 +75,47 @@ function makeReport(): WeeklyReportRecord {
 }
 
 describe('rest day completion persistence', () => {
-  it('normalizes legacy completed rest days on read and prevents marking rest days complete', () => {
+  it('completes rest days at midnight in the schedule timezone', (t) => {
+    const beforeMidnight = new Date('2026-12-08T05:59:59Z');
+    t.mock.timers.enable({ apis: ['Date'], now: beforeMidnight });
+    db.saveScheduleConfig({ timezone: 'America/Chicago' });
     db.saveWeeklyReport(makeReport());
 
-    const loaded = db.getWeeklyReportById('report-rest-1');
-    assert.ok(loaded);
-    const loadedRest = loaded.analysis.plan.find((w) => w.id === 'w-rest');
-    assert.ok(loadedRest);
-    assert.equal(loadedRest.completed, false);
-    assert.equal(loadedRest.completionSource, undefined);
+    const rest = () => db.getWeeklyReportById('report-rest-1')!.analysis.plan[0];
+    assert.equal(rest().completed, false);
+    assert.equal(rest().completionSource, undefined);
 
-    const afterRestPatch = db.updateWorkoutCompletion('report-rest-1', 'w-rest', {
-      completed: true,
+    t.mock.timers.tick(1000);
+    assert.equal(rest().completed, true);
+    db.updateWorkoutCompletion('report-rest-1', 'w-rest', {
+      completed: false,
       athleteNotes: 'Felt well rested',
     });
-    assert.ok(afterRestPatch);
-    const patchedRest = afterRestPatch.analysis.plan.find((w) => w.id === 'w-rest');
-    assert.ok(patchedRest);
-    assert.equal(patchedRest.completed, false);
-    assert.equal(patchedRest.completionSource, undefined);
-    assert.equal(patchedRest.athleteNotes, 'Felt well rested');
+    assert.equal(rest().completed, true);
+    assert.equal(rest().athleteNotes, 'Felt well rested');
+  });
 
-    const afterRunPatch = db.updateWorkoutCompletion('report-rest-1', 'w-easy', {
-      completed: true,
-    });
-    assert.ok(afterRunPatch);
-    const patchedEasy = afterRunPatch.analysis.plan.find((w) => w.id === 'w-easy');
-    assert.ok(patchedEasy);
-    assert.equal(patchedEasy.completed, true);
-    assert.equal(patchedEasy.completionSource, 'manual');
+  it('ignores manual run toggles before and after a synced match', () => {
+    const report = makeReport();
+    db.saveWeeklyReport(report);
+    const patchRun = (completed: boolean) =>
+      db.updateWorkoutCompletion(report.id, 'w-easy', { completed })!.analysis.plan[1];
+    assert.equal(patchRun(true).completed, false);
+
+    const matchedRun = {
+      runId: 'morning-run',
+      name: 'Morning run',
+      sportType: 'Run',
+      startDate: '2026-12-08T14:00:00Z',
+      distanceMeters: 8000,
+      movingTimeSeconds: 2700,
+      averageSpeedMps: 8000 / 2700,
+    };
+    Object.assign(report.analysis.plan[1], { completed: true, completionSource: 'synced_run', matchedRun });
+    db.saveWeeklyReport(report);
+    const patched = patchRun(false);
+    assert.equal(patched.completed, true);
+    assert.equal(patched.completionSource, 'synced_run');
+    assert.deepEqual(patched.matchedRun, matchedRun);
   });
 });

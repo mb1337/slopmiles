@@ -46,7 +46,8 @@ import {
   getRunLocalDateIso,
   getWeekdayKeyFromDateIso,
   hasScheduledWorkoutActivity,
-  isCompletableWorkout,
+  canManuallyCompleteWorkout,
+  withRestDayCompletion,
   normalizeDefaultWorkoutTimes,
   normalizeScheduledTime,
   normalizeStrengthAddon,
@@ -1185,7 +1186,10 @@ interface ReportRow {
   analysis_json: string;
 }
 
-function normalizeStoredWorkout(workout: PlannedWorkout & LegacyWorkoutSections): PlannedWorkout {
+function normalizeStoredWorkout(
+  workout: PlannedWorkout & LegacyWorkoutSections,
+  todayIso: string
+): PlannedWorkout {
   const { warmup: _w, mainSet: _m, cooldown: _c, ...rest } = workout;
   const normalized: PlannedWorkout = {
     ...rest,
@@ -1204,12 +1208,7 @@ function normalizeStoredWorkout(workout: PlannedWorkout & LegacyWorkoutSections)
     delete normalized.scheduledTime;
     delete normalized.scheduledTimeCustomized;
   }
-  if (!isCompletableWorkout(normalized)) {
-    normalized.completed = false;
-    delete normalized.completionSource;
-    delete normalized.matchedRun;
-  }
-  return normalized;
+  return withRestDayCompletion(normalized, todayIso);
 }
 
 function normalizeStoredWorkoutPatch(
@@ -1223,11 +1222,11 @@ function normalizeStoredWorkoutPatch(
   };
 }
 
-function rowToReport(row: ReportRow): WeeklyReportRecord {
+function rowToReport(row: ReportRow, todayIso: string): WeeklyReportRecord {
   const analysis = JSON.parse(row.analysis_json) as WeeklyReviewAnalysis;
   if (Array.isArray(analysis.plan)) {
     analysis.plan = analysis.plan.map((workout) =>
-      normalizeStoredWorkout(workout as PlannedWorkout & LegacyWorkoutSections)
+      normalizeStoredWorkout(workout as PlannedWorkout & LegacyWorkoutSections, todayIso)
     );
   }
   return {
@@ -1314,14 +1313,15 @@ export function listWeeklyReports(
     : (db
         .prepare('SELECT * FROM weekly_reports ORDER BY created_at DESC LIMIT ?')
         .all(limit) as unknown as ReportRow[]);
-  return rows.map(rowToReport);
+  const todayIso = getLocalTodayIso(getScheduleConfig().timezone);
+  return rows.map((row) => rowToReport(row, todayIso));
 }
 
 export function getWeeklyReportById(id: string): WeeklyReportRecord | null {
   const row = db
     .prepare('SELECT * FROM weekly_reports WHERE id = ?')
     .get(id) as unknown as ReportRow | undefined;
-  return row ? rowToReport(row) : null;
+  return row ? rowToReport(row, getLocalTodayIso(getScheduleConfig().timezone)) : null;
 }
 
 export interface WorkoutCompletionPatch {
@@ -1343,26 +1343,14 @@ export function updateWorkoutCompletion(
   const updatedPlan = report.analysis.plan.map((item) => {
     if (item.id !== workoutId) return item;
 
-    let next = { ...item };
+    const next = { ...item };
 
-    if (patch.completed !== undefined) {
-      if (!isCompletableWorkout(next)) {
-        next.completed = false;
-        delete next.matchedRun;
-        delete next.completionSource;
+    if (patch.completed !== undefined && canManuallyCompleteWorkout(next)) {
+      next.completed = patch.completed;
+      if (patch.completed) {
+        next.completionSource = 'manual';
       } else {
-        next.completed = patch.completed;
-        if (patch.completed) {
-          next.completionSource = next.matchedRun ? (next.completionSource ?? 'manual') : 'manual';
-        } else {
-          if (next.matchedRun) {
-            const dismissed = new Set(next.dismissedMatchedRunIds ?? []);
-            dismissed.add(next.matchedRun.runId);
-            next.dismissedMatchedRunIds = Array.from(dismissed);
-          }
-          delete next.matchedRun;
-          delete next.completionSource;
-        }
+        delete next.completionSource;
       }
     }
 

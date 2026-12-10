@@ -294,7 +294,7 @@ describe('scheduler active job status and end-of-macrocycle assessment lifecycle
       fetchRunsOverride: () => deferred.promise,
     });
 
-    const edits = { completed: true, scheduledTime: '13:22', athleteNotes: 'Felt easy' };
+    const edits = { scheduledTime: '13:22', athleteNotes: 'Felt easy' };
     dbModule.updateWorkoutCompletion(report.id, workout.id, edits);
     const runs = [
       ...report.runsSnapshot,
@@ -310,7 +310,7 @@ describe('scheduler active job status and end-of-macrocycle assessment lifecycle
     });
     const savedWorkout = retry.report.analysis.plan.find((item) => item.id === workout.id);
     assert.ok(savedWorkout);
-    assert.equal(savedWorkout.completed, edits.completed);
+    assert.equal(savedWorkout.completed, workout.completed);
     assert.equal(savedWorkout.scheduledTime, edits.scheduledTime);
     assert.equal(savedWorkout.athleteNotes, edits.athleteNotes);
     assert.equal(retry.report.weekEndDate, '2026-12-28');

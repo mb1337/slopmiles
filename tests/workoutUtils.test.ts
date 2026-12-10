@@ -12,6 +12,8 @@ import {
   isStrengthTrainingCompleted,
   isWorkoutCompleted,
   isWorkoutFullyComplete,
+  isWorkoutTitleCrossedOff,
+  withRestDayCompletion,
   matchSyncedRunsToPlan,
   normalizeWorkoutDetails,
 } from '../shared/workoutUtils.js';
@@ -135,17 +137,25 @@ describe('strength completion helpers', () => {
     assert.equal(isWorkoutFullyComplete(runWithAddon), false);
   });
 
-  it('treats rest days as non-completable even if legacy data has completed=true', () => {
+  it('crosses off elapsed rest days independently of a strength add-on', () => {
     const restDay = makeWorkout({
+      date: '2026-12-08',
       workoutType: 'rest',
-      targetDurationMinutes: 0,
-      targetDistanceKm: 0,
+      strengthAddon: 'Calf raises',
+      strengthCompleted: false,
       completed: true,
     });
-    assert.equal(isCompletableWorkout(restDay), false);
-    assert.equal(isWorkoutCompleted(restDay), false);
-    assert.equal(isWorkoutFullyComplete(restDay), false);
+    for (const today of ['2026-12-07', '2026-12-08']) {
+      assert.equal(isWorkoutTitleCrossedOff(withRestDayCompletion(restDay, today)), false);
+    }
+    const pastRest = withRestDayCompletion(restDay, '2026-12-09');
+    assert.equal(isWorkoutCompleted(pastRest), true);
+    assert.equal(isWorkoutTitleCrossedOff(pastRest), true);
+    assert.equal(isStrengthTrainingCompleted(pastRest), false);
+    assert.equal(isWorkoutFullyComplete(pastRest), false);
+  });
 
+  it('tracks completion of active workouts', () => {
     const easyRun = makeWorkout({ workoutType: 'easy', completed: true });
     assert.equal(isCompletableWorkout(easyRun), true);
     assert.equal(isWorkoutCompleted(easyRun), true);

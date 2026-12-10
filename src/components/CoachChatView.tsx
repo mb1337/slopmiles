@@ -52,15 +52,15 @@ import {
   formatElevation,
   formatPace,
   formatShortDate,
-  getTodayIsoInTimezone,
   WORKOUT_STYLES,
 } from '../lib/format';
 import {
   hasSeparateStrengthAddon,
-  isCompletableWorkout,
+  canManuallyCompleteWorkout,
+  withRestDayCompletion,
   isStrengthTrainingCompleted,
   isWorkoutCompleted,
-  isWorkoutFullyComplete,
+  isWorkoutTitleCrossedOff,
   normalizeStrengthAddon,
 } from '../../shared/workoutUtils';
 import {
@@ -79,6 +79,7 @@ import { MascotImage } from './MascotImage';
 import { FieldNotesIcon } from './NavIcons';
 
 interface CoachChatViewProps {
+  todayIso: string;
   report: WeeklyReportRecord | null;
   races: RaceEvent[];
   settings: AppSettings;
@@ -141,6 +142,7 @@ const MEMORY_CATEGORY_ORDER: CoachMemoryCategory[] = [
 type SidebarAccordionSection = 'sessions' | 'notes' | 'week';
 
 export function CoachChatView({
+  todayIso,
   report,
   races,
   settings,
@@ -232,11 +234,6 @@ export function CoachChatView({
     COACH_CHAT_LOADING_MESSAGES,
     Boolean(pendingUserText || sending),
     2800
-  );
-
-  const todayIso = useMemo(
-    () => getTodayIsoInTimezone(settings.schedule.timezone),
-    [settings.schedule.timezone]
   );
 
   const upcomingRacesCount = useMemo(
@@ -1353,17 +1350,17 @@ export function CoachChatView({
                 </button>
               ) : (
                 <div className="divide-y divide-black/[0.06] dark:divide-white/[0.07]">
-                  {report.analysis.plan.map((workout) => {
+                  {report.analysis.plan.map((planned) => {
+                    const workout = withRestDayCompletion(planned, todayIso);
                     const style = WORKOUT_STYLES[workout.workoutType] ?? WORKOUT_STYLES.easy;
                     const isPast = workout.date < todayIso;
-                    const isCompletable = isCompletableWorkout(workout);
                     const isCompleted = isWorkoutCompleted(workout);
                     const isLocked = Boolean(isCompleted || isPast);
                     const isAdjusted = recentlyAdjustedDates.has(workout.date);
                     const isOpen = expandedWorkoutId === workout.id;
                     const hasAddon = hasSeparateStrengthAddon(workout);
                     const strengthAddon = normalizeStrengthAddon(workout.strengthAddon);
-                    const fullyDone = isWorkoutFullyComplete(workout);
+                    const fullyDone = isWorkoutTitleCrossedOff(workout);
 
                     return (
                       <div
@@ -1373,7 +1370,7 @@ export function CoachChatView({
                         }`}
                       >
                         <div className="flex items-center gap-2">
-                          {isCompletable ? (
+                          {canManuallyCompleteWorkout(workout) ? (
                             <button
                               type="button"
                               onClick={() =>
@@ -1405,6 +1402,11 @@ export function CoachChatView({
                                 <Check aria-hidden="true" className="h-3 w-3 stroke-[3]" />
                               )}
                             </button>
+                          ) : isCompleted ? (
+                            <span className="flex h-5.5 w-5.5 shrink-0 items-center justify-center text-emerald-600">
+                              <Check aria-hidden="true" className="h-4 w-4" />
+                              <span className="sr-only">Completed</span>
+                            </span>
                           ) : (
                             <span
                               aria-hidden="true"
