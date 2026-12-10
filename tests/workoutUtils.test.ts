@@ -281,7 +281,7 @@ describe('matchSyncedRunsToPlan', () => {
     assert.equal(res.plan[0].matchedRun?.runId, 'r-new');
   });
 
-  it('invalidates a sync-completed run when no replacement exists, but keeps manual completions', () => {
+  it('invalidates a matched run when no replacement exists, even with legacy manual completionSource', () => {
     const syncedWorkout = makeWorkout({
       id: 'w-synced',
       date: '2026-12-08',
@@ -297,8 +297,8 @@ describe('matchSyncedRunsToPlan', () => {
         averageSpeedMps: 3000 / 1800,
       },
     });
-    const manualWorkout = makeWorkout({
-      id: 'w-manual',
+    const legacyManualMatched = makeWorkout({
+      id: 'w-manual-matched',
       date: '2026-12-09',
       completed: true,
       completionSource: 'manual',
@@ -317,35 +317,39 @@ describe('matchSyncedRunsToPlan', () => {
       makeRun({ id: 'r-walk-2', sportType: 'Walk', startDate: '2026-12-09T12:00:00Z' }),
     ];
 
-    const res = matchSyncedRunsToPlan([syncedWorkout, manualWorkout], runs, { timezone: 'UTC' });
+    const res = matchSyncedRunsToPlan([syncedWorkout, legacyManualMatched], runs, {
+      timezone: 'UTC',
+    });
     assert.equal(res.changed, true);
     assert.equal(res.plan[0].completed, false);
+    assert.equal(res.plan[0].completionSource, undefined);
     assert.equal(res.plan[0].matchedRun, undefined);
-    assert.equal(res.plan[1].completed, true);
-    assert.equal(res.plan[1].completionSource, 'manual');
+    assert.equal(res.plan[1].completed, false);
+    assert.equal(res.plan[1].completionSource, undefined);
     assert.equal(res.plan[1].matchedRun, undefined);
   });
 
-  it('skips dismissed runs while allowing a newer run on the same day to match', () => {
-    const workout = makeWorkout({
-      id: 'tue',
-      date: '2026-12-08',
-      completed: false,
-      dismissedMatchedRunIds: ['r-dismissed'],
-    });
-    const dismissedOnly = [makeRun({ id: 'r-dismissed', startDate: '2026-12-08T12:00:00Z' })];
-    const res1 = matchSyncedRunsToPlan([workout], dismissedOnly, { timezone: 'UTC' });
-    assert.equal(res1.changed, false);
-    assert.equal(res1.plan[0].completed, false);
-
-    const withNew = [
-      ...dismissedOnly,
-      makeRun({ id: 'r-fresh', name: 'Evening Real Run', startDate: '2026-12-08T20:00:00Z' }),
+  it('matches synced runs even if a legacy workout had dismissedMatchedRunIds', () => {
+    const workout = {
+      ...makeWorkout({
+        id: 'tue',
+        date: '2026-12-08',
+        completed: false,
+      }),
+      dismissedMatchedRunIds: ['r-previously-dismissed'],
+    } as PlannedWorkout;
+    const syncedRun = [
+      makeRun({
+        id: 'r-previously-dismissed',
+        name: 'Morning Run',
+        startDate: '2026-12-08T12:00:00Z',
+      }),
     ];
-    const res2 = matchSyncedRunsToPlan([workout], withNew, { timezone: 'UTC' });
-    assert.equal(res2.changed, true);
-    assert.equal(res2.plan[0].completed, true);
-    assert.equal(res2.plan[0].matchedRun?.runId, 'r-fresh');
+    const res = matchSyncedRunsToPlan([workout], syncedRun, { timezone: 'UTC' });
+    assert.equal(res.changed, true);
+    assert.equal(res.plan[0].completed, true);
+    assert.equal(res.plan[0].completionSource, 'synced_run');
+    assert.equal(res.plan[0].matchedRun?.runId, 'r-previously-dismissed');
   });
 
   it('preserves matched runs that have rolled outside the current sync window', () => {

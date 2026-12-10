@@ -652,19 +652,20 @@ export function RoadmapView({
                       phase.targetWeeklyDistanceKmMax,
                       units
                     );
+                    const hasExpandableDetails = Boolean(distRange || phase.details.trim());
 
                     return (
                       <div
                         key={phase.id}
-                        className={isOpen ? 'bg-slop-panel/60' : 'bg-slop-ground'}
+                        className={isOpen && hasExpandableDetails ? 'bg-slop-panel/60' : 'bg-slop-ground'}
                       >
                         <button
                           type="button"
-                          aria-expanded={isOpen}
+                          aria-expanded={hasExpandableDetails ? isOpen : undefined}
                           onClick={() => {
-                            const next = isOpen ? null : phase.id;
+                            const next = hasExpandableDetails && !isOpen ? phase.id : null;
                             setExpandedMobilePhaseId(next);
-                            if (next) setSelectedPhaseId(next);
+                            setSelectedPhaseId(phase.id);
                           }}
                           className="flex w-full items-center gap-3 px-3.5 py-3 text-left transition hover:bg-slop-panel/60"
                         >
@@ -706,15 +707,17 @@ export function RoadmapView({
                               </span>
                             </div>
                           </div>
-                          <ChevronDown
-                            aria-hidden="true"
-                            className={`h-4 w-4 shrink-0 text-stone-400 transition-transform duration-200 dark:text-stone-500 ${
-                              isOpen ? 'rotate-180 text-slop-accent' : ''
-                            }`}
-                          />
+                          {hasExpandableDetails && (
+                            <ChevronDown
+                              aria-hidden="true"
+                              className={`h-4 w-4 shrink-0 text-stone-400 transition-transform duration-200 dark:text-stone-500 ${
+                                isOpen ? 'rotate-180 text-slop-accent' : ''
+                              }`}
+                            />
+                          )}
                         </button>
 
-                        {isOpen && (
+                        {isOpen && hasExpandableDetails && (
                           <div className="slop-msg-in space-y-3 border-t border-black/[0.06] bg-slop-ground px-4 py-3.5 text-xs dark:border-white/[0.08]">
                             {distRange && (
                               <div className="font-mono-num text-[11px] font-semibold text-stone-500 dark:text-stone-400">

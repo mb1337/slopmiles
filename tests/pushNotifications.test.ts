@@ -630,4 +630,33 @@ describe('Default weekday workout times, per-workout overrides, and relative not
 
     db.deletePushSubscriptionById(activeSub.id);
   });
+
+  it('skips reminders for a rest-day strength add-on once strengthCompleted is true', () => {
+    const restWithStrength: PlannedWorkout = {
+      id: 'w-rest-strength',
+      dayOfWeek: 'Wednesday',
+      date: '2026-12-09',
+      scheduledTime: '07:00',
+      title: 'Rest & Mobility',
+      workoutType: 'rest',
+      targetDistanceKm: 0,
+      targetDurationMinutes: 0,
+      targetPaceDescription: '',
+      targetHrZone: '',
+      details: '',
+      strengthAddon: '- Calf raises 3x15',
+      rationale: '',
+      completed: false,
+      strengthCompleted: false,
+    };
+
+    assert.equal(pushNotifications.isWorkoutEligibleForReminder(restWithStrength), true);
+    assert.equal(
+      pushNotifications.isWorkoutEligibleForReminder({
+        ...restWithStrength,
+        strengthCompleted: true,
+      }),
+      false
+    );
+  });
 });

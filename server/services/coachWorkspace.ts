@@ -2039,17 +2039,15 @@ ${
               targetPaceDescription:
                 typeof entry.targetPaceDescription === 'string'
                   ? normalizeTextField(entry.targetPaceDescription)
-                  : baselinePatch.targetPaceDescription,
+                  : '',
               targetHrZone:
                 typeof entry.targetHrZone === 'string'
                   ? normalizeTextField(entry.targetHrZone)
-                  : baselinePatch.targetHrZone,
+                  : '',
               details: mdSections.details,
               strengthAddon: normalizeStrengthAddon(mdSections.strengthAddon) ?? '',
               rationale:
-                typeof entry.rationale === 'string'
-                  ? normalizeTextField(entry.rationale)
-                  : baselinePatch.rationale,
+                typeof entry.rationale === 'string' ? normalizeTextField(entry.rationale) : '',
             };
 
             if (workoutPatchesDiffer(baselinePatch, nextPatch)) {
@@ -3126,9 +3124,6 @@ ${
           : {}),
         ...(preserveRunMatch && existingWorkout?.matchedRun
           ? { matchedRun: existingWorkout.matchedRun }
-          : {}),
-        ...(existingWorkout?.dismissedMatchedRunIds?.length
-          ? { dismissedMatchedRunIds: existingWorkout.dismissedMatchedRunIds }
           : {}),
         ...(workoutType !== 'strength' &&
         normalizedStrengthAddon &&

@@ -1187,10 +1187,16 @@ interface ReportRow {
 }
 
 function normalizeStoredWorkout(
-  workout: PlannedWorkout & LegacyWorkoutSections,
+  workout: PlannedWorkout & LegacyWorkoutSections & { dismissedMatchedRunIds?: unknown },
   todayIso: string
 ): PlannedWorkout {
-  const { warmup: _w, mainSet: _m, cooldown: _c, ...rest } = workout;
+  const {
+    warmup: _w,
+    mainSet: _m,
+    cooldown: _c,
+    dismissedMatchedRunIds: _d,
+    ...rest
+  } = workout;
   const normalized: PlannedWorkout = {
     ...rest,
     details: normalizeWorkoutDetails(workout),

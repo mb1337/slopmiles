@@ -213,6 +213,11 @@ export function isWorkoutEligibleForReminder(
   if (!hasScheduledWorkoutActivity(workout)) {
     return false;
   }
+  // On rest days with a strength add-on, strength is the only active task
+  // (rest completion itself only flips after midnight).
+  if (workout.workoutType === 'rest') {
+    return !workout.strengthCompleted;
+  }
   // Skip workouts that are already fully completed (run + optional strength)
   if (isWorkoutFullyComplete(workout)) {
     return false;

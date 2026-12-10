@@ -995,12 +995,17 @@ export default function App() {
   const [todayIso, setTodayIso] = useState(() => getTodayIsoInTimezone(timezone));
   useEffect(() => {
     const refreshDate = () => setTodayIso(getTodayIsoInTimezone(timezone));
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        refreshDate();
+      }
+    };
     refreshDate();
     const interval = window.setInterval(refreshDate, 60_000);
-    document.addEventListener('visibilitychange', refreshDate);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
     return () => {
       window.clearInterval(interval);
-      document.removeEventListener('visibilitychange', refreshDate);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
   }, [timezone]);
 

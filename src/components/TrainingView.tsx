@@ -888,7 +888,7 @@ export function TrainingView({
                     <div
                       className={`mt-0.5 truncate text-sm font-bold ${
                         isEmptyRest
-                          ? `font-medium text-stone-400 dark:text-stone-500 ${day.isPast ? 'line-through' : ''}`
+                          ? 'font-medium text-stone-400 dark:text-stone-500'
                           : isMissed
                             ? 'text-stone-500 dark:text-stone-400'
                             : w && isWorkoutTitleCrossedOff(w)
@@ -1101,7 +1101,9 @@ export function TrainingView({
                             title={
                               hasRuns
                                 ? `${day.runs.length} synced ${day.runs.length === 1 ? 'run' : 'runs'}`
-                                : 'Workout completed'
+                                : w?.workoutType === 'rest'
+                                  ? 'Rest day completed'
+                                  : 'Workout completed'
                             }
                             className="flex h-4 w-4 items-center justify-center rounded-full bg-emerald-500 text-white"
                           >
@@ -1115,7 +1117,7 @@ export function TrainingView({
                     <div
                       className={`mt-2 line-clamp-2 text-[12px] font-bold leading-snug ${
                         isEmptyRest
-                          ? `font-medium text-stone-400 dark:text-stone-500 ${day.isPast ? 'line-through' : ''}`
+                          ? 'font-medium text-stone-400 dark:text-stone-500'
                           : isMissed
                             ? 'text-stone-500 dark:text-stone-400'
                             : w && isWorkoutTitleCrossedOff(w)

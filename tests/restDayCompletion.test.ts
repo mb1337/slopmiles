@@ -111,11 +111,17 @@ describe('rest day completion persistence', () => {
       movingTimeSeconds: 2700,
       averageSpeedMps: 8000 / 2700,
     };
-    Object.assign(report.analysis.plan[1], { completed: true, completionSource: 'synced_run', matchedRun });
+    Object.assign(report.analysis.plan[1], {
+      completed: true,
+      completionSource: 'synced_run',
+      matchedRun,
+      dismissedMatchedRunIds: ['legacy-run'],
+    });
     db.saveWeeklyReport(report);
     const patched = patchRun(false);
     assert.equal(patched.completed, true);
     assert.equal(patched.completionSource, 'synced_run');
     assert.deepEqual(patched.matchedRun, matchedRun);
+    assert.equal('dismissedMatchedRunIds' in patched, false);
   });
 });

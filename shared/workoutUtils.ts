@@ -450,23 +450,25 @@ export function matchSyncedRunsToPlan(
     }
 
     const existingId = workout.matchedRun.runId;
-    const dismissed = new Set(workout.dismissedMatchedRunIds ?? []);
     const dayRuns = eligibleByDate.get(workout.date) ?? [];
-    const existingInEligible =
-      !dismissed.has(existingId) && !claimedRunIds.has(existingId)
-        ? dayRuns.find((r) => r.id === existingId)
-        : undefined;
+    const existingInEligible = !claimedRunIds.has(existingId)
+      ? dayRuns.find((r) => r.id === existingId)
+      : undefined;
 
     if (existingInEligible) {
       claimedRunIds.add(existingId);
       const refreshed = toMatchedSyncedRun(existingInEligible);
-      if (!workout.completed || !matchedRunsEqual(workout.matchedRun, refreshed)) {
+      if (
+        !workout.completed ||
+        workout.completionSource !== 'synced_run' ||
+        !matchedRunsEqual(workout.matchedRun, refreshed)
+      ) {
         changed = true;
         if (!workout.completed) newlyCompletedCount++;
         return {
           ...workout,
           completed: true,
-          completionSource: workout.completionSource ?? 'synced_run',
+          completionSource: 'synced_run' as const,
           matchedRun: refreshed,
         };
       }
@@ -492,9 +494,8 @@ export function matchSyncedRunsToPlan(
       return workout;
     }
 
-    const dismissed = new Set(workout.dismissedMatchedRunIds ?? []);
     const dayRuns = eligibleByDate.get(workout.date) ?? [];
-    const availableRuns = dayRuns.filter((r) => !dismissed.has(r.id) && !claimedRunIds.has(r.id));
+    const availableRuns = dayRuns.filter((r) => !claimedRunIds.has(r.id));
 
     if (availableRuns.length > 0) {
       const best = pickBestMatchingRun(availableRuns, workout);
@@ -504,17 +505,12 @@ export function matchSyncedRunsToPlan(
 
       if (!workout.completed) {
         newlyCompletedCount++;
-        return {
-          ...workout,
-          completed: true,
-          completionSource: 'synced_run' as const,
-          matchedRun: matched,
-        };
       }
 
       return {
         ...workout,
-        completionSource: workout.completionSource ?? ('manual' as const),
+        completed: true,
+        completionSource: 'synced_run' as const,
         matchedRun: matched,
       };
     }
@@ -523,15 +519,9 @@ export function matchSyncedRunsToPlan(
     if (workout.matchedRun) {
       changed = true;
       const { matchedRun: _removedMatch, completionSource: _removedSource, ...rest } = workout;
-      if (workout.completionSource === 'synced_run') {
-        return {
-          ...rest,
-          completed: false,
-        };
-      }
       return {
         ...rest,
-        ...(workout.completed ? { completionSource: 'manual' as const } : {}),
+        completed: false,
       };
     }
 

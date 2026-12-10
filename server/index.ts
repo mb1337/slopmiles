@@ -1014,8 +1014,10 @@ function buildIcsForReport(report: WeeklyReportRecord): string {
       w.targetDurationMinutes > 0
         ? `Duration: ${w.targetDurationMinutes} min${w.targetDistanceKm > 0 ? ` (~${(w.targetDistanceKm / 1.609344).toFixed(1)} mi)` : ''}`
         : 'Rest Day',
-      `Target Pace / Effort: ${w.targetPaceDescription}`,
-      `HR / Zone: ${w.targetHrZone}`,
+      w.targetPaceDescription?.trim()
+        ? `Target Pace / Effort: ${w.targetPaceDescription.trim()}`
+        : '',
+      w.targetHrZone?.trim() ? `HR / Zone: ${w.targetHrZone.trim()}` : '',
       w.details ? w.details.trim() : '',
       normalizeStrengthAddon(w.strengthAddon)
         ? `Strength / Stability:\n${normalizeStrengthAddon(w.strengthAddon)}`

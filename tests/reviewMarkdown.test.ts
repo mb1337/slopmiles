@@ -5,6 +5,7 @@ import path from 'node:path';
 import { describe, it } from 'node:test';
 import type { AthleteProfile, PlannedWorkout, WeeklyReportRecord } from '../shared/types.js';
 import {
+  createChatWorkspace,
   createWeeklyReviewWorkspace,
   parseWorkoutMarkdown,
   serializeWorkoutMarkdown,
@@ -219,5 +220,76 @@ describe('weekly review workspace single-markdown output', () => {
       details: '40 min easy run.',
       strengthAddon: '',
     });
+  });
+
+  it('clears optional schedule fields when omitted in Coach Chat plan edits', () => {
+    const baseReport: WeeklyReportRecord = {
+      id: 'rep-chat-optional',
+      createdAt: '2026-12-06T01:00:00Z',
+      weekStartDate: '2026-11-30',
+      weekEndDate: '2026-12-06',
+      planStartDate: '2026-12-07',
+      planEndDate: '2026-12-13',
+      dataSource: 'strava_api',
+      generatorMode: 'antigravity_cli',
+      modelUsed: 'gemini-4-neon-high',
+      triggerType: 'scheduled',
+      runsCount: 4,
+      totalDistanceKm: 35,
+      totalMovingSeconds: 12000,
+      totalElevationMeters: 200,
+      avgHeartrate: 145,
+      runsSnapshot: [],
+      analysis: {
+        reviewMarkdown: '# Base Week',
+        nextWeekTargetMinutes: 315,
+        nextWeekTargetDistanceKm: 56,
+        plan: makePlan(),
+      },
+    };
+
+    const ws = createChatWorkspace({
+      todayIso: '2026-12-08',
+      athlete: makeAthlete(),
+      activeReport: baseReport,
+      allReports: [baseReport],
+      liveRuns: [],
+      races: [],
+      memories: [],
+    });
+
+    try {
+      const schedPath = path.join(ws.dir, 'plan', 'schedule.json');
+      const schedule = JSON.parse(fs.readFileSync(schedPath, 'utf8')) as Array<
+        Record<string, unknown>
+      >;
+      const tuesdayIdx = schedule.findIndex((entry) => entry.date === '2026-12-08');
+      assert.ok(tuesdayIdx >= 0);
+
+      // Replace Tuesday with a rest day and omit optional pace/HR/rationale fields
+      schedule[tuesdayIdx] = {
+        date: '2026-12-08',
+        dayOfWeek: 'Tuesday',
+        readOnly: false,
+        status: 'editable',
+        title: 'Rest Day',
+        workoutType: 'rest',
+        targetDurationMinutes: 0,
+        targetDistanceKm: 0,
+        workoutFile: 'workouts/2026-12-08.md',
+      };
+      fs.writeFileSync(schedPath, JSON.stringify(schedule, null, 2), 'utf8');
+      fs.writeFileSync(path.join(ws.dir, 'plan', 'workouts', '2026-12-08.md'), '', 'utf8');
+
+      const changes = ws.readChanges();
+      assert.equal(changes.workouts.length, 1);
+      assert.equal(changes.workouts[0].patch.workoutType, 'rest');
+      assert.equal(changes.workouts[0].patch.targetPaceDescription, '');
+      assert.equal(changes.workouts[0].patch.targetHrZone, '');
+      assert.equal(changes.workouts[0].patch.rationale, '');
+      assert.equal(changes.workouts[0].patch.details, '');
+    } finally {
+      ws.cleanup();
+    }
   });
 });

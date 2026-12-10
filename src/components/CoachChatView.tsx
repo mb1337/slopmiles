@@ -361,7 +361,9 @@ export function CoachChatView({
 
   const adjustableWorkouts = useMemo(() => {
     if (!report) return [];
-    return report.analysis.plan.filter((w) => !isWorkoutCompleted(w) && w.date >= todayIso);
+    return report.analysis.plan
+      .map((w) => withRestDayCompletion(w, todayIso))
+      .filter((w) => !isWorkoutCompleted(w) && w.date >= todayIso);
   }, [report, todayIso]);
 
   const visibleMemories = useMemo(() => {
@@ -1493,8 +1495,10 @@ export function CoachChatView({
                               {style.label}
                               {workout.targetDistanceKm > 0
                                 ? ` · ~${formatDistance(workout.targetDistanceKm, units)}`
-                                : ''}{' '}
-                              · {workout.targetPaceDescription}
+                                : ''}
+                              {workout.targetPaceDescription?.trim()
+                                ? ` · ${workout.targetPaceDescription.trim()}`
+                                : ''}
                             </div>
                             {workout.matchedRun && (
                               <div className="text-[10px] font-semibold text-emerald-700 dark:text-emerald-400">
@@ -1979,12 +1983,15 @@ export function CoachChatView({
 
                                           {expanded && (
                                             <div className="mt-2 space-y-1.5 border-l-2 border-black/[0.1] pl-3 text-[11px] text-stone-700 dark:border-white/[0.12] dark:text-stone-300">
-                                              {u.patch.targetPaceDescription && (
+                                              {(u.patch.targetPaceDescription?.trim() ||
+                                                u.patch.targetHrZone?.trim()) && (
                                                 <div className="font-mono-num text-stone-600 dark:text-stone-400">
-                                                  {u.patch.targetPaceDescription}
-                                                  {u.patch.targetHrZone
-                                                    ? ` · ${u.patch.targetHrZone}`
-                                                    : ''}
+                                                  {[
+                                                    u.patch.targetPaceDescription?.trim(),
+                                                    u.patch.targetHrZone?.trim(),
+                                                  ]
+                                                    .filter(Boolean)
+                                                    .join(' · ')}
                                                 </div>
                                               )}
                                               {u.patch.details && (

@@ -147,7 +147,6 @@ export interface PlannedWorkout {
   completed?: boolean;
   completionSource?: WorkoutCompletionSource;
   matchedRun?: MatchedSyncedRun;
-  dismissedMatchedRunIds?: string[];
   strengthCompleted?: boolean;
   athleteNotes?: string;
 }
