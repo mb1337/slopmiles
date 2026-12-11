@@ -432,9 +432,8 @@ export function SettingsView({
     }
   };
 
-  const handleUpdateDefaultWorkoutTimes = (patch: Partial<DefaultWorkoutTimes>) => {
-    void persistInstant({ defaultWorkoutTimes: patch }, 'Times saved');
-  };
+  const handleUpdateDefaultWorkoutTimes = (patch: Partial<DefaultWorkoutTimes>) =>
+    persistInstant({ defaultWorkoutTimes: patch }, 'Times saved');
 
   const handleSelectAiProvider = (next: AiProviderMode) => {
     setAiProvider(next);

@@ -566,7 +566,7 @@ export function NotificationsView({
                 <div className="rounded-xl border border-black/[0.07] bg-slop-panel/60 p-4 dark:border-white/[0.08]">
                   <DefaultWorkoutTimesEditor
                     value={settings.defaultWorkoutTimes}
-                    onChange={(patch) => void saveDefaultTimesPatch(patch)}
+                    onChange={saveDefaultTimesPatch}
                     heading="Default Times by Weekday"
                     description="Workouts inherit these scheduled times by weekday. You can override any individual workout's time on the Training tab."
                     compact
