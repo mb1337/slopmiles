@@ -36,3 +36,29 @@ services:
       options:
         max-size: "10m"
         max-file: "3"
+
+  # Public Strava webhook relay (opt-in: set COMPOSE_PROFILES=relay in .env).
+  # The only service meant to be reachable from the internet. It answers Strava's
+  # subscription check and forwards events to SlopMiles over the internal network.
+  strava-relay:
+    profiles: ["relay"]
+    build:
+      context: ./relay
+    container_name: slopmiles-strava-relay
+    init: true
+    restart: unless-stopped
+    depends_on:
+      - slopmiles
+    ports:
+      # Point your router port-forward or TLS reverse proxy at this port.
+      - "${RELAY_HOST_PORT:-8787}:8787"
+    environment:
+      # Only the shared secret is passed in; the relay never sees Strava or AI credentials.
+      STRAVA_RELAY_SECRET: ${STRAVA_RELAY_SECRET:-}
+      FORWARD_URL: http://slopmiles:3001/api/strava/webhook/events
+      WEBHOOK_PATH: ${RELAY_WEBHOOK_PATH:-/strava/webhook}
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"

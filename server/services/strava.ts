@@ -345,3 +345,99 @@ export async function testStravaConnection(): Promise<{
     latestRun: latest,
   };
 }
+
+// ---------------------------------------------------------------------------
+// Push subscriptions (webhooks). One subscription per Strava API application.
+// ---------------------------------------------------------------------------
+
+export interface StravaPushSubscription {
+  id: number;
+  callbackUrl: string;
+}
+
+function requireStravaClient(): { clientId: string; clientSecret: string } {
+  const { clientId, clientSecret } = getEffectiveStravaClient();
+  if (!clientId || !clientSecret) {
+    throw new Error(
+      'Strava Client ID and Client Secret are required to manage the webhook subscription.'
+    );
+  }
+  return { clientId, clientSecret };
+}
+
+async function readStravaError(res: Response): Promise<string> {
+  const text = await res.text().catch(() => '');
+  try {
+    const parsed = JSON.parse(text) as {
+      message?: string;
+      errors?: Array<{ resource?: string; field?: string; code?: string }>;
+    };
+    const details = (parsed.errors ?? [])
+      .map((e) => [e.resource, e.field, e.code].filter(Boolean).join(' '))
+      .filter(Boolean)
+      .join('; ');
+    return [parsed.message, details].filter(Boolean).join(': ') || `HTTP ${res.status}`;
+  } catch {
+    return text.trim().slice(0, 300) || `HTTP ${res.status}`;
+  }
+}
+
+export async function listStravaPushSubscriptions(): Promise<StravaPushSubscription[]> {
+  const { clientId, clientSecret } = requireStravaClient();
+  const url = new URL(`${STRAVA_API_BASE}/push_subscriptions`);
+  url.searchParams.set('client_id', clientId);
+  url.searchParams.set('client_secret', clientSecret);
+  const res = await fetch(url.toString(), { signal: AbortSignal.timeout(15_000) });
+  if (!res.ok) {
+    throw new Error(`Strava subscription lookup failed (${res.status}): ${await readStravaError(res)}`);
+  }
+  const data = (await res.json()) as Array<{ id?: number; callback_url?: string }>;
+  return (Array.isArray(data) ? data : [])
+    .filter((s) => typeof s.id === 'number')
+    .map((s) => ({ id: s.id as number, callbackUrl: s.callback_url ?? '' }));
+}
+
+/**
+ * Creates the push subscription. Strava validates the callback synchronously by sending a
+ * GET with hub.challenge to callbackUrl (answered by the relay), so the relay must be up.
+ */
+export async function createStravaPushSubscription(
+  callbackUrl: string,
+  verifyToken: string
+): Promise<StravaPushSubscription> {
+  const { clientId, clientSecret } = requireStravaClient();
+  const body = new URLSearchParams({
+    client_id: clientId,
+    client_secret: clientSecret,
+    callback_url: callbackUrl,
+    verify_token: verifyToken,
+  });
+  const res = await fetch(`${STRAVA_API_BASE}/push_subscriptions`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: body.toString(),
+    signal: AbortSignal.timeout(30_000),
+  });
+  if (!res.ok) {
+    throw new Error(`Strava rejected the webhook subscription (${res.status}): ${await readStravaError(res)}`);
+  }
+  const data = (await res.json()) as { id?: number };
+  if (typeof data.id !== 'number') {
+    throw new Error('Strava did not return a subscription id.');
+  }
+  return { id: data.id, callbackUrl };
+}
+
+export async function deleteStravaPushSubscription(id: number): Promise<void> {
+  const { clientId, clientSecret } = requireStravaClient();
+  const url = new URL(`${STRAVA_API_BASE}/push_subscriptions/${encodeURIComponent(String(id))}`);
+  url.searchParams.set('client_id', clientId);
+  url.searchParams.set('client_secret', clientSecret);
+  const res = await fetch(url.toString(), {
+    method: 'DELETE',
+    signal: AbortSignal.timeout(15_000),
+  });
+  if (!res.ok && res.status !== 404) {
+    throw new Error(`Strava subscription delete failed (${res.status}): ${await readStravaError(res)}`);
+  }
+}

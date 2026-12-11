@@ -33,6 +33,7 @@ import type {
   RunNote,
   ScheduleConfig,
   SchedulerLogEntry,
+  StravaWebhookState,
   StravaRun,
   ThemeColorId,
   ThemeMode,
@@ -506,6 +507,24 @@ export function saveStravaTokens(tokens: StravaTokenRecord | null): void {
     return;
   }
   setKv('strava_tokens', tokens);
+}
+
+export function getStravaWebhookState(): StravaWebhookState {
+  return getKv<StravaWebhookState>('strava_webhook') ?? {};
+}
+
+/** Merges a patch into the stored webhook state; `null` clears it entirely. */
+export function saveStravaWebhookState(patch: Partial<StravaWebhookState> | null): StravaWebhookState {
+  if (patch === null) {
+    db.prepare('DELETE FROM kv_store WHERE key = ?').run('strava_webhook');
+    return {};
+  }
+  const next: StravaWebhookState = { ...getStravaWebhookState(), ...patch };
+  for (const key of Object.keys(next) as (keyof StravaWebhookState)[]) {
+    if (next[key] === undefined) delete next[key];
+  }
+  setKv('strava_webhook', next);
+  return next;
 }
 
 export function getAthleteProfile(): AthleteProfile {

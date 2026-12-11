@@ -153,6 +153,65 @@ In [strava.com/settings/api](https://www.strava.com/settings/api), set **Authori
 
 ---
 
+## 8. Strava Instant Sync (Optional Webhook Relay)
+
+By default SlopMiles checks Strava every 15 minutes while you use it. With instant sync, Strava notifies SlopMiles seconds after you save, edit, or delete an activity, so new runs are matched to your plan right away.
+
+Strava has to reach a URL from the public internet, but SlopMiles itself stays LAN-only. A tiny separate container, `strava-relay`, is the only thing exposed: it answers Strava's subscription check, acknowledges events, and forwards them to SlopMiles over Docker's internal network with a shared secret. Events carry no run data; SlopMiles re-syncs from the Strava API, ignores events for other athletes or subscriptions, and keeps the 15-minute check as a fallback.
+
+### 8.1 Configure and start the relay
+
+```bash
+cd ~/slopmiles
+echo "STRAVA_RELAY_SECRET=$(openssl rand -hex 32)" >> .env
+echo "COMPOSE_PROFILES=relay" >> .env
+docker compose up -d --build
+docker compose logs strava-relay
+```
+
+You should see `[relay] Listening on http://0.0.0.0:8787/strava/webhook → http://slopmiles:3001/api/strava/webhook/events`.
+
+### 8.2 Expose only the relay
+
+Point a subdomain on your dynamic DNS (e.g. `strava.example.com`) at your home IP, then use **one** of these:
+
+- **TLS reverse proxy (recommended).** If you already run Caddy, nginx, or Traefik on ports 80/443, route only the webhook path to the relay. Caddy example:
+
+  ```caddyfile
+  strava.example.com {
+      handle /strava/webhook {
+          reverse_proxy 127.0.0.1:8787
+      }
+      respond 404
+  }
+  ```
+
+  Relay URL: `https://strava.example.com/strava/webhook`
+
+- **Plain port forward.** Forward an external port on your router (e.g. `8787`) to `RELAY_HOST_PORT` on the server. Relay URL: `http://strava.example.com:8787/strava/webhook`. Strava's docs don't say whether plain HTTP or non-standard ports are accepted; if Strava rejects the URL, use the reverse proxy option.
+
+If you use UFW, allow the relay port only from your reverse proxy (or from anywhere for a direct port forward):
+
+```bash
+sudo ufw allow 8787/tcp
+```
+
+Never port-forward `3001` (SlopMiles itself).
+
+### 8.3 Turn it on
+
+Open **Settings → Strava & AI → Instant sync**, enter the relay URL, and click **Turn on instant sync**. SlopMiles asks Strava to subscribe; Strava immediately checks the relay URL, so the relay must be reachable at that moment. (Set `STRAVA_WEBHOOK_CALLBACK_URL` in `.env` to prefill the field.)
+
+A Strava API app can have only one subscription. If another URL is already subscribed, SlopMiles offers to replace it.
+
+To check it works, save or rename an activity on Strava and watch:
+
+```bash
+docker compose logs -f strava-relay slopmiles
+```
+
+---
+
 ## Day-to-Day Operations
 
 ```bash

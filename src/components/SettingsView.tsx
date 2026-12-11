@@ -47,6 +47,7 @@ import {
 } from '../lib/themes';
 import { DefaultWorkoutTimesEditor } from './DefaultWorkoutTimesEditor';
 import { VdotSettingsCard } from './VdotSettingsCard';
+import { StravaWebhookCard } from './StravaWebhookCard';
 import { MascotImage } from './MascotImage';
 import { NotificationsView } from './NotificationsView';
 import { ScheduleView } from './ScheduleView';
@@ -1714,6 +1715,11 @@ export function SettingsView({
                     )}
                   </div>
                 )}
+
+                <StravaWebhookCard
+                  stravaConnected={settings.stravaConnected}
+                  onMessage={showToast}
+                />
               </div>
             )}
           </section>

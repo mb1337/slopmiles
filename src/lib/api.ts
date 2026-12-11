@@ -25,6 +25,7 @@ import type {
   ScheduleConfig,
   SchedulerStatus,
   StravaRun,
+  StravaWebhookStatus,
   ThemeColorId,
   ThemeMode,
   VdotHistoryEntry,
@@ -175,6 +176,19 @@ export const api = {
 
   disconnectStrava: () =>
     apiRequest<{ settings: AppSettings }>('/api/strava/disconnect', { method: 'POST' }),
+
+  getStravaWebhook: () => apiRequest<{ webhook: StravaWebhookStatus }>('/api/strava/webhook'),
+
+  enableStravaWebhook: (callbackUrl: string, replace = false) =>
+    apiRequest<{ ok: boolean; webhook: StravaWebhookStatus }>('/api/strava/webhook', {
+      method: 'POST',
+      body: JSON.stringify({ callbackUrl, replace }),
+    }),
+
+  disableStravaWebhook: () =>
+    apiRequest<{ ok: boolean; webhook: StravaWebhookStatus }>('/api/strava/webhook', {
+      method: 'DELETE',
+    }),
 
   getLiveRuns: (force = false) =>
     apiRequest<

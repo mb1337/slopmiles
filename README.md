@@ -6,6 +6,7 @@ A personal full-stack web app that automatically reviews your weekly Strava runs
 
 - **Strava Live Integration (REST API v3)**:
   - OAuth 2.0 (`read,activity:read_all`) with automatic 6-hour token refresh, per-run splits & notes, 15-minute dashboard auto-sync cache, and an on-demand **Sync Strava** button.
+  - Optional **instant sync**: a tiny public webhook relay (`relay/`) receives Strava push events and forwards them to your LAN-only server, so new runs appear within a minute — see [DEPLOY.md](./DEPLOY.md#8-strava-instant-sync-optional-webhook-relay).
   - Built-in demo runs mode for local testing without hitting Strava.
 - **AI Weekly Coach (via `agy` or `codex` CLI)**:
   - Supports both the local **Antigravity CLI (`agy`)** and **OpenAI Codex CLI (`codex`)** — switch providers anytime in **Settings → Strava & AI** with no API key required when signed in via your account.

@@ -158,6 +158,16 @@ import {
   getOrCreateVapidKeys,
   validatePushSubscriptionInput,
 } from './services/webPush.js';
+import {
+  disableStravaWebhook,
+  enableStravaWebhook,
+  getStravaRelaySecret,
+  getStravaWebhookStatus,
+  handleStravaWebhookEvent,
+  parseStravaWebhookEvent,
+  StravaWebhookConflictError,
+  stopStravaWebhookSync,
+} from './services/stravaWebhook.js';
 
 const PORT = Number(process.env.PORT || 3001);
 const HOST = process.env.HOST || '0.0.0.0';
@@ -373,6 +383,30 @@ app.post('/api/cron/weekly-review', async (req, res) => {
   } catch (err) {
     res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
   }
+});
+
+// Strava webhook events forwarded by the public relay (relay/strava-relay.mjs).
+// Authenticated with STRAVA_RELAY_SECRET; hidden entirely when no secret is configured.
+app.post('/api/strava/webhook/events', (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const secret = getStravaRelaySecret();
+  if (!secret) {
+    res.status(404).json({ error: 'Not found' });
+    return;
+  }
+  const authHeader = req.headers.authorization || '';
+  const bearerToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+  if (!bearerToken || !safeSecretEqual(bearerToken, secret)) {
+    res.status(401).json({ error: 'Unauthorized relay token' });
+    return;
+  }
+  const event = parseStravaWebhookEvent(req.body);
+  if (!event) {
+    res.status(400).json({ error: 'Invalid Strava webhook event' });
+    return;
+  }
+  const outcome = handleStravaWebhookEvent(event);
+  res.status(202).json({ ok: true, ...outcome });
 });
 
 // Protect all remaining /api/* routes behind session cookie auth
@@ -593,6 +627,38 @@ app.post('/api/strava/disconnect', (_req, res) => {
     saveDataSource('demo');
   }
   res.json({ settings: getAppSettings() });
+});
+
+// Strava webhook (push subscription via the public relay)
+app.get('/api/strava/webhook', async (_req, res) => {
+  res.json({ webhook: await getStravaWebhookStatus() });
+});
+
+app.post('/api/strava/webhook', async (req, res) => {
+  try {
+    const webhook = await enableStravaWebhook(req.body?.callbackUrl, {
+      replace: req.body?.replace === true,
+    });
+    res.json({ ok: true, webhook });
+  } catch (err) {
+    if (err instanceof StravaWebhookConflictError) {
+      res.status(409).json({
+        error: err.message,
+        code: 'SUBSCRIPTION_EXISTS',
+        existingCallbackUrl: err.existingCallbackUrl,
+      });
+      return;
+    }
+    res.status(400).json({ error: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+app.delete('/api/strava/webhook', async (_req, res) => {
+  try {
+    res.json({ ok: true, webhook: await disableStravaWebhook() });
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : String(err) });
+  }
 });
 
 // List available Antigravity CLI models from Google AI Pro account
@@ -1537,6 +1603,7 @@ function gracefulShutdown(signal: string) {
   shuttingDown = true;
   console.log(`[api] Received ${signal}, shutting down cleanly...`);
   stopWeeklyScheduler();
+  stopStravaWebhookSync();
   server.close(() => {
     closeDb();
     console.log('[api] Clean shutdown complete.');

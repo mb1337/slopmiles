@@ -391,6 +391,32 @@ export interface AppSettings {
   currentVdot?: VdotRecord | null;
 }
 
+/** Persisted state of the Strava push subscription (webhook via the public relay). */
+export interface StravaWebhookState {
+  callbackUrl?: string;
+  subscriptionId?: number;
+  subscribedAt?: string; // ISO timestamp
+  lastEventAt?: string; // ISO timestamp the relay delivered the latest accepted event
+  lastEventSummary?: string; // e.g. "activity create 1360128428"
+  lastSyncAt?: string; // ISO timestamp of the latest webhook-triggered sync
+  lastSyncError?: string | null;
+}
+
+export interface StravaWebhookStatus extends StravaWebhookState {
+  /** STRAVA_RELAY_SECRET is set on the SlopMiles server. */
+  relaySecretConfigured: boolean;
+  /** Strava Client ID + Secret are available (needed to manage the subscription). */
+  stravaClientConfigured: boolean;
+  /** Callback URL suggested from STRAVA_WEBHOOK_CALLBACK_URL when none is saved yet. */
+  defaultCallbackUrl?: string | null;
+  /** The subscription Strava currently reports for this API app, if any. */
+  remoteSubscription?: { id: number; callbackUrl: string } | null;
+  /** Error from asking Strava about the subscription. */
+  remoteError?: string | null;
+  /** True when SlopMiles and Strava agree a subscription is pointing at the saved callback. */
+  active: boolean;
+}
+
 export interface SchedulerLogEntry {
   id: string;
   timestamp: string;
