@@ -79,6 +79,14 @@
     scroll-padding-block-end: 0.75rem;
   }
 
+  /* Full-screen layouts (Coach) pin <main> and the tab bar with position: fixed, leaving the
+     sticky header as the only in-flow content. Without this, iOS rubber-bands the document on
+     pull-down and drags just the header away from the rest of the UI. */
+  html:has(#main-content[data-fullscreen]),
+  html:has(#main-content[data-fullscreen]) body {
+    overscroll-behavior: none;
+  }
+
   @media (min-width: 1024px) {
     html {
       scroll-padding-block-start: 1rem;

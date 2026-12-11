@@ -1742,6 +1742,7 @@ export default function App() {
           id="main-content"
           tabIndex={-1}
           style={coachMobileMainStyle}
+          data-fullscreen={isCoachFullScreen ? '' : undefined}
           className={
             isCoachFullScreen
               ? `fixed inset-x-0 top-[calc(54px+env(safe-area-inset-top))] ${

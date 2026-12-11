@@ -939,7 +939,7 @@ export function CoachChatView({
           </div>
 
           {sessionsExpanded && (
-            <div className="min-h-0 flex-1 overflow-y-auto px-3 pb-3">
+            <div className="min-h-0 flex-1 overflow-y-auto overscroll-y-contain px-3 pb-3">
               {archivedSessions.length > 0 && (
                 <div className="mb-2 flex items-center gap-1.5 px-1">
                   <button
@@ -1161,7 +1161,7 @@ export function CoachChatView({
               </form>
 
               {/* Filter Pills + Hairline-Divided Field Notes List */}
-              <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3">
+              <div className="min-h-0 flex-1 overflow-y-auto overscroll-y-contain px-4 py-3">
                 {memories.length > 0 && (
                   <div className="mb-2.5 flex items-center gap-1 overflow-x-auto pb-0.5">
                     <button
@@ -1355,7 +1355,7 @@ export function CoachChatView({
           </button>
 
           {weekExpanded && (
-            <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-3">
+            <div className="min-h-0 flex-1 overflow-y-auto overscroll-y-contain px-4 pb-3">
               {!report ? (
                 <button
                   type="button"
@@ -1814,7 +1814,7 @@ export function CoachChatView({
         {/* Message Thread */}
         <div
           ref={threadContainerRef}
-          className="min-h-0 flex-1 overflow-y-auto bg-slop-ground px-4 py-6 sm:px-6"
+          className="min-h-0 flex-1 overflow-y-auto overscroll-y-contain bg-slop-ground px-4 py-6 sm:px-6"
         >
           <div className="mx-auto max-w-3xl space-y-6">
             {loading || loadingSession ? (
