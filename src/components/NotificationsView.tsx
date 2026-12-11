@@ -14,7 +14,6 @@ import {
 } from 'lucide-react';
 import type {
   AppSettings,
-  DefaultWorkoutTimes,
   PushNotificationConfig,
   PushSubscriptionSummary,
   WeeklyReportRecord,
@@ -29,12 +28,13 @@ import {
   unsubscribeCurrentDeviceFromPush,
   type PushEnvironmentStatus,
 } from '../lib/pwa';
-import { DefaultWorkoutTimesEditor } from './DefaultWorkoutTimesEditor';
+import { summarizeDefaultWorkoutTimes } from './DefaultWorkoutTimesEditor';
 
 interface NotificationsViewProps {
   settings: AppSettings;
   onUpdated: (next: AppSettings, updatedReports?: WeeklyReportRecord[]) => void;
   onOpenScheduleTab: () => void;
+  onOpenProfileTab: () => void;
 }
 
 const SUPPORTS_NATIVE_SWITCH =
@@ -64,6 +64,7 @@ export function NotificationsView({
   settings,
   onUpdated,
   onOpenScheduleTab,
+  onOpenProfileTab,
 }: NotificationsViewProps) {
   const workoutsSwitchId = useId();
   const workoutLeadTimeId = useId();
@@ -253,21 +254,6 @@ export function NotificationsView({
       window.setTimeout(() => setSavedNotice(false), 2000);
     } catch (err) {
       setConfig(previous);
-      if (err instanceof AuthRequiredError) return;
-      showFeedback('err', err instanceof Error ? err.message : String(err));
-    } finally {
-      setSavingConfig(false);
-    }
-  };
-
-  const saveDefaultTimesPatch = async (patch: Partial<DefaultWorkoutTimes>) => {
-    setSavingConfig(true);
-    try {
-      const res = await api.updateSettings({ defaultWorkoutTimes: patch });
-      onUpdated(res.settings, res.updatedReports);
-      setSavedNotice(true);
-      window.setTimeout(() => setSavedNotice(false), 2000);
-    } catch (err) {
       if (err instanceof AuthRequiredError) return;
       showFeedback('err', err instanceof Error ? err.message : String(err));
     } finally {
@@ -563,15 +549,24 @@ export function NotificationsView({
                   </p>
                 </div>
 
-                <div className="rounded-xl border border-black/[0.07] bg-slop-panel/60 p-4 dark:border-white/[0.08]">
-                  <DefaultWorkoutTimesEditor
-                    value={settings.defaultWorkoutTimes}
-                    onChange={saveDefaultTimesPatch}
-                    heading="Default Times by Weekday"
-                    description="Workouts inherit these scheduled times by weekday. You can override any individual workout's time on the Training tab."
-                    compact
-                  />
-                </div>
+                {/* Workout times are edited once, in Profile; show where reminders come from. */}
+                <p className="text-xs text-stone-500 dark:text-stone-400">
+                  Workout times:{' '}
+                  <strong className="font-semibold text-slop-ink">
+                    {summarizeDefaultWorkoutTimes(settings.defaultWorkoutTimes)}
+                  </strong>{' '}
+                  ·{' '}
+                  <button
+                    type="button"
+                    onClick={onOpenProfileTab}
+                    className="font-bold text-slop-accent hover:underline"
+                  >
+                    Change
+                  </button>
+                  <span className="mt-0.5 block">
+                    Individual workouts can be moved on the Training tab.
+                  </span>
+                </p>
               </div>
             )}
           </div>

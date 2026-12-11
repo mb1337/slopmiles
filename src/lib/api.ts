@@ -430,6 +430,8 @@ export const api = {
       sessions: CoachChatSession[];
       userMessage: CoachChatMessage;
       assistantMessage: CoachChatMessage;
+      /** Earlier proposals this reply replaced (now status 'superseded'). */
+      supersededMessages?: CoachChatMessage[];
       updatedReport: WeeklyReportRecord | null;
       memories: CoachMemory[];
       races: RaceEvent[];

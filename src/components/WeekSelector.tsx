@@ -138,14 +138,14 @@ export function WeekSelector({
   return (
     <div className="relative flex w-full items-center gap-2 xl:w-auto">
       {/* Unified Segmented Date Control */}
-      <div className="inline-flex min-h-10 min-w-0 flex-1 items-stretch overflow-hidden rounded-xl border border-black/[0.1] bg-slop-ground dark:border-white/[0.12] xl:flex-initial">
+      <div className="inline-flex min-h-10 min-w-0 flex-1 items-stretch pointer-coarse:min-h-[46px] overflow-hidden rounded-xl border border-black/[0.1] bg-slop-ground dark:border-white/[0.12] xl:flex-initial">
         <button
           type="button"
           onClick={() => onStepWeek('older')}
           disabled={!hasOlderWeek}
           aria-label="Previous week"
           title="Previous week"
-          className="flex min-w-9 shrink-0 items-center justify-center border-r border-black/[0.08] text-stone-700 transition hover:bg-slop-panel hover:text-slop-ink active:bg-slop-canvas disabled:opacity-35 disabled:hover:bg-transparent dark:border-white/[0.1] dark:text-stone-300"
+          className="flex min-w-9 shrink-0 items-center justify-center pointer-coarse:min-w-11 border-r border-black/[0.08] text-stone-700 transition hover:bg-slop-panel hover:text-slop-ink active:bg-slop-canvas disabled:opacity-35 disabled:hover:bg-transparent dark:border-white/[0.1] dark:text-stone-300"
         >
           <ChevronLeft aria-hidden="true" className="h-4 w-4" />
         </button>
@@ -189,7 +189,7 @@ export function WeekSelector({
           disabled={!hasNewerWeek}
           aria-label="Next week"
           title="Next week"
-          className="flex min-w-9 shrink-0 items-center justify-center border-l border-black/[0.08] text-stone-700 transition hover:bg-slop-panel hover:text-slop-ink active:bg-slop-canvas disabled:opacity-35 disabled:hover:bg-transparent dark:border-white/[0.1] dark:text-stone-300"
+          className="flex min-w-9 shrink-0 items-center justify-center pointer-coarse:min-w-11 border-l border-black/[0.08] text-stone-700 transition hover:bg-slop-panel hover:text-slop-ink active:bg-slop-canvas disabled:opacity-35 disabled:hover:bg-transparent dark:border-white/[0.1] dark:text-stone-300"
         >
           <ChevronRight aria-hidden="true" className="h-4 w-4" />
         </button>
@@ -204,7 +204,7 @@ export function WeekSelector({
           closePopover(false);
           onSelectWeek(defaultWeekId);
         }}
-        className="slop-btn inline-flex min-h-10 shrink-0 items-center justify-center rounded-xl border border-black/[0.1] bg-slop-ground px-3.5 py-2 text-xs font-bold text-slop-ink transition hover:border-slop-accent/40 hover:bg-slop-soft-tint hover:text-slop-accent disabled:cursor-default disabled:border-black/[0.07] disabled:bg-transparent disabled:text-stone-500 disabled:opacity-55 disabled:hover:bg-transparent disabled:hover:text-stone-500 dark:border-white/[0.12] dark:disabled:border-white/[0.08] dark:disabled:text-stone-500 dark:disabled:hover:text-stone-500"
+        className="slop-btn inline-flex min-h-10 shrink-0 items-center pointer-coarse:min-h-11 justify-center rounded-xl border border-black/[0.1] bg-slop-ground px-3.5 py-2 text-xs font-bold text-slop-ink transition hover:border-slop-accent/40 hover:bg-slop-soft-tint hover:text-slop-accent disabled:cursor-default disabled:border-black/[0.07] disabled:bg-transparent disabled:text-stone-500 disabled:opacity-55 disabled:hover:bg-transparent disabled:hover:text-stone-500 dark:border-white/[0.12] dark:disabled:border-white/[0.08] dark:disabled:text-stone-500 dark:disabled:hover:text-stone-500"
       >
         Current
       </button>

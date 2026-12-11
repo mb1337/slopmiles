@@ -374,4 +374,51 @@ describe('trainingWeeks utilities', () => {
     const nov30Week = weeks.find((w) => w.startDate === '2026-11-30')!;
     assert.equal(nov30Week.runs.length, 0);
   });
+
+  it('measures a mid-week first plan against minutes logged inside the plan only', () => {
+    // Plan covers Thu Dec 10 → Sun Dec 13; Mon/Tue runs happened before it existed.
+    const partialPlan = makePlanForWeek('2026-12-07').slice(3);
+    const report = makeReport({
+      id: 'rep-mid-week',
+      planStartDate: '2026-12-10',
+      planEndDate: '2026-12-13',
+      analysis: {
+        reviewMarkdown: '',
+        nextWeekTargetMinutes: 135,
+        nextWeekTargetDistanceKm: 24,
+        plan: partialPlan,
+      },
+    });
+    const runs = [
+      makeRun({ id: 'pre-mon', startDate: '2026-12-07T18:00:00Z', movingTimeSeconds: 3000 }),
+      makeRun({ id: 'pre-tue', startDate: '2026-12-08T18:00:00Z', movingTimeSeconds: 3000 }),
+      makeRun({ id: 'in-fri', startDate: '2026-12-11T18:00:00Z', movingTimeSeconds: 2700 }),
+    ];
+    const weeks = buildTrainingWeeks({
+      reports: [report],
+      runs,
+      todayIso: '2026-12-11',
+      reviewDayOfWeek: 0,
+      timezone: 'America/Chicago',
+      dataSource: 'strava_api',
+    });
+    const week = weeks.find((w) => w.startDate === '2026-12-07')!;
+    assert.equal(week.stats.totalMovingSeconds, 8700);
+    assert.equal(week.stats.planWindowMovingSeconds, 2700);
+    assert.ok(week.stats.targetMinutes > 0);
+  });
+
+  it('uses all logged minutes for a week with no plan', () => {
+    const weeks = buildTrainingWeeks({
+      reports: [],
+      runs: [makeRun({ id: 'solo', startDate: '2026-12-08T18:00:00Z', movingTimeSeconds: 1800 })],
+      todayIso: '2026-12-11',
+      reviewDayOfWeek: 0,
+      timezone: 'America/Chicago',
+      dataSource: 'strava_api',
+    });
+    const week = weeks.find((w) => w.startDate === '2026-12-07')!;
+    assert.equal(week.stats.targetMinutes, 0);
+    assert.equal(week.stats.planWindowMovingSeconds, 1800);
+  });
 });

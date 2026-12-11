@@ -1,6 +1,5 @@
-import { useEffect, useId, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
-  CalendarClock,
   Check,
   CheckCircle2,
   Play,
@@ -14,7 +13,7 @@ import type {
   SchedulerStatus,
 } from '../../shared/types';
 import { api } from '../lib/api';
-import { DAYS_OF_WEEK, formatDateTime } from '../lib/format';
+import { DAYS_OF_WEEK, formatDateTime, listTimeZones } from '../lib/format';
 import {
   DEFAULT_AGY_MODELS,
   DEFAULT_CODEX_MODELS,
@@ -47,8 +46,7 @@ export function ScheduleView({
   const effortId = useId();
   const dayId = useId();
   const dayHintId = useId();
-  const hourId = useId();
-  const minuteId = useId();
+  const timeId = useId();
   const lookbackId = useId();
   const assessmentWindowId = useId();
   const assessmentWindowHintId = useId();
@@ -64,16 +62,64 @@ export function ScheduleView({
   const [modelSavedNotice, setModelSavedNotice] = useState(false);
   const [effortSavedNotice, setEffortSavedNotice] = useState(false);
   const [modelError, setModelError] = useState<string | null>(null);
-  const [saving, setSaving] = useState(false);
-  const [savedNotice, setSavedNotice] = useState(false);
+  const [scheduleSaveStatus, setScheduleSaveStatus] = useState<
+    'idle' | 'saving' | 'saved' | 'error'
+  >('idle');
   const [scheduleError, setScheduleError] = useState<string | null>(null);
+  const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const savedBadgeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const hasPendingEditRef = useRef(false);
+  const formRef = useRef(form);
+  formRef.current = form;
+  const timeZones = useMemo(() => listTimeZones(form.timezone), [form.timezone]);
 
   useEffect(() => {
+    // Don't clobber an edit that is still waiting to be saved.
+    if (hasPendingEditRef.current) return;
     setForm({
       ...settings.schedule,
       assessmentLookbackDays: settings.schedule.assessmentLookbackDays ?? 84,
     });
   }, [settings.schedule]);
+
+  useEffect(
+    () => () => {
+      if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+      if (savedBadgeTimerRef.current) clearTimeout(savedBadgeTimerRef.current);
+    },
+    []
+  );
+
+  // The schedule saves itself like the rest of Settings: each change is applied after a
+  // short pause, so a burst of edits becomes one request.
+  const updateSchedule = useCallback(
+    (patch: Partial<ScheduleConfig>) => {
+      const next = { ...formRef.current, ...patch };
+      formRef.current = next;
+      setForm(next);
+      hasPendingEditRef.current = true;
+      if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = setTimeout(() => {
+        saveTimerRef.current = null;
+        setScheduleSaveStatus('saving');
+        setScheduleError(null);
+        onSaveSchedule(formRef.current)
+          .then(() => {
+            setScheduleSaveStatus('saved');
+            if (savedBadgeTimerRef.current) clearTimeout(savedBadgeTimerRef.current);
+            savedBadgeTimerRef.current = setTimeout(() => setScheduleSaveStatus('idle'), 2000);
+          })
+          .catch((err: unknown) => {
+            setScheduleSaveStatus('error');
+            setScheduleError(err instanceof Error ? err.message : String(err));
+          })
+          .finally(() => {
+            if (!saveTimerRef.current) hasPendingEditRef.current = false;
+          });
+      }, 500);
+    },
+    [onSaveSchedule]
+  );
 
   const isCodex = settings.aiProvider === 'codex_cli';
 
@@ -168,30 +214,30 @@ export function ScheduleView({
     }
   };
 
-  const handleSave = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setSaving(true);
-    setScheduleError(null);
-    setSavedNotice(false);
-    try {
-      await onSaveSchedule(form);
-      setSavedNotice(true);
-      setTimeout(() => setSavedNotice(false), 2500);
-    } catch (err) {
-      setScheduleError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setSaving(false);
-    }
-  };
-
   return (
     <div className="space-y-8">
       <div className="grid grid-cols-1 gap-8 lg:grid-cols-12">
         {/* Weekly Auto-Review Config */}
         <section className="min-w-0 lg:col-span-7 xl:col-span-8">
-          <form onSubmit={(e) => void handleSave(e)}>
+          <form onSubmit={(e) => e.preventDefault()}>
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <h2 className="font-display text-lg font-bold text-slop-ink">Weekly Auto-Review</h2>
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                <h2 className="font-display text-lg font-bold text-slop-ink">Weekly Auto-Review</h2>
+                <span role="status" aria-live="polite" className="text-xs font-bold">
+                  {scheduleSaveStatus === 'saving' && (
+                    <span className="inline-flex items-center gap-1.5 text-stone-600 dark:text-stone-400">
+                      <RefreshCw aria-hidden="true" className="h-3 w-3 animate-spin" />
+                      Saving...
+                    </span>
+                  )}
+                  {scheduleSaveStatus === 'saved' && (
+                    <span className="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-400">
+                      <Check aria-hidden="true" className="h-3 w-3" />
+                      Saved
+                    </span>
+                  )}
+                </span>
+              </div>
               <label
                 htmlFor={enabledId}
                 className="inline-flex shrink-0 cursor-pointer items-center gap-2.5 rounded-lg border border-black/[0.08] bg-slop-panel py-1.5 pl-3 pr-2.5 transition hover:bg-black/[0.04] dark:border-white/[0.09] dark:hover:bg-white/[0.06]"
@@ -204,7 +250,7 @@ export function ScheduleView({
                   name="scheduleEnabled"
                   type="checkbox"
                   checked={form.enabled}
-                  onChange={(e) => setForm({ ...form, enabled: e.target.checked })}
+                  onChange={(e) => updateSchedule({ enabled: e.target.checked })}
                   {...(SUPPORTS_NATIVE_SWITCH
                     ? ({ switch: '' } as Record<string, string>)
                     : { role: 'switch' })}
@@ -330,7 +376,7 @@ export function ScheduleView({
                   name="dayOfWeek"
                   aria-describedby={dayHintId}
                   value={form.dayOfWeek}
-                  onChange={(e) => setForm({ ...form, dayOfWeek: Number(e.target.value) })}
+                  onChange={(e) => updateSchedule({ dayOfWeek: Number(e.target.value) })}
                   className="slop-input mt-1.5 w-full rounded-xl py-2 pl-3.5 pr-9 text-base font-medium text-slop-ink sm:text-sm"
                 >
                   {DAYS_OF_WEEK.map((day, idx) => (
@@ -345,45 +391,27 @@ export function ScheduleView({
                 </p>
               </div>
 
-              <div className="grid min-w-0 grid-cols-2 gap-3">
-                <div className="min-w-0">
-                  <label
-                    htmlFor={hourId}
-                    className="block text-xs font-bold text-stone-700 dark:text-stone-300"
-                  >
-                    Hour (24h)
-                  </label>
-                  <input
-                    id={hourId}
-                    name="hour"
-                    type="number"
-                    inputMode="numeric"
-                    min={0}
-                    max={23}
-                    value={form.hour}
-                    onChange={(e) => setForm({ ...form, hour: Number(e.target.value) })}
-                    className="slop-input mt-1.5 w-full rounded-xl px-3 py-2 font-mono-num text-base font-semibold sm:text-sm"
-                  />
-                </div>
-                <div className="min-w-0">
-                  <label
-                    htmlFor={minuteId}
-                    className="block text-xs font-bold text-stone-700 dark:text-stone-300"
-                  >
-                    Minute
-                  </label>
-                  <input
-                    id={minuteId}
-                    name="minute"
-                    type="number"
-                    inputMode="numeric"
-                    min={0}
-                    max={59}
-                    value={form.minute}
-                    onChange={(e) => setForm({ ...form, minute: Number(e.target.value) })}
-                    className="slop-input mt-1.5 w-full rounded-xl px-3 py-2 font-mono-num text-base font-semibold sm:text-sm"
-                  />
-                </div>
+              <div className="min-w-0">
+                <label
+                  htmlFor={timeId}
+                  className="block text-xs font-bold text-stone-700 dark:text-stone-300"
+                >
+                  Review Time
+                </label>
+                <input
+                  id={timeId}
+                  name="reviewTime"
+                  type="time"
+                  required
+                  value={`${String(form.hour).padStart(2, '0')}:${String(form.minute).padStart(2, '0')}`}
+                  onChange={(e) => {
+                    const match = /^(\d{2}):(\d{2})/.exec(e.target.value);
+                    // Ignore the transient empty value some browsers emit mid-edit.
+                    if (!match) return;
+                    updateSchedule({ hour: Number(match[1]), minute: Number(match[2]) });
+                  }}
+                  className="slop-input mt-1.5 w-full rounded-xl px-3 py-2 font-mono-num text-base font-semibold sm:text-sm"
+                />
               </div>
 
               <div className="min-w-0">
@@ -397,7 +425,7 @@ export function ScheduleView({
                   id={lookbackId}
                   name="lookbackDays"
                   value={form.lookbackDays}
-                  onChange={(e) => setForm({ ...form, lookbackDays: Number(e.target.value) })}
+                  onChange={(e) => updateSchedule({ lookbackDays: Number(e.target.value) })}
                   className="slop-input mt-1.5 w-full rounded-xl py-2 pl-3.5 pr-9 text-base font-medium text-slop-ink sm:text-sm"
                 >
                   <option value={7}>Last 7 days</option>
@@ -419,7 +447,7 @@ export function ScheduleView({
                   aria-describedby={assessmentWindowHintId}
                   value={form.assessmentLookbackDays}
                   onChange={(e) =>
-                    setForm({ ...form, assessmentLookbackDays: Number(e.target.value) })
+                    updateSchedule({ assessmentLookbackDays: Number(e.target.value) })
                   }
                   className="slop-input mt-1.5 w-full rounded-xl py-2 pl-3.5 pr-9 text-base font-medium text-slop-ink sm:text-sm"
                 >
@@ -448,41 +476,28 @@ export function ScheduleView({
                   htmlFor={timezoneId}
                   className="block text-xs font-bold text-stone-700 dark:text-stone-300"
                 >
-                  Timezone (IANA)
+                  Time Zone
                 </label>
-                <input
+                <select
                   id={timezoneId}
                   name="timezone"
-                  type="text"
-                  autoCorrect="off"
-                  autoCapitalize="none"
-                  spellCheck={false}
                   value={form.timezone}
-                  onChange={(e) => setForm({ ...form, timezone: e.target.value })}
-                  placeholder="America/Chicago"
-                  className="slop-input mt-1.5 w-full rounded-xl px-3 py-2 text-base font-medium sm:text-sm"
-                />
+                  onChange={(e) => updateSchedule({ timezone: e.target.value })}
+                  className="slop-input mt-1.5 w-full rounded-xl py-2 pl-3.5 pr-9 text-base font-medium text-slop-ink sm:text-sm"
+                >
+                  {timeZones.map((tz) => (
+                    <option key={tz} value={tz}>
+                      {tz.replace(/_/g, ' ')}
+                    </option>
+                  ))}
+                </select>
               </div>
             </div>
 
             <div className="mt-6 flex flex-wrap items-center justify-between gap-3 border-t border-black/[0.07] pt-4 dark:border-white/[0.08]">
-              <div className="flex items-center gap-2">
-                <button
-                  type="submit"
-                  disabled={saving}
-                  className="slop-btn bg-slop-accent inline-flex min-h-10 items-center gap-2 rounded-xl px-4 py-2 text-xs font-bold text-white disabled:opacity-60"
-                >
-                  {savedNotice ? (
-                    <Check aria-hidden="true" className="h-4 w-4" />
-                  ) : (
-                    <CalendarClock aria-hidden="true" className="h-4 w-4" />
-                  )}
-                  {saving ? 'Saving...' : savedNotice ? 'Saved' : 'Save Schedule'}
-                </button>
-                <span role="status" aria-live="polite" className="sr-only">
-                  {savedNotice ? 'Schedule saved' : ''}
-                </span>
-              </div>
+              <p className="text-[0.6875rem] text-stone-500 dark:text-stone-400">
+                Changes save automatically.
+              </p>
 
               <button
                 type="button"
@@ -531,7 +546,12 @@ export function ScheduleView({
             <div className="flex items-center justify-between gap-2 py-2.5">
               <dt className="text-stone-500 dark:text-stone-400">Next Run</dt>
               <dd className="font-bold text-slop-ink">
-                {scheduler?.nextRunIso ? formatDateTime(scheduler.nextRunIso) : 'Paused'}
+                {scheduler?.nextRunIso
+                  ? formatDateTime(scheduler.nextRunIso, {
+                      timeZone: form.timezone,
+                      showZone: true,
+                    })
+                  : 'Paused'}
               </dd>
             </div>
           </dl>
@@ -572,7 +592,7 @@ export function ScheduleView({
                   </div>
                 </div>
                 <span className="shrink-0 font-mono-num text-[0.6875rem] text-stone-500 dark:text-stone-400">
-                  {formatDateTime(log.timestamp)}
+                  {formatDateTime(log.timestamp, { timeZone: form.timezone })}
                 </span>
               </div>
             ))

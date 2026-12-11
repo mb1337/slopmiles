@@ -866,6 +866,7 @@ export interface CoachChatTurnResult {
   sessions: CoachChatSession[];
   userMessage: CoachChatMessage;
   assistantMessage: CoachChatMessage;
+  supersededMessages: CoachChatMessage[];
   updatedReport: WeeklyReportRecord | null;
   memories: CoachMemory[];
   races: RaceEvent[];
@@ -1112,6 +1113,10 @@ export async function runCoachChatTurn(options: {
         }
       : undefined;
 
+  // An older pending proposal that touches the same things as this one is now stale:
+  // retire it so the user can't apply both by mistake.
+  const supersededMessages = proposal ? supersedeOverlappingProposals(session.id, proposal) : [];
+
   const userMessage: CoachChatMessage = appendCoachChatMessage({
     id: crypto.randomUUID(),
     sessionId: session.id,
@@ -1145,6 +1150,7 @@ export async function runCoachChatTurn(options: {
     sessions: listCoachChatSessions(),
     userMessage,
     assistantMessage,
+    supersededMessages,
     updatedReport: null, // plan changes are staged until user clicks Apply
     memories: listCoachMemories(),
     races: listRaces(),
@@ -1730,6 +1736,46 @@ export async function applyCoachChatProposal(
     liveSync: getLiveRunsWithCorrections(),
     ...(autoAmend?.triggered ? { autoAmendmentStarted: true } : {}),
   };
+}
+
+function proposalTargetKeys(proposal: CoachChatProposal): Set<string> {
+  const keys = new Set<string>();
+  for (const w of proposal.workouts ?? []) keys.add(`workout:${w.date}`);
+  for (const r of proposal.racesUpdated ?? []) keys.add(`race:${r.id}`);
+  for (const r of proposal.racesRemoved ?? []) keys.add(`race:${r.id}`);
+  for (const r of proposal.racesAdded ?? []) keys.add(`race-new:${r.date}:${r.distance.toLowerCase()}`);
+  for (const n of proposal.notesRemoved ?? []) keys.add(`note:${n.id}`);
+  for (const n of proposal.runNotesRemoved ?? []) keys.add(`run-note:${n.id}`);
+  for (const c of proposal.runCorrections ?? []) keys.add(`run:${c.runId}`);
+  for (const c of proposal.runCorrectionsRemoved ?? []) keys.add(`run:${c.runId}`);
+  if (proposal.reviewAmendment) keys.add('review');
+  if (proposal.roadmap) keys.add(`roadmap:${proposal.roadmap.roadmapId ?? 'new'}`);
+  return keys;
+}
+
+/** Marks earlier pending proposals in the session that overlap `next` as superseded. */
+export function supersedeOverlappingProposals(
+  sessionId: string,
+  next: CoachChatProposal
+): CoachChatMessage[] {
+  const nextKeys = proposalTargetKeys(next);
+  if (nextKeys.size === 0) return [];
+  const decidedAt = new Date().toISOString();
+  const updated: CoachChatMessage[] = [];
+  for (const msg of listCoachChatMessages(sessionId)) {
+    const prior = msg.actions?.proposal;
+    if (!prior || prior.status !== 'pending') continue;
+    const overlaps = [...proposalTargetKeys(prior)].some((k) => nextKeys.has(k));
+    if (!overlaps) continue;
+    const nextActions: CoachChatActions = {
+      ...msg.actions,
+      proposal: { ...prior, status: 'superseded', decidedAt },
+    };
+    updated.push(
+      updateCoachChatMessageActions(msg.id, nextActions) ?? { ...msg, actions: nextActions }
+    );
+  }
+  return updated;
 }
 
 export function discardCoachChatProposal(messageId: string): {

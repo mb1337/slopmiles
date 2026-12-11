@@ -39,6 +39,12 @@ export interface TrainingWeekStats {
   avgHeartrate: number | null;
   avgSpeedMps: number;
   targetMinutes: number;
+  /**
+   * Moving time logged inside the plan's span for this week (first → last planned day).
+   * Equals totalMovingSeconds when the plan covers the whole week; smaller for a plan
+   * that starts or ends mid-week, so progress compares against a like-for-like target.
+   */
+  planWindowMovingSeconds: number;
 }
 
 export interface TrainingWeek {
@@ -392,6 +398,16 @@ export function buildTrainingWeeks(options: BuildTrainingWeeksOptions): Training
           0
         );
 
+    const plannedDates = days.filter((d) => d.workout).map((d) => d.date);
+    const planWindowMovingSeconds =
+      plannedDates.length === 0
+        ? totalMovingSeconds
+        : days
+            .filter(
+              (d) => d.date >= plannedDates[0] && d.date <= plannedDates[plannedDates.length - 1]
+            )
+            .reduce((acc, d) => acc + d.loggedMovingSeconds, 0);
+
     weeks.push({
       id: startDate,
       startDate,
@@ -412,6 +428,7 @@ export function buildTrainingWeeks(options: BuildTrainingWeeksOptions): Training
         avgHeartrate,
         avgSpeedMps,
         targetMinutes,
+        planWindowMovingSeconds,
       },
     });
 

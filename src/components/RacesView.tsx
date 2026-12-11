@@ -80,6 +80,9 @@ export function RacesView({ races, timezone, onRacesChange }: RacesViewProps) {
   const [pendingDeleteRace, setPendingDeleteRace] = useState<RaceEvent | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [savedNotice, setSavedNotice] = useState<string | null>(null);
+  const savedNoticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // Set when the user has been warned about a duplicate and submits the same race again.
+  const [confirmedDuplicateKey, setConfirmedDuplicateKey] = useState<string | null>(null);
 
   useEffect(() => {
     cancelDeleteBtnRef.current?.setAttribute('autofocus', '');
@@ -186,6 +189,9 @@ export function RacesView({ races, timezone, onRacesChange }: RacesViewProps) {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
+    // Clear any earlier "Race added." so it never sits beside a new validation error.
+    if (savedNoticeTimerRef.current) clearTimeout(savedNoticeTimerRef.current);
+    setSavedNotice(null);
     if (!date) {
       setError('Pick a race date.');
       dateInputRef.current?.focus();
@@ -194,6 +200,26 @@ export function RacesView({ races, timezone, onRacesChange }: RacesViewProps) {
     if (!distance.trim()) {
       setError('Enter or select a race distance.');
       distanceInputRef.current?.focus();
+      return;
+    }
+
+    const trimmedDistance = distance.trim().toLowerCase();
+    const trimmedName = (name.trim() || distance.trim()).toLowerCase();
+    const duplicateKey = `${date}|${trimmedDistance}|${trimmedName}`;
+    const duplicate = races.find(
+      (r) =>
+        r.id !== editingId &&
+        r.date === date &&
+        r.distance.trim().toLowerCase() === trimmedDistance &&
+        r.name.trim().toLowerCase() === trimmedName
+    );
+    if (duplicate && confirmedDuplicateKey !== duplicateKey) {
+      setConfirmedDuplicateKey(duplicateKey);
+      setError(
+        `${duplicate.name} is already on ${formatShortDate(duplicate.date)}. ${
+          editingId ? 'Save' : 'Add'
+        } again to keep both.`
+      );
       return;
     }
 
@@ -211,7 +237,8 @@ export function RacesView({ races, timezone, onRacesChange }: RacesViewProps) {
         : await api.createRace(payload);
       onRacesChange(res.races);
       setSavedNotice(editingId ? 'Race updated.' : 'Race added.');
-      setTimeout(() => setSavedNotice(null), 2500);
+      savedNoticeTimerRef.current = setTimeout(() => setSavedNotice(null), 2500);
+      setConfirmedDuplicateKey(null);
       resetForm(date);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -370,7 +397,7 @@ export function RacesView({ races, timezone, onRacesChange }: RacesViewProps) {
                           className="bg-slop-highlight truncate rounded px-1.5 py-0.5 text-[0.625rem] font-bold leading-tight text-slop-ink"
                           title={`${r.name} (${r.distance})`}
                         >
-                          {r.distance}
+                          {r.name || r.distance}
                         </div>
                       ))}
                       {dayRaces.length > 2 && (

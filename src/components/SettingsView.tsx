@@ -107,6 +107,15 @@ export function SettingsView({
   const deleteDataDescId = useId();
 
   const deleteDataDialogRef = useRef<HTMLDialogElement | null>(null);
+  const settingsTabListRef = useRef<HTMLUListElement | null>(null);
+
+  // On narrow screens the tab strip scrolls; keep the current tab in view (e.g. Strava & AI).
+  useEffect(() => {
+    const current = settingsTabListRef.current?.querySelector<HTMLElement>('[aria-current="page"]');
+    const list = settingsTabListRef.current;
+    if (!current || !list || list.scrollWidth <= list.clientWidth) return;
+    list.scrollTo({ left: current.offsetLeft - list.offsetLeft - 16, behavior: 'instant' });
+  }, [activeTab]);
   const cancelDeleteDataBtnRef = useRef<HTMLButtonElement | null>(null);
 
   const [aiProvider, setAiProvider] = useState<AiProviderMode>(settings.aiProvider);
@@ -663,10 +672,13 @@ export function SettingsView({
 
       {/* Clean Underline Sub-Navigation inside Settings */}
       <nav aria-label="Settings" className="border-b border-black/[0.08] dark:border-white/[0.1]">
-        <ul className="-mb-px flex gap-6 overflow-x-auto text-xs font-bold sm:text-sm">
+        <ul
+          ref={settingsTabListRef}
+          className="-mb-px flex gap-6 overflow-x-auto pr-8 text-xs font-bold [mask-image:linear-gradient(to_right,black_calc(100%-2rem),transparent)] [scrollbar-width:none] sm:pr-0 sm:text-sm sm:[mask-image:none]"
+        >
           {(
             [
-              { id: 'general', label: 'Theme & Profile', href: '/settings' },
+              { id: 'general', label: 'Profile & Theme', href: '/settings' },
               { id: 'auto_review', label: 'Auto-Review', href: '/settings/auto-review' },
               { id: 'notifications', label: 'Notifications', href: '/settings/notifications' },
               { id: 'connections', label: 'Strava & AI', href: '/settings/connections' },
@@ -715,106 +727,8 @@ export function SettingsView({
       {/* ==================== TAB 1: THEME & ATHLETE PROFILE ==================== */}
       {activeTab === 'general' && (
         <div className="slop-msg-in space-y-8">
-          {/* Theme & Appearance */}
-          <section>
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <h2 className="font-display text-lg font-bold text-slop-ink">Theme</h2>
-
-              {/* Appearance Mode Segmented Control */}
-              <div
-                role="radiogroup"
-                aria-label="Appearance mode"
-                className="inline-flex items-center gap-0.5 rounded-xl border border-black/[0.09] bg-slop-panel p-0.5 text-xs font-bold dark:border-white/[0.1]"
-              >
-                {(
-                  [
-                    {
-                      id: 'system' as const,
-                      label: `System (${getSystemPrefersDark() ? 'Dark' : 'Light'})`,
-                      icon: Monitor,
-                    },
-                    { id: 'light' as const, label: 'Light', icon: Sun },
-                    { id: 'dark' as const, label: 'Dark', icon: Moon },
-                  ] as const
-                ).map((opt) => {
-                  const Icon = opt.icon;
-                  const active = (settings.themeMode ?? 'system') === opt.id;
-                  return (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      role="radio"
-                      aria-checked={active}
-                      onClick={() => handleSelectThemeMode(opt.id)}
-                      className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 transition ${
-                        active
-                          ? 'bg-slop-ground text-slop-ink ring-1 ring-black/[0.08] dark:ring-white/[0.1]'
-                          : 'text-stone-600 hover:text-slop-ink dark:text-stone-400'
-                      }`}
-                    >
-                      <Icon aria-hidden="true" className="h-3.5 w-3.5" />
-                      <span>{opt.label}</span>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            <div className="mt-4 grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-6">
-              {THEME_LIST.map((t) => {
-                const active = settings.themeColor === t.id;
-                const resolvedPalette = getThemePalette(t.id, resolvedThemeMode);
-                return (
-                  <button
-                    key={t.id}
-                    type="button"
-                    aria-pressed={active}
-                    onClick={() => handleSelectThemeColor(t.id)}
-                    className={`flex min-w-0 flex-col items-start gap-2 rounded-xl border p-2.5 text-left transition ${
-                      active
-                        ? 'border-transparent bg-slop-ground'
-                        : 'border-black/[0.07] bg-slop-panel/70 hover:border-black/[0.15] hover:bg-slop-panel dark:border-white/[0.08] dark:hover:border-white/[0.16]'
-                    }`}
-                    style={
-                      active
-                        ? {
-                            boxShadow: `0 0 0 2px ${resolvedPalette.accent}`,
-                          }
-                        : undefined
-                    }
-                  >
-                    <div className="flex w-full items-center justify-between">
-                      <div
-                        className="h-8 w-8 overflow-hidden rounded-lg"
-                        style={{ backgroundColor: resolvedPalette.highlight }}
-                      >
-                        <MascotImage
-                          src={t.mascotSrc}
-                          avifSrc={t.mascotAvifSrc}
-                          alt=""
-                          ariaHidden={true}
-                          loading="lazy"
-                        />
-                      </div>
-                      {active && (
-                        <span
-                          aria-hidden="true"
-                          className="flex h-4.5 w-4.5 items-center justify-center rounded-full text-white"
-                          style={{ backgroundColor: resolvedPalette.accentSolid }}
-                        >
-                          <Check className="h-2.5 w-2.5 stroke-[3]" />
-                        </span>
-                      )}
-                    </div>
-                    <span className="font-display text-xs font-bold text-slop-ink">{t.name}</span>
-                  </button>
-                );
-              })}
-            </div>
-          </section>
-
           {/* Athlete Profile */}
-          <section className="border-t border-black/[0.08] pt-7 dark:border-white/[0.08]">
+          <section>
             <div className="flex min-h-[28px] flex-wrap items-center justify-between gap-2">
               <h2 className="font-display text-lg font-bold text-slop-ink">Training Profile</h2>
               <div role="status" aria-live="polite">
@@ -972,7 +886,7 @@ export function SettingsView({
                   }
                   onBlur={() => void flushAthleteSave()}
                   placeholder="Describe your training methodology and preferred coaching tone (e.g. polarized 80/20, time-on-feet progression, direct and data-focused)..."
-                  className="slop-input mt-1 w-full rounded-xl px-3 py-2 text-base sm:text-sm"
+                  className="slop-input mt-1 max-h-72 w-full rounded-xl px-3 py-2 text-base [field-sizing:content] sm:text-sm"
                 />
               </div>
 
@@ -992,7 +906,7 @@ export function SettingsView({
                     updateAthlete({ injuriesOrConstraints: e.target.value }, 'debounced')
                   }
                   onBlur={() => void flushAthleteSave()}
-                  className="slop-input mt-1 w-full rounded-xl px-3 py-2 text-base sm:text-sm"
+                  className="slop-input mt-1 max-h-72 w-full rounded-xl px-3 py-2 text-base [field-sizing:content] sm:text-sm"
                 />
               </div>
             </div>
@@ -1107,7 +1021,7 @@ export function SettingsView({
                     onChange={(e) => updateAthlete({ strengthNotes: e.target.value }, 'debounced')}
                     onBlur={() => void flushAthleteSave()}
                     placeholder="20 min post-run sessions, glute medius, eccentric calf raises..."
-                    className="slop-input mt-1 w-full rounded-xl px-3 py-2 text-base text-slop-ink sm:text-sm"
+                    className="slop-input mt-1 max-h-72 w-full rounded-xl px-3 py-2 text-base text-slop-ink [field-sizing:content] sm:text-sm"
                   />
                 </div>
               </div>
@@ -1119,6 +1033,104 @@ export function SettingsView({
                 value={settings.defaultWorkoutTimes}
                 onChange={handleUpdateDefaultWorkoutTimes}
               />
+            </div>
+          </section>
+
+          {/* Theme & Appearance */}
+          <section className="border-t border-black/[0.08] pt-7 dark:border-white/[0.08]">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <h2 className="font-display text-lg font-bold text-slop-ink">Theme</h2>
+
+              {/* Appearance Mode Segmented Control */}
+              <div
+                role="radiogroup"
+                aria-label="Appearance mode"
+                className="inline-flex items-center gap-0.5 rounded-xl border border-black/[0.09] bg-slop-panel p-0.5 text-xs font-bold dark:border-white/[0.1]"
+              >
+                {(
+                  [
+                    {
+                      id: 'system' as const,
+                      label: `System (${getSystemPrefersDark() ? 'Dark' : 'Light'})`,
+                      icon: Monitor,
+                    },
+                    { id: 'light' as const, label: 'Light', icon: Sun },
+                    { id: 'dark' as const, label: 'Dark', icon: Moon },
+                  ] as const
+                ).map((opt) => {
+                  const Icon = opt.icon;
+                  const active = (settings.themeMode ?? 'system') === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      role="radio"
+                      aria-checked={active}
+                      onClick={() => handleSelectThemeMode(opt.id)}
+                      className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 transition ${
+                        active
+                          ? 'bg-slop-ground text-slop-ink ring-1 ring-black/[0.08] dark:ring-white/[0.1]'
+                          : 'text-stone-600 hover:text-slop-ink dark:text-stone-400'
+                      }`}
+                    >
+                      <Icon aria-hidden="true" className="h-3.5 w-3.5" />
+                      <span>{opt.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="mt-4 grid grid-cols-3 gap-2 sm:gap-2.5 lg:grid-cols-6">
+              {THEME_LIST.map((t) => {
+                const active = settings.themeColor === t.id;
+                const resolvedPalette = getThemePalette(t.id, resolvedThemeMode);
+                return (
+                  <button
+                    key={t.id}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => handleSelectThemeColor(t.id)}
+                    className={`flex min-w-0 flex-col items-start gap-2 rounded-xl border p-2.5 text-left transition ${
+                      active
+                        ? 'border-transparent bg-slop-ground'
+                        : 'border-black/[0.07] bg-slop-panel/70 hover:border-black/[0.15] hover:bg-slop-panel dark:border-white/[0.08] dark:hover:border-white/[0.16]'
+                    }`}
+                    style={
+                      active
+                        ? {
+                            boxShadow: `0 0 0 2px ${resolvedPalette.accent}`,
+                          }
+                        : undefined
+                    }
+                  >
+                    <div className="flex w-full items-center justify-between">
+                      <div
+                        className="h-8 w-8 overflow-hidden rounded-lg"
+                        style={{ backgroundColor: resolvedPalette.highlight }}
+                      >
+                        <MascotImage
+                          src={t.mascotSrc}
+                          avifSrc={t.mascotAvifSrc}
+                          alt=""
+                          ariaHidden={true}
+                          loading="lazy"
+                        />
+                      </div>
+                      {active && (
+                        <span
+                          aria-hidden="true"
+                          className="flex h-4.5 w-4.5 items-center justify-center rounded-full text-white"
+                          style={{ backgroundColor: resolvedPalette.accentSolid }}
+                        >
+                          <Check className="h-2.5 w-2.5 stroke-[3]" />
+                        </span>
+                      )}
+                    </div>
+                    <span className="font-display text-xs font-bold text-slop-ink">{t.name}</span>
+                  </button>
+                );
+              })}
             </div>
           </section>
 
@@ -1209,7 +1221,7 @@ export function SettingsView({
 
           {/* Reset Training Data */}
           <section className="border-t border-rose-200/80 pt-7 dark:border-rose-500/25">
-            <div className="flex flex-wrap items-start justify-between gap-4">
+            <div className="flex flex-col items-start gap-4 sm:flex-row sm:justify-between">
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-2">
                   <AlertTriangle
@@ -1266,6 +1278,7 @@ export function SettingsView({
             settings={settings}
             onUpdated={onUpdated}
             onOpenScheduleTab={() => handleSelectTab('auto_review')}
+            onOpenProfileTab={() => handleSelectTab('general')}
           />
         </div>
       )}

@@ -87,6 +87,7 @@ interface TrainingViewProps {
   ) => Promise<void>;
   onRevertRunCorrection?: (runId: string) => Promise<void>;
   onDeleteRunNote?: (noteId: string) => Promise<void>;
+  onOpenSettings?: (tab: 'connections') => void;
 }
 
 function getDayPrimaryTitle(day: TrainingDay): string {
@@ -94,7 +95,8 @@ function getDayPrimaryTitle(day: TrainingDay): string {
   if (day.runs.length === 1) return day.runs[0].name;
   if (day.runs.length > 1) return `${day.runs[0].name} +${day.runs.length - 1}`;
   if (day.races.length > 0) return day.races[0].name;
-  return 'Rest';
+  // No workout means the day sits outside any plan (planned rest days carry a 'rest' workout).
+  return day.isPast ? 'No run' : 'Not planned';
 }
 
 export function TrainingView({
@@ -119,6 +121,7 @@ export function TrainingView({
   onUpdateWorkoutTime,
   onRevertRunCorrection,
   onDeleteRunNote,
+  onOpenSettings,
 }: TrainingViewProps) {
   const [selectedWeekId, setSelectedWeekId] = useState<string | null>(null);
   const [selectedDate, setSelectedDate] = useState<string | null>(null);
@@ -404,6 +407,10 @@ export function TrainingView({
     () => completableDays.filter((d) => d.workout !== null && isWorkoutCompleted(d.workout)).length,
     [completableDays]
   );
+  const unplannedRunDaysCount = useMemo(
+    () => weekDays.filter((d) => d.workout === null && d.runs.length > 0).length,
+    [weekDays]
+  );
   const activeDaysCount = useMemo(
     () => weekDays.filter((d) => d.runs.length > 0).length,
     [weekDays]
@@ -517,15 +524,16 @@ export function TrainingView({
 
   const loggedMinutes = Math.round(selectedWeek.stats.totalMovingSeconds / 60);
   const targetMinutes = selectedWeek.stats.targetMinutes;
+  // Compare against minutes logged within the plan's own span, so a plan that starts
+  // mid-week isn't measured against runs from before it existed.
+  const planWindowMinutes = Math.round(selectedWeek.stats.planWindowMovingSeconds / 60);
+  const isPartialPlanWeek = targetMinutes > 0 && planWindowMinutes !== loggedMinutes;
   const targetPct =
-    targetMinutes > 0 ? Math.min(150, Math.round((loggedMinutes / targetMinutes) * 100)) : 0;
+    targetMinutes > 0 ? Math.min(150, Math.round((planWindowMinutes / targetMinutes) * 100)) : 0;
 
-  const progressValue =
-    targetMinutes > 0
-      ? Math.min(100, targetPct)
-      : loggedMinutes > 0
-        ? 100
-        : 0;
+  // With no target there is nothing to fill toward: leave the track empty rather than
+  // showing a full bar that reads as "goal met".
+  const progressValue = targetMinutes > 0 ? Math.min(100, targetPct) : 0;
 
   return (
     <div className="space-y-7 sm:space-y-8">
@@ -565,8 +573,15 @@ export function TrainingView({
                 </div>
 
                 {targetMinutes > 0 ? (
-                  <span className="font-mono-num text-[0.6875rem] font-bold text-slop-accent">
-                    {targetPct}% of {targetMinutes}m
+                  <span
+                    className="font-mono-num text-[0.6875rem] font-bold text-slop-accent"
+                    title={
+                      isPartialPlanWeek
+                        ? `${planWindowMinutes} min logged on planned days`
+                        : undefined
+                    }
+                  >
+                    {targetPct}% of {targetMinutes}m{isPartialPlanWeek ? ' planned' : ''}
                   </span>
                 ) : (
                   <span className="text-[0.6875rem] font-medium text-stone-500 dark:text-stone-400">No plan target</span>
@@ -579,14 +594,14 @@ export function TrainingView({
                 max={100}
                 aria-label={
                   targetMinutes > 0
-                    ? `Weekly volume progress: ${loggedMinutes} of ${targetMinutes} minutes (${targetPct}%)`
+                    ? `Weekly volume progress: ${planWindowMinutes} of ${targetMinutes} planned minutes (${targetPct}%)`
                     : `Weekly volume logged: ${loggedMinutes} minutes`
                 }
               />
             </div>
 
-            {/* 3-Column Stat Strip */}
-            <div className="grid shrink-0 grid-cols-3 gap-4 border-t border-black/[0.07] pt-3 text-xs dark:border-white/[0.08] sm:gap-6 sm:border-l sm:border-t-0 sm:pl-6 sm:pt-0">
+            {/* 4-Column Stat Strip */}
+            <div className="grid shrink-0 grid-cols-4 gap-3 border-t border-black/[0.07] pt-3 text-xs dark:border-white/[0.08] sm:gap-6 sm:border-l sm:border-t-0 sm:pl-6 sm:pt-0">
               <div className="min-w-0">
                 <div className="text-[0.6875rem] font-medium text-stone-500 dark:text-stone-400">Distance</div>
                 <div className="font-mono-num mt-0.5 truncate text-xs font-bold text-slop-ink sm:text-sm">
@@ -602,10 +617,11 @@ export function TrainingView({
                 <div className="font-mono-num mt-0.5 truncate text-xs font-bold text-slop-ink sm:text-sm">
                   {formatPace(selectedWeek.stats.avgSpeedMps, units)}
                 </div>
-                <div className="text-[0.6875rem] text-stone-500 dark:text-stone-400">
-                  {selectedWeek.isFutureWeek && selectedWeek.stats.runsCount === 0
-                    ? 'upcoming'
-                    : 'logged'}
+              </div>
+              <div className="min-w-0">
+                <div className="text-[0.6875rem] font-medium text-stone-500 dark:text-stone-400">Elevation</div>
+                <div className="font-mono-num mt-0.5 truncate text-xs font-bold text-slop-ink sm:text-sm">
+                  +{formatElevation(selectedWeek.stats.totalElevationMeters, units)}
                 </div>
               </div>
               <div className="min-w-0">
@@ -615,14 +631,40 @@ export function TrainingView({
                     ? `${Math.round(selectedWeek.stats.avgHeartrate)} bpm`
                     : '—'}
                 </div>
-                <div className="truncate text-[0.6875rem] text-stone-500 dark:text-stone-400">
-                  +{formatElevation(selectedWeek.stats.totalElevationMeters, units)}
-                </div>
               </div>
             </div>
           </div>
         </section>
       </div>
+
+      {/* First-run call to action: the most important next step, so it leads the page */}
+      {sourceReports.length === 0 && (
+        <section className="rounded-2xl border border-slop-accent/25 bg-slop-soft-tint/60 p-4 sm:p-5">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <span className="text-[11px] font-bold uppercase tracking-wider text-slop-accent">
+                Get Started
+              </span>
+              <h2 className="font-display mt-1 text-lg font-bold text-slop-ink">
+                Ready for your initial assessment &amp; first plan
+              </h2>
+              <p className="mt-1 text-xs text-stone-600 dark:text-stone-400">
+                Analyze your recent training history in a multi-week assessment and generate your
+                macrocycle roadmap and first weekly plan.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={onGenerateReview}
+              disabled={isGenerating || isOffline}
+              className="slop-btn bg-slop-accent inline-flex min-h-11 w-full shrink-0 items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-bold text-white disabled:opacity-60 sm:w-auto"
+            >
+              <RefreshCw aria-hidden="true" className={`h-4 w-4 ${isGenerating ? 'animate-spin' : ''}`} />
+              {isGenerating ? 'Generating...' : 'Run Assessment & First Plan'}
+            </button>
+          </div>
+        </section>
+      )}
 
       {/* Preview Mode Banner */}
       {planReport?.generatorMode === 'demo_fallback' && (
@@ -630,15 +672,28 @@ export function TrainingView({
           <div className="flex min-w-0 items-center gap-2">
             <Sparkles className="h-4 w-4 shrink-0 text-slop-accent" />
             <span className="min-w-0 break-words">
-              <strong>Preview Mode:</strong> Run a live review with{' '}
-              <strong>{getActiveReviewModelLabel(settings)}</strong>.
+              <strong>Preview plan:</strong>{' '}
+              {settings.aiProvider === 'codex_cli' ? 'Codex CLI' : 'Antigravity CLI'} wasn&rsquo;t
+              available, so this is sample coaching.{' '}
+              <a
+                href="/settings/connections"
+                onClick={(e) => {
+                  if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+                  e.preventDefault();
+                  onOpenSettings?.('connections');
+                }}
+                className="font-bold text-slop-accent underline-offset-2 hover:underline"
+              >
+                Check AI setup
+              </a>
+              , then run a live review with <strong>{getActiveReviewModelLabel(settings)}</strong>.
             </span>
           </div>
           <button
             type="button"
             onClick={onGenerateReview}
             disabled={isGenerating || isOffline}
-            className="slop-btn bg-slop-accent inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-bold text-white disabled:opacity-60"
+            className="slop-btn bg-slop-accent inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-bold text-white disabled:opacity-60 pointer-coarse:min-h-11 pointer-coarse:px-4"
           >
             {isGenerating && <RefreshCw className="h-3.5 w-3.5 animate-spin" />}
             {isGenerating ? 'Generating...' : 'Run Live Review'}
@@ -667,15 +722,27 @@ export function TrainingView({
                 )}
                 {strengthProgress.total > 0 && (
                   <span
-                    title="Strength training sessions completed"
-                    className={`font-mono-num inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-bold ${
+                    title="Strength sessions completed this week"
+                    className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-bold ${
                       strengthProgress.completed === strengthProgress.total
                         ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-300'
                         : 'bg-violet-100 text-violet-800 dark:bg-violet-500/20 dark:text-violet-300'
                     }`}
                   >
-                    <Dumbbell className="h-3 w-3" />
-                    {strengthProgress.completed}/{strengthProgress.total}
+                    <Dumbbell aria-hidden="true" className="h-3 w-3" />
+                    <span className="font-mono-num">
+                      {strengthProgress.completed}/{strengthProgress.total}
+                    </span>
+                    strength
+                  </span>
+                )}
+                {unplannedRunDaysCount > 0 && (
+                  <span
+                    title="Days with synced runs that fall outside this plan"
+                    className="font-semibold text-stone-500 dark:text-stone-400"
+                  >
+                    + {unplannedRunDaysCount} unplanned{' '}
+                    {unplannedRunDaysCount === 1 ? 'run day' : 'run days'}
                   </span>
                 )}
                 {originReviewWeek && (
@@ -709,7 +776,7 @@ export function TrainingView({
                 <button
                   type="button"
                   onClick={() => void copyPlanAsMarkdown()}
-                  className="slop-btn hidden items-center gap-1.5 rounded-xl border border-black/[0.09] px-3 py-1.5 text-xs font-bold text-stone-700 hover:bg-slop-panel hover:text-slop-ink dark:border-white/[0.1] dark:text-stone-300 sm:inline-flex"
+                  className="slop-btn inline-flex items-center gap-1.5 rounded-xl border border-black/[0.09] px-3 py-1.5 text-xs font-bold text-stone-700 hover:bg-slop-panel hover:text-slop-ink dark:border-white/[0.1] dark:text-stone-300 pointer-coarse:min-h-11"
                 >
                   {copiedMarkdown === 'copied' ? (
                     <>
@@ -734,11 +801,11 @@ export function TrainingView({
                 </span>
                 <a
                   href={`/api/reports/${planReport.id}/export.ics`}
-                  aria-label="Add to calendar"
-                  title="Add to calendar"
-                  className="slop-btn inline-flex h-8 w-8 items-center justify-center rounded-xl bg-[#1F1D1A] text-white hover:bg-stone-800 dark:bg-stone-100 dark:text-[#171614] dark:hover:bg-white"
+                  title="Download this week's workouts as a calendar file (.ics)"
+                  className="slop-btn inline-flex items-center gap-1.5 rounded-xl border border-black/[0.09] px-3 py-1.5 text-xs font-bold text-stone-700 hover:bg-slop-panel hover:text-slop-ink dark:border-white/[0.1] dark:text-stone-300 pointer-coarse:min-h-11"
                 >
-                  <CalendarPlus aria-hidden="true" className="h-4 w-4" />
+                  <CalendarPlus aria-hidden="true" className="h-3.5 w-3.5" />
+                  Add to calendar
                 </a>
               </>
             )}
@@ -1115,7 +1182,7 @@ export function TrainingView({
 
                     {/* Readable 2-line workout / run title */}
                     <div
-                      className={`mt-2 line-clamp-2 text-[12px] font-bold leading-snug ${
+                      className={`mt-2 line-clamp-3 text-[12px] font-bold leading-snug xl:line-clamp-2 ${
                         isEmptyRest
                           ? 'font-medium text-stone-400 dark:text-stone-500'
                           : isMissed
@@ -1219,9 +1286,7 @@ export function TrainingView({
         reports={sourceReports}
         assessments={assessments}
         settings={settings}
-        isGenerating={isGenerating}
         isOffline={isOffline}
-        onGenerateReview={onGenerateReview}
         onDeleteReport={onDeleteReport}
         onOpenAssessment={onOpenAssessment}
         onSelectWeek={(weekId) => {

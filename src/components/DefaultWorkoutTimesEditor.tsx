@@ -52,6 +52,20 @@ function describeDays(days: WeekdayKey[]): string {
   return idx.map((n) => ORDERED_WEEKDAYS[n].shortLabel).join(', ');
 }
 
+/** One-line summary such as "Weekdays 7:00 AM · Weekend 8:00 AM". */
+export function summarizeDefaultWorkoutTimes(value?: DefaultWorkoutTimes | null): string {
+  const times = normalizeDefaultWorkoutTimes(value);
+  const grouped = new Map<string, WeekdayKey[]>();
+  for (const { key } of ORDERED_WEEKDAYS) {
+    const list = grouped.get(times[key]);
+    if (list) list.push(key);
+    else grouped.set(times[key], [key]);
+  }
+  return [...grouped]
+    .map(([time, days]) => `${describeDays(days)} ${formatScheduledTime12h(time)}`)
+    .join(' · ');
+}
+
 function pickUnusedTime(used: Set<string>): string {
   for (let minutes = 5 * 60; minutes < 24 * 60; minutes += 30) {
     const t = `${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`;

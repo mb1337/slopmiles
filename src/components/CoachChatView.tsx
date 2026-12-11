@@ -141,6 +141,13 @@ const MEMORY_CATEGORY_ORDER: CoachMemoryCategory[] = [
 
 type SidebarAccordionSection = 'sessions' | 'notes' | 'week';
 
+const CHAT_STARTER_PROMPTS = [
+  'How should I approach this week?',
+  'My legs feel heavy today. Should I adjust?',
+  "I can't run tomorrow. Can we move the workout?",
+  'What pace should my easy runs be?',
+] as const;
+
 export function CoachChatView({
   todayIso,
   report,
@@ -392,7 +399,12 @@ export function CoachChatView({
       sessionFocusTimeRef.current = null;
       setActiveSessionId(res.session.id);
       setSessions(res.sessions);
-      setMessages((prev) => [...prev, res.userMessage, res.assistantMessage]);
+      const superseded = new Map((res.supersededMessages ?? []).map((m) => [m.id, m]));
+      setMessages((prev) => [
+        ...prev.map((m) => superseded.get(m.id) ?? m),
+        res.userMessage,
+        res.assistantMessage,
+      ]);
       setMemories(res.memories);
       if (Array.isArray(res.races)) {
         onRacesUpdated(res.races);
@@ -1609,7 +1621,7 @@ export function CoachChatView({
                 ref={modelTriggerRef}
                 type="button"
                 popoverTarget={modelPopoverId}
-                aria-label="Chat model"
+                aria-label={`Chat model: ${activeChatModelLabel}`}
                 aria-haspopup={isCodex ? 'dialog' : 'listbox'}
                 aria-expanded={modelMenuOpen}
                 aria-controls={modelPopoverId}
@@ -1620,7 +1632,7 @@ export function CoachChatView({
                     modelPopoverRef.current?.showPopover?.();
                   }
                 }}
-                className="inline-flex min-h-9 max-w-full items-center gap-1.5 rounded-xl border border-black/[0.09] bg-slop-ground px-3 py-1.5 text-xs font-semibold text-stone-700 transition hover:bg-slop-panel disabled:opacity-60 dark:border-white/[0.12] dark:text-stone-200"
+                className="inline-flex min-h-9 max-w-full items-center gap-1.5 rounded-xl border border-black/[0.09] bg-slop-ground px-3 py-1.5 text-xs font-semibold pointer-coarse:min-h-11 text-stone-700 transition hover:bg-slop-panel disabled:opacity-60 dark:border-white/[0.12] dark:text-stone-200"
               >
                 <span className="truncate">{activeChatModelLabel}</span>
                 <ChevronDown
@@ -1712,11 +1724,12 @@ export function CoachChatView({
                 type="button"
                 onClick={() => void handleArchiveSession(activeSession.id, true)}
                 disabled={sending || Boolean(archivingSessionId) || Boolean(deletingSessionId)}
-                aria-label="Archive current session"
-                title="Archive session"
-                className="slop-btn inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-black/[0.09] bg-slop-ground text-stone-600 transition hover:bg-slop-panel hover:text-slop-ink disabled:opacity-45 dark:border-white/[0.1] dark:text-stone-300"
+                title="Archive this chat (find it later under Sessions → Archived)"
+                // On phones this lives in the Sessions drawer, keeping the header uncluttered.
+                className="slop-btn hidden h-9 shrink-0 items-center justify-center gap-1.5 rounded-xl border border-black/[0.09] bg-slop-ground px-3 text-xs font-bold text-stone-700 transition hover:bg-slop-panel hover:text-slop-ink disabled:opacity-45 dark:border-white/[0.1] dark:text-stone-300 sm:inline-flex"
               >
-                <Archive className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
+                <Archive aria-hidden="true" className="h-3.5 w-3.5" />
+                Archive
               </button>
             )}
 
@@ -1726,7 +1739,7 @@ export function CoachChatView({
               disabled={sending || (activeSessionId === null && messages.length === 0)}
               aria-label="New session"
               title="New session"
-              className="slop-btn inline-flex h-9 w-9 shrink-0 items-center justify-center gap-1.5 rounded-xl border border-black/[0.09] bg-slop-ground text-xs font-bold text-slop-ink transition hover:bg-slop-panel disabled:opacity-45 dark:border-white/[0.1] sm:w-auto sm:px-3"
+              className="slop-btn inline-flex h-9 w-9 shrink-0 items-center justify-center gap-1.5 rounded-xl border border-black/[0.09] bg-slop-ground text-xs font-bold text-slop-ink transition hover:bg-slop-panel disabled:opacity-45 dark:border-white/[0.1] sm:w-auto sm:px-3 pointer-coarse:h-11 pointer-coarse:w-11 sm:pointer-coarse:w-auto"
             >
               <Plus className="h-4 w-4 stroke-[2.5] text-slop-accent sm:h-3.5 sm:w-3.5" />
               <span className="hidden sm:inline">New</span>
@@ -1737,7 +1750,8 @@ export function CoachChatView({
               aria-expanded={sidebarOpen}
               aria-controls={isDesktopViewport ? desktopSidebarId : mobileDrawerId}
               onClick={() => setSidebarOpen((prev) => !prev)}
-              className={`slop-btn inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-bold text-slop-ink transition sm:gap-2 sm:px-3 ${
+              title={`${memories.length} field ${memories.length === 1 ? 'note' : 'notes'}`}
+              className={`slop-btn inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-bold text-slop-ink transition sm:gap-2 sm:px-3 pointer-coarse:min-h-11 ${
                 sidebarOpen
                   ? 'border-slop-accent bg-slop-soft-tint/70'
                   : 'border-black/[0.09] bg-slop-ground hover:bg-slop-panel dark:border-white/[0.12]'
@@ -1745,10 +1759,15 @@ export function CoachChatView({
             >
               <FieldNotesIcon />
               <span className="hidden sm:inline">Sessions &amp; Notes</span>
-              <span className="sm:hidden">Panel</span>
-              <span className="font-mono-num bg-slop-accent inline-flex h-5 min-w-5 items-center justify-center rounded-full px-1.5 text-[10px] font-bold leading-none text-white">
-                {memories.length}
-              </span>
+              <span className="sm:hidden">Sessions</span>
+              {memories.length > 0 && (
+                <span
+                  aria-label={`${memories.length} field ${memories.length === 1 ? 'note' : 'notes'}`}
+                  className="font-mono-num inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-slop-panel px-1.5 text-[10px] font-bold leading-none text-stone-700 ring-1 ring-black/[0.08] dark:text-stone-200 dark:ring-white/[0.12]"
+                >
+                  {memories.length}
+                </span>
+              )}
             </button>
           </div>
         </div>
@@ -1801,7 +1820,7 @@ export function CoachChatView({
                 Loading conversation...
               </div>
             ) : messages.length === 0 && !pendingUserText ? (
-              <div className="flex flex-col items-center justify-center py-16 text-center">
+              <div className="flex flex-col items-center justify-center-safe py-6 text-center sm:py-16">
                 <div
                   className="mb-4 h-16 w-16 overflow-hidden rounded-2xl"
                   style={{ backgroundColor: theme.highlight }}
@@ -1816,6 +1835,25 @@ export function CoachChatView({
                 <h2 className="font-display text-xl font-bold text-slop-ink">
                   Hey {settings.athlete.name || 'Runner'} — how are the legs?
                 </h2>
+                <p className="mt-1.5 text-xs text-stone-500 dark:text-stone-400">
+                  Ask about your plan, report how a run felt, or request a change.
+                </p>
+                {/* Starters fill the box rather than sending, so they can be edited first. */}
+                <div className="mt-5 flex max-w-xl flex-wrap justify-center gap-2">
+                  {CHAT_STARTER_PROMPTS.map((prompt) => (
+                    <button
+                      key={prompt}
+                      type="button"
+                      onClick={() => {
+                        setDraft(prompt);
+                        textareaRef.current?.focus();
+                      }}
+                      className="slop-btn rounded-xl border border-black/[0.09] bg-slop-ground px-3 py-2 text-left text-xs font-semibold text-stone-700 transition hover:border-slop-accent/40 hover:bg-slop-soft-tint hover:text-slop-ink dark:border-white/[0.12] dark:text-stone-300 pointer-coarse:min-h-11"
+                    >
+                      {prompt}
+                    </button>
+                  ))}
+                </div>
               </div>
             ) : (
               <>
@@ -1868,7 +1906,9 @@ export function CoachChatView({
                                   ? 'Proposed Changes'
                                   : proposal.status === 'applied'
                                     ? 'Changes Applied'
-                                    : 'Proposed Changes Discarded'}
+                                    : proposal.status === 'superseded'
+                                      ? 'Replaced by a Newer Proposal'
+                                      : 'Proposed Changes Discarded'}
                               </span>
 
                               {proposal.status === 'applied' && (
@@ -1929,7 +1969,7 @@ export function CoachChatView({
                               )}
                             </div>
 
-                            {proposal.status !== 'discarded' && (
+                            {(proposal.status === 'pending' || proposal.status === 'applied') && (
                               <div className="mt-2.5 space-y-2 border-t border-black/[0.06] pt-2 dark:border-white/[0.08]">
                                 {proposal.workouts && proposal.workouts.length > 0 && (
                                   <ul className="divide-y divide-black/[0.06] dark:divide-white/[0.08]">

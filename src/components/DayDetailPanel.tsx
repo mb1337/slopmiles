@@ -559,7 +559,7 @@ export function DayDetailContent({
                         disabled={savingTime}
                         value={effectiveScheduledTime}
                         onChange={(e) => void handleTimeChange(e.target.value)}
-                        className="slop-input !min-h-8 w-auto rounded-lg px-2 py-0.5 font-mono-num text-base font-bold text-slop-ink disabled:opacity-55 sm:text-xs"
+                        className="slop-input !min-h-8 w-auto rounded-lg px-2 py-0.5 font-mono-num text-base font-bold text-slop-ink disabled:opacity-55 sm:text-xs pointer-coarse:!min-h-11"
                       />
                       {isTimeCustomized && defaultDayTime && (
                         <button
@@ -697,7 +697,7 @@ export function DayDetailContent({
       {/* ==================== EMPTY DAY STATE ==================== */}
       {!workout && day.runs.length === 0 && (
         <p className="py-3 text-xs text-stone-500 dark:text-stone-400">
-          Rest day — no runs logged on {day.dayOfWeek}, {formatShortDate(day.date)}.
+          Nothing planned — no runs logged on {day.dayOfWeek}, {formatShortDate(day.date)}.
         </p>
       )}
     </div>

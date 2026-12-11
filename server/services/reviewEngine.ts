@@ -79,6 +79,34 @@ export { alignDateToReviewDay, computeDefaultRoadmapEndDate, isMajorRace };
 
 const FIFTEEN_MINUTES_MS = 15 * 60 * 1000;
 
+// ---- Human-readable scheduler log text (shown in Settings → Auto-Review → Recent Runs) ----
+
+const LOG_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+function formatLogDate(iso: string): string {
+  const [, m, d] = iso.split('-').map(Number);
+  return m && d ? `${LOG_MONTHS[m - 1]} ${d}` : iso;
+}
+
+function formatLogDateRange(startIso: string, endIso: string): string {
+  return `${formatLogDate(startIso)}–${formatLogDate(endIso)}`;
+}
+
+/** Distance in the athlete's preferred units. */
+function formatLogDistance(km: number): string {
+  const units = getAthleteProfile().units;
+  return units === 'mi' ? `${(km * 0.621371).toFixed(1)} mi` : `${km.toFixed(1)} km`;
+}
+
+/** "from Strava with gemini-…", or a plain note that the AI CLI was unavailable. */
+function describeLogGenerator(dataSource: DataSourceMode, modelUsed: string): string {
+  const source = dataSource === 'strava_api' ? 'Strava runs' : 'demo runs';
+  if (modelUsed.startsWith('local-preview')) {
+    return `from ${source} · preview only (AI CLI unavailable)`;
+  }
+  return `from ${source} with ${modelUsed}`;
+}
+
 export async function fetchRunsForSource(
   source: DataSourceMode,
   lookbackDays: number
@@ -706,7 +734,7 @@ export async function amendWeeklyReviewReport(options: {
       const currentReport = getWeeklyReportById(reportId);
       if (!currentReport) throw new Error('Target weekly review report was deleted.');
       updateRunCache();
-      const summary = `No new runs or coaching data added since ${isInitialReview ? 'initial' : 'prior'} review (${amendTarget.weekStartDate}–${amendTarget.weekEndDate}); kept review unchanged.`;
+      const summary = `No new runs or coaching data added since ${isInitialReview ? 'initial' : 'prior'} review (${formatLogDateRange(amendTarget.weekStartDate, amendTarget.weekEndDate)}); kept review unchanged.`;
       appendSchedulerLog({
         id: crypto.randomUUID(),
         timestamp: now.toISOString(),
@@ -800,7 +828,7 @@ export async function amendWeeklyReviewReport(options: {
       const addedKm =
         Math.round(addedRuns.reduce((acc, r) => acc + r.distanceMeters / 1000, 0) * 10) / 10;
       deltaParts.push(
-        `${addedRuns.length} new ${addedRuns.length === 1 ? 'run' : 'runs'} (+${addedKm.toFixed(1)} km)`
+        `${addedRuns.length} new ${addedRuns.length === 1 ? 'run' : 'runs'} (+${formatLogDistance(addedKm)})`
       );
     }
     if (updatedRuns.length > 0) {
@@ -832,7 +860,7 @@ export async function amendWeeklyReviewReport(options: {
     const deltaLabel = deltaParts.join(', ');
     const reviewLabel = isInitialReview ? 'initial baseline review' : 'weekly review';
     const verb = autoTriggered ? 'Auto-amended' : 'Amended';
-    const summary = `${verb} ${reviewLabel} (${weekStartDate}–${weekEndDate}) with ${deltaLabel}`;
+    const summary = `${verb} ${reviewLabel} (${formatLogDateRange(weekStartDate, weekEndDate)}) with ${deltaLabel}`;
 
     const result = { report: amendedReport, amended: true, summary };
     withTransaction(() => {
@@ -847,7 +875,7 @@ export async function amendWeeklyReviewReport(options: {
         timestamp: now.toISOString(),
         triggerType,
         status: 'success',
-        message: `${verb} ${reviewLabel} (${spanDays}d) with ${deltaLabel} (${mergedRuns.length} total runs, ${stats.totalDistanceKm.toFixed(1)} km) via ${dataSource} + ${modelUsed}`,
+        message: `${verb} ${reviewLabel} (${spanDays} days) with ${deltaLabel} · ${mergedRuns.length} runs, ${formatLogDistance(stats.totalDistanceKm)} ${describeLogGenerator(dataSource, modelUsed)}`,
         reportId: amendedReport.id,
       });
     });
@@ -1029,13 +1057,13 @@ export async function runAssessmentJob(options?: {
       phases: effectiveRoadmapDraft.phases,
     });
 
-    const weeksLabel = `${Math.max(1, Math.round(lookbackDays / 7))}w`;
+    const weeksLabel = `${Math.max(1, Math.round(lookbackDays / 7))} weeks`;
     appendSchedulerLog({
       id: crypto.randomUUID(),
       timestamp: now.toISOString(),
       triggerType: 'scheduled',
       status: 'success',
-      message: `Generated end-of-cycle assessment (${weeksLabel}, ${runs.length} runs, ${stats.totalDistanceKm.toFixed(1)} km) + next roadmap "${savedRoadmap.title}" (${savedRoadmap.startDate}–${savedRoadmap.endDate}) via ${dataSource} + ${modelUsed}`,
+      message: `End-of-cycle assessment (${weeksLabel}) and next roadmap "${savedRoadmap.title}" (${formatLogDateRange(savedRoadmap.startDate, savedRoadmap.endDate)}) · ${runs.length} runs, ${formatLogDistance(stats.totalDistanceKm)} ${describeLogGenerator(dataSource, modelUsed)}`,
     });
 
     return {
@@ -1259,7 +1287,7 @@ export async function runWeeklyReviewJob(options?: {
       };
       saveWeeklyReport(report);
 
-      const weeksLabel = `${Math.max(1, Math.round(lookbackDays / 7))}w`;
+      const weeksLabel = `${Math.max(1, Math.round(lookbackDays / 7))} weeks`;
       const planLabel = firstPlan.isPartialWeek
         ? `${matchedPlan.plan.length}-day partial first plan`
         : `${matchedPlan.plan.length}-day first plan`;
@@ -1268,7 +1296,7 @@ export async function runWeeklyReviewJob(options?: {
         timestamp: now.toISOString(),
         triggerType,
         status: 'success',
-        message: `Generated Initial Assessment (${weeksLabel}) + roadmap "${savedRoadmap.title}" (${savedRoadmap.startDate}–${savedRoadmap.endDate}) + ${planLabel} (${runs.length} runs, ${stats.totalDistanceKm.toFixed(1)} km) via ${dataSource} + ${modelUsed}`,
+        message: `Initial assessment (${weeksLabel}), roadmap "${savedRoadmap.title}" (${formatLogDateRange(savedRoadmap.startDate, savedRoadmap.endDate)}) and ${planLabel} · ${runs.length} runs, ${formatLogDistance(stats.totalDistanceKm)} ${describeLogGenerator(dataSource, modelUsed)}`,
         reportId: report.id,
       });
 
@@ -1372,8 +1400,8 @@ export async function runWeeklyReviewJob(options?: {
       triggerType,
       status: 'success',
       message: hasPlannedPreviousWeek
-        ? `Generated brief weekly review + next plan (${runs.length} runs, ${stats.totalDistanceKm.toFixed(1)} km) via ${dataSource} + ${modelUsed}`
-        : `Generated next weekly plan (no prior plan to review; ${runs.length} runs) via ${dataSource} + ${modelUsed}`,
+        ? `Weekly review and next plan · ${runs.length} runs, ${formatLogDistance(stats.totalDistanceKm)} ${describeLogGenerator(dataSource, modelUsed)}`
+        : `Next weekly plan (no prior plan to review) · ${runs.length} runs ${describeLogGenerator(dataSource, modelUsed)}`,
       reportId: report.id,
     });
 

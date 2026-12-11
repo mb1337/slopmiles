@@ -449,7 +449,8 @@ export interface RaceUpdateSummary {
   changeSummary: string;
 }
 
-export type ProposalStatus = 'pending' | 'applied' | 'discarded';
+/** 'superseded': a newer proposal in the same chat changes the same workout, race, review or roadmap. */
+export type ProposalStatus = 'pending' | 'applied' | 'discarded' | 'superseded';
 
 export interface ProposedWorkoutPatch {
   title: string;

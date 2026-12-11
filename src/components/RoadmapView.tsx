@@ -382,8 +382,8 @@ export function RoadmapView({
                   )}
                 </div>
 
-                {/* 3-Column Period Stat Strip */}
-                <div className="grid shrink-0 grid-cols-3 gap-4 border-t border-black/[0.07] pt-3 text-xs dark:border-white/[0.08] sm:gap-6 sm:border-l sm:border-t-0 sm:pl-6 sm:pt-0">
+                {/* 4-Column Period Stat Strip */}
+                <div className="grid shrink-0 grid-cols-4 gap-3 border-t border-black/[0.07] pt-3 text-xs dark:border-white/[0.08] sm:gap-6 sm:border-l sm:border-t-0 sm:pl-6 sm:pt-0">
                   <div className="min-w-0">
                     <div className="text-[0.6875rem] font-medium text-stone-500 dark:text-stone-400">
                       Distance
@@ -403,10 +403,13 @@ export function RoadmapView({
                     <div className="font-mono-num mt-0.5 truncate text-xs font-bold text-slop-ink sm:text-sm">
                       {formatPace(headerStats.avgSpeedMps, units)}
                     </div>
-                    <div className="text-[0.6875rem] text-stone-500 dark:text-stone-400">
-                      {headerStats.totalMovingSeconds > 0
-                        ? formatMinutes(Math.round(headerStats.totalMovingSeconds / 60))
-                        : 'logged'}
+                  </div>
+                  <div className="min-w-0">
+                    <div className="text-[0.6875rem] font-medium text-stone-500 dark:text-stone-400">
+                      Elevation
+                    </div>
+                    <div className="font-mono-num mt-0.5 truncate text-xs font-bold text-slop-ink sm:text-sm">
+                      +{formatElevation(headerStats.totalElevationMeters, units)}
                     </div>
                   </div>
                   <div className="min-w-0">
@@ -417,9 +420,6 @@ export function RoadmapView({
                       {headerStats.avgHeartrate
                         ? `${Math.round(headerStats.avgHeartrate)} bpm`
                         : '—'}
-                    </div>
-                    <div className="truncate text-[0.6875rem] text-stone-500 dark:text-stone-400">
-                      +{formatElevation(headerStats.totalElevationMeters, units)}
                     </div>
                   </div>
                 </div>
@@ -807,8 +807,8 @@ export function RoadmapView({
                             </div>
                           </div>
 
-                          <div className="mt-3 flex items-baseline justify-between gap-2 text-[11px]">
-                            <span className="font-mono-num truncate text-stone-500 dark:text-stone-400">
+                          <div className="mt-3 flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5 text-[11px]">
+                            <span className="font-mono-num whitespace-nowrap text-stone-500 dark:text-stone-400">
                               {formatShortDate(phase.startDate)} – {formatShortDate(phase.endDate)}
                             </span>
                             <span className="font-mono-num shrink-0 font-bold text-slop-ink">
@@ -959,7 +959,7 @@ export function RoadmapView({
                       <ResponsiveContainer width="100%" height="100%">
                         <ComposedChart
                           data={chartData}
-                          margin={{ top: 8, right: 12, left: -16, bottom: 0 }}
+                          margin={{ top: 8, right: 12, left: -8, bottom: 0 }}
                         >
                           <CartesianGrid
                             strokeDasharray="4 4"
@@ -968,7 +968,9 @@ export function RoadmapView({
                           />
                           <XAxis
                             dataKey="weekLabel"
-                            tick={{ fontSize: 11, fill: isDark ? '#A8A29E' : '#57534E' }}
+                            tick={{ fontSize: 10, fill: isDark ? '#A8A29E' : '#57534E' }}
+                            // Label every week on typical (≤16 week) cycles instead of letting Recharts drop some.
+                            interval={chartData.length > 16 ? 'preserveStartEnd' : 0}
                             axisLine={false}
                             tickLine={false}
                           />
@@ -976,6 +978,7 @@ export function RoadmapView({
                             tick={{ fontSize: 11, fill: isDark ? '#A8A29E' : '#57534E' }}
                             axisLine={false}
                             tickLine={false}
+                            tickFormatter={(v: number) => `${v}m`}
                           />
                           <Tooltip
                             contentStyle={{

@@ -63,14 +63,38 @@ export function getReportSpanDays(weekStartDate: string, weekEndDate: string): n
   return Math.round((endMs - startMs) / 86400_000) + 1;
 }
 
-export function formatDateTime(iso: string): string {
+export function formatDateTime(
+  iso: string,
+  options?: { timeZone?: string; showZone?: boolean }
+): string {
   const d = new Date(iso);
-  return d.toLocaleString(undefined, {
+  const base: Intl.DateTimeFormatOptions = {
     month: 'short',
     day: 'numeric',
     hour: 'numeric',
     minute: '2-digit',
-  });
+    ...(options?.showZone ? { timeZoneName: 'short' } : {}),
+  };
+  if (options?.timeZone) {
+    try {
+      return d.toLocaleString(undefined, { ...base, timeZone: options.timeZone });
+    } catch {
+      // Invalid zone: fall back to the device's own zone below.
+    }
+  }
+  return d.toLocaleString(undefined, base);
+}
+
+/** All IANA zones the browser knows, with `current` kept even if the browser omits it. */
+export function listTimeZones(current?: string): string[] {
+  let zones: string[] = [];
+  try {
+    zones = Intl.supportedValuesOf('timeZone');
+  } catch {
+    zones = [];
+  }
+  if (current && !zones.includes(current)) zones = [current, ...zones];
+  return zones;
 }
 
 export function formatTimeAgo(iso: string): string {

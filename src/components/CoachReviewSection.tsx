@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowRight, Check, Copy, RefreshCw, Sparkles, Trash2 } from 'lucide-react';
+import { ArrowRight, Check, Copy, Sparkles, Trash2 } from 'lucide-react';
 import {
   Area,
   AreaChart,
@@ -22,9 +22,7 @@ interface CoachReviewSectionProps {
   reports: WeeklyReportRecord[];
   assessments: AssessmentRecord[];
   settings: AppSettings;
-  isGenerating: boolean;
   isOffline?: boolean;
-  onGenerateReview: () => void;
   onDeleteReport: (id: string) => void;
   onOpenAssessment: (assessmentId: string) => void;
   onSelectWeek: (weekId: string) => void;
@@ -36,9 +34,7 @@ export function CoachReviewSection({
   reports,
   assessments,
   settings,
-  isGenerating,
   isOffline = false,
-  onGenerateReview,
   onDeleteReport,
   onOpenAssessment,
   onSelectWeek,
@@ -100,8 +96,7 @@ export function CoachReviewSection({
     }));
   }, [weeks, reports]);
 
-  const showEmptyGenerateCta = !activeReport && reports.length === 0;
-  if (!activeReport && !showEmptyGenerateCta && trendData.length <= 1) {
+  if (!activeReport && trendData.length <= 1) {
     return null;
   }
 
@@ -115,33 +110,6 @@ export function CoachReviewSection({
 
   return (
     <div id="coach-review-section" className="scroll-mt-20 space-y-8">
-      {showEmptyGenerateCta && (
-        <section className="border-t border-black/[0.08] pt-7 dark:border-white/[0.08]">
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-            <div>
-              <span className="text-[11px] font-bold uppercase tracking-wider text-slop-accent">
-                Get Started
-              </span>
-              <h2 className="font-display mt-1 text-lg font-bold text-slop-ink">
-                Ready for your initial assessment &amp; first plan
-              </h2>
-              <p className="mt-1 text-xs text-stone-500 dark:text-stone-400">
-                Analyze your recent training history in a multi-week assessment and generate your macrocycle roadmap and first weekly plan.
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={onGenerateReview}
-              disabled={isGenerating || isOffline}
-              className="slop-btn bg-slop-accent inline-flex w-full shrink-0 items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-xs font-bold text-white disabled:opacity-60 sm:w-auto"
-            >
-              <RefreshCw className={`h-3.5 w-3.5 ${isGenerating ? 'animate-spin' : ''}`} />
-              {isGenerating ? 'Generating...' : 'Run Assessment & First Plan'}
-            </button>
-          </div>
-        </section>
-      )}
-
       {activeReport && (
         <section
           key={`${selectedWeek.id}:${activeReport.id}`}
@@ -289,7 +257,7 @@ export function CoachReviewSection({
               <ResponsiveContainer width="100%" height="100%">
                 <AreaChart
                   data={trendData}
-                  margin={{ top: 8, right: 12, left: -18, bottom: 0 }}
+                  margin={{ top: 8, right: 12, left: -8, bottom: 0 }}
                   onClick={(state) => {
                     const idx =
                       typeof state?.activeTooltipIndex === 'number'
@@ -312,6 +280,7 @@ export function CoachReviewSection({
                     tick={{ fontSize: 11, fill: isDark ? '#A8A29E' : '#57534E' }}
                     axisLine={false}
                     tickLine={false}
+                    tickFormatter={(v: number) => `${v}m`}
                   />
                   <Tooltip
                     contentStyle={{
@@ -384,7 +353,7 @@ export function CoachReviewSection({
                               <button
                                 type="button"
                                 onClick={() => onSelectWeek(point.weekId!)}
-                                className="font-bold text-slop-accent hover:underline"
+                                className="font-bold text-slop-accent hover:underline pointer-coarse:py-3"
                               >
                                 Jump to {point.label}
                               </button>

@@ -202,14 +202,11 @@ function formatReviewCompletionBanner(
   report: WeeklyReportRecord,
   assessment?: AssessmentRecord,
   roadmap?: MacrocycleRoadmap,
-  providerName = 'AI CLI'
-): string {
+): string | null {
   const isFirstSetup = Boolean(assessment && !report.analysis.reviewMarkdown?.trim());
-  if (report.generatorMode === 'demo_fallback') {
-    return isFirstSetup
-      ? `Generated preview assessment, roadmap & first plan (check Settings to verify ${providerName}).`
-      : `Generated preview plan (check Settings to verify ${providerName}).`;
-  }
+  // A preview (demo fallback) isn't a success: the Training view's Preview banner explains
+  // what happened and how to fix it, so don't also show a green "generated" notice.
+  if (report.generatorMode === 'demo_fallback') return null;
   if (isFirstSetup) {
     const planDays = report.analysis.plan.length;
     const planDesc = planDays < 7 ? `${planDays}-day partial first plan` : 'first weekly plan';
@@ -945,8 +942,7 @@ export default function App() {
               formatReviewCompletionBanner(
                 createdReport,
                 createdAssessment,
-                createdRoadmap,
-                settings?.aiProvider === 'codex_cli' ? 'Codex CLI' : 'Antigravity CLI'
+                createdRoadmap
               )
             );
           } else if (finishedKind === 'auto_amendment') {
@@ -1139,8 +1135,7 @@ export default function App() {
         formatReviewCompletionBanner(
           res.report,
           res.assessment,
-          res.roadmap,
-          settings?.aiProvider === 'codex_cli' ? 'Codex CLI' : 'Antigravity CLI'
+          res.roadmap
         )
       );
     } catch (err) {
@@ -1375,6 +1370,10 @@ export default function App() {
         ? 'animate-pulse bg-slop-accent'
         : 'bg-emerald-500';
 
+  const needsStravaSetup = settings?.dataSource === 'strava_api' && !settings.stravaConnected;
+  const syncSourceLabel = settings?.dataSource === 'strava_api' ? 'Strava' : 'Demo';
+  // State-or-freshness label shared by the desktop rail and the mobile header pill.
+  // Pages other than Training/Roadmap don't auto-sync, so "Not synced" is a real state there.
   const syncLabel = isOfflineMode
     ? isReconnecting
       ? 'Reconnecting...'
@@ -1383,13 +1382,11 @@ export default function App() {
       ? 'Syncing...'
       : syncError
         ? 'Sync error'
-        : liveSync
-          ? formatTimeAgo(liveSync.fetchedAt)
-          : settings?.dataSource === 'strava_api'
-            ? settings.stravaConnected
-              ? 'Strava'
-              : 'Setup Strava'
-            : 'Demo';
+        : needsStravaSetup
+          ? 'Set up Strava'
+          : liveSync
+            ? formatTimeAgo(liveSync.fetchedAt)
+            : 'Not synced';
 
   const isCoachFullScreen = tab === 'coach' && !isOfflineMode && !loading && Boolean(settings);
   const mobileHeaderRef = useRef<HTMLElement | null>(null);
@@ -1602,9 +1599,9 @@ export default function App() {
                 <span className="flex min-w-0 items-center gap-2">
                   <span aria-hidden="true" className={`h-2 w-2 shrink-0 rounded-full ${syncStatusDot}`} />
                   <span className="truncate">
-                    {isOfflineMode
+                    {isOfflineMode || needsStravaSetup
                       ? syncLabel
-                      : `${settings?.dataSource === 'strava_api' ? 'Strava' : 'Demo'} · ${syncLabel}`}
+                      : `${syncSourceLabel} · ${syncLabel}`}
                   </span>
                 </span>
                 <span className="inline-flex shrink-0 items-center gap-1 font-bold text-slop-accent">
@@ -1656,7 +1653,7 @@ export default function App() {
               type="button"
               onClick={handleToggleDarkMode}
               aria-label={resolvedThemeMode === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
-              className="flex h-8 w-8 items-center justify-center rounded-lg text-stone-700 transition hover:bg-black/[0.05] active:scale-95 dark:text-stone-300 dark:hover:bg-white/[0.07]"
+              className="flex h-10 w-10 items-center justify-center rounded-lg text-stone-700 transition hover:bg-black/[0.05] active:scale-95 dark:text-stone-300 dark:hover:bg-white/[0.07] pointer-coarse:h-11 pointer-coarse:w-11"
             >
               {resolvedThemeMode === 'dark' ? (
                 <Sun aria-hidden="true" className="h-4 w-4" />
@@ -1669,8 +1666,10 @@ export default function App() {
               type="button"
               onClick={() => (isOfflineMode ? void handleReconnect() : void syncLiveRuns(true))}
               disabled={isSyncingRuns || isReconnecting}
-              aria-label={isOfflineMode ? 'Retry connection' : 'Sync Strava runs'}
-              className="inline-flex min-h-8 items-center gap-1.5 rounded-lg border border-black/[0.08] bg-slop-panel px-2.5 py-1 text-[0.6875rem] font-bold text-stone-700 transition active:scale-95 disabled:opacity-60 dark:border-white/[0.1] dark:text-stone-200"
+              aria-label={
+                isOfflineMode ? 'Retry connection' : `Sync ${syncSourceLabel} runs (${syncLabel})`
+              }
+              className="inline-flex min-h-10 pointer-coarse:min-h-11 items-center gap-1.5 rounded-lg border border-black/[0.08] bg-slop-panel px-2.5 py-1 text-[0.6875rem] font-bold text-stone-700 transition active:scale-95 disabled:opacity-60 dark:border-white/[0.1] dark:text-stone-200"
             >
               <span aria-hidden="true" className={`h-2 w-2 rounded-full ${syncStatusDot}`} />
               <span>{syncLabel}</span>
@@ -1804,6 +1803,7 @@ export default function App() {
                   onUpdateWorkoutTime={handleUpdateWorkoutTime}
                   onRevertRunCorrection={handleRevertRunCorrection}
                   onDeleteRunNote={handleDeleteRunNote}
+                  onOpenSettings={(settingsTab) => navigate({ tab: 'settings', settingsTab })}
                 />
               )}
 
