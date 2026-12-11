@@ -38,7 +38,10 @@ import type {
   ThemeMode,
   WeeklyReportRecord,
   WeeklyReviewAnalysis,
+  VdotHistoryEntry,
+  VdotRecord,
 } from '../shared/types.js';
+import type { VdotDraft } from '../shared/vdot.js';
 import { normalizeRoadmapPhaseDetails } from '../shared/macrocycles.js';
 import { applyRunCorrections, stripRunCorrection } from '../shared/runCorrections.js';
 import { applyRunNotes, stripRunNotes } from '../shared/runNotes.js';
@@ -243,6 +246,18 @@ db.exec(`
     PRIMARY KEY (id, source)
   );
 
+  CREATE TABLE IF NOT EXISTS vdot_history (
+    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+    id TEXT UNIQUE NOT NULL,
+    recorded_at TEXT NOT NULL,
+    set_by TEXT NOT NULL,
+    value REAL,
+    source TEXT,
+    detail TEXT,
+    effort_date TEXT,
+    run_id TEXT
+  );
+
   CREATE TABLE IF NOT EXISTS push_subscriptions (
     id TEXT PRIMARY KEY,
     endpoint TEXT UNIQUE NOT NULL,
@@ -328,6 +343,9 @@ function migrateWeeklyReports(): void {
   }
   if (!columns.some((c) => c.name === 'assessment_id')) {
     db.exec('ALTER TABLE weekly_reports ADD COLUMN assessment_id TEXT;');
+  }
+  if (!columns.some((c) => c.name === 'plan_vdot_json')) {
+    db.exec('ALTER TABLE weekly_reports ADD COLUMN plan_vdot_json TEXT;');
   }
 }
 
@@ -1132,6 +1150,98 @@ export function saveCodexCliPath(cliPath: string): void {
   setKv('codex_cli_path', cliPath.trim());
 }
 
+interface VdotHistoryRow {
+  id: string;
+  recorded_at: string;
+  set_by: VdotRecord['setBy'];
+  value: number | null;
+  source: VdotRecord['source'] | null;
+  detail: string | null;
+  effort_date: string | null;
+  run_id: string | null;
+}
+
+function rowToVdotHistoryEntry(row: VdotHistoryRow): VdotHistoryEntry {
+  return {
+    id: row.id,
+    recordedAt: row.recorded_at,
+    setBy: row.set_by,
+    value: row.value,
+    ...(row.source ? { source: row.source } : {}),
+    ...(row.detail ? { detail: row.detail } : {}),
+    ...(row.effort_date ? { effortDate: row.effort_date } : {}),
+    ...(row.run_id ? { runId: row.run_id } : {}),
+  };
+}
+
+function vdotHistoryEntryToRecord(entry: VdotHistoryEntry | undefined): VdotRecord | null {
+  if (!entry || entry.value === null || !entry.source || !entry.effortDate) return null;
+  return {
+    value: entry.value,
+    source: entry.source,
+    detail: entry.detail ?? '',
+    effortDate: entry.effortDate,
+    ...(entry.runId ? { runId: entry.runId } : {}),
+    setBy: entry.setBy,
+    updatedAt: entry.recordedAt,
+  };
+}
+
+/** VDOT changes, newest first. */
+export function listVdotHistory(limit = 50): VdotHistoryEntry[] {
+  const rows = db
+    .prepare('SELECT * FROM vdot_history ORDER BY seq DESC LIMIT ?')
+    .all(Math.max(1, Math.floor(limit))) as unknown as VdotHistoryRow[];
+  return rows.map(rowToVdotHistoryEntry);
+}
+
+/** The current VDOT is the latest history entry, unless that entry cleared it. */
+export function getCurrentVdot(): VdotRecord | null {
+  return vdotHistoryEntryToRecord(listVdotHistory(1)[0]);
+}
+
+/**
+ * Records a new current VDOT (or with `null`, clears it) as a history entry. `touchContext`
+ * marks coaching context as changed so the active review can be amended; reviews and
+ * assessments that set VDOT themselves pass false to avoid re-triggering an amendment of what
+ * they just wrote.
+ */
+export function saveCurrentVdot(
+  draft: VdotDraft | null,
+  options: { setBy: VdotRecord['setBy']; touchContext?: boolean }
+): VdotRecord | null {
+  if (!draft && !getCurrentVdot()) return null;
+  const entry: VdotHistoryEntry = {
+    id: crypto.randomUUID(),
+    recordedAt: new Date().toISOString(),
+    setBy: options.setBy,
+    value: draft ? draft.value : null,
+    ...(draft
+      ? {
+          source: draft.source,
+          detail: draft.detail,
+          effortDate: draft.effortDate,
+          ...(draft.runId ? { runId: draft.runId } : {}),
+        }
+      : {}),
+  };
+  db.prepare(
+    `INSERT INTO vdot_history (id, recorded_at, set_by, value, source, detail, effort_date, run_id)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+  ).run(
+    entry.id,
+    entry.recordedAt,
+    entry.setBy,
+    entry.value,
+    entry.source ?? null,
+    entry.detail ?? null,
+    entry.effortDate ?? null,
+    entry.runId ?? null
+  );
+  if (options.touchContext !== false) touchCoachContextUpdatedAt();
+  return vdotHistoryEntryToRecord(entry);
+}
+
 export function getAppSettings(): AppSettings {
   const stravaClient = getEffectiveStravaClient();
   const stravaTokens = getStravaTokens();
@@ -1161,6 +1271,7 @@ export function getAppSettings(): AppSettings {
     schedule: getScheduleConfig(),
     defaultWorkoutTimes: getDefaultWorkoutTimes(),
     notifications: getPushNotificationConfig(),
+    currentVdot: getCurrentVdot(),
   };
 }
 
@@ -1184,6 +1295,7 @@ interface ReportRow {
   avg_heartrate: number | null;
   runs_snapshot_json: string;
   analysis_json: string;
+  plan_vdot_json?: string | null;
 }
 
 function normalizeStoredWorkout(
@@ -1255,6 +1367,7 @@ function rowToReport(row: ReportRow, todayIso: string): WeeklyReportRecord {
     avgHeartrate: row.avg_heartrate,
     runsSnapshot: JSON.parse(row.runs_snapshot_json),
     analysis,
+    ...(row.plan_vdot_json ? { planVdot: JSON.parse(row.plan_vdot_json) as VdotRecord | null } : {}),
   };
 }
 
@@ -1264,8 +1377,8 @@ export function saveWeeklyReport(report: WeeklyReportRecord): void {
       id, created_at, amended_at, assessment_id, week_start_date, week_end_date, plan_start_date, plan_end_date,
       data_source, generator_mode, model_used, trigger_type,
       runs_count, total_distance_km, total_moving_seconds, total_elevation_meters, avg_heartrate,
-      runs_snapshot_json, analysis_json
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      runs_snapshot_json, analysis_json, plan_vdot_json
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(id) DO UPDATE SET
       amended_at = excluded.amended_at,
       assessment_id = excluded.assessment_id,
@@ -1281,7 +1394,8 @@ export function saveWeeklyReport(report: WeeklyReportRecord): void {
       total_elevation_meters = excluded.total_elevation_meters,
       avg_heartrate = excluded.avg_heartrate,
       runs_snapshot_json = excluded.runs_snapshot_json,
-      analysis_json = excluded.analysis_json`
+      analysis_json = excluded.analysis_json,
+      plan_vdot_json = excluded.plan_vdot_json`
   ).run(
     report.id,
     report.createdAt,
@@ -1301,7 +1415,8 @@ export function saveWeeklyReport(report: WeeklyReportRecord): void {
     report.totalElevationMeters,
     report.avgHeartrate,
     JSON.stringify(report.runsSnapshot),
-    JSON.stringify(report.analysis)
+    JSON.stringify(report.analysis),
+    report.planVdot ? JSON.stringify(report.planVdot) : null
   );
   if (report.runsSnapshot?.length) {
     upsertSyncedRuns(report.runsSnapshot, { sourceOverride: report.dataSource });
@@ -2650,6 +2765,7 @@ export function deleteAllUserData(): DeletedDataCounts {
     const races = Number(db.prepare('DELETE FROM races').run().changes) || 0;
     const schedulerLogs = Number(db.prepare('DELETE FROM scheduler_logs').run().changes) || 0;
 
+    db.prepare('DELETE FROM vdot_history').run();
     db.prepare('DELETE FROM kv_store WHERE key IN (?, ?)').run(
       'live_runs_cache',
       'coach_context_updated_at'

@@ -250,6 +250,8 @@ export interface WeeklyReportRecord {
   avgHeartrate: number | null;
   runsSnapshot: StravaRun[];
   analysis: WeeklyReviewAnalysis;
+  /** VDOT in effect when this week's plan was generated, amended, or last changed in chat. */
+  planVdot?: VdotRecord | null;
 }
 
 export interface RaceEvent {
@@ -338,6 +340,31 @@ export interface PushTestResult {
   error?: string;
 }
 
+export type VdotSource = 'race' | 'time_trial' | 'workout' | 'estimate' | 'manual';
+
+/** The athlete's current Daniels VDOT, which anchors training paces. */
+export interface VdotRecord {
+  value: number; // 20–90, one decimal
+  source: VdotSource;
+  detail: string; // What it is based on, e.g. "Turkey Trot 5K in 19:57"
+  effortDate: string; // Local YYYY-MM-DD of the effort it is based on
+  runId?: string;
+  setBy: 'coach' | 'athlete';
+  updatedAt: string; // ISO timestamp
+}
+
+/** One change to the athlete's VDOT. `value` is null when the athlete cleared it. */
+export interface VdotHistoryEntry {
+  id: string;
+  recordedAt: string; // ISO timestamp
+  setBy: 'coach' | 'athlete';
+  value: number | null;
+  source?: VdotSource;
+  detail?: string;
+  effortDate?: string;
+  runId?: string;
+}
+
 export interface AppSettings {
   dataSource: DataSourceMode;
   aiProvider: AiProviderMode;
@@ -361,6 +388,7 @@ export interface AppSettings {
   schedule: ScheduleConfig;
   defaultWorkoutTimes?: DefaultWorkoutTimes;
   notifications?: PushNotificationConfig;
+  currentVdot?: VdotRecord | null;
 }
 
 export interface SchedulerLogEntry {
@@ -602,6 +630,7 @@ export interface CoachChatActions {
   runNotesAdded?: RunNoteActionSummary[];
   runNotesUpdated?: RunNoteActionSummary[];
   runNotesRemoved?: ProposedRunNoteRemoval[];
+  vdotUpdated?: VdotRecord;
   racesAdded?: RaceEvent[];
   racesUpdated?: RaceUpdateSummary[];
   racesRemoved?: ProposedRaceRemoval[];

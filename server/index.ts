@@ -68,6 +68,9 @@ import {
   saveAiProvider,
   saveAthleteProfile,
   saveCoachMemory,
+  saveCurrentVdot,
+  getCurrentVdot,
+  listVdotHistory,
   saveCodexChatModel,
   saveCodexChatReasoningEffort,
   saveCodexCliPath,
@@ -125,6 +128,8 @@ import {
   runCoachChatTurn,
 } from './services/coachChat.js';
 import { cleanupStaleWorkspaces } from './services/coachWorkspace.js';
+import { getLocalDateIso } from './services/weeklyCoach.js';
+import { parseVdotDraft } from '../shared/vdot.js';
 import {
   buildStravaAuthUrl,
   exchangeStravaCode,
@@ -1254,6 +1259,38 @@ app.delete('/api/coach/memories/:id', (req, res) => {
     return;
   }
   res.json({ ok: true, memories: listCoachMemories() });
+});
+
+// Current VDOT (the coach can also set this on its own from chat, reviews, and assessments)
+app.get('/api/vdot', (_req, res) => {
+  res.json({ currentVdot: getCurrentVdot(), history: listVdotHistory() });
+});
+
+app.put('/api/vdot', (req, res) => {
+  const body = req.body ?? {};
+  const todayIso = getLocalDateIso(new Date(), getScheduleConfig().timezone);
+  const parsed = parseVdotDraft(
+    {
+      value: typeof body.value === 'number' ? body.value : Number(body.value),
+      source: body.source ?? 'manual',
+      detail: typeof body.detail === 'string' && body.detail.trim() ? body.detail : 'Entered in Settings',
+      effortDate:
+        typeof body.effortDate === 'string' && body.effortDate.trim() ? body.effortDate : todayIso,
+      ...(typeof body.runId === 'string' ? { runId: body.runId } : {}),
+    },
+    { todayIso }
+  );
+  if (!parsed.ok || !parsed.draft) {
+    res.status(400).json({ error: parsed.ok ? 'VDOT value is required.' : `Invalid VDOT: ${parsed.error}` });
+    return;
+  }
+  const currentVdot = saveCurrentVdot(parsed.draft, { setBy: 'athlete' });
+  res.json({ currentVdot, history: listVdotHistory() });
+});
+
+app.delete('/api/vdot', (_req, res) => {
+  saveCurrentVdot(null, { setBy: 'athlete' });
+  res.json({ currentVdot: null, history: listVdotHistory() });
 });
 
 // Scheduler status

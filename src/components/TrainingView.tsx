@@ -572,20 +572,30 @@ export function TrainingView({
                   </span>
                 </div>
 
-                {targetMinutes > 0 ? (
-                  <span
-                    className="font-mono-num text-[0.6875rem] font-bold text-slop-accent"
-                    title={
-                      isPartialPlanWeek
-                        ? `${planWindowMinutes} min logged on planned days`
-                        : undefined
-                    }
-                  >
-                    {targetPct}% of {targetMinutes}m{isPartialPlanWeek ? ' planned' : ''}
-                  </span>
-                ) : (
-                  <span className="text-[0.6875rem] font-medium text-stone-500 dark:text-stone-400">No plan target</span>
-                )}
+                <span className="flex flex-wrap items-baseline gap-x-2">
+                  {planReport?.planVdot && (
+                    <span
+                      className="font-mono-num text-[0.6875rem] font-bold text-stone-500 dark:text-stone-400"
+                      title={`Plan built at VDOT ${planReport.planVdot.value.toFixed(1)} (${planReport.planVdot.detail})`}
+                    >
+                      VDOT {planReport.planVdot.value.toFixed(1)}
+                    </span>
+                  )}
+                  {targetMinutes > 0 ? (
+                    <span
+                      className="font-mono-num text-[0.6875rem] font-bold text-slop-accent"
+                      title={
+                        isPartialPlanWeek
+                          ? `${planWindowMinutes} min logged on planned days`
+                          : undefined
+                      }
+                    >
+                      {targetPct}% of {targetMinutes}m{isPartialPlanWeek ? ' planned' : ''}
+                    </span>
+                  ) : (
+                    <span className="text-[0.6875rem] font-medium text-stone-500 dark:text-stone-400">No plan target</span>
+                  )}
+                </span>
               </div>
 
               <progress

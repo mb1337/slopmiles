@@ -32,7 +32,9 @@ import type {
   WeeklyReportRecord,
   WorkoutAdjustmentSummary,
   WorkoutType,
+  VdotRecord,
 } from '../../shared/types.js';
+import { VDOT_STALE_DAYS, formatVdotSummary, isVdotStale } from '../../shared/vdot.js';
 import {
   buildRunCorrectionChangeSummary,
   getBaseRunValues,
@@ -67,6 +69,7 @@ import {
   getDataSource,
   getLiveRunsCache,
   getRaceById,
+  getCurrentVdot,
   getRoadmapById,
   getRunCorrectionByRunId,
   getRunNoteById,
@@ -81,8 +84,10 @@ import {
   listRunCorrections,
   listRunNotes,
   listSyncedRuns,
+  listVdotHistory,
   listWeeklyReports,
   saveCoachMemory,
+  saveCurrentVdot,
   saveRace,
   saveRoadmap,
   saveRunCorrection,
@@ -204,6 +209,9 @@ function formatChatMessageLine(
         `[Saved note: ${m.actions.memoriesAdded.map((mem) => mem.content).join('; ')}]`
       );
     }
+    if (m.actions.vdotUpdated) {
+      tags.push(`[Saved VDOT: ${formatVdotSummary(m.actions.vdotUpdated)}]`);
+    }
     if (m.actions.runNotesAdded?.length) {
       tags.push(
         `[Attached run note: ${m.actions.runNotesAdded.map((n) => `${n.runName} (${n.runDate}): ${n.content}`).join('; ')}]`
@@ -248,6 +256,7 @@ function buildCoachChatPrompt(params: {
   runsCount: number;
   runCorrectionsCount: number;
   runNotesCount: number;
+  currentVdot: VdotRecord | null;
   history: CoachChatMessage[];
   userMessage: string;
   userMessageInFile?: boolean;
@@ -265,6 +274,7 @@ function buildCoachChatPrompt(params: {
     runsCount,
     runCorrectionsCount,
     runNotesCount,
+    currentVdot,
     history,
     userMessage,
     userMessageInFile,
@@ -359,6 +369,12 @@ function buildCoachChatPrompt(params: {
   }
   const runMetaSuffix = runMetaParts.length > 0 ? ` (${runMetaParts.join('; ')})` : '';
 
+  const vdotLine = currentVdot
+    ? `Current VDOT (\`vdot.json\`): ${formatVdotSummary(currentVdot)}${
+        isVdotStale(currentVdot, todayIso) ? ` — over ${Math.round(VDOT_STALE_DAYS / 7)} weeks old; update it if recent data supports a new value` : ''
+      }`
+    : 'Current VDOT (`vdot.json`): not set yet — set it once a race, time trial, or solid workout data gives a reliable value';
+
   const todayDow = getDayOfWeekName(todayIso);
   const localTimePart = nowLocalDateTime?.split(' ')[1];
   const todayLabel = `${todayIso} (${todayDow}${localTimePart ? ` ${localTimePart}` : ''}${timezone ? `, ${timezone}` : ''})`;
@@ -366,7 +382,7 @@ function buildCoachChatPrompt(params: {
   const sections: string[] = [
     `You are the athlete's running coach in SlopMiles. Today is ${todayLabel}. All dates and timestamps in this workspace are already in local time. Read \`INSTRUCTIONS.md\` in this workspace before using tools or editing files.`,
     `## Athlete Config\n${profileLines.join('\n')}`,
-    `## Current Snapshot\n- ${nextRaceLine}\n- ${activeRoadmapLine}\n- Field Notes in \`notes.json\`: ${memoriesCount}\n- Runs available via \`node tools/runs.mjs\`: ${runsCount}${runMetaSuffix}\n\n${planSnapshot}`,
+    `## Current Snapshot\n- ${nextRaceLine}\n- ${activeRoadmapLine}\n- ${vdotLine}\n- Field Notes in \`notes.json\`: ${memoriesCount}\n- Runs available via \`node tools/runs.mjs\`: ${runsCount}${runMetaSuffix}\n\n${planSnapshot}`,
   ];
 
   if (recentLines.length > 0) {
@@ -387,9 +403,10 @@ function buildCoachChatPrompt(params: {
 
   sections.push(
     `## Action Rules
-- Use \`node tools/runs.mjs\`, \`node tools/reports.mjs\`, \`node tools/assessments.mjs\`, or \`node tools/roadmaps.mjs\`, or read \`notes.json\`, \`races.json\`, \`roadmap.json\`, \`context/history.md\`, \`plan/review.md\`, \`plan/workouts/<date>.md\`, only when needed to answer accurately.
+- Use \`node tools/runs.mjs\`, \`node tools/reports.mjs\`, \`node tools/assessments.mjs\`, \`node tools/roadmaps.mjs\`, or \`node tools/vdot.mjs\`, or read \`notes.json\`, \`races.json\`, \`roadmap.json\`, \`context/history.md\`, \`plan/review.md\`, \`plan/workouts/<date>.md\`, only when needed to answer accurately.
 - Edit \`notes.json\` for durable athlete-wide Field Notes (additions/updates are saved automatically; removals are staged for approval — always preserve existing \`id\` fields).
 - Edit \`run_notes.json\` to attach or update a note on a specific logged run (e.g., how it felt, terrain/weather, shoes, fueling, or a coach debrief takeaway for that run — additions/updates are saved automatically; removals are staged for approval). Look up the exact \`runId\` via \`node tools/runs.mjs\` first and keep existing entries and their \`id\`s.
+- Edit \`vdot.json\` whenever the evidence shows the athlete's VDOT has changed (saved automatically, no approval needed); check paces with \`node tools/vdot.mjs\`, base workout target paces on the saved VDOT, and tell the athlete when you change it.
 - Edit \`plan/schedule.json\`, \`plan/workouts/<date>.md\`, \`roadmap.json\`, or \`races.json\` only when proposing plan, macrocycle roadmap, or race changes (staged for the athlete to Apply or Discard). Never edit \`readOnly: true\` days. Always keep existing races and their \`id\`s in \`races.json\`.
 - Edit \`run_corrections.json\` ONLY when the athlete explicitly asks to correct a synced workout (e.g., forgot to start watch, inaccurate treadmill distance, bad HR reading) or revert a correction (staged for Apply or Discard; original synced data is always preserved). Look up the exact \`runId\` via \`node tools/runs.mjs\` first and keep all existing entries unless updating/reverting one.${
       report
@@ -871,6 +888,7 @@ export interface CoachChatTurnResult {
   memories: CoachMemory[];
   races: RaceEvent[];
   liveSync?: LiveRunsSyncState | null;
+  currentVdot?: VdotRecord | null;
 }
 
 export async function runCoachChatTurn(options: {
@@ -894,6 +912,7 @@ export async function runCoachChatTurn(options: {
   const existingMemories = listCoachMemories();
   const runCorrections = listRunCorrections();
   const existingRunNotes = listRunNotes();
+  const currentVdot = getCurrentVdot();
   let cachedLive = getLiveRunsCache();
   if (!cachedLive) {
     cachedLive = await syncLiveRuns({ force: false }).catch(() => null);
@@ -985,6 +1004,8 @@ export async function runCoachChatTurn(options: {
       runCorrections,
       runNotes: existingRunNotes,
       historyMarkdown: formatHistoryMarkdown(history, athlete.name, schedule.timezone),
+      currentVdot,
+      vdotHistory: listVdotHistory(),
     });
 
     try {
@@ -1011,6 +1032,7 @@ export async function runCoachChatTurn(options: {
         runsCount: totalContextRuns,
         runCorrectionsCount: runCorrections.length,
         runNotesCount: existingRunNotes.length,
+        currentVdot,
         history,
         userMessage: trimmedMessage,
         userMessageInFile,
@@ -1066,6 +1088,9 @@ export async function runCoachChatTurn(options: {
   // Auto-apply non-destructive Field Notes & Run Notes additions/updates; removals are staged below
   const { memoriesAdded, memoriesUpdated } = applyAutoNotes(changes);
   const { runNotesAdded, runNotesUpdated } = applyAutoRunNotes(changes, session.id);
+  const vdotUpdated = changes.vdot
+    ? (saveCurrentVdot(changes.vdot, { setBy: 'coach' }) ?? undefined)
+    : undefined;
 
   // Stage plan edits, race edits, run corrections, and note removals as a pending proposal for user approval
   const hasProposal =
@@ -1103,12 +1128,14 @@ export async function runCoachChatTurn(options: {
     memoriesAdded.length > 0 ||
     memoriesUpdated.length > 0 ||
     runNotesAdded.length > 0 ||
-    runNotesUpdated.length > 0
+    runNotesUpdated.length > 0 ||
+    vdotUpdated
       ? {
           memoriesAdded: memoriesAdded.length > 0 ? memoriesAdded : undefined,
           memoriesUpdated: memoriesUpdated.length > 0 ? memoriesUpdated : undefined,
           runNotesAdded: runNotesAdded.length > 0 ? runNotesAdded : undefined,
           runNotesUpdated: runNotesUpdated.length > 0 ? runNotesUpdated : undefined,
+          vdotUpdated,
           proposal,
         }
       : undefined;
@@ -1155,6 +1182,7 @@ export async function runCoachChatTurn(options: {
     memories: listCoachMemories(),
     races: listRaces(),
     ...(runNotesChanged ? { liveSync: getLiveRunsWithCorrections() } : {}),
+    ...(vdotUpdated ? { currentVdot: vdotUpdated } : {}),
   };
 }
 
@@ -1485,6 +1513,8 @@ function stageCoachChatProposal(
           nextWeekTargetMinutes: sumRunMin,
           nextWeekTargetDistanceKm: sumDistKm,
         },
+        // The coach wrote these workouts with the current VDOT in mind.
+        planVdot: getCurrentVdot(),
       };
     }
   }

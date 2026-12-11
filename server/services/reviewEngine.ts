@@ -59,6 +59,7 @@ import {
   saveRoadmap,
   saveWeeklyReport,
   withTransaction,
+  getCurrentVdot,
 } from '../db.js';
 import { checkWorkspaceCoachAvailability } from './aiProvider.js';
 import type { ReviewAmendmentContext } from './coachWorkspace.js';
@@ -804,6 +805,7 @@ export async function amendWeeklyReviewReport(options: {
     const amendedReport: WeeklyReportRecord = {
       ...amendTarget,
       amendedAt: now.toISOString(),
+      planVdot: getCurrentVdot(),
       weekStartDate,
       weekEndDate,
       planStartDate: matchedPlan.plan[0]?.date ?? amendTarget.planStartDate,
@@ -1263,6 +1265,7 @@ export async function runWeeklyReviewJob(options?: {
         id: crypto.randomUUID(),
         createdAt: now.toISOString(),
         assessmentId: assessment.id,
+        planVdot: getCurrentVdot(),
         weekStartDate: windowStartDate,
         weekEndDate: windowEndDate,
         planStartDate: matchedPlan.plan[0]?.date ?? firstPlan.dates[0].date,
@@ -1369,6 +1372,7 @@ export async function runWeeklyReviewJob(options?: {
     const report: WeeklyReportRecord = {
       id: crypto.randomUUID(),
       createdAt: now.toISOString(),
+      planVdot: getCurrentVdot(),
       weekStartDate,
       weekEndDate,
       planStartDate: matchedPlan.plan[0]?.date ?? nextPlanDates[0].date,

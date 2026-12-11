@@ -416,6 +416,9 @@ export function CoachChatView({
           setRecentlyAdjustedDates(new Set(adjusted.map((u) => u.date)));
         }
       }
+      if (res.currentVdot !== undefined) {
+        onSettingsUpdated({ ...settings, currentVdot: res.currentVdot });
+      }
       if (
         (res.assistantMessage.actions?.runNotesAdded?.length ?? 0) > 0 ||
         (res.assistantMessage.actions?.runNotesUpdated?.length ?? 0) > 0
@@ -2618,6 +2621,18 @@ export function CoachChatView({
                                 </li>
                               ))}
                             </ul>
+                          </div>
+                        )}
+
+                        {/* Auto-saved VDOT */}
+                        {!isUser && msg.actions?.vdotUpdated && (
+                          <div className="mt-2.5 flex flex-wrap gap-2">
+                            <span className="inline-flex items-center gap-1 rounded-lg bg-sky-100/80 px-2.5 py-1 text-[11px] font-bold text-sky-900 dark:bg-sky-500/20 dark:text-sky-300">
+                              ✓ Saved VDOT {msg.actions.vdotUpdated.value.toFixed(1)}
+                              <span className="font-semibold text-sky-800/80 dark:text-sky-300/80">
+                                · {msg.actions.vdotUpdated.detail}
+                              </span>
+                            </span>
                           </div>
                         )}
 

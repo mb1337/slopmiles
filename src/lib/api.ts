@@ -27,6 +27,8 @@ import type {
   StravaRun,
   ThemeColorId,
   ThemeMode,
+  VdotHistoryEntry,
+  VdotRecord,
   WeeklyReportRecord,
 } from '../../shared/types';
 
@@ -436,6 +438,7 @@ export const api = {
       memories: CoachMemory[];
       races: RaceEvent[];
       liveSync?: LiveRunsSyncState | null;
+      currentVdot?: VdotRecord | null;
     }>('/api/coach/chat', {
       method: 'POST',
       body: JSON.stringify(payload),
@@ -461,6 +464,20 @@ export const api = {
         method: 'POST',
       }
     ),
+
+  getVdot: () =>
+    apiRequest<{ currentVdot: VdotRecord | null; history: VdotHistoryEntry[] }>('/api/vdot'),
+
+  saveVdot: (payload: { value: number; detail?: string; effortDate?: string }) =>
+    apiRequest<{ currentVdot: VdotRecord; history: VdotHistoryEntry[] }>('/api/vdot', {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+
+  clearVdot: () =>
+    apiRequest<{ currentVdot: null; history: VdotHistoryEntry[] }>('/api/vdot', {
+      method: 'DELETE',
+    }),
 
   getCoachMemories: () => apiRequest<{ memories: CoachMemory[] }>('/api/coach/memories'),
 

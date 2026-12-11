@@ -20,7 +20,8 @@ import type {
 } from '../../shared/types.js';
 import { addDaysIso, diffDaysIso, getDayOfWeekName, getFirstPlanDates } from '../../shared/trainingWeeks.js';
 import { formatTimestampLocalDateTime } from '../../shared/workoutUtils.js';
-import { getScheduleConfig } from '../db.js';
+import type { VdotDraft } from '../../shared/vdot.js';
+import { getCurrentVdot, getScheduleConfig, listVdotHistory, saveCurrentVdot } from '../db.js';
 import {
   checkWorkspaceCoachAvailability,
   getActiveAiProviderLabel,
@@ -995,6 +996,8 @@ export async function generateWeeklyCoachingReview(
     previousPlanWorkouts,
     hasPlannedPreviousWeek,
     amendment,
+    currentVdot: getCurrentVdot(),
+    vdotHistory: listVdotHistory(),
   });
 
   try {
@@ -1075,6 +1078,7 @@ export async function generateWeeklyCoachingReview(
     }
 
     const result = workspace.readResult();
+    applyCoachVdotChange(result.vdot);
     return {
       analysis: result.analysis,
       ...(result.assessmentMarkdown ? { assessmentMarkdown: result.assessmentMarkdown } : {}),
@@ -1084,6 +1088,19 @@ export async function generateWeeklyCoachingReview(
     };
   } finally {
     workspace.cleanup();
+  }
+}
+
+/**
+ * VDOT edits from reviews and assessments are saved immediately (no approval). They don't mark
+ * coaching context as changed, so they can't trigger an amendment of the review that set them.
+ */
+function applyCoachVdotChange(draft: VdotDraft | undefined): void {
+  if (!draft) return;
+  try {
+    saveCurrentVdot(draft, { setBy: 'coach', touchContext: false });
+  } catch (err) {
+    console.error('[weeklyCoach] Failed to save coach VDOT update:', err);
   }
 }
 
@@ -1196,6 +1213,8 @@ export async function generateMultiWeekAssessment(params: {
     memories,
     runCorrections,
     runNotes,
+    currentVdot: getCurrentVdot(),
+    vdotHistory: listVdotHistory(),
   });
 
   try {
@@ -1257,6 +1276,7 @@ Read \`INSTRUCTIONS.md\` first.
     }
 
     const result = workspace.readResult();
+    applyCoachVdotChange(result.vdot);
     return {
       markdown: result.markdown,
       ...(result.roadmapDraft ? { roadmapDraft: result.roadmapDraft } : {}),

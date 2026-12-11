@@ -35,6 +35,8 @@ import type {
   UnitPreference,
   WeeklyReportRecord,
   WeeklyReviewAnalysis,
+  VdotHistoryEntry,
+  VdotRecord,
   WorkoutType,
 } from '../../shared/types.js';
 import { normalizeRoadmapPhaseDetails } from '../../shared/macrocycles.js';
@@ -48,6 +50,17 @@ import {
 } from '../../shared/runCorrections.js';
 import { applyRunNotes } from '../../shared/runNotes.js';
 import { addDaysIso, diffDaysIso, getDayOfWeekName, getWeekStartDow } from '../../shared/trainingWeeks.js';
+import {
+  VALID_VDOT_SOURCES,
+  VDOT_MAX,
+  VDOT_MIN,
+  VDOT_STALE_DAYS,
+  parseVdotDraft,
+  vdotDraftFromRecord,
+  vdotDraftsEqual,
+  type VdotDraft,
+} from '../../shared/vdot.js';
+import { buildVdotToolSource } from './vdotTool.js';
 import {
   formatTimestampLocalDate,
   formatTimestampLocalDateTime,
@@ -97,6 +110,11 @@ const roadmapFieldsGuidance = `Use \`title\`, \`startDate\`, \`endDate\`, and ch
    - Write any phase guidance as free-form Markdown in \`details\`.`;
 
 const workoutMarkdownGuidance = `Use free-form Markdown for workout instructions. Leave the file empty if the schedule entry is enough. For separately tracked post-run strength, add a final \`## Strength Add-on\` section using only equipment listed in \`profile.json\`.`;
+
+const vdotToolGuidance =
+  '`node tools/vdot.mjs` — Daniels VDOT calculator. With no arguments it prints the saved VDOT from `vdot.json` with its training paces (E easy, C cruise just above easy, M, T, I, R) and equivalent race times. To evaluate a new result: `--distance 10k --time 42:30`, `--run <ID> [--elapsed]`, `--vdot 48`, or `--pace 7:10 --zone T`; add `--predict half` for one projected time. `--history` lists past VDOT changes (also shown per week as "Plan VDOT" in `reports.mjs`).';
+
+const vdotFileGuidance = `\`vdot.json\` (editable, **saved automatically**): the athlete's current VDOT \`{ "value", "source", "detail", "effortDate", "runId"? }\` (\`{}\` when none is set). Base workout target paces on it via \`node tools/vdot.mjs\`. Update it whenever a race, time trial, or clear trend in workouts shows fitness has changed, or when it is more than ${Math.round(VDOT_STALE_DAYS / 7)} weeks old and recent data supports a better value. \`value\`: ${VDOT_MIN}–${VDOT_MAX}, one decimal. \`source\`: \`${VALID_VDOT_SOURCES.join(' | ')}\`. \`detail\`: what it is based on (e.g. "Turkey Trot 5K in 19:57"). \`effortDate\`: YYYY-MM-DD of that effort. \`runId\`: the logged run, if any. Never derive VDOT from an easy run; prefer all-out efforts, and use \`workout\`/\`estimate\` only for conservative adjustments. Mention any change to the athlete.`;
 
 const workoutScheduleGuidance = `Valid \`workoutType\`: \`${VALID_WORKOUT_TYPES.join(' | ')}\`. Set duration and distance to \`0\` for \`rest\`, and distance to \`0\` for \`strength\` and \`cross\`.`;
 
@@ -468,6 +486,7 @@ function buildContextReports(reports: WeeklyReportRecord[], timezone?: string) {
     reviewMarkdown: r.analysis.reviewMarkdown,
     nextWeekTargetMinutes: r.analysis.nextWeekTargetMinutes,
     nextWeekTargetDistanceKm: r.analysis.nextWeekTargetDistanceKm,
+    ...(r.planVdot ? { planVdot: r.planVdot.value } : {}),
     planSummary: r.analysis.plan.map((w) => ({
       date: w.date,
       dayOfWeek: w.dayOfWeek,
@@ -725,6 +744,9 @@ function writeCommonTools(
     requireReviewMarkdown?: boolean;
     todayIso?: string;
     weekStartDow?: number;
+    currentVdot?: VdotRecord | null;
+    vdotHistory?: VdotHistoryEntry[];
+    timezone?: string;
   }
 ): void {
   const initialCorrectionRunIds = options?.initialCorrectionRunIds ?? [];
@@ -981,7 +1003,7 @@ if (slice.length === 0) {
 for (const r of slice) {
   const headlinePart = r.headline ? \` "\${r.headline}"\` : '';
   console.log(
-    \`[\${r.weekStartDate}..\${r.weekEndDate}] (id=\${r.id})\${headlinePart} | \${r.runsCount} runs, \${r.totalMovingMinutes}m, \${fmtDistKm(r.totalDistanceKm)} | Target \${r.nextWeekTargetMinutes ?? '?'}m\`
+    \`[\${r.weekStartDate}..\${r.weekEndDate}] (id=\${r.id})\${headlinePart} | \${r.runsCount} runs, \${r.totalMovingMinutes}m, \${fmtDistKm(r.totalDistanceKm)} | Target \${r.nextWeekTargetMinutes ?? '?'}m\${typeof r.planVdot === 'number' ? \` | Plan VDOT \${r.planVdot.toFixed(1)}\` : ''}\`
   );
   if (full) {
     if (r.reviewMarkdown) {
@@ -1087,6 +1109,47 @@ for (const r of slice) {
       );
       if (p.details) {
         console.log(\`\n\${p.details}\n\`);
+      }
+    }
+  }
+}
+`;
+
+  const vdotValidatorSnippet = `
+{
+  const VDOT_SOURCES = new Set(${JSON.stringify(VALID_VDOT_SOURCES)});
+  const VDOT_TODAY = ${JSON.stringify(todayIso)};
+  const vdotPath = path.join(root, 'vdot.json');
+  if (fs.existsSync(vdotPath)) {
+    let v = null;
+    try {
+      v = JSON.parse(fs.readFileSync(vdotPath, 'utf8'));
+    } catch (err) {
+      errors.push(\`vdot.json: invalid JSON (\${err.message})\`);
+    }
+    if (v !== null && (typeof v !== 'object' || Array.isArray(v))) {
+      errors.push('vdot.json: must be a JSON object ({} when no VDOT is set)');
+    } else if (v && Object.keys(v).length > 0) {
+      if (typeof v.value !== 'number' || !(v.value >= ${VDOT_MIN} && v.value <= ${VDOT_MAX})) {
+        errors.push('vdot.json: "value" must be a number between ${VDOT_MIN} and ${VDOT_MAX}');
+      }
+      if (!VDOT_SOURCES.has(v.source)) {
+        errors.push(\`vdot.json: "source" must be one of \${[...VDOT_SOURCES].join(' | ')}\`);
+      }
+      if (typeof v.detail !== 'string' || !v.detail.trim()) {
+        errors.push('vdot.json: "detail" is required (what the VDOT is based on)');
+      }
+      if (typeof v.effortDate !== 'string' || !/^\\d{4}-\\d{2}-\\d{2}$/.test(v.effortDate)) {
+        errors.push('vdot.json: "effortDate" (YYYY-MM-DD) is required');
+      } else if (VDOT_TODAY && v.effortDate > VDOT_TODAY) {
+        errors.push(\`vdot.json: "effortDate" cannot be after \${VDOT_TODAY}\`);
+      }
+      if (v.runId !== undefined && v.runId !== null && v.runId !== '') {
+        const runsPath = path.join(root, 'context', 'runs.json');
+        const knownRuns = fs.existsSync(runsPath) ? JSON.parse(fs.readFileSync(runsPath, 'utf8')) : [];
+        if (!knownRuns.some((r) => r.id === v.runId)) {
+          errors.push(\`vdot.json: unknown runId "\${v.runId}" (look up exact id via node tools/runs.mjs)\`);
+        }
       }
     }
   }
@@ -1418,6 +1481,7 @@ if (fs.existsSync(roadmapPath)) {
 }
 
 ${roadmapValidatorSnippet}
+${vdotValidatorSnippet}
 
 if (errors.length > 0) {
   console.error('VALIDATION FAILED:\\n- ' + errors.join('\\n- '));
@@ -1437,6 +1501,7 @@ const TODAY_ISO = ${JSON.stringify(todayIso)};
 const errors = [];
 
 ${roadmapValidatorSnippet}
+${vdotValidatorSnippet}
 
 const assessmentMdPath = path.join(root, 'output', 'assessment.md');
 if (!fs.existsSync(assessmentMdPath)) {
@@ -1481,6 +1546,7 @@ const TODAY_ISO = ${JSON.stringify(todayIso)};
 const errors = [];
 
 ${roadmapValidatorSnippet}
+${vdotValidatorSnippet}
 
 function readJson(rel) {
   try {
@@ -1560,6 +1626,49 @@ console.log('VALIDATION OK');
   fs.writeFileSync(path.join(toolsDir, 'assessments.mjs'), assessmentsTool, 'utf8');
   fs.writeFileSync(path.join(toolsDir, 'roadmaps.mjs'), roadmapsTool, 'utf8');
   fs.writeFileSync(path.join(toolsDir, 'validate.mjs'), validateTool, 'utf8');
+  fs.writeFileSync(
+    path.join(toolsDir, 'vdot.mjs'),
+    buildVdotToolSource({ todayIso, staleDays: VDOT_STALE_DAYS }),
+    'utf8'
+  );
+  fs.writeFileSync(
+    path.join(workspaceDir, 'vdot.json'),
+    JSON.stringify(vdotDraftFromRecord(options?.currentVdot) ?? {}, null, 2),
+    'utf8'
+  );
+  fs.mkdirSync(path.join(workspaceDir, 'context'), { recursive: true });
+  fs.writeFileSync(
+    path.join(workspaceDir, 'context', 'vdot_history.json'),
+    JSON.stringify(
+      (options?.vdotHistory ?? []).map((entry) => ({
+        ...entry,
+        recordedAt: formatTimestampLocalDateTime(entry.recordedAt, options?.timezone),
+      })),
+      null,
+      2
+    ),
+    'utf8'
+  );
+}
+
+/** Returns the coach's edit to `vdot.json`, or undefined if unchanged, cleared, or invalid. */
+function readVdotChange(
+  workspaceDir: string,
+  currentVdot: VdotRecord | null | undefined,
+  todayIso: string
+): VdotDraft | undefined {
+  const filePath = path.join(workspaceDir, 'vdot.json');
+  if (!fs.existsSync(filePath)) return undefined;
+  let raw: unknown;
+  try {
+    raw = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+  } catch {
+    return undefined;
+  }
+  const parsed = parseVdotDraft(raw, { todayIso });
+  // Clearing is left to the athlete (Settings); an emptied file is treated as no change.
+  if (!parsed.ok || !parsed.draft) return undefined;
+  return vdotDraftsEqual(parsed.draft, vdotDraftFromRecord(currentVdot)) ? undefined : parsed.draft;
 }
 
 function buildRaceChangeSummary(existing: RaceEvent, updated: RaceEvent): string {
@@ -1655,6 +1764,8 @@ export interface ChatWorkspaceChanges {
   runCorrectionsRemoved: ProposedRunCorrectionRemoval[];
   reviewAmendment?: ProposedReviewAmendment;
   roadmap?: ProposedRoadmapChange;
+  /** Coach's new VDOT (auto-applied, no approval needed). */
+  vdot?: VdotDraft;
 }
 
 export function createChatWorkspace(params: {
@@ -1675,6 +1786,8 @@ export function createChatWorkspace(params: {
   runCorrections?: RunCorrection[];
   runNotes?: RunNote[];
   historyMarkdown?: string;
+  currentVdot?: VdotRecord | null;
+  vdotHistory?: VdotHistoryEntry[];
 }): {
   dir: string;
   cleanup: () => void;
@@ -1895,6 +2008,9 @@ export function createChatWorkspace(params: {
     initialRunNoteRunIds: existingRunNotes.map((n) => n.runId),
     todayIso: params.todayIso,
     weekStartDow,
+    currentVdot: params.currentVdot,
+    vdotHistory: params.vdotHistory,
+    timezone: params.timezone,
   });
 
   const instructions = `# Coach Chat Workspace
@@ -1909,12 +2025,14 @@ Run these with Node only when you need deeper history:
 - \`node tools/reports.mjs [--limit N] [--id ID] [--full]\`
 - \`node tools/assessments.mjs [--limit N] [--id ID] [--full]\` — inspect past multi-week assessments
 - \`node tools/roadmaps.mjs [--limit N] [--id ID] [--full]\` — inspect active and past macrocycle roadmaps
+- ${vdotToolGuidance}
 - \`node tools/validate.mjs\` — run after editing any file to verify format
 
 ## Workspace Files
 - \`profile.json\` (read-only): athlete settings and \`coachingPhilosophy\`.
 - \`context/history.md\` (read-only, present when prior messages exist): full transcript of this chat session.
 - \`notes.json\` (editable): Durable athlete-wide Field Notes array \`[{ id?, category, content }]\`. Categories: \`injury | schedule | preference | goal | general\`. Adding or editing notes is **auto-applied**; removing notes is **staged for user approval**. Always keep every existing note's \`id\`; omit \`id\` only for brand-new notes. Include date \`${params.todayIso}\` for injuries/niggles.
+- ${vdotFileGuidance}
 - \`run_notes.json\` (editable): Notes attached to **specific logged runs** \`[{ id?, runId, content }]\` (e.g., how the run felt, weather/terrain, shoes, fueling, workout context, or a coach debrief takeaway for that run). Adding or updating run notes is **auto-applied** (just like \`notes.json\`); removing an existing run note is **staged for user approval**.
   - First look up the exact run with \`node tools/runs.mjs --days 14\` (or \`--search\` / \`--limit\`) to verify its \`runId\`.
   - Omit \`id\` for brand-new run notes; always preserve every existing entry and its \`id\` unless updating or removing it.
@@ -1956,6 +2074,7 @@ ${
   };
 
   const readChanges = (): ChatWorkspaceChanges => {
+    const vdot = readVdotChange(dir, params.currentVdot, params.todayIso);
     const workouts: ProposedWorkoutChange[] = [];
     const racesAdded: ProposedRaceAddition[] = [];
     const racesUpdated: RaceUpdateSummary[] = [];
@@ -2529,6 +2648,7 @@ ${
       runCorrectionsRemoved,
       ...(reviewAmendment ? { reviewAmendment } : {}),
       ...(roadmap ? { roadmap } : {}),
+      ...(vdot ? { vdot } : {}),
     };
   };
 
@@ -2539,6 +2659,8 @@ export interface WeeklyReviewWorkspaceResult {
   analysis: WeeklyReviewAnalysis;
   assessmentMarkdown?: string;
   roadmapDraft?: ProposedRoadmapDraft;
+  /** Coach's new VDOT (auto-applied, no approval needed). */
+  vdot?: VdotDraft;
 }
 
 export function createWeeklyReviewWorkspace(params: {
@@ -2566,6 +2688,8 @@ export function createWeeklyReviewWorkspace(params: {
   previousPlanWorkouts?: PlannedWorkout[];
   hasPlannedPreviousWeek?: boolean;
   amendment?: ReviewAmendmentContext;
+  currentVdot?: VdotRecord | null;
+  vdotHistory?: VdotHistoryEntry[];
 }): {
   dir: string;
   cleanup: () => void;
@@ -2872,6 +2996,9 @@ export function createWeeklyReviewWorkspace(params: {
     requireReviewMarkdown,
     todayIso: params.todayIso,
     weekStartDow,
+    currentVdot: params.currentVdot,
+    vdotHistory: params.vdotHistory,
+    timezone: params.timezone,
   });
 
   const strengthRule =
@@ -2906,12 +3033,14 @@ ${timestampsNote}
 - \`node tools/runs.mjs --window --splits\` — all runs across the full extended review window
 - \`node tools/runs.mjs --summary\` — weekly volume breakdown across all available history
 - \`node tools/assessments.mjs --limit 2 --full\` — inspect recent multi-week assessments
+- ${vdotToolGuidance}
 - \`node tools/validate.mjs\` — validate all output files before finishing
 
 ## Read-Only Input Files
 - \`profile.json\` — athlete config & \`coachingPhilosophy\`
 - \`races.json\` — Race Calendar
 - \`notes.json\` — Coach's Notebook (Field Notes)
+- ${vdotFileGuidance}
 - \`context/amendment.json\` — summary of data added/updated since the prior review
 
 ## Amendment Rules
@@ -2946,17 +3075,19 @@ ${timestampsNote}
 ## Lookup Tools
 - \`node tools/runs.mjs --summary\` — weekly volume breakdown across the full assessment window
 - \`node tools/runs.mjs --window --splits --limit 40\` — inspect runs with splits, HR, and notes
+- ${vdotToolGuidance}
 - \`node tools/validate.mjs\` — validate all output files before finishing
 
 ## Read-Only Input Files
 - \`profile.json\` — athlete config & \`coachingPhilosophy\`
 - \`races.json\` — Race Calendar
 - \`notes.json\` — Coach's Notebook (Field Notes)
+- ${vdotFileGuidance}
 
 ## Output Files to Fill
 1. \`output/assessment.md\` (Initial Multi-Week Assessment — pure Markdown):
    - Write a thorough, insightful **Initial Assessment** covering the athlete's recent ~${Math.round(params.lookbackDays / 7)}-week training history (this historical period had no prior roadmap). Start with a clear \`#\` title and organize cleanly with \`##\` sections, bullets, and bolding (tables are welcome if helpful).
-   - Cover: overall fitness baseline & consistency, weekly volume trajectory & long-run buildup, aerobic efficiency (pace vs HR / effort distribution), strengths & limiters, injury/durability watchouts, and readiness relative to upcoming races/goals.
+   - Cover: overall fitness baseline (set \`vdot.json\` if a recent race or time trial supports a value) & consistency, weekly volume trajectory & long-run buildup, aerobic efficiency (pace vs HR / effort distribution), strengths & limiters, injury/durability watchouts, and readiness relative to upcoming races/goals.
    - Ground every observation in the actual numbers from \`runs.mjs\`.
 2. \`output/roadmap.json\` (REQUIRED — forward-looking **Macrocycle Roadmap** for the upcoming training block):
    - Design the athlete's structured multi-week macrocycle roadmap starting on \`${planDates[0].date}\` and ending on a **${reviewDayName}** strictly after \`${params.todayIso}\` (e.g., right after an upcoming goal race from \`races.json\`, or ~${Math.max(2, Math.min(52, Math.round(defaultAssessmentLookbackDays / 7)))} weeks out at the end of the training block).
@@ -2989,12 +3120,14 @@ ${timestampsNote}
 - \`node tools/reports.mjs --limit 4 --full\` — inspect prior weekly reviews
 - \`node tools/assessments.mjs --limit 2 --full\` — inspect recent multi-week assessments
 - \`node tools/roadmaps.mjs --limit 2 --full\` — inspect macrocycle roadmaps
+- ${vdotToolGuidance}
 - \`node tools/validate.mjs\` — validate all output files before finishing
 
 ## Read-Only Input Files
 - \`profile.json\` — athlete config & \`coachingPhilosophy\`
 - \`races.json\` — Race Calendar
 - \`notes.json\` — Coach's Notebook (Field Notes)
+- ${vdotFileGuidance}
 ${params.activeRoadmap ? '- `roadmap.json` — the active **Macrocycle Roadmap** (current phase guidance and weekly volume targets)\n' : ''}${previousPlanWorkouts.length > 0 ? '- `previous_plan.json` — the planned workouts for the week you are reviewing (with completion status, matched runs, and athlete notes)\n' : ''}
 ## Output Files to Fill
 ${
@@ -3035,6 +3168,7 @@ ${
   };
 
   const readResult = (): WeeklyReviewWorkspaceResult => {
+    const vdot = readVdotChange(dir, params.currentVdot, params.todayIso);
     let reviewMarkdown = '';
     let assessmentMarkdown: string | undefined;
 
@@ -3155,6 +3289,7 @@ ${
       },
       ...(assessmentMarkdown ? { assessmentMarkdown } : {}),
       ...(roadmapDraft ? { roadmapDraft } : {}),
+      ...(vdot ? { vdot } : {}),
     };
   };
 
@@ -3166,6 +3301,8 @@ ${
 export interface AssessmentWorkspaceResult {
   markdown: string;
   roadmapDraft?: ProposedRoadmapDraft;
+  /** Coach's new VDOT (auto-applied, no approval needed). */
+  vdot?: VdotDraft;
 }
 
 export function createAssessmentWorkspace(params: {
@@ -3190,6 +3327,8 @@ export function createAssessmentWorkspace(params: {
   memories: CoachMemory[];
   runCorrections?: RunCorrection[];
   runNotes?: RunNote[];
+  currentVdot?: VdotRecord | null;
+  vdotHistory?: VdotHistoryEntry[];
 }): {
   dir: string;
   cleanup: () => void;
@@ -3298,7 +3437,13 @@ export function createAssessmentWorkspace(params: {
     JSON.stringify(buildRoadmapTemplate(null, nextRoadmapStart, nextRoadmapEnd), null, 2),
     'utf8'
   );
-  writeCommonTools(dir, 'assessment', { todayIso: params.todayIso, weekStartDow });
+  writeCommonTools(dir, 'assessment', {
+    todayIso: params.todayIso,
+    weekStartDow,
+    currentVdot: params.currentVdot,
+    vdotHistory: params.vdotHistory,
+    timezone: params.timezone,
+  });
 
   const weeksApprox = Math.max(1, Math.round(params.lookbackDays / 7));
   const defaultNextWeeks = Math.max(2, Math.min(52, Math.round(defaultAssessmentLookbackDays / 7)));
@@ -3319,18 +3464,20 @@ Timestamps: All dates and times in this workspace (\`tools/runs.mjs\`, \`context
 - \`node tools/reports.mjs --limit 12 --full\` — inspect weekly plans & execution notes across the block
 - \`node tools/assessments.mjs --limit 4 --full\` — compare against prior assessments
 - \`node tools/roadmaps.mjs --limit 4 --full\` — inspect prior macrocycle roadmaps
+- ${vdotToolGuidance}
 - \`node tools/validate.mjs\` — validate \`output/assessment.md\` and \`output/roadmap.json\` before finishing
 
 ## Read-Only Input Files
 - \`profile.json\` — athlete config & \`coachingPhilosophy\`
 - \`races.json\` — Race Calendar${params.race ? ' (see `context/race.json` for the highlighted race)' : ''}
-- \`notes.json\` — Coach's Notebook (Field Notes)${params.previousRoadmap ? '\n- `previous_roadmap.json` — the **Macrocycle Roadmap** for the block you are assessing (evaluate planned phases/targets vs actual execution)' : ''}
+- \`notes.json\` — Coach's Notebook (Field Notes)
+- ${vdotFileGuidance}${params.previousRoadmap ? '\n- `previous_roadmap.json` — the **Macrocycle Roadmap** for the block you are assessing (evaluate planned phases/targets vs actual execution)' : ''}
 
 ## Output Files to Fill
 1. \`output/assessment.md\` (pure Markdown document):
    - ${focusGuidance}${params.previousRoadmap ? ' Directly evaluate how the completed block executed against `previous_roadmap.json` (phase guidance and weekly volume targets).' : ''}
    - Start with a clear \`#\` title, then use \`##\` sections, bullets, bolding, and optional compact Markdown tables to make multi-week trends easy to scan.
-   - Cover what matters most over the ${weeksApprox}-week arc: volume & consistency trajectory, aerobic efficiency (pace vs HR / intensity distribution), key breakthroughs or race execution, durability/injury signals, and key lessons carried into the next macrocycle.
+   - Cover what matters most over the ${weeksApprox}-week arc: volume & consistency trajectory, aerobic efficiency (pace vs HR / intensity distribution), fitness progression (VDOT changes from \`node tools/vdot.mjs --history\`), key breakthroughs or race execution, durability/injury signals, and key lessons carried into the next macrocycle.
    - Ground every claim in actual data from \`runs.mjs\`, \`reports.mjs\`, and \`notes.json\`. Runs marked \`CORRECTED\` reflect athlete-confirmed corrections; treat corrected totals as authoritative.
    - Follow \`coachingPhilosophy\` in \`profile.json\` for voice and coaching philosophy.
 2. \`output/roadmap.json\` (REQUIRED — forward-looking **Macrocycle Roadmap** for the NEXT training block):
@@ -3362,9 +3509,11 @@ Timestamps: All dates and times in this workspace (\`tools/runs.mjs\`, \`context
   const readResult = (): AssessmentWorkspaceResult => {
     const markdown = readMarkdown();
     const roadmapDraft = parseRoadmapFile(path.join(dir, 'output', 'roadmap.json'), params.races);
+    const vdot = readVdotChange(dir, params.currentVdot, params.todayIso);
     return {
       markdown,
       ...(roadmapDraft ? { roadmapDraft } : {}),
+      ...(vdot ? { vdot } : {}),
     };
   };
 
