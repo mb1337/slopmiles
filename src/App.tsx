@@ -779,7 +779,7 @@ export default function App() {
     };
   }, [authState, loadAll]);
 
-  // Auto-pull latest Strava data when navigating to Training or Roadmap if >15 min stale
+  // Pick up runs synced in the background (Strava webhook) when opening Training or Roadmap
   useEffect(() => {
     if (
       authState === 'authenticated' &&

@@ -78,8 +78,6 @@ import {
 
 export { alignDateToReviewDay, computeDefaultRoadmapEndDate, isMajorRace };
 
-const FIFTEEN_MINUTES_MS = 15 * 60 * 1000;
-
 // ---- Human-readable scheduler log text (shown in Settings → Auto-Review → Recent Runs) ----
 
 const LOG_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -185,15 +183,18 @@ export function syncMatchedRunsToReports(options?: {
   return updatedReports;
 }
 
+/**
+ * Returns the synced runs. Without `force`, this never calls Strava while a cache for the
+ * current source and lookback exists: new data arrives through the Strava webhook, the
+ * manual Sync button (force), and the fetch each review does on its own.
+ */
 export async function syncLiveRuns(options?: {
   force?: boolean;
-  maxAgeMs?: number;
   lookbackDaysOverride?: number;
 }): Promise<LiveRunsSyncResult> {
   const source = getDataSource();
   const schedule = getScheduleConfig();
   const lookbackDays = options?.lookbackDaysOverride ?? schedule.lookbackDays ?? 7;
-  const maxAgeMs = options?.maxAgeMs ?? FIFTEEN_MINUTES_MS;
   const corrections = listRunCorrections();
   const runNotes = listRunNotes();
 
@@ -202,8 +203,7 @@ export async function syncLiveRuns(options?: {
     if (
       cached &&
       cached.source === source &&
-      cached.lookbackDays === lookbackDays &&
-      Date.now() - new Date(cached.fetchedAt).getTime() < maxAgeMs
+      cached.lookbackDays === lookbackDays
     ) {
       const correctedRuns = applyRunNotes(applyRunCorrections(cached.runs, corrections), runNotes);
       const updatedReports = syncMatchedRunsToReports({

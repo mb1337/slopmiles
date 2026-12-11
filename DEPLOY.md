@@ -155,9 +155,9 @@ In [strava.com/settings/api](https://www.strava.com/settings/api), set **Authori
 
 ## 8. Strava Instant Sync (Optional Webhook Relay)
 
-By default SlopMiles checks Strava every 15 minutes while you use it. With instant sync, Strava notifies SlopMiles seconds after you save, edit, or delete an activity, so new runs are matched to your plan right away.
+Without instant sync, SlopMiles only fetches from Strava when you tap **Sync** and before each review. With instant sync, Strava notifies SlopMiles seconds after you save, edit, or delete an activity, so new runs are matched to your plan right away.
 
-Strava has to reach a URL from the public internet, but SlopMiles itself stays LAN-only. A tiny separate container, `strava-relay`, is the only thing exposed: it answers Strava's subscription check, acknowledges events, and forwards them to SlopMiles over Docker's internal network with a shared secret. Events carry no run data; SlopMiles re-syncs from the Strava API, ignores events for other athletes or subscriptions, and keeps the 15-minute check as a fallback.
+Strava has to reach a URL from the public internet, but SlopMiles itself stays LAN-only. A tiny separate container, `strava-relay`, is the only thing exposed: it answers Strava's subscription check, acknowledges events, and forwards them to SlopMiles over Docker's internal network with a shared secret. Events carry no run data; SlopMiles re-syncs from the Strava API, and ignores events for other athletes or subscriptions.
 
 ### 8.1 Configure and start the relay
 

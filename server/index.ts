@@ -673,7 +673,7 @@ app.get('/api/codex/models', async (_req, res) => {
   res.json(result);
 });
 
-// Live Strava sync with 15-minute cache (or force=true for on-demand refresh)
+// Synced runs from cache (Strava is only called when there's no cache yet, or with force=true)
 app.get('/api/runs/live', async (req, res) => {
   try {
     const force = req.query.force === 'true' || req.query.force === '1';

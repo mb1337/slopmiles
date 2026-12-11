@@ -368,3 +368,21 @@ describe('subscription management', () => {
     assert.equal(status.subscriptionId, 77);
   });
 });
+
+describe('live runs cache without polling', () => {
+  it('serves an old cache without fetching, and fetches only when forced', async () => {
+    const reviewEngine = await import('../server/services/reviewEngine.js');
+    db.saveDataSource('demo');
+    const lookbackDays = db.getScheduleConfig().lookbackDays ?? 7;
+    const staleFetchedAt = new Date(Date.now() - 3 * 86400_000).toISOString();
+    db.saveLiveRunsCache({ source: 'demo', lookbackDays, fetchedAt: staleFetchedAt, runs: [] });
+
+    const cached = await reviewEngine.syncLiveRuns();
+    assert.equal(cached.fromCache, true);
+    assert.equal(cached.fetchedAt, staleFetchedAt);
+
+    const forced = await reviewEngine.syncLiveRuns({ force: true });
+    assert.equal(forced.fromCache, false);
+    assert.notEqual(forced.fetchedAt, staleFetchedAt);
+  });
+});

@@ -64,7 +64,7 @@ export function StravaWebhookCard({ stravaConnected, onMessage }: StravaWebhookC
     setBusy(true);
     try {
       applyStatus((await api.disableStravaWebhook()).webhook);
-      onMessage('ok', 'Instant sync is off. SlopMiles will keep checking Strava every 15 minutes.');
+      onMessage('ok', 'Instant sync is off. New runs will sync when you tap Sync or before a review.');
     } catch (err) {
       onMessage('err', err instanceof Error ? err.message : String(err));
     } finally {
@@ -93,14 +93,14 @@ export function StravaWebhookCard({ stravaConnected, onMessage }: StravaWebhookC
           </span>
         ) : (
           <span className="rounded-md bg-slop-panel px-2.5 py-1 text-xs font-bold text-stone-600 dark:text-stone-300">
-            {loading ? 'Checking…' : 'Off · checks every 15 min'}
+            {loading ? 'Checking…' : 'Off'}
           </span>
         )}
       </div>
       <p className="mt-1 text-xs text-stone-600 dark:text-stone-400">
         Strava notifies your public relay when you save, edit, or delete an activity, and the relay
         passes it to SlopMiles. Only the relay needs to be reachable from the internet. See
-        DEPLOY.md for setup.
+        DEPLOY.md for setup. Without it, runs sync only when you tap Sync and before each review.
       </p>
 
       {status && (
