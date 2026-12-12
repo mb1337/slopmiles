@@ -132,8 +132,9 @@ nonisolated struct WeeklyReport: Codable, Sendable, Hashable, Identifiable {
 extension [WeeklyReport] {
     /// The report whose plan covers `today`, else the newest plan that already started,
     /// else the newest report. Mirrors how the web dashboard lands on the current week.
-    func currentReport(today: String) -> WeeklyReport? {
-        let newestFirst = sorted { $0.createdAt > $1.createdAt }
+    func currentReport(today: String, dataSource: String? = nil) -> WeeklyReport? {
+        let newestFirst = filter { DataSources.sharesHistory($0.dataSource, dataSource) }
+            .sorted { $0.createdAt > $1.createdAt }
         return newestFirst.first { $0.covers(today) }
             ?? newestFirst.filter { $0.planStartDate <= today }.max { $0.planStartDate < $1.planStartDate }
             ?? newestFirst.first

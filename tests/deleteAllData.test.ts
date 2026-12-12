@@ -215,6 +215,7 @@ describe('deleteAllUserData', () => {
     assert.ok(db.getKvUpdatedAt('coach_context_updated_at'));
 
     // 3. Delete all user data
+    db.saveAppleHealthMeta({ characteristics: { biologicalSex: 'female' }, device: { name: 'Phone' } });
     const deleted = db.deleteAllUserData();
     scheduler.resetSchedulerRunState();
 
@@ -238,6 +239,7 @@ describe('deleteAllUserData', () => {
     assert.equal(db.listSyncedRuns({ source: 'strava_api' }).length, 0);
     assert.equal(db.listSyncedRuns({ source: 'demo' }).length, 0);
     assert.equal(db.getLiveRunsCache(), null);
+    assert.deepEqual(db.getAppleHealthMeta(), {});
     assert.equal(db.listRunCorrections().length, 0);
     assert.equal(db.listRunNotes().length, 0);
     assert.equal(db.listWeeklyReports(100).length, 0);

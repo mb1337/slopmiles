@@ -263,11 +263,11 @@ nonisolated extension APIClient {
         try await send(.post, "api/apple-health/sync", body: request, timeout: 180)
     }
 
-    func disableAppleHealth() async throws -> AppleHealthSyncResponse {
+    func disableAppleHealth() async throws -> AppleHealthStateResponse {
         try await send(.post, "api/apple-health/disable")
     }
 
-    func deleteAppleHealthData() async throws -> AppleHealthSyncResponse {
+    func deleteAppleHealthData() async throws -> AppleHealthStateResponse {
         try await send(.delete, "api/apple-health/data")
     }
 

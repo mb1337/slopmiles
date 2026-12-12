@@ -4,6 +4,37 @@ import Testing
 
 @Suite("Apple Health")
 struct AppleHealthTests {
+    @MainActor
+    @Test func deletingUploadedDataStopsSyncAcrossLaunches() async throws {
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let url = URL(string: "https://health.test")!
+        let prefix = "appleHealth.\(url.absoluteString)."
+        defaults.set(true, forKey: prefix + "enabled")
+        defaults.set(Date.now, forKey: prefix + "lastSyncedAt")
+        defaults.set(Date.now, forKey: prefix + "dailySyncedThrough")
+        defaults.set(Data([1]), forKey: prefix + "workoutAnchor")
+
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [HealthDeleteProtocol.self]
+        let client = APIClient(baseURL: url, token: "test", session: URLSession(configuration: configuration))
+        let session = AppSession(client: client, onAuthLost: {})
+        let controller = HealthSyncController(serverURL: url, defaults: defaults)
+        controller.session = session
+        #expect(controller.isEnabled)
+        try await controller.deleteUploadedData()
+        #expect(session.settings?.dataSource == "strava_api")
+        #expect(controller.status?.hasData == false)
+        #expect(!controller.isEnabled)
+
+        let relaunched = HealthSyncController(serverURL: url, defaults: defaults)
+        #expect(!relaunched.isEnabled)
+        #expect(relaunched.lastSyncedAt == nil)
+        #expect(defaults.object(forKey: prefix + "dailySyncedThrough") == nil)
+        #expect(defaults.object(forKey: prefix + "workoutAnchor") == nil)
+    }
+
     @Test func stravaAndAppleHealthShareHistory() {
         #expect(DataSources.sharesHistory("strava_api", "apple_health"))
         #expect(DataSources.sharesHistory("apple_health", "apple_health"))
@@ -56,4 +87,35 @@ struct AppleHealthTests {
         #expect([1, 2, 3, 4, 5].chunked(into: 2) == [[1, 2], [3, 4], [5]])
         #expect([Int]().chunked(into: 3).isEmpty)
     }
+}
+
+private nonisolated final class HealthDeleteProtocol: URLProtocol, @unchecked Sendable {
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        let json: String
+        switch (request.httpMethod, request.url?.path) {
+        case ("DELETE", "/api/apple-health/data"):
+            json = """
+            {"ok":true,"deleted":{"workouts":2,"dailyMetrics":30,"runs":1},
+             "status":{"enabled":false,"hasData":false,"workoutsCount":0,"runsCount":0,"dailyMetricsCount":0},
+             "settings":{"dataSource":"strava_api","aiProvider":"codex_cli","themeColor":"grape","stravaConnected":true,
+               "athlete":{"name":"Runner","units":"km"},
+               "schedule":{"enabled":true,"dayOfWeek":0,"hour":18,"minute":30,"timezone":"UTC","lookbackDays":7}}}
+            """
+        case ("GET", "/api/runs"): json = #"{"source":"strava_api","runs":[],"totalCount":0}"#
+        case ("GET", "/api/reports"): json = #"{"reports":[]}"#
+        case ("GET", "/api/roadmaps"): json = #"{"roadmaps":[]}"#
+        default:
+            client?.urlProtocol(self, didFailWithError: URLError(.badURL))
+            return
+        }
+        let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data(json.utf8))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+
+    override func stopLoading() {}
 }

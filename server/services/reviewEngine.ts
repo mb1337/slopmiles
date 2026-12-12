@@ -375,6 +375,7 @@ export function hasRunMateriallyChanged(prev: StravaRun, next: StravaRun): boole
 export function mergeInitialRunsWithRecent(params: {
   initialSnapshot: StravaRun[];
   rawRecentRuns: StravaRun[];
+  dataSource?: DataSourceMode;
   runCorrections: RunCorrection[];
   weekStartDate: string;
   weekEndDate?: string;
@@ -386,14 +387,20 @@ export function mergeInitialRunsWithRecent(params: {
 } {
   const { initialSnapshot, rawRecentRuns, runCorrections, weekStartDate, weekEndDate, timezone } =
     params;
-  const initialById = new Map(initialSnapshot.map((r) => [r.id, r]));
+  // Provider IDs cannot be joined across sources. A switch fetches the whole review
+  // window, so only carry over snapshot rows belonging to the selected provider.
+  const source = params.dataSource ?? rawRecentRuns[0]?.source;
+  const initialById = new Map(
+    initialSnapshot.filter((r) => !source || r.source === source).map((r) => [r.id, r])
+  );
   const mergedRawById = new Map<string, StravaRun>();
 
-  for (const run of initialSnapshot) {
+  for (const run of initialById.values()) {
     mergedRawById.set(run.id, stripRunCorrection(run));
   }
 
   for (const rawRecent of rawRecentRuns) {
+    if (source && rawRecent.source !== source) continue;
     const recent = stripRunCorrection(rawRecent);
     const existing = mergedRawById.get(recent.id);
     if (existing) {
@@ -602,11 +609,9 @@ function updateLiveRunsCacheFromFetch(
   const windowStartIso = new Date(
     now.getTime() - fetchLookbackDays * 86400_000 + 60_000
   ).toISOString();
-  reconcileSyncedRunsInWindow(rawRuns, {
-    source: dataSource,
-    windowStartIso,
-    timezone,
-  });
+  // Apple Health is push-only. Uploads or deletions may have arrived while the coach ran.
+  if (dataSource === 'apple_health') return;
+  reconcileSyncedRunsInWindow(rawRuns, { source: dataSource, windowStartIso, timezone });
   if (fetchLookbackDays >= standardLookbackDays) {
     const cutoffMs = now.getTime() - standardLookbackDays * 86400_000;
     const liveCacheRuns =
@@ -701,9 +706,14 @@ export async function amendWeeklyReviewReport(options: {
           86400_000
       )
     );
-    const fetchLookbackDays = extendWindowToToday
-      ? Math.max(standardLookbackDays, daysSinceInitialEnd + 2)
-      : Math.min(35, Math.max(standardLookbackDays, daysSinceWeekStart + 1));
+    const sourceChanged =
+      amendTarget.dataSource !== dataSource ||
+      amendTarget.runsSnapshot.some((run) => run.source !== dataSource);
+    const fetchLookbackDays = sourceChanged
+      ? Math.max(standardLookbackDays, daysSinceWeekStart + 2)
+      : extendWindowToToday
+        ? Math.max(standardLookbackDays, daysSinceInitialEnd + 2)
+        : Math.min(35, Math.max(standardLookbackDays, daysSinceWeekStart + 1));
     const rawRecentRuns = (await fetchRuns(dataSource, fetchLookbackDays)).map((r) =>
       stripRunNotes(stripRunCorrection(r))
     );
@@ -716,7 +726,8 @@ export async function amendWeeklyReviewReport(options: {
       extendWindowToToday && todayIso > amendTarget.weekEndDate
         ? todayIso
         : amendTarget.weekEndDate;
-    const { mergedRuns, addedRuns, updatedRuns } = mergeInitialRunsWithRecent({
+    const { mergedRuns, addedRuns: unmatchedRuns, updatedRuns } = mergeInitialRunsWithRecent({
+      dataSource,
       initialSnapshot: amendTarget.runsSnapshot,
       rawRecentRuns,
       runCorrections,
@@ -724,6 +735,12 @@ export async function amendWeeklyReviewReport(options: {
       weekEndDate,
       timezone: schedule.timezone,
     });
+    // Within the original window different provider IDs are not evidence of new training.
+    const addedRuns = sourceChanged
+      ? unmatchedRuns.filter((run) =>
+          getRunLocalDateIso(run.startDate, schedule.timezone, run.startDateLocal) > amendTarget.weekEndDate
+        )
+      : unmatchedRuns;
 
     const sinceIso = amendTarget.amendedAt ?? amendTarget.createdAt;
     const addedOrUpdatedMemories = memories.filter((m) => m.updatedAt > sinceIso);
@@ -742,6 +759,7 @@ export async function amendWeeklyReviewReport(options: {
       checkWorkspaceCoachAvailability('weekly_review').available;
 
     const runsChanged =
+      sourceChanged ||
       addedRuns.length > 0 ||
       updatedRuns.length > 0 ||
       mergedRuns.length !== amendTarget.runsSnapshot.length;
@@ -787,6 +805,7 @@ export async function amendWeeklyReviewReport(options: {
 
     const amendment: ReviewAmendmentContext = {
       baseReport: amendTarget,
+      sourceChanged,
       sinceIso,
       extendedWeekEndDate: weekEndDate,
       addedRuns,
@@ -863,6 +882,7 @@ export async function amendWeeklyReviewReport(options: {
     };
 
     const deltaParts: string[] = [];
+    if (sourceChanged) deltaParts.push(`runs refreshed from ${dataSourceLabel(dataSource)}`);
     if (addedRuns.length > 0) {
       const addedKm =
         Math.round(addedRuns.reduce((acc, r) => acc + r.distanceMeters / 1000, 0) * 10) / 10;

@@ -94,14 +94,9 @@ final class HealthSyncController {
             throw APIError.server(status: 0, message: String(localized: "Health data isn't available on this device."))
         }
         try await reader.requestAuthorization()
+        try await sync(reason: .enable)
         setEnabled(true)
         startObserving()
-        do {
-            try await sync(reason: .enable)
-        } catch {
-            // Keep it on so it retries; the error shows in Settings.
-            throw error
-        }
     }
 
     /// Makes an already-syncing phone's data the active source again (after switching on the web).
@@ -111,23 +106,32 @@ final class HealthSyncController {
 
     /// Stops uploading and switches the server back to Strava (or demo data).
     func disable() async throws {
-        guard let session else { return }
-        let response = try await session.call { try await $0.disableAppleHealth() }
-        setEnabled(false)
-        stopObserving()
-        status = response.status
-        session.applySettings(response.settings)
-        await session.reloadAfterSourceChange()
+        try await stopUploading(deleteData: false)
     }
 
     /// Deletes everything uploaded from Apple Health on the server and stops syncing.
     func deleteUploadedData() async throws {
+        try await stopUploading(deleteData: true)
+    }
+
+    private func stopUploading(deleteData: Bool) async throws {
         guard let session else { return }
-        let response = try await session.call { try await $0.deleteAppleHealthData() }
+        // Do not let a background upload race the DELETE or restart on the next launch.
         setEnabled(false)
         stopObserving()
-        anchorData = nil
-        dailySyncedThrough = nil
+        currentSync?.cancel()
+        _ = await currentSync?.result
+        let response = try await session.call { client in
+            if deleteData { return try await client.deleteAppleHealthData() }
+            return try await client.disableAppleHealth()
+        }
+        if deleteData {
+            anchorData = nil
+            dailySyncedThrough = nil
+            lastSyncedAt = nil
+            defaults.removeObject(forKey: keyPrefix + "lastSyncedAt")
+        }
+        lastError = nil
         status = response.status
         session.applySettings(response.settings)
         await session.reloadAfterSourceChange()
@@ -155,7 +159,7 @@ final class HealthSyncController {
     }
 
     private func performSync(reason: SyncReason) async throws {
-        guard let session, isEnabled else { return }
+        guard let session, isEnabled || reason == .enable else { return }
         isSyncing = true
         lastError = nil
         progress = String(localized: "Reading Apple Health…")
@@ -194,6 +198,10 @@ final class HealthSyncController {
             }
             progress = String(localized: "Reading sleep and recovery…")
             let daily = await reader.dailyMetrics(from: dailyStart, to: today)
+            try Task.checkCancellation()
+            if reason == .enable, !serverStatus.hasData, changes.uploadedCount == 0, daily.isEmpty {
+                throw APIError.server(status: 400, message: String(localized: "No Apple Health data found. Check Health access and sync again."))
+            }
             let dailyBatches = daily.chunked(into: Self.dailyBatchSize)
             for batch in dailyBatches.dropLast() {
                 try Task.checkCancellation()
@@ -217,6 +225,7 @@ final class HealthSyncController {
                 dailyMetrics: dailyBatches.last,
                 final: true
             )
+            try Task.checkCancellation()
             let response = try await session.call { try await $0.appleHealthSync(request) }
 
             if let anchor = changes.anchorData { anchorData = anchor }
@@ -230,7 +239,7 @@ final class HealthSyncController {
                 await session.reloadAfterHealthSync(autoAmendmentStarted: response.autoAmendmentStarted == true)
             }
         } catch is CancellationError {
-            return
+            throw CancellationError()
         } catch {
             lastError = error.localizedDescription
             throw error

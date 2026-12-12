@@ -38,6 +38,7 @@ import {
   sanitizeRunCorrectionFields,
 } from '../../shared/runCorrections.js';
 import { getDayOfWeekName, getPlanTargetMinutes } from '../../shared/trainingWeeks.js';
+import { reportsForCoach } from '../../shared/dataSources.js';
 import {
   formatTimestampLocalDateTime,
   getRunLocalDateIso,
@@ -911,17 +912,18 @@ export async function runCoachChatTurn(options: {
   } else {
     syncMatchedRunsToReports({ timezone: schedule.timezone });
   }
-  const allReports = listWeeklyReports(8);
-  const recentAssessments = listAssessments(8);
-  const recentRoadmaps = listRoadmaps(8);
-  const activeRoadmap = getActiveRoadmap();
+  const source = getDataSource();
+  const allReports = reportsForCoach(listWeeklyReports(8, source), source);
+  const recentAssessments = listAssessments(8, source);
+  const recentRoadmaps = listRoadmaps(8, source);
+  const activeRoadmap = getActiveRoadmap(source);
   const reviewDayName = getReviewDayName(schedule.dayOfWeek);
 
-  const activeReport =
-    (options.reportId ? getWeeklyReportById(options.reportId) : null) ?? allReports[0] ?? null;
+  const requested = options.reportId ? getWeeklyReportById(options.reportId) : null;
+  const activeReport = (requested && reportsForCoach([requested], source)[0]) ?? allReports[0] ?? null;
   const persistedRuns = listSyncedRuns({ applyCorrections: false });
   const liveRunsById = new Map<string, StravaRun>();
-  for (const run of cachedLive?.runs ?? []) {
+  for (const run of cachedLive?.source === source ? cachedLive.runs : []) {
     liveRunsById.set(run.id, run);
   }
   for (const run of persistedRuns) {
@@ -995,7 +997,7 @@ export async function runCoachChatTurn(options: {
       health: buildHealthCoachContext({
         todayIso,
         timezone: schedule.timezone,
-        active: getDataSource() === 'apple_health',
+        active: source === 'apple_health',
       }),
     });
 
@@ -1200,7 +1202,7 @@ function stageCoachChatProposal(
   // --- PRE-FLIGHT VALIDATION (validate everything before mutating DB) ---
   let targetReport: WeeklyReportRecord | null = null;
   if (proposal.workouts && proposal.workouts.length > 0) {
-    const latestReport = listWeeklyReports(1)[0] ?? null;
+    const latestReport = listWeeklyReports(1, getDataSource())[0] ?? null;
     if (!latestReport) {
       throw new Error('No active weekly plan exists to apply these workout changes.');
     }

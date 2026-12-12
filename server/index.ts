@@ -873,13 +873,13 @@ app.post(
         saveDataSource('apple_health');
         saveLiveRunsCache(null);
       }
-      let updatedReports: WeeklyReportRecord[] | undefined;
+      const updatedReports = new Map(result.updatedReports.map((report) => [report.id, report]));
       let autoAmendmentStarted = false;
       if (parsed.final && getDataSource() === 'apple_health') {
         // Rebuild the synced-runs cache from what was uploaded, match runs to plans, and amend
         // last week's review if its runs changed (as a Strava webhook sync does).
         const state = await syncLiveRuns({ force: true });
-        updatedReports = state.updatedReports;
+        for (const report of state.updatedReports ?? []) updatedReports.set(report.id, report);
         autoAmendmentStarted = maybeTriggerAutoAmendmentForPreviousWeek({
           dataSource: state.source,
           rawRecentRuns: state.runs,
@@ -892,7 +892,7 @@ app.post(
         upserted: result.upserted,
         deleted: result.deleted,
         ...(result.rejectedWorkouts > 0 ? { rejectedWorkouts: result.rejectedWorkouts } : {}),
-        ...(updatedReports?.length ? { updatedReports } : {}),
+        ...(updatedReports.size ? { updatedReports: [...updatedReports.values()] } : {}),
         ...(autoAmendmentStarted ? { autoAmendmentStarted: true } : {}),
       });
     } catch (err) {

@@ -53,6 +53,7 @@ import {
   getRunLocalDateIso,
   getWeekdayKeyFromDateIso,
   hasScheduledWorkoutActivity,
+  matchSyncedRunsToPlan,
   canManuallyCompleteWorkout,
   withRestDayCompletion,
   normalizeDefaultWorkoutTimes,
@@ -984,20 +985,52 @@ export function upsertHealthWorkouts(
   });
 }
 
-/** Deletes Apple Health workouts and the runs projected from them. Returns the ids removed. */
-export function deleteHealthWorkouts(ids: string[]): string[] {
-  if (ids.length === 0) return [];
+/** A workout can be deleted or replaced with a non-running activity under the same ID. */
+export function deleteHealthWorkouts(ids: string[], nonRunIds: string[] = []) {
+  const removedRunIds = new Set<string>();
+  if (!ids.length && !nonRunIds.length) return { deleted: 0, removedRunIds };
   return withTransaction(() => {
-    const removed: string[] = [];
+    let deleted = 0;
     const delWorkout = db.prepare('DELETE FROM health_workouts WHERE id = ?');
     const delRun = db.prepare("DELETE FROM synced_runs WHERE id = ? AND source = 'apple_health'");
     for (const id of ids) {
       const a = Number(delWorkout.run(id).changes) || 0;
       const b = Number(delRun.run(id).changes) || 0;
-      if (a || b) removed.push(id);
+      if (a || b) deleted++;
+      if (b) removedRunIds.add(id);
     }
-    return removed;
+    for (const id of nonRunIds) {
+      if (delRun.run(id).changes) removedRunIds.add(id);
+    }
+    return { deleted, removedRunIds };
   });
+}
+
+/** Remove copies of deleted runs without discarding the athlete's plans or written reviews. */
+export function removeHealthRunReferences(ids: ReadonlySet<string> | 'all'): WeeklyReportRecord[] {
+  if (ids !== 'all' && !ids.size) return [];
+  if (getLiveRunsCache()?.source === 'apple_health') saveLiveRunsCache(null);
+  const reports = listWeeklyReports(-1, 'apple_health');
+  if (ids === 'all') {
+    // Include snapshots left by older versions even if the projection was already removed.
+    const rows = db.prepare("SELECT id FROM synced_runs WHERE source = 'apple_health'").all();
+    const all = new Set(rows.map((row) => String(row.id)));
+    for (const report of reports) {
+      for (const run of report.runsSnapshot) if (run.source === 'apple_health') all.add(run.id);
+    }
+    ids = all;
+  }
+  const updated: WeeklyReportRecord[] = [];
+  for (const report of reports) {
+    const runs = report.runsSnapshot.filter((run) => run.source !== 'apple_health' || !ids.has(run.id));
+    const { plan, changed } = matchSyncedRunsToPlan(report.analysis.plan, [], { deletedRunIds: ids });
+    if (!changed && runs.length === report.runsSnapshot.length) continue;
+    report.runsSnapshot = runs;
+    report.analysis.plan = plan;
+    saveWeeklyReport(report);
+    updated.push(report);
+  }
+  return updated;
 }
 
 export function listHealthWorkouts(options?: {
@@ -1086,12 +1119,12 @@ export function listHealthDailyMetrics(options?: {
 /** Removes every uploaded Apple Health workout, daily metric and projected run. */
 export function deleteAllAppleHealthData(): { workouts: number; dailyMetrics: number; runs: number } {
   return withTransaction(() => {
+    removeHealthRunReferences('all');
     const workouts = Number(db.prepare('DELETE FROM health_workouts').run().changes) || 0;
     const dailyMetrics = Number(db.prepare('DELETE FROM health_daily_metrics').run().changes) || 0;
     const runs =
       Number(db.prepare("DELETE FROM synced_runs WHERE source = 'apple_health'").run().changes) || 0;
-    const meta = getAppleHealthMeta();
-    setKv('apple_health_meta', { device: meta.device, characteristics: meta.characteristics });
+    db.prepare("DELETE FROM kv_store WHERE key = 'apple_health_meta'").run();
     return { workouts, dailyMetrics, runs };
   });
 }
@@ -1553,6 +1586,7 @@ function rowToReport(row: ReportRow, todayIso: string): WeeklyReportRecord {
   };
 }
 
+/** Only source syncs write synced_runs. Editing a report must never restore a deleted run. */
 export function saveWeeklyReport(report: WeeklyReportRecord): void {
   db.prepare(
     `INSERT INTO weekly_reports (
@@ -1563,6 +1597,7 @@ export function saveWeeklyReport(report: WeeklyReportRecord): void {
     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(id) DO UPDATE SET
       amended_at = excluded.amended_at,
+      data_source = excluded.data_source,
       assessment_id = excluded.assessment_id,
       week_start_date = excluded.week_start_date,
       week_end_date = excluded.week_end_date,
@@ -1600,9 +1635,6 @@ export function saveWeeklyReport(report: WeeklyReportRecord): void {
     JSON.stringify(report.analysis),
     report.planVdot ? JSON.stringify(report.planVdot) : null
   );
-  if (report.runsSnapshot?.length) {
-    upsertSyncedRuns(report.runsSnapshot, { sourceOverride: report.dataSource });
-  }
 }
 
 /** `?, ?` placeholders for the sources sharing `dataSource`'s plan history. */
@@ -2893,7 +2925,8 @@ export function deleteAllUserData(): DeletedDataCounts {
       Number(db.prepare('DELETE FROM health_daily_metrics').run().changes) || 0;
 
     db.prepare('DELETE FROM vdot_history').run();
-    db.prepare('DELETE FROM kv_store WHERE key IN (?, ?)').run(
+    db.prepare('DELETE FROM kv_store WHERE key IN (?, ?, ?)').run(
+      'apple_health_meta',
       'live_runs_cache',
       'coach_context_updated_at'
     );

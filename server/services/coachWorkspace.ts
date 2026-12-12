@@ -462,6 +462,7 @@ function toWorkspaceContextRun(
 }
 
 export interface ReviewAmendmentContext {
+  sourceChanged?: boolean;
   baseReport: WeeklyReportRecord;
   sinceIso: string;
   extendedWeekEndDate: string;

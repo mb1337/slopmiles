@@ -29,6 +29,7 @@ import {
   saveCurrentVdot,
 } from '../db.js';
 import { buildHealthCoachContext } from './appleHealth.js';
+import { reportsForCoach } from '../../shared/dataSources.js';
 import {
   checkWorkspaceCoachAvailability,
   getActiveAiProviderLabel,
@@ -174,6 +175,7 @@ function summarizeAmendmentChanges(
   units: 'mi' | 'km'
 ): string {
   const parts: string[] = [];
+  if (amendment.sourceChanged) parts.push('review window refreshed from the new run source');
   if (amendment.addedRuns.length > 0) {
     const addedMin = Math.round(
       amendment.addedRuns.reduce((acc, r) => acc + r.movingTimeSeconds, 0) / 60
@@ -995,7 +997,7 @@ export async function generateWeeklyCoachingReview(
     athlete,
     runs,
     recentRuns: options?.recentRuns,
-    previousReports,
+    previousReports: reportsForCoach(previousReports, runs[0]?.source ?? getDataSource()),
     assessments,
     activeRoadmap: options?.activeRoadmap,
     roadmaps: options?.roadmaps,
@@ -1225,7 +1227,7 @@ export async function generateMultiWeekAssessment(params: {
     reviewDayName,
     athlete,
     runs,
-    previousReports,
+    previousReports: reportsForCoach(previousReports, runs[0]?.source ?? getDataSource()),
     previousAssessments,
     previousRoadmap,
     previousRoadmaps,

@@ -1957,9 +1957,7 @@ export default function App() {
                 <CoachChatView
                   todayIso={todayIso}
                   report={
-                    reports.find((r) => sharesHistory(r.dataSource, settings.dataSource)) ??
-                    reports[0] ??
-                    null
+                    reports.find((r) => sharesHistory(r.dataSource, settings.dataSource)) ?? null
                   }
                   races={races}
                   settings={settings}

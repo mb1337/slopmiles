@@ -16,19 +16,23 @@ import type {
   HealthSleepSummary,
   HealthWorkoutUpload,
   RunSplit,
+  WeeklyReportRecord,
 } from '../../shared/types.js';
 import { addDaysIso, getDayOfWeekName } from '../../shared/trainingWeeks.js';
 import { getRunLocalTimestamp } from '../../shared/workoutUtils.js';
 import {
   deleteHealthWorkouts,
   getAppleHealthMeta,
+  getAppleHealthStatus,
   getScheduleConfig,
   listHealthDailyMetrics,
   listHealthWorkouts,
+  removeHealthRunReferences,
   saveAppleHealthMeta,
   upsertHealthDailyMetrics,
   upsertHealthWorkouts,
   upsertSyncedRuns,
+  withTransaction,
 } from '../db.js';
 import {
   analyzeHealthWorkout,
@@ -365,9 +369,14 @@ export interface AppleHealthIngestResult {
   upserted: { workouts: number; runs: number; days: number };
   deleted: number;
   rejectedWorkouts: number;
+  updatedReports: WeeklyReportRecord[];
 }
 
 export function ingestAppleHealthSync(parsed: ParsedAppleHealthSync): AppleHealthIngestResult {
+  return withTransaction(() => ingestBatch(parsed));
+}
+
+function ingestBatch(parsed: ParsedAppleHealthSync): AppleHealthIngestResult {
   const timezone = getScheduleConfig().timezone;
   const previousMeta = getAppleHealthMeta();
   saveAppleHealthMeta({
@@ -377,14 +386,20 @@ export function ingestAppleHealthSync(parsed: ParsedAppleHealthSync): AppleHealt
     ...(parsed.characteristics ? { characteristics: parsed.characteristics } : {}),
   });
 
-  const deleted = deleteHealthWorkouts(parsed.deletedWorkoutIds).length;
   const workoutRows = parsed.workouts.map((workout) => ({
     workout,
     isRun: isHealthRunActivity(workout.activityType),
     localDate: healthWorkoutLocalTimestamp(workout, timezone).date,
   }));
+  // Replacing a run with another activity also invalidates its old run projection.
+  const nonRunIds = workoutRows.filter((row) => !row.isRun).map((row) => row.workout.id);
+  const { deleted, removedRunIds } = deleteHealthWorkouts(parsed.deletedWorkoutIds, nonRunIds);
+  for (const row of workoutRows) if (row.isRun) removedRunIds.delete(row.workout.id);
   const workoutsUpserted = upsertHealthWorkouts(workoutRows);
   const days = upsertHealthDailyMetrics(parsed.dailyMetrics);
+  if (parsed.enable && !getAppleHealthStatus().hasData) {
+    throw new AppleHealthValidationError('No Apple Health data found. Check Health access and sync again.');
+  }
 
   const profile = getHeartRateProfile();
   const key = profileKey(profile);
@@ -403,6 +418,7 @@ export function ingestAppleHealthSync(parsed: ParsedAppleHealthSync): AppleHealt
     upserted: { workouts: workoutsUpserted, runs, days },
     deleted,
     rejectedWorkouts: parsed.rejectedWorkouts,
+    updatedReports: removeHealthRunReferences(removedRunIds),
   };
 }
 

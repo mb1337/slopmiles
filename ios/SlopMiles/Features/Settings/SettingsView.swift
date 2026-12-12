@@ -521,8 +521,10 @@ private struct AppleHealthSection: View {
                 .tint(theme.accent)
                 .disabled(isWorking)
 
-                if health.isEnabled {
+                if health.isEnabled || health.isSyncing {
                     statusRow
+                }
+                if health.isEnabled || health.status?.hasData == true {
                     details
                 }
             }
@@ -540,7 +542,7 @@ private struct AppleHealthSection: View {
                 run("Couldn't remove Apple Health data") { try await health.deleteUploadedData() }
             }
         } message: {
-            Text("This deletes the workouts and daily metrics this phone uploaded from your SlopMiles server and stops syncing. Nothing is deleted from Apple Health.")
+            Text("This removes all uploaded Apple Health data from your server and stops syncing on this phone. Plans and written reviews stay. Nothing is deleted from Apple Health.")
         }
         .errorAlert($error)
     }
@@ -590,7 +592,7 @@ private struct AppleHealthSection: View {
             }
         }
         FlowLayout(spacing: 8, lineSpacing: 8) {
-            if !isActive {
+            if health.isEnabled && !isActive {
                 Button {
                     run("Couldn't switch to Apple Health") { try await health.activate() }
                 } label: {
@@ -598,13 +600,15 @@ private struct AppleHealthSection: View {
                 }
                 .buttonStyle(OutlineButtonStyle())
             }
-            Button {
-                run("Couldn't sync Apple Health") { try await health.sync(reason: .manual) }
-            } label: {
-                Label("Sync Now", systemImage: "arrow.trianglehead.2.clockwise").labelStyle(TightLabelStyle())
+            if health.isEnabled {
+                Button {
+                    run("Couldn't sync Apple Health") { try await health.sync(reason: .manual) }
+                } label: {
+                    Label("Sync Now", systemImage: "arrow.trianglehead.2.clockwise").labelStyle(TightLabelStyle())
+                }
+                .buttonStyle(OutlineButtonStyle())
+                .disabled(health.isSyncing)
             }
-            .buttonStyle(OutlineButtonStyle())
-            .disabled(health.isSyncing)
 
             Button {
                 confirmingDelete = true

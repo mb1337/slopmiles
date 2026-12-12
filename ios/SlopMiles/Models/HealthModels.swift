@@ -20,7 +20,13 @@ nonisolated struct AppleHealthStatusResponse: Codable, Sendable {
     var status: AppleHealthStatus
 }
 
-/// `POST /api/apple-health/sync`, `POST /api/apple-health/disable`, `DELETE /api/apple-health/data`.
+/// Disabling and deleting return the new state. DELETE also returns a dictionary of deletion counts.
+nonisolated struct AppleHealthStateResponse: Decodable, Sendable {
+    var status: AppleHealthStatus
+    var settings: AppSettings
+}
+
+/// `POST /api/apple-health/sync`.
 nonisolated struct AppleHealthSyncResponse: Decodable, Sendable {
     struct Counts: Decodable, Sendable {
         var workouts: Int

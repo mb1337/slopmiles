@@ -1,4 +1,4 @@
-import type { DataSourceMode } from './types.js';
+import type { DataSourceMode, WeeklyReportRecord } from './types.js';
 
 export const DATA_SOURCES: readonly DataSourceMode[] = ['demo', 'strava_api', 'apple_health'];
 
@@ -35,6 +35,14 @@ export function runSourceForRecord(
   activeSource: DataSourceMode
 ): DataSourceMode {
   return sharesHistory(recordSource, activeSource) ? activeSource : recordSource;
+}
+
+/** Plans and written reviews are shared, but the coach must count runs from only one source. */
+export function reportsForCoach(reports: WeeklyReportRecord[], source: DataSourceMode): WeeklyReportRecord[] {
+  return reports.filter((report) => sharesHistory(report.dataSource, source)).map((report) => ({
+    ...report,
+    runsSnapshot: report.runsSnapshot.filter((run) => run.source === source),
+  }));
 }
 
 export function dataSourceLabel(source: DataSourceMode | string | null | undefined): string {

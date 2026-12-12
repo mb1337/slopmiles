@@ -107,6 +107,17 @@ struct TrainingLogicTests {
         #expect(reports.currentReport(today: "2026-01-01")?.id == "next")
     }
 
+    @Test func coachUsesOnlyReportsInTheActiveHistory() {
+        var real = report(id: "real", start: "2026-12-07", end: "2026-12-13", created: "2026-12-06")
+        real.dataSource = "strava_api"
+        var demo = report(id: "demo", start: "2026-12-07", end: "2026-12-13", created: "2026-12-07")
+        demo.dataSource = "demo"
+        let today = "2026-12-10"
+        #expect([real, demo].currentReport(today: today, dataSource: "apple_health")?.id == "real")
+        #expect([real, demo].currentReport(today: today, dataSource: "demo")?.id == "demo")
+        #expect([demo].currentReport(today: today, dataSource: "strava_api") == nil)
+    }
+
     @Test func onlyCrossAndStrengthAreManuallyCompletable() {
         #expect(WorkoutType.allCases.filter(\.isManuallyCompletable) == [.strength, .cross])
     }

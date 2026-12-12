@@ -195,8 +195,8 @@ struct CoachView: View {
                     .background(theme.accentSolid, in: .rect(cornerRadius: 12))
             }
             .buttonStyle(.plain)
-            .disabled(coach.isSending || draft.nonEmpty == nil)
-            .opacity(coach.isSending || draft.nonEmpty == nil ? 0.45 : 1)
+            .disabled(coach.isSending || coach.isLoading || draft.nonEmpty == nil)
+            .opacity(coach.isSending || coach.isLoading || draft.nonEmpty == nil ? 0.45 : 1)
             .accessibilityLabel("Send")
         }
         .padding(.horizontal, 16)
@@ -207,13 +207,14 @@ struct CoachView: View {
 
     private func send() {
         guard let text = draft.nonEmpty else { return }
+        let sessionID = coach.activeSessionID
         draft = ""
         Task {
             await $error.capture("Your coach couldn't reply") {
                 do {
                     try await coach.send(text)
                 } catch {
-                    draft = text
+                    if coach.activeSessionID == sessionID, draft.isEmpty { draft = text }
                     throw error
                 }
             }

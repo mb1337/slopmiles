@@ -31,6 +31,7 @@ struct MainTabView: View {
     @Environment(\.scenePhase) private var scenePhase
     @SceneStorage("selectedTab") private var selection: Section = .training
     @State private var isKeyboardVisible = false
+    @State private var wasBackgrounded = false
 
     var body: some View {
         TabView(selection: $selection) {
@@ -59,8 +60,10 @@ struct MainTabView: View {
             withAnimation(.easeOut(duration: 0.2)) { isKeyboardVisible = false }
         }
         .task { await session.refreshAll() }
-        .onChange(of: scenePhase) { old, new in
-            if old == .background, new == .active {
+        .onChange(of: scenePhase) { _, new in
+            if new == .background { wasBackgrounded = true }
+            if new == .active, wasBackgrounded {
+                wasBackgrounded = false
                 Task {
                     await session.refreshAll()
                     await session.health.syncIfStale()

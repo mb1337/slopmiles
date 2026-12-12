@@ -11,11 +11,16 @@ final class CoachStore {
     private(set) var messages: [CoachChatMessage] = []
     private(set) var hasLoaded = false
 
-    /// The user's message while the coach is thinking (shown optimistically).
-    private(set) var pendingMessage: String?
+    /// A turn can take minutes, during which the user can open a different conversation.
+    private var pendingTurn: (sessionID: String?, text: String)?
+    private var loadID: UUID?
+    var pendingMessage: String? {
+        pendingTurn?.sessionID == activeSessionID ? pendingTurn?.text : nil
+    }
     private(set) var busyMessageIDs: Set<String> = []
 
-    var isSending: Bool { pendingMessage != nil }
+    var isSending: Bool { pendingTurn != nil }
+    var isLoading: Bool { loadID != nil }
     var activeSession: CoachChatSession? { sessions.first { $0.id == activeSessionID } }
     var visibleSessions: [CoachChatSession] { sessions.filter { !$0.isArchived } }
     var archivedSessions: [CoachChatSession] { sessions.filter(\.isArchived) }
@@ -27,7 +32,11 @@ final class CoachStore {
 
     /// Loads a conversation (the server's default when `sessionID` is nil).
     func load(sessionID: String? = nil) async throws {
+        let id = UUID()
+        loadID = id
+        defer { if loadID == id { loadID = nil } }
         let response = try await call { try await $0.coachChat(sessionID: sessionID ?? activeSessionID) }
+        guard loadID == id else { return }
         sessions = response.sessions
         activeSessionID = response.activeSessionId
         messages = response.messages
@@ -42,6 +51,7 @@ final class CoachStore {
 
     /// Starts a blank conversation; the server creates the session with the first message.
     func startNewChat() {
+        loadID = nil
         activeSessionID = nil
         messages = []
     }
@@ -49,26 +59,32 @@ final class CoachStore {
     func send(_ text: String) async throws {
         let message = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !message.isEmpty, !isSending else { return }
-        pendingMessage = message
-        defer { pendingMessage = nil }
-
         let sessionID = activeSessionID
+        pendingTurn = (sessionID, message)
+        defer { pendingTurn = nil }
         let reportID = session?.currentReport?.id
         do {
             let response = try await call {
                 try await $0.sendCoachMessage(message, sessionID: sessionID, reportID: reportID)
             }
             sessions = response.sessions
-            activeSessionID = response.session.id
-            for superseded in response.supersededMessages ?? [] { replace(superseded) }
-            messages.append(response.userMessage)
-            messages.append(response.assistantMessage)
+            if activeSessionID == sessionID {
+                // Invalidate a refresh that started before the turn completed.
+                loadID = nil
+                activeSessionID = response.session.id
+                for superseded in response.supersededMessages ?? [] { replace(superseded) }
+                for item in [response.userMessage, response.assistantMessage]
+                    where !messages.contains(where: { $0.id == item.id }) {
+                    messages.append(item)
+                }
+            }
             if let report = response.updatedReport { session?.replace(report) }
             if response.assistantMessage.actions?.vdotUpdated != nil { await session?.loadSettings() }
         } catch {
             // The turn may have finished on the server even if the connection dropped
             // (e.g. the app was backgrounded): reload to pick it up.
-            if sessionID != nil, (try? await load(sessionID: sessionID)) != nil,
+            if sessionID != nil, activeSessionID == sessionID, (try? await load(sessionID: sessionID)) != nil,
+               activeSessionID == sessionID,
                messages.contains(where: { $0.role == .user && $0.content == message }) {
                 return
             }
