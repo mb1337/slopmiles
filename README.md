@@ -58,3 +58,16 @@ For containerized deployment on a local-network Ubuntu server, see [DEPLOY.md](.
 ## Native Companion App API
 
 Native clients pair with a one-time login code and call the same `/api` routes with a bearer token. See [MOBILE_API.md](./MOBILE_API.md) for the pairing flow, `GET /api/meta` version handshake, and API conventions.
+
+## Security Notes
+
+SlopMiles is a single-user app meant to run on your own LAN or tailnet. It is not hardened for the public internet:
+
+- Keep the main server (port `3001`) off the internet. The only component meant to be publicly reachable is the optional Strava webhook relay in `relay/`.
+- Leave authentication on (`AUTH_DISABLED` unset) for anything other than local development.
+- Your Strava tokens, AI CLI sign-ins and training data live in `./data`, `./agy-home`, `./codex-home` and `./pi-home`. All are gitignored; never commit them or your `.env`.
+- The AI coach runs a local agent CLI. `agy` and `codex` run sandboxed; `pi` does not, so it runs with the server's permissions.
+
+## License
+
+[MIT](./LICENSE)

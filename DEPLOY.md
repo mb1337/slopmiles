@@ -20,7 +20,7 @@ docker --version && docker compose version
 ## 2. Clone SlopMiles on Your Ubuntu Server
 
 ```bash
-git clone git@github.com:mb1337/slopmiles.git ~/slopmiles
+git clone https://github.com/mb1337/slopmiles.git ~/slopmiles
 cd ~/slopmiles
 mkdir -p data agy-home codex-home pi-home
 ```

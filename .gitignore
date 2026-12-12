@@ -5,8 +5,10 @@ agy-home/
 codex-home/
 pi-home/
 .env
-.env.local
+.env.*
+!.env.example
 *.db
 *.db-shm
 *.db-wal
+*.log
 .DS_Store

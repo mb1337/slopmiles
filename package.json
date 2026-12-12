@@ -2,6 +2,7 @@
   "name": "slopmiles",
   "version": "1.0.0",
   "private": true,
+  "license": "MIT",
   "type": "module",
   "description": "SlopMiles — Personal weekly Strava running review and AI training plan generator",
   "scripts": {
