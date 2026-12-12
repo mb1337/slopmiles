@@ -409,7 +409,7 @@ function buildCoachChatPrompt(params: {
 
   sections.push(
     `## Action Rules
-- For advice and what-if questions, answer in chat without proposing edits. When asked to change something, edit only the requested items. An explicit request to save nothing applies to all files, including notes and VDOT.
+- For advice and what-if questions, answer in chat without proposing plan, roadmap, race or run correction changes. Automatic saves still apply: record durable details the athlete shares in Field Notes or Run Notes, and update \`vdot.json\` when a result they report shows their fitness changed. When asked to change something, edit only the requested items. An explicit request to save nothing applies to all files, including notes and VDOT.
 - Check applicable Field Notes in \`notes.json\` before prescribing training. Use \`node tools/runs.mjs\`, \`node tools/reports.mjs\`, \`node tools/assessments.mjs\`, \`node tools/roadmaps.mjs\`, or \`node tools/vdot.mjs\`, or read \`races.json\`, \`roadmap.json\`, \`context/history.md\`, \`plan/review.md\`, \`plan/workouts/<date>.md\`, only when needed to answer accurately.
 - Edit \`notes.json\` for durable athlete-wide Field Notes (additions/updates are saved automatically; removals are staged for approval — always preserve existing \`id\` fields).
 - Edit \`run_notes.json\` to attach or update a note on a specific logged run (e.g., how it felt, terrain/weather, shoes, fueling, or a coach debrief takeaway for that run — additions/updates are saved automatically; removals are staged for approval). Look up the exact \`runId\` via \`node tools/runs.mjs\` first and keep existing entries and their \`id\`s.

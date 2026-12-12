@@ -7,78 +7,105 @@ interface MarkdownContentProps {
 }
 
 // Coach citations can include external links. Leave images and non-web URLs as text.
-const WEB_LINK = /(?<!!)\[(?<label>[^\[\]\n]+)\]\((?<href>https?:\/\/[^\s()<>]+)\)/;
-const INLINE_TOKEN_PATTERN =
-  '(`[^`]+`|\\*\\*[^*\\n]+?\\*\\*|__[^_\\n]+?__|\\*(?!\\s)[^*\\n]+?(?<!\\s)\\*|(?<![a-zA-Z0-9])_(?!\\s)[^_\\n]+?(?<!\\s)_(?![a-zA-Z0-9]))';
+// URLs may contain one level of balanced parentheses (e.g. Wikipedia article links).
+const WEB_LINK =
+  /(?<!!)\[(?<label>[^\[\]\n]+)\]\((?<href>https?:\/\/(?:[^\s()<>]|\([^\s()<>]*\))+)\)/;
+// Code spans and links are resolved before emphasis so a stray * or _ cannot split them.
+const ATOM_RE = new RegExp('`(?<code>[^`]+)`|' + WEB_LINK.source, 'g');
+const EMPHASIS_PATTERN =
+  '\\*\\*[^*\\n]+?\\*\\*|__[^_\\n]+?__|\\*(?!\\s)[^*\\n]+?(?<!\\s)\\*|(?<![a-zA-Z0-9])_(?!\\s)[^_\\n]+?(?<!\\s)_(?![a-zA-Z0-9])';
+const PLACEHOLDER_RE = /\uE000(\d+)\uE001/g;
 
-function renderInline(text: string, keyPrefix: string, depth = 0): ReactNode[] {
-  if (!text || depth > 6) return [text];
+type Atom = { kind: 'code'; text: string } | { kind: 'link'; label: string; href: string };
 
+function renderInline(text: string, keyPrefix: string): ReactNode[] {
+  if (!text) return [text];
+
+  const atoms: Atom[] = [];
+  const masked = text.replace(/[\uE000\uE001]/g, '').replace(ATOM_RE, (...args) => {
+    const groups = args[args.length - 1] as Record<string, string | undefined>;
+    atoms.push(
+      groups.code !== undefined
+        ? { kind: 'code', text: groups.code }
+        : { kind: 'link', label: groups.label ?? '', href: groups.href ?? '' }
+    );
+    return `\uE000${atoms.length - 1}\uE001`;
+  });
+
+  return renderEmphasis(masked, atoms, keyPrefix, 0);
+}
+
+function renderAtoms(text: string, atoms: Atom[], keyPrefix: string): ReactNode[] {
   const nodes: ReactNode[] = [];
   let lastIndex = 0;
-  let tokenIdx = 0;
-
-  const re = new RegExp(WEB_LINK.source + '|' + INLINE_TOKEN_PATTERN, 'g');
-  let match: RegExpExecArray | null;
-  while ((match = re.exec(text)) !== null) {
-    if (match.index > lastIndex) {
-      nodes.push(text.slice(lastIndex, match.index));
-    }
-
-    const token = match[0];
-    const key = `${keyPrefix}-${tokenIdx++}`;
-
-    if (match.groups?.href) {
-      nodes.push(
-        <a
-          key={key}
-          href={match.groups.href}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="font-semibold text-slop-accent underline underline-offset-2"
-        >
-          {match.groups.label}
-        </a>
-      );
-    } else if (token.startsWith('`') && token.endsWith('`')) {
+  for (const match of text.matchAll(PLACEHOLDER_RE)) {
+    if (match.index > lastIndex) nodes.push(text.slice(lastIndex, match.index));
+    const atom = atoms[Number(match[1])];
+    const key = `${keyPrefix}-a${match.index}`;
+    if (atom.kind === 'code') {
       nodes.push(
         <code
           key={key}
           className="rounded bg-black/[0.06] px-1 py-0.5 font-mono-num text-[0.9em] dark:bg-white/[0.1]"
         >
-          {token.slice(1, -1)}
+          {atom.text}
         </code>
       );
-    } else if (
-      (token.startsWith('**') && token.endsWith('**')) ||
-      (token.startsWith('__') && token.endsWith('__'))
-    ) {
+    } else {
+      nodes.push(
+        <a
+          key={key}
+          href={atom.href}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="font-semibold text-slop-accent underline underline-offset-2"
+        >
+          {renderInline(atom.label, `${key}l`)}
+        </a>
+      );
+    }
+    lastIndex = match.index + match[0].length;
+  }
+  if (lastIndex < text.length) nodes.push(text.slice(lastIndex));
+  return nodes;
+}
+
+function renderEmphasis(text: string, atoms: Atom[], keyPrefix: string, depth: number): ReactNode[] {
+  if (depth > 6) return renderAtoms(text, atoms, keyPrefix);
+
+  const nodes: ReactNode[] = [];
+  let lastIndex = 0;
+  let tokenIdx = 0;
+
+  const re = new RegExp(EMPHASIS_PATTERN, 'g');
+  let match: RegExpExecArray | null;
+  while ((match = re.exec(text)) !== null) {
+    if (match.index > lastIndex) {
+      nodes.push(...renderAtoms(text.slice(lastIndex, match.index), atoms, `${keyPrefix}-t${tokenIdx}`));
+    }
+
+    const token = match[0];
+    const key = `${keyPrefix}-${tokenIdx++}`;
+
+    if (token.startsWith('**') || token.startsWith('__')) {
       nodes.push(
         <strong key={key} className="font-bold text-slop-ink">
-          {renderInline(token.slice(2, -2), `${key}b`, depth + 1)}
+          {renderEmphasis(token.slice(2, -2), atoms, `${key}b`, depth + 1)}
         </strong>
       );
-    } else if (
-      (token.startsWith('*') && token.endsWith('*')) ||
-      (token.startsWith('_') && token.endsWith('_'))
-    ) {
+    } else {
       nodes.push(
         <em key={key} className="italic">
-          {renderInline(token.slice(1, -1), `${key}i`, depth + 1)}
+          {renderEmphasis(token.slice(1, -1), atoms, `${key}i`, depth + 1)}
         </em>
       );
-    } else {
-      nodes.push(token);
     }
 
     lastIndex = match.index + token.length;
-    if (token.length === 0) {
-      re.lastIndex++;
-    }
   }
 
   if (lastIndex < text.length) {
-    nodes.push(text.slice(lastIndex));
+    nodes.push(...renderAtoms(text.slice(lastIndex), atoms, `${keyPrefix}-t${tokenIdx}`));
   }
 
   return nodes;
