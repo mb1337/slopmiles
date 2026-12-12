@@ -104,19 +104,35 @@ export const VALID_MACROCYCLE_PHASE_TYPES: readonly MacrocyclePhaseType[] = [
   'race',
 ];
 
-const roadmapFieldsGuidance = `Use \`title\`, \`startDate\`, \`endDate\`, and chronological \`phases\` covering the block. Use YYYY-MM-DD dates. Add a Markdown \`summary\` or a \`goalRaceId\` from \`races.json\` if relevant.
-   - Each phase needs \`name\`, \`phaseType\` (${VALID_MACROCYCLE_PHASE_TYPES.map((type) => `\`${type}\``).join(' | ')}), \`startDate\`, and \`endDate\`. Preserve existing phase IDs when editing.
-   - Keep weekly volume in \`targetWeeklyMinutesMin\` and \`targetWeeklyMinutesMax\`, with optional \`targetWeeklyDistanceKmMin\` and \`targetWeeklyDistanceKmMax\`.
-   - Write any phase guidance as free-form Markdown in \`details\`.`;
+// Each surface wraps the coach's copy in its own labels, metrics and controls.
+const coachingGuidance = `Write directly to the runner as "you", in their preferred style and units. Use plain language and practical cues. Keep file names and internal workflow out of athlete-facing text. Use short link labels for any sources. Avoid HTML and nested lists.
+- Ground claims in logged efforts and athlete notes. Separate goals from results and unlogged runs from confirmed skips. A single difficult run is a signal to monitor. Avoid inferring a cause, fitness limit or race prediction without comparable evidence.
+- Prioritize injury limits and availability over training targets. Never prescribe making up missed mileage. Stay within coaching scope. For reported pain affecting gait, advise stopping and getting assessed without speculating about diagnoses.`;
 
-const workoutMarkdownGuidance = `Use free-form Markdown for workout instructions. Leave the file empty if the schedule entry is enough. For separately tracked post-run strength, add a final \`## Strength Add-on\` section using only equipment listed in \`profile.json\`.`;
+const weeklyReviewGuidance = `Start with a short # headline that conveys the coaching takeaway. The app already shows "Weekly Review" and the dates.
+   - In two or three short paragraphs (about 80–130 words, less with little data), compare actual running with the plan, explain the most revealing effort or deviation, and finish with one **bold focus** and a specific cue for the next plan. Prefer one meaningful comparison over a string of totals. Skip the daily recap and multi-week analysis.`;
+
+const assessmentGuidance = `Open with a short # headline and the most important finding for the runner. The app supplies the dates and assessment label. Use a few ## sections, short paragraphs and flat bullets. If a table clarifies a trend, keep it to three narrow columns for phones.
+   - Aim for 250–400 words when there is substantial history. Compare like efforts, explain what changed and why it matters, then connect the evidence to a decision for the next block. Keep detailed prescriptions in the plan and roadmap.
+   - With sparse or no history, be much shorter. State the evidence gap once, give a realistic starting point and say what to track before progressing. Omit unsupported topics, empty statistics and arbitrary reference weeks.`;
+
+const roadmapFieldsGuidance = `Use \`title\`, \`startDate\`, \`endDate\`, and chronological \`phases\` covering the block without gaps or overlaps. Use YYYY-MM-DD dates. Add a one-sentence Markdown \`summary\` and link the \`goalRaceId\` from \`races.json\` if relevant.
+   - Each phase needs \`name\`, \`phaseType\` (${VALID_MACROCYCLE_PHASE_TYPES.map((type) => `\`${type}\``).join(' | ')}), \`startDate\`, and \`endDate\`. Preserve existing phase IDs when editing.
+   - Keep full-week running volume in \`targetWeeklyMinutesMin\` and \`targetWeeklyMinutesMax\`, with optional \`targetWeeklyDistanceKmMin\` and \`targetWeeklyDistanceKmMax\`. Check these against recent training and available days.
+   - Phase cards show dates and targets. Use short names (2–4 words). In \`details\`, give one training priority, a concrete example and a sign to progress or back off in a few lines of Markdown.`;
+
+const workoutMarkdownGuidance = `Start with the action. The card already shows the title and metrics. Skip headings and repeated summaries. Leave the file empty if the schedule entry is enough.
+   - For a structured session use short, consecutive Markdown bullets in execution order. Lead each with the time or reps. Specify effort, exactly when to recover, and any decision to back off at the point it matters. Check the steps add up to the scheduled time. For races distinguish the event distance and goal from the full session including warm-up and cool-down.
+   - For strength give duration, rounds and a short bullet per exercise with reps or hold time. Honor \`strengthNotes\` and listed equipment. Only for separately tracked post-run strength, put the routine last under \`## Strength Add-on\` on its own line. Keep add-on time separate from run minutes and respect total time limits.`;
 
 const vdotToolGuidance =
   '`node tools/vdot.mjs` — Daniels VDOT calculator. With no arguments it prints the saved VDOT from `vdot.json` with its training paces (E easy, C cruise just above easy, M, T, I, R) and equivalent race times. To evaluate a new result: `--distance 10k --time 42:30`, `--run <ID> [--elapsed]`, `--vdot 48`, or `--pace 7:10 --zone T`; add `--predict half` for one projected time. `--history` lists past VDOT changes (also shown per week as "Plan VDOT" in `reports.mjs`).';
 
 const vdotFileGuidance = `\`vdot.json\` (editable, **saved automatically**): the athlete's current VDOT \`{ "value", "source", "detail", "effortDate", "runId"? }\` (\`{}\` when none is set). Base workout target paces on it via \`node tools/vdot.mjs\`. Update it whenever a race, time trial, or clear trend in workouts shows fitness has changed, or when it is more than ${Math.round(VDOT_STALE_DAYS / 7)} weeks old and recent data supports a better value. \`value\`: ${VDOT_MIN}–${VDOT_MAX}, one decimal. \`source\`: \`${VALID_VDOT_SOURCES.join(' | ')}\`. \`detail\`: what it is based on (e.g. "Turkey Trot 5K in 19:57"). \`effortDate\`: YYYY-MM-DD of that effort. \`runId\`: the logged run, if any. Never derive VDOT from an easy run; prefer all-out efforts, and use \`workout\`/\`estimate\` only for conservative adjustments. Mention any change to the athlete.`;
 
-const workoutScheduleGuidance = `Valid \`workoutType\`: \`${VALID_WORKOUT_TYPES.join(' | ')}\`. Set duration and distance to \`0\` for \`rest\`, and distance to \`0\` for \`strength\` and \`cross\`.`;
+const workoutScheduleGuidance = `Valid \`workoutType\`: \`${VALID_WORKOUT_TYPES.join(' | ')}\`. Set duration and distance to \`0\` for \`rest\`, and distance to \`0\` for \`strength\` and \`cross\`.
+   - Calendar titles are plain text. Use 2–4 words (aim for 22 characters or fewer), e.g. "Easy run" or "3 × 5 min tempo". Omit day, total time and "+ strength" (separate badge).
+   - For runs, give a short pace or effort cue in \`targetPaceDescription\` (e.g. "Conversational"). Keep duration, estimated km and pace consistent. Only set \`targetHrZone\` with known zones. For key workouts use \`rationale\` for one short, personal reason shown under "Coach's Note". All three fields are plain text. Leave unused fields empty.`;
 
 export function isValidIsoDate(value: string): boolean {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
@@ -1003,7 +1019,7 @@ if (slice.length === 0) {
 for (const r of slice) {
   const headlinePart = r.headline ? \` "\${r.headline}"\` : '';
   console.log(
-    \`[\${r.weekStartDate}..\${r.weekEndDate}] (id=\${r.id})\${headlinePart} | \${r.runsCount} runs, \${r.totalMovingMinutes}m, \${fmtDistKm(r.totalDistanceKm)} | Target \${r.nextWeekTargetMinutes ?? '?'}m\${typeof r.planVdot === 'number' ? \` | Plan VDOT \${r.planVdot.toFixed(1)}\` : ''}\`
+    \`[\${r.weekStartDate}..\${r.weekEndDate}] (id=\${r.id})\${headlinePart} | \${r.runsCount} runs, \${r.totalMovingMinutes}m, \${fmtDistKm(r.totalDistanceKm)} | Plan [\${r.planStartDate}..\${r.planEndDate}] target \${r.nextWeekTargetMinutes ?? '?'}m\${typeof r.planVdot === 'number' ? \` | Plan VDOT \${r.planVdot.toFixed(1)}\` : ''}\`
   );
   if (full) {
     if (r.reviewMarkdown) {
@@ -2058,9 +2074,11 @@ ${
    - ${roadmapFieldsGuidance}
 
 ## Behavior
-- Follow \`coachingPhilosophy\` in \`profile.json\` for tone and coaching decisions.
+- ${coachingGuidance}
+- Answer first. For advice, give one relevant observation and a practical next step. Use short paragraphs or consecutive dash bullets, one sentence per point. Avoid numbered lists, tables and headings in chat.
+- Keep one-off adjustments out of durable Field Notes. For an ambiguous change ask only for the missing essentials before editing.
 - Plan edits, macrocycle roadmap edits, race edits, synced run corrections/reverts, note removals (Field Notes and Run Notes), and review amendments you make in this workspace are shown to the user as a proposal to **Apply** or **Discard**; new and updated Field Notes and Run Notes are saved automatically.
-- Your final plain-text response is sent directly to the athlete in chat—mention any proposed changes or saved Field Notes / attached Run Notes clearly.
+- Use natural wording like "I’ve proposed moving your long run to Sunday" or "I saved your shoe note on Tuesday’s run." Leave the workout steps in the proposal. Never claim an edit you didn't make.
 `;
 
   fs.writeFileSync(path.join(dir, 'INSTRUCTIONS.md'), instructions, 'utf8');
@@ -2951,6 +2969,9 @@ export function createWeeklyReviewWorkspace(params: {
       workoutType: 'easy',
       targetDurationMinutes: 0,
       targetDistanceKm: 0,
+      targetPaceDescription: '',
+      targetHrZone: '',
+      rationale: '',
       workoutFile: `workouts/${d.date}.md`,
     };
   });
@@ -3001,18 +3022,28 @@ export function createWeeklyReviewWorkspace(params: {
     timezone: params.timezone,
   });
 
-  const strengthRule =
-    params.athlete.strengthDaysPerWeek > 0
-      ? isPartialFirstWeek
-        ? `Scale strength sessions proportionally for this ${planDates.length}-day partial week (profile target is ${params.athlete.strengthDaysPerWeek}/full week) using only equipment in \`profile.json\` (as dedicated \`strength\` days or in \`## Strength Add-on\`).`
-        : `Include ${params.athlete.strengthDaysPerWeek} strength sessions using only equipment in \`profile.json\` (as dedicated \`strength\` days or in \`## Strength Add-on\`).`
-      : 'Do not schedule strength sessions; omit `## Strength Add-on`.';
+  const { strengthDaysPerWeek } = params.athlete;
+  let strengthRule = 'Do not schedule strength sessions. Omit `## Strength Add-on`.';
+  if (strengthDaysPerWeek > 0) {
+    if (amendment) {
+      strengthRule = 'Preserve existing strength work unless the new information calls for a change. Do not squeeze missed sessions into the remaining days.';
+    } else {
+      const target = isPartialFirstWeek
+        ? `Scale strength sessions for this ${planDates.length}-day partial week (usual target ${strengthDaysPerWeek}/week)`
+        : `Include ${strengthDaysPerWeek} strength sessions`;
+      strengthRule = `${target} using listed equipment, as dedicated \`strength\` days or in \`## Strength Add-on\`.`;
+    }
+  }
 
   const planDaysCount = planDates.length;
   const reviewKindLabel = params.isInitialReview ? 'Initial Plan' : 'Weekly Review';
   const todayHeader = `Today: ${params.todayIso} (${todayDow})${params.timezone ? ` · Timezone: ${params.timezone}` : ''}`;
   const timestampsNote =
     'Timestamps: All dates and times in this workspace (`tools/runs.mjs`, `context/runs.json`, plans, notes) are already normalized to local time — do not convert from UTC.';
+  const planGuidance = `- ${coachingGuidance}
+- Follow \`coachingPhilosophy\` for tone and training design. Respect constraints, races and Field Notes. Use recent sustainable running to choose any preferences left blank.
+- ${strengthRule}
+- Check that the scheduled sessions, running totals and written recommendations agree. Match plans to runs by date. Each historical report pairs a review with targets for the following plan.`;
   let instructions: string;
 
   if (amendment) {
@@ -3031,7 +3062,7 @@ ${timestampsNote}
 ## Lookup Tools
 - \`node tools/runs.mjs --new --splits\` — runs added or updated since the prior review (tagged \`NEW\` / \`UPDATED\`)
 - \`node tools/runs.mjs --window --splits\` — all runs across the full extended review window
-- \`node tools/runs.mjs --summary\` — weekly volume breakdown across all available history
+- \`node tools/runs.mjs --window --summary\` — review window totals by week (omit \`--window\` only to check broader history)
 - \`node tools/assessments.mjs --limit 2 --full\` — inspect recent multi-week assessments
 - ${vdotToolGuidance}
 - \`node tools/validate.mjs\` — validate all output files before finishing
@@ -3047,7 +3078,8 @@ ${timestampsNote}
 ${
   requireReviewMarkdown
     ? `1. \`output/review.md\`:
-   - Amend the existing **brief** Markdown weekly review in place (~100–180 words) so it accurately incorporates the extra data added across ${amendment.baseReport.weekStartDate}–${amendment.extendedWeekEndDate}.
+   - Amend the Markdown review in place. Separate the original week's performance from any later runs through ${amendment.extendedWeekEndDate}. Explain what the new evidence changes.
+   - ${weeklyReviewGuidance}
 `
     : ''
 }${requireReviewMarkdown ? '2' : '1'}. \`output/schedule.json\` & \`output/workouts/<date>.md\`:
@@ -3058,8 +3090,7 @@ ${
    - ${workoutMarkdownGuidance}
 
 ## Requirements
-- Follow \`coachingPhilosophy\` in \`profile.json\` for tone and training design. Respect all constraints, injuries, races, and Field Notes.
-- ${strengthRule}
+${planGuidance}
 - Ground updates in all logged runs across the window. Runs marked \`CORRECTED\` reflect athlete-confirmed corrections while preserving original synced data; treat corrected totals as authoritative.
 - Run \`node tools/validate.mjs\` before finishing and fix any reported issues.
 `;
@@ -3073,7 +3104,7 @@ Units: ${params.athlete.units} (use ${params.athlete.units} in text/paces; keep 
 ${timestampsNote}
 
 ## Lookup Tools
-- \`node tools/runs.mjs --summary\` — weekly volume breakdown across the full assessment window
+- \`node tools/runs.mjs --window --summary\` — weekly volume breakdown across the full assessment window
 - \`node tools/runs.mjs --window --splits --limit 40\` — inspect runs with splits, HR, and notes
 - ${vdotToolGuidance}
 - \`node tools/validate.mjs\` — validate all output files before finishing
@@ -3086,9 +3117,8 @@ ${timestampsNote}
 
 ## Output Files to Fill
 1. \`output/assessment.md\` (Initial Multi-Week Assessment — pure Markdown):
-   - Write a thorough, insightful **Initial Assessment** covering the athlete's recent ~${Math.round(params.lookbackDays / 7)}-week training history (this historical period had no prior roadmap). Start with a clear \`#\` title and organize cleanly with \`##\` sections, bullets, and bolding (tables are welcome if helpful).
-   - Cover: overall fitness baseline (set \`vdot.json\` if a recent race or time trial supports a value) & consistency, weekly volume trajectory & long-run buildup, aerobic efficiency (pace vs HR / effort distribution), strengths & limiters, injury/durability watchouts, and readiness relative to upcoming races/goals.
-   - Ground every observation in the actual numbers from \`runs.mjs\`.
+   - ${assessmentGuidance}
+   - Establish a baseline from \`runs.mjs\`. Where supported, address consistency, volume and long-run progression, effort or pace vs HR, durability and readiness for the athlete's goals. Set \`vdot.json\` if a recent race or time trial supports it.
 2. \`output/roadmap.json\` (REQUIRED — forward-looking **Macrocycle Roadmap** for the upcoming training block):
    - Design the athlete's structured multi-week macrocycle roadmap starting on \`${planDates[0].date}\` and ending on a **${reviewDayName}** strictly after \`${params.todayIso}\` (e.g., right after an upcoming goal race from \`races.json\`, or ~${Math.max(2, Math.min(52, Math.round(defaultAssessmentLookbackDays / 7)))} weeks out at the end of the training block).
    - **Assessments always happen automatically at the end of a macrocycle (\`endDate\`), never in the middle** — there is no separate assessment date. Make sure the final phase ends on \`endDate\`.
@@ -3101,8 +3131,7 @@ ${timestampsNote}
    - ${workoutMarkdownGuidance}
 
 ## Requirements
-- Follow \`coachingPhilosophy\` in \`profile.json\` for tone and training design. Respect all constraints, injuries, races, and Field Notes.
-- ${strengthRule}
+${planGuidance}
 - Runs marked \`CORRECTED\` reflect athlete-confirmed corrections while preserving original synced data; treat corrected totals as authoritative.
 - Run \`node tools/validate.mjs\` before finishing and fix any reported issues.
 `;
@@ -3116,7 +3145,7 @@ ${timestampsNote}
 
 ## Lookup Tools
 - \`node tools/runs.mjs --window --splits\` — all runs in this review window with splits, HR, and notes
-- \`node tools/runs.mjs --summary\` — weekly volume breakdown across all available history
+- \`node tools/runs.mjs --window --summary\` — review window totals by week (omit \`--window\` only to check broader history)
 - \`node tools/reports.mjs --limit 4 --full\` — inspect prior weekly reviews
 - \`node tools/assessments.mjs --limit 2 --full\` — inspect recent multi-week assessments
 - \`node tools/roadmaps.mjs --limit 2 --full\` — inspect macrocycle roadmaps
@@ -3133,13 +3162,12 @@ ${params.activeRoadmap ? '- `roadmap.json` — the active **Macrocycle Roadmap**
 ${
   requireReviewMarkdown
     ? `1. \`output/review.md\` (**keep this brief!**):
-   - Write a **brief, focused weekly review** (~100–180 words) as Markdown: start with a short \`#\` title, followed by a tight plan-vs-actual takeaway (what got done, how effort/pacing looked vs \`previous_plan.json\`), 1–2 concise watchouts or recovery notes if relevant, and the single main focus for next week.
-   - Save multi-week deep dives and long-horizon trend analysis for **Assessments** — weekly reviews should be quick to scan in 30 seconds.
+   - ${weeklyReviewGuidance}
 `
     : `1. *(No \`output/review.md\` needed — the previous week had no plan, and weekly reviews are only for weeks that have a plan.)*
 `
 }2. \`output/schedule.json\`:
-   - Keep the exact ${planDaysCount} dates & \`dayOfWeek\` entries in order.${params.activeRoadmap ? ' Align volume and workout selection with the current phase in `roadmap.json` unless fatigue, injury, or schedule constraints warrant an adjustment.' : ''}
+   - Keep the exact ${planDaysCount} dates & \`dayOfWeek\` entries in order.${params.activeRoadmap ? ' Match volume and workouts to the phase covering the plan dates in `roadmap.json` (which can differ from today’s phase). Adjust for fatigue, injury or schedule constraints.' : ''}
    - ${workoutScheduleGuidance}
    - If a race in \`races.json\` falls on one of the ${planDaysCount} dates, set \`workoutType: "race"\` on that date.
 3. \`output/workouts/<date>.md\`:
@@ -3150,8 +3178,7 @@ ${
    }
 
 ## Requirements
-- Follow \`coachingPhilosophy\` in \`profile.json\` for tone and training design. Respect all constraints, injuries, races, and Field Notes.
-- ${strengthRule}
+${planGuidance}
 - Ground the review in the logged runs. Runs marked \`CORRECTED\` reflect athlete-confirmed corrections while preserving original synced data; treat corrected totals as authoritative and note that \`Splits (raw watch)\` reflect the uncorrected watch recording.
 - Run \`node tools/validate.mjs\` before finishing and fix any reported issues.
 `;
@@ -3459,7 +3486,7 @@ ${params.triggerReason ? `Focus: ${params.triggerReason}\n` : ''}Units: ${params
 Timestamps: All dates and times in this workspace (\`tools/runs.mjs\`, \`context/runs.json\`, plans, notes) are already normalized to local time — do not convert from UTC.
 
 ## Lookup Tools
-- \`node tools/runs.mjs --summary\` — weekly volume breakdown across the assessment window
+- \`node tools/runs.mjs --window --summary\` — weekly volume breakdown across the assessment window
 - \`node tools/runs.mjs --window --splits --limit 60\` — inspect logged runs with splits, HR, and notes
 - \`node tools/reports.mjs --limit 12 --full\` — inspect weekly plans & execution notes across the block
 - \`node tools/assessments.mjs --limit 4 --full\` — compare against prior assessments
@@ -3476,14 +3503,17 @@ Timestamps: All dates and times in this workspace (\`tools/runs.mjs\`, \`context
 ## Output Files to Fill
 1. \`output/assessment.md\` (pure Markdown document):
    - ${focusGuidance}${params.previousRoadmap ? ' Directly evaluate how the completed block executed against `previous_roadmap.json` (phase guidance and weekly volume targets).' : ''}
-   - Start with a clear \`#\` title, then use \`##\` sections, bullets, bolding, and optional compact Markdown tables to make multi-week trends easy to scan.
-   - Cover what matters most over the ${weeksApprox}-week arc: volume & consistency trajectory, aerobic efficiency (pace vs HR / intensity distribution), fitness progression (VDOT changes from \`node tools/vdot.mjs --history\`), key breakthroughs or race execution, durability/injury signals, and key lessons carried into the next macrocycle.
+   - ${assessmentGuidance}
+   - Match plans to runs by date. Each report pairs a review with targets for the following plan. Cover what matters most over the ${weeksApprox}-week arc: volume & consistency trajectory, aerobic efficiency (pace vs HR / intensity distribution), fitness progression (VDOT changes from \`node tools/vdot.mjs --history\`), key breakthroughs or race execution, durability/injury signals, and key lessons carried into the next macrocycle.
    - Ground every claim in actual data from \`runs.mjs\`, \`reports.mjs\`, and \`notes.json\`. Runs marked \`CORRECTED\` reflect athlete-confirmed corrections; treat corrected totals as authoritative.
    - Follow \`coachingPhilosophy\` in \`profile.json\` for voice and coaching philosophy.
 2. \`output/roadmap.json\` (REQUIRED — forward-looking **Macrocycle Roadmap** for the NEXT training block):
    - Design the next multi-week macrocycle roadmap starting \`${nextRoadmapStart}\` and ending on a **${reviewDayName}** strictly after \`${params.todayIso}\` (e.g., right after the next goal race or ~${defaultNextWeeks} weeks out at the end of the upcoming training block).
    - **Assessments always happen automatically at the end of a macrocycle (\`endDate\`), never in the middle** — there is no separate assessment date. Make sure the final phase ends on \`endDate\`.
    - ${roadmapFieldsGuidance}
+
+## Requirements
+- ${coachingGuidance}
 - Run \`node tools/validate.mjs\` before finishing and fix any reported issues.
 `;
 

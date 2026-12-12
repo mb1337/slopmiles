@@ -233,6 +233,32 @@ describe('coach workspace timestamp and data normalization', () => {
     }
   });
 
+  it('keeps earlier history available without counting it in the review window', () => {
+    const workspace = createWeeklyReviewWorkspace({
+      todayIso: '2026-12-06',
+      lookbackDays: 7,
+      isInitialReview: false,
+      athlete: ATHLETE_MI,
+      runs: [makeRun({ id: 'current', startDate: '2026-12-03T12:00:00Z' })],
+      recentRuns: [makeRun({ id: 'older', startDate: '2026-11-22T12:00:00Z' })],
+      previousReports: [],
+      races: [],
+      memories: [],
+      planDates: [{ dayOfWeek: 'Monday', date: '2026-12-07' }],
+    });
+    try {
+      const instructions = fs.readFileSync(path.join(workspace.dir, 'INSTRUCTIONS.md'), 'utf8');
+      assert.match(instructions, /runs\.mjs --window --summary/);
+      const runsTool = path.join(workspace.dir, 'tools', 'runs.mjs');
+      const summary = (...flags: string[]) =>
+        execFileSync(process.execPath, [runsTool, ...flags, '--summary'], { encoding: 'utf8' });
+      assert.match(summary('--window'), /Runs: 1 /);
+      assert.match(summary(), /Runs: 2 /);
+    } finally {
+      workspace.cleanup();
+    }
+  });
+
   it('groups late-night Sunday runs into the correct training week in runs.mjs --summary', () => {
     // Sunday night Dec 6, 2026 at 21:30 CST = Monday Dec 7 03:30 UTC
     const sundayNight = makeRun({
@@ -410,6 +436,7 @@ describe('coach workspace timestamp and data normalization', () => {
         { encoding: 'utf8' }
       );
       assert.match(reportsOut, /5\.0 mi/);
+      assert.match(reportsOut, /Plan \[2026-12-07\.\.2026-12-13\] target 200m/);
 
       const assessmentsOut = execFileSync(
         process.execPath,
@@ -432,6 +459,33 @@ describe('coach workspace timestamp and data normalization', () => {
     });
     assert.equal(merged.addedRuns.length, 1);
     assert.equal(merged.addedRuns[0].id, 'run-tokyo');
+  });
+
+  it('includes the runner’s schedule preferences in the chat prompt when specified', async () => {
+    db.saveAgyCliPath(mockAgyPath);
+    db.saveLiveRunsCache({
+      source: 'demo',
+      lookbackDays: 7,
+      fetchedAt: new Date().toISOString(),
+      runs: [],
+    });
+    for (const specified of [true, false]) {
+      db.saveAthleteProfile({
+        runDaysPerWeek: specified ? 4 : null,
+        preferredLongRunDay: specified ? 'Saturday' : '',
+      });
+      await coachChat.runCoachChatTurn({
+        message: 'How should I arrange my runs?',
+        allowDemoFallback: false,
+      });
+      const prompt = fs.readFileSync(capturedPromptPath, 'utf8');
+      if (specified) {
+        assert.match(prompt, /Preferred run days per week: 4/);
+        assert.match(prompt, /Preferred long run day: Saturday/);
+      } else {
+        assert.doesNotMatch(prompt, /Preferred (run days per week|long run day):/);
+      }
+    }
   });
 
   it('normalizes late-night chat history timestamps into local time in Coach Chat', async () => {

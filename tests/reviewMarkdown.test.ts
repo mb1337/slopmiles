@@ -74,19 +74,26 @@ describe('weekly review workspace single-markdown output', () => {
     try {
       assert.equal(fs.existsSync(path.join(workspace.dir, 'output', 'review.md')), true);
       assert.equal(fs.existsSync(path.join(workspace.dir, 'output', 'review.json')), false);
+      const template = JSON.parse(
+        fs.readFileSync(path.join(workspace.dir, 'output', 'schedule.json'), 'utf8')
+      );
+      assert.equal(template[1].targetPaceDescription, '');
+      assert.equal(template[1].targetHrZone, '');
+      assert.equal(template[1].rationale, '');
 
       const reviewMd =
         '# Clean Base Week\n\nSolid consistency across 4 runs.\n\n## Next Week\n- Keep easy days relaxed.';
       fs.writeFileSync(path.join(workspace.dir, 'output', 'review.md'), reviewMd, 'utf8');
 
       const schedule = days.map((d, i) => ({
+        ...template[i],
         date: d.date,
         dayOfWeek: d.dayOfWeek,
         title: i === 0 ? 'Rest' : 'Easy Run',
         workoutType: i === 0 ? 'rest' : 'easy',
         targetDurationMinutes: i === 0 ? 0 : 40,
         targetDistanceKm: i === 0 ? 0 : 7,
-        workoutFile: `workouts/${d.date}.md`,
+        ...(i === 1 ? { targetPaceDescription: 'Conversational', rationale: 'Ease back in.' } : {}),
       }));
       fs.writeFileSync(
         path.join(workspace.dir, 'output', 'schedule.json'),
@@ -113,6 +120,8 @@ describe('weekly review workspace single-markdown output', () => {
       assert.equal(analysis.nextWeekTargetDistanceKm, 42);
       assert.equal(analysis.plan.length, 7);
       assert.equal(analysis.plan[0].details, '');
+      assert.equal(analysis.plan[1].targetPaceDescription, 'Conversational');
+      assert.equal(analysis.plan[1].rationale, 'Ease back in.');
       assert.equal(analysis.plan[0].strengthAddon, '');
       assert.equal(analysis.plan[2].details, '');
       assert.equal(

@@ -290,6 +290,12 @@ function buildCoachChatPrompt(params: {
   if (athlete.goalEvent?.trim()) {
     profileLines.push(`- Goal: ${athlete.goalEvent.trim()}`);
   }
+  if (athlete.runDaysPerWeek != null) {
+    profileLines.push(`- Preferred run days per week: ${athlete.runDaysPerWeek}`);
+  }
+  if (athlete.preferredLongRunDay) {
+    profileLines.push(`- Preferred long run day: ${athlete.preferredLongRunDay}`);
+  }
   if (athlete.injuriesOrConstraints?.trim()) {
     profileLines.push(`- Injuries / Constraints: ${athlete.injuriesOrConstraints.trim()}`);
   }
@@ -403,7 +409,8 @@ function buildCoachChatPrompt(params: {
 
   sections.push(
     `## Action Rules
-- Use \`node tools/runs.mjs\`, \`node tools/reports.mjs\`, \`node tools/assessments.mjs\`, \`node tools/roadmaps.mjs\`, or \`node tools/vdot.mjs\`, or read \`notes.json\`, \`races.json\`, \`roadmap.json\`, \`context/history.md\`, \`plan/review.md\`, \`plan/workouts/<date>.md\`, only when needed to answer accurately.
+- For advice and what-if questions, answer in chat without proposing edits. When asked to change something, edit only the requested items. An explicit request to save nothing applies to all files, including notes and VDOT.
+- Check applicable Field Notes in \`notes.json\` before prescribing training. Use \`node tools/runs.mjs\`, \`node tools/reports.mjs\`, \`node tools/assessments.mjs\`, \`node tools/roadmaps.mjs\`, or \`node tools/vdot.mjs\`, or read \`races.json\`, \`roadmap.json\`, \`context/history.md\`, \`plan/review.md\`, \`plan/workouts/<date>.md\`, only when needed to answer accurately.
 - Edit \`notes.json\` for durable athlete-wide Field Notes (additions/updates are saved automatically; removals are staged for approval — always preserve existing \`id\` fields).
 - Edit \`run_notes.json\` to attach or update a note on a specific logged run (e.g., how it felt, terrain/weather, shoes, fueling, or a coach debrief takeaway for that run — additions/updates are saved automatically; removals are staged for approval). Look up the exact \`runId\` via \`node tools/runs.mjs\` first and keep existing entries and their \`id\`s.
 - Edit \`vdot.json\` whenever the evidence shows the athlete's VDOT has changed (saved automatically, no approval needed); check paces with \`node tools/vdot.mjs\`, base workout target paces on the saved VDOT, and tell the athlete when you change it.
@@ -415,7 +422,7 @@ function buildCoachChatPrompt(params: {
     }
 - Assessments always happen automatically at the end of a macrocycle (\`roadmap.json\` \`endDate\`), never in the middle — there is no separate assessment date. Weekly reviews run on ${reviewDayName}, so align \`roadmap.json\` \`endDate\` to a ${reviewDayName} when creating, shortening, or extending a macrocycle. If the athlete asks for a mid-block progress check, answer directly in chat.
 - If you edited any file, run \`node tools/validate.mjs\` before replying.
-- Respond directly in plain text matching the athlete's Coaching Style & Philosophy and preferred units (${units}), briefly summarizing any proposed changes or saved notes.`
+- Follow the chat guidance in \`INSTRUCTIONS.md\`. Use the athlete's coaching style and preferred units (${units}). For ordinary questions aim for 40–80 words. For edits, briefly say what you proposed or saved in natural language. Leave button labels and the full breakdown to the app.`
   );
 
   return sections.join('\n\n');

@@ -6,6 +6,8 @@ interface MarkdownContentProps {
   variant?: 'compact' | 'article';
 }
 
+// Coach citations can include external links. Leave images and non-web URLs as text.
+const WEB_LINK = /(?<!!)\[(?<label>[^\[\]\n]+)\]\((?<href>https?:\/\/[^\s()<>]+)\)/;
 const INLINE_TOKEN_PATTERN =
   '(`[^`]+`|\\*\\*[^*\\n]+?\\*\\*|__[^_\\n]+?__|\\*(?!\\s)[^*\\n]+?(?<!\\s)\\*|(?<![a-zA-Z0-9])_(?!\\s)[^_\\n]+?(?<!\\s)_(?![a-zA-Z0-9]))';
 
@@ -16,7 +18,7 @@ function renderInline(text: string, keyPrefix: string, depth = 0): ReactNode[] {
   let lastIndex = 0;
   let tokenIdx = 0;
 
-  const re = new RegExp(INLINE_TOKEN_PATTERN, 'g');
+  const re = new RegExp(WEB_LINK.source + '|' + INLINE_TOKEN_PATTERN, 'g');
   let match: RegExpExecArray | null;
   while ((match = re.exec(text)) !== null) {
     if (match.index > lastIndex) {
@@ -26,7 +28,19 @@ function renderInline(text: string, keyPrefix: string, depth = 0): ReactNode[] {
     const token = match[0];
     const key = `${keyPrefix}-${tokenIdx++}`;
 
-    if (token.startsWith('`') && token.endsWith('`')) {
+    if (match.groups?.href) {
+      nodes.push(
+        <a
+          key={key}
+          href={match.groups.href}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="font-semibold text-slop-accent underline underline-offset-2"
+        >
+          {match.groups.label}
+        </a>
+      );
+    } else if (token.startsWith('`') && token.endsWith('`')) {
       nodes.push(
         <code
           key={key}
@@ -76,14 +90,14 @@ type Block =
   | { type: 'blockquote'; lines: string[] }
   | { type: 'table'; headers: string[]; rows: string[][] }
   | { type: 'ul'; items: string[] }
-  | { type: 'ol'; items: string[] }
+  | { type: 'ol'; start: number; items: string[] }
   | { type: 'paragraph'; lines: string[] };
 
 const HEADING_RE = /^(#{1,4})\s+(.+)$/;
 const HR_RE = /^(?:[-*_]\s*){3,}$/;
 const BLOCKQUOTE_RE = /^>\s?(.*)$/;
 const UL_ITEM_RE = /^\s*(?:[-*•])\s+(.+)$/;
-const OL_ITEM_RE = /^\s*\d+[.)]\s+(.+)$/;
+const OL_ITEM_RE = /^\s*(\d{1,9})[.)]\s+(.+)$/;
 const TABLE_SEP_RE = /^\|?(?:\s*:?-{3,}:?\s*\|)+\s*:?-{3,}:?\s*\|?$/;
 
 function splitTableRow(line: string): string[] {
@@ -170,15 +184,16 @@ function parseBlocks(raw: string): Block[] {
       continue;
     }
 
-    if (OL_ITEM_RE.test(line)) {
+    const orderedItem = line.match(OL_ITEM_RE);
+    if (orderedItem) {
       const items: string[] = [];
       while (i < lines.length) {
         const m = lines[i].match(OL_ITEM_RE);
         if (!m) break;
-        items.push(m[1].trim());
+        items.push(m[2].trim());
         i++;
       }
-      blocks.push({ type: 'ol', items });
+      blocks.push({ type: 'ol', start: Number(orderedItem[1]), items });
       continue;
     }
 
@@ -349,6 +364,7 @@ export function MarkdownContent({
           return (
             <ol
               key={idx}
+              start={block.start}
               className={`list-decimal ${isArticle ? 'space-y-1.5 pl-5 leading-relaxed' : 'space-y-1 pl-4'} marker:font-semibold marker:text-current/60`}
             >
               {block.items.map((item, itemIdx) => (

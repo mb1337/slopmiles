@@ -277,7 +277,7 @@ Read \`INSTRUCTIONS.md\` first. ${hasExistingReview ? '`output/review.md`, ' : '
 
 ## Task
 1. Read \`INSTRUCTIONS.md\`, \`context/amendment.json\`, and \`profile.json\` (plus \`races.json\` and \`notes.json\` if non-empty).
-2. ${hasRunChanges ? 'Inspect the newly added/updated runs with `node tools/runs.mjs --new --splits` and check updated window totals with `node tools/runs.mjs --summary`.' : 'Review updated window totals with `node tools/runs.mjs --summary` and `node tools/runs.mjs --window --splits`.'}
+2. ${hasRunChanges ? 'Inspect the newly added/updated runs with `node tools/runs.mjs --new --splits` and check updated window totals with `node tools/runs.mjs --window --summary`.' : 'Review updated window totals with `node tools/runs.mjs --window --summary` and `node tools/runs.mjs --window --splits`.'}
 ${hasExistingReview ? `3. Amend \`output/review.md\` (keep it brief) so it accurately incorporates the extra data across ${amendment.baseReport.weekStartDate}–${amendment.extendedWeekEndDate}.\n4.` : '3.'} Amend \`output/schedule.json\` and \`output/workouts/<date>.md\` **only where the extra data or athlete request warrants adjustment** (never modify \`readOnly: true\` past/completed days; keep workouts that still fit unchanged).
 ${hasExistingReview ? '5.' : '4.'} Run \`node tools/validate.mjs\` and fix any errors before finishing.`;
   }
@@ -290,12 +290,12 @@ Read \`INSTRUCTIONS.md\` first.
 - Assessment window totals: ${runs.length} runs | ${totalMinutes}m (~${avgWeeklyMinutes}m/wk avg) | ${formatDist(totalMeters, units)} | ${formatElev(totalElev, units)}
 - First plan: ${planDaysCount} days${isPartialFirstWeek ? ` (partial intro week — scale volume to ~${planDaysCount}/7 of a normal week)` : ''}
 - Input files: \`profile.json\`, \`races.json\` (${upcomingRacesCount} upcoming), \`notes.json\` (${memoriesCount} notes)
-- Lookup tools: \`node tools/runs.mjs --summary\`, \`node tools/runs.mjs --window --splits --limit 40\`
+- Lookup tools: \`node tools/runs.mjs --window --summary\`, \`node tools/runs.mjs --window --splits --limit 40\`
 
 ## Task
 1. Read \`INSTRUCTIONS.md\` and \`profile.json\` (follow \`coachingPhilosophy\` for tone and training design), plus \`races.json\` and \`notes.json\` if non-empty.
-2. Inspect the multi-week history with \`node tools/runs.mjs --summary\` and \`node tools/runs.mjs --window --splits --limit 40\`.
-3. Write the thorough Initial Assessment to \`output/assessment.md\` (pure Markdown).
+2. Inspect the multi-week history with \`node tools/runs.mjs --window --summary\` and \`node tools/runs.mjs --window --splits --limit 40\`.
+3. Write the Initial Assessment to \`output/assessment.md\` in Markdown, scaling depth to the available evidence.
 4. Design the upcoming macrocycle roadmap in \`output/roadmap.json\` starting on \`${planDates[0].date}\` and ending on a ${reviewDayName} strictly after \`${todayIso}\` (an assessment automatically runs at the end of the cycle, never mid-cycle).
 5. Fill \`output/schedule.json\` (${planDaysCount} entries, aligned with Phase 1 of \`output/roadmap.json\`) and add workout instructions in \`output/workouts/<date>.md\` as needed.
 6. Run \`node tools/validate.mjs\` and fix any errors before finishing.`;
@@ -315,12 +315,12 @@ Read \`INSTRUCTIONS.md\` first.
 Read \`INSTRUCTIONS.md\` first.
 - Window totals: ${runs.length} runs | ${totalMinutes}m | ${formatDist(totalMeters, units)} | ${formatElev(totalElev, units)}${activeRoadmapLine ? `\n${activeRoadmapLine}` : ''}
 - Input files: \`profile.json\`, \`races.json\` (${upcomingRacesCount} upcoming), \`notes.json\` (${memoriesCount} notes)${activeRoadmap ? ', `roadmap.json`' : ''}${hasPlannedPreviousWeek ? ', `previous_plan.json`' : ''}
-- Lookup tools: \`node tools/runs.mjs --window --splits\`, \`node tools/runs.mjs --summary\`${previousReportsCount > 0 ? `, \`node tools/reports.mjs --limit 4 --full\` (${previousReportsCount} prior reports)` : ''}${previousAssessmentsCount > 0 ? `, \`node tools/assessments.mjs --limit 2 --full\` (${previousAssessmentsCount} assessments)` : ''}
+- Lookup tools: \`node tools/runs.mjs --window --splits\`, \`node tools/runs.mjs --window --summary\`${previousReportsCount > 0 ? `, \`node tools/reports.mjs --limit 4 --full\` (${previousReportsCount} prior reports)` : ''}${previousAssessmentsCount > 0 ? `, \`node tools/assessments.mjs --limit 2 --full\` (${previousAssessmentsCount} assessments)` : ''}
 
 ## Task
 1. Read \`INSTRUCTIONS.md\`, \`profile.json\`${activeRoadmap ? ', `roadmap.json`' : ''}${hasPlannedPreviousWeek ? ', and `previous_plan.json`' : ''} (plus \`races.json\` and \`notes.json\` if non-empty).
-2. Inspect the runs with \`node tools/runs.mjs --window --splits\`.
-3. ${hasPlannedPreviousWeek ? `Write a **brief** (~100–180 words) plan-vs-actual review to \`output/review.md\`, then fill \`output/schedule.json\` and add workout instructions in \`output/workouts/<date>.md\` as needed.` : `Fill \`output/schedule.json\` and add workout instructions in \`output/workouts/<date>.md\` as needed.`}
+2. Inspect the runs with \`node tools/runs.mjs --window --splits\`. Check prior weeks with \`node tools/runs.mjs --summary\` to choose a sustainable load, keeping the review itself within the window.
+3. ${hasPlannedPreviousWeek ? 'Write a brief plan-vs-actual review to `output/review.md`, then fill' : 'Fill'} \`output/schedule.json\` and add workout instructions in \`output/workouts/<date>.md\` as needed.
 4. Run \`node tools/validate.mjs\` and fix any errors before finishing.`;
 }
 
@@ -1232,11 +1232,11 @@ export async function generateMultiWeekAssessment(params: {
 Read \`INSTRUCTIONS.md\` first.
 - Window totals: ${runs.length} runs | ${totalMinutes}m (~${avgWeeklyMinutes}m/wk avg) | ${formatDist(totalMeters, units)} | ${formatElev(totalElev, units)}${triggerReason ? `\n- Focus: ${triggerReason}` : ''}${previousRoadmap ? `\n- Completed roadmap (\`previous_roadmap.json\`): "${previousRoadmap.title}" (${previousRoadmap.startDate} – ${previousRoadmap.endDate})` : ''}
 - Input files: \`profile.json\`, \`races.json\` (${races.length} races), \`notes.json\` (${memories.length} notes)${previousRoadmap ? ', `previous_roadmap.json`' : ''}${race ? ', `context/race.json`' : ''}
-- Lookup tools: \`node tools/runs.mjs --summary\`, \`node tools/runs.mjs --window --splits --limit 60\`${previousReports.length > 0 ? `, \`node tools/reports.mjs --limit 12 --full\`` : ''}${previousAssessments.length > 0 ? `, \`node tools/assessments.mjs --limit 4 --full\`` : ''}${previousRoadmaps.length > 0 ? `, \`node tools/roadmaps.mjs --limit 4 --full\`` : ''}
+- Lookup tools: \`node tools/runs.mjs --window --summary\`, \`node tools/runs.mjs --window --splits --limit 60\`${previousReports.length > 0 ? `, \`node tools/reports.mjs --limit 12 --full\`` : ''}${previousAssessments.length > 0 ? `, \`node tools/assessments.mjs --limit 4 --full\`` : ''}${previousRoadmaps.length > 0 ? `, \`node tools/roadmaps.mjs --limit 4 --full\`` : ''}
 
 ## Task
 1. Read \`INSTRUCTIONS.md\` and \`profile.json\` (plus \`races.json\`, \`notes.json\`${previousRoadmap ? ', `previous_roadmap.json`' : ''}${race ? ', and `context/race.json`' : ''}).
-2. Inspect the multi-week data with \`node tools/runs.mjs --summary\` and \`node tools/runs.mjs --window --splits --limit 60\`${previousReports.length > 0 ? ', plus `node tools/reports.mjs --limit 8`' : ''}.
+2. Inspect the multi-week data with \`node tools/runs.mjs --window --summary\` and \`node tools/runs.mjs --window --splits --limit 60\`${previousReports.length > 0 ? ', plus `node tools/reports.mjs --limit 8`' : ''}.
 3. Write the complete Markdown assessment to \`output/assessment.md\`${previousRoadmap ? ' (evaluating execution against `previous_roadmap.json`)' : ''}.
 4. Design the next macrocycle roadmap in \`output/roadmap.json\` starting \`${defaultNextRoadmapStart}\` and ending on a ${reviewDayName} strictly after \`${todayIso}\` (the next assessment runs automatically at the end of this cycle).
 5. Run \`node tools/validate.mjs\` and fix any errors before finishing.`;
