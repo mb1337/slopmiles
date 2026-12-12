@@ -10,7 +10,8 @@ The app mirrors the mobile web app's layout and look: the same five tabs, header
 - **Roadmap**: the macrocycle's progress, stats, and phases, with a target-versus-logged volume chart.
 - **Chat**: talk to your AI coach across conversations; apply or discard the plan, race, and roadmap changes it proposes.
 - **Races**: a month calendar, an add and edit form, and upcoming and past races.
-- **Settings**: your training profile and VDOT, theme color and light/dark mode (saved to the server, so the web app follows), the weekly review schedule, coach memories, Strava status, and sign-out (which revokes the token on the server).
+- **Settings**: your training profile and VDOT, theme color and light/dark mode (saved to the server, so the web app follows), the weekly review schedule, coach memories, Apple Health, Strava status, and sign-out (which revokes the token on the server).
+- **Apple Health**: turn on **Use Apple Health** in Settings → Connection to replace Strava with your Apple Watch data. The app uploads two years of workouts (with heart rate, distance, pace, power, running form and altitude series, laps, effort and weather) and a year of daily metrics (sleep stages, HRV, resting and walking HR, respiratory rate, wrist temperature, VO2max, steps, energy, weight), then only what changed. New workouts and sleep wake the app in the background; opening the app or tapping the sync pill also syncs. Runs show their heart-rate zones, form metrics and laps. See [MOBILE_API.md](../MOBILE_API.md#5-apple-health) for the upload format.
 
 Strava authorization, AI provider and model choice, and profile editing stay in the web app.
 
@@ -26,7 +27,7 @@ The web app uses Fredoka, Plus Jakarta Sans, and JetBrains Mono. The app uses th
 
 ## Build and run
 
-Open `ios/SlopMiles.xcodeproj` in Xcode, pick a simulator or your device, and run. To install on a device, select your team under **Signing & Capabilities** and change the bundle identifier (`app.slopmiles.ios`) if needed.
+Open `ios/SlopMiles.xcodeproj` in Xcode, pick a simulator or your device, and run. To install on a device, select your team under **Signing & Capabilities** and change the bundle identifier (`app.slopmiles.ios`) if needed. The app uses the HealthKit capability with background delivery (`SlopMiles/SlopMiles.entitlements`), so your team's provisioning profile needs HealthKit.
 
 From the command line:
 
@@ -65,6 +66,7 @@ If the token is revoked (in the web app's **Settings → General** or with `npm 
 | `SlopMiles/Networking` | `APIClient` (one method per endpoint), `APIError`, Keychain storage |
 | `SlopMiles/Models` | `Codable` mirrors of the types in `shared/types.ts` that the app uses |
 | `SlopMiles/Features` | SwiftUI screens per tab |
+| `SlopMiles/Health` | `HealthKitReader` (reads HealthKit into upload payloads), `HealthSyncController` (batched uploads, anchors, background delivery) |
 | `SlopMiles/Shared` | Theme tokens (`Theme.swift`, from `src/lib/themes.ts`), nav icons, formatting, Markdown rendering, shared components |
 | `SlopMilesTests` | Swift Testing unit tests (decoding, version checks, formatting, Markdown, web parity) |
 

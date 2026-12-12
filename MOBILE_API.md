@@ -91,7 +91,8 @@ Endpoints a companion app is most likely to use:
 | --- | --- |
 | Weekly plans & reviews | `GET /api/reports`, `GET /api/reports/:id` |
 | Mark a workout done / adjust it | `PATCH /api/reports/:reportId/workouts/:workoutId` |
-| Runs | `GET /api/runs`, `GET /api/runs/live` (fetches from Strava) |
+| Runs | `GET /api/runs`, `GET /api/runs/live` (fetches from Strava; with Apple Health, re-reads what the phone uploaded) |
+| Apple Health | `GET /api/apple-health/status`, `POST /api/apple-health/sync`, `POST /api/apple-health/disable`, `DELETE /api/apple-health/data` (see [Apple Health](#5-apple-health)) |
 | Run notes | `GET /api/run-notes`, `POST /api/runs/:runId/notes` |
 | Races | `GET/POST /api/races`, `PUT/DELETE /api/races/:id` |
 | Coach chat | `GET /api/coach/chat`, `POST /api/coach/chat`, `POST /api/coach/chat/messages/:id/apply` |
@@ -99,6 +100,52 @@ Endpoints a companion app is most likely to use:
 | Settings | `GET /api/settings`; `PUT /api/settings` takes partial updates (for example `{ "themeColor": "grape" }` or `{ "themeMode": "dark" }`) |
 | Macrocycle roadmaps | `GET /api/roadmaps` (`{ roadmaps, assessments }`) |
 | Calendar export | `GET /api/reports/:id/export.ics` |
+
+## 5. Apple Health
+
+A phone can make Apple Health the server's data source. It then replaces Strava: `settings.dataSource` becomes `"apple_health"`, runs in `GET /api/runs` have `source: "apple_health"`, and the AI coach gets extra tools for the richer data (`tools/health.mjs` in its workspace: readiness against personal baselines, HR zones, training load, splits and laps, running dynamics, efficiency trends). Strava and Apple Health share one history: plans, reviews, assessments and roadmaps written from either stay visible after switching (see `historySourcesFor` in [`shared/dataSources.ts`](./shared/dataSources.ts)). Clients that filter reports by data source should compare with `sharesHistory`, not equality.
+
+### `POST /api/apple-health/sync`
+
+Uploads workouts and daily metrics (`AppleHealthSyncRequest` in `shared/types.ts`). Send history in batches: at most 200 workouts and 800 days per request, and up to 25 MB. Mark the last request of a sync `"final": true` (the default); only then does the server match runs to plans and possibly amend last week's review. `"enable": true` switches the data source to Apple Health.
+
+```json
+{
+  "enable": true,
+  "device": { "name": "Runner’s iPhone", "model": "iPhone", "systemVersion": "27.0", "appVersion": "1.0 (1)" },
+  "characteristics": { "dateOfBirth": "1990-05-01", "biologicalSex": "female", "heightCm": 168 },
+  "workouts": [{
+    "id": "<HKWorkout UUID>", "activityType": "running", "isIndoor": false,
+    "startDate": "2026-12-08T12:00:00Z", "endDate": "2026-12-08T12:52:10Z", "timeZone": "America/Chicago",
+    "durationSeconds": 3080, "distanceMeters": 10012, "activeEnergyKcal": 702, "elevationAscendedMeters": 48,
+    "effortScore": 6, "estimatedEffortScore": 6.4, "temperatureC": 9, "humidityPercent": 71,
+    "stats": { "heartRate": { "avg": 151, "min": 112, "max": 171 }, "runningPower": { "avg": 262, "max": 410 },
+               "strideLength": { "avg": 1.12 }, "groundContactTime": { "avg": 246 }, "verticalOscillation": { "avg": 8.7 },
+               "stepCount": { "sum": 8840 } },
+    "events": [{ "type": "segment", "start": "2026-12-08T12:10:00Z", "end": "2026-12-08T12:15:00Z" }],
+    "series": { "heartRate": [[0, 112], [5, 118]], "distance": [[5, 14.2], [10, 28.9]], "altitude": [[0, 201.5]] }
+  }],
+  "deletedWorkoutIds": ["<UUID of a workout deleted in Health>"],
+  "dailyMetrics": [{
+    "date": "2026-12-08", "restingHeartRate": 49, "hrvSdnnMs": 63, "respiratoryRate": 14.2, "vo2Max": 51.8,
+    "wristTemperatureC": 35.9, "steps": 12011, "activeEnergyKcal": 905,
+    "sleep": { "asleepMinutes": 441, "deepMinutes": 58, "remMinutes": 102, "coreMinutes": 281, "awakeMinutes": 22 }
+  }],
+  "final": true
+}
+```
+
+- Series are `[secondsSinceWorkoutStart, value]` pairs: `heartRate` (bpm), `distance` (cumulative m), `speed` (m/s), `power` (W), `cadence` (steps/min), `strideLength` (m), `verticalOscillation` (cm), `groundContactTime` (ms) and `altitude` (m). Route coordinates are never sent.
+- Workouts are keyed by `id` and replaced when sent again. Non-running workouts (cycling, strength, yoga, …) are kept for training load and the coach, but are not runs.
+- A day's `sleep`, `respiratoryRate` and `wristTemperatureC` belong to the night ending that morning.
+- The response is `AppleHealthSyncResponse`: `{ ok, status, settings, upserted: { workouts, runs, days }, deleted, updatedReports?, autoAmendmentStarted? }`. `400` means the body was invalid.
+
+### Status, turning it off, deleting data
+
+- `GET /api/apple-health/status` → `{ status: AppleHealthStatus }` (also in `GET /api/settings` as `appleHealth`). When `workoutsCount` and `dailyMetricsCount` are both 0 after the phone uploaded before (for example after **Delete all data**), upload the full history again.
+- `POST /api/apple-health/disable` switches back to Strava when it is connected, otherwise demo data. Uploaded data stays.
+- `DELETE /api/apple-health/data` deletes every uploaded workout, metric and Apple Health run, and turns Apple Health off.
+- `PUT /api/settings { "dataSource": "apple_health" }` works only after something was uploaded.
 
 ## Not yet supported for native clients
 

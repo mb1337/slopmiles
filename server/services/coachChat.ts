@@ -91,6 +91,7 @@ import {
   updateCoachChatSession,
   withTransaction,
 } from '../db.js';
+import { buildHealthCoachContext } from './appleHealth.js';
 import {
   checkWorkspaceCoachAvailability,
   getActiveAiProviderLabel,
@@ -991,6 +992,11 @@ export async function runCoachChatTurn(options: {
       historyMarkdown: formatHistoryMarkdown(history, athlete.name, schedule.timezone),
       currentVdot,
       vdotHistory: listVdotHistory(),
+      health: buildHealthCoachContext({
+        todayIso,
+        timezone: schedule.timezone,
+        active: getDataSource() === 'apple_health',
+      }),
     });
 
     try {

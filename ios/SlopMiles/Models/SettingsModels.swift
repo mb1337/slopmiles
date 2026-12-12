@@ -46,6 +46,7 @@ nonisolated struct AppSettings: Codable, Sendable, Hashable {
     var currentVdot: VdotRecord?
     /// Local 24h "HH:MM" per lowercase weekday name.
     var defaultWorkoutTimes: [String: String]?
+    var appleHealth: AppleHealthStatus?
 }
 
 /// The athlete's current Daniels VDOT, which anchors training paces.

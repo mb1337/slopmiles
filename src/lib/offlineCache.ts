@@ -1,3 +1,4 @@
+import { sharesHistory } from '../../shared/dataSources';
 import type {
   AppSettings,
   AssessmentRecord,
@@ -73,7 +74,7 @@ export function buildOfflineCurrentWeekSnapshot(params: {
     savedAt = new Date().toISOString(),
   } = params;
 
-  const sourceReports = reports.filter((r) => r.dataSource === settings.dataSource);
+  const sourceReports = reports.filter((r) => sharesHistory(r.dataSource, settings.dataSource));
   const liveRuns = liveSync && liveSync.source === settings.dataSource ? liveSync.runs : [];
   const combinedRuns = mergeRunsById(liveRuns, persistedRuns).filter(
     (r) => !r.source || r.source === settings.dataSource

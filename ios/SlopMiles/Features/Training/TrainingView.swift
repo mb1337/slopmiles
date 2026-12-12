@@ -95,7 +95,7 @@ struct TrainingView: View {
 
     private func refresh() async {
         await session.refreshAll()
-        await $error.capture("Couldn't sync with Strava") { try await session.syncRuns() }
+        await $error.capture("Couldn't sync with \(session.dataSourceLabel)") { try await session.syncRuns() }
     }
 
     // MARK: Week schedule

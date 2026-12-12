@@ -1,3 +1,4 @@
+import { sharesHistory } from '../../shared/dataSources';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
@@ -155,7 +156,7 @@ export function TrainingView({
   }, [liveSync, persistedRuns, settings.dataSource]);
 
   const sourceReports = useMemo(
-    () => reports.filter((r) => r.dataSource === settings.dataSource),
+    () => reports.filter((r) => sharesHistory(r.dataSource, settings.dataSource)),
     [reports, settings.dataSource]
   );
 

@@ -21,6 +21,7 @@ import {
   stripRunCorrection,
 } from '../../shared/runCorrections.js';
 import { applyRunNotes, stripRunNotes } from '../../shared/runNotes.js';
+import { dataSourceLabel, runSourceForRecord } from '../../shared/dataSources.js';
 import {
   addDaysIso,
   diffDaysIso,
@@ -98,7 +99,7 @@ function formatLogDistance(km: number): string {
 
 /** "from Strava with gemini-…", or a plain note that the AI CLI was unavailable. */
 function describeLogGenerator(dataSource: DataSourceMode, modelUsed: string): string {
-  const source = dataSource === 'strava_api' ? 'Strava runs' : 'demo runs';
+  const source = dataSource === 'demo' ? 'demo runs' : `${dataSourceLabel(dataSource)} runs`;
   if (modelUsed.startsWith('local-preview')) {
     return `from ${source} · preview only (AI CLI unavailable)`;
   }
@@ -113,7 +114,24 @@ export async function fetchRunsForSource(
     const detailsCount = lookbackDays > 14 ? 10 : 5;
     return fetchStravaRunsViaApi(lookbackDays, detailsCount);
   }
+  if (source === 'apple_health') {
+    return listAppleHealthRuns(lookbackDays);
+  }
   return getDemoRuns(lookbackDays);
+}
+
+/**
+ * Apple Health runs are pushed by the iOS app, so "fetching" reads what it uploaded. The window
+ * starts two days early so time-zone differences never leave a run out of a reconcile window
+ * (which would delete it until the phone uploads it again).
+ */
+function listAppleHealthRuns(lookbackDays: number): StravaRun[] {
+  const timezone = getScheduleConfig().timezone;
+  const cutoff = getRunLocalDateIso(
+    new Date(Date.now() - (lookbackDays + 2) * 86400_000).toISOString(),
+    timezone
+  );
+  return listSyncedRuns({ source: 'apple_health', startDate: cutoff, applyCorrections: false });
 }
 
 export function getLiveRunsWithCorrections(): LiveRunsSyncState | null {
@@ -164,7 +182,8 @@ export function syncMatchedRunsToReports(options?: {
   for (const report of reports) {
     const { plan, changed } = matchSyncedRunsToPlan(report.analysis.plan, runs, {
       timezone,
-      dataSource: report.dataSource,
+      // Strava-era plans match Apple Health runs (and vice versa): they share one history.
+      dataSource: runSourceForRecord(report.dataSource, dataSource),
       deletedRunIds,
     });
     if (!changed) continue;
@@ -272,7 +291,9 @@ export async function backfillRunHistory(options?: {
   const rawRuns = (
     source === 'strava_api'
       ? await fetchStravaRunsViaApi(days, 10)
-      : getDemoRuns(days)
+      : source === 'apple_health'
+        ? listAppleHealthRuns(days)
+        : getDemoRuns(days)
   ).map((r) => stripRunNotes(stripRunCorrection(r)));
 
   const windowStartIso = new Date(fetchStartedMs - days * 86400_000 + 60_000).toISOString();
@@ -423,6 +444,17 @@ export function detectPreviousWeekDataChanges(params: {
   timezone?: string;
 }): PreviousWeekDataChangeDetection {
   const { report, rawRecentRuns, runCorrections, timezone } = params;
+  // After switching between Strava and Apple Health the same runs come back with new ids.
+  // That is not new training, so don't amend a review written from the other source.
+  const recentSources = new Set(rawRecentRuns.map((r) => r.source));
+  const snapshot = report.runsSnapshot ?? [];
+  if (
+    snapshot.length > 0 &&
+    recentSources.size > 0 &&
+    !snapshot.some((r) => recentSources.has(r.source))
+  ) {
+    return { hasChanges: false, addedRuns: [], updatedRuns: [], fingerprint: '', reason: '' };
+  }
   const { addedRuns, updatedRuns } = mergeInitialRunsWithRecent({
     initialSnapshot: report.runsSnapshot,
     rawRecentRuns,
@@ -645,7 +677,8 @@ export async function amendWeeklyReviewReport(options: {
   }
   const amendTarget = options.inputs?.report ?? originalReport;
 
-  const dataSource = amendTarget.dataSource;
+  // A Strava-era review amended after switching to Apple Health reads Apple Health runs.
+  const dataSource = runSourceForRecord(amendTarget.dataSource, getDataSource());
   const previousReports = listWeeklyReports(5, dataSource);
   const isInitialReview =
     previousReports.length === 1 && previousReports[0].id === amendTarget.id;

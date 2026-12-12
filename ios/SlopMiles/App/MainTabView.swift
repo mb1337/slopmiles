@@ -61,7 +61,10 @@ struct MainTabView: View {
         .task { await session.refreshAll() }
         .onChange(of: scenePhase) { old, new in
             if old == .background, new == .active {
-                Task { await session.refreshAll() }
+                Task {
+                    await session.refreshAll()
+                    await session.health.syncIfStale()
+                }
             }
         }
         .alert(
@@ -138,7 +141,7 @@ private struct AppHeader: View {
     }
 }
 
-/// `[● 11m ago ⟳]`: the time since the last Strava sync; tapping syncs now.
+/// `[● 11m ago ⟳]`: the time since the last Strava or Apple Health sync; tapping syncs now.
 private struct SyncPill: View {
     @Binding var error: ErrorMessage?
     @Environment(AppSession.self) private var session
@@ -159,7 +162,7 @@ private struct SyncPill: View {
                     Image(systemName: "arrow.trianglehead.2.clockwise")
                         .font(.system(size: 11, weight: .bold))
                         .foregroundStyle(theme.accent)
-                        .symbolEffect(.rotate, options: .repeat(.continuous), isActive: session.isSyncingRuns)
+                        .symbolEffect(.rotate, options: .repeat(.continuous), isActive: session.isSyncingRuns || session.health.isSyncing)
                 }
                 .padding(.horizontal, 10)
                 .frame(minHeight: 40)
@@ -168,13 +171,16 @@ private struct SyncPill: View {
             }
         }
         .buttonStyle(.plain)
-        .disabled(session.isSyncingRuns)
-        .accessibilityLabel("Sync Strava runs")
+        .disabled(session.isSyncingRuns || session.health.isSyncing)
+        .accessibilityLabel("Sync \(session.dataSourceLabel) runs")
     }
 
     private func label(now: Date) -> String {
-        if session.isSyncingRuns { return String(localized: "Syncing…") }
-        guard let iso = session.lastRunSync, let date = DateFormatting.parseTimestamp(iso) else {
+        if session.isSyncingRuns || session.health.isSyncing { return String(localized: "Syncing…") }
+        let lastSync: Date? = session.usesAppleHealth
+            ? session.health.lastSyncedAt
+            : session.lastRunSync.flatMap(DateFormatting.parseTimestamp)
+        guard let date = lastSync else {
             return String(localized: "Sync")
         }
         let seconds = max(0, now.timeIntervalSince(date))
@@ -188,7 +194,7 @@ private struct SyncPill: View {
 
     /// `syncStatusDot`: accent while syncing, rose after a failed sync, otherwise emerald.
     private func dotColor(now: Date) -> Color {
-        if session.isSyncingRuns { return theme.accent }
+        if session.isSyncingRuns || session.health.isSyncing { return theme.accent }
         return error == nil ? Hue.emerald.solid : Hue.rose.solid
     }
 }

@@ -1,4 +1,8 @@
-export type DataSourceMode = 'demo' | 'strava_api';
+/**
+ * Where runs come from. `apple_health` is pushed by the iOS app (HealthKit) and overrides Strava
+ * while selected. Strava and Apple Health share one plan/review history; `demo` has its own.
+ */
+export type DataSourceMode = 'demo' | 'strava_api' | 'apple_health';
 // Supported local AI CLI providers
 export type AiProviderMode = 'antigravity_cli' | 'codex_cli' | 'pi_cli';
 export type GeneratorMode = AiProviderMode | 'demo_fallback';
@@ -114,6 +118,212 @@ export interface StravaRun {
   source: DataSourceMode;
   correction?: StravaRunCorrectionInfo;
   notes?: RunNote[];
+  /** Extra metrics recorded by Apple Health (only on `apple_health` runs). */
+  health?: HealthRunSummary;
+}
+
+// ---------------------------------------------------------------------------
+// Apple Health (pushed by the iOS app; see MOBILE_API.md)
+// ---------------------------------------------------------------------------
+
+/** A time series as `[secondsSinceWorkoutStart, value]` pairs, in time order. */
+export type HealthSeries = Array<[number, number]>;
+
+export interface HealthStat {
+  avg?: number;
+  min?: number;
+  max?: number;
+  sum?: number;
+}
+
+export type HealthWorkoutEventType =
+  | 'pause'
+  | 'resume'
+  | 'motionPaused'
+  | 'motionResumed'
+  | 'pauseOrResumeRequest'
+  | 'lap'
+  | 'segment'
+  | 'marker';
+
+export interface HealthWorkoutEvent {
+  type: HealthWorkoutEventType | string;
+  start: string; // ISO timestamp
+  end?: string; // ISO timestamp (segments and laps)
+}
+
+/** One activity of a multi-activity workout (e.g. a custom workout's warm-up or a swim/bike/run leg). */
+export interface HealthWorkoutActivity {
+  activityType: string;
+  start: string;
+  end?: string;
+  durationSeconds?: number;
+  distanceMeters?: number;
+  averageHeartrate?: number;
+}
+
+/** One workout as the iOS app uploads it (`POST /api/apple-health/sync`). */
+export interface HealthWorkoutUpload {
+  id: string; // HKWorkout UUID
+  activityType: string; // HKWorkoutActivityType name, e.g. "running", "cycling", "traditionalStrengthTraining"
+  isIndoor?: boolean;
+  startDate: string; // ISO timestamp
+  endDate: string; // ISO timestamp
+  timeZone?: string; // IANA zone the workout was recorded in
+  durationSeconds: number; // Active time (excludes pauses)
+  distanceMeters?: number;
+  activeEnergyKcal?: number;
+  elevationAscendedMeters?: number;
+  elevationDescendedMeters?: number;
+  sourceName?: string;
+  sourceBundleId?: string;
+  deviceName?: string;
+  deviceModel?: string;
+  temperatureC?: number;
+  humidityPercent?: number;
+  averageMETs?: number;
+  effortScore?: number; // Athlete-rated workout effort, 1–10
+  estimatedEffortScore?: number; // Apple Watch estimated effort, 1–10
+  heartRateRecoveryBpm?: number; // HR drop one minute after the workout
+  stats?: {
+    heartRate?: HealthStat;
+    runningPower?: HealthStat;
+    runningSpeed?: HealthStat;
+    strideLength?: HealthStat; // meters
+    verticalOscillation?: HealthStat; // centimeters
+    groundContactTime?: HealthStat; // milliseconds
+    stepCount?: HealthStat;
+    cyclingPower?: HealthStat;
+    cyclingCadence?: HealthStat;
+  };
+  events?: HealthWorkoutEvent[];
+  activities?: HealthWorkoutActivity[];
+  series?: {
+    heartRate?: HealthSeries; // bpm
+    distance?: HealthSeries; // cumulative meters
+    speed?: HealthSeries; // m/s
+    power?: HealthSeries; // watts
+    cadence?: HealthSeries; // steps per minute
+    strideLength?: HealthSeries; // meters
+    verticalOscillation?: HealthSeries; // centimeters
+    groundContactTime?: HealthSeries; // milliseconds
+    altitude?: HealthSeries; // meters (from the route; no coordinates are sent)
+  };
+}
+
+export interface HealthSleepSummary {
+  inBedMinutes?: number;
+  asleepMinutes?: number;
+  coreMinutes?: number;
+  deepMinutes?: number;
+  remMinutes?: number;
+  awakeMinutes?: number;
+  bedtime?: string; // ISO timestamp
+  wakeTime?: string; // ISO timestamp
+}
+
+/** Daily health metrics for one local day. Sleep belongs to the night ending that morning. */
+export interface HealthDailyMetrics {
+  date: string; // YYYY-MM-DD
+  restingHeartRate?: number;
+  hrvSdnnMs?: number;
+  respiratoryRate?: number;
+  oxygenSaturationPct?: number;
+  wristTemperatureC?: number;
+  vo2Max?: number;
+  walkingHeartRateAverage?: number;
+  heartRateRecoveryBpm?: number;
+  steps?: number;
+  activeEnergyKcal?: number;
+  exerciseMinutes?: number;
+  daylightMinutes?: number;
+  bodyMassKg?: number;
+  bodyFatPct?: number;
+  sleep?: HealthSleepSummary;
+}
+
+export interface HealthCharacteristics {
+  dateOfBirth?: string; // YYYY-MM-DD
+  biologicalSex?: 'female' | 'male' | 'other';
+  heightCm?: number;
+}
+
+export interface AppleHealthSyncRequest {
+  /** Switch the data source to Apple Health (overriding Strava). */
+  enable?: boolean;
+  device?: { name?: string; model?: string; systemVersion?: string; appVersion?: string };
+  characteristics?: HealthCharacteristics;
+  workouts?: HealthWorkoutUpload[];
+  deletedWorkoutIds?: string[];
+  dailyMetrics?: HealthDailyMetrics[];
+  /** Last batch of this sync: match runs to plans and maybe amend last week's review. */
+  final?: boolean;
+}
+
+export interface AppleHealthStatus {
+  /** Apple Health is the active data source. */
+  enabled: boolean;
+  /** Any Apple Health data has been uploaded. */
+  hasData: boolean;
+  lastSyncAt?: string;
+  deviceLabel?: string;
+  workoutsCount: number;
+  runsCount: number;
+  dailyMetricsCount: number;
+  earliestWorkoutDate?: string;
+  latestWorkoutDate?: string;
+  latestDailyDate?: string;
+}
+
+export interface AppleHealthSyncResponse {
+  ok: true;
+  status: AppleHealthStatus;
+  settings: AppSettings;
+  upserted: { workouts: number; runs: number; days: number };
+  deleted: number;
+  updatedReports?: WeeklyReportRecord[];
+  autoAmendmentStarted?: boolean;
+}
+
+export interface HealthLap {
+  index: number;
+  kind: 'lap' | 'segment' | 'activity';
+  startOffsetSeconds: number;
+  durationSeconds: number;
+  distanceMeters?: number;
+  averageSpeedMps?: number;
+  averageHeartrate?: number;
+  maxHeartrate?: number;
+  averagePowerWatts?: number;
+  averageCadenceSpm?: number;
+}
+
+/** Summary of an Apple Health run, attached to `StravaRun.health`. Series stay on the server. */
+export interface HealthRunSummary {
+  activityType: string;
+  isIndoor?: boolean;
+  sourceName?: string;
+  deviceName?: string;
+  activeEnergyKcal?: number;
+  effortScore?: number;
+  estimatedEffortScore?: number;
+  temperatureC?: number;
+  humidityPercent?: number;
+  minHeartrate?: number;
+  heartRateRecoveryBpm?: number;
+  averagePowerWatts?: number;
+  maxPowerWatts?: number;
+  averageStrideLengthMeters?: number;
+  averageVerticalOscillationCm?: number;
+  averageGroundContactTimeMs?: number;
+  /** Seconds in heart-rate zones 1–5 (heart-rate reserve), when HR was recorded. */
+  hrZoneSeconds?: number[];
+  /** Pace:HR decoupling between the first and second half, in percent. */
+  aerobicDecouplingPct?: number;
+  /** Banister TRIMP training load. */
+  trimp?: number;
+  laps?: HealthLap[];
+  hasSeries?: boolean;
 }
 
 export type WorkoutCompletionSource = 'manual' | 'synced_run';
@@ -404,6 +614,7 @@ export interface AppSettings {
   defaultWorkoutTimes?: DefaultWorkoutTimes;
   notifications?: PushNotificationConfig;
   currentVdot?: VdotRecord | null;
+  appleHealth?: AppleHealthStatus;
 }
 
 /** Persisted state of the Strava push subscription (webhook via the public relay). */
@@ -731,6 +942,8 @@ export interface DeletedDataCounts {
   chatMessages: number;
   races: number;
   schedulerLogs: number;
+  healthWorkouts?: number;
+  healthDailyMetrics?: number;
 }
 
 export interface DeleteAllDataResponse {

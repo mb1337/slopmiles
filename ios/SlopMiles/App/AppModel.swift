@@ -85,14 +85,16 @@ final class AppModel {
 
     /// Revokes the token on the server (best effort) and forgets it locally.
     func signOut() async {
-        if case .signedIn(let session) = phase, session.client.token != nil {
-            try? await session.client.logout()
+        if case .signedIn(let session) = phase {
+            session.health.stop()
+            if session.client.token != nil { try? await session.client.logout() }
         }
         forgetCredentials()
         signedOutReason = nil
     }
 
     private func handleAuthLost() {
+        if case .signedIn(let session) = phase { session.health.stop() }
         forgetCredentials()
         signedOutReason = APIError.authRequired.errorDescription
     }
@@ -104,6 +106,9 @@ final class AppModel {
     }
 
     private func makeSession(client: APIClient) -> AppSession {
-        AppSession(client: client) { [weak self] in self?.handleAuthLost() }
+        let session = AppSession(client: client) { [weak self] in self?.handleAuthLost() }
+        // Resume Apple Health background delivery as early as possible after launch.
+        session.health.start()
+        return session
     }
 }

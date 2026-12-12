@@ -229,7 +229,7 @@ nonisolated extension APIClient {
         try await send(.get, "api/runs", query: [URLQueryItem(name: "limit", value: String(limit))], timeout: 60)
     }
 
-    /// Pulls fresh activities from Strava on the server.
+    /// Refreshes the server's synced runs (pulls from Strava when that is the source).
     func syncLiveRuns() async throws -> LiveRunsResponse {
         try await send(.get, "api/runs/live", query: [URLQueryItem(name: "force", value: "true")], timeout: 120)
     }
@@ -250,6 +250,25 @@ nonisolated extension APIClient {
 
     func deleteRunNote(id: String) async throws -> [RunNote] {
         try await send(.delete, "api/run-notes/\(id)", as: RunNotesResponse.self).notes
+    }
+
+    // Apple Health
+
+    func appleHealthStatus() async throws -> AppleHealthStatusResponse {
+        try await send(.get, "api/apple-health/status")
+    }
+
+    /// Uploads workouts and daily metrics. Batches with time series can be a few megabytes.
+    func appleHealthSync(_ request: AppleHealthSyncRequest) async throws -> AppleHealthSyncResponse {
+        try await send(.post, "api/apple-health/sync", body: request, timeout: 180)
+    }
+
+    func disableAppleHealth() async throws -> AppleHealthSyncResponse {
+        try await send(.post, "api/apple-health/disable")
+    }
+
+    func deleteAppleHealthData() async throws -> AppleHealthSyncResponse {
+        try await send(.delete, "api/apple-health/data")
     }
 
     // Roadmaps

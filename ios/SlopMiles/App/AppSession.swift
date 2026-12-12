@@ -31,13 +31,23 @@ final class AppSession {
     @ObservationIgnored private var generationWatcher: Task<Void, Never>?
 
     let coach: CoachStore
+    /// Apple Health uploads from this phone.
+    let health: HealthSyncController
 
     init(client: APIClient, onAuthLost: @escaping () -> Void) {
         self.client = client
         self.onAuthLost = onAuthLost
         self.coach = CoachStore()
+        self.health = HealthSyncController(serverURL: client.baseURL)
         coach.session = self
+        health.session = self
     }
+
+    /// Where runs come from on the server ("Strava", "Apple Health" or "Demo").
+    var dataSourceLabel: String { DataSources.label(settings?.dataSource) }
+
+    /// This phone uploads Apple Health and the server uses it.
+    var usesAppleHealth: Bool { health.isEnabled && settings?.dataSource == "apple_health" }
 
     var units: UnitFormatter { UnitFormatter(units: settings?.athlete.units ?? .mi) }
     /// The server's theme color, or the last one seen while settings load.
@@ -112,6 +122,10 @@ final class AppSession {
         }
     }
 
+    func applySettings(_ settings: AppSettings) {
+        apply(settings)
+    }
+
     /// Stores settings and caches the theme so the next launch opens in the right colors.
     private func apply(_ settings: AppSettings) {
         self.settings = settings
@@ -177,16 +191,36 @@ final class AppSession {
         hasLoadedRuns = true
     }
 
-    /// Pulls new activities from Strava on the server, then reloads run history and plans
-    /// (a synced run can complete a planned workout).
+    /// Uploads new Apple Health workouts (when this phone is the source) or pulls new activities
+    /// from Strava on the server, then reloads run history and plans (a synced run can complete
+    /// a planned workout).
     func syncRuns() async throws {
         isSyncingRuns = true
         defer { isSyncingRuns = false }
+        if usesAppleHealth {
+            try await health.sync(reason: .manual)
+            return
+        }
         let live = try await call { try await $0.syncLiveRuns() }
         lastRunSync = live.fetchedAt
         try await loadRuns()
         await loadReports()
         if live.autoAmendmentStarted == true { watchGeneration() }
+    }
+
+    /// After an Apple Health upload: the server already matched runs to plans.
+    func reloadAfterHealthSync(autoAmendmentStarted: Bool) async {
+        try? await loadRuns()
+        await loadReports()
+        if autoAmendmentStarted { watchGeneration() }
+    }
+
+    /// After the data source changes, runs and roadmaps come from a different place.
+    func reloadAfterSourceChange() async {
+        try? await loadRuns()
+        async let reports: Void = loadReports()
+        async let roadmaps: Void = loadRoadmaps()
+        _ = await (reports, roadmaps)
     }
 
     // MARK: Reports & workouts

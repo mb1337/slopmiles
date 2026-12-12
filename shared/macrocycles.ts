@@ -1,3 +1,4 @@
+import { sharesHistory } from './dataSources.js';
 import type {
   AssessmentRecord,
   DataSourceMode,
@@ -171,7 +172,7 @@ export function buildMacrocycles(options: BuildMacrocyclesOptions): MacrocyclePe
 
   const filteredRoadmaps = (
     dataSource
-      ? options.roadmaps.filter((r) => r.dataSource === dataSource)
+      ? options.roadmaps.filter((r) => sharesHistory(r.dataSource, dataSource))
       : options.roadmaps
   ).toSorted((a, b) => {
     const endCmp = b.endDate.localeCompare(a.endDate);
@@ -181,7 +182,7 @@ export function buildMacrocycles(options: BuildMacrocyclesOptions): MacrocyclePe
 
   const filteredAssessments = (
     dataSource
-      ? options.assessments.filter((a) => a.dataSource === dataSource)
+      ? options.assessments.filter((a) => sharesHistory(a.dataSource, dataSource))
       : options.assessments
   ).toSorted((a, b) => {
     const endCmp = b.windowEndDate.localeCompare(a.windowEndDate);

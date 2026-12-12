@@ -67,6 +67,8 @@ import {
   type VdotDraft,
 } from '../../shared/vdot.js';
 import { buildVdotToolSource } from './vdotTool.js';
+import { buildHealthToolSource } from './healthTool.js';
+import type { HealthCoachContext } from './appleHealth.js';
 import {
   formatTimestampLocalDate,
   formatTimestampLocalDateTime,
@@ -141,6 +143,87 @@ const vdotFileGuidance = `\`vdot.json\` (editable, **saved automatically**): the
 const workoutScheduleGuidance = `Valid \`workoutType\`: \`${VALID_WORKOUT_TYPES.join(' | ')}\`. Set duration and distance to \`0\` for \`rest\`, and distance to \`0\` for \`strength\` and \`cross\`.
    - Calendar titles are plain text. Use 2–4 words (aim for 22 characters or fewer), e.g. "Easy run" or "3 × 5 min tempo". Omit day, total time and "+ strength" (separate badge).
    - For runs, give a short pace or effort cue in \`targetPaceDescription\` (e.g. "Conversational"). Keep duration, estimated km and pace consistent. Only set \`targetHrZone\` with known zones. For key workouts use \`rationale\` for one short, personal reason shown under "Coach's Note". All three fields are plain text. Leave unused fields empty.`;
+
+
+// ---------------------------------------------------------------------------
+// Apple Health context (present only while Apple Health is the data source)
+// ---------------------------------------------------------------------------
+
+type HealthWorkspaceMode = 'chat' | 'weekly_review' | 'assessment';
+
+/** Writes `context/health/` and `tools/health.mjs` when Apple Health data is available. */
+function writeHealthWorkspaceFiles(
+  workspaceDir: string,
+  health: HealthCoachContext | null | undefined,
+  options: { todayIso: string; weekStartDow: number }
+): void {
+  if (!health) return;
+  const healthDir = path.join(workspaceDir, 'context', 'health');
+  fs.mkdirSync(path.join(healthDir, 'series'), { recursive: true });
+  const write = (rel: string, value: unknown) =>
+    fs.writeFileSync(path.join(healthDir, rel), JSON.stringify(value), 'utf8');
+  write('profile.json', {
+    todayIso: health.todayIso,
+    ...(health.lastSyncAt ? { lastSyncAt: health.lastSyncAt } : {}),
+    ...(health.device ? { device: health.device } : {}),
+    heartRateProfile: health.heartRateProfile,
+    ...(health.characteristics ? { characteristics: health.characteristics } : {}),
+  });
+  write('daily.json', health.daily);
+  write('load.json', health.load);
+  write('workouts.json', health.workouts);
+  for (const [id, series] of Object.entries(health.series)) {
+    if (!/^[A-Za-z0-9._-]+$/.test(id)) continue;
+    write(path.join('series', `${id}.json`), series);
+  }
+  const toolsDir = path.join(workspaceDir, 'tools');
+  fs.mkdirSync(toolsDir, { recursive: true });
+  fs.writeFileSync(
+    path.join(toolsDir, 'health.mjs'),
+    buildHealthToolSource({ todayIso: options.todayIso, weekStartDow: options.weekStartDow }),
+    'utf8'
+  );
+}
+
+const healthToolList = (units: UnitPreference) => `- \`node tools/health.mjs readiness [--days 7]\` — sleep, HRV, resting HR, respiratory rate and wrist temperature against the athlete's 28-day baselines, with recovery flags and today's training load
+- \`node tools/health.mjs daily [--days 14]\` — every daily metric: sleep stages, HRV, resting/walking HR, SpO2, VO2max, steps, active energy, weight
+- \`node tools/health.mjs trends [--weeks 12]\` — weekly recovery, VO2max, weight, run volume, cross-training, TRIMP load and intensity mix
+- \`node tools/health.mjs load [--days 28]\` — daily TRIMP with fitness (CTL), fatigue (ATL), form and acute:chronic ratio
+- \`node tools/health.mjs workouts [--days 14] [--runs|--other]\` — all workouts including cross-training (cycling, strength, yoga, walks…)
+- \`node tools/health.mjs workout --id <ID> [--series 60] [--from MIN --to MIN]\` — one workout in depth: HR zones, splits per ${units === 'mi' ? 'mile' : 'km'}, watch laps/segments, decoupling, cadence, stride, ground contact, power, weather, and a time series table
+- \`node tools/health.mjs zones [--days 28] [--all]\` — time in HR zones and easy/moderate/hard mix by week
+- \`node tools/health.mjs efficiency [--days 90]\` — efficiency factor and aerobic decoupling trend (aerobic fitness)
+- \`node tools/health.mjs form [--days 90]\` — running dynamics trend
+- \`node tools/health.mjs hr-profile\` — max/resting HR and zone ranges`;
+
+function buildHealthInstructions(
+  health: HealthCoachContext | null | undefined,
+  mode: HealthWorkspaceMode,
+  units: UnitPreference
+): string {
+  if (!health) return '';
+  const focus =
+    mode === 'chat'
+      ? '- For questions about fatigue, sleep, illness, "should I run today", a specific session or fitness trends, check the relevant command before answering, and cite one or two concrete numbers.'
+      : mode === 'weekly_review'
+        ? "- Before writing the review, run `readiness --days 7`, `zones --days 7` and `load --days 14`, and `workout --id <ID>` for the week's key session. Shape next week with them: hold or ease intensity after several recovery flags or a load spike (ACWR > 1.5), and keep easy days easy when too much time sits in Z3. Mention a health signal only when it changes the plan."
+        : '- Use `trends`, `efficiency`, `form`, `zones` and `load` across the window to judge aerobic development (rising efficiency, falling decoupling, resting HR and HRV trends), intensity distribution, durability and fatigue. Ground each finding in numbers.';
+  return `## Apple Health
+Runs come from Apple Health (Apple Watch), which records much more than Strava: second-by-second heart rate, running power and dynamics, watch laps, effort ratings, sleep stages, HRV, resting HR, VO2max and every cross-training workout. Run ids in \`runs.mjs\` are the same ids \`health.mjs workout --id\` takes.
+${healthToolList(units)}
+
+Current snapshot:
+${health.snapshot}
+
+How to use it:
+${focus}
+- Recovery flags are signals, not diagnoses. One flagged morning is noise; several flags together or on consecutive days justify an easier day. Never diagnose illness; suggest rest or a check-up when signals and symptoms line up.
+- HR zones are estimates from recorded maximums and resting HR (\`hr-profile\`). Prefer pace or effort cues unless the athlete trains by HR.
+- TRIMP load counts cross-training. Count it when judging fatigue, never as run volume.
+- Apple Watch VO2max is an estimate. Base \`vdot.json\` on races and time trials.
+
+`;
+}
 
 export function isValidIsoDate(value: string): boolean {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
@@ -1839,6 +1922,7 @@ export function createChatWorkspace(params: {
   historyMarkdown?: string;
   currentVdot?: VdotRecord | null;
   vdotHistory?: VdotHistoryEntry[];
+  health?: HealthCoachContext | null;
 }): {
   dir: string;
   cleanup: () => void;
@@ -2069,6 +2153,9 @@ export function createChatWorkspace(params: {
     'utf8'
   );
 
+  writeHealthWorkspaceFiles(dir, params.health, { todayIso: params.todayIso, weekStartDow });
+  const healthSection = buildHealthInstructions(params.health, 'chat', params.athlete.units);
+
   writeCommonTools(dir, 'chat', {
     initialCorrectionRunIds: existingRunCorrections.map((c) => c.runId),
     initialRunNoteRunIds: existingRunNotes.map((n) => n.runId),
@@ -2094,7 +2181,7 @@ Run these with Node only when you need deeper history:
 - ${vdotToolGuidance}
 - \`node tools/validate.mjs\` — run after editing any file to verify format
 
-## Workspace Files
+${healthSection}## Workspace Files
 - \`profile.json\` (read-only): athlete settings and \`coachingPhilosophy\`.
 - \`context/history.md\` (read-only, present when prior messages exist): full transcript of this chat session.
 - \`notes.json\` (editable): Durable athlete-wide Field Notes array \`[{ id?, category, content }]\`. Categories: \`injury | schedule | preference | goal | general\`. Adding or editing notes is **auto-applied**; removing notes is **staged for user approval**. Always keep every existing note's \`id\`; omit \`id\` only for brand-new notes. Include date \`${params.todayIso}\` for injuries/niggles.
@@ -2759,6 +2846,7 @@ export function createWeeklyReviewWorkspace(params: {
   amendment?: ReviewAmendmentContext;
   currentVdot?: VdotRecord | null;
   vdotHistory?: VdotHistoryEntry[];
+  health?: HealthCoachContext | null;
 }): {
   dir: string;
   cleanup: () => void;
@@ -3093,6 +3181,9 @@ export function createWeeklyReviewWorkspace(params: {
     );
   }
 
+  writeHealthWorkspaceFiles(dir, params.health, { todayIso: params.todayIso, weekStartDow });
+  const healthSection = buildHealthInstructions(params.health, 'weekly_review', params.athlete.units);
+
   writeCommonTools(dir, isInitialAssessmentMode ? 'initial_assessment' : 'weekly_review', {
     expectedPlanDays: planDates.length,
     requireReviewMarkdown,
@@ -3148,7 +3239,7 @@ ${timestampsNote}
 - ${vdotToolGuidance}
 - \`node tools/validate.mjs\` — validate all output files before finishing
 
-## Read-Only Input Files
+${healthSection}## Read-Only Input Files
 - \`profile.json\` — athlete config & \`coachingPhilosophy\`
 - \`races.json\` — Race Calendar
 - \`notes.json\` — Coach's Notebook (Field Notes)
@@ -3192,7 +3283,7 @@ ${timestampsNote}
 - ${vdotToolGuidance}
 - \`node tools/validate.mjs\` — validate all output files before finishing
 
-## Read-Only Input Files
+${healthSection}## Read-Only Input Files
 - \`profile.json\` — athlete config & \`coachingPhilosophy\`
 - \`races.json\` — Race Calendar
 - \`notes.json\` — Coach's Notebook (Field Notes)
@@ -3235,7 +3326,7 @@ ${timestampsNote}
 - ${vdotToolGuidance}
 - \`node tools/validate.mjs\` — validate all output files before finishing
 
-## Read-Only Input Files
+${healthSection}## Read-Only Input Files
 - \`profile.json\` — athlete config & \`coachingPhilosophy\`
 - \`races.json\` — Race Calendar
 - \`notes.json\` — Coach's Notebook (Field Notes)
@@ -3462,6 +3553,7 @@ export function createAssessmentWorkspace(params: {
   runNotes?: RunNote[];
   currentVdot?: VdotRecord | null;
   vdotHistory?: VdotHistoryEntry[];
+  health?: HealthCoachContext | null;
 }): {
   dir: string;
   cleanup: () => void;
@@ -3570,6 +3662,9 @@ export function createAssessmentWorkspace(params: {
     JSON.stringify(buildRoadmapTemplate(null, nextRoadmapStart, nextRoadmapEnd), null, 2),
     'utf8'
   );
+  writeHealthWorkspaceFiles(dir, params.health, { todayIso: params.todayIso, weekStartDow });
+  const healthSection = buildHealthInstructions(params.health, 'assessment', params.athlete.units);
+
   writeCommonTools(dir, 'assessment', {
     todayIso: params.todayIso,
     weekStartDow,
@@ -3600,7 +3695,7 @@ Timestamps: All dates and times in this workspace (\`tools/runs.mjs\`, \`context
 - ${vdotToolGuidance}
 - \`node tools/validate.mjs\` — validate \`output/assessment.md\` and \`output/roadmap.json\` before finishing
 
-## Read-Only Input Files
+${healthSection}## Read-Only Input Files
 - \`profile.json\` — athlete config & \`coachingPhilosophy\`
 - \`races.json\` — Race Calendar${params.race ? ' (see `context/race.json` for the highlighted race)' : ''}
 - \`notes.json\` — Coach's Notebook (Field Notes)

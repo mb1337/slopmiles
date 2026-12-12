@@ -587,6 +587,11 @@ struct LoggedRunCard: View {
             telemetry
                 .padding(.top, 10)
 
+            if let health = run.health {
+                HealthRunDetails(health: health)
+                    .padding(.top, 12)
+            }
+
             if let correction = run.correction {
                 RuledCallout(color: Hue.amber.solid.opacity(0.8)) {
                     Label("Corrected Workout", systemImage: "pencil")

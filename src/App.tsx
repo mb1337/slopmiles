@@ -1,3 +1,4 @@
+import { dataSourceLabel, sharesHistory } from '../shared/dataSources';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { LogOut, Moon, RefreshCw, Sun, WifiOff, X } from 'lucide-react';
 import type {
@@ -886,7 +887,7 @@ export default function App() {
     Boolean(serverActiveJob);
 
   const loadingBannerMode: LoadingBannerMode | null = isGenerating
-    ? reports.filter((r) => r.dataSource === settings?.dataSource).length === 0
+    ? reports.filter((r) => sharesHistory(r.dataSource, settings?.dataSource)).length === 0
       ? 'initial_assessment'
       : 'weekly_review'
     : serverActiveJob?.kind === 'initial_assessment'
@@ -1451,7 +1452,7 @@ export default function App() {
         : 'bg-emerald-500';
 
   const needsStravaSetup = settings?.dataSource === 'strava_api' && !settings.stravaConnected;
-  const syncSourceLabel = settings?.dataSource === 'strava_api' ? 'Strava' : 'Demo';
+  const syncSourceLabel = dataSourceLabel(settings?.dataSource);
   // State-or-freshness label shared by the desktop rail and the mobile header pill.
   // The last sync time comes from the server cache on load, so "Not synced" means no sync has happened yet.
   const syncLabel = isOfflineMode
@@ -1936,7 +1937,7 @@ export default function App() {
                   races={races}
                   liveSync={liveSync}
                   todayIso={todayIso}
-                  hasReports={reports.some((r) => r.dataSource === settings.dataSource)}
+                  hasReports={reports.some((r) => sharesHistory(r.dataSource, settings.dataSource))}
                   settings={settings}
                   selectedMacrocycleId={selectedMacrocycleId}
                   isGeneratingReview={
@@ -1956,7 +1957,9 @@ export default function App() {
                 <CoachChatView
                   todayIso={todayIso}
                   report={
-                    reports.find((r) => r.dataSource === settings.dataSource) ?? reports[0] ?? null
+                    reports.find((r) => sharesHistory(r.dataSource, settings.dataSource)) ??
+                    reports[0] ??
+                    null
                   }
                   races={races}
                   settings={settings}

@@ -231,6 +231,8 @@ describe('deleteAllUserData', () => {
       chatMessages: 2,
       races: 1,
       schedulerLogs: 1,
+      healthWorkouts: 0,
+      healthDailyMetrics: 0,
     });
 
     assert.equal(db.listSyncedRuns({ source: 'strava_api' }).length, 0);

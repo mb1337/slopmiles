@@ -20,6 +20,8 @@ import type {
 import {
   closeDb,
   consumeAuthLoginCode,
+  deleteAllAppleHealthData,
+  getAppleHealthStatus,
   createCoachChatSession,
   deleteAllUserData,
   deleteAssessment,
@@ -103,6 +105,12 @@ import {
 } from './db.js';
 import { resolveDefaultChatSession } from '../shared/chatSessions.js';
 import { API_VERSION, MIN_SUPPORTED_API_VERSION } from '../shared/apiVersion.js';
+import { isDataSourceMode } from '../shared/dataSources.js';
+import {
+  AppleHealthValidationError,
+  ingestAppleHealthSync,
+  parseAppleHealthSyncRequest,
+} from './services/appleHealth.js';
 import {
   buildWebAppManifest,
   getPwaIconFileName,
@@ -205,7 +213,17 @@ interface AuthenticatedRequest extends express.Request {
 const app = express();
 app.disable('x-powered-by');
 app.set('trust proxy', true);
-app.use(express.json({ limit: '2mb' }));
+const APPLE_HEALTH_SYNC_PATH = '/api/apple-health/sync';
+const defaultJsonParser = express.json({ limit: '2mb' });
+// Apple Health uploads carry workout time series; that route parses its own (larger) body
+// after authentication.
+app.use((req, res, next) => {
+  if (req.path === APPLE_HEALTH_SYNC_PATH) {
+    next();
+    return;
+  }
+  defaultJsonParser(req, res, next);
+});
 
 const clientDist = path.resolve(process.cwd(), 'dist/client');
 const clientIndexPath = path.join(clientDist, 'index.html');
@@ -563,7 +581,10 @@ app.put('/api/settings', (req, res) => {
       saveScheduleConfig(body.schedule);
       refreshWeeklyScheduler();
     }
-    if (body.dataSource && ['demo', 'strava_api'].includes(body.dataSource)) {
+    if (isDataSourceMode(body.dataSource)) {
+      if (body.dataSource === 'apple_health' && !getAppleHealthStatus().hasData) {
+        throw new Error('Sync Apple Health from the SlopMiles iOS app first.');
+      }
       if (body.dataSource !== getDataSource()) {
         saveLiveRunsCache(null);
       }
@@ -796,10 +817,7 @@ app.get('/api/runs/live', async (req, res) => {
 
 // Persisted run history (all synced runs across past weeks)
 app.get('/api/runs', (req, res) => {
-  const sourceParam =
-    req.query.source === 'demo' || req.query.source === 'strava_api'
-      ? (req.query.source as DataSourceMode)
-      : getDataSource();
+  const sourceParam = isDataSourceMode(req.query.source) ? req.query.source : getDataSource();
   const startDate =
     typeof req.query.startDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(req.query.startDate)
       ? req.query.startDate
@@ -837,6 +855,70 @@ app.post('/api/runs/backfill', async (req, res) => {
   } catch (err) {
     res.status(400).json({ error: err instanceof Error ? err.message : String(err) });
   }
+});
+
+// Apple Health (pushed by the iOS app; see MOBILE_API.md)
+app.get('/api/apple-health/status', (_req, res) => {
+  res.json({ status: getAppleHealthStatus() });
+});
+
+app.post(
+  APPLE_HEALTH_SYNC_PATH,
+  express.json({ limit: '25mb' }),
+  async (req, res) => {
+    try {
+      const parsed = parseAppleHealthSyncRequest(req.body);
+      const result = ingestAppleHealthSync(parsed);
+      if (parsed.enable && getDataSource() !== 'apple_health') {
+        saveDataSource('apple_health');
+        saveLiveRunsCache(null);
+      }
+      let updatedReports: WeeklyReportRecord[] | undefined;
+      let autoAmendmentStarted = false;
+      if (parsed.final && getDataSource() === 'apple_health') {
+        // Rebuild the synced-runs cache from what was uploaded, match runs to plans, and amend
+        // last week's review if its runs changed (as a Strava webhook sync does).
+        const state = await syncLiveRuns({ force: true });
+        updatedReports = state.updatedReports;
+        autoAmendmentStarted = maybeTriggerAutoAmendmentForPreviousWeek({
+          dataSource: state.source,
+          rawRecentRuns: state.runs,
+        }).triggered;
+      }
+      res.json({
+        ok: true,
+        status: getAppleHealthStatus(),
+        settings: getAppSettings(),
+        upserted: result.upserted,
+        deleted: result.deleted,
+        ...(result.rejectedWorkouts > 0 ? { rejectedWorkouts: result.rejectedWorkouts } : {}),
+        ...(updatedReports?.length ? { updatedReports } : {}),
+        ...(autoAmendmentStarted ? { autoAmendmentStarted: true } : {}),
+      });
+    } catch (err) {
+      const status = err instanceof AppleHealthValidationError ? 400 : 500;
+      if (status === 500) console.error('[apple-health] Sync failed:', err);
+      res.status(status).json({ error: err instanceof Error ? err.message : String(err) });
+    }
+  }
+);
+
+/** Stops using Apple Health: back to Strava when it is connected, otherwise demo data. */
+function disableAppleHealthSource(): void {
+  if (getDataSource() !== 'apple_health') return;
+  saveDataSource(getAppSettings().stravaConnected ? 'strava_api' : 'demo');
+  saveLiveRunsCache(null);
+}
+
+app.post('/api/apple-health/disable', (_req, res) => {
+  disableAppleHealthSource();
+  res.json({ ok: true, status: getAppleHealthStatus(), settings: getAppSettings() });
+});
+
+app.delete('/api/apple-health/data', (_req, res) => {
+  disableAppleHealthSource();
+  const deleted = deleteAllAppleHealthData();
+  res.json({ ok: true, deleted, status: getAppleHealthStatus(), settings: getAppSettings() });
 });
 
 // Synced Run Corrections (non-destructive overlays keeping original Strava data)

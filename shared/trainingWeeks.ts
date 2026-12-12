@@ -1,3 +1,4 @@
+import { sharesHistory } from './dataSources.js';
 import type {
   DataSourceMode,
   PlannedWorkout,
@@ -201,7 +202,7 @@ export function buildTrainingWeeks(options: BuildTrainingWeeksOptions): Training
   const weekStartDow = getWeekStartDow(reviewDayOfWeek);
 
   const filteredReports = dataSource
-    ? options.reports.filter((r) => r.dataSource === dataSource)
+    ? options.reports.filter((r) => sharesHistory(r.dataSource, dataSource))
     : options.reports;
 
   // Sort newest first by createdAt

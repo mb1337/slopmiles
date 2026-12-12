@@ -1,0 +1,451 @@
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { after, describe, it } from 'node:test';
+import type {
+  AthleteProfile,
+  HealthDailyMetrics,
+  HealthSeries,
+  HealthWorkoutUpload,
+} from '../shared/types.js';
+import { historySourcesFor, runSourceForRecord, sharesHistory } from '../shared/dataSources.js';
+
+const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'slopmiles-apple-health-test-'));
+process.env.DATA_DIR = tmpDir;
+
+const db = await import('../server/db.js');
+const scheduler = await import('../server/services/scheduler.js');
+const health = await import('../server/services/appleHealth.js');
+const analytics = await import('../server/services/healthAnalytics.js');
+const { createChatWorkspace, createWeeklyReviewWorkspace } = await import(
+  '../server/services/coachWorkspace.js'
+);
+const { detectPreviousWeekDataChanges } = await import('../server/services/reviewEngine.js');
+
+after(() => {
+  scheduler.stopWeeklyScheduler();
+  db.closeDb();
+  fs.rmSync(tmpDir, { recursive: true, force: true });
+});
+
+const athlete: AthleteProfile = {
+  name: 'Matt',
+  goalEvent: 'Half Marathon',
+  runDaysPerWeek: 5,
+  preferredLongRunDay: 'Sunday',
+  units: 'mi',
+  injuriesOrConstraints: '',
+  coachingPhilosophy: '80/20',
+  strengthDaysPerWeek: 0,
+  strengthEquipment: '',
+  strengthNotes: '',
+};
+
+/** A steady run whose heart rate drifts up by `driftBpm` over the run (cardiac drift). */
+function syntheticRun(
+  id: string,
+  startIso: string,
+  minutes: number,
+  options: { speed?: number; hrStart?: number; driftBpm?: number; laps?: number } = {}
+): HealthWorkoutUpload {
+  const speed = options.speed ?? 3;
+  const hrStart = options.hrStart ?? 140;
+  const drift = options.driftBpm ?? 10;
+  const seconds = minutes * 60;
+  const hr: HealthSeries = [];
+  const distance: HealthSeries = [];
+  const altitude: HealthSeries = [];
+  const power: HealthSeries = [];
+  for (let t = 0; t <= seconds; t += 5) {
+    hr.push([t, hrStart + (drift * t) / seconds]);
+    distance.push([t, speed * t]);
+    altitude.push([t, 200 + 10 * Math.sin(t / 300)]);
+    power.push([t, 250]);
+  }
+  const startMs = Date.parse(startIso);
+  const laps = options.laps ?? 0;
+  const events = Array.from({ length: laps }, (_, i) => ({
+    type: 'segment',
+    start: new Date(startMs + (i * seconds * 1000) / laps).toISOString(),
+    end: new Date(startMs + ((i + 1) * seconds * 1000) / laps).toISOString(),
+  }));
+  return {
+    id,
+    activityType: 'running',
+    startDate: startIso,
+    endDate: new Date(startMs + seconds * 1000).toISOString(),
+    timeZone: 'America/Chicago',
+    durationSeconds: seconds,
+    distanceMeters: speed * seconds,
+    activeEnergyKcal: 600,
+    effortScore: 6,
+    temperatureC: 12,
+    stats: {
+      heartRate: { avg: hrStart + drift / 2, max: hrStart + drift, min: hrStart },
+      stepCount: { sum: 170 * minutes },
+      strideLength: { avg: 1.05 },
+      groundContactTime: { avg: 250 },
+      verticalOscillation: { avg: 8.5 },
+    },
+    ...(events.length ? { events } : {}),
+    series: { heartRate: hr, distance, altitude, power },
+  };
+}
+
+function dailyRange(endIso: string, days: number, last: Partial<HealthDailyMetrics> = {}): HealthDailyMetrics[] {
+  const out: HealthDailyMetrics[] = [];
+  const end = new Date(`${endIso}T12:00:00Z`);
+  for (let i = days - 1; i >= 0; i--) {
+    const d = new Date(end);
+    d.setUTCDate(d.getUTCDate() - i);
+    const date = d.toISOString().slice(0, 10);
+    out.push({
+      date,
+      restingHeartRate: 50 + (i % 3) - 1,
+      hrvSdnnMs: 60 + (i % 5) - 2,
+      respiratoryRate: 14,
+      vo2Max: 52,
+      steps: 9000,
+      sleep: { asleepMinutes: 450 + (i % 4) * 5, deepMinutes: 60, remMinutes: 100, coreMinutes: 290 },
+      ...(i === 0 ? last : {}),
+    });
+  }
+  return out;
+}
+
+describe('data source history', () => {
+  it('shares plan history between Strava and Apple Health only', () => {
+    assert.deepEqual(historySourcesFor('apple_health'), ['strava_api', 'apple_health']);
+    assert.deepEqual(historySourcesFor('demo'), ['demo']);
+    assert.ok(sharesHistory('strava_api', 'apple_health'));
+    assert.ok(!sharesHistory('demo', 'apple_health'));
+    assert.equal(runSourceForRecord('strava_api', 'apple_health'), 'apple_health');
+    assert.equal(runSourceForRecord('demo', 'apple_health'), 'demo');
+  });
+});
+
+describe('Apple Health upload validation', () => {
+  it('drops malformed workouts, series points and metrics', () => {
+    const parsed = health.parseAppleHealthSyncRequest({
+      workouts: [
+        { id: 'ok', activityType: 'running', startDate: '2026-12-01T12:00:00Z', endDate: '2026-12-01T12:30:00Z', durationSeconds: 1800, series: { heartRate: [[0, 120], ['x', 1], [10, 999], [5, 125]] } },
+        { id: 'bad-dates', activityType: 'running', startDate: 'nope', endDate: '2026-12-01T12:30:00Z' },
+        { id: 'backwards', activityType: 'running', startDate: '2026-12-01T13:00:00Z', endDate: '2026-12-01T12:00:00Z' },
+      ],
+      dailyMetrics: [{ date: '2026-12-01', restingHeartRate: 48, hrvSdnnMs: -5 }, { date: '12/01/2026', steps: 1 }],
+      characteristics: { dateOfBirth: '1990-05-01', biologicalSex: 'robot' },
+    });
+    assert.equal(parsed.workouts.length, 1);
+    assert.equal(parsed.rejectedWorkouts, 2);
+    assert.deepEqual(parsed.workouts[0].series?.heartRate, [[0, 120], [5, 125]]);
+    assert.deepEqual(parsed.dailyMetrics, [{ date: '2026-12-01', restingHeartRate: 48 }]);
+    assert.deepEqual(parsed.characteristics, { dateOfBirth: '1990-05-01' });
+    assert.equal(parsed.final, true);
+  });
+
+  it('caps batch sizes', () => {
+    assert.throws(
+      () => health.parseAppleHealthSyncRequest({ workouts: Array.from({ length: health.MAX_WORKOUTS_PER_SYNC + 1 }, () => ({})) }),
+      health.AppleHealthValidationError
+    );
+  });
+});
+
+describe('Apple Health analytics', () => {
+  const profile = analytics.estimateHeartRateProfile({
+    workouts: [],
+    daily: dailyRange('2026-12-10', 30),
+    characteristics: { dateOfBirth: '1990-01-01' },
+    todayIso: '2026-12-10',
+  });
+
+  it('estimates max and resting heart rate and zone bounds', () => {
+    assert.equal(profile.maxHrSource, 'age');
+    assert.equal(profile.maxHr, Math.round(208 - 0.7 * 36));
+    assert.equal(profile.restingHr, 50);
+    assert.equal(profile.zones.length, 5);
+    assert.ok(profile.zones.every((z, i) => i === 0 || z.minBpm === profile.zones[i - 1].maxBpm));
+  });
+
+  it('computes zones, splits, laps, decoupling and load for a run', () => {
+    const run = syntheticRun('r1', '2026-12-08T12:00:00Z', 60, { laps: 3 });
+    const a = analytics.analyzeHealthWorkout(run, profile);
+    assert.equal(a.splits?.length, 11); // 10.8 km
+    assert.ok(Math.abs((a.splits?.[0].averageSpeedMps ?? 0) - 3) < 0.01);
+    assert.equal(a.laps?.length, 3);
+    assert.equal(a.laps?.[0].kind, 'segment');
+    assert.ok(Math.abs((a.laps?.[0].durationSeconds ?? 0) - 1200) < 1);
+    assert.ok((a.aerobicDecouplingPct ?? 0) > 2 && (a.aerobicDecouplingPct ?? 0) < 6);
+    const zoneTotal = (a.hrZoneSeconds ?? []).reduce((x, y) => x + y, 0);
+    assert.ok(Math.abs(zoneTotal - 3600) < 10);
+    assert.ok((a.trimp ?? 0) > 50);
+    assert.equal(a.averagePowerWatts, 250);
+    assert.ok(Math.abs((a.averageCadenceSpm ?? 0) - 170) < 0.5);
+    assert.ok((a.elevationGainMeters ?? 0) > 0);
+  });
+
+  it('excludes paused time from splits', () => {
+    const run = syntheticRun('r2', '2026-12-08T12:00:00Z', 20);
+    const start = Date.parse(run.startDate);
+    run.events = [
+      { type: 'pause', start: new Date(start + 60_000).toISOString() },
+      { type: 'resume', start: new Date(start + 120_000).toISOString() },
+    ];
+    // Distance stands still while paused.
+    run.series!.distance = run.series!.distance!.map(([t, d]) => [t, t < 60 ? d : t < 120 ? 180 : d - 180]);
+    const a = analytics.analyzeHealthWorkout(run, profile);
+    assert.ok(Math.abs((a.splits?.[0].averageSpeedMps ?? 0) - 3) < 0.05);
+  });
+
+  it('flags recovery against personal baselines', () => {
+    const daily = analytics.computeDailyRecovery(
+      dailyRange('2026-12-10', 30, { hrvSdnnMs: 38, restingHeartRate: 58, sleep: { asleepMinutes: 300 } })
+    );
+    const last = daily[daily.length - 1];
+    assert.deepEqual(last.flags, ['hrv_low', 'resting_hr_high', 'short_sleep']);
+    assert.equal(last.readiness, 'low');
+    assert.equal(daily[daily.length - 2].readiness, 'good');
+  });
+
+  it('tracks fitness, fatigue and the acute:chronic ratio', () => {
+    const loads = new Map<string, number>();
+    for (let i = 0; i < 42; i++) {
+      const d = new Date(Date.UTC(2026, 9, 1 + i)).toISOString().slice(0, 10);
+      loads.set(d, i >= 35 ? 150 : 60);
+    }
+    const series = analytics.computeTrainingLoad(loads, '2026-10-01', '2026-11-11');
+    const last = series[series.length - 1];
+    assert.ok(last.atl > last.ctl);
+    assert.ok((last.acwr ?? 0) > 1.5);
+  });
+});
+
+describe('Apple Health ingest', () => {
+  it('stores workouts, projects runs and reports status', () => {
+    const run = syntheticRun('HK-RUN-1', '2026-12-08T12:00:00Z', 45, { laps: 2 });
+    const ride: HealthWorkoutUpload = {
+      id: 'HK-RIDE-1',
+      activityType: 'cycling',
+      startDate: '2026-12-09T23:00:00Z',
+      endDate: '2026-12-10T00:00:00Z',
+      durationSeconds: 3600,
+      stats: { heartRate: { avg: 125, max: 140 } },
+    };
+    const result = health.ingestAppleHealthSync(
+      health.parseAppleHealthSyncRequest({
+        workouts: [run, ride],
+        dailyMetrics: dailyRange('2026-12-10', 30),
+        device: { name: 'Matt’s iPhone', model: 'iPhone' },
+      })
+    );
+    assert.deepEqual(result.upserted, { workouts: 2, runs: 1, days: 30 });
+
+    const runs = db.listSyncedRuns({ source: 'apple_health' });
+    assert.equal(runs.length, 1);
+    const projected = runs[0];
+    assert.equal(projected.id, 'HK-RUN-1');
+    assert.equal(projected.name, 'Morning Run'); // 6:00 in Chicago
+    assert.equal(projected.startDateLocal, '2026-12-08T06:00:00Z');
+    assert.equal(projected.averageCadence, 85);
+    assert.equal(projected.perceivedExertion, 6);
+    assert.equal(projected.health?.laps?.length, 2);
+    assert.ok(projected.health?.hrZoneSeconds);
+    assert.ok((projected.splits?.length ?? 0) >= 8);
+
+    const status = db.getAppleHealthStatus();
+    assert.equal(status.workoutsCount, 2);
+    assert.equal(status.runsCount, 1);
+    assert.equal(status.dailyMetricsCount, 30);
+    assert.equal(status.enabled, false);
+    assert.equal(status.deviceLabel, 'Matt’s iPhone · iPhone');
+
+    health.ingestAppleHealthSync(health.parseAppleHealthSyncRequest({ deletedWorkoutIds: ['HK-RUN-1'] }));
+    assert.equal(db.listSyncedRuns({ source: 'apple_health' }).length, 0);
+    assert.equal(db.getAppleHealthStatus().workoutsCount, 1);
+    health.ingestAppleHealthSync(health.parseAppleHealthSyncRequest({ workouts: [run] }));
+  });
+
+  it('keeps Strava-era plans visible after switching to Apple Health', () => {
+    db.saveWeeklyReport({
+      id: 'strava-report',
+      createdAt: '2026-12-06T19:00:00Z',
+      weekStartDate: '2026-11-30',
+      weekEndDate: '2026-12-06',
+      planStartDate: '2026-12-07',
+      planEndDate: '2026-12-13',
+      dataSource: 'strava_api',
+      generatorMode: 'antigravity_cli',
+      modelUsed: 'test',
+      triggerType: 'manual',
+      runsCount: 0,
+      totalDistanceKm: 0,
+      totalMovingSeconds: 0,
+      totalElevationMeters: 0,
+      avgHeartrate: null,
+      runsSnapshot: [],
+      analysis: { reviewMarkdown: 'ok', plan: [] },
+    });
+    db.saveDataSource('apple_health');
+    assert.equal(db.getDataSource(), 'apple_health');
+    assert.deepEqual(
+      db.listWeeklyReports(10, 'apple_health').map((r) => r.id),
+      ['strava-report']
+    );
+    assert.equal(db.listWeeklyReports(10, 'demo').length, 0);
+    assert.equal(db.getAppSettings().appleHealth?.enabled, true);
+  });
+
+  it('does not auto-amend a Strava review just because Apple Health ids differ', () => {
+    const stravaRun = { ...syntheticRun('x', '2026-12-02T12:00:00Z', 30), id: '123', source: 'strava_api' as const };
+    const report = {
+      ...db.listWeeklyReports(1, 'apple_health')[0],
+      runsSnapshot: [
+        {
+          id: stravaRun.id,
+          name: 'Morning Run',
+          sportType: 'Run',
+          startDate: '2026-12-02T12:00:00.000Z',
+          distanceMeters: 5400,
+          movingTimeSeconds: 1800,
+          elapsedTimeSeconds: 1800,
+          totalElevationGainMeters: 0,
+          averageSpeedMps: 3,
+          source: 'strava_api' as const,
+        },
+      ],
+    };
+    const healthRun = analytics.healthWorkoutToRun(
+      syntheticRun('HK-SAME', '2026-12-02T12:00:00Z', 30),
+      health.getHeartRateProfile('2026-12-10'),
+      'America/Chicago'
+    );
+    const detection = detectPreviousWeekDataChanges({
+      report,
+      rawRecentRuns: [healthRun],
+      runCorrections: [],
+      timezone: 'America/Chicago',
+    });
+    assert.equal(detection.hasChanges, false);
+  });
+});
+
+describe('coach health tools', () => {
+  const todayIso = '2026-12-10';
+  const context = health.buildHealthCoachContextFromData({
+    todayIso,
+    timezone: 'America/Chicago',
+    workouts: [
+      syntheticRun('HK-A', '2026-12-08T12:00:00Z', 60, { laps: 3 }),
+      syntheticRun('HK-B', '2026-12-05T12:00:00Z', 40, { hrStart: 165, driftBpm: 5, speed: 3.6 }),
+      syntheticRun('HK-C', '2026-11-20T12:00:00Z', 50),
+      {
+        id: 'HK-YOGA',
+        activityType: 'yoga',
+        startDate: '2026-12-09T23:00:00Z',
+        endDate: '2026-12-09T23:45:00Z',
+        durationSeconds: 2700,
+        stats: { heartRate: { avg: 95, max: 110 } },
+      },
+    ],
+    daily: dailyRange(todayIso, 60, { hrvSdnnMs: 38, restingHeartRate: 58 }),
+    characteristics: { dateOfBirth: '1990-01-01', biologicalSex: 'male' },
+    lastSyncAt: '2026-12-10T13:00:00Z',
+  });
+
+  it('summarizes readiness for the instructions', () => {
+    assert.match(context.snapshot, /readiness \*\*low\*\*|readiness \*\*fair\*\*/);
+    assert.match(context.snapshot, /Other workouts in the last 7 days: yoga 45m/);
+    assert.match(context.snapshot, /HR zones use max/);
+    assert.equal(Object.keys(context.series).sort().join(','), 'HK-A,HK-B,HK-C');
+  });
+
+  function withHealthWorkspace(fn: (tool: (...args: string[]) => string, dir: string) => void) {
+    const ws = createChatWorkspace({
+      todayIso,
+      timezone: 'America/Chicago',
+      athlete,
+      activeReport: null,
+      allReports: [],
+      liveRuns: [],
+      races: [],
+      memories: [],
+      health: context,
+    });
+    try {
+      const toolPath = path.join(ws.dir, 'tools', 'health.mjs');
+      fn((...args) => execFileSync(process.execPath, [toolPath, ...args], { encoding: 'utf8', stdio: 'pipe' }), ws.dir);
+    } finally {
+      ws.cleanup();
+    }
+  }
+
+  it('documents the tools and snapshot in INSTRUCTIONS.md', () => {
+    withHealthWorkspace((_tool, dir) => {
+      const instructions = fs.readFileSync(path.join(dir, 'INSTRUCTIONS.md'), 'utf8');
+      assert.match(instructions, /## Apple Health/);
+      assert.match(instructions, /node tools\/health\.mjs readiness/);
+      assert.match(instructions, /splits per mile/);
+    });
+  });
+
+  it('runs every command', () => {
+    withHealthWorkspace((tool) => {
+      const readiness = tool();
+      assert.match(readiness, /hrv_low/);
+      assert.match(readiness, /Load today: fitness\/CTL/);
+      assert.match(readiness, /VO2max \(Apple Watch estimate\): 52\.0/);
+
+      assert.match(tool('daily', '--days', '3'), /2026-12-10/);
+      assert.match(tool('trends', '--weeks', '4'), /week of/);
+      assert.match(tool('load', '--days', '7'), /yoga 45m/);
+
+      const list = tool('workouts', '--days', '30');
+      assert.match(list, /HK-A/);
+      assert.match(list, /HK-YOGA/);
+      assert.doesNotMatch(tool('workouts', '--days', '30', '--runs'), /HK-YOGA/);
+
+      const detail = tool('workout', '--id', 'HK-A', '--series', '600');
+      assert.match(detail, /Splits per mi:/);
+      assert.match(detail, /Laps \/ segments/);
+      assert.match(detail, /aerobic decoupling/);
+      assert.match(detail, /Form: cadence 170 spm, stride 1\.05 m/);
+      assert.match(detail, /Series every 600s/);
+      assert.match(tool('workout', '--id', 'nope'), /Unknown workout id/);
+
+      assert.match(tool('zones', '--days', '28'), /Easy \(Z1-2\)/);
+      assert.match(tool('efficiency', '--days', '60'), /EF = meters per minute/);
+      assert.match(tool('form', '--days', '60'), /GCT ms/);
+      assert.match(tool('hr-profile'), /Max HR \d+ bpm/);
+      assert.match(tool('help'), /readiness/);
+    });
+  });
+
+  it('adds the tools to weekly reviews only when Apple Health context exists', () => {
+    const base = {
+      todayIso,
+      timezone: 'America/Chicago',
+      lookbackDays: 7,
+      isInitialReview: false,
+      athlete,
+      runs: [],
+      previousReports: [],
+      races: [],
+      memories: [],
+      planDates: [{ dayOfWeek: 'Friday', date: '2026-12-11' }],
+      hasPlannedPreviousWeek: true,
+    };
+    const withHealth = createWeeklyReviewWorkspace({ ...base, health: context });
+    const without = createWeeklyReviewWorkspace(base);
+    try {
+      assert.ok(fs.existsSync(path.join(withHealth.dir, 'tools', 'health.mjs')));
+      assert.match(fs.readFileSync(path.join(withHealth.dir, 'INSTRUCTIONS.md'), 'utf8'), /run `readiness --days 7`/);
+      assert.ok(!fs.existsSync(path.join(without.dir, 'tools', 'health.mjs')));
+      assert.doesNotMatch(fs.readFileSync(path.join(without.dir, 'INSTRUCTIONS.md'), 'utf8'), /Apple Health/);
+    } finally {
+      withHealth.cleanup();
+      without.cleanup();
+    }
+  });
+});

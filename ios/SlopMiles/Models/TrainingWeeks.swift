@@ -73,7 +73,7 @@ nonisolated enum TrainingWeekBuilder {
     ) -> [TrainingWeek] {
         let weekStartDow = (((reviewDayOfWeek % 7) + 7) % 7 + 1) % 7 // 0 = Sunday
         let reports = allReports
-            .filter { dataSource == nil || $0.dataSource == nil || $0.dataSource == dataSource }
+            .filter { DataSources.sharesHistory($0.dataSource, dataSource) }
             .sorted { $0.createdAt > $1.createdAt }
 
         var runsByDate: [String: [StravaRun]] = [:]

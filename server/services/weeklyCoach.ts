@@ -21,7 +21,14 @@ import type {
 import { addDaysIso, diffDaysIso, getDayOfWeekName, getFirstPlanDates } from '../../shared/trainingWeeks.js';
 import { formatTimestampLocalDateTime } from '../../shared/workoutUtils.js';
 import type { VdotDraft } from '../../shared/vdot.js';
-import { getCurrentVdot, getScheduleConfig, listVdotHistory, saveCurrentVdot } from '../db.js';
+import {
+  getCurrentVdot,
+  getDataSource,
+  getScheduleConfig,
+  listVdotHistory,
+  saveCurrentVdot,
+} from '../db.js';
+import { buildHealthCoachContext } from './appleHealth.js';
 import {
   checkWorkspaceCoachAvailability,
   getActiveAiProviderLabel,
@@ -975,6 +982,11 @@ export async function generateWeeklyCoachingReview(
   }
 
   const workspace = createWeeklyReviewWorkspace({
+    health: buildHealthCoachContext({
+      todayIso,
+      timezone: schedule.timezone,
+      active: getDataSource() === 'apple_health',
+    }),
     todayIso,
     timezone: schedule.timezone,
     reviewDayOfWeek: schedule.dayOfWeek,
@@ -1195,6 +1207,11 @@ export async function generateMultiWeekAssessment(params: {
   }
 
   const workspace = createAssessmentWorkspace({
+    health: buildHealthCoachContext({
+      todayIso,
+      timezone: schedule.timezone,
+      active: getDataSource() === 'apple_health',
+    }),
     todayIso,
     timezone: schedule.timezone,
     reviewDayOfWeek: schedule.dayOfWeek,

@@ -402,7 +402,9 @@ private struct ConnectionPage: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 28) {
-            SettingsSection(String(localized: "Strava"), showsRule: false) {
+            AppleHealthSection()
+
+            SettingsSection(String(localized: "Strava")) {
                 if let settings = session.settings {
                     HStack(spacing: 10) {
                         Circle()
@@ -411,7 +413,9 @@ private struct ConnectionPage: View {
                         Text(stravaStatus(settings))
                             .bodyFont(14, weight: .semibold)
                     }
-                    Text("Connect Strava and choose AI models in the web app.")
+                    Text(settings.dataSource == "apple_health"
+                        ? String(localized: "Not used while Apple Health is on. Connect Strava and choose AI models in the web app.")
+                        : String(localized: "Connect Strava and choose AI models in the web app."))
                         .bodyFont(12)
                         .foregroundStyle(SlopTheme.muted)
                 }
@@ -468,9 +472,158 @@ private struct ConnectionPage: View {
     }
 
     private func stravaStatus(_ settings: AppSettings) -> String {
-        if settings.stravaConnected { return settings.stravaAthleteName ?? String(localized: "Connected") }
+        if settings.stravaConnected {
+            let name = settings.stravaAthleteName ?? String(localized: "Connected")
+            return settings.dataSource == "apple_health" ? String(localized: "\(name) · paused") : name
+        }
         if settings.dataSource == "demo" { return String(localized: "Using demo data") }
         return String(localized: "Not connected")
+    }
+}
+
+// MARK: - Apple Health
+
+private struct AppleHealthSection: View {
+    @Environment(AppSession.self) private var session
+    @Environment(\.slop) private var theme
+    @State private var error: ErrorMessage?
+    @State private var confirmingDisable = false
+    @State private var confirmingDelete = false
+    @State private var isWorking = false
+
+    private var health: HealthSyncController { session.health }
+
+    var body: some View {
+        SettingsSection(
+            String(localized: "Apple Health"),
+            subtitle: String(localized: "Use your Apple Watch workouts, heart rate, running form, sleep and recovery instead of Strava. Your coach gets tools for all of it."),
+            showsRule: false
+        ) {
+            if !health.isAvailable {
+                Text("Health data isn't available on this device.")
+                    .bodyFont(13)
+                    .foregroundStyle(SlopTheme.muted)
+            } else {
+                Toggle(isOn: Binding(
+                    get: { health.isEnabled },
+                    set: { on in
+                        if on {
+                            run("Couldn't turn on Apple Health") { try await health.enable() }
+                        } else {
+                            confirmingDisable = true
+                        }
+                    }
+                )) {
+                    Text("Use Apple Health")
+                        .bodyFont(14, weight: .semibold)
+                        .foregroundStyle(SlopTheme.ink)
+                }
+                .tint(theme.accent)
+                .disabled(isWorking)
+
+                if health.isEnabled {
+                    statusRow
+                    details
+                }
+            }
+        }
+        .task { await health.refreshStatus() }
+        .confirmationDialog("Stop using Apple Health?", isPresented: $confirmingDisable, titleVisibility: .visible) {
+            Button("Stop Using Apple Health", role: .destructive) {
+                run("Couldn't turn off Apple Health") { try await health.disable() }
+            }
+        } message: {
+            Text("SlopMiles switches back to Strava, or demo data if Strava isn't connected. Uploaded Apple Health data stays on your server.")
+        }
+        .confirmationDialog("Remove uploaded Apple Health data?", isPresented: $confirmingDelete, titleVisibility: .visible) {
+            Button("Remove Data", role: .destructive) {
+                run("Couldn't remove Apple Health data") { try await health.deleteUploadedData() }
+            }
+        } message: {
+            Text("This deletes the workouts and daily metrics this phone uploaded from your SlopMiles server and stops syncing. Nothing is deleted from Apple Health.")
+        }
+        .errorAlert($error)
+    }
+
+    private var isActive: Bool { session.settings?.dataSource == "apple_health" }
+
+    @ViewBuilder
+    private var statusRow: some View {
+        HStack(spacing: 10) {
+            Circle()
+                .fill(health.lastError != nil ? Hue.rose.solid : isActive ? Hue.emerald.solid : Hue.amber.solid)
+                .frame(width: 8, height: 8)
+            Text(statusText)
+                .bodyFont(14, weight: .semibold)
+            Spacer(minLength: 0)
+            if health.isSyncing { ProgressView().controlSize(.small) }
+        }
+        if let progress = health.progress {
+            Text(progress)
+                .bodyFont(12)
+                .foregroundStyle(SlopTheme.muted)
+        } else if let lastError = health.lastError {
+            Text(lastError)
+                .bodyFont(12)
+                .foregroundStyle(Hue.rose.strongText)
+        }
+    }
+
+    private var statusText: String {
+        if health.isSyncing && health.lastSyncedAt == nil { return String(localized: "Uploading your history…") }
+        if !isActive {
+            return String(localized: "Uploading, but \(session.dataSourceLabel) is the active source")
+        }
+        if let date = health.lastSyncedAt {
+            return String(localized: "Active · synced \(date.formatted(.relative(presentation: .named)))")
+        }
+        return String(localized: "Active")
+    }
+
+    @ViewBuilder
+    private var details: some View {
+        if let status = health.status, status.hasData {
+            HStack(spacing: 12) {
+                ReadOnlyField(label: String(localized: "Workouts"), value: "\(status.workoutsCount)")
+                ReadOnlyField(label: String(localized: "Runs"), value: "\(status.runsCount)")
+                ReadOnlyField(label: String(localized: "Days"), value: "\(status.dailyMetricsCount)")
+            }
+        }
+        FlowLayout(spacing: 8, lineSpacing: 8) {
+            if !isActive {
+                Button {
+                    run("Couldn't switch to Apple Health") { try await health.activate() }
+                } label: {
+                    Label("Use for Runs", systemImage: "heart.text.square").labelStyle(TightLabelStyle())
+                }
+                .buttonStyle(OutlineButtonStyle())
+            }
+            Button {
+                run("Couldn't sync Apple Health") { try await health.sync(reason: .manual) }
+            } label: {
+                Label("Sync Now", systemImage: "arrow.trianglehead.2.clockwise").labelStyle(TightLabelStyle())
+            }
+            .buttonStyle(OutlineButtonStyle())
+            .disabled(health.isSyncing)
+
+            Button {
+                confirmingDelete = true
+            } label: {
+                Label("Remove Uploaded Data", systemImage: "trash")
+                    .labelStyle(TightLabelStyle())
+                    .foregroundStyle(Hue.rose.strongText)
+            }
+            .buttonStyle(OutlineButtonStyle())
+        }
+        .disabled(isWorking)
+    }
+
+    private func run(_ title: LocalizedStringResource, _ action: @escaping () async throws -> Void) {
+        Task {
+            isWorking = true
+            defer { isWorking = false }
+            await $error.capture(title) { try await action() }
+        }
     }
 }
 

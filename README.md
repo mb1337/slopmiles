@@ -8,6 +8,9 @@ A personal full-stack web app that automatically reviews your weekly Strava runs
   - OAuth 2.0 (`read,activity:read_all`) with automatic 6-hour token refresh, per-run splits & notes, an on-demand **Sync Strava** button, and a fresh fetch before every review.
   - Optional **instant sync**: a tiny public webhook relay (`relay/`) receives Strava push events and forwards them to your LAN-only server, so new runs appear within a minute — see [DEPLOY.md](./DEPLOY.md#8-strava-instant-sync-optional-webhook-relay).
   - Built-in demo runs mode for local testing without hitting Strava.
+- **Apple Health (via the iOS app)**:
+  - Turn on **Apple Health** in the iOS app (Settings → Connection) to use your Apple Watch workouts instead of Strava. The phone uploads every workout with heart rate, pace, power, running form and altitude series, plus sleep stages, HRV, resting HR, VO2max and other daily metrics, and new workouts sync in the background.
+  - The coach gets `tools/health.mjs`: readiness against your 28-day baselines, HR zones and intensity mix, TRIMP training load (fitness, fatigue, form, acute:chronic ratio), per-mile/km splits and watch laps, aerobic decoupling and efficiency trends, and running dynamics. Your plans and reviews carry over when you switch between Strava and Apple Health.
 - **AI Weekly Coach (via `agy`, `codex`, or `pi` CLI)**:
   - Supports the local **Antigravity CLI (`agy`)**, **OpenAI Codex CLI (`codex`)**, and **Pi Agent (`pi`)** — switch providers anytime in **Settings → Strava & AI**. `agy` and `codex` need no API key when signed in via your account; `pi` works with any provider it's signed in to (OpenRouter, Anthropic, OpenAI, Gemini, and more).
   - Follows your free-text **Coaching Style & Philosophy**, periodizes around your **Race Calendar**, and programs **Strength & Stability** routines using only the equipment you list.

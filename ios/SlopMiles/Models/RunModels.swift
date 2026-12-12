@@ -35,7 +35,7 @@ nonisolated struct StravaRun: Codable, Sendable, Hashable, Identifiable {
     var sportType: String
     /// ISO timestamp (UTC).
     var startDate: String
-    /// Local wall-clock ISO string from Strava.
+    /// Local wall-clock ISO string (Strava's convention, also used for Apple Health runs).
     var startDateLocal: String?
     var distanceMeters: Double
     var movingTimeSeconds: Double
@@ -53,6 +53,8 @@ nonisolated struct StravaRun: Codable, Sendable, Hashable, Identifiable {
     var source: String
     var correction: RunCorrectionInfo?
     var notes: [RunNote]?
+    /// Extra metrics on Apple Health runs.
+    var health: HealthRunSummary?
 
     /// Local `YYYY-MM-DD` the run happened on.
     var localDay: String {

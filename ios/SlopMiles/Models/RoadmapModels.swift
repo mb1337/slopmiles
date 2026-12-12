@@ -72,9 +72,9 @@ nonisolated struct RoadmapCycle: Sendable, Identifiable {
     /// Cycles newest first, as the web orders them (end date, then creation time).
     static func build(roadmaps: [MacrocycleRoadmap], assessments: [RoadmapAssessment], dataSource: String?, today: String) -> [RoadmapCycle] {
         let roadmaps = roadmaps
-            .filter { dataSource == nil || $0.dataSource == dataSource }
+            .filter { DataSources.sharesHistory($0.dataSource, dataSource) }
             .sorted { ($0.endDate, $0.createdAt) > ($1.endDate, $1.createdAt) }
-        let assessments = assessments.filter { dataSource == nil || $0.dataSource == dataSource }
+        let assessments = assessments.filter { DataSources.sharesHistory($0.dataSource, dataSource) }
         var used = Set<String>()
         let latestID = roadmaps.first?.id
 

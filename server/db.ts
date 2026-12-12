@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type {
   AiProviderMode,
+  AppleHealthStatus,
   AppSettings,
   AssessmentRecord,
   AssessmentTriggerType,
@@ -18,6 +19,9 @@ import type {
   DefaultWorkoutTimes,
   DeletedDataCounts,
   GeneratorMode,
+  HealthCharacteristics,
+  HealthDailyMetrics,
+  HealthWorkoutUpload,
   LiveRunsSyncState,
   MacrocycleRoadmap,
   PlannedWorkout,
@@ -44,6 +48,7 @@ import type { VdotDraft } from '../shared/vdot.js';
 import { applyRunCorrections, stripRunCorrection } from '../shared/runCorrections.js';
 import { applyRunNotes, stripRunNotes } from '../shared/runNotes.js';
 import { applyFollowUpAnswers } from '../shared/followUpQuestions.js';
+import { historySourcesFor, isDataSourceMode } from '../shared/dataSources.js';
 import {
   getRunLocalDateIso,
   getWeekdayKeyFromDateIso,
@@ -245,6 +250,23 @@ db.exec(`
     PRIMARY KEY (id, source)
   );
 
+  CREATE TABLE IF NOT EXISTS health_workouts (
+    id TEXT PRIMARY KEY,
+    activity_type TEXT NOT NULL,
+    is_run INTEGER NOT NULL,
+    start_date TEXT NOT NULL,
+    end_date TEXT NOT NULL,
+    local_date TEXT NOT NULL,
+    workout_json TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS health_daily_metrics (
+    date TEXT PRIMARY KEY,
+    metrics_json TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+
   CREATE TABLE IF NOT EXISTS vdot_history (
     seq INTEGER PRIMARY KEY AUTOINCREMENT,
     id TEXT UNIQUE NOT NULL,
@@ -278,6 +300,7 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_assessments_source_created ON assessments (data_source, created_at DESC);
   CREATE INDEX IF NOT EXISTS idx_roadmaps_source_end ON roadmaps (data_source, end_date DESC, created_at DESC);
   CREATE INDEX IF NOT EXISTS idx_push_subscriptions_updated ON push_subscriptions (updated_at DESC);
+  CREATE INDEX IF NOT EXISTS idx_health_workouts_start ON health_workouts (start_date DESC);
 `);
 
 export interface StravaTokenRecord {
@@ -895,9 +918,217 @@ export function getSyncedRunById(
   }
 }
 
+// ---------------------------------------------------------------------------
+// Apple Health (uploaded by the iOS app)
+// ---------------------------------------------------------------------------
+
+export interface AppleHealthMeta {
+  lastSyncAt?: string;
+  device?: { name?: string; model?: string; systemVersion?: string; appVersion?: string };
+  characteristics?: HealthCharacteristics;
+  /** Max/resting HR the projected runs' zones were computed with. */
+  hrProfileKey?: string;
+}
+
+export function getAppleHealthMeta(): AppleHealthMeta {
+  return getKv<AppleHealthMeta>('apple_health_meta') ?? {};
+}
+
+export function saveAppleHealthMeta(meta: AppleHealthMeta): void {
+  setKv('apple_health_meta', meta);
+}
+
+interface HealthWorkoutRow {
+  id: string;
+  activity_type: string;
+  is_run: number;
+  start_date: string;
+  end_date: string;
+  local_date: string;
+  workout_json: string;
+  updated_at: string;
+}
+
+export function upsertHealthWorkouts(
+  workouts: Array<{ workout: HealthWorkoutUpload; isRun: boolean; localDate: string }>
+): number {
+  if (workouts.length === 0) return 0;
+  const nowIso = new Date().toISOString();
+  const stmt = db.prepare(
+    `INSERT INTO health_workouts (
+      id, activity_type, is_run, start_date, end_date, local_date, workout_json, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(id) DO UPDATE SET
+      activity_type = excluded.activity_type,
+      is_run = excluded.is_run,
+      start_date = excluded.start_date,
+      end_date = excluded.end_date,
+      local_date = excluded.local_date,
+      workout_json = excluded.workout_json,
+      updated_at = excluded.updated_at`
+  );
+  return withTransaction(() => {
+    for (const { workout, isRun, localDate } of workouts) {
+      stmt.run(
+        workout.id,
+        workout.activityType,
+        isRun ? 1 : 0,
+        workout.startDate,
+        workout.endDate,
+        localDate,
+        JSON.stringify(workout),
+        nowIso
+      );
+    }
+    return workouts.length;
+  });
+}
+
+/** Deletes Apple Health workouts and the runs projected from them. Returns the ids removed. */
+export function deleteHealthWorkouts(ids: string[]): string[] {
+  if (ids.length === 0) return [];
+  return withTransaction(() => {
+    const removed: string[] = [];
+    const delWorkout = db.prepare('DELETE FROM health_workouts WHERE id = ?');
+    const delRun = db.prepare("DELETE FROM synced_runs WHERE id = ? AND source = 'apple_health'");
+    for (const id of ids) {
+      const a = Number(delWorkout.run(id).changes) || 0;
+      const b = Number(delRun.run(id).changes) || 0;
+      if (a || b) removed.push(id);
+    }
+    return removed;
+  });
+}
+
+export function listHealthWorkouts(options?: {
+  startDate?: string; // local YYYY-MM-DD
+  endDate?: string;
+  runsOnly?: boolean;
+  ids?: string[];
+  limit?: number;
+}): HealthWorkoutUpload[] {
+  const clauses: string[] = [];
+  const params: Array<string | number> = [];
+  if (options?.startDate) {
+    clauses.push('local_date >= ?');
+    params.push(options.startDate);
+  }
+  if (options?.endDate) {
+    clauses.push('local_date <= ?');
+    params.push(options.endDate);
+  }
+  if (options?.runsOnly) clauses.push('is_run = 1');
+  if (options?.ids) {
+    if (options.ids.length === 0) return [];
+    clauses.push(`id IN (${options.ids.map(() => '?').join(', ')})`);
+    params.push(...options.ids);
+  }
+  let sql = `SELECT * FROM health_workouts${clauses.length ? ` WHERE ${clauses.join(' AND ')}` : ''} ORDER BY start_date DESC`;
+  if (typeof options?.limit === 'number' && options.limit > 0) {
+    sql += ' LIMIT ?';
+    params.push(Math.floor(options.limit));
+  }
+  const rows = db.prepare(sql).all(...params) as unknown as HealthWorkoutRow[];
+  const out: HealthWorkoutUpload[] = [];
+  for (const row of rows) {
+    try {
+      out.push(JSON.parse(row.workout_json) as HealthWorkoutUpload);
+    } catch {
+      // skip malformed row
+    }
+  }
+  return out;
+}
+
+export function upsertHealthDailyMetrics(days: HealthDailyMetrics[]): number {
+  if (days.length === 0) return 0;
+  const nowIso = new Date().toISOString();
+  const stmt = db.prepare(
+    `INSERT INTO health_daily_metrics (date, metrics_json, updated_at) VALUES (?, ?, ?)
+     ON CONFLICT(date) DO UPDATE SET metrics_json = excluded.metrics_json, updated_at = excluded.updated_at`
+  );
+  return withTransaction(() => {
+    for (const day of days) stmt.run(day.date, JSON.stringify(day), nowIso);
+    return days.length;
+  });
+}
+
+export function listHealthDailyMetrics(options?: {
+  startDate?: string;
+  endDate?: string;
+}): HealthDailyMetrics[] {
+  const clauses: string[] = [];
+  const params: string[] = [];
+  if (options?.startDate) {
+    clauses.push('date >= ?');
+    params.push(options.startDate);
+  }
+  if (options?.endDate) {
+    clauses.push('date <= ?');
+    params.push(options.endDate);
+  }
+  const rows = db
+    .prepare(
+      `SELECT metrics_json FROM health_daily_metrics${clauses.length ? ` WHERE ${clauses.join(' AND ')}` : ''} ORDER BY date ASC`
+    )
+    .all(...params) as unknown as Array<{ metrics_json: string }>;
+  const out: HealthDailyMetrics[] = [];
+  for (const row of rows) {
+    try {
+      out.push(JSON.parse(row.metrics_json) as HealthDailyMetrics);
+    } catch {
+      // skip malformed row
+    }
+  }
+  return out;
+}
+
+/** Removes every uploaded Apple Health workout, daily metric and projected run. */
+export function deleteAllAppleHealthData(): { workouts: number; dailyMetrics: number; runs: number } {
+  return withTransaction(() => {
+    const workouts = Number(db.prepare('DELETE FROM health_workouts').run().changes) || 0;
+    const dailyMetrics = Number(db.prepare('DELETE FROM health_daily_metrics').run().changes) || 0;
+    const runs =
+      Number(db.prepare("DELETE FROM synced_runs WHERE source = 'apple_health'").run().changes) || 0;
+    const meta = getAppleHealthMeta();
+    setKv('apple_health_meta', { device: meta.device, characteristics: meta.characteristics });
+    return { workouts, dailyMetrics, runs };
+  });
+}
+
+export function getAppleHealthStatus(): AppleHealthStatus {
+  const meta = getAppleHealthMeta();
+  const workoutStats = db
+    .prepare(
+      'SELECT COUNT(*) AS total, SUM(is_run) AS runs, MIN(local_date) AS earliest, MAX(local_date) AS latest FROM health_workouts'
+    )
+    .get() as { total: number; runs: number | null; earliest: string | null; latest: string | null };
+  const dailyStats = db
+    .prepare('SELECT COUNT(*) AS total, MAX(date) AS latest FROM health_daily_metrics')
+    .get() as { total: number; latest: string | null };
+  const workoutsCount = Number(workoutStats.total) || 0;
+  const dailyMetricsCount = Number(dailyStats.total) || 0;
+  const deviceLabel = [meta.device?.name, meta.device?.model]
+    .filter((part): part is string => Boolean(part && part.trim()))
+    .filter((part, idx, arr) => arr.indexOf(part) === idx)
+    .join(' · ');
+  return {
+    enabled: getDataSource() === 'apple_health',
+    hasData: workoutsCount > 0 || dailyMetricsCount > 0,
+    ...(meta.lastSyncAt ? { lastSyncAt: meta.lastSyncAt } : {}),
+    ...(deviceLabel ? { deviceLabel } : {}),
+    workoutsCount,
+    runsCount: Number(workoutStats.runs) || 0,
+    dailyMetricsCount,
+    ...(workoutStats.earliest ? { earliestWorkoutDate: workoutStats.earliest } : {}),
+    ...(workoutStats.latest ? { latestWorkoutDate: workoutStats.latest } : {}),
+    ...(dailyStats.latest ? { latestDailyDate: dailyStats.latest } : {}),
+  };
+}
+
 export function getDataSource(): DataSourceMode {
   const stored = getKv<string>('data_source');
-  if (stored === 'demo' || stored === 'strava_api') return stored;
+  if (isDataSourceMode(stored)) return stored;
   return getStravaTokens() ? 'strava_api' : 'demo';
 }
 
@@ -1246,6 +1477,7 @@ export function getAppSettings(): AppSettings {
     defaultWorkoutTimes: getDefaultWorkoutTimes(),
     notifications: getPushNotificationConfig(),
     currentVdot: getCurrentVdot(),
+    appleHealth: getAppleHealthStatus(),
   };
 }
 
@@ -1373,14 +1605,23 @@ export function saveWeeklyReport(report: WeeklyReportRecord): void {
   }
 }
 
+/** `?, ?` placeholders for the sources sharing `dataSource`'s plan history. */
+function historySourcePlaceholders(dataSource: DataSourceMode): string {
+  return historySourcesFor(dataSource)
+    .map(() => '?')
+    .join(', ');
+}
+
 export function listWeeklyReports(
   limit = 20,
   dataSource?: DataSourceMode
 ): WeeklyReportRecord[] {
   const rows = dataSource
     ? (db
-        .prepare('SELECT * FROM weekly_reports WHERE data_source = ? ORDER BY created_at DESC LIMIT ?')
-        .all(dataSource, limit) as unknown as ReportRow[])
+        .prepare(
+          `SELECT * FROM weekly_reports WHERE data_source IN (${historySourcePlaceholders(dataSource)}) ORDER BY created_at DESC LIMIT ?`
+        )
+        .all(...historySourcesFor(dataSource), limit) as unknown as ReportRow[])
     : (db
         .prepare('SELECT * FROM weekly_reports ORDER BY created_at DESC LIMIT ?')
         .all(limit) as unknown as ReportRow[]);
@@ -1619,8 +1860,10 @@ export function listAssessments(
 ): AssessmentRecord[] {
   const rows = dataSource
     ? (db
-        .prepare('SELECT * FROM assessments WHERE data_source = ? ORDER BY created_at DESC LIMIT ?')
-        .all(dataSource, limit) as unknown as AssessmentRow[])
+        .prepare(
+          `SELECT * FROM assessments WHERE data_source IN (${historySourcePlaceholders(dataSource)}) ORDER BY created_at DESC LIMIT ?`
+        )
+        .all(...historySourcesFor(dataSource), limit) as unknown as AssessmentRow[])
     : (db
         .prepare('SELECT * FROM assessments ORDER BY created_at DESC LIMIT ?')
         .all(limit) as unknown as AssessmentRow[]);
@@ -1739,9 +1982,9 @@ export function listRoadmaps(
   const rows = dataSource
     ? (db
         .prepare(
-          'SELECT * FROM roadmaps WHERE data_source = ? ORDER BY end_date DESC, created_at DESC LIMIT ?'
+          `SELECT * FROM roadmaps WHERE data_source IN (${historySourcePlaceholders(dataSource)}) ORDER BY end_date DESC, created_at DESC LIMIT ?`
         )
-        .all(dataSource, limit) as unknown as RoadmapRow[])
+        .all(...historySourcesFor(dataSource), limit) as unknown as RoadmapRow[])
     : (db
         .prepare('SELECT * FROM roadmaps ORDER BY end_date DESC, created_at DESC LIMIT ?')
         .all(limit) as unknown as RoadmapRow[]);
@@ -2645,6 +2888,9 @@ export function deleteAllUserData(): DeletedDataCounts {
     const chatSessions = Number(db.prepare('DELETE FROM coach_chat_sessions').run().changes) || 0;
     const races = Number(db.prepare('DELETE FROM races').run().changes) || 0;
     const schedulerLogs = Number(db.prepare('DELETE FROM scheduler_logs').run().changes) || 0;
+    const healthWorkouts = Number(db.prepare('DELETE FROM health_workouts').run().changes) || 0;
+    const healthDailyMetrics =
+      Number(db.prepare('DELETE FROM health_daily_metrics').run().changes) || 0;
 
     db.prepare('DELETE FROM vdot_history').run();
     db.prepare('DELETE FROM kv_store WHERE key IN (?, ?)').run(
@@ -2666,6 +2912,8 @@ export function deleteAllUserData(): DeletedDataCounts {
       chatMessages,
       races,
       schedulerLogs,
+      healthWorkouts,
+      healthDailyMetrics,
     };
   });
 }
