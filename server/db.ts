@@ -50,6 +50,7 @@ import { applyRunNotes, stripRunNotes } from '../shared/runNotes.js';
 import { applyFollowUpAnswers } from '../shared/followUpQuestions.js';
 import { historySourcesFor, isDataSourceMode } from '../shared/dataSources.js';
 import {
+  getLocalDateIso,
   getRunLocalDateIso,
   getWeekdayKeyFromDateIso,
   hasScheduledWorkoutActivity,
@@ -553,16 +554,7 @@ export function getDefaultWorkoutTimes(): DefaultWorkoutTimes {
 }
 
 function getLocalTodayIso(timezone?: string): string {
-  try {
-    return new Intl.DateTimeFormat('en-CA', {
-      timeZone: timezone || undefined,
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit',
-    }).format(new Date());
-  } catch {
-    return new Date().toISOString().slice(0, 10);
-  }
+  return getLocalDateIso(new Date(), timezone);
 }
 
 export function saveDefaultWorkoutTimes(
@@ -1211,175 +1203,130 @@ export function saveAiProvider(mode: AiProviderMode): void {
   setKv('ai_provider', mode);
 }
 
-export function getAgyModel(): string {
-  return getKv<string>('agy_model') || process.env.AGY_MODEL || 'gemini-4-neon-high';
+function createInheritedKvSetting(opts: {
+  baseKey: string;
+  chatKey: string;
+  baseEnv: string;
+  chatEnv: string;
+  fallback?: string;
+  normalize?: (value: string) => string;
+  treatEmptyAsMissing?: boolean;
+}) {
+  const norm = opts.normalize ?? ((v: string) => v.trim());
+  const getBase = (): string => {
+    const stored = getKv<string>(opts.baseKey);
+    if (opts.treatEmptyAsMissing) {
+      return stored || process.env[opts.baseEnv] || opts.fallback || '';
+    }
+    if (stored !== null) return stored;
+    return norm(process.env[opts.baseEnv] ?? '') || opts.fallback || '';
+  };
+  const saveBase = (value: string): void => {
+    if (getKv<string>(opts.chatKey) === null) {
+      setKv(opts.chatKey, getBase());
+    }
+    setKv(opts.baseKey, opts.treatEmptyAsMissing ? value : norm(value));
+  };
+  const getChat = (): string => {
+    const stored = getKv<string>(opts.chatKey);
+    if (opts.treatEmptyAsMissing) {
+      return stored || process.env[opts.chatEnv] || getBase();
+    }
+    if (stored !== null) return stored;
+    if (process.env[opts.chatEnv] !== undefined) {
+      return norm(process.env[opts.chatEnv] ?? '');
+    }
+    return getBase();
+  };
+  const saveChat = (value: string): void => {
+    setKv(opts.chatKey, opts.treatEmptyAsMissing ? value : norm(value));
+  };
+  return { getBase, saveBase, getChat, saveChat };
 }
 
-export function saveAgyModel(model: string): void {
-  if (getKv<string>('agy_chat_model') === null) {
-    setKv('agy_chat_model', getAgyModel());
-  }
-  setKv('agy_model', model);
+function resolveCliSettingPath(
+  kvKey: string,
+  envKey: string,
+  resolver: (configured?: string | null) => string | null,
+  fallbackName: string
+): string {
+  const envVal = process.env[envKey]?.trim();
+  if (envVal && fs.existsSync(envVal)) return envVal;
+  const stored = getKv<string>(kvKey);
+  if (stored && fs.existsSync(stored)) return stored;
+  return resolver(stored) || fallbackName;
 }
 
-export function getAgyChatModel(): string {
-  return getKv<string>('agy_chat_model') || process.env.AGY_CHAT_MODEL || getAgyModel();
-}
+const agyModelSetting = createInheritedKvSetting({
+  baseKey: 'agy_model',
+  chatKey: 'agy_chat_model',
+  baseEnv: 'AGY_MODEL',
+  chatEnv: 'AGY_CHAT_MODEL',
+  fallback: 'gemini-4-neon-high',
+  treatEmptyAsMissing: true,
+});
+export const getAgyModel = agyModelSetting.getBase;
+export const saveAgyModel = agyModelSetting.saveBase;
+export const getAgyChatModel = agyModelSetting.getChat;
+export const saveAgyChatModel = agyModelSetting.saveChat;
+export const getAgyCliPath = (): string =>
+  resolveCliSettingPath('agy_cli_path', 'AGY_CLI_PATH', resolveAgyCliPath, 'agy');
+export const saveAgyCliPath = (cliPath: string): void => setKv('agy_cli_path', cliPath.trim());
 
-export function saveAgyChatModel(model: string): void {
-  setKv('agy_chat_model', model);
-}
+const codexModelSetting = createInheritedKvSetting({
+  baseKey: 'codex_model',
+  chatKey: 'codex_chat_model',
+  baseEnv: 'CODEX_MODEL',
+  chatEnv: 'CODEX_CHAT_MODEL',
+});
+export const getCodexModel = codexModelSetting.getBase;
+export const saveCodexModel = codexModelSetting.saveBase;
+export const getCodexChatModel = codexModelSetting.getChat;
+export const saveCodexChatModel = codexModelSetting.saveChat;
 
-export function getAgyCliPath(): string {
-  if (process.env.AGY_CLI_PATH?.trim() && fs.existsSync(process.env.AGY_CLI_PATH.trim())) {
-    return process.env.AGY_CLI_PATH.trim();
-  }
-  const stored = getKv<string>('agy_cli_path');
-  if (stored && fs.existsSync(stored)) {
-    return stored;
-  }
-  return resolveAgyCliPath(stored) || 'agy';
-}
-
-export function saveAgyCliPath(cliPath: string): void {
-  setKv('agy_cli_path', cliPath.trim());
-}
-
-export function getCodexModel(): string {
-  const stored = getKv<string>('codex_model');
-  if (stored !== null) return stored;
-  return process.env.CODEX_MODEL?.trim() || '';
-}
-
-export function saveCodexModel(model: string): void {
-  if (getKv<string>('codex_chat_model') === null) {
-    setKv('codex_chat_model', getCodexModel());
-  }
-  setKv('codex_model', model.trim());
-}
-
-export function getCodexChatModel(): string {
-  const stored = getKv<string>('codex_chat_model');
-  if (stored !== null) return stored;
-  if (process.env.CODEX_CHAT_MODEL !== undefined) {
-    return process.env.CODEX_CHAT_MODEL.trim();
-  }
-  return getCodexModel();
-}
-
-export function saveCodexChatModel(model: string): void {
-  setKv('codex_chat_model', model.trim());
-}
-
-export function getCodexReasoningEffort(): string {
-  const stored = getKv<string>('codex_reasoning_effort');
-  if (stored !== null) return stored;
-  return process.env.CODEX_REASONING_EFFORT?.trim().toLowerCase() || '';
-}
-
-export function saveCodexReasoningEffort(effort: string): void {
-  if (getKv<string>('codex_chat_reasoning_effort') === null) {
-    setKv('codex_chat_reasoning_effort', getCodexReasoningEffort());
-  }
-  setKv('codex_reasoning_effort', effort.trim().toLowerCase());
-}
-
-export function getCodexChatReasoningEffort(): string {
-  const stored = getKv<string>('codex_chat_reasoning_effort');
-  if (stored !== null) return stored;
-  if (process.env.CODEX_CHAT_REASONING_EFFORT !== undefined) {
-    return process.env.CODEX_CHAT_REASONING_EFFORT.trim().toLowerCase();
-  }
-  return getCodexReasoningEffort();
-}
-
-export function saveCodexChatReasoningEffort(effort: string): void {
-  setKv('codex_chat_reasoning_effort', effort.trim().toLowerCase());
-}
-
-export function getCodexCliPath(): string {
-  if (process.env.CODEX_CLI_PATH?.trim() && fs.existsSync(process.env.CODEX_CLI_PATH.trim())) {
-    return process.env.CODEX_CLI_PATH.trim();
-  }
-  const stored = getKv<string>('codex_cli_path');
-  if (stored && fs.existsSync(stored)) {
-    return stored;
-  }
-  return resolveCodexCliPath(stored) || 'codex';
-}
-
-export function saveCodexCliPath(cliPath: string): void {
-  setKv('codex_cli_path', cliPath.trim());
-}
+const lowerTrim = (v: string) => v.trim().toLowerCase();
+const codexEffortSetting = createInheritedKvSetting({
+  baseKey: 'codex_reasoning_effort',
+  chatKey: 'codex_chat_reasoning_effort',
+  baseEnv: 'CODEX_REASONING_EFFORT',
+  chatEnv: 'CODEX_CHAT_REASONING_EFFORT',
+  normalize: lowerTrim,
+});
+export const getCodexReasoningEffort = codexEffortSetting.getBase;
+export const saveCodexReasoningEffort = codexEffortSetting.saveBase;
+export const getCodexChatReasoningEffort = codexEffortSetting.getChat;
+export const saveCodexChatReasoningEffort = codexEffortSetting.saveChat;
+export const getCodexCliPath = (): string =>
+  resolveCliSettingPath('codex_cli_path', 'CODEX_CLI_PATH', resolveCodexCliPath, 'codex');
+export const saveCodexCliPath = (cliPath: string): void => setKv('codex_cli_path', cliPath.trim());
 
 // pi models are "provider/model" ids; blank means pi's own default model.
-export function getPiModel(): string {
-  const stored = getKv<string>('pi_model');
-  if (stored !== null) return stored;
-  return process.env.PI_MODEL?.trim() || '';
-}
-
-export function savePiModel(model: string): void {
-  if (getKv<string>('pi_chat_model') === null) {
-    setKv('pi_chat_model', getPiModel());
-  }
-  setKv('pi_model', model.trim());
-}
-
-export function getPiChatModel(): string {
-  const stored = getKv<string>('pi_chat_model');
-  if (stored !== null) return stored;
-  if (process.env.PI_CHAT_MODEL !== undefined) {
-    return process.env.PI_CHAT_MODEL.trim();
-  }
-  return getPiModel();
-}
-
-export function savePiChatModel(model: string): void {
-  setKv('pi_chat_model', model.trim());
-}
+const piModelSetting = createInheritedKvSetting({
+  baseKey: 'pi_model',
+  chatKey: 'pi_chat_model',
+  baseEnv: 'PI_MODEL',
+  chatEnv: 'PI_CHAT_MODEL',
+});
+export const getPiModel = piModelSetting.getBase;
+export const savePiModel = piModelSetting.saveBase;
+export const getPiChatModel = piModelSetting.getChat;
+export const savePiChatModel = piModelSetting.saveChat;
 
 // Blank means pi's own default thinking level.
-export function getPiThinkingLevel(): string {
-  const stored = getKv<string>('pi_thinking_level');
-  if (stored !== null) return stored;
-  return process.env.PI_THINKING_LEVEL?.trim().toLowerCase() || '';
-}
-
-export function savePiThinkingLevel(level: string): void {
-  if (getKv<string>('pi_chat_thinking_level') === null) {
-    setKv('pi_chat_thinking_level', getPiThinkingLevel());
-  }
-  setKv('pi_thinking_level', level.trim().toLowerCase());
-}
-
-export function getPiChatThinkingLevel(): string {
-  const stored = getKv<string>('pi_chat_thinking_level');
-  if (stored !== null) return stored;
-  if (process.env.PI_CHAT_THINKING_LEVEL !== undefined) {
-    return process.env.PI_CHAT_THINKING_LEVEL.trim().toLowerCase();
-  }
-  return getPiThinkingLevel();
-}
-
-export function savePiChatThinkingLevel(level: string): void {
-  setKv('pi_chat_thinking_level', level.trim().toLowerCase());
-}
-
-export function getPiCliPath(): string {
-  if (process.env.PI_CLI_PATH?.trim() && fs.existsSync(process.env.PI_CLI_PATH.trim())) {
-    return process.env.PI_CLI_PATH.trim();
-  }
-  const stored = getKv<string>('pi_cli_path');
-  if (stored && fs.existsSync(stored)) {
-    return stored;
-  }
-  return resolvePiCliPath(stored) || 'pi';
-}
-
-export function savePiCliPath(cliPath: string): void {
-  setKv('pi_cli_path', cliPath.trim());
-}
+const piThinkingSetting = createInheritedKvSetting({
+  baseKey: 'pi_thinking_level',
+  chatKey: 'pi_chat_thinking_level',
+  baseEnv: 'PI_THINKING_LEVEL',
+  chatEnv: 'PI_CHAT_THINKING_LEVEL',
+  normalize: lowerTrim,
+});
+export const getPiThinkingLevel = piThinkingSetting.getBase;
+export const savePiThinkingLevel = piThinkingSetting.saveBase;
+export const getPiChatThinkingLevel = piThinkingSetting.getChat;
+export const savePiChatThinkingLevel = piThinkingSetting.saveChat;
+export const getPiCliPath = (): string =>
+  resolveCliSettingPath('pi_cli_path', 'PI_CLI_PATH', resolvePiCliPath, 'pi');
+export const savePiCliPath = (cliPath: string): void => setKv('pi_cli_path', cliPath.trim());
 
 interface VdotHistoryRow {
   id: string;
@@ -1644,19 +1591,27 @@ function historySourcePlaceholders(dataSource: DataSourceMode): string {
     .join(', ');
 }
 
+function queryByHistorySource<T>(
+  table: 'weekly_reports' | 'assessments' | 'roadmaps',
+  orderBy: string,
+  limit: number,
+  dataSource?: DataSourceMode
+): T[] {
+  if (dataSource) {
+    return db
+      .prepare(
+        `SELECT * FROM ${table} WHERE data_source IN (${historySourcePlaceholders(dataSource)}) ORDER BY ${orderBy} LIMIT ?`
+      )
+      .all(...historySourcesFor(dataSource), limit) as unknown as T[];
+  }
+  return db.prepare(`SELECT * FROM ${table} ORDER BY ${orderBy} LIMIT ?`).all(limit) as unknown as T[];
+}
+
 export function listWeeklyReports(
   limit = 20,
   dataSource?: DataSourceMode
 ): WeeklyReportRecord[] {
-  const rows = dataSource
-    ? (db
-        .prepare(
-          `SELECT * FROM weekly_reports WHERE data_source IN (${historySourcePlaceholders(dataSource)}) ORDER BY created_at DESC LIMIT ?`
-        )
-        .all(...historySourcesFor(dataSource), limit) as unknown as ReportRow[])
-    : (db
-        .prepare('SELECT * FROM weekly_reports ORDER BY created_at DESC LIMIT ?')
-        .all(limit) as unknown as ReportRow[]);
+  const rows = queryByHistorySource<ReportRow>('weekly_reports', 'created_at DESC', limit, dataSource);
   const todayIso = getLocalTodayIso(getScheduleConfig().timezone);
   return rows.map((row) => rowToReport(row, todayIso));
 }
@@ -1890,16 +1845,9 @@ export function listAssessments(
   limit = 50,
   dataSource?: DataSourceMode
 ): AssessmentRecord[] {
-  const rows = dataSource
-    ? (db
-        .prepare(
-          `SELECT * FROM assessments WHERE data_source IN (${historySourcePlaceholders(dataSource)}) ORDER BY created_at DESC LIMIT ?`
-        )
-        .all(...historySourcesFor(dataSource), limit) as unknown as AssessmentRow[])
-    : (db
-        .prepare('SELECT * FROM assessments ORDER BY created_at DESC LIMIT ?')
-        .all(limit) as unknown as AssessmentRow[]);
-  return rows.map(rowToAssessment);
+  return queryByHistorySource<AssessmentRow>('assessments', 'created_at DESC', limit, dataSource).map(
+    rowToAssessment
+  );
 }
 
 export function getAssessmentById(id: string): AssessmentRecord | null {
@@ -2011,16 +1959,12 @@ export function listRoadmaps(
   limit = 50,
   dataSource?: DataSourceMode
 ): MacrocycleRoadmap[] {
-  const rows = dataSource
-    ? (db
-        .prepare(
-          `SELECT * FROM roadmaps WHERE data_source IN (${historySourcePlaceholders(dataSource)}) ORDER BY end_date DESC, created_at DESC LIMIT ?`
-        )
-        .all(...historySourcesFor(dataSource), limit) as unknown as RoadmapRow[])
-    : (db
-        .prepare('SELECT * FROM roadmaps ORDER BY end_date DESC, created_at DESC LIMIT ?')
-        .all(limit) as unknown as RoadmapRow[]);
-  return rows.map(rowToRoadmap);
+  return queryByHistorySource<RoadmapRow>(
+    'roadmaps',
+    'end_date DESC, created_at DESC',
+    limit,
+    dataSource
+  ).map(rowToRoadmap);
 }
 
 export function getRoadmapById(id: string): MacrocycleRoadmap | null {
@@ -2411,38 +2355,26 @@ function rowToCoachChatSession(row: CoachChatSessionRow): CoachChatSession {
   };
 }
 
+const COACH_CHAT_SESSION_SELECT = `SELECT
+   s.id,
+   s.title,
+   s.created_at,
+   s.updated_at,
+   s.archived_at,
+   (SELECT COUNT(*) FROM coach_chat_messages m WHERE m.session_id = s.id) AS message_count,
+   (SELECT m.content FROM coach_chat_messages m WHERE m.session_id = s.id ORDER BY m.created_at DESC LIMIT 1) AS last_message
+ FROM coach_chat_sessions s`;
+
 export function listCoachChatSessions(): CoachChatSession[] {
   const rows = db
-    .prepare(
-      `SELECT
-         s.id,
-         s.title,
-         s.created_at,
-         s.updated_at,
-         s.archived_at,
-         (SELECT COUNT(*) FROM coach_chat_messages m WHERE m.session_id = s.id) AS message_count,
-         (SELECT m.content FROM coach_chat_messages m WHERE m.session_id = s.id ORDER BY m.created_at DESC LIMIT 1) AS last_message
-       FROM coach_chat_sessions s
-       ORDER BY s.updated_at DESC, s.created_at DESC`
-    )
+    .prepare(`${COACH_CHAT_SESSION_SELECT} ORDER BY s.updated_at DESC, s.created_at DESC`)
     .all() as unknown as CoachChatSessionRow[];
   return rows.map(rowToCoachChatSession);
 }
 
 export function getCoachChatSessionById(id: string): CoachChatSession | null {
   const row = db
-    .prepare(
-      `SELECT
-         s.id,
-         s.title,
-         s.created_at,
-         s.updated_at,
-         s.archived_at,
-         (SELECT COUNT(*) FROM coach_chat_messages m WHERE m.session_id = s.id) AS message_count,
-         (SELECT m.content FROM coach_chat_messages m WHERE m.session_id = s.id ORDER BY m.created_at DESC LIMIT 1) AS last_message
-       FROM coach_chat_sessions s
-       WHERE s.id = ?`
-    )
+    .prepare(`${COACH_CHAT_SESSION_SELECT} WHERE s.id = ?`)
     .get(id) as unknown as CoachChatSessionRow | undefined;
   return row ? rowToCoachChatSession(row) : null;
 }
@@ -2484,10 +2416,12 @@ export function updateCoachChatSession(
 }
 
 export function deleteCoachChatSession(id: string): boolean {
-  db.prepare('UPDATE run_notes SET session_id = NULL WHERE session_id = ?').run(id);
-  db.prepare('DELETE FROM coach_chat_messages WHERE session_id = ?').run(id);
-  const res = db.prepare('DELETE FROM coach_chat_sessions WHERE id = ?').run(id);
-  return res.changes > 0;
+  return withTransaction(() => {
+    db.prepare('UPDATE run_notes SET session_id = NULL WHERE session_id = ?').run(id);
+    db.prepare('DELETE FROM coach_chat_messages WHERE session_id = ?').run(id);
+    const res = db.prepare('DELETE FROM coach_chat_sessions WHERE id = ?').run(id);
+    return res.changes > 0;
+  });
 }
 
 interface CoachChatMessageRow {
@@ -2808,7 +2742,7 @@ function getEndpointHost(endpoint: string): string {
   }
 }
 
-export function toPushSubscriptionSummary(sub: StoredPushSubscription): PushSubscriptionSummary {
+function toPushSubscriptionSummary(sub: StoredPushSubscription): PushSubscriptionSummary {
   return {
     id: sub.id,
     endpoint: sub.endpoint,

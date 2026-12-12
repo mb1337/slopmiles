@@ -59,7 +59,10 @@ struct RacesView: View {
     // MARK: Calendar
 
     private var calendar: some View {
-        VStack(alignment: .leading, spacing: 16) {
+        let racesByDate = Dictionary(grouping: session.races, by: \.date)
+        let today = DateFormatting.today
+        let selectedDay = DateFormatting.dayString(from: formDate)
+        return VStack(alignment: .leading, spacing: 16) {
             HStack {
                 Text(month.formatted(.dateTime.month(.wide).year()))
                     .displayFont(22)
@@ -93,10 +96,10 @@ struct RacesView: View {
                 .background(theme.panel.opacity(0.8))
                 Hairline()
                 Grid(horizontalSpacing: 1, verticalSpacing: 1) {
-                    ForEach(Array(cells.chunked(7).enumerated()), id: \.offset) { _, row in
+                    ForEach(Array(cells.chunked(into: 7).enumerated()), id: \.offset) { _, row in
                         GridRow {
                             ForEach(Array(row.enumerated()), id: \.offset) { _, day in
-                                cell(day)
+                                cell(day, racesByDate: racesByDate, today: today, selectedDay: selectedDay)
                             }
                         }
                     }
@@ -131,11 +134,11 @@ struct RacesView: View {
     }
 
     @ViewBuilder
-    private func cell(_ day: String?) -> some View {
+    private func cell(_ day: String?, racesByDate: [String: [RaceEvent]], today: String, selectedDay: String) -> some View {
         if let day {
-            let races = session.races.filter { $0.date == day }
-            let isToday = day == DateFormatting.today
-            let isSelected = day == DateFormatting.dayString(from: formDate)
+            let races = racesByDate[day] ?? []
+            let isToday = day == today
+            let isSelected = day == selectedDay
             Button {
                 formDate = DateFormatting.parseDay(day) ?? formDate
                 if races.count == 1 { startEditing(races[0]) }
@@ -392,11 +395,5 @@ private struct RaceRow: View {
         if days <= 14 { return String(localized: "in \(days)d") }
         let weeks = days / 7, rest = days % 7
         return rest == 0 ? String(localized: "in \(weeks)w") : String(localized: "in \(weeks)w \(rest)d")
-    }
-}
-
-extension Array {
-    func chunked(_ size: Int) -> [[Element]] {
-        stride(from: 0, to: count, by: size).map { Array(self[$0..<Swift.min($0 + size, count)]) }
     }
 }

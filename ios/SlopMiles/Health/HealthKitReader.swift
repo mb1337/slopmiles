@@ -95,7 +95,6 @@ nonisolated struct HealthKitReader: Sendable {
     private func upload(for workout: HKWorkout) async -> HealthWorkoutUpload {
         let activity = workout.workoutActivityType
         let metadata = workout.metadata ?? [:]
-        let iso = ISO8601DateFormatter()
         let isRun = activity == .running
 
         func stat(_ id: HKQuantityTypeIdentifier, _ unit: HKUnit, sum: Bool = false) -> HealthStatUpload? {
@@ -131,8 +130,8 @@ nonisolated struct HealthKitReader: Sendable {
             stats.stepCount = stat(.stepCount, .count(), sum: true)
         }
 
-        let series = await series(for: workout, isRun: isRun)
-        if isRun, stats.stepCount == nil, let steps = await stepTotal(for: workout) {
+        let (series, stepTotal) = await series(for: workout, isRun: isRun)
+        if isRun, stats.stepCount == nil, let steps = stepTotal {
             stats.stepCount = HealthStatUpload(sum: steps)
         }
         let effort = await effortScores(for: workout)
@@ -142,16 +141,16 @@ nonisolated struct HealthKitReader: Sendable {
             let interval = event.dateInterval
             return .init(
                 type: type,
-                start: iso.string(from: interval.start),
-                end: interval.duration > 0 ? iso.string(from: interval.end) : nil
+                start: interval.start.formatted(.iso8601),
+                end: interval.duration > 0 ? interval.end.formatted(.iso8601) : nil
             )
         }
         let activities: [HealthWorkoutUpload.Activity] = workout.workoutActivities.count > 1
             ? workout.workoutActivities.map { a in
                 .init(
                     activityType: Self.activityName(a.workoutConfiguration.activityType),
-                    start: iso.string(from: a.startDate),
-                    end: a.endDate.map { iso.string(from: $0) },
+                    start: a.startDate.formatted(.iso8601),
+                    end: a.endDate?.formatted(.iso8601),
                     durationSeconds: a.duration,
                     distanceMeters: a.statistics(for: HKQuantityType(distanceType))?.sumQuantity()?.doubleValue(for: .meter()),
                     averageHeartrate: a.statistics(for: HKQuantityType(.heartRate))?.averageQuantity()?.doubleValue(for: bpm)
@@ -164,8 +163,8 @@ nonisolated struct HealthKitReader: Sendable {
             id: workout.uuid.uuidString,
             activityType: Self.activityName(activity),
             isIndoor: metadata[HKMetadataKeyIndoorWorkout] as? Bool,
-            startDate: iso.string(from: workout.startDate),
-            endDate: iso.string(from: workout.endDate),
+            startDate: workout.startDate.formatted(.iso8601),
+            endDate: workout.endDate.formatted(.iso8601),
             timeZone: metadata[HKMetadataKeyTimeZone] as? String,
             durationSeconds: workout.duration,
             distanceMeters: distance,
@@ -228,11 +227,12 @@ nonisolated struct HealthKitReader: Sendable {
         return out.sorted { $0.t < $1.t }
     }
 
-    private func series(for workout: HKWorkout, isRun: Bool) async -> HealthWorkoutUpload.Series? {
+    private func series(for workout: HKWorkout, isRun: Bool) async -> (series: HealthWorkoutUpload.Series?, stepTotal: Double?) {
         let bpm = HKUnit.count().unitDivided(by: .minute())
         var hr = await values(.heartRate, unit: bpm, workout: workout)
         if hr.isEmpty { hr = await values(.heartRate, unit: bpm, workout: workout, sameSource: false) }
         var series = HealthWorkoutUpload.Series(heartRate: Self.bucketed(hr.map { ($0.t, $0.v) }))
+        var stepTotal: Double?
 
         if workout.workoutActivityType == .cycling {
             series.power = Self.bucketed(await values(.cyclingPower, unit: .watt(), workout: workout).map { ($0.t, $0.v) })
@@ -251,17 +251,13 @@ nonisolated struct HealthKitReader: Sendable {
             series.groundContactTime = Self.bucketed(await values(.runningGroundContactTime, unit: .secondUnit(with: .milli), workout: workout).map { ($0.t, $0.v) })
             let steps = await values(.stepCount, unit: .count(), workout: workout)
             series.cadence = Self.bucketed(steps.compactMap { $0.span >= 1 ? ($0.t, $0.v / ($0.span / 60)) : nil })
+            let total = steps.reduce(0) { $0 + $1.v }
+            if total > 0 { stepTotal = total }
         }
         let hasAny = [series.heartRate, series.distance, series.speed, series.power, series.cadence,
                       series.strideLength, series.verticalOscillation, series.groundContactTime, series.altitude]
             .contains { !($0?.isEmpty ?? true) }
-        return hasAny ? series : nil
-    }
-
-    private func stepTotal(for workout: HKWorkout) async -> Double? {
-        let steps = await values(.stepCount, unit: .count(), workout: workout)
-        let total = steps.reduce(0) { $0 + $1.v }
-        return total > 0 ? total : nil
+        return (hasAny ? series : nil, stepTotal)
     }
 
     /// Altitude from the GPS route. Coordinates are never uploaded.
@@ -461,7 +457,6 @@ nonisolated struct HealthKitReader: Sendable {
             let night = DateFormatting.dayString(from: Self.nightDate(sample.endDate))
             nights[night, default: [:]][sample.sourceRevision.source.bundleIdentifier, default: []].append(sample)
         }
-        let iso = ISO8601DateFormatter()
         var out: [String: HealthSleepUpload] = [:]
         for (night, bySource) in nights {
             func minutes(_ samples: [HKCategorySample], _ values: Set<Int>) -> Double {
@@ -491,8 +486,8 @@ nonisolated struct HealthKitReader: Sendable {
                 deepMinutes: hasStages ? minutes(best, [HKCategoryValueSleepAnalysis.asleepDeep.rawValue]).rounded() : nil,
                 remMinutes: hasStages ? minutes(best, [HKCategoryValueSleepAnalysis.asleepREM.rawValue]).rounded() : nil,
                 awakeMinutes: hasStages ? minutes(best, [HKCategoryValueSleepAnalysis.awake.rawValue]).rounded() : nil,
-                bedtime: best.map(\.startDate).min().map { iso.string(from: $0) },
-                wakeTime: best.map(\.endDate).max().map { iso.string(from: $0) }
+                bedtime: best.map(\.startDate).min()?.formatted(.iso8601),
+                wakeTime: best.map(\.endDate).max()?.formatted(.iso8601)
             )
         }
         return out

@@ -1,0 +1,443 @@
+#!/usr/bin/env node
+import fs from 'node:fs';
+import path from 'node:path';
+import { TODAY_ISO, config, root } from './_lib.mjs';
+
+const VALID_TYPES = new Set([
+  'easy',
+  'recovery',
+  'tempo',
+  'intervals',
+  'long',
+  'hills',
+  'race',
+  'strength',
+  'cross',
+  'rest',
+]);
+const VALID_CATS = new Set(['injury', 'schedule', 'preference', 'goal', 'general']);
+const VALID_PHASES = new Set(['base', 'build', 'peak', 'taper', 'recovery', 'transition', 'race']);
+const ISO_RE = /^\d{4}-\d{2}-\d{2}$/;
+const errors = [];
+
+function readJsonStrict(rel) {
+  try {
+    return JSON.parse(fs.readFileSync(path.join(root, rel), 'utf8'));
+  } catch (err) {
+    errors.push(`${rel}: invalid JSON (${err.message})`);
+    return null;
+  }
+}
+
+function requireNonEmptyMarkdown(rel) {
+  const full = path.join(root, rel);
+  if (!fs.existsSync(full)) {
+    errors.push(`${rel}: file missing`);
+  } else if (!fs.readFileSync(full, 'utf8').trim()) {
+    errors.push(`${rel}: must contain non-empty Markdown`);
+  }
+}
+
+function validateRoadmapObj(obj, label, requirePopulated, requireFutureEndDate = false) {
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) {
+    errors.push(`${label}: must be a JSON object`);
+    return;
+  }
+  const title = typeof obj.title === 'string' ? obj.title.trim() : '';
+  const phases = Array.isArray(obj.phases) ? obj.phases : [];
+  if (!requirePopulated && !title && phases.length === 0) return;
+
+  if (!title) errors.push(`${label}: non-empty "title" is required`);
+  const startDate = typeof obj.startDate === 'string' ? obj.startDate.trim() : '';
+  const endDate = typeof obj.endDate === 'string' ? obj.endDate.trim() : '';
+  if (!ISO_RE.test(startDate)) errors.push(`${label}: "startDate" (YYYY-MM-DD) is required`);
+  if (!ISO_RE.test(endDate)) errors.push(`${label}: "endDate" (YYYY-MM-DD) is required`);
+  if (ISO_RE.test(startDate) && ISO_RE.test(endDate) && endDate < startDate) {
+    errors.push(`${label}: "endDate" must be on or after "startDate"`);
+  }
+  if (requireFutureEndDate && TODAY_ISO && ISO_RE.test(endDate) && endDate <= TODAY_ISO) {
+    errors.push(`${label}: "endDate" must be strictly after ${TODAY_ISO}`);
+  }
+  if (!Array.isArray(obj.phases) || obj.phases.length === 0) {
+    errors.push(`${label}: "phases" must be a non-empty array`);
+    return;
+  }
+  let maxPhaseEnd = '';
+  obj.phases.forEach((p, i) => {
+    if (!p || typeof p !== 'object') {
+      errors.push(`${label}.phases[${i}]: must be an object`);
+      return;
+    }
+    if (typeof p.name !== 'string' || !p.name.trim()) {
+      errors.push(`${label}.phases[${i}]: non-empty "name" is required`);
+    }
+    if (!VALID_PHASES.has(p.phaseType)) {
+      errors.push(
+        `${label}.phases[${i}]: invalid phaseType "${p.phaseType}" (use base|build|peak|taper|recovery|transition|race)`
+      );
+    }
+    const pStart = typeof p.startDate === 'string' ? p.startDate.trim() : '';
+    const pEnd = typeof p.endDate === 'string' ? p.endDate.trim() : '';
+    if (!ISO_RE.test(pStart) || !ISO_RE.test(pEnd) || pEnd < pStart) {
+      errors.push(
+        `${label}.phases[${i}]: valid startDate and endDate (YYYY-MM-DD, endDate >= startDate) required`
+      );
+    } else {
+      if (ISO_RE.test(startDate) && pStart < startDate) {
+        errors.push(
+          `${label}.phases[${i}]: startDate (${pStart}) cannot be before roadmap startDate (${startDate})`
+        );
+      }
+      if (ISO_RE.test(endDate) && pEnd > endDate) {
+        errors.push(
+          `${label}.phases[${i}]: endDate (${pEnd}) cannot exceed roadmap endDate (${endDate})`
+        );
+      }
+      if (!maxPhaseEnd || pEnd > maxPhaseEnd) maxPhaseEnd = pEnd;
+    }
+    if (typeof p.targetWeeklyMinutesMin !== 'number' || p.targetWeeklyMinutesMin < 0) {
+      errors.push(`${label}.phases[${i}]: targetWeeklyMinutesMin must be a number >= 0`);
+    }
+    if (
+      typeof p.targetWeeklyMinutesMax !== 'number' ||
+      p.targetWeeklyMinutesMax < (p.targetWeeklyMinutesMin ?? 0)
+    ) {
+      errors.push(`${label}.phases[${i}]: targetWeeklyMinutesMax must be >= targetWeeklyMinutesMin`);
+    }
+    if (p.details !== undefined && typeof p.details !== 'string') {
+      errors.push(`${label}.phases[${i}]: details must be a Markdown string`);
+    }
+  });
+  if (ISO_RE.test(endDate) && maxPhaseEnd && maxPhaseEnd !== endDate) {
+    errors.push(`${label}: final phase endDate (${maxPhaseEnd}) must match roadmap endDate (${endDate})`);
+  }
+}
+
+function validateVdotFile() {
+  const vdotPath = path.join(root, 'vdot.json');
+  if (!fs.existsSync(vdotPath)) return;
+  const v = readJsonStrict('vdot.json');
+  if (v === null) return;
+  if (typeof v !== 'object' || Array.isArray(v)) {
+    errors.push('vdot.json: must be a JSON object ({} when no VDOT is set)');
+    return;
+  }
+  if (Object.keys(v).length === 0) return;
+
+  const vdotMin = config.vdotMin ?? 20;
+  const vdotMax = config.vdotMax ?? 90;
+  const vdotSources = new Set(config.vdotSources ?? ['race', 'time_trial', 'workout', 'estimated']);
+
+  if (typeof v.value !== 'number' || !(v.value >= vdotMin && v.value <= vdotMax)) {
+    errors.push(`vdot.json: "value" must be a number between ${vdotMin} and ${vdotMax}`);
+  }
+  if (!vdotSources.has(v.source)) {
+    errors.push(`vdot.json: "source" must be one of ${[...vdotSources].join(' | ')}`);
+  }
+  if (typeof v.detail !== 'string' || !v.detail.trim()) {
+    errors.push('vdot.json: "detail" is required (what the VDOT is based on)');
+  }
+  if (typeof v.effortDate !== 'string' || !ISO_RE.test(v.effortDate)) {
+    errors.push('vdot.json: "effortDate" (YYYY-MM-DD) is required');
+  } else if (TODAY_ISO && v.effortDate > TODAY_ISO) {
+    errors.push(`vdot.json: "effortDate" cannot be after ${TODAY_ISO}`);
+  }
+  if (v.runId !== undefined && v.runId !== null && v.runId !== '') {
+    const runsPath = path.join(root, 'context', 'runs.json');
+    const knownRuns = fs.existsSync(runsPath) ? JSON.parse(fs.readFileSync(runsPath, 'utf8')) : [];
+    if (!knownRuns.some((r) => r.id === v.runId)) {
+      errors.push(`vdot.json: unknown runId "${v.runId}" (look up exact id via node tools/runs.mjs)`);
+    }
+  }
+}
+
+function validateAssessmentOutputs() {
+  requireNonEmptyMarkdown('output/assessment.md');
+  const roadmapOutPath = path.join(root, 'output', 'roadmap.json');
+  if (!fs.existsSync(roadmapOutPath)) {
+    errors.push('output/roadmap.json: file missing');
+  } else {
+    const rmObj = readJsonStrict('output/roadmap.json');
+    if (rmObj !== null) validateRoadmapObj(rmObj, 'output/roadmap.json', true, true);
+  }
+}
+
+function validateChatWorkspace() {
+  const notes = readJsonStrict('notes.json');
+  if (notes !== null) {
+    if (!Array.isArray(notes)) errors.push('notes.json: must be an array');
+    else {
+      notes.forEach((n, i) => {
+        if (!n || typeof n.content !== 'string' || !n.content.trim()) {
+          errors.push(`notes.json[${i}]: content is required`);
+        }
+        if (!VALID_CATS.has(n?.category)) {
+          errors.push(`notes.json[${i}]: invalid category "${n?.category}"`);
+        }
+      });
+    }
+  }
+
+  const races = readJsonStrict('races.json');
+  if (races !== null) {
+    if (!Array.isArray(races)) errors.push('races.json: must be an array');
+    else {
+      races.forEach((r, i) => {
+        if (!r || typeof r.date !== 'string' || !ISO_RE.test(r.date)) {
+          errors.push(`races.json[${i}]: date must be YYYY-MM-DD`);
+        }
+        if (!r || typeof r.distance !== 'string' || !r.distance.trim()) {
+          errors.push(`races.json[${i}]: distance is required`);
+        }
+      });
+    }
+  }
+
+  if (fs.existsSync(path.join(root, 'plan', 'schedule.json'))) {
+    const schedule = readJsonStrict('plan/schedule.json');
+    if (schedule !== null) {
+      if (!Array.isArray(schedule)) errors.push('plan/schedule.json: must be an array');
+      else {
+        schedule.forEach((w, i) => {
+          if (!w || typeof w.date !== 'string') errors.push(`plan/schedule.json[${i}]: missing date`);
+          if (!VALID_TYPES.has(w?.workoutType)) {
+            errors.push(`plan/schedule.json[${i}] (${w?.date}): invalid workoutType "${w?.workoutType}"`);
+          }
+          if (typeof w?.targetDurationMinutes !== 'number' || w.targetDurationMinutes < 0) {
+            errors.push(`plan/schedule.json[${i}] (${w?.date}): targetDurationMinutes must be >= 0`);
+          }
+          if (!w?.readOnly && w?.workoutFile && !fs.existsSync(path.join(root, 'plan', w.workoutFile))) {
+            errors.push(`plan/${w.workoutFile}: file missing`);
+          }
+        });
+      }
+    }
+  }
+
+  if (fs.existsSync(path.join(root, 'run_corrections.json'))) {
+    const corrections = readJsonStrict('run_corrections.json');
+    const runsCtx = readJsonStrict('context/runs.json') || [];
+    const validRunIds = new Set([
+      ...(config.initialCorrectionRunIds || []),
+      ...(Array.isArray(runsCtx) ? runsCtx.map((r) => String(r.id)) : []),
+    ]);
+    const OVERRIDE_KEYS = [
+      'name',
+      'sportType',
+      'distanceMeters',
+      'movingTimeSeconds',
+      'elapsedTimeSeconds',
+      'totalElevationGainMeters',
+      'averageHeartrate',
+      'maxHeartrate',
+      'perceivedExertion',
+      'description',
+    ];
+    const ALLOWED_CORR_KEYS = new Set(['runId', 'reason', ...OVERRIDE_KEYS]);
+    if (corrections !== null) {
+      if (!Array.isArray(corrections)) errors.push('run_corrections.json: must be an array');
+      else {
+        const seenRunIds = new Set();
+        corrections.forEach((c, i) => {
+          if (!c || typeof c !== 'object') {
+            errors.push(`run_corrections.json[${i}]: must be an object`);
+            return;
+          }
+          const runId = typeof c.runId === 'string' ? c.runId.trim() : '';
+          if (!runId) {
+            errors.push(`run_corrections.json[${i}]: runId is required`);
+          } else {
+            if (seenRunIds.has(runId)) errors.push(`run_corrections.json[${i}]: duplicate runId "${runId}"`);
+            seenRunIds.add(runId);
+            if (!validRunIds.has(runId)) {
+              errors.push(
+                `run_corrections.json[${i}]: unknown runId "${runId}" (look up exact id via node tools/runs.mjs)`
+              );
+            }
+          }
+          if (typeof c.reason !== 'string' || !c.reason.trim()) {
+            errors.push(`run_corrections.json[${i}]: non-empty reason is required`);
+          }
+          for (const key of Object.keys(c)) {
+            if (!ALLOWED_CORR_KEYS.has(key)) {
+              if (key === 'distanceKm' || key === 'distanceMiles' || key === 'distance') {
+                errors.push(
+                  `run_corrections.json[${i}]: use "distanceMeters" instead of "${key}" (1 mi = 1609.344 m, 1 km = 1000 m)`
+                );
+              } else if (key === 'movingTimeMinutes' || key === 'durationMinutes' || key === 'duration') {
+                errors.push(`run_corrections.json[${i}]: use "movingTimeSeconds" instead of "${key}" (1 min = 60 s)`);
+              } else if (key === 'averageSpeedMps' || key === 'pace') {
+                errors.push(
+                  `run_corrections.json[${i}]: omit "${key}" (averageSpeedMps is recomputed automatically from distanceMeters & movingTimeSeconds)`
+                );
+              } else {
+                errors.push(`run_corrections.json[${i}]: unknown field "${key}"`);
+              }
+            }
+          }
+          if (!OVERRIDE_KEYS.some((k) => c[k] !== undefined)) {
+            errors.push(
+              `run_corrections.json[${i}]: must include at least one corrected field (e.g. distanceMeters, movingTimeSeconds)`
+            );
+          }
+          if (c.distanceMeters !== undefined && (typeof c.distanceMeters !== 'number' || !Number.isFinite(c.distanceMeters) || c.distanceMeters < 0)) {
+            errors.push(`run_corrections.json[${i}]: distanceMeters must be a number >= 0`);
+          }
+          if (c.movingTimeSeconds !== undefined && (typeof c.movingTimeSeconds !== 'number' || !Number.isFinite(c.movingTimeSeconds) || c.movingTimeSeconds <= 0)) {
+            errors.push(`run_corrections.json[${i}]: movingTimeSeconds must be a number > 0`);
+          }
+          if (c.elapsedTimeSeconds !== undefined && (typeof c.elapsedTimeSeconds !== 'number' || !Number.isFinite(c.elapsedTimeSeconds) || c.elapsedTimeSeconds <= 0)) {
+            errors.push(`run_corrections.json[${i}]: elapsedTimeSeconds must be a number > 0`);
+          }
+          if (c.totalElevationGainMeters !== undefined && (typeof c.totalElevationGainMeters !== 'number' || !Number.isFinite(c.totalElevationGainMeters) || c.totalElevationGainMeters < 0)) {
+            errors.push(`run_corrections.json[${i}]: totalElevationGainMeters must be a number >= 0`);
+          }
+          if (c.averageHeartrate !== undefined && c.averageHeartrate !== null && (typeof c.averageHeartrate !== 'number' || c.averageHeartrate < 30 || c.averageHeartrate > 250)) {
+            errors.push(`run_corrections.json[${i}]: averageHeartrate must be null or 30..250`);
+          }
+          if (c.maxHeartrate !== undefined && c.maxHeartrate !== null && (typeof c.maxHeartrate !== 'number' || c.maxHeartrate < 30 || c.maxHeartrate > 250)) {
+            errors.push(`run_corrections.json[${i}]: maxHeartrate must be null or 30..250`);
+          }
+          if (c.perceivedExertion !== undefined && c.perceivedExertion !== null && (typeof c.perceivedExertion !== 'number' || c.perceivedExertion < 1 || c.perceivedExertion > 10)) {
+            errors.push(`run_corrections.json[${i}]: perceivedExertion must be null or 1..10`);
+          }
+        });
+      }
+    }
+  }
+
+  if (fs.existsSync(path.join(root, 'run_notes.json'))) {
+    const runNotes = readJsonStrict('run_notes.json');
+    const runsCtx = readJsonStrict('context/runs.json') || [];
+    const validRunNoteRunIds = new Set([
+      ...(config.initialRunNoteRunIds || []),
+      ...(Array.isArray(runsCtx) ? runsCtx.map((r) => String(r.id)) : []),
+    ]);
+    const ALLOWED_RUN_NOTE_KEYS = new Set(['id', 'runId', 'content', 'runName', 'runDate', 'updatedAt']);
+    if (runNotes !== null) {
+      if (!Array.isArray(runNotes)) errors.push('run_notes.json: must be an array');
+      else {
+        runNotes.forEach((n, i) => {
+          if (!n || typeof n !== 'object') {
+            errors.push(`run_notes.json[${i}]: must be an object`);
+            return;
+          }
+          const runId = typeof n.runId === 'string' ? n.runId.trim() : '';
+          if (!runId) errors.push(`run_notes.json[${i}]: runId is required`);
+          else if (!validRunNoteRunIds.has(runId)) {
+            errors.push(`run_notes.json[${i}]: unknown runId "${runId}" (look up exact id via node tools/runs.mjs)`);
+          }
+          if (typeof n.content !== 'string' || !n.content.trim()) {
+            errors.push(`run_notes.json[${i}]: non-empty content is required`);
+          }
+          for (const key of Object.keys(n)) {
+            if (!ALLOWED_RUN_NOTE_KEYS.has(key)) {
+              if (key === 'note' || key === 'text' || key === 'body') {
+                errors.push(`run_notes.json[${i}]: use "content" instead of "${key}"`);
+              } else if (key === 'activityId' || key === 'workoutId') {
+                errors.push(`run_notes.json[${i}]: use "runId" instead of "${key}"`);
+              } else {
+                errors.push(`run_notes.json[${i}]: unknown field "${key}"`);
+              }
+            }
+          }
+        });
+      }
+    }
+  }
+
+  if (fs.existsSync(path.join(root, 'amend_review.json'))) {
+    const amendObj = readJsonStrict('amend_review.json');
+    if (amendObj !== null) {
+      if (!amendObj || typeof amendObj !== 'object' || Array.isArray(amendObj)) {
+        errors.push('amend_review.json: must be a JSON object { "amend": boolean, "reason": string }');
+      } else {
+        if (typeof amendObj.amend !== 'boolean') errors.push('amend_review.json: "amend" must be true or false');
+        if (amendObj.amend && (typeof amendObj.reason !== 'string' || !amendObj.reason.trim())) {
+          errors.push('amend_review.json: non-empty "reason" is required when "amend" is true');
+        }
+      }
+    }
+  }
+
+  if (fs.existsSync(path.join(root, 'roadmap.json'))) {
+    const rmObj = readJsonStrict('roadmap.json');
+    if (rmObj !== null) validateRoadmapObj(rmObj, 'roadmap.json', false, false);
+  }
+}
+
+function validateReviewWorkspace() {
+  const isInitial = config.mode === 'initial_assessment';
+  const requireReviewMd = Boolean(config.requireReviewMarkdown);
+  const expectedPlanDays = config.expectedPlanDays ?? 7;
+
+  if (isInitial) {
+    validateAssessmentOutputs();
+  } else if (requireReviewMd) {
+    requireNonEmptyMarkdown('output/review.md');
+  }
+
+  const questionsPath = path.join(root, 'output', 'questions.json');
+  if (requireReviewMd && !isInitial && fs.existsSync(questionsPath)) {
+    const questions = readJsonStrict('output/questions.json');
+    const maxQuestions = config.maxFollowUpQuestions ?? 3;
+    const maxLen = config.maxFollowUpQuestionLength ?? 280;
+    if (questions !== null) {
+      if (!Array.isArray(questions)) {
+        errors.push('output/questions.json: must be a JSON array of question strings ([] when there are none)');
+      } else {
+        if (questions.length > maxQuestions) {
+          errors.push(`output/questions.json: ask at most ${maxQuestions} questions`);
+        }
+        for (const [i, q] of questions.entries()) {
+          if (typeof q !== 'string' || !q.trim()) {
+            errors.push(`output/questions.json[${i}]: must be a non-empty string`);
+          } else if (q.trim().length > maxLen) {
+            errors.push(`output/questions.json[${i}]: keep each question under ${maxLen} characters`);
+          }
+        }
+      }
+    }
+  }
+
+  const schedule = readJsonStrict('output/schedule.json');
+  if (schedule) {
+    if (!Array.isArray(schedule) || schedule.length !== expectedPlanDays) {
+      errors.push(`output/schedule.json: must contain exactly ${expectedPlanDays} daily entries`);
+    } else {
+      for (const [i, w] of schedule.entries()) {
+        if (!w || typeof w.title !== 'string' || !w.title.trim()) {
+          errors.push(`output/schedule.json[${i}]: title is required`);
+        }
+        if (!VALID_TYPES.has(w?.workoutType)) {
+          errors.push(`output/schedule.json[${i}] (${w?.date}): invalid workoutType "${w?.workoutType}"`);
+        }
+        if (typeof w?.targetDurationMinutes !== 'number' || w.targetDurationMinutes < 0) {
+          errors.push(`output/schedule.json[${i}] (${w?.date}): targetDurationMinutes must be >= 0`);
+        }
+        if (typeof w?.targetDistanceKm !== 'number' || w.targetDistanceKm < 0) {
+          errors.push(`output/schedule.json[${i}] (${w?.date}): targetDistanceKm must be >= 0`);
+        }
+        const mdPath = path.join(root, 'output', w?.workoutFile || `workouts/${w?.date}.md`);
+        if (!fs.existsSync(mdPath)) {
+          errors.push(`Missing workout markdown: ${path.relative(root, mdPath)}`);
+        }
+      }
+    }
+  }
+}
+
+validateVdotFile();
+if (config.mode === 'chat') {
+  validateChatWorkspace();
+} else if (config.mode === 'assessment') {
+  validateAssessmentOutputs();
+} else {
+  validateReviewWorkspace();
+}
+
+if (errors.length > 0) {
+  console.error('VALIDATION FAILED:\n- ' + errors.join('\n- '));
+  process.exit(1);
+}
+console.log('VALIDATION OK');

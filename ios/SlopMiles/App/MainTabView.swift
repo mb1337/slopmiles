@@ -1,7 +1,6 @@
 import SwiftUI
 
-/// The signed-in shell, laid out like the mobile web app: a slim header with the logo,
-/// dark-mode toggle and sync pill, and a five-tab bottom bar with the web's custom icons.
+/// The signed-in shell: a shared slim header above a native five-tab `TabView`.
 struct MainTabView: View {
     enum Section: String, Hashable, CaseIterable {
         case training, roadmap, chat, races, settings
@@ -16,13 +15,13 @@ struct MainTabView: View {
             }
         }
 
-        var icon: NavIcon.Kind {
+        var systemImage: String {
             switch self {
-            case .training: .training
-            case .roadmap: .roadmap
-            case .chat: .chat
-            case .races: .races
-            case .settings: .settings
+            case .training: "calendar"
+            case .roadmap: "map"
+            case .chat: "bubble.left.and.bubble.right"
+            case .races: "flag.checkered"
+            case .settings: "gearshape"
             }
         }
     }
@@ -30,34 +29,19 @@ struct MainTabView: View {
     @Environment(AppSession.self) private var session
     @Environment(\.scenePhase) private var scenePhase
     @SceneStorage("selectedTab") private var selection: Section = .training
-    @State private var isKeyboardVisible = false
     @State private var wasBackgrounded = false
 
     var body: some View {
-        TabView(selection: $selection) {
-            ForEach(Section.allCases, id: \.self) { section in
-                Tab(value: section) {
-                    // TabView doesn't pass its own safe-area insets to its tabs, so each tab
-                    // carries the shared header and bottom bar.
-                    content(for: section)
-                        .safeAreaInset(edge: .top, spacing: 0) {
-                            AppHeader { selection = .training }
-                        }
-                        .safeAreaInset(edge: .bottom, spacing: 0) {
-                            if !isKeyboardVisible {
-                                BottomNavBar(selection: $selection)
-                                    .transition(.move(edge: .bottom).combined(with: .opacity))
-                            }
-                        }
-                        .toolbarVisibility(.hidden, for: .tabBar)
+        VStack(spacing: 0) {
+            AppHeader { selection = .training }
+
+            TabView(selection: $selection) {
+                ForEach(Section.allCases, id: \.self) { section in
+                    Tab(section.title, systemImage: section.systemImage, value: section) {
+                        content(for: section)
+                    }
                 }
             }
-        }
-        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
-            withAnimation(.easeOut(duration: 0.2)) { isKeyboardVisible = true }
-        }
-        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
-            withAnimation(.easeOut(duration: 0.2)) { isKeyboardVisible = false }
         }
         .task { await session.refreshAll() }
         .onChange(of: scenePhase) { _, new in
@@ -157,7 +141,7 @@ private struct SyncPill: View {
             TimelineView(.periodic(from: .now, by: 30)) { context in
                 HStack(spacing: 6) {
                     Circle()
-                        .fill(dotColor(now: context.date))
+                        .fill(dotColor)
                         .frame(width: 8, height: 8)
                     Text(label(now: context.date))
                         .bodyFont(11, weight: .bold)
@@ -196,50 +180,8 @@ private struct SyncPill: View {
     }
 
     /// `syncStatusDot`: accent while syncing, rose after a failed sync, otherwise emerald.
-    private func dotColor(now: Date) -> Color {
+    private var dotColor: Color {
         if session.isSyncingRuns || session.health.isSyncing { return theme.accent }
         return error == nil ? Hue.emerald.solid : Hue.rose.solid
-    }
-}
-
-// MARK: - Bottom bar
-
-private struct BottomNavBar: View {
-    @Binding var selection: MainTabView.Section
-    @Environment(\.slop) private var theme
-
-    var body: some View {
-        HStack(spacing: 0) {
-            ForEach(MainTabView.Section.allCases, id: \.self) { section in
-                let active = selection == section
-                Button {
-                    selection = section
-                } label: {
-                    VStack(spacing: 2) {
-                        NavIcon(kind: section.icon, active: active)
-                        Text(section.title)
-                            .bodyFont(10, weight: .bold)
-                            .lineLimit(1)
-                    }
-                    .foregroundStyle(active ? theme.accent : SlopTheme.secondary)
-                    .frame(maxWidth: .infinity, minHeight: 56)
-                    .overlay(alignment: .top) {
-                        Rectangle()
-                            .fill(active ? theme.accent : .clear)
-                            .frame(height: 2)
-                    }
-                    .contentShape(.rect)
-                }
-                .buttonStyle(.plain)
-                .accessibilityAddTraits(active ? .isSelected : [])
-            }
-        }
-        .padding(.horizontal, 6)
-        .background {
-            theme.ground.opacity(0.95)
-                .background(.ultraThinMaterial)
-                .ignoresSafeArea(edges: .bottom)
-        }
-        .overlay(alignment: .top) { Hairline() }
     }
 }

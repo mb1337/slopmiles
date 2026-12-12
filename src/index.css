@@ -11,9 +11,7 @@
   --color-slop-highlight: var(--slop-highlight);
   --color-slop-highlight-soft: var(--slop-highlight-soft);
   --color-slop-canvas: var(--slop-canvas);
-  --color-slop-canvas-dot: var(--slop-canvas-dot);
   --color-slop-surface: var(--slop-surface);
-  --color-slop-surface-subtle: var(--slop-surface-subtle);
   --color-slop-ground: var(--slop-ground);
   --color-slop-rail: var(--slop-rail);
   --color-slop-panel: var(--slop-panel);
@@ -32,15 +30,12 @@
   --slop-highlight: light-dark(#FFE082, #4A3A16);
   --slop-highlight-soft: light-dark(#FFF6D6, #2B2313);
   --slop-canvas: light-dark(#F5F2EB, #141210);
-  --slop-canvas-dot: light-dark(#E2DBD0, #2A2622);
   --slop-surface: light-dark(#FFFFFF, #1D1B18);
-  --slop-surface-subtle: light-dark(#FAF7F0, #26231F);
   --slop-ground: light-dark(#FFFFFF, #141210);
   --slop-rail: light-dark(#F5F2EB, #1D1B18);
   --slop-panel: light-dark(#FAF7F0, #1D1B18);
   --slop-ink: light-dark(#1F1D1A, #F4F1EA);
   --slop-border: light-dark(rgba(31, 29, 26, 0.09), rgba(255, 255, 255, 0.09));
-  --slop-border-strong: light-dark(rgba(31, 29, 26, 0.14), rgba(255, 255, 255, 0.15));
   --slop-input-border: light-dark(rgba(31, 29, 26, 0.24), rgba(244, 241, 234, 0.24));
   --slop-shadow: light-dark(
     0 1px 2px rgba(31, 29, 26, 0.04),
@@ -54,10 +49,6 @@
   --slop-nav-stroke: light-dark(#57534E, #A8A29E);
   --slop-nav-fill: light-dark(#F1EDE4, #2B2723);
   --slop-nav-dot: light-dark(#78716C, #A8A29E);
-  --slop-kpi-1: light-dark(#FFF6D6, #302916);
-  --slop-kpi-2: light-dark(#E4F4FF, #172736);
-  --slop-kpi-3: light-dark(#E7FBEF, #152B22);
-  --slop-kpi-4: light-dark(#FFE8F3, #301A26);
 
   &:has(> head > meta[name="color-scheme"][content="dark"]) {
     color-scheme: dark;
@@ -112,15 +103,6 @@
   textarea {
     min-width: 0;
     max-width: 100%;
-    font-size: max(1rem, 1em);
-  }
-
-  @media (min-width: 640px) and (hover: hover) and (pointer: fine) {
-    input,
-    select,
-    textarea {
-      font-size: inherit;
-    }
   }
 
   select {
@@ -182,10 +164,6 @@
   }
 }
 
-.tabular-nums {
-  font-variant-numeric: tabular-nums;
-}
-
 /* Visually hidden utility that becomes visible when focused (skip links) */
 .skip-link:where(:not(:focus-within, :active)) {
   position: absolute !important;
@@ -228,16 +206,6 @@ a.bg-slop-accent:hover {
   .slop-surface {
     background-color: var(--slop-panel);
     border: 1px solid var(--slop-border);
-  }
-
-  .slop-surface-subtle {
-    background-color: color-mix(in oklab, var(--slop-panel) 65%, transparent);
-    border: 1px solid var(--slop-border);
-  }
-
-  /* Crisp horizontal hairline separator between content bands */
-  .slop-rule {
-    border-block-start: 1px solid var(--slop-border);
   }
 
   /* Article Markdown prose */

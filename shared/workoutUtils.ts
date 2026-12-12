@@ -240,6 +240,55 @@ function formatDateInTimezone(date: Date, timezone?: string): RunLocalTimestamp 
   };
 }
 
+export function getLocalDateIso(now = new Date(), timezone?: string): string {
+  return formatDateInTimezone(now, timezone).date;
+}
+
+export function getLocalDateAndMinuteOfDay(
+  now = new Date(),
+  timezone?: string
+): { dateIso: string; minuteOfDay: number } {
+  const local = formatDateInTimezone(now, timezone);
+  const [h, m] = local.time.split(':').map(Number);
+  return {
+    dateIso: local.date,
+    minuteOfDay: (Number.isFinite(h) ? h : 0) * 60 + (Number.isFinite(m) ? m : 0),
+  };
+}
+
+export interface RunAggregateStats {
+  runsCount: number;
+  totalDistanceKm: number;
+  totalMovingSeconds: number;
+  totalElevationMeters: number;
+  avgHeartrate: number | null;
+  avgSpeedMps: number;
+}
+
+export function computeRunStats(runs: StravaRun[]): RunAggregateStats {
+  const totalDistanceKm =
+    Math.round(runs.reduce((acc, r) => acc + r.distanceMeters / 1000, 0) * 100) / 100;
+  const totalMovingSeconds = runs.reduce((acc, r) => acc + r.movingTimeSeconds, 0);
+  const totalElevationMeters = Math.round(
+    runs.reduce((acc, r) => acc + r.totalElevationGainMeters, 0)
+  );
+  const hrRuns = runs.filter((r) => typeof r.averageHeartrate === 'number');
+  const avgHeartrate = hrRuns.length
+    ? Math.round(
+        (hrRuns.reduce((acc, r) => acc + (r.averageHeartrate ?? 0), 0) / hrRuns.length) * 10
+      ) / 10
+    : null;
+  const avgSpeedMps = totalMovingSeconds > 0 ? (totalDistanceKm * 1000) / totalMovingSeconds : 0;
+  return {
+    runsCount: runs.length,
+    totalDistanceKm,
+    totalMovingSeconds,
+    totalElevationMeters,
+    avgHeartrate,
+    avgSpeedMps,
+  };
+}
+
 export function getRunLocalTimestamp(
   startDate: string,
   timezone?: string,

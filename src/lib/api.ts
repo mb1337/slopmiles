@@ -1,5 +1,5 @@
 import type {
-  AgyModelInfo,
+  AiModelInfo,
   AiProviderMode,
   AppSettings,
   AssessmentRecord,
@@ -156,26 +156,16 @@ export const api = {
       keepalive: options?.keepalive,
     }),
 
-  listAgyModels: () =>
-    apiRequest<{ models: AgyModelInfo[]; live: boolean; error?: string }>('/api/agy/models'),
-
-  listCodexModels: () =>
-    apiRequest<{ models: AgyModelInfo[]; live: boolean; error?: string }>('/api/codex/models'),
-
-  listPiModels: () =>
-    apiRequest<{ models: AgyModelInfo[]; live: boolean; error?: string }>('/api/pi/models'),
-
   listProviderModels: (
     provider: AiProviderMode
-  ): Promise<{ models: AgyModelInfo[]; live: boolean; error?: string }> => {
-    switch (provider) {
-      case 'codex_cli':
-        return api.listCodexModels();
-      case 'pi_cli':
-        return api.listPiModels();
-      default:
-        return api.listAgyModels();
-    }
+  ): Promise<{ models: AiModelInfo[]; live: boolean; error?: string }> => {
+    const endpoint =
+      provider === 'codex_cli'
+        ? '/api/codex/models'
+        : provider === 'pi_cli'
+          ? '/api/pi/models'
+          : '/api/agy/models';
+    return apiRequest<{ models: AiModelInfo[]; live: boolean; error?: string }>(endpoint);
   },
 
   getStravaAuthUrl: () => apiRequest<{ url: string; callbackUrl: string }>('/api/strava/auth-url'),
@@ -249,9 +239,6 @@ export const api = {
       body: JSON.stringify({ days }),
     }),
 
-  getRunCorrections: () =>
-    apiRequest<{ corrections: RunCorrection[] }>('/api/run-corrections'),
-
   deleteRunCorrection: (runId: string) =>
     apiRequest<{
       ok: boolean;
@@ -262,33 +249,6 @@ export const api = {
       autoAmendmentStarted?: boolean;
     }>(`/api/run-corrections/${encodeURIComponent(runId)}`, {
       method: 'DELETE',
-    }),
-
-  getRunNotes: (runId?: string) =>
-    apiRequest<{ notes: RunNote[] }>(
-      `/api/run-notes${runId ? `?runId=${encodeURIComponent(runId)}` : ''}`
-    ),
-
-  createRunNote: (runId: string, content: string) =>
-    apiRequest<{
-      note: RunNote;
-      notes: RunNote[];
-      liveSync: LiveRunsSyncState | null;
-      runs?: StravaRun[];
-    }>(`/api/runs/${encodeURIComponent(runId)}/notes`, {
-      method: 'POST',
-      body: JSON.stringify({ content }),
-    }),
-
-  updateRunNote: (id: string, content: string) =>
-    apiRequest<{
-      note: RunNote;
-      notes: RunNote[];
-      liveSync: LiveRunsSyncState | null;
-      runs?: StravaRun[];
-    }>(`/api/run-notes/${encodeURIComponent(id)}`, {
-      method: 'PUT',
-      body: JSON.stringify({ content }),
     }),
 
   deleteRunNote: (id: string) =>
@@ -337,7 +297,7 @@ export const api = {
 
   getReports: () => apiRequest<{ reports: WeeklyReportRecord[] }>('/api/reports'),
 
-  generateReview: (opts?: { allowDemoFallback?: boolean; lookbackDays?: number }) =>
+  generateReview: (opts?: { lookbackDays?: number }) =>
     apiRequest<{
       report: WeeklyReportRecord;
       assessment?: AssessmentRecord;
@@ -345,7 +305,7 @@ export const api = {
       scheduler: SchedulerStatus;
     }>('/api/reviews/generate', {
       method: 'POST',
-      body: JSON.stringify(opts ?? { allowDemoFallback: true }),
+      body: JSON.stringify(opts ?? {}),
     }),
 
   getAssessments: () =>
@@ -353,12 +313,6 @@ export const api = {
       assessments: AssessmentRecord[];
       roadmaps?: MacrocycleRoadmap[];
     }>('/api/assessments'),
-
-  getRoadmaps: () =>
-    apiRequest<{
-      roadmaps: MacrocycleRoadmap[];
-      assessments: AssessmentRecord[];
-    }>('/api/roadmaps'),
 
   deleteAssessment: (id: string) =>
     apiRequest<{ ok: boolean }>(`/api/assessments/${encodeURIComponent(id)}`, {
@@ -532,8 +486,6 @@ export const api = {
     apiRequest<{ currentVdot: null; history: VdotHistoryEntry[] }>('/api/vdot', {
       method: 'DELETE',
     }),
-
-  getCoachMemories: () => apiRequest<{ memories: CoachMemory[] }>('/api/coach/memories'),
 
   createCoachMemory: (payload: { content: string; category: CoachMemoryCategory }) =>
     apiRequest<{ memory: CoachMemory; memories: CoachMemory[] }>('/api/coach/memories', {

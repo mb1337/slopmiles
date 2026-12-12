@@ -277,6 +277,7 @@ private struct MessageView: View {
             case .assistant:
                 VStack(alignment: .leading, spacing: 14) {
                     MarkdownView(message.content)
+                        .equatable()
                         .bodyFont(14)
                         .foregroundStyle(SlopTheme.ink)
                     if let actions = message.actions {
@@ -377,7 +378,6 @@ private struct ProposalCard: View {
     @Binding var error: ErrorMessage?
 
     @Environment(CoachStore.self) private var coach
-    @Environment(\.slop) private var theme
 
     private var changes: [(String, String)] {
         var lines: [(String, String)] = []

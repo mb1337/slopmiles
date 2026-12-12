@@ -117,11 +117,7 @@ import {
   isThemeColorId,
   type PwaIconVariant,
 } from '../shared/pwaIcons.js';
-import {
-  normalizeStrengthAddon,
-  parseScheduledTimeMinutes,
-  resolveWorkoutScheduledTime,
-} from '../shared/workoutUtils.js';
+import { buildIcsForReport } from './services/icsExport.js';
 import { listAgyModels } from './services/agyCli.js';
 import { listCodexModels } from './services/codexCli.js';
 import { listPiModels } from './services/piCli.js';
@@ -353,39 +349,45 @@ app.get('/api/auth/status', (req, res) => {
   });
 });
 
-app.post('/api/auth/redeem', (req, res) => {
-  res.setHeader('Cache-Control', 'no-store');
-  if (isAuthDisabled()) {
-    res.json({ ok: true, session: null });
-    return;
-  }
+function redeemLoginCodeRequest(
+  req: express.Request,
+  res: express.Response,
+  buildLabel: () => string
+): ReturnType<typeof consumeAuthLoginCode> | null {
   if (!isAllowedMutationOrigin(req)) {
     res.status(403).json({ error: 'Cross-origin request blocked.' });
-    return;
+    return null;
   }
   const rate = checkAuthRateLimit(req.ip || '');
   if (!rate.allowed) {
     res.status(429).json({
       error: `Too many login attempts. Try again in ${rate.retryAfterSeconds ?? 60} seconds.`,
     });
-    return;
+    return null;
   }
   const rawCode = typeof req.body?.code === 'string' ? req.body.code.trim() : '';
   if (!rawCode) {
     res.status(400).json({ error: 'Login code is required.' });
-    return;
+    return null;
   }
-
-  const consumed = consumeAuthLoginCode(
-    rawCode,
-    describeUserAgent(req.get('user-agent')),
-    SESSION_TTL_DAYS
-  );
+  const consumed = consumeAuthLoginCode(rawCode, buildLabel(), SESSION_TTL_DAYS);
   if (!consumed) {
     res.status(401).json({ error: 'Invalid, expired, or already-used login code.' });
+    return null;
+  }
+  return consumed;
+}
+
+app.post('/api/auth/redeem', (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  if (isAuthDisabled()) {
+    res.json({ ok: true, session: null });
     return;
   }
-
+  const consumed = redeemLoginCodeRequest(req, res, () =>
+    describeUserAgent(req.get('user-agent'))
+  );
+  if (!consumed) return;
   setSessionCookie(req, res, consumed.sessionToken);
   console.log(`[auth] New session authenticated via manual code (${consumed.session.label})`);
   res.json({ ok: true, session: consumed.session });
@@ -401,36 +403,17 @@ app.post('/api/auth/token', (req, res) => {
     res.json(body);
     return;
   }
-  if (!isAllowedMutationOrigin(req)) {
-    res.status(403).json({ error: 'Cross-origin request blocked.' });
-    return;
-  }
-  const rate = checkAuthRateLimit(req.ip || '');
-  if (!rate.allowed) {
-    res.status(429).json({
-      error: `Too many login attempts. Try again in ${rate.retryAfterSeconds ?? 60} seconds.`,
-    });
-    return;
-  }
-  const rawCode = typeof req.body?.code === 'string' ? req.body.code.trim() : '';
-  if (!rawCode) {
-    res.status(400).json({ error: 'Login code is required.' });
-    return;
-  }
-
-  const deviceName = normalizeDeviceName(req.body?.deviceName);
-  const consumed = consumeAuthLoginCode(
-    rawCode,
-    deviceName || `SlopMiles app (${describeUserAgent(req.get('user-agent'))})`,
-    SESSION_TTL_DAYS
-  );
-  if (!consumed) {
-    res.status(401).json({ error: 'Invalid, expired, or already-used login code.' });
-    return;
-  }
-
+  const consumed = redeemLoginCodeRequest(req, res, () => {
+    const deviceName = normalizeDeviceName(req.body?.deviceName);
+    return deviceName || `SlopMiles app (${describeUserAgent(req.get('user-agent'))})`;
+  });
+  if (!consumed) return;
   console.log(`[auth] New bearer-token session issued via login code (${consumed.session.label})`);
-  const body: AuthTokenResponse = { ok: true, token: consumed.sessionToken, session: consumed.session };
+  const body: AuthTokenResponse = {
+    ok: true,
+    token: consumed.sessionToken,
+    session: consumed.session,
+  };
   res.json(body);
 });
 
@@ -605,44 +588,26 @@ app.put('/api/settings', (req, res) => {
     ) {
       saveThemeMode(body.themeMode as ThemeMode);
     }
-    if (typeof body.agyModel === 'string' && body.agyModel.trim()) {
-      saveAgyModel(body.agyModel.trim());
-    }
-    if (typeof body.agyChatModel === 'string' && body.agyChatModel.trim()) {
-      saveAgyChatModel(body.agyChatModel.trim());
-    }
-    if (typeof body.agyCliPath === 'string' && body.agyCliPath.trim()) {
-      saveAgyCliPath(body.agyCliPath.trim());
-    }
-    if (typeof body.codexModel === 'string') {
-      saveCodexModel(body.codexModel);
-    }
-    if (typeof body.codexChatModel === 'string') {
-      saveCodexChatModel(body.codexChatModel);
-    }
-    if (typeof body.codexReasoningEffort === 'string') {
-      saveCodexReasoningEffort(body.codexReasoningEffort);
-    }
-    if (typeof body.codexChatReasoningEffort === 'string') {
-      saveCodexChatReasoningEffort(body.codexChatReasoningEffort);
-    }
-    if (typeof body.codexCliPath === 'string' && body.codexCliPath.trim()) {
-      saveCodexCliPath(body.codexCliPath.trim());
-    }
-    if (typeof body.piModel === 'string') {
-      savePiModel(body.piModel);
-    }
-    if (typeof body.piChatModel === 'string') {
-      savePiChatModel(body.piChatModel);
-    }
-    if (typeof body.piThinkingLevel === 'string') {
-      savePiThinkingLevel(body.piThinkingLevel);
-    }
-    if (typeof body.piChatThinkingLevel === 'string') {
-      savePiChatThinkingLevel(body.piChatThinkingLevel);
-    }
-    if (typeof body.piCliPath === 'string' && body.piCliPath.trim()) {
-      savePiCliPath(body.piCliPath.trim());
+    const providerStringFields: Array<[string, (v: string) => void, boolean?]> = [
+      ['agyModel', saveAgyModel, true],
+      ['agyChatModel', saveAgyChatModel, true],
+      ['agyCliPath', saveAgyCliPath, true],
+      ['codexModel', saveCodexModel],
+      ['codexChatModel', saveCodexChatModel],
+      ['codexReasoningEffort', saveCodexReasoningEffort],
+      ['codexChatReasoningEffort', saveCodexChatReasoningEffort],
+      ['codexCliPath', saveCodexCliPath, true],
+      ['piModel', savePiModel],
+      ['piChatModel', savePiChatModel],
+      ['piThinkingLevel', savePiThinkingLevel],
+      ['piChatThinkingLevel', savePiChatThinkingLevel],
+      ['piCliPath', savePiCliPath, true],
+    ];
+    for (const [field, setter, requireNonEmpty] of providerStringFields) {
+      const val = body[field];
+      if (typeof val === 'string' && (!requireNonEmpty || val.trim())) {
+        setter(requireNonEmpty ? val.trim() : val);
+      }
     }
     if (body.athlete && typeof body.athlete === 'object') {
       saveAthleteProfile(body.athlete);
@@ -1082,7 +1047,10 @@ app.put('/api/races/:id', (req, res) => {
 
   const updated: RaceEvent = {
     ...existing,
-    name: (typeof body.name === 'string' && body.name.trim()) || distance,
+    name:
+      body.name !== undefined
+        ? (typeof body.name === 'string' && body.name.trim()) || distance
+        : existing.name,
     date,
     distance,
     goalTime:
@@ -1175,7 +1143,7 @@ app.post('/api/reports/:id/follow-up-answers', (req, res) => {
   const amendmentStarted = canUpdatePlan
     ? startFollowUpAnswersAmendment({
         reportId: report.id,
-        allowDemoFallback: report.generatorMode === 'demo_fallback',
+        allowDemoFallback: false,
       })
     : false;
 
@@ -1185,13 +1153,12 @@ app.post('/api/reports/:id/follow-up-answers', (req, res) => {
 // Trigger a weekly review (or Initial Assessment + first plan when no plans exist yet)
 app.post('/api/reviews/generate', async (req, res) => {
   try {
-    const allowDemoFallback = req.body?.allowDemoFallback !== false;
     const lookbackDaysOverride =
       typeof req.body?.lookbackDays === 'number' ? req.body.lookbackDays : undefined;
     const { report, assessment, roadmap } = await runManualOrWebhookReview(
       'manual',
       {
-        allowDemoFallback,
+        allowDemoFallback: false,
         lookbackDaysOverride,
       }
     );
@@ -1207,12 +1174,13 @@ app.post('/api/reviews/generate', async (req, res) => {
 });
 
 // Multi-Week Assessments & Macrocycle Roadmaps
-app.get('/api/assessments', (_req, res) => {
+const handleListAssessmentsAndRoadmaps = (_req: express.Request, res: express.Response) => {
   res.json({
     assessments: listAssessments(100),
     roadmaps: listRoadmaps(100),
   });
-});
+};
+app.get('/api/assessments', handleListAssessmentsAndRoadmaps);
 
 app.get('/api/assessments/:id', (req, res) => {
   const assessment = getAssessmentById(req.params.id);
@@ -1232,12 +1200,7 @@ app.delete('/api/assessments/:id', (req, res) => {
   res.json({ ok: true });
 });
 
-app.get('/api/roadmaps', (_req, res) => {
-  res.json({
-    roadmaps: listRoadmaps(100),
-    assessments: listAssessments(100),
-  });
-});
+app.get('/api/roadmaps', handleListAssessmentsAndRoadmaps);
 
 app.get('/api/roadmaps/:id', (req, res) => {
   const roadmap = getRoadmapById(req.params.id);
@@ -1290,82 +1253,6 @@ app.patch('/api/reports/:reportId/workouts/:workoutId', (req, res) => {
   }
 });
 
-// Export training plan as iCalendar (.ics)
-function formatIcsLocalDateTime(dateIso: string, totalMinutes: number): string {
-  const dayOffset = Math.floor(totalMinutes / 1440);
-  const minuteOfDay = ((totalMinutes % 1440) + 1440) % 1440;
-  const base = new Date(`${dateIso}T12:00:00Z`);
-  base.setUTCDate(base.getUTCDate() + dayOffset);
-  const ymd = base.toISOString().slice(0, 10).replace(/-/g, '');
-  const hh = String(Math.floor(minuteOfDay / 60)).padStart(2, '0');
-  const mm = String(minuteOfDay % 60).padStart(2, '0');
-  return `${ymd}T${hh}${mm}00`;
-}
-
-function buildIcsForReport(report: WeeklyReportRecord): string {
-  const defaultTimes = getDefaultWorkoutTimes();
-  const timezone = getScheduleConfig().timezone || 'UTC';
-  const lines = [
-    'BEGIN:VCALENDAR',
-    'VERSION:2.0',
-    'PRODID:-//SlopMiles//Unserious AI Running Coach//EN',
-    'CALSCALE:GREGORIAN',
-  ];
-
-  for (const w of report.analysis.plan) {
-    const dateCompact = w.date.replace(/-/g, '');
-    const nextDay = new Date(`${w.date}T00:00:00Z`);
-    nextDay.setUTCDate(nextDay.getUTCDate() + 1);
-    const nextCompact = nextDay.toISOString().slice(0, 10).replace(/-/g, '');
-    const scheduledTime = resolveWorkoutScheduledTime(w, defaultTimes);
-    const startMinutes = parseScheduledTimeMinutes(scheduledTime);
-    const durationMin = w.targetDurationMinutes > 0 ? w.targetDurationMinutes : 45;
-    const desc = [
-      `Type: ${w.workoutType.toUpperCase()}`,
-      w.targetDurationMinutes > 0
-        ? `Duration: ${w.targetDurationMinutes} min${w.targetDistanceKm > 0 ? ` (~${(w.targetDistanceKm / 1.609344).toFixed(1)} mi)` : ''}`
-        : 'Rest Day',
-      w.targetPaceDescription?.trim()
-        ? `Target Pace / Effort: ${w.targetPaceDescription.trim()}`
-        : '',
-      w.targetHrZone?.trim() ? `HR / Zone: ${w.targetHrZone.trim()}` : '',
-      w.details ? w.details.trim() : '',
-      normalizeStrengthAddon(w.strengthAddon)
-        ? `Strength / Stability:\n${normalizeStrengthAddon(w.strengthAddon)}`
-        : '',
-      w.rationale ? `Coach Rationale: ${w.rationale}` : '',
-    ]
-      .filter(Boolean)
-      .join('\n')
-      .replace(/\\/g, '\\\\')
-      .replace(/\r?\n/g, '\\n')
-      .replace(/;/g, '\\;')
-      .replace(/,/g, '\\,');
-
-    const dtStartLine =
-      startMinutes !== null
-        ? `DTSTART;TZID=${timezone}:${formatIcsLocalDateTime(w.date, startMinutes)}`
-        : `DTSTART;VALUE=DATE:${dateCompact}`;
-    const dtEndLine =
-      startMinutes !== null
-        ? `DTEND;TZID=${timezone}:${formatIcsLocalDateTime(w.date, startMinutes + durationMin)}`
-        : `DTEND;VALUE=DATE:${nextCompact}`;
-
-    lines.push(
-      'BEGIN:VEVENT',
-      `UID:${w.id}@slopmiles.local`,
-      dtStartLine,
-      dtEndLine,
-      `SUMMARY:${w.title.replace(/,/g, '\\,')}`,
-      `DESCRIPTION:${desc}`,
-      'END:VEVENT'
-    );
-  }
-
-  lines.push('END:VCALENDAR');
-  return lines.join('\r\n');
-}
-
 app.get('/api/reports/:id/export.ics', (req, res) => {
   const report = getWeeklyReportById(req.params.id);
   if (!report) {
@@ -1377,7 +1264,9 @@ app.get('/api/reports/:id/export.ics', (req, res) => {
     'Content-Disposition',
     `attachment; filename="slopmiles-plan-${report.planStartDate}.ics"`
   );
-  res.send(buildIcsForReport(report));
+  res.send(
+    buildIcsForReport(report, getDefaultWorkoutTimes(), getScheduleConfig().timezone || 'UTC')
+  );
 });
 
 // Coach Chat & Memories
@@ -1472,13 +1361,12 @@ app.post('/api/coach/chat', async (req, res) => {
         : undefined;
     const reportId =
       typeof body.reportId === 'string' && body.reportId.trim() ? body.reportId.trim() : undefined;
-    const allowDemoFallback = body.allowDemoFallback !== false;
 
     const result = await runCoachChatTurn({
       message,
       sessionId,
       reportId,
-      allowDemoFallback,
+      allowDemoFallback: false,
     });
     res.json(result);
   } catch (err) {
@@ -1663,6 +1551,7 @@ app.post('/api/push/subscribe', (req, res) => {
       label,
       userAgent,
     });
+    refreshWorkoutReminderScheduler();
     console.log(`[push] Subscribed device "${subscription.label}" (${subscription.endpointHost})`);
     res.status(201).json({
       subscription,
@@ -1683,6 +1572,7 @@ app.post('/api/push/unsubscribe', (req, res) => {
   const removed = endpoint
     ? deletePushSubscriptionByEndpoint(endpoint)
     : deletePushSubscriptionById(id);
+  refreshWorkoutReminderScheduler();
   res.json({
     ok: true,
     removed,
@@ -1697,6 +1587,7 @@ app.delete('/api/push/subscriptions/:id', (req, res) => {
     res.status(404).json({ error: 'Push subscription not found.' });
     return;
   }
+  refreshWorkoutReminderScheduler();
   res.json({
     ok: true,
     subscriptions: listPushSubscriptionSummaries(),
@@ -1820,6 +1711,10 @@ if (fs.existsSync(clientDist)) {
     res.sendFile(clientIndexPath);
   });
 }
+
+app.use('/api', (err: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
+  res.status(400).json({ error: err instanceof Error ? err.message : String(err) });
+});
 
 // Clean up any leftover scratch workspaces & expired auth tokens on startup
 cleanupStaleWorkspaces();

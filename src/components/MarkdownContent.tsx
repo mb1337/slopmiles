@@ -1,4 +1,4 @@
-import { Fragment, type ReactNode } from 'react';
+import { Fragment, useMemo, type ReactNode } from 'react';
 
 interface MarkdownContentProps {
   content: string;
@@ -258,11 +258,10 @@ export function MarkdownContent({
   className = '',
   variant = 'compact',
 }: MarkdownContentProps) {
-  if (typeof content !== 'string') return null;
-  const trimmed = content.trim();
-  if (!trimmed) return null;
+  const trimmed = typeof content === 'string' ? content.trim() : '';
+  const blocks = useMemo(() => (trimmed ? parseBlocks(trimmed) : []), [trimmed]);
+  if (blocks.length === 0) return null;
 
-  const blocks = parseBlocks(trimmed);
   const isArticle = variant === 'article';
 
   return (

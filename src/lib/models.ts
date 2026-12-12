@@ -1,6 +1,6 @@
-import type { AgyModelInfo, AiProviderMode, AppSettings } from '../../shared/types';
+import type { AiModelInfo, AiProviderMode, AppSettings } from '../../shared/types';
 
-export const DEFAULT_AGY_MODELS: AgyModelInfo[] = [
+export const DEFAULT_AGY_MODELS: AiModelInfo[] = [
   { id: 'gemini-4-neon-high', label: 'Gemini 4 Neon (High)' },
   { id: 'gemini-4-neon-xhigh', label: 'Gemini 4 Neon (XHigh)' },
   { id: 'gemini-4-neon-medium', label: 'Gemini 4 Neon (Medium)' },
@@ -10,7 +10,7 @@ export const DEFAULT_AGY_MODELS: AgyModelInfo[] = [
   { id: 'gemini-4-hydrogen-high', label: 'Gemini 4 Hydrogen (High)' },
 ];
 
-export const DEFAULT_CODEX_MODELS: AgyModelInfo[] = [
+export const DEFAULT_CODEX_MODELS: AiModelInfo[] = [
   {
     id: 'gpt-5.4',
     label: 'GPT-5.4',
@@ -47,7 +47,7 @@ export function formatReasoningEffortLabel(effort?: string | null): string {
 }
 
 // pi has no fixed catalog: its models depend on which providers the user signed in to.
-export const DEFAULT_PI_MODELS: AgyModelInfo[] = [];
+export const DEFAULT_PI_MODELS: AiModelInfo[] = [];
 
 export const DEFAULT_PI_THINKING_LEVELS = [
   'off',
@@ -121,7 +121,7 @@ export interface ProviderModelSlot {
   cliAvailable: boolean;
   /** A blank model means "use the CLI's own default model". */
   allowsDefaultModel: boolean;
-  fallbackModels: AgyModelInfo[];
+  fallbackModels: AiModelInfo[];
   model: string;
   modelKey: ModelSettingKey;
   effort: ProviderEffortSlot | null;
@@ -181,13 +181,13 @@ export function getProviderModelSlot(
   }
 }
 
-export function getDefaultModelOptionLabel(slot: ProviderModelSlot, models: AgyModelInfo[]): string {
+export function getDefaultModelOptionLabel(slot: ProviderModelSlot, models: AiModelInfo[]): string {
   const defaultModel = models.find((m) => m.isDefault);
   return defaultModel ? `Default (${defaultModel.label})` : `Default (${slot.displayName})`;
 }
 
 /** Effort levels offered for the slot's selected model, keeping the saved value selectable. */
-export function getAvailableEffortLevels(slot: ProviderModelSlot, models: AgyModelInfo[]): string[] {
+export function getAvailableEffortLevels(slot: ProviderModelSlot, models: AiModelInfo[]): string[] {
   if (!slot.effort) return [];
   const selected = models.find((m) => m.id === slot.model) ?? models.find((m) => m.isDefault);
   const levels =

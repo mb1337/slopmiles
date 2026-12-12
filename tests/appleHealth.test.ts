@@ -410,11 +410,11 @@ describe('Apple Health lifecycle', () => {
     const run = analytics.healthWorkoutToRun(workout, health.getHeartRateProfile(), 'UTC');
     const demo = { ...report({ ...run, source: 'demo' }), id: 'demo' };
     db.saveWeeklyReport(demo);
-    const empty = await runCoachChatTurn({ message: 'Hello', reportId: demo.id });
+    const empty = await runCoachChatTurn({ message: 'Hello', reportId: demo.id, allowDemoFallback: true });
     assert.equal(empty.assistantMessage.reportId, undefined);
     const original = report({ ...run, id: '123', source: 'strava_api' });
     db.saveWeeklyReport(original);
-    const real = await runCoachChatTurn({ message: 'Hello', reportId: demo.id });
+    const real = await runCoachChatTurn({ message: 'Hello', reportId: demo.id, allowDemoFallback: true });
     assert.equal(real.assistantMessage.reportId, original.id);
     assert.deepEqual(reportsForCoach([original, demo], 'apple_health').map(r => r.runsSnapshot), [[]]);
   });

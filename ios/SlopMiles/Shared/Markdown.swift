@@ -164,17 +164,67 @@ nonisolated enum MarkdownBlock: Hashable, Sendable {
     }
 }
 
+/// Pre-parsed block with inline `AttributedString`s ready to render.
+private nonisolated enum RenderedMarkdownBlock: Sendable {
+    case heading(level: Int, text: AttributedString)
+    case paragraph(AttributedString)
+    case listItem(marker: MarkdownBlock.ListMarker, indent: Int, text: AttributedString)
+    case quote(AttributedString)
+    case code(String)
+    case table(header: [AttributedString], rows: [[AttributedString]])
+    case rule
+
+    init(_ block: MarkdownBlock) {
+        switch block {
+        case .heading(let level, let text): self = .heading(level: level, text: MarkdownBlock.inline(text))
+        case .paragraph(let text): self = .paragraph(MarkdownBlock.inline(text))
+        case .listItem(let marker, let indent, let text): self = .listItem(marker: marker, indent: indent, text: MarkdownBlock.inline(text))
+        case .quote(let text): self = .quote(MarkdownBlock.inline(text))
+        case .code(let code): self = .code(code)
+        case .table(let header, let rows):
+            self = .table(header: header.map(MarkdownBlock.inline), rows: rows.map { $0.map(MarkdownBlock.inline) })
+        case .rule: self = .rule
+        }
+    }
+}
+
+private nonisolated final class RenderedMarkdownBox: NSObject {
+    let blocks: [RenderedMarkdownBlock]
+    init(_ blocks: [RenderedMarkdownBlock]) { self.blocks = blocks }
+}
+
+private nonisolated enum MarkdownRenderCache {
+    nonisolated(unsafe) static let cache: NSCache<NSString, RenderedMarkdownBox> = {
+        let c = NSCache<NSString, RenderedMarkdownBox>()
+        c.countLimit = 128
+        return c
+    }()
+
+    static func blocks(for markdown: String) -> [RenderedMarkdownBlock] {
+        let key = markdown as NSString
+        if let hit = cache.object(forKey: key) { return hit.blocks }
+        let parsed = MarkdownBlock.parse(markdown).map(RenderedMarkdownBlock.init)
+        cache.setObject(RenderedMarkdownBox(parsed), forKey: key)
+        return parsed
+    }
+}
+
 /// Renders coach Markdown as native SwiftUI text, styled like the web's `MarkdownContent`.
 /// Body text inherits the caller's font and color.
-struct MarkdownView: View {
-    let blocks: [MarkdownBlock]
+struct MarkdownView: View, Equatable {
+    let markdown: String
     @Environment(\.slop) private var theme
 
     init(_ markdown: String) {
-        blocks = MarkdownBlock.parse(markdown)
+        self.markdown = markdown
+    }
+
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.markdown == rhs.markdown
     }
 
     var body: some View {
+        let blocks = MarkdownRenderCache.blocks(for: markdown)
         VStack(alignment: .leading, spacing: 8) {
             ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
                 view(for: block)
@@ -186,16 +236,16 @@ struct MarkdownView: View {
     }
 
     @ViewBuilder
-    private func view(for block: MarkdownBlock) -> some View {
+    private func view(for block: RenderedMarkdownBlock) -> some View {
         switch block {
         case .heading(let level, let text):
-            Text(MarkdownBlock.inline(text))
+            Text(text)
                 .displayFont(level <= 1 ? 20 : level == 2 ? 16 : 14)
                 .foregroundStyle(SlopTheme.ink)
                 .padding(.top, level <= 2 ? 6 : 2)
                 .accessibilityAddTraits(.isHeader)
         case .paragraph(let text):
-            Text(MarkdownBlock.inline(text))
+            Text(text)
         case .listItem(let marker, let indent, let text):
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 switch marker {
@@ -207,11 +257,11 @@ struct MarkdownView: View {
                     Image(systemName: done ? "checkmark.square.fill" : "square")
                         .foregroundStyle(done ? theme.accent : SlopTheme.muted)
                 }
-                Text(MarkdownBlock.inline(text))
+                Text(text)
             }
             .padding(.leading, 4 + CGFloat(indent) * 16)
         case .quote(let text):
-            Text(MarkdownBlock.inline(text))
+            Text(text)
                 .italic()
                 .foregroundStyle(SlopTheme.secondary)
                 .padding(.leading, 14)
@@ -230,7 +280,7 @@ struct MarkdownView: View {
                 Grid(alignment: .leading, horizontalSpacing: 0, verticalSpacing: 0) {
                     GridRow {
                         ForEach(Array(header.enumerated()), id: \.offset) { _, cell in
-                            Text(MarkdownBlock.inline(cell))
+                            Text(cell)
                                 .bodyFont(12, weight: .bold)
                                 .foregroundStyle(SlopTheme.ink)
                                 .padding(.horizontal, 12).padding(.vertical, 8)
@@ -241,7 +291,7 @@ struct MarkdownView: View {
                     ForEach(Array(rows.enumerated()), id: \.offset) { index, row in
                         GridRow {
                             ForEach(Array(row.enumerated()), id: \.offset) { _, cell in
-                                Text(MarkdownBlock.inline(cell))
+                                Text(cell)
                                     .bodyFont(12)
                                     .foregroundStyle(SlopTheme.body)
                                     .padding(.horizontal, 12).padding(.vertical, 8)

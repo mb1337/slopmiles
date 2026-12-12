@@ -10,7 +10,6 @@ struct DayRow: View {
 
     @Environment(\.slop) private var theme
     @Environment(\.units) private var units
-    @Environment(\.colorScheme) private var colorScheme
     @Environment(AppSession.self) private var session
 
     var body: some View {
@@ -793,7 +792,6 @@ struct TextEditorSheet: View {
     let save: (String) async throws -> Void
 
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.slop) private var theme
     @State private var text = ""
     @State private var isSaving = false
     @State private var error: ErrorMessage?

@@ -20,6 +20,7 @@ process.env.DATA_DIR = tmpDir;
 
 const db = await import('../server/db.js');
 const webPush = await import('../server/services/webPush.js');
+const { decryptWebPushPayload } = await import('./helpers/webPushDecrypt.js');
 const pushNotifications = await import('../server/services/pushNotifications.js');
 const scheduler = await import('../server/services/scheduler.js');
 
@@ -93,7 +94,7 @@ describe('RFC 8291 & RFC 8292 Web Push crypto (iOS Safari / APNs compatible)', (
     assert.equal(encrypted[20], 65);
     assert.equal(encrypted[21], 0x04);
 
-    const decrypted = webPush.decryptWebPushPayload({
+    const decrypted = decryptWebPushPayload({
       encrypted,
       userPrivateKey: device.privateKey,
       userAuthSecret: device.auth,
@@ -437,8 +438,7 @@ describe('Default weekday workout times, per-workout overrides, and relative not
     const mockFetch: webPush.FetchLike = async (_input, init) => {
       const headers = (init?.headers ?? {}) as Record<string, string>;
       const rawBody = Buffer.from(init?.body as Uint8Array);
-      const plain = webPush
-        .decryptWebPushPayload({
+      const plain = decryptWebPushPayload({
           encrypted: rawBody,
           userPrivateKey: device.privateKey,
           userAuthSecret: device.auth,
@@ -554,8 +554,7 @@ describe('Default weekday workout times, per-workout overrides, and relative not
       }
       const rawBody = Buffer.from(init?.body as Uint8Array);
       const parsed = JSON.parse(
-        webPush
-          .decryptWebPushPayload({
+        decryptWebPushPayload({
             encrypted: rawBody,
             userPrivateKey: activeDevice.privateKey,
             userAuthSecret: activeDevice.auth,

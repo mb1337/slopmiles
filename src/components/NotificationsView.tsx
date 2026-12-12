@@ -29,6 +29,7 @@ import {
   type PushEnvironmentStatus,
 } from '../lib/pwa';
 import { summarizeDefaultWorkoutTimes } from './DefaultWorkoutTimesEditor';
+import { ToggleSwitch } from './ToggleSwitch';
 
 interface NotificationsViewProps {
   settings: AppSettings;
@@ -36,9 +37,6 @@ interface NotificationsViewProps {
   onOpenScheduleTab: () => void;
   onOpenProfileTab: () => void;
 }
-
-const SUPPORTS_NATIVE_SWITCH =
-  typeof HTMLInputElement !== 'undefined' && 'switch' in HTMLInputElement.prototype;
 
 const DEFAULT_CONFIG: PushNotificationConfig = {
   workoutsEnabled: true,
@@ -260,11 +258,6 @@ export function NotificationsView({
       setSavingConfig(false);
     }
   };
-
-  const switchProps = SUPPORTS_NATIVE_SWITCH
-    ? ({ switch: '' } as Record<string, string>)
-    : { role: 'switch' as const };
-  const switchClass = SUPPORTS_NATIVE_SWITCH ? 'cursor-pointer' : 'slop-switch-fallback';
 
   return (
     <div className="space-y-8">
@@ -488,14 +481,12 @@ export function NotificationsView({
                   days and completed workouts.
                 </p>
               </div>
-              <input
+              <ToggleSwitch
                 id={workoutsSwitchId}
                 name="workoutsEnabled"
-                type="checkbox"
                 checked={config.workoutsEnabled}
-                onChange={(e) => void saveConfigPatch({ workoutsEnabled: e.target.checked })}
-                {...switchProps}
-                className={`mt-0.5 ${switchClass}`}
+                onChange={(checked) => void saveConfigPatch({ workoutsEnabled: checked })}
+                className="mt-0.5"
               />
             </div>
 
@@ -585,14 +576,12 @@ export function NotificationsView({
                 generating, or when a review is auto-amended.
               </p>
             </div>
-            <input
+            <ToggleSwitch
               id={weeklyReviewsSwitchId}
               name="weeklyReviewsEnabled"
-              type="checkbox"
               checked={config.weeklyReviewsEnabled}
-              onChange={(e) => void saveConfigPatch({ weeklyReviewsEnabled: e.target.checked })}
-              {...switchProps}
-              className={`mt-0.5 ${switchClass}`}
+              onChange={(checked) => void saveConfigPatch({ weeklyReviewsEnabled: checked })}
+              className="mt-0.5"
             />
           </div>
 
@@ -610,14 +599,12 @@ export function NotificationsView({
                 roadmap are ready to view.
               </p>
             </div>
-            <input
+            <ToggleSwitch
               id={assessmentsSwitchId}
               name="assessmentsEnabled"
-              type="checkbox"
               checked={config.assessmentsEnabled}
-              onChange={(e) => void saveConfigPatch({ assessmentsEnabled: e.target.checked })}
-              {...switchProps}
-              className={`mt-0.5 ${switchClass}`}
+              onChange={(checked) => void saveConfigPatch({ assessmentsEnabled: checked })}
+              className="mt-0.5"
             />
           </div>
         </div>

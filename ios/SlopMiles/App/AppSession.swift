@@ -18,8 +18,9 @@ final class AppSession {
 
     private(set) var hasLoadedReports = false
     private(set) var hasLoadedRuns = false
-    private(set) var hasLoadedRaces = false
     private(set) var hasLoadedRoadmaps = false
+    /// Plans, runs and races grouped into training weeks, newest first (cached on input changes).
+    private(set) var trainingWeeks: [TrainingWeek] = []
 
     /// A weekly review or plan amendment is being generated on the server.
     private(set) var generationJob: ActiveGenerationJob?
@@ -60,9 +61,14 @@ final class AppSession {
     static let themeColorKey = "themeColor"
     static let appearanceKey = "appearance"
 
-    /// Plans, runs and races grouped into training weeks, newest first (as on the web dashboard).
-    var trainingWeeks: [TrainingWeek] {
-        TrainingWeekBuilder.build(
+    func stop() {
+        generationWatcher?.cancel()
+        generationWatcher = nil
+        health.stop()
+    }
+
+    private func rebuildTrainingWeeks() {
+        trainingWeeks = TrainingWeekBuilder.build(
             reports: reports,
             runs: runs,
             races: races,
@@ -84,15 +90,20 @@ final class AppSession {
 
     // MARK: Loading
 
-    func refreshAll() async {
+    func refreshAll(includeRunsAndReports: Bool = true) async {
         async let meta: Void = checkCompatibility()
         async let settings: Void = loadSettings()
-        async let reports: Void = loadReports()
         async let races: Void = loadRaces()
         async let generation: Void = checkGeneration()
-        async let runs: Void = loadRunsQuietly()
         async let roadmaps: Void = loadRoadmaps()
-        _ = await (meta, settings, reports, races, generation, runs, roadmaps)
+        if includeRunsAndReports {
+            async let reports: Void = loadReports()
+            async let runs: Void = loadRunsQuietly()
+            _ = await (meta, settings, reports, races, generation, runs, roadmaps)
+        } else {
+            _ = await (meta, settings, races, generation, roadmaps)
+        }
+        rebuildTrainingWeeks()
     }
 
     private func loadRunsQuietly() async {
@@ -132,35 +143,35 @@ final class AppSession {
         UserDefaults.standard.set(settings.themeColor.rawValue, forKey: Self.themeColorKey)
         let mode = AppearancePreference(rawValue: settings.themeMode ?? "") ?? .system
         UserDefaults.standard.set(mode.rawValue, forKey: Self.appearanceKey)
+        rebuildTrainingWeeks()
     }
 
     // MARK: Appearance
 
     /// Switches light/dark mode here and on the server, as the web header's toggle does.
     func setAppearance(_ mode: AppearancePreference) async throws {
-        let previous = settings
-        if var updated = settings {
-            updated.themeMode = mode.rawValue
-            apply(updated)
-        } else {
-            UserDefaults.standard.set(mode.rawValue, forKey: Self.appearanceKey)
-        }
-        do {
-            apply(try await call { try await $0.updateAppearance(.init(themeMode: mode.rawValue)) })
-        } catch {
-            if let previous { apply(previous) }
-            throw error
-        }
+        if settings == nil { UserDefaults.standard.set(mode.rawValue, forKey: Self.appearanceKey) }
+        try await updateAppearance(
+            mutate: { $0.themeMode = mode.rawValue },
+            patch: .init(themeMode: mode.rawValue)
+        )
     }
 
     func setThemeColor(_ color: ThemeColorID) async throws {
+        try await updateAppearance(
+            mutate: { $0.themeColor = color },
+            patch: .init(themeColor: color)
+        )
+    }
+
+    private func updateAppearance(mutate: (inout AppSettings) -> Void, patch: APIClient.AppearancePatch) async throws {
         let previous = settings
         if var updated = settings {
-            updated.themeColor = color
+            mutate(&updated)
             apply(updated)
         }
         do {
-            apply(try await call { try await $0.updateAppearance(.init(themeColor: color)) })
+            apply(try await call { try await $0.updateAppearance(patch) })
         } catch {
             if let previous { apply(previous) }
             throw error
@@ -171,6 +182,7 @@ final class AppSession {
         do {
             reports = try await call { try await $0.reports() }
             loadError = nil
+            rebuildTrainingWeeks()
         } catch {
             loadError = error.localizedDescription
         }
@@ -180,8 +192,8 @@ final class AppSession {
     func loadRaces() async {
         if let races = try? await call({ try await $0.races() }) {
             self.races = races
+            rebuildTrainingWeeks()
         }
-        hasLoadedRaces = true
     }
 
     func loadRuns() async throws {
@@ -189,6 +201,7 @@ final class AppSession {
         runs = response.runs.sorted { $0.startDate > $1.startDate }
         lastRunSync = response.liveSync?.fetchedAt
         hasLoadedRuns = true
+        rebuildTrainingWeeks()
     }
 
     /// Uploads new Apple Health workouts (when this phone is the source) or pulls new activities
@@ -241,6 +254,7 @@ final class AppSession {
         } else {
             reports.insert(report, at: 0)
         }
+        rebuildTrainingWeeks()
     }
 
     func updateWorkout(_ workout: PlannedWorkout, in reportID: String, patch: APIClient.WorkoutPatch) async throws {
@@ -327,10 +341,12 @@ final class AppSession {
         races = try await call { client in
             if let id { try await client.updateRace(id: id, draft) } else { try await client.createRace(draft) }
         }
+        rebuildTrainingWeeks()
     }
 
     func deleteRace(_ race: RaceEvent) async throws {
         races = try await call { try await $0.deleteRace(id: race.id) }
+        rebuildTrainingWeeks()
     }
 
     // MARK: Run notes
@@ -338,5 +354,6 @@ final class AppSession {
     func updateNotes(_ notes: [RunNote], forRun runID: String) {
         guard let index = runs.firstIndex(where: { $0.id == runID }) else { return }
         runs[index].notes = notes
+        rebuildTrainingWeeks()
     }
 }

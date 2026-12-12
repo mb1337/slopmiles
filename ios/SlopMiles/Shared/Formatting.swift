@@ -26,17 +26,6 @@ nonisolated enum DateFormatting {
         return try? Date(value, strategy: .iso8601)
     }
 
-    /// Strava's `startDateLocal` is wall-clock time with a misleading `Z`; read it as local time.
-    static func parseLocalWallClock(_ value: String) -> Date? {
-        let trimmed = value.replacingOccurrences(of: "Z", with: "")
-        let parts = trimmed.split(whereSeparator: { "-T:.".contains($0) }).compactMap { Int($0) }
-        guard parts.count >= 5 else { return nil }
-        return calendar.date(from: DateComponents(
-            year: parts[0], month: parts[1], day: parts[2],
-            hour: parts[3], minute: parts[4], second: parts.count > 5 ? parts[5] : 0
-        ))
-    }
-
     static func daysBetween(_ from: String, _ to: String) -> Int? {
         guard let a = parseDay(from), let b = parseDay(to) else { return nil }
         return calendar.dateComponents([.day], from: a, to: b).day
@@ -69,18 +58,6 @@ nonisolated enum DateFormatting {
     /// "Dec 14 – Dec 20" (the web's week selector label).
     static func weekRange(_ start: String, _ end: String) -> String {
         "\(monthDay(start)) – \(monthDay(end))"
-    }
-
-    /// "Saturday, April 18, 2027"
-    static func longDay(_ day: String) -> String {
-        guard let date = parseDay(day) else { return day }
-        return date.formatted(date: .complete, time: .omitted)
-    }
-
-    /// "Dec 8 – 14" or "Dec 29 – Jan 4"
-    static func range(_ start: String, _ end: String) -> String {
-        guard let a = parseDay(start), let b = parseDay(end) else { return "\(start) – \(end)" }
-        return (a..<max(a, b).addingTimeInterval(1)).formatted(.interval.month(.abbreviated).day())
     }
 
     /// "07:00" -> "7:00 AM" in the user's locale.
@@ -128,12 +105,6 @@ nonisolated struct UnitFormatter: Sendable, Hashable {
 
     func distance(km: Double) -> String { distance(meters: km * 1000) }
 
-    /// Seconds per unit for a speed in m/s, or nil when not moving.
-    func paceSeconds(speedMps: Double) -> Double? {
-        guard speedMps > 0.1 else { return nil }
-        return metersPerUnit / speedMps
-    }
-
     /// "8:32 /mi" (`formatPace`: whole minutes, rounded seconds).
     func pace(speedMps: Double) -> String {
         guard speedMps > 0 else { return "—" }
@@ -142,11 +113,6 @@ nonisolated struct UnitFormatter: Sendable, Hashable {
         var seconds = Int((perUnit.truncatingRemainder(dividingBy: 60)).rounded())
         if seconds == 60 { minutes += 1; seconds = 0 }
         return String(format: "%d:%02d /%@", minutes, seconds, unitLabel)
-    }
-
-    static func minutesSeconds(_ seconds: Double) -> String {
-        let total = Int(seconds.rounded())
-        return String(format: "%d:%02d", total / 60, total % 60)
     }
 
     /// "1:02:03" or "45:10"

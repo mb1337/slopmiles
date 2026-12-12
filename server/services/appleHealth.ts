@@ -19,7 +19,7 @@ import type {
   WeeklyReportRecord,
 } from '../../shared/types.js';
 import { addDaysIso, getDayOfWeekName } from '../../shared/trainingWeeks.js';
-import { getRunLocalTimestamp } from '../../shared/workoutUtils.js';
+import { getLocalDateIso } from '../../shared/workoutUtils.js';
 import {
   deleteHealthWorkouts,
   getAppleHealthMeta,
@@ -322,13 +322,12 @@ export function parseAppleHealthSyncRequest(body: unknown): ParsedAppleHealthSyn
           appVersion: str(b.device.appVersion, 40),
         })
       : undefined;
+  const characteristics = cleanCharacteristics(b.characteristics);
   return {
     enable: b.enable === true,
     final: b.final !== false,
     ...(device && Object.keys(device).length ? { device } : {}),
-    ...(cleanCharacteristics(b.characteristics)
-      ? { characteristics: cleanCharacteristics(b.characteristics) }
-      : {}),
+    ...(characteristics ? { characteristics } : {}),
     workouts,
     deletedWorkoutIds,
     dailyMetrics,
@@ -341,7 +340,7 @@ export function parseAppleHealthSyncRequest(body: unknown): ParsedAppleHealthSyn
 // ---------------------------------------------------------------------------
 
 function todayIsoFor(timezone: string): string {
-  return getRunLocalTimestamp(new Date().toISOString(), timezone).date;
+  return getLocalDateIso(new Date(), timezone);
 }
 
 export function getHeartRateProfile(todayIso?: string): HeartRateProfile {
@@ -485,7 +484,6 @@ const SERIES_BUCKET_SECONDS = 10;
 export function buildHealthCoachContextFromData(options: {
   todayIso: string;
   timezone?: string;
-  units?: 'mi' | 'km';
   workouts: HealthWorkoutUpload[];
   daily: HealthDailyMetrics[];
   characteristics?: HealthCharacteristics;

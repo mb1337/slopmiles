@@ -59,18 +59,3 @@ nonisolated struct VdotRecord: Codable, Sendable, Hashable {
     var setBy: String
     var updatedAt: String
 }
-
-nonisolated struct VdotHistoryEntry: Codable, Sendable, Hashable, Identifiable {
-    var id: String
-    var recordedAt: String
-    var setBy: String
-    var value: Double?
-    var source: String?
-    var detail: String?
-    var effortDate: String?
-}
-
-nonisolated struct VdotResponse: Codable, Sendable {
-    var currentVdot: VdotRecord?
-    var history: [VdotHistoryEntry]
-}

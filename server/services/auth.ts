@@ -90,10 +90,6 @@ export function getSessionCredential(
   return cookieToken ? { token: cookieToken, source: 'cookie' } : null;
 }
 
-export function getSessionTokenFromRequest(req: express.Request): string | null {
-  return getSessionCredential(req)?.token ?? null;
-}
-
 export function getAuthenticatedSession(
   req: express.Request,
   res?: express.Response
@@ -183,33 +179,39 @@ export function clearSessionCookie(req: express.Request, res: express.Response):
   res.setHeader('Set-Cookie', parts.join('; '));
 }
 
-export function describeUserAgent(ua?: string): string {
-  if (!ua || !ua.trim()) return 'Web Browser';
-  const browser = /Edg\//.test(ua)
-    ? 'Edge'
-    : /Firefox\//.test(ua)
-      ? 'Firefox'
-      : /Chrome\/|CriOS\//.test(ua)
-        ? 'Chrome'
-        : /Safari\//.test(ua)
-          ? 'Safari'
-          : 'Browser';
-
-  const device = /iPhone/.test(ua)
+export function parseUserAgent(ua?: string | null): { browser: string; os: string } {
+  const raw = ua || '';
+  const os = /iPhone/i.test(raw)
     ? 'iPhone'
-    : /iPad/.test(ua)
+    : /iPad/i.test(raw)
       ? 'iPad'
-      : /Android/.test(ua)
+      : /Android/i.test(raw)
         ? 'Android'
-        : /Macintosh|Mac OS X/.test(ua)
+        : /Macintosh|Mac OS X/i.test(raw)
           ? 'macOS'
-          : /Windows/.test(ua)
+          : /Windows/i.test(raw)
             ? 'Windows'
-            : /Linux/.test(ua)
+            : /Linux/i.test(raw)
               ? 'Linux'
               : '';
 
-  return device ? `${browser} on ${device}` : browser;
+  const browser = /Edg\//i.test(raw)
+    ? 'Edge'
+    : /Firefox\//i.test(raw)
+      ? 'Firefox'
+      : /Chrome\/|CriOS/i.test(raw)
+        ? 'Chrome'
+        : /Safari\//i.test(raw) || os === 'iPhone' || os === 'iPad'
+          ? 'Safari'
+          : 'Browser';
+
+  return { browser, os };
+}
+
+export function describeUserAgent(ua?: string): string {
+  if (!ua || !ua.trim()) return 'Web Browser';
+  const { browser, os } = parseUserAgent(ua);
+  return os ? `${browser} on ${os}` : browser;
 }
 
 export function safeSecretEqual(a: string, b: string): boolean {

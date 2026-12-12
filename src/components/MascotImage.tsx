@@ -1,7 +1,7 @@
 interface MascotImageProps {
   src: string;
   avifSrc?: string;
-  alt: string;
+  alt?: string;
   className?: string;
   loading?: 'eager' | 'lazy';
   ariaHidden?: boolean;
@@ -10,10 +10,10 @@ interface MascotImageProps {
 export function MascotImage({
   src,
   avifSrc,
-  alt,
+  alt = '',
   className = 'h-full w-full scale-105 object-cover',
   loading = 'eager',
-  ariaHidden,
+  ariaHidden = true,
 }: MascotImageProps) {
   const resolvedAvif = avifSrc ?? (src.endsWith('.png') ? src.replace(/\.png$/, '.avif') : undefined);
   return (

@@ -60,7 +60,7 @@ export interface HeartRateProfile {
 
 const ZONE_LABELS = ['Recovery', 'Aerobic', 'Tempo', 'Threshold', 'VO2max'];
 
-export function ageOn(dateOfBirth: string | undefined, todayIso: string): number | undefined {
+function ageOn(dateOfBirth: string | undefined, todayIso: string): number | undefined {
   if (!dateOfBirth || !/^\d{4}-\d{2}-\d{2}/.test(dateOfBirth)) return undefined;
   const [by, bm, bd] = dateOfBirth.slice(0, 10).split('-').map(Number);
   const [ty, tm, td] = todayIso.split('-').map(Number);
@@ -77,7 +77,7 @@ function median(values: number[]): number | undefined {
 }
 
 /** Highest 15-second average heart rate in a series (filters single-sample optical spikes). */
-export function sustainedMaxHeartRate(series: HealthSeries | undefined): number | undefined {
+function sustainedMaxHeartRate(series: HealthSeries | undefined): number | undefined {
   if (!series || series.length === 0) return undefined;
   let best: number | undefined;
   let start = 0;
@@ -166,7 +166,7 @@ export function estimateHeartRateProfile(options: {
   };
 }
 
-export function heartRateZone(bpm: number, profile: HeartRateProfile): number {
+function heartRateZone(bpm: number, profile: HeartRateProfile): number {
   const fraction = (bpm - profile.restingHr) / Math.max(1, profile.maxHr - profile.restingHr);
   let zone = 1;
   for (const bound of HR_ZONE_RESERVE_BOUNDS) {
@@ -190,7 +190,7 @@ function sortedSeries(series: HealthSeries | undefined): HealthSeries {
 }
 
 /** Linear interpolation of a time series at time `t` (clamped to its ends). */
-export function interpolateAt(series: HealthSeries, t: number): number | undefined {
+function interpolateAt(series: HealthSeries, t: number): number | undefined {
   if (series.length === 0) return undefined;
   if (t <= series[0][0]) return series[0][1];
   const last = series[series.length - 1];
@@ -208,7 +208,7 @@ export function interpolateAt(series: HealthSeries, t: number): number | undefin
 }
 
 /** Time-weighted mean of a series over [from, to]. */
-export function meanOver(series: HealthSeries, from: number, to: number): number | undefined {
+function meanOver(series: HealthSeries, from: number, to: number): number | undefined {
   if (series.length === 0 || to <= from) return undefined;
   let weighted = 0;
   let total = 0;
@@ -271,7 +271,7 @@ function timeAtValue(series: HealthSeries, value: number): number | undefined {
 }
 
 /** Paused intervals in seconds since workout start (pause→resume and auto-pause). */
-export function pausedIntervals(w: HealthWorkoutUpload): Array<[number, number]> {
+function pausedIntervals(w: HealthWorkoutUpload): Array<[number, number]> {
   const startMs = Date.parse(w.startDate);
   const endSec = (Date.parse(w.endDate) - startMs) / 1000;
   if (!Number.isFinite(startMs) || !Array.isArray(w.events)) return [];
@@ -309,7 +309,7 @@ function pausedSecondsBetween(intervals: Array<[number, number]>, from: number, 
 }
 
 /** Elevation gain from an altitude series with a 2 m hysteresis to ignore GPS/barometer noise. */
-export function elevationGainFromAltitude(series: HealthSeries | undefined): number | undefined {
+function elevationGainFromAltitude(series: HealthSeries | undefined): number | undefined {
   const alt = sortedSeries(series);
   if (alt.length < 2) return undefined;
   let gain = 0;

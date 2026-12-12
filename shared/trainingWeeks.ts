@@ -6,7 +6,12 @@ import type {
   StravaRun,
   WeeklyReportRecord,
 } from './types.js';
-import { getRunLocalDateIso, isRunWorkoutType, withRestDayCompletion } from './workoutUtils.js';
+import {
+  computeRunStats,
+  getRunLocalDateIso,
+  isRunWorkoutType,
+  withRestDayCompletion,
+} from './workoutUtils.js';
 
 const DAY_NAMES = [
   'Sunday',
@@ -369,19 +374,13 @@ export function buildTrainingWeeks(options: BuildTrainingWeeksOptions): Training
       ? 'week_review'
       : null;
 
-    const totalDistanceKm =
-      Math.round(weekRuns.reduce((acc, r) => acc + r.distanceMeters / 1000, 0) * 100) / 100;
-    const totalMovingSeconds = weekRuns.reduce((acc, r) => acc + r.movingTimeSeconds, 0);
-    const totalElevationMeters = Math.round(
-      weekRuns.reduce((acc, r) => acc + r.totalElevationGainMeters, 0)
-    );
-    const hrRuns = weekRuns.filter((r) => typeof r.averageHeartrate === 'number');
-    const avgHeartrate = hrRuns.length
-      ? Math.round(
-          (hrRuns.reduce((acc, r) => acc + (r.averageHeartrate ?? 0), 0) / hrRuns.length) * 10
-        ) / 10
-      : null;
-    const avgSpeedMps = totalMovingSeconds > 0 ? (totalDistanceKm * 1000) / totalMovingSeconds : 0;
+    const {
+      totalDistanceKm,
+      totalMovingSeconds,
+      totalElevationMeters,
+      avgHeartrate,
+      avgSpeedMps,
+    } = computeRunStats(weekRuns);
 
     // Only use the report's full nextWeekTargetMinutes when the report's entire plan fits in this week;
     // for partial boundary weeks, sum only the run workout targets actually present in this week.

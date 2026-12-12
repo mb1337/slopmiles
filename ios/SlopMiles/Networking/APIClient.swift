@@ -137,7 +137,7 @@ nonisolated extension APIClient {
     }
 
     func logout() async throws {
-        let _: OKResponse = try await send(.post, "api/auth/logout")
+        _ = try await sendRaw(.post, "api/auth/logout")
     }
 
     // Settings
@@ -155,10 +155,6 @@ nonisolated extension APIClient {
     func updateAppearance(_ patch: AppearancePatch) async throws -> AppSettings {
         struct Response: Decodable, Sendable { let settings: AppSettings }
         return try await send(.put, "api/settings", body: patch, as: Response.self).settings
-    }
-
-    func vdot() async throws -> VdotResponse {
-        try await send(.get, "api/vdot")
     }
 
     func schedulerStatus() async throws -> SchedulerStatus {
@@ -232,10 +228,6 @@ nonisolated extension APIClient {
     /// Refreshes the server's synced runs (pulls from Strava when that is the source).
     func syncLiveRuns() async throws -> LiveRunsResponse {
         try await send(.get, "api/runs/live", query: [URLQueryItem(name: "force", value: "true")], timeout: 120)
-    }
-
-    func runNotes(runID: String) async throws -> [RunNote] {
-        try await send(.get, "api/run-notes", query: [URLQueryItem(name: "runId", value: runID)], as: RunNotesResponse.self).notes
     }
 
     private struct NoteBody: Encodable, Sendable { let content: String }

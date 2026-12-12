@@ -284,8 +284,6 @@ nonisolated extension PlannedWorkout {
         return defaults?[key] ?? Self.defaultTimes[key]
     }
 
-    var isStrengthDone: Bool { workoutType == .strength ? completed == true : strengthCompleted == true }
-
     /// `isWorkoutTitleCrossedOff`
     var isCrossedOff: Bool {
         if workoutType == .rest { return completed == true }

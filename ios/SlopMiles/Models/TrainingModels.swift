@@ -70,12 +70,6 @@ nonisolated struct PlannedWorkout: Codable, Sendable, Hashable, Identifiable {
             #"(none|n\/?a|nil|null|[-–—]+|no\s+strength(\s+(add-?on|routine|training|session|work|today))?|none\s*([—–\-:(,].*|\b(today|scheduled|needed|required|planned)\b.*))\.?"#
         ).ignoresCase()
     }()
-
-    /// Rest days count as done once they're in the past (`withRestDayCompletion`).
-    func isDone(today: String) -> Bool {
-        if workoutType == .rest { return date < today }
-        return completed == true
-    }
 }
 
 nonisolated struct CoachFollowUpQuestion: Codable, Sendable, Hashable, Identifiable {
@@ -117,10 +111,6 @@ nonisolated struct WeeklyReport: Codable, Sendable, Hashable, Identifiable {
     var planVdot: VdotRecord?
 
     var hasReview: Bool { !analysis.reviewMarkdown.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-
-    var sortedPlan: [PlannedWorkout] {
-        analysis.plan.sorted { ($0.date, $0.scheduledTime ?? "") < ($1.date, $1.scheduledTime ?? "") }
-    }
 
     var unansweredQuestions: [CoachFollowUpQuestion] {
         (analysis.followUpQuestions ?? []).filter { !$0.isAnswered }

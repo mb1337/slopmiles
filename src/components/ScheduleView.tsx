@@ -7,7 +7,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import type {
-  AgyModelInfo,
+  AiModelInfo,
   AiProviderMode,
   AppSettings,
   ScheduleConfig,
@@ -31,8 +31,8 @@ interface ScheduleViewProps {
   onRunNow: () => void;
 }
 
-const SUPPORTS_NATIVE_SWITCH =
-  typeof HTMLInputElement !== 'undefined' && 'switch' in HTMLInputElement.prototype;
+import { useProviderModels } from '../lib/useProviderModels';
+import { ToggleSwitch } from './ToggleSwitch';
 
 export function ScheduleView({
   settings,
@@ -57,10 +57,7 @@ export function ScheduleView({
     ...settings.schedule,
     assessmentLookbackDays: settings.schedule.assessmentLookbackDays ?? 84,
   });
-  const [modelsByProvider, setModelsByProvider] = useState<
-    Partial<Record<AiProviderMode, AgyModelInfo[]>>
-  >({});
-  const [loadingModels, setLoadingModels] = useState(false);
+  const [refreshTick, setRefreshTick] = useState(0);
   const [modelSavedNotice, setModelSavedNotice] = useState(false);
   const [effortSavedNotice, setEffortSavedNotice] = useState(false);
   const [modelError, setModelError] = useState<string | null>(null);
@@ -125,22 +122,18 @@ export function ScheduleView({
 
   const reviewSlot = getProviderModelSlot(settings, 'review');
   const { provider, cliAvailable } = reviewSlot;
+  const {
+    models: availableModels,
+    live: modelsLive,
+    error: providerModelError,
+    loading: loadingModels,
+  } = useProviderModels(provider, { enabled: cliAvailable, refreshKey: refreshTick });
 
   useEffect(() => {
     setModelError(null);
-    if (!cliAvailable) return;
-    void api
-      .listProviderModels(provider)
-      .then((res) => {
-        if (res.models.length > 0) {
-          setModelsByProvider((prev) => ({ ...prev, [provider]: res.models }));
-        }
-      })
-      .catch(() => undefined);
   }, [provider, cliAvailable]);
 
   const activeReviewModel = reviewSlot.model;
-  const availableModels = modelsByProvider[provider] ?? reviewSlot.fallbackModels;
   const reviewEffort = reviewSlot.effort;
   const availableEfforts = getAvailableEffortLevels(reviewSlot, availableModels);
 
@@ -169,23 +162,16 @@ export function ScheduleView({
     }
   };
 
-  const handleRefreshModels = async () => {
-    setLoadingModels(true);
+  const handleRefreshModels = () => {
     setModelError(null);
-    try {
-      const res = await api.listProviderModels(provider);
-      if (res.models.length > 0) {
-        setModelsByProvider((prev) => ({ ...prev, [provider]: res.models }));
-      }
-      if (!res.live && res.error) {
-        setModelError(`Could not fetch live ${reviewSlot.cliName} models: ${res.error}`);
-      }
-    } catch (err) {
-      setModelError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setLoadingModels(false);
-    }
+    setRefreshTick((t) => t + 1);
   };
+
+  const displayedModelError =
+    modelError ??
+    (modelsLive === false && providerModelError
+      ? `Could not fetch live ${reviewSlot.cliName} models: ${providerModelError}`
+      : null);
 
   return (
     <div className="space-y-8">
@@ -218,20 +204,11 @@ export function ScheduleView({
                 <span className="text-xs font-bold text-slop-ink">
                   {form.enabled ? 'Enabled' : 'Paused'}
                 </span>
-                <input
+                <ToggleSwitch
                   id={enabledId}
                   name="scheduleEnabled"
-                  type="checkbox"
                   checked={form.enabled}
-                  onChange={(e) => updateSchedule({ enabled: e.target.checked })}
-                  {...(SUPPORTS_NATIVE_SWITCH
-                    ? ({ switch: '' } as Record<string, string>)
-                    : { role: 'switch' })}
-                  className={
-                    SUPPORTS_NATIVE_SWITCH
-                      ? 'cursor-pointer'
-                      : 'slop-switch-fallback'
-                  }
+                  onChange={(checked) => updateSchedule({ enabled: checked })}
                 />
               </label>
             </div>
@@ -290,12 +267,12 @@ export function ScheduleView({
                     </option>
                   ))}
                 </select>
-                {modelError && (
+                {displayedModelError && (
                   <p
                     role="alert"
                     className="mt-1 text-[0.6875rem] font-semibold text-rose-700 dark:text-rose-400"
                   >
-                    {modelError}
+                    {displayedModelError}
                   </p>
                 )}
               </div>

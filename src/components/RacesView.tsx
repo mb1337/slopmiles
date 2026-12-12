@@ -12,6 +12,7 @@ import {
 import type { RaceEvent } from '../../shared/types';
 import { api } from '../lib/api';
 import { formatShortDate, getTodayIsoInTimezone } from '../lib/format';
+import { ConfirmDialog } from './ConfirmDialog';
 
 interface RacesViewProps {
   races: RaceEvent[];
@@ -51,13 +52,9 @@ export function RacesView({ races, timezone, onRacesChange }: RacesViewProps) {
   const nameInputId = useId();
   const goalTimeInputId = useId();
   const notesInputId = useId();
-  const deleteDialogTitleId = useId();
-  const deleteDialogDescId = useId();
 
   const dateInputRef = useRef<HTMLInputElement | null>(null);
   const distanceInputRef = useRef<HTMLInputElement | null>(null);
-  const deleteDialogRef = useRef<HTMLDialogElement | null>(null);
-  const cancelDeleteBtnRef = useRef<HTMLButtonElement | null>(null);
 
   const todayIso = useMemo(() => getTodayIsoInTimezone(timezone), [timezone]);
   const [todayYear, todayMonth] = useMemo(() => {
@@ -85,40 +82,8 @@ export function RacesView({ races, timezone, onRacesChange }: RacesViewProps) {
   const [confirmedDuplicateKey, setConfirmedDuplicateKey] = useState<string | null>(null);
 
   useEffect(() => {
-    cancelDeleteBtnRef.current?.setAttribute('autofocus', '');
-  }, []);
-
-  useEffect(() => {
-    const dialog = deleteDialogRef.current;
-    if (!dialog || 'closedBy' in HTMLDialogElement.prototype) return;
-
-    const isOutside = (e: PointerEvent) => {
-      const rect = dialog.getBoundingClientRect();
-      return (
-        e.clientX < rect.left ||
-        e.clientX > rect.right ||
-        e.clientY < rect.top ||
-        e.clientY > rect.bottom
-      );
-    };
-
-    let pressedOutside = false;
-    const handlePointerDown = (e: PointerEvent) => {
-      if (!dialog.open) return;
-      pressedOutside = isOutside(e);
-    };
-    const handlePointerUp = (e: PointerEvent) => {
-      if (dialog.open && pressedOutside && isOutside(e)) {
-        dialog.close();
-      }
-      pressedOutside = false;
-    };
-
-    dialog.addEventListener('pointerdown', handlePointerDown);
-    dialog.addEventListener('pointerup', handlePointerUp);
     return () => {
-      dialog.removeEventListener('pointerdown', handlePointerDown);
-      dialog.removeEventListener('pointerup', handlePointerUp);
+      if (savedNoticeTimerRef.current) clearTimeout(savedNoticeTimerRef.current);
     };
   }, []);
 
@@ -264,21 +229,13 @@ export function RacesView({ races, timezone, onRacesChange }: RacesViewProps) {
 
   const requestDeletePastRace = (race: RaceEvent) => {
     setPendingDeleteRace(race);
-    const dialog = deleteDialogRef.current;
-    if (dialog && !dialog.open) {
-      dialog.returnValue = '';
-      dialog.showModal();
-    }
   };
 
-  const handleDeleteDialogClose = () => {
-    const dialog = deleteDialogRef.current;
-    if (!dialog) return;
-    const choice = dialog.returnValue;
-    dialog.returnValue = '';
-    if (choice === 'delete' && pendingDeleteRace) {
-      void handleDelete(pendingDeleteRace.id);
-    }
+  const confirmDeletePastRace = () => {
+    if (!pendingDeleteRace) return;
+    const raceId = pendingDeleteRace.id;
+    setPendingDeleteRace(null);
+    void handleDelete(raceId);
   };
 
   return (
@@ -723,53 +680,43 @@ export function RacesView({ races, timezone, onRacesChange }: RacesViewProps) {
         </section>
       )}
 
-      <dialog
-        ref={deleteDialogRef}
-        aria-labelledby={deleteDialogTitleId}
-        aria-describedby={deleteDialogDescId}
-        onClose={handleDeleteDialogClose}
-        className="slop-confirm-dialog"
-        {...({ closedby: 'any' } as Record<string, unknown>)}
-      >
-        <form method="dialog" className="p-5 sm:p-6">
-          <h1 id={deleteDialogTitleId} className="font-display text-lg font-bold text-slop-ink">
-            Delete past race?
-          </h1>
-          <p
-            id={deleteDialogDescId}
-            className="mt-2 break-words text-sm leading-relaxed text-stone-600 dark:text-stone-300"
-          >
-            {pendingDeleteRace && (
-              <>
-                Remove{' '}
-                <strong className="font-semibold text-slop-ink">{pendingDeleteRace.name}</strong> (
-                {pendingDeleteRace.name !== pendingDeleteRace.distance
-                  ? `${pendingDeleteRace.distance}, `
-                  : ''}
-                {formatShortDate(pendingDeleteRace.date)}, {pendingDeleteRace.date.slice(0, 4)})
-                from your race history? This can&apos;t be undone.
-              </>
-            )}
-          </p>
-          <div className="mt-5 flex items-center justify-end gap-2">
+      <ConfirmDialog
+        open={Boolean(pendingDeleteRace)}
+        onClose={() => setPendingDeleteRace(null)}
+        title="Delete past race?"
+        actions={
+          <>
             <button
-              ref={cancelDeleteBtnRef}
-              type="submit"
-              value="cancel"
+              type="button"
+              onClick={() => setPendingDeleteRace(null)}
               className="slop-btn rounded-xl border border-black/[0.09] bg-slop-ground px-4 py-2 text-xs font-bold text-stone-700 hover:bg-slop-panel dark:border-white/[0.12] dark:text-stone-300"
             >
               Cancel
             </button>
             <button
-              type="submit"
-              value="delete"
+              type="button"
+              onClick={confirmDeletePastRace}
               className="slop-btn rounded-xl bg-rose-600 px-4 py-2 text-xs font-bold text-white hover:bg-rose-700"
             >
               Delete Race
             </button>
-          </div>
-        </form>
-      </dialog>
+          </>
+        }
+      >
+        <p className="break-words text-sm leading-relaxed text-stone-600 dark:text-stone-300">
+          {pendingDeleteRace && (
+            <>
+              Remove{' '}
+              <strong className="font-semibold text-slop-ink">{pendingDeleteRace.name}</strong> (
+              {pendingDeleteRace.name !== pendingDeleteRace.distance
+                ? `${pendingDeleteRace.distance}, `
+                : ''}
+              {formatShortDate(pendingDeleteRace.date)}, {pendingDeleteRace.date.slice(0, 4)}) from
+              your race history? This can&apos;t be undone.
+            </>
+          )}
+        </p>
+      </ConfirmDialog>
     </div>
   );
 }

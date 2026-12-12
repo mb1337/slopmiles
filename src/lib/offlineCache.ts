@@ -14,10 +14,7 @@ import {
   mergeRunsById,
 } from '../../shared/trainingWeeks.js';
 
-import { canManuallyCompleteWorkout } from '../../shared/workoutUtils.js';
-
 export const OFFLINE_SNAPSHOT_STORAGE_KEY = 'slopmiles_offline_current_week_v1';
-export const OFFLINE_QUEUE_STORAGE_KEY = 'slopmiles_offline_workout_queue_v1';
 
 export interface StorageLike {
   getItem(key: string): string | null;
@@ -37,14 +34,6 @@ export interface OfflineCurrentWeekSnapshot {
   runs: StravaRun[];
   races: RaceEvent[];
   liveSync: LiveRunsSyncState | null;
-}
-
-export interface PendingWorkoutPatch {
-  reportId: string;
-  workoutId: string;
-  completed?: boolean;
-  strengthCompleted?: boolean;
-  queuedAt: string;
 }
 
 function getRunIsoDate(run: StravaRun): string {
@@ -195,103 +184,6 @@ export function parseOfflineSnapshot(raw: string | null): OfflineCurrentWeekSnap
   }
 }
 
-export function parsePendingWorkoutQueue(raw: string | null): PendingWorkoutPatch[] {
-  if (!raw) return [];
-  try {
-    const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [];
-    const valid: PendingWorkoutPatch[] = [];
-    for (const item of parsed) {
-      if (
-        !item ||
-        typeof item !== 'object' ||
-        typeof item.reportId !== 'string' ||
-        typeof item.workoutId !== 'string' ||
-        typeof item.queuedAt !== 'string'
-      ) {
-        continue;
-      }
-      const patch: PendingWorkoutPatch = {
-        reportId: item.reportId,
-        workoutId: item.workoutId,
-        queuedAt: item.queuedAt,
-      };
-      if (typeof item.completed === 'boolean') patch.completed = item.completed;
-      if (typeof item.strengthCompleted === 'boolean') {
-        patch.strengthCompleted = item.strengthCompleted;
-      }
-      if (patch.completed !== undefined || patch.strengthCompleted !== undefined) {
-        valid.push(patch);
-      }
-    }
-    return valid;
-  } catch {
-    return [];
-  }
-}
-
-export function coalesceWorkoutPatch(
-  queue: PendingWorkoutPatch[],
-  next: PendingWorkoutPatch
-): PendingWorkoutPatch[] {
-  const existingIdx = queue.findIndex(
-    (item) => item.reportId === next.reportId && item.workoutId === next.workoutId
-  );
-  if (existingIdx < 0) {
-    return [...queue, next];
-  }
-  const merged: PendingWorkoutPatch = {
-    ...queue[existingIdx],
-    ...(next.completed !== undefined ? { completed: next.completed } : {}),
-    ...(next.strengthCompleted !== undefined
-      ? { strengthCompleted: next.strengthCompleted }
-      : {}),
-    queuedAt: next.queuedAt,
-  };
-  return queue.map((item, idx) => (idx === existingIdx ? merged : item));
-}
-
-export function applyWorkoutPatchToReports(
-  reports: WeeklyReportRecord[],
-  patch: Pick<PendingWorkoutPatch, 'reportId' | 'workoutId' | 'completed' | 'strengthCompleted'>
-): WeeklyReportRecord[] {
-  return reports.map((report) => {
-    if (report.id !== patch.reportId) return report;
-    let changed = false;
-    const plan = report.analysis.plan.map((workout) => {
-      if (workout.id !== patch.workoutId) return workout;
-      changed = true;
-      return {
-        ...workout,
-        ...(patch.completed !== undefined && canManuallyCompleteWorkout(workout)
-          ? { completed: patch.completed }
-          : {}),
-        ...(patch.strengthCompleted !== undefined
-          ? { strengthCompleted: patch.strengthCompleted }
-          : {}),
-      };
-    });
-    if (!changed) return report;
-    return {
-      ...report,
-      analysis: {
-        ...report.analysis,
-        plan,
-      },
-    };
-  });
-}
-
-export function applyWorkoutPatchesToReports(
-  reports: WeeklyReportRecord[],
-  queue: PendingWorkoutPatch[]
-): WeeklyReportRecord[] {
-  return queue.reduce(
-    (acc, patch) => applyWorkoutPatchToReports(acc, patch),
-    reports
-  );
-}
-
 function getBrowserLocalStorage(): StorageLike | null {
   try {
     return typeof window !== 'undefined' ? window.localStorage : null;
@@ -325,7 +217,7 @@ export function createOfflineCacheStore(
       }
     },
 
-    clearSnapshot(): void {
+    clearAll(): void {
       const storage = getStorage();
       if (!storage) return;
       try {
@@ -333,52 +225,6 @@ export function createOfflineCacheStore(
       } catch {
         // ignore storage errors
       }
-    },
-
-    loadQueue(): PendingWorkoutPatch[] {
-      const storage = getStorage();
-      if (!storage) return [];
-      try {
-        return parsePendingWorkoutQueue(storage.getItem(OFFLINE_QUEUE_STORAGE_KEY));
-      } catch {
-        return [];
-      }
-    },
-
-    saveQueue(queue: PendingWorkoutPatch[]): boolean {
-      const storage = getStorage();
-      if (!storage) return false;
-      try {
-        if (queue.length === 0) {
-          storage.removeItem(OFFLINE_QUEUE_STORAGE_KEY);
-        } else {
-          storage.setItem(OFFLINE_QUEUE_STORAGE_KEY, JSON.stringify(queue));
-        }
-        return true;
-      } catch {
-        return false;
-      }
-    },
-
-    enqueuePatch(patch: PendingWorkoutPatch): PendingWorkoutPatch[] {
-      const nextQueue = coalesceWorkoutPatch(this.loadQueue(), patch);
-      this.saveQueue(nextQueue);
-      return nextQueue;
-    },
-
-    clearQueue(): void {
-      const storage = getStorage();
-      if (!storage) return;
-      try {
-        storage.removeItem(OFFLINE_QUEUE_STORAGE_KEY);
-      } catch {
-        // ignore storage errors
-      }
-    },
-
-    clearAll(): void {
-      this.clearSnapshot();
-      this.clearQueue();
     },
   };
 }
@@ -388,9 +234,4 @@ const defaultStore = createOfflineCacheStore();
 export const loadOfflineSnapshot = () => defaultStore.loadSnapshot();
 export const saveOfflineSnapshot = (snapshot: OfflineCurrentWeekSnapshot) =>
   defaultStore.saveSnapshot(snapshot);
-export const loadPendingWorkoutQueue = () => defaultStore.loadQueue();
-export const savePendingWorkoutQueue = (queue: PendingWorkoutPatch[]) =>
-  defaultStore.saveQueue(queue);
-export const enqueuePendingWorkoutPatch = (patch: PendingWorkoutPatch) =>
-  defaultStore.enqueuePatch(patch);
 export const clearAllOfflineState = () => defaultStore.clearAll();

@@ -1,6 +1,7 @@
 import 'dotenv/config';
 import fs from 'node:fs';
 import os from 'node:os';
+import { parseArgs as parseNodeArgs } from 'node:util';
 import {
   closeDb,
   createAuthLoginCode,
@@ -9,21 +10,25 @@ import {
 } from './db.js';
 
 function parseArgs(argv: string[]) {
-  const getOpt = (flag: string): string | undefined => {
-    const idx = argv.indexOf(flag);
-    if (idx >= 0 && idx + 1 < argv.length) return argv[idx + 1];
-    const prefix = `${flag}=`;
-    const eqArg = argv.find((a) => a.startsWith(prefix));
-    return eqArg ? eqArg.slice(prefix.length) : undefined;
-  };
-
+  const { values } = parseNodeArgs({
+    args: argv,
+    strict: false,
+    options: {
+      help: { type: 'boolean', short: 'h', default: false },
+      'list-sessions': { type: 'boolean', default: false },
+      'revoke-all': { type: 'boolean', default: false },
+      url: { type: 'string' },
+      ttl: { type: 'string' },
+      label: { type: 'string' },
+    },
+  });
   return {
-    help: argv.includes('--help') || argv.includes('-h'),
-    listSessions: argv.includes('--list-sessions'),
-    revokeAll: argv.includes('--revoke-all'),
-    url: getOpt('--url'),
-    ttl: getOpt('--ttl'),
-    label: getOpt('--label'),
+    help: Boolean(values.help),
+    listSessions: Boolean(values['list-sessions']),
+    revokeAll: Boolean(values['revoke-all']),
+    url: typeof values.url === 'string' ? values.url : undefined,
+    ttl: typeof values.ttl === 'string' ? values.ttl : undefined,
+    label: typeof values.label === 'string' ? values.label : undefined,
   };
 }
 

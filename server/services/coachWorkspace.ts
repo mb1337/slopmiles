@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import type {
   AssessmentRecord,
   AssessmentTriggerType,
@@ -66,8 +67,6 @@ import {
   vdotDraftsEqual,
   type VdotDraft,
 } from '../../shared/vdot.js';
-import { buildVdotToolSource } from './vdotTool.js';
-import { buildHealthToolSource } from './healthTool.js';
 import type { HealthCoachContext } from './appleHealth.js';
 import {
   formatTimestampLocalDate,
@@ -151,11 +150,30 @@ const workoutScheduleGuidance = `Valid \`workoutType\`: \`${VALID_WORKOUT_TYPES.
 
 type HealthWorkspaceMode = 'chat' | 'weekly_review' | 'assessment';
 
+const WORKSPACE_TOOLS_SRC_DIR = path.resolve(
+  path.dirname(fileURLToPath(import.meta.url)),
+  '../workspaceTools'
+);
+
+const COMMON_TOOL_FILES = [
+  '_lib.mjs',
+  'runs.mjs',
+  'reports.mjs',
+  'assessments.mjs',
+  'roadmaps.mjs',
+  'validate.mjs',
+  'vdot.mjs',
+] as const;
+
+function copyWorkspaceTool(toolsDir: string, fileName: string): void {
+  fs.copyFileSync(path.join(WORKSPACE_TOOLS_SRC_DIR, fileName), path.join(toolsDir, fileName));
+}
+
 /** Writes `context/health/` and `tools/health.mjs` when Apple Health data is available. */
 function writeHealthWorkspaceFiles(
   workspaceDir: string,
   health: HealthCoachContext | null | undefined,
-  options: { todayIso: string; weekStartDow: number }
+  _options: { todayIso: string; weekStartDow: number }
 ): void {
   if (!health) return;
   const healthDir = path.join(workspaceDir, 'context', 'health');
@@ -178,11 +196,7 @@ function writeHealthWorkspaceFiles(
   }
   const toolsDir = path.join(workspaceDir, 'tools');
   fs.mkdirSync(toolsDir, { recursive: true });
-  fs.writeFileSync(
-    path.join(toolsDir, 'health.mjs'),
-    buildHealthToolSource({ todayIso: options.todayIso, weekStartDow: options.weekStartDow }),
-    'utf8'
-  );
+  copyWorkspaceTool(toolsDir, 'health.mjs');
 }
 
 const healthToolList = (units: UnitPreference) => `- \`node tools/health.mjs readiness [--days 7]\` — sleep, HRV, resting HR, respiratory rate and wrist temperature against the athlete's 28-day baselines, with recovery flags and today's training load
@@ -865,915 +879,40 @@ function writeCommonTools(
   const toolsDir = path.join(workspaceDir, 'tools');
   fs.mkdirSync(toolsDir, { recursive: true });
 
-  const runsTool = `#!/usr/bin/env node
-import fs from 'node:fs';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
-
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const profile = JSON.parse(fs.readFileSync(path.join(root, 'profile.json'), 'utf8'));
-const runs = JSON.parse(fs.readFileSync(path.join(root, 'context', 'runs.json'), 'utf8'));
-const units = profile.units === 'km' ? 'km' : 'mi';
-const TODAY_ISO = ${JSON.stringify(todayIso)};
-const WEEK_START_DOW = ${weekStartDow};
-
-const args = process.argv.slice(2);
-const hasFlag = (f) => args.includes(f);
-const getOpt = (f) => {
-  const idx = args.indexOf(f);
-  return idx >= 0 && idx + 1 < args.length ? args[idx + 1] : null;
-};
-
-function addDaysIso(dateIso, delta) {
-  const d = new Date(dateIso + 'T12:00:00Z');
-  d.setUTCDate(d.getUTCDate() + delta);
-  return d.toISOString().slice(0, 10);
-}
-
-function getWeekStartIso(dateIso) {
-  const d = new Date(dateIso + 'T12:00:00Z');
-  const offset = (d.getUTCDay() - WEEK_START_DOW + 7) % 7;
-  d.setUTCDate(d.getUTCDate() - offset);
-  return d.toISOString().slice(0, 10);
-}
-
-function getRunDate(r) {
-  return r.date || (r.startDateLocal || r.startDate || '').slice(0, 10);
-}
-
-function fmtPace(mps) {
-  if (!mps || mps <= 0) return 'N/A';
-  const sec = units === 'mi' ? 1609.344 / mps : 1000 / mps;
-  const m = Math.floor(sec / 60);
-  const s = Math.round(sec % 60);
-  return s === 60 ? \`\${m + 1}:00/\${units}\` : \`\${m}:\${String(s).padStart(2, '0')}/\${units}\`;
-}
-
-function fmtDist(meters) {
-  return units === 'mi'
-    ? \`\${(meters / 1609.344).toFixed(2)} mi\`
-    : \`\${(meters / 1000).toFixed(2)} km\`;
-}
-
-function fmtElev(meters) {
-  return units === 'mi'
-    ? \`+\${Math.round(meters * 3.28084)} ft\`
-    : \`+\${Math.round(meters)}m\`;
-}
-
-function fmtElevDiff(meters) {
-  const val = units === 'mi' ? Math.round(meters * 3.28084) : Math.round(meters);
-  const suffix = units === 'mi' ? 'ft' : 'm';
-  return \`\${val >= 0 ? '+' : ''}\${val}\${suffix}\`;
-}
-
-let filtered = runs;
-if (hasFlag('--window')) {
-  filtered = filtered.filter((r) => r.inReviewWindow);
-}
-if (hasFlag('--new')) {
-  filtered = filtered.filter((r) => r.addedSinceInitial || r.updatedSinceInitial);
-}
-const daysOpt = getOpt('--days');
-if (daysOpt) {
-  const days = Number(daysOpt);
-  if (Number.isFinite(days) && days > 0) {
-    const baseToday = TODAY_ISO || new Date().toISOString().slice(0, 10);
-    const cutoffDate = addDaysIso(baseToday, -(Math.max(1, Math.floor(days)) - 1));
-    filtered = filtered.filter((r) => {
-      const rd = getRunDate(r);
-      return rd && rd >= cutoffDate;
-    });
+  for (const fileName of COMMON_TOOL_FILES) {
+    copyWorkspaceTool(toolsDir, fileName);
   }
-}
-const searchOpt = getOpt('--search');
-if (searchOpt) {
-  const q = searchOpt.toLowerCase();
-  filtered = filtered.filter(
-    (r) =>
-      (r.name || '').toLowerCase().includes(q) ||
-      (r.description || '').toLowerCase().includes(q) ||
-      (r.sportType || '').toLowerCase().includes(q) ||
-      getRunDate(r).toLowerCase().includes(q) ||
-      (r.dayOfWeek || '').toLowerCase().includes(q) ||
-      (Array.isArray(r.notes) && r.notes.some((n) => (n.content || '').toLowerCase().includes(q)))
-  );
-}
-const idOpt = getOpt('--id');
-if (idOpt) {
-  filtered = filtered.filter((r) => r.id === idOpt);
-}
-
-if (hasFlag('--summary')) {
-  const totalMin = Math.round(filtered.reduce((a, r) => a + r.movingTimeSeconds, 0) / 60);
-  const totalMeters = filtered.reduce((a, r) => a + r.distanceMeters, 0);
-  const totalElev = filtered.reduce((a, r) => a + r.totalElevationGainMeters, 0);
-  const hrRuns = filtered.filter((r) => typeof r.averageHeartrate === 'number');
-  const avgHr = hrRuns.length
-    ? Math.round(hrRuns.reduce((a, r) => a + r.averageHeartrate, 0) / hrRuns.length)
-    : null;
-  console.log(
-    \`Runs: \${filtered.length} | Time: \${totalMin}m | Distance: \${fmtDist(totalMeters)} | Elev: \${fmtElev(totalElev)}\${avgHr ? \` | Avg HR: \${avgHr} bpm\` : ''}\`
-  );
-  const byWeek = new Map();
-  for (const r of filtered) {
-    const rd = getRunDate(r);
-    if (!/^\\d{4}-\\d{2}-\\d{2}$/.test(rd)) continue;
-    const key = getWeekStartIso(rd);
-    const cur = byWeek.get(key) || { count: 0, sec: 0, meters: 0 };
-    cur.count += 1;
-    cur.sec += r.movingTimeSeconds;
-    cur.meters += r.distanceMeters;
-    byWeek.set(key, cur);
-  }
-  for (const [wk, st] of Array.from(byWeek.entries()).sort((a, b) => b[0].localeCompare(a[0]))) {
-    console.log(\`- Week of \${wk}..\${addDaysIso(wk, 6)}: \${st.count} runs, \${Math.round(st.sec / 60)}m, \${fmtDist(st.meters)}\`);
-  }
-  process.exit(0);
-}
-
-const limit = Number(getOpt('--limit')) || (idOpt ? 1 : 20);
-const showSplits = hasFlag('--splits') || Boolean(idOpt);
-const slice = filtered.slice(0, limit);
-
-if (slice.length === 0) {
-  console.log('No matching runs found.');
-  process.exit(0);
-}
-
-for (const r of slice) {
-  const min = Math.round(r.movingTimeSeconds / 60);
-  const hr = r.averageHeartrate
-    ? \` | HR \${Math.round(r.averageHeartrate)}\${r.maxHeartrate ? \`/\${Math.round(r.maxHeartrate)}\` : ''}\`
-    : '';
-  const cadenceSpm = typeof r.cadenceSpm === 'number'
-    ? r.cadenceSpm
-    : r.averageCadence
-      ? Math.round(r.averageCadence * 2)
-      : null;
-  const cadence = cadenceSpm ? \` | Cadence \${cadenceSpm} spm\` : '';
-  const suffer = r.sufferScore ? \` | Suffer \${r.sufferScore}\` : '';
-  const flags = [
-    r.inReviewWindow ? 'window' : '',
-    r.addedSinceInitial ? 'NEW' : r.updatedSinceInitial ? 'UPDATED' : '',
-    r.correction ? 'CORRECTED' : '',
-  ]
-    .filter(Boolean)
-    .join(', ');
-  const dateStamp = [
-    getRunDate(r),
-    r.dayOfWeek ? r.dayOfWeek.slice(0, 3) : '',
-    r.startTimeLocal || '',
-  ]
-    .filter(Boolean)
-    .join(' ');
-  console.log(
-    \`[\${dateStamp}] (id=\${r.id}\${flags ? \`, \${flags}\` : ''}) "\${r.name}" (\${r.sportType}) \${min}m, \${fmtDist(r.distanceMeters)} @ \${fmtPace(r.averageSpeedMps)}, \${fmtElev(r.totalElevationGainMeters)}\${hr}\${cadence}\${suffer}\`
-  );
-  if (r.correction) {
-    const orig = r.correction.original;
-    const origMin = Math.round(orig.movingTimeSeconds / 60);
-    const origHr = orig.averageHeartrate
-      ? \` | HR \${Math.round(orig.averageHeartrate)}\${orig.maxHeartrate ? \`/\${Math.round(orig.maxHeartrate)}\` : ''}\`
-      : '';
-    console.log(\`  Correction: \${r.correction.reason}\`);
-    console.log(
-      \`  Original (synced): \${origMin}m, \${fmtDist(orig.distanceMeters)} @ \${fmtPace(orig.averageSpeedMps)}, \${fmtElev(orig.totalElevationGainMeters)}\${origHr}\`
-    );
-  }
-  if (idOpt) {
-    console.log(
-      \`  Exact: distanceMeters=\${Math.round(r.distanceMeters)}, movingTimeSeconds=\${Math.round(r.movingTimeSeconds)}, elapsedTimeSeconds=\${Math.round(r.elapsedTimeSeconds)}, totalElevationGainMeters=\${Math.round(r.totalElevationGainMeters)}\`
-    );
-    if (r.correction?.original) {
-      const orig = r.correction.original;
-      console.log(
-        \`  Exact Original: distanceMeters=\${Math.round(orig.distanceMeters)}, movingTimeSeconds=\${Math.round(orig.movingTimeSeconds)}, elapsedTimeSeconds=\${Math.round(orig.elapsedTimeSeconds)}, totalElevationGainMeters=\${Math.round(orig.totalElevationGainMeters)}\`
-      );
-    }
-  }
-  if (r.description) {
-    console.log(\`  Notes: \${r.description}\`);
-  }
-  if (Array.isArray(r.notes) && r.notes.length > 0) {
-    for (const n of r.notes) {
-      const dt = n.date || (n.updatedAt || n.createdAt || '').slice(0, 10);
-      console.log(\`  Run Note (id=\${n.id}\${dt ? \`, \${dt}\` : ''}): \${n.content}\`);
-    }
-  }
-  if (showSplits && Array.isArray(r.splits) && r.splits.length > 0) {
-    const parts = r.splits.map(
-      (s) => \`#\${s.splitNumber}:\${fmtPace(s.averageSpeedMps)}\${s.averageHeartrate ? \`@\${Math.round(s.averageHeartrate)}\` : ''}\${typeof s.elevationDiffMeters === 'number' ? \`(\${fmtElevDiff(s.elevationDiffMeters)})\` : ''}\`
-    );
-    const splitsLabel =
-      r.correction &&
-      (r.correction.overrides?.distanceMeters !== undefined ||
-        r.correction.overrides?.movingTimeSeconds !== undefined)
-        ? 'Splits (raw watch)'
-        : 'Splits';
-    console.log(\`  \${splitsLabel}: \${parts.join(', ')}\`);
-  }
-}
-`;
-
-  const reportsTool = `#!/usr/bin/env node
-import fs from 'node:fs';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
-
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const profile = JSON.parse(fs.readFileSync(path.join(root, 'profile.json'), 'utf8'));
-const reports = JSON.parse(fs.readFileSync(path.join(root, 'context', 'reports.json'), 'utf8'));
-const units = profile.units === 'km' ? 'km' : 'mi';
-const fmtDistKm = (km) => units === 'mi' ? \`\${(km / 1.609344).toFixed(1)} mi\` : \`\${km.toFixed(1)} km\`;
-
-const args = process.argv.slice(2);
-const hasFlag = (f) => args.includes(f);
-const getOpt = (f) => {
-  const idx = args.indexOf(f);
-  return idx >= 0 && idx + 1 < args.length ? args[idx + 1] : null;
-};
-
-let filtered = reports;
-const idOpt = getOpt('--id');
-if (idOpt) filtered = filtered.filter((r) => r.id === idOpt);
-
-const limit = Number(getOpt('--limit')) || 4;
-const full = hasFlag('--full') || Boolean(idOpt);
-const slice = filtered.slice(0, limit);
-
-if (slice.length === 0) {
-  console.log('No prior weekly reports found.');
-  process.exit(0);
-}
-
-for (const r of slice) {
-  const headlinePart = r.headline ? \` "\${r.headline}"\` : '';
-  console.log(
-    \`[\${r.weekStartDate}..\${r.weekEndDate}] (id=\${r.id})\${headlinePart} | \${r.runsCount} runs, \${r.totalMovingMinutes}m, \${fmtDistKm(r.totalDistanceKm)} | Plan [\${r.planStartDate}..\${r.planEndDate}] target \${r.nextWeekTargetMinutes ?? '?'}m\${typeof r.planVdot === 'number' ? \` | Plan VDOT \${r.planVdot.toFixed(1)}\` : ''}\`
-  );
-  if (full) {
-    if (r.reviewMarkdown) {
-      console.log('--- Review ---');
-      console.log(r.reviewMarkdown);
-      console.log('--- End Review ---');
-    }
-    if (r.followUpQuestions?.length) {
-      console.log('  Follow-up questions:');
-      for (const q of r.followUpQuestions) {
-        console.log(\`  - Q: \${q.question}\`);
-        console.log(\`    A: \${q.answer ?? '(not answered)'}\`);
-      }
-    }
-    if (r.planSummary?.length) {
-      console.log(
-        \`  Plan: \${r.planSummary.map((w) => \`\${w.dayOfWeek.slice(0, 3)} \${w.title}(\${w.workoutType},\${w.targetDurationMinutes}m\${w.completed ? ',done' : ''})\`).join(' | ')}\`
-      );
-    }
-  }
-}
-`;
-
-  const assessmentsTool = `#!/usr/bin/env node
-import fs from 'node:fs';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
-
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const profile = JSON.parse(fs.readFileSync(path.join(root, 'profile.json'), 'utf8'));
-const filePath = path.join(root, 'context', 'assessments.json');
-const assessments = fs.existsSync(filePath) ? JSON.parse(fs.readFileSync(filePath, 'utf8')) : [];
-const units = profile.units === 'km' ? 'km' : 'mi';
-const fmtDistKm = (km) => units === 'mi' ? \`\${(km / 1.609344).toFixed(1)} mi\` : \`\${km.toFixed(1)} km\`;
-
-const args = process.argv.slice(2);
-const hasFlag = (f) => args.includes(f);
-const getOpt = (f) => {
-  const idx = args.indexOf(f);
-  return idx >= 0 && idx + 1 < args.length ? args[idx + 1] : null;
-};
-
-let filtered = assessments;
-const idOpt = getOpt('--id');
-if (idOpt) filtered = filtered.filter((a) => a.id === idOpt);
-
-const limit = Number(getOpt('--limit')) || 4;
-const full = hasFlag('--full') || Boolean(idOpt);
-const slice = filtered.slice(0, limit);
-
-if (slice.length === 0) {
-  console.log('No prior assessments found.');
-  process.exit(0);
-}
-
-for (const a of slice) {
-  const headlinePart = a.headline ? \` "\${a.headline}"\` : '';
-  const racePart = a.raceName ? \` | Race: \${a.raceName}\` : '';
-  const reasonPart = a.triggerReason ? \` | Reason: \${a.triggerReason}\` : '';
-  console.log(
-    \`[\${a.windowStartDate}..\${a.windowEndDate}] (\${a.triggerType}, \${a.lookbackDays}d, id=\${a.id})\${headlinePart} | \${a.runsCount} runs, \${a.totalMovingMinutes}m, \${fmtDistKm(a.totalDistanceKm)}\${racePart}\${reasonPart}\`
-  );
-  if (full && a.markdown) {
-    console.log('--- Assessment ---');
-    console.log(a.markdown);
-    console.log('--- End Assessment ---');
-  }
-}
-`;
-
-  const roadmapsTool = `#!/usr/bin/env node
-import fs from 'node:fs';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
-
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const filePath = path.join(root, 'context', 'roadmaps.json');
-const roadmaps = fs.existsSync(filePath) ? JSON.parse(fs.readFileSync(filePath, 'utf8')) : [];
-
-const args = process.argv.slice(2);
-const hasFlag = (f) => args.includes(f);
-const getOpt = (f) => {
-  const idx = args.indexOf(f);
-  return idx >= 0 && idx + 1 < args.length ? args[idx + 1] : null;
-};
-
-let filtered = roadmaps;
-const idOpt = getOpt('--id');
-if (idOpt) filtered = filtered.filter((r) => r.id === idOpt);
-
-const limit = Number(getOpt('--limit')) || 4;
-const full = hasFlag('--full') || Boolean(idOpt);
-const slice = filtered.slice(0, limit);
-
-if (slice.length === 0) {
-  console.log('No macrocycle roadmaps found.');
-  process.exit(0);
-}
-
-for (const r of slice) {
-  const racePart = r.goalRaceName ? \` | Goal: \${r.goalRaceName}\${r.goalRaceDate ? \` (\${r.goalRaceDate})\` : ''}\` : '';
-  console.log(
-    \`[\${r.startDate}..\${r.endDate}] (id=\${r.id}) "\${r.title}" | \${(r.phases || []).length} phases\${racePart}\`
-  );
-  if (full) {
-    if (r.summary) console.log(\`  Summary: \${r.summary}\`);
-    for (const p of r.phases || []) {
-      console.log(
-        \`  - [\${p.startDate}..\${p.endDate}] \${p.name} (\${p.phaseType}, \${p.weeksCount}w, \${p.targetWeeklyMinutesMin}-\${p.targetWeeklyMinutesMax}m/wk)\`
-      );
-      if (p.details) {
-        console.log(\`\n\${p.details}\n\`);
-      }
-    }
-  }
-}
-`;
-
-  const vdotValidatorSnippet = `
-{
-  const VDOT_SOURCES = new Set(${JSON.stringify(VALID_VDOT_SOURCES)});
-  const VDOT_TODAY = ${JSON.stringify(todayIso)};
-  const vdotPath = path.join(root, 'vdot.json');
-  if (fs.existsSync(vdotPath)) {
-    let v = null;
-    try {
-      v = JSON.parse(fs.readFileSync(vdotPath, 'utf8'));
-    } catch (err) {
-      errors.push(\`vdot.json: invalid JSON (\${err.message})\`);
-    }
-    if (v !== null && (typeof v !== 'object' || Array.isArray(v))) {
-      errors.push('vdot.json: must be a JSON object ({} when no VDOT is set)');
-    } else if (v && Object.keys(v).length > 0) {
-      if (typeof v.value !== 'number' || !(v.value >= ${VDOT_MIN} && v.value <= ${VDOT_MAX})) {
-        errors.push('vdot.json: "value" must be a number between ${VDOT_MIN} and ${VDOT_MAX}');
-      }
-      if (!VDOT_SOURCES.has(v.source)) {
-        errors.push(\`vdot.json: "source" must be one of \${[...VDOT_SOURCES].join(' | ')}\`);
-      }
-      if (typeof v.detail !== 'string' || !v.detail.trim()) {
-        errors.push('vdot.json: "detail" is required (what the VDOT is based on)');
-      }
-      if (typeof v.effortDate !== 'string' || !/^\\d{4}-\\d{2}-\\d{2}$/.test(v.effortDate)) {
-        errors.push('vdot.json: "effortDate" (YYYY-MM-DD) is required');
-      } else if (VDOT_TODAY && v.effortDate > VDOT_TODAY) {
-        errors.push(\`vdot.json: "effortDate" cannot be after \${VDOT_TODAY}\`);
-      }
-      if (v.runId !== undefined && v.runId !== null && v.runId !== '') {
-        const runsPath = path.join(root, 'context', 'runs.json');
-        const knownRuns = fs.existsSync(runsPath) ? JSON.parse(fs.readFileSync(runsPath, 'utf8')) : [];
-        if (!knownRuns.some((r) => r.id === v.runId)) {
-          errors.push(\`vdot.json: unknown runId "\${v.runId}" (look up exact id via node tools/runs.mjs)\`);
-        }
-      }
-    }
-  }
-}
-`;
-
-  const roadmapValidatorSnippet = `
-function validateRoadmapObj(obj, label, requirePopulated, requireFutureEndDate = false) {
-  const VALID_PHASES = new Set(['base','build','peak','taper','recovery','transition','race']);
-  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) {
-    errors.push(\`\${label}: must be a JSON object\`);
-    return { populated: false, startDate: '', endDate: '' };
-  }
-  const title = typeof obj.title === 'string' ? obj.title.trim() : '';
-  const phases = Array.isArray(obj.phases) ? obj.phases : [];
-  if (!requirePopulated && !title && phases.length === 0) {
-    return { populated: false, startDate: '', endDate: '' };
-  }
-  if (!title) errors.push(\`\${label}: non-empty "title" is required\`);
-  const startDate = typeof obj.startDate === 'string' ? obj.startDate.trim() : '';
-  const endDate = typeof obj.endDate === 'string' ? obj.endDate.trim() : '';
-  if (!ISO_RE.test(startDate)) errors.push(\`\${label}: "startDate" (YYYY-MM-DD) is required\`);
-  if (!ISO_RE.test(endDate)) errors.push(\`\${label}: "endDate" (YYYY-MM-DD) is required\`);
-  if (ISO_RE.test(startDate) && ISO_RE.test(endDate) && endDate < startDate) {
-    errors.push(\`\${label}: "endDate" must be on or after "startDate"\`);
-  }
-  if (requireFutureEndDate && TODAY_ISO && ISO_RE.test(endDate) && endDate <= TODAY_ISO) {
-    errors.push(\`\${label}: "endDate" must be strictly after \${TODAY_ISO}\`);
-  }
-  if (!Array.isArray(obj.phases) || obj.phases.length === 0) {
-    errors.push(\`\${label}: "phases" must be a non-empty array\`);
-  } else {
-    let maxPhaseEnd = '';
-    obj.phases.forEach((p, i) => {
-      if (!p || typeof p !== 'object') {
-        errors.push(\`\${label}.phases[\${i}]: must be an object\`);
-        return;
-      }
-      if (typeof p.name !== 'string' || !p.name.trim()) {
-        errors.push(\`\${label}.phases[\${i}]: non-empty "name" is required\`);
-      }
-      if (!VALID_PHASES.has(p.phaseType)) {
-        errors.push(\`\${label}.phases[\${i}]: invalid phaseType "\${p.phaseType}" (use base|build|peak|taper|recovery|transition|race)\`);
-      }
-      const pStart = typeof p.startDate === 'string' ? p.startDate.trim() : '';
-      const pEnd = typeof p.endDate === 'string' ? p.endDate.trim() : '';
-      if (!ISO_RE.test(pStart) || !ISO_RE.test(pEnd) || pEnd < pStart) {
-        errors.push(\`\${label}.phases[\${i}]: valid startDate and endDate (YYYY-MM-DD, endDate >= startDate) required\`);
-      } else {
-        if (ISO_RE.test(startDate) && pStart < startDate) {
-          errors.push(\`\${label}.phases[\${i}]: startDate (\${pStart}) cannot be before roadmap startDate (\${startDate})\`);
-        }
-        if (ISO_RE.test(endDate) && pEnd > endDate) {
-          errors.push(\`\${label}.phases[\${i}]: endDate (\${pEnd}) cannot exceed roadmap endDate (\${endDate})\`);
-        }
-        if (!maxPhaseEnd || pEnd > maxPhaseEnd) {
-          maxPhaseEnd = pEnd;
-        }
-      }
-      if (typeof p.targetWeeklyMinutesMin !== 'number' || p.targetWeeklyMinutesMin < 0) {
-        errors.push(\`\${label}.phases[\${i}]: targetWeeklyMinutesMin must be a number >= 0\`);
-      }
-      if (typeof p.targetWeeklyMinutesMax !== 'number' || p.targetWeeklyMinutesMax < (p.targetWeeklyMinutesMin ?? 0)) {
-        errors.push(\`\${label}.phases[\${i}]: targetWeeklyMinutesMax must be >= targetWeeklyMinutesMin\`);
-      }
-      if (p.details !== undefined && typeof p.details !== 'string') {
-        errors.push(\`\${label}.phases[\${i}]: details must be a Markdown string\`);
-      }
-    });
-    if (ISO_RE.test(endDate) && maxPhaseEnd && maxPhaseEnd !== endDate) {
-      errors.push(\`\${label}: final phase endDate (\${maxPhaseEnd}) must match roadmap endDate (\${endDate})\`);
-    }
-  }
-  return { populated: true, startDate, endDate };
-}
-`;
-
-  const validateTool =
-    mode === 'chat'
-      ? `#!/usr/bin/env node
-import fs from 'node:fs';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
-
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const VALID_TYPES = new Set(['easy','recovery','tempo','intervals','long','hills','race','strength','cross','rest']);
-const VALID_CATS = new Set(['injury','schedule','preference','goal','general']);
-const ISO_RE = /^\\d{4}-\\d{2}-\\d{2}$/;
-const errors = [];
-
-function readJson(rel) {
-  try {
-    return JSON.parse(fs.readFileSync(path.join(root, rel), 'utf8'));
-  } catch (err) {
-    errors.push(\`\${rel}: invalid JSON (\${err.message})\`);
-    return null;
-  }
-}
-
-const notes = readJson('notes.json');
-if (notes !== null) {
-  if (!Array.isArray(notes)) errors.push('notes.json: must be an array');
-  else {
-    notes.forEach((n, i) => {
-      if (!n || typeof n.content !== 'string' || !n.content.trim()) {
-        errors.push(\`notes.json[\${i}]: content is required\`);
-      }
-      if (!VALID_CATS.has(n?.category)) {
-        errors.push(\`notes.json[\${i}]: invalid category "\${n?.category}"\`);
-      }
-    });
-  }
-}
-
-const races = readJson('races.json');
-if (races !== null) {
-  if (!Array.isArray(races)) errors.push('races.json: must be an array');
-  else {
-    races.forEach((r, i) => {
-      if (!r || typeof r.date !== 'string' || !ISO_RE.test(r.date)) {
-        errors.push(\`races.json[\${i}]: date must be YYYY-MM-DD\`);
-      }
-      if (!r || typeof r.distance !== 'string' || !r.distance.trim()) {
-        errors.push(\`races.json[\${i}]: distance is required\`);
-      }
-    });
-  }
-}
-
-const schedPath = path.join(root, 'plan', 'schedule.json');
-if (fs.existsSync(schedPath)) {
-  const schedule = readJson('plan/schedule.json');
-  if (schedule !== null) {
-    if (!Array.isArray(schedule)) errors.push('plan/schedule.json: must be an array');
-    else {
-      schedule.forEach((w, i) => {
-        if (!w || typeof w.date !== 'string') errors.push(\`plan/schedule.json[\${i}]: missing date\`);
-        if (!VALID_TYPES.has(w?.workoutType)) {
-          errors.push(\`plan/schedule.json[\${i}] (\${w?.date}): invalid workoutType "\${w?.workoutType}"\`);
-        }
-        if (typeof w?.targetDurationMinutes !== 'number' || w.targetDurationMinutes < 0) {
-          errors.push(\`plan/schedule.json[\${i}] (\${w?.date}): targetDurationMinutes must be >= 0\`);
-        }
-        if (!w?.readOnly && w?.workoutFile) {
-          const mdPath = path.join(root, 'plan', w.workoutFile);
-          if (!fs.existsSync(mdPath)) {
-            errors.push(\`plan/\${w.workoutFile}: file missing\`);
-          }
-        }
-      });
-    }
-  }
-}
-
-const corrPath = path.join(root, 'run_corrections.json');
-if (fs.existsSync(corrPath)) {
-  const corrections = readJson('run_corrections.json');
-  const runsCtx = readJson('context/runs.json') || [];
-  const validRunIds = new Set([
-    ...${JSON.stringify(initialCorrectionRunIds)},
-    ...(Array.isArray(runsCtx) ? runsCtx.map((r) => String(r.id)) : []),
-  ]);
-  const ALLOWED_CORR_KEYS = new Set([
-    'runId',
-    'reason',
-    'name',
-    'sportType',
-    'distanceMeters',
-    'movingTimeSeconds',
-    'elapsedTimeSeconds',
-    'totalElevationGainMeters',
-    'averageHeartrate',
-    'maxHeartrate',
-    'perceivedExertion',
-    'description',
-  ]);
-  const OVERRIDE_KEYS = [
-    'name',
-    'sportType',
-    'distanceMeters',
-    'movingTimeSeconds',
-    'elapsedTimeSeconds',
-    'totalElevationGainMeters',
-    'averageHeartrate',
-    'maxHeartrate',
-    'perceivedExertion',
-    'description',
-  ];
-  if (corrections !== null) {
-    if (!Array.isArray(corrections)) errors.push('run_corrections.json: must be an array');
-    else {
-      const seenRunIds = new Set();
-      corrections.forEach((c, i) => {
-        if (!c || typeof c !== 'object') {
-          errors.push(\`run_corrections.json[\${i}]: must be an object\`);
-          return;
-        }
-        const runId = typeof c.runId === 'string' ? c.runId.trim() : '';
-        if (!runId) {
-          errors.push(\`run_corrections.json[\${i}]: runId is required\`);
-        } else {
-          if (seenRunIds.has(runId)) {
-            errors.push(\`run_corrections.json[\${i}]: duplicate runId "\${runId}"\`);
-          }
-          seenRunIds.add(runId);
-          if (!validRunIds.has(runId)) {
-            errors.push(\`run_corrections.json[\${i}]: unknown runId "\${runId}" (look up exact id via node tools/runs.mjs)\`);
-          }
-        }
-        if (typeof c.reason !== 'string' || !c.reason.trim()) {
-          errors.push(\`run_corrections.json[\${i}]: non-empty reason is required\`);
-        }
-        for (const key of Object.keys(c)) {
-          if (!ALLOWED_CORR_KEYS.has(key)) {
-            if (key === 'distanceKm' || key === 'distanceMiles' || key === 'distance') {
-              errors.push(\`run_corrections.json[\${i}]: use "distanceMeters" instead of "\${key}" (1 mi = 1609.344 m, 1 km = 1000 m)\`);
-            } else if (key === 'movingTimeMinutes' || key === 'durationMinutes' || key === 'duration') {
-              errors.push(\`run_corrections.json[\${i}]: use "movingTimeSeconds" instead of "\${key}" (1 min = 60 s)\`);
-            } else if (key === 'averageSpeedMps' || key === 'pace') {
-              errors.push(\`run_corrections.json[\${i}]: omit "\${key}" (averageSpeedMps is recomputed automatically from distanceMeters & movingTimeSeconds)\`);
-            } else {
-              errors.push(\`run_corrections.json[\${i}]: unknown field "\${key}"\`);
-            }
-          }
-        }
-        const hasAnyOverride = OVERRIDE_KEYS.some((k) => c[k] !== undefined);
-        if (!hasAnyOverride) {
-          errors.push(\`run_corrections.json[\${i}]: must include at least one corrected field (e.g. distanceMeters, movingTimeSeconds)\`);
-        }
-        if (c.distanceMeters !== undefined && (typeof c.distanceMeters !== 'number' || !Number.isFinite(c.distanceMeters) || c.distanceMeters < 0)) {
-          errors.push(\`run_corrections.json[\${i}]: distanceMeters must be a number >= 0\`);
-        }
-        if (c.movingTimeSeconds !== undefined && (typeof c.movingTimeSeconds !== 'number' || !Number.isFinite(c.movingTimeSeconds) || c.movingTimeSeconds <= 0)) {
-          errors.push(\`run_corrections.json[\${i}]: movingTimeSeconds must be a number > 0\`);
-        }
-        if (c.elapsedTimeSeconds !== undefined && (typeof c.elapsedTimeSeconds !== 'number' || !Number.isFinite(c.elapsedTimeSeconds) || c.elapsedTimeSeconds <= 0)) {
-          errors.push(\`run_corrections.json[\${i}]: elapsedTimeSeconds must be a number > 0\`);
-        }
-        if (c.totalElevationGainMeters !== undefined && (typeof c.totalElevationGainMeters !== 'number' || !Number.isFinite(c.totalElevationGainMeters) || c.totalElevationGainMeters < 0)) {
-          errors.push(\`run_corrections.json[\${i}]: totalElevationGainMeters must be a number >= 0\`);
-        }
-        if (c.averageHeartrate !== undefined && c.averageHeartrate !== null && (typeof c.averageHeartrate !== 'number' || c.averageHeartrate < 30 || c.averageHeartrate > 250)) {
-          errors.push(\`run_corrections.json[\${i}]: averageHeartrate must be null or 30..250\`);
-        }
-        if (c.maxHeartrate !== undefined && c.maxHeartrate !== null && (typeof c.maxHeartrate !== 'number' || c.maxHeartrate < 30 || c.maxHeartrate > 250)) {
-          errors.push(\`run_corrections.json[\${i}]: maxHeartrate must be null or 30..250\`);
-        }
-        if (c.perceivedExertion !== undefined && c.perceivedExertion !== null && (typeof c.perceivedExertion !== 'number' || c.perceivedExertion < 1 || c.perceivedExertion > 10)) {
-          errors.push(\`run_corrections.json[\${i}]: perceivedExertion must be null or 1..10\`);
-        }
-      });
-    }
-  }
-}
-
-const runNotesPath = path.join(root, 'run_notes.json');
-if (fs.existsSync(runNotesPath)) {
-  const runNotes = readJson('run_notes.json');
-  const runsCtx = readJson('context/runs.json') || [];
-  const validRunNoteRunIds = new Set([
-    ...${JSON.stringify(initialRunNoteRunIds)},
-    ...(Array.isArray(runsCtx) ? runsCtx.map((r) => String(r.id)) : []),
-  ]);
-  const ALLOWED_RUN_NOTE_KEYS = new Set([
-    'id',
-    'runId',
-    'content',
-    'runName',
-    'runDate',
-    'updatedAt',
-  ]);
-  if (runNotes !== null) {
-    if (!Array.isArray(runNotes)) errors.push('run_notes.json: must be an array');
-    else {
-      runNotes.forEach((n, i) => {
-        if (!n || typeof n !== 'object') {
-          errors.push(\`run_notes.json[\${i}]: must be an object\`);
-          return;
-        }
-        const runId = typeof n.runId === 'string' ? n.runId.trim() : '';
-        if (!runId) {
-          errors.push(\`run_notes.json[\${i}]: runId is required\`);
-        } else if (!validRunNoteRunIds.has(runId)) {
-          errors.push(\`run_notes.json[\${i}]: unknown runId "\${runId}" (look up exact id via node tools/runs.mjs)\`);
-        }
-        if (typeof n.content !== 'string' || !n.content.trim()) {
-          errors.push(\`run_notes.json[\${i}]: non-empty content is required\`);
-        }
-        for (const key of Object.keys(n)) {
-          if (!ALLOWED_RUN_NOTE_KEYS.has(key)) {
-            if (key === 'note' || key === 'text' || key === 'body') {
-              errors.push(\`run_notes.json[\${i}]: use "content" instead of "\${key}"\`);
-            } else if (key === 'activityId' || key === 'workoutId') {
-              errors.push(\`run_notes.json[\${i}]: use "runId" instead of "\${key}"\`);
-            } else {
-              errors.push(\`run_notes.json[\${i}]: unknown field "\${key}"\`);
-            }
-          }
-        }
-      });
-    }
-  }
-}
-
-const amendPath = path.join(root, 'amend_review.json');
-if (fs.existsSync(amendPath)) {
-  const amendObj = readJson('amend_review.json');
-  if (amendObj !== null) {
-    if (!amendObj || typeof amendObj !== 'object' || Array.isArray(amendObj)) {
-      errors.push('amend_review.json: must be a JSON object { "amend": boolean, "reason": string }');
-    } else {
-      if (typeof amendObj.amend !== 'boolean') {
-        errors.push('amend_review.json: "amend" must be true or false');
-      }
-      if (amendObj.amend && (typeof amendObj.reason !== 'string' || !amendObj.reason.trim())) {
-        errors.push('amend_review.json: non-empty "reason" is required when "amend" is true');
-      }
-    }
-  }
-}
-
-const TODAY_ISO = ${JSON.stringify(todayIso)};
-const roadmapPath = path.join(root, 'roadmap.json');
-if (fs.existsSync(roadmapPath)) {
-  const rmObj = readJson('roadmap.json');
-  if (rmObj !== null) {
-    validateRoadmapObj(rmObj, 'roadmap.json', false, false);
-  }
-}
-
-${roadmapValidatorSnippet}
-${vdotValidatorSnippet}
-
-if (errors.length > 0) {
-  console.error('VALIDATION FAILED:\\n- ' + errors.join('\\n- '));
-  process.exit(1);
-}
-console.log('VALIDATION OK');
-`
-      : mode === 'assessment'
-        ? `#!/usr/bin/env node
-import fs from 'node:fs';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
-
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const ISO_RE = /^\\d{4}-\\d{2}-\\d{2}$/;
-const TODAY_ISO = ${JSON.stringify(todayIso)};
-const errors = [];
-
-${roadmapValidatorSnippet}
-${vdotValidatorSnippet}
-
-const assessmentMdPath = path.join(root, 'output', 'assessment.md');
-if (!fs.existsSync(assessmentMdPath)) {
-  errors.push('output/assessment.md: file missing');
-} else {
-  const md = fs.readFileSync(assessmentMdPath, 'utf8').trim();
-  if (!md) {
-    errors.push('output/assessment.md: must contain non-empty Markdown');
-  }
-}
-
-const roadmapOutPath = path.join(root, 'output', 'roadmap.json');
-if (!fs.existsSync(roadmapOutPath)) {
-  errors.push('output/roadmap.json: file missing');
-} else {
-  try {
-    const rmObj = JSON.parse(fs.readFileSync(roadmapOutPath, 'utf8'));
-    validateRoadmapObj(rmObj, 'output/roadmap.json', true, true);
-  } catch (err) {
-    errors.push(\`output/roadmap.json: invalid JSON (\${err.message})\`);
-  }
-}
-
-if (errors.length > 0) {
-  console.error('VALIDATION FAILED:\\n- ' + errors.join('\\n- '));
-  process.exit(1);
-}
-console.log('VALIDATION OK');
-`
-        : `#!/usr/bin/env node
-import fs from 'node:fs';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
-
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const VALID_TYPES = new Set(['easy','recovery','tempo','intervals','long','hills','race','strength','cross','rest']);
-const ISO_RE = /^\\d{4}-\\d{2}-\\d{2}$/;
-const EXPECTED_PLAN_DAYS = ${expectedPlanDays};
-const REQUIRE_REVIEW_MD = ${requireReviewMarkdown ? 'true' : 'false'};
-const IS_INITIAL_ASSESSMENT = ${mode === 'initial_assessment' ? 'true' : 'false'};
-const TODAY_ISO = ${JSON.stringify(todayIso)};
-const errors = [];
-
-${roadmapValidatorSnippet}
-${vdotValidatorSnippet}
-
-function readJson(rel) {
-  try {
-    return JSON.parse(fs.readFileSync(path.join(root, rel), 'utf8'));
-  } catch (err) {
-    errors.push(\`\${rel}: invalid JSON (\${err.message})\`);
-    return null;
-  }
-}
-
-if (IS_INITIAL_ASSESSMENT) {
-  const assessmentMdPath = path.join(root, 'output', 'assessment.md');
-  if (!fs.existsSync(assessmentMdPath)) {
-    errors.push('output/assessment.md: file missing');
-  } else {
-    const assessmentMd = fs.readFileSync(assessmentMdPath, 'utf8').trim();
-    if (!assessmentMd) {
-      errors.push('output/assessment.md: must contain non-empty Markdown');
-    }
-  }
-  const roadmapOutPath = path.join(root, 'output', 'roadmap.json');
-  if (!fs.existsSync(roadmapOutPath)) {
-    errors.push('output/roadmap.json: file missing');
-  } else {
-    const rmObj = readJson('output/roadmap.json');
-    if (rmObj !== null) {
-      validateRoadmapObj(rmObj, 'output/roadmap.json', true, true);
-    }
-  }
-} else if (REQUIRE_REVIEW_MD) {
-  const reviewMdPath = path.join(root, 'output', 'review.md');
-  if (!fs.existsSync(reviewMdPath)) {
-    errors.push('output/review.md: file missing');
-  } else {
-    const reviewMd = fs.readFileSync(reviewMdPath, 'utf8').trim();
-    if (!reviewMd) {
-      errors.push('output/review.md: must contain non-empty Markdown');
-    }
-  }
-}
-
-const questionsPath = path.join(root, 'output', 'questions.json');
-if (REQUIRE_REVIEW_MD && !IS_INITIAL_ASSESSMENT && fs.existsSync(questionsPath)) {
-  const questions = readJson('output/questions.json');
-  if (questions !== null) {
-    if (!Array.isArray(questions)) {
-      errors.push('output/questions.json: must be a JSON array of question strings ([] when there are none)');
-    } else {
-      if (questions.length > ${MAX_FOLLOW_UP_QUESTIONS}) {
-        errors.push('output/questions.json: ask at most ${MAX_FOLLOW_UP_QUESTIONS} questions');
-      }
-      for (const [i, q] of questions.entries()) {
-        if (typeof q !== 'string' || !q.trim()) {
-          errors.push(\`output/questions.json[\${i}]: must be a non-empty string\`);
-        } else if (q.trim().length > ${MAX_FOLLOW_UP_QUESTION_LENGTH}) {
-          errors.push(\`output/questions.json[\${i}]: keep each question under ${MAX_FOLLOW_UP_QUESTION_LENGTH} characters\`);
-        }
-      }
-    }
-  }
-}
-
-const schedule = readJson('output/schedule.json');
-if (schedule) {
-  if (!Array.isArray(schedule) || schedule.length !== EXPECTED_PLAN_DAYS) {
-    errors.push(\`output/schedule.json: must contain exactly \${EXPECTED_PLAN_DAYS} daily entries\`);
-  } else {
-    for (const [i, w] of schedule.entries()) {
-      if (!w || typeof w.title !== 'string' || !w.title.trim()) {
-        errors.push(\`output/schedule.json[\${i}]: title is required\`);
-      }
-      if (!VALID_TYPES.has(w?.workoutType)) {
-        errors.push(\`output/schedule.json[\${i}] (\${w?.date}): invalid workoutType "\${w?.workoutType}"\`);
-      }
-      if (typeof w?.targetDurationMinutes !== 'number' || w.targetDurationMinutes < 0) {
-        errors.push(\`output/schedule.json[\${i}] (\${w?.date}): targetDurationMinutes must be >= 0\`);
-      }
-      if (typeof w?.targetDistanceKm !== 'number' || w.targetDistanceKm < 0) {
-        errors.push(\`output/schedule.json[\${i}] (\${w?.date}): targetDistanceKm must be >= 0\`);
-      }
-      const mdPath = path.join(root, 'output', w?.workoutFile || \`workouts/\${w?.date}.md\`);
-      if (!fs.existsSync(mdPath)) {
-        errors.push(\`Missing workout markdown: \${path.relative(root, mdPath)}\`);
-      }
-    }
-  }
-}
-
-if (errors.length > 0) {
-  console.error('VALIDATION FAILED:\\n- ' + errors.join('\\n- '));
-  process.exit(1);
-}
-console.log('VALIDATION OK');
-`;
-
-  fs.writeFileSync(path.join(toolsDir, 'runs.mjs'), runsTool, 'utf8');
-  fs.writeFileSync(path.join(toolsDir, 'reports.mjs'), reportsTool, 'utf8');
-  fs.writeFileSync(path.join(toolsDir, 'assessments.mjs'), assessmentsTool, 'utf8');
-  fs.writeFileSync(path.join(toolsDir, 'roadmaps.mjs'), roadmapsTool, 'utf8');
-  fs.writeFileSync(path.join(toolsDir, 'validate.mjs'), validateTool, 'utf8');
+  fs.mkdirSync(path.join(workspaceDir, "context"), { recursive: true });
   fs.writeFileSync(
-    path.join(toolsDir, 'vdot.mjs'),
-    buildVdotToolSource({ todayIso, staleDays: VDOT_STALE_DAYS }),
-    'utf8'
+    path.join(workspaceDir, "context", "tool_config.json"),
+    JSON.stringify(
+      {
+        mode,
+        todayIso,
+        weekStartDow,
+        expectedPlanDays,
+        requireReviewMarkdown,
+        initialCorrectionRunIds,
+        initialRunNoteRunIds,
+        maxFollowUpQuestions: MAX_FOLLOW_UP_QUESTIONS,
+        maxFollowUpQuestionLength: MAX_FOLLOW_UP_QUESTION_LENGTH,
+        vdotMin: VDOT_MIN,
+        vdotMax: VDOT_MAX,
+        vdotStaleDays: VDOT_STALE_DAYS,
+        vdotSources: VALID_VDOT_SOURCES,
+      },
+      null,
+      2
+    ),
+    "utf8"
   );
   fs.writeFileSync(
-    path.join(workspaceDir, 'vdot.json'),
+    path.join(workspaceDir, "vdot.json"),
     JSON.stringify(vdotDraftFromRecord(options?.currentVdot) ?? {}, null, 2),
-    'utf8'
+    "utf8"
   );
-  fs.mkdirSync(path.join(workspaceDir, 'context'), { recursive: true });
   fs.writeFileSync(
-    path.join(workspaceDir, 'context', 'vdot_history.json'),
+    path.join(workspaceDir, "context", "vdot_history.json"),
     JSON.stringify(
       (options?.vdotHistory ?? []).map((entry) => ({
         ...entry,
@@ -1782,7 +921,7 @@ console.log('VALIDATION OK');
       null,
       2
     ),
-    'utf8'
+    "utf8"
   );
 }
 
@@ -3558,7 +2697,6 @@ export function createAssessmentWorkspace(params: {
 }): {
   dir: string;
   cleanup: () => void;
-  readMarkdown: () => string;
   readResult: () => AssessmentWorkspaceResult;
 } {
   const defaultAssessmentLookbackDays = params.defaultAssessmentLookbackDays ?? 84;
@@ -3729,17 +2867,12 @@ ${healthSection}## Read-Only Input Files
     }
   };
 
-  const readMarkdown = (): string => {
+  const readResult = (): AssessmentWorkspaceResult => {
     const mdPath = path.join(dir, 'output', 'assessment.md');
-    const md = fs.existsSync(mdPath) ? fs.readFileSync(mdPath, 'utf8').trim() : '';
-    if (!md) {
+    const markdown = fs.existsSync(mdPath) ? fs.readFileSync(mdPath, 'utf8').trim() : '';
+    if (!markdown) {
       throw new Error('Coach output/assessment.md is missing or empty.');
     }
-    return md;
-  };
-
-  const readResult = (): AssessmentWorkspaceResult => {
-    const markdown = readMarkdown();
     const roadmapDraft = parseRoadmapFile(path.join(dir, 'output', 'roadmap.json'), params.races);
     const vdot = readVdotChange(dir, params.currentVdot, params.todayIso);
     return {
@@ -3749,5 +2882,5 @@ ${healthSection}## Read-Only Input Files
     };
   };
 
-  return { dir, cleanup, readMarkdown, readResult };
+  return { dir, cleanup, readResult };
 }

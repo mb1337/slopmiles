@@ -16,10 +16,6 @@ export interface ThemeTokens {
   canvasDot: string;
   surface: string;
   surfaceSubtle: string;
-  kpi1: string;
-  kpi2: string;
-  kpi3: string;
-  kpi4: string;
 }
 
 export interface ThemePalette extends ThemeTokens {
@@ -56,10 +52,6 @@ const THEME_DEFINITIONS: Record<ThemeColorId, ThemeDefinition> = {
       canvasDot: '#E2DBD0',
       surface: '#FFFFFF',
       surfaceSubtle: '#FAF7F0',
-      kpi1: '#FFF6D6',
-      kpi2: '#E4F4FF',
-      kpi3: '#E7FBEF',
-      kpi4: '#FFE8F3',
     },
     dark: {
       accent: '#FF7842',
@@ -73,10 +65,6 @@ const THEME_DEFINITIONS: Record<ThemeColorId, ThemeDefinition> = {
       canvasDot: '#2A2622',
       surface: '#1D1B18',
       surfaceSubtle: '#26231F',
-      kpi1: '#302916',
-      kpi2: '#172736',
-      kpi3: '#152B22',
-      kpi4: '#301A26',
     },
   },
   cobalt: {
@@ -96,10 +84,6 @@ const THEME_DEFINITIONS: Record<ThemeColorId, ThemeDefinition> = {
       canvasDot: '#D2DFF2',
       surface: '#FFFFFF',
       surfaceSubtle: '#F6F9FD',
-      kpi1: '#DBEAFE',
-      kpi2: '#E0E7FF',
-      kpi3: '#CCFBF1',
-      kpi4: '#FEF3C7',
     },
     dark: {
       accent: '#60A5FA',
@@ -113,10 +97,6 @@ const THEME_DEFINITIONS: Record<ThemeColorId, ThemeDefinition> = {
       canvasDot: '#232B38',
       surface: '#171D27',
       surfaceSubtle: '#1F2735',
-      kpi1: '#17263D',
-      kpi2: '#1E233F',
-      kpi3: '#132C2B',
-      kpi4: '#2E2614',
     },
   },
   matcha: {
@@ -136,10 +116,6 @@ const THEME_DEFINITIONS: Record<ThemeColorId, ThemeDefinition> = {
       canvasDot: '#CFE5D8',
       surface: '#FFFFFF',
       surfaceSubtle: '#F5FAF7',
-      kpi1: '#D1FAE5',
-      kpi2: '#ECFCCB',
-      kpi3: '#E0F2FE',
-      kpi4: '#FEF3C7',
     },
     dark: {
       accent: '#34D399',
@@ -153,10 +129,6 @@ const THEME_DEFINITIONS: Record<ThemeColorId, ThemeDefinition> = {
       canvasDot: '#22302A',
       surface: '#171F1B',
       surfaceSubtle: '#1F2A25',
-      kpi1: '#142F25',
-      kpi2: '#222E17',
-      kpi3: '#152735',
-      kpi4: '#2E2614',
     },
   },
   berry: {
@@ -176,10 +148,6 @@ const THEME_DEFINITIONS: Record<ThemeColorId, ThemeDefinition> = {
       canvasDot: '#ECD3DF',
       surface: '#FFFFFF',
       surfaceSubtle: '#FCF6F8',
-      kpi1: '#FCE7F3',
-      kpi2: '#FFE4E6',
-      kpi3: '#FEF3C7',
-      kpi4: '#E0E7FF',
     },
     dark: {
       accent: '#FB7185',
@@ -193,10 +161,6 @@ const THEME_DEFINITIONS: Record<ThemeColorId, ThemeDefinition> = {
       canvasDot: '#302229',
       surface: '#21191D',
       surfaceSubtle: '#2B2026',
-      kpi1: '#351825',
-      kpi2: '#381920',
-      kpi3: '#2E2614',
-      kpi4: '#1E233F',
     },
   },
   grape: {
@@ -216,10 +180,6 @@ const THEME_DEFINITIONS: Record<ThemeColorId, ThemeDefinition> = {
       canvasDot: '#DDD6F0',
       surface: '#FFFFFF',
       surfaceSubtle: '#F8F6FC',
-      kpi1: '#EDE9FE',
-      kpi2: '#FCE7F3',
-      kpi3: '#CCFBF1',
-      kpi4: '#FEF3C7',
     },
     dark: {
       accent: '#A78BFA',
@@ -233,10 +193,6 @@ const THEME_DEFINITIONS: Record<ThemeColorId, ThemeDefinition> = {
       canvasDot: '#282338',
       surface: '#1B1825',
       surfaceSubtle: '#242032',
-      kpi1: '#261D3E',
-      kpi2: '#351825',
-      kpi3: '#132C2B',
-      kpi4: '#2E2614',
     },
   },
   slate: {
@@ -256,10 +212,6 @@ const THEME_DEFINITIONS: Record<ThemeColorId, ThemeDefinition> = {
       canvasDot: '#D2DBE5',
       surface: '#FFFFFF',
       surfaceSubtle: '#F7F9FB',
-      kpi1: '#F1F5F9',
-      kpi2: '#E2E8F0',
-      kpi3: '#ECFDF5',
-      kpi4: '#FEF3C7',
     },
     dark: {
       accent: '#94A3B8',
@@ -273,10 +225,6 @@ const THEME_DEFINITIONS: Record<ThemeColorId, ThemeDefinition> = {
       canvasDot: '#252A33',
       surface: '#191C22',
       surfaceSubtle: '#22262E',
-      kpi1: '#1E232B',
-      kpi2: '#242B36',
-      kpi3: '#142B22',
-      kpi4: '#2E2614',
     },
   },
 };
@@ -447,16 +395,8 @@ function writeThemeToDom(colorId: ThemeColorId, mode: ThemeMode): {
     );
     root.style.setProperty('--slop-canvas', `light-dark(${def.light.canvas}, ${def.dark.canvas})`);
     root.style.setProperty(
-      '--slop-canvas-dot',
-      `light-dark(${def.light.canvasDot}, ${def.dark.canvasDot})`
-    );
-    root.style.setProperty(
       '--slop-surface',
       `light-dark(${def.light.surface}, ${def.dark.surface})`
-    );
-    root.style.setProperty(
-      '--slop-surface-subtle',
-      `light-dark(${def.light.surfaceSubtle}, ${def.dark.surfaceSubtle})`
     );
     root.style.setProperty(
       '--slop-ground',
@@ -470,10 +410,6 @@ function writeThemeToDom(colorId: ThemeColorId, mode: ThemeMode): {
       '--slop-panel',
       `light-dark(${def.light.surfaceSubtle}, ${def.dark.surface})`
     );
-    root.style.setProperty('--slop-kpi-1', `light-dark(${def.light.kpi1}, ${def.dark.kpi1})`);
-    root.style.setProperty('--slop-kpi-2', `light-dark(${def.light.kpi2}, ${def.dark.kpi2})`);
-    root.style.setProperty('--slop-kpi-3', `light-dark(${def.light.kpi3}, ${def.dark.kpi3})`);
-    root.style.setProperty('--slop-kpi-4', `light-dark(${def.light.kpi4}, ${def.dark.kpi4})`);
 
     const pwaIcons = getPwaIconPaths(palette.id);
 

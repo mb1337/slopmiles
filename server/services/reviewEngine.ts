@@ -3,11 +3,14 @@ import { isDeepStrictEqual } from 'node:util';
 import type {
   AssessmentRecord,
   AssessmentTriggerType,
+  AthleteProfile,
   CoachMemory,
   DataSourceMode,
+  GeneratorMode,
   LiveRunsSyncState,
   MacrocycleRoadmap,
   PlannedWorkout,
+  ProposedRoadmapDraft,
   RaceEvent,
   RunCorrection,
   RunNote,
@@ -29,6 +32,7 @@ import {
   mergeRunsById,
 } from '../../shared/trainingWeeks.js';
 import {
+  computeRunStats,
   getRunLocalDateIso,
   getWeekdayKeyFromDateIso,
   hasScheduledWorkoutActivity,
@@ -65,9 +69,9 @@ import { checkWorkspaceCoachAvailability } from './aiProvider.js';
 import type { ReviewAmendmentContext } from './coachWorkspace.js';
 import { getDemoRuns } from './demoData.js';
 import { fetchStravaRunsViaApi } from './strava.js';
+import { buildFallbackRoadmapDraft } from './testFallback.js';
 import {
   alignDateToReviewDay,
-  buildDeterministicRoadmapDraft,
   computeDefaultRoadmapEndDate,
   generateMultiWeekAssessment,
   generateWeeklyCoachingReview,
@@ -288,13 +292,9 @@ export async function backfillRunHistory(options?: {
   const schedule = getScheduleConfig();
   const days = Math.max(7, Math.min(365, Math.round(options?.days ?? 90)));
   const fetchStartedMs = Date.now();
-  const rawRuns = (
-    source === 'strava_api'
-      ? await fetchStravaRunsViaApi(days, 10)
-      : source === 'apple_health'
-        ? listAppleHealthRuns(days)
-        : getDemoRuns(days)
-  ).map((r) => stripRunNotes(stripRunCorrection(r)));
+  const rawRuns = (await fetchRunsForSource(source, days)).map((r) =>
+    stripRunNotes(stripRunCorrection(r))
+  );
 
   const windowStartIso = new Date(fetchStartedMs - days * 86400_000 + 60_000).toISOString();
   const { deletedIds } = reconcileSyncedRunsInWindow(rawRuns, {
@@ -563,22 +563,6 @@ function applyDefaultScheduledTimesToPlan(
   });
 }
 
-function computeRunStats(runs: StravaRun[]) {
-  const totalDistanceKm =
-    Math.round(runs.reduce((acc, r) => acc + r.distanceMeters / 1000, 0) * 100) / 100;
-  const totalMovingSeconds = runs.reduce((acc, r) => acc + r.movingTimeSeconds, 0);
-  const totalElevationMeters = Math.round(
-    runs.reduce((acc, r) => acc + r.totalElevationGainMeters, 0)
-  );
-  const hrRuns = runs.filter((r) => typeof r.averageHeartrate === 'number');
-  const avgHeartrate = hrRuns.length
-    ? Math.round(
-        (hrRuns.reduce((acc, r) => acc + (r.averageHeartrate ?? 0), 0) / hrRuns.length) * 10
-      ) / 10
-    : null;
-  return { totalDistanceKm, totalMovingSeconds, totalElevationMeters, avgHeartrate };
-}
-
 function filterRunsToWindow(
   runs: StravaRun[],
   startDate: string,
@@ -592,10 +576,9 @@ function filterRunsToWindow(
 }
 
 function getInclusiveSpanDays(startIso: string, endIso: string): number {
-  const startMs = new Date(`${startIso}T12:00:00Z`).getTime();
-  const endMs = new Date(`${endIso}T12:00:00Z`).getTime();
-  if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs < startMs) return 7;
-  return Math.max(1, Math.round((endMs - startMs) / 86400_000) + 1);
+  const diff = diffDaysIso(endIso, startIso);
+  if (!Number.isFinite(diff) || diff < 0) return 7;
+  return Math.max(1, diff + 1);
 }
 
 function updateLiveRunsCacheFromFetch(
@@ -826,7 +809,7 @@ export async function amendWeeklyReviewReport(options: {
       previousReports,
       races,
       {
-        allowDemoFallback: options.allowDemoFallback ?? true,
+        allowDemoFallback: options.allowDemoFallback ?? false,
         schedule,
         lookbackDays: spanDays,
         isInitialReview,
@@ -955,6 +938,56 @@ export async function amendWeeklyReviewReport(options: {
   }
 }
 
+function saveAssessmentRoadmap(params: {
+  roadmapDraft?: ProposedRoadmapDraft;
+  fallbackStartDate: string;
+  todayIso: string;
+  now: Date;
+  dataSource: DataSourceMode;
+  generatorMode: GeneratorMode;
+  modelUsed: string;
+  assessmentId: string;
+  runs: StravaRun[];
+  races: RaceEvent[];
+  athlete: AthleteProfile;
+  schedule: ScheduleConfig;
+  lookbackDays: number;
+}): MacrocycleRoadmap {
+  const effectiveRoadmapDraft =
+    params.roadmapDraft && params.roadmapDraft.endDate > params.todayIso
+      ? params.roadmapDraft
+      : buildFallbackRoadmapDraft({
+          runs: params.runs,
+          races: params.races,
+          startDate: params.fallbackStartDate,
+          endDate: computeDefaultRoadmapEndDate({
+            todayIso: params.todayIso,
+            startDate: params.fallbackStartDate,
+            races: params.races,
+            athlete: params.athlete,
+            schedule: params.schedule,
+          }),
+          lookbackDays: params.lookbackDays,
+        });
+
+  return saveRoadmap({
+    id: crypto.randomUUID(),
+    createdAt: params.now.toISOString(),
+    dataSource: params.dataSource,
+    generatorMode: params.generatorMode,
+    modelUsed: params.modelUsed,
+    title: effectiveRoadmapDraft.title,
+    summary: effectiveRoadmapDraft.summary,
+    startDate: effectiveRoadmapDraft.startDate,
+    endDate: effectiveRoadmapDraft.endDate,
+    goalRaceId: effectiveRoadmapDraft.goalRaceId,
+    goalRaceName: effectiveRoadmapDraft.goalRaceName,
+    goalRaceDate: effectiveRoadmapDraft.goalRaceDate,
+    sourceAssessmentId: params.assessmentId,
+    phases: effectiveRoadmapDraft.phases,
+  });
+}
+
 export interface AssessmentJobResult {
   assessment: AssessmentRecord;
   roadmap: MacrocycleRoadmap;
@@ -1055,7 +1088,7 @@ export async function runAssessmentJob(options?: {
         race: options?.race,
         schedule,
         todayIso,
-        allowDemoFallback: options?.allowDemoFallback ?? true,
+        allowDemoFallback: options?.allowDemoFallback ?? false,
       });
 
     const stats = computeRunStats(runs);
@@ -1083,39 +1116,20 @@ export async function runAssessmentJob(options?: {
 
     saveAssessment(assessment);
 
-    const fallbackNextStart = addDaysIso(todayIso, 1);
-    const effectiveRoadmapDraft =
-      roadmapDraft && roadmapDraft.endDate > todayIso
-        ? roadmapDraft
-        : buildDeterministicRoadmapDraft({
-            runs,
-            races,
-            startDate: fallbackNextStart,
-            endDate: computeDefaultRoadmapEndDate({
-              todayIso,
-              startDate: fallbackNextStart,
-              races,
-              athlete,
-              schedule,
-            }),
-            lookbackDays,
-          });
-
-    const savedRoadmap = saveRoadmap({
-      id: crypto.randomUUID(),
-      createdAt: now.toISOString(),
+    const savedRoadmap = saveAssessmentRoadmap({
+      roadmapDraft,
+      fallbackStartDate: addDaysIso(todayIso, 1),
+      todayIso,
+      now,
       dataSource,
       generatorMode,
       modelUsed,
-      title: effectiveRoadmapDraft.title,
-      summary: effectiveRoadmapDraft.summary,
-      startDate: effectiveRoadmapDraft.startDate,
-      endDate: effectiveRoadmapDraft.endDate,
-      goalRaceId: effectiveRoadmapDraft.goalRaceId,
-      goalRaceName: effectiveRoadmapDraft.goalRaceName,
-      goalRaceDate: effectiveRoadmapDraft.goalRaceDate,
-      sourceAssessmentId: assessment.id,
-      phases: effectiveRoadmapDraft.phases,
+      assessmentId: assessment.id,
+      runs,
+      races,
+      athlete,
+      schedule,
+      lookbackDays,
     });
 
     const weeksLabel = `${Math.max(1, Math.round(lookbackDays / 7))} weeks`;
@@ -1183,7 +1197,7 @@ export async function runWeeklyReviewJob(options?: {
       reportId: amendTarget.id,
       triggerType,
       force: false,
-      allowDemoFallback: options?.allowDemoFallback ?? true,
+      allowDemoFallback: options?.allowDemoFallback ?? false,
       now,
       fetchRunsOverride: options?.fetchRunsOverride,
     });
@@ -1240,7 +1254,7 @@ export async function runWeeklyReviewJob(options?: {
 
       const { analysis, assessmentMarkdown, roadmapDraft, generatorMode, modelUsed } =
         await generateWeeklyCoachingReview(runs, athlete, previousReports, races, {
-          allowDemoFallback: options?.allowDemoFallback ?? true,
+          allowDemoFallback: options?.allowDemoFallback ?? false,
           schedule,
           lookbackDays,
           isInitialReview: true,
@@ -1276,39 +1290,20 @@ export async function runWeeklyReviewJob(options?: {
       };
       saveAssessment(assessment);
 
-      const firstRoadmapStart = firstPlan.dates[0]?.date ?? addDaysIso(todayIso, 1);
-      const effectiveRoadmapDraft =
-        roadmapDraft && roadmapDraft.endDate > todayIso
-          ? roadmapDraft
-          : buildDeterministicRoadmapDraft({
-              runs,
-              races,
-              startDate: firstRoadmapStart,
-              endDate: computeDefaultRoadmapEndDate({
-                todayIso,
-                startDate: firstRoadmapStart,
-                races,
-                athlete,
-                schedule,
-              }),
-              lookbackDays,
-            });
-
-      const savedRoadmap = saveRoadmap({
-        id: crypto.randomUUID(),
-        createdAt: now.toISOString(),
+      const savedRoadmap = saveAssessmentRoadmap({
+        roadmapDraft,
+        fallbackStartDate: firstPlan.dates[0]?.date ?? addDaysIso(todayIso, 1),
+        todayIso,
+        now,
         dataSource,
         generatorMode,
         modelUsed,
-        title: effectiveRoadmapDraft.title,
-        summary: effectiveRoadmapDraft.summary,
-        startDate: effectiveRoadmapDraft.startDate,
-        endDate: effectiveRoadmapDraft.endDate,
-        goalRaceId: effectiveRoadmapDraft.goalRaceId,
-        goalRaceName: effectiveRoadmapDraft.goalRaceName,
-        goalRaceDate: effectiveRoadmapDraft.goalRaceDate,
-        sourceAssessmentId: assessment.id,
-        phases: effectiveRoadmapDraft.phases,
+        assessmentId: assessment.id,
+        runs,
+        races,
+        athlete,
+        schedule,
+        lookbackDays,
       });
 
       const matchedPlan = matchSyncedRunsToPlan(
@@ -1400,7 +1395,7 @@ export async function runWeeklyReviewJob(options?: {
 
     const { analysis, generatorMode, modelUsed } =
       await generateWeeklyCoachingReview(runs, athlete, previousReports, races, {
-        allowDemoFallback: options?.allowDemoFallback ?? true,
+        allowDemoFallback: options?.allowDemoFallback ?? false,
         schedule,
         lookbackDays: getInclusiveSpanDays(weekStartDate, weekEndDate),
         recentRuns: fetchedCorrected,
@@ -1483,7 +1478,7 @@ export async function runWeeklyReviewJob(options?: {
             : `End of macrocycle (${activeRoadmap.title})`,
           race: matchedRace,
           dataSourceOverride: dataSource,
-          allowDemoFallback: options?.allowDemoFallback ?? true,
+          allowDemoFallback: options?.allowDemoFallback ?? false,
           now,
           fetchRunsOverride: options?.fetchRunsOverride,
         });

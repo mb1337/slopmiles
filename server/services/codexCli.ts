@@ -3,6 +3,13 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { AiModelInfo } from '../../shared/types.js';
+import {
+  buildSafeChildEnv,
+  formatLevelLabel,
+  resolveCliBinaryPath,
+  runCliCommand,
+  stripAnsi,
+} from './cliRuntime.js';
 
 export const FALLBACK_CODEX_MODELS: AiModelInfo[] = [
   {
@@ -33,93 +40,28 @@ export const FALLBACK_CODEX_MODELS: AiModelInfo[] = [
 
 let cachedCodexModels: AiModelInfo[] | null = null;
 
-function isExistingFile(filePath: string): boolean {
-  try {
-    return fs.statSync(filePath).isFile();
-  } catch {
-    return false;
-  }
-}
-
 export function resolveCodexCliPath(configuredPath?: string | null): string | null {
-  const candidates: string[] = [];
-  const pushCandidate = (candidate?: string | null) => {
-    const trimmed = candidate?.trim();
-    if (trimmed && !candidates.includes(trimmed)) {
-      candidates.push(trimmed);
-    }
-  };
-
-  pushCandidate(process.env.CODEX_CLI_PATH);
-  pushCandidate(configuredPath);
-
-  // Respect PATH order first so we pick the exact same `codex` binary the user runs in their shell
-  const pathEnv = process.env.PATH || '';
-  for (const dir of pathEnv.split(path.delimiter)) {
-    const trimmedDir = dir.trim();
-    if (!trimmedDir) continue;
-    pushCandidate(path.join(trimmedDir, 'codex'));
-  }
-
-  // Fallback well-known locations for environments with minimal PATH (e.g. systemd, launchd, Docker)
-  pushCandidate(path.join(os.homedir(), '.local', 'bin', 'codex'));
-  pushCandidate('/opt/homebrew/bin/codex');
-  pushCandidate('/usr/local/bin/codex');
-  pushCandidate(path.join(os.homedir(), '.npm-global', 'bin', 'codex'));
-  pushCandidate('/root/.local/bin/codex');
-  pushCandidate('/usr/bin/codex');
-
-  for (const candidate of candidates) {
-    if (isExistingFile(candidate)) {
-      return candidate;
-    }
-  }
-  return null;
+  return resolveCliBinaryPath({
+    binaryName: 'codex',
+    envVarName: 'CODEX_CLI_PATH',
+    configuredPath,
+  });
 }
 
 export function isCodexCliInstalled(configuredPath?: string | null): boolean {
   return resolveCodexCliPath(configuredPath) !== null;
 }
 
-const SAFE_CODEX_ENV_KEYS = [
-  'PATH',
-  'HOME',
-  'USER',
-  'LOGNAME',
-  'LANG',
-  'LC_ALL',
-  'TZ',
-  'TMPDIR',
-  'TERM',
+const CODEX_EXTRA_ENV_KEYS = [
   'CODEX_HOME',
   'OPENAI_API_KEY',
   'OPENAI_BASE_URL',
   'OPENAI_ORG_ID',
   'OPENAI_PROJECT_ID',
-  'XDG_CONFIG_HOME',
-  'XDG_CACHE_HOME',
-  'XDG_DATA_HOME',
-  'XDG_RUNTIME_DIR',
-  'SSL_CERT_FILE',
-  'SSL_CERT_DIR',
-  'NODE_EXTRA_CA_CERTS',
-  'HTTP_PROXY',
-  'HTTPS_PROXY',
-  'NO_PROXY',
-  'http_proxy',
-  'https_proxy',
-  'no_proxy',
 ] as const;
 
 function buildSafeCodexEnv(): NodeJS.ProcessEnv {
-  const env: NodeJS.ProcessEnv = { NO_COLOR: '1' };
-  for (const key of SAFE_CODEX_ENV_KEYS) {
-    const val = process.env[key];
-    if (val !== undefined) {
-      env[key] = val;
-    }
-  }
-  return env;
+  return buildSafeChildEnv({ extraKeys: CODEX_EXTRA_ENV_KEYS });
 }
 
 function getCodexHomeDir(): string {
@@ -132,63 +74,14 @@ function runCommandWithStdin(
   timeoutMs: number,
   options?: { cwd?: string; stdinText?: string }
 ): Promise<{ stdout: string; stderr: string; code: number | null }> {
-  return new Promise((resolve, reject) => {
-    const hasStdin = options?.stdinText !== undefined;
-    const child = spawn(bin, args, {
-      cwd: options?.cwd,
-      stdio: [hasStdin ? 'pipe' : 'ignore', 'pipe', 'pipe'],
-      env: buildSafeCodexEnv(),
-    });
-
-    let stdout = '';
-    let stderr = '';
-    let settled = false;
-    let killEscalationTimer: ReturnType<typeof setTimeout> | null = null;
-
-    const timer = setTimeout(() => {
-      if (settled) return;
-      settled = true;
-      child.kill('SIGTERM');
-      killEscalationTimer = setTimeout(() => {
-        child.kill('SIGKILL');
-      }, 3_000);
-      killEscalationTimer.unref?.();
-      reject(new Error(`Codex CLI timed out after ${Math.round(timeoutMs / 1000)}s`));
-    }, timeoutMs);
-
-    const cleanup = () => {
-      clearTimeout(timer);
-      if (killEscalationTimer) clearTimeout(killEscalationTimer);
-    };
-
-    child.stdout?.on('data', (chunk: Buffer) => {
-      stdout += chunk.toString('utf8');
-    });
-
-    child.stderr?.on('data', (chunk: Buffer) => {
-      stderr += chunk.toString('utf8');
-    });
-
-    child.on('error', (err) => {
-      if (settled) return;
-      settled = true;
-      cleanup();
-      reject(err);
-    });
-
-    child.on('close', (code) => {
-      if (settled) return;
-      settled = true;
-      cleanup();
-      resolve({ stdout, stderr, code });
-    });
-
-    if (hasStdin && child.stdin) {
-      child.stdin.on('error', () => {
-        // Ignore EPIPE if child exits before consuming stdin
-      });
-      child.stdin.end(options.stdinText, 'utf8');
-    }
+  return runCliCommand({
+    bin,
+    args,
+    timeoutMs,
+    env: buildSafeCodexEnv(),
+    label: 'Codex CLI',
+    cwd: options?.cwd,
+    stdinText: options?.stdinText,
   });
 }
 
@@ -388,8 +281,7 @@ export async function getCodexLoginStatus(
   }
   try {
     const { stdout, stderr, code } = await runCommandWithStdin(codexBin, ['login', 'status'], 8_000);
-    const combined = `${stdout}\n${stderr}`
-      .replace(/\x1b\[[0-9;]*[a-zA-Z]/g, '')
+    const combined = stripAnsi(`${stdout}\n${stderr}`)
       .split(/\r?\n/)
       .map((l) => l.trim())
       .filter((l) => l && !l.startsWith('WARNING:'))
@@ -465,10 +357,7 @@ export async function listCodexModels(configuredPath?: string | null): Promise<{
 }
 
 export function formatCodexReasoningEffortLabel(effort?: string | null): string {
-  const trimmed = (effort ?? '').trim().toLowerCase();
-  if (!trimmed) return '';
-  if (trimmed === 'xhigh') return 'XHigh';
-  return trimmed.charAt(0).toUpperCase() + trimmed.slice(1);
+  return formatLevelLabel(effort);
 }
 
 export function getCodexModelDisplayLabel(modelId: string, reasoningEffort?: string): string {

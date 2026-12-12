@@ -1,3 +1,9 @@
+import {
+  formatDistanceFromMeters,
+  formatDuration,
+  formatElevation,
+  formatPace,
+} from './format.js';
 import type {
   RunCorrection,
   RunCorrectionFields,
@@ -292,33 +298,11 @@ export function applyRunCorrections(
   });
 }
 
-function fmtDist(meters: number, units: UnitPreference): string {
-  return units === 'mi'
-    ? `${(meters / 1609.344).toFixed(2)} mi`
-    : `${(meters / 1000).toFixed(2)} km`;
-}
-
-function fmtDur(seconds: number): string {
-  const h = Math.floor(seconds / 3600);
-  const m = Math.floor((seconds % 3600) / 60);
-  const s = Math.round(seconds % 60);
-  if (h > 0) return `${h}h ${m}m`;
-  if (m > 0) return `${m}m${s > 0 ? ` ${s}s` : ''}`;
-  return `${s}s`;
-}
-
-function fmtPace(mps: number, units: UnitPreference): string {
-  if (!mps || mps <= 0) return '—';
-  const sec = units === 'mi' ? 1609.344 / mps : 1000 / mps;
-  const m = Math.floor(sec / 60);
-  const s = Math.round(sec % 60);
-  if (s === 60) return `${m + 1}:00 /${units}`;
-  return `${m}:${String(s).padStart(2, '0')} /${units}`;
-}
-
-function fmtElev(meters: number, units: UnitPreference): string {
-  return units === 'mi' ? `${Math.round(meters * 3.28084)} ft` : `${Math.round(meters)} m`;
-}
+const fmtDist = (meters: number, units: UnitPreference) =>
+  formatDistanceFromMeters(meters, units, 2);
+const fmtDur = formatDuration;
+const fmtPace = formatPace;
+const fmtElev = formatElevation;
 
 export function buildRunCorrectionChangeSummary(
   original: RunCorrectionOriginal,

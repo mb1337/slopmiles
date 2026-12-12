@@ -86,7 +86,7 @@ final class AppModel {
     /// Revokes the token on the server (best effort) and forgets it locally.
     func signOut() async {
         if case .signedIn(let session) = phase {
-            session.health.stop()
+            session.stop()
             if session.client.token != nil { try? await session.client.logout() }
         }
         forgetCredentials()
@@ -94,7 +94,7 @@ final class AppModel {
     }
 
     private func handleAuthLost() {
-        if case .signedIn(let session) = phase { session.health.stop() }
+        if case .signedIn(let session) = phase { session.stop() }
         forgetCredentials()
         signedOutReason = APIError.authRequired.errorDescription
     }

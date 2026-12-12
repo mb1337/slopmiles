@@ -14,6 +14,7 @@ import {
   getLiveRunsCache,
   getPushNotificationConfig,
   getScheduleConfig,
+  listPushSubscriptions,
   listRunCorrections,
   listSchedulerLogs,
   listWeeklyReports,
@@ -90,13 +91,61 @@ interface QueuedAutoAmend {
 let pendingAutoAmend: QueuedAutoAmend | null = null;
 const lastAutoAmendFingerprintByReportId = new Map<string, string>();
 
+async function runTrackedJob<T>(
+  kind: ActiveGenerationJobKind,
+  run: () => Promise<T>,
+  opts: {
+    summarizeSuccess: (res: T, job: ActiveGenerationJob) => Omit<Parameters<typeof finishActiveJob>[1], 'status'>;
+    onSuccess?: (res: T, job: ActiveGenerationJob) => void;
+    onError?: (err: unknown) => void;
+  }
+): Promise<T> {
+  const runningJob = beginActiveJob(kind);
+  let outcome: Parameters<typeof finishActiveJob>[1] = { status: 'success' };
+  try {
+    const res = await run();
+    outcome = { status: 'success', ...opts.summarizeSuccess(res, runningJob) };
+    opts.onSuccess?.(res, runningJob);
+    return res;
+  } catch (err) {
+    opts.onError?.(err);
+    outcome = {
+      status: 'error',
+      message: err instanceof Error ? err.message : String(err),
+    };
+    throw err;
+  } finally {
+    finishActiveJob(runningJob, outcome);
+  }
+}
+
+function notifyReviewDone(res: WeeklyReviewJobResult, job: ActiveGenerationJob, label: string): void {
+  void notifyWeeklyReviewCompleted({
+    report: res.report,
+    assessment: res.assessment,
+    roadmap: res.roadmap,
+    isInitialSetup: job.kind === 'initial_assessment',
+  }).catch((pushErr) => {
+    console.error(`[push] Failed to send ${label} notification:`, pushErr);
+  });
+}
+
+function notifyAmendmentDone(res: AmendReviewResult, label: string): void {
+  if (!res.amended) return;
+  void notifyWeeklyReviewAmended({
+    report: res.report,
+    summary: res.summary,
+  }).catch((pushErr) => {
+    console.error(`[push] Failed to send ${label} notification:`, pushErr);
+  });
+}
+
 function startBackgroundAutoAmend(job: QueuedAutoAmend): void {
-  const runningJob = beginActiveJob('auto_amendment');
   console.log(`[scheduler] Auto-amending review ${job.reportId}: ${job.reason}`);
-  void (async () => {
-    let outcome: Parameters<typeof finishActiveJob>[1] = { status: 'success' };
-    try {
-      const res = await amendWeeklyReviewReport({
+  void runTrackedJob(
+    'auto_amendment',
+    () =>
+      amendWeeklyReviewReport({
         reportId: job.reportId,
         triggerType: 'scheduled',
         reason: job.reason,
@@ -106,33 +155,20 @@ function startBackgroundAutoAmend(job: QueuedAutoAmend): void {
         allowDemoFallback: job.allowDemoFallback,
         now: job.now,
         fetchRunsOverride: job.fetchRunsOverride,
-      });
-      outcome = {
-        status: 'success',
-        reportId: res.report.id,
-        message: res.summary,
-      };
-      if (res.amended) {
-        void notifyWeeklyReviewAmended({
-          report: res.report,
-          summary: res.summary,
-        }).catch((pushErr) => {
-          console.error('[push] Failed to send auto-amendment notification:', pushErr);
-        });
-      }
-    } catch (err) {
-      if (lastAutoAmendFingerprintByReportId.get(job.reportId) === job.fingerprint) {
-        lastAutoAmendFingerprintByReportId.delete(job.reportId);
-      }
-      console.error('[scheduler] Auto-amendment failed:', err);
-      outcome = {
-        status: 'error',
-        message: err instanceof Error ? err.message : String(err),
-      };
-    } finally {
-      finishActiveJob(runningJob, outcome);
+      }),
+    {
+      summarizeSuccess: (res) => ({ reportId: res.report.id, message: res.summary }),
+      onSuccess: (res) => notifyAmendmentDone(res, 'auto-amendment'),
+      onError: (err) => {
+        if (lastAutoAmendFingerprintByReportId.get(job.reportId) === job.fingerprint) {
+          lastAutoAmendFingerprintByReportId.delete(job.reportId);
+        }
+        console.error('[scheduler] Auto-amendment failed:', err);
+      },
     }
-  })();
+  ).catch(() => {
+    // Error already logged and recorded in finishActiveJob
+  });
 }
 
 function drainPendingAutoAmend(): void {
@@ -151,18 +187,17 @@ export function buildCronExpression(cfg: ScheduleConfig): string {
 
 export function computeNextRunIso(cfg: ScheduleConfig): string | null {
   if (!cfg.enabled) return null;
-  const now = new Date();
-  const candidate = new Date(now);
-  candidate.setSeconds(0, 0);
-  candidate.setHours(cfg.hour, cfg.minute, 0, 0);
-
-  const currentDow = candidate.getDay();
-  let diffDays = (cfg.dayOfWeek - currentDow + 7) % 7;
-  if (diffDays === 0 && candidate.getTime() <= now.getTime()) {
-    diffDays = 7;
+  const expr = buildCronExpression(cfg);
+  const options: { timezone?: string } = {};
+  if (cfg.timezone) {
+    options.timezone = cfg.timezone;
   }
-  candidate.setDate(candidate.getDate() + diffDays);
-  return candidate.toISOString();
+  const probe = cron.createTask(expr, () => {}, options);
+  try {
+    return probe.getNextRun()?.toISOString() ?? null;
+  } finally {
+    probe.destroy();
+  }
 }
 
 export function refreshWorkoutReminderScheduler(): void {
@@ -174,6 +209,9 @@ export function refreshWorkoutReminderScheduler(): void {
   const pushCfg = getPushNotificationConfig();
   if (!pushCfg.workoutsEnabled) {
     console.log('[push] Workout reminder notifications are disabled.');
+    return;
+  }
+  if (listPushSubscriptions().length === 0) {
     return;
   }
 
@@ -234,39 +272,27 @@ export function refreshWeeklyScheduler(): void {
         console.log('[scheduler] Skipping overlapping scheduled run.');
         return;
       }
-      const runningJob = beginActiveJob(inferWeeklyReviewJobKind());
-      console.log(`[scheduler] Triggering scheduled weekly Strava + Gemini review (${expr})`);
-      const p = (async () => {
-        let outcome: Parameters<typeof finishActiveJob>[1] = { status: 'success' };
-        try {
-          const res = await runWeeklyReviewJob({
-            triggerType: 'scheduled',
-            allowDemoFallback: true,
-          });
-          outcome = {
-            status: 'success',
-            reportId: res.report.id,
-            assessmentId: res.assessment?.id,
-          };
-          void notifyWeeklyReviewCompleted({
-            report: res.report,
-            assessment: res.assessment,
-            roadmap: res.roadmap,
-            isInitialSetup: runningJob.kind === 'initial_assessment',
-          }).catch((pushErr) => {
-            console.error('[push] Failed to send scheduled review notification:', pushErr);
-          });
-        } catch (err) {
-          console.error('[scheduler] Scheduled weekly review failed:', err);
-          outcome = {
-            status: 'error',
-            message: err instanceof Error ? err.message : String(err),
-          };
-        } finally {
-          finishActiveJob(runningJob, outcome);
-        }
-      })();
-      await p;
+      console.log(`[scheduler] Triggering scheduled weekly review (${expr})`);
+      try {
+        await runTrackedJob(
+          inferWeeklyReviewJobKind(),
+          () =>
+            runWeeklyReviewJob({
+              triggerType: 'scheduled',
+              allowDemoFallback: false,
+            }),
+          {
+            summarizeSuccess: (res) => ({
+              reportId: res.report.id,
+              assessmentId: res.assessment?.id,
+            }),
+            onSuccess: (res, job) => notifyReviewDone(res, job, 'scheduled review'),
+            onError: (err) => console.error('[scheduler] Scheduled weekly review failed:', err),
+          }
+        );
+      } catch {
+        // Error already logged and recorded
+      }
     },
     options
   );
@@ -317,40 +343,24 @@ export async function runManualOrWebhookReview(
   if (activeJob) {
     throw new Error('A review or assessment is already in progress. Please wait a moment.');
   }
-  const runningJob = beginActiveJob(inferWeeklyReviewJobKind());
-  const p = runWeeklyReviewJob({
-    triggerType,
-    allowDemoFallback: opts?.allowDemoFallback ?? true,
-    lookbackDaysOverride: opts?.lookbackDaysOverride,
-    now: opts?.now,
-    fetchRunsOverride: opts?.fetchRunsOverride,
-  });
-  let outcome: Parameters<typeof finishActiveJob>[1] = { status: 'success' };
-  try {
-    const res = await p;
-    outcome = {
-      status: 'success',
-      reportId: res.report.id,
-      assessmentId: res.assessment?.id,
-    };
-    void notifyWeeklyReviewCompleted({
-      report: res.report,
-      assessment: res.assessment,
-      roadmap: res.roadmap,
-      isInitialSetup: runningJob.kind === 'initial_assessment',
-    }).catch((pushErr) => {
-      console.error('[push] Failed to send review completion notification:', pushErr);
-    });
-    return res;
-  } catch (err) {
-    outcome = {
-      status: 'error',
-      message: err instanceof Error ? err.message : String(err),
-    };
-    throw err;
-  } finally {
-    finishActiveJob(runningJob, outcome);
-  }
+  return runTrackedJob(
+    inferWeeklyReviewJobKind(),
+    () =>
+      runWeeklyReviewJob({
+        triggerType,
+        allowDemoFallback: opts?.allowDemoFallback ?? false,
+        lookbackDaysOverride: opts?.lookbackDaysOverride,
+        now: opts?.now,
+        fetchRunsOverride: opts?.fetchRunsOverride,
+      }),
+    {
+      summarizeSuccess: (res) => ({
+        reportId: res.report.id,
+        assessmentId: res.assessment?.id,
+      }),
+      onSuccess: (res, job) => notifyReviewDone(res, job, 'review completion'),
+    }
+  );
 }
 
 export async function runChatReviewAmendment(
@@ -359,38 +369,19 @@ export async function runChatReviewAmendment(
   if (activeJob) {
     throw new Error('A weekly review is already in progress. Please wait a moment.');
   }
-  const runningJob = beginActiveJob('amendment');
-  const p = amendWeeklyReviewReport({
-    ...opts,
-    triggerType: 'manual',
-    force: true,
-  });
-  let outcome: Parameters<typeof finishActiveJob>[1] = { status: 'success' };
-  try {
-    const res = await p;
-    outcome = {
-      status: 'success',
-      reportId: res.report.id,
-      message: res.summary,
-    };
-    if (res.amended) {
-      void notifyWeeklyReviewAmended({
-        report: res.report,
-        summary: res.summary,
-      }).catch((pushErr) => {
-        console.error('[push] Failed to send amendment notification:', pushErr);
-      });
+  return runTrackedJob(
+    'amendment',
+    () =>
+      amendWeeklyReviewReport({
+        ...opts,
+        triggerType: 'manual',
+        force: true,
+      }),
+    {
+      summarizeSuccess: (res) => ({ reportId: res.report.id, message: res.summary }),
+      onSuccess: (res) => notifyAmendmentDone(res, 'amendment'),
     }
-    return res;
-  } catch (err) {
-    outcome = {
-      status: 'error',
-      message: err instanceof Error ? err.message : String(err),
-    };
-    throw err;
-  } finally {
-    finishActiveJob(runningJob, outcome);
-  }
+  );
 }
 
 /**
@@ -452,7 +443,7 @@ export function maybeTriggerAutoAmendmentForPreviousWeek(options?: {
     reportId: latestReport.id,
     fingerprint: detection.fingerprint,
     reason: detection.reason,
-    allowDemoFallback: latestReport.generatorMode === 'demo_fallback',
+    allowDemoFallback: false,
     now: options?.now,
     fetchRunsOverride: options?.fetchRunsOverride,
   };

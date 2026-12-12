@@ -126,7 +126,6 @@ private struct ReadOnlyField: View {
 
 private struct ProfilePage: View {
     @Environment(AppSession.self) private var session
-    @Environment(\.slop) private var theme
     @State private var error: ErrorMessage?
 
     var body: some View {
@@ -197,11 +196,19 @@ private struct ProfilePage: View {
     }
 
     private func themeSection(_ settings: AppSettings) -> some View {
-        let mode = AppearancePreference(rawValue: settings.themeMode ?? "") ?? .system
-        return SettingsSection(String(localized: "Theme")) {
-            AppearancePicker(selection: mode) { next in
+        let mode = Binding<AppearancePreference>(
+            get: { AppearancePreference(rawValue: settings.themeMode ?? "") ?? .system },
+            set: { next in
                 Task { await $error.capture("Couldn't save appearance") { try await session.setAppearance(next) } }
             }
+        )
+        return SettingsSection(String(localized: "Theme")) {
+            Picker("Appearance mode", selection: mode) {
+                Text("System").tag(AppearancePreference.system)
+                Text("Light").tag(AppearancePreference.light)
+                Text("Dark").tag(AppearancePreference.dark)
+            }
+            .pickerStyle(.segmented)
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 3), spacing: 10) {
                 ForEach(ThemeColorID.allCases, id: \.self) { color in
                     ThemeSwatch(color: color, isActive: settings.themeColor == color) {
@@ -210,46 +217,6 @@ private struct ProfilePage: View {
                 }
             }
         }
-    }
-}
-
-private struct AppearancePicker: View {
-    let selection: AppearancePreference
-    let onSelect: (AppearancePreference) -> Void
-
-    @Environment(\.slop) private var theme
-
-    var body: some View {
-        HStack(spacing: 2) {
-            option(.system, label: String(localized: "System"), symbol: "display")
-            option(.light, label: String(localized: "Light"), symbol: "sun.max")
-            option(.dark, label: String(localized: "Dark"), symbol: "moon")
-        }
-        .padding(2)
-        .background(theme.panel, in: .rect(cornerRadius: 12))
-        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(SlopTheme.borderStrong))
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("Appearance mode")
-    }
-
-    private func option(_ mode: AppearancePreference, label: String, symbol: String) -> some View {
-        let active = selection == mode
-        return Button {
-            onSelect(mode)
-        } label: {
-            Label(label, systemImage: symbol)
-                .labelStyle(TightLabelStyle())
-                .bodyFont(12, weight: .bold)
-                .foregroundStyle(active ? SlopTheme.ink : SlopTheme.secondary)
-                .frame(maxWidth: .infinity, minHeight: 36)
-                .background(active ? theme.ground : .clear, in: .rect(cornerRadius: 10))
-                .overlay {
-                    if active { RoundedRectangle(cornerRadius: 10).strokeBorder(SlopTheme.border) }
-                }
-                .contentShape(.rect)
-        }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(active ? .isSelected : [])
     }
 }
 
@@ -395,7 +362,6 @@ private struct ConnectionPage: View {
     @Environment(AppModel.self) private var model
     @Environment(AppSession.self) private var session
     @Environment(\.openURL) private var openURL
-    @Environment(\.slop) private var theme
 
     @State private var confirmingSignOut = false
     @State private var authSession: AuthSessionSummary?

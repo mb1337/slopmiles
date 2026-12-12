@@ -1,10 +1,13 @@
-import { spawn } from 'node:child_process';
-import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
-import type { AgyModelInfo } from '../../shared/types.js';
+import type { AiModelInfo } from '../../shared/types.js';
+import {
+  buildSafeChildEnv,
+  resolveCliBinaryPath,
+  runCliCommand,
+  stripAnsi,
+} from './cliRuntime.js';
 
-const FALLBACK_MODELS: AgyModelInfo[] = [
+const FALLBACK_MODELS: AiModelInfo[] = [
   { id: 'gemini-4-neon-high', label: 'Gemini 4 Neon (High)' },
   { id: 'gemini-4-neon-xhigh', label: 'Gemini 4 Neon (XHigh)' },
   { id: 'gemini-4-neon-medium', label: 'Gemini 4 Neon (Medium)' },
@@ -15,127 +18,38 @@ const FALLBACK_MODELS: AgyModelInfo[] = [
 ];
 
 export function resolveAgyCliPath(configuredPath?: string | null): string | null {
-  const candidates = [
-    process.env.AGY_CLI_PATH?.trim(),
-    configuredPath?.trim(),
-    '/usr/local/bin/agy',
-    path.join(os.homedir(), '.local', 'bin', 'agy'),
-    '/root/.local/bin/agy',
-    '/opt/homebrew/bin/agy',
-  ].filter((p): p is string => Boolean(p));
-
-  for (const candidate of candidates) {
-    if (fs.existsSync(candidate)) {
-      return candidate;
-    }
-  }
-  return null;
+  return resolveCliBinaryPath({
+    binaryName: 'agy',
+    envVarName: 'AGY_CLI_PATH',
+    configuredPath,
+  });
 }
 
 export function isAgyCliInstalled(configuredPath?: string | null): boolean {
   return resolveAgyCliPath(configuredPath) !== null;
 }
 
-const SAFE_CHILD_ENV_KEYS = [
-  'PATH',
-  'HOME',
-  'USER',
-  'LOGNAME',
-  'LANG',
-  'LC_ALL',
-  'TZ',
-  'TMPDIR',
-  'TERM',
-  'XDG_CONFIG_HOME',
-  'XDG_CACHE_HOME',
-  'XDG_DATA_HOME',
-  'XDG_RUNTIME_DIR',
-  'SSL_CERT_FILE',
-  'SSL_CERT_DIR',
-  'NODE_EXTRA_CA_CERTS',
-  'HTTP_PROXY',
-  'HTTPS_PROXY',
-  'NO_PROXY',
-  'http_proxy',
-  'https_proxy',
-  'no_proxy',
-] as const;
-
-function buildSafeChildEnv(): NodeJS.ProcessEnv {
-  const env: NodeJS.ProcessEnv = { NO_COLOR: '1' };
-  for (const key of SAFE_CHILD_ENV_KEYS) {
-    const val = process.env[key];
-    if (val !== undefined) {
-      env[key] = val;
-    }
-  }
-  return env;
-}
-
-function runCommandNoStdin(
-  bin: string,
-  args: string[],
-  timeoutMs: number,
-  cwd?: string
-): Promise<{ stdout: string; stderr: string; code: number | null }> {
-  return new Promise((resolve, reject) => {
-    const child = spawn(bin, args, {
-      cwd,
-      stdio: ['ignore', 'pipe', 'pipe'],
-      env: buildSafeChildEnv(),
-    });
-
-    let stdout = '';
-    let stderr = '';
-    let settled = false;
-
-    const timer = setTimeout(() => {
-      if (settled) return;
-      settled = true;
-      child.kill('SIGTERM');
-      reject(new Error(`Command timed out after ${Math.round(timeoutMs / 1000)}s`));
-    }, timeoutMs);
-
-    child.stdout.on('data', (chunk: Buffer) => {
-      stdout += chunk.toString('utf8');
-    });
-
-    child.stderr.on('data', (chunk: Buffer) => {
-      stderr += chunk.toString('utf8');
-    });
-
-    child.on('error', (err) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      reject(err);
-    });
-
-    child.on('close', (code) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      resolve({ stdout, stderr, code });
-    });
-  });
-}
-
 export async function listAgyModels(configuredPath?: string | null): Promise<{
-  models: AgyModelInfo[];
+  models: AiModelInfo[];
   live: boolean;
   error?: string;
 }> {
   const agyBin = resolveAgyCliPath(configuredPath) ?? 'agy';
   try {
-    const { stdout } = await runCommandNoStdin(agyBin, ['models'], 20_000);
+    const { stdout } = await runCliCommand({
+      bin: agyBin,
+      args: ['models'],
+      timeoutMs: 20_000,
+      env: buildSafeChildEnv(),
+      label: 'Antigravity CLI',
+    });
 
-    const cleaned = stdout
-      .replace(/\x1b\[[0-9;]*[a-zA-Z]/g, '')
+    const cleaned = stripAnsi(stdout)
       .split(/\r?\n/)
       .map((line) => line.replace(/^.*\r/, '').trim())
       .filter(Boolean);
 
-    const parsed: AgyModelInfo[] = [];
+    const parsed: AiModelInfo[] = [];
     for (const line of cleaned) {
       if (line.startsWith('Error:') || line.includes('Fetching available models')) continue;
       // agy models outputs tab-separated when piped, or 2+ spaces in a TTY
@@ -210,12 +124,14 @@ export async function runAgyWorkspacePrompt(options: {
 
   const label = options.logLabel || 'coach workspace turn';
   console.log(`[agy] Running ${label} with model=${options.model} in ${path.basename(options.cwd)}...`);
-  const { stdout, stderr, code } = await runCommandNoStdin(
-    agyBin,
+  const { stdout, stderr, code } = await runCliCommand({
+    bin: agyBin,
     args,
-    options.timeoutMs ?? 330_000,
-    options.cwd
-  );
+    timeoutMs: options.timeoutMs ?? 330_000,
+    env: buildSafeChildEnv(),
+    cwd: options.cwd,
+    label: 'Antigravity CLI',
+  });
 
   const trimmed = stdout.trim();
   const jsonStart = trimmed.indexOf('{');

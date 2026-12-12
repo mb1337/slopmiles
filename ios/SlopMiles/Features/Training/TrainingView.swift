@@ -94,8 +94,21 @@ struct TrainingView: View {
     }
 
     private func refresh() async {
-        await session.refreshAll()
-        await $error.capture("Couldn't sync with \(session.dataSourceLabel)") { try await session.syncRuns() }
+        await session.refreshAll(includeRunsAndReports: false)
+        var syncFailed = false
+        await $error.capture("Couldn't sync with \(session.dataSourceLabel)") {
+            do {
+                try await session.syncRuns()
+            } catch {
+                syncFailed = true
+                throw error
+            }
+        }
+        if syncFailed {
+            async let reports: Void = session.loadReports()
+            async let runs: Void = { try? await session.loadRuns() }()
+            _ = await (reports, runs)
+        }
     }
 
     // MARK: Week schedule

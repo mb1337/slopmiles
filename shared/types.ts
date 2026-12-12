@@ -275,16 +275,6 @@ export interface AppleHealthStatus {
   latestDailyDate?: string;
 }
 
-export interface AppleHealthSyncResponse {
-  ok: true;
-  status: AppleHealthStatus;
-  settings: AppSettings;
-  upserted: { workouts: number; runs: number; days: number };
-  deleted: number;
-  updatedReports?: WeeklyReportRecord[];
-  autoAmendmentStarted?: boolean;
-}
-
 export interface HealthLap {
   index: number;
   kind: 'lap' | 'segment' | 'activity';
@@ -515,15 +505,13 @@ export interface ScheduleConfig {
   assessmentLookbackDays: number; // Default multi-week assessment window (default 84 = 12 weeks)
 }
 
-export interface AgyModelInfo {
+export interface AiModelInfo {
   id: string;
   label: string;
   reasoningEfforts?: string[];
   defaultReasoningEffort?: string;
   isDefault?: boolean;
 }
-
-export type AiModelInfo = AgyModelInfo;
 
 export type PushNotificationCategory = 'workout' | 'weekly_review' | 'assessment' | 'test';
 

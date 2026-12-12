@@ -197,22 +197,16 @@ export function createRelay(options) {
   }
 
   async function forward(event) {
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), forwardTimeoutMs);
-    try {
-      const res = await fetchImpl(forwardUrl, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${secret}`,
-        },
-        body: JSON.stringify(event),
-        signal: controller.signal,
-      });
-      return { ok: res.ok, status: res.status };
-    } finally {
-      clearTimeout(timeout);
-    }
+    const res = await fetchImpl(forwardUrl, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${secret}`,
+      },
+      body: JSON.stringify(event),
+      signal: AbortSignal.timeout(forwardTimeoutMs),
+    });
+    return { ok: res.ok, status: res.status };
   }
 
   function drain() {

@@ -1,44 +1,23 @@
-/**
- * Source for the coach workspace's `tools/vdot.mjs` lookup tool.
- *
- * VDOT math is based on "Oxygen Power: Performance Tables for Distance Runners"
- * by Jack Daniels and Jimmy Gilbert (ported from slopmiles-old2 packages/domain/src/vdot.ts).
- *
- * The script is plain JavaScript written without template literals so it can live in
- * String.raw. It is a self-contained ES module that reads `profile.json` (for units),
- * `vdot.json` (the saved VDOT), and `context/runs.json` (for `--run`) from the workspace root.
- */
-export function buildVdotToolSource(options: { todayIso: string; staleDays: number }): string {
-  return [
-    '#!/usr/bin/env node',
-    `const TODAY_ISO = ${JSON.stringify(options.todayIso)};`,
-    `const STALE_DAYS = ${JSON.stringify(options.staleDays)};`,
-    VDOT_TOOL_BODY,
-  ].join('\n');
-}
-
-const VDOT_TOOL_BODY = String.raw`
-import fs from 'node:fs';
+#!/usr/bin/env node
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import {
+  MILE,
+  TODAY_ISO,
+  config,
+  fmtClock,
+  fmtDist,
+  parseCliArgs,
+  readJson,
+  units,
+} from './_lib.mjs';
 
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const readJson = (rel, fallback) => {
-  const p = path.join(root, rel);
-  return fs.existsSync(p) ? JSON.parse(fs.readFileSync(p, 'utf8')) : fallback;
-};
-const profile = readJson('profile.json', {});
-const saved = (() => {
-  try {
-    const v = readJson('vdot.json', {});
-    return v && typeof v.value === 'number' ? v : null;
-  } catch {
-    return null;
-  }
-})();
-const units = profile.units === 'km' ? 'km' : 'mi';
-const MILE = 1609.344;
+const STALE_DAYS = typeof config.vdotStaleDays === 'number' ? config.vdotStaleDays : 84;
 const UNIT_METERS = units === 'mi' ? MILE : 1000;
+
+const saved = (() => {
+  const v = readJson('vdot.json', {});
+  return v && typeof v.value === 'number' ? v : null;
+})();
 
 // ---------------------------------------------------------------------------
 // Daniels/Gilbert VDOT model. Distances in meters, times in minutes internally.
@@ -58,44 +37,30 @@ const ZONES = [
   { key: 'R', label: 'Repetition', intensity: 1.06 },
 ];
 
-function vo2CostByVelocity(v) {
-  return C.vo2Cost.a * v * v + C.vo2Cost.b * v + C.vo2Cost.c;
-}
-function vo2Cost(d, t) {
-  return vo2CostByVelocity(d / t);
-}
-function vo2CostDt(d, t) {
-  return (-2 * C.vo2Cost.a * d * d) / Math.pow(t, 3) - (C.vo2Cost.b * d) / (t * t);
-}
-function intensityAt(t) {
-  const k = C.intensity;
-  return k.p1 * Math.exp(k.k1 * t) + k.p2 * Math.exp(k.k2 * t) + k.p0;
-}
-function intensityDt(t) {
-  const k = C.intensity;
-  return k.k1 * k.p1 * Math.exp(k.k1 * t) + k.k2 * k.p2 * Math.exp(k.k2 * t);
-}
-function velocityAt(vdot, intensity) {
+const vo2CostByVelocity = (v) => C.vo2Cost.a * v * v + C.vo2Cost.b * v + C.vo2Cost.c;
+const vo2Cost = (d, t) => vo2CostByVelocity(d / t);
+const vo2CostDt = (d, t) => (-2 * C.vo2Cost.a * d * d) / Math.pow(t, 3) - (C.vo2Cost.b * d) / (t * t);
+const intensityAt = (t) =>
+  C.intensity.p1 * Math.exp(C.intensity.k1 * t) +
+  C.intensity.p2 * Math.exp(C.intensity.k2 * t) +
+  C.intensity.p0;
+const intensityDt = (t) =>
+  C.intensity.k1 * C.intensity.p1 * Math.exp(C.intensity.k1 * t) +
+  C.intensity.k2 * C.intensity.p2 * Math.exp(C.intensity.k2 * t);
+const velocityAt = (vdot, intensity) => {
   const vo2 = vdot * intensity;
   return C.velocity.a * vo2 * vo2 + C.velocity.b * vo2 + C.velocity.c;
-}
-
-function vdotFromRace(distanceMeters, timeSeconds) {
+};
+const vdotFromRace = (distanceMeters, timeSeconds) => {
   const t = timeSeconds / 60;
   return vo2Cost(distanceMeters, t) / intensityAt(t);
-}
-
-function vdotFromPace(secondsPerMeter, zoneKey) {
+};
+const vdotFromPace = (secondsPerMeter, zoneKey) => {
   const zone = ZONES.find((z) => z.key === zoneKey);
   return vo2CostByVelocity(60 / secondsPerMeter) / zone.intensity;
-}
+};
+const zonePace = (vdot, intensity) => 60 / velocityAt(vdot, intensity);
 
-// Seconds per meter.
-function zonePace(vdot, intensity) {
-  return 60 / velocityAt(vdot, intensity);
-}
-
-// Newton's method on vo2Cost(d, t) / vdot - intensity(t) = 0. Returns seconds.
 function projectedRaceSeconds(vdot, d) {
   let t = d / 280;
   for (let i = 0; i < 1000; i += 1) {
@@ -111,9 +76,6 @@ function projectedRaceSeconds(vdot, d) {
   throw new Error('Failed to converge on a projected race time');
 }
 
-// ---------------------------------------------------------------------------
-// Parsing & formatting
-// ---------------------------------------------------------------------------
 const NAMED_DISTANCES = [
   { names: ['1500', '1500m'], meters: 1500, label: '1500m' },
   { names: ['mile', '1mi', '1mile'], meters: MILE, label: 'Mile' },
@@ -128,7 +90,9 @@ const NAMED_DISTANCES = [
   { names: ['half', 'halfmarathon', 'hm', '13.1', '13.1mi', '21.1k', '21.0975k'], meters: 21097.5, label: 'Half Marathon' },
   { names: ['marathon', 'full', 'fm', '26.2', '26.2mi', '42.2k', '42.195k'], meters: 42195, label: 'Marathon' },
 ];
-const EQUIVALENT_LABELS = ['1500m', 'Mile', '3K', '5K', '8K', '10K', '15K', '10 Mile', 'Half Marathon', 'Marathon'];
+const EQUIVALENT_LABELS = [
+  '1500m', 'Mile', '3K', '5K', '8K', '10K', '15K', '10 Mile', 'Half Marathon', 'Marathon',
+];
 
 function parseDistance(raw) {
   const s = String(raw).trim().toLowerCase().replace(/[\s_-]+/g, '');
@@ -143,15 +107,12 @@ function parseDistance(raw) {
   return n * MILE;
 }
 
-// Accepts h:mm:ss, mm:ss, or plain seconds.
 function parseDuration(raw) {
   const s = String(raw).trim();
   if (!/^\d+(?::\d{1,2}(?:\.\d+)?){0,2}$|^\d+(?:\.\d+)?$/.test(s)) return null;
-  const parts = s.split(':').map(Number);
-  return parts.reduce((acc, p) => acc * 60 + p, 0);
+  return s.split(':').map(Number).reduce((acc, p) => acc * 60 + p, 0);
 }
 
-// Pace like "7:30", "7:30/mi", "4:40/km". Returns seconds per meter.
 function parsePace(raw) {
   const m = String(raw).trim().toLowerCase().match(/^([\d:.]+)\s*(?:\/\s*(mi|mile|km|k))?$/);
   if (!m) return null;
@@ -161,44 +122,31 @@ function parsePace(raw) {
   return secs / (unit === 'mi' ? MILE : 1000);
 }
 
-function fmtClock(totalSeconds) {
-  const t = Math.round(totalSeconds);
-  const h = Math.floor(t / 3600);
-  const m = Math.floor((t % 3600) / 60);
-  const s = t % 60;
-  const ss = String(s).padStart(2, '0');
-  return h > 0 ? h + ':' + String(m).padStart(2, '0') + ':' + ss : m + ':' + ss;
-}
-function fmtPace(secondsPerMeter) {
-  return fmtClock(secondsPerMeter * UNIT_METERS) + '/' + units;
-}
-function fmtDist(meters) {
-  return units === 'mi' ? (meters / MILE).toFixed(2) + ' mi' : (meters / 1000).toFixed(2) + ' km';
-}
+const fmtPaceSpm = (secondsPerMeter) => `${fmtClock(secondsPerMeter * UNIT_METERS)}/${units}`;
 
 function printReport(vdot) {
-  console.log('VDOT: ' + vdot.toFixed(1));
+  console.log(`VDOT: ${vdot.toFixed(1)}`);
   console.log('');
-  console.log('Training paces (per ' + units + '; T/I/R also per 400m):');
+  console.log(`Training paces (per ${units}; T/I/R also per 400m):`);
   for (const z of ZONES) {
     const pace = zonePace(vdot, z.intensity);
-    const per400 = z.key === 'I' || z.key === 'R' || z.key === 'T' ? '  (' + fmtClock(pace * 400) + '/400m)' : '';
-    console.log('  ' + z.key + ' ' + (z.label + ':').padEnd(12) + fmtPace(pace) + per400);
+    const per400 =
+      z.key === 'I' || z.key === 'R' || z.key === 'T' ? `  (${fmtClock(pace * 400)}/400m)` : '';
+    console.log(`  ${z.key} ${(z.label + ':').padEnd(12)}${fmtPaceSpm(pace)}${per400}`);
   }
   console.log('');
   console.log('Equivalent race times:');
   for (const label of EQUIVALENT_LABELS) {
     const d = NAMED_DISTANCES.find((x) => x.label === label);
     const secs = projectedRaceSeconds(vdot, d.meters);
-    console.log('  ' + (label + ':').padEnd(15) + fmtClock(secs).padStart(8) + '  (' + fmtPace(secs / d.meters) + ')');
+    console.log(
+      `  ${(label + ':').padEnd(15)}${fmtClock(secs).padStart(8)}  (${fmtPaceSpm(secs / d.meters)})`
+    );
   }
 }
 
-// ---------------------------------------------------------------------------
-// CLI
-// ---------------------------------------------------------------------------
 const USAGE = [
-  'Usage (paces print in ' + units + ' per profile.json):',
+  `Usage (paces print in ${units} per profile.json):`,
   '  node tools/vdot.mjs',
   '      Saved VDOT from vdot.json with its training paces and equivalent race times',
   '  node tools/vdot.mjs --history',
@@ -215,33 +163,31 @@ const USAGE = [
   '      Projected finish time for one distance',
 ].join('\n');
 
-const args = process.argv.slice(2);
-const hasFlag = (f) => args.includes(f);
-const getOpt = (f) => {
-  const idx = args.indexOf(f);
-  return idx >= 0 && idx + 1 < args.length ? args[idx + 1] : null;
-};
+const { args, hasFlag, getOpt } = parseCliArgs();
 function fail(msg) {
-  console.error('Error: ' + msg + '\n\n' + USAGE);
+  console.error(`Error: ${msg}\n\n${USAGE}`);
   process.exit(1);
 }
 function ensureReasonable(vdot) {
   if (!Number.isFinite(vdot) || vdot < 20 || vdot > 90) {
-    fail('Computed VDOT ' + (Number.isFinite(vdot) ? vdot.toFixed(1) : String(vdot)) + ' is outside the supported 20–90 range; check the inputs.');
+    fail(
+      `Computed VDOT ${Number.isFinite(vdot) ? vdot.toFixed(1) : String(vdot)} is outside the supported 20–90 range; check the inputs.`
+    );
   }
   return vdot;
 }
-
 function ageDays(dateIso) {
   if (!TODAY_ISO || !/^\d{4}-\d{2}-\d{2}$/.test(String(dateIso))) return null;
-  return Math.round((Date.parse(TODAY_ISO + 'T12:00:00Z') - Date.parse(dateIso + 'T12:00:00Z')) / 86400000);
+  return Math.round(
+    (Date.parse(`${TODAY_ISO}T12:00:00Z`) - Date.parse(`${dateIso}T12:00:00Z`)) / 86400000
+  );
 }
 function describeSaved() {
   const age = ageDays(saved.effortDate);
-  const ageText = age === null ? '' : ', ' + age + ' days ago';
-  let line = 'Saved VDOT: ' + saved.value.toFixed(1) + ' (' + saved.source + ': ' + saved.detail + ', ' + saved.effortDate + ageText + ')';
+  const ageText = age === null ? '' : `, ${age} days ago`;
+  let line = `Saved VDOT: ${saved.value.toFixed(1)} (${saved.source}: ${saved.detail}, ${saved.effortDate}${ageText})`;
   if (age !== null && age > STALE_DAYS) {
-    line += '\nWarning: based on an effort more than ' + Math.round(STALE_DAYS / 7) + ' weeks old; consider updating it from a recent race, time trial, or workouts.';
+    line += `\nWarning: based on an effort more than ${Math.round(STALE_DAYS / 7)} weeks old; consider updating it from a recent race, time trial, or workouts.`;
   }
   return line;
 }
@@ -258,16 +204,17 @@ if (hasFlag('--history')) {
   }
   console.log('VDOT history (newest first):');
   history.forEach((h, i) => {
-    const who = 'set by ' + (h.setBy === 'athlete' ? 'athlete' : 'coach');
+    const who = `set by ${h.setBy === 'athlete' ? 'athlete' : 'coach'}`;
     if (typeof h.value !== 'number') {
-      console.log('  ' + h.recordedAt + '  cleared (' + (h.setBy === 'athlete' ? 'by athlete' : 'by coach') + ')');
+      console.log(`  ${h.recordedAt}  cleared (${h.setBy === 'athlete' ? 'by athlete' : 'by coach'})`);
       return;
     }
     const older = history.slice(i + 1).find((x) => typeof x.value === 'number');
-    const delta = older ? ' (' + (h.value - older.value >= 0 ? '+' : '') + (h.value - older.value).toFixed(1) + ')' : '';
+    const delta = older
+      ? ` (${h.value - older.value >= 0 ? '+' : ''}${(h.value - older.value).toFixed(1)})`
+      : '';
     console.log(
-      '  ' + h.recordedAt + '  ' + h.value.toFixed(1) + delta + '  ' + (h.source || '?') + ': ' + (h.detail || '') +
-        (h.effortDate ? ', effort ' + h.effortDate : '') + (h.runId ? ', run ' + h.runId : '') + ' · ' + who
+      `  ${h.recordedAt}  ${h.value.toFixed(1)}${delta}  ${h.source || '?'}: ${h.detail || ''}${h.effortDate ? `, effort ${h.effortDate}` : ''}${h.runId ? `, run ${h.runId}` : ''} · ${who}`
     );
   });
   process.exit(0);
@@ -275,7 +222,7 @@ if (hasFlag('--history')) {
 
 if (args.length === 0) {
   if (!saved) {
-    console.log('No VDOT saved yet (vdot.json is empty).\n\n' + USAGE);
+    console.log(`No VDOT saved yet (vdot.json is empty).\n\n${USAGE}`);
     process.exit(0);
   }
   console.log(describeSaved());
@@ -298,17 +245,19 @@ if (vdotOpt !== null) {
 } else if (runOpt !== null) {
   const runs = readJson(path.join('context', 'runs.json'), []);
   const run = runs.find((r) => r.id === runOpt);
-  if (!run) fail('No run with id "' + runOpt + '" (look up exact ids with node tools/runs.mjs)');
+  if (!run) fail(`No run with id "${runOpt}" (look up exact ids with node tools/runs.mjs)`);
   const useElapsed = hasFlag('--elapsed');
   const secs = useElapsed ? run.elapsedTimeSeconds : run.movingTimeSeconds;
-  if (!(run.distanceMeters > 0) || !(secs > 0)) fail('Run ' + runOpt + ' is missing distance or time');
+  if (!(run.distanceMeters > 0) || !(secs > 0)) fail(`Run ${runOpt} is missing distance or time`);
   console.log(
-    'Run: ' + (run.date || '') + ' ' + (run.name || '') + ' (id=' + run.id + ')' + (run.correction ? ' [CORRECTED]' : '')
+    `Run: ${run.date || ''} ${run.name || ''} (id=${run.id})${run.correction ? ' [CORRECTED]' : ''}`
   );
   console.log(
-    'Using ' + fmtDist(run.distanceMeters) + ' in ' + fmtClock(secs) + ' (' + (useElapsed ? 'elapsed' : 'moving') + ' time' +
-      (!useElapsed && run.elapsedTimeSeconds > secs ? '; elapsed was ' + fmtClock(run.elapsedTimeSeconds) + ', use --elapsed for races' : '') +
-      ')'
+    `Using ${fmtDist(run.distanceMeters)} in ${fmtClock(secs)} (${useElapsed ? 'elapsed' : 'moving'} time${
+      !useElapsed && run.elapsedTimeSeconds > secs
+        ? `; elapsed was ${fmtClock(run.elapsedTimeSeconds)}, use --elapsed for races`
+        : ''
+    })`
   );
   console.log('Note: VDOT is only meaningful for all-out efforts (races, time trials). Training runs understate fitness.');
   console.log('');
@@ -316,18 +265,18 @@ if (vdotOpt !== null) {
 } else if (distanceOpt !== null || timeOpt !== null) {
   if (distanceOpt === null || timeOpt === null) fail('--distance and --time must be given together');
   const meters = parseDistance(distanceOpt);
-  if (!meters || meters <= 0) fail('Unrecognized distance "' + distanceOpt + '"');
+  if (!meters || meters <= 0) fail(`Unrecognized distance "${distanceOpt}"`);
   const secs = parseDuration(timeOpt);
-  if (!secs || secs <= 0) fail('Unrecognized time "' + timeOpt + '" (use h:mm:ss or mm:ss)');
-  console.log('Race: ' + fmtDist(meters) + ' in ' + fmtClock(secs) + ' (' + fmtPace(secs / meters) + ')');
+  if (!secs || secs <= 0) fail(`Unrecognized time "${timeOpt}" (use h:mm:ss or mm:ss)`);
+  console.log(`Race: ${fmtDist(meters)} in ${fmtClock(secs)} (${fmtPaceSpm(secs / meters)})`);
   console.log('');
   vdot = ensureReasonable(vdotFromRace(meters, secs));
 } else if (paceOpt !== null) {
   const zoneKey = String(getOpt('--zone') || '').trim().toUpperCase();
   if (!ZONES.some((z) => z.key === zoneKey)) fail('--pace requires --zone E|C|M|T|I|R');
   const spm = parsePace(paceOpt);
-  if (!spm) fail('Unrecognized pace "' + paceOpt + '" (use m:ss, m:ss/mi, or m:ss/km)');
-  console.log('Pace: ' + fmtPace(spm) + ' as ' + zoneKey + ' pace');
+  if (!spm) fail(`Unrecognized pace "${paceOpt}" (use m:ss, m:ss/mi, or m:ss/km)`);
+  console.log(`Pace: ${fmtPaceSpm(spm)} as ${zoneKey} pace`);
   console.log('');
   vdot = ensureReasonable(vdotFromPace(spm, zoneKey));
 } else {
@@ -336,16 +285,15 @@ if (vdotOpt !== null) {
 
 if (saved && vdotOpt === null) {
   const delta = vdot - saved.value;
-  console.log('Compared to saved VDOT ' + saved.value.toFixed(1) + ': ' + (delta >= 0 ? '+' : '') + delta.toFixed(1));
+  console.log(`Compared to saved VDOT ${saved.value.toFixed(1)}: ${delta >= 0 ? '+' : ''}${delta.toFixed(1)}`);
   console.log('');
 }
 
 if (predictOpt !== null) {
   const meters = parseDistance(predictOpt);
-  if (!meters || meters <= 0) fail('Unrecognized distance "' + predictOpt + '"');
+  if (!meters || meters <= 0) fail(`Unrecognized distance "${predictOpt}"`);
   const secs = projectedRaceSeconds(vdot, meters);
-  console.log('VDOT ' + vdot.toFixed(1) + ' → ' + fmtDist(meters) + ': ' + fmtClock(secs) + ' (' + fmtPace(secs / meters) + ')');
+  console.log(`VDOT ${vdot.toFixed(1)} → ${fmtDist(meters)}: ${fmtClock(secs)} (${fmtPaceSpm(secs / meters)})`);
 } else {
   printReport(vdot);
 }
-`;

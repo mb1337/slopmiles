@@ -34,10 +34,6 @@ nonisolated struct AuthStatusResponse: Codable, Sendable {
     var session: AuthSessionSummary?
 }
 
-nonisolated struct OKResponse: Codable, Sendable {
-    var ok: Bool
-}
-
 nonisolated struct ActiveGenerationJob: Codable, Sendable, Hashable {
     var id: String
     var kind: String

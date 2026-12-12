@@ -21,6 +21,7 @@ process.env.DATA_DIR = tmpDir;
 
 const db = await import('../server/db.js');
 const webPush = await import('../server/services/webPush.js');
+const { decryptWebPushPayload } = await import('./helpers/webPushDecrypt.js');
 const pushNotifications = await import('../server/services/pushNotifications.js');
 
 after(() => {
@@ -125,7 +126,7 @@ describe('PWA theme icon synchronization', () => {
     assert.equal(result.ok, true);
     assert.ok(capturedBody, 'Expected encrypted push payload body');
 
-    const decrypted = webPush.decryptWebPushPayload({
+    const decrypted = decryptWebPushPayload({
       encrypted: Buffer.from(capturedBody),
       userPrivateKey: ecdh.getPrivateKey(),
       userAuthSecret: auth,

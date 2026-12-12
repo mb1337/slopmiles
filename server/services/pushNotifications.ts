@@ -8,16 +8,19 @@ import type {
   UnitPreference,
   WeeklyReportRecord,
 } from '../../shared/types.js';
+import { formatDistance, formatMinutes } from '../../shared/format.js';
 import { getPwaIconPaths } from '../../shared/pwaIcons.js';
 import { addDaysIso, diffDaysIso } from '../../shared/trainingWeeks.js';
 import {
   formatScheduledTime12h,
+  getLocalDateAndMinuteOfDay,
   hasScheduledWorkoutActivity,
   hasSeparateStrengthAddon,
   isWorkoutFullyComplete,
   parseScheduledTimeMinutes,
   resolveWorkoutScheduledTime,
 } from '../../shared/workoutUtils.js';
+import { parseUserAgent } from './auth.js';
 import {
   deletePushSubscriptionById,
   getAthleteProfile,
@@ -47,21 +50,8 @@ export interface PushNotificationPayload {
 
 const REMINDER_GRACE_WINDOW_MINUTES = 15;
 
-function formatDistanceLabel(km: number, units: UnitPreference): string {
-  if (units === 'mi') {
-    return `${(km / 1.609344).toFixed(1)} mi`;
-  }
-  return `${km.toFixed(1)} km`;
-}
-
-function formatDurationMinutes(totalMinutes: number): string {
-  const rounded = Math.max(0, Math.round(totalMinutes));
-  const h = Math.floor(rounded / 60);
-  const m = rounded % 60;
-  if (h > 0 && m > 0) return `${h}h ${m}m`;
-  if (h > 0) return `${h}h`;
-  return `${m} min`;
-}
+const formatDistanceLabel = (km: number, units: UnitPreference) => formatDistance(km, units, 1);
+const formatDurationMinutes = (totalMinutes: number) => formatMinutes(totalMinutes, false);
 
 function formatLeadTimePhrase(leadMinutes: number, timeLabel: string, isTomorrow: boolean): string {
   if (leadMinutes <= 0) return 'Scheduled now';
@@ -96,44 +86,9 @@ function formatShortIsoRange(startIso: string, endIso: string): string {
   }
 }
 
-export function getLocalDateAndMinuteOfDay(
-  now = new Date(),
-  timezone?: string
-): { dateIso: string; minuteOfDay: number } {
-  try {
-    const parts = new Intl.DateTimeFormat('en-CA', {
-      timeZone: timezone || undefined,
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit',
-      hour: '2-digit',
-      minute: '2-digit',
-      hourCycle: 'h23',
-    }).formatToParts(now);
-    const get = (type: Intl.DateTimeFormatPartTypes) =>
-      parts.find((p) => p.type === type)?.value ?? '';
-    const year = get('year');
-    const month = get('month');
-    const day = get('day');
-    const rawHour = Number(get('hour'));
-    const hour = rawHour === 24 ? 0 : rawHour;
-    const minute = Number(get('minute'));
-    if (year && month && day && Number.isFinite(hour) && Number.isFinite(minute)) {
-      return {
-        dateIso: `${year}-${month}-${day}`,
-        minuteOfDay: hour * 60 + minute,
-      };
-    }
-  } catch {
-    // Fall back to UTC below
-  }
-  return {
-    dateIso: now.toISOString().slice(0, 10),
-    minuteOfDay: now.getUTCHours() * 60 + now.getUTCMinutes(),
-  };
-}
+export { getLocalDateAndMinuteOfDay };
 
-export function computeWorkoutReminderTrigger(params: {
+function computeWorkoutReminderTrigger(params: {
   workoutDateIso: string;
   scheduledTime: string;
   leadMinutes: number;
@@ -148,7 +103,7 @@ export function computeWorkoutReminderTrigger(params: {
   return { triggerDateIso, triggerMinuteOfDay };
 }
 
-export function isWithinReminderTriggerWindow(params: {
+function isWithinReminderTriggerWindow(params: {
   nowDateIso: string;
   nowMinuteOfDay: number;
   triggerDateIso: string;
@@ -166,35 +121,12 @@ export function describePushDeviceLabel(
   userAgent?: string | null,
   isStandalone?: boolean
 ): string {
-  const ua = userAgent || '';
-  const os = /iPhone/i.test(ua)
-    ? 'iPhone'
-    : /iPad/i.test(ua)
-      ? 'iPad'
-      : /Android/i.test(ua)
-        ? 'Android'
-        : /Macintosh|Mac OS X/i.test(ua)
-          ? 'macOS'
-          : /Windows/i.test(ua)
-            ? 'Windows'
-            : /Linux/i.test(ua)
-              ? 'Linux'
-              : 'Device';
-
-  const browser = /Edg\//i.test(ua)
-    ? 'Edge'
-    : /Firefox\//i.test(ua)
-      ? 'Firefox'
-      : /CriOS|Chrome\//i.test(ua)
-        ? 'Chrome'
-        : /Safari\//i.test(ua) || os === 'iPhone' || os === 'iPad'
-          ? 'Safari'
-          : 'Browser';
-
-  return isStandalone ? `${os} · ${browser} PWA` : `${os} · ${browser}`;
+  const { os, browser } = parseUserAgent(userAgent);
+  const device = os || 'Device';
+  return isStandalone ? `${device} · ${browser} PWA` : `${device} · ${browser}`;
 }
 
-export function findPlannedWorkoutForDate(
+function findPlannedWorkoutForDate(
   reports: WeeklyReportRecord[],
   dateIso: string
 ): PlannedWorkout | null {
@@ -458,62 +390,46 @@ export async function notifyWeeklyReviewCompleted(params: {
     params.isInitialSetup ??
     Boolean(params.assessment && !params.report.analysis.reviewMarkdown?.trim());
 
+  const send = (payload: PushNotificationPayload, topic: string) =>
+    broadcastPushNotification(payload, {
+      ttlSeconds: 86_400,
+      urgency: 'normal',
+      topic,
+      fetchImpl: params.fetchImpl,
+    });
+
   if (isInitialSetup) {
     if (params.assessment && config.assessmentsEnabled) {
-      const payload = buildAssessmentNotification({
-        assessment: params.assessment,
-        roadmap: params.roadmap,
-        units,
-        includesFirstPlan: true,
-      });
-      await broadcastPushNotification(payload, {
-        ttlSeconds: 86_400,
-        urgency: 'normal',
-        topic: 'assessment-ready',
-        fetchImpl: params.fetchImpl,
-      });
+      await send(
+        buildAssessmentNotification({
+          assessment: params.assessment,
+          roadmap: params.roadmap,
+          units,
+          includesFirstPlan: true,
+        }),
+        'assessment-ready'
+      );
       return;
     }
     if (config.weeklyReviewsEnabled) {
-      const payload = buildWeeklyReviewNotification({
-        report: params.report,
-        units,
-      });
-      await broadcastPushNotification(payload, {
-        ttlSeconds: 86_400,
-        urgency: 'normal',
-        topic: 'weekly-review-ready',
-        fetchImpl: params.fetchImpl,
-      });
+      await send(buildWeeklyReviewNotification({ report: params.report, units }), 'weekly-review-ready');
     }
     return;
   }
 
   if (config.weeklyReviewsEnabled) {
-    const reviewPayload = buildWeeklyReviewNotification({
-      report: params.report,
-      units,
-    });
-    await broadcastPushNotification(reviewPayload, {
-      ttlSeconds: 86_400,
-      urgency: 'normal',
-      topic: 'weekly-review-ready',
-      fetchImpl: params.fetchImpl,
-    });
+    await send(buildWeeklyReviewNotification({ report: params.report, units }), 'weekly-review-ready');
   }
 
   if (params.assessment && config.assessmentsEnabled) {
-    const assessmentPayload = buildAssessmentNotification({
-      assessment: params.assessment,
-      roadmap: params.roadmap,
-      units,
-    });
-    await broadcastPushNotification(assessmentPayload, {
-      ttlSeconds: 86_400,
-      urgency: 'normal',
-      topic: 'assessment-ready',
-      fetchImpl: params.fetchImpl,
-    });
+    await send(
+      buildAssessmentNotification({
+        assessment: params.assessment,
+        roadmap: params.roadmap,
+        units,
+      }),
+      'assessment-ready'
+    );
   }
 }
 

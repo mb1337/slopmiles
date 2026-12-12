@@ -35,6 +35,7 @@ export interface WorkspacePromptRequest {
   prompt: string;
   logLabel: string;
   timeoutMs?: number;
+  availability?: Extract<WorkspaceCoachAvailability, { available: true }>;
 }
 
 export type WorkspacePromptOutcome =
@@ -171,7 +172,7 @@ export function checkWorkspaceCoachAvailability(
 export async function runWorkspaceCoachPrompt(
   request: WorkspacePromptRequest
 ): Promise<WorkspacePromptOutcome> {
-  const availability = checkWorkspaceCoachAvailability(request.task);
+  const availability = request.availability ?? checkWorkspaceCoachAvailability(request.task);
   if (!availability.available) {
     return availability;
   }

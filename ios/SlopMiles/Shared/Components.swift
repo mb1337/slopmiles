@@ -332,7 +332,6 @@ struct SlopFieldModifier: ViewModifier {
                 RoundedRectangle(cornerRadius: 12)
                     .strokeBorder(focused ? theme.accent : SlopTheme.inputBorder, lineWidth: 1)
             )
-            .shadow(color: focused ? theme.accent.opacity(0.18) : .clear, radius: 0, x: 0, y: 0)
     }
 }
 
@@ -369,7 +368,6 @@ struct MascotEmptyState<Actions: View>: View {
     let title: String
     var message: String?
     @ViewBuilder var actions: Actions
-    @Environment(\.slop) private var theme
 
     init(_ title: String, message: String? = nil, @ViewBuilder actions: () -> Actions = { EmptyView() }) {
         self.title = title

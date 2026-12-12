@@ -52,6 +52,8 @@ import {
 import { getThemePalette, useResolvedThemeMode } from '../lib/themes';
 import { MarkdownContent } from './MarkdownContent';
 import { MascotImage } from './MascotImage';
+import { InlineDeleteConfirm } from './InlineDeleteConfirm';
+import { PeriodStatStrip } from './PeriodStatStrip';
 import { RoadmapSelector } from './RoadmapSelector';
 
 interface RoadmapViewProps {
@@ -382,47 +384,14 @@ export function RoadmapView({
                   )}
                 </div>
 
-                {/* 4-Column Period Stat Strip */}
-                <div className="grid shrink-0 grid-cols-4 gap-3 border-t border-black/[0.07] pt-3 text-xs dark:border-white/[0.08] sm:gap-6 sm:border-l sm:border-t-0 sm:pl-6 sm:pt-0">
-                  <div className="min-w-0">
-                    <div className="text-[0.6875rem] font-medium text-stone-500 dark:text-stone-400">
-                      Distance
-                    </div>
-                    <div className="font-mono-num mt-0.5 truncate text-xs font-bold text-slop-ink sm:text-sm">
-                      {formatDistance(headerStats.totalDistanceKm, units)}
-                    </div>
-                    <div className="text-[0.6875rem] text-stone-500 dark:text-stone-400">
-                      {headerStats.runsCount}{' '}
-                      {headerStats.runsCount === 1 ? 'run' : 'runs'}
-                    </div>
-                  </div>
-                  <div className="min-w-0">
-                    <div className="text-[0.6875rem] font-medium text-stone-500 dark:text-stone-400">
-                      Avg Pace
-                    </div>
-                    <div className="font-mono-num mt-0.5 truncate text-xs font-bold text-slop-ink sm:text-sm">
-                      {formatPace(headerStats.avgSpeedMps, units)}
-                    </div>
-                  </div>
-                  <div className="min-w-0">
-                    <div className="text-[0.6875rem] font-medium text-stone-500 dark:text-stone-400">
-                      Elevation
-                    </div>
-                    <div className="font-mono-num mt-0.5 truncate text-xs font-bold text-slop-ink sm:text-sm">
-                      +{formatElevation(headerStats.totalElevationMeters, units)}
-                    </div>
-                  </div>
-                  <div className="min-w-0">
-                    <div className="text-[0.6875rem] font-medium text-stone-500 dark:text-stone-400">
-                      Avg HR
-                    </div>
-                    <div className="font-mono-num mt-0.5 truncate text-xs font-bold text-slop-ink sm:text-sm">
-                      {headerStats.avgHeartrate
-                        ? `${Math.round(headerStats.avgHeartrate)} bpm`
-                        : '—'}
-                    </div>
-                  </div>
-                </div>
+                <PeriodStatStrip
+                  runsCount={headerStats.runsCount}
+                  totalDistanceKm={headerStats.totalDistanceKm}
+                  avgSpeedMps={headerStats.avgSpeedMps}
+                  totalElevationMeters={headerStats.totalElevationMeters}
+                  avgHeartrate={headerStats.avgHeartrate}
+                  units={units}
+                />
               </div>
             </section>
           )}
@@ -559,28 +528,15 @@ export function RoadmapView({
 
                 <div className="flex shrink-0 items-center gap-1.5">
                   {confirmingDeleteRoadmapId === selectedRoadmap.id ? (
-                    <div className="flex items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50/75 px-3 py-1.5 dark:border-rose-500/30 dark:bg-rose-950/50">
-                      <span className="text-[11px] font-semibold text-rose-900 dark:text-rose-200">
-                        Delete roadmap?
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => setConfirmingDeleteRoadmapId(null)}
-                        className="rounded-lg border border-black/[0.09] bg-slop-ground px-2.5 py-1 text-[11px] font-bold text-stone-600 hover:text-slop-ink dark:border-white/[0.12] dark:text-stone-300"
-                      >
-                        Cancel
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setConfirmingDeleteRoadmapId(null);
-                          onDeleteRoadmap(selectedRoadmap.id);
-                        }}
-                        className="rounded-lg bg-rose-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-rose-700"
-                      >
-                        Delete
-                      </button>
-                    </div>
+                    <InlineDeleteConfirm
+                      label="Delete roadmap?"
+                      confirmLabel="Delete"
+                      onCancel={() => setConfirmingDeleteRoadmapId(null)}
+                      onConfirm={() => {
+                        setConfirmingDeleteRoadmapId(null);
+                        onDeleteRoadmap(selectedRoadmap.id);
+                      }}
+                    />
                   ) : (
                     <>
                       <button
@@ -1149,28 +1105,15 @@ export function RoadmapView({
 
                 <div className="flex shrink-0 items-center gap-1.5">
                   {confirmingDeleteAssessmentId === selectedAssessment.id ? (
-                    <div className="flex items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50/75 px-3 py-1.5 dark:border-rose-500/30 dark:bg-rose-950/50">
-                      <span className="text-[11px] font-semibold text-rose-900 dark:text-rose-200">
-                        Delete?
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => setConfirmingDeleteAssessmentId(null)}
-                        className="rounded-lg border border-black/[0.09] bg-slop-ground px-2.5 py-1 text-[11px] font-bold text-stone-600 hover:text-slop-ink dark:border-white/[0.12] dark:text-stone-300"
-                      >
-                        Cancel
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setConfirmingDeleteAssessmentId(null);
-                          onDeleteAssessment(selectedAssessment.id);
-                        }}
-                        className="rounded-lg bg-rose-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-rose-700"
-                      >
-                        Delete
-                      </button>
-                    </div>
+                    <InlineDeleteConfirm
+                      label="Delete?"
+                      confirmLabel="Delete"
+                      onCancel={() => setConfirmingDeleteAssessmentId(null)}
+                      onConfirm={() => {
+                        setConfirmingDeleteAssessmentId(null);
+                        onDeleteAssessment(selectedAssessment.id);
+                      }}
+                    />
                   ) : (
                     <>
                       <button

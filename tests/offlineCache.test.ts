@@ -8,12 +8,9 @@ import type {
   WeeklyReportRecord,
 } from '../shared/types.js';
 import {
-  applyWorkoutPatchesToReports,
   buildOfflineCurrentWeekSnapshot,
-  coalesceWorkoutPatch,
   createOfflineCacheStore,
   parseOfflineSnapshot,
-  parsePendingWorkoutQueue,
   type StorageLike,
 } from '../src/lib/offlineCache.js';
 
@@ -256,46 +253,7 @@ describe('offlineCache', () => {
     );
   });
 
-  it('coalesces queued offline workout/strength toggles and applies them to reports', () => {
-    let queue = coalesceWorkoutPatch([], {
-      reportId: 'rep-current',
-      workoutId: 'rep-current-w1',
-      completed: true,
-      queuedAt: '2026-12-07T19:00:00Z',
-    });
-    queue = coalesceWorkoutPatch(queue, {
-      reportId: 'rep-current',
-      workoutId: 'rep-current-w1',
-      strengthCompleted: true,
-      queuedAt: '2026-12-07T19:01:00Z',
-    });
-    queue = coalesceWorkoutPatch(queue, {
-      reportId: 'rep-current',
-      workoutId: 'rep-current-w1',
-      completed: false,
-      queuedAt: '2026-12-07T19:02:00Z',
-    });
-
-    assert.equal(queue.length, 1);
-    assert.deepEqual(queue[0], {
-      reportId: 'rep-current',
-      workoutId: 'rep-current-w1',
-      completed: false,
-      strengthCompleted: true,
-      queuedAt: '2026-12-07T19:02:00Z',
-    });
-
-    const report = makeReport('rep-current', '2026-11-30', '2026-12-06', '2026-12-07', '2026-12-13');
-    // A stale offline toggle must not undo a run that has since synced.
-    report.analysis.plan[0].completed = true;
-    const patched = applyWorkoutPatchesToReports([report], queue);
-    assert.equal(patched[0].analysis.plan[0].completed, true);
-    assert.equal(patched[0].analysis.plan[0].strengthCompleted, true);
-    // Original report remains untouched
-    assert.equal(report.analysis.plan[0].strengthCompleted, false);
-  });
-
-  it('round-trips snapshot & queue through storage and ignores corrupt JSON safely', () => {
+  it('round-trips read-only snapshot through storage and ignores corrupt JSON safely', () => {
     const storage = createMemoryStorage();
     const store = createOfflineCacheStore(() => storage);
     const settings = makeSettings();
@@ -315,19 +273,8 @@ describe('offlineCache', () => {
     assert.equal(store.saveSnapshot(snapshot), true);
     assert.equal(store.loadSnapshot()?.savedAt, '2026-12-07T18:05:00Z');
 
-    store.enqueuePatch({
-      reportId: 'rep-1',
-      workoutId: 'rep-1-w1',
-      completed: true,
-      queuedAt: '2026-12-07T18:10:00Z',
-    });
-    assert.equal(store.loadQueue().length, 1);
-
     store.clearAll();
     assert.equal(store.loadSnapshot(), null);
-    assert.deepEqual(store.loadQueue(), []);
-
     assert.equal(parseOfflineSnapshot('{bad json'), null);
-    assert.deepEqual(parsePendingWorkoutQueue('{bad json'), []);
   });
 });

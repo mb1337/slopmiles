@@ -38,29 +38,29 @@ export function getPushEnvironmentStatus(): PushEnvironmentStatus {
   const isIos = isIosDevice();
   const isStandalone = isStandalonePwa();
   const isSecureContext = typeof window !== 'undefined' && Boolean(window.isSecureContext);
+  const status = (
+    supported: boolean,
+    reason: PushEnvironmentReason,
+    permission: NotificationPermission | 'unsupported' = 'unsupported'
+  ): PushEnvironmentStatus => ({
+    supported,
+    reason,
+    permission,
+    isIos,
+    isStandalone,
+    isSecureContext,
+  });
 
-  if (!isSecureContext) {
-    return {
-      supported: false,
-      reason: 'insecure_context',
-      permission: 'unsupported',
-      isIos,
-      isStandalone,
-      isSecureContext,
-    };
-  }
+  if (!isSecureContext) return status(false, 'insecure_context');
 
   // On iOS Safari (16.4+), Web Push and Notification APIs are only exposed
   // after the web app is added to the Home Screen and launched standalone.
   if (isIos && !isStandalone) {
-    return {
-      supported: false,
-      reason: 'ios_install_required',
-      permission: typeof Notification !== 'undefined' ? Notification.permission : 'unsupported',
-      isIos,
-      isStandalone,
-      isSecureContext,
-    };
+    return status(
+      false,
+      'ios_install_required',
+      typeof Notification !== 'undefined' ? Notification.permission : 'unsupported'
+    );
   }
 
   const hasApis =
@@ -70,37 +70,11 @@ export function getPushEnvironmentStatus(): PushEnvironmentStatus {
     'PushManager' in window &&
     typeof Notification !== 'undefined';
 
-  if (!hasApis) {
-    return {
-      supported: false,
-      reason: 'unsupported',
-      permission: 'unsupported',
-      isIos,
-      isStandalone,
-      isSecureContext,
-    };
-  }
+  if (!hasApis) return status(false, 'unsupported');
 
   const permission = Notification.permission;
-  if (permission === 'denied') {
-    return {
-      supported: false,
-      reason: 'denied',
-      permission,
-      isIos,
-      isStandalone,
-      isSecureContext,
-    };
-  }
-
-  return {
-    supported: true,
-    reason: 'ready',
-    permission,
-    isIos,
-    isStandalone,
-    isSecureContext,
-  };
+  if (permission === 'denied') return status(false, 'denied', permission);
+  return status(true, 'ready', permission);
 }
 
 export function urlBase64ToUint8Array(base64String: string): Uint8Array<ArrayBuffer> {

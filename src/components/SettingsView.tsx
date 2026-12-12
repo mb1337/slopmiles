@@ -36,7 +36,8 @@ import type {
   WeeklyReportRecord,
 } from '../../shared/types';
 import { api, AuthRequiredError } from '../lib/api';
-import { copyTextToClipboard } from '../lib/browser';
+import { useCopyFeedback } from '../lib/useCopyFeedback';
+import { ConfirmDialog } from './ConfirmDialog';
 import { DAYS_OF_WEEK, formatDistanceFromMeters, formatShortDate } from '../lib/format';
 import {
   applyThemeColor,
@@ -115,10 +116,6 @@ export function SettingsView({
   const stravaClientIdInputId = useId();
   const stravaSecretInputId = useId();
   const stravaRefreshInputId = useId();
-  const deleteDataTitleId = useId();
-  const deleteDataDescId = useId();
-
-  const deleteDataDialogRef = useRef<HTMLDialogElement | null>(null);
   const settingsTabListRef = useRef<HTMLUListElement | null>(null);
 
   // On narrow screens the tab strip scrolls; keep the current tab in view (e.g. Strava & AI).
@@ -128,7 +125,7 @@ export function SettingsView({
     if (!current || !list || list.scrollWidth <= list.clientWidth) return;
     list.scrollTo({ left: current.offsetLeft - list.offsetLeft - 16, behavior: 'instant' });
   }, [activeTab]);
-  const cancelDeleteDataBtnRef = useRef<HTMLButtonElement | null>(null);
+  const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
 
   const [aiProvider, setAiProvider] = useState<AiProviderMode>(settings.aiProvider);
   const [agyCliPath, setAgyCliPath] = useState(settings.agyCliPath);
@@ -150,7 +147,7 @@ export function SettingsView({
   const [profileSaveStatus, setProfileSaveStatus] = useState<ProfileSaveStatus>('idle');
   const [autoSavedLabel, setAutoSavedLabel] = useState<string | null>(null);
   const [toast, setToast] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
-  const [copiedAuthUrl, setCopiedAuthUrl] = useState(false);
+  const { copied: copiedAuthUrl, copy: copyAuthUrlText } = useCopyFeedback(3000);
   const [testingStrava, setTestingStrava] = useState(false);
   const [sessions, setSessions] = useState<AuthSessionSummary[]>([]);
   const [loadingSessions, setLoadingSessions] = useState(false);
@@ -485,43 +482,41 @@ export function SettingsView({
   const resolvedThemeMode = useResolvedThemeMode();
 
   useEffect(() => {
-    if (settings.agyCliAvailable) {
+    if (activeTab !== 'connections') return;
+    let cancelled = false;
+    const checks: Array<{
+      provider: AiProviderMode;
+      available: boolean;
+      setLive: (live: boolean | null) => void;
+    }> = [
+      { provider: 'antigravity_cli', available: settings.agyCliAvailable, setLive: setAgyModelsLive },
+      { provider: 'codex_cli', available: settings.codexCliAvailable, setLive: setCodexModelsLive },
+      { provider: 'pi_cli', available: settings.piCliAvailable, setLive: setPiModelsLive },
+    ];
+    for (const check of checks) {
+      if (!check.available) {
+        check.setLive(false);
+        continue;
+      }
       void api
-        .listAgyModels()
+        .listProviderModels(check.provider)
         .then((res) => {
-          setAgyModelsLive(res.live);
+          if (!cancelled) check.setLive(res.live);
         })
         .catch(() => undefined);
-    } else {
-      setAgyModelsLive(false);
     }
-  }, [settings.agyCliAvailable, settings.agyCliPath]);
-
-  useEffect(() => {
-    if (settings.codexCliAvailable) {
-      void api
-        .listCodexModels()
-        .then((res) => {
-          setCodexModelsLive(res.live);
-        })
-        .catch(() => undefined);
-    } else {
-      setCodexModelsLive(false);
-    }
-  }, [settings.codexCliAvailable, settings.codexCliPath]);
-
-  useEffect(() => {
-    if (settings.piCliAvailable) {
-      void api
-        .listPiModels()
-        .then((res) => {
-          setPiModelsLive(res.live);
-        })
-        .catch(() => undefined);
-    } else {
-      setPiModelsLive(false);
-    }
-  }, [settings.piCliAvailable, settings.piCliPath]);
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    activeTab,
+    settings.agyCliAvailable,
+    settings.agyCliPath,
+    settings.codexCliAvailable,
+    settings.codexCliPath,
+    settings.piCliAvailable,
+    settings.piCliPath,
+  ]);
 
   const saveTypedStravaCredentialsIfAny = async () => {
     const secrets: {
@@ -575,14 +570,8 @@ export function SettingsView({
     try {
       await saveTypedStravaCredentialsIfAny();
       const { url } = await api.getStravaAuthUrl();
-      const ok = await copyTextToClipboard(url);
-      if (ok) {
-        setCopiedAuthUrl(true);
-        setTimeout(() => setCopiedAuthUrl(false), 3000);
-        showToast('ok', 'Auth URL copied.');
-      } else {
-        showToast('err', 'Could not copy Auth URL to clipboard.');
-      }
+      const ok = await copyAuthUrlText(url);
+      showToast(ok ? 'ok' : 'err', ok ? 'Auth URL copied.' : 'Could not copy Auth URL to clipboard.');
     } catch (err) {
       showToast('err', err instanceof Error ? err.message : String(err));
     }
@@ -614,54 +603,13 @@ export function SettingsView({
     showToast('ok', 'Cleared Strava token.');
   };
 
-  useEffect(() => {
-    cancelDeleteDataBtnRef.current?.setAttribute('autofocus', '');
-  }, []);
-
-  useEffect(() => {
-    const dialog = deleteDataDialogRef.current;
-    if (!dialog || 'closedBy' in HTMLDialogElement.prototype) return;
-
-    const isOutside = (e: PointerEvent) => {
-      const rect = dialog.getBoundingClientRect();
-      return (
-        e.clientX < rect.left ||
-        e.clientX > rect.right ||
-        e.clientY < rect.top ||
-        e.clientY > rect.bottom
-      );
-    };
-
-    let pressedOutside = false;
-    const handlePointerDown = (e: PointerEvent) => {
-      if (!dialog.open) return;
-      pressedOutside = isOutside(e);
-    };
-    const handlePointerUp = (e: PointerEvent) => {
-      if (dialog.open && pressedOutside && isOutside(e)) {
-        dialog.close();
-      }
-      pressedOutside = false;
-    };
-
-    dialog.addEventListener('pointerdown', handlePointerDown);
-    dialog.addEventListener('pointerup', handlePointerUp);
-    return () => {
-      dialog.removeEventListener('pointerdown', handlePointerDown);
-      dialog.removeEventListener('pointerup', handlePointerUp);
-    };
-  }, []);
-
   const openDeleteDataDialog = () => {
     if (deletingAllData || isGenerating) return;
-    const dialog = deleteDataDialogRef.current;
-    if (dialog && !dialog.open) {
-      dialog.returnValue = '';
-      dialog.showModal();
-    }
+    setDeleteDialogOpen(true);
   };
 
   const handleDeleteAllData = async () => {
+    setDeleteDialogOpen(false);
     setDeletingAllData(true);
     try {
       await onDeleteAllData();
@@ -672,16 +620,6 @@ export function SettingsView({
       if (isMountedRef.current) {
         setDeletingAllData(false);
       }
-    }
-  };
-
-  const handleDeleteDataDialogClose = () => {
-    const dialog = deleteDataDialogRef.current;
-    if (!dialog) return;
-    const choice = dialog.returnValue;
-    dialog.returnValue = '';
-    if (choice === 'delete') {
-      void handleDeleteAllData();
     }
   };
 
@@ -1746,57 +1684,45 @@ export function SettingsView({
         </div>
       )}
 
-      <dialog
-        ref={deleteDataDialogRef}
-        aria-labelledby={deleteDataTitleId}
-        aria-describedby={deleteDataDescId}
-        onClose={handleDeleteDataDialogClose}
-        className="slop-confirm-dialog overflow-y-auto"
-        {...({ closedby: 'any' } as Record<string, unknown>)}
-      >
-        <form method="dialog" className="p-5 sm:p-6">
-          <h1 id={deleteDataTitleId} className="font-display text-lg font-bold text-slop-ink">
-            Delete all data?
-          </h1>
-          <div
-            id={deleteDataDescId}
-            className="mt-2.5 space-y-2.5 text-sm leading-relaxed text-stone-600 dark:text-stone-300"
-          >
-            <p>
-              This permanently removes your training data and can&apos;t be undone:
-            </p>
-            <ul className="list-disc space-y-1 pl-5 text-xs text-stone-700 dark:text-stone-300 sm:text-sm">
-              <li>Synced runs &amp; run corrections</li>
-              <li>Training plans &amp; weekly reviews</li>
-              <li>Macrocycle roadmaps &amp; assessments</li>
-              <li>Coach notes &amp; chat history</li>
-              <li>Races &amp; review logs</li>
-            </ul>
-            <p className="border-l-2 border-black/[0.12] pl-3 text-xs text-stone-600 dark:border-white/[0.15] dark:text-stone-300">
-              <strong className="font-semibold text-slop-ink">Kept:</strong> Strava &amp; AI
-              connections, signed-in devices, theme, training profile, and auto-review schedule
-              settings.
-            </p>
-          </div>
-          <div className="mt-5 flex items-center justify-end gap-2">
+      <ConfirmDialog
+        open={deleteDialogOpen}
+        onClose={() => setDeleteDialogOpen(false)}
+        title="Delete all data?"
+        actions={
+          <>
             <button
-              ref={cancelDeleteDataBtnRef}
-              type="submit"
-              value="cancel"
+              type="button"
+              onClick={() => setDeleteDialogOpen(false)}
               className="slop-btn rounded-xl border border-black/[0.09] bg-slop-ground px-4 py-2 text-xs font-bold text-stone-700 hover:bg-slop-panel dark:border-white/[0.12] dark:text-stone-300"
             >
               Cancel
             </button>
             <button
-              type="submit"
-              value="delete"
+              type="button"
+              onClick={() => void handleDeleteAllData()}
               className="slop-btn rounded-xl bg-rose-600 px-4 py-2 text-xs font-bold text-white hover:bg-rose-700"
             >
               Delete All Data
             </button>
-          </div>
-        </form>
-      </dialog>
+          </>
+        }
+      >
+        <div className="space-y-2.5 text-sm leading-relaxed text-stone-600 dark:text-stone-300">
+          <p>This permanently removes your training data and can&apos;t be undone:</p>
+          <ul className="list-disc space-y-1 pl-5 text-xs text-stone-700 dark:text-stone-300 sm:text-sm">
+            <li>Synced runs &amp; run corrections</li>
+            <li>Training plans &amp; weekly reviews</li>
+            <li>Macrocycle roadmaps &amp; assessments</li>
+            <li>Coach notes &amp; chat history</li>
+            <li>Races &amp; review logs</li>
+          </ul>
+          <p className="border-l-2 border-black/[0.12] pl-3 text-xs text-stone-600 dark:border-white/[0.15] dark:text-stone-300">
+            <strong className="font-semibold text-slop-ink">Kept:</strong> Strava &amp; AI
+            connections, signed-in devices, theme, training profile, and auto-review schedule
+            settings.
+          </p>
+        </div>
+      </ConfirmDialog>
     </div>
   );
 }

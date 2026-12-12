@@ -42,17 +42,15 @@ interface StravaTokenResponse {
   };
 }
 
-export async function exchangeStravaCode(code: string): Promise<StravaTokenRecord> {
-  const { clientId, clientSecret } = getEffectiveStravaClient();
-  if (!clientId || !clientSecret) {
-    throw new Error('Strava Client ID and Client Secret are required to exchange OAuth code.');
-  }
-
+async function requestStravaOAuthToken(
+  params: Record<string, string>,
+  errorContext: string
+): Promise<StravaTokenResponse> {
+  const { clientId, clientSecret } = requireStravaClient(errorContext);
   const body = new URLSearchParams({
     client_id: clientId,
     client_secret: clientSecret,
-    code,
-    grant_type: 'authorization_code',
+    ...params,
   });
 
   const res = await fetch(`${STRAVA_OAUTH_BASE}/token`, {
@@ -62,11 +60,17 @@ export async function exchangeStravaCode(code: string): Promise<StravaTokenRecor
   });
 
   if (!res.ok) {
-    const errText = await res.text();
-    throw new Error(`Strava OAuth token exchange failed (${res.status}): ${errText}`);
+    throw new Error(`${errorContext} (${res.status}): ${await readStravaError(res)}`);
   }
 
-  const data = (await res.json()) as StravaTokenResponse;
+  return (await res.json()) as StravaTokenResponse;
+}
+
+export async function exchangeStravaCode(code: string): Promise<StravaTokenRecord> {
+  const data = await requestStravaOAuthToken(
+    { code, grant_type: 'authorization_code' },
+    'Strava OAuth token exchange failed'
+  );
   const athleteName = data.athlete
     ? [data.athlete.firstname, data.athlete.lastname].filter(Boolean).join(' ') ||
       data.athlete.username ||
@@ -98,32 +102,10 @@ export async function getValidStravaAccessToken(): Promise<string> {
     return tokens.accessToken;
   }
 
-  const { clientId, clientSecret } = getEffectiveStravaClient();
-  if (!clientId || !clientSecret) {
-    throw new Error(
-      'Strava Client ID & Secret are required to refresh your expired Strava access token.'
-    );
-  }
-
-  const body = new URLSearchParams({
-    client_id: clientId,
-    client_secret: clientSecret,
-    grant_type: 'refresh_token',
-    refresh_token: tokens.refreshToken,
-  });
-
-  const res = await fetch(`${STRAVA_OAUTH_BASE}/token`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    body: body.toString(),
-  });
-
-  if (!res.ok) {
-    const errText = await res.text();
-    throw new Error(`Failed to refresh Strava access token (${res.status}): ${errText}`);
-  }
-
-  const data = (await res.json()) as StravaTokenResponse;
+  const data = await requestStravaOAuthToken(
+    { grant_type: 'refresh_token', refresh_token: tokens.refreshToken },
+    'Failed to refresh Strava access token'
+  );
   const updated: StravaTokenRecord = {
     accessToken: data.access_token,
     refreshToken: data.refresh_token || tokens.refreshToken,
@@ -355,12 +337,13 @@ export interface StravaPushSubscription {
   callbackUrl: string;
 }
 
-function requireStravaClient(): { clientId: string; clientSecret: string } {
+function requireStravaClient(context = 'manage the webhook subscription'): {
+  clientId: string;
+  clientSecret: string;
+} {
   const { clientId, clientSecret } = getEffectiveStravaClient();
   if (!clientId || !clientSecret) {
-    throw new Error(
-      'Strava Client ID and Client Secret are required to manage the webhook subscription.'
-    );
+    throw new Error(`Strava Client ID and Client Secret are required (${context}).`);
   }
   return { clientId, clientSecret };
 }

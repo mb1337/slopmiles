@@ -11,14 +11,13 @@
     "dev:client": "vite",
     "build": "npm run build:client && npm run build:server",
     "build:client": "vite build",
-    "build:server": "tsc -p tsconfig.server.json",
+    "build:server": "tsc -p tsconfig.server.json && cp -R server/workspaceTools dist/server/workspaceTools",
     "start": "NODE_ENV=production node dist/server/index.js",
     "auth:link": "node scripts/auth-link.mjs",
     "test": "node --import ./tests/setup.mjs --import tsx --test tests/*.test.ts",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.server.json --noEmit"
   },
   "dependencies": {
-    "cors": "^2.8.5",
     "dotenv": "^16.5.0",
     "express": "^5.1.0",
     "lucide-react": "^0.511.0",
@@ -29,7 +28,6 @@
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.1.7",
-    "@types/cors": "^2.8.18",
     "@types/express": "^5.0.2",
     "@types/node": "^22.15.21",
     "@types/react": "^19.1.5",
