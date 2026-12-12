@@ -1712,8 +1712,19 @@ if (fs.existsSync(clientDist)) {
   });
 }
 
-app.use('/api', (err: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
-  res.status(400).json({ error: err instanceof Error ? err.message : String(err) });
+app.use('/api', (err: unknown, _req: express.Request, res: express.Response, next: express.NextFunction) => {
+  if (res.headersSent) {
+    next(err);
+    return;
+  }
+  const rawStatus =
+    typeof err === 'object' && err !== null
+      ? ((err as { status?: unknown; statusCode?: unknown }).status ??
+          (err as { statusCode?: unknown }).statusCode)
+      : undefined;
+  const status =
+    typeof rawStatus === 'number' && rawStatus >= 400 && rawStatus <= 599 ? rawStatus : 500;
+  res.status(status).json({ error: err instanceof Error ? err.message : String(err) });
 });
 
 // Clean up any leftover scratch workspaces & expired auth tokens on startup

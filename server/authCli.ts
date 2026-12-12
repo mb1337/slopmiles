@@ -23,9 +23,9 @@ function parseArgs(argv: string[]) {
     },
   });
   return {
-    help: Boolean(values.help),
-    listSessions: Boolean(values['list-sessions']),
-    revokeAll: Boolean(values['revoke-all']),
+    help: values.help === true,
+    listSessions: values['list-sessions'] === true,
+    revokeAll: values['revoke-all'] === true,
     url: typeof values.url === 'string' ? values.url : undefined,
     ttl: typeof values.ttl === 'string' ? values.ttl : undefined,
     label: typeof values.label === 'string' ? values.label : undefined,

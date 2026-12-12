@@ -381,6 +381,24 @@ describe('scheduler active job status and end-of-macrocycle assessment lifecycle
     assert.deepEqual(JSON.parse(fs.readFileSync(capturedRacesPath, 'utf8')), []);
   });
 
+  it('computes a future ISO timestamp for enabled schedules and null when disabled', () => {
+    const base = dbModule.getScheduleConfig();
+    assert.equal(schedulerModule.computeNextRunIso({ ...base, enabled: false }), null);
+
+    const nextIso = schedulerModule.computeNextRunIso({
+      ...base,
+      enabled: true,
+      dayOfWeek: 0,
+      hour: 18,
+      minute: 0,
+      timezone: 'America/Chicago',
+    });
+    assert.ok(nextIso, 'expected non-null nextRunIso for an enabled schedule');
+    const nextDate = new Date(nextIso);
+    assert.ok(!Number.isNaN(nextDate.getTime()));
+    assert.ok(nextDate.getTime() > Date.now());
+  });
+
   it('rejects invalid schedules and can start with invalid legacy settings', () => {
     const original = dbModule.getScheduleConfig();
     assert.throws(() => dbModule.saveScheduleConfig({ timezone: 'America/Chcago' }), /valid timezone/);

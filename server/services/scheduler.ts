@@ -194,7 +194,7 @@ export function computeNextRunIso(cfg: ScheduleConfig): string | null {
   }
   const probe = cron.createTask(expr, () => {}, options);
   try {
-    return probe.getNextRun()?.toISOString() ?? null;
+    return probe.getNextRuns(1)[0]?.toISOString() ?? null;
   } finally {
     probe.destroy();
   }
