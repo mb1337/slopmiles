@@ -134,3 +134,63 @@ describe('persistent & sliding auth sessions', () => {
     assert.doesNotMatch(thirdCookie, /;\s*Secure\b/);
   });
 });
+
+describe('native client bearer-token auth', () => {
+  function makeHeaderReq(headers: Record<string, string>): express.Request {
+    return { secure: false, headers } as unknown as express.Request;
+  }
+
+  it('parses Authorization: Bearer headers case-insensitively and ignores other schemes', () => {
+    assert.equal(auth.getBearerToken(makeHeaderReq({ authorization: 'Bearer abc123' })), 'abc123');
+    assert.equal(auth.getBearerToken(makeHeaderReq({ authorization: 'bearer   abc123  ' })), 'abc123');
+    assert.equal(auth.getBearerToken(makeHeaderReq({ authorization: 'Basic abc123' })), null);
+    assert.equal(auth.getBearerToken(makeHeaderReq({ authorization: 'Bearer ' })), null);
+    assert.equal(auth.getBearerToken(makeHeaderReq({})), null);
+  });
+
+  it('prefers a bearer header over a session cookie and reports the source', () => {
+    const both = makeHeaderReq({
+      authorization: 'Bearer from-header',
+      cookie: 'slopmiles_session=from-cookie',
+    });
+    assert.deepEqual(auth.getSessionCredential(both), { token: 'from-header', source: 'bearer' });
+    assert.equal(auth.isBearerAuthenticatedRequest(both), true);
+
+    const cookieOnly = makeHeaderReq({ cookie: 'slopmiles_session=from-cookie' });
+    assert.deepEqual(auth.getSessionCredential(cookieOnly), { token: 'from-cookie', source: 'cookie' });
+    assert.equal(auth.isBearerAuthenticatedRequest(cookieOnly), false);
+    assert.equal(auth.getSessionCredential(makeHeaderReq({})), null);
+  });
+
+  it('authenticates a redeemed login code via bearer token without setting a cookie', () => {
+    auth.clearSessionRefreshTracker();
+    const login = db.createAuthLoginCode({ ttlMinutes: 15 });
+    const redeemed = db.consumeAuthLoginCode(login.code, 'Runner’s iPhone', null);
+    assert.ok(redeemed);
+    assert.equal(redeemed.session.label, 'Runner’s iPhone');
+
+    const req = makeHeaderReq({ authorization: `Bearer ${redeemed.sessionToken}` });
+    const { res, headers } = makeMockRes();
+    const session = auth.getAuthenticatedSession(req, res);
+    assert.ok(session);
+    assert.equal(session.id, redeemed.session.id);
+    assert.equal(headers.has('set-cookie'), false);
+
+    // Cookie-authenticated requests still get their sliding cookie refresh
+    const cookieReq = makeHeaderReq({ cookie: `slopmiles_session=${redeemed.sessionToken}` });
+    const cookieRes = makeMockRes();
+    assert.ok(auth.getAuthenticatedSession(cookieReq, cookieRes.res));
+    assert.equal(cookieRes.headers.has('set-cookie'), true);
+
+    // Revoking the token (logout) invalidates bearer access
+    assert.equal(db.deleteAuthSessionByToken(redeemed.sessionToken), true);
+    assert.equal(auth.getAuthenticatedSession(req, makeMockRes().res), null);
+  });
+
+  it('normalizes client-reported device names', () => {
+    assert.equal(auth.normalizeDeviceName('  Runner’s\n iPhone\t15  '), 'Runner’s iPhone 15');
+    assert.equal(auth.normalizeDeviceName('x'.repeat(200)).length, 80);
+    assert.equal(auth.normalizeDeviceName(42), '');
+    assert.equal(auth.normalizeDeviceName(undefined), '');
+  });
+});

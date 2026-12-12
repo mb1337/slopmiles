@@ -60,7 +60,7 @@ Usage:
 Options:
   --url <url>        Base URL for the login link (overrides APP_URL)
   --ttl <minutes>    One-time code expiry in minutes (default: 15)
-  --label <name>     Optional label for the created browser session (e.g. "iPhone")
+  --label <name>     Optional label for the created session (e.g. "iPhone")
   --list-sessions    Show active signed-in browser sessions
   --revoke-all       Sign out all active browser sessions
   -h, --help         Show this help message
@@ -144,6 +144,8 @@ function main(): void {
     }
     console.log(`  Manual Code:  ${code}`);
     console.log(`  Expires At:   ${expiresAt}`);
+    console.log('');
+    console.log('  Mobile app:   enter your server URL and the Manual Code to pair (see MOBILE_API.md).');
     if (isDocker && !configuredBase) {
       console.log('');
       console.log(

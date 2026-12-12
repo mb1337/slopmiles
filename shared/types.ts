@@ -662,6 +662,26 @@ export interface AuthStatusResponse {
   session?: AuthSessionSummary | null;
 }
 
+/** Response of POST /api/auth/token: a bearer token for native clients (see MOBILE_API.md). */
+export interface AuthTokenResponse {
+  ok: true;
+  /** Null only when the server runs with AUTH_DISABLED=true. */
+  token: string | null;
+  session: AuthSessionSummary | null;
+}
+
+export type AuthMethod = 'cookie' | 'bearer';
+
+/** Response of the public GET /api/meta handshake used by native clients. */
+export interface ServerMetaResponse {
+  app: 'slopmiles';
+  apiVersion: number;
+  minSupportedApiVersion: number;
+  authRequired: boolean;
+  authMethods: AuthMethod[];
+  serverTime: string;
+}
+
 export interface CoachChatActions {
   updatedWorkouts?: WorkoutAdjustmentSummary[];
   memoriesAdded?: CoachMemory[];

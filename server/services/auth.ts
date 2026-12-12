@@ -64,23 +64,62 @@ export function parseCookies(cookieHeader?: string): Record<string, string> {
   return result;
 }
 
-export function getSessionTokenFromRequest(req: express.Request): string | null {
+/** Returns the token from an `Authorization: Bearer <token>` header, if any. */
+export function getBearerToken(req: express.Request): string | null {
+  const header = req.headers.authorization;
+  if (typeof header !== 'string') return null;
+  const match = /^Bearer\s+(.+)$/i.exec(header.trim());
+  const token = match?.[1]?.trim();
+  return token ? token : null;
+}
+
+export type SessionCredentialSource = 'cookie' | 'bearer';
+
+/**
+ * Finds the session credential on a request. Native clients (the mobile companion app)
+ * send `Authorization: Bearer <token>`; the web app relies on the HttpOnly session cookie.
+ * A bearer header takes precedence so a native client is never confused by a stray cookie.
+ */
+export function getSessionCredential(
+  req: express.Request
+): { token: string; source: SessionCredentialSource } | null {
+  const bearer = getBearerToken(req);
+  if (bearer) return { token: bearer, source: 'bearer' };
   const cookies = parseCookies(req.headers.cookie);
-  const token = cookies[SESSION_COOKIE_NAME];
-  return token && token.trim() ? token.trim() : null;
+  const cookieToken = cookies[SESSION_COOKIE_NAME]?.trim();
+  return cookieToken ? { token: cookieToken, source: 'cookie' } : null;
+}
+
+export function getSessionTokenFromRequest(req: express.Request): string | null {
+  return getSessionCredential(req)?.token ?? null;
 }
 
 export function getAuthenticatedSession(
   req: express.Request,
   res?: express.Response
 ): AuthSessionSummary | null {
-  const token = getSessionTokenFromRequest(req);
-  if (!token) return null;
-  const session = getAuthSessionByToken(token, SESSION_TTL_DAYS);
-  if (session && res) {
-    maybeRefreshSessionCookie(req, res, session.id, token);
+  const credential = getSessionCredential(req);
+  if (!credential) return null;
+  const session = getAuthSessionByToken(credential.token, SESSION_TTL_DAYS);
+  // Bearer clients store their token themselves; only cookie sessions get a refreshed cookie.
+  if (session && res && credential.source === 'cookie') {
+    maybeRefreshSessionCookie(req, res, session.id, credential.token);
   }
   return session;
+}
+
+/**
+ * Bearer tokens are never attached by browsers automatically, so bearer-authenticated
+ * requests are not exposed to CSRF and skip the same-origin mutation check.
+ */
+export function isBearerAuthenticatedRequest(req: express.Request): boolean {
+  return getSessionCredential(req)?.source === 'bearer';
+}
+
+/** Session label for a native client: its reported device name, else a generic label. */
+export function normalizeDeviceName(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  return raw.replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80);
 }
 
 export function isSecureRequest(req: express.Request): boolean {

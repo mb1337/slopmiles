@@ -6,11 +6,13 @@ import path from 'node:path';
 import type {
   AiProviderMode,
   AuthSessionSummary,
+  AuthTokenResponse,
   CoachMemory,
   CoachMemoryCategory,
   DataSourceMode,
   RaceEvent,
   RunNote,
+  ServerMetaResponse,
   ThemeColorId,
   ThemeMode,
   WeeklyReportRecord,
@@ -100,6 +102,7 @@ import {
   upsertPushSubscription,
 } from './db.js';
 import { resolveDefaultChatSession } from '../shared/chatSessions.js';
+import { API_VERSION, MIN_SUPPORTED_API_VERSION } from '../shared/apiVersion.js';
 import {
   buildWebAppManifest,
   getPwaIconFileName,
@@ -122,10 +125,13 @@ import {
   createStravaOAuthState,
   describeUserAgent,
   getAuthenticatedSession,
-  getSessionTokenFromRequest,
+  getBearerToken,
+  getSessionCredential,
   isAllowedMutationOrigin,
   isAuthDisabled,
+  isBearerAuthenticatedRequest,
   isSecureRequest,
+  normalizeDeviceName,
   safeSecretEqual,
   SESSION_TTL_DAYS,
   setSessionCookie,
@@ -257,6 +263,21 @@ app.get('/api/health', (_req, res) => {
   res.json({ ok: true, time: new Date().toISOString() });
 });
 
+// Public handshake for native clients: confirms this is a SlopMiles server and which API
+// contract it speaks, before the user pairs the app (see MOBILE_API.md).
+app.get('/api/meta', (_req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const meta: ServerMetaResponse = {
+    app: 'slopmiles',
+    apiVersion: API_VERSION,
+    minSupportedApiVersion: MIN_SUPPORTED_API_VERSION,
+    authRequired: !isAuthDisabled(),
+    authMethods: ['cookie', 'bearer'],
+    serverTime: new Date().toISOString(),
+  };
+  res.json(meta);
+});
+
 // One-time magic login link endpoint (auto-authenticates browser and redirects to /)
 app.get('/auth/login', (req, res) => {
   // Never consume a one-time code on HEAD link-preview probes
@@ -352,12 +373,54 @@ app.post('/api/auth/redeem', (req, res) => {
   res.json({ ok: true, session: consumed.session });
 });
 
+// Native client pairing: redeem a one-time login code for a bearer token returned in the body.
+// No cookie is set; the client stores the token (e.g. in the iOS Keychain) and sends
+// `Authorization: Bearer <token>` on every /api request.
+app.post('/api/auth/token', (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  if (isAuthDisabled()) {
+    const body: AuthTokenResponse = { ok: true, token: null, session: null };
+    res.json(body);
+    return;
+  }
+  if (!isAllowedMutationOrigin(req)) {
+    res.status(403).json({ error: 'Cross-origin request blocked.' });
+    return;
+  }
+  const rate = checkAuthRateLimit(req.ip || '');
+  if (!rate.allowed) {
+    res.status(429).json({
+      error: `Too many login attempts. Try again in ${rate.retryAfterSeconds ?? 60} seconds.`,
+    });
+    return;
+  }
+  const rawCode = typeof req.body?.code === 'string' ? req.body.code.trim() : '';
+  if (!rawCode) {
+    res.status(400).json({ error: 'Login code is required.' });
+    return;
+  }
+
+  const deviceName = normalizeDeviceName(req.body?.deviceName);
+  const consumed = consumeAuthLoginCode(
+    rawCode,
+    deviceName || `SlopMiles app (${describeUserAgent(req.get('user-agent'))})`,
+    SESSION_TTL_DAYS
+  );
+  if (!consumed) {
+    res.status(401).json({ error: 'Invalid, expired, or already-used login code.' });
+    return;
+  }
+
+  console.log(`[auth] New bearer-token session issued via login code (${consumed.session.label})`);
+  const body: AuthTokenResponse = { ok: true, token: consumed.sessionToken, session: consumed.session };
+  res.json(body);
+});
+
 // External cron webhook (accepts CRON_SECRET bearer token or authenticated browser session)
 app.post('/api/cron/weekly-review', async (req, res) => {
   if (!isAuthDisabled()) {
     const expectedSecret = process.env.CRON_SECRET?.trim();
-    const authHeader = req.headers.authorization || '';
-    const bearerToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+    const bearerToken = getBearerToken(req);
     const hasValidCronSecret = Boolean(
       expectedSecret && bearerToken && safeSecretEqual(bearerToken, expectedSecret)
     );
@@ -403,8 +466,7 @@ app.post('/api/strava/webhook/events', (req, res) => {
     res.status(404).json({ error: 'Not found' });
     return;
   }
-  const authHeader = req.headers.authorization || '';
-  const bearerToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+  const bearerToken = getBearerToken(req);
   if (!bearerToken || !safeSecretEqual(bearerToken, secret)) {
     res.status(401).json({ error: 'Unauthorized relay token' });
     return;
@@ -418,7 +480,7 @@ app.post('/api/strava/webhook/events', (req, res) => {
   res.status(202).json({ ok: true, ...outcome });
 });
 
-// Protect all remaining /api/* routes behind session cookie auth
+// Protect all remaining /api/* routes behind a session (browser cookie or native bearer token)
 app.use('/api', (req: AuthenticatedRequest, res, next) => {
   if (isAuthDisabled()) {
     req.authSession = null;
@@ -431,7 +493,11 @@ app.use('/api', (req: AuthenticatedRequest, res, next) => {
     res.status(401).json({ error: 'Authentication required', code: 'AUTH_REQUIRED' });
     return;
   }
-  if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method) && !isAllowedMutationOrigin(req)) {
+  if (
+    !['GET', 'HEAD', 'OPTIONS'].includes(req.method) &&
+    !isBearerAuthenticatedRequest(req) &&
+    !isAllowedMutationOrigin(req)
+  ) {
     res.status(403).json({ error: 'Cross-origin request blocked.' });
     return;
   }
@@ -441,11 +507,15 @@ app.use('/api', (req: AuthenticatedRequest, res, next) => {
 
 // Session management endpoints (authenticated)
 app.post('/api/auth/logout', (req: AuthenticatedRequest, res) => {
-  const token = getSessionTokenFromRequest(req);
-  if (token) {
-    deleteAuthSessionByToken(token);
+  const credential = getSessionCredential(req);
+  if (credential) {
+    deleteAuthSessionByToken(credential.token);
   }
   clearSessionRefreshTracker(req.authSession?.id);
+  if (credential?.source === 'bearer') {
+    res.json({ ok: true });
+    return;
+  }
   clearSessionCookie(req, res);
   if (isSecureRequest(req)) {
     res.setHeader('Clear-Site-Data', '"cookies", "storage", "cache"');

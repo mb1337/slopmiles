@@ -54,3 +54,7 @@ npm start
 ```
 
 For containerized deployment on a local-network Ubuntu server, see [DEPLOY.md](./DEPLOY.md).
+
+## Native Companion App API
+
+Native clients pair with a one-time login code and call the same `/api` routes with a bearer token. See [MOBILE_API.md](./MOBILE_API.md) for the pairing flow, `GET /api/meta` version handshake, and API conventions.
