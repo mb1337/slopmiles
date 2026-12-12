@@ -450,6 +450,7 @@ export default function App() {
       }
       setRaces(racesRes.races);
       setPersistedRuns(runsRes.runs);
+      setLiveSync(runsRes.liveSync);
       setIsOfflineMode(false);
       setOfflineUnavailableOnBoot(false);
       lastLoadedAtRef.current = Date.now();
@@ -1452,7 +1453,7 @@ export default function App() {
   const needsStravaSetup = settings?.dataSource === 'strava_api' && !settings.stravaConnected;
   const syncSourceLabel = settings?.dataSource === 'strava_api' ? 'Strava' : 'Demo';
   // State-or-freshness label shared by the desktop rail and the mobile header pill.
-  // Pages other than Training/Roadmap don't auto-sync, so "Not synced" is a real state there.
+  // The last sync time comes from the server cache on load, so "Not synced" means no sync has happened yet.
   const syncLabel = isOfflineMode
     ? isReconnecting
       ? 'Reconnecting...'

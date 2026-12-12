@@ -205,7 +205,12 @@ export const api = {
     if (params?.startDate) qs.set('startDate', params.startDate);
     if (params?.endDate) qs.set('endDate', params.endDate);
     const query = qs.toString();
-    return apiRequest<{ source: DataSourceMode; runs: StravaRun[]; totalCount: number }>(
+    return apiRequest<{
+      source: DataSourceMode;
+      runs: StravaRun[];
+      totalCount: number;
+      liveSync: LiveRunsSyncState | null;
+    }>(
       `/api/runs${query ? `?${query}` : ''}`
     );
   },

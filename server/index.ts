@@ -723,7 +723,10 @@ app.get('/api/runs', (req, res) => {
     limit,
     applyCorrections: true,
   });
-  res.json({ source: sourceParam, runs, totalCount: runs.length });
+  // Include the cached sync state (never calls Strava) so the sync indicator is accurate on any page
+  const cachedLiveSync = getLiveRunsWithCorrections();
+  const liveSync = cachedLiveSync?.source === sourceParam ? cachedLiveSync : null;
+  res.json({ source: sourceParam, runs, totalCount: runs.length, liveSync });
 });
 
 // Backfill older synced runs from Strava (or demo) into persistent history
