@@ -1,0 +1,895 @@
+import SwiftUI
+
+// MARK: - Day row (mobile accordion)
+
+/// One row of the week list: date tile, badges, title and metrics, with an expandable detail.
+struct DayRow: View {
+    let day: TrainingDay
+    let isOpen: Bool
+    let onToggle: () -> Void
+
+    @Environment(\.slop) private var theme
+    @Environment(\.units) private var units
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(AppSession.self) private var session
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Button(action: onToggle) {
+                header
+                    .padding(12)
+                    .contentShape(.rect)
+            }
+            .buttonStyle(DayRowButtonStyle())
+            .accessibilityHint(isOpen ? "Collapses the day" : "Shows the day's details")
+
+            if isOpen {
+                VStack(alignment: .leading, spacing: 0) {
+                    Hairline()
+                    DayDetailContent(day: day)
+                        .padding(14)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(theme.ground)
+                }
+                .transition(.opacity)
+            }
+        }
+        .background(rowBackground)
+    }
+
+    private var rowBackground: Color {
+        if isOpen { return theme.panel.opacity(0.6) }
+        if day.isMissed { return Color(light: Hue.rose.c50, dark: 0x4C0519, lightAlpha: 0.35, darkAlpha: 0.2) }
+        return theme.ground
+    }
+
+    private var accentColor: Color {
+        if day.isMissed { return Hue.rose.solid }
+        if let workout = day.workout { return workout.workoutType.tint }
+        if !day.runs.isEmpty { return Hue.emerald.solid }
+        return Color(light: 0xD6D3CD, dark: 0x44403C)
+    }
+
+    private var header: some View {
+        HStack(spacing: 12) {
+            dateTile
+
+            VStack(alignment: .leading, spacing: 2) {
+                badges
+                Text(day.primaryTitle)
+                    .bodyFont(14, weight: day.isEmpty ? .medium : .bold)
+                    .foregroundStyle(titleColor)
+                    .strikethrough(day.workout?.isCrossedOff == true && day.workout?.workoutType != .rest)
+                    .opacity(day.workout?.isCrossedOff == true && day.workout?.workoutType != .rest ? 0.55 : 1)
+                    .lineLimit(1)
+                metrics
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            HStack(spacing: 8) {
+                if day.workout?.completed == true || (day.workout == nil && !day.runs.isEmpty) {
+                    CheckBadge()
+                }
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(isOpen ? theme.accent : SlopTheme.faint)
+                    .rotationEffect(.degrees(isOpen ? 180 : 0))
+            }
+        }
+    }
+
+    private var titleColor: Color {
+        if day.isEmpty { return SlopTheme.faint }
+        if day.isMissed { return SlopTheme.muted }
+        return SlopTheme.ink
+    }
+
+    private var dateTile: some View {
+        let dayNumber = String(Int(day.date.suffix(2)) ?? 0)
+        let weekday = DateFormatting.weekdayAbbreviation(day.date).uppercased()
+        return VStack(spacing: 0) {
+            Text(weekday)
+                .bodyFont(10, weight: .bold)
+                .tracking(0.5)
+                .foregroundStyle(day.isToday ? .white.opacity(0.9) : isOpen ? theme.accent : SlopTheme.muted)
+            Text(dayNumber)
+                .monoFont(14)
+            Capsule()
+                .fill(accentColor)
+                .frame(width: 16, height: 2)
+                .overlay(Capsule().strokeBorder(day.isToday ? .white.opacity(0.65) : .clear, lineWidth: 0.5))
+                .padding(.top, 4)
+        }
+        .foregroundStyle(day.isToday ? .white : isOpen ? theme.accent : SlopTheme.ink)
+        .frame(width: 40)
+        .padding(.vertical, 4)
+        .background(
+            day.isToday ? theme.accentSolid : isOpen ? theme.softTint : .clear,
+            in: .rect(cornerRadius: 8)
+        )
+        .accessibilityElement()
+        .accessibilityLabel(DateFormatting.shortDay(day.date))
+    }
+
+    @ViewBuilder
+    private var badges: some View {
+        let workout = day.workout
+        let hasNote = day.runs.contains { !($0.notes ?? []).isEmpty }
+        if workout != nil || day.isMissed || day.isToday || !day.races.isEmpty || hasNote {
+            HStack(spacing: 6) {
+                if let workout { TypePill(type: workout.workoutType) }
+                if day.isMissed { Pill(text: String(localized: "Missed"), hue: .rose, strong: true) }
+                if day.isToday {
+                    Text("Today")
+                        .bodyFont(10, weight: .bold)
+                        .foregroundStyle(theme.accent)
+                }
+                if let workout, workout.hasSeparateStrength {
+                    Pill(text: "", hue: workout.strengthCompleted == true ? .emerald : .violet, systemImage: "dumbbell.fill", strong: true)
+                        .accessibilityLabel(workout.strengthCompleted == true ? "Strength done" : "Strength planned")
+                }
+                if !day.races.isEmpty {
+                    Pill(text: String(localized: "Race"), hue: .fuchsia, systemImage: "flag.fill", strong: true)
+                }
+                if hasNote {
+                    Pill(text: String(localized: "Note"), hue: .sky, systemImage: "note.text", strong: true)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var metrics: some View {
+        if !day.runs.isEmpty {
+            dotted([
+                units.distance(meters: day.loggedDistanceMeters),
+                UnitFormatter.compactDuration(seconds: day.loggedMovingSeconds),
+                day.runs.count == 1 && day.runs[0].averageSpeedMps > 0 ? units.pace(speedMps: day.runs[0].averageSpeedMps) : nil,
+            ])
+            .monoFont(11, weight: .semibold)
+            .foregroundStyle(Hue.emerald.strongText)
+        } else if let workout = day.workout, workout.targetDurationMinutes > 0 || workout.targetDistanceKm > 0 {
+            let time = workout.resolvedScheduledTime(defaults: session.settings?.defaultWorkoutTimes)
+            HStack(spacing: 0) {
+                if let time {
+                    Text(DateFormatting.clockTime(time))
+                        .foregroundStyle(SlopTheme.secondary)
+                        .fontWeight(.semibold)
+                    if workout.targetDurationMinutes > 0 || workout.targetDistanceKm > 0 {
+                        DotSeparator()
+                    }
+                }
+                dotted([
+                    workout.targetDurationMinutes > 0 ? "\(Int(workout.targetDurationMinutes)) min" : nil,
+                    workout.targetDistanceKm > 0 ? "~\(units.distance(km: workout.targetDistanceKm))" : nil,
+                ])
+                .foregroundStyle(SlopTheme.muted)
+            }
+            .monoFont(11, weight: .medium)
+            .lineLimit(1)
+        }
+    }
+
+    private func dotted(_ parts: [String?]) -> some View {
+        let values = parts.compactMap(\.self)
+        return HStack(spacing: 0) {
+            ForEach(Array(values.enumerated()), id: \.offset) { index, value in
+                if index > 0 { DotSeparator() }
+                Text(value)
+            }
+        }
+        .lineLimit(1)
+    }
+}
+
+/// The ` · ` separator in metric lines (`text-stone-300 dark:text-stone-600`).
+struct DotSeparator: View {
+    var body: some View {
+        Text(verbatim: " · ")
+            .foregroundStyle(SlopTheme.separatorDot)
+            .accessibilityHidden(true)
+    }
+}
+
+private struct DayRowButtonStyle: ButtonStyle {
+    @Environment(\.slop) private var theme
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .background(configuration.isPressed ? theme.panel.opacity(0.6) : .clear)
+    }
+}
+
+// MARK: - Day detail
+
+/// The expanded day (`DayDetailContent` in DayDetailPanel.tsx): races, the planned workout,
+/// and every run logged that day.
+struct DayDetailContent: View {
+    let day: TrainingDay
+
+    @Environment(AppSession.self) private var session
+    @Environment(\.units) private var units
+    @Environment(\.slop) private var theme
+    @State private var error: ErrorMessage?
+    @State private var editingNotes = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            ForEach(day.races) { race in
+                raceBanner(race)
+            }
+
+            if let workout = day.workout {
+                workoutSection(workout)
+            }
+
+            if !day.runs.isEmpty {
+                runsSection
+            }
+
+            if day.workout == nil && day.runs.isEmpty && day.races.isEmpty {
+                Text("Nothing planned — no runs logged on \(DateFormatting.weekdayMonthDay(day.date)).")
+                    .bodyFont(12)
+                    .foregroundStyle(SlopTheme.muted)
+                    .padding(.vertical, 8)
+            }
+        }
+        .errorAlert($error)
+    }
+
+    // MARK: Race
+
+    private func raceBanner(_ race: RaceEvent) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: "flag.fill")
+                .font(.system(size: 12))
+                .foregroundStyle(Color(light: Hue.fuchsia.c600, dark: Hue.fuchsia.c400))
+            Text(race.name).fontWeight(.bold)
+            if race.distance != race.name {
+                Text("· \(race.distance)")
+                    .bodyFont(11, weight: .semibold)
+                    .foregroundStyle(Color(light: Hue.fuchsia.c700, dark: Hue.fuchsia.c300))
+            }
+            Spacer(minLength: 4)
+            if let goal = race.goalTime?.nonEmpty {
+                Text("Goal: \(goal)")
+                    .monoFont(11)
+                    .foregroundStyle(Color(light: Hue.fuchsia.c800, dark: Hue.fuchsia.c300))
+            }
+        }
+        .bodyFont(12)
+        .foregroundStyle(Color(light: 0x4A044E, dark: 0xF5D0FE))
+        .padding(.vertical, 8)
+        .padding(.leading, 14)
+        .padding(.trailing, 12)
+        .background(Color(light: Hue.fuchsia.c50, dark: 0x4A044E, lightAlpha: 0.55, darkAlpha: 0.3))
+        .overlay(alignment: .leading) { Rectangle().fill(Color(hex: Hue.fuchsia.c500)).frame(width: 2) }
+    }
+
+    // MARK: Workout
+
+    @ViewBuilder
+    private func workoutSection(_ workout: PlannedWorkout) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            specLine(workout)
+
+            if let reportID = day.workoutReportID, workout.hasScheduledActivity,
+               let time = workout.resolvedScheduledTime(defaults: session.settings?.defaultWorkoutTimes) {
+                ScheduledTimeRow(day: day, workout: workout, reportID: reportID, time: time, error: $error)
+                    .padding(.top, 8)
+            }
+
+            if let reportID = day.workoutReportID, workout.workoutType.isManuallyCompletable {
+                completeButton(workout, reportID: reportID)
+                    .padding(.top, 12)
+            }
+
+            if let details = workout.details?.nonEmpty {
+                MarkdownView(details)
+                    .bodyFont(14)
+                    .foregroundStyle(SlopTheme.body)
+                    .padding(.top, 14)
+            }
+
+            if let strength = workout.normalizedStrengthAddon {
+                strengthCallout(workout, content: strength)
+                    .padding(.top, 16)
+            }
+
+            notes(workout)
+                .padding(.top, 14)
+
+            if let rationale = workout.rationale?.nonEmpty {
+                Text("\(Text("Coach's Note:").bold().italic(false).foregroundStyle(SlopTheme.secondary)) \(rationale)")
+                    .italic()
+                    .bodyFont(12)
+                    .foregroundStyle(SlopTheme.muted)
+                    .padding(.top, 12)
+            }
+        }
+        .sheet(isPresented: $editingNotes) {
+            if let reportID = day.workoutReportID {
+                TextEditorSheet(
+                    title: String(localized: "Your Notes"),
+                    initialText: workout.athleteNotes ?? "",
+                    prompt: String(localized: "How did it go? Anything your coach should know?")
+                ) { text in
+                    try await session.updateWorkout(workout, in: reportID, patch: .init(athleteNotes: text))
+                }
+            }
+        }
+    }
+
+    private func specLine(_ workout: PlannedWorkout) -> some View {
+        let pace = workout.targetPaceDescription.flatMap(meaningful)
+        let hr = workout.targetHrZone.flatMap(meaningful)
+        return FlowLayout(spacing: 0, lineSpacing: 4) {
+            if workout.targetDurationMinutes > 0 {
+                Text("\(Int(workout.targetDurationMinutes)) min")
+                    .monoFont(12)
+                    .foregroundStyle(SlopTheme.ink)
+            }
+            if workout.targetDistanceKm > 0 {
+                if workout.targetDurationMinutes > 0 { DotSeparator().monoFont(12) }
+                Text("~\(units.distance(km: workout.targetDistanceKm))")
+                    .monoFont(12, weight: .semibold)
+                    .foregroundStyle(SlopTheme.body)
+            }
+            if let pace {
+                if workout.targetDurationMinutes > 0 || workout.targetDistanceKm > 0 { DotSeparator().monoFont(12) }
+                Text(pace)
+                    .monoFont(12, weight: .semibold)
+                    .foregroundStyle(SlopTheme.body)
+            }
+            if let hr {
+                DotSeparator().monoFont(12)
+                Text(hr)
+                    .bodyFont(12, weight: .semibold)
+                    .foregroundStyle(SlopTheme.secondary)
+            }
+        }
+    }
+
+    /// `isMeaningfulMetricLabel`: hides "N/A", "—" and friends.
+    private func meaningful(_ value: String) -> String? {
+        guard let trimmed = value.nonEmpty else { return nil }
+        let lowered = trimmed.lowercased()
+        return ["n/a", "na", "-", "—", "none", "null"].contains(lowered) ? nil : trimmed
+    }
+
+    private func completeButton(_ workout: PlannedWorkout, reportID: String) -> some View {
+        let isStrength = workout.workoutType == .strength
+        let done = workout.completed == true
+        let futureIncomplete = day.isFuture && !done
+        let fill: Color = done ? Hue.emerald.solidDark : isStrength ? Color(hex: Hue.violet.c600) : theme.accentSolid
+        return Button {
+            Task {
+                await $error.capture("Couldn't update workout") {
+                    try await session.updateWorkout(workout, in: reportID, patch: .init(completed: !done))
+                }
+            }
+        } label: {
+            Label {
+                Text(done ? (isStrength ? "Strength Completed" : "Completed") : (isStrength ? "Mark Strength Complete" : "Mark Complete"))
+            } icon: {
+                Image(systemName: isStrength && !done ? "dumbbell.fill" : "checkmark")
+                    .fontWeight(.heavy)
+            }
+            .bodyFont(12, weight: .bold)
+        }
+        .buttonStyle(AccentButtonStyle(fill: fill))
+        .disabled(futureIncomplete)
+        .sensoryFeedback(.success, trigger: done) { !$0 && $1 }
+    }
+
+    private func strengthCallout(_ workout: PlannedWorkout, content: String) -> some View {
+        let showToggle = workout.hasSeparateStrength && day.workoutReportID != nil
+        let done = showToggle && workout.strengthCompleted == true
+        let hue: Hue = done ? .emerald : .violet
+        return RuledCallout(color: done ? Hue.emerald.solid.opacity(0.7) : Color(hex: Hue.violet.c500).opacity(0.75)) {
+            HStack {
+                Label("Strength & Stability", systemImage: "dumbbell.fill")
+                    .labelStyle(TightLabelStyle())
+                    .bodyFont(11, weight: .bold)
+                    .textCase(.uppercase)
+                    .tracking(0.5)
+                    .foregroundStyle(hue.text)
+                Spacer(minLength: 8)
+                if showToggle, let reportID = day.workoutReportID {
+                    Button {
+                        Task {
+                            await $error.capture("Couldn't update strength") {
+                                try await session.updateWorkout(workout, in: reportID, patch: .init(strengthCompleted: !done))
+                            }
+                        }
+                    } label: {
+                        Label(done ? "Strength Completed" : "Mark Complete", systemImage: "checkmark")
+                            .labelStyle(TightLabelStyle())
+                            .bodyFont(11, weight: .bold)
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 10)
+                            .frame(minHeight: 32)
+                            .background(done ? Hue.emerald.solidDark : Color(hex: Hue.violet.c600), in: .rect(cornerRadius: 8))
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(day.isFuture && !done)
+                    .opacity(day.isFuture && !done ? 0.45 : 1)
+                }
+            }
+            MarkdownView(content)
+                .bodyFont(13)
+                .foregroundStyle(SlopTheme.body)
+                .opacity(done ? 0.65 : 1)
+        }
+    }
+
+    @ViewBuilder
+    private func notes(_ workout: PlannedWorkout) -> some View {
+        if let notes = workout.athleteNotes?.nonEmpty {
+            RuledCallout(color: Color(light: Hue.stone.c300, dark: Hue.stone.c600)) {
+                Text("\(Text("Your Notes:").bold().foregroundStyle(SlopTheme.ink)) \(notes)")
+                    .bodyFont(12)
+                    .foregroundStyle(SlopTheme.body)
+                if day.workoutReportID != nil {
+                    Button("Edit notes") { editingNotes = true }
+                        .buttonStyle(.plain)
+                        .bodyFont(11, weight: .bold)
+                        .foregroundStyle(theme.accent)
+                }
+            }
+        } else if day.workoutReportID != nil, !day.isFuture {
+            Button {
+                editingNotes = true
+            } label: {
+                Label("Add notes for your coach", systemImage: "square.and.pencil")
+                    .labelStyle(TightLabelStyle())
+            }
+            .buttonStyle(GhostButtonStyle(color: theme.accent))
+            .padding(.leading, -10)
+        }
+    }
+
+    // MARK: Runs
+
+    private var runsSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if day.workout != nil { Hairline() }
+            if day.workout != nil || day.runs.count > 1 {
+                HStack {
+                    EyebrowText(day.workout != nil ? String(localized: "Logged Activity") : String(localized: "Logged Runs"),
+                                color: Hue.emerald.strongText)
+                    Spacer()
+                    if day.runs.count > 1 {
+                        Text("Total: \(units.distance(meters: day.loggedDistanceMeters)) · \(UnitFormatter.compactDuration(seconds: day.loggedMovingSeconds))")
+                            .monoFont(11, weight: .semibold)
+                            .foregroundStyle(SlopTheme.muted)
+                    }
+                }
+            }
+            ForEach(Array(day.runs.enumerated()), id: \.element.id) { index, run in
+                if index > 0 { Hairline() }
+                LoggedRunCard(run: run, isMatched: day.workout?.matchedRun?.runId == run.id)
+            }
+        }
+    }
+}
+
+/// `inline-flex items-center gap-1` labels: icon and title close together.
+struct TightLabelStyle: LabelStyle {
+    var iconColor: Color?
+
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 5) {
+            if let iconColor {
+                configuration.icon.imageScale(.small).foregroundStyle(iconColor)
+            } else {
+                configuration.icon.imageScale(.small)
+            }
+            configuration.title
+        }
+    }
+}
+
+// MARK: - Scheduled time
+
+private struct ScheduledTimeRow: View {
+    let day: TrainingDay
+    let workout: PlannedWorkout
+    let reportID: String
+    let time: String
+    @Binding var error: ErrorMessage?
+
+    @Environment(AppSession.self) private var session
+    @Environment(\.slop) private var theme
+
+    private var defaultTime: String? {
+        let key = workout.dayOfWeek.lowercased()
+        return session.settings?.defaultWorkoutTimes?[key] ?? PlannedWorkout.defaultTimes[key]
+    }
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Label("Scheduled", systemImage: "clock")
+                .labelStyle(TightLabelStyle())
+                .bodyFont(11, weight: .bold)
+                .foregroundStyle(SlopTheme.secondary)
+                .symbolRenderingMode(.monochrome)
+                .tint(theme.accent)
+
+            DatePicker("Scheduled time", selection: binding, displayedComponents: .hourAndMinute)
+                .labelsHidden()
+                .monoFont(14)
+
+            if workout.scheduledTimeCustomized == true, let defaultTime, defaultTime != time {
+                Button {
+                    update(.reset)
+                } label: {
+                    Label("Reset", systemImage: "arrow.counterclockwise")
+                        .labelStyle(TightLabelStyle())
+                }
+                .buttonStyle(GhostButtonStyle(color: SlopTheme.muted))
+            }
+        }
+    }
+
+    private var binding: Binding<Date> {
+        Binding {
+            let parts = time.split(separator: ":").compactMap { Int($0) }
+            return Calendar.current.date(from: DateComponents(hour: parts.first ?? 7, minute: parts.last ?? 0)) ?? .now
+        } set: { date in
+            let c = Calendar.current.dateComponents([.hour, .minute], from: date)
+            let value = String(format: "%02d:%02d", c.hour ?? 0, c.minute ?? 0)
+            if value != time { update(.set(value)) }
+        }
+    }
+
+    private func update(_ change: APIClient.WorkoutPatch.TimeChange) {
+        Task {
+            await $error.capture("Couldn't change the time") {
+                try await session.updateWorkout(workout, in: reportID, patch: .init(scheduledTime: change))
+            }
+        }
+    }
+}
+
+// MARK: - Logged run
+
+/// `LoggedRunDetailCard`: one synced run with its metrics, notes and splits.
+struct LoggedRunCard: View {
+    let run: StravaRun
+    let isMatched: Bool
+
+    @Environment(AppSession.self) private var session
+    @Environment(\.units) private var units
+    @Environment(\.slop) private var theme
+    @State private var noteDraft: RunNote?
+    @State private var addingNote = false
+    @State private var error: ErrorMessage?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            FlowLayout(spacing: 8, lineSpacing: 6) {
+                CheckBadge()
+                Text(run.name)
+                    .displayFont(16)
+                    .foregroundStyle(SlopTheme.ink)
+                if isMatched { Pill(text: String(localized: "Matched to Plan"), hue: .emerald, strong: true) }
+                if run.sportType != "Run" { Pill(text: run.sportType, hue: .stone) }
+                if run.correction != nil { Pill(text: String(localized: "Corrected"), hue: .amber, systemImage: "pencil", strong: true) }
+                if let count = run.notes?.count, count > 0 {
+                    Pill(text: count == 1 ? String(localized: "Note") : String(localized: "\(count) Notes"), hue: .sky, systemImage: "note.text", strong: true)
+                }
+            }
+
+            metricsGrid
+                .padding(.top, 12)
+
+            telemetry
+                .padding(.top, 10)
+
+            if let correction = run.correction {
+                RuledCallout(color: Hue.amber.solid.opacity(0.8)) {
+                    Label("Corrected Workout", systemImage: "pencil")
+                        .labelStyle(TightLabelStyle())
+                        .bodyFont(11, weight: .bold)
+                        .foregroundStyle(Hue.amber.text)
+                    Text(correction.reason)
+                        .bodyFont(12)
+                        .foregroundStyle(SlopTheme.body)
+                }
+                .padding(.top, 12)
+            }
+
+            if let description = run.description?.nonEmpty {
+                Text("“\(description)”")
+                    .italic()
+                    .bodyFont(12)
+                    .foregroundStyle(SlopTheme.secondary)
+                    .padding(.top, 12)
+            }
+
+            notesSection
+                .padding(.top, 12)
+
+            if let splits = run.splits, !splits.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    EyebrowText(String(localized: "Splits"))
+                    FlowLayout(spacing: 12, lineSpacing: 4) {
+                        ForEach(splits) { split in
+                            splitText(split)
+                        }
+                    }
+                }
+                .padding(.top, 14)
+            }
+        }
+        .sheet(item: $noteDraft) { note in
+            TextEditorSheet(title: String(localized: "Edit Note"), initialText: note.content, prompt: String(localized: "Note")) { text in
+                let notes = try await session.call { try await $0.updateRunNote(id: note.id, content: text) }
+                session.updateNotes(notes, forRun: run.id)
+            }
+        }
+        .sheet(isPresented: $addingNote) {
+            TextEditorSheet(
+                title: String(localized: "Add Note"),
+                initialText: "",
+                prompt: String(localized: "Tell your coach how this run felt, or why it was cut short.")
+            ) { text in
+                let notes = try await session.call { try await $0.addRunNote(runID: run.id, content: text) }
+                session.updateNotes(notes, forRun: run.id)
+            }
+        }
+        .errorAlert($error)
+    }
+
+    private var metricsGrid: some View {
+        let hasHR = (run.averageHeartrate ?? 0) > 0
+        let cells: [(String, String)] = [
+            (String(localized: "Distance"), units.distance(meters: run.distanceMeters)),
+            (String(localized: "Moving Time"), UnitFormatter.compactDuration(seconds: run.movingTimeSeconds)),
+            (String(localized: "Avg Pace"), units.pace(speedMps: run.averageSpeedMps)),
+            hasHR
+                ? (String(localized: "Avg HR"), "\(Int((run.averageHeartrate ?? 0).rounded())) bpm")
+                : (String(localized: "Elevation"), "+\(units.elevation(meters: run.totalElevationGainMeters))"),
+        ]
+        return VStack(spacing: 0) {
+            Hairline()
+            Grid(alignment: .leading, horizontalSpacing: 24, verticalSpacing: 10) {
+                ForEach(0..<2) { row in
+                    GridRow {
+                        ForEach(0..<2) { column in
+                            let cell = cells[row * 2 + column]
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(cell.0.uppercased())
+                                    .bodyFont(11, weight: .medium)
+                                    .tracking(0.5)
+                                    .foregroundStyle(SlopTheme.muted)
+                                Text(cell.1)
+                                    .monoFont(15)
+                                    .foregroundStyle(SlopTheme.ink)
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .accessibilityElement(children: .combine)
+                        }
+                    }
+                }
+            }
+            .padding(.vertical, 12)
+            Hairline()
+        }
+    }
+
+    @ViewBuilder
+    private var telemetry: some View {
+        let parts: [String] = [
+            (run.averageHeartrate ?? 0) > 0 ? "+\(units.elevation(meters: run.totalElevationGainMeters))" : nil,
+            (run.maxHeartrate ?? 0) > 0 ? "Max \(Int((run.maxHeartrate ?? 0).rounded())) bpm" : nil,
+            (run.averageCadence ?? 0) > 0 ? "\(Int(((run.averageCadence ?? 0) * 2).rounded())) spm" : nil,
+            (run.sufferScore ?? 0) > 0 ? "Effort \(Int(run.sufferScore ?? 0))" : nil,
+            (run.perceivedExertion ?? 0) > 0 ? "RPE \(Int(run.perceivedExertion ?? 0))/10" : nil,
+        ].compactMap(\.self)
+        if !parts.isEmpty {
+            FlowLayout(spacing: 14, lineSpacing: 4) {
+                ForEach(parts, id: \.self) { Text($0) }
+            }
+            .monoFont(11, weight: .semibold)
+            .foregroundStyle(SlopTheme.muted)
+        }
+    }
+
+    private var notesSection: some View {
+        let notes = run.notes ?? []
+        return VStack(alignment: .leading, spacing: 6) {
+            if !notes.isEmpty {
+                RuledCallout(color: Color(hex: Hue.sky.c500).opacity(0.75)) {
+                    Label(notes.count == 1 ? String(localized: "Run Note") : String(localized: "Run Notes (\(notes.count))"), systemImage: "note.text")
+                        .labelStyle(TightLabelStyle())
+                        .bodyFont(11, weight: .bold)
+                        .textCase(.uppercase)
+                        .tracking(0.5)
+                        .foregroundStyle(Hue.sky.text)
+                    ForEach(Array(notes.enumerated()), id: \.element.id) { index, note in
+                        if index > 0 { Hairline() }
+                        noteRow(note)
+                    }
+                }
+            }
+            Button {
+                addingNote = true
+            } label: {
+                Label("Add note", systemImage: "plus")
+                    .labelStyle(TightLabelStyle())
+            }
+            .buttonStyle(GhostButtonStyle(color: theme.accent))
+            .padding(.leading, -10)
+        }
+    }
+
+    private func noteRow(_ note: RunNote) -> some View {
+        HStack(alignment: .top, spacing: 8) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(note.content)
+                    .bodyFont(13)
+                    .foregroundStyle(SlopTheme.ink)
+                HStack(spacing: 4) {
+                    if note.isFromCoach {
+                        Text("Coach ·").fontWeight(.bold).foregroundStyle(Hue.sky.text)
+                    }
+                    Text(DateFormatting.monthDay(String(note.updatedAt.prefix(10))))
+                }
+                .bodyFont(10, weight: .semibold)
+                .foregroundStyle(SlopTheme.muted)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(.rect)
+            .onTapGesture { noteDraft = note }
+            .accessibilityAddTraits(.isButton)
+            .accessibilityHint("Edits the note")
+
+            Button {
+                Task {
+                    await $error.capture("Couldn't delete note") {
+                        let notes = try await session.call { try await $0.deleteRunNote(id: note.id) }
+                        session.updateNotes(notes, forRun: run.id)
+                    }
+                }
+            } label: {
+                Image(systemName: "trash")
+                    .font(.system(size: 13))
+                    .foregroundStyle(SlopTheme.faint)
+                    .frame(width: 32, height: 32)
+                    .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Delete run note")
+        }
+        .padding(.vertical, 4)
+    }
+
+    private func splitText(_ split: RunSplit) -> some View {
+        let number = Text("#\(split.splitNumber)").foregroundStyle(SlopTheme.faint)
+        let pace = Text(units.pace(speedMps: split.averageSpeedMps)).foregroundStyle(SlopTheme.ink)
+        let text: Text = if let hr = split.averageHeartrate, hr > 0 {
+            Text("\(number) \(pace) \(Text("\(Int(hr.rounded()))♥").foregroundStyle(Color(light: Hue.rose.c600, dark: Hue.rose.c400)))")
+        } else {
+            Text("\(number) \(pace)")
+        }
+        return text.monoFont(12, weight: .semibold)
+    }
+}
+
+// MARK: - Text editor sheet
+
+/// A small sheet for writing a note, styled like the web's inputs.
+struct TextEditorSheet: View {
+    let title: String
+    let initialText: String
+    let prompt: String
+    let save: (String) async throws -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.slop) private var theme
+    @State private var text = ""
+    @State private var isSaving = false
+    @State private var error: ErrorMessage?
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        NavigationStack {
+            VStack(alignment: .leading, spacing: 12) {
+                TextField(prompt, text: $text, axis: .vertical)
+                    .lineLimit(4...14)
+                    .focused($focused)
+                    .slopField(focused: focused, minHeight: 120)
+                Spacer()
+            }
+            .padding(16)
+            .slopScreenBackground()
+            .navigationTitle(title)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel", role: .cancel) { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Save", role: .confirm) {
+                        Task {
+                            isSaving = true
+                            defer { isSaving = false }
+                            await $error.capture("Couldn't save") {
+                                try await save(text.trimmingCharacters(in: .whitespacesAndNewlines))
+                                dismiss()
+                            }
+                        }
+                    }
+                    .disabled(isSaving || (text.nonEmpty == nil && initialText.isEmpty))
+                }
+            }
+            .errorAlert($error)
+        }
+        .presentationDetents([.medium, .large])
+        .onAppear {
+            text = initialText
+            focused = true
+        }
+    }
+}
+
+// MARK: - Flow layout
+
+/// Wraps children onto new lines, like `flex flex-wrap`.
+struct FlowLayout: Layout {
+    var spacing: CGFloat = 8
+    var lineSpacing: CGFloat = 4
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let rows = arrange(subviews, width: proposal.width ?? .infinity)
+        let width = rows.map(\.width).max() ?? 0
+        let height = rows.reduce(0) { $0 + $1.height } + lineSpacing * CGFloat(max(rows.count - 1, 0))
+        return CGSize(width: proposal.width ?? width, height: height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var y = bounds.minY
+        for row in arrange(subviews, width: bounds.width) {
+            var x = bounds.minX
+            for (index, size) in zip(row.indices, row.sizes) {
+                subviews[index].place(
+                    at: CGPoint(x: x, y: y + (row.height - size.height) / 2),
+                    proposal: ProposedViewSize(size)
+                )
+                x += size.width + spacing
+            }
+            y += row.height + lineSpacing
+        }
+    }
+
+    private struct Row {
+        var indices: [Int] = []
+        var sizes: [CGSize] = []
+        var width: CGFloat = 0
+        var height: CGFloat = 0
+    }
+
+    private func arrange(_ subviews: Subviews, width: CGFloat) -> [Row] {
+        var rows: [Row] = []
+        var current = Row()
+        for (index, subview) in subviews.enumerated() {
+            var size = subview.sizeThatFits(.unspecified)
+            size.width = min(size.width, width)
+            if size.width > width - (current.indices.isEmpty ? 0 : current.width + spacing), !current.indices.isEmpty {
+                rows.append(current)
+                current = Row()
+            }
+            if size.width == width {
+                size = subview.sizeThatFits(ProposedViewSize(width: width, height: nil))
+            }
+            current.width += (current.indices.isEmpty ? 0 : spacing) + size.width
+            current.height = max(current.height, size.height)
+            current.indices.append(index)
+            current.sizes.append(size)
+        }
+        if !current.indices.isEmpty { rows.append(current) }
+        return rows
+    }
+}

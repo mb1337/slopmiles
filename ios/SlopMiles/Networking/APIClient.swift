@@ -1,0 +1,324 @@
+import Foundation
+
+/// Talks to a SlopMiles server's `/api` routes with `Authorization: Bearer <token>`.
+/// Contract: MOBILE_API.md in the server repository.
+nonisolated struct APIClient: Sendable {
+    /// The `/api` contract version this app was built against (`API_VERSION` in shared/apiVersion.ts).
+    static let apiVersion = 1
+
+    enum Method: String, Sendable {
+        case get = "GET", post = "POST", put = "PUT", patch = "PATCH", delete = "DELETE"
+    }
+
+    /// Coach turns and plan amendments run a local AI CLI on the server and can take minutes.
+    static let longRunningTimeout: TimeInterval = 15 * 60
+
+    let baseURL: URL
+    let token: String?
+    var session: URLSession = .shared
+
+    // MARK: - Core
+
+    @concurrent
+    func send<Response: Decodable & Sendable>(
+        _ method: Method,
+        _ path: String,
+        query: [URLQueryItem] = [],
+        body: (any Encodable & Sendable)? = nil,
+        timeout: TimeInterval = 30,
+        as _: Response.Type = Response.self
+    ) async throws -> Response {
+        let data = try await sendRaw(method, path, query: query, body: body, timeout: timeout)
+        do {
+            return try JSONDecoder().decode(Response.self, from: data)
+        } catch let error as DecodingError {
+            throw APIError.decoding(Self.describe(error))
+        }
+    }
+
+    @concurrent
+    func sendRaw(
+        _ method: Method,
+        _ path: String,
+        query: [URLQueryItem] = [],
+        body: (any Encodable & Sendable)? = nil,
+        timeout: TimeInterval = 30,
+        accept: String = "application/json"
+    ) async throws -> Data {
+        var components = URLComponents(url: baseURL.appending(path: path), resolvingAgainstBaseURL: false)
+        if !query.isEmpty { components?.queryItems = query }
+        guard let url = components?.url else { throw APIError.invalidServerURL }
+
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: timeout)
+        request.httpMethod = method.rawValue
+        request.setValue(accept, forHTTPHeaderField: "Accept")
+        if let token { request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
+        if let body {
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.httpBody = try JSONEncoder().encode(body)
+        }
+
+        let data: Data
+        let response: URLResponse
+        do {
+            (data, response) = try await session.data(for: request)
+        } catch let error as URLError {
+            throw APIError.transport(code: error.code, message: error.localizedDescription)
+        }
+
+        guard let http = response as? HTTPURLResponse else {
+            throw APIError.server(status: 0, message: "Unexpected response from the server.")
+        }
+        guard (200..<300).contains(http.statusCode) else {
+            let body = try? JSONDecoder().decode(ServerErrorBody.self, from: data)
+            if http.statusCode == 401, body?.code == "AUTH_REQUIRED" { throw APIError.authRequired }
+            throw APIError.server(
+                status: http.statusCode,
+                message: body?.error ?? "Request failed (\(http.statusCode))."
+            )
+        }
+        return data
+    }
+
+    private static func describe(_ error: DecodingError) -> String {
+        func path(_ context: DecodingError.Context) -> String {
+            context.codingPath.map { $0.intValue.map(String.init) ?? $0.stringValue }.joined(separator: ".")
+        }
+        switch error {
+        case .keyNotFound(let key, let context): return "missing \(path(context)).\(key.stringValue)"
+        case .valueNotFound(_, let context): return "null at \(path(context))"
+        case .typeMismatch(_, let context): return "wrong type at \(path(context))"
+        case .dataCorrupted(let context): return "corrupt data at \(path(context))"
+        @unknown default: return error.localizedDescription
+        }
+    }
+
+    // MARK: - Server URL
+
+    /// Normalizes what the user typed into a base URL: adds `http://` when no scheme is given
+    /// (most installs are plain HTTP on the LAN) and strips trailing slashes and a stray `/api`.
+    static func normalizeServerURL(_ input: String) -> URL? {
+        var text = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty, !text.contains(" ") else { return nil }
+        if !text.contains("://") { text = "http://" + text }
+        while text.hasSuffix("/") { text.removeLast() }
+        if text.lowercased().hasSuffix("/api") { text.removeLast(4) }
+        guard let url = URL(string: text),
+              let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https",
+              let host = url.host(), !host.isEmpty
+        else { return nil }
+        return url
+    }
+
+    /// Checks `GET /api/meta` against this build's API version.
+    static func validate(_ meta: ServerMeta) throws {
+        guard meta.app == "slopmiles" else { throw APIError.notSlopMiles }
+        if apiVersion < meta.minSupportedApiVersion { throw APIError.appTooOld(serverMin: meta.minSupportedApiVersion) }
+        if apiVersion > meta.apiVersion { throw APIError.serverTooOld(serverVersion: meta.apiVersion) }
+    }
+}
+
+// MARK: - Endpoints
+
+nonisolated extension APIClient {
+    // Auth
+
+    func meta() async throws -> ServerMeta {
+        try await send(.get, "api/meta", timeout: 10)
+    }
+
+    func redeemToken(code: String, deviceName: String) async throws -> AuthTokenResponse {
+        struct Body: Encodable, Sendable { let code: String; let deviceName: String }
+        return try await send(.post, "api/auth/token", body: Body(code: code, deviceName: deviceName))
+    }
+
+    func authStatus() async throws -> AuthStatusResponse {
+        try await send(.get, "api/auth/status")
+    }
+
+    func logout() async throws {
+        let _: OKResponse = try await send(.post, "api/auth/logout")
+    }
+
+    // Settings
+
+    func settings() async throws -> AppSettings {
+        try await send(.get, "api/settings")
+    }
+
+    /// The appearance settings the app can change (`PUT /api/settings` takes partial updates).
+    struct AppearancePatch: Encodable, Sendable {
+        var themeColor: ThemeColorID?
+        var themeMode: String?
+    }
+
+    func updateAppearance(_ patch: AppearancePatch) async throws -> AppSettings {
+        struct Response: Decodable, Sendable { let settings: AppSettings }
+        return try await send(.put, "api/settings", body: patch, as: Response.self).settings
+    }
+
+    func vdot() async throws -> VdotResponse {
+        try await send(.get, "api/vdot")
+    }
+
+    func schedulerStatus() async throws -> SchedulerStatus {
+        try await send(.get, "api/scheduler/status")
+    }
+
+    // Reports & workouts
+
+    func reports() async throws -> [WeeklyReport] {
+        try await send(.get, "api/reports", timeout: 60, as: ReportsResponse.self).reports
+    }
+
+    func report(id: String) async throws -> WeeklyReport {
+        try await send(.get, "api/reports/\(id)", as: ReportResponse.self).report
+    }
+
+    struct WorkoutPatch: Encodable, Sendable {
+        enum TimeChange: Sendable {
+            /// Local 24h "HH:MM".
+            case set(String)
+            /// Back to the weekday's default time (sent as `null`).
+            case reset
+        }
+
+        var completed: Bool?
+        var strengthCompleted: Bool?
+        var athleteNotes: String?
+        var scheduledTime: TimeChange?
+
+        private enum CodingKeys: String, CodingKey {
+            case completed, strengthCompleted, athleteNotes, scheduledTime
+        }
+
+        func encode(to encoder: any Encoder) throws {
+            var container = encoder.container(keyedBy: CodingKeys.self)
+            try container.encodeIfPresent(completed, forKey: .completed)
+            try container.encodeIfPresent(strengthCompleted, forKey: .strengthCompleted)
+            try container.encodeIfPresent(athleteNotes, forKey: .athleteNotes)
+            switch scheduledTime {
+            case .set(let time): try container.encode(time, forKey: .scheduledTime)
+            case .reset: try container.encodeNil(forKey: .scheduledTime)
+            case nil: break
+            }
+        }
+    }
+
+    func updateWorkout(reportID: String, workoutID: String, patch: WorkoutPatch) async throws -> WeeklyReport {
+        try await send(.patch, "api/reports/\(reportID)/workouts/\(workoutID)", body: patch, as: ReportResponse.self).report
+    }
+
+    func answerFollowUps(reportID: String, answers: [String: String], updatePlan: Bool) async throws -> FollowUpAnswersResponse {
+        struct Answer: Encodable, Sendable { let questionId: String; let answer: String }
+        struct Body: Encodable, Sendable { let answers: [Answer]; let updatePlan: Bool }
+        let body = Body(
+            answers: answers.map { Answer(questionId: $0.key, answer: $0.value) }.sorted { $0.questionId < $1.questionId },
+            updatePlan: updatePlan
+        )
+        return try await send(.post, "api/reports/\(reportID)/follow-up-answers", body: body)
+    }
+
+    func calendarExport(reportID: String) async throws -> Data {
+        try await sendRaw(.get, "api/reports/\(reportID)/export.ics", accept: "text/calendar")
+    }
+
+    // Runs
+
+    func runs(limit: Int = 400) async throws -> RunsResponse {
+        try await send(.get, "api/runs", query: [URLQueryItem(name: "limit", value: String(limit))], timeout: 60)
+    }
+
+    /// Pulls fresh activities from Strava on the server.
+    func syncLiveRuns() async throws -> LiveRunsResponse {
+        try await send(.get, "api/runs/live", query: [URLQueryItem(name: "force", value: "true")], timeout: 120)
+    }
+
+    func runNotes(runID: String) async throws -> [RunNote] {
+        try await send(.get, "api/run-notes", query: [URLQueryItem(name: "runId", value: runID)], as: RunNotesResponse.self).notes
+    }
+
+    private struct NoteBody: Encodable, Sendable { let content: String }
+
+    func addRunNote(runID: String, content: String) async throws -> [RunNote] {
+        try await send(.post, "api/runs/\(runID)/notes", body: NoteBody(content: content), as: RunNotesResponse.self).notes
+    }
+
+    func updateRunNote(id: String, content: String) async throws -> [RunNote] {
+        try await send(.put, "api/run-notes/\(id)", body: NoteBody(content: content), as: RunNotesResponse.self).notes
+    }
+
+    func deleteRunNote(id: String) async throws -> [RunNote] {
+        try await send(.delete, "api/run-notes/\(id)", as: RunNotesResponse.self).notes
+    }
+
+    // Roadmaps
+
+    func roadmaps() async throws -> RoadmapsResponse {
+        try await send(.get, "api/roadmaps")
+    }
+
+    // Races
+
+    func races() async throws -> [RaceEvent] {
+        try await send(.get, "api/races", as: RacesResponse.self).races
+    }
+
+    func createRace(_ draft: RaceDraft) async throws -> [RaceEvent] {
+        try await send(.post, "api/races", body: draft, as: RacesResponse.self).races
+    }
+
+    func updateRace(id: String, _ draft: RaceDraft) async throws -> [RaceEvent] {
+        try await send(.put, "api/races/\(id)", body: draft, as: RacesResponse.self).races
+    }
+
+    func deleteRace(id: String) async throws -> [RaceEvent] {
+        try await send(.delete, "api/races/\(id)", as: RacesResponse.self).races
+    }
+
+    // Coach
+
+    func coachChat(sessionID: String?) async throws -> CoachChatResponse {
+        let query = sessionID.map { [URLQueryItem(name: "sessionId", value: $0)] } ?? []
+        return try await send(.get, "api/coach/chat", query: query)
+    }
+
+    func sendCoachMessage(_ message: String, sessionID: String?, reportID: String?) async throws -> SendCoachMessageResponse {
+        struct Body: Encodable, Sendable { let message: String; let sessionId: String?; let reportId: String? }
+        return try await send(
+            .post, "api/coach/chat",
+            body: Body(message: message, sessionId: sessionID, reportId: reportID),
+            timeout: Self.longRunningTimeout
+        )
+    }
+
+    func applyProposal(messageID: String) async throws -> ApplyProposalResponse {
+        try await send(.post, "api/coach/chat/messages/\(messageID)/apply", timeout: Self.longRunningTimeout)
+    }
+
+    func discardProposal(messageID: String) async throws -> CoachChatMessage {
+        try await send(.post, "api/coach/chat/messages/\(messageID)/discard", as: MessageResponse.self).message
+    }
+
+    func setSessionArchived(id: String, archived: Bool) async throws -> [CoachChatSession] {
+        struct Body: Encodable, Sendable { let archived: Bool }
+        return try await send(.patch, "api/coach/sessions/\(id)", body: Body(archived: archived), as: CoachSessionsResponse.self).sessions
+    }
+
+    func renameSession(id: String, title: String) async throws -> [CoachChatSession] {
+        struct Body: Encodable, Sendable { let title: String }
+        return try await send(.patch, "api/coach/sessions/\(id)", body: Body(title: title), as: CoachSessionsResponse.self).sessions
+    }
+
+    func deleteSession(id: String) async throws -> [CoachChatSession] {
+        try await send(.delete, "api/coach/sessions/\(id)", as: CoachSessionsResponse.self).sessions
+    }
+
+    func memories() async throws -> [CoachMemory] {
+        try await send(.get, "api/coach/memories", as: CoachMemoriesResponse.self).memories
+    }
+
+    func deleteMemory(id: String) async throws -> [CoachMemory] {
+        try await send(.delete, "api/coach/memories/\(id)", as: CoachMemoriesResponse.self).memories
+    }
+}

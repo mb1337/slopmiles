@@ -1,0 +1,597 @@
+import Charts
+import SwiftUI
+import UniformTypeIdentifiers
+
+/// The Training tab, laid out like the web dashboard on a phone: week selector, weekly volume,
+/// a 7-day accordion of plans and logged runs, the coach's review and a weekly volume chart.
+struct TrainingView: View {
+    @Environment(AppSession.self) private var session
+    @Environment(\.units) private var units
+    @Environment(\.slop) private var theme
+
+    @State private var selectedWeekID: String?
+    @State private var expandedDay: String?
+    @State private var error: ErrorMessage?
+    @State private var copied = false
+
+    private var today: String { DateFormatting.today }
+
+    var body: some View {
+        let weeks = session.trainingWeeks
+        let defaultID = TrainingWeekBuilder.defaultWeekID(weeks, today: today)
+        let week = weeks.first { $0.id == (selectedWeekID ?? defaultID) } ?? weeks.first
+
+        ScrollView {
+            VStack(alignment: .leading, spacing: 28) {
+                if let job = session.generationJob {
+                    GenerationBanner(job: job)
+                }
+
+                if let week, session.hasLoadedReports || session.hasLoadedRuns {
+                    VStack(alignment: .leading, spacing: 16) {
+                        WeekSelectorBar(
+                            weeks: weeks,
+                            selected: week,
+                            isDefault: week.id == defaultID,
+                            onSelect: select,
+                            onCurrent: { select(nil) }
+                        )
+                        VolumeHeader(week: week)
+                    }
+                    .padding(.bottom, 20)
+                    .overlay(alignment: .bottom) { Hairline() }
+
+                    if session.reports.isEmpty, session.hasLoadedReports {
+                        GetStartedCallout()
+                    }
+
+                    weekSchedule(week)
+
+                    if let review = week.reviewReport {
+                        CoachReviewSection(report: review)
+                    }
+
+                    WeeklyVolumeSection(weeks: weeks, selectedID: week.id, onSelect: select)
+                } else if !session.hasLoadedReports {
+                    LoadingView(title: "Loading your plan…")
+                        .frame(minHeight: 300)
+                } else if let loadError = session.loadError {
+                    MascotEmptyState(String(localized: "Couldn't load your plan"), message: loadError) {
+                        Button("Try Again") { Task { await session.loadReports() } }
+                            .buttonStyle(AccentButtonStyle(fullWidth: false))
+                    }
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 20)
+            .padding(.bottom, 32)
+            .animation(.snappy(duration: 0.25), value: expandedDay)
+        }
+        .slopScreenBackground()
+        .refreshable { await refresh() }
+        .errorAlert($error)
+        .onAppear {
+            if expandedDay == nil, let week { expandedDay = defaultDay(in: week) }
+        }
+        .onChange(of: week?.id) { _, _ in
+            if let week { expandedDay = defaultDay(in: week) }
+        }
+    }
+
+    private func select(_ id: String?) {
+        selectedWeekID = id
+    }
+
+    /// `getDefaultDayDateForWeek`
+    private func defaultDay(in week: TrainingWeek) -> String? {
+        if week.days.contains(where: { $0.date == today }) { return today }
+        if week.isFutureWeek, week.planReport != nil {
+            return week.days.first { $0.workout.map { $0.completed != true && $0.workoutType != .rest } ?? false }?.date
+                ?? week.days.first { $0.workout != nil && $0.workout?.completed != true }?.date
+                ?? week.days.first?.date
+        }
+        return week.days.last { !$0.runs.isEmpty }?.date ?? week.days.first?.date
+    }
+
+    private func refresh() async {
+        await session.refreshAll()
+        await $error.capture("Couldn't sync with Strava") { try await session.syncRuns() }
+    }
+
+    // MARK: Week schedule
+
+    @ViewBuilder
+    private func weekSchedule(_ week: TrainingWeek) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            scheduleToolbar(week)
+
+            VStack(spacing: 0) {
+                ForEach(Array(week.days.enumerated()), id: \.element.id) { index, day in
+                    if index > 0 { Hairline() }
+                    DayRow(day: day, isOpen: expandedDay == day.date) {
+                        expandedDay = expandedDay == day.date ? nil : day.date
+                    }
+                }
+            }
+            .slopOutlined()
+        }
+    }
+
+    @ViewBuilder
+    private func scheduleToolbar(_ week: TrainingWeek) -> some View {
+        let planned = week.days.compactMap(\.workout)
+        let completable = planned.filter { $0.workoutType != .rest }
+        let done = completable.filter { $0.completed == true }.count
+        let strength = strengthProgress(planned)
+
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 10) {
+                if week.planReport != nil {
+                    if completable.isEmpty {
+                        Text("Rest week")
+                            .bodyFont(12, weight: .semibold)
+                            .foregroundStyle(SlopTheme.muted)
+                    } else {
+                        Text("\(Text("\(done)/\(completable.count)").foregroundStyle(SlopTheme.ink)) \(Text(completable.count == 1 ? "workout done" : "workouts done").foregroundStyle(SlopTheme.muted).fontWeight(.semibold))")
+                            .monoFont(12)
+                    }
+                    if strength.total > 0 {
+                        HStack(spacing: 4) {
+                            Image(systemName: "dumbbell.fill").imageScale(.small)
+                            Text("\(strength.done)/\(strength.total)").monoFont(11)
+                            Text("strength")
+                        }
+                        .bodyFont(11, weight: .bold)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .foregroundStyle((strength.done == strength.total ? Hue.emerald : Hue.violet).text)
+                        .background((strength.done == strength.total ? Hue.emerald : Hue.violet).pillBackground, in: .capsule)
+                    }
+                } else {
+                    let active = week.days.count { !$0.runs.isEmpty }
+                    Text(active == 1 ? "1 active day logged" : "\(active) active days logged")
+                        .bodyFont(12, weight: .semibold)
+                        .foregroundStyle(SlopTheme.muted)
+                }
+            }
+
+            if let report = week.planReport {
+                HStack(spacing: 8) {
+                    Button {
+                        UIPasteboard.general.string = planMarkdown(week)
+                        copied = true
+                        Task {
+                            try? await Task.sleep(for: .seconds(2))
+                            copied = false
+                        }
+                    } label: {
+                        Label {
+                            Text(copied ? "Copied" : "Copy plan")
+                        } icon: {
+                            Image(systemName: copied ? "checkmark" : "doc.on.doc")
+                                .foregroundStyle(copied ? Hue.emerald.strongText : SlopTheme.body)
+                        }
+                        .labelStyle(TightLabelStyle())
+                    }
+                    .buttonStyle(OutlineButtonStyle())
+                    .sensoryFeedback(.success, trigger: copied) { !$0 && $1 }
+
+                    ShareLink(
+                        item: CalendarExport(client: session.client, reportID: report.id, planStartDate: report.planStartDate),
+                        preview: SharePreview("Training plan \(DateFormatting.weekRange(report.planStartDate, report.planEndDate))")
+                    ) {
+                        Label("Add to calendar", systemImage: "calendar.badge.plus")
+                            .labelStyle(TightLabelStyle())
+                    }
+                    .buttonStyle(OutlineButtonStyle())
+                }
+            }
+        }
+    }
+
+    private func strengthProgress(_ workouts: [PlannedWorkout]) -> (done: Int, total: Int) {
+        var total = 0, done = 0
+        for workout in workouts {
+            if workout.workoutType == .strength {
+                total += 1
+                if workout.completed == true { done += 1 }
+            } else if workout.hasSeparateStrength {
+                total += 1
+                if workout.strengthCompleted == true { done += 1 }
+            }
+        }
+        return (done, total)
+    }
+
+    private func planMarkdown(_ week: TrainingWeek) -> String {
+        var lines = ["# Training plan: \(DateFormatting.weekRange(week.startDate, week.endDate))", ""]
+        for day in week.days {
+            guard let workout = day.workout else { continue }
+            lines.append("## \(DateFormatting.shortDay(day.date)): \(workout.title) (\(workout.workoutType.label))")
+            var specs: [String] = []
+            if workout.targetDurationMinutes > 0 { specs.append("\(Int(workout.targetDurationMinutes)) min") }
+            if workout.targetDistanceKm > 0 { specs.append("~\(units.distance(km: workout.targetDistanceKm))") }
+            if let pace = workout.targetPaceDescription?.nonEmpty { specs.append(pace) }
+            if !specs.isEmpty { lines.append(specs.joined(separator: " · ")) }
+            if let details = workout.details?.nonEmpty { lines.append(""); lines.append(details) }
+            if let strength = workout.normalizedStrengthAddon { lines.append(""); lines.append("**Strength:** \(strength)") }
+            lines.append("")
+        }
+        return lines.joined(separator: "\n")
+    }
+}
+
+// MARK: - Week selector
+
+/// `[‹ | 📅 Dec 14 – Dec 20 ⌄ | ›]  [Current]`
+private struct WeekSelectorBar: View {
+    let weeks: [TrainingWeek]
+    let selected: TrainingWeek
+    let isDefault: Bool
+    let onSelect: (String?) -> Void
+    let onCurrent: () -> Void
+
+    @Environment(\.slop) private var theme
+
+    private var index: Int { weeks.firstIndex { $0.id == selected.id } ?? 0 }
+
+    var body: some View {
+        HStack(spacing: 8) {
+            HStack(spacing: 0) {
+                stepButton("chevron.left", label: "Previous week", enabled: index < weeks.count - 1) {
+                    onSelect(weeks[index + 1].id)
+                }
+                Hairline(vertical: true)
+                Menu {
+                    ForEach(weeks) { week in
+                        Button {
+                            onSelect(week.id)
+                        } label: {
+                            if week.id == selected.id {
+                                Label(DateFormatting.weekRange(week.startDate, week.endDate), systemImage: "checkmark")
+                            } else {
+                                Text(DateFormatting.weekRange(week.startDate, week.endDate))
+                            }
+                            Text(menuSubtitle(week))
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "calendar")
+                            .font(.system(size: 13))
+                            .foregroundStyle(SlopTheme.muted)
+                        Text(DateFormatting.weekRange(selected.startDate, selected.endDate))
+                            .bodyFont(14, weight: .bold)
+                            .foregroundStyle(SlopTheme.ink)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
+                        Spacer(minLength: 4)
+                        Image(systemName: "chevron.down")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(SlopTheme.muted)
+                    }
+                    .padding(.horizontal, 12)
+                    .frame(maxWidth: .infinity, minHeight: 46)
+                    .contentShape(.rect)
+                }
+                .accessibilityLabel("Choose week, \(DateFormatting.weekRange(selected.startDate, selected.endDate))")
+                Hairline(vertical: true)
+                stepButton("chevron.right", label: "Next week", enabled: index > 0) {
+                    onSelect(weeks[index - 1].id)
+                }
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            .background(theme.ground, in: .rect(cornerRadius: 12))
+            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(SlopTheme.borderStrong))
+
+            Button("Current", action: onCurrent)
+                .bodyFont(12, weight: .bold)
+                .foregroundStyle(isDefault ? SlopTheme.muted : SlopTheme.ink)
+                .padding(.horizontal, 14)
+                .frame(minHeight: 46)
+                .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(SlopTheme.borderStrong))
+                .opacity(isDefault ? 0.55 : 1)
+                .disabled(isDefault)
+                .buttonStyle(.plain)
+        }
+    }
+
+    private func menuSubtitle(_ week: TrainingWeek) -> String {
+        let minutes = Int((week.stats.totalMovingSeconds / 60).rounded())
+        var parts: [String] = []
+        if week.isCurrentWeek { parts.append(String(localized: "This week")) }
+        if week.planReport != nil { parts.append(String(localized: "Plan")) }
+        parts.append("\(minutes) min")
+        return parts.joined(separator: " · ")
+    }
+
+    private func stepButton(_ symbol: String, label: LocalizedStringKey, enabled: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(SlopTheme.body)
+                .frame(width: 44, height: 46)
+                .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .disabled(!enabled)
+        .opacity(enabled ? 1 : 0.35)
+        .accessibilityLabel(label)
+    }
+}
+
+// MARK: - Volume header
+
+private struct VolumeHeader: View {
+    let week: TrainingWeek
+    @Environment(\.units) private var units
+    @Environment(\.slop) private var theme
+
+    var body: some View {
+        let logged = (week.stats.totalMovingSeconds / 60).rounded()
+        let target = week.stats.targetMinutes
+        let planWindow = (week.stats.planWindowMovingSeconds / 60).rounded()
+        let isPartial = target > 0 && planWindow != logged
+        let pct = target > 0 ? min(150, Int((planWindow / target * 100).rounded())) : 0
+
+        VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    EyebrowText(week.isCurrentWeek ? String(localized: "This week") : String(localized: "Volume"))
+                    Text("\(Int(logged))")
+                        .monoFont(22)
+                        .foregroundStyle(SlopTheme.ink)
+                    Text("min")
+                        .monoFont(12, weight: .semibold)
+                        .foregroundStyle(SlopTheme.muted)
+                    Text("(\(UnitFormatter.minutes(logged)))")
+                        .bodyFont(11, weight: .medium)
+                        .foregroundStyle(SlopTheme.muted)
+                        .lineLimit(1)
+                    Spacer(minLength: 4)
+                    if let vdot = week.planReport?.planVdot {
+                        Text("VDOT \(vdot.value.formatted(.number.precision(.fractionLength(1))))")
+                            .monoFont(11)
+                            .foregroundStyle(SlopTheme.muted)
+                            .lineLimit(1)
+                    }
+                    if target > 0 {
+                        Text("\(pct)% of \(Int(target))m\(isPartial ? " planned" : "")")
+                            .monoFont(11)
+                            .foregroundStyle(theme.accent)
+                            .lineLimit(1)
+                    } else {
+                        Text("No plan target")
+                            .bodyFont(11, weight: .medium)
+                            .foregroundStyle(SlopTheme.muted)
+                            .lineLimit(1)
+                    }
+                }
+                SlopProgressBar(fraction: target > 0 ? Double(min(100, pct)) / 100 : 0)
+                    .accessibilityLabel(target > 0
+                        ? "Weekly volume: \(Int(planWindow)) of \(Int(target)) planned minutes"
+                        : "Weekly volume logged: \(Int(logged)) minutes")
+            }
+
+            Hairline()
+
+            StatStrip(items: [
+                StatStripItem(
+                    label: String(localized: "Distance"),
+                    value: units.distance(km: week.stats.totalDistanceKm),
+                    footnote: week.stats.runsCount == 1 ? String(localized: "1 run") : String(localized: "\(week.stats.runsCount) runs")
+                ),
+                StatStripItem(label: String(localized: "Avg Pace"), value: units.pace(speedMps: week.stats.avgSpeedMps)),
+                StatStripItem(label: String(localized: "Elevation"), value: "+\(units.elevation(meters: week.stats.totalElevationMeters))"),
+                StatStripItem(
+                    label: String(localized: "Avg HR"),
+                    value: week.stats.avgHeartrate.map { "\(Int($0.rounded())) bpm" } ?? "—"
+                ),
+            ])
+        }
+    }
+}
+
+// MARK: - Get started
+
+private struct GetStartedCallout: View {
+    @Environment(\.slop) private var theme
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            EyebrowText(String(localized: "Get Started"), color: theme.accent)
+            Text("Ready for your initial assessment & first plan")
+                .displayFont(18)
+            Text("Run your first assessment from the SlopMiles web app. Your coach analyzes your recent training and builds a macrocycle roadmap and your first weekly plan.")
+                .bodyFont(12)
+                .foregroundStyle(SlopTheme.secondary)
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(theme.softTint.opacity(0.6), in: .rect(cornerRadius: 16))
+        .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(theme.accent.opacity(0.25)))
+    }
+}
+
+// MARK: - Weekly volume chart
+
+private struct WeeklyVolumeSection: View {
+    let weeks: [TrainingWeek]
+    let selectedID: String
+    let onSelect: (String?) -> Void
+
+    @Environment(\.slop) private var theme
+    @Environment(\.units) private var units
+    @State private var showTable = false
+    @State private var chartSelection: Date?
+
+    private struct Point: Identifiable {
+        let id: String
+        let date: Date
+        let minutes: Double
+        let distanceKm: Double
+    }
+
+    private var points: [Point] {
+        let today = DateFormatting.today
+        return weeks
+            .filter { $0.startDate <= today }
+            .prefix(12)
+            .reversed()
+            .compactMap { week in
+                TrainingWeekBuilder.date(week.startDate).map {
+                    Point(id: week.id, date: $0, minutes: (week.stats.totalMovingSeconds / 60).rounded(), distanceKm: week.stats.totalDistanceKm)
+                }
+            }
+    }
+
+    var body: some View {
+        let points = points
+        if points.count >= 2 {
+            VStack(alignment: .leading, spacing: 10) {
+                SectionHeading(
+                    title: String(localized: "Weekly Volume"),
+                    subtitle: String(localized: "Select a week on the chart or table below to jump there")
+                )
+                Text("\(points.count) weeks")
+                    .monoFont(12, weight: .medium)
+                    .foregroundStyle(SlopTheme.muted)
+
+                chart(points)
+                    .frame(height: 220)
+                    .padding(.top, 6)
+
+                Hairline().padding(.top, 8)
+
+                DisclosureGroup(isExpanded: $showTable) {
+                    table(points)
+                        .padding(.top, 8)
+                } label: {
+                    Text("View weekly volume data table (\(points.count) weeks)")
+                        .bodyFont(13, weight: .medium)
+                        .foregroundStyle(SlopTheme.ink)
+                }
+                .tint(SlopTheme.ink)
+                .padding(.top, 4)
+            }
+            .padding(.top, 28)
+            .overlay(alignment: .top) { Hairline() }
+        }
+    }
+
+    private func chart(_ points: [Point]) -> some View {
+        let maxMinutes = max(points.map(\.minutes).max() ?? 0, 60)
+        let step = niceStep(maxMinutes / 4)
+        let top = (maxMinutes / step).rounded(.up) * step
+        return Chart {
+            ForEach(points) { point in
+                AreaMark(x: .value("Week", point.date), y: .value("Minutes", point.minutes))
+                    .foregroundStyle(theme.softTint.opacity(0.9))
+                    .interpolationMethod(.monotone)
+                LineMark(x: .value("Week", point.date), y: .value("Minutes", point.minutes))
+                    .foregroundStyle(theme.accent)
+                    .lineStyle(StrokeStyle(lineWidth: 2.5, lineCap: .round))
+                    .interpolationMethod(.monotone)
+            }
+            if let selected = points.first(where: { $0.id == selectedID }) {
+                PointMark(x: .value("Week", selected.date), y: .value("Minutes", selected.minutes))
+                    .foregroundStyle(theme.accent)
+                    .symbolSize(60)
+            }
+        }
+        .chartYScale(domain: 0...top)
+        .chartYAxis {
+            AxisMarks(position: .leading, values: .stride(by: step)) { value in
+                AxisGridLine(stroke: StrokeStyle(lineWidth: 1, dash: [4, 4]))
+                    .foregroundStyle(SlopTheme.borderStrong)
+                AxisValueLabel {
+                    if let minutes = value.as(Double.self) {
+                        Text("\(Int(minutes))m")
+                            .bodyFont(11)
+                            .foregroundStyle(SlopTheme.muted)
+                    }
+                }
+            }
+        }
+        .chartXAxis {
+            AxisMarks(values: points.enumerated().filter { $0.offset % 2 == 0 }.map(\.element.date)) { value in
+                AxisValueLabel {
+                    if let date = value.as(Date.self) {
+                        Text(date.formatted(.dateTime.month(.abbreviated).day()))
+                            .bodyFont(11)
+                            .foregroundStyle(SlopTheme.muted)
+                    }
+                }
+            }
+        }
+        .chartXSelection(value: $chartSelection)
+        .onChange(of: chartSelection) { _, date in
+            guard let date else { return }
+            let nearest = points.min { abs($0.date.timeIntervalSince(date)) < abs($1.date.timeIntervalSince(date)) }
+            if let nearest { onSelect(nearest.id) }
+        }
+        .accessibilityLabel("Weekly volume chart")
+    }
+
+    private func niceStep(_ raw: Double) -> Double {
+        let candidates: [Double] = [15, 30, 45, 60, 65, 90, 120, 150, 180, 240, 300]
+        return candidates.first { $0 >= raw } ?? (raw / 60).rounded(.up) * 60
+    }
+
+    private func table(_ points: [Point]) -> some View {
+        VStack(spacing: 0) {
+            HStack {
+                Text("Week").frame(maxWidth: .infinity, alignment: .leading)
+                Text("Minutes").frame(width: 80, alignment: .trailing)
+                Text("Distance").frame(width: 90, alignment: .trailing)
+            }
+            .bodyFont(12, weight: .bold)
+            .padding(.vertical, 8)
+            .padding(.horizontal, 10)
+            .background(theme.panel.opacity(0.6))
+            ForEach(points.reversed()) { point in
+                Hairline()
+                Button {
+                    onSelect(point.id)
+                } label: {
+                    HStack {
+                        Text(point.date.formatted(.dateTime.month(.abbreviated).day()))
+                            .bodyFont(12, weight: point.id == selectedID ? .bold : .regular)
+                            .foregroundStyle(point.id == selectedID ? theme.accent : SlopTheme.ink)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        Text("\(Int(point.minutes))m")
+                            .monoFont(12, weight: .semibold)
+                            .frame(width: 80, alignment: .trailing)
+                        Text(units.distance(km: point.distanceKm))
+                            .monoFont(12, weight: .medium)
+                            .foregroundStyle(SlopTheme.muted)
+                            .frame(width: 90, alignment: .trailing)
+                    }
+                    .padding(.vertical, 8)
+                    .padding(.horizontal, 10)
+                    .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .slopOutlined()
+    }
+}
+
+// MARK: - Calendar export
+
+/// Downloads `GET /api/reports/:id/export.ics` only when the user picks a share destination.
+nonisolated struct CalendarExport: Transferable, Sendable {
+    let client: APIClient
+    let reportID: String
+    let planStartDate: String
+
+    static var transferRepresentation: some TransferRepresentation {
+        FileRepresentation(exportedContentType: .calendarEvent) { export in
+            let data = try await export.client.calendarExport(reportID: export.reportID)
+            let url = URL.temporaryDirectory.appending(path: "slopmiles-plan-\(export.planStartDate).ics")
+            try data.write(to: url, options: .atomic)
+            return SentTransferredFile(url)
+        }
+    }
+}

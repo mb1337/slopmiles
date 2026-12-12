@@ -1,0 +1,140 @@
+import SwiftUI
+
+/// The coach's review of a finished week, plus any follow-up questions (CoachReviewSection.tsx).
+struct CoachReviewSection: View {
+    let report: WeeklyReport
+
+    @Environment(AppSession.self) private var session
+    @Environment(\.slop) private var theme
+
+    @State private var answers: [String: String] = [:]
+    @State private var updatePlan = true
+    @State private var isSending = false
+    @State private var copied = false
+    @State private var error: ErrorMessage?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 6) {
+                FlowLayout(spacing: 10, lineSpacing: 4) {
+                    EyebrowText(String(localized: "Weekly Review"), color: theme.accent)
+                    Text(DateFormatting.weekRange(report.weekStartDate, report.weekEndDate))
+                        .monoFont(12, weight: .semibold)
+                        .foregroundStyle(SlopTheme.secondary)
+                    Label(report.generatorMode == "demo_fallback" ? String(localized: "Preview") : report.modelUsed, systemImage: "sparkles")
+                        .labelStyle(TightLabelStyle())
+                        .bodyFont(11, weight: .semibold)
+                        .foregroundStyle(SlopTheme.muted)
+                        .lineLimit(1)
+                }
+                Text("Generated \(DateFormatting.relative(report.amendedAt ?? report.createdAt))")
+                    .bodyFont(11, weight: .medium)
+                    .foregroundStyle(SlopTheme.muted)
+            }
+
+            if report.hasReview {
+                MarkdownView(report.analysis.reviewMarkdown)
+                    .bodyFont(14)
+                    .foregroundStyle(SlopTheme.body)
+
+                Button {
+                    UIPasteboard.general.string = report.analysis.reviewMarkdown
+                    copied = true
+                    Task {
+                        try? await Task.sleep(for: .seconds(2))
+                        copied = false
+                    }
+                } label: {
+                    Label(copied ? "Copied" : "Copy review", systemImage: copied ? "checkmark" : "doc.on.doc")
+                        .labelStyle(TightLabelStyle())
+                }
+                .buttonStyle(GhostButtonStyle())
+                .padding(.leading, -10)
+            }
+
+            if let questions = report.analysis.followUpQuestions, !questions.isEmpty {
+                followUps(questions)
+            }
+        }
+        .padding(.top, 28)
+        .overlay(alignment: .top) { Hairline() }
+        .errorAlert($error)
+    }
+
+    private func followUps(_ questions: [CoachFollowUpQuestion]) -> some View {
+        let unanswered = questions.filter { !$0.isAnswered }
+        return VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 8) {
+                Image(systemName: "questionmark.bubble")
+                    .foregroundStyle(theme.accent)
+                Text("Questions from your coach")
+                    .displayFont(16)
+                if !unanswered.isEmpty {
+                    Text("\(unanswered.count)")
+                        .monoFont(11)
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 1)
+                        .background(theme.accentSolid, in: .capsule)
+                }
+            }
+
+            ForEach(questions) { question in
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(MarkdownBlock.inline(question.question))
+                        .bodyFont(14, weight: .semibold)
+                        .foregroundStyle(SlopTheme.ink)
+                    if let answer = question.answer?.nonEmpty {
+                        RuledCallout(color: Hue.emerald.solid.opacity(0.7)) {
+                            Text(answer)
+                                .bodyFont(13)
+                                .foregroundStyle(SlopTheme.body)
+                        }
+                    } else {
+                        TextField("Your answer", text: binding(for: question.id), axis: .vertical)
+                            .lineLimit(2...8)
+                            .slopField()
+                    }
+                }
+            }
+
+            if !unanswered.isEmpty {
+                Toggle(isOn: $updatePlan) {
+                    Text("Update my plan with these answers")
+                        .bodyFont(13, weight: .semibold)
+                }
+                .tint(theme.accentSolid)
+
+                Button {
+                    Task { await send() }
+                } label: {
+                    HStack(spacing: 8) {
+                        if isSending { ProgressView().tint(.white) }
+                        Text("Send answers")
+                    }
+                }
+                .buttonStyle(AccentButtonStyle())
+                .disabled(isSending || filledAnswers.isEmpty)
+            }
+        }
+        .padding(16)
+        .slopSurface()
+    }
+
+    private func binding(for id: String) -> Binding<String> {
+        Binding(get: { answers[id, default: ""] }, set: { answers[id] = $0 })
+    }
+
+    private var filledAnswers: [String: String] {
+        answers.compactMapValues(\.nonEmpty)
+    }
+
+    private func send() async {
+        isSending = true
+        defer { isSending = false }
+        await $error.capture("Couldn't send answers") {
+            try await session.answerFollowUps(reportID: report.id, answers: filledAnswers, updatePlan: updatePlan)
+            answers = [:]
+        }
+    }
+}

@@ -1,0 +1,89 @@
+import Foundation
+
+nonisolated struct RunSplit: Codable, Sendable, Hashable, Identifiable {
+    var splitNumber: Int
+    var distanceMeters: Double
+    var elapsedSeconds: Double
+    var averageSpeedMps: Double
+    var elevationDiffMeters: Double?
+    var averageHeartrate: Double?
+
+    var id: Int { splitNumber }
+}
+
+nonisolated struct RunNote: Codable, Sendable, Hashable, Identifiable {
+    var id: String
+    var runId: String
+    var content: String
+    var source: String
+    var sessionId: String?
+    var createdAt: String
+    var updatedAt: String
+
+    var isFromCoach: Bool { source == "coach_chat" }
+}
+
+nonisolated struct RunCorrectionInfo: Codable, Sendable, Hashable {
+    var reason: String
+    var correctedAt: String
+    var source: String
+}
+
+nonisolated struct StravaRun: Codable, Sendable, Hashable, Identifiable {
+    var id: String
+    var name: String
+    var sportType: String
+    /// ISO timestamp (UTC).
+    var startDate: String
+    /// Local wall-clock ISO string from Strava.
+    var startDateLocal: String?
+    var distanceMeters: Double
+    var movingTimeSeconds: Double
+    var elapsedTimeSeconds: Double
+    var totalElevationGainMeters: Double
+    var averageSpeedMps: Double
+    var maxSpeedMps: Double?
+    var averageHeartrate: Double?
+    var maxHeartrate: Double?
+    var averageCadence: Double?
+    var description: String?
+    var perceivedExertion: Double?
+    var sufferScore: Double?
+    var splits: [RunSplit]?
+    var source: String
+    var correction: RunCorrectionInfo?
+    var notes: [RunNote]?
+
+    /// Local `YYYY-MM-DD` the run happened on.
+    var localDay: String {
+        if let local = startDateLocal, local.count >= 10 { return String(local.prefix(10)) }
+        return DateFormatting.dayString(from: DateFormatting.parseTimestamp(startDate) ?? .now)
+    }
+}
+
+nonisolated struct LiveSyncState: Codable, Sendable, Hashable {
+    var source: String
+    var lookbackDays: Int
+    var fetchedAt: String
+    var fromCache: Bool?
+}
+
+/// `GET /api/runs`
+nonisolated struct RunsResponse: Codable, Sendable {
+    var source: String
+    var runs: [StravaRun]
+    var totalCount: Int
+    var liveSync: LiveSyncState?
+}
+
+/// `GET /api/runs/live` — the runs array is ignored; the app reloads `/api/runs` after syncing.
+nonisolated struct LiveRunsResponse: Codable, Sendable {
+    var source: String
+    var fetchedAt: String
+    var fromCache: Bool?
+    var autoAmendmentStarted: Bool?
+}
+
+nonisolated struct RunNotesResponse: Codable, Sendable {
+    var notes: [RunNote]
+}

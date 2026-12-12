@@ -1,0 +1,118 @@
+import Foundation
+import Observation
+
+/// Coach chat state: sessions, the open conversation, and in-flight turns.
+@Observable
+final class CoachStore {
+    @ObservationIgnored weak var session: AppSession?
+
+    private(set) var sessions: [CoachChatSession] = []
+    private(set) var activeSessionID: String?
+    private(set) var messages: [CoachChatMessage] = []
+    private(set) var hasLoaded = false
+
+    /// The user's message while the coach is thinking (shown optimistically).
+    private(set) var pendingMessage: String?
+    private(set) var busyMessageIDs: Set<String> = []
+
+    var isSending: Bool { pendingMessage != nil }
+    var activeSession: CoachChatSession? { sessions.first { $0.id == activeSessionID } }
+    var visibleSessions: [CoachChatSession] { sessions.filter { !$0.isArchived } }
+    var archivedSessions: [CoachChatSession] { sessions.filter(\.isArchived) }
+
+    private func call<T>(_ operation: (APIClient) async throws -> T) async throws -> T {
+        guard let session else { throw CancellationError() }
+        return try await session.call(operation)
+    }
+
+    /// Loads a conversation (the server's default when `sessionID` is nil).
+    func load(sessionID: String? = nil) async throws {
+        let response = try await call { try await $0.coachChat(sessionID: sessionID ?? activeSessionID) }
+        sessions = response.sessions
+        activeSessionID = response.activeSessionId
+        messages = response.messages
+        hasLoaded = true
+    }
+
+    func open(_ chat: CoachChatSession) async throws {
+        activeSessionID = chat.id
+        messages = []
+        try await load(sessionID: chat.id)
+    }
+
+    /// Starts a blank conversation; the server creates the session with the first message.
+    func startNewChat() {
+        activeSessionID = nil
+        messages = []
+    }
+
+    func send(_ text: String) async throws {
+        let message = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !message.isEmpty, !isSending else { return }
+        pendingMessage = message
+        defer { pendingMessage = nil }
+
+        let sessionID = activeSessionID
+        let reportID = session?.currentReport?.id
+        do {
+            let response = try await call {
+                try await $0.sendCoachMessage(message, sessionID: sessionID, reportID: reportID)
+            }
+            sessions = response.sessions
+            activeSessionID = response.session.id
+            for superseded in response.supersededMessages ?? [] { replace(superseded) }
+            messages.append(response.userMessage)
+            messages.append(response.assistantMessage)
+            if let report = response.updatedReport { session?.replace(report) }
+            if response.assistantMessage.actions?.vdotUpdated != nil { await session?.loadSettings() }
+        } catch {
+            // The turn may have finished on the server even if the connection dropped
+            // (e.g. the app was backgrounded): reload to pick it up.
+            if sessionID != nil, (try? await load(sessionID: sessionID)) != nil,
+               messages.contains(where: { $0.role == .user && $0.content == message }) {
+                return
+            }
+            throw error
+        }
+    }
+
+    func apply(_ message: CoachChatMessage) async throws {
+        busyMessageIDs.insert(message.id)
+        defer { busyMessageIDs.remove(message.id) }
+        let response = try await call { try await $0.applyProposal(messageID: message.id) }
+        replace(response.message)
+        if let report = response.updatedReport { session?.replace(report) }
+        if response.message.actions?.proposal?.racesAdded != nil
+            || response.message.actions?.proposal?.racesUpdated != nil
+            || response.message.actions?.proposal?.racesRemoved != nil {
+            await session?.loadRaces()
+        }
+        if response.autoAmendmentStarted == true { session?.watchGeneration() }
+    }
+
+    func discard(_ message: CoachChatMessage) async throws {
+        busyMessageIDs.insert(message.id)
+        defer { busyMessageIDs.remove(message.id) }
+        replace(try await call { try await $0.discardProposal(messageID: message.id) })
+    }
+
+    func setArchived(_ chat: CoachChatSession, archived: Bool) async throws {
+        sessions = try await call { try await $0.setSessionArchived(id: chat.id, archived: archived) }
+        if archived, chat.id == activeSessionID { startNewChat() }
+    }
+
+    func rename(_ chat: CoachChatSession, to title: String) async throws {
+        sessions = try await call { try await $0.renameSession(id: chat.id, title: title) }
+    }
+
+    func delete(_ chat: CoachChatSession) async throws {
+        sessions = try await call { try await $0.deleteSession(id: chat.id) }
+        if chat.id == activeSessionID { startNewChat() }
+    }
+
+    private func replace(_ message: CoachChatMessage) {
+        if let index = messages.firstIndex(where: { $0.id == message.id }) {
+            messages[index] = message
+        }
+    }
+}

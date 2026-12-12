@@ -1,0 +1,305 @@
+import Foundation
+import Observation
+
+/// Everything the signed-in app shows, loaded from one SlopMiles server.
+@Observable
+final class AppSession {
+    let client: APIClient
+    @ObservationIgnored private let onAuthLost: () -> Void
+
+    private(set) var settings: AppSettings?
+    private(set) var reports: [WeeklyReport] = []
+    private(set) var runs: [StravaRun] = []
+    private(set) var races: [RaceEvent] = []
+    private(set) var roadmaps: [MacrocycleRoadmap] = []
+    private(set) var roadmapAssessments: [RoadmapAssessment] = []
+    private(set) var lastRunSync: String?
+    private(set) var isSyncingRuns = false
+
+    private(set) var hasLoadedReports = false
+    private(set) var hasLoadedRuns = false
+    private(set) var hasLoadedRaces = false
+    private(set) var hasLoadedRoadmaps = false
+
+    /// A weekly review or plan amendment is being generated on the server.
+    private(set) var generationJob: ActiveGenerationJob?
+    /// The last failure to load plans (shown when there's nothing cached to display).
+    private(set) var loadError: String?
+    /// Set when the server's API version stopped matching this build.
+    var compatibilityError: String?
+
+    @ObservationIgnored private var generationWatcher: Task<Void, Never>?
+
+    let coach: CoachStore
+
+    init(client: APIClient, onAuthLost: @escaping () -> Void) {
+        self.client = client
+        self.onAuthLost = onAuthLost
+        self.coach = CoachStore()
+        coach.session = self
+    }
+
+    var units: UnitFormatter { UnitFormatter(units: settings?.athlete.units ?? .mi) }
+    /// The server's theme color, or the last one seen while settings load.
+    var theme: ThemeColorID {
+        settings?.themeColor
+            ?? UserDefaults.standard.string(forKey: Self.themeColorKey).flatMap(ThemeColorID.init(rawValue:))
+            ?? .tangerine
+    }
+
+    static let themeColorKey = "themeColor"
+    static let appearanceKey = "appearance"
+
+    /// Plans, runs and races grouped into training weeks, newest first (as on the web dashboard).
+    var trainingWeeks: [TrainingWeek] {
+        TrainingWeekBuilder.build(
+            reports: reports,
+            runs: runs,
+            races: races,
+            today: DateFormatting.today,
+            reviewDayOfWeek: settings?.schedule.dayOfWeek ?? 0,
+            dataSource: settings?.dataSource
+        )
+    }
+
+    /// Runs an API call, returning to pairing if the server says the token is no longer valid.
+    func call<T>(_ operation: (APIClient) async throws -> T) async throws -> T {
+        do {
+            return try await operation(client)
+        } catch APIError.authRequired {
+            onAuthLost()
+            throw APIError.authRequired
+        }
+    }
+
+    // MARK: Loading
+
+    func refreshAll() async {
+        async let meta: Void = checkCompatibility()
+        async let settings: Void = loadSettings()
+        async let reports: Void = loadReports()
+        async let races: Void = loadRaces()
+        async let generation: Void = checkGeneration()
+        async let runs: Void = loadRunsQuietly()
+        async let roadmaps: Void = loadRoadmaps()
+        _ = await (meta, settings, reports, races, generation, runs, roadmaps)
+    }
+
+    private func loadRunsQuietly() async {
+        try? await loadRuns()
+    }
+
+    func loadRoadmaps() async {
+        if let response = try? await call({ try await $0.roadmaps() }) {
+            self.roadmaps = response.roadmaps
+            self.roadmapAssessments = response.assessments ?? []
+        }
+        hasLoadedRoadmaps = true
+    }
+
+    func checkCompatibility() async {
+        do {
+            try APIClient.validate(try await client.meta())
+            compatibilityError = nil
+        } catch let error as APIError where !error.isConnectivityIssue {
+            compatibilityError = error.localizedDescription
+        } catch {}
+    }
+
+    func loadSettings() async {
+        if let settings = try? await call({ try await $0.settings() }) {
+            apply(settings)
+        }
+    }
+
+    /// Stores settings and caches the theme so the next launch opens in the right colors.
+    private func apply(_ settings: AppSettings) {
+        self.settings = settings
+        UserDefaults.standard.set(settings.themeColor.rawValue, forKey: Self.themeColorKey)
+        let mode = AppearancePreference(rawValue: settings.themeMode ?? "") ?? .system
+        UserDefaults.standard.set(mode.rawValue, forKey: Self.appearanceKey)
+    }
+
+    // MARK: Appearance
+
+    /// Switches light/dark mode here and on the server, as the web header's toggle does.
+    func setAppearance(_ mode: AppearancePreference) async throws {
+        let previous = settings
+        if var updated = settings {
+            updated.themeMode = mode.rawValue
+            apply(updated)
+        } else {
+            UserDefaults.standard.set(mode.rawValue, forKey: Self.appearanceKey)
+        }
+        do {
+            apply(try await call { try await $0.updateAppearance(.init(themeMode: mode.rawValue)) })
+        } catch {
+            if let previous { apply(previous) }
+            throw error
+        }
+    }
+
+    func setThemeColor(_ color: ThemeColorID) async throws {
+        let previous = settings
+        if var updated = settings {
+            updated.themeColor = color
+            apply(updated)
+        }
+        do {
+            apply(try await call { try await $0.updateAppearance(.init(themeColor: color)) })
+        } catch {
+            if let previous { apply(previous) }
+            throw error
+        }
+    }
+
+    func loadReports() async {
+        do {
+            reports = try await call { try await $0.reports() }
+            loadError = nil
+        } catch {
+            loadError = error.localizedDescription
+        }
+        hasLoadedReports = true
+    }
+
+    func loadRaces() async {
+        if let races = try? await call({ try await $0.races() }) {
+            self.races = races
+        }
+        hasLoadedRaces = true
+    }
+
+    func loadRuns() async throws {
+        let response = try await call { try await $0.runs() }
+        runs = response.runs.sorted { $0.startDate > $1.startDate }
+        lastRunSync = response.liveSync?.fetchedAt
+        hasLoadedRuns = true
+    }
+
+    /// Pulls new activities from Strava on the server, then reloads run history and plans
+    /// (a synced run can complete a planned workout).
+    func syncRuns() async throws {
+        isSyncingRuns = true
+        defer { isSyncingRuns = false }
+        let live = try await call { try await $0.syncLiveRuns() }
+        lastRunSync = live.fetchedAt
+        try await loadRuns()
+        await loadReports()
+        if live.autoAmendmentStarted == true { watchGeneration() }
+    }
+
+    // MARK: Reports & workouts
+
+    func report(id: String?) -> WeeklyReport? {
+        guard let id else { return nil }
+        return reports.first { $0.id == id }
+    }
+
+    var currentReport: WeeklyReport? { reports.currentReport(today: DateFormatting.today) }
+
+    func replace(_ report: WeeklyReport) {
+        if let index = reports.firstIndex(where: { $0.id == report.id }) {
+            reports[index] = report
+        } else {
+            reports.insert(report, at: 0)
+        }
+    }
+
+    func updateWorkout(_ workout: PlannedWorkout, in reportID: String, patch: APIClient.WorkoutPatch) async throws {
+        // Optimistic update so check-offs feel instant.
+        if var report = report(id: reportID),
+           let index = report.analysis.plan.firstIndex(where: { $0.id == workout.id }) {
+            if let completed = patch.completed { report.analysis.plan[index].completed = completed }
+            if let strength = patch.strengthCompleted { report.analysis.plan[index].strengthCompleted = strength }
+            if let notes = patch.athleteNotes { report.analysis.plan[index].athleteNotes = notes }
+            switch patch.scheduledTime {
+            case .set(let time):
+                report.analysis.plan[index].scheduledTime = time
+                report.analysis.plan[index].scheduledTimeCustomized = true
+            case .reset:
+                report.analysis.plan[index].scheduledTime = nil
+                report.analysis.plan[index].scheduledTimeCustomized = false
+            case nil: break
+            }
+            replace(report)
+        }
+        do {
+            let updated = try await call { try await $0.updateWorkout(reportID: reportID, workoutID: workout.id, patch: patch) }
+            replace(updated)
+        } catch {
+            if let fresh = try? await call({ try await $0.report(id: reportID) }) { replace(fresh) }
+            throw error
+        }
+    }
+
+    func answerFollowUps(reportID: String, answers: [String: String], updatePlan: Bool) async throws {
+        let response = try await call {
+            try await $0.answerFollowUps(reportID: reportID, answers: answers, updatePlan: updatePlan)
+        }
+        replace(response.report)
+        if response.amendmentStarted { watchGeneration() }
+    }
+
+    // MARK: Background generation
+
+    func checkGeneration() async {
+        guard let status = try? await call({ try await $0.schedulerStatus() }) else { return }
+        generationJob = status.isRunningNow ? status.activeJob : nil
+        if status.isRunningNow { watchGeneration() }
+    }
+
+    /// Polls the scheduler while the server's AI coach amends or generates a plan, then reloads.
+    func watchGeneration() {
+        guard generationWatcher == nil else { return }
+        generationWatcher = Task { [weak self] in
+            defer { self?.generationWatcher = nil }
+            let started = Date.now
+            var sawJob = false
+            // Give the job up to a minute to show up, then follow it for at most 20 minutes.
+            while !Task.isCancelled, Date.now.timeIntervalSince(started) < 20 * 60 {
+                guard let self else { return }
+                if let status = try? await self.call({ try await $0.schedulerStatus() }) {
+                    self.generationJob = status.isRunningNow ? status.activeJob : nil
+                    if status.isRunningNow {
+                        sawJob = true
+                    } else if sawJob || Date.now.timeIntervalSince(started) > 60 {
+                        break
+                    }
+                }
+                try? await Task.sleep(for: .seconds(4))
+            }
+            self?.generationJob = nil
+            await self?.loadReports()
+        }
+    }
+
+    // MARK: Races
+
+    var upcomingRaces: [RaceEvent] {
+        let today = DateFormatting.today
+        return races.filter { $0.date >= today }.sorted { $0.date < $1.date }
+    }
+
+    var pastRaces: [RaceEvent] {
+        let today = DateFormatting.today
+        return races.filter { $0.date < today }.sorted { $0.date > $1.date }
+    }
+
+    func saveRace(_ draft: RaceDraft, id: String?) async throws {
+        races = try await call { client in
+            if let id { try await client.updateRace(id: id, draft) } else { try await client.createRace(draft) }
+        }
+    }
+
+    func deleteRace(_ race: RaceEvent) async throws {
+        races = try await call { try await $0.deleteRace(id: race.id) }
+    }
+
+    // MARK: Run notes
+
+    func updateNotes(_ notes: [RunNote], forRun runID: String) {
+        guard let index = runs.firstIndex(where: { $0.id == runID }) else { return }
+        runs[index].notes = notes
+    }
+}

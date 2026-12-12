@@ -1,6 +1,6 @@
 # SlopMiles API for Native Clients
 
-This is the contract a native companion app (iOS/Android) builds against. The web app and a native client talk to the same `/api` routes; the only differences are how the client signs in and how it sends its credential.
+This is the contract a native companion app (iOS/Android) builds against. The iOS app in [`ios/`](./ios) implements it. The web app and a native client talk to the same `/api` routes; the only differences are how the client signs in and how it sends its credential.
 
 The server is self-hosted and usually reached over the LAN or Tailscale, often over plain `http://`. Plan the app's network settings for that (see [Plain HTTP on the LAN](#plain-http-on-the-lan)).
 
@@ -96,7 +96,8 @@ Endpoints a companion app is most likely to use:
 | Races | `GET/POST /api/races`, `PUT/DELETE /api/races/:id` |
 | Coach chat | `GET /api/coach/chat`, `POST /api/coach/chat`, `POST /api/coach/chat/messages/:id/apply` |
 | Review follow-up questions | `POST /api/reports/:id/follow-up-answers` |
-| Settings (read-only display) | `GET /api/settings` |
+| Settings | `GET /api/settings`; `PUT /api/settings` takes partial updates (for example `{ "themeColor": "grape" }` or `{ "themeMode": "dark" }`) |
+| Macrocycle roadmaps | `GET /api/roadmaps` (`{ roadmaps, assessments }`) |
 | Calendar export | `GET /api/reports/:id/export.ics` |
 
 ## Not yet supported for native clients

@@ -1,0 +1,295 @@
+import Foundation
+
+/// One calendar day of a training week: the planned workout, synced runs and races.
+/// Mirrors `TrainingDay` in shared/trainingWeeks.ts.
+nonisolated struct TrainingDay: Sendable, Hashable, Identifiable {
+    var date: String
+    var weekday: Int // 1 = Sunday … 7 = Saturday
+    var isToday: Bool
+    var isPast: Bool
+    var isFuture: Bool
+    var workout: PlannedWorkout?
+    var workoutReportID: String?
+    var runs: [StravaRun]
+    var races: [RaceEvent]
+
+    var id: String { date }
+
+    var loggedMovingSeconds: Double { runs.reduce(0) { $0 + $1.movingTimeSeconds } }
+    var loggedDistanceMeters: Double { runs.reduce(0) { $0 + $1.distanceMeters } }
+
+    /// `getDayPrimaryTitle`
+    var primaryTitle: String {
+        if let workout { return workout.title }
+        if runs.count == 1 { return runs[0].name }
+        if runs.count > 1 { return "\(runs[0].name) +\(runs.count - 1)" }
+        if let race = races.first { return race.name }
+        return isPast ? String(localized: "No run") : String(localized: "Not planned")
+    }
+
+    var isEmpty: Bool { workout == nil && runs.isEmpty && races.isEmpty }
+
+    /// A past, non-rest workout that was neither completed nor matched by a run.
+    var isMissed: Bool {
+        guard isPast, let workout, workout.workoutType != .rest else { return false }
+        return workout.completed != true && runs.isEmpty
+    }
+}
+
+nonisolated struct TrainingWeekStats: Sendable, Hashable {
+    var runsCount: Int
+    var totalDistanceKm: Double
+    var totalMovingSeconds: Double
+    var totalElevationMeters: Double
+    var avgHeartrate: Double?
+    var avgSpeedMps: Double
+    var targetMinutes: Double
+    var planWindowMovingSeconds: Double
+}
+
+nonisolated struct TrainingWeek: Sendable, Hashable, Identifiable {
+    var startDate: String
+    var endDate: String
+    var isCurrentWeek: Bool
+    var isFutureWeek: Bool
+    var days: [TrainingDay]
+    var runs: [StravaRun]
+    var planReport: WeeklyReport?
+    var reviewReport: WeeklyReport?
+    var stats: TrainingWeekStats
+
+    var id: String { startDate }
+}
+
+/// Port of `buildTrainingWeeks` / `getDefaultTrainingWeekId` (shared/trainingWeeks.ts).
+nonisolated enum TrainingWeekBuilder {
+    static func build(
+        reports allReports: [WeeklyReport],
+        runs: [StravaRun],
+        races: [RaceEvent],
+        today: String,
+        reviewDayOfWeek: Int,
+        dataSource: String?
+    ) -> [TrainingWeek] {
+        let weekStartDow = (((reviewDayOfWeek % 7) + 7) % 7 + 1) % 7 // 0 = Sunday
+        let reports = allReports
+            .filter { dataSource == nil || $0.dataSource == nil || $0.dataSource == dataSource }
+            .sorted { $0.createdAt > $1.createdAt }
+
+        var runsByDate: [String: [StravaRun]] = [:]
+        var earliest = today, latest = today
+        func track(_ day: String?) {
+            guard let day, day.count == 10 else { return }
+            if day < earliest { earliest = day }
+            if day > latest { latest = day }
+        }
+        for run in runs {
+            let day = run.localDay
+            track(day)
+            runsByDate[day, default: []].append(run)
+        }
+        for report in reports {
+            track(report.planStartDate)
+            track(report.planEndDate)
+            if report.hasReview, (DateFormatting.daysBetween(report.weekStartDate, report.weekEndDate) ?? 99) <= 13 {
+                track(report.weekStartDate)
+                track(report.weekEndDate)
+            }
+        }
+
+        let racesByDate = Dictionary(grouping: races, by: \.date)
+        var workoutByDate: [String: (PlannedWorkout, WeeklyReport)] = [:]
+        for report in reports {
+            for workout in report.analysis.plan where workoutByDate[workout.date] == nil {
+                workoutByDate[workout.date] = (workout, report)
+            }
+        }
+
+        let firstWeekStart = weekStart(for: earliest, weekStartDow: weekStartDow)
+        var cursor = weekStart(for: latest, weekStartDow: weekStartDow)
+        var weeks: [TrainingWeek] = []
+        var guardCount = 0
+
+        while cursor >= firstWeekStart, guardCount < 260 {
+            guardCount += 1
+            let start = cursor
+            let end = addDays(start, 6)
+
+            var planReport = reports.first { $0.planStartDate == start }
+            if planReport == nil {
+                var bestOverlap = 0
+                for report in reports {
+                    let overlap = report.analysis.plan.count { $0.date >= start && $0.date <= end }
+                    if overlap > bestOverlap {
+                        bestOverlap = overlap
+                        planReport = report
+                    }
+                }
+            }
+
+            var days: [TrainingDay] = []
+            var weekRuns: [StravaRun] = []
+            var fromPrimary = 0, plannedDays = 0
+            for offset in 0..<7 {
+                let date = addDays(start, offset)
+                let dayRuns = (runsByDate[date] ?? []).sorted { $0.startDate < $1.startDate }
+                weekRuns.append(contentsOf: dayRuns)
+                let primary = planReport?.analysis.plan.first { $0.date == date }
+                let fallback = primary == nil ? workoutByDate[date] : nil
+                var workout = primary ?? fallback?.0
+                let reportID = primary != nil ? planReport?.id : fallback?.1.id
+                if workout != nil {
+                    plannedDays += 1
+                    if primary != nil { fromPrimary += 1 }
+                }
+                // `withRestDayCompletion`: rest days count as done once they're in the past.
+                if workout?.workoutType == .rest {
+                    workout?.completed = date < today
+                    workout?.matchedRun = nil
+                }
+                days.append(TrainingDay(
+                    date: date,
+                    weekday: weekday(of: date),
+                    isToday: date == today,
+                    isPast: date < today,
+                    isFuture: date > today,
+                    workout: workout,
+                    workoutReportID: reportID,
+                    runs: dayRuns,
+                    races: racesByDate[date] ?? []
+                ))
+            }
+            weekRuns.sort { $0.startDate > $1.startDate }
+
+            let reviewReport: WeeklyReport? = planReport.flatMap { plan in
+                reports.first { $0.id != plan.id && $0.hasReview && $0.weekEndDate >= start && $0.weekEndDate <= end }
+            }
+
+            let totalDistanceKm = (weekRuns.reduce(0) { $0 + $1.distanceMeters / 1000 } * 100).rounded() / 100
+            let totalMoving = weekRuns.reduce(0) { $0 + $1.movingTimeSeconds }
+            let hrRuns = weekRuns.compactMap(\.averageHeartrate)
+            let avgHR = hrRuns.isEmpty ? nil : ((hrRuns.reduce(0, +) / Double(hrRuns.count)) * 10).rounded() / 10
+
+            let fullPlanFits = planReport != nil
+                && fromPrimary == planReport?.analysis.plan.count
+                && plannedDays == fromPrimary
+            let target: Double = if fullPlanFits, let planReport {
+                planTargetMinutes(planReport)
+            } else {
+                days.reduce(0) { sum, day in
+                    guard let w = day.workout, w.workoutType.isRun else { return sum }
+                    return sum + w.targetDurationMinutes
+                }
+            }
+
+            let planned = days.filter { $0.workout != nil }.map(\.date)
+            let planWindow: Double = if let first = planned.first, let last = planned.last {
+                days.filter { $0.date >= first && $0.date <= last }.reduce(0) { $0 + $1.loggedMovingSeconds }
+            } else {
+                totalMoving
+            }
+
+            weeks.append(TrainingWeek(
+                startDate: start,
+                endDate: end,
+                isCurrentWeek: start <= today && end >= today,
+                isFutureWeek: start > today,
+                days: days,
+                runs: weekRuns,
+                planReport: planReport,
+                reviewReport: reviewReport,
+                stats: TrainingWeekStats(
+                    runsCount: weekRuns.count,
+                    totalDistanceKm: totalDistanceKm,
+                    totalMovingSeconds: totalMoving,
+                    totalElevationMeters: weekRuns.reduce(0) { $0 + $1.totalElevationGainMeters }.rounded(),
+                    avgHeartrate: avgHR,
+                    avgSpeedMps: totalMoving > 0 ? totalDistanceKm * 1000 / totalMoving : 0,
+                    targetMinutes: target,
+                    planWindowMovingSeconds: planWindow
+                )
+            ))
+            cursor = addDays(cursor, -7)
+        }
+        return weeks
+    }
+
+    /// `getDefaultTrainingWeekId`
+    static func defaultWeekID(_ weeks: [TrainingWeek], today: String) -> String? {
+        if let current = weeks.first(where: \.isCurrentWeek), current.planReport != nil { return current.id }
+        if let upcoming = weeks.filter({ $0.startDate > today && $0.planReport != nil }).min(by: { $0.startDate < $1.startDate }) {
+            return upcoming.id
+        }
+        return weeks.first(where: \.isCurrentWeek)?.id ?? weeks.first?.id
+    }
+
+    /// `getPlanTargetMinutes`
+    static func planTargetMinutes(_ report: WeeklyReport) -> Double {
+        if let target = report.analysis.nextWeekTargetMinutes, target > 0 { return target }
+        return report.analysis.plan.filter(\.workoutType.isRun).reduce(0) { $0 + $1.targetDurationMinutes }
+    }
+
+    // MARK: Date math on YYYY-MM-DD (UTC noon, like the web)
+
+    private static let utc: Calendar = {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "UTC")!
+        return calendar
+    }()
+
+    static func date(_ day: String) -> Date? {
+        let parts = day.split(separator: "-").compactMap { Int($0) }
+        guard parts.count == 3 else { return nil }
+        return utc.date(from: DateComponents(year: parts[0], month: parts[1], day: parts[2], hour: 12))
+    }
+
+    static func string(_ date: Date) -> String {
+        let c = utc.dateComponents([.year, .month, .day], from: date)
+        return String(format: "%04d-%02d-%02d", c.year ?? 0, c.month ?? 0, c.day ?? 0)
+    }
+
+    static func addDays(_ day: String, _ delta: Int) -> String {
+        guard let date = date(day), let moved = utc.date(byAdding: .day, value: delta, to: date) else { return day }
+        return string(moved)
+    }
+
+    static func weekday(of day: String) -> Int {
+        guard let date = date(day) else { return 1 }
+        return utc.component(.weekday, from: date)
+    }
+
+    static func weekStart(for day: String, weekStartDow: Int) -> String {
+        let dow = weekday(of: day) - 1
+        return addDays(day, -((dow - weekStartDow + 7) % 7))
+    }
+}
+
+/// Workout helpers from shared/workoutUtils.ts.
+nonisolated extension PlannedWorkout {
+    static let defaultTimes: [String: String] = [
+        "sunday": "08:00", "monday": "07:00", "tuesday": "07:00", "wednesday": "07:00",
+        "thursday": "07:00", "friday": "07:00", "saturday": "08:00",
+    ]
+
+    var hasSeparateStrength: Bool { workoutType != .strength && normalizedStrengthAddon != nil }
+
+    /// `hasScheduledWorkoutActivity`
+    var hasScheduledActivity: Bool { workoutType != .rest || normalizedStrengthAddon != nil }
+
+    /// `resolveWorkoutScheduledTime`
+    func resolvedScheduledTime(defaults: [String: String]?) -> String? {
+        guard hasScheduledActivity else { return nil }
+        if let time = scheduledTime, time.count == 5 { return time }
+        let key = dayOfWeek.lowercased()
+        return defaults?[key] ?? Self.defaultTimes[key]
+    }
+
+    var isStrengthDone: Bool { workoutType == .strength ? completed == true : strengthCompleted == true }
+
+    /// `isWorkoutTitleCrossedOff`
+    var isCrossedOff: Bool {
+        if workoutType == .rest { return completed == true }
+        if hasSeparateStrength { return completed == true && strengthCompleted == true }
+        return completed == true
+    }
+}

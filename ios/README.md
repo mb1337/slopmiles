@@ -1,0 +1,77 @@
+# SlopMiles for iOS
+
+A native SwiftUI companion app for a self-hosted SlopMiles server. It talks to the same `/api` routes as the web app with a bearer token, following the contract in [`MOBILE_API.md`](../MOBILE_API.md).
+
+## Features
+
+The app mirrors the mobile web app's layout and look: the same five tabs, header with sync status, and bottom navigation, and the same theme colors, mascots, light and dark palettes, and workout and phase colors.
+
+- **Training**: the week picker, volume against the plan target, the week's stats, and a day-by-day list that merges planned workouts with the runs you logged. Open a day for its workout details, scheduled time, strength add-on, your notes, and each run's stats, splits, and run notes. Cross-training and strength sessions are checked off by hand; runs complete when a matching Strava run syncs. Below the days: the coach's weekly review with follow-up questions, and a 12-week volume chart. Copy the plan or export it to Calendar (`.ics`).
+- **Roadmap**: the macrocycle's progress, stats, and phases, with a target-versus-logged volume chart.
+- **Chat**: talk to your AI coach across conversations; apply or discard the plan, race, and roadmap changes it proposes.
+- **Races**: a month calendar, an add and edit form, and upcoming and past races.
+- **Settings**: your training profile and VDOT, theme color and light/dark mode (saved to the server, so the web app follows), the weekly review schedule, coach memories, Strava status, and sign-out (which revokes the token on the server).
+
+Strava authorization, AI provider and model choice, and profile editing stay in the web app.
+
+### Fonts
+
+The web app uses Fredoka, Plus Jakarta Sans, and JetBrains Mono. The app uses their system fallbacks instead (SF Pro Rounded, SF Pro, and SF Mono), so no font files are bundled.
+
+## Requirements
+
+- Xcode 27.2 or later (Swift 6.4, iOS 27 SDK)
+- iOS 27.0 or later
+- A SlopMiles server with `API_VERSION` 1
+
+## Build and run
+
+Open `ios/SlopMiles.xcodeproj` in Xcode, pick a simulator or your device, and run. To install on a device, select your team under **Signing & Capabilities** and change the bundle identifier (`app.slopmiles.ios`) if needed.
+
+From the command line:
+
+```bash
+cd ios
+xcodebuild -project SlopMiles.xcodeproj -scheme SlopMiles -destination 'platform=iOS Simulator,name=iPhone 17 Pro' build
+xcodebuild -project SlopMiles.xcodeproj -scheme SlopMiles -destination 'platform=iOS Simulator,name=iPhone 17 Pro' test
+```
+
+The project uses folder-synchronized groups, so new files under `SlopMiles/` and `SlopMilesTests/` are picked up without editing the project file.
+
+## Pairing
+
+1. On the server, create a one-time code:
+
+   ```bash
+   npm run auth:link -- --label "iPhone app"
+   ```
+
+   In Docker: `docker compose exec slopmiles npm run auth:link -- --label "iPhone app"`.
+
+2. In the app, enter the server address (for example `192.168.1.50:3001`; `http://` is assumed) and tap **Connect**. The app checks `GET /api/meta` to confirm the server's API version.
+3. Enter the **Manual Code**, or paste the whole login link, and tap **Sign In**. The bearer token is stored in the Keychain.
+
+If the token is revoked (in the web app's **Settings → General** or with `npm run auth:link -- --revoke-all`), the app returns to the pairing screen.
+
+### Plain HTTP
+
+`Info.plist` sets `NSAllowsLocalNetworking`, which allows plain `http://` to IP addresses, `.local` names, and unqualified hostnames, plus an exception for Tailscale `*.ts.net` names. Other hostnames need `https://` (for example with `tailscale serve`), or an extra `NSExceptionDomains` entry in `SlopMiles/Info.plist`.
+
+## Code layout
+
+| Folder | Contents |
+| --- | --- |
+| `SlopMiles/App` | App entry, `AppModel` (discovery, pairing, sign-out), `AppSession` (signed-in data), `CoachStore` (chat) |
+| `SlopMiles/Networking` | `APIClient` (one method per endpoint), `APIError`, Keychain storage |
+| `SlopMiles/Models` | `Codable` mirrors of the types in `shared/types.ts` that the app uses |
+| `SlopMiles/Features` | SwiftUI screens per tab |
+| `SlopMiles/Shared` | Theme tokens (`Theme.swift`, from `src/lib/themes.ts`), nav icons, formatting, Markdown rendering, shared components |
+| `SlopMilesTests` | Swift Testing unit tests (decoding, version checks, formatting, Markdown, web parity) |
+
+Conventions:
+
+- Swift 6 language mode, with `MainActor` default isolation and approachable concurrency. Models and `APIClient` are `nonisolated` and `Sendable`, and requests and decoding run off the main actor (`@concurrent`).
+- State lives in `@Observable` classes injected with `.environment`.
+- Colors come from the `\.slop` environment value (`SlopTheme`) and the Tailwind-style `Hue` presets, not system colors, so screens match the web. When the web's theme tokens or layouts change, update `Shared/Theme.swift` and the matching screen. Some web logic is ported directly: `TrainingWeekBuilder` mirrors `buildTrainingWeeks`, and `RoadmapCycle` mirrors `buildMacrocycles`.
+- Enums decoded from the server (`WorkoutType`, `ThemeColorID`, …) fall back to a default case for values they don't know. The server can add values without breaking older builds, in line with the rule that additive API changes don't bump `API_VERSION`.
+- When the app starts depending on a new endpoint or field, mirror it in `Models/` and `APIClient`. If the server bumps `API_VERSION`, update `APIClient.apiVersion`.
