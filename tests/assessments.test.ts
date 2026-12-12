@@ -14,7 +14,6 @@ import type {
 } from '../shared/types.js';
 import {
   createAssessmentWorkspace,
-  createChatWorkspace,
   createWeeklyReviewWorkspace,
 } from '../server/services/coachWorkspace.js';
 
@@ -91,8 +90,8 @@ function makeAssessment(overrides: Partial<AssessmentRecord> = {}): AssessmentRe
   };
 }
 
-describe('assessment workspaces (end-of-macrocycle model, no separate assessment date)', () => {
-  it('supports initial assessment + partial 4-day first plan + macrocycle roadmap without next_assessment.json', () => {
+describe('assessment workspaces', () => {
+  it('supports initial assessment + partial 4-day first plan + macrocycle roadmap', () => {
     const partialDays = [
       { dayOfWeek: 'Thursday', date: '2026-12-03' },
       { dayOfWeek: 'Friday', date: '2026-12-04' },
@@ -115,7 +114,6 @@ describe('assessment workspaces (end-of-macrocycle model, no separate assessment
     try {
       assert.equal(fs.existsSync(path.join(ws.dir, 'output', 'assessment.md')), true);
       assert.equal(fs.existsSync(path.join(ws.dir, 'output', 'roadmap.json')), true);
-      assert.equal(fs.existsSync(path.join(ws.dir, 'output', 'next_assessment.json')), false);
       assert.equal(fs.existsSync(path.join(ws.dir, 'output', 'review.md')), false);
 
       const assessmentMd = '# Initial 12-Week Assessment\n\nSteady base across 12 weeks.';
@@ -200,7 +198,7 @@ describe('assessment workspaces (end-of-macrocycle model, no separate assessment
     }
   });
 
-  it('omits next_assessment.json in ordinary weekly review workspaces', () => {
+  it('round-trips an ordinary weekly review workspace plan', () => {
     const days = [
       { dayOfWeek: 'Monday', date: '2026-12-07' },
       { dayOfWeek: 'Tuesday', date: '2026-12-08' },
@@ -227,7 +225,6 @@ describe('assessment workspaces (end-of-macrocycle model, no separate assessment
 
     try {
       assert.equal(fs.existsSync(path.join(ws.dir, 'output', 'review.md')), false);
-      assert.equal(fs.existsSync(path.join(ws.dir, 'output', 'next_assessment.json')), false);
 
       const schedule = days.map((d) => ({
         date: d.date,
@@ -283,7 +280,6 @@ describe('assessment workspaces (end-of-macrocycle model, no separate assessment
     });
 
     try {
-      assert.equal(fs.existsSync(path.join(ws.dir, 'output', 'next_assessment.json')), false);
 
       const md = '# 12-Week Block Review\n\n## Aerobic Trend\n- HR dropped 5 bpm at easy pace.';
       fs.writeFileSync(path.join(ws.dir, 'output', 'assessment.md'), md, 'utf8');
@@ -355,27 +351,6 @@ describe('assessment workspaces (end-of-macrocycle model, no separate assessment
       assert.equal(res.markdown, md);
       assert.equal(res.roadmapDraft?.title, 'Winter Base Macrocycle');
       assert.equal(res.roadmapDraft?.endDate, '2027-02-28');
-    } finally {
-      ws.cleanup();
-    }
-  });
-
-  it('exposes roadmap.json without any scheduled_assessment.json in Coach Chat workspace', () => {
-    const ws = createChatWorkspace({
-      todayIso: '2026-12-06',
-      athlete: makeAthlete(),
-      activeReport: null,
-      allReports: [],
-      assessments: [makeAssessment()],
-      liveRuns: [],
-      races: [makeRace({ id: 'race-half', name: 'Spring Half', date: '2027-01-31', distance: 'Half Marathon' })],
-      memories: [],
-    });
-
-    try {
-      assert.equal(fs.existsSync(path.join(ws.dir, 'roadmap.json')), true);
-      assert.equal(fs.existsSync(path.join(ws.dir, 'scheduled_assessment.json')), false);
-      assert.equal(fs.existsSync(path.join(ws.dir, 'trigger_assessment.json')), false);
     } finally {
       ws.cleanup();
     }

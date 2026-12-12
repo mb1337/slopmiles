@@ -39,16 +39,33 @@ function makeSettings(): AppSettings {
     agyModel: 'gemini-4-neon-medium',
     agyChatModel: 'gemini-4-neon-low',
     agyCliPath: '/usr/local/bin/agy',
+    agyCliAvailable: true,
+    codexModel: '',
+    codexChatModel: '',
+    codexReasoningEffort: '',
+    codexChatReasoningEffort: '',
+    codexCliPath: 'codex',
+    codexCliAvailable: false,
+    piModel: '',
+    piChatModel: '',
+    piThinkingLevel: '',
+    piChatThinkingLevel: '',
+    piCliPath: 'pi',
+    piCliAvailable: false,
     stravaConnected: true,
-    stravaClientIdSet: true,
-    stravaClientSecretSet: true,
-    stravaRefreshTokenSet: true,
+    stravaAthleteName: 'Matt',
+    stravaClientIdConfigured: true,
+    stravaTokenExpiresAt: null,
     athlete: {
       name: 'Matt',
+      runDaysPerWeek: 5,
+      preferredLongRunDay: 'Sunday',
       units: 'mi',
-      experienceLevel: 'intermediate',
-      weeklyDaysAvailable: 5,
-      longRunDay: 'Sunday',
+      injuriesOrConstraints: '',
+      coachingPhilosophy: '',
+      strengthDaysPerWeek: 2,
+      strengthEquipment: '',
+      strengthNotes: '',
     },
     schedule: {
       enabled: true,
@@ -56,6 +73,8 @@ function makeSettings(): AppSettings {
       hour: 19,
       minute: 0,
       timezone: 'America/Chicago',
+      lookbackDays: 7,
+      assessmentLookbackDays: 84,
     },
   };
 }
@@ -71,7 +90,7 @@ function makeReport(
   return {
     id,
     createdAt: `${weekEndDate}T23:00:00Z`,
-    trigger: 'scheduled',
+    triggerType: 'scheduled',
     dataSource: 'strava_api',
     generatorMode: 'antigravity_cli',
     modelUsed: 'gemini-4-neon-medium',
@@ -80,18 +99,13 @@ function makeReport(
     planStartDate,
     planEndDate,
     assessmentId,
-    summary: {
-      totalDistanceMeters: 48000,
-      totalMovingTimeSeconds: 15000,
-      totalElevationGainMeters: 250,
-      runCount: 4,
-      averagePaceSecPerKm: 312,
-      longestRunMeters: 16000,
-      averageHeartrate: 148,
-    },
-    runs: [],
+    runsCount: 4,
+    totalDistanceKm: 48,
+    totalMovingSeconds: 15000,
+    totalElevationMeters: 250,
+    avgHeartrate: 148,
+    runsSnapshot: [],
     analysis: {
-      headline: `Report ${id}`,
       reviewMarkdown: 'Solid week.',
       plan: [
         {
@@ -112,6 +126,31 @@ function makeReport(
         },
       ],
     },
+  };
+}
+
+function makeAssessment(
+  id: string,
+  createdAt: string,
+  windowStartDate: string,
+  windowEndDate: string
+): AssessmentRecord {
+  return {
+    id,
+    createdAt,
+    triggerType: 'scheduled',
+    dataSource: 'strava_api',
+    generatorMode: 'antigravity_cli',
+    modelUsed: 'gemini-4-neon-medium',
+    windowStartDate,
+    windowEndDate,
+    lookbackDays: 48,
+    runsCount: 20,
+    totalDistanceKm: 160,
+    totalMovingSeconds: 54000,
+    totalElevationMeters: 900,
+    avgHeartrate: null,
+    markdown: `Assessment ${id}`,
   };
 }
 
@@ -152,40 +191,8 @@ describe('offlineCache', () => {
     );
 
     const assessments: AssessmentRecord[] = [
-      {
-        id: 'assess-old',
-        createdAt: '2026-10-18T19:00:00Z',
-        trigger: 'manual',
-        dataSource: 'strava_api',
-        generatorMode: 'antigravity_cli',
-        modelUsed: 'gemini-4-neon-medium',
-        windowStartDate: '2026-09-01',
-        windowEndDate: '2026-10-18',
-        lookbackDays: 48,
-        runCount: 20,
-        totalDistanceMeters: 160000,
-        headline: 'Old Assessment',
-        assessmentMarkdown: 'Old markdown',
-        keyFindings: [],
-        weeklyVolumeTrend: [],
-      },
-      {
-        id: 'assess-current',
-        createdAt: '2026-12-06T19:00:00Z',
-        trigger: 'scheduled',
-        dataSource: 'strava_api',
-        generatorMode: 'antigravity_cli',
-        modelUsed: 'gemini-4-neon-medium',
-        windowStartDate: '2026-10-20',
-        windowEndDate: '2026-12-06',
-        lookbackDays: 48,
-        runCount: 25,
-        totalDistanceMeters: 210000,
-        headline: 'Current Assessment',
-        assessmentMarkdown: 'Current markdown',
-        keyFindings: [],
-        weeklyVolumeTrend: [],
-      },
+      makeAssessment('assess-old', '2026-10-18T19:00:00Z', '2026-09-01', '2026-10-18'),
+      makeAssessment('assess-current', '2026-12-06T19:00:00Z', '2026-10-20', '2026-12-06'),
     ];
 
     const runs = [
@@ -219,6 +226,7 @@ describe('offlineCache', () => {
       races,
       liveSync: {
         source: 'strava_api',
+        lookbackDays: 7,
         fetchedAt: '2026-12-07T18:00:00Z',
         fromCache: false,
         runs,

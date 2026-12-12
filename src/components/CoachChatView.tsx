@@ -413,10 +413,6 @@ export function CoachChatView({
       }
       if (res.updatedReport) {
         onReportUpdated(res.updatedReport);
-        const adjusted = res.assistantMessage.actions?.updatedWorkouts ?? [];
-        if (adjusted.length > 0) {
-          setRecentlyAdjustedDates(new Set(adjusted.map((u) => u.date)));
-        }
       }
       if (res.currentVdot !== undefined) {
         onSettingsUpdated({ ...settings, currentVdot: res.currentVdot });
@@ -1831,9 +1827,6 @@ export function CoachChatView({
                 {messages.map((msg) => {
                   const isUser = msg.role === 'user';
                   const proposal = msg.actions?.proposal;
-                  const updatedWorkouts = msg.actions?.updatedWorkouts ?? [];
-                  const racesAdded = msg.actions?.racesAdded ?? [];
-                  const racesUpdated = msg.actions?.racesUpdated ?? [];
                   const memoriesAdded = msg.actions?.memoriesAdded ?? [];
                   const memoriesUpdated = msg.actions?.memoriesUpdated ?? [];
                   const memoriesRemoved = msg.actions?.memoriesRemoved ?? [];
@@ -2396,117 +2389,6 @@ export function CoachChatView({
                                 </button>
                               </div>
                             )}
-                          </div>
-                        )}
-
-                        {/* Legacy Inline Workout Adjustments (pre-proposal messages) */}
-                        {!isUser && !proposal && updatedWorkouts.length > 0 && (
-                          <div className="mt-3 rounded-xl border border-emerald-200/90 border-l-3 border-l-emerald-500 bg-emerald-50/50 p-3 text-xs text-emerald-950 dark:border-emerald-500/25 dark:border-l-emerald-400 dark:bg-emerald-950/30 dark:text-emerald-200">
-                            <div className="flex flex-wrap items-center justify-between gap-2">
-                              <span className="inline-flex items-center gap-1.5 font-display font-bold">
-                                <Calendar className="h-3.5 w-3.5 text-emerald-700 dark:text-emerald-400" />
-                                Adjusted {updatedWorkouts.length}{' '}
-                                {updatedWorkouts.length === 1 ? 'Workout' : 'Workouts'}
-                              </span>
-                              <button
-                                type="button"
-                                onClick={onOpenDashboard}
-                                className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-800 hover:underline dark:text-emerald-300"
-                              >
-                                Full Plan <ArrowRight className="h-3 w-3" />
-                              </button>
-                            </div>
-                            <ul className="mt-2 divide-y divide-black/[0.06] border-t border-black/[0.06] pt-1.5 dark:divide-white/[0.08] dark:border-white/[0.08]">
-                              {updatedWorkouts.map((u) => {
-                                const newStyle =
-                                  WORKOUT_STYLES[u.newType] ?? WORKOUT_STYLES.easy;
-                                return (
-                                  <li
-                                    key={`${msg.id}-${u.date}`}
-                                    className="py-1.5 first:pt-0.5 last:pb-0"
-                                  >
-                                    <div className="flex flex-wrap items-center gap-1.5 font-bold text-slop-ink">
-                                      <span>
-                                        {u.dayOfWeek.slice(0, 3)} ({formatShortDate(u.date)})
-                                      </span>
-                                      <span className="text-stone-400 dark:text-stone-500">·</span>
-                                      <span className="text-stone-400 line-through dark:text-stone-500">
-                                        {u.previousTitle}
-                                      </span>
-                                      <span>→</span>
-                                      <span>{u.newTitle}</span>
-                                      <span
-                                        className={`rounded-md px-1.5 py-0.5 text-[10px] font-bold ${newStyle.bg} ${newStyle.text}`}
-                                      >
-                                        {newStyle.label}
-                                        {u.newDurationMinutes > 0
-                                          ? ` · ${u.newDurationMinutes}m`
-                                          : ''}
-                                      </span>
-                                    </div>
-                                    <p className="mt-0.5 text-[11px] text-stone-600 dark:text-stone-400">
-                                      {u.changeSummary}
-                                    </p>
-                                  </li>
-                                );
-                              })}
-                            </ul>
-                          </div>
-                        )}
-
-                        {/* Legacy Inline Race Calendar Updates (pre-proposal messages) */}
-                        {!isUser && !proposal && (racesAdded.length > 0 || racesUpdated.length > 0) && (
-                          <div className="mt-3 rounded-xl border border-rose-200/90 border-l-3 border-l-rose-500 bg-rose-50/50 p-3 text-xs text-rose-950 dark:border-rose-500/25 dark:border-l-rose-400 dark:bg-rose-950/30 dark:text-rose-200">
-                            <div className="flex flex-wrap items-center justify-between gap-2">
-                              <span className="inline-flex items-center gap-1.5 font-display font-bold">
-                                <Flag className="h-3.5 w-3.5 text-rose-600 dark:text-rose-400" />
-                                Race Calendar Updated
-                              </span>
-                              <button
-                                type="button"
-                                onClick={onOpenRaces}
-                                className="inline-flex items-center gap-1 text-[11px] font-bold text-rose-800 hover:underline dark:text-rose-300"
-                              >
-                                Races <ArrowRight className="h-3 w-3" />
-                              </button>
-                            </div>
-                            <ul className="mt-2 divide-y divide-black/[0.06] border-t border-black/[0.06] pt-1.5 dark:divide-white/[0.08] dark:border-white/[0.08]">
-                              {racesAdded.map((r) => (
-                                <li
-                                  key={`${msg.id}-add-${r.id}`}
-                                  className="py-1.5 first:pt-0.5 last:pb-0"
-                                >
-                                  <div className="flex flex-wrap items-center gap-1.5 font-bold text-slop-ink">
-                                    <span className="rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-300">
-                                      Added
-                                    </span>
-                                    <span>{r.name}</span>
-                                    <span className="font-mono-num text-[11px] text-stone-500 dark:text-stone-400">
-                                      · {r.distance} · {formatShortDate(r.date)}
-                                    </span>
-                                  </div>
-                                </li>
-                              ))}
-                              {racesUpdated.map((r) => (
-                                <li
-                                  key={`${msg.id}-upd-${r.id}`}
-                                  className="py-1.5 first:pt-0.5 last:pb-0"
-                                >
-                                  <div className="flex flex-wrap items-center gap-1.5 font-bold text-slop-ink">
-                                    <span className="rounded bg-sky-100 px-1.5 py-0.5 text-[10px] text-sky-800 dark:bg-sky-500/20 dark:text-sky-300">
-                                      Edited
-                                    </span>
-                                    <span>{r.name}</span>
-                                    <span className="font-mono-num text-[11px] text-stone-500 dark:text-stone-400">
-                                      · {formatShortDate(r.date)}
-                                    </span>
-                                  </div>
-                                  <p className="mt-0.5 text-[11px] text-stone-600 dark:text-stone-400">
-                                    {r.changeSummary}
-                                  </p>
-                                </li>
-                              ))}
-                            </ul>
                           </div>
                         )}
 

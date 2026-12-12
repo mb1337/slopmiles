@@ -173,7 +173,7 @@ export interface AssessmentRecord {
   triggerReason?: string;
   raceId?: string;
   raceName?: string;
-  roadmapId?: string; // The macrocycle roadmap evaluated by this assessment (undefined for initial/legacy)
+  roadmapId?: string; // The macrocycle roadmap evaluated by this assessment (undefined for initial)
   runsCount: number;
   totalDistanceKm: number;
   totalMovingSeconds: number;
@@ -303,7 +303,6 @@ export interface ScheduleConfig {
   timezone: string;
   lookbackDays: number;
   assessmentLookbackDays: number; // Default multi-week assessment window (default 84 = 12 weeks)
-  initialLookbackDays?: number; // Legacy field retained for backwards compatibility
 }
 
 export interface AgyModelInfo {
@@ -664,7 +663,6 @@ export interface AuthStatusResponse {
 }
 
 export interface CoachChatActions {
-  planUpdated?: boolean;
   updatedWorkouts?: WorkoutAdjustmentSummary[];
   memoriesAdded?: CoachMemory[];
   memoriesUpdated?: CoachMemory[];
@@ -673,19 +671,9 @@ export interface CoachChatActions {
   runNotesUpdated?: RunNoteActionSummary[];
   runNotesRemoved?: ProposedRunNoteRemoval[];
   vdotUpdated?: VdotRecord;
-  racesAdded?: RaceEvent[];
-  racesUpdated?: RaceUpdateSummary[];
-  racesRemoved?: ProposedRaceRemoval[];
   runCorrectionsApplied?: ProposedRunCorrection[];
   runCorrectionsRemoved?: ProposedRunCorrectionRemoval[];
   reviewAmended?: ProposedReviewAmendment;
-  roadmapUpdated?: {
-    id: string;
-    title: string;
-    startDate: string;
-    endDate: string;
-    changeSummary: string;
-  };
   proposal?: CoachChatProposal;
 }
 

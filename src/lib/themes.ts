@@ -326,10 +326,6 @@ export function getResolvedThemeMode(): ResolvedThemeMode {
   return currentResolvedMode;
 }
 
-export function getCurrentThemeMode(): ThemeMode {
-  return currentThemeMode;
-}
-
 export function useResolvedThemeMode(): ResolvedThemeMode {
   return useSyncExternalStore(subscribeThemeChange, getResolvedThemeMode, () => 'light');
 }

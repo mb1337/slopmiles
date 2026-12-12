@@ -52,7 +52,6 @@ import {
   formatElevation,
   formatMinutes,
   formatPace,
-  formatShortDate,
   WORKOUT_STYLES,
 } from '../lib/format';
 import { getThemePalette, useResolvedThemeMode } from '../lib/themes';

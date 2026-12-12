@@ -161,17 +161,6 @@ export function findActivePhaseId(
   return upcoming?.id ?? roadmap.phases[0].id;
 }
 
-export function getMacrocycleLookbackDays(
-  roadmap: Pick<MacrocycleRoadmap, 'startDate' | 'endDate'>,
-  fallbackDays = 84
-): number {
-  const span = diffDaysIso(roadmap.endDate, roadmap.startDate) + 1;
-  if (!Number.isFinite(span) || span <= 0) {
-    return Math.max(14, Math.min(365, Math.round(fallbackDays)));
-  }
-  return Math.max(14, Math.min(365, Math.round(span)));
-}
-
 export function buildMacrocycles(options: BuildMacrocyclesOptions): MacrocyclePeriod[] {
   const {
     todayIso,
@@ -223,7 +212,6 @@ export function buildMacrocycles(options: BuildMacrocyclesOptions): MacrocyclePe
   const matchedAssessmentByRoadmapId = new Map<string, AssessmentRecord>();
   const usedAssessmentIds = new Set<string>();
 
-  // Pass 1: explicit roadmapId link
   for (const roadmap of filteredRoadmaps) {
     const explicit = filteredAssessments.find(
       (a) =>
@@ -235,28 +223,6 @@ export function buildMacrocycles(options: BuildMacrocyclesOptions): MacrocyclePe
     if (explicit) {
       matchedAssessmentByRoadmapId.set(roadmap.id, explicit);
       usedAssessmentIds.add(explicit.id);
-    }
-  }
-
-  // Pass 2: date-window fallback for non-initial assessments without an explicit roadmapId
-  // Assessments always happen at the end of a macrocycle, never in the middle.
-  for (const roadmap of filteredRoadmaps) {
-    if (matchedAssessmentByRoadmapId.has(roadmap.id)) continue;
-    const minEndDate = addDaysIso(roadmap.endDate, -7);
-    const earliestValidEnd = minEndDate > roadmap.startDate ? minEndDate : roadmap.startDate;
-    const endTolerance = addDaysIso(roadmap.endDate, 14);
-    const fallback = filteredAssessments.find(
-      (a) =>
-        !usedAssessmentIds.has(a.id) &&
-        a.triggerType !== 'initial' &&
-        !a.roadmapId &&
-        a.id !== roadmap.sourceAssessmentId &&
-        a.windowEndDate >= earliestValidEnd &&
-        a.windowEndDate <= endTolerance
-    );
-    if (fallback) {
-      matchedAssessmentByRoadmapId.set(roadmap.id, fallback);
-      usedAssessmentIds.add(fallback.id);
     }
   }
 
@@ -372,7 +338,7 @@ export function buildMacrocycles(options: BuildMacrocyclesOptions): MacrocyclePe
     });
   }
 
-  // Add unmatched assessments (initial baseline assessment + any legacy roadmap-less assessments)
+  // Add unmatched assessments (initial baseline assessments and any without a roadmap)
   for (const assessment of filteredAssessments) {
     if (usedAssessmentIds.has(assessment.id)) continue;
     const totalDays = Math.max(
@@ -436,21 +402,6 @@ export function getDefaultMacrocycleId(
   if (latestRoadmap) return latestRoadmap.id;
 
   return periods[0].id;
-}
-
-export function normalizeRoadmapPhaseDetails(phase: {
-  focus?: unknown;
-  keyWorkouts?: unknown;
-  details?: unknown;
-}): string {
-  const focus = typeof phase.focus === 'string' ? phase.focus.trim() : '';
-  const workouts = Array.isArray(phase.keyWorkouts)
-    ? phase.keyWorkouts.flatMap((workout) =>
-        typeof workout === 'string' && workout.trim() ? [`- ${workout.trim()}`] : []
-      )
-    : [];
-  const details = typeof phase.details === 'string' ? phase.details.trim() : '';
-  return [focus, workouts.join('\n'), details].filter(Boolean).join('\n\n').replace(/\r\n/g, '\n');
 }
 
 export function formatRoadmapAsMarkdown(

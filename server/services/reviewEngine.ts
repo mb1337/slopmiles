@@ -3,7 +3,6 @@ import { isDeepStrictEqual } from 'node:util';
 import type {
   AssessmentRecord,
   AssessmentTriggerType,
-  AthleteProfile,
   CoachMemory,
   DataSourceMode,
   LiveRunsSyncState,

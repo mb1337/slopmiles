@@ -69,32 +69,6 @@ export function RacePennantIcon({ active = false, className = 'h-5 w-5 shrink-0'
   );
 }
 
-export function HistoryMedalIcon({ active = false, className = 'h-5 w-5 shrink-0' }: NavIconProps) {
-  const stroke = active ? 'var(--slop-accent)' : 'var(--slop-nav-stroke)';
-  const fill = active ? 'var(--slop-accent-soft)' : 'var(--slop-nav-fill)';
-  const dot = active ? 'var(--slop-accent)' : 'var(--slop-nav-dot)';
-
-  return (
-    <svg className={className} viewBox="0 0 24 24" fill="none" aria-hidden="true">
-      <path
-        d="M8.5 14L7 20.5L12 18.2L17 20.5L15.5 14"
-        fill={fill}
-        stroke={stroke}
-        strokeWidth="1.8"
-        strokeLinejoin="round"
-      />
-      <circle cx="12" cy="9.5" r="5.5" fill={fill} stroke={stroke} strokeWidth="1.9" />
-      <path
-        d="M10.2 9.6L11.5 10.9L14.2 8.1"
-        stroke={dot}
-        strokeWidth="2"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-    </svg>
-  );
-}
-
 export function RoadmapIcon({ active = false, className = 'h-5 w-5 shrink-0' }: NavIconProps) {
   const stroke = active ? 'var(--slop-accent)' : 'var(--slop-nav-stroke)';
   const fill = active ? 'var(--slop-accent-soft)' : 'var(--slop-nav-fill)';
@@ -112,46 +86,6 @@ export function RoadmapIcon({ active = false, className = 'h-5 w-5 shrink-0' }: 
       <circle cx="5.5" cy="18.5" r="2.6" fill={fill} stroke={stroke} strokeWidth="1.9" />
       <circle cx="12" cy="12" r="2.2" fill={fill} stroke={stroke} strokeWidth="1.8" />
       <circle cx="18.5" cy="5.5" r="2.8" fill={dot} stroke={stroke} strokeWidth="1.8" />
-    </svg>
-  );
-}
-
-export function AssessmentsIcon({ active = false, className = 'h-5 w-5 shrink-0' }: NavIconProps) {
-  const stroke = active ? 'var(--slop-accent)' : 'var(--slop-nav-stroke)';
-  const fill = active ? 'var(--slop-accent-soft)' : 'var(--slop-nav-fill)';
-  const dot = active ? 'var(--slop-accent)' : 'var(--slop-nav-dot)';
-
-  return (
-    <svg className={className} viewBox="0 0 24 24" fill="none" aria-hidden="true">
-      <rect
-        x="4.5"
-        y="4.5"
-        width="15"
-        height="16.5"
-        rx="3.2"
-        fill={fill}
-        stroke={stroke}
-        strokeWidth="1.9"
-      />
-      <path
-        d="M9 4.5V3.5C9 2.95 9.45 2.5 10 2.5H14C14.55 2.5 15 2.95 15 3.5V4.5"
-        stroke={stroke}
-        strokeWidth="1.8"
-        strokeLinecap="round"
-      />
-      <path
-        d="M8.5 13.5L10.8 11.2L12.8 13L15.8 9.5"
-        stroke={dot}
-        strokeWidth="2"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-      <path
-        d="M8.5 17H15.5"
-        stroke={stroke}
-        strokeWidth="1.7"
-        strokeLinecap="round"
-      />
     </svg>
   );
 }

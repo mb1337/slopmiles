@@ -36,7 +36,6 @@ let workoutReminderTask: ScheduledTask | null = null;
 let workoutReminderCheckInFlight = false;
 let activeJob: ActiveGenerationJob | null = null;
 let lastCompletedJob: CompletedGenerationJob | null = null;
-let activeReviewPromise: Promise<unknown> | null = null;
 
 function beginActiveJob(kind: ActiveGenerationJobKind): ActiveGenerationJob {
   const job: ActiveGenerationJob = {
@@ -70,7 +69,6 @@ function finishActiveJob(
   if (activeJob?.id === job.id) {
     activeJob = null;
   }
-  activeReviewPromise = null;
   drainPendingAutoAmend();
 }
 
@@ -95,7 +93,7 @@ const lastAutoAmendFingerprintByReportId = new Map<string, string>();
 function startBackgroundAutoAmend(job: QueuedAutoAmend): void {
   const runningJob = beginActiveJob('auto_amendment');
   console.log(`[scheduler] Auto-amending review ${job.reportId}: ${job.reason}`);
-  const runPromise = (async () => {
+  void (async () => {
     let outcome: Parameters<typeof finishActiveJob>[1] = { status: 'success' };
     try {
       const res = await amendWeeklyReviewReport({
@@ -135,7 +133,6 @@ function startBackgroundAutoAmend(job: QueuedAutoAmend): void {
       finishActiveJob(runningJob, outcome);
     }
   })();
-  activeReviewPromise = runPromise;
 }
 
 function drainPendingAutoAmend(): void {
@@ -143,12 +140,6 @@ function drainPendingAutoAmend(): void {
   const next = pendingAutoAmend;
   pendingAutoAmend = null;
   startBackgroundAutoAmend(next);
-}
-
-export async function waitForActiveReviewJob(): Promise<void> {
-  while (activeReviewPromise) {
-    await activeReviewPromise;
-  }
 }
 
 export function buildCronExpression(cfg: ScheduleConfig): string {
@@ -275,7 +266,6 @@ export function refreshWeeklyScheduler(): void {
           finishActiveJob(runningJob, outcome);
         }
       })();
-      activeReviewPromise = p;
       await p;
     },
     options
@@ -335,7 +325,6 @@ export async function runManualOrWebhookReview(
     now: opts?.now,
     fetchRunsOverride: opts?.fetchRunsOverride,
   });
-  activeReviewPromise = p;
   let outcome: Parameters<typeof finishActiveJob>[1] = { status: 'success' };
   try {
     const res = await p;
@@ -376,7 +365,6 @@ export async function runChatReviewAmendment(
     triggerType: 'manual',
     force: true,
   });
-  activeReviewPromise = p;
   let outcome: Parameters<typeof finishActiveJob>[1] = { status: 'success' };
   try {
     const res = await p;

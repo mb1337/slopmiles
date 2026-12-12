@@ -541,29 +541,6 @@ export async function notifyWeeklyReviewAmended(params: {
   });
 }
 
-export async function notifyAssessmentCompleted(params: {
-  assessment: AssessmentRecord;
-  roadmap?: MacrocycleRoadmap;
-  fetchImpl?: FetchLike;
-}): Promise<void> {
-  const config = getPushNotificationConfig();
-  if (!config.assessmentsEnabled) return;
-  if (listPushSubscriptions().length === 0) return;
-  const units = getAthleteProfile().units;
-
-  const payload = buildAssessmentNotification({
-    assessment: params.assessment,
-    roadmap: params.roadmap,
-    units,
-  });
-  await broadcastPushNotification(payload, {
-    ttlSeconds: 86_400,
-    urgency: 'normal',
-    topic: 'assessment-ready',
-    fetchImpl: params.fetchImpl,
-  });
-}
-
 export interface WorkoutReminderCheckResult {
   sent: boolean;
   sentDates: string[];

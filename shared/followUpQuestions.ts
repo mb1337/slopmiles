@@ -9,12 +9,6 @@ export function isFollowUpAnswered(q: CoachFollowUpQuestion): boolean {
   return Boolean(q.answer?.trim());
 }
 
-export function getUnansweredFollowUps(
-  questions: CoachFollowUpQuestion[] | undefined
-): CoachFollowUpQuestion[] {
-  return (questions ?? []).filter((q) => !isFollowUpAnswered(q));
-}
-
 /**
  * Cleans the coach's `output/questions.json` content: a list of question strings
  * (or `{ "question": "..." }` objects). Blank and duplicate entries are dropped.

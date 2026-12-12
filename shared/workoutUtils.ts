@@ -104,35 +104,6 @@ export function normalizeStrengthAddon(value?: string | null): string {
   return trimmed;
 }
 
-export interface LegacyWorkoutSections {
-  details?: string | null;
-  warmup?: string | null;
-  mainSet?: string | null;
-  cooldown?: string | null;
-}
-
-export function normalizeWorkoutDetails(workout: LegacyWorkoutSections): string {
-  if (typeof workout.details === 'string') {
-    return workout.details.replace(/\r\n/g, '\n').trim();
-  }
-  const warmup =
-    typeof workout.warmup === 'string' ? workout.warmup.replace(/\r\n/g, '\n').trim() : '';
-  const mainSet =
-    typeof workout.mainSet === 'string' ? workout.mainSet.replace(/\r\n/g, '\n').trim() : '';
-  const cooldown =
-    typeof workout.cooldown === 'string' ? workout.cooldown.replace(/\r\n/g, '\n').trim() : '';
-
-  const nonEmptyCount = [warmup, mainSet, cooldown].filter(Boolean).length;
-  if (nonEmptyCount === 0) return '';
-  if (nonEmptyCount === 1 && mainSet) return mainSet;
-
-  const parts: string[] = [];
-  if (warmup) parts.push(`### Warm-up\n${warmup}`);
-  if (mainSet) parts.push(`### Main Set\n${mainSet}`);
-  if (cooldown) parts.push(`### Cool-down\n${cooldown}`);
-  return parts.join('\n\n');
-}
-
 export function isRunWorkoutType(workoutType: WorkoutType): boolean {
   return !NON_RUN_WORKOUT_TYPES.has(workoutType);
 }

@@ -334,11 +334,10 @@ function buildDeterministicAssessmentMarkdown(params: {
   lookbackDays: number;
   windowStartDate: string;
   windowEndDate: string;
-  triggerType: AssessmentTriggerType;
   triggerReason?: string;
   race?: RaceEvent;
 }): string {
-  const { runs, athlete, lookbackDays, windowStartDate, windowEndDate, triggerType, triggerReason, race } =
+  const { runs, athlete, lookbackDays, windowStartDate, windowEndDate, triggerReason, race } =
     params;
   const unit = athlete.units;
   const weeksCount = Math.max(1, Math.round(lookbackDays / 7));
@@ -585,7 +584,6 @@ function buildDeterministicPreviewAnalysis(
       lookbackDays,
       windowStartDate: windowStartDate ?? planDates[0]?.date ?? '',
       windowEndDate: windowEndDate ?? planDates[0]?.date ?? '',
-      triggerType: 'initial',
     });
     return {
       analysis: {
@@ -1179,7 +1177,6 @@ export async function generateMultiWeekAssessment(params: {
           lookbackDays,
           windowStartDate,
           windowEndDate,
-          triggerType,
           triggerReason,
           race,
         }),
@@ -1263,7 +1260,6 @@ Read \`INSTRUCTIONS.md\` first.
             lookbackDays,
             windowStartDate,
             windowEndDate,
-            triggerType,
             triggerReason,
             race,
           }),

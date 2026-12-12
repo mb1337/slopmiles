@@ -40,7 +40,6 @@ import type {
   VdotRecord,
   WorkoutType,
 } from '../../shared/types.js';
-import { normalizeRoadmapPhaseDetails } from '../../shared/macrocycles.js';
 import {
   applyRunCorrections,
   buildRunCorrectionChangeSummary,
@@ -405,31 +404,20 @@ function getWorkspacesRoot(): string {
 }
 
 export function cleanupStaleWorkspaces(): void {
-  const rootsToClean = [
-    path.join(os.tmpdir(), 'slopmiles-workspaces'),
-    path.join(path.resolve(process.env.DATA_DIR || path.join(process.cwd(), 'data')), 'workspaces'),
-  ];
-  for (const root of rootsToClean) {
-    if (!fs.existsSync(root)) continue;
-    try {
-      for (const entry of fs.readdirSync(root)) {
-        if (
-          entry.startsWith('chat-') ||
-          entry.startsWith('review-') ||
-          entry.startsWith('assessment-')
-        ) {
-          fs.rmSync(path.join(root, entry), { recursive: true, force: true });
-        }
+  const root = path.join(os.tmpdir(), 'slopmiles-workspaces');
+  if (!fs.existsSync(root)) return;
+  try {
+    for (const entry of fs.readdirSync(root)) {
+      if (
+        entry.startsWith('chat-') ||
+        entry.startsWith('review-') ||
+        entry.startsWith('assessment-')
+      ) {
+        fs.rmSync(path.join(root, entry), { recursive: true, force: true });
       }
-      // Remove legacy DATA_DIR/workspaces if now empty
-      if (root.endsWith(path.join('data', 'workspaces')) || root !== rootsToClean[0]) {
-        if (fs.readdirSync(root).length === 0) {
-          fs.rmdirSync(root);
-        }
-      }
-    } catch (err) {
-      console.warn(`[coach-workspace] Failed to clean stale workspaces in ${root}:`, err);
     }
+  } catch (err) {
+    console.warn(`[coach-workspace] Failed to clean stale workspaces in ${root}:`, err);
   }
 }
 
@@ -672,7 +660,7 @@ export function normalizeRoadmapDraft(
       targetWeeklyMinutesMax: maxMinRaw,
       ...(minDist !== undefined ? { targetWeeklyDistanceKmMin: minDist } : {}),
       ...(maxDist !== undefined ? { targetWeeklyDistanceKmMax: maxDist } : {}),
-      details: normalizeRoadmapPhaseDetails(p),
+      details: typeof p.details === 'string' ? p.details.replace(/\r\n/g, '\n').trim() : '',
     });
   });
 

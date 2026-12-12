@@ -1,4 +1,3 @@
-import type React from 'react';
 
 export function getScrollBehavior(): ScrollBehavior {
   if (
@@ -9,10 +8,6 @@ export function getScrollBehavior(): ScrollBehavior {
     return 'auto';
   }
   return 'smooth';
-}
-
-export function isImeComposingKeyEvent(event: React.KeyboardEvent): boolean {
-  return event.nativeEvent.isComposing || event.keyCode === 229;
 }
 
 function legacyCopyText(text: string): boolean {

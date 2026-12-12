@@ -15,7 +15,6 @@ import {
   isWorkoutTitleCrossedOff,
   withRestDayCompletion,
   matchSyncedRunsToPlan,
-  normalizeWorkoutDetails,
 } from '../shared/workoutUtils.js';
 
 function makeWorkout(overrides: Partial<PlannedWorkout> = {}): PlannedWorkout {
@@ -281,7 +280,7 @@ describe('matchSyncedRunsToPlan', () => {
     assert.equal(res.plan[0].matchedRun?.runId, 'r-new');
   });
 
-  it('invalidates a matched run when no replacement exists, even with legacy manual completionSource', () => {
+  it('invalidates a matched run when no replacement exists', () => {
     const syncedWorkout = makeWorkout({
       id: 'w-synced',
       date: '2026-12-08',
@@ -297,59 +296,13 @@ describe('matchSyncedRunsToPlan', () => {
         averageSpeedMps: 3000 / 1800,
       },
     });
-    const legacyManualMatched = makeWorkout({
-      id: 'w-manual-matched',
-      date: '2026-12-09',
-      completed: true,
-      completionSource: 'manual',
-      matchedRun: {
-        runId: 'r-walk-2',
-        name: 'Walk 2',
-        sportType: 'Run',
-        startDate: '2026-12-09T12:00:00Z',
-        distanceMeters: 3000,
-        movingTimeSeconds: 1800,
-        averageSpeedMps: 3000 / 1800,
-      },
-    });
-    const runs = [
-      makeRun({ id: 'r-walk', sportType: 'Walk', startDate: '2026-12-08T12:00:00Z' }),
-      makeRun({ id: 'r-walk-2', sportType: 'Walk', startDate: '2026-12-09T12:00:00Z' }),
-    ];
+    const runs = [makeRun({ id: 'r-walk', sportType: 'Walk', startDate: '2026-12-08T12:00:00Z' })];
 
-    const res = matchSyncedRunsToPlan([syncedWorkout, legacyManualMatched], runs, {
-      timezone: 'UTC',
-    });
+    const res = matchSyncedRunsToPlan([syncedWorkout], runs, { timezone: 'UTC' });
     assert.equal(res.changed, true);
     assert.equal(res.plan[0].completed, false);
     assert.equal(res.plan[0].completionSource, undefined);
     assert.equal(res.plan[0].matchedRun, undefined);
-    assert.equal(res.plan[1].completed, false);
-    assert.equal(res.plan[1].completionSource, undefined);
-    assert.equal(res.plan[1].matchedRun, undefined);
-  });
-
-  it('matches synced runs even if a legacy workout had dismissedMatchedRunIds', () => {
-    const workout = {
-      ...makeWorkout({
-        id: 'tue',
-        date: '2026-12-08',
-        completed: false,
-      }),
-      dismissedMatchedRunIds: ['r-previously-dismissed'],
-    } as PlannedWorkout;
-    const syncedRun = [
-      makeRun({
-        id: 'r-previously-dismissed',
-        name: 'Morning Run',
-        startDate: '2026-12-08T12:00:00Z',
-      }),
-    ];
-    const res = matchSyncedRunsToPlan([workout], syncedRun, { timezone: 'UTC' });
-    assert.equal(res.changed, true);
-    assert.equal(res.plan[0].completed, true);
-    assert.equal(res.plan[0].completionSource, 'synced_run');
-    assert.equal(res.plan[0].matchedRun?.runId, 'r-previously-dismissed');
   });
 
   it('preserves matched runs that have rolled outside the current sync window', () => {
@@ -413,29 +366,5 @@ describe('matchSyncedRunsToPlan', () => {
     assert.equal(res.changed, true);
     assert.equal(res.plan[0].completed, false);
     assert.equal(res.plan[0].matchedRun, undefined);
-  });
-});
-
-describe('normalizeWorkoutDetails', () => {
-  it('returns details directly when present', () => {
-    assert.equal(
-      normalizeWorkoutDetails({ details: '  40 min easy run.  ', warmup: 'ignored' }),
-      '40 min easy run.'
-    );
-  });
-
-  it('combines legacy warmup, mainSet, and cooldown sections into markdown', () => {
-    assert.equal(
-      normalizeWorkoutDetails({
-        warmup: '10 min easy',
-        mainSet: '3 x 10 min tempo',
-        cooldown: '10 min easy',
-      }),
-      '### Warm-up\n10 min easy\n\n### Main Set\n3 x 10 min tempo\n\n### Cool-down\n10 min easy'
-    );
-    assert.equal(
-      normalizeWorkoutDetails({ warmup: '', mainSet: 'Easy 30 min', cooldown: '' }),
-      'Easy 30 min'
-    );
   });
 });

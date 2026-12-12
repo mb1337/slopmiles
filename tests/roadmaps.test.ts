@@ -3,7 +3,6 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
 import { after, describe, it } from 'node:test';
 import type {
   AssessmentRecord,
@@ -287,34 +286,6 @@ describe('buildMacrocycles pairing (assessments are to roadmaps what weekly revi
     assert.equal(macrocycles[2].isInitialBaseline, true);
   });
 
-  it('does not pair a mid-cycle unlinked assessment to an unfinished macrocycle', () => {
-    const roadmap1 = makeRoadmap({
-      id: 'rm-1',
-      startDate: '2026-12-07',
-      endDate: '2027-02-21',
-    });
-    const midCycleUnlinked = makeAssessment({
-      id: 'assess-mid',
-      triggerType: 'scheduled',
-      windowStartDate: '2026-12-07',
-      windowEndDate: '2027-01-10',
-      roadmapId: undefined,
-    });
-
-    const macrocycles = buildMacrocycles({
-      roadmaps: [roadmap1],
-      assessments: [midCycleUnlinked],
-      runs: [],
-      todayIso: '2027-01-15',
-      dataSource: 'strava_api',
-    });
-
-    const active = macrocycles.find((m) => m.id === 'roadmap:rm-1');
-    assert.ok(active);
-    assert.equal(active.assessment, null);
-    assert.equal(active.isCurrent, true);
-  });
-
   it('formats a roadmap cleanly as Markdown', () => {
     const md = formatRoadmapAsMarkdown(makeRoadmap(), 'mi');
     assert.match(md, /# Spring Half Marathon Build/);
@@ -322,7 +293,6 @@ describe('buildMacrocycles pairing (assessments are to roadmaps what weekly revi
     assert.match(md, /220–260 min\/wk/);
     assert.match(md, /- Easy runs \+ 4x20s strides/);
     assert.match(md, /Keep 80%\+ strictly easy\./);
-    assert.doesNotMatch(md, /## (Milestones|Guardrails)/);
   });
 });
 
@@ -368,69 +338,6 @@ describe('roadmap SQLite persistence, workspaces, and Coach Chat proposals', () 
     // Deleting assess-db-2 clears sourceAssessmentId on rm-db-2
     assert.equal(dbModule.deleteAssessment('assess-db-2'), true);
     assert.equal(dbModule.getRoadmapById('rm-db-2')?.sourceAssessmentId, undefined);
-  });
-
-  it('loads old phase text as Markdown and leaves retired roadmap sections out', () => {
-    const roadmap = makeRoadmap({ id: 'rm-legacy' });
-    dbModule.saveRoadmap(roadmap);
-    const legacyPhase = {
-      ...roadmap.phases[0],
-      focus: 'Build an aerobic base.',
-      keyWorkouts: ['Easy runs', 'Short strides'],
-      details: '**Keep it relaxed.**',
-    };
-    const legacyRoadmap = {
-      ...roadmap,
-      phases: [legacyPhase, ...roadmap.phases.slice(1)],
-      milestones: [{ date: '2027-01-03', title: 'Cutback Week', kind: 'cutback' }],
-      guardrails: ['Keep easy days conversational.'],
-    };
-    const connection = new DatabaseSync(path.join(tempDataDir, 'slopmiles.db'));
-    try {
-      connection.exec(`
-        ALTER TABLE roadmaps ADD COLUMN milestones_json TEXT;
-        ALTER TABLE roadmaps ADD COLUMN guardrails_json TEXT;
-      `);
-      connection.prepare(`
-        UPDATE roadmaps SET phases_json = ?, milestones_json = ?, guardrails_json = ? WHERE id = ?
-      `).run(
-        JSON.stringify(legacyRoadmap.phases),
-        JSON.stringify(legacyRoadmap.milestones),
-        JSON.stringify(legacyRoadmap.guardrails),
-        roadmap.id
-      );
-    } finally {
-      connection.close();
-    }
-
-    const saved = dbModule.getRoadmapById(roadmap.id);
-    const details = 'Build an aerobic base.\n\n- Easy runs\n- Short strides\n\n**Keep it relaxed.**';
-    assert.ok(saved);
-    assert.deepEqual(saved.phases[0], { ...roadmap.phases[0], details });
-    assert.equal('milestones' in saved, false);
-    assert.equal('guardrails' in saved, false);
-    dbModule.saveRoadmap(saved);
-    assert.deepEqual(dbModule.getRoadmapById(roadmap.id)?.phases, saved.phases);
-
-    const session = dbModule.createCoachChatSession('Old Roadmap');
-    const message = dbModule.appendCoachChatMessage({
-      id: 'chat-rm-legacy',
-      sessionId: session.id,
-      role: 'assistant',
-      content: 'I prepared a roadmap.',
-      createdAt: '2026-12-15T12:00:00Z',
-      actions: {
-        proposal: {
-          status: 'pending',
-          roadmap: { isNew: true, draft: legacyRoadmap, changeSummary: 'Create roadmap' },
-        },
-      },
-    });
-    const draft = dbModule.getCoachChatMessageById(message.id)?.actions?.proposal?.roadmap?.draft;
-    assert.ok(draft);
-    assert.deepEqual(draft.phases[0], saved.phases[0]);
-    assert.equal('milestones' in draft, false);
-    assert.equal('guardrails' in draft, false);
   });
 
   it('writes read-only roadmap.json in weekly review workspace and previous_roadmap.json in assessment workspace', () => {

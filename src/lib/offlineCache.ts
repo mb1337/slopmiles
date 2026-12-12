@@ -387,11 +387,9 @@ const defaultStore = createOfflineCacheStore();
 export const loadOfflineSnapshot = () => defaultStore.loadSnapshot();
 export const saveOfflineSnapshot = (snapshot: OfflineCurrentWeekSnapshot) =>
   defaultStore.saveSnapshot(snapshot);
-export const clearOfflineSnapshot = () => defaultStore.clearSnapshot();
 export const loadPendingWorkoutQueue = () => defaultStore.loadQueue();
 export const savePendingWorkoutQueue = (queue: PendingWorkoutPatch[]) =>
   defaultStore.saveQueue(queue);
 export const enqueuePendingWorkoutPatch = (patch: PendingWorkoutPatch) =>
   defaultStore.enqueuePatch(patch);
-export const clearPendingWorkoutQueue = () => defaultStore.clearQueue();
 export const clearAllOfflineState = () => defaultStore.clearAll();

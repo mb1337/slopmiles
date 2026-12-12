@@ -21,8 +21,6 @@ import type {
   LiveRunsSyncState,
   MacrocycleRoadmap,
   PlannedWorkout,
-  ProposedRoadmapDraft,
-  ProposedWorkoutPatch,
   PushNotificationConfig,
   PushSubscriptionSummary,
   RaceEvent,
@@ -43,7 +41,6 @@ import type {
   VdotRecord,
 } from '../shared/types.js';
 import type { VdotDraft } from '../shared/vdot.js';
-import { normalizeRoadmapPhaseDetails } from '../shared/macrocycles.js';
 import { applyRunCorrections, stripRunCorrection } from '../shared/runCorrections.js';
 import { applyRunNotes, stripRunNotes } from '../shared/runNotes.js';
 import { applyFollowUpAnswers } from '../shared/followUpQuestions.js';
@@ -56,8 +53,6 @@ import {
   normalizeDefaultWorkoutTimes,
   normalizeScheduledTime,
   normalizeStrengthAddon,
-  normalizeWorkoutDetails,
-  type LegacyWorkoutSections,
 } from '../shared/workoutUtils.js';
 import { isAgyCliInstalled, resolveAgyCliPath } from './services/agyCli.js';
 import { isCodexCliInstalled, resolveCodexCliPath } from './services/codexCli.js';
@@ -108,7 +103,8 @@ db.exec(`
     total_elevation_meters REAL NOT NULL,
     avg_heartrate REAL,
     runs_snapshot_json TEXT NOT NULL,
-    analysis_json TEXT NOT NULL
+    analysis_json TEXT NOT NULL,
+    plan_vdot_json TEXT
   );
 
   CREATE TABLE IF NOT EXISTS assessments (
@@ -275,6 +271,7 @@ db.exec(`
   );
 
   CREATE INDEX IF NOT EXISTS idx_auth_sessions_expires ON auth_sessions (expires_at);
+  CREATE INDEX IF NOT EXISTS idx_coach_chat_messages_session ON coach_chat_messages (session_id, created_at);
   CREATE INDEX IF NOT EXISTS idx_run_notes_run_id ON run_notes (run_id, created_at ASC);
   CREATE INDEX IF NOT EXISTS idx_synced_runs_source_start ON synced_runs (source, start_date DESC);
   CREATE INDEX IF NOT EXISTS idx_synced_runs_source_local ON synced_runs (source, local_date DESC);
@@ -282,88 +279,6 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_roadmaps_source_end ON roadmaps (data_source, end_date DESC, created_at DESC);
   CREATE INDEX IF NOT EXISTS idx_push_subscriptions_updated ON push_subscriptions (updated_at DESC);
 `);
-
-// Migrate existing coach_chat_sessions & coach_chat_messages tables cleanly
-function migrateCoachChatSessions(): void {
-  const sessionColumns = db
-    .prepare('PRAGMA table_info(coach_chat_sessions)')
-    .all() as unknown as Array<{ name: string }>;
-  if (!sessionColumns.some((c) => c.name === 'archived_at')) {
-    db.exec('ALTER TABLE coach_chat_sessions ADD COLUMN archived_at TEXT;');
-  }
-
-  const columns = db
-    .prepare('PRAGMA table_info(coach_chat_messages)')
-    .all() as unknown as Array<{ name: string }>;
-  if (!columns.some((c) => c.name === 'session_id')) {
-    db.exec('ALTER TABLE coach_chat_messages ADD COLUMN session_id TEXT;');
-  }
-  db.exec(
-    'CREATE INDEX IF NOT EXISTS idx_coach_chat_messages_session ON coach_chat_messages (session_id, created_at);'
-  );
-
-  const orphanSummary = db
-    .prepare(
-      `SELECT COUNT(*) AS cnt, MIN(created_at) AS first_at, MAX(created_at) AS last_at
-       FROM coach_chat_messages
-       WHERE session_id IS NULL`
-    )
-    .get() as unknown as { cnt: number; first_at: string | null; last_at: string | null };
-
-  if (orphanSummary && orphanSummary.cnt > 0) {
-    const firstUser = db
-      .prepare(
-        `SELECT content FROM coach_chat_messages
-         WHERE session_id IS NULL AND role = 'user'
-         ORDER BY created_at ASC LIMIT 1`
-      )
-      .get() as unknown as { content: string } | undefined;
-
-    const nowIso = new Date().toISOString();
-    const sessionId = crypto.randomUUID();
-    const rawTitle = firstUser?.content?.replace(/\s+/g, ' ').trim() || 'Previous Chat';
-    const title = rawTitle.length > 52 ? `${rawTitle.slice(0, 49).trimEnd()}...` : rawTitle;
-
-    db.prepare(
-      `INSERT INTO coach_chat_sessions (id, title, created_at, updated_at)
-       VALUES (?, ?, ?, ?)`
-    ).run(sessionId, title, orphanSummary.first_at || nowIso, orphanSummary.last_at || nowIso);
-
-    db.prepare('UPDATE coach_chat_messages SET session_id = ? WHERE session_id IS NULL').run(
-      sessionId
-    );
-  }
-}
-
-migrateCoachChatSessions();
-
-function migrateWeeklyReports(): void {
-  const columns = db
-    .prepare('PRAGMA table_info(weekly_reports)')
-    .all() as unknown as Array<{ name: string }>;
-  if (!columns.some((c) => c.name === 'amended_at')) {
-    db.exec('ALTER TABLE weekly_reports ADD COLUMN amended_at TEXT;');
-  }
-  if (!columns.some((c) => c.name === 'assessment_id')) {
-    db.exec('ALTER TABLE weekly_reports ADD COLUMN assessment_id TEXT;');
-  }
-  if (!columns.some((c) => c.name === 'plan_vdot_json')) {
-    db.exec('ALTER TABLE weekly_reports ADD COLUMN plan_vdot_json TEXT;');
-  }
-}
-
-migrateWeeklyReports();
-
-function migrateAssessments(): void {
-  const columns = db
-    .prepare('PRAGMA table_info(assessments)')
-    .all() as unknown as Array<{ name: string }>;
-  if (!columns.some((c) => c.name === 'roadmap_id')) {
-    db.exec('ALTER TABLE assessments ADD COLUMN roadmap_id TEXT;');
-  }
-}
-
-migrateAssessments();
 
 export interface StravaTokenRecord {
   accessToken: string;
@@ -402,7 +317,6 @@ const DEFAULT_SCHEDULE: ScheduleConfig = {
   timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'America/Chicago',
   lookbackDays: 7,
   assessmentLookbackDays: 84, // 12 weeks default for multi-week & initial assessments
-  initialLookbackDays: 84,
 };
 
 const DEFAULT_PUSH_NOTIFICATION_CONFIG: PushNotificationConfig = {
@@ -577,7 +491,6 @@ export function getScheduleConfig(): ScheduleConfig {
     timezone: isScheduleTimezone(raw.timezone) ? raw.timezone.trim() : DEFAULT_SCHEDULE.timezone,
     lookbackDays: normalizePositiveInt(raw.lookbackDays, DEFAULT_SCHEDULE.lookbackDays, 1, 90),
     assessmentLookbackDays,
-    initialLookbackDays: assessmentLookbackDays,
   };
 }
 
@@ -605,7 +518,6 @@ export function saveScheduleConfig(patch: Partial<ScheduleConfig>): ScheduleConf
     timezone: merged.timezone.trim(),
     lookbackDays: normalizePositiveInt(merged.lookbackDays, DEFAULT_SCHEDULE.lookbackDays, 1, 90),
     assessmentLookbackDays,
-    initialLookbackDays: assessmentLookbackDays,
   };
   setKv('schedule_config', next);
   return next;
@@ -983,45 +895,6 @@ export function getSyncedRunById(
   }
 }
 
-export function countSyncedRuns(source?: DataSourceMode): number {
-  const targetSource = source ?? getDataSource();
-  const row = db
-    .prepare('SELECT COUNT(*) AS cnt FROM synced_runs WHERE source = ?')
-    .get(targetSource) as { cnt: number } | undefined;
-  return Number(row?.cnt) || 0;
-}
-
-function backfillSyncedRunsFromExistingData(): void {
-  if (getKv<boolean>('synced_runs_backfilled_v1')) return;
-  const timezone = getScheduleConfig().timezone;
-
-  withTransaction(() => {
-    const reportRows = db
-      .prepare('SELECT data_source, runs_snapshot_json FROM weekly_reports ORDER BY created_at ASC')
-      .all() as unknown as Array<{ data_source: DataSourceMode; runs_snapshot_json: string }>;
-
-    for (const row of reportRows) {
-      try {
-        const snapshot = JSON.parse(row.runs_snapshot_json) as StravaRun[];
-        if (Array.isArray(snapshot) && snapshot.length > 0) {
-          upsertSyncedRunsInternal(snapshot, { timezone, sourceOverride: row.data_source });
-        }
-      } catch {
-        // ignore malformed snapshot
-      }
-    }
-
-    const cached = getLiveRunsCache();
-    if (cached?.runs?.length) {
-      upsertSyncedRunsInternal(cached.runs, { timezone, sourceOverride: cached.source });
-    }
-
-    setKv('synced_runs_backfilled_v1', true);
-  });
-}
-
-backfillSyncedRunsFromExistingData();
-
 export function getDataSource(): DataSourceMode {
   const stored = getKv<string>('data_source');
   if (stored === 'demo' || stored === 'strava_api') return stored;
@@ -1379,8 +1252,8 @@ export function getAppSettings(): AppSettings {
 interface ReportRow {
   id: string;
   created_at: string;
-  amended_at?: string | null;
-  assessment_id?: string | null;
+  amended_at: string | null;
+  assessment_id: string | null;
   week_start_date: string;
   week_end_date: string;
   plan_start_date: string;
@@ -1396,23 +1269,12 @@ interface ReportRow {
   avg_heartrate: number | null;
   runs_snapshot_json: string;
   analysis_json: string;
-  plan_vdot_json?: string | null;
+  plan_vdot_json: string | null;
 }
 
-function normalizeStoredWorkout(
-  workout: PlannedWorkout & LegacyWorkoutSections & { dismissedMatchedRunIds?: unknown },
-  todayIso: string
-): PlannedWorkout {
-  const {
-    warmup: _w,
-    mainSet: _m,
-    cooldown: _c,
-    dismissedMatchedRunIds: _d,
-    ...rest
-  } = workout;
+function normalizeStoredWorkout(workout: PlannedWorkout, todayIso: string): PlannedWorkout {
   const normalized: PlannedWorkout = {
-    ...rest,
-    details: normalizeWorkoutDetails(workout),
+    ...workout,
     strengthAddon: normalizeStrengthAddon(workout.strengthAddon),
   };
   const validTime = normalizeScheduledTime(workout.scheduledTime);
@@ -1430,23 +1292,10 @@ function normalizeStoredWorkout(
   return withRestDayCompletion(normalized, todayIso);
 }
 
-function normalizeStoredWorkoutPatch(
-  patch: ProposedWorkoutPatch & LegacyWorkoutSections
-): ProposedWorkoutPatch {
-  const { warmup: _w, mainSet: _m, cooldown: _c, ...rest } = patch;
-  return {
-    ...rest,
-    details: normalizeWorkoutDetails(patch),
-    strengthAddon: normalizeStrengthAddon(patch.strengthAddon),
-  };
-}
-
 function rowToReport(row: ReportRow, todayIso: string): WeeklyReportRecord {
   const analysis = JSON.parse(row.analysis_json) as WeeklyReviewAnalysis;
   if (Array.isArray(analysis.plan)) {
-    analysis.plan = analysis.plan.map((workout) =>
-      normalizeStoredWorkout(workout as PlannedWorkout & LegacyWorkoutSections, todayIso)
-    );
+    analysis.plan = analysis.plan.map((workout) => normalizeStoredWorkout(workout, todayIso));
   }
   return {
     id: row.id,
@@ -1668,7 +1517,7 @@ export function deleteWeeklyReport(id: string): boolean {
 interface AssessmentRow {
   id: string;
   created_at: string;
-  updated_at?: string | null;
+  updated_at: string | null;
   window_start_date: string;
   window_end_date: string;
   lookback_days: number;
@@ -1676,10 +1525,10 @@ interface AssessmentRow {
   generator_mode: GeneratorMode;
   model_used: string;
   trigger_type: AssessmentTriggerType;
-  trigger_reason?: string | null;
-  race_id?: string | null;
-  race_name?: string | null;
-  roadmap_id?: string | null;
+  trigger_reason: string | null;
+  race_id: string | null;
+  race_name: string | null;
+  roadmap_id: string | null;
   runs_count: number;
   total_distance_km: number;
   total_moving_seconds: number;
@@ -1799,7 +1648,7 @@ export function deleteAssessment(id: string): boolean {
 interface RoadmapRow {
   id: string;
   created_at: string;
-  updated_at?: string | null;
+  updated_at: string | null;
   data_source: DataSourceMode;
   generator_mode: GeneratorMode;
   model_used: string;
@@ -1807,27 +1656,18 @@ interface RoadmapRow {
   summary: string;
   start_date: string;
   end_date: string;
-  goal_race_id?: string | null;
-  goal_race_name?: string | null;
-  goal_race_date?: string | null;
-  source_assessment_id?: string | null;
+  goal_race_id: string | null;
+  goal_race_name: string | null;
+  goal_race_date: string | null;
+  source_assessment_id: string | null;
   phases_json: string;
-}
-
-type StoredRoadmapPhase = RoadmapPhase & { focus?: unknown; keyWorkouts?: unknown };
-
-function normalizeStoredRoadmapPhases(phases: StoredRoadmapPhase[]): RoadmapPhase[] {
-  return phases.map(({ focus, keyWorkouts, ...phase }) => ({
-    ...phase,
-    details: normalizeRoadmapPhaseDetails({ focus, keyWorkouts, details: phase.details }),
-  }));
 }
 
 function rowToRoadmap(row: RoadmapRow): MacrocycleRoadmap {
   let phases: RoadmapPhase[] = [];
   try {
     const parsed = JSON.parse(row.phases_json);
-    if (Array.isArray(parsed)) phases = normalizeStoredRoadmapPhases(parsed);
+    if (Array.isArray(parsed)) phases = parsed as RoadmapPhase[];
   } catch {
     phases = [];
   }
@@ -1934,68 +1774,6 @@ export function deleteRoadmap(id: string): boolean {
     return res.changes > 0;
   });
 }
-
-function migrateInitialBaselineReportsToAssessments(): void {
-  if (getKv<boolean>('assessments_migrated_v1')) return;
-  withTransaction(() => {
-    const existingCountRow = db
-      .prepare('SELECT COUNT(*) AS cnt FROM assessments')
-      .get() as { cnt: number } | undefined;
-    if ((existingCountRow?.cnt ?? 0) === 0) {
-      const reportRows = db
-        .prepare('SELECT * FROM weekly_reports ORDER BY created_at ASC')
-        .all() as unknown as ReportRow[];
-
-      const seenSources = new Set<string>();
-      for (const row of reportRows) {
-        if (seenSources.has(row.data_source)) continue;
-        seenSources.add(row.data_source);
-        const startMs = new Date(`${row.week_start_date}T12:00:00Z`).getTime();
-        const endMs = new Date(`${row.week_end_date}T12:00:00Z`).getTime();
-        const spanDays =
-          Number.isFinite(startMs) && Number.isFinite(endMs) && endMs >= startMs
-            ? Math.round((endMs - startMs) / 86400_000) + 1
-            : 0;
-        let reviewMarkdown = '';
-        try {
-          const parsed = JSON.parse(row.analysis_json) as WeeklyReviewAnalysis;
-          reviewMarkdown = typeof parsed.reviewMarkdown === 'string' ? parsed.reviewMarkdown.trim() : '';
-        } catch {
-          reviewMarkdown = '';
-        }
-        if (spanDays >= 13 && reviewMarkdown) {
-          const assessmentId = crypto.randomUUID();
-          saveAssessment({
-            id: assessmentId,
-            createdAt: row.created_at,
-            updatedAt: row.amended_at ?? undefined,
-            windowStartDate: row.week_start_date,
-            windowEndDate: row.week_end_date,
-            lookbackDays: spanDays,
-            dataSource: row.data_source,
-            generatorMode: row.generator_mode,
-            modelUsed: row.model_used,
-            triggerType: 'initial',
-            triggerReason: 'Initial baseline assessment',
-            runsCount: row.runs_count,
-            totalDistanceKm: row.total_distance_km,
-            totalMovingSeconds: row.total_moving_seconds,
-            totalElevationMeters: row.total_elevation_meters,
-            avgHeartrate: row.avg_heartrate,
-            markdown: reviewMarkdown,
-          });
-          db.prepare('UPDATE weekly_reports SET assessment_id = ? WHERE id = ?').run(
-            assessmentId,
-            row.id
-          );
-        }
-      }
-    }
-    setKv('assessments_migrated_v1', true);
-  });
-}
-
-migrateInitialBaselineReportsToAssessments();
 
 export function appendSchedulerLog(entry: SchedulerLogEntry): void {
   db.prepare(
@@ -2454,27 +2232,6 @@ function rowToCoachChatMessage(row: CoachChatMessageRow): CoachChatMessage {
   if (row.actions_json) {
     try {
       actions = JSON.parse(row.actions_json) as CoachChatMessage['actions'];
-      if (actions?.proposal?.workouts && Array.isArray(actions.proposal.workouts)) {
-        actions.proposal.workouts = actions.proposal.workouts.map((w) => ({
-          ...w,
-          patch: normalizeStoredWorkoutPatch(w.patch as ProposedWorkoutPatch & LegacyWorkoutSections),
-          ...(w.expectedPrevious
-            ? {
-                expectedPrevious: normalizeStoredWorkoutPatch(
-                  w.expectedPrevious as ProposedWorkoutPatch & LegacyWorkoutSections
-                ),
-              }
-            : {}),
-        }));
-      }
-      const roadmap = actions?.proposal?.roadmap;
-      if (roadmap && Array.isArray(roadmap.draft?.phases)) {
-        const { milestones, guardrails, ...draft } = roadmap.draft as ProposedRoadmapDraft & {
-          milestones?: unknown;
-          guardrails?: unknown;
-        };
-        roadmap.draft = { ...draft, phases: normalizeStoredRoadmapPhases(draft.phases) };
-      }
     } catch {
       actions = undefined;
     }
@@ -2843,13 +2600,6 @@ export function listPushSubscriptionSummaries(): PushSubscriptionSummary[] {
   return listPushSubscriptions().map(toPushSubscriptionSummary);
 }
 
-export function getPushSubscriptionByEndpoint(endpoint: string): StoredPushSubscription | null {
-  const row = db
-    .prepare('SELECT * FROM push_subscriptions WHERE endpoint = ?')
-    .get(endpoint) as unknown as PushSubscriptionRow | undefined;
-  return row ? rowToStoredPushSubscription(row) : null;
-}
-
 export function deletePushSubscriptionById(id: string): boolean {
   const res = db.prepare('DELETE FROM push_subscriptions WHERE id = ?').run(id);
   return res.changes > 0;
@@ -2901,8 +2651,6 @@ export function deleteAllUserData(): DeletedDataCounts {
       'live_runs_cache',
       'coach_context_updated_at'
     );
-    // Clean up any legacy scheduled_assessment:* keys from older versions
-    db.prepare("DELETE FROM kv_store WHERE key LIKE 'scheduled_assessment:%'").run();
     // Reset workout reminder dedup markers so fresh plans can notify again
     db.prepare("DELETE FROM kv_store WHERE key LIKE 'push_workout_sent:%'").run();
 

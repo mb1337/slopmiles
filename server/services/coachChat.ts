@@ -14,13 +14,8 @@ import type {
   LiveRunsSyncState,
   MacrocycleRoadmap,
   PlannedWorkout,
-  ProposedNoteRemoval,
   ProposedRaceAddition,
-  ProposedRaceRemoval,
-  ProposedReviewAmendment,
   ProposedRunCorrection,
-  ProposedRunCorrectionRemoval,
-  ProposedRunNoteRemoval,
   ProposedWorkoutChange,
   RaceEvent,
   RaceUpdateSummary,
@@ -51,7 +46,6 @@ import {
   isRunWorkoutType,
   isWorkoutCompleted,
   normalizeStrengthAddon,
-  normalizeWorkoutDetails,
 } from '../../shared/workoutUtils.js';
 import {
   appendCoachChatMessage,
@@ -186,22 +180,6 @@ function formatChatMessageLine(
       }
       if (pItems.length > 0) {
         tags.push(`[Proposal (${p.status}): ${pItems.join(' | ')}]`);
-      }
-    } else {
-      if (m.actions.updatedWorkouts?.length) {
-        tags.push(
-          `[Adjusted: ${m.actions.updatedWorkouts.map((u) => `${u.date} -> ${u.newTitle}`).join('; ')}]`
-        );
-      }
-      if (m.actions.racesAdded?.length) {
-        tags.push(
-          `[Added race: ${m.actions.racesAdded.map((r) => `${r.name} ${r.date}`).join('; ')}]`
-        );
-      }
-      if (m.actions.racesUpdated?.length) {
-        tags.push(
-          `[Updated race: ${m.actions.racesUpdated.map((r) => `${r.name}: ${r.changeSummary}`).join('; ')}]`
-        );
       }
     }
     if (m.actions.memoriesAdded?.length) {
@@ -1475,7 +1453,7 @@ function stageCoachChatProposal(
         targetDurationMinutes: nextDuration,
         targetPaceDescription: p.targetPaceDescription.trim(),
         targetHrZone: p.targetHrZone.trim(),
-        details: normalizeWorkoutDetails(p),
+        details: p.details.replace(/\r\n/g, '\n').trim(),
         strengthAddon: nextStrengthAddon,
         rationale: p.rationale.trim(),
       };
@@ -1627,7 +1605,6 @@ function stageCoachChatProposal(
 
     // Save the roadmap after applying its proposed race changes.
     let updatedRoadmap: MacrocycleRoadmap | null | undefined;
-    let roadmapUpdated: CoachChatActions['roadmapUpdated'];
     if (proposal.roadmap) {
       const normalizedDraft = normalizeRoadmapDraft(proposal.roadmap.draft, races);
       if (normalizedDraft) {
@@ -1662,27 +1639,13 @@ function stageCoachChatProposal(
               phases: normalizedDraft.phases,
             };
         updatedRoadmap = saveRoadmap(target);
-        roadmapUpdated = {
-          id: updatedRoadmap.id,
-          title: updatedRoadmap.title,
-          startDate: updatedRoadmap.startDate,
-          endDate: updatedRoadmap.endDate,
-          changeSummary: proposal.roadmap.changeSummary,
-        };
       }
     }
 
     const nextActions: CoachChatActions = {
       ...existingMsg.actions,
-      planUpdated:
-        appliedWorkoutSummaries.length > 0 || Boolean(reviewAmended)
-          ? true
-          : existingMsg.actions?.planUpdated,
       updatedWorkouts:
         appliedWorkoutSummaries.length > 0 ? appliedWorkoutSummaries : undefined,
-      racesAdded: racesAdded.length > 0 ? racesAdded : undefined,
-      racesUpdated: racesUpdated.length > 0 ? racesUpdated : undefined,
-      racesRemoved: racesRemoved.length > 0 ? racesRemoved : undefined,
       memoriesRemoved:
         memoriesRemoved.length > 0 ? memoriesRemoved : existingMsg.actions?.memoriesRemoved,
       runNotesRemoved:
@@ -1692,7 +1655,6 @@ function stageCoachChatProposal(
       runCorrectionsRemoved:
         runCorrectionsRemoved.length > 0 ? runCorrectionsRemoved : undefined,
       reviewAmended,
-      roadmapUpdated,
       proposal: {
         ...proposal,
         ...(reviewAmended ? { reviewAmendment: reviewAmended } : {}),
