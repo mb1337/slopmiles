@@ -146,6 +146,10 @@ import {
   runCoachChatTurn,
 } from './services/coachChat.js';
 import { cleanupStaleWorkspaces } from './services/coachWorkspace.js';
+import {
+  DEMO_UNAVAILABLE_IN_PRODUCTION_MESSAGE,
+  isDemoDataAvailable,
+} from './services/demoData.js';
 import { getLocalDateIso } from './services/weeklyCoach.js';
 import { parseVdotDraft } from '../shared/vdot.js';
 import {
@@ -565,6 +569,9 @@ app.put('/api/settings', (req, res) => {
       refreshWeeklyScheduler();
     }
     if (isDataSourceMode(body.dataSource)) {
+      if (body.dataSource === 'demo' && !isDemoDataAvailable()) {
+        throw new Error(DEMO_UNAVAILABLE_IN_PRODUCTION_MESSAGE);
+      }
       if (body.dataSource === 'apple_health' && !getAppleHealthStatus().hasData) {
         throw new Error('Sync Apple Health from the SlopMiles iOS app first.');
       }
@@ -703,7 +710,7 @@ app.post('/api/strava/test', async (_req, res) => {
 
 app.post('/api/strava/disconnect', (_req, res) => {
   saveStravaTokens(null);
-  if (getDataSource() === 'strava_api') {
+  if (getDataSource() === 'strava_api' && isDemoDataAvailable()) {
     saveDataSource('demo');
   }
   res.json({ settings: getAppSettings() });
@@ -782,6 +789,10 @@ app.get('/api/runs/live', async (req, res) => {
 
 // Persisted run history (all synced runs across past weeks)
 app.get('/api/runs', (req, res) => {
+  if (req.query.source === 'demo' && !isDemoDataAvailable()) {
+    res.status(400).json({ error: DEMO_UNAVAILABLE_IN_PRODUCTION_MESSAGE });
+    return;
+  }
   const sourceParam = isDataSourceMode(req.query.source) ? req.query.source : getDataSource();
   const startDate =
     typeof req.query.startDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(req.query.startDate)
@@ -868,10 +879,10 @@ app.post(
   }
 );
 
-/** Stops using Apple Health: back to Strava when it is connected, otherwise demo data. */
+/** Stops using Apple Health: back to Strava when it is connected (or in production), otherwise demo data. */
 function disableAppleHealthSource(): void {
   if (getDataSource() !== 'apple_health') return;
-  saveDataSource(getAppSettings().stravaConnected ? 'strava_api' : 'demo');
+  saveDataSource(getAppSettings().stravaConnected || !isDemoDataAvailable() ? 'strava_api' : 'demo');
   saveLiveRunsCache(null);
 }
 

@@ -235,7 +235,8 @@ nonisolated enum DataSources {
         switch source {
         case "strava_api": String(localized: "Strava")
         case "apple_health": String(localized: "Apple Health")
-        default: String(localized: "Demo")
+        case "demo": String(localized: "Demo")
+        default: String(localized: "Strava")
         }
     }
 }

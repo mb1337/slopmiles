@@ -63,6 +63,10 @@ import {
 } from '../shared/workoutUtils.js';
 import { isAgyCliInstalled, resolveAgyCliPath } from './services/agyCli.js';
 import { isCodexCliInstalled, resolveCodexCliPath } from './services/codexCli.js';
+import {
+  DEMO_UNAVAILABLE_IN_PRODUCTION_MESSAGE,
+  isDemoDataAvailable,
+} from './services/demoData.js';
 import { isPiCliInstalled, resolvePiCliPath } from './services/piCli.js';
 
 const DATA_DIR = path.resolve(process.env.DATA_DIR || path.join(process.cwd(), 'data'));
@@ -857,6 +861,7 @@ export function listSyncedRuns(options?: {
   applyCorrections?: boolean;
 }): StravaRun[] {
   const source = options?.source ?? getDataSource();
+  if (source === 'demo' && !isDemoDataAvailable()) return [];
   const clauses: string[] = ['source = ?'];
   const params: Array<string | number> = [source];
 
@@ -1153,11 +1158,17 @@ export function getAppleHealthStatus(): AppleHealthStatus {
 
 export function getDataSource(): DataSourceMode {
   const stored = getKv<string>('data_source');
-  if (isDataSourceMode(stored)) return stored;
+  if (isDataSourceMode(stored)) {
+    if (stored !== 'demo' || isDemoDataAvailable()) return stored;
+  }
+  if (!isDemoDataAvailable()) return 'strava_api';
   return getStravaTokens() ? 'strava_api' : 'demo';
 }
 
 export function saveDataSource(mode: DataSourceMode): void {
+  if (mode === 'demo' && !isDemoDataAvailable()) {
+    throw new Error(DEMO_UNAVAILABLE_IN_PRODUCTION_MESSAGE);
+  }
   setKv('data_source', mode);
 }
 
@@ -1429,6 +1440,7 @@ export function getAppSettings(): AppSettings {
 
   return {
     dataSource: getDataSource(),
+    demoDataAvailable: isDemoDataAvailable(),
     aiProvider: getAiProvider(),
     themeColor: getThemeColor(),
     themeMode: getThemeMode(),
@@ -1597,12 +1609,19 @@ function queryByHistorySource<T>(
   limit: number,
   dataSource?: DataSourceMode
 ): T[] {
+  const demoAvailable = isDemoDataAvailable();
   if (dataSource) {
+    if (dataSource === 'demo' && !demoAvailable) return [];
     return db
       .prepare(
         `SELECT * FROM ${table} WHERE data_source IN (${historySourcePlaceholders(dataSource)}) ORDER BY ${orderBy} LIMIT ?`
       )
       .all(...historySourcesFor(dataSource), limit) as unknown as T[];
+  }
+  if (!demoAvailable) {
+    return db
+      .prepare(`SELECT * FROM ${table} WHERE data_source != 'demo' ORDER BY ${orderBy} LIMIT ?`)
+      .all(limit) as unknown as T[];
   }
   return db.prepare(`SELECT * FROM ${table} ORDER BY ${orderBy} LIMIT ?`).all(limit) as unknown as T[];
 }
@@ -1620,7 +1639,8 @@ export function getWeeklyReportById(id: string): WeeklyReportRecord | null {
   const row = db
     .prepare('SELECT * FROM weekly_reports WHERE id = ?')
     .get(id) as unknown as ReportRow | undefined;
-  return row ? rowToReport(row, getLocalTodayIso(getScheduleConfig().timezone)) : null;
+  if (!row || (row.data_source === 'demo' && !isDemoDataAvailable())) return null;
+  return rowToReport(row, getLocalTodayIso(getScheduleConfig().timezone));
 }
 
 export interface WorkoutCompletionPatch {
@@ -1854,7 +1874,8 @@ export function getAssessmentById(id: string): AssessmentRecord | null {
   const row = db
     .prepare('SELECT * FROM assessments WHERE id = ?')
     .get(id) as unknown as AssessmentRow | undefined;
-  return row ? rowToAssessment(row) : null;
+  if (!row || (row.data_source === 'demo' && !isDemoDataAvailable())) return null;
+  return rowToAssessment(row);
 }
 
 export function deleteAssessment(id: string): boolean {
@@ -1971,7 +1992,8 @@ export function getRoadmapById(id: string): MacrocycleRoadmap | null {
   const row = db
     .prepare('SELECT * FROM roadmaps WHERE id = ?')
     .get(id) as unknown as RoadmapRow | undefined;
-  return row ? rowToRoadmap(row) : null;
+  if (!row || (row.data_source === 'demo' && !isDemoDataAvailable())) return null;
+  return rowToRoadmap(row);
 }
 
 export function getActiveRoadmap(dataSource?: DataSourceMode): MacrocycleRoadmap | null {

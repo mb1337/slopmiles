@@ -1414,45 +1414,55 @@ export function SettingsView({
               )}
             </div>
 
-            <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-3">
-              {(
-                [
-                  { id: 'strava_api' as const, title: 'Strava REST API v3', icon: Plug },
-                  { id: 'apple_health' as const, title: 'Apple Health', icon: HeartPulse },
-                  { id: 'demo' as const, title: 'Demo Runs', icon: Database },
-                ] as const
-              ).map((opt) => {
-                const Icon = opt.icon;
-                const selected = dataSource === opt.id;
-                const unavailable = opt.id === 'apple_health' && !settings.appleHealth?.hasData;
-                return (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    disabled={unavailable && !selected}
-                    title={unavailable ? 'Turn on Apple Health in the SlopMiles iOS app first' : undefined}
-                    onClick={() => handleSelectDataSource(opt.id)}
-                    className={`rounded-xl border p-3.5 text-left transition disabled:cursor-not-allowed disabled:opacity-50 ${
-                      selected
-                        ? 'border-slop-accent bg-slop-soft-tint/65'
-                        : 'border-black/[0.08] bg-slop-panel/60 hover:bg-slop-panel dark:border-white/[0.1]'
-                    }`}
-                  >
-                    <div className="flex items-center justify-between">
-                      <Icon className="h-4.5 w-4.5 text-slop-ink" />
-                      {selected && (
-                        <span className="bg-slop-accent rounded-md px-2 py-0.5 text-[10px] font-bold text-white">
-                          Active
-                        </span>
-                      )}
-                    </div>
-                    <div className="font-display mt-2 text-base font-bold text-slop-ink">
-                      {opt.title}
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
+            {(() => {
+              const showDemoOption = settings.demoDataAvailable ?? import.meta.env.DEV;
+              const dataSourceOptions = [
+                { id: 'strava_api' as const, title: 'Strava REST API v3', icon: Plug },
+                { id: 'apple_health' as const, title: 'Apple Health', icon: HeartPulse },
+                ...(showDemoOption
+                  ? [{ id: 'demo' as const, title: 'Demo Runs', icon: Database }]
+                  : []),
+              ];
+              return (
+                <div
+                  className={`mt-4 grid grid-cols-1 gap-3 ${
+                    dataSourceOptions.length === 2 ? 'sm:grid-cols-2' : 'sm:grid-cols-3'
+                  }`}
+                >
+                  {dataSourceOptions.map((opt) => {
+                    const Icon = opt.icon;
+                    const selected = dataSource === opt.id;
+                    const unavailable = opt.id === 'apple_health' && !settings.appleHealth?.hasData;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        disabled={unavailable && !selected}
+                        title={unavailable ? 'Turn on Apple Health in the SlopMiles iOS app first' : undefined}
+                        onClick={() => handleSelectDataSource(opt.id)}
+                        className={`rounded-xl border p-3.5 text-left transition disabled:cursor-not-allowed disabled:opacity-50 ${
+                          selected
+                            ? 'border-slop-accent bg-slop-soft-tint/65'
+                            : 'border-black/[0.08] bg-slop-panel/60 hover:bg-slop-panel dark:border-white/[0.1]'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between">
+                          <Icon className="h-4.5 w-4.5 text-slop-ink" />
+                          {selected && (
+                            <span className="bg-slop-accent rounded-md px-2 py-0.5 text-[10px] font-bold text-white">
+                              Active
+                            </span>
+                          )}
+                        </div>
+                        <div className="font-display mt-2 text-base font-bold text-slop-ink">
+                          {opt.title}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              );
+            })()}
 
             {(dataSource === 'apple_health' || settings.appleHealth?.hasData) && (
               <AppleHealthSummary status={settings.appleHealth} active={dataSource === 'apple_health'} />

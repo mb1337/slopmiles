@@ -7,7 +7,18 @@ function daysAgoIso(daysAgo: number, hour: number, minute = 0): string {
   return d.toISOString();
 }
 
+export const DEMO_UNAVAILABLE_IN_PRODUCTION_MESSAGE =
+  'Demo data is not available in production.';
+
+/** Synthetic demo runs are only available outside production (local development and tests). */
+export function isDemoDataAvailable(): boolean {
+  return process.env.NODE_ENV !== 'production';
+}
+
 export function getDemoRuns(lookbackDays = 7): StravaRun[] {
+  if (!isDemoDataAvailable()) {
+    throw new Error(DEMO_UNAVAILABLE_IN_PRODUCTION_MESSAGE);
+  }
   const allDemoRuns: StravaRun[] = [
     {
       id: 'demo-run-1',

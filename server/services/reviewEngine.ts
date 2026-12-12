@@ -67,7 +67,11 @@ import {
 } from '../db.js';
 import { checkWorkspaceCoachAvailability } from './aiProvider.js';
 import type { ReviewAmendmentContext } from './coachWorkspace.js';
-import { getDemoRuns } from './demoData.js';
+import {
+  DEMO_UNAVAILABLE_IN_PRODUCTION_MESSAGE,
+  getDemoRuns,
+  isDemoDataAvailable,
+} from './demoData.js';
 import { fetchStravaRunsViaApi } from './strava.js';
 import { buildFallbackRoadmapDraft } from './testFallback.js';
 import {
@@ -121,6 +125,9 @@ export async function fetchRunsForSource(
   if (source === 'apple_health') {
     return listAppleHealthRuns(lookbackDays);
   }
+  if (!isDemoDataAvailable()) {
+    throw new Error(DEMO_UNAVAILABLE_IN_PRODUCTION_MESSAGE);
+  }
   return getDemoRuns(lookbackDays);
 }
 
@@ -141,6 +148,7 @@ function listAppleHealthRuns(lookbackDays: number): StravaRun[] {
 export function getLiveRunsWithCorrections(): LiveRunsSyncState | null {
   const cached = getLiveRunsCache();
   if (!cached) return null;
+  if (cached.source === 'demo' && !isDemoDataAvailable()) return null;
   const corrections = listRunCorrections();
   const runNotes = listRunNotes();
   return {

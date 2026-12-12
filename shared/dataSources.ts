@@ -51,7 +51,9 @@ export function dataSourceLabel(source: DataSourceMode | string | null | undefin
       return 'Strava';
     case 'apple_health':
       return 'Apple Health';
-    default:
+    case 'demo':
       return 'Demo';
+    default:
+      return 'Strava';
   }
 }

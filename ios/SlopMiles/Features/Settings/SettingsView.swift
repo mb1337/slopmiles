@@ -501,7 +501,9 @@ private struct AppleHealthSection: View {
                 run("Couldn't turn off Apple Health") { try await health.disable() }
             }
         } message: {
-            Text("SlopMiles switches back to Strava, or demo data if Strava isn't connected. Uploaded Apple Health data stays on your server.")
+            Text(session.settings?.demoDataAvailable == true
+                ? String(localized: "SlopMiles switches back to Strava, or demo data if Strava isn't connected. Uploaded Apple Health data stays on your server.")
+                : String(localized: "SlopMiles switches back to Strava. Uploaded Apple Health data stays on your server."))
         }
         .confirmationDialog("Remove uploaded Apple Health data?", isPresented: $confirmingDelete, titleVisibility: .visible) {
             Button("Remove Data", role: .destructive) {

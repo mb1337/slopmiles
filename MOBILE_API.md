@@ -143,10 +143,11 @@ Uploads workouts and daily metrics (`AppleHealthSyncRequest` in `shared/types.ts
 ### Status, turning it off, deleting data
 
 - `GET /api/apple-health/status` → `{ status: AppleHealthStatus }` (also in `GET /api/settings` as `appleHealth`). When `workoutsCount` and `dailyMetricsCount` are both 0 after the phone uploaded before (for example after **Delete all data**), upload the full history again.
-- `POST /api/apple-health/disable` switches back to Strava when it is connected, otherwise demo data. Uploaded data stays.
+- `POST /api/apple-health/disable` switches back to Strava (or demo data in non-production when Strava isn't connected). Uploaded data stays.
 - `DELETE /api/apple-health/data` turns Apple Health off and deletes uploaded workouts, daily metrics, device information, health characteristics, projected runs and their matches. Plans, written reviews and their historical totals stay. Stop uploads on the phone before deleting. The response includes `{ ok, status, settings, deleted: { workouts, dailyMetrics, runs } }`.
 - Sync requests with `enable: true` require at least one stored workout or day of metrics after processing the batch. An empty activation returns `400` and leaves the current source unchanged.
 - `PUT /api/settings { "dataSource": "apple_health" }` works only after something was uploaded.
+- Synthetic `demo` data is disabled in production (`NODE_ENV=production`; `settings.demoDataAvailable` is `false`). Selecting or querying `demo` in production returns `400`.
 
 ## Not yet supported for native clients
 

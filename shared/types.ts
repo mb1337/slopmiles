@@ -574,6 +574,8 @@ export interface VdotHistoryEntry {
 
 export interface AppSettings {
   dataSource: DataSourceMode;
+  /** False in production (`NODE_ENV=production`), where synthetic demo runs are disabled. */
+  demoDataAvailable?: boolean;
   aiProvider: AiProviderMode;
   themeColor: ThemeColorId;
   themeMode: ThemeMode;

@@ -35,6 +35,8 @@ nonisolated struct ScheduleConfig: Codable, Sendable, Hashable {
 /// The subset of `AppSettings` the app displays. Unknown keys are ignored by `JSONDecoder`.
 nonisolated struct AppSettings: Codable, Sendable, Hashable {
     var dataSource: String
+    /// False in production, where synthetic demo runs are disabled on the server.
+    var demoDataAvailable: Bool?
     var aiProvider: String
     var themeColor: ThemeColorID
     /// "system", "light" or "dark" — the web header's light/dark toggle.
