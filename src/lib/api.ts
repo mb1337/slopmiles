@@ -344,6 +344,20 @@ export const api = {
       method: 'DELETE',
     }),
 
+  answerFollowUpQuestions: (
+    reportId: string,
+    answers: Array<{ questionId: string; answer: string }>,
+    opts?: { updatePlan?: boolean }
+  ) =>
+    apiRequest<{
+      report: WeeklyReportRecord;
+      amendmentStarted: boolean;
+      scheduler: SchedulerStatus;
+    }>(`/api/reports/${reportId}/follow-up-answers`, {
+      method: 'POST',
+      body: JSON.stringify({ answers, updatePlan: opts?.updatePlan ?? true }),
+    }),
+
   updateWorkoutCompletion: (
     reportId: string,
     workoutId: string,

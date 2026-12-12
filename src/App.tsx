@@ -1324,6 +1324,29 @@ export default function App() {
     }
   };
 
+  /** Resolves true when the answers were saved, so the form can clear its drafts. */
+  const handleAnswerFollowUps = async (
+    reportId: string,
+    answers: Array<{ questionId: string; answer: string }>
+  ): Promise<boolean> => {
+    setErrorBanner(null);
+    try {
+      const res = await api.answerFollowUpQuestions(reportId, answers);
+      setReports((prev) => prev.map((r) => (r.id === reportId ? res.report : r)));
+      setScheduler(res.scheduler);
+      setInfoBanner(
+        res.amendmentStarted
+          ? 'Answers sent — your coach is updating this review and plan in the background...'
+          : 'Answers saved. Your coach will see them in Coach Chat and your next review.'
+      );
+      return true;
+    } catch (err) {
+      if (err instanceof AuthRequiredError) return false;
+      setErrorBanner(err instanceof Error ? err.message : String(err));
+      return false;
+    }
+  };
+
   const handleDeleteReport = async (id: string) => {
     try {
       await api.deleteReport(id);
@@ -1855,6 +1878,7 @@ export default function App() {
                   onOpenAssessment={openAssessment}
                   onGenerateReview={handleGenerateReview}
                   onDeleteReport={handleDeleteReport}
+                  onAnswerFollowUps={handleAnswerFollowUps}
                   onToggleWorkout={handleToggleWorkout}
                   onToggleStrength={handleToggleStrength}
                   onUpdateWorkoutTime={handleUpdateWorkoutTime}

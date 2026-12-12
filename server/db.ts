@@ -46,6 +46,7 @@ import type { VdotDraft } from '../shared/vdot.js';
 import { normalizeRoadmapPhaseDetails } from '../shared/macrocycles.js';
 import { applyRunCorrections, stripRunCorrection } from '../shared/runCorrections.js';
 import { applyRunNotes, stripRunNotes } from '../shared/runNotes.js';
+import { applyFollowUpAnswers } from '../shared/followUpQuestions.js';
 import {
   getRunLocalDateIso,
   getWeekdayKeyFromDateIso,
@@ -1546,6 +1547,36 @@ export function updateWorkoutCompletion(
   report.analysis = { ...report.analysis, plan: updatedPlan };
   saveWeeklyReport(report);
   return report;
+}
+
+export type FollowUpAnswersResult =
+  | { status: 'not_found' }
+  | { status: 'unknown_question' }
+  | { status: 'ok'; report: WeeklyReportRecord; changed: boolean; newlyAnswered: number };
+
+/** Saves the athlete's answers to the coach's follow-up questions on a weekly review. */
+export function saveFollowUpAnswers(
+  reportId: string,
+  answers: Array<{ questionId: string; answer: string }>,
+  nowIso = new Date().toISOString()
+): FollowUpAnswersResult {
+  return withTransaction(() => {
+    const report = getWeeklyReportById(reportId);
+    if (!report) return { status: 'not_found' };
+    const previous = report.analysis.followUpQuestions ?? [];
+    const next = applyFollowUpAnswers({ questions: previous, answers, nowIso });
+    if (!next) return { status: 'unknown_question' };
+    const changedIdx = next
+      .map((q, i) => ((q.answer ?? '') !== (previous[i]?.answer ?? '') ? i : -1))
+      .filter((i) => i >= 0);
+    if (changedIdx.length === 0) {
+      return { status: 'ok', report, changed: false, newlyAnswered: 0 };
+    }
+    const newlyAnswered = changedIdx.filter((i) => Boolean(next[i].answer)).length;
+    report.analysis = { ...report.analysis, followUpQuestions: next };
+    saveWeeklyReport(report);
+    return { status: 'ok', report, changed: true, newlyAnswered };
+  });
 }
 
 export function deleteWeeklyReport(id: string): boolean {

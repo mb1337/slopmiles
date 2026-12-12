@@ -405,6 +405,26 @@ export async function runChatReviewAmendment(
   }
 }
 
+/**
+ * Starts an amendment in the background so the coach can react to the athlete's answers
+ * to its follow-up questions. Returns false if another job is running.
+ */
+export function startFollowUpAnswersAmendment(opts: {
+  reportId: string;
+  allowDemoFallback: boolean;
+}): boolean {
+  if (activeJob) return false;
+  void runChatReviewAmendment({
+    reportId: opts.reportId,
+    reason: "The athlete answered the coach's follow-up questions (see context/follow_up.json).",
+    requestSource: 'follow_up_answers',
+    allowDemoFallback: opts.allowDemoFallback,
+  }).catch((err) => {
+    console.error('[scheduler] Follow-up answers amendment failed:', err);
+  });
+  return true;
+}
+
 export function maybeTriggerAutoAmendmentForPreviousWeek(options?: {
   dataSource?: DataSourceMode;
   rawRecentRuns?: StravaRun[];

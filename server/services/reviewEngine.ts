@@ -616,6 +616,7 @@ export async function amendWeeklyReviewReport(options: {
   reportId: string;
   triggerType: 'manual' | 'scheduled' | 'webhook';
   reason?: string;
+  requestSource?: 'coach_chat' | 'follow_up_answers';
   force?: boolean;
   extendWindowToToday?: boolean;
   autoTriggered?: boolean;
@@ -764,6 +765,7 @@ export async function amendWeeklyReviewReport(options: {
       athleteProfileUpdated,
       otherContextUpdated,
       chatReason: trimmedReason,
+      ...(options.requestSource ? { requestSource: options.requestSource } : {}),
       autoTriggered,
     };
 
@@ -822,6 +824,9 @@ export async function amendWeeklyReviewReport(options: {
       analysis: {
         ...analysis,
         plan: matchedPlan.plan,
+        // Preview (no-AI) amendments write no questions; keep the ones already asked.
+        followUpQuestions:
+          analysis.followUpQuestions ?? amendTarget.analysis.followUpQuestions,
       },
     };
 
@@ -851,8 +856,10 @@ export async function amendWeeklyReviewReport(options: {
     }
     if (deltaParts.length === 0) {
       deltaParts.push(
-        trimmedReason
-          ? 'coach chat request'
+        options.requestSource === 'follow_up_answers'
+          ? 'follow-up answers'
+          : trimmedReason
+            ? 'coach chat request'
           : canUpgradePreview
             ? 'live AI upgrade'
             : 'updated coaching context'

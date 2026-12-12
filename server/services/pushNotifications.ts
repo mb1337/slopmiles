@@ -309,8 +309,15 @@ export function buildWeeklyReviewNotification(params: {
   const distLabel = formatDistanceLabel(report.totalDistanceKm, units);
 
   const title = hasReview ? 'Weekly Review Ready' : 'New Weekly Plan Ready';
+  const pendingQuestions = hasReview
+    ? (report.analysis.followUpQuestions ?? []).filter((q) => !q.answer?.trim()).length
+    : 0;
   const body = hasReview
-    ? `${runsLabel} (${distLabel}) reviewed. Your ${planRange} plan is ready.`
+    ? `${runsLabel} (${distLabel}) reviewed. Your ${planRange} plan is ready.${
+        pendingQuestions > 0
+          ? ` Your coach has ${pendingQuestions === 1 ? 'a question' : `${pendingQuestions} questions`} for you.`
+          : ''
+      }`
     : `Your ${planRange} training plan is ready. Tap to view your schedule.`;
 
   return {

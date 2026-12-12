@@ -78,6 +78,10 @@ interface TrainingViewProps {
   onOpenAssessment: (assessmentId: string) => void;
   onGenerateReview: () => void;
   onDeleteReport: (id: string) => void;
+  onAnswerFollowUps?: (
+    reportId: string,
+    answers: Array<{ questionId: string; answer: string }>
+  ) => Promise<boolean>;
   onToggleWorkout: (reportId: string, workoutId: string, completed: boolean) => void;
   onToggleStrength: (reportId: string, workoutId: string, strengthCompleted: boolean) => void;
   onUpdateWorkoutTime?: (
@@ -116,6 +120,7 @@ export function TrainingView({
   onOpenAssessment,
   onGenerateReview,
   onDeleteReport,
+  onAnswerFollowUps,
   onToggleWorkout,
   onToggleStrength,
   onUpdateWorkoutTime,
@@ -1297,7 +1302,9 @@ export function TrainingView({
         assessments={assessments}
         settings={settings}
         isOffline={isOffline}
+        isCoachBusy={isGenerating}
         onDeleteReport={onDeleteReport}
+        onAnswerFollowUps={onAnswerFollowUps}
         onOpenAssessment={onOpenAssessment}
         onSelectWeek={(weekId) => {
           selectWeek(weekId);

@@ -257,17 +257,21 @@ function buildWeeklyReviewPrompt(params: {
     const deltaSummary = summarizeAmendmentChanges(amendment, units);
     const hasRunChanges = amendment.addedRuns.length > 0 || amendment.updatedRuns.length > 0;
     const hasExistingReview = Boolean(amendment.baseReport.analysis.reviewMarkdown?.trim());
+    const hasFollowUps =
+      hasExistingReview && (amendment.baseReport.analysis.followUpQuestions?.length ?? 0) > 0;
     const reviewLabel = isInitialReview ? 'initial plan' : 'weekly review';
     const sinceLocal = formatTimestampLocalDateTime(amendment.sinceIso, timezone);
     const triggerLabel = amendment.autoTriggered
       ? `an **automatic amendment** (${amendment.chatReason || 'previous week data changed'})`
-      : amendment.chatReason
-        ? `an amendment (requested via Coach Chat: "${amendment.chatReason}")`
+      : amendment.requestSource === 'follow_up_answers'
+        ? 'an amendment because the athlete **answered your follow-up questions**'
+        : amendment.chatReason
+          ? `an amendment (requested via Coach Chat: "${amendment.chatReason}")`
         : 'a **scheduled amendment**';
     return `You are a running coach conducting ${triggerLabel} to the athlete's ${reviewLabel} (originally from ${amendment.baseReport.weekEndDate} for the ${planDaysCount}-day plan ${calendarList}). Today is ${todayLabel}.
 
 ## What Changed Since the Prior Review
-- Added/changed since ${sinceLocal}: ${deltaSummary}${amendment.chatReason ? `\n- Athlete request: ${amendment.chatReason}` : ''}
+- Added/changed since ${sinceLocal}: ${deltaSummary}${amendment.chatReason ? `\n- ${amendment.requestSource === 'follow_up_answers' ? 'Trigger' : 'Athlete request'}: ${amendment.chatReason}` : ''}
 - Extended review window: ${amendment.baseReport.weekStartDate} through ${amendment.extendedWeekEndDate} (${lookbackDays} days / ${weeksLabel})
 - Full window totals: ${runs.length} runs | ${totalMinutes}m${isMultiWeek ? ` (~${avgWeeklyMinutes}m/wk avg — plan for ${planDaysCount} days)` : ''} | ${formatDist(totalMeters, units)} | ${formatElev(totalElev, units)}
 - Input files: \`profile.json\`, \`races.json\` (${upcomingRacesCount} upcoming), \`notes.json\` (${memoriesCount} notes), \`context/amendment.json\`
@@ -276,9 +280,9 @@ function buildWeeklyReviewPrompt(params: {
 Read \`INSTRUCTIONS.md\` first. ${hasExistingReview ? '`output/review.md`, ' : ''}\`output/schedule.json\`, and all ${planDaysCount} files in \`output/workouts/<date>.md\` are **already pre-populated** with the existing ${hasExistingReview ? 'review and ' : ''}plan.
 
 ## Task
-1. Read \`INSTRUCTIONS.md\`, \`context/amendment.json\`, and \`profile.json\` (plus \`races.json\` and \`notes.json\` if non-empty).
+1. Read \`INSTRUCTIONS.md\`, \`context/amendment.json\`${hasFollowUps ? ', `context/follow_up.json` (your follow-up questions and the athlete\'s answers)' : ''}, and \`profile.json\` (plus \`races.json\` and \`notes.json\` if non-empty).
 2. ${hasRunChanges ? 'Inspect the newly added/updated runs with `node tools/runs.mjs --new --splits` and check updated window totals with `node tools/runs.mjs --window --summary`.' : 'Review updated window totals with `node tools/runs.mjs --window --summary` and `node tools/runs.mjs --window --splits`.'}
-${hasExistingReview ? `3. Amend \`output/review.md\` (keep it brief) so it accurately incorporates the extra data across ${amendment.baseReport.weekStartDate}–${amendment.extendedWeekEndDate}.\n4.` : '3.'} Amend \`output/schedule.json\` and \`output/workouts/<date>.md\` **only where the extra data or athlete request warrants adjustment** (never modify \`readOnly: true\` past/completed days; keep workouts that still fit unchanged).
+${hasExistingReview ? `3. Amend \`output/review.md\` (keep it brief) so it accurately incorporates the extra data${hasFollowUps ? ' and the athlete\'s answers' : ''} across ${amendment.baseReport.weekStartDate}–${amendment.extendedWeekEndDate}, and update \`output/questions.json\` (follow-up questions; usually \`[]\`).\n4.` : '3.'} Amend \`output/schedule.json\` and \`output/workouts/<date>.md\` **only where the extra data or athlete request warrants adjustment** (never modify \`readOnly: true\` past/completed days; keep workouts that still fit unchanged).
 ${hasExistingReview ? '5.' : '4.'} Run \`node tools/validate.mjs\` and fix any errors before finishing.`;
   }
 
@@ -320,7 +324,7 @@ Read \`INSTRUCTIONS.md\` first.
 ## Task
 1. Read \`INSTRUCTIONS.md\`, \`profile.json\`${activeRoadmap ? ', `roadmap.json`' : ''}${hasPlannedPreviousWeek ? ', and `previous_plan.json`' : ''} (plus \`races.json\` and \`notes.json\` if non-empty).
 2. Inspect the runs with \`node tools/runs.mjs --window --splits\`. Check prior weeks with \`node tools/runs.mjs --summary\` to choose a sustainable load, keeping the review itself within the window.
-3. ${hasPlannedPreviousWeek ? 'Write a brief plan-vs-actual review to `output/review.md`, then fill' : 'Fill'} \`output/schedule.json\` and add workout instructions in \`output/workouts/<date>.md\` as needed.
+3. ${hasPlannedPreviousWeek ? 'Write a brief plan-vs-actual review to `output/review.md`, add any follow-up questions for the athlete to `output/questions.json` (usually `[]`), then fill' : 'Fill'} \`output/schedule.json\` and add workout instructions in \`output/workouts/<date>.md\` as needed.
 4. Run \`node tools/validate.mjs\` and fix any errors before finishing.`;
 }
 
@@ -1028,8 +1032,10 @@ export async function generateWeeklyCoachingReview(
       logLabel: amendment
         ? amendment.autoTriggered
           ? 'automatic review amendment'
-          : amendment.chatReason
-            ? 'chat-triggered review amendment'
+          : amendment.requestSource === 'follow_up_answers'
+            ? 'follow-up answers review amendment'
+            : amendment.chatReason
+              ? 'chat-triggered review amendment'
             : 'initial plan amendment'
         : isInitialReview
           ? 'initial assessment and first plan'

@@ -6,6 +6,7 @@ import type {
   AssessmentRecord,
   AssessmentTriggerType,
   AthleteProfile,
+  CoachFollowUpQuestion,
   CoachMemory,
   CoachMemoryCategory,
   DataSourceMode,
@@ -49,6 +50,12 @@ import {
   sanitizeRunCorrectionFields,
 } from '../../shared/runCorrections.js';
 import { applyRunNotes } from '../../shared/runNotes.js';
+import {
+  MAX_FOLLOW_UP_QUESTION_LENGTH,
+  MAX_FOLLOW_UP_QUESTIONS,
+  mergeFollowUpQuestions,
+  parseFollowUpQuestionList,
+} from '../../shared/followUpQuestions.js';
 import { addDaysIso, diffDaysIso, getDayOfWeekName, getWeekStartDow } from '../../shared/trainingWeeks.js';
 import {
   VALID_VDOT_SOURCES,
@@ -111,6 +118,8 @@ const coachingGuidance = `Write directly to the runner as "you", in their prefer
 
 const weeklyReviewGuidance = `Start with a short # headline that conveys the coaching takeaway. The app already shows "Weekly Review" and the dates.
    - In two or three short paragraphs (about 80–130 words, less with little data), compare actual running with the plan, explain the most revealing effort or deviation, and finish with one **bold focus** and a specific cue for the next plan. Prefer one meaningful comparison over a string of totals. Skip the daily recap and multi-week analysis.`;
+
+const followUpQuestionsGuidance = `Optional. A JSON array of up to ${MAX_FOLLOW_UP_QUESTIONS} short questions (strings, ${MAX_FOLLOW_UP_QUESTION_LENGTH} characters max) for the athlete, shown under the review where they can reply. Ask only when the answer would change the plan or your coaching and the data cannot tell you: an unexplained skipped or cut-short run, a mention of pain or illness, an unusually hard effort, or an unclear schedule change. Never ask what \`profile.json\`, \`notes.json\` or the runs already answer. Ask one thing per question, in plain words. Leave it as \`[]\` when nothing needs asking, which should be most weeks. Do not mention the questions in \`output/review.md\`.`;
 
 const assessmentGuidance = `Open with a short # headline and the most important finding for the runner. The app supplies the dates and assessment label. Use a few ## sections, short paragraphs and flat bullets. If a table clarifies a trend, keep it to three narrow columns for phones.
    - Aim for 250–400 words when there is substantial history. Compare like efforts, explain what changed and why it matters, then connect the evidence to a decision for the next block. Keep detailed prescriptions in the plan and roadmap.
@@ -382,6 +391,8 @@ export interface ReviewAmendmentContext {
   athleteProfileUpdated: boolean;
   otherContextUpdated: boolean;
   chatReason?: string;
+  /** Where a non-automatic amendment request came from (default: Coach Chat). */
+  requestSource?: 'coach_chat' | 'follow_up_answers';
   autoTriggered?: boolean;
 }
 
@@ -503,6 +514,14 @@ function buildContextReports(reports: WeeklyReportRecord[], timezone?: string) {
     nextWeekTargetMinutes: r.analysis.nextWeekTargetMinutes,
     nextWeekTargetDistanceKm: r.analysis.nextWeekTargetDistanceKm,
     ...(r.planVdot ? { planVdot: r.planVdot.value } : {}),
+    ...(r.analysis.followUpQuestions?.length
+      ? {
+          followUpQuestions: r.analysis.followUpQuestions.map((q) => ({
+            question: q.question,
+            answer: q.answer?.trim() || null,
+          })),
+        }
+      : {}),
     planSummary: r.analysis.plan.map((w) => ({
       date: w.date,
       dayOfWeek: w.dayOfWeek,
@@ -1026,6 +1045,13 @@ for (const r of slice) {
       console.log('--- Review ---');
       console.log(r.reviewMarkdown);
       console.log('--- End Review ---');
+    }
+    if (r.followUpQuestions?.length) {
+      console.log('  Follow-up questions:');
+      for (const q of r.followUpQuestions) {
+        console.log(\`  - Q: \${q.question}\`);
+        console.log(\`    A: \${q.answer ?? '(not answered)'}\`);
+      }
     }
     if (r.planSummary?.length) {
       console.log(
@@ -1604,6 +1630,27 @@ if (IS_INITIAL_ASSESSMENT) {
   }
 }
 
+const questionsPath = path.join(root, 'output', 'questions.json');
+if (REQUIRE_REVIEW_MD && !IS_INITIAL_ASSESSMENT && fs.existsSync(questionsPath)) {
+  const questions = readJson('output/questions.json');
+  if (questions !== null) {
+    if (!Array.isArray(questions)) {
+      errors.push('output/questions.json: must be a JSON array of question strings ([] when there are none)');
+    } else {
+      if (questions.length > ${MAX_FOLLOW_UP_QUESTIONS}) {
+        errors.push('output/questions.json: ask at most ${MAX_FOLLOW_UP_QUESTIONS} questions');
+      }
+      for (const [i, q] of questions.entries()) {
+        if (typeof q !== 'string' || !q.trim()) {
+          errors.push(\`output/questions.json[\${i}]: must be a non-empty string\`);
+        } else if (q.trim().length > ${MAX_FOLLOW_UP_QUESTION_LENGTH}) {
+          errors.push(\`output/questions.json[\${i}]: keep each question under ${MAX_FOLLOW_UP_QUESTION_LENGTH} characters\`);
+        }
+      }
+    }
+  }
+}
+
 const schedule = readJson('output/schedule.json');
 if (schedule) {
   if (!Array.isArray(schedule) || schedule.length !== EXPECTED_PLAN_DAYS) {
@@ -1871,6 +1918,21 @@ export function createChatWorkspace(params: {
       params.activeReport.analysis.reviewMarkdown || '',
       'utf8'
     );
+    const chatFollowUps = params.activeReport.analysis.followUpQuestions ?? [];
+    if (chatFollowUps.length > 0) {
+      fs.writeFileSync(
+        path.join(planDir, 'follow_up.json'),
+        JSON.stringify(
+          chatFollowUps.map((q) => ({
+            question: q.question,
+            answer: q.answer?.trim() || null,
+          })),
+          null,
+          2
+        ),
+        'utf8'
+      );
+    }
 
     const scheduleEntries: WorkspaceScheduleEntry[] = params.activeReport.analysis.plan.map((w) => {
       const isEditable = !isWorkoutCompleted(w) && w.date >= params.todayIso;
@@ -2062,6 +2124,7 @@ Run these with Node only when you need deeper history:
   - \`averageSpeedMps\` (pace) is recomputed automatically from corrected distance & moving time—do not include it.
   - Always preserve existing entries in \`run_corrections.json\` unless the athlete asks to update or remove (revert) one.
 - \`plan/review.md\` (read-only, present when a weekly review exists): the active weekly coaching review in Markdown.
+- \`plan/follow_up.json\` (read-only, present when the review asked any): follow-up questions the coach asked in the weekly review, with the athlete's answers (\`answer: null\` if not answered yet). Use the answers as athlete-confirmed context.
 - \`plan/schedule.json\` & \`plan/workouts/<date>.md\` (editable, **staged for user approval**):
   - Edit workouts where \`readOnly: false\`. ${workoutScheduleGuidance}
   - ${workoutMarkdownGuidance}
@@ -2737,6 +2800,9 @@ export function createWeeklyReviewWorkspace(params: {
           : true;
 
   const isPartialFirstWeek = Boolean(params.isPartialFirstWeek ?? planDates.length < 7);
+  const existingFollowUps =
+    amendment && requireReviewMarkdown ? (amendment.baseReport.analysis.followUpQuestions ?? []) : [];
+  const hasFollowUpContext = existingFollowUps.length > 0;
 
   const dir = path.join(getWorkspacesRoot(), `review-${crypto.randomUUID()}`);
   fs.mkdirSync(path.join(dir, 'context'), { recursive: true, mode: 0o700 });
@@ -3010,6 +3076,33 @@ export function createWeeklyReviewWorkspace(params: {
       amendment ? `${amendment.baseReport.analysis.reviewMarkdown.trim()}\n` : '',
       'utf8'
     );
+    fs.writeFileSync(
+      path.join(dir, 'output', 'questions.json'),
+      JSON.stringify(
+        existingFollowUps.filter((q) => !q.answer?.trim()).map((q) => q.question),
+        null,
+        2
+      ),
+      'utf8'
+    );
+  }
+  if (hasFollowUpContext) {
+    fs.writeFileSync(
+      path.join(dir, 'context', 'follow_up.json'),
+      JSON.stringify(
+        existingFollowUps.map((q) => ({
+          question: q.question,
+          askedAt: formatTimestampLocalDateTime(q.askedAt, params.timezone),
+          answer: q.answer?.trim() || null,
+          ...(q.answeredAt
+            ? { answeredAt: formatTimestampLocalDateTime(q.answeredAt, params.timezone) }
+            : {}),
+        })),
+        null,
+        2
+      ),
+      'utf8'
+    );
   }
 
   writeCommonTools(dir, isInitialAssessmentMode ? 'initial_assessment' : 'weekly_review', {
@@ -3051,12 +3144,12 @@ export function createWeeklyReviewWorkspace(params: {
 
 ${todayHeader}
 Extended Review Window: ${amendment.baseReport.weekStartDate} through ${amendment.extendedWeekEndDate} (${params.lookbackDays} days — amending the ${params.isInitialReview ? 'initial plan' : 'weekly review'} from ${amendment.baseReport.weekEndDate})
-${amendment.chatReason ? `${amendment.autoTriggered ? 'Trigger Reason' : 'Athlete Request (from Coach Chat)'}: ${amendment.chatReason}\n` : ''}Units: ${params.athlete.units} (use ${params.athlete.units} in text/paces; keep numeric \`targetDistanceKm\` in km)
+${amendment.chatReason ? `${amendment.autoTriggered ? 'Trigger Reason' : amendment.requestSource === 'follow_up_answers' ? 'Trigger' : 'Athlete Request (from Coach Chat)'}: ${amendment.chatReason}\n` : ''}Units: ${params.athlete.units} (use ${params.athlete.units} in text/paces; keep numeric \`targetDistanceKm\` in km)
 ${timestampsNote}
 
 ## What Is Pre-Populated
 - ${requireReviewMarkdown ? '`output/review.md`, ' : ''}\`output/schedule.json\`, and \`output/workouts/<date>.md\` are **pre-populated** with the existing ${requireReviewMarkdown ? 'review and ' : ''}${planDaysCount}-day plan for this week.
-- \`context/amendment.json\` lists what extra data arrived or changed since the prior run (${amendmentSinceLocal}).
+- \`context/amendment.json\` lists what extra data arrived or changed since the prior run (${amendmentSinceLocal}).${requireReviewMarkdown ? '\n- `output/questions.json` holds your follow-up questions the athlete has not answered yet.' : ''}${hasFollowUpContext ? '\n- `context/follow_up.json` lists the follow-up questions you asked about this review and the athlete\'s answers (`answer: null` when not answered yet).' : ''}
 - \`context/reports.json\` preserves the original pre-amendment snapshot for reference.
 
 ## Lookup Tools
@@ -3072,17 +3165,19 @@ ${timestampsNote}
 - \`races.json\` — Race Calendar
 - \`notes.json\` — Coach's Notebook (Field Notes)
 - ${vdotFileGuidance}
-- \`context/amendment.json\` — summary of data added/updated since the prior review
+- \`context/amendment.json\` — summary of data added/updated since the prior review${hasFollowUpContext ? '\n- `context/follow_up.json` — your follow-up questions and the athlete\'s answers' : ''}
 
 ## Amendment Rules
 ${
   requireReviewMarkdown
     ? `1. \`output/review.md\`:
-   - Amend the Markdown review in place. Separate the original week's performance from any later runs through ${amendment.extendedWeekEndDate}. Explain what the new evidence changes.
+   - Amend the Markdown review in place. Separate the original week's performance from any later runs through ${amendment.extendedWeekEndDate}. Explain what the new evidence changes.${hasFollowUpContext ? '\n   - Treat answers in `context/follow_up.json` as athlete-confirmed information. When an answer changes your read of the week or the plan, say so briefly.' : ''}
    - ${weeklyReviewGuidance}
 `
     : ''
-}${requireReviewMarkdown ? '2' : '1'}. \`output/schedule.json\` & \`output/workouts/<date>.md\`:
+}${requireReviewMarkdown ? `2. \`output/questions.json\`:
+   - ${followUpQuestionsGuidance} Keep a pending question only if it still matters, and never re-ask one the athlete has answered.
+` : ''}${requireReviewMarkdown ? '3' : '1'}. \`output/schedule.json\` & \`output/workouts/<date>.md\`:
    - Keep the exact ${planDaysCount} dates & \`dayOfWeek\` entries in order.
    - ${lockedDates.size > 0 ? 'Never modify days marked `readOnly: true` (already completed or in the past). ' : ''}**Amend in place rather than rewriting from scratch**: preserve existing workouts and structure that still fit well, and adjust only the upcoming days/targets that warrant changes based on the newly added runs, notes, races, corrections, or athlete request.
    - ${workoutScheduleGuidance}
@@ -3163,6 +3258,8 @@ ${
   requireReviewMarkdown
     ? `1. \`output/review.md\` (**keep this brief!**):
    - ${weeklyReviewGuidance}
+1b. \`output/questions.json\` (follow-up questions):
+   - ${followUpQuestionsGuidance} Prior answers appear in \`node tools/reports.mjs --full\`; do not repeat a question the athlete already answered.
 `
     : `1. *(No \`output/review.md\` needed — the previous week had no plan, and weekly reviews are only for weeks that have a plan.)*
 `
@@ -3215,6 +3312,26 @@ ${planGuidance}
       if (!reviewMarkdown) {
         throw new Error('Coach output/review.md is missing or empty.');
       }
+    }
+
+    let followUpQuestions: CoachFollowUpQuestion[] | undefined;
+    if (requireReviewMarkdown && !isInitialAssessmentMode) {
+      const questionsPath = path.join(dir, 'output', 'questions.json');
+      let coachQuestions: string[] = [];
+      try {
+        coachQuestions = fs.existsSync(questionsPath)
+          ? parseFollowUpQuestionList(JSON.parse(fs.readFileSync(questionsPath, 'utf8')))
+          : [];
+      } catch {
+        // Questions are optional: a malformed file never fails the review.
+      }
+      const merged = mergeFollowUpQuestions({
+        existing: existingFollowUps,
+        coachQuestions,
+        nowIso: new Date().toISOString(),
+        createId: () => crypto.randomUUID(),
+      });
+      followUpQuestions = merged;
     }
 
     const scheduleRaw = JSON.parse(
@@ -3313,6 +3430,7 @@ ${planGuidance}
         nextWeekTargetMinutes: computedRunMinutes,
         nextWeekTargetDistanceKm: computedDistKm,
         plan,
+        ...(followUpQuestions ? { followUpQuestions } : {}),
       },
       ...(assessmentMarkdown ? { assessmentMarkdown } : {}),
       ...(roadmapDraft ? { roadmapDraft } : {}),

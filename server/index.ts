@@ -48,6 +48,7 @@ import {
   getThemeColor,
   getThemeMode,
   getWeeklyReportById,
+  saveFollowUpAnswers,
   listAssessments,
   listAuthSessions,
   listCoachChatMessages,
@@ -148,6 +149,7 @@ import {
   refreshWorkoutReminderScheduler,
   resetSchedulerRunState,
   runManualOrWebhookReview,
+  startFollowUpAnswersAmendment,
   stopWeeklyScheduler,
 } from './services/scheduler.js';
 import {
@@ -940,6 +942,61 @@ app.delete('/api/reports/:id', (req, res) => {
     return;
   }
   res.json({ ok: true });
+});
+
+// Athlete answers to the coach's follow-up questions on a weekly review. By default the
+// coach then amends the current review and plan in the background to reflect the answers.
+app.post('/api/reports/:id/follow-up-answers', (req, res) => {
+  const rawAnswers: unknown = req.body?.answers;
+  if (
+    !Array.isArray(rawAnswers) ||
+    rawAnswers.length === 0 ||
+    !rawAnswers.every(
+      (a) =>
+        a &&
+        typeof a === 'object' &&
+        typeof (a as { questionId?: unknown }).questionId === 'string' &&
+        typeof (a as { answer?: unknown }).answer === 'string'
+    )
+  ) {
+    res.status(400).json({ error: 'Provide answers as [{ questionId, answer }].' });
+    return;
+  }
+  if (getSchedulerStatus().isRunningNow) {
+    res.status(409).json({
+      error: 'Your coach is busy with another review right now. Try sending your answers again in a moment.',
+    });
+    return;
+  }
+
+  const answers = rawAnswers as Array<{ questionId: string; answer: string }>;
+  const result = saveFollowUpAnswers(req.params.id, answers);
+  if (result.status === 'not_found') {
+    res.status(404).json({ error: 'Report not found' });
+    return;
+  }
+  if (result.status === 'unknown_question') {
+    res.status(400).json({ error: 'One of these questions is no longer on this review. Reload and try again.' });
+    return;
+  }
+
+  const { report } = result;
+  const todayIso = getLocalDateIso(new Date(), getScheduleConfig().timezone);
+  const isLatestReport = listWeeklyReports(1, report.dataSource)[0]?.id === report.id;
+  const canUpdatePlan =
+    req.body?.updatePlan !== false &&
+    result.newlyAnswered > 0 &&
+    isLatestReport &&
+    Boolean(report.analysis.reviewMarkdown?.trim()) &&
+    report.planEndDate >= todayIso;
+  const amendmentStarted = canUpdatePlan
+    ? startFollowUpAnswersAmendment({
+        reportId: report.id,
+        allowDemoFallback: report.generatorMode === 'demo_fallback',
+      })
+    : false;
+
+  res.json({ report, amendmentStarted, scheduler: getSchedulerStatus() });
 });
 
 // Trigger a weekly review (or Initial Assessment + first plan when no plans exist yet)

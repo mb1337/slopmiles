@@ -223,11 +223,21 @@ export interface MacrocycleRoadmap {
   phases: RoadmapPhase[];
 }
 
+/** A question the coach asked the athlete at the end of a weekly review. */
+export interface CoachFollowUpQuestion {
+  id: string;
+  question: string;
+  askedAt: string; // ISO timestamp
+  answer?: string;
+  answeredAt?: string; // ISO timestamp
+}
+
 export interface WeeklyReviewAnalysis {
   reviewMarkdown: string;
   nextWeekTargetMinutes?: number;
   nextWeekTargetDistanceKm?: number;
   plan: PlannedWorkout[];
+  followUpQuestions?: CoachFollowUpQuestion[];
 }
 
 export interface WeeklyReportRecord {

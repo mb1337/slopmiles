@@ -15,6 +15,7 @@ import { copyTextToClipboard } from '../lib/browser';
 import { formatDateTime, formatShortDate, getReportSpanDays } from '../lib/format';
 import { getThemePalette, useResolvedThemeMode } from '../lib/themes';
 import { MarkdownContent } from './MarkdownContent';
+import { CoachFollowUpQuestions } from './CoachFollowUpQuestions';
 
 interface CoachReviewSectionProps {
   selectedWeek: TrainingWeek;
@@ -23,7 +24,12 @@ interface CoachReviewSectionProps {
   assessments: AssessmentRecord[];
   settings: AppSettings;
   isOffline?: boolean;
+  isCoachBusy?: boolean;
   onDeleteReport: (id: string) => void;
+  onAnswerFollowUps?: (
+    reportId: string,
+    answers: Array<{ questionId: string; answer: string }>
+  ) => Promise<boolean>;
   onOpenAssessment: (assessmentId: string) => void;
   onSelectWeek: (weekId: string) => void;
 }
@@ -35,7 +41,9 @@ export function CoachReviewSection({
   assessments,
   settings,
   isOffline = false,
+  isCoachBusy = false,
   onDeleteReport,
+  onAnswerFollowUps,
   onOpenAssessment,
   onSelectWeek,
 }: CoachReviewSectionProps) {
@@ -235,6 +243,14 @@ export function CoachReviewSection({
               className="text-sm text-stone-700 dark:text-stone-300"
             />
           </div>
+
+          <CoachFollowUpQuestions
+            reportId={activeReport.id}
+            questions={activeReport.analysis.followUpQuestions ?? []}
+            isOffline={isOffline}
+            isCoachBusy={isCoachBusy}
+            onSubmit={onAnswerFollowUps}
+          />
         </section>
       )}
 
