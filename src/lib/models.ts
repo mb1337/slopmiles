@@ -46,16 +46,165 @@ export function formatReasoningEffortLabel(effort?: string | null): string {
   return trimmed.charAt(0).toUpperCase() + trimmed.slice(1);
 }
 
+// pi has no fixed catalog: its models depend on which providers the user signed in to.
+export const DEFAULT_PI_MODELS: AgyModelInfo[] = [];
+
+export const DEFAULT_PI_THINKING_LEVELS = [
+  'off',
+  'minimal',
+  'low',
+  'medium',
+  'high',
+  'xhigh',
+  'max',
+] as const;
+
 export function getProviderDisplayName(provider?: AiProviderMode | null): string {
-  return provider === 'codex_cli' ? 'Codex CLI' : 'Antigravity CLI';
+  switch (provider) {
+    case 'codex_cli':
+      return 'Codex CLI';
+    case 'pi_cli':
+      return 'Pi Agent';
+    default:
+      return 'Antigravity CLI';
+  }
+}
+
+export function getProviderCliName(provider?: AiProviderMode | null): string {
+  switch (provider) {
+    case 'codex_cli':
+      return 'codex';
+    case 'pi_cli':
+      return 'pi';
+    default:
+      return 'agy';
+  }
+}
+
+export function isProviderCliAvailable(settings: AppSettings, provider: AiProviderMode): boolean {
+  switch (provider) {
+    case 'codex_cli':
+      return settings.codexCliAvailable;
+    case 'pi_cli':
+      return settings.piCliAvailable;
+    default:
+      return settings.agyCliAvailable;
+  }
+}
+
+type ModelSettingKey =
+  | 'agyModel'
+  | 'agyChatModel'
+  | 'codexModel'
+  | 'codexChatModel'
+  | 'piModel'
+  | 'piChatModel';
+type EffortSettingKey =
+  | 'codexReasoningEffort'
+  | 'codexChatReasoningEffort'
+  | 'piThinkingLevel'
+  | 'piChatThinkingLevel';
+
+export interface ProviderEffortSlot {
+  /** UI label: Codex calls it reasoning effort, pi calls it thinking level. */
+  label: string;
+  value: string;
+  key: EffortSettingKey;
+  fallbackLevels: readonly string[];
+}
+
+/** The model (and effort) setting the active provider uses for one task. */
+export interface ProviderModelSlot {
+  provider: AiProviderMode;
+  displayName: string;
+  cliName: string;
+  cliAvailable: boolean;
+  /** A blank model means "use the CLI's own default model". */
+  allowsDefaultModel: boolean;
+  fallbackModels: AgyModelInfo[];
+  model: string;
+  modelKey: ModelSettingKey;
+  effort: ProviderEffortSlot | null;
+}
+
+export function getProviderModelSlot(
+  settings: AppSettings,
+  task: 'review' | 'chat'
+): ProviderModelSlot {
+  const provider = settings.aiProvider;
+  const chat = task === 'chat';
+  const base = {
+    provider,
+    displayName: getProviderDisplayName(provider),
+    cliName: getProviderCliName(provider),
+    cliAvailable: isProviderCliAvailable(settings, provider),
+  };
+
+  switch (provider) {
+    case 'codex_cli':
+      return {
+        ...base,
+        allowsDefaultModel: true,
+        fallbackModels: DEFAULT_CODEX_MODELS,
+        model: chat ? settings.codexChatModel : settings.codexModel,
+        modelKey: chat ? 'codexChatModel' : 'codexModel',
+        effort: {
+          label: 'Reasoning Effort',
+          value: chat ? settings.codexChatReasoningEffort : settings.codexReasoningEffort,
+          key: chat ? 'codexChatReasoningEffort' : 'codexReasoningEffort',
+          fallbackLevels: DEFAULT_CODEX_REASONING_EFFORTS,
+        },
+      };
+    case 'pi_cli':
+      return {
+        ...base,
+        allowsDefaultModel: true,
+        fallbackModels: DEFAULT_PI_MODELS,
+        model: chat ? settings.piChatModel : settings.piModel,
+        modelKey: chat ? 'piChatModel' : 'piModel',
+        effort: {
+          label: 'Thinking Level',
+          value: chat ? settings.piChatThinkingLevel : settings.piThinkingLevel,
+          key: chat ? 'piChatThinkingLevel' : 'piThinkingLevel',
+          fallbackLevels: DEFAULT_PI_THINKING_LEVELS,
+        },
+      };
+    default:
+      return {
+        ...base,
+        allowsDefaultModel: false,
+        fallbackModels: DEFAULT_AGY_MODELS,
+        model: chat ? settings.agyChatModel : settings.agyModel,
+        modelKey: chat ? 'agyChatModel' : 'agyModel',
+        effort: null,
+      };
+  }
+}
+
+export function getDefaultModelOptionLabel(slot: ProviderModelSlot, models: AgyModelInfo[]): string {
+  const defaultModel = models.find((m) => m.isDefault);
+  return defaultModel ? `Default (${defaultModel.label})` : `Default (${slot.displayName})`;
+}
+
+/** Effort levels offered for the slot's selected model, keeping the saved value selectable. */
+export function getAvailableEffortLevels(slot: ProviderModelSlot, models: AgyModelInfo[]): string[] {
+  if (!slot.effort) return [];
+  const selected = models.find((m) => m.id === slot.model) ?? models.find((m) => m.isDefault);
+  const levels =
+    selected?.reasoningEfforts && selected.reasoningEfforts.length > 0
+      ? [...selected.reasoningEfforts]
+      : [...slot.effort.fallbackLevels];
+  if (slot.effort.value && !levels.includes(slot.effort.value)) {
+    levels.push(slot.effort.value);
+  }
+  return levels;
 }
 
 export function getActiveReviewModelLabel(settings: AppSettings | null): string | null {
   if (!settings) return null;
-  if (settings.aiProvider === 'codex_cli') {
-    const base = settings.codexModel?.trim() || 'Codex CLI (default)';
-    const effort = settings.codexReasoningEffort?.trim();
-    return effort ? `${base} (${formatReasoningEffortLabel(effort)})` : base;
-  }
-  return settings.agyModel ?? null;
+  const slot = getProviderModelSlot(settings, 'review');
+  if (!slot.allowsDefaultModel) return slot.model || null;
+  const base = slot.model.trim() || `${slot.displayName} (default)`;
+  const effort = slot.effort?.value.trim();
+  return effort ? `${base} (${formatReasoningEffortLabel(effort)})` : base;
 }

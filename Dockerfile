@@ -21,6 +21,7 @@ FROM node:24-bookworm-slim AS runtime
 
 ARG INSTALL_AGY=true
 ARG INSTALL_CODEX=true
+ARG INSTALL_PI=true
 
 WORKDIR /app
 
@@ -40,12 +41,18 @@ RUN if [ "$INSTALL_CODEX" = "true" ]; then \
       npm install -g @openai/codex && npm cache clean --force; \
     fi
 
+# Install Pi Agent (pi) inside the container
+RUN if [ "$INSTALL_PI" = "true" ]; then \
+      npm install -g --ignore-scripts @earendil-works/pi-coding-agent && npm cache clean --force; \
+    fi
+
 ENV NODE_ENV=production \
     HOST=0.0.0.0 \
     PORT=3001 \
     DATA_DIR=/app/data \
     AGY_CLI_PATH=/usr/local/bin/agy \
     CODEX_CLI_PATH=/usr/local/bin/codex \
+    PI_CLI_PATH=/usr/local/bin/pi \
     PATH="/root/.local/bin:/usr/local/bin:${PATH}"
 
 COPY package.json package-lock.json ./
@@ -54,7 +61,7 @@ RUN npm ci --omit=dev && npm cache clean --force
 COPY --from=builder /app/dist ./dist
 COPY scripts ./scripts
 
-RUN mkdir -p /app/data /root/.gemini /root/.codex
+RUN mkdir -p /app/data /root/.gemini /root/.codex /root/.pi/agent
 
 EXPOSE 3001
 

@@ -61,6 +61,7 @@ import {
 } from '../shared/workoutUtils.js';
 import { isAgyCliInstalled, resolveAgyCliPath } from './services/agyCli.js';
 import { isCodexCliInstalled, resolveCodexCliPath } from './services/codexCli.js';
+import { isPiCliInstalled, resolvePiCliPath } from './services/piCli.js';
 
 const DATA_DIR = path.resolve(process.env.DATA_DIR || path.join(process.cwd(), 'data'));
 if (!fs.existsSync(DATA_DIR)) {
@@ -1051,7 +1052,11 @@ export function saveThemeMode(mode: ThemeMode): void {
   setKv('theme_mode', mode);
 }
 
-export const SUPPORTED_AI_PROVIDERS: readonly AiProviderMode[] = ['antigravity_cli', 'codex_cli'];
+export const SUPPORTED_AI_PROVIDERS: readonly AiProviderMode[] = [
+  'antigravity_cli',
+  'codex_cli',
+  'pi_cli',
+];
 
 export function getAiProvider(): AiProviderMode {
   const stored = getKv<string>('ai_provider');
@@ -1170,6 +1175,75 @@ export function saveCodexCliPath(cliPath: string): void {
   setKv('codex_cli_path', cliPath.trim());
 }
 
+// pi models are "provider/model" ids; blank means pi's own default model.
+export function getPiModel(): string {
+  const stored = getKv<string>('pi_model');
+  if (stored !== null) return stored;
+  return process.env.PI_MODEL?.trim() || '';
+}
+
+export function savePiModel(model: string): void {
+  if (getKv<string>('pi_chat_model') === null) {
+    setKv('pi_chat_model', getPiModel());
+  }
+  setKv('pi_model', model.trim());
+}
+
+export function getPiChatModel(): string {
+  const stored = getKv<string>('pi_chat_model');
+  if (stored !== null) return stored;
+  if (process.env.PI_CHAT_MODEL !== undefined) {
+    return process.env.PI_CHAT_MODEL.trim();
+  }
+  return getPiModel();
+}
+
+export function savePiChatModel(model: string): void {
+  setKv('pi_chat_model', model.trim());
+}
+
+// Blank means pi's own default thinking level.
+export function getPiThinkingLevel(): string {
+  const stored = getKv<string>('pi_thinking_level');
+  if (stored !== null) return stored;
+  return process.env.PI_THINKING_LEVEL?.trim().toLowerCase() || '';
+}
+
+export function savePiThinkingLevel(level: string): void {
+  if (getKv<string>('pi_chat_thinking_level') === null) {
+    setKv('pi_chat_thinking_level', getPiThinkingLevel());
+  }
+  setKv('pi_thinking_level', level.trim().toLowerCase());
+}
+
+export function getPiChatThinkingLevel(): string {
+  const stored = getKv<string>('pi_chat_thinking_level');
+  if (stored !== null) return stored;
+  if (process.env.PI_CHAT_THINKING_LEVEL !== undefined) {
+    return process.env.PI_CHAT_THINKING_LEVEL.trim().toLowerCase();
+  }
+  return getPiThinkingLevel();
+}
+
+export function savePiChatThinkingLevel(level: string): void {
+  setKv('pi_chat_thinking_level', level.trim().toLowerCase());
+}
+
+export function getPiCliPath(): string {
+  if (process.env.PI_CLI_PATH?.trim() && fs.existsSync(process.env.PI_CLI_PATH.trim())) {
+    return process.env.PI_CLI_PATH.trim();
+  }
+  const stored = getKv<string>('pi_cli_path');
+  if (stored && fs.existsSync(stored)) {
+    return stored;
+  }
+  return resolvePiCliPath(stored) || 'pi';
+}
+
+export function savePiCliPath(cliPath: string): void {
+  setKv('pi_cli_path', cliPath.trim());
+}
+
 interface VdotHistoryRow {
   id: string;
   recorded_at: string;
@@ -1267,6 +1341,7 @@ export function getAppSettings(): AppSettings {
   const stravaTokens = getStravaTokens();
   const agyCliPath = getAgyCliPath();
   const codexCliPath = getCodexCliPath();
+  const piCliPath = getPiCliPath();
 
   return {
     dataSource: getDataSource(),
@@ -1283,6 +1358,12 @@ export function getAppSettings(): AppSettings {
     codexChatReasoningEffort: getCodexChatReasoningEffort(),
     codexCliPath,
     codexCliAvailable: isCodexCliInstalled(codexCliPath),
+    piModel: getPiModel(),
+    piChatModel: getPiChatModel(),
+    piThinkingLevel: getPiThinkingLevel(),
+    piChatThinkingLevel: getPiChatThinkingLevel(),
+    piCliPath,
+    piCliAvailable: isPiCliInstalled(piCliPath),
     stravaConnected: Boolean(stravaTokens?.refreshToken),
     stravaAthleteName: stravaTokens?.athleteName ?? null,
     stravaClientIdConfigured: Boolean(stravaClient.clientId && stravaClient.clientSecret),

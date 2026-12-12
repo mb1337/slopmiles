@@ -1,6 +1,6 @@
 export type DataSourceMode = 'demo' | 'strava_api';
 // Supported local AI CLI providers
-export type AiProviderMode = 'antigravity_cli' | 'codex_cli';
+export type AiProviderMode = 'antigravity_cli' | 'codex_cli' | 'pi_cli';
 export type GeneratorMode = AiProviderMode | 'demo_fallback';
 export type ThemeColorId = 'tangerine' | 'cobalt' | 'matcha' | 'berry' | 'grape' | 'slate';
 export type ThemeMode = 'system' | 'light' | 'dark';
@@ -390,6 +390,12 @@ export interface AppSettings {
   codexChatReasoningEffort: string;
   codexCliPath: string;
   codexCliAvailable: boolean;
+  piModel: string;
+  piChatModel: string;
+  piThinkingLevel: string;
+  piChatThinkingLevel: string;
+  piCliPath: string;
+  piCliAvailable: boolean;
   stravaConnected: boolean;
   stravaAthleteName: string | null;
   stravaClientIdConfigured: boolean;

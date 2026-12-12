@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 import type {
   AgyModelInfo,
+  AiProviderMode,
   AppSettings,
   CoachChatMessage,
   CoachChatSession,
@@ -68,10 +69,10 @@ import {
   useRotatingLoadingMessage,
 } from '../lib/loadingMessages';
 import {
-  DEFAULT_AGY_MODELS,
-  DEFAULT_CODEX_MODELS,
-  DEFAULT_CODEX_REASONING_EFFORTS,
   formatReasoningEffortLabel,
+  getAvailableEffortLevels,
+  getDefaultModelOptionLabel,
+  getProviderModelSlot,
 } from '../lib/models';
 import { getThemePalette, useResolvedThemeMode } from '../lib/themes';
 import { MarkdownContent } from './MarkdownContent';
@@ -187,8 +188,9 @@ export function CoachChatView({
   const [pendingUserText, setPendingUserText] = useState<string | null>(null);
   const [draft, setDraft] = useState(initialDraft.text);
   const [error, setError] = useState<string | null>(null);
-  const [agyModels, setAgyModels] = useState<AgyModelInfo[]>(DEFAULT_AGY_MODELS);
-  const [codexModels, setCodexModels] = useState<AgyModelInfo[]>(DEFAULT_CODEX_MODELS);
+  const [modelsByProvider, setModelsByProvider] = useState<
+    Partial<Record<AiProviderMode, AgyModelInfo[]>>
+  >({});
   const [savingModel, setSavingModel] = useState(false);
   const [modelMenuOpen, setModelMenuOpen] = useState(false);
   const [highlightedModelIdx, setHighlightedModelIdx] = useState(0);
@@ -671,81 +673,47 @@ export function CoachChatView({
     }
   };
 
-  const isCodex = settings.aiProvider === 'codex_cli';
+  const chatSlot = getProviderModelSlot(settings, 'chat');
+  const { provider: chatProvider, cliAvailable: chatCliAvailable } = chatSlot;
+  const chatEffort = chatSlot.effort;
 
   useEffect(() => {
-    if (isCodex) {
-      if (settings.codexCliAvailable) {
-        void api
-          .listCodexModels()
-          .then((res) => {
-            if (res.models.length > 0) setCodexModels(res.models);
-          })
-          .catch(() => undefined);
-      }
-    } else if (settings.agyCliAvailable) {
-      void api
-        .listAgyModels()
-        .then((res) => {
-          if (res.models.length > 0) setAgyModels(res.models);
-        })
-        .catch(() => undefined);
-    }
-  }, [isCodex, settings.agyCliAvailable, settings.codexCliAvailable]);
+    if (!chatCliAvailable) return;
+    void api
+      .listProviderModels(chatProvider)
+      .then((res) => {
+        if (res.models.length > 0) {
+          setModelsByProvider((prev) => ({ ...prev, [chatProvider]: res.models }));
+        }
+      })
+      .catch(() => undefined);
+  }, [chatProvider, chatCliAvailable]);
 
-  const activeChatModel = isCodex ? settings.codexChatModel : settings.agyChatModel;
-  const activeChatEffort = isCodex ? settings.codexChatReasoningEffort : '';
-  const availableChatModels = isCodex ? codexModels : agyModels;
-  const defaultCodexModel = useMemo(
-    () => codexModels.find((m) => m.isDefault),
-    [codexModels]
-  );
-  const availableCodexChatEfforts = useMemo(() => {
-    if (!isCodex) return [] as string[];
-    const selectedObj =
-      codexModels.find((m) => m.id === settings.codexChatModel) ?? defaultCodexModel;
-    const base =
-      selectedObj?.reasoningEfforts && selectedObj.reasoningEfforts.length > 0
-        ? [...selectedObj.reasoningEfforts]
-        : [...DEFAULT_CODEX_REASONING_EFFORTS];
-    if (
-      settings.codexChatReasoningEffort &&
-      !base.includes(settings.codexChatReasoningEffort)
-    ) {
-      base.push(settings.codexChatReasoningEffort);
-    }
-    return base;
-  }, [isCodex, codexModels, defaultCodexModel, settings.codexChatModel, settings.codexChatReasoningEffort]);
+  const activeChatModel = chatSlot.model;
+  const activeChatEffort = chatEffort?.value ?? '';
+  const availableChatModels = modelsByProvider[chatProvider] ?? chatSlot.fallbackModels;
+  const availableChatEfforts = getAvailableEffortLevels(chatSlot, availableChatModels);
+  const allowsDefaultChatModel = chatSlot.allowsDefaultModel;
+  const defaultChatModelLabel = getDefaultModelOptionLabel(chatSlot, availableChatModels);
 
   const modelOptions = useMemo(() => {
     const list = availableChatModels.map((m) => ({ id: m.id, label: m.label }));
-    if (isCodex) {
-      const defaultEntry = {
-        id: '',
-        label: defaultCodexModel
-          ? `Default (${defaultCodexModel.label})`
-          : 'Default (Codex CLI)',
-      };
-      const withCustom =
-        activeChatModel && !list.some((m) => m.id === activeChatModel)
-          ? [{ id: activeChatModel, label: activeChatModel }, ...list]
-          : list;
-      return [defaultEntry, ...withCustom];
-    }
-    if (activeChatModel && !list.some((m) => m.id === activeChatModel)) {
-      return [{ id: activeChatModel, label: activeChatModel }, ...list];
-    }
-    return list;
-  }, [isCodex, availableChatModels, activeChatModel, defaultCodexModel]);
+    const withCustom =
+      activeChatModel && !list.some((m) => m.id === activeChatModel)
+        ? [{ id: activeChatModel, label: activeChatModel }, ...list]
+        : list;
+    if (!allowsDefaultChatModel) return withCustom;
+    return [{ id: '', label: defaultChatModelLabel }, ...withCustom];
+  }, [availableChatModels, activeChatModel, allowsDefaultChatModel, defaultChatModelLabel]);
 
   const activeChatModelLabel = useMemo(() => {
     const match = modelOptions.find((m) => m.id === activeChatModel);
-    const baseLabel = match?.label ?? (activeChatModel || 'Codex CLI');
-    if (isCodex && activeChatEffort) {
+    const baseLabel = match?.label ?? (activeChatModel || chatSlot.displayName);
+    if (activeChatEffort) {
       return `${baseLabel} · ${formatReasoningEffortLabel(activeChatEffort)}`;
     }
     return baseLabel;
-  }, [modelOptions, activeChatModel, isCodex, activeChatEffort]);
+  }, [modelOptions, activeChatModel, activeChatEffort, chatSlot.displayName]);
 
   useEffect(() => {
     if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
@@ -856,9 +824,7 @@ export function CoachChatView({
     setSavingModel(true);
     setError(null);
     try {
-      const res = await api.updateSettings(
-        isCodex ? { codexChatModel: nextModel } : { agyChatModel: nextModel }
-      );
+      const res = await api.updateSettings({ [chatSlot.modelKey]: nextModel });
       onSettingsUpdated(res.settings);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -869,11 +835,11 @@ export function CoachChatView({
 
   const handleSelectChatEffort = async (nextEffort: string) => {
     closeModelPopover(true);
-    if (nextEffort === activeChatEffort) return;
+    if (!chatEffort || nextEffort === activeChatEffort) return;
     setSavingModel(true);
     setError(null);
     try {
-      const res = await api.updateSettings({ codexChatReasoningEffort: nextEffort });
+      const res = await api.updateSettings({ [chatEffort.key]: nextEffort });
       onSettingsUpdated(res.settings);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -1625,7 +1591,7 @@ export function CoachChatView({
                 type="button"
                 popoverTarget={modelPopoverId}
                 aria-label={`Chat model: ${activeChatModelLabel}`}
-                aria-haspopup={isCodex ? 'dialog' : 'listbox'}
+                aria-haspopup={chatEffort ? 'dialog' : 'listbox'}
                 aria-expanded={modelMenuOpen}
                 aria-controls={modelPopoverId}
                 disabled={savingModel || sending}
@@ -1650,8 +1616,10 @@ export function CoachChatView({
                 ref={modelPopoverRef}
                 id={modelPopoverId}
                 popover="auto"
-                role={isCodex ? 'dialog' : undefined}
-                aria-label={isCodex ? 'Chat model and reasoning effort' : undefined}
+                role={chatEffort ? 'dialog' : undefined}
+                aria-label={
+                  chatEffort ? `Chat model and ${chatEffort.label.toLowerCase()}` : undefined
+                }
                 className="slop-popover slop-msg-in max-h-80 min-w-[230px] max-w-[calc(100dvw-2rem)] overflow-y-auto rounded-2xl border border-black/[0.1] bg-slop-surface p-1.5 shadow-lg dark:border-white/[0.12]"
               >
                 <div
@@ -1685,17 +1653,17 @@ export function CoachChatView({
                   })}
                 </div>
 
-                {isCodex && (
+                {chatEffort && (
                   <div className="mt-1.5 border-t border-black/[0.08] px-2 pb-1 pt-2 dark:border-white/[0.1]">
                     <div className="text-[0.625rem] font-bold uppercase tracking-wider text-stone-500 dark:text-stone-400">
-                      Reasoning Effort
+                      {chatEffort.label}
                     </div>
                     <div
                       role="radiogroup"
-                      aria-label="Reasoning effort"
+                      aria-label={chatEffort.label}
                       className="mt-1.5 flex flex-wrap gap-1"
                     >
-                      {['', ...availableCodexChatEfforts].map((effort) => {
+                      {['', ...availableChatEfforts].map((effort) => {
                         const selected = effort === activeChatEffort;
                         return (
                           <button

@@ -9,6 +9,11 @@ import {
   getCodexCliPath,
   getCodexModel,
   getCodexReasoningEffort,
+  getPiChatModel,
+  getPiChatThinkingLevel,
+  getPiCliPath,
+  getPiModel,
+  getPiThinkingLevel,
 } from '../db.js';
 import {
   getModelDisplayLabel,
@@ -20,6 +25,7 @@ import {
   isCodexCliInstalled,
   runCodexWorkspacePrompt,
 } from './codexCli.js';
+import { getPiModelDisplayLabel, isPiCliInstalled, runPiWorkspacePrompt } from './piCli.js';
 
 export type CoachTaskKind = 'weekly_review' | 'coach_chat';
 
@@ -61,6 +67,14 @@ export type WorkspaceCoachAvailability =
       codexCliPath: string;
     }
   | {
+      available: true;
+      generatorMode: 'pi_cli';
+      model: string;
+      thinkingLevel: string;
+      modelUsed: string;
+      piCliPath: string;
+    }
+  | {
       available: false;
       previewModelLabel: string;
       unavailableError: string;
@@ -72,6 +86,8 @@ export function getActiveAiProviderLabel(provider: AiProviderMode = getAiProvide
       return 'Codex CLI (`codex`)';
     case 'antigravity_cli':
       return 'Antigravity CLI (`agy`)';
+    case 'pi_cli':
+      return 'Pi Agent (`pi`)';
   }
 }
 
@@ -125,6 +141,30 @@ export function checkWorkspaceCoachAvailability(
         codexCliPath,
       };
     }
+
+    case 'pi_cli': {
+      const piCliPath = getPiCliPath();
+      const model = task === 'coach_chat' ? getPiChatModel() : getPiModel();
+      const thinkingLevel =
+        task === 'coach_chat' ? getPiChatThinkingLevel() : getPiThinkingLevel();
+
+      if (!isPiCliInstalled(piCliPath)) {
+        return {
+          available: false,
+          previewModelLabel: 'local-preview (pi not found)',
+          unavailableError: `Pi Agent not found at "${piCliPath}". Install @earendil-works/pi-coding-agent or update its path in Settings.`,
+        };
+      }
+
+      return {
+        available: true,
+        generatorMode: 'pi_cli',
+        model,
+        thinkingLevel,
+        modelUsed: getPiModelDisplayLabel(model, thinkingLevel),
+        piCliPath,
+      };
+    }
   }
 }
 
@@ -171,6 +211,25 @@ export async function runWorkspaceCoachPrompt(
         response,
         generatorMode: availability.generatorMode,
         modelUsed: availability.modelUsed,
+      };
+    }
+
+    case 'pi_cli': {
+      const { response, modelUsed } = await runPiWorkspacePrompt({
+        cwd: request.cwd,
+        prompt: request.prompt,
+        model: availability.model,
+        thinkingLevel: availability.thinkingLevel,
+        piCliPath: availability.piCliPath,
+        timeoutMs: request.timeoutMs,
+        logLabel: request.logLabel,
+      });
+
+      return {
+        available: true,
+        response,
+        generatorMode: availability.generatorMode,
+        modelUsed: modelUsed ?? availability.modelUsed,
       };
     }
   }

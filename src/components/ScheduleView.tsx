@@ -8,6 +8,7 @@ import {
 } from 'lucide-react';
 import type {
   AgyModelInfo,
+  AiProviderMode,
   AppSettings,
   ScheduleConfig,
   SchedulerStatus,
@@ -15,10 +16,10 @@ import type {
 import { api } from '../lib/api';
 import { DAYS_OF_WEEK, formatDateTime, listTimeZones } from '../lib/format';
 import {
-  DEFAULT_AGY_MODELS,
-  DEFAULT_CODEX_MODELS,
-  DEFAULT_CODEX_REASONING_EFFORTS,
   formatReasoningEffortLabel,
+  getAvailableEffortLevels,
+  getDefaultModelOptionLabel,
+  getProviderModelSlot,
 } from '../lib/models';
 
 interface ScheduleViewProps {
@@ -56,8 +57,9 @@ export function ScheduleView({
     ...settings.schedule,
     assessmentLookbackDays: settings.schedule.assessmentLookbackDays ?? 84,
   });
-  const [agyModels, setAgyModels] = useState<AgyModelInfo[]>(DEFAULT_AGY_MODELS);
-  const [codexModels, setCodexModels] = useState<AgyModelInfo[]>(DEFAULT_CODEX_MODELS);
+  const [modelsByProvider, setModelsByProvider] = useState<
+    Partial<Record<AiProviderMode, AgyModelInfo[]>>
+  >({});
   const [loadingModels, setLoadingModels] = useState(false);
   const [modelSavedNotice, setModelSavedNotice] = useState(false);
   const [effortSavedNotice, setEffortSavedNotice] = useState(false);
@@ -121,55 +123,31 @@ export function ScheduleView({
     [onSaveSchedule]
   );
 
-  const isCodex = settings.aiProvider === 'codex_cli';
+  const reviewSlot = getProviderModelSlot(settings, 'review');
+  const { provider, cliAvailable } = reviewSlot;
 
   useEffect(() => {
     setModelError(null);
-    if (isCodex) {
-      if (settings.codexCliAvailable) {
-        void api
-          .listCodexModels()
-          .then((res) => {
-            if (res.models.length > 0) setCodexModels(res.models);
-          })
-          .catch(() => undefined);
-      }
-    } else if (settings.agyCliAvailable) {
-      void api
-        .listAgyModels()
-        .then((res) => {
-          if (res.models.length > 0) setAgyModels(res.models);
-        })
-        .catch(() => undefined);
-    }
-  }, [isCodex, settings.agyCliAvailable, settings.codexCliAvailable]);
+    if (!cliAvailable) return;
+    void api
+      .listProviderModels(provider)
+      .then((res) => {
+        if (res.models.length > 0) {
+          setModelsByProvider((prev) => ({ ...prev, [provider]: res.models }));
+        }
+      })
+      .catch(() => undefined);
+  }, [provider, cliAvailable]);
 
-  const activeReviewModel = isCodex ? settings.codexModel : settings.agyModel;
-  const availableModels = isCodex ? codexModels : agyModels;
-  const defaultCodexModel = codexModels.find((m) => m.isDefault);
-  const selectedCodexModelObj = isCodex
-    ? codexModels.find((m) => m.id === settings.codexModel) ?? defaultCodexModel
-    : undefined;
-  const availableCodexEfforts = (() => {
-    const base =
-      selectedCodexModelObj?.reasoningEfforts && selectedCodexModelObj.reasoningEfforts.length > 0
-        ? [...selectedCodexModelObj.reasoningEfforts]
-        : [...DEFAULT_CODEX_REASONING_EFFORTS];
-    if (
-      settings.codexReasoningEffort &&
-      !base.includes(settings.codexReasoningEffort)
-    ) {
-      base.push(settings.codexReasoningEffort);
-    }
-    return base;
-  })();
+  const activeReviewModel = reviewSlot.model;
+  const availableModels = modelsByProvider[provider] ?? reviewSlot.fallbackModels;
+  const reviewEffort = reviewSlot.effort;
+  const availableEfforts = getAvailableEffortLevels(reviewSlot, availableModels);
 
   const handleSelectReviewModel = async (nextModel: string) => {
     setModelError(null);
     try {
-      const res = await api.updateSettings(
-        isCodex ? { codexModel: nextModel } : { agyModel: nextModel }
-      );
+      const res = await api.updateSettings({ [reviewSlot.modelKey]: nextModel });
       onUpdated(res.settings);
       setModelSavedNotice(true);
       setTimeout(() => setModelSavedNotice(false), 2000);
@@ -179,9 +157,10 @@ export function ScheduleView({
   };
 
   const handleSelectReviewEffort = async (nextEffort: string) => {
+    if (!reviewEffort) return;
     setModelError(null);
     try {
-      const res = await api.updateSettings({ codexReasoningEffort: nextEffort });
+      const res = await api.updateSettings({ [reviewEffort.key]: nextEffort });
       onUpdated(res.settings);
       setEffortSavedNotice(true);
       setTimeout(() => setEffortSavedNotice(false), 2000);
@@ -194,18 +173,12 @@ export function ScheduleView({
     setLoadingModels(true);
     setModelError(null);
     try {
-      const res = isCodex ? await api.listCodexModels() : await api.listAgyModels();
+      const res = await api.listProviderModels(provider);
       if (res.models.length > 0) {
-        if (isCodex) {
-          setCodexModels(res.models);
-        } else {
-          setAgyModels(res.models);
-        }
+        setModelsByProvider((prev) => ({ ...prev, [provider]: res.models }));
       }
       if (!res.live && res.error) {
-        setModelError(
-          `Could not fetch live ${isCodex ? 'codex' : 'agy'} models: ${res.error}`
-        );
+        setModelError(`Could not fetch live ${reviewSlot.cliName} models: ${res.error}`);
       }
     } catch (err) {
       setModelError(err instanceof Error ? err.message : String(err));
@@ -265,7 +238,7 @@ export function ScheduleView({
 
             <div className="mt-5 grid grid-cols-1 gap-4 sm:grid-cols-2">
               {/* Weekly Review Model */}
-              <div className={isCodex ? 'min-w-0' : 'min-w-0 sm:col-span-2'}>
+              <div className={reviewEffort ? 'min-w-0' : 'min-w-0 sm:col-span-2'}>
                 <div className="flex items-center justify-between gap-2">
                   <label
                     htmlFor={modelId}
@@ -298,16 +271,14 @@ export function ScheduleView({
                 </div>
                 <select
                   id={modelId}
-                  name={isCodex ? 'codexModel' : 'agyModel'}
+                  name={reviewSlot.modelKey}
                   value={activeReviewModel}
                   onChange={(e) => void handleSelectReviewModel(e.target.value)}
                   className="slop-input mt-1.5 w-full rounded-xl py-2 pl-3.5 pr-9 text-base font-medium text-slop-ink sm:text-sm"
                 >
-                  {isCodex && (
+                  {reviewSlot.allowsDefaultModel && (
                     <option value="">
-                      {defaultCodexModel
-                        ? `Default (${defaultCodexModel.label})`
-                        : 'Default (Codex CLI)'}
+                      {getDefaultModelOptionLabel(reviewSlot, availableModels)}
                     </option>
                   )}
                   {!availableModels.some((m) => m.id === activeReviewModel) && activeReviewModel && (
@@ -315,7 +286,7 @@ export function ScheduleView({
                   )}
                   {availableModels.map((m) => (
                     <option key={m.id} value={m.id}>
-                      {`${m.label} (${m.id})`}
+                      {m.id.includes(m.label) ? m.id : `${m.label} (${m.id})`}
                     </option>
                   ))}
                 </select>
@@ -329,13 +300,13 @@ export function ScheduleView({
                 )}
               </div>
 
-              {isCodex && (
+              {reviewEffort && (
                 <div className="min-w-0">
                   <label
                     htmlFor={effortId}
                     className="block text-xs font-bold text-stone-700 dark:text-stone-300"
                   >
-                    Reasoning Effort
+                    {reviewEffort.label}
                     {effortSavedNotice && (
                       <span
                         role="status"
@@ -349,13 +320,13 @@ export function ScheduleView({
                   </label>
                   <select
                     id={effortId}
-                    name="codexReasoningEffort"
-                    value={settings.codexReasoningEffort}
+                    name={reviewEffort.key}
+                    value={reviewEffort.value}
                     onChange={(e) => void handleSelectReviewEffort(e.target.value)}
                     className="slop-input mt-1.5 w-full rounded-xl py-2 pl-3.5 pr-9 text-base font-medium text-slop-ink sm:text-sm"
                   >
                     <option value="">Default (CLI)</option>
-                    {availableCodexEfforts.map((effort) => (
+                    {availableEfforts.map((effort) => (
                       <option key={effort} value={effort}>
                         {formatReasoningEffortLabel(effort)}
                       </option>

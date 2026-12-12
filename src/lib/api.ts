@@ -129,6 +129,11 @@ export const api = {
       codexReasoningEffort?: string;
       codexChatReasoningEffort?: string;
       codexCliPath?: string;
+      piModel?: string;
+      piChatModel?: string;
+      piThinkingLevel?: string;
+      piChatThinkingLevel?: string;
+      piCliPath?: string;
       athlete?: Partial<AthleteProfile>;
       schedule?: Partial<ScheduleConfig>;
       defaultWorkoutTimes?: Partial<DefaultWorkoutTimes>;
@@ -156,6 +161,22 @@ export const api = {
 
   listCodexModels: () =>
     apiRequest<{ models: AgyModelInfo[]; live: boolean; error?: string }>('/api/codex/models'),
+
+  listPiModels: () =>
+    apiRequest<{ models: AgyModelInfo[]; live: boolean; error?: string }>('/api/pi/models'),
+
+  listProviderModels: (
+    provider: AiProviderMode
+  ): Promise<{ models: AgyModelInfo[]; live: boolean; error?: string }> => {
+    switch (provider) {
+      case 'codex_cli':
+        return api.listCodexModels();
+      case 'pi_cli':
+        return api.listPiModels();
+      default:
+        return api.listAgyModels();
+    }
+  },
 
   getStravaAuthUrl: () => apiRequest<{ url: string; callbackUrl: string }>('/api/strava/auth-url'),
 

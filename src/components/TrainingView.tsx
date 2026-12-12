@@ -44,7 +44,7 @@ import {
   copyTextToClipboard,
   getScrollBehavior,
 } from '../lib/browser';
-import { getActiveReviewModelLabel } from '../lib/models';
+import { getActiveReviewModelLabel, getProviderDisplayName } from '../lib/models';
 import {
   formatDistance,
   formatDistanceFromMeters,
@@ -688,7 +688,7 @@ export function TrainingView({
             <Sparkles className="h-4 w-4 shrink-0 text-slop-accent" />
             <span className="min-w-0 break-words">
               <strong>Preview plan:</strong>{' '}
-              {settings.aiProvider === 'codex_cli' ? 'Codex CLI' : 'Antigravity CLI'} wasn&rsquo;t
+              {getProviderDisplayName(settings.aiProvider)} wasn&rsquo;t
               available, so this is sample coaching.{' '}
               <a
                 href="/settings/connections"

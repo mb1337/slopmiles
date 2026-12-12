@@ -45,6 +45,11 @@ import {
   THEME_LIST,
   useResolvedThemeMode,
 } from '../lib/themes';
+import {
+  getProviderCliName,
+  getProviderDisplayName,
+  isProviderCliAvailable,
+} from '../lib/models';
 import { DefaultWorkoutTimesEditor } from './DefaultWorkoutTimesEditor';
 import { VdotSettingsCard } from './VdotSettingsCard';
 import { StravaWebhookCard } from './StravaWebhookCard';
@@ -53,6 +58,8 @@ import { NotificationsView } from './NotificationsView';
 import { ScheduleView } from './ScheduleView';
 
 export type SettingsTab = 'general' | 'auto_review' | 'notifications' | 'connections';
+
+const AI_PROVIDER_OPTIONS: readonly AiProviderMode[] = ['antigravity_cli', 'codex_cli', 'pi_cli'];
 
 interface SettingsViewProps {
   settings: AppSettings;
@@ -102,6 +109,7 @@ export function SettingsView({
   const strengthNotesId = useId();
   const agyCliPathId = useId();
   const codexCliPathId = useId();
+  const piCliPathId = useId();
   const stravaClientIdInputId = useId();
   const stravaSecretInputId = useId();
   const stravaRefreshInputId = useId();
@@ -123,8 +131,10 @@ export function SettingsView({
   const [aiProvider, setAiProvider] = useState<AiProviderMode>(settings.aiProvider);
   const [agyCliPath, setAgyCliPath] = useState(settings.agyCliPath);
   const [codexCliPath, setCodexCliPath] = useState(settings.codexCliPath);
+  const [piCliPath, setPiCliPath] = useState(settings.piCliPath);
   const [agyModelsLive, setAgyModelsLive] = useState<boolean | null>(null);
   const [codexModelsLive, setCodexModelsLive] = useState<boolean | null>(null);
+  const [piModelsLive, setPiModelsLive] = useState<boolean | null>(null);
 
   const [dataSource, setDataSource] = useState<DataSourceMode>(settings.dataSource);
   const [stravaClientId, setStravaClientId] = useState('');
@@ -198,6 +208,10 @@ export function SettingsView({
   useEffect(() => {
     setCodexCliPath(settings.codexCliPath);
   }, [settings.codexCliPath]);
+
+  useEffect(() => {
+    setPiCliPath(settings.piCliPath);
+  }, [settings.piCliPath]);
 
   useEffect(() => {
     setDataSource(settings.dataSource);
@@ -493,6 +507,19 @@ export function SettingsView({
       setCodexModelsLive(false);
     }
   }, [settings.codexCliAvailable, settings.codexCliPath]);
+
+  useEffect(() => {
+    if (settings.piCliAvailable) {
+      void api
+        .listPiModels()
+        .then((res) => {
+          setPiModelsLive(res.live);
+        })
+        .catch(() => undefined);
+    } else {
+      setPiModelsLive(false);
+    }
+  }, [settings.piCliAvailable, settings.piCliPath]);
 
   const saveTypedStravaCredentialsIfAny = async () => {
     const secrets: {
@@ -1300,12 +1327,14 @@ export function SettingsView({
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="font-display text-lg font-bold text-slop-ink">AI Provider</h2>
               {(() => {
-                const isCodex = aiProvider === 'codex_cli';
-                const cliAvailable = isCodex
-                  ? settings.codexCliAvailable
-                  : settings.agyCliAvailable;
-                const cliSignedIn = isCodex ? codexModelsLive : agyModelsLive;
-                const cliName = isCodex ? 'codex' : 'agy';
+                const cliAvailable = isProviderCliAvailable(settings, aiProvider);
+                const cliSignedIn =
+                  aiProvider === 'codex_cli'
+                    ? codexModelsLive
+                    : aiProvider === 'pi_cli'
+                      ? piModelsLive
+                      : agyModelsLive;
+                const cliName = getProviderCliName(aiProvider);
                 return (
                   <span
                     className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-bold ${
@@ -1325,121 +1354,102 @@ export function SettingsView({
               })()}
             </div>
 
-            <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <button
-                type="button"
-                aria-pressed={aiProvider === 'antigravity_cli'}
-                onClick={() => handleSelectAiProvider('antigravity_cli')}
-                className={`rounded-xl border p-3.5 text-left transition ${
-                  aiProvider === 'antigravity_cli'
-                    ? 'border-slop-accent bg-slop-soft-tint/65'
-                    : 'border-black/[0.08] bg-slop-panel/60 hover:bg-slop-panel dark:border-white/[0.1]'
-                }`}
-              >
-                <div className="flex items-center justify-between">
-                  <Terminal className="h-4.5 w-4.5 text-slop-ink" />
-                  {aiProvider === 'antigravity_cli' && (
-                    <span className="bg-slop-accent rounded-md px-2 py-0.5 text-[10px] font-bold text-white">
-                      Active
-                    </span>
-                  )}
-                </div>
-                <div className="font-display mt-2 text-base font-bold text-slop-ink">
-                  Antigravity CLI (<code>agy</code>)
-                </div>
-              </button>
-
-              <button
-                type="button"
-                aria-pressed={aiProvider === 'codex_cli'}
-                onClick={() => handleSelectAiProvider('codex_cli')}
-                className={`rounded-xl border p-3.5 text-left transition ${
-                  aiProvider === 'codex_cli'
-                    ? 'border-slop-accent bg-slop-soft-tint/65'
-                    : 'border-black/[0.08] bg-slop-panel/60 hover:bg-slop-panel dark:border-white/[0.1]'
-                }`}
-              >
-                <div className="flex items-center justify-between">
-                  <Terminal className="h-4.5 w-4.5 text-slop-ink" />
-                  {aiProvider === 'codex_cli' && (
-                    <span className="bg-slop-accent rounded-md px-2 py-0.5 text-[10px] font-bold text-white">
-                      Active
-                    </span>
-                  )}
-                </div>
-                <div className="font-display mt-2 text-base font-bold text-slop-ink">
-                  Codex CLI (<code>codex</code>)
-                </div>
-              </button>
+            <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-3">
+              {AI_PROVIDER_OPTIONS.map((provider) => (
+                <button
+                  key={provider}
+                  type="button"
+                  aria-pressed={aiProvider === provider}
+                  onClick={() => handleSelectAiProvider(provider)}
+                  className={`rounded-xl border p-3.5 text-left transition ${
+                    aiProvider === provider
+                      ? 'border-slop-accent bg-slop-soft-tint/65'
+                      : 'border-black/[0.08] bg-slop-panel/60 hover:bg-slop-panel dark:border-white/[0.1]'
+                  }`}
+                >
+                  <div className="flex items-center justify-between">
+                    <Terminal className="h-4.5 w-4.5 text-slop-ink" />
+                    {aiProvider === provider && (
+                      <span className="bg-slop-accent rounded-md px-2 py-0.5 text-[10px] font-bold text-white">
+                        Active
+                      </span>
+                    )}
+                  </div>
+                  <div className="font-display mt-2 text-base font-bold text-slop-ink">
+                    {getProviderDisplayName(provider)} (<code>{getProviderCliName(provider)}</code>)
+                  </div>
+                </button>
+              ))}
             </div>
 
-            {aiProvider === 'antigravity_cli' ? (
-              <div className="mt-4 max-w-xl">
-                <label
-                  htmlFor={agyCliPathId}
-                  className="block text-xs font-bold text-stone-700 dark:text-stone-300"
-                >
-                  <code>agy</code> Binary Path
-                </label>
-                <input
-                  id={agyCliPathId}
-                  name="agyCliPath"
-                  type="text"
-                  autoCorrect="off"
-                  autoCapitalize="none"
-                  spellCheck={false}
-                  value={agyCliPath}
-                  onChange={(e) => setAgyCliPath(e.target.value)}
-                  onBlur={() => void persistInstant({ agyCliPath }, 'CLI path saved')}
-                  placeholder="/usr/local/bin/agy"
-                  className="slop-input mt-1.5 w-full rounded-xl px-3 py-2 font-mono-num text-base text-slop-ink sm:text-sm"
-                />
-                <p className="mt-2 text-xs text-stone-500 dark:text-stone-400">
-                  Choose models directly in <strong>Chat</strong> and{' '}
-                  <button
-                    type="button"
-                    onClick={() => handleSelectTab('auto_review')}
-                    className="font-bold text-slop-accent hover:underline"
+            {(() => {
+              const cliName = getProviderCliName(aiProvider);
+              const field =
+                aiProvider === 'codex_cli'
+                  ? {
+                      id: codexCliPathId,
+                      key: 'codexCliPath' as const,
+                      value: codexCliPath,
+                      setValue: setCodexCliPath,
+                      choose: 'models and reasoning effort',
+                    }
+                  : aiProvider === 'pi_cli'
+                    ? {
+                        id: piCliPathId,
+                        key: 'piCliPath' as const,
+                        value: piCliPath,
+                        setValue: setPiCliPath,
+                        choose: 'models and thinking level',
+                      }
+                    : {
+                        id: agyCliPathId,
+                        key: 'agyCliPath' as const,
+                        value: agyCliPath,
+                        setValue: setAgyCliPath,
+                        choose: 'models',
+                      };
+              return (
+                <div className="mt-4 max-w-xl">
+                  <label
+                    htmlFor={field.id}
+                    className="block text-xs font-bold text-stone-700 dark:text-stone-300"
                   >
-                    Auto-Review
-                  </button>
-                  .
-                </p>
-              </div>
-            ) : (
-              <div className="mt-4 max-w-xl">
-                <label
-                  htmlFor={codexCliPathId}
-                  className="block text-xs font-bold text-stone-700 dark:text-stone-300"
-                >
-                  <code>codex</code> Binary Path
-                </label>
-                <input
-                  id={codexCliPathId}
-                  name="codexCliPath"
-                  type="text"
-                  autoCorrect="off"
-                  autoCapitalize="none"
-                  spellCheck={false}
-                  value={codexCliPath}
-                  onChange={(e) => setCodexCliPath(e.target.value)}
-                  onBlur={() => void persistInstant({ codexCliPath }, 'CLI path saved')}
-                  placeholder="/usr/local/bin/codex"
-                  className="slop-input mt-1.5 w-full rounded-xl px-3 py-2 font-mono-num text-base text-slop-ink sm:text-sm"
-                />
-                <p className="mt-2 text-xs text-stone-500 dark:text-stone-400">
-                  Choose models and reasoning effort directly in <strong>Chat</strong> and{' '}
-                  <button
-                    type="button"
-                    onClick={() => handleSelectTab('auto_review')}
-                    className="font-bold text-slop-accent hover:underline"
-                  >
-                    Auto-Review
-                  </button>
-                  .
-                </p>
-              </div>
-            )}
+                    <code>{cliName}</code> Binary Path
+                  </label>
+                  <input
+                    id={field.id}
+                    name={field.key}
+                    type="text"
+                    autoCorrect="off"
+                    autoCapitalize="none"
+                    spellCheck={false}
+                    value={field.value}
+                    onChange={(e) => field.setValue(e.target.value)}
+                    onBlur={() => void persistInstant({ [field.key]: field.value }, 'CLI path saved')}
+                    placeholder={`/usr/local/bin/${cliName}`}
+                    className="slop-input mt-1.5 w-full rounded-xl px-3 py-2 font-mono-num text-base text-slop-ink sm:text-sm"
+                  />
+                  <p className="mt-2 text-xs text-stone-500 dark:text-stone-400">
+                    Choose {field.choose} directly in <strong>Chat</strong> and{' '}
+                    <button
+                      type="button"
+                      onClick={() => handleSelectTab('auto_review')}
+                      className="font-bold text-slop-accent hover:underline"
+                    >
+                      Auto-Review
+                    </button>
+                    .
+                  </p>
+                  {aiProvider === 'pi_cli' && (
+                    <p className="mt-2 text-xs text-stone-500 dark:text-stone-400">
+                      pi lists models from the providers it&rsquo;s signed in to (
+                      <code>pi auth login &lt;provider&gt;</code> or a provider API key). It has no
+                      sandbox, so coaching turns run with this server&rsquo;s user permissions.
+                    </p>
+                  )}
+                </div>
+              );
+            })()}
           </section>
 
           {/* Strava Data Source */}

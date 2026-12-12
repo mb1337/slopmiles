@@ -40,6 +40,7 @@ import {
   getCodexCliPath,
   getDataSource,
   getDefaultWorkoutTimes,
+  getPiCliPath,
   getPushNotificationConfig,
   getRaceById,
   getRoadmapById,
@@ -80,6 +81,11 @@ import {
   saveDataSource,
   saveDefaultWorkoutTimes,
   saveLiveRunsCache,
+  savePiChatModel,
+  savePiChatThinkingLevel,
+  savePiCliPath,
+  savePiModel,
+  savePiThinkingLevel,
   savePushNotificationConfig,
   saveRace,
   saveRunNote,
@@ -107,6 +113,7 @@ import {
 } from '../shared/workoutUtils.js';
 import { listAgyModels } from './services/agyCli.js';
 import { listCodexModels } from './services/codexCli.js';
+import { listPiModels } from './services/piCli.js';
 import {
   checkAuthRateLimit,
   clearSessionCookie,
@@ -531,6 +538,21 @@ app.put('/api/settings', (req, res) => {
     if (typeof body.codexCliPath === 'string' && body.codexCliPath.trim()) {
       saveCodexCliPath(body.codexCliPath.trim());
     }
+    if (typeof body.piModel === 'string') {
+      savePiModel(body.piModel);
+    }
+    if (typeof body.piChatModel === 'string') {
+      savePiChatModel(body.piChatModel);
+    }
+    if (typeof body.piThinkingLevel === 'string') {
+      savePiThinkingLevel(body.piThinkingLevel);
+    }
+    if (typeof body.piChatThinkingLevel === 'string') {
+      savePiChatThinkingLevel(body.piChatThinkingLevel);
+    }
+    if (typeof body.piCliPath === 'string' && body.piCliPath.trim()) {
+      savePiCliPath(body.piCliPath.trim());
+    }
     if (body.athlete && typeof body.athlete === 'object') {
       saveAthleteProfile(body.athlete);
     }
@@ -672,6 +694,12 @@ app.get('/api/agy/models', async (_req, res) => {
 // List available OpenAI Codex CLI models
 app.get('/api/codex/models', async (_req, res) => {
   const result = await listCodexModels(getCodexCliPath());
+  res.json(result);
+});
+
+// List models pi can use (only providers it has credentials for)
+app.get('/api/pi/models', async (_req, res) => {
+  const result = await listPiModels(getPiCliPath());
   res.json(result);
 });
 

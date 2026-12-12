@@ -6,6 +6,7 @@ services:
       args:
         INSTALL_AGY: ${INSTALL_AGY:-true}
         INSTALL_CODEX: ${INSTALL_CODEX:-true}
+        INSTALL_PI: ${INSTALL_PI:-true}
     container_name: slopmiles
     init: true
     restart: unless-stopped
@@ -24,6 +25,7 @@ services:
       DATA_DIR: /app/data
       AGY_CLI_PATH: /usr/local/bin/agy
       CODEX_CLI_PATH: /usr/local/bin/codex
+      PI_CLI_PATH: /usr/local/bin/pi
     volumes:
       # Persistent SQLite database (Strava tokens, profile, races, weekly plans)
       - ./data:/app/data
@@ -31,6 +33,8 @@ services:
       - ./agy-home:/root/.gemini
       # Persistent OpenAI Codex CLI (codex) login session
       - ./codex-home:/root/.codex
+      # Persistent Pi Agent (pi) provider sign-ins and settings
+      - ./pi-home:/root/.pi/agent
     logging:
       driver: json-file
       options:

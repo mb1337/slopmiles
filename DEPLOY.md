@@ -1,6 +1,6 @@
 # Deploying SlopMiles on Ubuntu (Docker · Local Network Only)
 
-This guide gets **SlopMiles** running inside an isolated Docker container on your Ubuntu server, accessible only on your local network, with persistent SQLite storage and your AI CLI sessions (**Antigravity `agy`** and/or **OpenAI `codex`**) preserved across container rebuilds.
+This guide gets **SlopMiles** running inside an isolated Docker container on your Ubuntu server, accessible only on your local network, with persistent SQLite storage and your AI CLI sessions (**Antigravity `agy`**, **OpenAI `codex`**, and/or **Pi Agent `pi`**) preserved across container rebuilds.
 
 ---
 
@@ -22,7 +22,7 @@ docker --version && docker compose version
 ```bash
 git clone git@github.com:mb1337/slopmiles.git ~/slopmiles
 cd ~/slopmiles
-mkdir -p data agy-home codex-home
+mkdir -p data agy-home codex-home pi-home
 ```
 
 ---
@@ -64,9 +64,9 @@ You should see:
 
 ---
 
-## 5. One-Time AI CLI Sign-In (`agy` and/or `codex`)
+## 5. One-Time AI CLI Sign-In (`agy`, `codex`, and/or `pi`)
 
-Sign into whichever AI CLI provider you plan to use (you can sign into both and switch anytime in **Settings → Strava & AI**):
+Sign into whichever AI CLI provider you plan to use (you can sign into several and switch anytime in **Settings → Strava & AI**):
 
 ### Option A: Antigravity CLI (`agy` · Google AI Pro)
 The session is stored in `./agy-home` (mounted to `/root/.gemini`), so it persists across restarts and image rebuilds:
@@ -97,6 +97,29 @@ docker compose exec slopmiles codex login status
 ```
 
 *(If your container runtime blocks Linux sandboxing/user namespaces for `codex exec`, set `CODEX_SANDBOX=false` in `.env` and restart.)*
+
+### Option C: Pi Agent (`pi` · any provider it supports)
+Provider sign-ins and pi settings are stored in `./pi-home` (mounted to `/root/.pi/agent`), so they persist across restarts and image rebuilds. Save an API key for a pay-per-use provider such as OpenRouter:
+
+```bash
+docker compose exec -it slopmiles pi auth login openrouter --api-key
+```
+
+Or sign in with a plan you already pay for (e.g. `openai-codex`, `github-copilot`). `--no-browser` shows a code or link to finish on another device:
+
+```bash
+docker compose exec -it slopmiles pi auth login openai-codex --no-browser
+```
+
+*(Alternatively, set the provider's key in `.env`, e.g. `OPENROUTER_API_KEY` or `ANTHROPIC_API_KEY`, and restart.)*
+
+Verify which models pi can use. These are the models offered in **Chat** and **Settings → Auto-Review**:
+
+```bash
+docker compose exec slopmiles pi --list-models
+```
+
+*(pi has no built-in sandbox, so its coaching turns can run any command inside the container. SlopMiles turns off pi's context files, skills, prompt templates, and MCP servers for these turns and limits it to file and shell tools.)*
 
 ---
 
