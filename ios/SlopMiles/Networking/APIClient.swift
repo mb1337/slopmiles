@@ -58,6 +58,30 @@ nonisolated struct APIClient: Sendable {
             request.httpBody = try JSONEncoder().encode(body)
         }
 
+        return try await execute(request)
+    }
+
+    @concurrent
+    func sendBinary(
+        _ method: Method,
+        _ path: String,
+        data rawBody: Data,
+        contentType: String,
+        timeout: TimeInterval = 60,
+        accept: String = "application/json"
+    ) async throws -> Data {
+        let url = baseURL.appending(path: path)
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: timeout)
+        request.httpMethod = method.rawValue
+        request.setValue(accept, forHTTPHeaderField: "Accept")
+        request.setValue(contentType, forHTTPHeaderField: "Content-Type")
+        if let token { request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
+        request.httpBody = rawBody
+        return try await execute(request)
+    }
+
+    @concurrent
+    private func execute(_ request: URLRequest) async throws -> Data {
         let data: Data
         let response: URLResponse
         do {
@@ -242,6 +266,58 @@ nonisolated extension APIClient {
 
     func deleteRunNote(id: String) async throws -> [RunNote] {
         try await send(.delete, "api/run-notes/\(id)", as: RunNotesResponse.self).notes
+    }
+
+    // Shoes
+
+    func shoes() async throws -> [Shoe] {
+        try await send(.get, "api/shoes", as: ShoesResponse.self).shoes
+    }
+
+    func createShoe(_ draft: ShoeDraft) async throws -> [Shoe] {
+        try await send(.post, "api/shoes", body: draft, timeout: 60, as: ShoeMutationResponse.self).shoes
+    }
+
+    func updateShoe(id: String, _ draft: ShoeDraft) async throws -> [Shoe] {
+        try await send(.put, "api/shoes/\(id)", body: draft, timeout: 60, as: ShoeMutationResponse.self).shoes
+    }
+
+    func deleteShoe(id: String) async throws -> RunShoeResponse {
+        try await send(.delete, "api/shoes/\(id)")
+    }
+
+    func uploadShoeImage(id: String, imageData: Data, contentType: String = "image/jpeg") async throws -> ShoeMutationResponse {
+        let data = try await sendBinary(.put, "api/shoes/\(id)/image", data: imageData, contentType: contentType)
+        do {
+            return try JSONDecoder().decode(ShoeMutationResponse.self, from: data)
+        } catch let error as DecodingError {
+            throw APIError.decoding(Self.describe(error))
+        }
+    }
+
+    func deleteShoeImage(id: String) async throws -> ShoeMutationResponse {
+        try await send(.delete, "api/shoes/\(id)/image")
+    }
+
+    func shoeImageData(id: String, version: String?) async throws -> Data {
+        let query = version.map { [URLQueryItem(name: "v", value: $0)] } ?? []
+        return try await sendRaw(.get, "api/shoes/\(id)/image", query: query, timeout: 30, accept: "image/*")
+    }
+
+    func setRunShoe(runID: String, shoeID: String?) async throws -> RunShoeResponse {
+        struct Body: Encodable, Sendable {
+            let shoeId: String?
+            private enum CodingKeys: String, CodingKey { case shoeId }
+            func encode(to encoder: any Encoder) throws {
+                var container = encoder.container(keyedBy: CodingKeys.self)
+                if let shoeId {
+                    try container.encode(shoeId, forKey: .shoeId)
+                } else {
+                    try container.encodeNil(forKey: .shoeId)
+                }
+            }
+        }
+        return try await send(.put, "api/runs/\(runID)/shoe", body: Body(shoeId: shoeID))
     }
 
     // Apple Health

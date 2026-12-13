@@ -11,8 +11,28 @@ struct TrainingView: View {
 
     @State private var selectedWeekID: String?
     @State private var expandedDay: String?
+    @State private var shoeSheet: ShoeSheetTarget?
     @State private var error: ErrorMessage?
     @State private var copied = false
+
+    private enum ShoeSheetTarget: Identifiable {
+        case add
+        case edit(Shoe)
+
+        var id: String {
+            switch self {
+            case .add: "add"
+            case .edit(let shoe): "edit-\(shoe.id)"
+            }
+        }
+
+        var shoe: Shoe? {
+            switch self {
+            case .add: nil
+            case .edit(let shoe): shoe
+            }
+        }
+    }
 
     private var today: String { DateFormatting.today }
 
@@ -21,54 +41,65 @@ struct TrainingView: View {
         let defaultID = TrainingWeekBuilder.defaultWeekID(weeks, today: today)
         let week = weeks.first { $0.id == (selectedWeekID ?? defaultID) } ?? weeks.first
 
-        ScrollView {
-            VStack(alignment: .leading, spacing: 28) {
-                if let job = session.generationJob {
-                    GenerationBanner(job: job)
-                }
+        ScrollViewReader { proxy in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 28) {
+                    if let job = session.generationJob {
+                        GenerationBanner(job: job)
+                    }
 
-                if let week, session.hasLoadedReports || session.hasLoadedRuns {
-                    VStack(alignment: .leading, spacing: 16) {
-                        WeekSelectorBar(
-                            weeks: weeks,
-                            selected: week,
-                            isDefault: week.id == defaultID,
-                            onSelect: select,
-                            onCurrent: { select(nil) }
+                    if let week, session.hasLoadedReports || session.hasLoadedRuns {
+                        VStack(alignment: .leading, spacing: 16) {
+                            WeekSelectorBar(
+                                weeks: weeks,
+                                selected: week,
+                                isDefault: week.id == defaultID,
+                                onSelect: select,
+                                onCurrent: { select(nil) }
+                            )
+                            VolumeHeader(week: week)
+                        }
+                        .padding(.bottom, 20)
+                        .overlay(alignment: .bottom) { Hairline() }
+
+                        if session.reports.isEmpty, session.hasLoadedReports {
+                            GetStartedCallout()
+                        }
+
+                        weekSchedule(week, proxy: proxy)
+
+                        ShoesSection(
+                            onAddShoe: { shoeSheet = .add },
+                            onEditShoe: { shoe in shoeSheet = .edit(shoe) }
                         )
-                        VolumeHeader(week: week)
-                    }
-                    .padding(.bottom, 20)
-                    .overlay(alignment: .bottom) { Hairline() }
+                        .id("shoe-rotation-section")
 
-                    if session.reports.isEmpty, session.hasLoadedReports {
-                        GetStartedCallout()
-                    }
+                        if let review = week.reviewReport {
+                            CoachReviewSection(report: review)
+                        }
 
-                    weekSchedule(week)
-
-                    if let review = week.reviewReport {
-                        CoachReviewSection(report: review)
-                    }
-
-                    WeeklyVolumeSection(weeks: weeks, selectedID: week.id, onSelect: select)
-                } else if !session.hasLoadedReports {
-                    LoadingView(title: "Loading your plan…")
-                        .frame(minHeight: 300)
-                } else if let loadError = session.loadError {
-                    MascotEmptyState(String(localized: "Couldn't load your plan"), message: loadError) {
-                        Button("Try Again") { Task { await session.loadReports() } }
-                            .buttonStyle(AccentButtonStyle(fullWidth: false))
+                        WeeklyVolumeSection(weeks: weeks, selectedID: week.id, onSelect: select)
+                    } else if !session.hasLoadedReports {
+                        LoadingView(title: "Loading your plan…")
+                            .frame(minHeight: 300)
+                    } else if let loadError = session.loadError {
+                        MascotEmptyState(String(localized: "Couldn't load your plan"), message: loadError) {
+                            Button("Try Again") { Task { await session.loadReports() } }
+                                .buttonStyle(AccentButtonStyle(fullWidth: false))
+                        }
                     }
                 }
+                .padding(.horizontal, 16)
+                .padding(.top, 20)
+                .padding(.bottom, 32)
+                .animation(.snappy(duration: 0.25), value: expandedDay)
             }
-            .padding(.horizontal, 16)
-            .padding(.top, 20)
-            .padding(.bottom, 32)
-            .animation(.snappy(duration: 0.25), value: expandedDay)
         }
         .slopScreenBackground()
         .refreshable { await refresh() }
+        .sheet(item: $shoeSheet) { target in
+            ShoeEditorSheet(shoe: target.shoe)
+        }
         .errorAlert($error)
         .onAppear {
             if expandedDay == nil, let week { expandedDay = defaultDay(in: week) }
@@ -113,17 +144,56 @@ struct TrainingView: View {
 
     // MARK: Week schedule
 
+    private func untaggedQuickEntry(in week: TrainingWeek) -> (day: TrainingDay, run: StravaRun)? {
+        guard session.shoes.contains(where: { !$0.retired }) else { return nil }
+        for day in week.days.reversed() {
+            if let run = day.runs.first(where: { $0.shoeId == nil }) {
+                return day.date == expandedDay ? nil : (day, run)
+            }
+        }
+        return nil
+    }
+
     @ViewBuilder
-    private func weekSchedule(_ week: TrainingWeek) -> some View {
+    private func weekSchedule(_ week: TrainingWeek, proxy: ScrollViewProxy) -> some View {
         VStack(alignment: .leading, spacing: 14) {
-            scheduleToolbar(week)
+            scheduleToolbar(week, proxy: proxy)
+
+            if let quick = untaggedQuickEntry(in: week) {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(spacing: 4) {
+                        EyebrowText(String(localized: "Pick shoe"), color: theme.accent)
+                        DotSeparator().bodyFont(11)
+                        Text(DateFormatting.weekdayAbbreviation(quick.day.date))
+                            .bodyFont(12, weight: .bold)
+                            .foregroundStyle(SlopTheme.ink)
+                        Text(quick.run.name)
+                            .bodyFont(12, weight: .semibold)
+                            .foregroundStyle(SlopTheme.body)
+                            .lineLimit(1)
+                        Text("(\(units.distance(meters: quick.run.distanceMeters)))")
+                            .monoFont(11, weight: .semibold)
+                            .foregroundStyle(SlopTheme.muted)
+                    }
+                    RunShoeQuickPicker(run: quick.run, compactLabel: true, onAddShoe: { shoeSheet = .add })
+                }
+                .padding(12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(theme.softTint.opacity(0.45), in: .rect(cornerRadius: 12))
+                .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(theme.accent.opacity(0.25)))
+            }
 
             VStack(spacing: 0) {
                 ForEach(Array(week.days.enumerated()), id: \.element.id) { index, day in
                     if index > 0 { Hairline() }
-                    DayRow(day: day, isOpen: expandedDay == day.date) {
-                        expandedDay = expandedDay == day.date ? nil : day.date
-                    }
+                    DayRow(
+                        day: day,
+                        isOpen: expandedDay == day.date,
+                        onToggle: {
+                            expandedDay = expandedDay == day.date ? nil : day.date
+                        },
+                        onAddShoe: { shoeSheet = .add }
+                    )
                 }
             }
             .slopOutlined()
@@ -131,11 +201,12 @@ struct TrainingView: View {
     }
 
     @ViewBuilder
-    private func scheduleToolbar(_ week: TrainingWeek) -> some View {
+    private func scheduleToolbar(_ week: TrainingWeek, proxy: ScrollViewProxy) -> some View {
         let planned = week.days.compactMap(\.workout)
         let completable = planned.filter { $0.workoutType != .rest }
         let done = completable.filter { $0.completed == true }.count
         let strength = strengthProgress(planned)
+        let activeShoesCount = session.shoes.count { !$0.retired }
 
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 10) {
@@ -168,8 +239,21 @@ struct TrainingView: View {
                 }
             }
 
-            if let report = week.planReport {
-                HStack(spacing: 8) {
+            FlowLayout(spacing: 8, lineSpacing: 8) {
+                Button {
+                    withAnimation { proxy.scrollTo("shoe-rotation-section", anchor: .top) }
+                } label: {
+                    Label {
+                        Text(activeShoesCount > 0 ? "Shoes (\(activeShoesCount))" : "Shoes")
+                    } icon: {
+                        Image(systemName: "shoe.2.fill")
+                            .foregroundStyle(theme.accent)
+                    }
+                    .labelStyle(TightLabelStyle())
+                }
+                .buttonStyle(OutlineButtonStyle())
+
+                if let report = week.planReport {
                     Button {
                         UIPasteboard.general.string = planMarkdown(week)
                         copied = true

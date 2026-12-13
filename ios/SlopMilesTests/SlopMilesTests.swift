@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import UIKit
 @testable import SlopMiles
 
 @Suite("API contract")
@@ -245,5 +246,77 @@ struct WebParityTests {
         let closed = RoadmapCycle.build(roadmaps: [roadmap], assessments: [review], dataSource: nil, today: "2027-03-10")[0]
         #expect(!closed.isCurrent)
         #expect(closed.progressPct == 100)
+    }
+}
+
+@Suite("Shoe tracking")
+struct ShoeTrackingTests {
+    @Test func decodesShoesAndEncodesDraftNulls() throws {
+        let json = """
+        {"shoes":[{"id":"s1","name":"Pegasus 41","brand":"Nike","initialDistanceMeters":50000,
+          "maxDistanceMeters":643738,"isDefault":true,"retired":false,"hasImage":true,
+          "imageUpdatedAt":"2026-12-12T10:00:00Z","notes":"Daily trainer",
+          "createdAt":"2026-12-01T00:00:00Z","updatedAt":"2026-12-12T10:00:00Z",
+          "loggedDistanceMeters":16093.44,"totalDistanceMeters":66093.44,"runsCount":2,"lastUsedDate":"2026-12-12"}]}
+        """
+        let decoded = try JSONDecoder().decode(ShoesResponse.self, from: Data(json.utf8))
+        #expect(decoded.shoes.count == 1)
+        #expect(decoded.shoes[0].name == "Pegasus 41")
+        #expect(decoded.shoes[0].hasImage)
+        #expect(decoded.shoes[0].imageCacheKey == "s1|2026-12-12T10:00:00Z")
+
+        let draft = ShoeDraft(
+            name: "Pegasus 41",
+            clearMaxDistance: true,
+            clearBrand: true,
+            imageDataUrl: "data:image/jpeg;base64,AAAA"
+        )
+        let encoded = try JSONEncoder().encode(draft)
+        let dict = try JSONSerialization.jsonObject(with: encoded) as? [String: Any]
+        #expect(dict?["maxDistanceMeters"] is NSNull)
+        #expect(dict?["brand"] is NSNull)
+        #expect(dict?["imageDataUrl"] as? String == "data:image/jpeg;base64,AAAA")
+    }
+
+    @Test func recomputesShoeMileageAndOrder() {
+        let retired = Shoe(
+            id: "s-old", name: "Old Trainer", brand: nil, initialDistanceMeters: 0, maxDistanceMeters: nil,
+            isDefault: false, retired: true, retiredAt: "2026-11-01T00:00:00Z", hasImage: false, imageUpdatedAt: nil,
+            notes: nil, createdAt: "2026-01-01T00:00:00Z", updatedAt: "2026-11-01T00:00:00Z",
+            loggedDistanceMeters: 0, totalDistanceMeters: 0, runsCount: 0, lastUsedDate: nil
+        )
+        let active = Shoe(
+            id: "s-new", name: "Speed 4", brand: "Saucony", initialDistanceMeters: 10_000, maxDistanceMeters: 500_000,
+            isDefault: true, retired: false, retiredAt: nil, hasImage: false, imageUpdatedAt: nil,
+            notes: nil, createdAt: "2026-06-01T00:00:00Z", updatedAt: "2026-06-01T00:00:00Z",
+            loggedDistanceMeters: 0, totalDistanceMeters: 10_000, runsCount: 0, lastUsedDate: nil
+        )
+        let run = StravaRun(
+            id: "r1", name: "Tempo", sportType: "Run",
+            startDate: "2026-12-10T13:00:00Z", startDateLocal: "2026-12-10T07:00:00Z",
+            distanceMeters: 8000, movingTimeSeconds: 2400, elapsedTimeSeconds: 2400,
+            totalElevationGainMeters: 30, averageSpeedMps: 3.33, source: "apple_health", shoeId: "s-new"
+        )
+
+        let computed = ShoeStatsCalculator.recompute(shoes: [retired, active], runs: [run])
+        #expect(computed.map(\.id) == ["s-new", "s-old"])
+        #expect(computed[0].loggedDistanceMeters == 8000)
+        #expect(computed[0].totalDistanceMeters == 18_000)
+        #expect(computed[0].runsCount == 1)
+        #expect(computed[0].lastUsedDate == "2026-12-10")
+    }
+
+    @Test func resizesLargeShoePhotoToCompactJPEG() throws {
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let large = UIGraphicsImageRenderer(size: CGSize(width: 2400, height: 1800), format: format).image { ctx in
+            UIColor.systemOrange.setFill()
+            ctx.fill(CGRect(x: 0, y: 0, width: 2400, height: 1800))
+        }
+        let prepared = try ShoeImageProcessor.prepareUpload(from: large)
+        #expect(prepared.dataURL.hasPrefix("data:image/jpeg;base64,"))
+        #expect(prepared.jpegData.count > 100)
+        #expect(prepared.preview.size.width == 640)
+        #expect(prepared.preview.size.height == 480)
     }
 }

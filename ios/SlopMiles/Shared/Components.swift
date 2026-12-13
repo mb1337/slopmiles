@@ -198,6 +198,7 @@ struct CheckBadge: View {
 /// `.slop-progress`: 8pt rounded track with an accent fill.
 struct SlopProgressBar: View {
     let fraction: Double
+    var fill: Color?
     @Environment(\.slop) private var theme
 
     var body: some View {
@@ -205,7 +206,7 @@ struct SlopProgressBar: View {
             ZStack(alignment: .leading) {
                 Capsule().fill(SlopTheme.track)
                 Capsule()
-                    .fill(theme.accentSolid)
+                    .fill(fill ?? theme.accentSolid)
                     .frame(width: proxy.size.width * min(max(fraction, 0), 1))
             }
         }

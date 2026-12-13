@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import UIKit
 
 /// Everything the signed-in app shows, loaded from one SlopMiles server.
 @Observable
@@ -11,6 +12,7 @@ final class AppSession {
     private(set) var reports: [WeeklyReport] = []
     private(set) var runs: [StravaRun] = []
     private(set) var races: [RaceEvent] = []
+    private(set) var shoes: [Shoe] = []
     private(set) var roadmaps: [MacrocycleRoadmap] = []
     private(set) var roadmapAssessments: [RoadmapAssessment] = []
     private(set) var lastRunSync: String?
@@ -34,6 +36,8 @@ final class AppSession {
     let coach: CoachStore
     /// Apple Health uploads from this phone.
     let health: HealthSyncController
+    /// Authenticated shoe photo cache.
+    let shoeImages = ShoeImageStore()
 
     init(client: APIClient, onAuthLost: @escaping () -> Void) {
         self.client = client
@@ -65,6 +69,7 @@ final class AppSession {
         generationWatcher?.cancel()
         generationWatcher = nil
         health.stop()
+        shoeImages.removeAll()
     }
 
     private func rebuildTrainingWeeks() {
@@ -94,14 +99,15 @@ final class AppSession {
         async let meta: Void = checkCompatibility()
         async let settings: Void = loadSettings()
         async let races: Void = loadRaces()
+        async let shoes: Void = loadShoes()
         async let generation: Void = checkGeneration()
         async let roadmaps: Void = loadRoadmaps()
         if includeRunsAndReports {
             async let reports: Void = loadReports()
             async let runs: Void = loadRunsQuietly()
-            _ = await (meta, settings, reports, races, generation, runs, roadmaps)
+            _ = await (meta, settings, reports, races, shoes, generation, runs, roadmaps)
         } else {
-            _ = await (meta, settings, races, generation, roadmaps)
+            _ = await (meta, settings, races, shoes, generation, roadmaps)
         }
         rebuildTrainingWeeks()
     }
@@ -196,6 +202,12 @@ final class AppSession {
         }
     }
 
+    func loadShoes() async {
+        if let shoes = try? await call({ try await $0.shoes() }) {
+            self.shoes = shoes
+        }
+    }
+
     func loadRuns() async throws {
         let response = try await call { try await $0.runs() }
         runs = response.runs.sorted { $0.startDate > $1.startDate }
@@ -217,6 +229,7 @@ final class AppSession {
         let live = try await call { try await $0.syncLiveRuns() }
         lastRunSync = live.fetchedAt
         try await loadRuns()
+        await loadShoes()
         await loadReports()
         if live.autoAmendmentStarted == true { watchGeneration() }
     }
@@ -224,6 +237,7 @@ final class AppSession {
     /// After an Apple Health upload: the server already matched runs to plans.
     func reloadAfterHealthSync(autoAmendmentStarted: Bool) async {
         try? await loadRuns()
+        await loadShoes()
         await loadReports()
         if autoAmendmentStarted { watchGeneration() }
     }
@@ -233,7 +247,8 @@ final class AppSession {
         try? await loadRuns()
         async let reports: Void = loadReports()
         async let roadmaps: Void = loadRoadmaps()
-        _ = await (reports, roadmaps)
+        async let shoes: Void = loadShoes()
+        _ = await (reports, roadmaps, shoes)
     }
 
     // MARK: Reports & workouts
@@ -355,5 +370,71 @@ final class AppSession {
         guard let index = runs.firstIndex(where: { $0.id == runID }) else { return }
         runs[index].notes = notes
         rebuildTrainingWeeks()
+    }
+
+    // MARK: Shoes
+
+    func shoe(id: String?) -> Shoe? {
+        guard let id else { return nil }
+        return shoes.first { $0.id == id }
+    }
+
+    func setRunShoe(runID: String, shoeID: String?) async throws {
+        let previousRuns = runs
+        let previousShoes = shoes
+
+        // Optimistic update so single-tap selection and shoe mileage respond immediately.
+        if let index = runs.firstIndex(where: { $0.id == runID }) {
+            runs[index].shoeId = shoeID
+            shoes = ShoeStatsCalculator.recompute(shoes: shoes, runs: runs)
+            rebuildTrainingWeeks()
+        }
+
+        do {
+            let response = try await call { try await $0.setRunShoe(runID: runID, shoeID: shoeID) }
+            shoes = response.shoes
+            if let serverRuns = response.runs {
+                runs = serverRuns.sorted { $0.startDate > $1.startDate }
+                rebuildTrainingWeeks()
+            }
+        } catch {
+            runs = previousRuns
+            shoes = previousShoes
+            rebuildTrainingWeeks()
+            throw error
+        }
+    }
+
+    func saveShoe(_ draft: ShoeDraft, id: String?) async throws {
+        shoes = try await call { client in
+            if let id { try await client.updateShoe(id: id, draft) } else { try await client.createShoe(draft) }
+        }
+    }
+
+    func uploadShoeImage(shoeID: String, jpegData: Data, preview: UIImage? = nil) async throws {
+        let response = try await call { try await $0.uploadShoeImage(id: shoeID, imageData: jpegData, contentType: "image/jpeg") }
+        if let preview, let updated = response.shoe ?? response.shoes.first(where: { $0.id == shoeID }) {
+            shoeImages.prime(preview, for: updated.imageCacheKey)
+        }
+        shoes = response.shoes
+    }
+
+    func deleteShoeImage(shoeID: String) async throws {
+        let response = try await call { try await $0.deleteShoeImage(id: shoeID) }
+        shoes = response.shoes
+    }
+
+    func toggleRetireShoe(_ shoe: Shoe) async throws {
+        let draft = ShoeDraft(name: shoe.name, retired: !shoe.retired)
+        shoes = try await call { try await $0.updateShoe(id: shoe.id, draft) }
+    }
+
+    func deleteShoe(_ shoe: Shoe) async throws {
+        let response = try await call { try await $0.deleteShoe(id: shoe.id) }
+        shoes = response.shoes
+        if let serverRuns = response.runs {
+            runs = serverRuns.sorted { $0.startDate > $1.startDate }
+            rebuildTrainingWeeks()
+        }
     }
 }

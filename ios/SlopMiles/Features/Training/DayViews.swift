@@ -7,6 +7,7 @@ struct DayRow: View {
     let day: TrainingDay
     let isOpen: Bool
     let onToggle: () -> Void
+    var onAddShoe: (() -> Void)?
 
     @Environment(\.slop) private var theme
     @Environment(\.units) private var units
@@ -25,7 +26,7 @@ struct DayRow: View {
             if isOpen {
                 VStack(alignment: .leading, spacing: 0) {
                     Hairline()
-                    DayDetailContent(day: day)
+                    DayDetailContent(day: day, onAddShoe: onAddShoe)
                         .padding(14)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .background(theme.ground)
@@ -114,7 +115,8 @@ struct DayRow: View {
     private var badges: some View {
         let workout = day.workout
         let hasNote = day.runs.contains { !($0.notes ?? []).isEmpty }
-        if workout != nil || day.isMissed || day.isToday || !day.races.isEmpty || hasNote {
+        let dayShoe = day.runs.compactMap { session.shoe(id: $0.shoeId) }.first
+        if workout != nil || day.isMissed || day.isToday || !day.races.isEmpty || hasNote || dayShoe != nil {
             HStack(spacing: 6) {
                 if let workout { TypePill(type: workout.workoutType) }
                 if day.isMissed { Pill(text: String(localized: "Missed"), hue: .rose, strong: true) }
@@ -132,6 +134,19 @@ struct DayRow: View {
                 }
                 if hasNote {
                     Pill(text: String(localized: "Note"), hue: .sky, systemImage: "note.text", strong: true)
+                }
+                if let dayShoe {
+                    HStack(spacing: 4) {
+                        ShoeThumbnailView(shoe: dayShoe, size: .xs)
+                        Text(dayShoe.name)
+                            .bodyFont(10, weight: .bold)
+                            .foregroundStyle(SlopTheme.body)
+                            .lineLimit(1)
+                    }
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 2)
+                    .background(theme.panel, in: .rect(cornerRadius: 6))
+                    .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(SlopTheme.border))
                 }
             }
         }
@@ -205,6 +220,7 @@ private struct DayRowButtonStyle: ButtonStyle {
 /// and every run logged that day.
 struct DayDetailContent: View {
     let day: TrainingDay
+    var onAddShoe: (() -> Void)?
 
     @Environment(AppSession.self) private var session
     @Environment(\.units) private var units
@@ -467,7 +483,7 @@ struct DayDetailContent: View {
             }
             ForEach(Array(day.runs.enumerated()), id: \.element.id) { index, run in
                 if index > 0 { Hairline() }
-                LoggedRunCard(run: run, isMatched: day.workout?.matchedRun?.runId == run.id)
+                LoggedRunCard(run: run, isMatched: day.workout?.matchedRun?.runId == run.id, onAddShoe: onAddShoe)
             }
         }
     }
@@ -557,6 +573,7 @@ private struct ScheduledTimeRow: View {
 struct LoggedRunCard: View {
     let run: StravaRun
     let isMatched: Bool
+    var onAddShoe: (() -> Void)?
 
     @Environment(AppSession.self) private var session
     @Environment(\.units) private var units
@@ -585,6 +602,9 @@ struct LoggedRunCard: View {
 
             telemetry
                 .padding(.top, 10)
+
+            RunShoeQuickPicker(run: run, onAddShoe: onAddShoe)
+                .padding(.top, 12)
 
             if let health = run.health {
                 HealthRunDetails(health: health)

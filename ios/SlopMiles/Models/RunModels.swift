@@ -53,6 +53,8 @@ nonisolated struct StravaRun: Codable, Sendable, Hashable, Identifiable {
     var source: String
     var correction: RunCorrectionInfo?
     var notes: [RunNote]?
+    /// Assigned running shoe ID, when tagged.
+    var shoeId: String?
     /// Extra metrics on Apple Health runs.
     var health: HealthRunSummary?
 

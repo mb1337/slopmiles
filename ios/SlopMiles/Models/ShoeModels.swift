@@ -1,0 +1,133 @@
+import Foundation
+
+/// A running shoe with computed mileage stats (`ShoeWithStats` in shared/types.ts).
+nonisolated struct Shoe: Codable, Sendable, Hashable, Identifiable {
+    var id: String
+    var name: String
+    var brand: String?
+    var initialDistanceMeters: Double
+    var maxDistanceMeters: Double?
+    var isDefault: Bool
+    var retired: Bool
+    var retiredAt: String?
+    var hasImage: Bool
+    var imageUpdatedAt: String?
+    var notes: String?
+    var createdAt: String
+    var updatedAt: String
+    var loggedDistanceMeters: Double
+    var totalDistanceMeters: Double
+    var runsCount: Int
+    var lastUsedDate: String?
+
+    var imageCacheKey: String {
+        "\(id)|\(imageUpdatedAt ?? "")"
+    }
+}
+
+/// Request payload for `POST /api/shoes` and `PUT /api/shoes/:id`.
+nonisolated struct ShoeDraft: Encodable, Sendable {
+    var name: String
+    var brand: String?
+    var initialDistanceMeters: Double?
+    var maxDistanceMeters: Double?
+    /// When `true`, explicitly encodes `"maxDistanceMeters": null` to clear an existing limit.
+    var clearMaxDistance: Bool = false
+    /// When `true`, explicitly encodes `"brand": null` to clear an existing brand.
+    var clearBrand: Bool = false
+    /// When `true`, explicitly encodes `"notes": null` to clear existing notes.
+    var clearNotes: Bool = false
+    var isDefault: Bool?
+    var retired: Bool?
+    var notes: String?
+    var imageDataUrl: String?
+    var removeImage: Bool?
+
+    private enum CodingKeys: String, CodingKey {
+        case name, brand, initialDistanceMeters, maxDistanceMeters, isDefault, retired, notes, imageDataUrl, removeImage
+    }
+
+    func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(name, forKey: .name)
+        if clearBrand {
+            try container.encodeNil(forKey: .brand)
+        } else {
+            try container.encodeIfPresent(brand, forKey: .brand)
+        }
+        try container.encodeIfPresent(initialDistanceMeters, forKey: .initialDistanceMeters)
+        if clearMaxDistance {
+            try container.encodeNil(forKey: .maxDistanceMeters)
+        } else {
+            try container.encodeIfPresent(maxDistanceMeters, forKey: .maxDistanceMeters)
+        }
+        try container.encodeIfPresent(isDefault, forKey: .isDefault)
+        try container.encodeIfPresent(retired, forKey: .retired)
+        if clearNotes {
+            try container.encodeNil(forKey: .notes)
+        } else {
+            try container.encodeIfPresent(notes, forKey: .notes)
+        }
+        try container.encodeIfPresent(imageDataUrl, forKey: .imageDataUrl)
+        try container.encodeIfPresent(removeImage, forKey: .removeImage)
+    }
+}
+
+/// `GET /api/shoes`
+nonisolated struct ShoesResponse: Codable, Sendable {
+    var shoes: [Shoe]
+}
+
+/// `POST /api/shoes`, `PUT /api/shoes/:id`, `PUT /api/shoes/:id/image`, `DELETE /api/shoes/:id/image`
+nonisolated struct ShoeMutationResponse: Codable, Sendable {
+    var shoe: Shoe?
+    var shoes: [Shoe]
+}
+
+/// `PUT /api/runs/:runId/shoe`, `DELETE /api/runs/:runId/shoe`, `DELETE /api/shoes/:id`
+nonisolated struct RunShoeResponse: Codable, Sendable {
+    var ok: Bool
+    var shoes: [Shoe]
+    var runs: [StravaRun]?
+}
+
+/// Pure mileage & sorting helper matching `shared/runShoes.ts` for instant optimistic updates.
+nonisolated enum ShoeStatsCalculator {
+    static func recompute(shoes: [Shoe], runs: [StravaRun]) -> [Shoe] {
+        var loggedByShoe: [String: Double] = [:]
+        var countByShoe: [String: Int] = [:]
+        var lastUsedByShoe: [String: String] = [:]
+
+        for run in runs {
+            guard let shoeID = run.shoeId, !shoeID.isEmpty else { continue }
+            let meters = run.distanceMeters.isFinite && run.distanceMeters > 0 ? run.distanceMeters : 0
+            loggedByShoe[shoeID, default: 0] += meters
+            countByShoe[shoeID, default: 0] += 1
+            let day = run.localDay
+            if !day.isEmpty, lastUsedByShoe[shoeID].map({ day > $0 }) ?? true {
+                lastUsedByShoe[shoeID] = day
+            }
+        }
+
+        let updated = shoes.map { shoe -> Shoe in
+            var copy = shoe
+            let logged = ((loggedByShoe[shoe.id] ?? 0) * 100).rounded() / 100
+            let initial = shoe.initialDistanceMeters.isFinite && shoe.initialDistanceMeters > 0 ? shoe.initialDistanceMeters : 0
+            copy.loggedDistanceMeters = logged
+            copy.totalDistanceMeters = ((initial + logged) * 100).rounded() / 100
+            copy.runsCount = countByShoe[shoe.id] ?? 0
+            copy.lastUsedDate = lastUsedByShoe[shoe.id]
+            return copy
+        }
+
+        return sortForDisplay(updated)
+    }
+
+    static func sortForDisplay(_ shoes: [Shoe]) -> [Shoe] {
+        shoes.sorted { lhs, rhs in
+            if lhs.retired != rhs.retired { return !lhs.retired }
+            if lhs.isDefault != rhs.isDefault { return lhs.isDefault }
+            return lhs.createdAt < rhs.createdAt
+        }
+    }
+}
