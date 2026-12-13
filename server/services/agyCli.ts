@@ -89,6 +89,8 @@ interface AgyPrintJsonEnvelope {
   structured_output?: unknown;
   duration_seconds?: number;
   error?: string;
+  /** Tools headless mode refused because it cannot prompt; agy cancels the turn when this happens. */
+  denied_actions?: Array<{ action?: string; display_name?: string }>;
   usage?: {
     input_tokens?: number;
     output_tokens?: number;
@@ -147,6 +149,24 @@ export async function runAgyWorkspacePrompt(options: {
   if (envelope.status && envelope.status !== 'SUCCESS') {
     throw new Error(
       `Antigravity CLI returned status ${envelope.status}: ${envelope.error || envelope.response || 'Unknown error'}`
+    );
+  }
+
+  // A denied tool ends the turn early but agy still reports SUCCESS, so the coach's
+  // output files are missing. Usually auto mode fell back to default because its
+  // sandbox could not start (Docker blocks user namespaces), which agy warns about on stderr.
+  const denied = (envelope.denied_actions ?? [])
+    .map((d) => d.display_name || d.action)
+    .filter((name): name is string => Boolean(name));
+  if (denied.length > 0) {
+    const sandboxWarning = stripAnsi(stderr)
+      .split(/\r?\n/)
+      .find((line) => line.includes('--mode auto is not available'))
+      ?.trim();
+    throw new Error(
+      `Antigravity CLI stopped because it denied ${denied.join(', ')}: a background run cannot ask for approval.` +
+        (sandboxWarning ? ` ${sandboxWarning}` : '') +
+        ` If its sandbox cannot start (as in Docker), set AGY_SANDBOX=false and AGY_DANGEROUSLY_SKIP_PERMISSIONS=true.`
     );
   }
 

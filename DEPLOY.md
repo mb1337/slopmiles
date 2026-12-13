@@ -116,7 +116,7 @@ Verify Codex CLI authentication:
 docker compose exec slopmiles codex login status
 ```
 
-*(If your container runtime blocks Linux sandboxing/user namespaces for `codex exec`, set `CODEX_SANDBOX=false` in `.env` and restart.)*
+*(See **Agent sandbox in Docker** below: Codex needs `CODEX_SANDBOX=false` in a Docker deploy.)*
 
 ### Option C: Pi Agent (`pi` · any provider it supports)
 Provider sign-ins and pi settings are stored in `./pi-home` (mounted to `/home/node/.pi/agent`), so they persist across restarts and image rebuilds. Save an API key for a pay-per-use provider such as OpenRouter:
@@ -140,6 +140,18 @@ docker compose exec slopmiles pi --list-models
 ```
 
 *(pi has no built-in sandbox, so its coaching turns can run any command inside the container. SlopMiles turns off pi's context files, skills, prompt templates, and MCP servers for these turns and limits it to file and shell tools.)*
+
+### Agent sandbox in Docker
+
+`agy` and `codex` sandbox their coaching turns with Linux user namespaces, which Docker's default security profiles block (on Ubuntu, AppArmor also blocks the sandbox's mounts). Without its sandbox, `agy` falls back to asking for approval, which a background run can't give, so reviews and assessments stop early. In a Docker deploy, let the container be the sandbox instead by adding this to `.env` and restarting:
+
+```bash
+AGY_SANDBOX=false
+AGY_DANGEROUSLY_SKIP_PERMISSIONS=true
+CODEX_SANDBOX=false
+```
+
+The agents can then run any command inside the container, including reading `./data`, but nothing outside it.
 
 ---
 
