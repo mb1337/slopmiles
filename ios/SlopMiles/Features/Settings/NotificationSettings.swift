@@ -316,7 +316,7 @@ private struct AlertPreferencesSection: View {
                     onTap: onOpenCoach
                 )
                 linkRow(
-                    String(localized: "Workout times come from your default times per weekday."),
+                    String(localized: "Workout times: \(WorkoutTimeGroups.summary(session.settings?.defaultWorkoutTimes))"),
                     action: String(localized: "Edit"),
                     onTap: onOpenProfile
                 )

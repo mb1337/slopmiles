@@ -375,60 +375,197 @@ struct VdotSection: View {
 // MARK: - Default workout times
 
 /// When new and upcoming workouts are scheduled on each weekday (DefaultWorkoutTimesEditor.tsx).
-/// Saving also moves upcoming workouts whose time wasn't customized on the day.
+/// Days are grouped into one row per distinct time: changing a row's time moves all of its days,
+/// and tapping a dimmed day moves that day to the row's time. Saving also moves upcoming workouts
+/// whose time wasn't customized on the day.
 struct DefaultWorkoutTimesSection: View {
     let times: [String: String]
 
     @Environment(AppSession.self) private var session
-    @State private var savingDay: WeekdayKey?
+    @Environment(\.slop) private var theme
+    /// Optimistic edits shown until their save settles.
+    @State private var overrides: [WeekdayKey: String] = [:]
+    /// Rows the user added that have no days yet (local only until a day moves in).
+    @State private var newRows: [NewRow] = []
+    @State private var nextNewRowID = 0
+    /// Where each row sits on screen, so the row you just touched doesn't jump.
+    @State private var slotOrder: [String] = []
+    /// Saves run in order, so a slow earlier response can't overwrite a later edit.
+    @State private var saveQueue: Task<Void, Never>?
     @State private var error: ErrorMessage?
 
+    private struct NewRow: Equatable {
+        var id: String
+        var time: String
+    }
+
+    private struct Row: Identifiable {
+        /// Derived rows are keyed by their first weekday, which stays put while the time changes.
+        var id: String
+        /// Ordering key: `t:<time>` for derived rows, the new row's id otherwise.
+        var slot: String
+        var time: String
+        var days: [WeekdayKey]
+        var isNew: Bool
+    }
+
+    private var effectiveTimes: [WeekdayKey: String] {
+        WorkoutTimeGroups.normalized(times).merging(overrides) { $1 }
+    }
+
+    private var rows: [Row] {
+        var candidates = WorkoutTimeGroups.grouped(effectiveTimes).map {
+            Row(id: $0.days[0].rawValue, slot: "t:\($0.time)", time: $0.time, days: $0.days, isNew: false)
+        }
+        candidates += newRows.map { Row(id: $0.id, slot: $0.id, time: $0.time, days: [], isNew: true) }
+        let known = slotOrder.compactMap { slot in candidates.first { $0.slot == slot } }
+        return known + candidates.filter { row in !known.contains { $0.slot == row.slot } }
+    }
+
     var body: some View {
+        let rows = rows
         SettingsSection(
             String(localized: "Default Workout Times"),
             subtitle: String(localized: "New and upcoming workouts use these local times per weekday unless customized on an individual day.")
         ) {
-            VStack(spacing: 0) {
-                ForEach(Array(WeekdayKey.allCases.enumerated()), id: \.element) { index, day in
-                    if index > 0 { Hairline() }
-                    row(day)
-                }
+            VStack(spacing: 8) {
+                ForEach(rows) { rowView($0) }
             }
-            .slopOutlined()
+            HStack(alignment: .firstTextBaseline, spacing: 12) {
+                Text(hint(rows))
+                    .bodyFont(12)
+                    .foregroundStyle(SlopTheme.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Button(action: addRow) {
+                    Label("Add time", systemImage: "plus")
+                }
+                .buttonStyle(GhostButtonStyle(color: theme.accent))
+                .disabled(rows.count >= 7)
+            }
         }
         .errorAlert($error)
     }
 
-    private func row(_ day: WeekdayKey) -> some View {
-        HStack(spacing: 12) {
-            Text(day.fullName)
-                .bodyFont(14, weight: .semibold)
-                .foregroundStyle(SlopTheme.ink)
-            Spacer(minLength: 8)
-            if savingDay == day { ProgressView().controlSize(.small) }
-            DatePicker(
-                day.fullName,
-                selection: Binding(
-                    get: { Self.date(from: times[day.rawValue]) },
-                    set: { save(day, Self.hhmm(from: $0)) }
-                ),
-                displayedComponents: .hourAndMinute
-            )
-            .labelsHidden()
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 6)
+    private func hint(_ rows: [Row]) -> String {
+        if rows.count > 1 { return String(localized: "Tap a dimmed day to move it to that row’s time.") }
+        let time = DateFormatting.clockTime(rows.first?.time ?? "07:00")
+        return String(localized: "Every day at \(time). Add a time to give some days a different one.")
     }
 
-    private func save(_ day: WeekdayKey, _ time: String) {
-        guard times[day.rawValue] != time else { return }
-        Task {
-            savingDay = day
-            defer { savingDay = nil }
-            await $error.capture("Couldn't save the workout time") {
-                try await session.updateSettings(SettingsPatch(defaultWorkoutTimes: [day.rawValue: time]))
+    private func rowView(_ row: Row) -> some View {
+        let clock = DateFormatting.clockTime(row.time)
+        let summary = WorkoutTimeGroups.describe(row.days)
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                RowTimePicker(
+                    label: row.isNew ? String(localized: "Time for new row") : String(localized: "Time for \(summary)"),
+                    time: row.time,
+                    debounces: !row.isNew
+                ) { await setTime($0, of: row) }
+                Spacer(minLength: 0)
+                if row.isNew {
+                    Button {
+                        newRows.removeAll { $0.id == row.id }
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(SlopTheme.muted)
+                            .frame(width: 32, height: 32)
+                            .contentShape(.rect)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Remove new time")
+                }
+            }
+            HStack(spacing: 4) {
+                ForEach(WeekdayKey.allCases) { day in
+                    dayChip(day, in: row, clock: clock)
+                }
             }
         }
+        .padding(8)
+        .background(theme.panel.opacity(0.6), in: .rect(cornerRadius: 12))
+        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(SlopTheme.border))
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(row.isNew ? String(localized: "New time") : String(localized: "\(summary) at \(clock)"))
+    }
+
+    private func dayChip(_ day: WeekdayKey, in row: Row, clock: String) -> some View {
+        let inRow = row.days.contains(day)
+        let shape = RoundedRectangle(cornerRadius: 8)
+        return Button {
+            if !inRow { moveDay(day, to: row) }
+        } label: {
+            Text(day.shortName)
+                .bodyFont(11, weight: .bold)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+                .foregroundStyle(inRow ? Color.white : SlopTheme.faint)
+                .frame(maxWidth: .infinity, minHeight: 32)
+                .background(inRow ? theme.accentSolid : .clear, in: shape)
+                .overlay {
+                    if !inRow {
+                        shape.strokeBorder(SlopTheme.borderStrong, style: StrokeStyle(lineWidth: 1, dash: [3, 2]))
+                    }
+                }
+                .contentShape(shape)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(inRow
+            ? String(localized: "\(day.fullName), \(clock)")
+            : String(localized: "Move \(day.fullName) to \(clock)"))
+        .accessibilityAddTraits(inRow ? .isSelected : [])
+    }
+
+    // MARK: Editing
+
+    private func addRow() {
+        let used = Set(rows.map(\.time))
+        newRows.append(NewRow(id: "new-\(nextNewRowID)", time: WorkoutTimeGroups.unusedTime(used)))
+        nextNewRowID += 1
+    }
+
+    private func moveDay(_ day: WeekdayKey, to row: Row) {
+        holdSlotOrder()
+        if row.isNew {
+            renameSlot(row.slot, to: "t:\(row.time)")
+            newRows.removeAll { $0.id == row.id }
+        }
+        Task { await save([day: row.time]) }
+    }
+
+    private func setTime(_ time: String, of row: Row) async {
+        if row.isNew {
+            if let index = newRows.firstIndex(where: { $0.id == row.id }) { newRows[index].time = time }
+            return
+        }
+        holdSlotOrder()
+        renameSlot(row.slot, to: "t:\(time)")
+        await save(Dictionary(uniqueKeysWithValues: row.days.map { ($0, time) }))
+    }
+
+    private func holdSlotOrder() {
+        slotOrder = rows.map(\.slot)
+    }
+
+    private func renameSlot(_ from: String, to: String) {
+        slotOrder = slotOrder.map { $0 == from ? to : $0 }
+    }
+
+    private func save(_ patch: [WeekdayKey: String]) async {
+        overrides.merge(patch) { $1 }
+        let previous = saveQueue
+        let body = Dictionary(uniqueKeysWithValues: patch.map { ($0.key.rawValue, $0.value) })
+        let task = Task {
+            await previous?.value
+            await $error.capture("Couldn't save the workout time") {
+                try await session.updateSettings(SettingsPatch(defaultWorkoutTimes: body))
+            }
+        }
+        saveQueue = task
+        await task.value
+        for (day, time) in patch where overrides[day] == time { overrides[day] = nil }
     }
 
     static func date(from hhmm: String?) -> Date {
@@ -441,6 +578,51 @@ struct DefaultWorkoutTimesSection: View {
     static func hhmm(from date: Date) -> String {
         let components = Calendar.current.dateComponents([.hour, .minute], from: date)
         return String(format: "%02d:%02d", components.hour ?? 0, components.minute ?? 0)
+    }
+}
+
+/// A row's time. Spinning the wheels changes the shown time at once but saves only once they
+/// settle, so passing over another row's time doesn't merge the two rows mid-edit.
+private struct RowTimePicker: View {
+    let label: String
+    let time: String
+    var debounces = true
+    let onCommit: (String) async -> Void
+
+    @State private var draft: String?
+    @State private var pending: Task<Void, Never>?
+
+    var body: some View {
+        DatePicker(
+            label,
+            selection: Binding(
+                get: { DefaultWorkoutTimesSection.date(from: draft ?? time) },
+                set: { change(to: DefaultWorkoutTimesSection.hhmm(from: $0)) }
+            ),
+            displayedComponents: .hourAndMinute
+        )
+        .labelsHidden()
+        .onDisappear {
+            // Save an unfinished edit if the row goes away mid-wait.
+            guard let draft, pending != nil else { return }
+            pending?.cancel()
+            if draft != time { Task { [onCommit] in await onCommit(draft) } }
+        }
+    }
+
+    private func change(to next: String) {
+        draft = next
+        pending?.cancel()
+        pending = Task {
+            if debounces {
+                try? await Task.sleep(for: .milliseconds(700))
+                guard !Task.isCancelled else { return }
+            }
+            pending = nil
+            if next != time { await onCommit(next) }
+            // Drop the draft unless the user has kept editing since this save started.
+            if draft == next { draft = nil }
+        }
     }
 }
 

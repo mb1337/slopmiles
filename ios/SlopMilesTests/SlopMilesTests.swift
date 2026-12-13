@@ -447,4 +447,31 @@ struct SettingsEditingTests {
         #expect(WeekdayKey.sunday.calendarIndex == 0)
         #expect(WeekdayKey.allCases.first == .monday)
     }
+
+    @Test func groupsWorkoutTimesLikeTheWebEditor() {
+        let times = WorkoutTimeGroups.normalized(["monday": "6:30", "wednesday": "06:30", "friday": "bad"])
+        #expect(times[.monday] == "06:30")
+        #expect(times[.friday] == "07:00")
+        #expect(times[.sunday] == "08:00")
+
+        let groups = WorkoutTimeGroups.grouped(times)
+        #expect(groups.map(\.time) == ["06:30", "07:00", "08:00"])
+        #expect(groups[0].days == [.monday, .wednesday])
+        #expect(groups[1].days == [.tuesday, .thursday, .friday])
+        #expect(groups[2].days == [.saturday, .sunday])
+
+        #expect(WorkoutTimeGroups.describe([]) == "No days")
+        #expect(WorkoutTimeGroups.describe(WeekdayKey.allCases) == "Every day")
+        #expect(WorkoutTimeGroups.describe([.friday, .monday, .tuesday, .wednesday, .thursday]) == "Weekdays")
+        #expect(WorkoutTimeGroups.describe([.sunday, .saturday]) == "Weekend")
+        let mon = WeekdayKey.monday.shortName, wed = WeekdayKey.wednesday.shortName
+        let thu = WeekdayKey.thursday.shortName, fri = WeekdayKey.friday.shortName
+        #expect(WorkoutTimeGroups.describe([.monday, .tuesday, .wednesday, .thursday]) == "\(mon)–\(thu)")
+        #expect(WorkoutTimeGroups.describe([.monday, .wednesday, .friday]) == "\(mon), \(wed), \(fri)")
+
+        #expect(WorkoutTimeGroups.normalizedTime("24:00") == nil)
+        #expect(WorkoutTimeGroups.normalizedTime("7:5") == nil)
+        #expect(WorkoutTimeGroups.unusedTime(["05:00", "05:30"]) == "06:00")
+        #expect(WorkoutTimeGroups.summary(nil).components(separatedBy: " · ").count == 2)
+    }
 }

@@ -372,6 +372,81 @@ nonisolated enum WeekdayKey: String, CaseIterable, Sendable, Identifiable {
     var fullName: String { Calendar.current.weekdaySymbols[calendarIndex] }
 }
 
+/// Default workout times grouped by time, as DefaultWorkoutTimesEditor.tsx shows them.
+nonisolated enum WorkoutTimeGroups {
+    struct Group: Equatable, Sendable {
+        var time: String
+        var days: [WeekdayKey]
+    }
+
+    /// `normalizeScheduledTime`: "7:5" is rejected, "7:05" becomes "07:05".
+    static func normalizedTime(_ value: String?) -> String? {
+        guard let parts = value?.trimmingCharacters(in: .whitespaces).split(separator: ":", omittingEmptySubsequences: false),
+              parts.count == 2, (1...2).contains(parts[0].count), parts[1].count == 2,
+              let hour = Int(parts[0]), let minute = Int(parts[1]),
+              (0...23).contains(hour), (0...59).contains(minute)
+        else { return nil }
+        return String(format: "%02d:%02d", hour, minute)
+    }
+
+    /// `normalizeDefaultWorkoutTimes`: every weekday, falling back to the server's defaults.
+    static func normalized(_ times: [String: String]?) -> [WeekdayKey: String] {
+        var result: [WeekdayKey: String] = [:]
+        for day in WeekdayKey.allCases {
+            result[day] = normalizedTime(times?[day.rawValue]) ?? PlannedWorkout.defaultTimes[day.rawValue] ?? "07:00"
+        }
+        return result
+    }
+
+    /// One group per distinct time, ordered by each group's first weekday (Monday first).
+    static func grouped(_ times: [WeekdayKey: String]) -> [Group] {
+        var groups: [Group] = []
+        for day in WeekdayKey.allCases {
+            guard let time = times[day] else { continue }
+            if let index = groups.firstIndex(where: { $0.time == time }) {
+                groups[index].days.append(day)
+            } else {
+                groups.append(Group(time: time, days: [day]))
+            }
+        }
+        return groups
+    }
+
+    /// "Weekdays", "Weekend", "Every day", "Mon–Thu", "Mon, Wed, Fri"…
+    static func describe(_ days: [WeekdayKey]) -> String {
+        let all = WeekdayKey.allCases
+        let indices = Set(days.compactMap { all.firstIndex(of: $0) }).sorted()
+        switch indices {
+        case []: return String(localized: "No days")
+        case Array(0...6): return String(localized: "Every day")
+        case Array(0...4): return String(localized: "Weekdays")
+        case [5, 6]: return String(localized: "Weekend")
+        default: break
+        }
+        let isRun = zip(indices, indices.dropFirst()).allSatisfy { $1 == $0 + 1 }
+        if isRun, indices.count >= 3, let first = indices.first, let last = indices.last {
+            return "\(all[first].shortName)–\(all[last].shortName)"
+        }
+        return indices.map { all[$0].shortName }.joined(separator: ", ")
+    }
+
+    /// "Weekdays 7:00 AM · Weekend 8:00 AM"
+    static func summary(_ times: [String: String]?) -> String {
+        grouped(normalized(times))
+            .map { "\(describe($0.days)) \(DateFormatting.clockTime($0.time))" }
+            .joined(separator: " · ")
+    }
+
+    /// The first half hour from 5:00 AM that no row uses yet, for a new row.
+    static func unusedTime(_ used: Set<String>) -> String {
+        for minutes in stride(from: 5 * 60, to: 24 * 60, by: 30) {
+            let time = String(format: "%02d:%02d", minutes / 60, minutes % 60)
+            if !used.contains(time) { return time }
+        }
+        return "12:00"
+    }
+}
+
 /// The athlete's current Daniels VDOT, which anchors training paces.
 nonisolated struct VdotRecord: Codable, Sendable, Hashable {
     var value: Double
