@@ -33,6 +33,8 @@ import {
   deleteAuthSessionByToken,
   deleteCoachChatSession,
   deleteCoachMemory,
+  deleteApnsDeviceById,
+  deleteApnsDeviceByToken,
   deletePushSubscriptionByEndpoint,
   deletePushSubscriptionById,
   deleteRace,
@@ -113,6 +115,7 @@ import {
   SUPPORTED_AI_PROVIDERS,
   updateCoachChatSession,
   updateWorkoutCompletion,
+  upsertApnsDevice,
   upsertPushSubscription,
 } from './db.js';
 import { resolveDefaultChatSession } from '../shared/chatSessions.js';
@@ -195,6 +198,12 @@ import {
   describePushDeviceLabel,
   sendTestPushNotification,
 } from './services/pushNotifications.js';
+import {
+  getApnsStatus,
+  normalizeApnsBundleId,
+  normalizeApnsDeviceToken,
+  normalizeApnsEnvironment,
+} from './services/apns.js';
 import {
   getOrCreateVapidKeys,
   validatePushSubscriptionInput,
@@ -1850,6 +1859,7 @@ app.get('/api/push/status', (_req, res) => {
       vapidPublicKey: vapid.publicKey,
       config: getPushNotificationConfig(),
       subscriptions: listPushSubscriptionSummaries(),
+      apns: getApnsStatus(),
     });
   } catch (err) {
     res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
@@ -1912,6 +1922,57 @@ app.post('/api/push/subscribe', (req, res) => {
   }
 });
 
+// Native iOS push (APNs). The app registers its device token with its bearer token; see
+// MOBILE_API.md → Push notifications. Devices registered by a bearer session are removed when
+// that session is revoked.
+app.post('/api/push/apns/register', (req: AuthenticatedRequest, res) => {
+  try {
+    const body = req.body ?? {};
+    const deviceToken = normalizeApnsDeviceToken(body.deviceToken);
+    const bundleId = normalizeApnsBundleId(body.bundleId);
+    const environment = normalizeApnsEnvironment(body.environment);
+    const customLabel =
+      typeof body.label === 'string' && body.label.trim() ? body.label.trim() : null;
+    const label = customLabel || req.authSession?.label || 'SlopMiles for iOS';
+
+    const device = upsertApnsDevice({
+      deviceToken,
+      bundleId,
+      environment,
+      label,
+      authSessionId: req.authSession?.id ?? null,
+    });
+    refreshWorkoutReminderScheduler();
+    console.log(`[push] Registered iOS device "${device.label}" (${environment}).`);
+    res.status(201).json({
+      device,
+      subscriptions: listPushSubscriptionSummaries(),
+      apns: getApnsStatus(),
+    });
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+app.post('/api/push/apns/unregister', (req, res) => {
+  let removed = false;
+  try {
+    if (typeof req.body?.deviceToken === 'string' && req.body.deviceToken.trim()) {
+      removed = deleteApnsDeviceByToken(normalizeApnsDeviceToken(req.body.deviceToken));
+    } else if (typeof req.body?.id === 'string' && req.body.id.trim()) {
+      removed = deleteApnsDeviceById(req.body.id.trim());
+    } else {
+      res.status(400).json({ error: 'Provide deviceToken or id to unregister.' });
+      return;
+    }
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : String(err) });
+    return;
+  }
+  refreshWorkoutReminderScheduler();
+  res.json({ ok: true, removed, subscriptions: listPushSubscriptionSummaries() });
+});
+
 app.post('/api/push/unsubscribe', (req, res) => {
   const endpoint = typeof req.body?.endpoint === 'string' ? req.body.endpoint.trim() : '';
   const id = typeof req.body?.id === 'string' ? req.body.id.trim() : '';
@@ -1921,7 +1982,7 @@ app.post('/api/push/unsubscribe', (req, res) => {
   }
   const removed = endpoint
     ? deletePushSubscriptionByEndpoint(endpoint)
-    : deletePushSubscriptionById(id);
+    : deletePushSubscriptionById(id) || deleteApnsDeviceById(id);
   refreshWorkoutReminderScheduler();
   res.json({
     ok: true,
@@ -1932,7 +1993,7 @@ app.post('/api/push/unsubscribe', (req, res) => {
 
 app.delete('/api/push/subscriptions/:id', (req, res) => {
   const id = String(req.params.id || '').trim();
-  const deleted = deletePushSubscriptionById(id);
+  const deleted = deletePushSubscriptionById(id) || deleteApnsDeviceById(id);
   if (!deleted) {
     res.status(404).json({ error: 'Push subscription not found.' });
     return;
@@ -1950,7 +2011,9 @@ app.post('/api/push/test', async (req, res) => {
       typeof req.body?.endpoint === 'string' && req.body.endpoint.trim()
         ? req.body.endpoint.trim()
         : undefined;
-    const result = await sendTestPushNotification({ endpoint });
+    const id =
+      typeof req.body?.id === 'string' && req.body.id.trim() ? req.body.id.trim() : undefined;
+    const result = await sendTestPushNotification({ endpoint, id });
     res.json({
       ...result,
       subscriptions: listPushSubscriptionSummaries(),

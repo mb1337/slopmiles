@@ -72,6 +72,8 @@ nonisolated struct AppSettings: Codable, Sendable, Hashable {
     /// Local 24h "HH:MM" per lowercase weekday name.
     var defaultWorkoutTimes: [String: String]?
     var appleHealth: AppleHealthStatus?
+    /// Push notification preferences, shared by the web app and every device.
+    var notifications: PushNotificationConfig?
 
     // AI models (optional so older servers still decode)
     var agyModel: String?

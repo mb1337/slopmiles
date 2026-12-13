@@ -1,17 +1,18 @@
 import SwiftUI
 
 /// Settings, laid out like the web's: a tab strip, then open sections with display headings.
-/// Everything saves to the server, so the web app follows. Strava authorization and push
-/// notifications stay in the web app (MOBILE_API.md).
+/// Everything saves to the server, so the web app follows. Strava authorization stays in the
+/// web app (MOBILE_API.md).
 struct SettingsView: View {
     enum Page: String, CaseIterable, Identifiable {
-        case profile, coach, connection
+        case profile, coach, notifications, connection
         var id: Self { self }
 
         var title: String {
             switch self {
             case .profile: String(localized: "Profile & Theme")
             case .coach: String(localized: "Coach")
+            case .notifications: String(localized: "Notifications")
             case .connection: String(localized: "Connection")
             }
         }
@@ -29,6 +30,8 @@ struct SettingsView: View {
                     switch page {
                     case .profile: ProfilePage()
                     case .coach: CoachPage()
+                    case .notifications:
+                        NotificationsPage(onOpenProfile: { page = .profile }, onOpenCoach: { page = .coach })
                     case .connection: ConnectionPage()
                     }
                 }
@@ -36,9 +39,17 @@ struct SettingsView: View {
                 .padding(.top, 24)
                 .padding(.bottom, 32)
             }
-            .refreshable { await session.loadSettings() }
+            .refreshable {
+                await session.loadSettings()
+                if page == .notifications { try? await session.push.load() }
+            }
         }
         .slopScreenBackground()
+        .onChange(of: session.showNotificationSettings, initial: true) { _, show in
+            guard show else { return }
+            session.showNotificationSettings = false
+            page = .notifications
+        }
     }
 
     private var tabStrip: some View {

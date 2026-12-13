@@ -14,9 +14,11 @@ The app mirrors the mobile web app's layout and look: the same five tabs, header
 - **Settings**: edit your training profile (with strength & stability), VDOT and default workout times per weekday; theme color and light/dark mode; the weekly auto-review schedule with **Run Now**; the AI provider and its review model and effort; coach memories (add, edit, forget); Apple Health; Strava status with a connection test, 90-day history import and disconnect; signed-in devices (revoke one or all others); **Delete All Data**; and sign-out (which revokes the token on the server). Everything saves to the server, so the web app follows.
 - **Apple Health**: turn on **Use Apple Health** in Settings → Connection to replace Strava with your Apple Watch data. The app uploads two years of workouts (with heart rate, distance, pace, power, running form and altitude series, laps, effort and weather) and a year of daily metrics (sleep stages, HRV, resting and walking HR, respiratory rate, wrist temperature, VO2max, steps, energy, weight), then only what changed. New workouts and sleep wake the app in the background; opening the app or tapping the sync pill also syncs. Runs show their heart-rate zones, form metrics and laps. See [MOBILE_API.md](../MOBILE_API.md#5-apple-health) for the upload format.
 
+- **Notifications**: Settings → Notifications turns on native iOS notifications for workout reminders, weekly reviews and assessments, sets the alert preferences and lead time (shared with the web app), sends a test, and lists and removes every device that receives notifications, browsers included. Tapping a notification opens the matching day on Training, the latest review, or the roadmap. The server needs an APNs key for this (see [DEPLOY.md](../DEPLOY.md#native-ios-app-push-notifications-apns)).
+
 - **Widget**: the **Training Week** widget shows this week's logged minutes against the plan's target and your next workout (home screen small and medium, lock screen circular, rectangular and inline). The app writes a snapshot of the current and next week to a shared App Group whenever plans, runs or settings change, including after background Apple Health syncs. The widget never calls the server itself; it moves on to the next day's workout at midnight on its own, and catches up on newly synced Strava runs the next time the app opens.
 
-Strava authorization (its OAuth callback needs the browser session), the Strava webhook and credentials, AI CLI binary paths, and push notifications stay in the web app.
+Strava authorization (its OAuth callback needs the browser session), the Strava webhook and credentials, and AI CLI binary paths stay in the web app.
 
 ### Fonts
 
@@ -30,7 +32,7 @@ The web app uses Fredoka, Plus Jakarta Sans, and JetBrains Mono. The app uses th
 
 ## Build and run
 
-Open `ios/SlopMiles.xcodeproj` in Xcode, pick a simulator or your device, and run. To install on a device, select your team under **Signing & Capabilities** and change the bundle identifier (`app.slopmiles.ios`) if needed. The app uses the HealthKit capability with background delivery (`SlopMiles/SlopMiles.entitlements`), so your team's provisioning profile needs HealthKit. The app and its widget extension (`app.slopmiles.ios.widget`) share the App Group `group.app.slopmiles.ios`. If you change the bundle identifier, also change the widget's (it must start with the app's) and the `SLOPMILES_APP_GROUP` build setting on the project, which feeds both targets' entitlements and Info.plist.
+Open `ios/SlopMiles.xcodeproj` in Xcode, pick a simulator or your device, and run. To install on a device, select your team under **Signing & Capabilities** and change the bundle identifier (`app.slopmiles.ios`) if needed. The app uses the HealthKit capability with background delivery (`SlopMiles/SlopMiles.entitlements`), so your team's provisioning profile needs HealthKit. It also uses Push Notifications (`aps-environment`), which needs a paid developer account. With automatic signing, Xcode adds both capabilities to your App ID. `aps-environment` is `development` in the entitlements file, and Xcode switches it to `production` when you archive for TestFlight or the App Store. The app and its widget extension (`app.slopmiles.ios.widget`) share the App Group `group.app.slopmiles.ios`. If you change the bundle identifier, also change the widget's (it must start with the app's) and the `SLOPMILES_APP_GROUP` build setting on the project, which feeds both targets' entitlements and Info.plist.
 
 From the command line:
 
@@ -72,7 +74,8 @@ If the token is revoked (in the web app's **Settings → General** or with `npm 
 
 | Folder | Contents |
 | --- | --- |
-| `SlopMiles/App` | App entry, `AppModel` (discovery, pairing, sign-out), `AppSession` (signed-in data), `CoachStore` (chat), `WidgetSync` (publishes the widget snapshot) |
+| `SlopMiles/App` | App entry and `AppDelegate` (APNs token, notification taps), `AppModel` (discovery, pairing, sign-out), `AppSession` (signed-in data), `CoachStore` (chat), `PushStore` (this server's notifications), `WidgetSync` (publishes the widget snapshot) |
+| `SlopMiles/Notifications` | `PushRegistrar` (permission, device token, tapped-notification routes) and APNs environment detection |
 | `SlopMiles/Networking` | `APIClient` (one method per endpoint), `APIError`, Keychain storage |
 | `SlopMiles/Models` | `Codable` mirrors of the types in `shared/types.ts` that the app uses |
 | `SlopMiles/Features` | SwiftUI screens per tab |

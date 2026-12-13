@@ -151,6 +151,24 @@ Then open your `https://<machine>.<tailnet>.ts.net` URL in Safari, tap **Share �
 ### iOS & PWA Push Notifications
 Once opened from your iPhone/iPad Home Screen over Tailscale HTTPS (iOS 16.4+), go to **Settings → Notifications** and tap **Enable Push on This Device** to receive push alerts for daily workouts, weekly reviews, and assessments. VAPID keys are generated automatically and persisted in `./data/slopmiles.db` (you can optionally set `VAPID_SUBJECT=mailto:you@example.com` in `.env`).
 
+### Native iOS App Push Notifications (APNs)
+The native iOS app (`ios/`) gets real iOS notifications through the Apple Push Notification service. They work over plain `http://` on your LAN, since the server only needs outbound HTTPS to `api.push.apple.com`. You need a paid Apple Developer account, the same one that signs the app:
+
+1. In [Certificates, Identifiers & Profiles → Keys](https://developer.apple.com/account/resources/authkeys/list), create a key with **Apple Push Notifications service (APNs)** enabled, and download `AuthKey_<KEY_ID>.p8`. Apple only lets you download it once. One key works for every app on your team, in both the sandbox and production.
+2. Copy it into the server's data folder: `./data/AuthKey_<KEY_ID>.p8`.
+3. Add your Key ID and Team ID (shown in the top right of the developer portal) to `.env`:
+
+   ```bash
+   APNS_KEY_ID=ABC123DEFG
+   APNS_TEAM_ID=TEAM123456
+   ```
+
+   Instead of a file in `./data`, you can set `APNS_KEY_PATH` to another path, or `APNS_KEY` to the key's contents (with `\n` for newlines).
+4. Restart: `docker compose up -d`.
+5. In the iOS app, open **Settings → Notifications**, tap **Turn On Notifications**, then **Send Test Notification**.
+
+The app reports whether it is an Xcode build (APNs sandbox) or a TestFlight/App Store build (production), and the server corrects the environment itself if that guess is wrong. Signing out of the app, or revoking its session in **Settings → General**, stops its notifications. Unlike Web Push, APNs payloads are not end-to-end encrypted: Apple's servers can read the notification text (workout titles and distances, review summaries).
+
 ---
 
 ## 7. Access on Your Local Network & Restrict Firewall

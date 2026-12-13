@@ -3,6 +3,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import type {
+  ApnsEnvironment,
   AiProviderMode,
   AppleHealthStatus,
   AppSettings,
@@ -332,6 +333,19 @@ db.exec(`
     auth TEXT NOT NULL,
     label TEXT NOT NULL,
     user_agent TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    last_sent_at TEXT,
+    last_error TEXT
+  );
+
+  CREATE TABLE IF NOT EXISTS apns_devices (
+    id TEXT PRIMARY KEY,
+    device_token TEXT UNIQUE NOT NULL,
+    bundle_id TEXT NOT NULL,
+    environment TEXT NOT NULL,
+    label TEXT NOT NULL,
+    auth_session_id TEXT,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
     last_sent_at TEXT,
@@ -3198,6 +3212,7 @@ function toPushSubscriptionSummary(sub: StoredPushSubscription): PushSubscriptio
     updatedAt: sub.updatedAt,
     ...(sub.lastSentAt ? { lastSentAt: sub.lastSentAt } : {}),
     ...(sub.lastError ? { lastError: sub.lastError } : {}),
+    kind: 'web',
   };
 }
 
@@ -3251,8 +3266,17 @@ export function listPushSubscriptions(): StoredPushSubscription[] {
   return rows.map(rowToStoredPushSubscription);
 }
 
+/** Web Push subscriptions and native (APNs) devices, most recently updated first. */
 export function listPushSubscriptionSummaries(): PushSubscriptionSummary[] {
-  return listPushSubscriptions().map(toPushSubscriptionSummary);
+  return [
+    ...listPushSubscriptions().map(toPushSubscriptionSummary),
+    ...listApnsDevices().map(toApnsDeviceSummary),
+  ].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || b.createdAt.localeCompare(a.createdAt));
+}
+
+/** True when at least one browser or native device can receive push notifications. */
+export function hasPushTargets(): boolean {
+  return listPushSubscriptions().length > 0 || listApnsDevices().length > 0;
 }
 
 export function deletePushSubscriptionById(id: string): boolean {
@@ -3276,6 +3300,156 @@ export function recordPushDeliveryResult(
     ).run(nowIso, id);
   } else {
     db.prepare('UPDATE push_subscriptions SET last_error = ? WHERE id = ?').run(
+      (result.error || 'Delivery failed').slice(0, 300),
+      id
+    );
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Native push (APNs) devices registered by the iOS app
+// ---------------------------------------------------------------------------
+
+export interface StoredApnsDevice {
+  id: string;
+  deviceToken: string;
+  bundleId: string;
+  environment: ApnsEnvironment;
+  label: string;
+  /** The bearer session that registered the device; revoking it unregisters the device. */
+  authSessionId: string | null;
+  createdAt: string;
+  updatedAt: string;
+  lastSentAt?: string;
+  lastError?: string;
+}
+
+interface ApnsDeviceRow {
+  id: string;
+  device_token: string;
+  bundle_id: string;
+  environment: string;
+  label: string;
+  auth_session_id: string | null;
+  created_at: string;
+  updated_at: string;
+  last_sent_at: string | null;
+  last_error: string | null;
+}
+
+function rowToStoredApnsDevice(row: ApnsDeviceRow): StoredApnsDevice {
+  return {
+    id: row.id,
+    deviceToken: row.device_token,
+    bundleId: row.bundle_id,
+    environment: row.environment === 'development' ? 'development' : 'production',
+    label: row.label,
+    authSessionId: row.auth_session_id,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+    ...(row.last_sent_at ? { lastSentAt: row.last_sent_at } : {}),
+    ...(row.last_error ? { lastError: row.last_error } : {}),
+  };
+}
+
+/** The pseudo-endpoint a native device is listed under, so the raw device token never leaves the server. */
+export function apnsDeviceEndpoint(id: string): string {
+  return `apns:${id}`;
+}
+
+function toApnsDeviceSummary(device: StoredApnsDevice): PushSubscriptionSummary {
+  return {
+    id: device.id,
+    endpoint: apnsDeviceEndpoint(device.id),
+    endpointHost: device.environment === 'development' ? 'APNs (sandbox)' : 'APNs',
+    label: device.label,
+    createdAt: device.createdAt,
+    updatedAt: device.updatedAt,
+    ...(device.lastSentAt ? { lastSentAt: device.lastSentAt } : {}),
+    ...(device.lastError ? { lastError: device.lastError } : {}),
+    kind: 'apns',
+  };
+}
+
+/** Removes devices whose registering bearer session was revoked (signed out or revoked elsewhere). */
+function pruneOrphanedApnsDevices(): void {
+  db.prepare(
+    `DELETE FROM apns_devices
+     WHERE auth_session_id IS NOT NULL
+       AND auth_session_id NOT IN (SELECT id FROM auth_sessions)`
+  ).run();
+}
+
+export function upsertApnsDevice(input: {
+  deviceToken: string;
+  bundleId: string;
+  environment: ApnsEnvironment;
+  label: string;
+  authSessionId?: string | null;
+}): PushSubscriptionSummary {
+  const nowIso = new Date().toISOString();
+  const existing = db
+    .prepare('SELECT id FROM apns_devices WHERE device_token = ?')
+    .get(input.deviceToken) as { id: string } | undefined;
+  const id = existing?.id ?? crypto.randomUUID();
+  const cleanLabel = (input.label || 'iOS app').replace(/\s+/g, ' ').trim().slice(0, 80);
+
+  db.prepare(
+    `INSERT INTO apns_devices (
+      id, device_token, bundle_id, environment, label, auth_session_id,
+      created_at, updated_at, last_sent_at, last_error
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL)
+    ON CONFLICT(device_token) DO UPDATE SET
+      bundle_id = excluded.bundle_id,
+      environment = excluded.environment,
+      label = excluded.label,
+      auth_session_id = excluded.auth_session_id,
+      updated_at = excluded.updated_at,
+      last_error = NULL`
+  ).run(
+    id,
+    input.deviceToken,
+    input.bundleId,
+    input.environment,
+    cleanLabel,
+    input.authSessionId ?? null,
+    nowIso,
+    nowIso
+  );
+
+  const row = db.prepare('SELECT * FROM apns_devices WHERE id = ?').get(id) as unknown as ApnsDeviceRow;
+  return toApnsDeviceSummary(rowToStoredApnsDevice(row));
+}
+
+export function listApnsDevices(): StoredApnsDevice[] {
+  pruneOrphanedApnsDevices();
+  const rows = db
+    .prepare('SELECT * FROM apns_devices ORDER BY updated_at DESC, created_at DESC')
+    .all() as unknown as ApnsDeviceRow[];
+  return rows.map(rowToStoredApnsDevice);
+}
+
+export function deleteApnsDeviceById(id: string): boolean {
+  return db.prepare('DELETE FROM apns_devices WHERE id = ?').run(id).changes > 0;
+}
+
+export function deleteApnsDeviceByToken(deviceToken: string): boolean {
+  return db.prepare('DELETE FROM apns_devices WHERE device_token = ?').run(deviceToken).changes > 0;
+}
+
+/** Records the APNs environment a device token turned out to belong to. */
+export function updateApnsDeviceEnvironment(id: string, environment: ApnsEnvironment): void {
+  db.prepare('UPDATE apns_devices SET environment = ? WHERE id = ?').run(environment, id);
+}
+
+export function recordApnsDeliveryResult(id: string, result: { ok: boolean; error?: string }): void {
+  if (result.ok) {
+    db.prepare('UPDATE apns_devices SET last_sent_at = ?, last_error = NULL WHERE id = ?').run(
+      new Date().toISOString(),
+      id
+    );
+  } else {
+    db.prepare('UPDATE apns_devices SET last_error = ? WHERE id = ?').run(
       (result.error || 'Delivery failed').slice(0, 300),
       id
     );

@@ -558,8 +558,12 @@ export interface PushNotificationConfig {
   assessmentsEnabled: boolean;
 }
 
+/** `web`: a browser/PWA Web Push subscription. `apns`: a native app's APNs device token. */
+export type PushSubscriptionKind = 'web' | 'apns';
+
 export interface PushSubscriptionSummary {
   id: string;
+  /** Web Push endpoint URL, or `apns:<id>` for a native device (never the raw device token). */
   endpoint: string;
   endpointHost: string;
   label: string;
@@ -567,12 +571,41 @@ export interface PushSubscriptionSummary {
   updatedAt: string;
   lastSentAt?: string;
   lastError?: string;
+  /** Absent on servers that predate native push; treat as `web`. */
+  kind?: PushSubscriptionKind;
+}
+
+export type ApnsEnvironment = 'development' | 'production';
+
+/** Whether the server can send native (APNs) push notifications. */
+export interface ApnsStatus {
+  configured: boolean;
+  /** Why APNs is not available (missing env vars, unreadable key), when `configured` is false. */
+  error?: string;
 }
 
 export interface PushStatusResponse {
   vapidPublicKey: string;
   config: PushNotificationConfig;
   subscriptions: PushSubscriptionSummary[];
+  apns?: ApnsStatus;
+}
+
+/** `POST /api/push/apns/register` */
+export interface ApnsRegisterRequest {
+  /** Hex device token from `didRegisterForRemoteNotificationsWithDeviceToken`. */
+  deviceToken: string;
+  /** The app's bundle identifier, used as the APNs topic. */
+  bundleId: string;
+  /** `development` for Xcode/debug builds (APNs sandbox), `production` for TestFlight/App Store. */
+  environment: ApnsEnvironment;
+  label?: string;
+}
+
+export interface ApnsRegisterResponse {
+  device: PushSubscriptionSummary;
+  subscriptions: PushSubscriptionSummary[];
+  apns: ApnsStatus;
 }
 
 export interface PushTestResult {

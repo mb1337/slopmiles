@@ -89,6 +89,7 @@ final class AppModel {
     func signOut() async {
         if case .signedIn(let session) = phase {
             session.stop()
+            await session.push.unregisterForSignOut()
             if session.client.token != nil { try? await session.client.logout() }
         }
         forgetCredentials()
@@ -102,7 +103,11 @@ final class AppModel {
     }
 
     private func handleAuthLost() {
-        if case .signedIn(let session) = phase { session.stop() }
+        if case .signedIn(let session) = phase {
+            session.stop()
+            // The server dropped this phone's push registration with the revoked token.
+            session.push.forgetRegistration()
+        }
         forgetCredentials()
         signedOutReason = APIError.authRequired.errorDescription
     }

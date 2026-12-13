@@ -14,7 +14,7 @@ import {
   getLiveRunsCache,
   getPushNotificationConfig,
   getScheduleConfig,
-  listPushSubscriptions,
+  hasPushTargets,
   listRunCorrections,
   listSchedulerLogs,
   listWeeklyReports,
@@ -211,7 +211,7 @@ export function refreshWorkoutReminderScheduler(): void {
     console.log('[push] Workout reminder notifications are disabled.');
     return;
   }
-  if (listPushSubscriptions().length === 0) {
+  if (!hasPushTargets()) {
     return;
   }
 

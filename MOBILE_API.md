@@ -125,6 +125,7 @@ Endpoints a companion app is most likely to use:
 | Macrocycle roadmaps | `GET /api/roadmaps` (`{ roadmaps, assessments }`) |
 | Weekly review / Initial Assessment | `POST /api/reviews/generate` (body `{}`) runs the weekly review now; with no plan in the current history the coach runs the Initial Assessment, builds the first roadmap and the first weekly plan. The response arrives when the coach is done (often minutes): use a long timeout, and follow progress with `GET /api/scheduler/status` (`activeJob.kind` is `"initial_assessment"`; `lastCompletedJob` has `status` and `message` once it ends). The job keeps running if the client disconnects. |
 | Calendar export | `GET /api/reports/:id/export.ics` |
+| Push notifications | `GET /api/push/status`, `PUT /api/push/config`, `POST /api/push/apns/register`, `POST /api/push/apns/unregister`, `POST /api/push/test`, `DELETE /api/push/subscriptions/:id` (see [Push notifications](#6-push-notifications)) |
 
 ## 5. Apple Health
 
@@ -174,9 +175,58 @@ Uploads workouts and daily metrics (`AppleHealthSyncRequest` in `shared/types.ts
 - `PUT /api/settings { "dataSource": "apple_health" }` works only after something was uploaded.
 - Synthetic `demo` data is disabled in production (`NODE_ENV=production`; `settings.demoDataAvailable` is `false`). Selecting or querying `demo` in production returns `400`.
 
+## 6. Push notifications
+
+The server sends the same notifications to browsers (Web Push) and native apps (APNs): workout reminders before each workout's scheduled time, weekly reviews and plan updates, and assessments. Android/FCM is not supported yet.
+
+### `GET /api/push/status`
+
+```json
+{
+  "vapidPublicKey": "B…",
+  "config": { "workoutsEnabled": true, "workoutLeadMinutes": 30, "weeklyReviewsEnabled": true, "assessmentsEnabled": true },
+  "subscriptions": [
+    { "id": "…", "endpoint": "apns:…", "endpointHost": "APNs (sandbox)", "label": "iPhone app", "kind": "apns",
+      "createdAt": "…", "updatedAt": "…", "lastSentAt": "…", "lastError": "…" }
+  ],
+  "apns": { "configured": true }
+}
+```
+
+- `subscriptions` lists every device, browsers (`kind: "web"`) and phones (`kind: "apns"`). A native device's `endpoint` is `apns:<id>`; the server never returns device tokens.
+- `apns.configured` is false until the server has an APNs key (DEPLOY.md). `apns.error` says what is wrong with the configuration. Servers without native push omit `apns`.
+- `PUT /api/push/config` takes a partial `config` and returns `{ config, settings }`. The preferences apply to every device and also appear in `GET /api/settings` as `notifications`.
+
+### `POST /api/push/apns/register`
+
+```json
+{ "deviceToken": "<hex token from didRegisterForRemoteNotificationsWithDeviceToken>", "bundleId": "app.slopmiles.ios", "environment": "development" }
+```
+
+- `environment` is `development` for builds signed with a development profile (Xcode), which get APNs sandbox tokens, and `production` for TestFlight, Ad Hoc and App Store builds. If the guess is wrong, the server retries the other environment once and remembers the right one.
+- `bundleId` is used as the APNs topic. `label` is optional; it defaults to the bearer session's label.
+- Registering the same token again updates the device. The response is `201 { device, subscriptions, apns }`, where `device.id` identifies this phone in `subscriptions`.
+- The device belongs to the bearer session that registered it. Revoking that session (sign-out, **Settings → General**, `npm run auth:link -- --revoke-all`) removes it.
+- iOS can hand out a new token (after a restore or reinstall). Call `registerForRemoteNotifications` on each launch, and when the token changes, unregister the old one and register the new one.
+
+`POST /api/push/apns/unregister` with `{ "deviceToken": "…" }` (or `{ "id": "…" }`) stops notifications to the phone. `POST /api/push/test` with `{ "id": "…" }` sends a test notification to that device, or to every device when the body is empty. `DELETE /api/push/subscriptions/:id` removes any device.
+
+### Notification payload
+
+```json
+{
+  "aps": { "alert": { "title": "Today's Workout (7:00 AM): Tempo", "body": "Starts in 30 min · 55 min · 6.2 mi" }, "sound": "default", "thread-id": "workout" },
+  "url": "/?date=2026-12-08",
+  "category": "workout",
+  "tag": "slopmiles-workout-2026-12-08"
+}
+```
+
+- `category` is `workout`, `weekly_review`, `assessment` or `test`. `tag` is also the `apns-collapse-id`, so an updated notification replaces the earlier one.
+- `url` is the web app's route for the notification: `/?date=YYYY-MM-DD` (a day on Training), `/reviews`, `/roadmap?assessment=<id>` or `/settings/notifications`. Native clients map it to their own screens.
+
 ## Not yet supported for native clients
 
-- **Push notifications** are Web Push only (`/api/push/*` stores browser `PushSubscription`s with VAPID keys). Native push would need a new subscription type and an APNs or FCM sender in [`server/services/pushNotifications.ts`](./server/services/pushNotifications.ts).
 - **Strava authorization** stays in the web app. The OAuth callback lands on the server's web UI.
 
 ## Plain HTTP on the LAN

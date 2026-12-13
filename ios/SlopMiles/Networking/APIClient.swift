@@ -254,6 +254,38 @@ nonisolated extension APIClient {
         _ = try await sendRaw(.post, "api/reviews/generate", body: Body(), timeout: Self.longRunningTimeout)
     }
 
+    // Push notifications
+
+    func pushStatus() async throws -> PushStatusResponse {
+        try await send(.get, "api/push/status")
+    }
+
+    func updatePushConfig(_ patch: PushConfigPatch) async throws -> PushConfigResponse {
+        try await send(.put, "api/push/config", body: patch)
+    }
+
+    /// Registers this phone's APNs device token (`POST /api/push/apns/register`).
+    func registerAPNsDevice(token: String, bundleID: String, environment: String) async throws -> APNsRegisterResponse {
+        struct Body: Encodable, Sendable { let deviceToken: String; let bundleId: String; let environment: String }
+        return try await send(.post, "api/push/apns/register", body: Body(deviceToken: token, bundleId: bundleID, environment: environment))
+    }
+
+    func unregisterAPNsDevice(token: String) async throws -> [PushDevice] {
+        struct Body: Encodable, Sendable { let deviceToken: String }
+        return try await send(.post, "api/push/apns/unregister", body: Body(deviceToken: token), as: PushDevicesResponse.self).subscriptions
+    }
+
+    /// Sends a test notification to one device, or to every device when `deviceID` is nil.
+    func sendTestPush(deviceID: String?) async throws -> PushTestResult {
+        struct Body: Encodable, Sendable { let id: String? }
+        return try await send(.post, "api/push/test", body: Body(id: deviceID), timeout: 45)
+    }
+
+    /// Removes a browser or phone from push notifications.
+    func deletePushDevice(id: String) async throws -> [PushDevice] {
+        try await send(.delete, "api/push/subscriptions/\(id)", as: PushDevicesResponse.self).subscriptions
+    }
+
     // Reports & workouts
 
     func reports() async throws -> [WeeklyReport] {

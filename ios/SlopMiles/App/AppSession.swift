@@ -17,6 +17,9 @@ final class AppSession {
     private(set) var roadmapAssessments: [RoadmapAssessment] = []
     private(set) var lastRunSync: String?
     private(set) var isSyncingRuns = false
+    /// `refreshAll` is running.
+    var isRefreshing: Bool { refreshCount > 0 }
+    private var refreshCount = 0
 
     private(set) var hasLoadedReports = false
     private(set) var hasLoadedRuns = false
@@ -35,6 +38,16 @@ final class AppSession {
     /// Set when the server's API version stopped matching this build.
     var compatibilityError: String?
 
+    /// Where the Training tab should jump next, from a tapped notification.
+    enum TrainingFocus: Equatable {
+        case day(String)
+        case latestReview
+    }
+
+    var trainingFocus: TrainingFocus?
+    /// Opens Settings → Notifications, from a tapped test notification.
+    var showNotificationSettings = false
+
     @ObservationIgnored private var generationWatcher: Task<Void, Never>?
 
     let coach: CoachStore
@@ -42,14 +55,18 @@ final class AppSession {
     let health: HealthSyncController
     /// Authenticated shoe photo cache.
     let shoeImages = ShoeImageStore()
+    /// Push notifications for this server.
+    let push: PushStore
 
     init(client: APIClient, onAuthLost: @escaping () -> Void) {
         self.client = client
         self.onAuthLost = onAuthLost
         self.coach = CoachStore()
         self.health = HealthSyncController(serverURL: client.baseURL)
+        self.push = PushStore(serverURL: client.baseURL)
         coach.session = self
         health.session = self
+        push.session = self
     }
 
     /// Where runs come from on the server ("Strava", "Apple Health" or "Demo").
@@ -114,6 +131,8 @@ final class AppSession {
     // MARK: Loading
 
     func refreshAll(includeRunsAndReports: Bool = true) async {
+        refreshCount += 1
+        defer { refreshCount -= 1 }
         async let meta: Void = checkCompatibility()
         async let settings: Void = loadSettings()
         async let races: Void = loadRaces()

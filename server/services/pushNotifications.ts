@@ -22,6 +22,7 @@ import {
 } from '../../shared/workoutUtils.js';
 import { parseUserAgent } from './auth.js';
 import {
+  deleteApnsDeviceById,
   deletePushSubscriptionById,
   getAthleteProfile,
   getDataSource,
@@ -29,13 +30,19 @@ import {
   getPushNotificationConfig,
   getScheduleConfig,
   getThemeColor,
+  hasPushTargets,
   hasSentWorkoutPush,
+  listApnsDevices,
   listPushSubscriptions,
   listWeeklyReports,
   markSentWorkoutPush,
+  recordApnsDeliveryResult,
   recordPushDeliveryResult,
+  updateApnsDeviceEnvironment,
+  type StoredApnsDevice,
   type StoredPushSubscription,
 } from '../db.js';
+import { sendApnsNotification, type ApnsTransport } from './apns.js';
 import { sendWebPushMessage, type FetchLike } from './webPush.js';
 
 export interface PushNotificationPayload {
@@ -295,28 +302,44 @@ export function buildAssessmentNotification(params: {
   };
 }
 
+/** Which devices a push goes to: every device, or the one with this endpoint or id. */
+export interface PushTarget {
+  endpoint?: string;
+  id?: string;
+}
+
 export async function broadcastPushNotification(
   payload: PushNotificationPayload,
   options?: {
+    /** @deprecated Use `target: { endpoint }`. */
     targetEndpoint?: string;
+    target?: PushTarget;
     ttlSeconds?: number;
     urgency?: 'very-low' | 'low' | 'normal' | 'high';
     topic?: string;
     fetchImpl?: FetchLike;
+    apnsTransport?: ApnsTransport;
   }
 ): Promise<PushTestResult> {
-  const allSubs = listPushSubscriptions();
-  const targets: StoredPushSubscription[] = options?.targetEndpoint
-    ? allSubs.filter((s) => s.endpoint === options.targetEndpoint)
-    : allSubs;
+  const target: PushTarget | undefined =
+    options?.target ?? (options?.targetEndpoint ? { endpoint: options.targetEndpoint } : undefined);
+  const matches = (id: string, endpoint: string) =>
+    !target || (target.id ? target.id === id : target.endpoint === endpoint);
 
-  if (targets.length === 0) {
+  const webTargets: StoredPushSubscription[] = listPushSubscriptions().filter((s) =>
+    matches(s.id, s.endpoint)
+  );
+  const apnsTargets: StoredApnsDevice[] = listApnsDevices().filter((d) =>
+    matches(d.id, `apns:${d.id}`)
+  );
+
+  if (webTargets.length === 0 && apnsTargets.length === 0) {
     return {
       ok: false,
       sent: 0,
       failed: 0,
       removed: 0,
-      error: options?.targetEndpoint
+      error: target
         ? 'This device is not currently subscribed to push notifications.'
         : 'No devices are subscribed to push notifications.',
     };
@@ -326,45 +349,79 @@ export async function broadcastPushNotification(
     ...payload,
     icon: payload.icon || getPwaIconPaths(getThemeColor()).icon192,
   };
+  const ttlSeconds = options?.ttlSeconds ?? 86_400;
+  const urgency = options?.urgency ?? 'normal';
 
   let sent = 0;
   let failed = 0;
   let removed = 0;
   let firstError: string | undefined;
+  const noteFailure = (error?: string) => {
+    failed += 1;
+    if (!firstError && error) firstError = error;
+  };
 
-  await Promise.all(
-    targets.map(async (sub) => {
-      const res = await sendWebPushMessage(sub, enrichedPayload, {
-        ttlSeconds: options?.ttlSeconds ?? 86_400,
-        urgency: options?.urgency ?? 'normal',
-        topic: options?.topic,
-        fetchImpl: options?.fetchImpl,
-      });
+  const webDeliveries = webTargets.map(async (sub) => {
+    const res = await sendWebPushMessage(sub, enrichedPayload, {
+      ttlSeconds,
+      urgency,
+      topic: options?.topic,
+      fetchImpl: options?.fetchImpl,
+    });
 
-      if (res.ok) {
-        sent += 1;
-        recordPushDeliveryResult(sub.id, { ok: true });
-        return;
-      }
+    if (res.ok) {
+      sent += 1;
+      recordPushDeliveryResult(sub.id, { ok: true });
+      return;
+    }
 
-      failed += 1;
-      if (!firstError && res.error) {
-        firstError = res.error;
-      }
-      if (res.expired) {
-        deletePushSubscriptionById(sub.id);
-        removed += 1;
-        console.log(
-          `[push] Removed expired push subscription (${sub.label}, HTTP ${res.statusCode}).`
-        );
-      } else {
-        recordPushDeliveryResult(sub.id, { ok: false, error: res.error });
-        console.warn(
-          `[push] Failed to deliver ${payload.category} push to ${sub.label}: ${res.error}`
-        );
-      }
-    })
-  );
+    noteFailure(res.error);
+    if (res.expired) {
+      deletePushSubscriptionById(sub.id);
+      removed += 1;
+      console.log(
+        `[push] Removed expired push subscription (${sub.label}, HTTP ${res.statusCode}).`
+      );
+    } else {
+      recordPushDeliveryResult(sub.id, { ok: false, error: res.error });
+      console.warn(
+        `[push] Failed to deliver ${payload.category} push to ${sub.label}: ${res.error}`
+      );
+    }
+  });
+
+  const apnsDeliveries = apnsTargets.map(async (device) => {
+    const res = await sendApnsNotification(device, payload, {
+      ttlSeconds,
+      urgency,
+      transport: options?.apnsTransport,
+    });
+    if (res.environment) {
+      updateApnsDeviceEnvironment(device.id, res.environment);
+    }
+
+    if (res.ok) {
+      sent += 1;
+      recordApnsDeliveryResult(device.id, { ok: true });
+      return;
+    }
+
+    noteFailure(res.error);
+    if (res.expired) {
+      deleteApnsDeviceById(device.id);
+      removed += 1;
+      console.log(
+        `[push] Removed unregistered iOS device (${device.label}, ${res.reason ?? `HTTP ${res.statusCode}`}).`
+      );
+    } else {
+      recordApnsDeliveryResult(device.id, { ok: false, error: res.error });
+      console.warn(
+        `[push] Failed to deliver ${payload.category} push to ${device.label}: ${res.error}`
+      );
+    }
+  });
+
+  await Promise.all([...webDeliveries, ...apnsDeliveries]);
 
   return {
     ok: sent > 0,
@@ -381,9 +438,10 @@ export async function notifyWeeklyReviewCompleted(params: {
   roadmap?: MacrocycleRoadmap;
   isInitialSetup?: boolean;
   fetchImpl?: FetchLike;
+  apnsTransport?: ApnsTransport;
 }): Promise<void> {
   const config = getPushNotificationConfig();
-  if (listPushSubscriptions().length === 0) return;
+  if (!hasPushTargets()) return;
   const units = getAthleteProfile().units;
 
   const isInitialSetup =
@@ -396,6 +454,7 @@ export async function notifyWeeklyReviewCompleted(params: {
       urgency: 'normal',
       topic,
       fetchImpl: params.fetchImpl,
+      apnsTransport: params.apnsTransport,
     });
 
   if (isInitialSetup) {
@@ -437,10 +496,11 @@ export async function notifyWeeklyReviewAmended(params: {
   report: WeeklyReportRecord;
   summary?: string;
   fetchImpl?: FetchLike;
+  apnsTransport?: ApnsTransport;
 }): Promise<void> {
   const config = getPushNotificationConfig();
   if (!config.weeklyReviewsEnabled) return;
-  if (listPushSubscriptions().length === 0) return;
+  if (!hasPushTargets()) return;
   const units = getAthleteProfile().units;
 
   const payload = buildWeeklyReviewNotification({
@@ -454,6 +514,7 @@ export async function notifyWeeklyReviewAmended(params: {
     urgency: 'normal',
     topic: 'weekly-review-ready',
     fetchImpl: params.fetchImpl,
+    apnsTransport: params.apnsTransport,
   });
 }
 
@@ -476,6 +537,7 @@ export async function runScheduledWorkoutReminderCheck(options?: {
   dataSource?: DataSourceMode;
   force?: boolean;
   fetchImpl?: FetchLike;
+  apnsTransport?: ApnsTransport;
 }): Promise<WorkoutReminderCheckResult> {
   const now = options?.now ?? new Date();
   const schedule = getScheduleConfig();
@@ -488,7 +550,7 @@ export async function runScheduledWorkoutReminderCheck(options?: {
   if (!options?.force && !config.workoutsEnabled) {
     return { sent: false, sentDates: [], reason: 'disabled', dateIso: todayIso };
   }
-  if (listPushSubscriptions().length === 0) {
+  if (!hasPushTargets()) {
     return { sent: false, sentDates: [], reason: 'no_subscriptions', dateIso: todayIso };
   }
 
@@ -551,6 +613,7 @@ export async function runScheduledWorkoutReminderCheck(options?: {
       urgency: 'normal',
       topic: `workout-${candidateDate}`,
       fetchImpl: options?.fetchImpl,
+      apnsTransport: options?.apnsTransport,
     });
     lastDelivery = delivery;
 
@@ -588,7 +651,10 @@ export async function runScheduledWorkoutReminderCheck(options?: {
 
 export async function sendTestPushNotification(options?: {
   endpoint?: string;
+  /** A device id from `GET /api/push/status` (what the native app sends). */
+  id?: string;
   fetchImpl?: FetchLike;
+  apnsTransport?: ApnsTransport;
 }): Promise<PushTestResult> {
   const payload: PushNotificationPayload = {
     title: 'SlopMiles Push Notifications',
@@ -598,11 +664,17 @@ export async function sendTestPushNotification(options?: {
     category: 'test',
     timestamp: Date.now(),
   };
+  const target = options?.id
+    ? { id: options.id }
+    : options?.endpoint
+      ? { endpoint: options.endpoint }
+      : undefined;
   return broadcastPushNotification(payload, {
-    targetEndpoint: options?.endpoint,
+    target,
     ttlSeconds: 300,
     urgency: 'high',
     topic: 'slopmiles-test',
     fetchImpl: options?.fetchImpl,
+    apnsTransport: options?.apnsTransport,
   });
 }

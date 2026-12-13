@@ -11,6 +11,8 @@ struct TrainingView: View {
 
     @State private var selectedWeekID: String?
     @State private var expandedDay: String?
+    /// The day a tapped notification asked for, kept until its week's view switches over.
+    @State private var focusedDay: String?
     @State private var shoeSheet: ShoeSheetTarget?
     @State private var error: ErrorMessage?
     @State private var copied = false
@@ -76,6 +78,7 @@ struct TrainingView: View {
 
                         if let review = week.reviewReport {
                             CoachReviewSection(report: review)
+                                .id(Self.reviewAnchor)
                         }
 
                         WeeklyVolumeSection(weeks: weeks, selectedID: week.id, onSelect: select)
@@ -94,6 +97,15 @@ struct TrainingView: View {
                 .padding(.bottom, 32)
                 .animation(.snappy(duration: 0.25), value: expandedDay)
             }
+            .onChange(of: session.trainingFocus, initial: true) { _, _ in
+                applyFocus(weeks: weeks, proxy: proxy)
+            }
+            .onChange(of: weeks.map(\.id)) { _, _ in
+                applyFocus(weeks: weeks, proxy: proxy)
+            }
+            .onChange(of: session.isRefreshing) { _, _ in
+                applyFocus(weeks: weeks, proxy: proxy)
+            }
         }
         .slopScreenBackground()
         .refreshable { await refresh() }
@@ -105,12 +117,52 @@ struct TrainingView: View {
             if expandedDay == nil, let week { expandedDay = defaultDay(in: week) }
         }
         .onChange(of: week?.id) { _, _ in
-            if let week { expandedDay = defaultDay(in: week) }
+            guard let week else { return }
+            if let focusedDay, week.days.contains(where: { $0.date == focusedDay }) {
+                expandedDay = focusedDay
+            } else {
+                expandedDay = defaultDay(in: week)
+            }
+            focusedDay = nil
         }
     }
 
+    private static let reviewAnchor = "coach-review-section"
+
     private func select(_ id: String?) {
         selectedWeekID = id
+    }
+
+    /// Shows the day or review a tapped notification points at. Waits while the plan it
+    /// refers to is still loading (a brand-new week arrives with the refresh).
+    private func applyFocus(weeks: [TrainingWeek], proxy: ScrollViewProxy) {
+        guard let focus = session.trainingFocus else { return }
+        switch focus {
+        case .day(let date):
+            guard let target = weeks.first(where: { week in week.days.contains { $0.date == date } }) else {
+                if session.hasLoadedReports, !weeks.isEmpty, !session.isRefreshing { session.trainingFocus = nil }
+                return
+            }
+            session.trainingFocus = nil
+            focusedDay = date
+            expandedDay = date
+            selectedWeekID = target.id
+            Task {
+                try? await Task.sleep(for: .milliseconds(350))
+                withAnimation { proxy.scrollTo(date, anchor: .top) }
+            }
+        case .latestReview:
+            guard let target = weeks.first(where: { $0.reviewReport != nil }) else {
+                if session.hasLoadedReports, !session.isRefreshing { session.trainingFocus = nil }
+                return
+            }
+            session.trainingFocus = nil
+            selectedWeekID = target.id
+            Task {
+                try? await Task.sleep(for: .milliseconds(350))
+                withAnimation { proxy.scrollTo(Self.reviewAnchor, anchor: .top) }
+            }
+        }
     }
 
     /// `getDefaultDayDateForWeek`
