@@ -1299,7 +1299,36 @@ export function getAiProvider(): AiProviderMode {
   if (envProvider && (SUPPORTED_AI_PROVIDERS as readonly string[]).includes(envProvider)) {
     return envProvider as AiProviderMode;
   }
+  // Auto-detect an already-installed harness on first run before falling back.
+  if (isAgyCliInstalled(getKv<string>('agy_cli_path'))) return 'antigravity_cli';
+  if (isCodexCliInstalled(getKv<string>('codex_cli_path'))) return 'codex_cli';
+  if (isPiCliInstalled(getKv<string>('pi_cli_path'))) return 'pi_cli';
   return 'antigravity_cli';
+}
+
+export function getStoredCliPath(provider: AiProviderMode): string | null {
+  switch (provider) {
+    case 'codex_cli':
+      return getKv<string>('codex_cli_path');
+    case 'pi_cli':
+      return getKv<string>('pi_cli_path');
+    case 'antigravity_cli':
+      return getKv<string>('agy_cli_path');
+  }
+}
+
+export function saveCliPathForProvider(provider: AiProviderMode, cliPath: string): void {
+  switch (provider) {
+    case 'codex_cli':
+      saveCodexCliPath(cliPath);
+      return;
+    case 'pi_cli':
+      savePiCliPath(cliPath);
+      return;
+    case 'antigravity_cli':
+      saveAgyCliPath(cliPath);
+      return;
+  }
 }
 
 export function saveAiProvider(mode: AiProviderMode): void {

@@ -191,6 +191,27 @@ nonisolated extension APIClient {
         try await send(.get, provider.modelsPath, timeout: 60)
     }
 
+    // AI harnesses
+
+    func harnesses(checkUpdates: Bool = false) async throws -> HarnessesStatusResponse {
+        let query = checkUpdates ? [URLQueryItem(name: "checkUpdates", value: "true")] : []
+        return try await send(.get, "api/harnesses", query: query, timeout: 30)
+    }
+
+    func installHarness(_ provider: AIProvider, select: Bool = false) async throws -> HarnessActionResponse {
+        struct Body: Encodable, Sendable { let select: Bool }
+        return try await send(.post, "api/harnesses/\(provider.rawValue)/install", body: Body(select: select), timeout: 30)
+    }
+
+    func updateHarness(_ provider: AIProvider) async throws -> HarnessActionResponse {
+        struct Body: Encodable, Sendable {}
+        return try await send(.post, "api/harnesses/\(provider.rawValue)/update", body: Body(), timeout: 30)
+    }
+
+    func uninstallHarness(_ provider: AIProvider) async throws -> HarnessActionResponse {
+        try await send(.delete, "api/harnesses/\(provider.rawValue)", timeout: 30)
+    }
+
     // VDOT
 
     func saveVdot(value: Double, detail: String?, effortDate: String?) async throws -> VdotRecord? {

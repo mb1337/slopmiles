@@ -1042,3 +1042,52 @@ export interface DeleteAllDataResponse {
   scheduler: SchedulerStatus;
   settings?: AppSettings;
 }
+
+export type HarnessInstallSource = 'managed' | 'system' | 'none';
+export type HarnessJobAction = 'install' | 'update';
+export type HarnessJobStatus = 'running' | 'success' | 'error';
+
+export interface HarnessJobState {
+  action: HarnessJobAction;
+  status: HarnessJobStatus;
+  startedAt: string;
+  finishedAt?: string;
+  message?: string;
+  error?: string;
+  outputTail?: string;
+}
+
+export interface HarnessInfo {
+  provider: AiProviderMode;
+  cliName: string;
+  displayName: string;
+  installed: boolean;
+  /** 'managed': installed by SlopMiles in HARNESS_DIR; 'system': already installed on host; 'none': not found. */
+  source: HarnessInstallSource;
+  path: string | null;
+  version: string | null;
+  latestVersion: string | null;
+  updateAvailable: boolean;
+  /** True when SlopMiles can update the active installation directly. */
+  canUpdate: boolean;
+  /** True when SlopMiles can install a managed copy into HARNESS_DIR. */
+  canInstallManaged: boolean;
+  /** True when the active binary is managed by SlopMiles and can be removed. */
+  canUninstall: boolean;
+  job: HarnessJobState | null;
+}
+
+export interface HarnessesStatusResponse {
+  harnesses: HarnessInfo[];
+  harnessesDir: string;
+  inDocker: boolean;
+  checkedAt: string;
+}
+
+export interface HarnessActionResponse {
+  ok: boolean;
+  started: boolean;
+  harness: HarnessInfo;
+  harnesses: HarnessInfo[];
+  settings: AppSettings;
+}

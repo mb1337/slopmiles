@@ -141,6 +141,12 @@ import {
 import { buildIcsForReport } from './services/icsExport.js';
 import { listAgyModels } from './services/agyCli.js';
 import { listCodexModels } from './services/codexCli.js';
+import {
+  getHarnessesStatus,
+  isSupportedHarnessProvider,
+  startHarnessJob,
+  uninstallManagedHarness,
+} from './services/harnessManager.js';
 import { listPiModels } from './services/piCli.js';
 import {
   checkAuthRateLimit,
@@ -885,6 +891,80 @@ app.get('/api/codex/models', async (_req, res) => {
 app.get('/api/pi/models', async (_req, res) => {
   const result = await listPiModels(getPiCliPath());
   res.json(result);
+});
+
+// Detect, install, update, and remove AI agent harnesses on the server
+app.get('/api/harnesses', async (req, res) => {
+  try {
+    const checkUpdates = req.query.checkUpdates === 'true' || req.query.checkUpdates === '1';
+    const status = await getHarnessesStatus({ checkUpdates });
+    res.json(status);
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+app.post('/api/harnesses/:provider/install', async (req, res) => {
+  try {
+    const provider = String(req.params.provider ?? '');
+    if (!isSupportedHarnessProvider(provider)) {
+      return res.status(400).json({ error: `Unsupported AI harness: ${provider}` });
+    }
+    const body = (req.body ?? {}) as { select?: unknown };
+    const { started, harness } = await startHarnessJob(provider, 'install', {
+      selectAfterInstall: body.select === true,
+    });
+    const status = await getHarnessesStatus();
+    return res.status(202).json({
+      ok: true,
+      started,
+      harness,
+      harnesses: status.harnesses,
+      settings: getAppSettings(),
+    });
+  } catch (err) {
+    return res.status(400).json({ error: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+app.post('/api/harnesses/:provider/update', async (req, res) => {
+  try {
+    const provider = String(req.params.provider ?? '');
+    if (!isSupportedHarnessProvider(provider)) {
+      return res.status(400).json({ error: `Unsupported AI harness: ${provider}` });
+    }
+    const { started, harness } = await startHarnessJob(provider, 'update');
+    const status = await getHarnessesStatus();
+    return res.status(202).json({
+      ok: true,
+      started,
+      harness,
+      harnesses: status.harnesses,
+      settings: getAppSettings(),
+    });
+  } catch (err) {
+    return res.status(400).json({ error: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+app.delete('/api/harnesses/:provider', async (req, res) => {
+  try {
+    const provider = String(req.params.provider ?? '');
+    if (!isSupportedHarnessProvider(provider)) {
+      return res.status(400).json({ error: `Unsupported AI harness: ${provider}` });
+    }
+    const harness = await uninstallManagedHarness(provider);
+    const status = await getHarnessesStatus();
+    return res.json({
+      ok: true,
+      started: false,
+      harness,
+      harnesses: status.harnesses,
+      settings: getAppSettings(),
+    });
+  } catch (err) {
+    return res.status(400).json({ error: err instanceof Error ? err.message : String(err) });
+  }
 });
 
 // Synced runs from cache (Strava is only called when there's no cache yet, or with force=true)

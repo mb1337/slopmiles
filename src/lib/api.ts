@@ -13,6 +13,8 @@ import type {
   DataSourceMode,
   DefaultWorkoutTimes,
   DeleteAllDataResponse,
+  HarnessActionResponse,
+  HarnessesStatusResponse,
   LiveRunsSyncState,
   MacrocycleRoadmap,
   MobilePairingCodeResponse,
@@ -188,6 +190,28 @@ export const api = {
           : '/api/agy/models';
     return apiRequest<{ models: AiModelInfo[]; live: boolean; error?: string }>(endpoint);
   },
+
+  getHarnesses: (options?: { checkUpdates?: boolean }) =>
+    apiRequest<HarnessesStatusResponse>(
+      `/api/harnesses${options?.checkUpdates ? '?checkUpdates=true' : ''}`
+    ),
+
+  installHarness: (provider: AiProviderMode, options?: { select?: boolean }) =>
+    apiRequest<HarnessActionResponse>(`/api/harnesses/${encodeURIComponent(provider)}/install`, {
+      method: 'POST',
+      body: JSON.stringify(options?.select ? { select: true } : {}),
+    }),
+
+  updateHarness: (provider: AiProviderMode) =>
+    apiRequest<HarnessActionResponse>(`/api/harnesses/${encodeURIComponent(provider)}/update`, {
+      method: 'POST',
+      body: JSON.stringify({}),
+    }),
+
+  uninstallHarness: (provider: AiProviderMode) =>
+    apiRequest<HarnessActionResponse>(`/api/harnesses/${encodeURIComponent(provider)}`, {
+      method: 'DELETE',
+    }),
 
   getStravaAuthUrl: () => apiRequest<{ url: string; callbackUrl: string }>('/api/strava/auth-url'),
 

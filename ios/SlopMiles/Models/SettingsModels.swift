@@ -187,6 +187,14 @@ nonisolated enum AIProvider: String, CaseIterable, Identifiable, Sendable {
         }
     }
 
+    func signInCommand(inDocker: Bool) -> String {
+        switch self {
+        case .agy: inDocker ? "docker compose exec -it slopmiles agy" : "agy login"
+        case .codex: inDocker ? "docker compose exec -it slopmiles codex login --device-auth" : "codex login --device-auth"
+        case .pi: inDocker ? "docker compose exec -it slopmiles pi auth login <provider> --no-browser" : "pi auth login <provider>"
+        }
+    }
+
     /// Fallback catalogs, as in `src/lib/models.ts`, for when the CLI can't list live models.
     var fallbackModels: [AiModelInfo] {
         switch self {
@@ -464,4 +472,52 @@ nonisolated struct VdotRecord: Codable, Sendable, Hashable {
     var runId: String?
     var setBy: String
     var updatedAt: String
+}
+
+// MARK: - AI harnesses
+
+nonisolated struct HarnessJobState: Decodable, Sendable, Hashable {
+    var action: String
+    var status: String
+    var startedAt: String
+    var finishedAt: String?
+    var message: String?
+    var error: String?
+    var outputTail: String?
+
+    var isRunning: Bool { status == "running" }
+}
+
+nonisolated struct HarnessInfo: Decodable, Sendable, Hashable, Identifiable {
+    var provider: String
+    var cliName: String
+    var displayName: String
+    var installed: Bool
+    var source: String
+    var path: String?
+    var version: String?
+    var latestVersion: String?
+    var updateAvailable: Bool
+    var canUpdate: Bool
+    var canInstallManaged: Bool
+    var canUninstall: Bool
+    var job: HarnessJobState?
+
+    var id: String { provider }
+    var isRunning: Bool { job?.isRunning == true }
+}
+
+nonisolated struct HarnessesStatusResponse: Decodable, Sendable {
+    var harnesses: [HarnessInfo]
+    var harnessesDir: String
+    var inDocker: Bool
+    var checkedAt: String
+}
+
+nonisolated struct HarnessActionResponse: Decodable, Sendable {
+    var ok: Bool
+    var started: Bool
+    var harness: HarnessInfo
+    var harnesses: [HarnessInfo]
+    var settings: AppSettings
 }

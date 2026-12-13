@@ -28,6 +28,34 @@ const BASE_SAFE_CHILD_ENV_KEYS = [
   'no_proxy',
 ] as const;
 
+export function getManagedHarnessesDir(): string {
+  const configured = process.env.HARNESS_DIR?.trim();
+  if (configured) {
+    return path.resolve(configured);
+  }
+  const dataDir = path.resolve(process.env.DATA_DIR || path.join(process.cwd(), 'data'));
+  return path.join(dataDir, 'harnesses');
+}
+
+export function getManagedHarnessesBinDir(): string {
+  return path.join(getManagedHarnessesDir(), 'bin');
+}
+
+export function isPathInsideDir(targetPath: string, parentDir: string): boolean {
+  const resolvedParent = path.resolve(parentDir);
+  const resolvedTarget = path.resolve(targetPath);
+  const rel = path.relative(resolvedParent, resolvedTarget);
+  return rel !== '' && !rel.startsWith('..') && !path.isAbsolute(rel);
+}
+
+export function isRunningInDocker(): boolean {
+  try {
+    return fs.existsSync('/.dockerenv');
+  } catch {
+    return false;
+  }
+}
+
 export function isExistingFile(filePath: string): boolean {
   try {
     return fs.existsSync(filePath) && fs.statSync(filePath).isFile();
@@ -52,6 +80,7 @@ export function resolveCliBinaryPath(options: {
 
   pushCandidate(process.env[envVarName]);
   pushCandidate(configuredPath);
+  pushCandidate(path.join(getManagedHarnessesBinDir(), binaryName));
 
   const pathEnv = process.env.PATH || '';
   for (const dir of pathEnv.split(path.delimiter)) {

@@ -2,8 +2,11 @@ import { useEffect, useId, useRef, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
+  Check,
   CheckCircle2,
+  Copy,
   Database,
+  Download,
   Dumbbell,
   ExternalLink,
   HeartPulse,
@@ -26,6 +29,12 @@ import {
   isProviderCliAvailable,
 } from '../lib/models';
 import { getThemePalette, useResolvedThemeMode } from '../lib/themes';
+import { useCopyFeedback } from '../lib/useCopyFeedback';
+import {
+  getHarnessSignInCommand,
+  getHarnessSignInHint,
+  useHarnesses,
+} from '../lib/useHarnesses';
 import { MascotImage } from './MascotImage';
 
 type StepId = 'about' | 'training' | 'coaching' | 'runs' | 'coach' | 'finish';
@@ -176,6 +185,13 @@ export function OnboardingView({
   const [error, setError] = useState<string | null>(null);
   const [stravaClientId, setStravaClientId] = useState('');
   const [stravaClientSecret, setStravaClientSecret] = useState('');
+  const [coachSignInState, setCoachSignInState] = useState<{
+    provider: AiProviderMode;
+    signedIn: boolean;
+    checking: boolean;
+    detail?: string;
+  } | null>(null);
+  const { copied: copiedSignInCmd, copy: copySignInCmd } = useCopyFeedback(2500);
   const headingRef = useRef<HTMLHeadingElement | null>(null);
   const isFirstRender = useRef(true);
   const resolvedMode = useResolvedThemeMode();
@@ -191,6 +207,67 @@ export function OnboardingView({
   const clientSecretId = useId();
 
   const stepIndex = STEPS.findIndex((s) => s.id === step);
+
+  const harnessesState = useHarnesses({
+    enabled: step === 'coach',
+    onSettingsUpdated,
+  });
+
+  const checkSelectedCoachSignIn = async (provider: AiProviderMode) => {
+    setCoachSignInState({ provider, signedIn: false, checking: true });
+    try {
+      const res = await api.listProviderModels(provider);
+      setCoachSignInState({
+        provider,
+        signedIn: res.live,
+        checking: false,
+        detail: res.live ? undefined : res.error,
+      });
+    } catch (err) {
+      if (err instanceof AuthRequiredError) return;
+      setCoachSignInState({
+        provider,
+        signedIn: false,
+        checking: false,
+        detail: err instanceof Error ? err.message : String(err),
+      });
+    }
+  };
+
+  useEffect(() => {
+    if (step !== 'coach') return;
+    if (!isProviderCliAvailable(settings, settings.aiProvider)) {
+      setCoachSignInState(null);
+      return;
+    }
+    let cancelled = false;
+    setCoachSignInState({ provider: settings.aiProvider, signedIn: false, checking: true });
+    void api
+      .listProviderModels(settings.aiProvider)
+      .then((res) => {
+        if (cancelled) return;
+        setCoachSignInState({
+          provider: settings.aiProvider,
+          signedIn: res.live,
+          checking: false,
+          detail: res.live ? undefined : res.error,
+        });
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setCoachSignInState({ provider: settings.aiProvider, signedIn: false, checking: false });
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    step,
+    settings.aiProvider,
+    settings.agyCliAvailable,
+    settings.codexCliAvailable,
+    settings.piCliAvailable,
+  ]);
 
   useEffect(() => {
     storeStep(step);
@@ -264,6 +341,11 @@ export function OnboardingView({
     run(async () => {
       const res = await api.updateSettings({ aiProvider: next });
       onSettingsUpdated(res.settings);
+    });
+
+  const installHarness = (provider: AiProviderMode) =>
+    run(async () => {
+      await harnessesState.install(provider, { select: true });
     });
 
   const authorizeStrava = () =>
@@ -728,58 +810,218 @@ export function OnboardingView({
   const renderCoach = () => {
     const tz = browserTimeZone();
     const schedule = settings.schedule;
+    const anyInstalled = AI_PROVIDERS.some(
+      (p) => harnessesState.getHarness(p)?.installed ?? isProviderCliAvailable(settings, p)
+    );
+    const activeHarness = harnessesState.getHarness(settings.aiProvider);
+    const activeInstalled = activeHarness?.installed ?? providerAvailable;
+    const signInCommand = getHarnessSignInCommand(settings.aiProvider, harnessesState.inDocker);
+    const signInCheckedForActive =
+      coachSignInState && coachSignInState.provider === settings.aiProvider ? coachSignInState : null;
+
     return (
       <>
         {stepHeading(
           'Your AI coach',
-          'SlopMiles runs an AI coding CLI on your server to write reviews and plans and to answer in Chat.'
+          anyInstalled
+            ? 'Choose an installed AI CLI on your server, or install another harness right from here.'
+            : 'Choose which AI coding CLI to install on your server to write reviews, plans, and chat replies.'
         )}
         <div className="space-y-6">
           <div className="grid grid-cols-1 gap-2.5">
             {AI_PROVIDERS.map((provider) => {
               const selected = settings.aiProvider === provider;
-              const available = isProviderCliAvailable(settings, provider);
+              const info = harnessesState.getHarness(provider);
+              const available = info?.installed ?? isProviderCliAvailable(settings, provider);
+              const job = info?.job ?? null;
+              const isRunning = job?.status === 'running';
+              const versionText = info?.version ? `v${info.version}` : null;
+              const statusLine = isRunning
+                ? job?.message || `Installing ${getProviderCliName(provider)}...`
+                : available
+                  ? [
+                      getProviderCliName(provider),
+                      versionText,
+                      info?.source === 'managed' ? 'installed' : 'detected on server',
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')
+                  : `${getProviderCliName(provider)} · not installed`;
+
               return (
-                <button
+                <div
                   key={provider}
-                  type="button"
-                  aria-pressed={selected}
-                  disabled={busy}
-                  onClick={() => void selectAiProvider(provider)}
-                  className={`flex items-center gap-3 rounded-xl border p-3.5 text-left transition disabled:opacity-60 ${
+                  className={`rounded-xl border transition ${
                     selected
                       ? 'border-slop-accent bg-slop-soft-tint/65'
-                      : 'border-black/[0.08] bg-slop-panel/60 hover:bg-slop-panel dark:border-white/[0.1]'
+                      : 'border-black/[0.08] bg-slop-panel/60 dark:border-white/[0.1]'
                   }`}
                 >
-                  <Terminal aria-hidden="true" className="h-5 w-5 shrink-0 text-slop-ink" />
-                  <span className="min-w-0 flex-1">
-                    <span className="font-display block text-base font-bold text-slop-ink">
-                      {getProviderDisplayName(provider)}
-                    </span>
-                    <span
-                      className={`block font-mono-num text-xs ${
-                        available
-                          ? 'text-stone-600 dark:text-stone-400'
-                          : 'font-semibold text-amber-800 dark:text-amber-300'
+                  <div className="flex items-center gap-3 p-3.5">
+                    <button
+                      type="button"
+                      aria-pressed={selected}
+                      disabled={busy}
+                      onClick={() => void selectAiProvider(provider)}
+                      className="flex min-w-0 flex-1 items-center gap-3 text-left disabled:opacity-60"
+                    >
+                      <Terminal aria-hidden="true" className="h-5 w-5 shrink-0 text-slop-ink" />
+                      <span className="min-w-0 flex-1">
+                        <span className="font-display block text-base font-bold text-slop-ink">
+                          {getProviderDisplayName(provider)}
+                        </span>
+                        <span
+                          className={`block font-mono-num text-xs ${
+                            isRunning
+                              ? 'font-semibold text-slop-accent'
+                              : available
+                                ? 'text-stone-600 dark:text-stone-400'
+                                : 'text-stone-500 dark:text-stone-400'
+                          }`}
+                        >
+                          {statusLine}
+                        </span>
+                      </span>
+                    </button>
+
+                    <div className="flex shrink-0 items-center gap-2">
+                      {!available && (
+                        <button
+                          type="button"
+                          disabled={busy || isRunning}
+                          onClick={() => void installHarness(provider)}
+                          className="slop-btn bg-slop-accent inline-flex min-h-9 items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold text-white disabled:opacity-60"
+                        >
+                          {isRunning ? (
+                            <>
+                              <RefreshCw aria-hidden="true" className="h-3.5 w-3.5 animate-spin" />
+                              Installing...
+                            </>
+                          ) : (
+                            <>
+                              <Download aria-hidden="true" className="h-3.5 w-3.5" />
+                              Install
+                            </>
+                          )}
+                        </button>
+                      )}
+                      {available && selected && (
+                        <span className="bg-slop-accent shrink-0 rounded-md px-2 py-0.5 text-[10px] font-bold text-white">
+                          Active
+                        </span>
+                      )}
+                      {available && !selected && (
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => void selectAiProvider(provider)}
+                          className="slop-btn rounded-lg border border-black/[0.1] bg-slop-ground px-2.5 py-1 text-xs font-bold text-slop-ink hover:bg-slop-panel disabled:opacity-60 dark:border-white/[0.12]"
+                        >
+                          Use
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {job && (job.status === 'running' || job.status === 'error') && (
+                    <div
+                      role={job.status === 'error' ? 'alert' : 'status'}
+                      aria-live="polite"
+                      className={`border-t px-3.5 py-2.5 text-xs ${
+                        job.status === 'error'
+                          ? 'border-rose-200/80 bg-rose-50/75 text-rose-900 dark:border-rose-500/25 dark:bg-rose-950/40 dark:text-rose-200'
+                          : 'border-black/[0.06] bg-slop-ground/60 text-stone-600 dark:border-white/[0.08] dark:text-stone-300'
                       }`}
                     >
-                      {getProviderCliName(provider)} {available ? 'found on server' : 'not found on server'}
-                    </span>
-                  </span>
-                  {selected && (
-                    <span className="bg-slop-accent shrink-0 rounded-md px-2 py-0.5 text-[10px] font-bold text-white">
-                      Active
-                    </span>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-semibold">
+                          {job.status === 'error' ? job.error || 'Install failed' : job.message}
+                        </span>
+                        {job.status === 'error' && (
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => void installHarness(provider)}
+                            className="shrink-0 font-bold underline"
+                          >
+                            Retry
+                          </button>
+                        )}
+                      </div>
+                      {job.outputTail?.trim() && (
+                        <details className="mt-1.5">
+                          <summary className="cursor-pointer font-semibold opacity-80">
+                            Installer output
+                          </summary>
+                          <pre className="mt-1.5 max-h-40 overflow-auto rounded-lg bg-black/[0.05] p-2 font-mono-num text-[11px] whitespace-pre-wrap dark:bg-black/30">
+                            {job.outputTail.trim()}
+                          </pre>
+                        </details>
+                      )}
+                    </div>
                   )}
-                </button>
+                </div>
               );
             })}
           </div>
-          {!providerAvailable && (
-            <p className="text-xs text-amber-800 dark:text-amber-300">
-              Install and sign in to <code>{getProviderCliName(settings.aiProvider)}</code> on your
-              server, or set its path in Settings → Connections.
+
+          {activeInstalled ? (
+            signInCheckedForActive?.signedIn ? (
+              <div
+                role="status"
+                className="flex items-center gap-2 rounded-xl border border-emerald-200 border-l-3 border-l-emerald-500 bg-emerald-50/75 px-3.5 py-2.5 text-xs font-semibold text-emerald-950 dark:border-emerald-500/25 dark:border-l-emerald-400 dark:bg-emerald-950/50 dark:text-emerald-200"
+              >
+                <CheckCircle2 aria-hidden="true" className="h-4 w-4 shrink-0" />
+                {getProviderDisplayName(settings.aiProvider)} is installed and signed in.
+              </div>
+            ) : (
+              <div className="space-y-2.5 rounded-xl border border-black/[0.08] bg-slop-panel/50 p-3.5 text-xs dark:border-white/[0.1]">
+                <div className="font-bold text-slop-ink">
+                  Sign in to {getProviderDisplayName(settings.aiProvider)}
+                </div>
+                <p className="text-stone-600 dark:text-stone-400">
+                  {getHarnessSignInHint(settings.aiProvider)}
+                </p>
+                <div className="flex flex-wrap items-center gap-2">
+                  <code className="min-w-0 flex-1 overflow-x-auto rounded-lg bg-slop-ground px-2.5 py-1.5 font-mono-num text-[11px] font-semibold text-slop-ink">
+                    {signInCommand}
+                  </code>
+                  <button
+                    type="button"
+                    onClick={() => void copySignInCmd(signInCommand)}
+                    className="slop-btn inline-flex items-center gap-1 rounded-lg border border-black/[0.09] bg-slop-ground px-2.5 py-1.5 text-xs font-bold text-slop-ink hover:bg-slop-panel dark:border-white/[0.12]"
+                  >
+                    {copiedSignInCmd ? (
+                      <>
+                        <Check aria-hidden="true" className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
+                        Copied
+                      </>
+                    ) : (
+                      <>
+                        <Copy aria-hidden="true" className="h-3.5 w-3.5" />
+                        Copy
+                      </>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={signInCheckedForActive?.checking}
+                    onClick={() => void checkSelectedCoachSignIn(settings.aiProvider)}
+                    className="slop-btn inline-flex items-center gap-1 rounded-lg border border-black/[0.09] bg-slop-ground px-2.5 py-1.5 text-xs font-bold text-slop-ink hover:bg-slop-panel disabled:opacity-60 dark:border-white/[0.12]"
+                  >
+                    <RefreshCw
+                      aria-hidden="true"
+                      className={`h-3.5 w-3.5 ${signInCheckedForActive?.checking ? 'animate-spin' : ''}`}
+                    />
+                    Check sign-in
+                  </button>
+                </div>
+              </div>
+            )
+          ) : (
+            <p className="text-xs text-stone-600 dark:text-stone-400">
+              Install a harness above now, or continue and install/configure one later in Settings →
+              Connections.
             </p>
           )}
 

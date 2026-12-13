@@ -3,12 +3,6 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
-      args:
-        INSTALL_AGY: ${INSTALL_AGY:-true}
-        INSTALL_CODEX: ${INSTALL_CODEX:-true}
-        INSTALL_PI: ${INSTALL_PI:-true}
-        CODEX_VERSION: ${CODEX_VERSION:-latest}
-        PI_VERSION: ${PI_VERSION:-latest}
     container_name: slopmiles
     init: true
     restart: unless-stopped
@@ -25,12 +19,12 @@ services:
       PORT: 3001
       TZ: ${TZ:-America/Chicago}
       DATA_DIR: /app/data
-      AGY_CLI_PATH: /usr/local/bin/agy
-      CODEX_CLI_PATH: /usr/local/bin/codex
-      PI_CLI_PATH: /usr/local/bin/pi
+      HARNESS_DIR: /app/harnesses
     volumes:
       # Persistent SQLite database (Strava tokens, profile, races, weekly plans)
       - ./data:/app/data
+      # Persistent AI agent harnesses installed & updated from the UI
+      - slopmiles-harnesses:/app/harnesses
       # Persistent Antigravity CLI (agy) Google AI Pro login session
       - ./agy-home:/home/node/.gemini
       # Persistent OpenAI Codex CLI (codex) login session
@@ -68,3 +62,6 @@ services:
       options:
         max-size: "10m"
         max-file: "3"
+
+volumes:
+  slopmiles-harnesses:

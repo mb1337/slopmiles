@@ -229,28 +229,80 @@ struct AIProviderSection: View {
     @Environment(AppSession.self) private var session
     @Environment(\.slop) private var theme
     @State private var isSaving = false
+    @State private var isCheckingUpdates = false
+    @State private var harnesses: [HarnessInfo] = []
+    @State private var runningProviders: Set<String> = []
     @State private var error: ErrorMessage?
 
     private var provider: AIProvider { AIProvider(settingsValue: settings.aiProvider) }
+    private var anyHarnessRunning: Bool { harnesses.contains { $0.isRunning } }
+
+    private func harnessInfo(for option: AIProvider) -> HarnessInfo? {
+        harnesses.first { $0.provider == option.rawValue }
+    }
 
     var body: some View {
         SettingsSection(
             String(localized: "AI Coach"),
             subtitle: String(localized: "The AI CLI on your server that writes reviews and plans, and answers in Chat.")
         ) {
+            Button {
+                Task { await loadHarnesses(checkUpdates: true) }
+            } label: {
+                HStack(spacing: 4) {
+                    if isCheckingUpdates {
+                        ProgressView().controlSize(.mini)
+                    } else {
+                        Image(systemName: "arrow.clockwise")
+                    }
+                    Text("Check Updates")
+                }
+            }
+            .buttonStyle(GhostButtonStyle(color: theme.accent))
+            .disabled(isCheckingUpdates)
+        } content: {
             VStack(spacing: 8) {
                 ForEach(AIProvider.allCases) { option in
                     providerRow(option)
                 }
             }
+            if let activeInfo = harnessInfo(for: provider) {
+                harnessActions(activeInfo)
+            }
             ProviderModelPicker(settings: settings, task: .review)
+        }
+        .task { await loadHarnesses(checkUpdates: false) }
+        .task(id: anyHarnessRunning) {
+            guard anyHarnessRunning else { return }
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(1.5))
+                guard !Task.isCancelled else { break }
+                await loadHarnesses(checkUpdates: false)
+                if !anyHarnessRunning { break }
+            }
         }
         .errorAlert($error)
     }
 
     private func providerRow(_ option: AIProvider) -> some View {
         let selected = option == provider
-        let available = Self.isAvailable(option, settings)
+        let info = harnessInfo(for: option)
+        let available = info?.installed ?? Self.isAvailable(option, settings)
+        let isRunning = info?.isRunning == true
+        let detailText: String = if isRunning {
+            info?.job?.action == "update" ? "Updating \(option.cliName)…" : "Installing \(option.cliName)…"
+        } else if available {
+            [
+                option.cliName,
+                info?.version.map { "v\($0)" },
+                info?.source == "managed" ? "managed" : (info?.source == "system" ? "system" : "found on server"),
+            ]
+            .compactMap { $0 }
+            .joined(separator: " · ")
+        } else {
+            "\(option.cliName) not installed"
+        }
+
         return Button {
             guard !selected else { return }
             Task {
@@ -268,11 +320,16 @@ struct AIProviderSection: View {
                     Text(option.displayName)
                         .displayFont(15)
                         .foregroundStyle(SlopTheme.ink)
-                    Text(available ? "\(option.cliName) found on server" : "\(option.cliName) not found on server")
+                    Text(detailText)
                         .monoFont(11, weight: .medium)
-                        .foregroundStyle(available ? SlopTheme.muted : Hue.amber.strongText)
+                        .foregroundStyle(isRunning ? theme.accent : (available ? SlopTheme.muted : Hue.amber.strongText))
                 }
                 Spacer()
+                if isRunning {
+                    ProgressView().controlSize(.small)
+                } else if info?.updateAvailable == true {
+                    Pill(text: "Update", hue: .amber)
+                }
                 if selected {
                     Text("Active")
                         .bodyFont(10, weight: .bold)
@@ -290,6 +347,128 @@ struct AIProviderSection: View {
         .buttonStyle(.plain)
         .disabled(isSaving)
         .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    private func harnessActions(_ info: HarnessInfo) -> some View {
+        let isRunning = info.isRunning
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                if !info.installed {
+                    Button {
+                        runHarnessAction("Couldn't install \(info.displayName)") {
+                            try await session.call { try await $0.installHarness(provider, select: false) }
+                        }
+                    } label: {
+                        HStack(spacing: 6) {
+                            if isRunning { ProgressView().controlSize(.small).tint(.white) }
+                            else { Image(systemName: "arrow.down.circle") }
+                            Text(isRunning ? "Installing…" : "Install \(info.cliName)")
+                        }
+                    }
+                    .buttonStyle(AccentButtonStyle())
+                    .disabled(isSaving || isRunning)
+                } else if info.canUpdate {
+                    let updateTitle = info.updateAvailable && info.latestVersion != nil
+                        ? "Update to v\(info.latestVersion!)"
+                        : "Update \(info.cliName)"
+                    Button {
+                        runHarnessAction("Couldn't update \(info.displayName)") {
+                            try await session.call { try await $0.updateHarness(provider) }
+                        }
+                    } label: {
+                        HStack(spacing: 6) {
+                            if isRunning { ProgressView().controlSize(.small) }
+                            else { Image(systemName: "arrow.up.circle") }
+                            Text(isRunning ? "Updating…" : updateTitle)
+                        }
+                    }
+                    .buttonStyle(OutlineButtonStyle())
+                    .disabled(isSaving || isRunning || session.isGenerating)
+                } else if info.canInstallManaged {
+                    Button {
+                        runHarnessAction("Couldn't install managed \(info.displayName)") {
+                            try await session.call { try await $0.installHarness(provider, select: false) }
+                        }
+                    } label: {
+                        HStack(spacing: 6) {
+                            if isRunning { ProgressView().controlSize(.small) }
+                            else { Image(systemName: "arrow.down.circle") }
+                            Text(isRunning ? "Installing…" : "Install Managed Copy")
+                        }
+                    }
+                    .buttonStyle(OutlineButtonStyle())
+                    .disabled(isSaving || isRunning || session.isGenerating)
+                }
+
+                if info.canUninstall {
+                    Button(role: .destructive) {
+                        runHarnessAction("Couldn't remove \(info.displayName)") {
+                            try await session.call { try await $0.uninstallHarness(provider) }
+                        }
+                    } label: {
+                        Label("Remove", systemImage: "trash").labelStyle(TightLabelStyle())
+                    }
+                    .buttonStyle(OutlineButtonStyle())
+                    .disabled(isSaving || isRunning || session.isGenerating)
+                }
+            }
+
+            if let job = info.job {
+                let message = job.status == "error" ? (job.error ?? job.message) : job.message
+                if let message, !message.isEmpty {
+                    Label(
+                        message,
+                        systemImage: job.status == "error"
+                            ? "exclamationmark.triangle.fill"
+                            : (job.status == "success" ? "checkmark.circle.fill" : "clock")
+                    )
+                    .bodyFont(12, weight: .medium)
+                    .foregroundStyle(
+                        job.status == "error"
+                            ? Hue.rose.strongText
+                            : (job.status == "success" ? Hue.emerald.strongText : SlopTheme.secondary)
+                    )
+                }
+            }
+        }
+    }
+
+    private func loadHarnesses(checkUpdates: Bool) async {
+        if checkUpdates { isCheckingUpdates = true }
+        defer { if checkUpdates { isCheckingUpdates = false } }
+        do {
+            let response = try await session.call { try await $0.harnesses(checkUpdates: checkUpdates) }
+            await applyHarnesses(response.harnesses)
+        } catch {
+            if checkUpdates {
+                self.error = ErrorMessage("Couldn't check for updates", error)
+            }
+        }
+    }
+
+    private func applyHarnesses(_ next: [HarnessInfo]) async {
+        let nextRunning = Set(next.filter { $0.isRunning }.map(\.provider))
+        let finishedAny = !runningProviders.subtracting(nextRunning).isEmpty
+        runningProviders = nextRunning
+        harnesses = next
+        if finishedAny {
+            await session.loadSettings()
+        }
+    }
+
+    private func runHarnessAction(
+        _ errorTitle: LocalizedStringResource,
+        _ action: @escaping () async throws -> HarnessActionResponse
+    ) {
+        Task {
+            isSaving = true
+            defer { isSaving = false }
+            await $error.capture(errorTitle) {
+                let response = try await action()
+                await applyHarnesses(response.harnesses)
+                await session.loadSettings()
+            }
+        }
     }
 
     static func isAvailable(_ provider: AIProvider, _ settings: AppSettings) -> Bool {

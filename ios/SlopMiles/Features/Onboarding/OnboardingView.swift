@@ -42,6 +42,9 @@ struct OnboardingView: View {
     @State private var draft: AthleteProfile
     @State private var isBusy = false
     @State private var error: ErrorMessage?
+    @State private var harnesses: [HarnessInfo] = []
+    @State private var serverInDocker = false
+    @State private var runningProviders: Set<String> = []
     @FocusState private var focus: Field?
 
     private enum Field { case name, goal, injuries, philosophy, equipment, strengthNotes }
@@ -76,6 +79,19 @@ struct OnboardingView: View {
         .tint(theme.accent)
         .errorAlert($error)
         .task { await session.health.refreshStatus() }
+        .task(id: step == .coach) {
+            guard step == .coach else { return }
+            await loadHarnesses()
+        }
+        .task(id: anyHarnessRunning) {
+            guard anyHarnessRunning else { return }
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(1.5))
+                guard !Task.isCancelled else { break }
+                await loadHarnesses()
+                if !anyHarnessRunning { break }
+            }
+        }
     }
 
     // MARK: Chrome
@@ -464,56 +480,167 @@ struct OnboardingView: View {
         .accessibilityElement(children: .contain)
     }
 
+    private var anyHarnessRunning: Bool {
+        harnesses.contains { $0.isRunning }
+    }
+
+    private func harnessInfo(for provider: AIProvider) -> HarnessInfo? {
+        harnesses.first { $0.provider == provider.rawValue }
+    }
+
     private var coach: some View {
         VStack(alignment: .leading, spacing: 16) {
+            let anyInstalled = AIProvider.allCases.contains { option in
+                if let info = harnessInfo(for: option) { return info.installed }
+                guard let settings else { return false }
+                return AIProviderSection.isAvailable(option, settings)
+            }
             heading(
                 String(localized: "Your AI coach"),
-                String(localized: "SlopMiles runs an AI coding CLI on your server to write reviews and plans and to answer in Chat.")
+                anyInstalled
+                    ? String(localized: "Choose an installed AI CLI on your server, or install another harness right from here.")
+                    : String(localized: "Choose which AI coding CLI to install on your server to write reviews, plans, and chat replies.")
             )
             if let settings {
                 let current = AIProvider(settingsValue: settings.aiProvider)
+                let currentInfo = harnessInfo(for: current)
+                let currentAvailable = currentInfo?.installed ?? AIProviderSection.isAvailable(current, settings)
                 VStack(spacing: 8) {
                     ForEach(AIProvider.allCases) { option in
-                        providerRow(option, selected: option == current, available: AIProviderSection.isAvailable(option, settings))
+                        providerRow(
+                            option,
+                            selected: option == current,
+                            available: harnessInfo(for: option)?.installed ?? AIProviderSection.isAvailable(option, settings),
+                            info: harnessInfo(for: option)
+                        )
                     }
                 }
-                if !AIProviderSection.isAvailable(current, settings) {
-                    Text("Install and sign in to \(current.cliName) on your server, or set its path in the web app's Settings.")
+                if currentAvailable {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Sign in on your server")
+                            .bodyFont(12, weight: .bold)
+                            .foregroundStyle(SlopTheme.ink)
+                        Text(current.signInCommand(inDocker: serverInDocker))
+                            .monoFont(11, weight: .semibold)
+                            .foregroundStyle(SlopTheme.secondary)
+                            .textSelection(.enabled)
+                    }
+                    .padding(12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(theme.panel.opacity(0.6), in: .rect(cornerRadius: 12))
+                    .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(SlopTheme.border))
+                } else {
+                    Text("Tap Install on a harness above, or continue and install one later in Settings → Coach.")
                         .bodyFont(12)
-                        .foregroundStyle(Hue.amber.strongText)
+                        .foregroundStyle(SlopTheme.muted)
                 }
                 weeklyReview(settings.schedule)
             }
         }
     }
 
-    private func providerRow(_ option: AIProvider, selected: Bool, available: Bool) -> some View {
-        Button {
-            guard !selected else { return }
-            run("Couldn't change the AI provider") {
-                try await session.updateSettings(SettingsPatch(aiProvider: option.rawValue))
-            }
-        } label: {
-            HStack(spacing: 10) {
-                Image(systemName: "terminal").foregroundStyle(SlopTheme.ink)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(option.displayName)
-                        .displayFont(15)
-                        .foregroundStyle(SlopTheme.ink)
-                    Text(available ? "\(option.cliName) found on server" : "\(option.cliName) not found on server")
-                        .monoFont(11, weight: .medium)
-                        .foregroundStyle(available ? SlopTheme.muted : Hue.amber.strongText)
-                }
-                Spacer()
-                if selected { ActiveBadge() }
-            }
-            .padding(12)
-            .background(selected ? theme.softTint.opacity(0.65) : theme.panel.opacity(0.6), in: .rect(cornerRadius: 12))
-            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(selected ? theme.accent : SlopTheme.border))
-            .contentShape(.rect)
+    private func providerRow(_ option: AIProvider, selected: Bool, available: Bool, info: HarnessInfo?) -> some View {
+        let isRunning = info?.isRunning == true
+        let statusLine: String = if isRunning {
+            info?.job?.message ?? "Installing \(option.cliName)…"
+        } else if available {
+            [
+                option.cliName,
+                info?.version.map { "v\($0)" },
+                info?.source == "managed" ? "installed" : "detected on server",
+            ]
+            .compactMap { $0 }
+            .joined(separator: " · ")
+        } else {
+            "\(option.cliName) · not installed"
         }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(selected ? .isSelected : [])
+
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 10) {
+                Button {
+                    guard !selected else { return }
+                    run("Couldn't change the AI provider") {
+                        try await session.updateSettings(SettingsPatch(aiProvider: option.rawValue))
+                    }
+                } label: {
+                    HStack(spacing: 10) {
+                        Image(systemName: "terminal").foregroundStyle(SlopTheme.ink)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(option.displayName)
+                                .displayFont(15)
+                                .foregroundStyle(SlopTheme.ink)
+                            Text(statusLine)
+                                .monoFont(11, weight: .medium)
+                                .foregroundStyle(isRunning ? theme.accent : SlopTheme.muted)
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(selected ? .isSelected : [])
+
+                if !available {
+                    Button {
+                        installHarness(option)
+                    } label: {
+                        HStack(spacing: 5) {
+                            if isRunning {
+                                ProgressView().controlSize(.mini).tint(.white)
+                            } else {
+                                Image(systemName: "arrow.down.circle")
+                            }
+                            Text(isRunning ? "Installing…" : "Install")
+                                .bodyFont(12, weight: .bold)
+                        }
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .background(theme.accentSolid, in: .rect(cornerRadius: 8))
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(isBusy || isRunning)
+                } else if selected {
+                    ActiveBadge()
+                }
+            }
+            if let job = info?.job, job.status == "error", let msg = job.error ?? job.message {
+                Label(msg, systemImage: "exclamationmark.triangle.fill")
+                    .bodyFont(11, weight: .semibold)
+                    .foregroundStyle(Hue.rose.strongText)
+            }
+        }
+        .padding(12)
+        .background(selected ? theme.softTint.opacity(0.65) : theme.panel.opacity(0.6), in: .rect(cornerRadius: 12))
+        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(selected ? theme.accent : SlopTheme.border))
+    }
+
+    private func loadHarnesses() async {
+        do {
+            let response = try await session.call { try await $0.harnesses() }
+            serverInDocker = response.inDocker
+            await applyHarnesses(response.harnesses)
+        } catch {
+            // Older servers may not expose /api/harnesses; keep showing AppSettings availability.
+        }
+    }
+
+    private func applyHarnesses(_ next: [HarnessInfo]) async {
+        let nextRunning = Set(next.filter { $0.isRunning }.map(\.provider))
+        let finishedAny = !runningProviders.subtracting(nextRunning).isEmpty
+        runningProviders = nextRunning
+        harnesses = next
+        if finishedAny {
+            await session.loadSettings()
+        }
+    }
+
+    private func installHarness(_ provider: AIProvider) {
+        run("Couldn't install \(provider.displayName)") {
+            let response = try await session.call { try await $0.installHarness(provider, select: true) }
+            await applyHarnesses(response.harnesses)
+            await session.loadSettings()
+        }
     }
 
     private func weeklyReview(_ schedule: ScheduleConfig) -> some View {

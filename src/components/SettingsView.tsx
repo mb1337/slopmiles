@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  ArrowUpCircle,
   Check,
   CheckCircle2,
   Copy,
   Database,
+  Download,
   Dumbbell,
   ExternalLink,
   Eye,
@@ -39,6 +41,11 @@ import type {
 } from '../../shared/types';
 import { api, AuthRequiredError } from '../lib/api';
 import { useCopyFeedback } from '../lib/useCopyFeedback';
+import {
+  getHarnessSignInCommand,
+  getHarnessSignInHint,
+  useHarnesses,
+} from '../lib/useHarnesses';
 import { ConfirmDialog } from './ConfirmDialog';
 import { DAYS_OF_WEEK, formatDistanceFromMeters, formatShortDate } from '../lib/format';
 import {
@@ -151,6 +158,8 @@ export function SettingsView({
   const [profileSaveStatus, setProfileSaveStatus] = useState<ProfileSaveStatus>('idle');
   const [toast, setToast] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const { copied: copiedAuthUrl, copy: copyAuthUrlText } = useCopyFeedback(3000);
+  const { copied: copiedHarnessCmd, copy: copyHarnessCmd } = useCopyFeedback(2500);
+  const [harnessActionBusy, setHarnessActionBusy] = useState<AiProviderMode | null>(null);
   const [testingStrava, setTestingStrava] = useState(false);
   const [sessions, setSessions] = useState<AuthSessionSummary[]>([]);
   const [loadingSessions, setLoadingSessions] = useState(false);
@@ -190,6 +199,60 @@ export function SettingsView({
     if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
     toastTimerRef.current = setTimeout(() => setToast(null), 4500);
   }, []);
+
+  const harnessesState = useHarnesses({
+    enabled: activeTab === 'connections',
+    onSettingsUpdated: (next) => onUpdatedRef.current(next),
+    onJobFinished: (harness) => {
+      if (harness.job?.status === 'success') {
+        showToast('ok', harness.job.message || `${harness.displayName} updated.`);
+      } else if (harness.job?.status === 'error') {
+        showToast('err', harness.job.error || `${harness.displayName} operation failed.`);
+      }
+    },
+  });
+
+  const handleInstallHarness = async (provider: AiProviderMode) => {
+    setHarnessActionBusy(provider);
+    try {
+      await harnessesState.install(provider);
+    } catch (err) {
+      if (err instanceof AuthRequiredError) return;
+      showToast('err', err instanceof Error ? err.message : String(err));
+    } finally {
+      if (isMountedRef.current) setHarnessActionBusy(null);
+    }
+  };
+
+  const handleUpdateHarness = async (provider: AiProviderMode) => {
+    setHarnessActionBusy(provider);
+    try {
+      await harnessesState.update(provider);
+    } catch (err) {
+      if (err instanceof AuthRequiredError) return;
+      showToast('err', err instanceof Error ? err.message : String(err));
+    } finally {
+      if (isMountedRef.current) setHarnessActionBusy(null);
+    }
+  };
+
+  const handleUninstallHarness = async (provider: AiProviderMode) => {
+    setHarnessActionBusy(provider);
+    try {
+      await harnessesState.uninstall(provider);
+      showToast('ok', `Removed managed ${getProviderDisplayName(provider)}.`);
+    } catch (err) {
+      if (err instanceof AuthRequiredError) return;
+      showToast('err', err instanceof Error ? err.message : String(err));
+    } finally {
+      if (isMountedRef.current) setHarnessActionBusy(null);
+    }
+  };
+
+  const handleCheckHarnessUpdates = async () => {
+    await harnessesState.refresh({ checkUpdates: true });
+    showToast('ok', 'Checked for harness updates.');
+  };
 
 
   useEffect(() => {
@@ -1267,64 +1330,125 @@ export function SettingsView({
           <section>
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="font-display text-lg font-bold text-slop-ink">AI Provider</h2>
-              {(() => {
-                const cliAvailable = isProviderCliAvailable(settings, aiProvider);
-                const cliSignedIn =
-                  aiProvider === 'codex_cli'
-                    ? codexModelsLive
-                    : aiProvider === 'pi_cli'
-                      ? piModelsLive
-                      : agyModelsLive;
-                const cliName = getProviderCliName(aiProvider);
-                return (
-                  <span
-                    className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-bold ${
-                      cliAvailable
-                        ? 'bg-emerald-100 text-emerald-900 dark:bg-emerald-500/20 dark:text-emerald-300'
-                        : 'bg-amber-100 text-amber-900 dark:bg-amber-500/20 dark:text-amber-300'
-                    }`}
-                  >
-                    <Terminal className="h-3.5 w-3.5" />
-                    {cliAvailable
-                      ? cliSignedIn
-                        ? `${cliName} signed in`
-                        : `${cliName} detected`
-                      : `${cliName} not found`}
-                  </span>
-                );
-              })()}
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => void handleCheckHarnessUpdates()}
+                  disabled={harnessesState.checkingUpdates || harnessesState.loading}
+                  className="slop-btn inline-flex items-center gap-1.5 rounded-lg border border-black/[0.09] bg-slop-ground px-2.5 py-1 text-xs font-bold text-slop-ink hover:bg-slop-panel disabled:opacity-60 dark:border-white/[0.12]"
+                >
+                  <RefreshCw
+                    aria-hidden="true"
+                    className={`h-3 w-3 ${harnessesState.checkingUpdates ? 'animate-spin' : ''}`}
+                  />
+                  {harnessesState.checkingUpdates ? 'Checking...' : 'Check for updates'}
+                </button>
+                {(() => {
+                  const selectedHarness = harnessesState.getHarness(aiProvider);
+                  const cliAvailable =
+                    selectedHarness?.installed ?? isProviderCliAvailable(settings, aiProvider);
+                  const cliSignedIn =
+                    aiProvider === 'codex_cli'
+                      ? codexModelsLive
+                      : aiProvider === 'pi_cli'
+                        ? piModelsLive
+                        : agyModelsLive;
+                  const cliName = getProviderCliName(aiProvider);
+                  return (
+                    <span
+                      className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-bold ${
+                        cliAvailable
+                          ? 'bg-emerald-100 text-emerald-900 dark:bg-emerald-500/20 dark:text-emerald-300'
+                          : 'bg-amber-100 text-amber-900 dark:bg-amber-500/20 dark:text-amber-300'
+                      }`}
+                    >
+                      <Terminal className="h-3.5 w-3.5" />
+                      {cliAvailable
+                        ? cliSignedIn
+                          ? `${cliName} signed in`
+                          : `${cliName} installed`
+                        : `${cliName} not installed`}
+                    </span>
+                  );
+                })()}
+              </div>
             </div>
 
             <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-3">
-              {AI_PROVIDER_OPTIONS.map((provider) => (
-                <button
-                  key={provider}
-                  type="button"
-                  aria-pressed={aiProvider === provider}
-                  onClick={() => handleSelectAiProvider(provider)}
-                  className={`rounded-xl border p-3.5 text-left transition ${
-                    aiProvider === provider
-                      ? 'border-slop-accent bg-slop-soft-tint/65'
-                      : 'border-black/[0.08] bg-slop-panel/60 hover:bg-slop-panel dark:border-white/[0.1]'
-                  }`}
-                >
-                  <div className="flex items-center justify-between">
-                    <Terminal className="h-4.5 w-4.5 text-slop-ink" />
-                    {aiProvider === provider && (
-                      <span className="bg-slop-accent rounded-md px-2 py-0.5 text-[10px] font-bold text-white">
-                        Active
-                      </span>
-                    )}
-                  </div>
-                  <div className="font-display mt-2 text-base font-bold text-slop-ink">
-                    {getProviderDisplayName(provider)} (<code>{getProviderCliName(provider)}</code>)
-                  </div>
-                </button>
-              ))}
+              {AI_PROVIDER_OPTIONS.map((provider) => {
+                const info = harnessesState.getHarness(provider);
+                const installed = info?.installed ?? isProviderCliAvailable(settings, provider);
+                const isRunning = info?.job?.status === 'running';
+                return (
+                  <button
+                    key={provider}
+                    type="button"
+                    aria-pressed={aiProvider === provider}
+                    onClick={() => handleSelectAiProvider(provider)}
+                    className={`rounded-xl border p-3.5 text-left transition ${
+                      aiProvider === provider
+                        ? 'border-slop-accent bg-slop-soft-tint/65'
+                        : 'border-black/[0.08] bg-slop-panel/60 hover:bg-slop-panel dark:border-white/[0.1]'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <Terminal className="h-4.5 w-4.5 text-slop-ink" />
+                      <div className="flex items-center gap-1.5">
+                        {isRunning && (
+                          <span className="inline-flex items-center gap-1 rounded-md bg-black/[0.08] px-2 py-0.5 text-[10px] font-bold text-slop-ink dark:bg-white/[0.12]">
+                            <RefreshCw aria-hidden="true" className="h-2.5 w-2.5 animate-spin" />
+                            {info?.job?.action === 'update' ? 'Updating' : 'Installing'}
+                          </span>
+                        )}
+                        {!isRunning && info?.updateAvailable && (
+                          <span className="rounded-md bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-900 dark:bg-amber-500/20 dark:text-amber-200">
+                            Update
+                          </span>
+                        )}
+                        {aiProvider === provider && (
+                          <span className="bg-slop-accent rounded-md px-2 py-0.5 text-[10px] font-bold text-white">
+                            Active
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                    <div className="font-display mt-2 text-base font-bold text-slop-ink">
+                      {getProviderDisplayName(provider)} (<code>{getProviderCliName(provider)}</code>)
+                    </div>
+                    <div className="font-mono-num mt-1 text-[11px] text-stone-600 dark:text-stone-400">
+                      {installed
+                        ? [
+                            info?.version ? `v${info.version}` : 'Installed',
+                            info?.source === 'managed'
+                              ? 'Managed'
+                              : info?.source === 'system'
+                                ? 'System'
+                                : null,
+                          ]
+                            .filter(Boolean)
+                            .join(' · ')
+                        : 'Not installed'}
+                    </div>
+                  </button>
+                );
+              })}
             </div>
 
             {(() => {
               const cliName = getProviderCliName(aiProvider);
+              const selectedHarness = harnessesState.getHarness(aiProvider);
+              const installed =
+                selectedHarness?.installed ?? isProviderCliAvailable(settings, aiProvider);
+              const cliSignedIn =
+                aiProvider === 'codex_cli'
+                  ? codexModelsLive
+                  : aiProvider === 'pi_cli'
+                    ? piModelsLive
+                    : agyModelsLive;
+              const job = selectedHarness?.job ?? null;
+              const isRunning = job?.status === 'running';
+              const actionPending = harnessActionBusy === aiProvider || isRunning;
+              const signInCommand = getHarnessSignInCommand(aiProvider, harnessesState.inDocker);
               const field =
                 aiProvider === 'codex_cli'
                   ? {
@@ -1349,45 +1473,222 @@ export function SettingsView({
                         setValue: setAgyCliPath,
                         choose: 'models',
                       };
+
               return (
-                <div className="mt-4 max-w-xl">
-                  <label
-                    htmlFor={field.id}
-                    className="block text-xs font-bold text-stone-700 dark:text-stone-300"
-                  >
-                    <code>{cliName}</code> Binary Path
-                  </label>
-                  <input
-                    id={field.id}
-                    name={field.key}
-                    type="text"
-                    autoCorrect="off"
-                    autoCapitalize="none"
-                    spellCheck={false}
-                    value={field.value}
-                    onChange={(e) => field.setValue(e.target.value)}
-                    onBlur={() => void persistInstant({ [field.key]: field.value })}
-                    placeholder={`/usr/local/bin/${cliName}`}
-                    className="slop-input mt-1.5 w-full rounded-xl px-3 py-2 font-mono-num text-base text-slop-ink sm:text-sm"
-                  />
-                  <p className="mt-2 text-xs text-stone-500 dark:text-stone-400">
-                    Choose {field.choose} directly in <strong>Chat</strong> and{' '}
-                    <button
-                      type="button"
-                      onClick={() => handleSelectTab('auto_review')}
-                      className="font-bold text-slop-accent hover:underline"
+                <div className="mt-4 space-y-4">
+                  {/* Install / Update controls */}
+                  <div className="max-w-xl rounded-xl border border-black/[0.08] bg-slop-panel/50 p-4 dark:border-white/[0.1]">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div className="min-w-0">
+                        <div className="text-xs font-bold text-slop-ink">
+                          {getProviderDisplayName(aiProvider)} Harness
+                        </div>
+                        <div className="font-mono-num mt-0.5 text-xs text-stone-600 dark:text-stone-400">
+                          {installed ? (
+                            <>
+                              {selectedHarness?.version
+                                ? `v${selectedHarness.version}`
+                                : 'Installed'}
+                              {selectedHarness?.source === 'managed'
+                                ? ' · managed by SlopMiles'
+                                : selectedHarness?.source === 'system'
+                                  ? ' · installed on system'
+                                  : ''}
+                              {selectedHarness?.updateAvailable && selectedHarness.latestVersion
+                                ? ` · v${selectedHarness.latestVersion} available`
+                                : ''}
+                            </>
+                          ) : (
+                            `Not installed on this server yet`
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        {!installed && (
+                          <button
+                            type="button"
+                            disabled={actionPending}
+                            onClick={() => void handleInstallHarness(aiProvider)}
+                            className="slop-btn bg-slop-accent inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold text-white disabled:opacity-60"
+                          >
+                            {isRunning ? (
+                              <RefreshCw aria-hidden="true" className="h-3.5 w-3.5 animate-spin" />
+                            ) : (
+                              <Download aria-hidden="true" className="h-3.5 w-3.5" />
+                            )}
+                            {isRunning ? 'Installing...' : `Install ${cliName}`}
+                          </button>
+                        )}
+
+                        {installed && selectedHarness?.canUpdate && (
+                          <button
+                            type="button"
+                            disabled={actionPending || isGenerating}
+                            title={
+                              isGenerating
+                                ? 'Wait for the active review or assessment to finish before updating'
+                                : undefined
+                            }
+                            onClick={() => void handleUpdateHarness(aiProvider)}
+                            className={`slop-btn inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold disabled:opacity-60 ${
+                              selectedHarness.updateAvailable
+                                ? 'bg-slop-accent text-white'
+                                : 'border border-black/[0.09] bg-slop-ground text-slop-ink hover:bg-slop-panel dark:border-white/[0.12]'
+                            }`}
+                          >
+                            {isRunning ? (
+                              <RefreshCw aria-hidden="true" className="h-3.5 w-3.5 animate-spin" />
+                            ) : (
+                              <ArrowUpCircle aria-hidden="true" className="h-3.5 w-3.5" />
+                            )}
+                            {isRunning
+                              ? 'Updating...'
+                              : selectedHarness.updateAvailable && selectedHarness.latestVersion
+                                ? `Update to v${selectedHarness.latestVersion}`
+                                : `Update ${cliName}`}
+                          </button>
+                        )}
+
+                        {installed &&
+                          selectedHarness &&
+                          !selectedHarness.canUpdate &&
+                          selectedHarness.canInstallManaged && (
+                            <button
+                              type="button"
+                              disabled={actionPending || isGenerating}
+                              onClick={() => void handleInstallHarness(aiProvider)}
+                              className="slop-btn inline-flex items-center gap-1.5 rounded-xl border border-black/[0.09] bg-slop-ground px-3.5 py-2 text-xs font-bold text-slop-ink hover:bg-slop-panel disabled:opacity-60 dark:border-white/[0.12]"
+                            >
+                              {isRunning ? (
+                                <RefreshCw aria-hidden="true" className="h-3.5 w-3.5 animate-spin" />
+                              ) : (
+                                <Download aria-hidden="true" className="h-3.5 w-3.5" />
+                              )}
+                              {isRunning ? 'Installing...' : 'Install managed copy'}
+                            </button>
+                          )}
+
+                        {selectedHarness?.canUninstall && (
+                          <button
+                            type="button"
+                            disabled={actionPending || isGenerating}
+                            title={
+                              isGenerating
+                                ? 'Wait for the active review or assessment to finish'
+                                : `Remove SlopMiles-managed ${cliName}`
+                            }
+                            onClick={() => void handleUninstallHarness(aiProvider)}
+                            className="slop-btn inline-flex items-center gap-1 rounded-xl px-2.5 py-2 text-xs font-bold text-stone-600 hover:bg-rose-50 hover:text-rose-700 disabled:opacity-50 dark:text-stone-300 dark:hover:bg-rose-500/20 dark:hover:text-rose-300"
+                          >
+                            <Trash2 aria-hidden="true" className="h-3.5 w-3.5" />
+                            Remove
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    {job && (
+                      <div
+                        role={job.status === 'error' ? 'alert' : 'status'}
+                        aria-live="polite"
+                        className={`mt-3 rounded-lg border border-l-3 px-3 py-2 text-xs ${
+                          job.status === 'error'
+                            ? 'border-rose-200 border-l-rose-500 bg-rose-50/80 text-rose-900 dark:border-rose-500/25 dark:border-l-rose-400 dark:bg-rose-950/50 dark:text-rose-200'
+                            : job.status === 'success'
+                              ? 'border-emerald-200 border-l-emerald-500 bg-emerald-50/75 text-emerald-950 dark:border-emerald-500/25 dark:border-l-emerald-400 dark:bg-emerald-950/50 dark:text-emerald-200'
+                              : 'border-black/[0.08] border-l-slop-accent bg-slop-ground/80 text-stone-700 dark:border-white/[0.1] dark:text-stone-200'
+                        }`}
+                      >
+                        <div className="font-semibold">
+                          {job.status === 'error' ? job.error || 'Operation failed' : job.message}
+                        </div>
+                        {job.outputTail?.trim() && (
+                          <details className="mt-1.5">
+                            <summary className="cursor-pointer font-semibold opacity-80">
+                              Output log
+                            </summary>
+                            <pre className="mt-1.5 max-h-40 overflow-auto rounded-md bg-black/[0.05] p-2 font-mono-num text-[11px] whitespace-pre-wrap dark:bg-black/30">
+                              {job.outputTail.trim()}
+                            </pre>
+                          </details>
+                        )}
+                      </div>
+                    )}
+
+                    {installed && cliSignedIn === false && (
+                      <div className="mt-3 border-t border-black/[0.07] pt-3 text-xs dark:border-white/[0.08]">
+                        <p className="text-stone-600 dark:text-stone-400">
+                          {getHarnessSignInHint(aiProvider)}
+                        </p>
+                        <div className="mt-2 flex flex-wrap items-center gap-2">
+                          <code className="min-w-0 flex-1 overflow-x-auto rounded-lg bg-slop-ground px-2.5 py-1.5 font-mono-num text-[11px] font-semibold text-slop-ink">
+                            {signInCommand}
+                          </code>
+                          <button
+                            type="button"
+                            onClick={() => void copyHarnessCmd(signInCommand)}
+                            className="slop-btn inline-flex items-center gap-1 rounded-lg border border-black/[0.09] bg-slop-ground px-2.5 py-1.5 text-xs font-bold text-slop-ink hover:bg-slop-panel dark:border-white/[0.12]"
+                          >
+                            {copiedHarnessCmd ? (
+                              <>
+                                <Check
+                                  aria-hidden="true"
+                                  className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400"
+                                />
+                                Copied
+                              </>
+                            ) : (
+                              <>
+                                <Copy aria-hidden="true" className="h-3.5 w-3.5" />
+                                Copy
+                              </>
+                            )}
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="max-w-xl">
+                    <label
+                      htmlFor={field.id}
+                      className="block text-xs font-bold text-stone-700 dark:text-stone-300"
                     >
-                      Auto-Review
-                    </button>
-                    .
-                  </p>
-                  {aiProvider === 'pi_cli' && (
+                      <code>{cliName}</code> Binary Path
+                    </label>
+                    <input
+                      id={field.id}
+                      name={field.key}
+                      type="text"
+                      autoCorrect="off"
+                      autoCapitalize="none"
+                      spellCheck={false}
+                      value={field.value}
+                      onChange={(e) => field.setValue(e.target.value)}
+                      onBlur={() => void persistInstant({ [field.key]: field.value })}
+                      placeholder={`Auto-detect (${cliName})`}
+                      className="slop-input mt-1.5 w-full rounded-xl px-3 py-2 font-mono-num text-base text-slop-ink sm:text-sm"
+                    />
                     <p className="mt-2 text-xs text-stone-500 dark:text-stone-400">
-                      pi lists models from the providers it&rsquo;s signed in to (
-                      <code>pi auth login &lt;provider&gt;</code> or a provider API key). It has no
-                      sandbox, so coaching turns run with this server&rsquo;s user permissions.
+                      Choose {field.choose} directly in <strong>Chat</strong> and{' '}
+                      <button
+                        type="button"
+                        onClick={() => handleSelectTab('auto_review')}
+                        className="font-bold text-slop-accent hover:underline"
+                      >
+                        Auto-Review
+                      </button>
+                      .
                     </p>
-                  )}
+                    {aiProvider === 'pi_cli' && (
+                      <p className="mt-2 text-xs text-stone-500 dark:text-stone-400">
+                        pi lists models from the providers it&rsquo;s signed in to (
+                        <code>pi auth login &lt;provider&gt;</code> or a provider API key). It has no
+                        sandbox, so coaching turns run with this server&rsquo;s user permissions.
+                      </p>
+                    )}
+                  </div>
                 </div>
               );
             })()}
