@@ -23,6 +23,11 @@ nonisolated struct Shoe: Codable, Sendable, Hashable, Identifiable {
     var imageCacheKey: String {
         "\(id)|\(imageUpdatedAt ?? "")"
     }
+
+    /// The name is optional: fall back to the brand, then a generic label.
+    var displayName: String {
+        name.nonEmpty ?? brand?.nonEmpty ?? String(localized: "Shoe")
+    }
 }
 
 /// Request payload for `POST /api/shoes` and `PUT /api/shoes/:id`.

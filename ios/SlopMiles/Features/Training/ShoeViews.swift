@@ -13,7 +13,7 @@ struct ShoeThumbnailView: View {
             switch self {
             case .xs: CGSize(width: 16, height: 16)
             case .sm: CGSize(width: 28, height: 28)
-            case .md: CGSize(width: 64, height: 56)
+            case .md: CGSize(width: 96, height: 80)
             case .lg: CGSize(width: 96, height: 84)
             }
         }
@@ -22,7 +22,7 @@ struct ShoeThumbnailView: View {
             switch self {
             case .xs: 4
             case .sm: 8
-            case .md: 12
+            case .md: 14
             case .lg: 14
             }
         }
@@ -31,7 +31,7 @@ struct ShoeThumbnailView: View {
             switch self {
             case .xs: 9
             case .sm: 13
-            case .md: 22
+            case .md: 28
             case .lg: 30
             }
         }
@@ -40,6 +40,8 @@ struct ShoeThumbnailView: View {
     let shoe: Shoe?
     var previewOverride: UIImage?
     var size: Size = .sm
+    /// When set, shown under the placeholder icon if there is no photo.
+    var fallbackLabel: String?
 
     @Environment(AppSession.self) private var session
     @Environment(\.slop) private var theme
@@ -70,6 +72,19 @@ struct ShoeThumbnailView: View {
                     .scaledToFill()
                     .frame(width: dims.width, height: dims.height)
                     .clipped()
+            } else if let fallbackLabel {
+                VStack(spacing: 3) {
+                    Image(systemName: "shoe.2.fill")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(SlopTheme.muted)
+                    Text(fallbackLabel)
+                        .bodyFont(11, weight: .bold)
+                        .foregroundStyle(SlopTheme.ink)
+                        .multilineTextAlignment(.center)
+                        .lineLimit(2)
+                        .minimumScaleFactor(0.8)
+                }
+                .padding(6)
             } else {
                 Image(systemName: "shoe.2.fill")
                     .font(.system(size: size.iconSize, weight: .semibold))
@@ -246,14 +261,15 @@ struct RunShoeQuickPicker: View {
                     if let onAddShoe {
                         Button(action: onAddShoe) {
                             Image(systemName: "plus")
-                                .font(.system(size: 14, weight: .bold))
+                                .font(.system(size: 16, weight: .bold))
                                 .foregroundStyle(SlopTheme.muted)
-                                .frame(width: 44, height: 44)
-                                .background(theme.ground, in: .rect(cornerRadius: 12))
+                                .frame(width: 64, height: ShoeThumbnailView.Size.md.dimensions.height)
+                                .background(theme.ground, in: .rect(cornerRadius: 14))
                                 .overlay(
-                                    RoundedRectangle(cornerRadius: 12)
+                                    RoundedRectangle(cornerRadius: 14)
                                         .strokeBorder(SlopTheme.borderStrong, style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
                                 )
+                                .padding(4)
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel("Add shoe")
@@ -267,7 +283,7 @@ struct RunShoeQuickPicker: View {
 
     private func shoeChip(_ shoe: Shoe) -> some View {
         let isSelected = run.shoeId == shoe.id
-        let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: ShoeThumbnailView.Size.md.cornerRadius + 4, style: .continuous)
         return Button {
             let nextID: String? = isSelected ? nil : shoe.id
             Task {
@@ -276,46 +292,29 @@ struct RunShoeQuickPicker: View {
                 }
             }
         } label: {
-            HStack(spacing: 8) {
-                ZStack(alignment: .bottomTrailing) {
-                    ShoeThumbnailView(shoe: shoe, size: .sm)
-                    if isSelected {
-                        Image(systemName: "checkmark")
-                            .font(.system(size: 8, weight: .black))
-                            .foregroundStyle(.white)
-                            .frame(width: 14, height: 14)
-                            .background(theme.accentSolid, in: .circle)
-                            .overlay(Circle().strokeBorder(theme.ground, lineWidth: 1.5))
-                            .offset(x: 3, y: 3)
-                    }
-                }
-
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(shoe.name)
-                        .bodyFont(12, weight: .bold)
-                        .foregroundStyle(SlopTheme.ink)
-                        .lineLimit(1)
-                    Text("\(units.distance(meters: shoe.totalDistanceMeters))\(shoe.retired ? " · Retired" : "")")
-                        .monoFont(10, weight: .semibold)
-                        .foregroundStyle(SlopTheme.muted)
-                        .lineLimit(1)
+            ZStack(alignment: .bottomTrailing) {
+                ShoeThumbnailView(shoe: shoe, size: .md, fallbackLabel: shoe.displayName)
+                    .overlay(
+                        shape.strokeBorder(theme.accent, lineWidth: 2.5)
+                            .padding(-4)
+                            .opacity(isSelected ? 1 : 0)
+                    )
+                    .opacity(isSelected ? 1 : 0.85)
+                if isSelected {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 10, weight: .black))
+                        .foregroundStyle(.white)
+                        .frame(width: 20, height: 20)
+                        .background(theme.accentSolid, in: .circle)
+                        .overlay(Circle().strokeBorder(theme.ground, lineWidth: 1.5))
+                        .offset(x: 5, y: 5)
                 }
             }
-            .padding(.leading, 6)
-            .padding(.trailing, 10)
-            .padding(.vertical, 6)
-            .frame(minHeight: 44)
-            .background(isSelected ? theme.softTint : theme.ground, in: shape)
-            .overlay(
-                shape.strokeBorder(
-                    isSelected ? theme.accent : SlopTheme.borderStrong,
-                    lineWidth: isSelected ? 1.5 : 1
-                )
-            )
+            .padding(4)
             .contentShape(shape)
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("\(shoe.name), \(units.distance(meters: shoe.totalDistanceMeters))")
+        .accessibilityLabel("\(shoe.displayName), \(units.distance(meters: shoe.totalDistanceMeters))\(shoe.retired ? ", Retired" : "")")
         .accessibilityAddTraits(isSelected ? .isSelected : [])
         .accessibilityHint(isSelected ? "Removes this shoe from the run" : "Assigns this shoe to the run")
     }
@@ -406,7 +405,7 @@ struct ShoesSection: View {
             .ignoresSafeArea()
         }
         .confirmationDialog(
-            "Delete \(pendingDelete?.name ?? "shoe")?",
+            "Delete \(pendingDelete?.displayName ?? "shoe")?",
             isPresented: Binding(get: { pendingDelete != nil }, set: { if !$0 { pendingDelete = nil } }),
             titleVisibility: .visible,
             presenting: pendingDelete
@@ -419,7 +418,7 @@ struct ShoesSection: View {
                 }
             }
         } message: { shoe in
-            Text("Permanently delete \(shoe.name) and its photo? Runs tagged with it will remain without a shoe. Use Retire to keep mileage history.")
+            Text("Permanently delete \(shoe.displayName) and its photo? Runs tagged with it will remain without a shoe. Use Retire to keep mileage history.")
         }
         .errorAlert($error)
     }
@@ -499,9 +498,9 @@ struct ShoesSection: View {
                     ZStack(alignment: .bottomTrailing) {
                         ShoeThumbnailView(shoe: shoe, size: .md)
                         if uploadingShoeID == shoe.id {
-                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            RoundedRectangle(cornerRadius: ShoeThumbnailView.Size.md.cornerRadius, style: .continuous)
                                 .fill(.black.opacity(0.45))
-                                .frame(width: 64, height: 56)
+                                .frame(width: ShoeThumbnailView.Size.md.dimensions.width, height: ShoeThumbnailView.Size.md.dimensions.height)
                                 .overlay(ProgressView().tint(.white))
                         } else {
                             Image(systemName: "camera.fill")
@@ -514,11 +513,11 @@ struct ShoesSection: View {
                         }
                     }
                 }
-                .accessibilityLabel("Change photo for \(shoe.name)")
+                .accessibilityLabel("Change photo for \(shoe.displayName)")
 
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 6) {
-                        if let brand = shoe.brand?.nonEmpty {
+                        if let brand = shoe.brand?.nonEmpty, shoe.name.nonEmpty != nil {
                             Text(brand.uppercased())
                                 .bodyFont(10, weight: .bold)
                                 .tracking(0.5)
@@ -532,7 +531,7 @@ struct ShoesSection: View {
                         }
                     }
 
-                    Text(shoe.name)
+                    Text(shoe.displayName)
                         .displayFont(16)
                         .foregroundStyle(SlopTheme.ink)
                         .lineLimit(1)
@@ -608,7 +607,7 @@ struct ShoesSection: View {
                         .contentShape(.rect)
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("Edit \(shoe.name)")
+                .accessibilityLabel("Edit \(shoe.displayName)")
 
                 Button {
                     Task {
@@ -624,7 +623,7 @@ struct ShoesSection: View {
                         .contentShape(.rect)
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel(shoe.retired ? "Restore \(shoe.name)" : "Retire \(shoe.name)")
+                .accessibilityLabel(shoe.retired ? "Restore \(shoe.displayName)" : "Retire \(shoe.displayName)")
 
                 Button {
                     pendingDelete = shoe
@@ -636,7 +635,7 @@ struct ShoesSection: View {
                         .contentShape(.rect)
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("Delete \(shoe.name)")
+                .accessibilityLabel("Delete \(shoe.displayName)")
             }
 
             if let notes = shoe.notes?.nonEmpty {
@@ -828,7 +827,7 @@ struct ShoeEditorSheet: View {
                             Text(shoe == nil ? "Add" : "Save").bold()
                         }
                     }
-                    .disabled(isSaving || processingPhoto || name.nonEmpty == nil)
+                    .disabled(isSaving || processingPhoto)
                 }
             }
         }
@@ -982,8 +981,6 @@ struct ShoeEditorSheet: View {
     }
 
     private func save() async {
-        guard let cleanName = name.nonEmpty else { return }
-
         let parsedInitial = parseMeters(initialDistance) ?? 0
         if parsedInitial.isNaN || parsedInitial < 0 {
             error = ErrorMessage(
@@ -1003,7 +1000,7 @@ struct ShoeEditorSheet: View {
         }
 
         let draft = ShoeDraft(
-            name: cleanName,
+            name: name.nonEmpty ?? "",
             brand: brand.nonEmpty,
             initialDistanceMeters: parsedInitial,
             maxDistanceMeters: parsedMax,
@@ -1019,10 +1016,11 @@ struct ShoeEditorSheet: View {
         isSaving = true
         defer { isSaving = false }
         let capturedPreview = pendingPreview
+        let previousIDs = Set(session.shoes.map(\.id))
         await $error.capture("Couldn't save shoe") {
             try await session.saveShoe(draft, id: shoe?.id)
             if let capturedPreview,
-               let saved = session.shoes.first(where: { shoe != nil ? $0.id == shoe!.id : $0.name == cleanName && $0.hasImage }) {
+               let saved = session.shoes.first(where: { shoe != nil ? $0.id == shoe!.id : !previousIDs.contains($0.id) }) {
                 session.shoeImages.prime(capturedPreview, for: saved.imageCacheKey)
             }
             dismiss()

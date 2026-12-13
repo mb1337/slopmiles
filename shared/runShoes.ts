@@ -28,6 +28,11 @@ export function applyRunShoes(
   });
 }
 
+/** Label for a shoe whose name is optional: name, then brand, then a generic fallback. */
+export function shoeDisplayName(shoe: Pick<Shoe, 'name' | 'brand'>): string {
+  return shoe.name?.trim() || shoe.brand?.trim() || 'Shoe';
+}
+
 export function buildShoeImageUrl(shoe: Pick<Shoe, 'id' | 'hasImage' | 'imageUpdatedAt'>): string | null {
   if (!shoe.hasImage) return null;
   const base = `/api/shoes/${encodeURIComponent(shoe.id)}/image`;

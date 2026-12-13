@@ -39,12 +39,14 @@ interface ShoeThumbnailProps {
   srcOverride?: string | null;
   size?: 'xs' | 'sm' | 'md' | 'lg';
   className?: string;
+  /** When set, shown under the placeholder icon if there is no photo. */
+  fallbackLabel?: string;
 }
 
 const SIZE_CLASSES: Record<NonNullable<ShoeThumbnailProps['size']>, { box: string; icon: string }> = {
   xs: { box: 'h-4 w-4 rounded', icon: 'h-3 w-3' },
   sm: { box: 'h-7 w-7 rounded-lg', icon: 'h-4 w-4' },
-  md: { box: 'h-14 w-16 rounded-xl', icon: 'h-6 w-6' },
+  md: { box: 'h-20 w-24 rounded-xl', icon: 'h-8 w-8' },
   lg: { box: 'h-24 w-28 rounded-xl', icon: 'h-9 w-9' },
 };
 
@@ -53,6 +55,7 @@ export function ShoeThumbnail({
   srcOverride,
   size = 'sm',
   className = '',
+  fallbackLabel,
 }: ShoeThumbnailProps) {
   const resolvedSrc = srcOverride !== undefined ? srcOverride : buildShoeImageUrl(shoe);
   const [failed, setFailed] = useState(false);
@@ -77,6 +80,19 @@ export function ShoeThumbnail({
           onError={() => setFailed(true)}
           className="h-full w-full object-cover"
         />
+      </span>
+    );
+  }
+
+  if (fallbackLabel) {
+    return (
+      <span
+        className={`inline-flex shrink-0 flex-col items-center justify-center gap-1 bg-slop-panel p-1.5 text-center ring-1 ring-black/[0.08] dark:ring-white/[0.12] ${dims.box} ${className}`}
+      >
+        <RunningShoeSvg className="h-4 w-4 shrink-0 text-stone-500 dark:text-stone-400" />
+        <span className="line-clamp-2 break-words text-[11px] font-bold leading-tight text-slop-ink">
+          {fallbackLabel}
+        </span>
       </span>
     );
   }

@@ -141,7 +141,7 @@ struct DayRow: View {
                 if let dayShoe {
                     HStack(spacing: 4) {
                         ShoeThumbnailView(shoe: dayShoe, size: .xs)
-                        Text(dayShoe.name)
+                        Text(dayShoe.displayName)
                             .bodyFont(10, weight: .bold)
                             .foregroundStyle(SlopTheme.body)
                             .lineLimit(1)

@@ -126,6 +126,7 @@ export interface StravaRun {
 
 export interface Shoe {
   id: string;
+  /** Model or nickname; may be empty. Use `shoeDisplayName` for a label. */
   name: string;
   brand?: string;
   /** Mileage already on the shoe before tracking in SlopMiles (in meters). */

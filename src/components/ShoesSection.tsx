@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { Archive, ArchiveRestore, Pencil, Plus, Star, Trash2 } from 'lucide-react';
 import type { ShoeWithStats, UnitPreference } from '../../shared/types';
+import { shoeDisplayName } from '../../shared/runShoes';
 import { formatDistanceFromMeters, formatShortDate } from '../lib/format';
 import { ConfirmDialog } from './ConfirmDialog';
 import { RunningShoeSvg, ShoeThumbnail } from './ShoeThumbnail';
@@ -159,6 +160,7 @@ export function ShoesSection({
         <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
           {visibleShoes.map((shoe) => {
             const wear = getWearStatus(shoe);
+            const label = shoeDisplayName(shoe);
             const isBusy = busyId === shoe.id;
             const hasMax = Boolean(shoe.maxDistanceMeters && shoe.maxDistanceMeters > 0);
             const remainingMeters =
@@ -180,7 +182,7 @@ export function ShoesSection({
                     type="button"
                     disabled={isOffline}
                     onClick={() => onEditShoe(shoe)}
-                    aria-label={`Edit ${shoe.name} photo and details`}
+                    aria-label={`Edit ${label} photo and details`}
                     title="Edit shoe & photo"
                     className="group relative shrink-0 rounded-xl focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slop-accent disabled:cursor-default"
                   >
@@ -197,7 +199,7 @@ export function ShoesSection({
 
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-1.5">
-                      {shoe.brand && (
+                      {shoe.brand && shoe.name.trim() && (
                         <span className="text-[10px] font-bold uppercase tracking-wider text-stone-500 dark:text-stone-400">
                           {shoe.brand}
                         </span>
@@ -216,7 +218,7 @@ export function ShoesSection({
                     </div>
 
                     <h3 className="font-display mt-0.5 truncate text-base font-bold text-slop-ink">
-                      {shoe.name}
+                      {label}
                     </h3>
 
                     <div className="mt-1 flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5">
@@ -245,7 +247,7 @@ export function ShoesSection({
                         }
                         value={wear.pct}
                         max={100}
-                        aria-label={`${shoe.name} wear: ${formatDistanceFromMeters(shoe.totalDistanceMeters, units)} of ${formatDistanceFromMeters(shoe.maxDistanceMeters, units)} (${wear.pct}%)`}
+                        aria-label={`${label} wear: ${formatDistanceFromMeters(shoe.totalDistanceMeters, units)} of ${formatDistanceFromMeters(shoe.maxDistanceMeters, units)} (${wear.pct}%)`}
                       />
                       <div className="mt-1 flex items-center justify-between gap-2 text-[11px]">
                         {wear.badgeText ? (
@@ -287,7 +289,7 @@ export function ShoesSection({
                           type="button"
                           disabled={isBusy}
                           onClick={() => onEditShoe(shoe)}
-                          aria-label={`Edit ${shoe.name}`}
+                          aria-label={`Edit ${label}`}
                           title="Edit shoe"
                           className="flex h-7 w-7 items-center justify-center rounded-lg text-stone-500 transition hover:bg-slop-panel hover:text-slop-ink disabled:opacity-45 dark:text-stone-400"
                         >
@@ -297,7 +299,7 @@ export function ShoesSection({
                           type="button"
                           disabled={isBusy}
                           onClick={() => void handleToggleRetire(shoe)}
-                          aria-label={shoe.retired ? `Restore ${shoe.name}` : `Retire ${shoe.name}`}
+                          aria-label={shoe.retired ? `Restore ${label}` : `Retire ${label}`}
                           title={shoe.retired ? 'Restore to active rotation' : 'Retire shoe'}
                           className="flex h-7 w-7 items-center justify-center rounded-lg text-stone-500 transition hover:bg-slop-panel hover:text-slop-ink disabled:opacity-45 dark:text-stone-400"
                         >
@@ -311,7 +313,7 @@ export function ShoesSection({
                           type="button"
                           disabled={isBusy}
                           onClick={() => setPendingDelete(shoe)}
-                          aria-label={`Delete ${shoe.name}`}
+                          aria-label={`Delete ${label}`}
                           title="Delete shoe"
                           className="flex h-7 w-7 items-center justify-center rounded-lg text-stone-400 transition hover:bg-rose-50 hover:text-rose-700 disabled:opacity-45 dark:text-stone-500 dark:hover:bg-rose-500/20 dark:hover:text-rose-300"
                         >
@@ -361,7 +363,7 @@ export function ShoesSection({
           {pendingDelete && (
             <>
               Permanently delete{' '}
-              <strong className="font-semibold text-slop-ink">{pendingDelete.name}</strong> and its
+              <strong className="font-semibold text-slop-ink">{shoeDisplayName(pendingDelete)}</strong> and its
               photo? Runs tagged with it will remain in your history without a shoe assigned. To
               keep mileage history instead, use <strong>Retire</strong>.
             </>

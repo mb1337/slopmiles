@@ -2550,7 +2550,8 @@ export function getShoeImageMeta(
 
 export interface SaveShoeInput {
   id?: string;
-  name: string;
+  /** Optional: stored as an empty string when omitted or blank. */
+  name?: string;
   brand?: string | null;
   initialDistanceMeters?: number;
   maxDistanceMeters?: number | null;
@@ -2560,10 +2561,7 @@ export interface SaveShoeInput {
 }
 
 export function saveShoe(input: SaveShoeInput): Shoe {
-  const cleanName = input.name.replace(/\s+/g, ' ').trim().slice(0, 80);
-  if (!cleanName) {
-    throw new Error('Shoe name is required.');
-  }
+  const cleanName = (input.name ?? '').replace(/\s+/g, ' ').trim().slice(0, 80);
   const nowIso = new Date().toISOString();
   const id = input.id?.trim() || crypto.randomUUID();
 

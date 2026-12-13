@@ -1,7 +1,14 @@
 import { Check, Plus } from 'lucide-react';
 import type { ShoeWithStats, StravaRun, UnitPreference } from '../../shared/types';
+import { shoeDisplayName } from '../../shared/runShoes';
 import { formatDistanceFromMeters } from '../lib/format';
 import { RunningShoeSvg, ShoeThumbnail } from './ShoeThumbnail';
+
+function shoeChipLabel(shoe: ShoeWithStats, units: UnitPreference): string {
+  const parts = [shoeDisplayName(shoe), formatDistanceFromMeters(shoe.totalDistanceMeters, units)];
+  if (shoe.retired) parts.push('Retired');
+  return parts.join(' · ');
+}
 
 interface RunShoeQuickPickerProps {
   run: StravaRun;
@@ -32,12 +39,13 @@ export function RunShoeQuickPicker({
         <span className="text-[0.6875rem] font-bold uppercase tracking-wider text-stone-500 dark:text-stone-400">
           Shoe
         </span>
-        <span className="inline-flex items-center gap-2 rounded-xl border border-slop-accent/35 bg-slop-soft-tint/70 py-1 pl-1.5 pr-2.5 text-xs font-bold text-slop-ink">
-          <ShoeThumbnail shoe={assignedShoe} size="sm" />
-          <span className="truncate">{assignedShoe.name}</span>
-          <span className="font-mono-num text-[11px] font-semibold text-stone-500 dark:text-stone-400">
-            {formatDistanceFromMeters(assignedShoe.totalDistanceMeters, units)}
-          </span>
+        <span
+          role="img"
+          aria-label={shoeChipLabel(assignedShoe, units)}
+          title={shoeChipLabel(assignedShoe, units)}
+          className="inline-flex rounded-xl ring-2 ring-slop-accent/35"
+        >
+          <ShoeThumbnail shoe={assignedShoe} size="md" fallbackLabel={shoeDisplayName(assignedShoe)} />
         </span>
       </div>
     );
@@ -84,46 +92,37 @@ export function RunShoeQuickPicker({
       <div
         role="group"
         aria-label={`Select shoe worn for ${run.name}`}
-        className="flex flex-wrap items-center gap-1.5"
+        className="flex flex-wrap items-center gap-2.5"
       >
         {selectableShoes.map((shoe) => {
           const isSelected = run.shoeId === shoe.id;
+          const label = shoeChipLabel(shoe, units);
           return (
             <button
               key={shoe.id}
               type="button"
               aria-pressed={isSelected}
+              aria-label={label}
+              title={label}
               onClick={() => {
                 if (!onSelectShoe) return;
                 void onSelectShoe(run.id, isSelected ? null : shoe.id);
               }}
-              className={`slop-btn group inline-flex min-h-10 max-w-full items-center gap-2 rounded-xl border py-1 pl-1.5 pr-2.5 text-left transition pointer-coarse:min-h-11 ${
+              className={`slop-btn relative shrink-0 rounded-xl transition ${
                 isSelected
-                  ? 'border-slop-accent bg-slop-soft-tint text-slop-ink ring-1 ring-slop-accent/35'
-                  : 'border-black/[0.09] bg-slop-ground text-stone-700 hover:border-black/[0.2] hover:bg-slop-panel dark:border-white/[0.11] dark:text-stone-200 dark:hover:border-white/[0.22]'
+                  ? 'ring-2 ring-slop-accent ring-offset-2 ring-offset-slop-surface'
+                  : 'opacity-80 hover:opacity-100'
               }`}
             >
-              <span className="relative shrink-0">
-                <ShoeThumbnail shoe={shoe} size="sm" />
-                {isSelected && (
-                  <span
-                    aria-hidden="true"
-                    className="bg-slop-accent absolute -bottom-1 -right-1 flex h-3.5 w-3.5 items-center justify-center rounded-full text-white ring-2 ring-slop-surface"
-                  >
-                    <Check className="h-2.5 w-2.5 stroke-[3.5]" />
-                  </span>
-                )}
-              </span>
-
-              <span className="min-w-0 leading-tight">
-                <span className="block max-w-[10.5rem] truncate text-xs font-bold text-slop-ink">
-                  {shoe.name}
+              <ShoeThumbnail shoe={shoe} size="md" fallbackLabel={shoeDisplayName(shoe)} />
+              {isSelected && (
+                <span
+                  aria-hidden="true"
+                  className="bg-slop-accent absolute -bottom-1.5 -right-1.5 flex h-5 w-5 items-center justify-center rounded-full text-white ring-2 ring-slop-surface"
+                >
+                  <Check className="h-3 w-3 stroke-[3.5]" />
                 </span>
-                <span className="font-mono-num block text-[10px] font-semibold text-stone-500 dark:text-stone-400">
-                  {formatDistanceFromMeters(shoe.totalDistanceMeters, units)}
-                  {shoe.retired ? ' · Retired' : ''}
-                </span>
-              </span>
+              )}
             </button>
           );
         })}
@@ -134,9 +133,9 @@ export function RunShoeQuickPicker({
             onClick={onAddShoe}
             aria-label="Add shoe"
             title="Add shoe"
-            className="slop-btn flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-dashed border-black/[0.15] text-stone-500 transition hover:border-slop-accent/60 hover:bg-slop-soft-tint/50 hover:text-slop-accent dark:border-white/[0.16] dark:text-stone-400 pointer-coarse:h-11 pointer-coarse:w-11"
+            className="slop-btn flex h-20 w-16 shrink-0 items-center justify-center rounded-xl border border-dashed border-black/[0.15] text-stone-500 transition hover:border-slop-accent/60 hover:bg-slop-soft-tint/50 hover:text-slop-accent dark:border-white/[0.16] dark:text-stone-400"
           >
-            <Plus aria-hidden="true" className="h-4 w-4" />
+            <Plus aria-hidden="true" className="h-5 w-5" />
           </button>
         )}
       </div>

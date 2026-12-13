@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { after, describe, it } from 'node:test';
 import type { StravaRun } from '../shared/types.js';
-import { applyRunShoes, computeShoesWithStats, sortShoesForDisplay } from '../shared/runShoes.js';
+import { applyRunShoes, computeShoesWithStats, shoeDisplayName, sortShoesForDisplay } from '../shared/runShoes.js';
 
 const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'slopmiles-shoes-test-'));
 process.env.DATA_DIR = tmpDir;
@@ -159,6 +159,20 @@ describe('shoe mileage tracking persistence & calculations', () => {
 
     // Assigning a nonexistent shoe throws
     assert.throws(() => db.setRunShoe(run2.id, 'nonexistent-shoe-id'), /Shoe not found/);
+  });
+
+  it('saves a shoe without a name and labels it by brand', () => {
+    const branded = db.saveShoe({ brand: 'Hoka' });
+    assert.equal(branded.name, '');
+    assert.equal(shoeDisplayName(branded), 'Hoka');
+
+    const blank = db.saveShoe({ name: '   ' });
+    assert.equal(blank.name, '');
+    assert.equal(shoeDisplayName(blank), 'Shoe');
+
+    const renamed = db.saveShoe({ id: branded.id, name: 'Clifton 9' });
+    assert.equal(renamed.name, 'Clifton 9');
+    assert.equal(shoeDisplayName(renamed), 'Clifton 9');
   });
 
   it('validates, stores, replaces, and deletes shoe images safely on disk', () => {

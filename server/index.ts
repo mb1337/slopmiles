@@ -1217,10 +1217,6 @@ app.post('/api/shoes', shoeJsonParser, (req, res) => {
   try {
     const body = req.body ?? {};
     const name = typeof body.name === 'string' ? body.name.trim() : '';
-    if (!name) {
-      res.status(400).json({ error: 'Shoe name is required.' });
-      return;
-    }
 
     let pendingImageBuffer: Buffer | null = null;
     if (typeof body.imageDataUrl === 'string' && body.imageDataUrl.trim()) {
@@ -1271,10 +1267,6 @@ app.put('/api/shoes/:id', shoeJsonParser, (req, res) => {
   try {
     const body = req.body ?? {};
     const name = typeof body.name === 'string' ? body.name.trim() : existing.name;
-    if (!name) {
-      res.status(400).json({ error: 'Shoe name is required.' });
-      return;
-    }
 
     let pendingImageBuffer: Buffer | null = null;
     if (typeof body.imageDataUrl === 'string' && body.imageDataUrl.trim()) {

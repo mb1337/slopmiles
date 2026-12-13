@@ -1,4 +1,5 @@
 import { sharesHistory } from '../../shared/dataSources';
+import { shoeDisplayName } from '../../shared/runShoes';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
@@ -1056,7 +1057,7 @@ export function TrainingView({
                         return (
                           <span className="inline-flex max-w-[9rem] items-center gap-1 rounded-md bg-slop-panel px-1.5 py-0.5 text-[10px] font-bold text-stone-700 ring-1 ring-black/[0.07] dark:text-stone-300 dark:ring-white/[0.1]">
                             <ShoeThumbnail shoe={dayShoe} size="xs" />
-                            <span className="truncate">{dayShoe.name}</span>
+                            <span className="truncate">{shoeDisplayName(dayShoe)}</span>
                           </span>
                         );
                       })()}
@@ -1266,7 +1267,7 @@ export function TrainingView({
                           const dayShoe = taggedRun?.shoeId ? shoesById.get(taggedRun.shoeId) : null;
                           if (!dayShoe) return null;
                           return (
-                            <span title={`Shoe: ${dayShoe.name}`} className="inline-flex">
+                            <span title={`Shoe: ${shoeDisplayName(dayShoe)}`} className="inline-flex">
                               <ShoeThumbnail shoe={dayShoe} size="xs" />
                             </span>
                           );

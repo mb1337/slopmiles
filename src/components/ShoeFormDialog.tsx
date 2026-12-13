@@ -51,7 +51,6 @@ export function ShoeFormDialog({
   onSubmit,
 }: ShoeFormDialogProps) {
   const dialogRef = useRef<HTMLDialogElement | null>(null);
-  const nameInputRef = useRef<HTMLInputElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const pressedOutsideRef = useRef(false);
 
@@ -151,11 +150,6 @@ export function ShoeFormDialog({
     setError(null);
 
     const trimmedName = name.trim();
-    if (!trimmedName) {
-      setError('Enter a shoe name (for example, Pegasus 41).');
-      nameInputRef.current?.focus();
-      return;
-    }
 
     const parsedInitial = initialDist.trim() ? unitValueToMeters(initialDist, units) : 0;
     if (parsedInitial === null || Number.isNaN(parsedInitial) || parsedInitial < 0) {
@@ -279,7 +273,7 @@ export function ShoeFormDialog({
                 {previewSrc ? (
                   <img
                     src={previewSrc}
-                    alt={`${name || 'Shoe'} preview`}
+                    alt={`${name.trim() || brand.trim() || 'Shoe'} preview`}
                     className="h-full w-full object-cover"
                   />
                 ) : (
@@ -343,19 +337,15 @@ export function ShoeFormDialog({
                 htmlFor={nameId}
                 className="block text-xs font-bold text-stone-700 dark:text-stone-300"
               >
-                Model / Nickname <span aria-hidden="true" className="text-slop-accent">*</span>
+                Model / Nickname
               </label>
               <input
-                ref={nameInputRef}
                 id={nameId}
                 name="name"
                 type="text"
-                required
                 autoFocus
                 enterKeyHint="next"
                 maxLength={80}
-                aria-invalid={Boolean(error && !name.trim())}
-                aria-describedby={error && !name.trim() ? errorId : undefined}
                 value={name}
                 onChange={(e) => {
                   setName(e.target.value);
