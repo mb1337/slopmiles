@@ -222,7 +222,6 @@ private struct AlertPreferencesSection: View {
 
     @Environment(AppSession.self) private var session
     @Environment(\.slop) private var theme
-    @State private var isSaving = false
     @State private var error: ErrorMessage?
 
     /// The web's `WORKOUT_LEAD_TIME_OPTIONS`.
@@ -244,8 +243,6 @@ private struct AlertPreferencesSection: View {
             String(localized: "Alert Preferences"),
             subtitle: String(localized: "For every device, including browsers.")
         ) {
-            if isSaving { ProgressView().controlSize(.small) }
-        } content: {
             VStack(alignment: .leading, spacing: 0) {
                 toggleRow(
                     String(localized: "Workouts"),
@@ -342,8 +339,6 @@ private struct AlertPreferencesSection: View {
 
     private func save(_ patch: PushConfigPatch) {
         Task {
-            isSaving = true
-            defer { isSaving = false }
             await $error.capture("Couldn't save notification settings") {
                 try await session.push.updateConfig(patch)
             }

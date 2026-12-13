@@ -9,7 +9,6 @@ struct AutoReviewSection: View {
 
     @Environment(AppSession.self) private var session
     @Environment(\.slop) private var theme
-    @State private var isSaving = false
     @State private var showingTimeZones = false
     @State private var error: ErrorMessage?
 
@@ -24,8 +23,6 @@ struct AutoReviewSection: View {
             subtitle: String(localized: "When your coach writes the weekly review and next week's plan."),
             showsRule: false
         ) {
-            if isSaving { ProgressView().controlSize(.small) }
-        } content: {
             Toggle(isOn: binding(\.enabled)) {
                 Text(schedule.enabled ? "Enabled" : "Paused")
                     .bodyFont(14, weight: .semibold)
@@ -171,8 +168,6 @@ struct AutoReviewSection: View {
         change(&next)
         guard next != schedule else { return }
         Task {
-            isSaving = true
-            defer { isSaving = false }
             await $error.capture("Couldn't save the schedule") {
                 try await session.updateSettings(SettingsPatch(schedule: next))
             }
@@ -243,8 +238,6 @@ struct AIProviderSection: View {
             String(localized: "AI Coach"),
             subtitle: String(localized: "The AI CLI on your server that writes reviews and plans, and answers in Chat.")
         ) {
-            if isSaving { ProgressView().controlSize(.small) }
-        } content: {
             VStack(spacing: 8) {
                 ForEach(AIProvider.allCases) { option in
                     providerRow(option)
