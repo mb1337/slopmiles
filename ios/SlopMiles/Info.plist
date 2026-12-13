@@ -7,6 +7,19 @@
 	tailnet (see MOBILE_API.md). NSAllowsLocalNetworking covers IP addresses, .local names and
 	unqualified hostnames; the ts.net exception covers Tailscale MagicDNS names over http.
 	-->
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>CFBundleURLName</key>
+			<string>app.slopmiles.ios</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>slopmiles</string>
+			</array>
+		</dict>
+	</array>
 	<key>NSAppTransportSecurity</key>
 	<dict>
 		<key>NSAllowsLocalNetworking</key>

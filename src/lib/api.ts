@@ -15,6 +15,8 @@ import type {
   DeleteAllDataResponse,
   LiveRunsSyncState,
   MacrocycleRoadmap,
+  MobilePairingCodeResponse,
+  MobilePairingStatusResponse,
   PushNotificationConfig,
   PushStatusResponse,
   PushSubscriptionSummary,
@@ -111,6 +113,23 @@ export const api = {
     apiRequest<{ ok: boolean; revoked: number; sessions: AuthSessionSummary[] }>(
       '/api/auth/sessions/revoke-others',
       { method: 'POST' }
+    ),
+
+  createMobilePairingCode: (payload?: { label?: string; ttlMinutes?: number; serverUrl?: string }) =>
+    apiRequest<MobilePairingCodeResponse>('/api/auth/pairing-code', {
+      method: 'POST',
+      body: JSON.stringify(payload ?? {}),
+    }),
+
+  getMobilePairingStatus: (id: string) =>
+    apiRequest<MobilePairingStatusResponse>(
+      `/api/auth/pairing-code/${encodeURIComponent(id)}`
+    ),
+
+  revokeMobilePairingCode: (id: string) =>
+    apiRequest<{ ok: boolean; revoked: boolean }>(
+      `/api/auth/pairing-code/${encodeURIComponent(id)}`,
+      { method: 'DELETE' }
     ),
 
   getSettings: () => apiRequest<AppSettings>('/api/settings'),

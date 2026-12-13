@@ -329,6 +329,10 @@ a.bg-slop-accent:hover {
     box-shadow: var(--slop-shadow-lg);
   }
 
+  .slop-pairing-dialog {
+    inline-size: min(calc(100dvw - 2rem), 27rem);
+  }
+
   /* Native <dialog> mobile slide-over drawer */
   .slop-drawer-dialog {
     inset: 0;

@@ -25,15 +25,32 @@ Public, no auth. Use it when the user types a server URL, to confirm it is a Slo
 
 `API_VERSION` lives in [`shared/apiVersion.ts`](./shared/apiVersion.ts). Bump it when a response shape or endpoint the app relies on changes in a way an older app could not handle. Adding endpoints or optional fields needs no bump.
 
-## 2. Pair the app: `POST /api/auth/token`
+## 2. Pair the app: QR Code or `POST /api/auth/token`
 
-Pairing reuses the existing one-time login codes. On the server, run:
+Pairing reuses the existing one-time login codes. Users can generate a code in either of two ways:
 
-```bash
-npm run auth:link -- --label "iPhone app"
+- **QR code in the web app:** Open **Settings → General → Access & Signed-In Devices → Pair Mobile App** (calls `POST /api/auth/pairing-code` to mint a 5-minute single-use code).
+- **Server CLI:** Run `npm run auth:link -- --label "iPhone app"` (in Docker: `docker compose exec slopmiles npm run auth:link -- --label "iPhone app"`). When a non-loopback address is known (`--url`, `APP_URL`, or detected LAN IP), the CLI also prints a scannable mobile pairing QR code.
+
+### QR code & deep link format
+
+Mobile pairing QR codes encode a custom URL scheme:
+
+```text
+slopmiles://pair?server=http%3A%2F%2F192.168.1.50%3A3001&code=<one-time-code>
 ```
 
-(in Docker: `docker compose exec slopmiles npm run auth:link -- --label "iPhone app"`). The user enters the server URL and the printed **Manual Code** in the app, which redeems it:
+- `server`: normalized `http://` or `https://` server base URL.
+- `code`: single-use login code (omitted when `AUTH_DISABLED=true`).
+- Scanning from the native phone camera opens the companion app via the `slopmiles://` scheme; scanning inside the app also accepts web magic login URLs (`http(s)://<host>/auth/login?code=<one-time-code>`).
+- Authenticated clients can mint, poll, and revoke pairing codes via:
+  - `POST /api/auth/pairing-code` → `{ id, authRequired, code, expiresAt, serverUrl, serverUrlIsLoopback, pairingUrl }` (optional body: `{ label?, ttlMinutes?, serverUrl? }`)
+  - `GET /api/auth/pairing-code/:id` → `{ id, status: "pending" | "paired" | "expired", expiresAt, session }`
+  - `DELETE /api/auth/pairing-code/:id` → `{ ok, revoked }`
+
+### Redeeming the code: `POST /api/auth/token`
+
+Whether scanned from a QR code or typed manually, the app validates the server via `GET /api/meta` and redeems the code:
 
 ```http
 POST /api/auth/token
@@ -153,7 +170,6 @@ Uploads workouts and daily metrics (`AppleHealthSyncRequest` in `shared/types.ts
 
 - **Push notifications** are Web Push only (`/api/push/*` stores browser `PushSubscription`s with VAPID keys). Native push would need a new subscription type and an APNs or FCM sender in [`server/services/pushNotifications.ts`](./server/services/pushNotifications.ts).
 - **Strava authorization** stays in the web app. The OAuth callback lands on the server's web UI.
-- **Pairing UX:** there is no QR code or deep link yet. The user types the server URL and code.
 
 ## Plain HTTP on the LAN
 

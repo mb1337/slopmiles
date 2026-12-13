@@ -871,6 +871,33 @@ export interface AuthTokenResponse {
   session: AuthSessionSummary | null;
 }
 
+/** Response of POST /api/auth/pairing-code: one-time mobile QR pairing payload. */
+export interface MobilePairingCodeResponse {
+  /** Opaque lookup ID for polling pairing status (null when AUTH_DISABLED=true). */
+  id: string | null;
+  authRequired: boolean;
+  /** Single-use login code (null when AUTH_DISABLED=true). */
+  code: string | null;
+  /** ISO expiry timestamp (null when AUTH_DISABLED=true). */
+  expiresAt: string | null;
+  /** Recommended reachable base URL for the mobile app. */
+  serverUrl: string;
+  /** True when the server could only determine a localhost/loopback URL. */
+  serverUrlIsLoopback: boolean;
+  /** `slopmiles://pair?server=...&code=...` URI encoded into the QR code. */
+  pairingUrl: string;
+}
+
+export type MobilePairingCodeStatus = 'pending' | 'paired' | 'expired';
+
+/** Response of GET /api/auth/pairing-code/:id */
+export interface MobilePairingStatusResponse {
+  id: string;
+  status: MobilePairingCodeStatus;
+  expiresAt: string;
+  session: AuthSessionSummary | null;
+}
+
 export type AuthMethod = 'cookie' | 'bearer';
 
 /** Response of the public GET /api/meta handshake used by native clients. */

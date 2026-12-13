@@ -1,13 +1,15 @@
 import 'dotenv/config';
 import fs from 'node:fs';
-import os from 'node:os';
 import { parseArgs as parseNodeArgs } from 'node:util';
+import { buildMobilePairingUri, isLoopbackServerUrl } from '../shared/pairing.js';
+import { encodeQrCode, renderQrTerminal } from '../shared/qrCode.js';
 import {
   closeDb,
   createAuthLoginCode,
   listAuthSessions,
   revokeAllAuthSessions,
 } from './db.js';
+import { detectLanIpv4 } from './services/auth.js';
 
 function parseArgs(argv: string[]) {
   const { values } = parseNodeArgs({
@@ -17,6 +19,7 @@ function parseArgs(argv: string[]) {
       help: { type: 'boolean', short: 'h', default: false },
       'list-sessions': { type: 'boolean', default: false },
       'revoke-all': { type: 'boolean', default: false },
+      'no-qr': { type: 'boolean', default: false },
       url: { type: 'string' },
       ttl: { type: 'string' },
       label: { type: 'string' },
@@ -26,28 +29,11 @@ function parseArgs(argv: string[]) {
     help: values.help === true,
     listSessions: values['list-sessions'] === true,
     revokeAll: values['revoke-all'] === true,
+    noQr: values['no-qr'] === true,
     url: typeof values.url === 'string' ? values.url : undefined,
     ttl: typeof values.ttl === 'string' ? values.ttl : undefined,
     label: typeof values.label === 'string' ? values.label : undefined,
   };
-}
-
-function detectLanIpv4(): string | null {
-  const nets = os.networkInterfaces();
-  const candidates: string[] = [];
-  for (const entries of Object.values(nets)) {
-    for (const net of entries ?? []) {
-      if (net.family !== 'IPv4' || net.internal) continue;
-      candidates.push(net.address);
-    }
-  }
-  // Prefer typical home LAN ranges over Docker bridge (172.17-31.x.x)
-  return (
-    candidates.find((ip) => ip.startsWith('192.168.')) ??
-    candidates.find((ip) => ip.startsWith('10.')) ??
-    candidates[0] ??
-    null
-  );
 }
 
 function formatBaseUrl(raw: string): string {
@@ -63,9 +49,10 @@ Usage:
   npm run auth:link -- --revoke-all
 
 Options:
-  --url <url>        Base URL for the login link (overrides APP_URL)
+  --url <url>        Base URL for the login link & mobile QR (overrides APP_URL)
   --ttl <minutes>    One-time code expiry in minutes (default: 15)
   --label <name>     Optional label for the created session (e.g. "iPhone")
+  --no-qr            Skip printing the mobile pairing QR code
   --list-sessions    Show active signed-in browser sessions
   --revoke-all       Sign out all active browser sessions
   -h, --help         Show this help message
@@ -118,10 +105,10 @@ function main(): void {
 
     const isDocker = fs.existsSync('/.dockerenv');
     const isProd = process.env.NODE_ENV === 'production' || isDocker;
-    const defaultPort = isProd
-      ? Number(process.env.HOST_PORT || process.env.PORT || 3001)
-      : Number(process.env.VITE_PORT || 5173);
+    const apiPort = Number(process.env.HOST_PORT || process.env.PORT || 3001);
+    const defaultPort = isProd ? apiPort : Number(process.env.VITE_PORT || 5173);
     const portSuffix = defaultPort === 80 ? '' : `:${defaultPort}`;
+    const apiPortSuffix = apiPort === 80 ? '' : `:${apiPort}`;
 
     const configuredBase = args.url
       ? formatBaseUrl(args.url)
@@ -138,6 +125,17 @@ function main(): void {
         ? `http://${lanIp}${portSuffix}${queryPath}`
         : localUrl;
 
+    // Mobile apps talk directly to the API port (in dev mode, Vite only binds localhost:5173).
+    const mobileBaseUrl = configuredBase
+      ? configuredBase
+      : lanIp
+        ? `http://${lanIp}${apiPortSuffix}`
+        : null;
+    const mobilePairingUri =
+      mobileBaseUrl && !isLoopbackServerUrl(mobileBaseUrl)
+        ? buildMobilePairingUri({ serverUrl: mobileBaseUrl, code })
+        : null;
+
     console.log('');
     console.log(
       `SlopMiles One-Time Login Link (single-use, expires in ${Math.round(ttlMinutes)} min)`
@@ -150,13 +148,34 @@ function main(): void {
     console.log(`  Manual Code:  ${code}`);
     console.log(`  Expires At:   ${expiresAt}`);
     console.log('');
-    console.log('  Mobile app:   enter your server URL and the Manual Code to pair (see MOBILE_API.md).');
+    if (mobilePairingUri) {
+      console.log(`  Mobile Pair:  ${mobilePairingUri}`);
+      if (!args.noQr) {
+        console.log('');
+        console.log('  Scan with the SlopMiles mobile app (or your phone camera):');
+        console.log('');
+        const useAnsiWhiteBg = Boolean(process.stdout.isTTY) && !process.env.NO_COLOR;
+        console.log(
+          renderQrTerminal(encodeQrCode(mobilePairingUri), {
+            margin: 2,
+            indent: '  ',
+            useAnsiWhiteBg,
+          })
+        );
+      }
+    } else {
+      console.log(
+        '  Mobile app:   enter your server URL and the Manual Code to pair (see MOBILE_API.md).'
+      );
+    }
     if (isDocker && !configuredBase) {
       console.log('');
       console.log(
         `  Tip: Replace "localhost" with your server's IP/hostname, or set APP_URL in .env`
       );
-      console.log(`       (e.g. APP_URL=http://192.168.1.50${portSuffix}) or pass --url.`);
+      console.log(
+        `       (e.g. APP_URL=http://192.168.1.50${apiPortSuffix}) or pass --url for a scannable mobile QR code.`
+      );
     }
     console.log('');
   } finally {

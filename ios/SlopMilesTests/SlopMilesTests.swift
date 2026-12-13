@@ -204,6 +204,23 @@ struct WebParityTests {
         #expect(AppModel.loginCode(from: "https://host.ts.net/login") == "https://host.ts.net/login")
     }
 
+    @Test func parsesMobilePairingQRCodesAndDeepLinks() {
+        let lan = PairingPayload.parse("slopmiles://pair?server=http%3A%2F%2F192.168.1.50%3A3001&code=ABC_123")
+        #expect(lan == PairingPayload(serverURL: URL(string: "http://192.168.1.50:3001")!, code: "ABC_123"))
+
+        let tailscaleNoAuth = PairingPayload.parse("SLOPMILES://PAIR?server=https%3A%2F%2Fbox.tail1234.ts.net")
+        #expect(tailscaleNoAuth == PairingPayload(serverURL: URL(string: "https://box.tail1234.ts.net")!, code: nil))
+
+        let magicLink = PairingPayload.parse("http://192.168.1.50:3001/auth/login?code=MAGIC-99")
+        #expect(magicLink == PairingPayload(serverURL: URL(string: "http://192.168.1.50:3001")!, code: "MAGIC-99"))
+
+        #expect(PairingPayload.parse("slopmiles://other?server=http://192.168.1.50:3001") == nil)
+        #expect(PairingPayload.parse("slopmiles://pair?code=no-server") == nil)
+        #expect(PairingPayload.parse("slopmiles://pair?server=javascript:alert(1)&code=x") == nil)
+        #expect(PairingPayload.parse("https://example.com/no-code") == nil)
+        #expect(PairingPayload.parse("not a url") == nil)
+    }
+
     @Test func roadmapCycleMatchesWebStatus() throws {
         let data = Data("""
         {"id":"r1","createdAt":"2026-12-12T00:00:00Z","generatorMode":"ai","modelUsed":"m",

@@ -1,8 +1,8 @@
 import SwiftUI
 
-/// Pairing, styled like the web's LoginView: enter the server address, confirm it via
-/// `GET /api/meta`, then redeem a one-time login code from `npm run auth:link` for a bearer
-/// token (MOBILE_API.md §1–2).
+/// Pairing, styled like the web's LoginView: scan a pairing QR code (or open a `slopmiles://pair`
+/// link), or enter the server address manually, confirm it via `GET /api/meta`, and redeem a
+/// one-time login code for a bearer token (MOBILE_API.md §1–2).
 struct ConnectView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.slop) private var theme
@@ -12,8 +12,10 @@ struct ConnectView: View {
     @State private var deviceName = String(localized: "SlopMiles for iOS")
     @State private var server: (url: URL, meta: ServerMeta)?
     @State private var isWorking = false
+    @State private var statusMessage: String?
     @State private var errorText: String?
     @State private var copied: String?
+    @State private var showingScanner = false
 
     @FocusState private var focus: Field?
     private enum Field { case address, code, device }
@@ -29,11 +31,13 @@ struct ConnectView: View {
                     if let errorText {
                         callout(errorText, hue: .rose)
                     }
+                    scanQRSection
+                    sectionDivider(String(localized: "or enter manually"))
                     addressField
                     if let server {
                         if server.meta.authRequired {
                             commands
-                            orDivider
+                            sectionDivider(String(localized: "Then paste the code"))
                             codeFields
                         } else {
                             Label("This server has sign-in turned off, so no code is needed.", systemImage: "lock.open")
@@ -54,9 +58,18 @@ struct ConnectView: View {
         }
         .scrollDismissesKeyboard(.interactively)
         .slopScreenBackground()
+        .fullScreenCover(isPresented: $showingScanner) {
+            QRScannerSheet { payload in
+                Task { await pairFromPayload(payload) }
+            }
+        }
         .onAppear {
             if address.isEmpty, let last = model.lastServerURL { address = last.absoluteString }
-            if address.isEmpty { focus = .address }
+        }
+        .onChange(of: model.pendingPairing, initial: true) { _, payload in
+            guard let payload else { return }
+            model.pendingPairing = nil
+            Task { await pairFromPayload(payload) }
         }
     }
 
@@ -78,6 +91,27 @@ struct ConnectView: View {
         }
     }
 
+    private var scanQRSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Button {
+                focus = nil
+                showingScanner = true
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "qrcode.viewfinder")
+                        .font(.system(size: 16, weight: .semibold))
+                    Text("Scan QR Code")
+                }
+            }
+            .buttonStyle(AccentButtonStyle())
+            .disabled(isWorking)
+
+            Text("Open Settings → General → Pair Mobile App in your browser, or run `npm run auth:link` on your server.")
+                .bodyFont(12)
+                .foregroundStyle(SlopTheme.muted)
+        }
+    }
+
     private var addressField: some View {
         FieldLabel(String(localized: "Server Address")) {
             TextField("http://192.168.1.50:3001", text: $address)
@@ -89,6 +123,10 @@ struct ConnectView: View {
                 .submitLabel(.next)
                 .onSubmit { Task { await discover() } }
                 .onChange(of: address) {
+                    if let payload = PairingPayload.parse(address) {
+                        Task { await pairFromPayload(payload) }
+                        return
+                    }
                     if server?.url.absoluteString != address { server = nil }
                 }
                 .disabled(isWorking)
@@ -155,10 +193,10 @@ struct ConnectView: View {
         .padding(.vertical, 8)
     }
 
-    private var orDivider: some View {
+    private func sectionDivider(_ label: String) -> some View {
         HStack(spacing: 12) {
             Hairline()
-            Text("Then paste the code")
+            Text(label)
                 .bodyFont(11, weight: .bold)
                 .textCase(.uppercase)
                 .tracking(0.6)
@@ -195,15 +233,16 @@ struct ConnectView: View {
         } label: {
             HStack(spacing: 6) {
                 if isWorking {
-                    ProgressView().tint(.white)
-                    Text(server == nil ? "Connecting..." : "Signing in...")
+                    ProgressView().tint(server == nil ? theme.accent : .white)
+                    Text(statusMessage ?? (server == nil ? "Connecting..." : "Signing in..."))
                 } else {
                     Image(systemName: server == nil ? "network" : "arrow.right.circle")
                     Text(server == nil ? "Connect" : "Sign In")
                 }
             }
+            .frame(maxWidth: .infinity)
         }
-        .buttonStyle(AccentButtonStyle())
+        .modifier(ConnectSubmitStyle(prominent: server != nil))
         .disabled(isWorking || address.trimmingCharacters(in: .whitespaces).isEmpty)
     }
 
@@ -227,10 +266,49 @@ struct ConnectView: View {
 
     // MARK: Actions
 
-    private func discover() async {
+    private func pairFromPayload(_ payload: PairingPayload) async {
+        guard !isWorking else { return }
         isWorking = true
+        statusMessage = String(localized: "Pairing...")
         errorText = nil
-        defer { isWorking = false }
+        address = payload.serverURL.absoluteString
+        code = payload.code ?? ""
+        focus = nil
+        defer {
+            isWorking = false
+            statusMessage = nil
+        }
+        do {
+            let result = try await model.discover(payload.serverURL.absoluteString)
+            address = result.0.absoluteString
+            server = result
+            if !result.1.authRequired || payload.code != nil {
+                try await model.pair(
+                    serverURL: result.0,
+                    meta: result.1,
+                    code: payload.code ?? "",
+                    deviceName: deviceName
+                )
+            } else {
+                focus = .code
+            }
+        } catch {
+            errorText = error.localizedDescription
+        }
+    }
+
+    private func discover() async {
+        if let payload = PairingPayload.parse(address) {
+            await pairFromPayload(payload)
+            return
+        }
+        isWorking = true
+        statusMessage = String(localized: "Connecting...")
+        errorText = nil
+        defer {
+            isWorking = false
+            statusMessage = nil
+        }
         do {
             let result = try await model.discover(address)
             address = result.0.absoluteString
@@ -244,12 +322,28 @@ struct ConnectView: View {
     private func pair() async {
         guard let server else { return }
         isWorking = true
+        statusMessage = String(localized: "Signing in...")
         errorText = nil
-        defer { isWorking = false }
+        defer {
+            isWorking = false
+            statusMessage = nil
+        }
         do {
             try await model.pair(serverURL: server.url, meta: server.meta, code: code, deviceName: deviceName)
         } catch {
             errorText = error.localizedDescription
+        }
+    }
+}
+
+private struct ConnectSubmitStyle: ViewModifier {
+    let prominent: Bool
+
+    func body(content: Content) -> some View {
+        if prominent {
+            content.buttonStyle(AccentButtonStyle())
+        } else {
+            content.buttonStyle(OutlineButtonStyle())
         }
     }
 }

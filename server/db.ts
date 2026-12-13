@@ -209,10 +209,12 @@ db.exec(`
 
   CREATE TABLE IF NOT EXISTS auth_login_codes (
     code_hash TEXT PRIMARY KEY,
+    id TEXT,
     label TEXT NOT NULL,
     created_at TEXT NOT NULL,
     expires_at TEXT NOT NULL,
-    used_at TEXT
+    used_at TEXT,
+    session_id TEXT
   );
 
   CREATE TABLE IF NOT EXISTS auth_sessions (
@@ -308,6 +310,24 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_push_subscriptions_updated ON push_subscriptions (updated_at DESC);
   CREATE INDEX IF NOT EXISTS idx_health_workouts_start ON health_workouts (start_date DESC);
 `);
+
+// Backfill columns on pre-existing auth_login_codes tables for QR pairing status tracking.
+{
+  const cols = new Set(
+    (
+      db.prepare('PRAGMA table_info(auth_login_codes)').all() as unknown as Array<{ name: string }>
+    ).map((c) => c.name)
+  );
+  if (!cols.has('id')) {
+    db.exec('ALTER TABLE auth_login_codes ADD COLUMN id TEXT');
+  }
+  if (!cols.has('session_id')) {
+    db.exec('ALTER TABLE auth_login_codes ADD COLUMN session_id TEXT');
+  }
+  db.exec(
+    'CREATE UNIQUE INDEX IF NOT EXISTS idx_auth_login_codes_id ON auth_login_codes (id) WHERE id IS NOT NULL'
+  );
+}
 
 export interface StravaTokenRecord {
   accessToken: string;
@@ -2560,21 +2580,21 @@ function rowToAuthSession(row: AuthSessionRow, currentSessionId?: string): AuthS
 
 export function purgeExpiredAuthRecords(): void {
   const nowIso = new Date().toISOString();
-  db.prepare('DELETE FROM auth_login_codes WHERE expires_at <= ? OR used_at IS NOT NULL').run(
-    nowIso
-  );
+  // Retain used codes until expires_at so active QR pairing dialogs can poll completion status.
+  db.prepare('DELETE FROM auth_login_codes WHERE expires_at <= ?').run(nowIso);
   db.prepare('DELETE FROM auth_sessions WHERE expires_at <= ?').run(nowIso);
 }
 
 export function createAuthLoginCode(options?: {
   ttlMinutes?: number;
   label?: string;
-}): { code: string; expiresAt: string; label: string } {
+}): { id: string; code: string; expiresAt: string; label: string } {
   const ttlMinutes = Math.max(1, Math.min(24 * 60, Math.round(options?.ttlMinutes ?? 15)));
   const label = (options?.label ?? '').replace(/\s+/g, ' ').trim().slice(0, 80);
   const now = Date.now();
   const createdAt = new Date(now).toISOString();
   const expiresAt = new Date(now + ttlMinutes * 60_000).toISOString();
+  const id = crypto.randomUUID();
   const code = crypto.randomBytes(24).toString('base64url');
   const codeHash = sha256Hex(code);
 
@@ -2582,11 +2602,11 @@ export function createAuthLoginCode(options?: {
   db.prepare('DELETE FROM auth_login_codes WHERE expires_at <= ?').run(createdAt);
 
   db.prepare(
-    `INSERT INTO auth_login_codes (code_hash, label, created_at, expires_at, used_at)
-     VALUES (?, ?, ?, ?, NULL)`
-  ).run(codeHash, label, createdAt, expiresAt);
+    `INSERT INTO auth_login_codes (code_hash, id, label, created_at, expires_at, used_at, session_id)
+     VALUES (?, ?, ?, ?, ?, NULL, NULL)`
+  ).run(codeHash, id, label, createdAt, expiresAt);
 
-  return { code, expiresAt, label };
+  return { id, code, expiresAt, label };
 }
 
 export const NEVER_EXPIRES_ISO = '9999-12-31T23:59:59.000Z';
@@ -2638,6 +2658,11 @@ export function consumeAuthLoginCode(
      VALUES (?, ?, ?, ?, ?, ?)`
   ).run(sessionId, tokenHash, label, nowIso, nowIso, expiresAt);
 
+  db.prepare('UPDATE auth_login_codes SET session_id = ? WHERE code_hash = ?').run(
+    sessionId,
+    codeHash
+  );
+
   return {
     sessionToken,
     session: {
@@ -2649,6 +2674,57 @@ export function consumeAuthLoginCode(
       current: true,
     },
   };
+}
+
+export function getAuthLoginCodeStatusById(id: string): {
+  id: string;
+  status: 'pending' | 'paired' | 'expired';
+  expiresAt: string;
+  session: AuthSessionSummary | null;
+} | null {
+  const trimmed = id.trim();
+  if (!trimmed) return null;
+  const row = db
+    .prepare(
+      'SELECT id, expires_at, used_at, session_id FROM auth_login_codes WHERE id = ?'
+    )
+    .get(trimmed) as unknown as
+    | {
+        id: string;
+        expires_at: string;
+        used_at: string | null;
+        session_id: string | null;
+      }
+    | undefined;
+  if (!row) return null;
+
+  if (row.used_at) {
+    let session: AuthSessionSummary | null = null;
+    if (row.session_id) {
+      const sessionRow = db
+        .prepare('SELECT * FROM auth_sessions WHERE id = ?')
+        .get(row.session_id) as unknown as AuthSessionRow | undefined;
+      if (sessionRow) {
+        session = rowToAuthSession(sessionRow);
+      }
+    }
+    return { id: row.id, status: 'paired', expiresAt: row.expires_at, session };
+  }
+
+  const nowIso = new Date().toISOString();
+  if (row.expires_at <= nowIso) {
+    return { id: row.id, status: 'expired', expiresAt: row.expires_at, session: null };
+  }
+  return { id: row.id, status: 'pending', expiresAt: row.expires_at, session: null };
+}
+
+export function revokeAuthLoginCodeById(id: string): boolean {
+  const trimmed = id.trim();
+  if (!trimmed) return false;
+  const res = db
+    .prepare('DELETE FROM auth_login_codes WHERE id = ? AND used_at IS NULL')
+    .run(trimmed);
+  return Number(res.changes) > 0;
 }
 
 export function getAuthSessionByToken(

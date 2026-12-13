@@ -1,5 +1,8 @@
 import crypto from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
 import type express from 'express';
+import { isLoopbackServerUrl, normalizeServerBaseUrl } from '../../shared/pairing.js';
 import type { AuthSessionSummary } from '../../shared/types.js';
 import { getAuthSessionByToken } from '../db.js';
 
@@ -116,6 +119,69 @@ export function isBearerAuthenticatedRequest(req: express.Request): boolean {
 export function normalizeDeviceName(raw: unknown): string {
   if (typeof raw !== 'string') return '';
   return raw.replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80);
+}
+
+/** Picks a non-internal IPv4 address for LAN pairing (preferring 192.168.x and 10.x over Docker bridges). */
+export function detectLanIpv4(): string | null {
+  const nets = os.networkInterfaces();
+  const candidates: string[] = [];
+  for (const entries of Object.values(nets)) {
+    for (const net of entries ?? []) {
+      if (net.family !== 'IPv4' || net.internal) continue;
+      candidates.push(net.address);
+    }
+  }
+  return (
+    candidates.find((ip) => ip.startsWith('192.168.')) ??
+    candidates.find((ip) => ip.startsWith('10.')) ??
+    candidates[0] ??
+    null
+  );
+}
+
+/**
+ * Determines the best server base URL to embed in a mobile pairing QR code.
+ * Prefers the incoming request's non-loopback origin (LAN IP, .local, or Tailscale HTTPS),
+ * falling back to APP_URL, then the host's detected LAN IPv4 address.
+ */
+export function resolveMobilePairingServerUrl(
+  req: express.Request,
+  options?: {
+    appUrl?: string;
+    port?: number;
+    isDocker?: boolean;
+    lanIp?: string | null;
+  }
+): { serverUrl: string; isLoopback: boolean } {
+  const host = req.get?.('host')?.trim() ?? '';
+  if (host) {
+    const scheme = isSecureRequest(req) ? 'https' : 'http';
+    const requestUrl = normalizeServerBaseUrl(`${scheme}://${host}`);
+    if (requestUrl && !isLoopbackServerUrl(requestUrl)) {
+      return { serverUrl: requestUrl, isLoopback: false };
+    }
+  }
+
+  const configuredRaw = options?.appUrl ?? process.env.APP_URL;
+  if (configuredRaw) {
+    const configured = normalizeServerBaseUrl(configuredRaw);
+    if (configured && !isLoopbackServerUrl(configured)) {
+      return { serverUrl: configured, isLoopback: false };
+    }
+  }
+
+  const port = options?.port ?? Number(process.env.HOST_PORT || process.env.PORT || 3001);
+  const portSuffix = port === 80 ? '' : `:${port}`;
+  const isDocker = options?.isDocker ?? fs.existsSync('/.dockerenv');
+  const lanIp = options && 'lanIp' in options ? options.lanIp : !isDocker ? detectLanIpv4() : null;
+  if (lanIp) {
+    return { serverUrl: `http://${lanIp}${portSuffix}`, isLoopback: false };
+  }
+
+  const fallback =
+    (host && normalizeServerBaseUrl(`${isSecureRequest(req) ? 'https' : 'http'}://${host}`)) ||
+    `http://localhost${portSuffix}`;
+  return { serverUrl: fallback, isLoopback: isLoopbackServerUrl(fallback) };
 }
 
 export function isSecureRequest(req: express.Request): boolean {

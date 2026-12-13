@@ -15,6 +15,7 @@ import {
   Monitor,
   Moon,
   Plug,
+  QrCode,
   RefreshCw,
   ShieldCheck,
   Sun,
@@ -56,6 +57,7 @@ import { DefaultWorkoutTimesEditor } from './DefaultWorkoutTimesEditor';
 import { VdotSettingsCard } from './VdotSettingsCard';
 import { StravaWebhookCard } from './StravaWebhookCard';
 import { MascotImage } from './MascotImage';
+import { MobilePairingDialog } from './MobilePairingDialog';
 import { NotificationsView } from './NotificationsView';
 import { AppleHealthSummary } from './AppleHealthSummary';
 import { ScheduleView } from './ScheduleView';
@@ -126,6 +128,7 @@ export function SettingsView({
     list.scrollTo({ left: current.offsetLeft - list.offsetLeft - 16, behavior: 'instant' });
   }, [activeTab]);
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
+  const [pairDialogOpen, setPairDialogOpen] = useState(false);
 
   const [aiProvider, setAiProvider] = useState<AiProviderMode>(settings.aiProvider);
   const [agyCliPath, setAgyCliPath] = useState(settings.agyCliPath);
@@ -215,6 +218,16 @@ export function SettingsView({
   useEffect(() => {
     setDataSource(settings.dataSource);
   }, [settings.dataSource]);
+
+  const refreshSessions = useCallback(async () => {
+    if (!authRequired) return;
+    try {
+      const res = await api.getAuthSessions();
+      if (isMountedRef.current) setSessions(res.sessions);
+    } catch {
+      // ignore transient errors
+    }
+  }, [authRequired]);
 
   useEffect(() => {
     if (!authRequired || activeTab !== 'general') return;
@@ -1110,7 +1123,7 @@ export function SettingsView({
             </div>
           </section>
 
-          {authRequired && (
+          {authRequired ? (
             <section className="border-t border-black/[0.08] pt-7 dark:border-white/[0.08]">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="flex items-center gap-2">
@@ -1121,6 +1134,14 @@ export function SettingsView({
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setPairDialogOpen(true)}
+                    className="slop-btn bg-slop-accent inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-bold text-white"
+                  >
+                    <QrCode aria-hidden="true" className="h-3.5 w-3.5" />
+                    Pair Mobile App
+                  </button>
                   {sessions.filter((s) => !s.current).length > 0 && (
                     <button
                       type="button"
@@ -1143,11 +1164,11 @@ export function SettingsView({
               </div>
 
               <p className="mt-2 text-xs text-stone-500 dark:text-stone-400">
-                To sign in another browser or phone, run{' '}
+                Pair the SlopMiles mobile app with a QR code above, or run{' '}
                 <code className="rounded bg-slop-panel px-1.5 py-0.5 font-mono text-[11px] font-semibold text-slop-ink">
                   npm run auth:link
                 </code>{' '}
-                on your SlopMiles host and open the one-time link.
+                on your SlopMiles host to sign in another browser or phone.
               </p>
 
               <div className="mt-4 divide-y divide-black/[0.06] dark:divide-white/[0.08]">
@@ -1192,6 +1213,26 @@ export function SettingsView({
                   ))
                 )}
               </div>
+            </section>
+          ) : (
+            <section className="border-t border-black/[0.08] pt-7 dark:border-white/[0.08]">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-2">
+                  <QrCode className="h-5 w-5 text-slop-accent" />
+                  <h2 className="font-display text-lg font-bold text-slop-ink">Mobile App</h2>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setPairDialogOpen(true)}
+                  className="slop-btn bg-slop-accent inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-bold text-white"
+                >
+                  <QrCode aria-hidden="true" className="h-3.5 w-3.5" />
+                  Pair Mobile App
+                </button>
+              </div>
+              <p className="mt-2 text-xs text-stone-500 dark:text-stone-400">
+                Scan a QR code from the SlopMiles iOS app to connect to this server automatically.
+              </p>
             </section>
           )}
 
@@ -1733,6 +1774,17 @@ export function SettingsView({
           </p>
         </div>
       </ConfirmDialog>
+
+      <MobilePairingDialog
+        open={pairDialogOpen}
+        onClose={() => setPairDialogOpen(false)}
+        onPaired={(paired) => {
+          void refreshSessions();
+          if (paired?.label) {
+            showToast('ok', `Paired ${paired.label}.`);
+          }
+        }}
+      />
     </div>
   );
 }

@@ -14,6 +14,8 @@ final class AppModel {
     private(set) var lastServerURL: URL?
     /// Why the app returned to pairing (e.g. a revoked token), shown on the connect screen.
     var signedOutReason: String?
+    /// Pairing link received via `slopmiles://pair?...` deep link, consumed by `ConnectView`.
+    var pendingPairing: PairingPayload?
 
     private enum Keys {
         static let serverURL = "serverURL"
@@ -91,6 +93,12 @@ final class AppModel {
         }
         forgetCredentials()
         signedOutReason = nil
+    }
+
+    /// Signs out of the current server and hands a scanned pairing link to `ConnectView`.
+    func signOutAndPair(_ payload: PairingPayload) async {
+        await signOut()
+        pendingPairing = payload
     }
 
     private func handleAuthLost() {

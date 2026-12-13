@@ -41,6 +41,13 @@ The project uses folder-synchronized groups, so new files under `SlopMiles/` and
 
 ## Pairing
 
+**With a QR code (fastest):**
+
+1. In the SlopMiles web app, open **Settings → General → Pair Mobile App** (or run `npm run auth:link` on the server, which prints a QR code when a LAN/Tailscale URL is known).
+2. Tap **Scan QR Code** in the iOS app — or point the iOS Camera app directly at the QR code and tap the **Open in SlopMiles** banner (`slopmiles://pair?...`). The app verifies `GET /api/meta`, redeems the one-time code, and stores the bearer token in the Keychain.
+
+**Manually:**
+
 1. On the server, create a one-time code:
 
    ```bash

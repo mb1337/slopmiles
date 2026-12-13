@@ -10,6 +10,8 @@ import type {
   CoachMemory,
   CoachMemoryCategory,
   DataSourceMode,
+  MobilePairingCodeResponse,
+  MobilePairingStatusResponse,
   RaceEvent,
   RunNote,
   ServerMetaResponse,
@@ -20,8 +22,10 @@ import type {
 import {
   closeDb,
   consumeAuthLoginCode,
+  createAuthLoginCode,
   deleteAllAppleHealthData,
   getAppleHealthStatus,
+  getAuthLoginCodeStatusById,
   createCoachChatSession,
   deleteAllUserData,
   deleteAssessment,
@@ -67,6 +71,7 @@ import {
   listSyncedRuns,
   listWeeklyReports,
   purgeExpiredAuthRecords,
+  revokeAuthLoginCodeById,
   revokeOtherAuthSessions,
   saveAgyChatModel,
   saveAgyCliPath,
@@ -107,6 +112,11 @@ import { resolveDefaultChatSession } from '../shared/chatSessions.js';
 import { API_VERSION, MIN_SUPPORTED_API_VERSION } from '../shared/apiVersion.js';
 import { isDataSourceMode } from '../shared/dataSources.js';
 import {
+  buildMobilePairingUri,
+  isLoopbackServerUrl,
+  normalizeServerBaseUrl,
+} from '../shared/pairing.js';
+import {
   AppleHealthValidationError,
   ingestAppleHealthSync,
   parseAppleHealthSyncRequest,
@@ -136,6 +146,7 @@ import {
   isBearerAuthenticatedRequest,
   isSecureRequest,
   normalizeDeviceName,
+  resolveMobilePairingServerUrl,
   safeSecretEqual,
   SESSION_TTL_DAYS,
   setSessionCookie,
@@ -554,6 +565,77 @@ app.post('/api/auth/sessions/revoke-others', (req: AuthenticatedRequest, res) =>
   const revoked = revokeOtherAuthSessions(req.authSession.id);
   clearSessionRefreshTracker();
   res.json({ ok: true, revoked, sessions: listAuthSessions(req.authSession.id) });
+});
+
+// Mobile QR pairing: mint a short-lived one-time code and pairing URI (`slopmiles://pair?...`).
+app.post('/api/auth/pairing-code', (req: AuthenticatedRequest, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const rawServerUrl = typeof req.body?.serverUrl === 'string' ? req.body.serverUrl.trim() : '';
+  let serverUrl: string;
+  let serverUrlIsLoopback: boolean;
+  if (rawServerUrl) {
+    const normalized = normalizeServerBaseUrl(rawServerUrl);
+    if (!normalized) {
+      res.status(400).json({ error: 'Invalid server URL.' });
+      return;
+    }
+    serverUrl = normalized;
+    serverUrlIsLoopback = isLoopbackServerUrl(normalized);
+  } else {
+    const resolved = resolveMobilePairingServerUrl(req);
+    serverUrl = resolved.serverUrl;
+    serverUrlIsLoopback = resolved.isLoopback;
+  }
+
+  if (isAuthDisabled()) {
+    const body: MobilePairingCodeResponse = {
+      id: null,
+      authRequired: false,
+      code: null,
+      expiresAt: null,
+      serverUrl,
+      serverUrlIsLoopback,
+      pairingUrl: buildMobilePairingUri({ serverUrl }),
+    };
+    res.json(body);
+    return;
+  }
+
+  const label = normalizeDeviceName(req.body?.label);
+  const requestedTtl = Number(req.body?.ttlMinutes);
+  const ttlMinutes =
+    Number.isFinite(requestedTtl) && requestedTtl > 0
+      ? Math.max(1, Math.min(30, Math.round(requestedTtl)))
+      : 5;
+
+  const created = createAuthLoginCode({ ttlMinutes, label: label || undefined });
+  const body: MobilePairingCodeResponse = {
+    id: created.id,
+    authRequired: true,
+    code: created.code,
+    expiresAt: created.expiresAt,
+    serverUrl,
+    serverUrlIsLoopback,
+    pairingUrl: buildMobilePairingUri({ serverUrl, code: created.code }),
+  };
+  res.json(body);
+});
+
+app.get('/api/auth/pairing-code/:id', (req: AuthenticatedRequest, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const status = getAuthLoginCodeStatusById(String(req.params.id));
+  if (!status) {
+    res.status(404).json({ error: 'Pairing code not found.' });
+    return;
+  }
+  const body: MobilePairingStatusResponse = status;
+  res.json(body);
+});
+
+app.delete('/api/auth/pairing-code/:id', (req: AuthenticatedRequest, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const revoked = revokeAuthLoginCodeById(String(req.params.id));
+  res.json({ ok: true, revoked });
 });
 
 // App settings (never returns raw API keys)
