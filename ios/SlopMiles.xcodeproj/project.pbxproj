@@ -45,6 +45,7 @@
 		5A0000000000000000000011 /* SlopMiles.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = SlopMiles.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		5A0000000000000000000012 /* SlopMilesTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = SlopMilesTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		5A0000000000000000000013 /* SlopMilesWidgetExtension.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = SlopMilesWidgetExtension.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		5A0000000000000000000014 /* Signing.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Signing.xcconfig; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
@@ -127,6 +128,7 @@
 				5A0000000000000000000022 /* SlopMilesTests */,
 				5A0000000000000000000023 /* SlopMilesWidget */,
 				5A0000000000000000000024 /* SlopMilesShared */,
+				5A0000000000000000000014 /* Signing.xcconfig */,
 				5A0000000000000000000003 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -322,6 +324,7 @@
 /* Begin XCBuildConfiguration section */
 		5A0000000000000000000041 /* Debug */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = 5A0000000000000000000014 /* Signing.xcconfig */;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
 				ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS = YES;
@@ -378,7 +381,6 @@
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;
 				SDKROOT = iphoneos;
-				SLOPMILES_APP_GROUP = group.app.slopmiles.ios;
 				STRING_CATALOG_GENERATE_SYMBOLS = YES;
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG $(inherited)";
 				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
@@ -387,6 +389,7 @@
 		};
 		5A0000000000000000000042 /* Release */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = 5A0000000000000000000014 /* Signing.xcconfig */;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
 				ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS = YES;
@@ -436,7 +439,6 @@
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				SDKROOT = iphoneos;
-				SLOPMILES_APP_GROUP = group.app.slopmiles.ios;
 				STRING_CATALOG_GENERATE_SYMBOLS = YES;
 				SWIFT_COMPILATION_MODE = wholemodule;
 				VALIDATE_PRODUCT = YES;
@@ -451,7 +453,6 @@
 				CODE_SIGN_ENTITLEMENTS = SlopMiles/SlopMiles.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
-				DEVELOPMENT_TEAM = 97Q2G28P58;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = SlopMiles/Info.plist;
@@ -470,7 +471,7 @@
 					"@executable_path/Frameworks",
 				);
 				MARKETING_VERSION = 1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = app.slopmiles.ios;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(SLOPMILES_BUNDLE_ID)";
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				STRING_CATALOG_GENERATE_SYMBOLS = YES;
 				SWIFT_APPROACHABLE_CONCURRENCY = YES;
@@ -490,7 +491,6 @@
 				CODE_SIGN_ENTITLEMENTS = SlopMiles/SlopMiles.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
-				DEVELOPMENT_TEAM = 97Q2G28P58;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = SlopMiles/Info.plist;
@@ -509,7 +509,7 @@
 					"@executable_path/Frameworks",
 				);
 				MARKETING_VERSION = 1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = app.slopmiles.ios;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(SLOPMILES_BUNDLE_ID)";
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				STRING_CATALOG_GENERATE_SYMBOLS = YES;
 				SWIFT_APPROACHABLE_CONCURRENCY = YES;
@@ -529,7 +529,7 @@
 				CURRENT_PROJECT_VERSION = 1;
 				GENERATE_INFOPLIST_FILE = YES;
 				MARKETING_VERSION = 1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = app.slopmiles.ios.tests;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(SLOPMILES_BUNDLE_ID).tests";
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_APPROACHABLE_CONCURRENCY = YES;
 				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
@@ -549,7 +549,7 @@
 				CURRENT_PROJECT_VERSION = 1;
 				GENERATE_INFOPLIST_FILE = YES;
 				MARKETING_VERSION = 1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = app.slopmiles.ios.tests;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(SLOPMILES_BUNDLE_ID).tests";
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_APPROACHABLE_CONCURRENCY = YES;
 				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
@@ -567,7 +567,6 @@
 				CODE_SIGN_ENTITLEMENTS = SlopMilesWidget/SlopMilesWidget.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
-				DEVELOPMENT_TEAM = 97Q2G28P58;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = SlopMilesWidget/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = SlopMiles;
@@ -578,7 +577,7 @@
 					"@executable_path/../../Frameworks",
 				);
 				MARKETING_VERSION = 1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = app.slopmiles.ios.widget;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(SLOPMILES_BUNDLE_ID).widget";
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;
 				STRING_CATALOG_GENERATE_SYMBOLS = YES;
@@ -596,7 +595,6 @@
 				CODE_SIGN_ENTITLEMENTS = SlopMilesWidget/SlopMilesWidget.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
-				DEVELOPMENT_TEAM = 97Q2G28P58;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = SlopMilesWidget/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = SlopMiles;
@@ -607,7 +605,7 @@
 					"@executable_path/../../Frameworks",
 				);
 				MARKETING_VERSION = 1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = app.slopmiles.ios.widget;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(SLOPMILES_BUNDLE_ID).widget";
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;
 				STRING_CATALOG_GENERATE_SYMBOLS = YES;

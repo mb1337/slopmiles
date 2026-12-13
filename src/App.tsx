@@ -1263,6 +1263,9 @@ export default function App() {
     setSyncError(null);
     setIsAutoAmending(false);
     setScheduler(res.scheduler);
+    if (res.settings) {
+      setSettings(res.settings);
+    }
     setInfoBanner('All training data deleted. Your connections and settings were kept.');
   }, []);
 

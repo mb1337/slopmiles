@@ -1,0 +1,8 @@
+// Shared signing defaults for SlopMiles targets.
+// Do not put your personal Apple Developer Team ID here — copy Local.xcconfig.example
+// to Local.xcconfig (gitignored) and set DEVELOPMENT_TEAM (and optionally SLOPMILES_BUNDLE_ID).
+
+SLOPMILES_BUNDLE_ID = app.slopmiles.ios
+SLOPMILES_APP_GROUP = group.$(SLOPMILES_BUNDLE_ID)
+
+#include? "Local.xcconfig"

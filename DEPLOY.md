@@ -25,6 +25,8 @@ cd ~/slopmiles
 mkdir -p data agy-home codex-home pi-home
 ```
 
+*(The container runs as the non-root `node` user, UID `1000`, which matches the default Ubuntu user. If your host user has a different UID—or if upgrading from an older root container—run `sudo chown -R 1000:1000 data agy-home codex-home pi-home`.)*
+
 ---
 
 ## 3. Configure `.env` (Optional)
@@ -69,7 +71,7 @@ You should see:
 Sign into whichever AI CLI provider you plan to use (you can sign into several and switch anytime in **Settings → Strava & AI**):
 
 ### Option A: Antigravity CLI (`agy` · Google AI Pro)
-The session is stored in `./agy-home` (mounted to `/root/.gemini`), so it persists across restarts and image rebuilds:
+The session is stored in `./agy-home` (mounted to `/home/node/.gemini`), so it persists across restarts and image rebuilds:
 
 ```bash
 docker compose exec -it slopmiles agy
@@ -82,7 +84,7 @@ docker compose exec slopmiles agy models
 ```
 
 ### Option B: OpenAI Codex CLI (`codex` · ChatGPT or API Key)
-The session is stored in `./codex-home` (mounted to `/root/.codex`), so it persists across restarts and image rebuilds. For headless servers, use device-code sign-in:
+The session is stored in `./codex-home` (mounted to `/home/node/.codex`), so it persists across restarts and image rebuilds. For headless servers, use device-code sign-in:
 
 ```bash
 docker compose exec -it slopmiles codex login --device-auth
@@ -99,7 +101,7 @@ docker compose exec slopmiles codex login status
 *(If your container runtime blocks Linux sandboxing/user namespaces for `codex exec`, set `CODEX_SANDBOX=false` in `.env` and restart.)*
 
 ### Option C: Pi Agent (`pi` · any provider it supports)
-Provider sign-ins and pi settings are stored in `./pi-home` (mounted to `/root/.pi/agent`), so they persist across restarts and image rebuilds. Save an API key for a pay-per-use provider such as OpenRouter:
+Provider sign-ins and pi settings are stored in `./pi-home` (mounted to `/home/node/.pi/agent`), so they persist across restarts and image rebuilds. Save an API key for a pay-per-use provider such as OpenRouter:
 
 ```bash
 docker compose exec -it slopmiles pi auth login openrouter --api-key
@@ -268,6 +270,10 @@ git pull && docker compose up -d --build
 # Stop container
 docker compose down
 
-# Back up your SQLite database
-cp ~/slopmiles/data/slopmiles.db ~/slopmiles-backup-$(date +%F).db
+# Back up your SQLite database safely while running (WAL-safe atomic snapshot via VACUUM INTO)
+docker compose exec slopmiles node -e "import('node:sqlite').then(({DatabaseSync})=>{const d=new DatabaseSync('/app/data/slopmiles.db');d.exec(\"VACUUM INTO '/app/data/slopmiles-backup.db'\");d.close()})"
+mv ~/slopmiles/data/slopmiles-backup.db ~/slopmiles-backup-$(date +%F).db
+
+# (Optional) Also back up uploaded shoe photos if you use shoe tracking
+cp -a ~/slopmiles/data/shoe-images ~/slopmiles-shoe-images-$(date +%F)
 ```

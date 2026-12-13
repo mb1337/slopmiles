@@ -11,6 +11,7 @@ import {
   saveStravaWebhookState,
 } from '../db.js';
 import { syncLiveRuns } from './reviewEngine.js';
+import { isDemoDataAvailable } from './demoData.js';
 import { maybeTriggerAutoAmendmentForPreviousWeek } from './scheduler.js';
 import {
   createStravaPushSubscription,
@@ -220,7 +221,7 @@ export function handleStravaWebhookEvent(event: StravaWebhookEvent): StravaWebho
     if (event.updates.authorized === 'false' && tokens) {
       console.log('[strava-webhook] Athlete revoked SlopMiles access on Strava; clearing token.');
       saveStravaTokens(null);
-      if (getDataSource() === 'strava_api') saveDataSource('demo');
+      if (getDataSource() === 'strava_api' && isDemoDataAvailable()) saveDataSource('demo');
       return { action: 'deauthorized' };
     }
     return { action: 'ignored', reason: 'athlete_event' };

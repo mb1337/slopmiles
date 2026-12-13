@@ -1040,4 +1040,5 @@ export interface DeleteAllDataResponse {
   ok: boolean;
   deleted: DeletedDataCounts;
   scheduler: SchedulerStatus;
+  settings?: AppSettings;
 }

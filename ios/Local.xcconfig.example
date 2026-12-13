@@ -1,0 +1,9 @@
+// Copy this file to Local.xcconfig (gitignored) to configure personal signing
+// without modifying the tracked Xcode project.
+
+// Your 10-character Apple Developer Team ID (from developer.apple.com → Membership):
+DEVELOPMENT_TEAM =
+
+// Optional: override if app.slopmiles.ios is unavailable for your team.
+// Also updates the widget bundle ID ($(SLOPMILES_BUNDLE_ID).widget) and App Group.
+// SLOPMILES_BUNDLE_ID = com.example.slopmiles

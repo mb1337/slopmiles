@@ -49,6 +49,31 @@ export function isAuthDisabled(): boolean {
   return ['true', '1'].includes((process.env.AUTH_DISABLED || '').trim().toLowerCase());
 }
 
+/**
+ * Resolves Express's `trust proxy` setting so `req.ip` and `req.protocol` only trust
+ * local proxies (e.g. Tailscale Serve on loopback or the Docker bridge) instead of letting
+ * arbitrary LAN clients spoof `X-Forwarded-For` to bypass login rate limiting.
+ */
+export function resolveTrustProxySetting(options?: {
+  raw?: string;
+  isDocker?: boolean;
+}): boolean | number | string | string[] {
+  const raw = (options && 'raw' in options ? options.raw : process.env.TRUST_PROXY)?.trim();
+  if (raw) {
+    const lower = raw.toLowerCase();
+    if (lower === 'true') return true;
+    if (lower === 'false') return false;
+    if (/^\d+$/.test(raw)) return Number(raw);
+    const parts = raw
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    return parts.length === 1 ? parts[0] : parts;
+  }
+  const isDocker = options?.isDocker ?? fs.existsSync('/.dockerenv');
+  return isDocker ? ['loopback', '172.16.0.0/12'] : 'loopback';
+}
+
 export function parseCookies(cookieHeader?: string): Record<string, string> {
   const result: Record<string, string> = {};
   if (!cookieHeader) return result;

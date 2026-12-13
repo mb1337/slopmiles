@@ -13,5 +13,10 @@ pi-home
 *.db-shm
 *.db-wal
 *.log
+ios
+relay
+tests
+AGENTS.md
 DEPLOY.md
+MOBILE_API.md
 README.md

@@ -158,6 +158,7 @@ import {
   isSecureRequest,
   normalizeDeviceName,
   resolveMobilePairingServerUrl,
+  resolveTrustProxySetting,
   safeSecretEqual,
   SESSION_TTL_DAYS,
   setSessionCookie,
@@ -200,6 +201,7 @@ import {
   sendTestPushNotification,
 } from './services/pushNotifications.js';
 import {
+  closeApnsConnections,
   getApnsStatus,
   normalizeApnsBundleId,
   normalizeApnsDeviceToken,
@@ -246,13 +248,19 @@ interface AuthenticatedRequest extends express.Request {
 
 const app = express();
 app.disable('x-powered-by');
-app.set('trust proxy', true);
+app.set('trust proxy', resolveTrustProxySetting());
 const APPLE_HEALTH_SYNC_PATH = '/api/apple-health/sync';
 const SHOE_IMAGE_PATH_RE = /^\/api\/shoes\/[^/]+\/image$/;
+const SHOE_UPSERT_PATH_RE = /^\/api\/shoes(?:\/[^/]+)?$/;
 const defaultJsonParser = express.json({ limit: '2mb' });
-// Apple Health uploads and shoe image uploads parse their own (larger) bodies after authentication.
+const shoeJsonParser = express.json({ limit: '7mb' });
+// Apple Health uploads and shoe (image) uploads parse their own larger bodies after authentication.
 app.use((req, res, next) => {
-  if (req.path === APPLE_HEALTH_SYNC_PATH || SHOE_IMAGE_PATH_RE.test(req.path)) {
+  if (
+    req.path === APPLE_HEALTH_SYNC_PATH ||
+    SHOE_IMAGE_PATH_RE.test(req.path) ||
+    ((req.method === 'POST' || req.method === 'PUT') && SHOE_UPSERT_PATH_RE.test(req.path))
+  ) {
     next();
     return;
   }
@@ -519,6 +527,44 @@ app.post('/api/strava/webhook/events', (req, res) => {
   res.status(202).json({ ok: true, ...outcome });
 });
 
+// Strava OAuth callback (mounted before the /api session gate so Copy Auth URL in another
+// browser and iOS Home Screen PWA -> Safari handoffs work; protected by the single-use
+// cryptographic OAuth state token, which also binds to sessionId when a cookie is present).
+app.get('/api/strava/callback', async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const code = typeof req.query.code === 'string' ? req.query.code : null;
+  const state = typeof req.query.state === 'string' ? req.query.state : null;
+  const error = typeof req.query.error === 'string' ? req.query.error : null;
+  const redirectBase =
+    process.env.APP_URL ||
+    (fs.existsSync(path.resolve(process.cwd(), 'dist/client/index.html'))
+      ? getRequestOrigin(req)
+      : DEFAULT_APP_URL);
+
+  if (error || !code) {
+    res.redirect(`${redirectBase}/?strava=error&reason=${encodeURIComponent(error || 'missing_code')}`);
+    return;
+  }
+
+  const session = isAuthDisabled() ? null : getAuthenticatedSession(req);
+  if (!consumeStravaOAuthState(state, session?.id ?? null)) {
+    res.redirect(`${redirectBase}/?strava=error&reason=${encodeURIComponent('invalid_oauth_state')}`);
+    return;
+  }
+
+  try {
+    const record = await exchangeStravaCode(code);
+    saveDataSource('strava_api');
+    saveLiveRunsCache(null);
+    console.log(`[strava] OAuth connected cleanly for ${record.athleteName || 'athlete'}`);
+    res.redirect(`${redirectBase}/?strava=connected`);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    console.error('[strava] OAuth callback failed:', msg);
+    res.redirect(`${redirectBase}/?strava=error&reason=${encodeURIComponent(msg)}`);
+  }
+});
+
 // Protect all remaining /api/* routes behind a session (browser cookie or native bearer token)
 app.use('/api', (req: AuthenticatedRequest, res, next) => {
   if (isAuthDisabled()) {
@@ -768,39 +814,6 @@ app.get('/api/strava/auth-url', (req: AuthenticatedRequest, res) => {
     res.json({ url, callbackUrl });
   } catch (err) {
     res.status(400).json({ error: err instanceof Error ? err.message : String(err) });
-  }
-});
-
-app.get('/api/strava/callback', async (req: AuthenticatedRequest, res) => {
-  const code = typeof req.query.code === 'string' ? req.query.code : null;
-  const state = typeof req.query.state === 'string' ? req.query.state : null;
-  const error = typeof req.query.error === 'string' ? req.query.error : null;
-  const redirectBase =
-    process.env.APP_URL ||
-    (fs.existsSync(path.resolve(process.cwd(), 'dist/client/index.html'))
-      ? getRequestOrigin(req)
-      : DEFAULT_APP_URL);
-
-  if (error || !code) {
-    res.redirect(`${redirectBase}/?strava=error&reason=${encodeURIComponent(error || 'missing_code')}`);
-    return;
-  }
-
-  if (!consumeStravaOAuthState(state, req.authSession?.id ?? null)) {
-    res.redirect(`${redirectBase}/?strava=error&reason=${encodeURIComponent('invalid_oauth_state')}`);
-    return;
-  }
-
-  try {
-    const record = await exchangeStravaCode(code);
-    saveDataSource('strava_api');
-    saveLiveRunsCache(null);
-    console.log(`[strava] OAuth connected cleanly for ${record.athleteName || 'athlete'}`);
-    res.redirect(`${redirectBase}/?strava=connected`);
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
-    console.error('[strava] OAuth callback failed:', msg);
-    res.redirect(`${redirectBase}/?strava=error&reason=${encodeURIComponent(msg)}`);
   }
 });
 
@@ -1120,7 +1133,7 @@ app.get('/api/shoes', (_req, res) => {
   res.json({ shoes: listShoesWithStats() });
 });
 
-app.post('/api/shoes', (req, res) => {
+app.post('/api/shoes', shoeJsonParser, (req, res) => {
   try {
     const body = req.body ?? {};
     const name = typeof body.name === 'string' ? body.name.trim() : '';
@@ -1167,7 +1180,7 @@ app.post('/api/shoes', (req, res) => {
   }
 });
 
-app.put('/api/shoes/:id', (req, res) => {
+app.put('/api/shoes/:id', shoeJsonParser, (req, res) => {
   const id = String(req.params.id || '').trim();
   const existing = getShoeById(id);
   if (!existing) {
@@ -1261,7 +1274,7 @@ app.get('/api/shoes/:id/image', (req, res) => {
 app.put(
   '/api/shoes/:id/image',
   express.raw({ type: 'image/*', limit: MAX_SHOE_IMAGE_BYTES }),
-  express.json({ limit: '7mb' }),
+  shoeJsonParser,
   (req, res) => {
     const id = String(req.params.id || '').trim();
     const existing = getShoeById(id);
@@ -1418,9 +1431,16 @@ app.put('/api/races/:id', (req, res) => {
     distance,
     goalTime:
       body.goalTime !== undefined
-        ? String(body.goalTime).trim() || undefined
+        ? body.goalTime === null
+          ? undefined
+          : String(body.goalTime).trim() || undefined
         : existing.goalTime,
-    notes: body.notes !== undefined ? String(body.notes).trim() || undefined : existing.notes,
+    notes:
+      body.notes !== undefined
+        ? body.notes === null
+          ? undefined
+          : String(body.notes).trim() || undefined
+        : existing.notes,
   };
   saveRace(updated);
   res.json({ race: updated, races: listRaces() });
@@ -2049,7 +2069,13 @@ app.delete('/api/data', (_req, res) => {
     ok: true,
     deleted,
     scheduler: getSchedulerStatus(),
+    settings: getAppSettings(),
   });
+});
+
+// Return JSON 404 for any unmatched /api/* route instead of falling through to the SPA HTML.
+app.all('/api/{*splat}', (_req, res) => {
+  res.status(404).json({ error: 'Not found' });
 });
 
 // Dynamic PWA manifest and themed fallback icons (always reflects active theme)
@@ -2167,6 +2193,7 @@ function gracefulShutdown(signal: string) {
   console.log(`[api] Received ${signal}, shutting down cleanly...`);
   stopWeeklyScheduler();
   stopStravaWebhookSync();
+  closeApnsConnections();
   server.close(() => {
     closeDb();
     console.log('[api] Clean shutdown complete.');

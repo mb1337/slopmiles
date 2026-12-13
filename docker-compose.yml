@@ -7,6 +7,8 @@ services:
         INSTALL_AGY: ${INSTALL_AGY:-true}
         INSTALL_CODEX: ${INSTALL_CODEX:-true}
         INSTALL_PI: ${INSTALL_PI:-true}
+        CODEX_VERSION: ${CODEX_VERSION:-latest}
+        PI_VERSION: ${PI_VERSION:-latest}
     container_name: slopmiles
     init: true
     restart: unless-stopped
@@ -30,11 +32,11 @@ services:
       # Persistent SQLite database (Strava tokens, profile, races, weekly plans)
       - ./data:/app/data
       # Persistent Antigravity CLI (agy) Google AI Pro login session
-      - ./agy-home:/root/.gemini
+      - ./agy-home:/home/node/.gemini
       # Persistent OpenAI Codex CLI (codex) login session
-      - ./codex-home:/root/.codex
+      - ./codex-home:/home/node/.codex
       # Persistent Pi Agent (pi) provider sign-ins and settings
-      - ./pi-home:/root/.pi/agent
+      - ./pi-home:/home/node/.pi/agent
     logging:
       driver: json-file
       options:

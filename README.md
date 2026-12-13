@@ -15,17 +15,23 @@ A personal full-stack web app that automatically reviews your weekly Strava runs
   - Supports the local **Antigravity CLI (`agy`)**, **OpenAI Codex CLI (`codex`)**, and **Pi Agent (`pi`)** — switch providers anytime in **Settings → Strava & AI**. `agy` and `codex` need no API key when signed in via your account; `pi` works with any provider it's signed in to (OpenRouter, Anthropic, OpenAI, Gemini, and more).
   - Follows your free-text **Coaching Style & Philosophy**, periodizes around your **Race Calendar**, and programs **Strength & Stability** routines using only the equipment you list.
   - Optional profile fields: general goal, run days per week, and preferred long run day can all be left blank for the coach to decide.
-- **Review-Day Aligned Weekly Plans & Race Calendar**:
-  - 7-day plans automatically align to start the day after your configured **Review Day** (e.g., Sunday review → Monday–Sunday plan), calculated in your configured timezone.
-  - Interactive monthly **Races** calendar (date, distance, optional race name, goal time, and notes) with Dashboard countdown ticker and race-aware planning.
-- **Interactive Dashboard, Exports & Themes**:
-  - Workout completion checklist, Markdown copy, `.ics` calendar export, multi-week volume history, and 6 switchable theme colors with matching mascot & favicon.
+- **Coach Chat, Proposals & Memories**:
+  - Multi-session AI coach chat with access to your runs, plans, roadmaps, and VDOT history. Changes to workouts, races, run corrections, or roadmaps arrive as reviewable proposals you can apply or discard, alongside persistent coach memories.
+- **Multi-Week Assessments & Macrocycle Roadmaps**:
+  - Generates an Initial Assessment and periodized multi-phase training roadmap around your goal races, with target-versus-logged volume charts and automatic reassessment as macrocycles wrap up.
+- **Review-Day Aligned Weekly Plans, Race Calendar, Shoes & VDOT**:
+  - 7-day plans automatically align to start the day after your configured **Review Day** (e.g., Sunday review → Monday–Sunday plan), calculated in your configured timezone, with coach follow-up questions that can amend the week's plan.
+  - Interactive monthly **Races** calendar (date, distance, optional race name, goal time, and notes) with countdown ticker, per-run **Shoe** mileage tracking with photo uploads, and **VDOT** fitness tracking & pace tables.
+- **First-Run Onboarding, Exports, Push Notifications & Themes**:
+  - Guided first-run setup synced across web and iOS, workout completion checklist, Markdown copy, `.ics` calendar export, Web Push (PWA) and native iOS (APNs) notifications, offline current-week PWA support, and 6 switchable theme colors with matching mascot & favicon.
 - **Weekly Automation & Docker Deployment**:
   - Built-in `node-cron` weekly scheduler + external webhook (`POST /api/cron/weekly-review`).
   - Zero-dependency local SQLite persistence (`node:sqlite`).
   - Production `Dockerfile` and `docker-compose.yml` for self-hosting on a local-network Ubuntu server — see [DEPLOY.md](./DEPLOY.md).
 
 ## Local Development
+
+Requires **Node.js 22.15+** (Node 24 recommended, matching Docker; uses built-in `node:sqlite`).
 
 ```bash
 npm install
@@ -44,7 +50,7 @@ Open the printed login URL (or open `http://localhost:5173` and paste the manual
 - **AI Coach**: Uses your local **Antigravity CLI (`agy`)** (Google AI Pro), **OpenAI Codex CLI (`codex`)** (ChatGPT sign-in or `OPENAI_API_KEY`), or **Pi Agent (`pi`)** (`pi auth login <provider>` or a provider API key such as `OPENROUTER_API_KEY`). Switch providers or configure CLI paths in **Settings → Strava & AI**, and pick your review and chat models (plus Codex reasoning effort or pi thinking level) directly in **Chat** and **Settings → Auto-Review**. Unlike `agy` and `codex`, `pi` has no built-in sandbox, so its coaching turns run with the server's user permissions.
 - **Strava API Setup**:
   1. Create a personal app at [strava.com/settings/api](https://www.strava.com/settings/api) with **Authorization Callback Domain** set to `localhost` (or your server's LAN IP/hostname).
-  2. Open **Settings → Strava Data Source → Strava REST API v3**, enter your **Client ID** and **Client Secret**, and click **Authorize with Strava** (or **Copy Auth URL** to authorize in Chrome/Safari).
+  2. Open **Settings → Strava & AI**, enter your **Client ID** and **Client Secret**, and click **Authorize with Strava** (or **Copy Auth URL** to authorize in Chrome/Safari).
   3. Click **Test Strava Connection** to confirm your runs load cleanly.
 
 ## Production Build & Docker Deployment

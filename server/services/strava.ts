@@ -9,6 +9,7 @@ import { isRunningSportType } from '../../shared/workoutUtils.js';
 
 const STRAVA_API_BASE = 'https://www.strava.com/api/v3';
 const STRAVA_OAUTH_BASE = 'https://www.strava.com/oauth';
+const STRAVA_API_TIMEOUT_MS = 30_000;
 
 export function buildStravaAuthUrl(redirectUri: string, state = 'slopmiles'): string {
   const { clientId } = getEffectiveStravaClient();
@@ -57,6 +58,7 @@ async function requestStravaOAuthToken(
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
     body: body.toString(),
+    signal: AbortSignal.timeout(STRAVA_API_TIMEOUT_MS),
   });
 
   if (!res.ok) {
@@ -93,7 +95,7 @@ export async function getValidStravaAccessToken(): Promise<string> {
   const tokens = getStravaTokens();
   if (!tokens?.refreshToken) {
     throw new Error(
-      'Strava is not connected yet. Authorize with Strava in Config (or paste an activity:read_all refresh token).'
+      'Strava is not connected yet. Authorize with Strava in Settings → Strava & AI (or paste an activity:read_all refresh token).'
     );
   }
 
@@ -216,6 +218,7 @@ export async function fetchStravaRunsViaApi(
       headers: {
         Authorization: `Bearer ${accessToken}`,
       },
+      signal: AbortSignal.timeout(STRAVA_API_TIMEOUT_MS),
     });
 
     if (!res.ok) {
@@ -256,6 +259,7 @@ export async function fetchStravaRunsViaApi(
       try {
         const detailRes = await fetch(`${STRAVA_API_BASE}/activities/${base.id}`, {
           headers: { Authorization: `Bearer ${accessToken}` },
+          signal: AbortSignal.timeout(STRAVA_API_TIMEOUT_MS),
         });
         if (detailRes.ok) {
           const detail = (await detailRes.json()) as RawStravaActivity;
@@ -286,6 +290,7 @@ export async function testStravaConnection(): Promise<{
   let athleteName = getStravaTokens()?.athleteName || 'Strava Athlete';
   const athleteRes = await fetch(`${STRAVA_API_BASE}/athlete`, {
     headers: { Authorization: `Bearer ${accessToken}` },
+    signal: AbortSignal.timeout(STRAVA_API_TIMEOUT_MS),
   });
   if (athleteRes.ok) {
     const ath = (await athleteRes.json()) as {

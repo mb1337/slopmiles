@@ -256,6 +256,29 @@ describe('SlopMiles webhook event handling', () => {
     assert.equal(db.getStravaTokens(), null);
     assert.equal(db.getDataSource(), 'demo');
   });
+
+  it('does not switch to demo mode on Strava deauthorization in production', () => {
+    const previousNodeEnv = process.env.NODE_ENV;
+    process.env.NODE_ENV = 'production';
+    try {
+      const outcome = webhook.handleStravaWebhookEvent(
+        webhook.parseStravaWebhookEvent(
+          makeEvent({
+            object_type: 'athlete',
+            aspect_type: 'update',
+            object_id: ATHLETE_ID,
+            updates: { authorized: 'false' },
+          })
+        )!
+      );
+      assert.equal(outcome.action, 'deauthorized');
+      assert.equal(db.getStravaTokens(), null);
+      assert.equal(db.getDataSource(), 'strava_api');
+    } finally {
+      if (previousNodeEnv === undefined) delete process.env.NODE_ENV;
+      else process.env.NODE_ENV = previousNodeEnv;
+    }
+  });
 });
 
 describe('callback URL validation', () => {

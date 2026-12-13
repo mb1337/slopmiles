@@ -33,7 +33,9 @@ The web app uses Fredoka, Plus Jakarta Sans, and JetBrains Mono. The app uses th
 
 ## Build and run
 
-Open `ios/SlopMiles.xcodeproj` in Xcode, pick a simulator or your device, and run. To install on a device, select your team under **Signing & Capabilities** and change the bundle identifier (`app.slopmiles.ios`) if needed. The app uses the HealthKit capability with background delivery (`SlopMiles/SlopMiles.entitlements`), so your team's provisioning profile needs HealthKit. It also uses Push Notifications (`aps-environment`), which needs a paid developer account. With automatic signing, Xcode adds both capabilities to your App ID. `aps-environment` is `development` in the entitlements file, and Xcode switches it to `production` when you archive for TestFlight or the App Store. The app and its widget extension (`app.slopmiles.ios.widget`) share the App Group `group.app.slopmiles.ios`. If you change the bundle identifier, also change the widget's (it must start with the app's) and the `SLOPMILES_APP_GROUP` build setting on the project, which feeds both targets' entitlements and Info.plist.
+For device builds, copy `ios/Local.xcconfig.example` to `ios/Local.xcconfig` (gitignored) and set your Apple Developer Team ID (`DEVELOPMENT_TEAM`). If `app.slopmiles.ios` is unavailable for your team, also set `SLOPMILES_BUNDLE_ID` there—that updates the app, widget (`$(SLOPMILES_BUNDLE_ID).widget`), tests, and App Group (`group.$(SLOPMILES_BUNDLE_ID)`) automatically without modifying the tracked project file.
+
+Open `ios/SlopMiles.xcodeproj` in Xcode, pick a simulator or your device, and run. The app uses the HealthKit capability with background delivery (`SlopMiles/SlopMiles.entitlements`), so your team's provisioning profile needs HealthKit. It also uses Push Notifications (`aps-environment`), which needs a paid developer account. With automatic signing, Xcode adds both capabilities to your App ID. `aps-environment` is `development` in the entitlements file, and Xcode switches it to `production` when you archive for TestFlight or the App Store.
 
 From the command line:
 
