@@ -64,6 +64,25 @@ You should see:
 [api] SlopMiles server listening on http://0.0.0.0:3001
 ```
 
+### Prebuilt images (skip the local build)
+
+GitHub Actions publishes multi-arch (`amd64`/`arm64`) images to GHCR on every push to `main` (`:latest`) and every `v*` tag (`:1.2.3`, `:1.2`):
+
+- `ghcr.io/mb1337/slopmiles`
+- `ghcr.io/mb1337/slopmiles-strava-relay`
+
+To use them instead of building on the server, create `docker-compose.override.yml` next to `docker-compose.yml`:
+
+```yaml
+services:
+  slopmiles:
+    image: ghcr.io/mb1337/slopmiles:latest
+  strava-relay:
+    image: ghcr.io/mb1337/slopmiles-strava-relay:latest
+```
+
+Then update with `docker compose pull && docker compose up -d` (no `--build`).
+
 ---
 
 ## 5. Install & Sign In to an AI CLI (`agy`, `codex`, and/or `pi`)

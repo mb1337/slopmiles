@@ -1,7 +1,9 @@
 # syntax=docker/dockerfile:1
 
 # --- Stage 1: Build client (Vite) & server (TypeScript) ---
-FROM node:24-bookworm-slim AS builder
+# Runs on the build host's platform: its output is plain JS, so multi-arch builds
+# don't need to emulate this stage.
+FROM --platform=$BUILDPLATFORM node:24-bookworm-slim AS builder
 
 WORKDIR /app
 
