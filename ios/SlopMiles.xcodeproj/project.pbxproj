@@ -451,6 +451,7 @@
 				CODE_SIGN_ENTITLEMENTS = SlopMiles/SlopMiles.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = 97Q2G28P58;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = SlopMiles/Info.plist;
@@ -489,6 +490,7 @@
 				CODE_SIGN_ENTITLEMENTS = SlopMiles/SlopMiles.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = 97Q2G28P58;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = SlopMiles/Info.plist;
@@ -565,6 +567,7 @@
 				CODE_SIGN_ENTITLEMENTS = SlopMilesWidget/SlopMilesWidget.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = 97Q2G28P58;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = SlopMilesWidget/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = SlopMiles;
@@ -593,6 +596,7 @@
 				CODE_SIGN_ENTITLEMENTS = SlopMilesWidget/SlopMilesWidget.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = 97Q2G28P58;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = SlopMilesWidget/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = SlopMiles;
