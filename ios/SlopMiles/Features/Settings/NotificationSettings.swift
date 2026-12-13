@@ -1,8 +1,9 @@
 import SwiftUI
 import UIKit
 
-/// Settings → Notifications, like the web's: turn push on for this phone, choose which
-/// notifications the server sends, and manage every device that receives them.
+/// Settings → Notifications, like the web's: turn push on for this phone (when the server has
+/// an APNs key), choose which notifications the server sends, and manage every device that
+/// receives them.
 struct NotificationsPage: View {
     let onOpenProfile: () -> Void
     let onOpenCoach: () -> Void
@@ -15,7 +16,10 @@ struct NotificationsPage: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 28) {
-            ThisDeviceSection()
+            // Hidden until the server has an APNs key: without one this phone can't get notifications.
+            if push.offersNativePush {
+                ThisDeviceSection()
+            }
             if let config = push.config {
                 AlertPreferencesSection(config: config, onOpenProfile: onOpenProfile, onOpenCoach: onOpenCoach)
                 PushDevicesSection()

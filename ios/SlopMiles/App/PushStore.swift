@@ -38,6 +38,17 @@ final class PushStore {
 
     var isEnabledOnThisDevice: Bool { registration != nil }
 
+    /// Whether to show this phone's notification controls: only once the server has an APNs
+    /// key, or a key it can't use (so its error shows). A phone that is already registered
+    /// keeps them, so it can still be turned off.
+    var offersNativePush: Bool {
+        Self.offersNativePush(apns: apns, isRegistered: isEnabledOnThisDevice)
+    }
+
+    static func offersNativePush(apns: APNsStatus?, isRegistered: Bool) -> Bool {
+        isRegistered || apns?.configured == true || apns?.error != nil
+    }
+
     var thisDeviceID: String? { registration?.deviceID }
 
     private func call<T>(_ operation: (APIClient) async throws -> T) async throws -> T {

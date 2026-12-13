@@ -74,6 +74,17 @@ struct PushNotificationTests {
         #expect(status.apns == nil)
     }
 
+    @Test func offersNativePushOnlyWhenTheServerHasAKey() {
+        // No key, or a server without native push: hide this phone's controls.
+        #expect(!PushStore.offersNativePush(apns: nil, isRegistered: false))
+        #expect(!PushStore.offersNativePush(apns: APNsStatus(configured: false), isRegistered: false))
+        // A working key, or a broken one whose error should show.
+        #expect(PushStore.offersNativePush(apns: APNsStatus(configured: true), isRegistered: false))
+        #expect(PushStore.offersNativePush(apns: APNsStatus(configured: false, error: "APNS_KEY_ID must be…"), isRegistered: false))
+        // Already registered: keep the controls so the phone can be turned off.
+        #expect(PushStore.offersNativePush(apns: APNsStatus(configured: false), isRegistered: true))
+    }
+
     @Test func encodesOnlyChangedPreferences() throws {
         let data = try JSONEncoder().encode(PushConfigPatch(workoutLeadMinutes: 45))
         let object = try JSONSerialization.jsonObject(with: data) as? [String: Any]
