@@ -15,15 +15,9 @@ struct MainTabView: View {
             }
         }
 
-        var systemImage: String {
-            switch self {
-            case .training: "calendar"
-            case .roadmap: "map"
-            case .chat: "bubble.left.and.bubble.right"
-            case .races: "flag.checkered"
-            case .settings: "gearshape"
-            }
-        }
+        /// Asset-catalog icon shared with the web nav; generated from `shared/navIcons.ts`
+        /// by `npm run icons:ios`.
+        var image: String { "NavIcon-\(rawValue)" }
     }
 
     @Environment(AppSession.self) private var session
@@ -37,7 +31,7 @@ struct MainTabView: View {
 
             TabView(selection: $selection) {
                 ForEach(Section.allCases, id: \.self) { section in
-                    Tab(section.title, systemImage: section.systemImage, value: section) {
+                    Tab(section.title, image: section.image, value: section) {
                         content(for: section)
                     }
                 }

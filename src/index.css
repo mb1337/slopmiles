@@ -46,9 +46,6 @@
     0 12px 28px -10px rgba(0, 0, 0, 0.58)
   );
   --slop-track: light-dark(#E6E1D6, #2D2924);
-  --slop-nav-stroke: light-dark(#57534E, #A8A29E);
-  --slop-nav-fill: light-dark(#F1EDE4, #2B2723);
-  --slop-nav-dot: light-dark(#78716C, #A8A29E);
 
   &:has(> head > meta[name="color-scheme"][content="dark"]) {
     color-scheme: dark;

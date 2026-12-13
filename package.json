@@ -15,7 +15,8 @@
     "start": "NODE_ENV=production node dist/server/index.js",
     "auth:link": "node scripts/auth-link.mjs",
     "test": "node --import ./tests/setup.mjs --import tsx --test tests/*.test.ts",
-    "typecheck": "tsc --noEmit && tsc -p tsconfig.server.json --noEmit"
+    "typecheck": "tsc --noEmit && tsc -p tsconfig.server.json --noEmit",
+    "icons:ios": "tsx scripts/generate-ios-nav-icons.ts"
   },
   "dependencies": {
     "dotenv": "^16.5.0",

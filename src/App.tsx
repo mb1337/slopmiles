@@ -50,13 +50,8 @@ import {
   useResolvedThemeMode,
 } from './lib/themes';
 import { MascotImage } from './components/MascotImage';
-import {
-  CoachWhistleIcon,
-  RacePennantIcon,
-  RoadmapIcon,
-  SettingsDialIcon,
-  TrackHomeIcon,
-} from './components/NavIcons';
+import { NavIcon } from './components/NavIcons';
+import type { NavIconId } from '../shared/navIcons';
 import type { SettingsTab } from './components/SettingsView';
 import type { ShoeFormSubmitPayload } from './components/ShoeFormDialog';
 import {
@@ -223,13 +218,13 @@ const FOREGROUND_REFRESH_MIN_INTERVAL_MS = 15_000;
 const NAV_ITEMS: ReadonlyArray<{
   id: TabKey;
   label: string;
-  renderIcon: (active: boolean) => React.ReactNode;
+  icon: NavIconId;
 }> = [
-  { id: 'training', label: 'Training', renderIcon: (a) => <TrackHomeIcon active={a} /> },
-  { id: 'roadmap', label: 'Roadmap', renderIcon: (a) => <RoadmapIcon active={a} /> },
-  { id: 'coach', label: 'Chat', renderIcon: (a) => <CoachWhistleIcon active={a} /> },
-  { id: 'races', label: 'Races', renderIcon: (a) => <RacePennantIcon active={a} /> },
-  { id: 'settings', label: 'Settings', renderIcon: (a) => <SettingsDialIcon active={a} /> },
+  { id: 'training', label: 'Training', icon: 'training' },
+  { id: 'roadmap', label: 'Roadmap', icon: 'roadmap' },
+  { id: 'coach', label: 'Chat', icon: 'chat' },
+  { id: 'races', label: 'Races', icon: 'races' },
+  { id: 'settings', label: 'Settings', icon: 'settings' },
 ];
 
 export default function App() {
@@ -1617,7 +1612,7 @@ export default function App() {
                             : 'border-transparent text-stone-700 hover:bg-black/[0.04] hover:text-slop-ink dark:text-stone-300 dark:hover:bg-white/[0.06]'
                         }`}
                       >
-                        {item.renderIcon(active)}
+                        <NavIcon id={item.icon} />
                         <span>{item.label}</span>
                       </a>
                     </li>
@@ -2089,7 +2084,7 @@ export default function App() {
                         : 'border-transparent text-stone-600 dark:text-stone-400'
                     }`}
                   >
-                    {item.renderIcon(active)}
+                    <NavIcon id={item.icon} />
                     <span className="max-w-full truncate text-[0.625rem] font-bold leading-normal">
                       {item.label}
                     </span>
