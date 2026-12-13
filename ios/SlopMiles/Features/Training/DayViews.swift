@@ -35,6 +35,9 @@ struct DayRow: View {
             }
         }
         .background(rowBackground)
+        // Keeps the detail inside the row while the row grows or shrinks, instead of drawing
+        // over the rows below.
+        .clipped()
     }
 
     private var rowBackground: Color {

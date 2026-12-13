@@ -9,6 +9,8 @@ struct RoadmapView: View {
 
     @State private var selectedID: String?
     @State private var expandedPhase: String?
+    @State private var reveal = AccordionReveal()
+    @State private var scrollPosition = ScrollPosition()
     @State private var copied = false
     @State private var deletingRoadmap: MacrocycleRoadmap?
     @State private var error: ErrorMessage?
@@ -74,8 +76,9 @@ struct RoadmapView: View {
             .padding(.horizontal, 16)
             .padding(.top, 20)
             .padding(.bottom, 32)
-            .animation(.snappy(duration: 0.25), value: expandedPhase)
+            .accordionContent()
         }
+        .accordionScrollView(reveal, position: $scrollPosition)
         .slopScreenBackground()
         .refreshable { await session.loadRoadmaps() }
         .confirmationDialog(
@@ -274,8 +277,9 @@ struct RoadmapView: View {
                     distanceRange: distanceRange(phase),
                     volumeRange: volumeRange(phase)
                 ) {
-                    expandedPhase = expandedPhase == phase.id ? nil : phase.id
+                    reveal.toggle(phase.id, in: $expandedPhase)
                 }
+                .accordionRow(phase.id, reveal: reveal, position: $scrollPosition)
             }
         }
         .slopOutlined()
@@ -416,26 +420,30 @@ private struct PhaseRow: View {
             .disabled(!expandable)
 
             if isOpen, expandable {
-                Hairline()
-                VStack(alignment: .leading, spacing: 12) {
-                    if let distanceRange {
-                        Text("\(Text("Est. distance:").foregroundStyle(SlopTheme.muted)) \(Text(distanceRange).foregroundStyle(SlopTheme.ink))")
-                            .monoFont(11, weight: .semibold)
+                VStack(alignment: .leading, spacing: 0) {
+                    Hairline()
+                    VStack(alignment: .leading, spacing: 12) {
+                        if let distanceRange {
+                            Text("\(Text("Est. distance:").foregroundStyle(SlopTheme.muted)) \(Text(distanceRange).foregroundStyle(SlopTheme.ink))")
+                                .monoFont(11, weight: .semibold)
+                        }
+                        if let details = phase.details.nonEmpty {
+                            MarkdownView(details)
+                                .bodyFont(14)
+                                .foregroundStyle(SlopTheme.body)
+                        }
                     }
-                    if let details = phase.details.nonEmpty {
-                        MarkdownView(details)
-                            .bodyFont(14)
-                            .foregroundStyle(SlopTheme.body)
-                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 14)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(theme.ground)
                 }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 14)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(theme.ground)
                 .transition(.opacity)
             }
         }
         .background(isOpen && expandable ? theme.panel.opacity(0.6) : theme.ground)
+        // Keeps the detail inside the row while it grows or shrinks.
+        .clipped()
     }
 }
 

@@ -11,6 +11,8 @@ struct TrainingView: View {
 
     @State private var selectedWeekID: String?
     @State private var expandedDay: String?
+    @State private var reveal = AccordionReveal()
+    @State private var scrollPosition = ScrollPosition()
     /// The day a tapped notification asked for, kept until its week's view switches over.
     @State private var focusedDay: String?
     @State private var shoeSheet: ShoeSheetTarget?
@@ -95,8 +97,9 @@ struct TrainingView: View {
                 .padding(.horizontal, 16)
                 .padding(.top, 20)
                 .padding(.bottom, 32)
-                .animation(.snappy(duration: 0.25), value: expandedDay)
+                .accordionContent()
             }
+            .accordionScrollView(reveal, position: $scrollPosition)
             .onChange(of: session.trainingFocus, initial: true) { _, _ in
                 applyFocus(weeks: weeks, proxy: proxy)
             }
@@ -241,11 +244,10 @@ struct TrainingView: View {
                     DayRow(
                         day: day,
                         isOpen: expandedDay == day.date,
-                        onToggle: {
-                            expandedDay = expandedDay == day.date ? nil : day.date
-                        },
+                        onToggle: { reveal.toggle(day.date, in: $expandedDay) },
                         onAddShoe: { shoeSheet = .add }
                     )
+                    .accordionRow(day.date, reveal: reveal, position: $scrollPosition)
                 }
             }
             .slopOutlined()
