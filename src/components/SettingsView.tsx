@@ -83,7 +83,7 @@ interface SettingsViewProps {
   onLogout: () => Promise<void>;
 }
 
-type ProfileSaveStatus = 'idle' | 'saving' | 'saved' | 'error';
+type ProfileSaveStatus = 'idle' | 'error';
 
 const PROFILE_AUTOSAVE_DEBOUNCE_MS = 500;
 
@@ -149,7 +149,6 @@ export function SettingsView({
 
   const [saving, setSaving] = useState(false);
   const [profileSaveStatus, setProfileSaveStatus] = useState<ProfileSaveStatus>('idle');
-  const [autoSavedLabel, setAutoSavedLabel] = useState<string | null>(null);
   const [toast, setToast] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const { copied: copiedAuthUrl, copy: copyAuthUrlText } = useCopyFeedback(3000);
   const [testingStrava, setTestingStrava] = useState(false);
@@ -184,8 +183,6 @@ export function SettingsView({
   const athleteSavingRef = useRef(false);
   const athleteFlushRequestedRef = useRef(false);
   const athleteDebounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const profileSavedBadgeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const autoSavedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const showToast = useCallback((type: 'ok' | 'err', text: string) => {
@@ -194,11 +191,6 @@ export function SettingsView({
     toastTimerRef.current = setTimeout(() => setToast(null), 4500);
   }, []);
 
-  const flashAutoSaved = useCallback((label: string) => {
-    setAutoSavedLabel(label);
-    if (autoSavedTimerRef.current) clearTimeout(autoSavedTimerRef.current);
-    autoSavedTimerRef.current = setTimeout(() => setAutoSavedLabel(null), 2200);
-  }, []);
 
   useEffect(() => {
     setAiProvider(settings.aiProvider);
@@ -333,15 +325,7 @@ export function SettingsView({
       }
 
       athleteSavingRef.current = true;
-      if (profileSavedBadgeTimerRef.current) {
-        clearTimeout(profileSavedBadgeTimerRef.current);
-        profileSavedBadgeTimerRef.current = null;
-      }
-      if (isMountedRef.current) {
-        setProfileSaveStatus('saving');
-      }
 
-      let persistedAny = false;
       try {
         while (athleteEditVersionRef.current > athleteSavedVersionRef.current) {
           athleteFlushRequestedRef.current = false;
@@ -360,7 +344,6 @@ export function SettingsView({
             options?.keepalive ? { keepalive: true } : undefined
           );
 
-          persistedAny = true;
           athleteSavedVersionRef.current = targetVersion;
           lastSyncedPropAthleteJsonRef.current = JSON.stringify(res.settings.athlete);
           onUpdatedRef.current(res.settings);
@@ -375,14 +358,7 @@ export function SettingsView({
         }
 
         if (isMountedRef.current) {
-          if (athleteEditVersionRef.current === athleteSavedVersionRef.current && persistedAny) {
-            setProfileSaveStatus('saved');
-            profileSavedBadgeTimerRef.current = setTimeout(() => {
-              setProfileSaveStatus((curr) => (curr === 'saved' ? 'idle' : curr));
-            }, 2200);
-          } else {
-            setProfileSaveStatus('idle');
-          }
+          setProfileSaveStatus('idle');
         }
       } catch (err) {
         if (isMountedRef.current) {
@@ -402,11 +378,6 @@ export function SettingsView({
       athleteRef.current = next;
       athleteEditVersionRef.current += 1;
       setAthlete(next);
-
-      if (profileSavedBadgeTimerRef.current) {
-        clearTimeout(profileSavedBadgeTimerRef.current);
-        profileSavedBadgeTimerRef.current = null;
-      }
 
       if (mode === 'immediate') {
         void flushAthleteSave();
@@ -448,8 +419,6 @@ export function SettingsView({
     return () => {
       isMountedRef.current = false;
       window.removeEventListener('pagehide', handlePageHide);
-      if (profileSavedBadgeTimerRef.current) clearTimeout(profileSavedBadgeTimerRef.current);
-      if (autoSavedTimerRef.current) clearTimeout(autoSavedTimerRef.current);
       if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
       if (athleteEditVersionRef.current > athleteSavedVersionRef.current) {
         void flushAthleteSave({ keepalive: true });
@@ -457,40 +426,36 @@ export function SettingsView({
     };
   }, [flushAthleteSave]);
 
-  const persistInstant = async (
-    patch: Parameters<typeof api.updateSettings>[0],
-    label: string
-  ) => {
+  const persistInstant = async (patch: Parameters<typeof api.updateSettings>[0]) => {
     try {
       const res = await api.updateSettings(patch);
       onUpdated(res.settings, res.updatedReports);
-      flashAutoSaved(label);
     } catch (err) {
       showToast('err', err instanceof Error ? err.message : String(err));
     }
   };
 
   const handleUpdateDefaultWorkoutTimes = (patch: Partial<DefaultWorkoutTimes>) =>
-    persistInstant({ defaultWorkoutTimes: patch }, 'Times saved');
+    persistInstant({ defaultWorkoutTimes: patch });
 
   const handleSelectAiProvider = (next: AiProviderMode) => {
     setAiProvider(next);
-    void persistInstant({ aiProvider: next }, 'Saved');
+    void persistInstant({ aiProvider: next });
   };
 
   const handleSelectDataSource = (next: DataSourceMode) => {
     setDataSource(next);
-    void persistInstant({ dataSource: next }, 'Saved');
+    void persistInstant({ dataSource: next });
   };
 
   const handleSelectThemeColor = (next: ThemeColorId) => {
     applyThemeColor(next);
-    void persistInstant({ themeColor: next }, 'Theme saved');
+    void persistInstant({ themeColor: next });
   };
 
   const handleSelectThemeMode = (next: ThemeMode) => {
     applyThemeMode(next);
-    void persistInstant({ themeMode: next }, 'Appearance saved');
+    void persistInstant({ themeMode: next });
   };
 
   const resolvedThemeMode = useResolvedThemeMode();
@@ -559,7 +524,7 @@ export function SettingsView({
     try {
       const hadChanges = await saveTypedStravaCredentialsIfAny();
       if (!hadChanges) {
-        await persistInstant({ dataSource: 'strava_api' }, 'Saved');
+        await persistInstant({ dataSource: 'strava_api' });
       } else {
         showToast('ok', 'Strava credentials saved.');
       }
@@ -642,16 +607,6 @@ export function SettingsView({
   return (
     <div className="max-w-4xl space-y-7 sm:space-y-8">
       <h1 className="sr-only">Settings</h1>
-      {autoSavedLabel && (
-        <span
-          role="status"
-          aria-live="polite"
-          className="pointer-events-none fixed right-4 bottom-[calc(4.75rem+env(safe-area-inset-bottom))] z-40 inline-flex items-center gap-1 rounded-full bg-emerald-100 px-3 py-1 text-xs font-bold text-emerald-900 shadow-md ring-1 ring-emerald-500/20 dark:bg-emerald-950/90 dark:text-emerald-200 lg:right-8 lg:bottom-6"
-        >
-          <Check aria-hidden="true" className="h-3 w-3" />
-          {autoSavedLabel}
-        </span>
-      )}
 
       {/* Clean Underline Sub-Navigation inside Settings */}
       <nav aria-label="Settings" className="border-b border-black/[0.08] dark:border-white/[0.1]">
@@ -716,18 +671,6 @@ export function SettingsView({
               <h2 className="font-display text-lg font-bold text-slop-ink">Training Profile</h2>
               <div className="flex items-center gap-2">
                 <div role="status" aria-live="polite">
-                  {profileSaveStatus === 'saving' && (
-                    <span className="inline-flex items-center gap-1.5 text-xs font-bold text-stone-600 dark:text-stone-400">
-                      <RefreshCw aria-hidden="true" className="h-3 w-3 animate-spin" />
-                      Saving...
-                    </span>
-                  )}
-                  {profileSaveStatus === 'saved' && (
-                    <span className="inline-flex items-center gap-1 text-xs font-bold text-emerald-700 dark:text-emerald-400">
-                      <Check aria-hidden="true" className="h-3 w-3" />
-                      Saved
-                    </span>
-                  )}
                   {profileSaveStatus === 'error' && (
                     <button
                       type="button"
@@ -743,7 +686,7 @@ export function SettingsView({
                   onClick={() => {
                     void (async () => {
                       await flushAthleteSave();
-                      await persistInstant({ onboardingCompleted: false }, 'Opening setup');
+                      await persistInstant({ onboardingCompleted: false });
                     })();
                   }}
                   className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-bold text-slop-accent transition hover:bg-black/[0.05] dark:hover:bg-white/[0.07]"
@@ -1423,7 +1366,7 @@ export function SettingsView({
                     spellCheck={false}
                     value={field.value}
                     onChange={(e) => field.setValue(e.target.value)}
-                    onBlur={() => void persistInstant({ [field.key]: field.value }, 'CLI path saved')}
+                    onBlur={() => void persistInstant({ [field.key]: field.value })}
                     placeholder={`/usr/local/bin/${cliName}`}
                     className="slop-input mt-1.5 w-full rounded-xl px-3 py-2 font-mono-num text-base text-slop-ink sm:text-sm"
                   />

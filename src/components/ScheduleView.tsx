@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
-  Check,
   CheckCircle2,
   Play,
   RefreshCw,
@@ -58,15 +57,9 @@ export function ScheduleView({
     assessmentLookbackDays: settings.schedule.assessmentLookbackDays ?? 84,
   });
   const [refreshTick, setRefreshTick] = useState(0);
-  const [modelSavedNotice, setModelSavedNotice] = useState(false);
-  const [effortSavedNotice, setEffortSavedNotice] = useState(false);
   const [modelError, setModelError] = useState<string | null>(null);
-  const [scheduleSaveStatus, setScheduleSaveStatus] = useState<
-    'idle' | 'saving' | 'saved' | 'error'
-  >('idle');
   const [scheduleError, setScheduleError] = useState<string | null>(null);
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const savedBadgeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const hasPendingEditRef = useRef(false);
   const formRef = useRef(form);
   formRef.current = form;
@@ -84,7 +77,6 @@ export function ScheduleView({
   useEffect(
     () => () => {
       if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
-      if (savedBadgeTimerRef.current) clearTimeout(savedBadgeTimerRef.current);
     },
     []
   );
@@ -100,16 +92,9 @@ export function ScheduleView({
       if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
       saveTimerRef.current = setTimeout(() => {
         saveTimerRef.current = null;
-        setScheduleSaveStatus('saving');
         setScheduleError(null);
         onSaveSchedule(formRef.current)
-          .then(() => {
-            setScheduleSaveStatus('saved');
-            if (savedBadgeTimerRef.current) clearTimeout(savedBadgeTimerRef.current);
-            savedBadgeTimerRef.current = setTimeout(() => setScheduleSaveStatus('idle'), 2000);
-          })
           .catch((err: unknown) => {
-            setScheduleSaveStatus('error');
             setScheduleError(err instanceof Error ? err.message : String(err));
           })
           .finally(() => {
@@ -142,8 +127,6 @@ export function ScheduleView({
     try {
       const res = await api.updateSettings({ [reviewSlot.modelKey]: nextModel });
       onUpdated(res.settings);
-      setModelSavedNotice(true);
-      setTimeout(() => setModelSavedNotice(false), 2000);
     } catch (err) {
       setModelError(err instanceof Error ? err.message : String(err));
     }
@@ -155,8 +138,6 @@ export function ScheduleView({
     try {
       const res = await api.updateSettings({ [reviewEffort.key]: nextEffort });
       onUpdated(res.settings);
-      setEffortSavedNotice(true);
-      setTimeout(() => setEffortSavedNotice(false), 2000);
     } catch (err) {
       setModelError(err instanceof Error ? err.message : String(err));
     }
@@ -182,20 +163,6 @@ export function ScheduleView({
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
                 <h2 className="font-display text-lg font-bold text-slop-ink">Weekly Auto-Review</h2>
-                <span role="status" aria-live="polite" className="text-xs font-bold">
-                  {scheduleSaveStatus === 'saving' && (
-                    <span className="inline-flex items-center gap-1.5 text-stone-600 dark:text-stone-400">
-                      <RefreshCw aria-hidden="true" className="h-3 w-3 animate-spin" />
-                      Saving...
-                    </span>
-                  )}
-                  {scheduleSaveStatus === 'saved' && (
-                    <span className="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-400">
-                      <Check aria-hidden="true" className="h-3 w-3" />
-                      Saved
-                    </span>
-                  )}
-                </span>
               </div>
               <label
                 htmlFor={enabledId}
@@ -222,16 +189,6 @@ export function ScheduleView({
                     className="text-xs font-bold text-stone-700 dark:text-stone-300"
                   >
                     Weekly Review Model
-                    {modelSavedNotice && (
-                      <span
-                        role="status"
-                        aria-live="polite"
-                        className="ml-2 inline-flex items-center gap-0.5 text-[0.6875rem] font-bold text-emerald-700 dark:text-emerald-400"
-                      >
-                        <Check aria-hidden="true" className="h-3 w-3" />
-                        Saved
-                      </span>
-                    )}
                   </label>
                   <button
                     type="button"
@@ -284,16 +241,6 @@ export function ScheduleView({
                     className="block text-xs font-bold text-stone-700 dark:text-stone-300"
                   >
                     {reviewEffort.label}
-                    {effortSavedNotice && (
-                      <span
-                        role="status"
-                        aria-live="polite"
-                        className="ml-2 inline-flex items-center gap-0.5 text-[0.6875rem] font-bold text-emerald-700 dark:text-emerald-400"
-                      >
-                        <Check aria-hidden="true" className="h-3 w-3" />
-                        Saved
-                      </span>
-                    )}
                   </label>
                   <select
                     id={effortId}

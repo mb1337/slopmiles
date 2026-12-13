@@ -4,7 +4,6 @@ import {
   Bell,
   BellOff,
   BellRing,
-  Check,
   CheckCircle2,
   RefreshCw,
   Send,
@@ -84,8 +83,6 @@ export function NotificationsView({
   const [disabling, setDisabling] = useState(false);
   const [testing, setTesting] = useState(false);
   const [removingId, setRemovingId] = useState<string | null>(null);
-  const [savingConfig, setSavingConfig] = useState(false);
-  const [savedNotice, setSavedNotice] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   const showFeedback = useCallback((type: 'ok' | 'err', text: string) => {
@@ -243,19 +240,14 @@ export function NotificationsView({
     const previous = config;
     const optimistic = { ...config, ...patch };
     setConfig(optimistic);
-    setSavingConfig(true);
     try {
       const res = await api.updatePushConfig(patch);
       setConfig(res.config);
       onUpdated(res.settings);
-      setSavedNotice(true);
-      window.setTimeout(() => setSavedNotice(false), 2000);
     } catch (err) {
       setConfig(previous);
       if (err instanceof AuthRequiredError) return;
       showFeedback('err', err instanceof Error ? err.message : String(err));
-    } finally {
-      setSavingConfig(false);
     }
   };
 
@@ -449,20 +441,6 @@ export function NotificationsView({
       <section className="border-t border-black/[0.08] pt-7 dark:border-white/[0.08]">
         <div className="flex min-h-[28px] flex-wrap items-center justify-between gap-2">
           <h2 className="font-display text-lg font-bold text-slop-ink">Alert Preferences</h2>
-          <div role="status" aria-live="polite">
-            {savingConfig && (
-              <span className="inline-flex items-center gap-1.5 text-xs font-bold text-stone-600 dark:text-stone-400">
-                <RefreshCw aria-hidden="true" className="h-3 w-3 animate-spin" />
-                Saving...
-              </span>
-            )}
-            {!savingConfig && savedNotice && (
-              <span className="inline-flex items-center gap-1 text-xs font-bold text-emerald-700 dark:text-emerald-400">
-                <Check aria-hidden="true" className="h-3 w-3" />
-                Saved
-              </span>
-            )}
-          </div>
         </div>
 
         <div className="mt-4 divide-y divide-black/[0.06] dark:divide-white/[0.08]">
