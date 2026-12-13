@@ -39,6 +39,9 @@ export function MobilePairingDialog({ open, onClose, onPaired }: MobilePairingDi
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const activePairingIdRef = useRef<string | null>(null);
   const isPendingRef = useRef(false);
+  // Bumped on every new request and on close/unmount, so a code that arrives after the dialog
+  // moved on is revoked at once instead of staying redeemable until it expires.
+  const requestSeqRef = useRef(0);
   const onPairedRef = useRef(onPaired);
   onPairedRef.current = onPaired;
 
@@ -69,9 +72,15 @@ export function MobilePairingDialog({ open, onClose, onPaired }: MobilePairingDi
     }
   }, []);
 
+  const discardPairing = useCallback(() => {
+    requestSeqRef.current += 1;
+    revokeIfPending();
+  }, [revokeIfPending]);
+
   const generateCode = useCallback(
     async (customServerUrl?: string) => {
       revokeIfPending();
+      const seq = ++requestSeqRef.current;
       setStatus('loading');
       setError(null);
       setPairedSession(null);
@@ -79,6 +88,13 @@ export function MobilePairingDialog({ open, onClose, onPaired }: MobilePairingDi
         const res = await api.createMobilePairingCode(
           customServerUrl ? { serverUrl: customServerUrl } : undefined
         );
+        if (seq !== requestSeqRef.current) {
+          // Superseded by a newer request, or the dialog closed while this one was in flight.
+          if (res.id && res.authRequired) {
+            void api.revokeMobilePairingCode(res.id).catch(() => undefined);
+          }
+          return;
+        }
         setPairing(res);
         setServerUrlDraft(res.serverUrl);
         setEditingServerUrl(res.serverUrlIsLoopback);
@@ -91,6 +107,7 @@ export function MobilePairingDialog({ open, onClose, onPaired }: MobilePairingDi
         }
         setStatus('pending');
       } catch (err) {
+        if (seq !== requestSeqRef.current) return;
         setError(err instanceof Error ? err.message : String(err));
         setStatus('error');
       }
@@ -106,10 +123,10 @@ export function MobilePairingDialog({ open, onClose, onPaired }: MobilePairingDi
       if (!dialog.open) dialog.showModal();
       void generateCode();
     } else {
-      revokeIfPending();
+      discardPairing();
       if (dialog.open) dialog.close();
     }
-  }, [open, generateCode, revokeIfPending]);
+  }, [open, generateCode, discardPairing]);
 
   // Fallback light-dismiss for browsers without native <dialog closedby="any"> (e.g. Safari)
   useEffect(() => {
@@ -142,9 +159,9 @@ export function MobilePairingDialog({ open, onClose, onPaired }: MobilePairingDi
   useEffect(() => {
     return () => {
       if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
-      revokeIfPending();
+      discardPairing();
     };
-  }, [revokeIfPending]);
+  }, [discardPairing]);
 
   // Countdown timer
   useEffect(() => {
@@ -243,7 +260,7 @@ export function MobilePairingDialog({ open, onClose, onPaired }: MobilePairingDi
   };
 
   const handleDialogClose = () => {
-    revokeIfPending();
+    discardPairing();
     onClose();
   };
 

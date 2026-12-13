@@ -1,7 +1,11 @@
 import 'dotenv/config';
 import fs from 'node:fs';
 import { parseArgs as parseNodeArgs } from 'node:util';
-import { buildMobilePairingUri, isLoopbackServerUrl } from '../shared/pairing.js';
+import {
+  buildMobilePairingUri,
+  isLoopbackServerUrl,
+  normalizeServerBaseUrl,
+} from '../shared/pairing.js';
 import { encodeQrCode, renderQrTerminal } from '../shared/qrCode.js';
 import {
   closeDb,
@@ -131,9 +135,12 @@ function main(): void {
       : lanIp
         ? `http://${lanIp}${apiPortSuffix}`
         : null;
+    // An unusable base URL (e.g. `--url ftp://host`) falls back to the manual-code hint rather
+    // than throwing after the login code has already been created.
+    const normalizedMobileBase = mobileBaseUrl ? normalizeServerBaseUrl(mobileBaseUrl) : null;
     const mobilePairingUri =
-      mobileBaseUrl && !isLoopbackServerUrl(mobileBaseUrl)
-        ? buildMobilePairingUri({ serverUrl: mobileBaseUrl, code })
+      normalizedMobileBase && !isLoopbackServerUrl(normalizedMobileBase)
+        ? buildMobilePairingUri({ serverUrl: normalizedMobileBase, code })
         : null;
 
     console.log('');
@@ -155,15 +162,24 @@ function main(): void {
         console.log('  Scan with the SlopMiles mobile app (or your phone camera):');
         console.log('');
         const useAnsiWhiteBg = Boolean(process.stdout.isTTY) && !process.env.NO_COLOR;
-        console.log(
-          renderQrTerminal(encodeQrCode(mobilePairingUri), {
-            margin: 2,
-            indent: '  ',
-            useAnsiWhiteBg,
-          })
-        );
+        try {
+          console.log(
+            renderQrTerminal(encodeQrCode(mobilePairingUri), {
+              margin: 2,
+              indent: '  ',
+              useAnsiWhiteBg,
+            })
+          );
+        } catch {
+          console.log('  (The pairing link is too long to show as a QR code; use the link above.)');
+        }
       }
     } else {
+      if (configuredBase && !normalizeServerBaseUrl(configuredBase)) {
+        console.log(
+          `  Note:         "${configuredBase}" is not an http:// or https:// address, so no mobile QR code was made.`
+        );
+      }
       console.log(
         '  Mobile app:   enter your server URL and the Manual Code to pair (see MOBILE_API.md).'
       );

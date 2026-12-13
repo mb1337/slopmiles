@@ -122,8 +122,11 @@ struct ConnectView: View {
                 .focused($focus, equals: .address)
                 .submitLabel(.next)
                 .onSubmit { Task { await discover() } }
-                .onChange(of: address) {
-                    if let payload = PairingPayload.parse(address) {
+                .onChange(of: address) { oldValue, newValue in
+                    // Pair straight away only when a whole link arrives at once (a paste). A link
+                    // typed by hand would otherwise fire a doomed attempt on every keystroke after
+                    // `code=`; it is still handled when the user submits (see `discover()`).
+                    if newValue.count - oldValue.count > 1, let payload = PairingPayload.parse(newValue) {
                         Task { await pairFromPayload(payload) }
                         return
                     }

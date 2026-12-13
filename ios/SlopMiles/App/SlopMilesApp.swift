@@ -17,39 +17,49 @@ struct RootView: View {
     @AppStorage(AppSession.appearanceKey) private var appearance: AppearancePreference = .system
     @AppStorage(AppSession.themeColorKey) private var cachedTheme: ThemeColorID = .tangerine
 
-    @State private var pendingSwitchPayload: PairingPayload?
+    /// A `slopmiles://pair` link opened from outside the app. Any web page or message can open
+    /// one, so it is never acted on until the user confirms the server it points at.
+    @State private var pendingLinkPayload: PairingPayload?
+
+    private var isSignedIn: Bool {
+        if case .signedIn = model.phase { return true }
+        return false
+    }
 
     var body: some View {
         content
             .preferredColorScheme(appearance.colorScheme)
             .onOpenURL { url in
                 guard let payload = PairingPayload.parse(url: url) else { return }
-                switch model.phase {
-                case .onboarding:
-                    model.pendingPairing = payload
-                case .signedIn:
-                    pendingSwitchPayload = payload
-                }
+                pendingLinkPayload = payload
             }
             .alert(
-                String(localized: "Pair with another server?"),
+                isSignedIn
+                    ? String(localized: "Pair with another server?")
+                    : String(localized: "Connect to this server?"),
                 isPresented: Binding(
-                    get: { pendingSwitchPayload != nil },
-                    set: { if !$0 { pendingSwitchPayload = nil } }
+                    get: { pendingLinkPayload != nil },
+                    set: { if !$0 { pendingLinkPayload = nil } }
                 ),
-                presenting: pendingSwitchPayload
+                presenting: pendingLinkPayload
             ) { payload in
                 Button("Cancel", role: .cancel) {}
-                Button("Sign Out & Pair", role: .destructive) {
-                    Task { await model.signOutAndPair(payload) }
+                if isSignedIn {
+                    Button("Sign Out & Pair", role: .destructive) {
+                        Task { await model.signOutAndPair(payload) }
+                    }
+                } else {
+                    Button("Connect") {
+                        model.pendingPairing = payload
+                    }
                 }
             } message: { payload in
-                let targetHost = payload.serverURL.host() ?? payload.serverURL.absoluteString
+                let target = payload.serverURL.absoluteString
                 if case .signedIn(let session) = model.phase {
                     let currentHost = session.client.baseURL.host() ?? session.client.baseURL.absoluteString
-                    Text("You’re currently signed in to \(currentHost). Sign out and pair with \(targetHost) instead?")
+                    Text("You’re currently signed in to \(currentHost). Sign out and pair with \(target) instead?")
                 } else {
-                    Text("Sign out and pair with \(targetHost)?")
+                    Text("A link asked SlopMiles to connect to \(target). Only continue if this is your own SlopMiles server.")
                 }
             }
     }
