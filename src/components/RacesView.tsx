@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useId, useMemo, useRef, useState } from 'react';
 import {
   Check,
   ChevronLeft,
@@ -76,16 +76,8 @@ export function RacesView({ races, timezone, onRacesChange }: RacesViewProps) {
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [pendingDeleteRace, setPendingDeleteRace] = useState<RaceEvent | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [savedNotice, setSavedNotice] = useState<string | null>(null);
-  const savedNoticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   // Set when the user has been warned about a duplicate and submits the same race again.
   const [confirmedDuplicateKey, setConfirmedDuplicateKey] = useState<string | null>(null);
-
-  useEffect(() => {
-    return () => {
-      if (savedNoticeTimerRef.current) clearTimeout(savedNoticeTimerRef.current);
-    };
-  }, []);
 
   const racesByDate = useMemo(() => Map.groupBy(races, (r) => r.date), [races]);
 
@@ -154,9 +146,6 @@ export function RacesView({ races, timezone, onRacesChange }: RacesViewProps) {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
-    // Clear any earlier "Race added." so it never sits beside a new validation error.
-    if (savedNoticeTimerRef.current) clearTimeout(savedNoticeTimerRef.current);
-    setSavedNotice(null);
     if (!date) {
       setError('Pick a race date.');
       dateInputRef.current?.focus();
@@ -201,8 +190,6 @@ export function RacesView({ races, timezone, onRacesChange }: RacesViewProps) {
         ? await api.updateRace(editingId, payload)
         : await api.createRace(payload);
       onRacesChange(res.races);
-      setSavedNotice(editingId ? 'Race updated.' : 'Race added.');
-      savedNoticeTimerRef.current = setTimeout(() => setSavedNotice(null), 2500);
       setConfirmedDuplicateKey(null);
       resetForm(date);
     } catch (err) {
@@ -398,15 +385,6 @@ export function RacesView({ races, timezone, onRacesChange }: RacesViewProps) {
             </div>
           )}
 
-          {savedNotice && (
-            <div
-              role="status"
-              aria-live="polite"
-              className="mt-3 rounded-xl border border-emerald-200 border-l-3 border-l-emerald-500 bg-emerald-50/75 px-3.5 py-2.5 text-xs font-semibold text-emerald-900 dark:border-emerald-500/25 dark:border-l-emerald-400 dark:bg-emerald-950/50 dark:text-emerald-200"
-            >
-              {savedNotice}
-            </div>
-          )}
 
           <form
             aria-labelledby={formHeadingId}
