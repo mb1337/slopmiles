@@ -71,17 +71,14 @@ GitHub Actions publishes multi-arch (`amd64`/`arm64`) images to GHCR on every pu
 - `ghcr.io/mb1337/slopmiles`
 - `ghcr.io/mb1337/slopmiles-strava-relay`
 
-To use them instead of building on the server, create `docker-compose.override.yml` next to `docker-compose.yml`:
+To run them instead of building on the server, use `docker-compose.prod.yml`. It has the same services, ports and volumes as `docker-compose.yml`, so it reuses your existing `./data` and harnesses. Point Compose at it in `.env` so every `docker compose ...` command in this guide uses it:
 
-```yaml
-services:
-  slopmiles:
-    image: ghcr.io/mb1337/slopmiles:latest
-  strava-relay:
-    image: ghcr.io/mb1337/slopmiles-strava-relay:latest
+```bash
+echo 'COMPOSE_FILE=docker-compose.prod.yml' >> .env
+docker compose pull && docker compose up -d
 ```
 
-Then update with `docker compose pull && docker compose up -d` (no `--build`).
+To pin a release instead of tracking `main`, also set `SLOPMILES_TAG=1.2.3` in `.env`. The images are private until made public in each package's settings on GitHub; until then run `docker login ghcr.io` on the server first.
 
 ---
 
@@ -287,6 +284,9 @@ docker compose restart
 
 # Pull updates from GitHub and rebuild
 git pull && docker compose up -d --build
+
+# Or, with COMPOSE_FILE=docker-compose.prod.yml: pull the latest image
+docker compose pull && docker compose up -d
 
 # Stop container
 docker compose down
