@@ -110,6 +110,7 @@ final class AppModel {
     private func forgetCredentials() {
         if let url = lastServerURL { Keychain.deleteToken(for: url) }
         defaults.removeObject(forKey: Keys.authDisabled)
+        WidgetSync.clear()
         phase = .onboarding
     }
 

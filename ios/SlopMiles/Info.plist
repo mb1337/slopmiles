@@ -20,6 +20,9 @@
 			</array>
 		</dict>
 	</array>
+	<!-- The App Group the app writes the widget snapshot to (SLOPMILES_APP_GROUP build setting). -->
+	<key>SlopMilesAppGroup</key>
+	<string>$(SLOPMILES_APP_GROUP)</string>
 	<key>NSAppTransportSecurity</key>
 	<dict>
 		<key>NSAllowsLocalNetworking</key>

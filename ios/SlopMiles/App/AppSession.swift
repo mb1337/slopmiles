@@ -81,6 +81,20 @@ final class AppSession {
             reviewDayOfWeek: settings?.schedule.dayOfWeek ?? 0,
             dataSource: settings?.dataSource
         )
+        publishWidgetSnapshot()
+    }
+
+    /// Hands the current and next week to the widget once plans, runs and settings have all
+    /// loaded, so a half-loaded launch (or an offline one) never blanks out the widget.
+    private func publishWidgetSnapshot() {
+        guard let settings, hasLoadedReports, hasLoadedRuns, loadError == nil else { return }
+        WidgetSync.publish(WidgetSnapshotBuilder.build(
+            weeks: trainingWeeks,
+            today: DateFormatting.today,
+            theme: settings.themeColor,
+            units: units,
+            defaultTimes: settings.defaultWorkoutTimes
+        ))
     }
 
     /// Runs an API call, returning to pairing if the server says the token is no longer valid.

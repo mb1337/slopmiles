@@ -2,10 +2,13 @@ import SwiftUI
 
 // MARK: - Dynamic colors
 
-extension Color {
+// `nonisolated`: with MainActor default isolation, the trait closure below would be main-actor
+// isolated, but SwiftUI resolves dynamic colors on its async render thread, where Swift's runtime
+// isolation check traps. Nothing here touches main-actor state.
+nonisolated extension Color {
     /// A color that adapts to light/dark mode from two hex values (with optional alpha).
     init(light: UInt32, dark: UInt32, lightAlpha: Double = 1, darkAlpha: Double = 1) {
-        self.init(uiColor: UIColor { traits in
+        self.init(uiColor: UIColor { @Sendable traits in
             traits.userInterfaceStyle == .dark
                 ? UIColor(hex: dark, alpha: darkAlpha)
                 : UIColor(hex: light, alpha: lightAlpha)
@@ -17,7 +20,7 @@ extension Color {
     }
 }
 
-extension UIColor {
+nonisolated extension UIColor {
     convenience init(hex: UInt32, alpha: Double = 1) {
         self.init(
             red: CGFloat((hex >> 16) & 0xFF) / 255,
@@ -90,6 +93,12 @@ struct SlopTheme: Equatable {
     static func == (lhs: SlopTheme, rhs: SlopTheme) -> Bool { lhs.id == rhs.id }
 
     var mascot: ImageResource { id.mascot }
+
+    /// Raw accent and surface hex values, for the widget snapshot.
+    static func widgetColors(_ id: ThemeColorID) -> (accentLight: UInt32, accentDark: UInt32, surfaceLight: UInt32, surfaceDark: UInt32) {
+        let p = palette(id)
+        return (p.light.accent, p.dark.accent, p.light.surface, p.dark.surface)
+    }
 
     private struct Tokens {
         var accent, accentSolid, accentSoft, softTint, highlight, highlightSoft, canvas, surface, surfaceSubtle: UInt32

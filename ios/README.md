@@ -13,6 +13,8 @@ The app mirrors the mobile web app's layout and look: the same five tabs, header
 - **Settings**: your training profile and VDOT, theme color and light/dark mode (saved to the server, so the web app follows), the weekly review schedule, coach memories, Apple Health, Strava status, and sign-out (which revokes the token on the server).
 - **Apple Health**: turn on **Use Apple Health** in Settings → Connection to replace Strava with your Apple Watch data. The app uploads two years of workouts (with heart rate, distance, pace, power, running form and altitude series, laps, effort and weather) and a year of daily metrics (sleep stages, HRV, resting and walking HR, respiratory rate, wrist temperature, VO2max, steps, energy, weight), then only what changed. New workouts and sleep wake the app in the background; opening the app or tapping the sync pill also syncs. Runs show their heart-rate zones, form metrics and laps. See [MOBILE_API.md](../MOBILE_API.md#5-apple-health) for the upload format.
 
+- **Widget**: the **Training Week** widget shows this week's logged minutes against the plan's target and your next workout (home screen small and medium, lock screen circular, rectangular and inline). The app writes a snapshot of the current and next week to a shared App Group whenever plans, runs or settings change, including after background Apple Health syncs. The widget never calls the server itself; it moves on to the next day's workout at midnight on its own, and catches up on newly synced Strava runs the next time the app opens.
+
 Strava authorization, AI provider and model choice, and profile editing stay in the web app.
 
 ### Fonts
@@ -27,7 +29,7 @@ The web app uses Fredoka, Plus Jakarta Sans, and JetBrains Mono. The app uses th
 
 ## Build and run
 
-Open `ios/SlopMiles.xcodeproj` in Xcode, pick a simulator or your device, and run. To install on a device, select your team under **Signing & Capabilities** and change the bundle identifier (`app.slopmiles.ios`) if needed. The app uses the HealthKit capability with background delivery (`SlopMiles/SlopMiles.entitlements`), so your team's provisioning profile needs HealthKit.
+Open `ios/SlopMiles.xcodeproj` in Xcode, pick a simulator or your device, and run. To install on a device, select your team under **Signing & Capabilities** and change the bundle identifier (`app.slopmiles.ios`) if needed. The app uses the HealthKit capability with background delivery (`SlopMiles/SlopMiles.entitlements`), so your team's provisioning profile needs HealthKit. The app and its widget extension (`app.slopmiles.ios.widget`) share the App Group `group.app.slopmiles.ios`. If you change the bundle identifier, also change the widget's (it must start with the app's) and the `SLOPMILES_APP_GROUP` build setting on the project, which feeds both targets' entitlements and Info.plist.
 
 From the command line:
 
@@ -37,7 +39,7 @@ xcodebuild -project SlopMiles.xcodeproj -scheme SlopMiles -destination 'platform
 xcodebuild -project SlopMiles.xcodeproj -scheme SlopMiles -destination 'platform=iOS Simulator,name=iPhone 17 Pro' test
 ```
 
-The project uses folder-synchronized groups, so new files under `SlopMiles/` and `SlopMilesTests/` are picked up without editing the project file.
+The project uses folder-synchronized groups, so new files under `SlopMiles/`, `SlopMilesWidget/`, `SlopMilesShared/` and `SlopMilesTests/` are picked up without editing the project file.
 
 ## Pairing
 
@@ -69,12 +71,14 @@ If the token is revoked (in the web app's **Settings → General** or with `npm 
 
 | Folder | Contents |
 | --- | --- |
-| `SlopMiles/App` | App entry, `AppModel` (discovery, pairing, sign-out), `AppSession` (signed-in data), `CoachStore` (chat) |
+| `SlopMiles/App` | App entry, `AppModel` (discovery, pairing, sign-out), `AppSession` (signed-in data), `CoachStore` (chat), `WidgetSync` (publishes the widget snapshot) |
 | `SlopMiles/Networking` | `APIClient` (one method per endpoint), `APIError`, Keychain storage |
 | `SlopMiles/Models` | `Codable` mirrors of the types in `shared/types.ts` that the app uses |
 | `SlopMiles/Features` | SwiftUI screens per tab |
 | `SlopMiles/Health` | `HealthKitReader` (reads HealthKit into upload payloads), `HealthSyncController` (batched uploads, anchors, background delivery) |
 | `SlopMiles/Shared` | Theme tokens (`Theme.swift`, from `src/lib/themes.ts`), nav icons, formatting, Markdown rendering, shared components |
+| `SlopMilesWidget` | The WidgetKit extension: timeline provider and views for each widget size |
+| `SlopMilesShared` | Code compiled into both the app and the widget: `WidgetSnapshot` and its App Group store (Foundation only) |
 | `SlopMilesTests` | Swift Testing unit tests (decoding, version checks, formatting, Markdown, web parity) |
 
 Conventions:
