@@ -40,9 +40,22 @@ nonisolated struct ActiveGenerationJob: Codable, Sendable, Hashable {
     var startedAt: String
 }
 
+/// `CompletedGenerationJob`: how the last review, assessment or amendment ended.
+nonisolated struct CompletedGenerationJob: Codable, Sendable, Hashable {
+    var id: String
+    var kind: String
+    var status: String
+    var message: String?
+    var reportId: String?
+    var assessmentId: String?
+
+    var failed: Bool { status == "error" }
+}
+
 nonisolated struct SchedulerStatus: Codable, Sendable {
     var enabled: Bool
     var nextRunIso: String?
     var isRunningNow: Bool
     var activeJob: ActiveGenerationJob?
+    var lastCompletedJob: CompletedGenerationJob?
 }

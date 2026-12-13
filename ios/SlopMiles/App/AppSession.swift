@@ -26,6 +26,10 @@ final class AppSession {
 
     /// A weekly review or plan amendment is being generated on the server.
     private(set) var generationJob: ActiveGenerationJob?
+    /// A review or Initial Assessment request is being sent (before the server reports it as a job).
+    private(set) var isStartingReview = false
+    /// Why the last review or Initial Assessment the app started failed, shown where it can be run again.
+    private(set) var reviewError: String?
     /// The last failure to load plans (shown when there's nothing cached to display).
     private(set) var loadError: String?
     /// Set when the server's API version stopped matching this build.
@@ -335,23 +339,173 @@ final class AppSession {
         generationWatcher = Task { [weak self] in
             defer { self?.generationWatcher = nil }
             let started = Date.now
-            var sawJob = false
+            var watchedJob: ActiveGenerationJob?
+            var finished: CompletedGenerationJob?
             // Give the job up to a minute to show up, then follow it for at most 20 minutes.
             while !Task.isCancelled, Date.now.timeIntervalSince(started) < 20 * 60 {
                 guard let self else { return }
                 if let status = try? await self.call({ try await $0.schedulerStatus() }) {
                     self.generationJob = status.isRunningNow ? status.activeJob : nil
-                    if status.isRunningNow {
-                        sawJob = true
-                    } else if sawJob || Date.now.timeIntervalSince(started) > 60 {
+                    if status.isRunningNow, let job = status.activeJob {
+                        if let watched = watchedJob, watched.id != job.id {
+                            finished = status.lastCompletedJob
+                        }
+                        watchedJob = job
+                    } else if watchedJob != nil {
+                        finished = status.lastCompletedJob
+                        break
+                    } else if Date.now.timeIntervalSince(started) > 60 {
                         break
                     }
                 }
                 try? await Task.sleep(for: .seconds(4))
             }
-            self?.generationJob = nil
-            await self?.loadReports()
+            guard let self else { return }
+            self.generationJob = nil
+            if let finished, finished.kind == "initial_assessment" || finished.kind == "weekly_review" {
+                self.reviewError = finished.failed
+                    ? (finished.message ?? String(localized: "Your coach couldn't finish."))
+                    : nil
+            }
+            async let reports: Void = self.loadReports()
+            async let roadmaps: Void = self.loadRoadmaps()
+            _ = await (reports, roadmaps)
         }
+    }
+
+    /// No plan in the current history yet: the coach's next run is the Initial Assessment.
+    var needsInitialAssessment: Bool {
+        hasLoadedReports && loadError == nil
+            && !reports.contains { DataSources.sharesHistory($0.dataSource, settings?.dataSource) }
+    }
+
+    /// Runs the weekly review now, or the Initial Assessment and first plan when there's no plan
+    /// yet (the server decides), as the web app's "Run Now" and "Run Initial Assessment & First
+    /// Plan" do. Uploads Apple Health first when this phone is the data source, so the coach sees
+    /// the latest runs. The request stays open while the coach works; the scheduler watcher shows
+    /// progress and, if the connection drops (the app went to the background), picks up the
+    /// result when the server finishes.
+    func runReview() async {
+        guard !isStartingReview, generationJob == nil else { return }
+        isStartingReview = true
+        defer { isStartingReview = false }
+        reviewError = nil
+
+        do {
+            if usesAppleHealth { try await health.sync(reason: .manual) }
+        } catch {
+            reviewError = String(localized: "Couldn't upload Apple Health: \(error.localizedDescription)")
+            return
+        }
+
+        watchGeneration()
+        do {
+            try await call { try await $0.generateReview() }
+        } catch let error as APIError where error.isConnectivityIssue {
+            // If the server is still reachable it keeps going, and the watcher reloads when it's
+            // done; otherwise the request may never have arrived.
+            if (try? await call({ try await $0.schedulerStatus() })) == nil {
+                reviewError = error.localizedDescription
+            }
+            return
+        } catch {
+            reviewError = error.localizedDescription
+            return
+        }
+        async let reports: Void = loadReports()
+        async let roadmaps: Void = loadRoadmaps()
+        _ = await (reports, roadmaps)
+    }
+
+    /// A review, assessment or amendment is starting or running on the server.
+    var isGenerating: Bool { isStartingReview || generationJob != nil }
+
+    // MARK: Settings
+
+    /// Saves a partial settings update and applies plans whose workout times moved.
+    func updateSettings(_ patch: SettingsPatch) async throws {
+        let response = try await call { try await $0.updateSettings(patch) }
+        apply(response.settings)
+        for report in response.updatedReports ?? [] { replace(report) }
+    }
+
+    func saveVdot(value: Double, detail: String?, effortDate: String?) async throws {
+        _ = try await call { try await $0.saveVdot(value: value, detail: detail, effortDate: effortDate) }
+        await loadSettings()
+    }
+
+    func clearVdot() async throws {
+        try await call { try await $0.clearVdot() }
+        await loadSettings()
+    }
+
+    func disconnectStrava() async throws {
+        apply(try await call { try await $0.disconnectStrava() })
+        await reloadAfterSourceChange()
+    }
+
+    func testStrava() async throws -> StravaTestResult {
+        let result = try await call { try await $0.testStrava() }
+        if let settings = result.settings { apply(settings) }
+        return result
+    }
+
+    /// Imports older runs from the data source, then reloads runs, shoes and plans.
+    @discardableResult
+    func backfillRuns(days: Int) async throws -> Int {
+        isSyncingRuns = true
+        defer { isSyncingRuns = false }
+        let response = try await call { try await $0.backfillRuns(days: days) }
+        for report in response.updatedReports ?? [] { replace(report) }
+        try? await loadRuns()
+        await loadShoes()
+        return response.fetchedCount
+    }
+
+    /// Deletes all training data on the server (connections, profile and settings stay) and
+    /// clears what the app shows.
+    func deleteAllData() async throws {
+        try await call { try await $0.deleteAllData() }
+        reports = []
+        runs = []
+        races = []
+        shoes = []
+        roadmaps = []
+        roadmapAssessments = []
+        reviewError = nil
+        rebuildTrainingWeeks()
+        coach.startNewChat()
+        await refreshAll()
+        try? await coach.load()
+    }
+
+    // MARK: Deleting plans & roadmaps
+
+    /// Deletes a weekly review together with the plan it wrote.
+    func deleteReport(_ report: WeeklyReport) async throws {
+        try await call { try await $0.deleteReport(id: report.id) }
+        reports.removeAll { $0.id == report.id }
+        rebuildTrainingWeeks()
+    }
+
+    func deleteRoadmap(_ roadmap: MacrocycleRoadmap) async throws {
+        try await call { try await $0.deleteRoadmap(id: roadmap.id) }
+        roadmaps.removeAll { $0.id == roadmap.id }
+        await loadRoadmaps()
+    }
+
+    /// Reverts the coach's correction of a synced run to the original data.
+    func revertRunCorrection(runID: String) async throws {
+        let response = try await call { try await $0.deleteRunCorrection(runID: runID) }
+        if let serverRuns = response.runs {
+            runs = serverRuns.sorted { $0.startDate > $1.startDate }
+        } else {
+            try? await loadRuns()
+        }
+        for report in response.updatedReports ?? [] { replace(report) }
+        rebuildTrainingWeeks()
+        await loadShoes()
+        if response.autoAmendmentStarted == true { watchGeneration() }
     }
 
     // MARK: Races

@@ -181,8 +181,77 @@ nonisolated extension APIClient {
         return try await send(.put, "api/settings", body: patch, as: Response.self).settings
     }
 
+    /// `PUT /api/settings` with a partial update.
+    func updateSettings(_ patch: SettingsPatch) async throws -> SettingsUpdateResponse {
+        try await send(.put, "api/settings", body: patch, timeout: 60)
+    }
+
+    /// Models the given AI CLI can use (`GET /api/{agy,codex,pi}/models`).
+    func providerModels(_ provider: AIProvider) async throws -> ProviderModelsResponse {
+        try await send(.get, provider.modelsPath, timeout: 60)
+    }
+
+    // VDOT
+
+    func saveVdot(value: Double, detail: String?, effortDate: String?) async throws -> VdotRecord? {
+        struct Body: Encodable, Sendable { let value: Double; let detail: String?; let effortDate: String? }
+        return try await send(.put, "api/vdot", body: Body(value: value, detail: detail, effortDate: effortDate), as: VdotResponse.self).currentVdot
+    }
+
+    func clearVdot() async throws {
+        _ = try await sendRaw(.delete, "api/vdot")
+    }
+
+    // Signed-in devices
+
+    func authSessions() async throws -> [AuthSessionSummary] {
+        struct Response: Decodable, Sendable { let sessions: [AuthSessionSummary] }
+        return try await send(.get, "api/auth/sessions", as: Response.self).sessions
+    }
+
+    func revokeSession(id: String) async throws -> [AuthSessionSummary] {
+        struct Response: Decodable, Sendable { let sessions: [AuthSessionSummary] }
+        return try await send(.delete, "api/auth/sessions/\(id)", as: Response.self).sessions
+    }
+
+    func revokeOtherSessions() async throws -> [AuthSessionSummary] {
+        struct Response: Decodable, Sendable { let sessions: [AuthSessionSummary] }
+        return try await send(.post, "api/auth/sessions/revoke-others", as: Response.self).sessions
+    }
+
+    // Strava
+
+    func testStrava() async throws -> StravaTestResult {
+        try await send(.post, "api/strava/test", timeout: 60)
+    }
+
+    func disconnectStrava() async throws -> AppSettings {
+        struct Response: Decodable, Sendable { let settings: AppSettings }
+        return try await send(.post, "api/strava/disconnect", as: Response.self).settings
+    }
+
+    /// Imports older runs from the data source (`POST /api/runs/backfill`, 7–365 days).
+    func backfillRuns(days: Int) async throws -> BackfillResponse {
+        struct Body: Encodable, Sendable { let days: Int }
+        return try await send(.post, "api/runs/backfill", body: Body(days: days), timeout: 300)
+    }
+
+    /// Permanently deletes runs, plans, reviews, roadmaps, chat, races and notes (`DELETE /api/data`).
+    /// Connections, profile and settings stay.
+    func deleteAllData() async throws {
+        _ = try await sendRaw(.delete, "api/data", timeout: 60)
+    }
+
     func schedulerStatus() async throws -> SchedulerStatus {
         try await send(.get, "api/scheduler/status")
+    }
+
+    /// `POST /api/reviews/generate`: the weekly review, or the Initial Assessment and first plan
+    /// when there are no plans yet. The response comes once the coach is done (minutes); callers
+    /// reload plans and roadmaps afterwards rather than decode it.
+    func generateReview() async throws {
+        struct Body: Encodable, Sendable {}
+        _ = try await sendRaw(.post, "api/reviews/generate", body: Body(), timeout: Self.longRunningTimeout)
     }
 
     // Reports & workouts
@@ -237,6 +306,20 @@ nonisolated extension APIClient {
             updatePlan: updatePlan
         )
         return try await send(.post, "api/reports/\(reportID)/follow-up-answers", body: body)
+    }
+
+    /// Deletes a weekly review together with the plan it wrote.
+    func deleteReport(id: String) async throws {
+        _ = try await sendRaw(.delete, "api/reports/\(id)")
+    }
+
+    func deleteRoadmap(id: String) async throws {
+        _ = try await sendRaw(.delete, "api/roadmaps/\(id)")
+    }
+
+    /// Reverts a coach's correction of a synced run to the original data.
+    func deleteRunCorrection(runID: String) async throws -> RunCorrectionDeleteResponse {
+        try await send(.delete, "api/run-corrections/\(runID)", timeout: 60)
     }
 
     func calendarExport(reportID: String) async throws -> Data {
@@ -403,6 +486,16 @@ nonisolated extension APIClient {
 
     func memories() async throws -> [CoachMemory] {
         try await send(.get, "api/coach/memories", as: CoachMemoriesResponse.self).memories
+    }
+
+    func createMemory(content: String, category: String) async throws -> [CoachMemory] {
+        struct Body: Encodable, Sendable { let content: String; let category: String }
+        return try await send(.post, "api/coach/memories", body: Body(content: content, category: category), as: CoachMemoriesResponse.self).memories
+    }
+
+    func updateMemory(id: String, content: String, category: String) async throws -> [CoachMemory] {
+        struct Body: Encodable, Sendable { let content: String; let category: String }
+        return try await send(.put, "api/coach/memories/\(id)", body: Body(content: content, category: category), as: CoachMemoriesResponse.self).memories
     }
 
     func deleteMemory(id: String) async throws -> [CoachMemory] {

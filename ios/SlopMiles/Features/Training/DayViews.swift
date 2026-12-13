@@ -580,6 +580,7 @@ struct LoggedRunCard: View {
     @Environment(\.slop) private var theme
     @State private var noteDraft: RunNote?
     @State private var addingNote = false
+    @State private var isReverting = false
     @State private var error: ErrorMessage?
 
     var body: some View {
@@ -620,6 +621,23 @@ struct LoggedRunCard: View {
                     Text(correction.reason)
                         .bodyFont(12)
                         .foregroundStyle(SlopTheme.body)
+                    Button {
+                        Task {
+                            isReverting = true
+                            defer { isReverting = false }
+                            await $error.capture("Couldn't revert the correction") {
+                                try await session.revertRunCorrection(runID: run.id)
+                            }
+                        }
+                    } label: {
+                        HStack(spacing: 6) {
+                            if isReverting { ProgressView().controlSize(.small) } else { Image(systemName: "arrow.uturn.backward") }
+                            Text("Revert to synced data")
+                        }
+                    }
+                    .buttonStyle(GhostButtonStyle(color: Hue.amber.strongText))
+                    .padding(.leading, -10)
+                    .disabled(isReverting)
                 }
                 .padding(.top, 12)
             }

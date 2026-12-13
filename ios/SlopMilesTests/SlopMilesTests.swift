@@ -15,6 +15,20 @@ struct APIContractTests {
         #expect(throws: Never.self) { try APIClient.validate(meta) }
     }
 
+    @Test func decodesSchedulerStatusWithLastCompletedJob() throws {
+        let json = """
+        {"cronExpression":"0 18 * * 0","enabled":true,"nextRunIso":null,"isRunningNow":false,
+         "activeJob":null,"recentLogs":[],
+         "lastCompletedJob":{"id":"j1","kind":"initial_assessment","startedAt":"2026-12-12T15:00:00.000Z",
+           "finishedAt":"2026-12-12T15:04:00.000Z","status":"error","message":"No runs found."}}
+        """
+        let status = try JSONDecoder().decode(SchedulerStatus.self, from: Data(json.utf8))
+        #expect(status.activeJob == nil)
+        #expect(status.lastCompletedJob?.kind == "initial_assessment")
+        #expect(status.lastCompletedJob?.failed == true)
+        #expect(status.lastCompletedJob?.message == "No runs found.")
+    }
+
     @Test func rejectsIncompatibleServers() {
         var meta = ServerMeta(app: "slopmiles", apiVersion: 1, minSupportedApiVersion: 1, authRequired: true, authMethods: [], serverTime: "")
         meta.minSupportedApiVersion = APIClient.apiVersion + 1
@@ -318,5 +332,119 @@ struct ShoeTrackingTests {
         #expect(prepared.jpegData.count > 100)
         #expect(prepared.preview.size.width == 640)
         #expect(prepared.preview.size.height == 480)
+    }
+}
+
+@Suite("Settings editing")
+struct SettingsEditingTests {
+    private static let settingsJSON = """
+    {"dataSource":"strava_api","aiProvider":"codex_cli","themeColor":"cobalt","themeMode":"system",
+     "stravaConnected":true,"stravaAthleteName":"Runner",
+     "athlete":{"name":"Runner","runDaysPerWeek":5,"preferredLongRunDay":"Sunday","units":"km",
+       "injuriesOrConstraints":"","coachingPhilosophy":"80/20","strengthDaysPerWeek":2,
+       "strengthEquipment":"Dumbbells","strengthNotes":""},
+     "schedule":{"enabled":true,"dayOfWeek":0,"hour":18,"minute":30,"timezone":"America/Chicago",
+       "lookbackDays":7,"assessmentLookbackDays":84},
+     "codexModel":"gpt-5.4","codexChatModel":"","codexReasoningEffort":"max",
+     "codexChatReasoningEffort":"","codexCliAvailable":true,"agyModel":"gemini-4-neon-high"}
+    """
+
+    private func settings() throws -> AppSettings {
+        try JSONDecoder().decode(AppSettings.self, from: Data(Self.settingsJSON.utf8))
+    }
+
+    private func json(_ value: some Encodable) throws -> [String: Any] {
+        let data = try JSONEncoder().encode(value)
+        return try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+    }
+
+    @Test func flexibleRunDaysIsSentAsNull() throws {
+        var athlete = try settings().athlete
+        athlete.runDaysPerWeek = nil
+        athlete.goalEvent = nil
+        let body = try json(SettingsPatch(athlete: athlete))
+        let sent = try #require(body["athlete"] as? [String: Any])
+        // A missing key would keep the old value on the server; null means "Flexible".
+        #expect(sent.keys.contains("runDaysPerWeek"))
+        #expect(sent["runDaysPerWeek"] is NSNull)
+        #expect(sent["goalEvent"] as? String == "")
+        #expect(sent["units"] as? String == "km")
+    }
+
+    @Test func patchSendsOnlyWhatChanged() throws {
+        let body = try json(SettingsPatch(providerFields: ["codexChatModel": ""]))
+        #expect(body.count == 1)
+        #expect(body["codexChatModel"] as? String == "")
+
+        let schedule = try json(SettingsPatch(schedule: try settings().schedule))
+        #expect(Set(schedule.keys) == ["schedule"])
+        #expect((schedule["schedule"] as? [String: Any])?["assessmentLookbackDays"] as? Int == 84)
+    }
+
+    @Test func modelSlotsMatchTheWebApp() throws {
+        let settings = try settings()
+        let review = ProviderModelSlot(settings: settings, task: .review)
+        #expect(review.provider == .codex)
+        #expect(review.modelKey == "codexModel")
+        #expect(review.model == "gpt-5.4")
+        #expect(review.effort?.key == "codexReasoningEffort")
+        // A saved effort the model doesn't list stays selectable.
+        #expect(review.effortLevels(AIProvider.codex.fallbackModels) == ["low", "medium", "high", "xhigh", "max"])
+
+        let chat = ProviderModelSlot(settings: settings, task: .chat)
+        #expect(chat.modelKey == "codexChatModel")
+        #expect(chat.allowsDefaultModel)
+        #expect(chat.defaultModelLabel([]) == "Default (Codex CLI)")
+
+        var agySettings = settings
+        agySettings.aiProvider = "antigravity_cli"
+        let agy = ProviderModelSlot(settings: agySettings, task: .review)
+        #expect(agy.effort == nil)
+        #expect(!agy.allowsDefaultModel)
+        #expect(agy.modelOptions([]).map(\.id) == ["gemini-4-neon-high"])
+    }
+
+    @Test func chatModelButtonReadsLikeTheWebHeader() throws {
+        var settings = try settings()
+        settings.codexChatModel = ""
+        settings.codexChatReasoningEffort = ""
+        let models = [
+            AiModelInfo(id: "gpt-5.4", label: "GPT-5.4", isDefault: true),
+            AiModelInfo(id: "gpt-5.4-mini", label: "GPT-5.4 Mini"),
+        ]
+        #expect(ProviderModelSlot(settings: settings, task: .chat).activeLabel(models) == "Default (GPT-5.4)")
+
+        settings.codexChatModel = "gpt-5.4-mini"
+        settings.codexChatReasoningEffort = "xhigh"
+        #expect(ProviderModelSlot(settings: settings, task: .chat).activeLabel(models) == "GPT-5.4 Mini · XHigh")
+
+        // A saved model the list doesn't know shows its id.
+        settings.codexChatModel = "custom-model"
+        settings.codexChatReasoningEffort = ""
+        #expect(ProviderModelSlot(settings: settings, task: .chat).activeLabel(models) == "custom-model")
+    }
+
+    @Test func formatsEffortLabels() {
+        #expect(ProviderModelSlot.effortLabel("xhigh") == "XHigh")
+        #expect(ProviderModelSlot.effortLabel("medium") == "Medium")
+        #expect(ProviderModelSlot.effortLabel("") == "Default")
+    }
+
+    @Test func olderServersWithoutModelFieldsStillDecode() throws {
+        let json = """
+        {"dataSource":"demo","aiProvider":"antigravity_cli","themeColor":"tangerine","stravaConnected":false,
+         "athlete":{"name":"","runDaysPerWeek":null,"units":"mi"},
+         "schedule":{"enabled":false,"dayOfWeek":0,"hour":18,"minute":0,"timezone":"UTC","lookbackDays":7}}
+        """
+        let settings = try JSONDecoder().decode(AppSettings.self, from: Data(json.utf8))
+        #expect(settings.schedule.assessmentLookbackDays == nil)
+        #expect(ProviderModelSlot(settings: settings, task: .review).cliAvailable)
+    }
+
+    @Test func workoutTimesRoundTrip() {
+        let date = DefaultWorkoutTimesSection.date(from: "06:45")
+        #expect(DefaultWorkoutTimesSection.hhmm(from: date) == "06:45")
+        #expect(WeekdayKey.sunday.calendarIndex == 0)
+        #expect(WeekdayKey.allCases.first == .monday)
     }
 }

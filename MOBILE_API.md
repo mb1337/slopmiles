@@ -115,8 +115,15 @@ Endpoints a companion app is most likely to use:
 | Races | `GET/POST /api/races`, `PUT/DELETE /api/races/:id` |
 | Coach chat | `GET /api/coach/chat`, `POST /api/coach/chat`, `POST /api/coach/chat/messages/:id/apply` |
 | Review follow-up questions | `POST /api/reports/:id/follow-up-answers` |
-| Settings | `GET /api/settings`; `PUT /api/settings` takes partial updates (for example `{ "themeColor": "grape" }` or `{ "themeMode": "dark" }`) |
+| Settings | `GET /api/settings`; `PUT /api/settings` takes partial updates (for example `{ "themeColor": "grape" }`, `{ "athlete": {…} }`, `{ "schedule": {…} }`, `{ "defaultWorkoutTimes": { "monday": "06:30" } }`, `{ "aiProvider": "codex_cli" }` or `{ "codexModel": "gpt-5.4" }`). `athlete` and `schedule` are merged into the stored values, so send `"runDaysPerWeek": null` to mean "Flexible" rather than leaving the key out. The response is `{ settings, scheduler, updatedReports? }` (plans whose workout times moved). |
+| AI models | `GET /api/agy/models`, `GET /api/codex/models`, `GET /api/pi/models` → `{ models, live, error? }` |
+| VDOT | `GET /api/vdot`, `PUT /api/vdot` (`{ value, detail?, effortDate? }`), `DELETE /api/vdot` |
+| Coach memories | `GET/POST /api/coach/memories`, `PUT/DELETE /api/coach/memories/:id` (`{ content, category }`) |
+| Strava | `POST /api/strava/test`, `POST /api/strava/disconnect`, `POST /api/runs/backfill` (`{ days }`, 7–365) |
+| Signed-in devices | `GET /api/auth/sessions`, `DELETE /api/auth/sessions/:id`, `POST /api/auth/sessions/revoke-others` |
+| Deleting | `DELETE /api/reports/:id` (a review and its plan), `DELETE /api/roadmaps/:id`, `DELETE /api/run-corrections/:runId` (revert a corrected run), `DELETE /api/data` (all training data; `409` while a job runs) |
 | Macrocycle roadmaps | `GET /api/roadmaps` (`{ roadmaps, assessments }`) |
+| Weekly review / Initial Assessment | `POST /api/reviews/generate` (body `{}`) runs the weekly review now; with no plan in the current history the coach runs the Initial Assessment, builds the first roadmap and the first weekly plan. The response arrives when the coach is done (often minutes): use a long timeout, and follow progress with `GET /api/scheduler/status` (`activeJob.kind` is `"initial_assessment"`; `lastCompletedJob` has `status` and `message` once it ends). The job keeps running if the client disconnects. |
 | Calendar export | `GET /api/reports/:id/export.ics` |
 
 ## 5. Apple Health

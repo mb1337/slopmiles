@@ -21,6 +21,27 @@ nonisolated struct AthleteProfile: Codable, Sendable, Hashable {
     var strengthDaysPerWeek: Int?
     var strengthEquipment: String?
     var strengthNotes: String?
+
+    private enum CodingKeys: String, CodingKey {
+        case name, goalEvent, runDaysPerWeek, preferredLongRunDay, units, injuriesOrConstraints
+        case coachingPhilosophy, strengthDaysPerWeek, strengthEquipment, strengthNotes
+    }
+
+    /// Writes every field, since `PUT /api/settings` merges the profile: a missing
+    /// `runDaysPerWeek` would keep the old value, while `null` means "Flexible".
+    func encode(to encoder: any Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(name, forKey: .name)
+        try c.encode(goalEvent ?? "", forKey: .goalEvent)
+        if let runDaysPerWeek { try c.encode(runDaysPerWeek, forKey: .runDaysPerWeek) } else { try c.encodeNil(forKey: .runDaysPerWeek) }
+        try c.encode(preferredLongRunDay ?? "", forKey: .preferredLongRunDay)
+        try c.encode(units, forKey: .units)
+        try c.encode(injuriesOrConstraints ?? "", forKey: .injuriesOrConstraints)
+        try c.encode(coachingPhilosophy ?? "", forKey: .coachingPhilosophy)
+        try c.encode(strengthDaysPerWeek ?? 0, forKey: .strengthDaysPerWeek)
+        try c.encode(strengthEquipment ?? "", forKey: .strengthEquipment)
+        try c.encode(strengthNotes ?? "", forKey: .strengthNotes)
+    }
 }
 
 nonisolated struct ScheduleConfig: Codable, Sendable, Hashable {
@@ -30,6 +51,8 @@ nonisolated struct ScheduleConfig: Codable, Sendable, Hashable {
     var minute: Int
     var timezone: String
     var lookbackDays: Int
+    /// Default lookback for the initial assessment and macrocycle length (days).
+    var assessmentLookbackDays: Int?
 }
 
 /// The subset of `AppSettings` the app displays. Unknown keys are ignored by `JSONDecoder`.
@@ -49,6 +72,302 @@ nonisolated struct AppSettings: Codable, Sendable, Hashable {
     /// Local 24h "HH:MM" per lowercase weekday name.
     var defaultWorkoutTimes: [String: String]?
     var appleHealth: AppleHealthStatus?
+
+    // AI models (optional so older servers still decode)
+    var agyModel: String?
+    var agyChatModel: String?
+    var agyCliAvailable: Bool?
+    var codexModel: String?
+    var codexChatModel: String?
+    var codexReasoningEffort: String?
+    var codexChatReasoningEffort: String?
+    var codexCliAvailable: Bool?
+    var piModel: String?
+    var piChatModel: String?
+    var piThinkingLevel: String?
+    var piChatThinkingLevel: String?
+    var piCliAvailable: Bool?
+}
+
+/// A partial `PUT /api/settings` body. Only the fields that are set are sent.
+nonisolated struct SettingsPatch: Encodable, Sendable {
+    var athlete: AthleteProfile?
+    var schedule: ScheduleConfig?
+    var aiProvider: String?
+    /// Local 24h "HH:MM" per lowercase weekday name.
+    var defaultWorkoutTimes: [String: String]?
+    /// Provider model and effort settings, such as `codexModel` (an empty value means the CLI default).
+    var providerFields: [String: String] = [:]
+
+    private struct Key: CodingKey {
+        var stringValue: String
+        var intValue: Int? { nil }
+        init(_ string: String) { stringValue = string }
+        init?(stringValue: String) { self.stringValue = stringValue }
+        init?(intValue: Int) { nil }
+    }
+
+    func encode(to encoder: any Encoder) throws {
+        var c = encoder.container(keyedBy: Key.self)
+        try c.encodeIfPresent(athlete, forKey: Key("athlete"))
+        try c.encodeIfPresent(schedule, forKey: Key("schedule"))
+        try c.encodeIfPresent(aiProvider, forKey: Key("aiProvider"))
+        try c.encodeIfPresent(defaultWorkoutTimes, forKey: Key("defaultWorkoutTimes"))
+        for (key, value) in providerFields { try c.encode(value, forKey: Key(key)) }
+    }
+}
+
+nonisolated struct SettingsUpdateResponse: Decodable, Sendable {
+    var settings: AppSettings
+    var updatedReports: [WeeklyReport]?
+}
+
+/// `AiModelInfo`
+nonisolated struct AiModelInfo: Codable, Sendable, Hashable, Identifiable {
+    var id: String
+    var label: String
+    var reasoningEfforts: [String]?
+    var defaultReasoningEffort: String?
+    var isDefault: Bool?
+
+    /// `${label} (${id})`, or just the id when it already contains the label.
+    var optionLabel: String { id.contains(label) ? id : "\(label) (\(id))" }
+}
+
+nonisolated struct ProviderModelsResponse: Decodable, Sendable {
+    var models: [AiModelInfo]
+    var live: Bool?
+    var error: String?
+}
+
+/// The AI coding CLIs the server can run (`AiProviderMode`).
+nonisolated enum AIProvider: String, CaseIterable, Identifiable, Sendable {
+    case agy = "antigravity_cli"
+    case codex = "codex_cli"
+    case pi = "pi_cli"
+
+    var id: String { rawValue }
+
+    init(settingsValue: String?) {
+        self = AIProvider(rawValue: settingsValue ?? "") ?? .agy
+    }
+
+    var displayName: String {
+        switch self {
+        case .agy: "Antigravity CLI"
+        case .codex: "Codex CLI"
+        case .pi: "Pi Agent"
+        }
+    }
+
+    var cliName: String {
+        switch self {
+        case .agy: "agy"
+        case .codex: "codex"
+        case .pi: "pi"
+        }
+    }
+
+    /// `GET` path that lists the models this provider can use.
+    var modelsPath: String {
+        switch self {
+        case .agy: "api/agy/models"
+        case .codex: "api/codex/models"
+        case .pi: "api/pi/models"
+        }
+    }
+
+    /// Fallback catalogs, as in `src/lib/models.ts`, for when the CLI can't list live models.
+    var fallbackModels: [AiModelInfo] {
+        switch self {
+        case .agy:
+            [
+                .init(id: "gemini-4-neon-high", label: "Gemini 4 Neon (High)"),
+                .init(id: "gemini-4-neon-xhigh", label: "Gemini 4 Neon (XHigh)"),
+                .init(id: "gemini-4-neon-medium", label: "Gemini 4 Neon (Medium)"),
+                .init(id: "gemini-4-neon-low", label: "Gemini 4 Neon (Low)"),
+                .init(id: "gemini-4-carbon-high", label: "Gemini 4 Carbon (High)"),
+                .init(id: "gemini-4-carbon-medium", label: "Gemini 4 Carbon (Medium)"),
+                .init(id: "gemini-4-hydrogen-high", label: "Gemini 4 Hydrogen (High)"),
+            ]
+        case .codex:
+            [
+                .init(id: "gpt-5.4", label: "GPT-5.4", reasoningEfforts: ["low", "medium", "high", "xhigh"], defaultReasoningEffort: "medium"),
+                .init(id: "gpt-5.3-codex", label: "GPT-5.3-Codex", reasoningEfforts: ["low", "medium", "high", "xhigh"], defaultReasoningEffort: "medium"),
+                .init(id: "gpt-5.2-codex", label: "GPT-5.2-Codex", reasoningEfforts: ["low", "medium", "high", "xhigh"], defaultReasoningEffort: "medium"),
+                .init(id: "gpt-5.1-codex-mini", label: "GPT-5.1-Codex-Mini", reasoningEfforts: ["low", "medium", "high"], defaultReasoningEffort: "medium"),
+            ]
+        case .pi:
+            []
+        }
+    }
+}
+
+/// The model (and effort) setting the active provider uses for one task (`getProviderModelSlot`).
+nonisolated struct ProviderModelSlot: Sendable, Hashable {
+    enum Task: Sendable { case review, chat }
+
+    struct Effort: Sendable, Hashable {
+        /// Codex calls it reasoning effort, pi calls it thinking level.
+        var label: String
+        var value: String
+        var key: String
+        var fallbackLevels: [String]
+    }
+
+    var provider: AIProvider
+    var cliAvailable: Bool
+    /// A blank model means "use the CLI's own default model".
+    var allowsDefaultModel: Bool
+    var model: String
+    var modelKey: String
+    var effort: Effort?
+
+    init(settings: AppSettings, task: Task) {
+        let chat = task == .chat
+        provider = AIProvider(settingsValue: settings.aiProvider)
+        switch provider {
+        case .codex:
+            cliAvailable = settings.codexCliAvailable ?? true
+            allowsDefaultModel = true
+            model = (chat ? settings.codexChatModel : settings.codexModel) ?? ""
+            modelKey = chat ? "codexChatModel" : "codexModel"
+            effort = Effort(
+                label: String(localized: "Reasoning Effort"),
+                value: (chat ? settings.codexChatReasoningEffort : settings.codexReasoningEffort) ?? "",
+                key: chat ? "codexChatReasoningEffort" : "codexReasoningEffort",
+                fallbackLevels: ["low", "medium", "high", "xhigh"]
+            )
+        case .pi:
+            cliAvailable = settings.piCliAvailable ?? true
+            allowsDefaultModel = true
+            model = (chat ? settings.piChatModel : settings.piModel) ?? ""
+            modelKey = chat ? "piChatModel" : "piModel"
+            effort = Effort(
+                label: String(localized: "Thinking Level"),
+                value: (chat ? settings.piChatThinkingLevel : settings.piThinkingLevel) ?? "",
+                key: chat ? "piChatThinkingLevel" : "piThinkingLevel",
+                fallbackLevels: ["off", "minimal", "low", "medium", "high", "xhigh", "max"]
+            )
+        case .agy:
+            cliAvailable = settings.agyCliAvailable ?? true
+            allowsDefaultModel = false
+            model = (chat ? settings.agyChatModel : settings.agyModel) ?? ""
+            modelKey = chat ? "agyChatModel" : "agyModel"
+            effort = nil
+        }
+    }
+
+    /// `getDefaultModelOptionLabel`
+    func defaultModelLabel(_ models: [AiModelInfo]) -> String {
+        if let model = models.first(where: { $0.isDefault == true }) {
+            return String(localized: "Default (\(model.label))")
+        }
+        return String(localized: "Default (\(provider.displayName))")
+    }
+
+    /// The models to offer, keeping a saved model that isn't in the list selectable.
+    func modelOptions(_ models: [AiModelInfo]) -> [AiModelInfo] {
+        if !model.isEmpty, !models.contains(where: { $0.id == model }) {
+            return [AiModelInfo(id: model, label: model)] + models
+        }
+        return models
+    }
+
+    /// What the web chat header's model button reads (`activeChatModelLabel`):
+    /// the selected model's name, then the effort when one is set.
+    func activeLabel(_ models: [AiModelInfo]) -> String {
+        let base: String
+        if model.isEmpty {
+            base = allowsDefaultModel ? defaultModelLabel(models) : provider.displayName
+        } else {
+            base = models.first { $0.id == model }?.label ?? model
+        }
+        guard let effort, !effort.value.isEmpty else { return base }
+        return "\(base) · \(Self.effortLabel(effort.value))"
+    }
+
+    /// `getAvailableEffortLevels`: levels for the selected model, keeping the saved one.
+    func effortLevels(_ models: [AiModelInfo]) -> [String] {
+        guard let effort else { return [] }
+        let selected = models.first { $0.id == model } ?? models.first { $0.isDefault == true }
+        var levels = selected?.reasoningEfforts.flatMap { $0.isEmpty ? nil : $0 } ?? effort.fallbackLevels
+        if !effort.value.isEmpty, !levels.contains(effort.value) { levels.append(effort.value) }
+        return levels
+    }
+
+    /// `formatReasoningEffortLabel`
+    static func effortLabel(_ effort: String) -> String {
+        let trimmed = effort.trimmingCharacters(in: .whitespaces).lowercased()
+        if trimmed.isEmpty { return String(localized: "Default") }
+        if trimmed == "xhigh" { return "XHigh" }
+        return trimmed.prefix(1).uppercased() + trimmed.dropFirst()
+    }
+}
+
+nonisolated extension AiModelInfo {
+    init(id: String, label: String, reasoningEfforts: [String]? = nil, defaultReasoningEffort: String? = nil) {
+        self.init(id: id, label: label, reasoningEfforts: reasoningEfforts, defaultReasoningEffort: defaultReasoningEffort, isDefault: nil)
+    }
+}
+
+/// `GET /api/vdot`, `PUT /api/vdot`, `DELETE /api/vdot`
+nonisolated struct VdotResponse: Decodable, Sendable {
+    var currentVdot: VdotRecord?
+}
+
+/// `POST /api/strava/test`
+nonisolated struct StravaTestResult: Decodable, Sendable {
+    struct LatestRun: Decodable, Sendable {
+        var name: String
+        var startDate: String
+        var distanceMeters: Double
+        var movingTimeSeconds: Double
+    }
+    var ok: Bool
+    var athleteName: String?
+    var recentRuns7d: Int?
+    var recentRuns30d: Int?
+    var latestRun: LatestRun?
+    var settings: AppSettings?
+}
+
+/// `POST /api/runs/backfill`
+nonisolated struct BackfillResponse: Decodable, Sendable {
+    var ok: Bool
+    var days: Int?
+    var fetchedCount: Int
+    var updatedReports: [WeeklyReport]?
+}
+
+/// `DELETE /api/run-corrections/:runId`
+nonisolated struct RunCorrectionDeleteResponse: Decodable, Sendable {
+    var ok: Bool
+    var runs: [StravaRun]?
+    var updatedReports: [WeeklyReport]?
+    var autoAmendmentStarted: Bool?
+}
+
+/// The weekdays in `defaultWorkoutTimes`, Monday first as in the web editor.
+nonisolated enum WeekdayKey: String, CaseIterable, Sendable, Identifiable {
+    case monday, tuesday, wednesday, thursday, friday, saturday, sunday
+    var id: String { rawValue }
+
+    /// Index into `Calendar.weekdaySymbols` (Sunday = 0).
+    var calendarIndex: Int {
+        switch self {
+        case .sunday: 0
+        case .monday: 1
+        case .tuesday: 2
+        case .wednesday: 3
+        case .thursday: 4
+        case .friday: 5
+        case .saturday: 6
+        }
+    }
+
+    var shortName: String { Calendar.current.shortWeekdaySymbols[calendarIndex] }
+    var fullName: String { Calendar.current.weekdaySymbols[calendarIndex] }
 }
 
 /// The athlete's current Daniels VDOT, which anchors training paces.

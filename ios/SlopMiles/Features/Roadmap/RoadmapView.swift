@@ -10,6 +10,8 @@ struct RoadmapView: View {
     @State private var selectedID: String?
     @State private var expandedPhase: String?
     @State private var copied = false
+    @State private var deletingRoadmap: MacrocycleRoadmap?
+    @State private var error: ErrorMessage?
 
     private var today: String { DateFormatting.today }
 
@@ -52,10 +54,20 @@ struct RoadmapView: View {
                 } else if !session.hasLoadedRoadmaps {
                     LoadingView(title: "Loading your roadmap…")
                         .frame(minHeight: 300)
+                } else if session.needsInitialAssessment {
+                    if let job = session.generationJob {
+                        GenerationBanner(job: job)
+                    }
+                    MascotEmptyState(
+                        String(localized: "No roadmap yet"),
+                        message: String(localized: "Your coach builds a multi-week macrocycle roadmap from your initial assessment, along with your first weekly plan.")
+                    ) {
+                        InitialAssessmentButton(fullWidth: false)
+                    }
                 } else {
                     MascotEmptyState(
                         String(localized: "No roadmap yet"),
-                        message: String(localized: "Your coach builds a multi-week macrocycle roadmap from your first assessment. Run it from the SlopMiles web app, then check back here.")
+                        message: String(localized: "Your coach assesses each completed cycle and designs the next roadmap. Ask Coach to build one now.")
                     )
                 }
             }
@@ -66,6 +78,24 @@ struct RoadmapView: View {
         }
         .slopScreenBackground()
         .refreshable { await session.loadRoadmaps() }
+        .confirmationDialog(
+            "Delete this roadmap?",
+            isPresented: Binding(get: { deletingRoadmap != nil }, set: { if !$0 { deletingRoadmap = nil } }),
+            titleVisibility: .visible,
+            presenting: deletingRoadmap
+        ) { roadmap in
+            Button("Delete Roadmap", role: .destructive) {
+                Task {
+                    await $error.capture("Couldn't delete the roadmap") {
+                        try await session.deleteRoadmap(roadmap)
+                        selectedID = nil
+                    }
+                }
+            }
+        } message: { roadmap in
+            Text("\(roadmap.title) and its phases are removed. Your weekly plans stay. It can't be undone.")
+        }
+        .errorAlert($error)
         .onChange(of: roadmap?.id, initial: true) { _, _ in
             expandedPhase = cycle?.currentPhaseID
         }
@@ -202,6 +232,15 @@ struct RoadmapView: View {
                     .labelStyle(TightLabelStyle())
             }
             .buttonStyle(GhostButtonStyle())
+            .padding(.leading, -10)
+
+            Button {
+                deletingRoadmap = roadmap
+            } label: {
+                Label("Delete roadmap", systemImage: "trash")
+                    .labelStyle(TightLabelStyle())
+            }
+            .buttonStyle(GhostButtonStyle(color: Hue.rose.strongText))
             .padding(.leading, -10)
         }
     }

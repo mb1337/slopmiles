@@ -11,6 +11,7 @@ struct CoachReviewSection: View {
     @State private var updatePlan = true
     @State private var isSending = false
     @State private var copied = false
+    @State private var confirmingDelete = false
     @State private var error: ErrorMessage?
 
     var body: some View {
@@ -52,12 +53,31 @@ struct CoachReviewSection: View {
                 .padding(.leading, -10)
             }
 
+            Button {
+                confirmingDelete = true
+            } label: {
+                Label("Delete review & plan", systemImage: "trash")
+                    .labelStyle(TightLabelStyle())
+            }
+            .buttonStyle(GhostButtonStyle(color: Hue.rose.strongText))
+            .padding(.leading, -10)
+            .disabled(session.isGenerating)
+
             if let questions = report.analysis.followUpQuestions, !questions.isEmpty {
                 followUps(questions)
             }
         }
         .padding(.top, 28)
         .overlay(alignment: .top) { Hairline() }
+        .confirmationDialog("Delete this review?", isPresented: $confirmingDelete, titleVisibility: .visible) {
+            Button("Delete Review & Plan", role: .destructive) {
+                Task {
+                    await $error.capture("Couldn't delete the review") { try await session.deleteReport(report) }
+                }
+            }
+        } message: {
+            Text("This also removes the \(DateFormatting.weekRange(report.planStartDate, report.planEndDate)) plan it wrote. It can't be undone.")
+        }
         .errorAlert($error)
     }
 

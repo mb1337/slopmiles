@@ -62,7 +62,7 @@ struct TrainingView: View {
                         .padding(.bottom, 20)
                         .overlay(alignment: .bottom) { Hairline() }
 
-                        if session.reports.isEmpty, session.hasLoadedReports {
+                        if session.needsInitialAssessment {
                             GetStartedCallout()
                         }
 
@@ -499,9 +499,11 @@ private struct GetStartedCallout: View {
             EyebrowText(String(localized: "Get Started"), color: theme.accent)
             Text("Ready for your initial assessment & first plan")
                 .displayFont(18)
-            Text("Run your first assessment from the SlopMiles web app. Your coach analyzes your recent training and builds a macrocycle roadmap and your first weekly plan.")
+            Text("Your coach analyzes your recent training and builds a macrocycle roadmap and your first weekly plan. This takes a few minutes.")
                 .bodyFont(12)
                 .foregroundStyle(SlopTheme.secondary)
+            InitialAssessmentButton()
+                .padding(.top, 10)
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)

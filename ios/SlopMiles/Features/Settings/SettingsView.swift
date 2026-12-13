@@ -1,8 +1,8 @@
 import SwiftUI
 
 /// Settings, laid out like the web's: a tab strip, then open sections with display headings.
-/// The theme color and light/dark mode save to the server; everything else is edited in the
-/// web app (MOBILE_API.md).
+/// Everything saves to the server, so the web app follows. Strava authorization and push
+/// notifications stay in the web app (MOBILE_API.md).
 struct SettingsView: View {
     enum Page: String, CaseIterable, Identifiable {
         case profile, coach, connection
@@ -74,7 +74,7 @@ struct SettingsView: View {
 // MARK: - Shared pieces
 
 /// A section with a hairline above and a display heading (`border-t pt-7` + `h2.font-display`).
-private struct SettingsSection<Content: View, Accessory: View>: View {
+struct SettingsSection<Content: View, Accessory: View>: View {
     let title: String
     var subtitle: String?
     var showsRule = true
@@ -105,7 +105,7 @@ private struct SettingsSection<Content: View, Accessory: View>: View {
 }
 
 /// A read-only value shown in the web's input styling.
-private struct ReadOnlyField: View {
+struct ReadOnlyField: View {
     let label: String
     let value: String
     var multiline = false
@@ -131,67 +131,15 @@ private struct ProfilePage: View {
     var body: some View {
         if let settings = session.settings {
             VStack(alignment: .leading, spacing: 28) {
-                profile(settings)
-                if let vdot = settings.currentVdot {
-                    vdotSection(vdot)
-                }
+                TrainingProfileSection(athlete: settings.athlete)
+                VdotSection(vdot: settings.currentVdot)
+                DefaultWorkoutTimesSection(times: settings.defaultWorkoutTimes ?? [:])
                 themeSection(settings)
             }
             .errorAlert($error)
         } else {
             LoadingView(title: "Loading settings…")
                 .frame(minHeight: 240)
-        }
-    }
-
-    private func profile(_ settings: AppSettings) -> some View {
-        let athlete = settings.athlete
-        return SettingsSection(
-            String(localized: "Training Profile"),
-            subtitle: String(localized: "Edit your profile in the SlopMiles web app."),
-            showsRule: false
-        ) {
-            ReadOnlyField(label: String(localized: "Name"), value: athlete.name.nonEmpty ?? String(localized: "Runner"))
-            if let goal = athlete.goalEvent?.nonEmpty {
-                ReadOnlyField(label: String(localized: "General Goal"), value: goal, multiline: true)
-            }
-            HStack(alignment: .top, spacing: 12) {
-                ReadOnlyField(
-                    label: String(localized: "Run Days / Week"),
-                    value: athlete.runDaysPerWeek.map { "\($0)" } ?? String(localized: "Flexible")
-                )
-                ReadOnlyField(
-                    label: String(localized: "Long Run Day"),
-                    value: athlete.preferredLongRunDay?.nonEmpty?.capitalized ?? String(localized: "No preference")
-                )
-            }
-            ReadOnlyField(
-                label: String(localized: "Units"),
-                value: athlete.units == .mi ? String(localized: "Miles (mi & min/mi)") : String(localized: "Kilometers (km & min/km)")
-            )
-            if let philosophy = athlete.coachingPhilosophy?.nonEmpty {
-                ReadOnlyField(label: String(localized: "Coaching Style & Philosophy"), value: philosophy, multiline: true)
-            }
-            if let constraints = athlete.injuriesOrConstraints?.nonEmpty {
-                ReadOnlyField(label: String(localized: "Injuries & Constraints"), value: constraints, multiline: true)
-            }
-        }
-    }
-
-    private func vdotSection(_ vdot: VdotRecord) -> some View {
-        SettingsSection(String(localized: "Training Paces")) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                EyebrowText("VDOT")
-                Text(vdot.value.formatted(.number.precision(.fractionLength(1))))
-                    .monoFont(24)
-                Spacer()
-                Text(DateFormatting.monthDay(vdot.effortDate))
-                    .monoFont(11, weight: .semibold)
-                    .foregroundStyle(SlopTheme.muted)
-            }
-            Text(vdot.detail)
-                .bodyFont(13)
-                .foregroundStyle(SlopTheme.body)
         }
     }
 
@@ -271,88 +219,18 @@ private struct ThemeSwatch: View {
 
 private struct CoachPage: View {
     @Environment(AppSession.self) private var session
-    @State private var memories: [CoachMemory] = []
-    @State private var hasLoaded = false
-    @State private var error: ErrorMessage?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 28) {
             if let settings = session.settings {
-                SettingsSection(String(localized: "Auto-Review"), subtitle: String(localized: "When your coach writes the weekly review and next week's plan."), showsRule: false) {
-                    HStack(spacing: 12) {
-                        ReadOnlyField(label: String(localized: "Schedule"), value: reviewSchedule(settings.schedule))
-                        ReadOnlyField(label: String(localized: "Look Back"), value: String(localized: "\(settings.schedule.lookbackDays) days"))
-                    }
-                    ReadOnlyField(label: String(localized: "Time Zone"), value: settings.schedule.timezone)
-                }
-            }
-
-            SettingsSection(
-                String(localized: "Coach Memories"),
-                subtitle: String(localized: "Injuries, preferences and goals your coach remembers from chat."),
-                showsRule: session.settings != nil
-            ) {
-                if !hasLoaded {
-                    LoadingView(title: "Loading memories…").frame(height: 80)
-                } else if memories.isEmpty {
-                    Text("No memories yet. Mention injuries, preferences or goals in chat and your coach will remember them.")
-                        .bodyFont(13)
-                        .foregroundStyle(SlopTheme.muted)
-                } else {
-                    VStack(spacing: 0) {
-                        ForEach(Array(memories.enumerated()), id: \.element.id) { index, memory in
-                            if index > 0 { Hairline() }
-                            memoryRow(memory)
-                        }
-                    }
-                    .slopOutlined()
-                }
+                AutoReviewSection(settings: settings)
+                AIProviderSection(settings: settings)
+                CoachMemoriesSection()
+            } else {
+                LoadingView(title: "Loading settings…")
+                    .frame(minHeight: 240)
             }
         }
-        .task { await load() }
-        .errorAlert($error)
-    }
-
-    private func memoryRow(_ memory: CoachMemory) -> some View {
-        HStack(alignment: .top, spacing: 10) {
-            VStack(alignment: .leading, spacing: 4) {
-                Pill(text: memory.category.capitalized, hue: .sky)
-                Text(memory.content)
-                    .bodyFont(13)
-                    .foregroundStyle(SlopTheme.ink)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            Button {
-                Task {
-                    await $error.capture("Couldn't delete memory") {
-                        memories = try await session.call { try await $0.deleteMemory(id: memory.id) }
-                    }
-                }
-            } label: {
-                Image(systemName: "trash")
-                    .font(.system(size: 13))
-                    .foregroundStyle(SlopTheme.faint)
-                    .frame(width: 36, height: 36)
-                    .contentShape(.rect)
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Forget memory")
-        }
-        .padding(12)
-    }
-
-    private func load() async {
-        await $error.capture("Couldn't load memories") {
-            memories = try await session.call { try await $0.memories() }
-        }
-        hasLoaded = true
-    }
-
-    private func reviewSchedule(_ schedule: ScheduleConfig) -> String {
-        guard schedule.enabled else { return String(localized: "Off") }
-        let weekday = Calendar.current.weekdaySymbols[safe: schedule.dayOfWeek] ?? ""
-        let time = DateFormatting.clockTime(String(format: "%02d:%02d", schedule.hour, schedule.minute))
-        return "\(weekday) \(time)"
     }
 }
 
@@ -370,21 +248,8 @@ private struct ConnectionPage: View {
         VStack(alignment: .leading, spacing: 28) {
             AppleHealthSection()
 
-            SettingsSection(String(localized: "Strava")) {
-                if let settings = session.settings {
-                    HStack(spacing: 10) {
-                        Circle()
-                            .fill(settings.stravaConnected ? Hue.emerald.solid : settings.dataSource == "demo" ? Hue.amber.solid : Hue.rose.solid)
-                            .frame(width: 8, height: 8)
-                        Text(stravaStatus(settings))
-                            .bodyFont(14, weight: .semibold)
-                    }
-                    Text(settings.dataSource == "apple_health"
-                        ? String(localized: "Not used while Apple Health is on. Connect Strava and choose AI models in the web app.")
-                        : String(localized: "Connect Strava and choose AI models in the web app."))
-                        .bodyFont(12)
-                        .foregroundStyle(SlopTheme.muted)
-                }
+            if let settings = session.settings {
+                StravaSection(settings: settings)
             }
 
             SettingsSection(String(localized: "This Device")) {
@@ -416,6 +281,12 @@ private struct ConnectionPage: View {
                 }
             }
 
+            if session.client.token != nil {
+                SignedInDevicesSection()
+            }
+
+            DeleteAllDataSection()
+
             Text("SlopMiles for iOS \(Bundle.main.appVersion) · API v\(APIClient.apiVersion)")
                 .monoFont(11, weight: .medium)
                 .foregroundStyle(SlopTheme.faint)
@@ -435,15 +306,6 @@ private struct ConnectionPage: View {
         .task {
             authSession = try? await session.call { try await $0.authStatus() }.session
         }
-    }
-
-    private func stravaStatus(_ settings: AppSettings) -> String {
-        if settings.stravaConnected {
-            let name = settings.stravaAthleteName ?? String(localized: "Connected")
-            return settings.dataSource == "apple_health" ? String(localized: "\(name) · paused") : name
-        }
-        if settings.dataSource == "demo" { return String(localized: "Using demo data") }
-        return String(localized: "Not connected")
     }
 }
 

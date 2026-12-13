@@ -68,27 +68,13 @@ struct CoachView: View {
 
     // MARK: Toolbar
 
+    /// Laid out like the web chat header on a phone: the chat model on the left, then New and Sessions.
     private var toolbar: some View {
         HStack(spacing: 8) {
-            Button {
-                showingSessions = true
-            } label: {
-                HStack(spacing: 6) {
-                    Text(coach.activeSession?.title ?? String(localized: "New conversation"))
-                        .lineLimit(1)
-                    Image(systemName: "chevron.down")
-                        .font(.system(size: 10, weight: .bold))
-                        .foregroundStyle(SlopTheme.muted)
-                }
-                .bodyFont(13, weight: .semibold)
-                .foregroundStyle(SlopTheme.body)
-                .padding(.horizontal, 12)
-                .frame(minHeight: 44)
-                .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(SlopTheme.borderStrong))
-                .contentShape(.rect)
+            if let settings = session.settings {
+                ChatModelMenu(settings: settings)
+                    .disabled(coach.isSending)
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Conversation: \(coach.activeSession?.title ?? String(localized: "New conversation"))")
 
             Spacer(minLength: 4)
 
@@ -106,7 +92,7 @@ struct CoachView: View {
             .buttonStyle(.plain)
             .disabled(coach.isSending || coach.messages.isEmpty)
             .opacity(coach.isSending || coach.messages.isEmpty ? 0.45 : 1)
-            .accessibilityLabel("New chat")
+            .accessibilityLabel("New session")
 
             Button {
                 showingSessions = true
@@ -117,11 +103,11 @@ struct CoachView: View {
                     .foregroundStyle(SlopTheme.ink)
                     .padding(.horizontal, 12)
                     .frame(minHeight: 44)
-                    .background(theme.panel, in: .rect(cornerRadius: 12))
                     .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(SlopTheme.borderStrong))
                     .contentShape(.rect)
             }
             .buttonStyle(.plain)
+            .fixedSize()
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
@@ -568,5 +554,85 @@ private struct SessionsSheet: View {
                 renaming = chat
             }
         }
+    }
+}
+
+// MARK: - Chat model
+
+/// The web chat header's model button: shows the chat model (and effort) and picks another.
+private struct ChatModelMenu: View {
+    let settings: AppSettings
+
+    @Environment(AppSession.self) private var session
+    @State private var models: [AiModelInfo] = []
+    @State private var isSaving = false
+    @State private var error: ErrorMessage?
+
+    var body: some View {
+        let slot = ProviderModelSlot(settings: settings, task: .chat)
+        let label = slot.activeLabel(models)
+        Menu {
+            Picker("Chat model", selection: binding(slot.model, key: slot.modelKey)) {
+                if slot.allowsDefaultModel {
+                    Text(slot.defaultModelLabel(models)).tag("")
+                }
+                ForEach(slot.modelOptions(models)) { model in
+                    Text(model.label).tag(model.id)
+                }
+            }
+            .pickerStyle(.inline)
+            if let effort = slot.effort {
+                Picker(effort.label, selection: binding(effort.value, key: effort.key)) {
+                    Text("Default").tag("")
+                    ForEach(slot.effortLevels(models), id: \.self) { level in
+                        Text(ProviderModelSlot.effortLabel(level)).tag(level)
+                    }
+                }
+                .pickerStyle(.menu)
+            }
+        } label: {
+            HStack(spacing: 6) {
+                Text(label)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(SlopTheme.muted)
+            }
+            .bodyFont(12, weight: .semibold)
+            .foregroundStyle(SlopTheme.body)
+            .padding(.horizontal, 12)
+            .frame(minHeight: 44)
+            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(SlopTheme.borderStrong))
+            .contentShape(.rect)
+        }
+        .menuOrder(.fixed)
+        .disabled(isSaving)
+        .opacity(isSaving ? 0.6 : 1)
+        .accessibilityLabel("Chat model: \(label)")
+        .task(id: slot.provider) { await load(slot.provider) }
+        .errorAlert($error)
+    }
+
+    private func load(_ provider: AIProvider) async {
+        models = provider.fallbackModels
+        // The built-in list stands in when the CLI can't list its models, as on the web.
+        if let response = try? await session.call({ try await $0.providerModels(provider) }),
+           !response.models.isEmpty {
+            models = response.models
+        }
+    }
+
+    private func binding(_ value: String, key: String) -> Binding<String> {
+        Binding(get: { value }, set: { newValue in
+            guard newValue != value else { return }
+            Task {
+                isSaving = true
+                defer { isSaving = false }
+                await $error.capture("Couldn't change the chat model") {
+                    try await session.updateSettings(SettingsPatch(providerFields: [key: newValue]))
+                }
+            }
+        })
     }
 }

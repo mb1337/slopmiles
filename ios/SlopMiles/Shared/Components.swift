@@ -463,6 +463,40 @@ struct GenerationBanner: View {
     }
 }
 
+/// "Run Initial Assessment & First Plan": starts the coach's first assessment on the server,
+/// with progress while it runs and the reason when it fails.
+struct InitialAssessmentButton: View {
+    var fullWidth = true
+    @Environment(AppSession.self) private var session
+
+    var body: some View {
+        let isRunning = session.isGenerating
+        VStack(alignment: fullWidth ? .leading : .center, spacing: 8) {
+            Button {
+                Task { await session.runReview() }
+            } label: {
+                HStack(spacing: 8) {
+                    if isRunning {
+                        ProgressView().tint(.white)
+                    } else {
+                        Image(systemName: "sparkles")
+                    }
+                    Text(isRunning ? "Generating…" : "Run Initial Assessment & First Plan")
+                }
+            }
+            .buttonStyle(AccentButtonStyle(fullWidth: fullWidth))
+            .disabled(isRunning)
+
+            if let message = session.reviewError, !isRunning {
+                Label(message, systemImage: "exclamationmark.triangle.fill")
+                    .bodyFont(12, weight: .medium)
+                    .foregroundStyle(Hue.rose.strongText)
+                    .multilineTextAlignment(fullWidth ? .leading : .center)
+            }
+        }
+    }
+}
+
 /// A left-ruled callout (`border-l-2 pl-3.5`), used for notes, strength and corrections.
 struct RuledCallout<Content: View>: View {
     let color: Color
