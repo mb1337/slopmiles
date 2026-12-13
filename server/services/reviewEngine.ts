@@ -24,6 +24,7 @@ import {
   stripRunCorrection,
 } from '../../shared/runCorrections.js';
 import { applyRunNotes, stripRunNotes } from '../../shared/runNotes.js';
+import { applyRunShoes, stripRunShoe } from '../../shared/runShoes.js';
 import { dataSourceLabel, runSourceForRecord } from '../../shared/dataSources.js';
 import {
   addDaysIso,
@@ -55,6 +56,7 @@ import {
   listRoadmaps,
   listRunCorrections,
   listRunNotes,
+  listRunShoeAssignments,
   listSyncedRuns,
   listWeeklyReports,
   reconcileSyncedRunsInWindow,
@@ -151,9 +153,10 @@ export function getLiveRunsWithCorrections(): LiveRunsSyncState | null {
   if (cached.source === 'demo' && !isDemoDataAvailable()) return null;
   const corrections = listRunCorrections();
   const runNotes = listRunNotes();
+  const runShoes = listRunShoeAssignments();
   return {
     ...cached,
-    runs: applyRunNotes(applyRunCorrections(cached.runs, corrections), runNotes),
+    runs: applyRunShoes(applyRunNotes(applyRunCorrections(cached.runs, corrections), runNotes), runShoes),
     fromCache: true,
   };
 }
@@ -227,6 +230,7 @@ export async function syncLiveRuns(options?: {
   const lookbackDays = options?.lookbackDaysOverride ?? schedule.lookbackDays ?? 7;
   const corrections = listRunCorrections();
   const runNotes = listRunNotes();
+  const runShoes = listRunShoeAssignments();
 
   if (!options?.force) {
     const cached = getLiveRunsCache();
@@ -235,7 +239,10 @@ export async function syncLiveRuns(options?: {
       cached.source === source &&
       cached.lookbackDays === lookbackDays
     ) {
-      const correctedRuns = applyRunNotes(applyRunCorrections(cached.runs, corrections), runNotes);
+      const correctedRuns = applyRunShoes(
+        applyRunNotes(applyRunCorrections(cached.runs, corrections), runNotes),
+        runShoes
+      );
       const updatedReports = syncMatchedRunsToReports({
         dataSource: source,
         runs: correctedRuns,
@@ -252,7 +259,7 @@ export async function syncLiveRuns(options?: {
 
   const fetchStartedMs = Date.now();
   const rawRuns = (await fetchRunsForSource(source, lookbackDays)).map((r) =>
-    stripRunNotes(stripRunCorrection(r))
+    stripRunShoe(stripRunNotes(stripRunCorrection(r)))
   );
   // 60s safety margin inside the fetched lookback boundary so boundary runs aren't pruned
   const windowStartIso = new Date(
@@ -271,7 +278,10 @@ export async function syncLiveRuns(options?: {
     fromCache: false,
   };
   saveLiveRunsCache(freshRaw);
-  const correctedRuns = applyRunNotes(applyRunCorrections(rawRuns, corrections), runNotes);
+  const correctedRuns = applyRunShoes(
+    applyRunNotes(applyRunCorrections(rawRuns, corrections), runNotes),
+    runShoes
+  );
   const updatedReports = syncMatchedRunsToReports({
     dataSource: source,
     runs: correctedRuns,
@@ -301,7 +311,7 @@ export async function backfillRunHistory(options?: {
   const days = Math.max(7, Math.min(365, Math.round(options?.days ?? 90)));
   const fetchStartedMs = Date.now();
   const rawRuns = (await fetchRunsForSource(source, days)).map((r) =>
-    stripRunNotes(stripRunCorrection(r))
+    stripRunShoe(stripRunNotes(stripRunCorrection(r)))
   );
 
   const windowStartIso = new Date(fetchStartedMs - days * 86400_000 + 60_000).toISOString();

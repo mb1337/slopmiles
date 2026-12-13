@@ -202,6 +202,13 @@ describe('deleteAllUserData', () => {
       goalTime: '1:35:00',
       createdAt: '2026-11-15T00:00:00Z',
     });
+    const shoe1 = db.saveShoe({
+      name: 'Pegasus 41',
+      brand: 'Nike',
+      initialDistanceMeters: 50000,
+      maxDistanceMeters: 643738,
+    });
+    db.setRunShoe('run-1', shoe1.id);
     db.appendSchedulerLog({
       id: 'log-1',
       timestamp: '2026-11-29T19:00:00Z',
@@ -234,6 +241,8 @@ describe('deleteAllUserData', () => {
       schedulerLogs: 1,
       healthWorkouts: 0,
       healthDailyMetrics: 0,
+      shoes: 1,
+      runShoes: 1,
     });
 
     assert.equal(db.listSyncedRuns({ source: 'strava_api' }).length, 0);
@@ -249,6 +258,8 @@ describe('deleteAllUserData', () => {
     assert.equal(db.listCoachChatSessions().length, 0);
     assert.equal(db.listCoachChatMessages(chatSession.id).length, 0);
     assert.equal(db.listRaces().length, 0);
+    assert.equal(db.listShoes().length, 0);
+    assert.equal(db.listRunShoeAssignments().length, 0);
     assert.equal(db.listSchedulerLogs(50).length, 0);
     assert.equal(db.getKvUpdatedAt('coach_context_updated_at'), null);
     assert.equal(scheduler.getSchedulerStatus().recentLogs.length, 0);

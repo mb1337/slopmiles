@@ -9,10 +9,12 @@ import type {
   RaceEvent,
   ScheduleConfig,
   SchedulerStatus,
+  ShoeWithStats,
   StravaRun,
   ThemeColorId,
   WeeklyReportRecord,
 } from '../shared/types';
+import { computeShoesWithStats } from '../shared/runShoes';
 import { mergeRunsById } from '../shared/trainingWeeks';
 import {
   api,
@@ -56,6 +58,7 @@ import {
   TrackHomeIcon,
 } from './components/NavIcons';
 import type { SettingsTab } from './components/SettingsView';
+import type { ShoeFormSubmitPayload } from './components/ShoeFormDialog';
 import {
   WeeklyReviewLoadingBanner,
   type LoadingBannerMode,
@@ -260,6 +263,7 @@ export default function App() {
   const [selectedMacrocycleId, setSelectedMacrocycleId] = useState<string | null>(null);
   const [persistedRuns, setPersistedRuns] = useState<StravaRun[]>([]);
   const [races, setRaces] = useState<RaceEvent[]>([]);
+  const [shoes, setShoes] = useState<ShoeWithStats[]>([]);
   const [scheduler, setScheduler] = useState<SchedulerStatus | null>(null);
   const [liveSync, setLiveSync] = useState<LiveRunsSyncState | null>(null);
   const [isSyncingRuns, setIsSyncingRuns] = useState(false);
@@ -289,8 +293,9 @@ export default function App() {
 
   const refreshPersistedRuns = useCallback(async () => {
     try {
-      const res = await api.getRuns();
+      const [res, shoesRes] = await Promise.all([api.getRuns(), api.getShoes()]);
       setPersistedRuns(res.runs);
+      setShoes(shoesRes.shoes);
     } catch (err) {
       if (err instanceof AuthRequiredError) return;
     }
@@ -307,6 +312,7 @@ export default function App() {
     setRoadmaps([]);
     setPersistedRuns(snapshot.runs);
     setRaces(snapshot.races);
+    setShoes(snapshot.shoes ?? []);
     setLiveSync(snapshot.liveSync);
     setScheduler(null);
     setOfflineSavedAt(snapshot.savedAt);
@@ -368,13 +374,14 @@ export default function App() {
       setLoading(true);
     }
     try {
-      const [s, r, a, sched, racesRes, runsRes] = await Promise.all([
+      const [s, r, a, sched, racesRes, runsRes, shoesRes] = await Promise.all([
         api.getSettings(),
         api.getReports(),
         api.getAssessments(),
         api.getSchedulerStatus(),
         api.getRaces(),
         api.getRuns(),
+        api.getShoes(),
       ]);
       setSettings(s);
       applyTheme(s.themeColor, s.themeMode);
@@ -388,6 +395,7 @@ export default function App() {
       }
       setRaces(racesRes.races);
       setPersistedRuns(runsRes.runs);
+      setShoes(shoesRes.shoes);
       setLiveSync(runsRes.liveSync);
       setIsOfflineMode(false);
       setOfflineUnavailableOnBoot(false);
@@ -420,6 +428,7 @@ export default function App() {
     setSelectedMacrocycleId(null);
     setPersistedRuns([]);
     setRaces([]);
+    setShoes([]);
     setScheduler(null);
     setLiveSync(null);
     setErrorBanner(null);
@@ -484,6 +493,7 @@ export default function App() {
     try {
       const res = await api.backfillRuns(days);
       setPersistedRuns(res.runs);
+      void api.getShoes().then((s) => setShoes(s.shoes)).catch(() => undefined);
       if (res.updatedReports.length > 0) {
         const byId = new Map(res.updatedReports.map((r) => [r.id, r]));
         setReports((prev) => prev.map((r) => byId.get(r.id) ?? r));
@@ -977,6 +987,7 @@ export default function App() {
         assessments,
         persistedRuns,
         races,
+        shoes,
         liveSync,
         todayIso,
         authRequired,
@@ -997,6 +1008,7 @@ export default function App() {
     races,
     reports,
     settings,
+    shoes,
     todayIso,
   ]);
 
@@ -1248,6 +1260,7 @@ export default function App() {
     setSelectedMacrocycleId(null);
     setPersistedRuns([]);
     setRaces([]);
+    setShoes([]);
     setLiveSync(null);
     setSyncError(null);
     setIsAutoAmending(false);
@@ -1269,6 +1282,7 @@ export default function App() {
       } else {
         void refreshPersistedRuns();
       }
+      void api.getShoes().then((s) => setShoes(s.shoes)).catch(() => undefined);
       if (res.updatedReports?.length) {
         const byId = new Map(res.updatedReports.map((r) => [r.id, r]));
         setReports((prev) => prev.map((r) => byId.get(r.id) ?? r));
@@ -1297,10 +1311,114 @@ export default function App() {
       } else {
         void refreshPersistedRuns();
       }
+      void api.getShoes().then((s) => setShoes(s.shoes)).catch(() => undefined);
     } catch (err) {
       setErrorBanner(err instanceof Error ? err.message : String(err));
     }
   };
+
+  const handleSelectRunShoe = useCallback(
+    async (runId: string, shoeId: string | null) => {
+      if (isOfflineMode) return;
+      setErrorBanner(null);
+
+      // Optimistic update so single-tap selection & shoe mileage respond instantaneously
+      const prevPersisted = persistedRuns;
+      const prevLiveSync = liveSync;
+      const prevShoes = shoes;
+
+      const patchRun = (r: StravaRun): StravaRun => {
+        if (r.id !== runId) return r;
+        if (!shoeId) {
+          const { shoeId: _removed, ...rest } = r;
+          return rest;
+        }
+        return { ...r, shoeId };
+      };
+
+      const nextPersisted = prevPersisted.map(patchRun);
+      const nextLiveSync = prevLiveSync
+        ? { ...prevLiveSync, runs: prevLiveSync.runs.map(patchRun) }
+        : null;
+
+      setPersistedRuns(nextPersisted);
+      if (nextLiveSync) setLiveSync(nextLiveSync);
+
+      const activeSource = settings?.dataSource;
+      const liveForSource =
+        nextLiveSync && (!activeSource || nextLiveSync.source === activeSource)
+          ? nextLiveSync.runs
+          : [];
+      const mergedForStats = mergeRunsById(liveForSource, nextPersisted);
+      setShoes(computeShoesWithStats(prevShoes, mergedForStats, settings?.schedule.timezone));
+
+      try {
+        const res = await api.setRunShoe(runId, shoeId);
+        setShoes(res.shoes);
+        if (res.liveSync) setLiveSync(res.liveSync);
+        if (res.runs) setPersistedRuns(res.runs);
+      } catch (err) {
+        setPersistedRuns(prevPersisted);
+        setLiveSync(prevLiveSync);
+        setShoes(prevShoes);
+        if (err instanceof AuthRequiredError) return;
+        setErrorBanner(err instanceof Error ? err.message : String(err));
+      }
+    },
+    [isOfflineMode, liveSync, persistedRuns, settings?.dataSource, settings?.schedule.timezone, shoes]
+  );
+
+  const handleSaveShoe = useCallback(
+    async (payload: ShoeFormSubmitPayload, editingShoeId: string | null) => {
+      setErrorBanner(null);
+      const res = editingShoeId
+        ? await api.updateShoe(editingShoeId, {
+            name: payload.name,
+            brand: payload.brand,
+            initialDistanceMeters: payload.initialDistanceMeters,
+            maxDistanceMeters: payload.maxDistanceMeters,
+            isDefault: payload.isDefault,
+            notes: payload.notes,
+            ...(payload.imageDataUrl ? { imageDataUrl: payload.imageDataUrl } : {}),
+            ...(payload.removeImage ? { removeImage: true } : {}),
+          })
+        : await api.createShoe({
+            name: payload.name,
+            brand: payload.brand ?? undefined,
+            initialDistanceMeters: payload.initialDistanceMeters,
+            maxDistanceMeters: payload.maxDistanceMeters,
+            isDefault: payload.isDefault,
+            notes: payload.notes ?? undefined,
+            ...(payload.imageDataUrl ? { imageDataUrl: payload.imageDataUrl } : {}),
+          });
+      setShoes(res.shoes);
+    },
+    []
+  );
+
+  const handleToggleRetireShoe = useCallback(async (shoe: ShoeWithStats) => {
+    setErrorBanner(null);
+    try {
+      const res = await api.updateShoe(shoe.id, { retired: !shoe.retired });
+      setShoes(res.shoes);
+    } catch (err) {
+      if (err instanceof AuthRequiredError) return;
+      setErrorBanner(err instanceof Error ? err.message : String(err));
+    }
+  }, []);
+
+  const handleDeleteShoe = useCallback(async (shoeId: string) => {
+    setErrorBanner(null);
+    try {
+      const res = await api.deleteShoe(shoeId);
+      setShoes(res.shoes);
+      if (res.liveSync) setLiveSync(res.liveSync);
+      if (res.runs) setPersistedRuns(res.runs);
+    } catch (err) {
+      if (err instanceof AuthRequiredError) return;
+      setErrorBanner(err instanceof Error ? err.message : String(err));
+    }
+  }, []);
 
   const resolvedThemeMode = useResolvedThemeMode();
 
@@ -1736,6 +1854,7 @@ export default function App() {
                   reports={reports}
                   assessments={assessments}
                   persistedRuns={persistedRuns}
+                  shoes={shoes}
                   settings={settings}
                   races={races}
                   liveSync={liveSync}
@@ -1754,6 +1873,10 @@ export default function App() {
                   onUpdateWorkoutTime={handleUpdateWorkoutTime}
                   onRevertRunCorrection={handleRevertRunCorrection}
                   onDeleteRunNote={handleDeleteRunNote}
+                  onSelectRunShoe={handleSelectRunShoe}
+                  onSaveShoe={handleSaveShoe}
+                  onToggleRetireShoe={handleToggleRetireShoe}
+                  onDeleteShoe={handleDeleteShoe}
                   onOpenSettings={(settingsTab) => navigate({ tab: 'settings', settingsTab })}
                 />
               )}

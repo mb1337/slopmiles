@@ -39,6 +39,7 @@ import {
   deleteRoadmap,
   deleteRunCorrection,
   deleteRunNote,
+  deleteShoe,
   deleteWeeklyReport,
   getAgyCliPath,
   getAppSettings,
@@ -54,6 +55,8 @@ import {
   getRoadmapById,
   getRunNoteById,
   getScheduleConfig,
+  getShoeById,
+  getShoeImageMeta,
   getThemeColor,
   getThemeMode,
   getWeeklyReportById,
@@ -68,6 +71,7 @@ import {
   listRoadmaps,
   listRunCorrections,
   listRunNotes,
+  listShoesWithStats,
   listSyncedRuns,
   listWeeklyReports,
   purgeExpiredAuthRecords,
@@ -100,9 +104,12 @@ import {
   saveRunNote,
   saveScheduleConfig,
   saveSecrets,
+  saveShoe,
   saveStravaTokens,
   saveThemeColor,
   saveThemeMode,
+  setRunShoe,
+  setShoeImageMeta,
   SUPPORTED_AI_PROVIDERS,
   updateCoachChatSession,
   updateWorkoutCompletion,
@@ -202,6 +209,12 @@ import {
   StravaWebhookConflictError,
   stopStravaWebhookSync,
 } from './services/stravaWebhook.js';
+import {
+  MAX_SHOE_IMAGE_BYTES,
+  parseShoeImageDataUrl,
+  resolveShoeImagePath,
+  saveShoeImageBuffer,
+} from './services/shoeImages.js';
 
 const PORT = Number(process.env.PORT || 3001);
 const HOST = process.env.HOST || '0.0.0.0';
@@ -225,11 +238,11 @@ const app = express();
 app.disable('x-powered-by');
 app.set('trust proxy', true);
 const APPLE_HEALTH_SYNC_PATH = '/api/apple-health/sync';
+const SHOE_IMAGE_PATH_RE = /^\/api\/shoes\/[^/]+\/image$/;
 const defaultJsonParser = express.json({ limit: '2mb' });
-// Apple Health uploads carry workout time series; that route parses its own (larger) body
-// after authentication.
+// Apple Health uploads and shoe image uploads parse their own (larger) bodies after authentication.
 app.use((req, res, next) => {
-  if (req.path === APPLE_HEALTH_SYNC_PATH) {
+  if (req.path === APPLE_HEALTH_SYNC_PATH || SHOE_IMAGE_PATH_RE.test(req.path)) {
     next();
     return;
   }
@@ -1084,6 +1097,250 @@ app.delete('/api/run-notes/:id', (req, res) => {
   res.json({
     ok: true,
     notes: listRunNotes(existing.runId),
+    liveSync,
+    runs: persistedRuns,
+  });
+});
+
+// Shoes & Run-to-Shoe Mileage Tracking
+app.get('/api/shoes', (_req, res) => {
+  res.json({ shoes: listShoesWithStats() });
+});
+
+app.post('/api/shoes', (req, res) => {
+  try {
+    const body = req.body ?? {};
+    const name = typeof body.name === 'string' ? body.name.trim() : '';
+    if (!name) {
+      res.status(400).json({ error: 'Shoe name is required.' });
+      return;
+    }
+
+    let pendingImageBuffer: Buffer | null = null;
+    if (typeof body.imageDataUrl === 'string' && body.imageDataUrl.trim()) {
+      pendingImageBuffer = parseShoeImageDataUrl(body.imageDataUrl);
+    }
+
+    const created = saveShoe({
+      name,
+      brand: typeof body.brand === 'string' ? body.brand : undefined,
+      initialDistanceMeters:
+        body.initialDistanceMeters !== undefined ? Number(body.initialDistanceMeters) : 0,
+      maxDistanceMeters:
+        body.maxDistanceMeters !== undefined
+          ? body.maxDistanceMeters === null || body.maxDistanceMeters === ''
+            ? null
+            : Number(body.maxDistanceMeters)
+          : undefined,
+      isDefault: Boolean(body.isDefault),
+      notes: typeof body.notes === 'string' ? body.notes : undefined,
+    });
+
+    if (pendingImageBuffer) {
+      try {
+        const savedMeta = saveShoeImageBuffer(created.id, pendingImageBuffer);
+        setShoeImageMeta(created.id, savedMeta);
+      } catch (imgErr) {
+        deleteShoe(created.id);
+        throw imgErr;
+      }
+    }
+
+    const shoes = listShoesWithStats();
+    const shoe = shoes.find((s) => s.id === created.id) ?? created;
+    res.status(201).json({ shoe, shoes });
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+app.put('/api/shoes/:id', (req, res) => {
+  const id = String(req.params.id || '').trim();
+  const existing = getShoeById(id);
+  if (!existing) {
+    res.status(404).json({ error: 'Shoe not found' });
+    return;
+  }
+
+  try {
+    const body = req.body ?? {};
+    const name = typeof body.name === 'string' ? body.name.trim() : existing.name;
+    if (!name) {
+      res.status(400).json({ error: 'Shoe name is required.' });
+      return;
+    }
+
+    let pendingImageBuffer: Buffer | null = null;
+    if (typeof body.imageDataUrl === 'string' && body.imageDataUrl.trim()) {
+      pendingImageBuffer = parseShoeImageDataUrl(body.imageDataUrl);
+    }
+
+    saveShoe({
+      id: existing.id,
+      name,
+      brand: body.brand !== undefined ? (body.brand === null ? null : String(body.brand)) : undefined,
+      initialDistanceMeters:
+        body.initialDistanceMeters !== undefined ? Number(body.initialDistanceMeters) : undefined,
+      maxDistanceMeters:
+        body.maxDistanceMeters !== undefined
+          ? body.maxDistanceMeters === null || body.maxDistanceMeters === ''
+            ? null
+            : Number(body.maxDistanceMeters)
+          : undefined,
+      isDefault: typeof body.isDefault === 'boolean' ? body.isDefault : undefined,
+      retired: typeof body.retired === 'boolean' ? body.retired : undefined,
+      notes: body.notes !== undefined ? (body.notes === null ? null : String(body.notes)) : undefined,
+    });
+
+    if (pendingImageBuffer) {
+      const prevMeta = getShoeImageMeta(existing.id);
+      const savedMeta = saveShoeImageBuffer(existing.id, pendingImageBuffer, prevMeta?.filename);
+      setShoeImageMeta(existing.id, savedMeta);
+    } else if (body.removeImage === true) {
+      setShoeImageMeta(existing.id, null);
+    }
+
+    const shoes = listShoesWithStats();
+    const shoe = shoes.find((s) => s.id === existing.id) ?? getShoeById(existing.id);
+    res.json({ shoe, shoes });
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+app.delete('/api/shoes/:id', (req, res) => {
+  const id = String(req.params.id || '').trim();
+  const deleted = deleteShoe(id);
+  if (!deleted) {
+    res.status(404).json({ error: 'Shoe not found' });
+    return;
+  }
+  const liveSync = getLiveRunsWithCorrections();
+  const persistedRuns = listSyncedRuns({ applyCorrections: true });
+  res.json({
+    ok: true,
+    shoes: listShoesWithStats(),
+    liveSync,
+    runs: persistedRuns,
+  });
+});
+
+app.get('/api/shoes/:id/image', (req, res) => {
+  const id = String(req.params.id || '').trim();
+  const meta = getShoeImageMeta(id);
+  if (!meta) {
+    res.status(404).json({ error: 'Shoe image not found' });
+    return;
+  }
+  const filePath = resolveShoeImagePath(meta.filename);
+  if (!filePath) {
+    res.status(404).json({ error: 'Shoe image not found' });
+    return;
+  }
+  res.setHeader('Content-Type', meta.mime);
+  res.setHeader(
+    'Cache-Control',
+    req.query.v ? 'private, max-age=31536000, immutable' : 'private, no-cache'
+  );
+  res.sendFile(filePath);
+});
+
+app.put(
+  '/api/shoes/:id/image',
+  express.raw({ type: 'image/*', limit: MAX_SHOE_IMAGE_BYTES }),
+  express.json({ limit: '7mb' }),
+  (req, res) => {
+    const id = String(req.params.id || '').trim();
+    const existing = getShoeById(id);
+    if (!existing) {
+      res.status(404).json({ error: 'Shoe not found' });
+      return;
+    }
+    try {
+      let buffer: Buffer;
+      if (Buffer.isBuffer(req.body) && req.body.length > 0) {
+        buffer = req.body;
+      } else if (
+        req.body &&
+        typeof req.body === 'object' &&
+        typeof (req.body as { imageDataUrl?: unknown }).imageDataUrl === 'string'
+      ) {
+        buffer = parseShoeImageDataUrl((req.body as { imageDataUrl: string }).imageDataUrl);
+      } else {
+        res.status(400).json({ error: 'Provide an image body or imageDataUrl.' });
+        return;
+      }
+      const prevMeta = getShoeImageMeta(existing.id);
+      const savedMeta = saveShoeImageBuffer(existing.id, buffer, prevMeta?.filename);
+      setShoeImageMeta(existing.id, savedMeta);
+      const shoes = listShoesWithStats();
+      const shoe = shoes.find((s) => s.id === existing.id) ?? getShoeById(existing.id);
+      res.json({ shoe, shoes });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : String(err) });
+    }
+  }
+);
+
+app.delete('/api/shoes/:id/image', (req, res) => {
+  const id = String(req.params.id || '').trim();
+  const existing = getShoeById(id);
+  if (!existing) {
+    res.status(404).json({ error: 'Shoe not found' });
+    return;
+  }
+  setShoeImageMeta(existing.id, null);
+  const shoes = listShoesWithStats();
+  const shoe = shoes.find((s) => s.id === existing.id) ?? getShoeById(existing.id);
+  res.json({ ok: true, shoe, shoes });
+});
+
+// Assign or clear the shoe worn on a specific run
+app.put('/api/runs/:runId/shoe', (req, res) => {
+  const runId = String(req.params.runId || '').trim();
+  if (!runId) {
+    res.status(400).json({ error: 'Run ID is required.' });
+    return;
+  }
+  const rawShoeId = req.body?.shoeId;
+  const shoeId =
+    rawShoeId === null || rawShoeId === undefined || rawShoeId === ''
+      ? null
+      : typeof rawShoeId === 'string'
+        ? rawShoeId.trim()
+        : null;
+  try {
+    setRunShoe(runId, shoeId);
+    const liveSync = getLiveRunsWithCorrections();
+    const persistedRuns = listSyncedRuns({ applyCorrections: true });
+    res.json({
+      ok: true,
+      runId,
+      shoeId,
+      shoes: listShoesWithStats(),
+      liveSync,
+      runs: persistedRuns,
+    });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    res.status(msg === 'Shoe not found.' ? 404 : 400).json({ error: msg });
+  }
+});
+
+app.delete('/api/runs/:runId/shoe', (req, res) => {
+  const runId = String(req.params.runId || '').trim();
+  if (!runId) {
+    res.status(400).json({ error: 'Run ID is required.' });
+    return;
+  }
+  setRunShoe(runId, null);
+  const liveSync = getLiveRunsWithCorrections();
+  const persistedRuns = listSyncedRuns({ applyCorrections: true });
+  res.json({
+    ok: true,
+    runId,
+    shoeId: null,
+    shoes: listShoesWithStats(),
     liveSync,
     runs: persistedRuns,
   });

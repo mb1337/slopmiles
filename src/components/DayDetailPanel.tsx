@@ -14,6 +14,7 @@ import {
 import type {
   DefaultWorkoutTimes,
   PlannedWorkout,
+  ShoeWithStats,
   StravaRun,
   UnitPreference,
 } from '../../shared/types';
@@ -41,6 +42,7 @@ import {
   WORKOUT_STYLES,
 } from '../lib/format';
 import { MarkdownContent } from './MarkdownContent';
+import { RunShoeQuickPicker } from './RunShoeQuickPicker';
 
 export interface DayDetailContentProps {
   day: TrainingDay;
@@ -55,6 +57,10 @@ export interface DayDetailContentProps {
   ) => Promise<void>;
   onRevertRunCorrection?: (runId: string) => Promise<void>;
   onDeleteRunNote?: (noteId: string) => Promise<void>;
+  shoes?: ShoeWithStats[];
+  isOffline?: boolean;
+  onSelectRunShoe?: (runId: string, shoeId: string | null) => Promise<void>;
+  onAddShoe?: () => void;
   compact?: boolean;
 }
 
@@ -144,12 +150,20 @@ function LoggedRunDetailCard({
   run,
   units,
   isMatchedToWorkout,
+  shoes = [],
+  isOffline = false,
+  onSelectRunShoe,
+  onAddShoe,
   onRevertRunCorrection,
   onDeleteRunNote,
 }: {
   run: StravaRun;
   units: UnitPreference;
   isMatchedToWorkout: boolean;
+  shoes?: ShoeWithStats[];
+  isOffline?: boolean;
+  onSelectRunShoe?: (runId: string, shoeId: string | null) => Promise<void>;
+  onAddShoe?: () => void;
   onRevertRunCorrection?: (runId: string) => Promise<void>;
   onDeleteRunNote?: (noteId: string) => Promise<void>;
 }) {
@@ -250,6 +264,16 @@ function LoggedRunDetailCard({
           <span>RPE {run.perceivedExertion}/10</span>
         )}
       </div>
+
+      {/* Single-tap shoe selector */}
+      <RunShoeQuickPicker
+        run={run}
+        shoes={shoes}
+        units={units}
+        isOffline={isOffline}
+        onSelectShoe={onSelectRunShoe}
+        onAddShoe={onAddShoe}
+      />
 
       {/* Correction details */}
       {run.correction && (
@@ -403,6 +427,10 @@ export function DayDetailContent({
   onUpdateWorkoutTime,
   onRevertRunCorrection,
   onDeleteRunNote,
+  shoes = [],
+  isOffline = false,
+  onSelectRunShoe,
+  onAddShoe,
   compact = false,
 }: DayDetailContentProps) {
   const scheduledTimeInputId = useId();
@@ -685,6 +713,10 @@ export function DayDetailContent({
                   run={run}
                   units={units}
                   isMatchedToWorkout={workout?.matchedRun?.runId === run.id}
+                  shoes={shoes}
+                  isOffline={isOffline}
+                  onSelectRunShoe={onSelectRunShoe}
+                  onAddShoe={onAddShoe}
                   onRevertRunCorrection={onRevertRunCorrection}
                   onDeleteRunNote={onDeleteRunNote}
                 />
@@ -716,6 +748,10 @@ export function DayDetailPanel({
   onUpdateWorkoutTime,
   onRevertRunCorrection,
   onDeleteRunNote,
+  shoes,
+  isOffline,
+  onSelectRunShoe,
+  onAddShoe,
 }: DayDetailPanelProps) {
   const workout = day.workout;
   const style = workout ? (WORKOUT_STYLES[workout.workoutType] ?? WORKOUT_STYLES.easy) : null;
@@ -786,6 +822,10 @@ export function DayDetailPanel({
         onUpdateWorkoutTime={onUpdateWorkoutTime}
         onRevertRunCorrection={onRevertRunCorrection}
         onDeleteRunNote={onDeleteRunNote}
+        shoes={shoes}
+        isOffline={isOffline}
+        onSelectRunShoe={onSelectRunShoe}
+        onAddShoe={onAddShoe}
       />
     </div>
   );

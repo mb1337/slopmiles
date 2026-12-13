@@ -118,8 +118,44 @@ export interface StravaRun {
   source: DataSourceMode;
   correction?: StravaRunCorrectionInfo;
   notes?: RunNote[];
+  /** Assigned running shoe ID (if tagged by the athlete). */
+  shoeId?: string;
   /** Extra metrics recorded by Apple Health (only on `apple_health` runs). */
   health?: HealthRunSummary;
+}
+
+export interface Shoe {
+  id: string;
+  name: string;
+  brand?: string;
+  /** Mileage already on the shoe before tracking in SlopMiles (in meters). */
+  initialDistanceMeters: number;
+  /** Target lifespan mileage (in meters), e.g. 643738m (400 mi). */
+  maxDistanceMeters?: number;
+  isDefault: boolean;
+  retired: boolean;
+  retiredAt?: string;
+  hasImage: boolean;
+  imageUpdatedAt?: string;
+  notes?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ShoeWithStats extends Shoe {
+  /** Sum of distances of synced runs assigned to this shoe (in meters). */
+  loggedDistanceMeters: number;
+  /** initialDistanceMeters + loggedDistanceMeters (in meters). */
+  totalDistanceMeters: number;
+  runsCount: number;
+  /** Local YYYY-MM-DD of the most recent run logged in this shoe. */
+  lastUsedDate?: string;
+}
+
+export interface RunShoeAssignment {
+  runId: string;
+  shoeId: string;
+  assignedAt: string;
 }
 
 // ---------------------------------------------------------------------------
@@ -961,6 +997,8 @@ export interface DeletedDataCounts {
   schedulerLogs: number;
   healthWorkouts?: number;
   healthDailyMetrics?: number;
+  shoes?: number;
+  runShoes?: number;
 }
 
 export interface DeleteAllDataResponse {

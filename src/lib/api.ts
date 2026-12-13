@@ -26,6 +26,7 @@ import type {
   RunNote,
   ScheduleConfig,
   SchedulerStatus,
+  ShoeWithStats,
   StravaRun,
   StravaWebhookStatus,
   ThemeColorId,
@@ -278,6 +279,84 @@ export const api = {
       runs?: StravaRun[];
     }>(`/api/run-notes/${encodeURIComponent(id)}`, {
       method: 'DELETE',
+    }),
+
+  getShoes: () => apiRequest<{ shoes: ShoeWithStats[] }>('/api/shoes'),
+
+  createShoe: (payload: {
+    name: string;
+    brand?: string;
+    initialDistanceMeters?: number;
+    maxDistanceMeters?: number | null;
+    isDefault?: boolean;
+    notes?: string;
+    imageDataUrl?: string;
+  }) =>
+    apiRequest<{ shoe: ShoeWithStats; shoes: ShoeWithStats[] }>('/api/shoes', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  updateShoe: (
+    id: string,
+    payload: {
+      name?: string;
+      brand?: string | null;
+      initialDistanceMeters?: number;
+      maxDistanceMeters?: number | null;
+      isDefault?: boolean;
+      retired?: boolean;
+      notes?: string | null;
+      imageDataUrl?: string;
+      removeImage?: boolean;
+    }
+  ) =>
+    apiRequest<{ shoe: ShoeWithStats; shoes: ShoeWithStats[] }>(
+      `/api/shoes/${encodeURIComponent(id)}`,
+      {
+        method: 'PUT',
+        body: JSON.stringify(payload),
+      }
+    ),
+
+  deleteShoe: (id: string) =>
+    apiRequest<{
+      ok: boolean;
+      shoes: ShoeWithStats[];
+      liveSync: LiveRunsSyncState | null;
+      runs?: StravaRun[];
+    }>(`/api/shoes/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
+
+  uploadShoeImage: (id: string, imageDataUrl: string) =>
+    apiRequest<{ shoe: ShoeWithStats; shoes: ShoeWithStats[] }>(
+      `/api/shoes/${encodeURIComponent(id)}/image`,
+      {
+        method: 'PUT',
+        body: JSON.stringify({ imageDataUrl }),
+      }
+    ),
+
+  deleteShoeImage: (id: string) =>
+    apiRequest<{ ok: boolean; shoe: ShoeWithStats; shoes: ShoeWithStats[] }>(
+      `/api/shoes/${encodeURIComponent(id)}/image`,
+      {
+        method: 'DELETE',
+      }
+    ),
+
+  setRunShoe: (runId: string, shoeId: string | null) =>
+    apiRequest<{
+      ok: boolean;
+      runId: string;
+      shoeId: string | null;
+      shoes: ShoeWithStats[];
+      liveSync: LiveRunsSyncState | null;
+      runs?: StravaRun[];
+    }>(`/api/runs/${encodeURIComponent(runId)}/shoe`, {
+      method: 'PUT',
+      body: JSON.stringify({ shoeId }),
     }),
 
   getRaces: () => apiRequest<{ races: RaceEvent[] }>('/api/races'),

@@ -4,6 +4,7 @@ import type {
   AssessmentRecord,
   LiveRunsSyncState,
   RaceEvent,
+  ShoeWithStats,
   StravaRun,
   WeeklyReportRecord,
 } from '../../shared/types.js';
@@ -33,6 +34,7 @@ export interface OfflineCurrentWeekSnapshot {
   assessments: AssessmentRecord[];
   runs: StravaRun[];
   races: RaceEvent[];
+  shoes?: ShoeWithStats[];
   liveSync: LiveRunsSyncState | null;
 }
 
@@ -46,6 +48,7 @@ export function buildOfflineCurrentWeekSnapshot(params: {
   assessments: AssessmentRecord[];
   persistedRuns: StravaRun[];
   races: RaceEvent[];
+  shoes?: ShoeWithStats[];
   liveSync: LiveRunsSyncState | null;
   todayIso: string;
   authRequired: boolean;
@@ -57,6 +60,7 @@ export function buildOfflineCurrentWeekSnapshot(params: {
     assessments,
     persistedRuns,
     races,
+    shoes = [],
     liveSync,
     todayIso,
     authRequired,
@@ -145,6 +149,7 @@ export function buildOfflineCurrentWeekSnapshot(params: {
     assessments: retainedAssessments,
     runs: retainedRuns,
     races: retainedRaces,
+    shoes,
     liveSync: compactLiveSync,
   };
 }
@@ -177,6 +182,7 @@ export function parseOfflineSnapshot(raw: string | null): OfflineCurrentWeekSnap
       assessments: Array.isArray(parsed.assessments) ? parsed.assessments : [],
       runs: parsed.runs,
       races: parsed.races,
+      shoes: Array.isArray(parsed.shoes) ? parsed.shoes : [],
       liveSync: parsed.liveSync ?? null,
     };
   } catch {

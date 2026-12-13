@@ -111,6 +111,7 @@ Endpoints a companion app is most likely to use:
 | Runs | `GET /api/runs`, `GET /api/runs/live` (fetches from Strava; with Apple Health, re-reads what the phone uploaded) |
 | Apple Health | `GET /api/apple-health/status`, `POST /api/apple-health/sync`, `POST /api/apple-health/disable`, `DELETE /api/apple-health/data` (see [Apple Health](#5-apple-health)) |
 | Run notes | `GET /api/run-notes`, `POST /api/runs/:runId/notes` |
+| Shoes & mileage | `GET/POST /api/shoes`, `PUT/DELETE /api/shoes/:id`, `GET/PUT/DELETE /api/shoes/:id/image`, `PUT/DELETE /api/runs/:runId/shoe` |
 | Races | `GET/POST /api/races`, `PUT/DELETE /api/races/:id` |
 | Coach chat | `GET /api/coach/chat`, `POST /api/coach/chat`, `POST /api/coach/chat/messages/:id/apply` |
 | Review follow-up questions | `POST /api/reports/:id/follow-up-answers` |

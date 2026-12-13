@@ -19,6 +19,7 @@ import type {
   LiveRunsSyncState,
   PlannedWorkout,
   RaceEvent,
+  ShoeWithStats,
   StravaRun,
   WeeklyReportRecord,
 } from '../../shared/types';
@@ -60,6 +61,10 @@ import { CoachReviewSection } from './CoachReviewSection';
 import { DayDetailContent, DayDetailPanel } from './DayDetailPanel';
 import { MascotImage } from './MascotImage';
 import { PeriodStatStrip } from './PeriodStatStrip';
+import { RunShoeQuickPicker } from './RunShoeQuickPicker';
+import { ShoeFormDialog, type ShoeFormSubmitPayload } from './ShoeFormDialog';
+import { ShoesSection } from './ShoesSection';
+import { RunningShoeSvg, ShoeThumbnail } from './ShoeThumbnail';
 import { WeekSelector } from './WeekSelector';
 
 interface TrainingViewProps {
@@ -67,6 +72,7 @@ interface TrainingViewProps {
   reports: WeeklyReportRecord[];
   assessments: AssessmentRecord[];
   persistedRuns: StravaRun[];
+  shoes: ShoeWithStats[];
   settings: AppSettings;
   races: RaceEvent[];
   liveSync: LiveRunsSyncState | null;
@@ -92,6 +98,10 @@ interface TrainingViewProps {
   ) => Promise<void>;
   onRevertRunCorrection?: (runId: string) => Promise<void>;
   onDeleteRunNote?: (noteId: string) => Promise<void>;
+  onSelectRunShoe?: (runId: string, shoeId: string | null) => Promise<void>;
+  onSaveShoe?: (payload: ShoeFormSubmitPayload, editingShoeId: string | null) => Promise<void>;
+  onToggleRetireShoe?: (shoe: ShoeWithStats) => Promise<void>;
+  onDeleteShoe?: (shoeId: string) => Promise<void>;
   onOpenSettings?: (tab: 'connections') => void;
 }
 
@@ -109,6 +119,7 @@ export function TrainingView({
   reports,
   assessments,
   persistedRuns,
+  shoes,
   settings,
   races,
   liveSync,
@@ -127,11 +138,17 @@ export function TrainingView({
   onUpdateWorkoutTime,
   onRevertRunCorrection,
   onDeleteRunNote,
+  onSelectRunShoe,
+  onSaveShoe,
+  onToggleRetireShoe,
+  onDeleteShoe,
   onOpenSettings,
 }: TrainingViewProps) {
   const [selectedWeekId, setSelectedWeekId] = useState<string | null>(null);
   const [selectedDate, setSelectedDate] = useState<string | null>(null);
   const [expandedAccordionDate, setExpandedAccordionDate] = useState<string | null>(null);
+  const [shoeDialogOpen, setShoeDialogOpen] = useState(false);
+  const [editingShoe, setEditingShoe] = useState<ShoeWithStats | null>(null);
   const [copiedMarkdown, setCopiedMarkdown] = useState<'idle' | 'copied' | 'failed'>('idle');
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastHandledFocusSignalRef = useRef(0);
@@ -150,6 +167,19 @@ export function TrainingView({
   const units = settings.athlete.units;
   const resolvedMode = useResolvedThemeMode();
   const theme = getThemePalette(settings.themeColor, resolvedMode);
+
+  const shoesById = useMemo(() => new Map(shoes.map((s) => [s.id, s])), [shoes]);
+  const activeShoes = useMemo(() => shoes.filter((s) => !s.retired), [shoes]);
+
+  const openAddShoe = useCallback(() => {
+    setEditingShoe(null);
+    setShoeDialogOpen(true);
+  }, []);
+
+  const openEditShoe = useCallback((shoe: ShoeWithStats) => {
+    setEditingShoe(shoe);
+    setShoeDialogOpen(true);
+  }, []);
 
   const combinedRuns = useMemo(() => {
     const liveRuns = liveSync && liveSync.source === settings.dataSource ? liveSync.runs : [];
@@ -450,6 +480,27 @@ export function TrainingView({
       )
     );
   }, [weekDays]);
+
+  // Most recent untagged run in the selected week (for 1-tap tagging right on the Training tab
+  // even when another day—like today's rest day—is currently open).
+  const quickTagEntry = useMemo(() => {
+    if (isOffline || activeShoes.length === 0 || !selectedWeek) return null;
+    for (let i = selectedWeek.days.length - 1; i >= 0; i--) {
+      const day = selectedWeek.days[i];
+      const untaggedRun = day.runs.find((r) => !r.shoeId);
+      if (untaggedRun) {
+        return { day, run: untaggedRun };
+      }
+    }
+    return null;
+  }, [isOffline, activeShoes.length, selectedWeek]);
+
+  const showQuickTagOnDesktop = Boolean(
+    quickTagEntry && quickTagEntry.day.date !== selectedDay?.date
+  );
+  const showQuickTagOnMobile = Boolean(
+    quickTagEntry && quickTagEntry.day.date !== expandedAccordionDate
+  );
 
   const copyPlanAsMarkdown = async () => {
     if (!planReport) return;
@@ -762,6 +813,23 @@ export function TrainingView({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                document
+                  .getElementById('shoe-rotation-section')
+                  ?.scrollIntoView({ behavior: getScrollBehavior(), block: 'start' });
+              }}
+              className="slop-btn inline-flex items-center gap-1.5 rounded-xl border border-black/[0.09] px-3 py-1.5 text-xs font-bold text-stone-700 hover:bg-slop-panel hover:text-slop-ink dark:border-white/[0.1] dark:text-stone-300 pointer-coarse:min-h-11"
+            >
+              <RunningShoeSvg className="h-3.5 w-3.5 text-slop-accent" />
+              <span>Shoes</span>
+              {activeShoes.length > 0 && (
+                <span className="font-mono-num text-[11px] text-stone-500 dark:text-stone-400">
+                  ({activeShoes.length})
+                </span>
+              )}
+            </button>
             {planReport && (
               <>
                 <button
@@ -802,6 +870,46 @@ export function TrainingView({
             )}
           </div>
         </div>
+
+        {/* Single-tap quick shoe tag bar when an earlier run this week is untagged */}
+        {quickTagEntry && (showQuickTagOnDesktop || showQuickTagOnMobile) && (
+          <div
+            className={`mt-3.5 rounded-xl border border-slop-accent/25 bg-slop-soft-tint/45 px-3.5 py-2.5 ${
+              showQuickTagOnDesktop && showQuickTagOnMobile
+                ? 'block'
+                : showQuickTagOnDesktop
+                  ? 'hidden lg:block'
+                  : 'lg:hidden'
+            }`}
+          >
+            <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                <span className="font-bold uppercase tracking-wider text-slop-accent text-[10px]">
+                  Pick shoe
+                </span>
+                <span aria-hidden="true" className="text-stone-300 dark:text-stone-600">·</span>
+                <span className="font-bold text-slop-ink">
+                  {quickTagEntry.day.dayOfWeek.slice(0, 3)}
+                </span>
+                <span className="truncate font-semibold text-stone-700 dark:text-stone-300">
+                  {quickTagEntry.run.name}
+                </span>
+                <span className="font-mono-num text-[11px] font-semibold text-stone-500 dark:text-stone-400">
+                  ({formatDistanceFromMeters(quickTagEntry.run.distanceMeters, units)})
+                </span>
+              </div>
+            </div>
+            <RunShoeQuickPicker
+              run={quickTagEntry.run}
+              shoes={shoes}
+              units={units}
+              isOffline={isOffline}
+              onSelectShoe={onSelectRunShoe}
+              onAddShoe={onSaveShoe ? openAddShoe : undefined}
+              compactLabel
+            />
+          </div>
+        )}
 
         {/* ==================== SMALL VIEWPORTS (< lg): UNIFIED DAY LIST ==================== */}
         <div className="mt-3.5 divide-y divide-black/[0.07] overflow-hidden rounded-xl border border-black/[0.08] [overflow-anchor:none] dark:divide-white/[0.08] dark:border-white/[0.1] lg:hidden">
@@ -941,6 +1049,17 @@ export function TrainingView({
                           Note
                         </span>
                       )}
+                      {(() => {
+                        const taggedRun = day.runs.find((r) => r.shoeId && shoesById.has(r.shoeId));
+                        const dayShoe = taggedRun?.shoeId ? shoesById.get(taggedRun.shoeId) : null;
+                        if (!dayShoe) return null;
+                        return (
+                          <span className="inline-flex max-w-[9rem] items-center gap-1 rounded-md bg-slop-panel px-1.5 py-0.5 text-[10px] font-bold text-stone-700 ring-1 ring-black/[0.07] dark:text-stone-300 dark:ring-white/[0.1]">
+                            <ShoeThumbnail shoe={dayShoe} size="xs" />
+                            <span className="truncate">{dayShoe.name}</span>
+                          </span>
+                        );
+                      })()}
                     </div>
 
                     <div
@@ -1024,6 +1143,10 @@ export function TrainingView({
                       onUpdateWorkoutTime={isOffline ? undefined : onUpdateWorkoutTime}
                       onRevertRunCorrection={isOffline ? undefined : onRevertRunCorrection}
                       onDeleteRunNote={isOffline ? undefined : onDeleteRunNote}
+                      shoes={shoes}
+                      isOffline={isOffline}
+                      onSelectRunShoe={isOffline ? undefined : onSelectRunShoe}
+                      onAddShoe={!isOffline && onSaveShoe ? openAddShoe : undefined}
                     />
                   </div>
                 )}
@@ -1138,6 +1261,16 @@ export function TrainingView({
                             <StickyNote className="h-2.5 w-2.5" />
                           </span>
                         )}
+                        {(() => {
+                          const taggedRun = day.runs.find((r) => r.shoeId && shoesById.has(r.shoeId));
+                          const dayShoe = taggedRun?.shoeId ? shoesById.get(taggedRun.shoeId) : null;
+                          if (!dayShoe) return null;
+                          return (
+                            <span title={`Shoe: ${dayShoe.name}`} className="inline-flex">
+                              <ShoeThumbnail shoe={dayShoe} size="xs" />
+                            </span>
+                          );
+                        })()}
                         {w && hasSeparateStrengthAddon(w) && (
                           <span
                             title={
@@ -1265,10 +1398,29 @@ export function TrainingView({
               onUpdateWorkoutTime={isOffline ? undefined : onUpdateWorkoutTime}
               onRevertRunCorrection={isOffline ? undefined : onRevertRunCorrection}
               onDeleteRunNote={isOffline ? undefined : onDeleteRunNote}
+              shoes={shoes}
+              isOffline={isOffline}
+              onSelectRunShoe={isOffline ? undefined : onSelectRunShoe}
+              onAddShoe={!isOffline && onSaveShoe ? openAddShoe : undefined}
             />
           )}
         </div>
       </section>
+
+      {/* ==================== SHOE ROTATION & MILEAGE TRACKING ==================== */}
+      <ShoesSection
+        shoes={shoes}
+        units={units}
+        isOffline={isOffline}
+        onAddShoe={openAddShoe}
+        onEditShoe={openEditShoe}
+        onToggleRetireShoe={async (shoe) => {
+          if (onToggleRetireShoe) await onToggleRetireShoe(shoe);
+        }}
+        onDeleteShoe={async (shoeId) => {
+          if (onDeleteShoe) await onDeleteShoe(shoeId);
+        }}
+      />
 
       {/* ==================== COACH'S REVIEW (ONLY FOR REVIEWED WEEKS) & TREND ==================== */}
       <CoachReviewSection
@@ -1287,6 +1439,19 @@ export function TrainingView({
           window.scrollTo({ top: 0, behavior: getScrollBehavior() });
         }}
       />
+
+      {onSaveShoe && (
+        <ShoeFormDialog
+          open={shoeDialogOpen}
+          shoe={editingShoe}
+          units={units}
+          onClose={() => {
+            setShoeDialogOpen(false);
+            setEditingShoe(null);
+          }}
+          onSubmit={onSaveShoe}
+        />
+      )}
     </div>
   );
 }

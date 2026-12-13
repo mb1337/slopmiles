@@ -235,11 +235,11 @@ a.bg-slop-accent:hover {
     display: block;
     inline-size: 100%;
     block-size: 0.5rem;
-    border: 0;
+    border: 0 solid;
     border-radius: 9999px;
-    overflow: hidden;
+    overflow: clip;
     background-color: var(--slop-track);
-    color: var(--slop-accent-solid);
+    color: var(--slop-progress-fill, var(--slop-accent-solid));
   }
 
   .slop-progress::-webkit-progress-bar {
@@ -248,12 +248,12 @@ a.bg-slop-accent:hover {
   }
 
   .slop-progress::-webkit-progress-value {
-    background-color: var(--slop-accent-solid);
+    background-color: var(--slop-progress-fill, var(--slop-accent-solid));
     border-radius: 9999px;
   }
 
   .slop-progress::-moz-progress-bar {
-    background-color: var(--slop-accent-solid);
+    background-color: var(--slop-progress-fill, var(--slop-accent-solid));
     border-radius: 9999px;
   }
 
@@ -331,6 +331,10 @@ a.bg-slop-accent:hover {
 
   .slop-pairing-dialog {
     inline-size: min(calc(100dvw - 2rem), 27rem);
+  }
+
+  .slop-shoe-dialog {
+    inline-size: min(calc(100dvw - 2rem), 30rem);
   }
 
   /* Native <dialog> mobile slide-over drawer */

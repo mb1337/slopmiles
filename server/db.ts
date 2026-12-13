@@ -33,8 +33,11 @@ import type {
   RunCorrectionFields,
   RunCorrectionOriginal,
   RunNote,
+  RunShoeAssignment,
   ScheduleConfig,
   SchedulerLogEntry,
+  Shoe,
+  ShoeWithStats,
   StravaWebhookState,
   StravaRun,
   ThemeColorId,
@@ -47,6 +50,13 @@ import type {
 import type { VdotDraft } from '../shared/vdot.js';
 import { applyRunCorrections, stripRunCorrection } from '../shared/runCorrections.js';
 import { applyRunNotes, stripRunNotes } from '../shared/runNotes.js';
+import {
+  applyRunShoes,
+  computeShoesWithStats,
+  sortShoesForDisplay,
+  stripRunShoe,
+} from '../shared/runShoes.js';
+import { mergeRunsById } from '../shared/trainingWeeks.js';
 import { applyFollowUpAnswers } from '../shared/followUpQuestions.js';
 import { historySourcesFor, isDataSourceMode } from '../shared/dataSources.js';
 import {
@@ -68,6 +78,11 @@ import {
   isDemoDataAvailable,
 } from './services/demoData.js';
 import { isPiCliInstalled, resolvePiCliPath } from './services/piCli.js';
+import {
+  deleteAllShoeImageFiles,
+  deleteShoeImageFile,
+  resolveShoeImagePath,
+} from './services/shoeImages.js';
 
 const DATA_DIR = path.resolve(process.env.DATA_DIR || path.join(process.cwd(), 'data'));
 if (!fs.existsSync(DATA_DIR)) {
@@ -246,6 +261,29 @@ db.exec(`
     updated_at TEXT NOT NULL
   );
 
+  CREATE TABLE IF NOT EXISTS shoes (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    brand TEXT,
+    initial_distance_meters REAL NOT NULL DEFAULT 0,
+    max_distance_meters REAL,
+    is_default INTEGER NOT NULL DEFAULT 0,
+    retired INTEGER NOT NULL DEFAULT 0,
+    retired_at TEXT,
+    image_filename TEXT,
+    image_mime TEXT,
+    image_updated_at TEXT,
+    notes TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS run_shoes (
+    run_id TEXT PRIMARY KEY,
+    shoe_id TEXT NOT NULL,
+    assigned_at TEXT NOT NULL
+  );
+
   CREATE TABLE IF NOT EXISTS synced_runs (
     id TEXT NOT NULL,
     source TEXT NOT NULL,
@@ -303,6 +341,7 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_auth_sessions_expires ON auth_sessions (expires_at);
   CREATE INDEX IF NOT EXISTS idx_coach_chat_messages_session ON coach_chat_messages (session_id, created_at);
   CREATE INDEX IF NOT EXISTS idx_run_notes_run_id ON run_notes (run_id, created_at ASC);
+  CREATE INDEX IF NOT EXISTS idx_run_shoes_shoe_id ON run_shoes (shoe_id);
   CREATE INDEX IF NOT EXISTS idx_synced_runs_source_start ON synced_runs (source, start_date DESC);
   CREATE INDEX IF NOT EXISTS idx_synced_runs_source_local ON synced_runs (source, local_date DESC);
   CREATE INDEX IF NOT EXISTS idx_assessments_source_created ON assessments (data_source, created_at DESC);
@@ -727,9 +766,9 @@ interface SyncedRunRow {
 }
 
 function mergePersistedRunDetails(existing: StravaRun | null, incoming: StravaRun): StravaRun {
-  const cleanIncoming = stripRunNotes(stripRunCorrection(incoming));
+  const cleanIncoming = stripRunShoe(stripRunNotes(stripRunCorrection(incoming)));
   if (!existing) return cleanIncoming;
-  const cleanExisting = stripRunNotes(stripRunCorrection(existing));
+  const cleanExisting = stripRunShoe(stripRunNotes(stripRunCorrection(existing)));
   return {
     ...cleanExisting,
     ...cleanIncoming,
@@ -913,7 +952,10 @@ export function listSyncedRuns(options?: {
   if (options?.applyCorrections === false) {
     return runs;
   }
-  return applyRunNotes(applyRunCorrections(runs, listRunCorrections()), listRunNotes());
+  return applyRunShoes(
+    applyRunNotes(applyRunCorrections(runs, listRunCorrections()), listRunNotes()),
+    listRunShoeAssignments()
+  );
 }
 
 export function getSyncedRunById(
@@ -930,7 +972,9 @@ export function getSyncedRunById(
     const parsed = JSON.parse(row.run_json) as StravaRun;
     if (!shouldApplyCorrections) return parsed;
     const withCorrection = applyRunCorrections([parsed], listRunCorrections())[0] ?? parsed;
-    return applyRunNotes([withCorrection], listRunNotes(parsed.id))[0] ?? withCorrection;
+    const withNotes = applyRunNotes([withCorrection], listRunNotes(parsed.id))[0] ?? withCorrection;
+    const shoeId = getRunShoeId(parsed.id);
+    return shoeId ? { ...withNotes, shoeId } : stripRunShoe(withNotes);
   } catch {
     return null;
   }
@@ -2369,6 +2413,310 @@ export function deleteRunNote(id: string): boolean {
   return res.changes > 0;
 }
 
+// ---------------------------------------------------------------------------
+// Shoes & Run-to-Shoe Mileage Tracking
+// ---------------------------------------------------------------------------
+
+interface ShoeRow {
+  id: string;
+  name: string;
+  brand: string | null;
+  initial_distance_meters: number;
+  max_distance_meters: number | null;
+  is_default: number;
+  retired: number;
+  retired_at: string | null;
+  image_filename: string | null;
+  image_mime: string | null;
+  image_updated_at: string | null;
+  notes: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+function rowToShoe(row: ShoeRow): Shoe {
+  const hasImage = Boolean(row.image_filename && resolveShoeImagePath(row.image_filename));
+  return {
+    id: row.id,
+    name: row.name,
+    ...(row.brand ? { brand: row.brand } : {}),
+    initialDistanceMeters:
+      typeof row.initial_distance_meters === 'number' && Number.isFinite(row.initial_distance_meters)
+        ? Math.max(0, row.initial_distance_meters)
+        : 0,
+    ...(typeof row.max_distance_meters === 'number' &&
+    Number.isFinite(row.max_distance_meters) &&
+    row.max_distance_meters > 0
+      ? { maxDistanceMeters: row.max_distance_meters }
+      : {}),
+    isDefault: Boolean(row.is_default),
+    retired: Boolean(row.retired),
+    ...(row.retired_at ? { retiredAt: row.retired_at } : {}),
+    hasImage,
+    ...(hasImage && row.image_updated_at ? { imageUpdatedAt: row.image_updated_at } : {}),
+    ...(row.notes ? { notes: row.notes } : {}),
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+export function listShoes(): Shoe[] {
+  const rows = db
+    .prepare('SELECT * FROM shoes ORDER BY retired ASC, is_default DESC, created_at ASC')
+    .all() as unknown as ShoeRow[];
+  return rows.map(rowToShoe);
+}
+
+export function getShoeById(id: string): Shoe | null {
+  const row = db
+    .prepare('SELECT * FROM shoes WHERE id = ?')
+    .get(id) as unknown as ShoeRow | undefined;
+  return row ? rowToShoe(row) : null;
+}
+
+export function getShoeImageMeta(
+  id: string
+): { filename: string; mime: string; updatedAt: string | null } | null {
+  const row = db
+    .prepare('SELECT image_filename, image_mime, image_updated_at FROM shoes WHERE id = ?')
+    .get(id) as unknown as
+    | { image_filename: string | null; image_mime: string | null; image_updated_at: string | null }
+    | undefined;
+  if (!row?.image_filename || !row.image_mime) return null;
+  return {
+    filename: row.image_filename,
+    mime: row.image_mime,
+    updatedAt: row.image_updated_at,
+  };
+}
+
+export interface SaveShoeInput {
+  id?: string;
+  name: string;
+  brand?: string | null;
+  initialDistanceMeters?: number;
+  maxDistanceMeters?: number | null;
+  isDefault?: boolean;
+  retired?: boolean;
+  notes?: string | null;
+}
+
+export function saveShoe(input: SaveShoeInput): Shoe {
+  const cleanName = input.name.replace(/\s+/g, ' ').trim().slice(0, 80);
+  if (!cleanName) {
+    throw new Error('Shoe name is required.');
+  }
+  const nowIso = new Date().toISOString();
+  const id = input.id?.trim() || crypto.randomUUID();
+
+  return withTransaction(() => {
+    const existingRow = db
+      .prepare('SELECT * FROM shoes WHERE id = ?')
+      .get(id) as unknown as ShoeRow | undefined;
+
+    const brand =
+      input.brand !== undefined
+        ? (input.brand?.replace(/\s+/g, ' ').trim().slice(0, 60) || null)
+        : (existingRow?.brand ?? null);
+
+    const rawInitial =
+      input.initialDistanceMeters !== undefined
+        ? Number(input.initialDistanceMeters)
+        : (existingRow?.initial_distance_meters ?? 0);
+    const initialDistanceMeters =
+      Number.isFinite(rawInitial) && rawInitial >= 0
+        ? Math.min(10_000_000, Math.round(rawInitial * 100) / 100)
+        : 0;
+
+    let maxDistanceMeters: number | null;
+    if (input.maxDistanceMeters !== undefined) {
+      if (input.maxDistanceMeters === null || input.maxDistanceMeters === 0) {
+        maxDistanceMeters = null;
+      } else {
+        const rawMax = Number(input.maxDistanceMeters);
+        maxDistanceMeters =
+          Number.isFinite(rawMax) && rawMax > 0
+            ? Math.min(10_000_000, Math.round(rawMax * 100) / 100)
+            : null;
+      }
+    } else {
+      maxDistanceMeters = existingRow?.max_distance_meters ?? null;
+    }
+
+    const retired =
+      input.retired !== undefined ? Boolean(input.retired) : Boolean(existingRow?.retired);
+    const retiredAt = retired ? (existingRow?.retired_at ?? nowIso) : null;
+    const isDefault = retired
+      ? false
+      : input.isDefault !== undefined
+        ? Boolean(input.isDefault)
+        : Boolean(existingRow?.is_default);
+
+    const notes =
+      input.notes !== undefined
+        ? (input.notes?.trim().slice(0, 500) || null)
+        : (existingRow?.notes ?? null);
+
+    if (isDefault) {
+      db.prepare('UPDATE shoes SET is_default = 0 WHERE id != ?').run(id);
+    }
+
+    if (existingRow) {
+      db.prepare(
+        `UPDATE shoes
+         SET name = ?, brand = ?, initial_distance_meters = ?, max_distance_meters = ?,
+             is_default = ?, retired = ?, retired_at = ?, notes = ?, updated_at = ?
+         WHERE id = ?`
+      ).run(
+        cleanName,
+        brand,
+        initialDistanceMeters,
+        maxDistanceMeters,
+        isDefault ? 1 : 0,
+        retired ? 1 : 0,
+        retiredAt,
+        notes,
+        nowIso,
+        id
+      );
+    } else {
+      db.prepare(
+        `INSERT INTO shoes (
+           id, name, brand, initial_distance_meters, max_distance_meters,
+           is_default, retired, retired_at, image_filename, image_mime, image_updated_at,
+           notes, created_at, updated_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, ?, ?, ?)`
+      ).run(
+        id,
+        cleanName,
+        brand,
+        initialDistanceMeters,
+        maxDistanceMeters,
+        isDefault ? 1 : 0,
+        retired ? 1 : 0,
+        retiredAt,
+        notes,
+        nowIso,
+        nowIso
+      );
+    }
+
+    const saved = getShoeById(id);
+    if (!saved) throw new Error('Failed to load saved shoe.');
+    return saved;
+  });
+}
+
+export function setShoeImageMeta(
+  id: string,
+  meta: { filename: string; mime: string; updatedAt: string } | null
+): Shoe | null {
+  const existing = db
+    .prepare('SELECT id, image_filename FROM shoes WHERE id = ?')
+    .get(id) as unknown as { id: string; image_filename: string | null } | undefined;
+  if (!existing) return null;
+
+  const nowIso = new Date().toISOString();
+  if (meta === null) {
+    if (existing.image_filename) {
+      deleteShoeImageFile(existing.image_filename);
+    }
+    db.prepare(
+      `UPDATE shoes
+       SET image_filename = NULL, image_mime = NULL, image_updated_at = NULL, updated_at = ?
+       WHERE id = ?`
+    ).run(nowIso, id);
+  } else {
+    db.prepare(
+      `UPDATE shoes
+       SET image_filename = ?, image_mime = ?, image_updated_at = ?, updated_at = ?
+       WHERE id = ?`
+    ).run(meta.filename, meta.mime, meta.updatedAt, nowIso, id);
+  }
+  return getShoeById(id);
+}
+
+export function deleteShoe(id: string): boolean {
+  const meta = getShoeImageMeta(id);
+  const deleted = withTransaction(() => {
+    db.prepare('DELETE FROM run_shoes WHERE shoe_id = ?').run(id);
+    const res = db.prepare('DELETE FROM shoes WHERE id = ?').run(id);
+    return Number(res.changes) > 0;
+  });
+  if (deleted && meta?.filename) {
+    deleteShoeImageFile(meta.filename);
+  }
+  return deleted;
+}
+
+export function listRunShoeAssignments(): RunShoeAssignment[] {
+  const rows = db
+    .prepare('SELECT run_id, shoe_id, assigned_at FROM run_shoes')
+    .all() as unknown as Array<{ run_id: string; shoe_id: string; assigned_at: string }>;
+  return rows.map((r) => ({
+    runId: r.run_id,
+    shoeId: r.shoe_id,
+    assignedAt: r.assigned_at,
+  }));
+}
+
+export function getRunShoeId(runId: string): string | null {
+  const row = db
+    .prepare('SELECT shoe_id FROM run_shoes WHERE run_id = ?')
+    .get(runId) as unknown as { shoe_id: string } | undefined;
+  return row?.shoe_id ?? null;
+}
+
+export function setRunShoe(runId: string, shoeId: string | null): void {
+  const cleanRunId = runId.trim();
+  if (!cleanRunId) {
+    throw new Error('Run ID is required.');
+  }
+  if (shoeId === null || shoeId.trim() === '') {
+    db.prepare('DELETE FROM run_shoes WHERE run_id = ?').run(cleanRunId);
+    return;
+  }
+  const cleanShoeId = shoeId.trim();
+  const shoe = db
+    .prepare('SELECT id FROM shoes WHERE id = ?')
+    .get(cleanShoeId) as { id: string } | undefined;
+  if (!shoe) {
+    throw new Error('Shoe not found.');
+  }
+  const nowIso = new Date().toISOString();
+  db.prepare(
+    `INSERT INTO run_shoes (run_id, shoe_id, assigned_at)
+     VALUES (?, ?, ?)
+     ON CONFLICT(run_id) DO UPDATE SET
+       shoe_id = excluded.shoe_id,
+       assigned_at = excluded.assigned_at`
+  ).run(cleanRunId, cleanShoeId, nowIso);
+}
+
+export function listShoesWithStats(options?: {
+  source?: DataSourceMode;
+  runs?: StravaRun[];
+}): ShoeWithStats[] {
+  const shoes = sortShoesForDisplay(listShoes());
+  if (shoes.length === 0) return [];
+  const source = options?.source ?? getDataSource();
+  let runs = options?.runs;
+  if (!runs) {
+    const persisted = listSyncedRuns({ source, applyCorrections: true });
+    const cached = getLiveRunsCache();
+    if (cached && cached.source === source && cached.runs.length > 0) {
+      const liveWithOverlays = applyRunShoes(
+        applyRunNotes(applyRunCorrections(cached.runs, listRunCorrections()), listRunNotes()),
+        listRunShoeAssignments()
+      );
+      runs = mergeRunsById(liveWithOverlays, persisted);
+    } else {
+      runs = persisted;
+    }
+  }
+  return computeShoesWithStats(shoes, runs, getScheduleConfig().timezone);
+}
+
 // Coach Chat Sessions & Messages
 interface CoachChatSessionRow {
   id: string;
@@ -2955,6 +3303,10 @@ export function deleteAllUserData(): DeletedDataCounts {
     const healthWorkouts = Number(db.prepare('DELETE FROM health_workouts').run().changes) || 0;
     const healthDailyMetrics =
       Number(db.prepare('DELETE FROM health_daily_metrics').run().changes) || 0;
+    const runShoes = Number(db.prepare('DELETE FROM run_shoes').run().changes) || 0;
+    const shoes = Number(db.prepare('DELETE FROM shoes').run().changes) || 0;
+
+    deleteAllShoeImageFiles();
 
     db.prepare('DELETE FROM vdot_history').run();
     db.prepare('DELETE FROM kv_store WHERE key IN (?, ?, ?)').run(
@@ -2979,6 +3331,8 @@ export function deleteAllUserData(): DeletedDataCounts {
       schedulerLogs,
       healthWorkouts,
       healthDailyMetrics,
+      shoes,
+      runShoes,
     };
   });
 }
