@@ -11,12 +11,11 @@ struct TrainingProfileSection: View {
     @Environment(AppSession.self) private var session
     @Environment(\.slop) private var theme
     @State private var draft: AthleteProfile
-    @State private var status: SaveStatus = .idle
+    /// Set when the last save failed; saves are otherwise silent.
+    @State private var saveError: String?
     @State private var pendingSave: Task<Void, Never>?
     @State private var setupError: ErrorMessage?
     @FocusState private var focus: Field?
-
-    private enum SaveStatus: Equatable { case idle, saving, saved, failed(String) }
 
     private enum Field { case name, goal, philosophy, injuries, equipment, strengthNotes }
 
@@ -36,7 +35,7 @@ struct TrainingProfileSection: View {
     var body: some View {
         SettingsSection(String(localized: "Training Profile"), showsRule: false) {
             HStack(spacing: 4) {
-                statusView
+                if let saveError { retryButton(saveError) }
                 Button {
                     Task {
                         if isDirty { await save() }
@@ -122,34 +121,16 @@ struct TrainingProfileSection: View {
         .errorAlert($setupError)
     }
 
-    @ViewBuilder
-    private var statusView: some View {
-        switch status {
-        case .idle:
-            EmptyView()
-        case .saving:
-            HStack(spacing: 6) {
-                ProgressView().controlSize(.mini)
-                Text("Saving…")
-            }
-            .bodyFont(12, weight: .bold)
-            .foregroundStyle(SlopTheme.muted)
-        case .saved:
-            Label("Saved", systemImage: "checkmark")
-                .labelStyle(TightLabelStyle())
+    private func retryButton(_ message: String) -> some View {
+        Button {
+            scheduleSave(after: .zero)
+        } label: {
+            Text("Save failed · Retry")
                 .bodyFont(12, weight: .bold)
-                .foregroundStyle(Hue.emerald.strongText)
-        case .failed(let message):
-            Button {
-                scheduleSave(after: .zero)
-            } label: {
-                Text("Save failed · Retry")
-                    .bodyFont(12, weight: .bold)
-                    .foregroundStyle(Hue.rose.strongText)
-            }
-            .buttonStyle(.plain)
-            .accessibilityHint(message)
+                .foregroundStyle(Hue.rose.strongText)
         }
+        .buttonStyle(.plain)
+        .accessibilityHint(message)
     }
 
     private var strength: some View {
@@ -226,14 +207,11 @@ struct TrainingProfileSection: View {
         var profile = draft
         profile.name = profile.name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard profile != athlete else { return }
-        status = .saving
         do {
             try await session.updateSettings(SettingsPatch(athlete: profile))
-            status = .saved
-            try? await Task.sleep(for: .seconds(2))
-            if status == .saved { status = .idle }
+            saveError = nil
         } catch {
-            status = .failed(error.localizedDescription)
+            saveError = error.localizedDescription
         }
     }
 }
