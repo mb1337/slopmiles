@@ -264,7 +264,7 @@ function buildCoachChatPrompt(params: {
   const unitLabel = units === 'mi' ? 'mi & min/mi' : 'km & min/km';
 
   const profileLines: string[] = [
-    `- Name: ${athlete.name}`,
+    `- Name: ${athlete.name?.trim() || 'Not specified'}`,
     `- Units: ${unitLabel}`,
     `- Coaching Style & Philosophy: ${athlete.coachingPhilosophy?.trim() || 'Not specified'}`,
   ];

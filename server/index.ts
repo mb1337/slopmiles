@@ -84,6 +84,7 @@ import {
   saveAgyModel,
   saveAiProvider,
   saveAthleteProfile,
+  saveOnboardingCompleted,
   saveCoachMemory,
   saveCurrentVdot,
   getCurrentVdot,
@@ -722,6 +723,9 @@ app.put('/api/settings', (req, res) => {
     }
     if (body.athlete && typeof body.athlete === 'object') {
       saveAthleteProfile(body.athlete);
+    }
+    if (typeof body.onboardingCompleted === 'boolean') {
+      saveOnboardingCompleted(body.onboardingCompleted);
     }
     let updatedReports: WeeklyReportRecord[] = [];
     if (body.defaultWorkoutTimes && typeof body.defaultWorkoutTimes === 'object') {

@@ -674,6 +674,8 @@ export interface AppSettings {
   notifications?: PushNotificationConfig;
   currentVdot?: VdotRecord | null;
   appleHealth?: AppleHealthStatus;
+  /** False until first-run setup is finished (or skipped); apps show onboarding while false. */
+  onboardingCompleted: boolean;
 }
 
 /** Persisted state of the Strava push subscription (webhook via the public relay). */

@@ -158,6 +158,7 @@ export const api = {
       schedule?: Partial<ScheduleConfig>;
       defaultWorkoutTimes?: Partial<DefaultWorkoutTimes>;
       notifications?: Partial<PushNotificationConfig>;
+      onboardingCompleted?: boolean;
       secrets?: {
         stravaClientId?: string;
         stravaClientSecret?: string;

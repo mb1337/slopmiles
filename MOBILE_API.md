@@ -116,6 +116,7 @@ Endpoints a companion app is most likely to use:
 | Coach chat | `GET /api/coach/chat`, `POST /api/coach/chat`, `POST /api/coach/chat/messages/:id/apply` |
 | Review follow-up questions | `POST /api/reports/:id/follow-up-answers` |
 | Settings | `GET /api/settings`; `PUT /api/settings` takes partial updates (for example `{ "themeColor": "grape" }`, `{ "athlete": {…} }`, `{ "schedule": {…} }`, `{ "defaultWorkoutTimes": { "monday": "06:30" } }`, `{ "aiProvider": "codex_cli" }` or `{ "codexModel": "gpt-5.4" }`). `athlete` and `schedule` are merged into the stored values, so send `"runDaysPerWeek": null` to mean "Flexible" rather than leaving the key out. The response is `{ settings, scheduler, updatedReports? }` (plans whose workout times moved). |
+| Onboarding | `settings.onboardingCompleted` is `false` on a fresh server until first-run setup is finished or skipped; apps show their onboarding flow while it is `false`. `PUT /api/settings { "onboardingCompleted": true }` finishes it for every app; `false` shows it again. A fresh server's training profile starts blank (empty name, coaching style and strength fields, 0 strength sessions). |
 | AI models | `GET /api/agy/models`, `GET /api/codex/models`, `GET /api/pi/models` → `{ models, live, error? }` |
 | VDOT | `GET /api/vdot`, `PUT /api/vdot` (`{ value, detail?, effortDate? }`), `DELETE /api/vdot` |
 | Coach memories | `GET/POST /api/coach/memories`, `PUT/DELETE /api/coach/memories/:id` (`{ content, category }`) |

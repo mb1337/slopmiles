@@ -63,6 +63,18 @@ struct MainTabView: View {
                 }
             }
         }
+        .fullScreenCover(isPresented: Binding(
+            // Shown on a fresh server until setup is finished or skipped.
+            get: { session.settings?.onboardingCompleted == false },
+            set: { _ in }
+        )) {
+            if let athlete = session.settings?.athlete {
+                OnboardingView(athlete: athlete) { generatePlan in
+                    selection = .training
+                    if generatePlan { Task { await session.runReview() } }
+                }
+            }
+        }
         .alert(
             "Update needed",
             isPresented: Binding(

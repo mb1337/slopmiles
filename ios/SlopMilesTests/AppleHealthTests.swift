@@ -100,7 +100,7 @@ private nonisolated final class HealthDeleteProtocol: URLProtocol, @unchecked Se
             json = """
             {"ok":true,"deleted":{"workouts":2,"dailyMetrics":30,"runs":1},
              "status":{"enabled":false,"hasData":false,"workoutsCount":0,"runsCount":0,"dailyMetricsCount":0},
-             "settings":{"dataSource":"strava_api","aiProvider":"codex_cli","themeColor":"grape","stravaConnected":true,
+             "settings":{"dataSource":"strava_api","aiProvider":"codex_cli","themeColor":"grape","stravaConnected":true,"onboardingCompleted":true,
                "athlete":{"name":"Runner","units":"km"},
                "schedule":{"enabled":true,"dayOfWeek":0,"hour":18,"minute":30,"timezone":"UTC","lookbackDays":7}}}
             """

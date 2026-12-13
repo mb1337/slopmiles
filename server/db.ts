@@ -396,19 +396,18 @@ export interface StoredSecrets {
   stravaClientSecret?: string;
 }
 
+/** A fresh install starts blank: onboarding asks for each of these instead of assuming them. */
 const DEFAULT_ATHLETE: AthleteProfile = {
-  name: 'Runner',
+  name: '',
   goalEvent: '',
   runDaysPerWeek: null,
   preferredLongRunDay: '',
   units: 'mi',
   injuriesOrConstraints: '',
-  coachingPhilosophy:
-    'Time-on-feet volume progression with strict 80/20 polarization: keep easy days genuinely easy, protect tissue durability, and build consistency over hero workouts.',
-  strengthDaysPerWeek: 2,
-  strengthEquipment: 'Dumbbells, resistance bands, bodyweight, foam roller',
-  strengthNotes:
-    'Focus on single-leg stability, hip/glute strength, eccentric calf/soleus durability, and core anti-rotation. Keep sessions 20-30 min.',
+  coachingPhilosophy: '',
+  strengthDaysPerWeek: 0,
+  strengthEquipment: '',
+  strengthNotes: '',
 };
 
 const DEFAULT_SCHEDULE: ScheduleConfig = {
@@ -543,6 +542,21 @@ export function saveStravaWebhookState(patch: Partial<StravaWebhookState> | null
   }
   setKv('strava_webhook', next);
   return next;
+}
+
+const ONBOARDING_COMPLETED_KEY = 'onboarding_completed_at';
+
+export function isOnboardingCompleted(): boolean {
+  return Boolean(getKv<string>(ONBOARDING_COMPLETED_KEY));
+}
+
+/** Marks onboarding finished, or (false) asks every app to show it again. */
+export function saveOnboardingCompleted(completed: boolean): void {
+  if (completed) {
+    if (!isOnboardingCompleted()) setKv(ONBOARDING_COMPLETED_KEY, new Date().toISOString());
+  } else {
+    db.prepare('DELETE FROM kv_store WHERE key = ?').run(ONBOARDING_COMPLETED_KEY);
+  }
 }
 
 export function getAthleteProfile(): AthleteProfile {
@@ -1548,6 +1562,7 @@ export function getAppSettings(): AppSettings {
     notifications: getPushNotificationConfig(),
     currentVdot: getCurrentVdot(),
     appleHealth: getAppleHealthStatus(),
+    onboardingCompleted: isOnboardingCompleted(),
   };
 }
 

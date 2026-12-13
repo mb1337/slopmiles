@@ -74,6 +74,8 @@ nonisolated struct AppSettings: Codable, Sendable, Hashable {
     var appleHealth: AppleHealthStatus?
     /// Push notification preferences, shared by the web app and every device.
     var notifications: PushNotificationConfig?
+    /// False on a fresh server until first-run setup is finished or skipped.
+    var onboardingCompleted: Bool
 
     // AI models (optional so older servers still decode)
     var agyModel: String?
@@ -100,6 +102,10 @@ nonisolated struct SettingsPatch: Encodable, Sendable {
     var defaultWorkoutTimes: [String: String]?
     /// Provider model and effort settings, such as `codexModel` (an empty value means the CLI default).
     var providerFields: [String: String] = [:]
+    /// `strava_api`, `apple_health` or `demo`.
+    var dataSource: String?
+    /// Finishes first-run setup (`true`) or asks every app to show it again (`false`).
+    var onboardingCompleted: Bool?
 
     private struct Key: CodingKey {
         var stringValue: String
@@ -115,6 +121,8 @@ nonisolated struct SettingsPatch: Encodable, Sendable {
         try c.encodeIfPresent(schedule, forKey: Key("schedule"))
         try c.encodeIfPresent(aiProvider, forKey: Key("aiProvider"))
         try c.encodeIfPresent(defaultWorkoutTimes, forKey: Key("defaultWorkoutTimes"))
+        try c.encodeIfPresent(dataSource, forKey: Key("dataSource"))
+        try c.encodeIfPresent(onboardingCompleted, forKey: Key("onboardingCompleted"))
         for (key, value) in providerFields { try c.encode(value, forKey: Key(key)) }
     }
 }

@@ -1,0 +1,726 @@
+import SwiftUI
+
+/// First-run setup, shown over the tabs while `settings.onboardingCompleted` is false
+/// (OnboardingView.tsx). Each step saves to the server, so the web app picks up where the
+/// phone left off and the other way round.
+struct OnboardingView: View {
+    /// Called once onboarding is finished; `generatePlan` starts the initial assessment.
+    let onFinish: (_ generatePlan: Bool) -> Void
+
+    enum Step: Int, CaseIterable, Identifiable {
+        case about, training, coaching, runs, coach, finish
+        var id: Int { rawValue }
+
+        var label: String {
+            switch self {
+            case .about: String(localized: "About you")
+            case .training: String(localized: "Training")
+            case .coaching: String(localized: "Coaching")
+            case .runs: String(localized: "Runs")
+            case .coach: String(localized: "AI coach")
+            case .finish: String(localized: "Finish")
+            }
+        }
+    }
+
+    /// Phrases the athlete can tap to add to their coaching style. Nothing is filled in for them.
+    static let coachingSuggestions = [
+        "Polarized 80/20 with genuinely easy easy days",
+        "Time-on-feet volume progression",
+        "Consistency over hero workouts",
+        "Direct and data-focused feedback",
+        "Encouraging and upbeat tone",
+        "Explain the why behind each workout",
+        "Conservative mileage increases",
+        "Race-specific workouts as goal races approach",
+    ]
+
+    @Environment(AppSession.self) private var session
+    @Environment(\.slop) private var theme
+    @Environment(\.openURL) private var openURL
+    @SceneStorage("onboardingStep") private var storedStep = Step.about.rawValue
+    @State private var draft: AthleteProfile
+    @State private var isBusy = false
+    @State private var error: ErrorMessage?
+    @FocusState private var focus: Field?
+
+    private enum Field { case name, goal, injuries, philosophy, equipment, strengthNotes }
+
+    init(athlete: AthleteProfile, onFinish: @escaping (_ generatePlan: Bool) -> Void) {
+        self.onFinish = onFinish
+        _draft = State(initialValue: athlete)
+    }
+
+    private var step: Step { Step(rawValue: storedStep) ?? .about }
+    private var settings: AppSettings? { session.settings }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            header
+            ScrollViewReader { proxy in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 24) {
+                        content
+                    }
+                    .padding(.horizontal, 20)
+                    .padding(.top, 8)
+                    .padding(.bottom, 32)
+                    .id(step)
+                }
+                .scrollDismissesKeyboard(.interactively)
+                .onChange(of: storedStep) { _, _ in proxy.scrollTo(step, anchor: .top) }
+            }
+            footer
+        }
+        .slopScreenBackground()
+        .tint(theme.accent)
+        .errorAlert($error)
+        .task { await session.health.refreshStatus() }
+    }
+
+    // MARK: Chrome
+
+    private var header: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 8) {
+                MascotTile(size: 32)
+                Text("\(Text("Slop").foregroundStyle(SlopTheme.ink))\(Text("Miles").foregroundStyle(theme.accent))")
+                    .displayFont(18)
+                    .accessibilityLabel("SlopMiles")
+                Spacer()
+                if step != .finish {
+                    Button("Skip Setup") { finish(generatePlan: false) }
+                        .buttonStyle(GhostButtonStyle())
+                        .disabled(isBusy)
+                }
+            }
+            HStack(spacing: 6) {
+                ForEach(Step.allCases) { item in
+                    Capsule()
+                        .fill(item.rawValue <= step.rawValue ? theme.accent : SlopTheme.track)
+                        .frame(height: 5)
+                }
+            }
+            .accessibilityHidden(true)
+            Text("Step \(step.rawValue + 1) of \(Step.allCases.count) · \(step.label)")
+                .bodyFont(12, weight: .bold)
+                .foregroundStyle(SlopTheme.muted)
+        }
+        .padding(.horizontal, 20)
+        .padding(.top, 12)
+        .padding(.bottom, 16)
+    }
+
+    private var footer: some View {
+        VStack(spacing: 10) {
+            if step == .finish {
+                Button {
+                    finish(generatePlan: true)
+                } label: {
+                    HStack(spacing: 8) {
+                        if isBusy { ProgressView().tint(.white) } else { Image(systemName: "sparkles") }
+                        Text("Build My First Plan")
+                    }
+                }
+                .buttonStyle(AccentButtonStyle())
+                HStack(spacing: 10) {
+                    backButton
+                    Button {
+                        finish(generatePlan: false)
+                    } label: {
+                        Text("Explore First").frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(OutlineButtonStyle())
+                }
+            } else {
+                HStack(spacing: 10) {
+                    if step != .about { backButton }
+                    Button {
+                        go(to: Step(rawValue: step.rawValue + 1) ?? .finish)
+                    } label: {
+                        HStack(spacing: 6) {
+                            if isBusy { ProgressView().tint(.white) }
+                            Text(step == .runs && !hasRunSource ? "Skip for Now" : "Continue")
+                            if !isBusy { Image(systemName: "arrow.right") }
+                        }
+                    }
+                    .buttonStyle(AccentButtonStyle())
+                }
+            }
+        }
+        .disabled(isBusy)
+        .padding(.horizontal, 20)
+        .padding(.top, 12)
+        .padding(.bottom, 8)
+        .background(theme.ground)
+        .overlay(alignment: .top) { Hairline() }
+    }
+
+    private var backButton: some View {
+        Button {
+            go(to: Step(rawValue: step.rawValue - 1) ?? .about)
+        } label: {
+            Label("Back", systemImage: "arrow.left").labelStyle(TightLabelStyle())
+        }
+        .buttonStyle(OutlineButtonStyle())
+    }
+
+    private func heading(_ title: String, _ subtitle: String) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title)
+                .displayFont(26)
+                .foregroundStyle(SlopTheme.ink)
+                .accessibilityAddTraits(.isHeader)
+            Text(subtitle)
+                .bodyFont(14)
+                .foregroundStyle(SlopTheme.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        switch step {
+        case .about: about
+        case .training: training
+        case .coaching: coaching
+        case .runs: runs
+        case .coach: coach
+        case .finish: finishSummary
+        }
+    }
+
+    // MARK: Steps
+
+    private var about: some View {
+        VStack(alignment: .leading, spacing: 20) {
+            heading(
+                String(localized: "Welcome to SlopMiles"),
+                String(localized: "A few questions so your AI coach plans around you. Everything here can be changed later in Settings.")
+            )
+            FieldLabel(String(localized: "What should your coach call you?")) {
+                TextField("Your name", text: $draft.name)
+                    .textContentType(.givenName)
+                    .submitLabel(.next)
+                    .focused($focus, equals: .name)
+                    .onSubmit { focus = .goal }
+                    .slopField(focused: focus == .name)
+            }
+            FieldLabel(String(localized: "Units")) {
+                Picker("Units", selection: $draft.units) {
+                    Text("Miles").tag(UnitPreference.mi)
+                    Text("Kilometers").tag(UnitPreference.km)
+                }
+                .pickerStyle(.segmented)
+            }
+            FieldLabel(String(localized: "What are you training for?")) {
+                TextField("Sub-1:45 half in the spring, build an aerobic base…", text: text(\.goalEvent), axis: .vertical)
+                    .lineLimit(1...3)
+                    .focused($focus, equals: .goal)
+                    .slopField(focused: focus == .goal)
+                Text("A race, a distance, or just how you want running to feel. Add specific races on the Races tab later.")
+                    .bodyFont(12)
+                    .foregroundStyle(SlopTheme.muted)
+            }
+        }
+    }
+
+    private var training: some View {
+        VStack(alignment: .leading, spacing: 22) {
+            heading(String(localized: "Your week"), String(localized: "How running fits into your life right now."))
+            FieldLabel(String(localized: "Run days per week")) {
+                FlowLayout(spacing: 6, lineSpacing: 6) {
+                    OnboardingChip(String(localized: "Flexible"), selected: draft.runDaysPerWeek == nil) {
+                        draft.runDaysPerWeek = nil
+                    }
+                    ForEach(2...7, id: \.self) { n in
+                        OnboardingChip("\(n)", selected: draft.runDaysPerWeek == n) { draft.runDaysPerWeek = n }
+                            .accessibilityLabel("\(n) days per week")
+                    }
+                }
+            }
+            FieldLabel(String(localized: "Long run day")) {
+                FlowLayout(spacing: 6, lineSpacing: 6) {
+                    OnboardingChip(String(localized: "No preference"), selected: (draft.preferredLongRunDay ?? "").isEmpty) {
+                        draft.preferredLongRunDay = ""
+                    }
+                    ForEach(Array(TrainingProfileSection.weekdays.enumerated()), id: \.offset) { index, day in
+                        OnboardingChip(Calendar.current.shortWeekdaySymbols[index], selected: draft.preferredLongRunDay == day) {
+                            draft.preferredLongRunDay = day
+                        }
+                        .accessibilityLabel(Calendar.current.weekdaySymbols[index])
+                    }
+                }
+            }
+            FieldLabel(String(localized: "Injuries & constraints")) {
+                TextField("Achilles flares above 50 mi, no runs before 6 AM on weekdays…", text: text(\.injuriesOrConstraints), axis: .vertical)
+                    .lineLimit(3...8)
+                    .focused($focus, equals: .injuries)
+                    .slopField(focused: focus == .injuries, minHeight: 88)
+                Text("Niggles, past injuries, time limits, days you can't run. Leave blank if none.")
+                    .bodyFont(12)
+                    .foregroundStyle(SlopTheme.muted)
+            }
+        }
+    }
+
+    private var coaching: some View {
+        VStack(alignment: .leading, spacing: 22) {
+            heading(
+                String(localized: "Coaching style"),
+                String(localized: "How you like to train and be coached. Write your own or tap to add ideas.")
+            )
+            FieldLabel(String(localized: "Coaching style & philosophy")) {
+                TextField("Describe your training methodology and the tone you want from your coach…", text: text(\.coachingPhilosophy), axis: .vertical)
+                    .lineLimit(3...10)
+                    .focused($focus, equals: .philosophy)
+                    .slopField(focused: focus == .philosophy, minHeight: 88)
+                FlowLayout(spacing: 6, lineSpacing: 6) {
+                    ForEach(Self.coachingSuggestions, id: \.self) { phrase in
+                        let has = (draft.coachingPhilosophy ?? "").localizedCaseInsensitiveContains(phrase)
+                        OnboardingChip(has ? "✓ \(phrase)" : "+ \(phrase)", selected: has) {
+                            guard !has else { return }
+                            draft.coachingPhilosophy = Self.append(phrase, to: draft.coachingPhilosophy, separator: ". ")
+                        }
+                    }
+                }
+                .padding(.top, 2)
+            }
+            strength
+        }
+    }
+
+    private var strength: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Label("Strength & stability", systemImage: "dumbbell")
+                .labelStyle(TightLabelStyle())
+                .displayFont(15)
+                .foregroundStyle(Hue.violet.text)
+            FieldLabel(String(localized: "Sessions per week")) {
+                let current = draft.strengthDaysPerWeek ?? 0
+                FlowLayout(spacing: 6, lineSpacing: 6) {
+                    ForEach(Array(Set([0, 1, 2, 3, 4, current])).sorted(), id: \.self) { n in
+                        OnboardingChip(n == 0 ? String(localized: "None") : "\(n)", selected: current == n) {
+                            draft.strengthDaysPerWeek = n
+                        }
+                        .accessibilityLabel(n == 0 ? String(localized: "No strength sessions") : String(localized: "\(n) strength sessions per week"))
+                    }
+                }
+            }
+            if (draft.strengthDaysPerWeek ?? 0) > 0 {
+                FieldLabel(String(localized: "Equipment")) {
+                    TextField("Dumbbells, kettlebell, bands…", text: text(\.strengthEquipment), axis: .vertical)
+                        .lineLimit(1...3)
+                        .focused($focus, equals: .equipment)
+                        .slopField(focused: focus == .equipment)
+                    FlowLayout(spacing: 6, lineSpacing: 6) {
+                        ForEach(TrainingProfileSection.equipment, id: \.self) { item in
+                            let has = (draft.strengthEquipment ?? "").localizedCaseInsensitiveContains(item)
+                            OnboardingChip(has ? "✓ \(item)" : "+ \(item)", selected: has) {
+                                guard !has else { return }
+                                draft.strengthEquipment = Self.append(item, to: draft.strengthEquipment, separator: ", ")
+                            }
+                        }
+                    }
+                    .padding(.top, 2)
+                }
+                FieldLabel(String(localized: "Strength notes")) {
+                    TextField("20 min after easy runs, glutes and calves, nothing the day before a workout…", text: text(\.strengthNotes), axis: .vertical)
+                        .lineLimit(2...6)
+                        .focused($focus, equals: .strengthNotes)
+                        .slopField(focused: focus == .strengthNotes, minHeight: 72)
+                }
+            }
+        }
+        .padding(.leading, 14)
+        .overlay(alignment: .leading) {
+            Rectangle().fill(Hue.violet.solid.opacity(0.7)).frame(width: 2)
+        }
+    }
+
+    private var runs: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            heading(
+                String(localized: "Where are your runs?"),
+                String(localized: "Your coach reads your runs to review each week and plan the next.")
+            )
+            if let settings {
+                appleHealthCard(settings)
+                stravaCard(settings)
+                if settings.demoDataAvailable == true {
+                    sourceCard(
+                        title: String(localized: "Demo runs"),
+                        detail: String(localized: "Synthetic data to try things out"),
+                        systemImage: "cylinder.split.1x2",
+                        active: settings.dataSource == "demo"
+                    ) {
+                        if settings.dataSource != "demo" {
+                            Button("Use Demo Runs") { setDataSource("demo") }
+                                .buttonStyle(OutlineButtonStyle())
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func appleHealthCard(_ settings: AppSettings) -> some View {
+        let health = session.health
+        let active = settings.dataSource == "apple_health"
+        return sourceCard(
+            title: String(localized: "Apple Health"),
+            detail: health.isAvailable
+                ? String(localized: "Apple Watch workouts, heart rate, running form, sleep and recovery, uploaded from this iPhone.")
+                : String(localized: "Health data isn't available on this device."),
+            systemImage: "heart.text.square",
+            active: active
+        ) {
+            if health.isAvailable {
+                if health.isSyncing {
+                    HStack(spacing: 8) {
+                        ProgressView().controlSize(.small)
+                        Text(health.progress ?? String(localized: "Uploading your history…"))
+                            .bodyFont(12, weight: .semibold)
+                            .foregroundStyle(SlopTheme.secondary)
+                    }
+                } else if !active {
+                    Button {
+                        run("Couldn't turn on Apple Health") {
+                            if health.isEnabled { try await health.activate() } else { try await health.enable() }
+                            await session.loadSettings()
+                        }
+                    } label: {
+                        Label("Use Apple Health", systemImage: "heart.fill").labelStyle(TightLabelStyle())
+                    }
+                    .buttonStyle(OutlineButtonStyle())
+                }
+            }
+        }
+    }
+
+    private func stravaCard(_ settings: AppSettings) -> some View {
+        let active = settings.dataSource == "strava_api"
+        return sourceCard(
+            title: String(localized: "Strava"),
+            detail: settings.stravaConnected
+                ? String(localized: "Connected\(settings.stravaAthleteName.map { " · \($0)" } ?? "")")
+                : String(localized: "Authorize Strava in the web app, then come back here."),
+            systemImage: "link",
+            active: active && settings.stravaConnected
+        ) {
+            if settings.stravaConnected {
+                if !active {
+                    Button("Use Strava") { setDataSource("strava_api") }
+                        .buttonStyle(OutlineButtonStyle())
+                }
+            } else {
+                HStack(spacing: 8) {
+                    Button {
+                        openURL(session.client.baseURL.appending(path: "settings/connections"))
+                    } label: {
+                        Label("Open Web App", systemImage: "safari").labelStyle(TightLabelStyle())
+                    }
+                    .buttonStyle(OutlineButtonStyle())
+                    Button {
+                        Task { await session.loadSettings() }
+                    } label: {
+                        Label("Check Again", systemImage: "arrow.clockwise").labelStyle(TightLabelStyle())
+                    }
+                    .buttonStyle(OutlineButtonStyle())
+                }
+            }
+        }
+    }
+
+    private func sourceCard<Actions: View>(
+        title: String,
+        detail: String,
+        systemImage: String,
+        active: Bool,
+        @ViewBuilder actions: () -> Actions
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .top, spacing: 10) {
+                Image(systemName: systemImage)
+                    .font(.system(size: 17, weight: .medium))
+                    .foregroundStyle(SlopTheme.ink)
+                    .frame(width: 24)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title).displayFont(16)
+                    Text(detail)
+                        .bodyFont(12)
+                        .foregroundStyle(SlopTheme.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 0)
+                if active { ActiveBadge() }
+            }
+            actions()
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(active ? theme.softTint.opacity(0.65) : theme.panel.opacity(0.6), in: .rect(cornerRadius: 12))
+        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(active ? theme.accent : SlopTheme.border))
+        .accessibilityElement(children: .contain)
+    }
+
+    private var coach: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            heading(
+                String(localized: "Your AI coach"),
+                String(localized: "SlopMiles runs an AI coding CLI on your server to write reviews and plans and to answer in Chat.")
+            )
+            if let settings {
+                let current = AIProvider(settingsValue: settings.aiProvider)
+                VStack(spacing: 8) {
+                    ForEach(AIProvider.allCases) { option in
+                        providerRow(option, selected: option == current, available: AIProviderSection.isAvailable(option, settings))
+                    }
+                }
+                if !AIProviderSection.isAvailable(current, settings) {
+                    Text("Install and sign in to \(current.cliName) on your server, or set its path in the web app's Settings.")
+                        .bodyFont(12)
+                        .foregroundStyle(Hue.amber.strongText)
+                }
+                weeklyReview(settings.schedule)
+            }
+        }
+    }
+
+    private func providerRow(_ option: AIProvider, selected: Bool, available: Bool) -> some View {
+        Button {
+            guard !selected else { return }
+            run("Couldn't change the AI provider") {
+                try await session.updateSettings(SettingsPatch(aiProvider: option.rawValue))
+            }
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: "terminal").foregroundStyle(SlopTheme.ink)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(option.displayName)
+                        .displayFont(15)
+                        .foregroundStyle(SlopTheme.ink)
+                    Text(available ? "\(option.cliName) found on server" : "\(option.cliName) not found on server")
+                        .monoFont(11, weight: .medium)
+                        .foregroundStyle(available ? SlopTheme.muted : Hue.amber.strongText)
+                }
+                Spacer()
+                if selected { ActiveBadge() }
+            }
+            .padding(12)
+            .background(selected ? theme.softTint.opacity(0.65) : theme.panel.opacity(0.6), in: .rect(cornerRadius: 12))
+            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(selected ? theme.accent : SlopTheme.border))
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    private func weeklyReview(_ schedule: ScheduleConfig) -> some View {
+        let deviceZone = TimeZone.current.identifier
+        let day = Calendar.current.weekdaySymbols[min(max(schedule.dayOfWeek, 0), 6)]
+        let time = DateFormatting.clockTime(String(format: "%02d:%02d", schedule.hour, schedule.minute))
+        return VStack(alignment: .leading, spacing: 8) {
+            Text("Weekly review")
+                .displayFont(16)
+            Text(schedule.enabled
+                ? String(localized: "Every \(day) at \(time) (\(schedule.timezone)), your coach reviews the week and plans the next. Change it in Settings → Coach.")
+                : String(localized: "Automatic weekly reviews are off. You can run one any time from Training."))
+                .bodyFont(13)
+                .foregroundStyle(SlopTheme.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            if deviceZone != schedule.timezone {
+                Button("Use My Time Zone (\(deviceZone))") {
+                    var next = schedule
+                    next.timezone = deviceZone
+                    run("Couldn't save the time zone") {
+                        try await session.updateSettings(SettingsPatch(schedule: next))
+                    }
+                }
+                .buttonStyle(OutlineButtonStyle())
+            }
+        }
+        .padding(.top, 12)
+        .overlay(alignment: .top) { Hairline() }
+    }
+
+    private var finishSummary: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            heading(
+                String(localized: "You're all set"),
+                String(localized: "Your coach starts with an initial assessment of your recent running, a roadmap toward your goal and your first week of training.")
+            )
+            VStack(spacing: 0) {
+                ForEach(Array(summaryRows.enumerated()), id: \.offset) { index, row in
+                    HStack(alignment: .firstTextBaseline, spacing: 12) {
+                        Text(row.0)
+                            .bodyFont(13, weight: .bold)
+                            .foregroundStyle(SlopTheme.secondary)
+                            .frame(width: 108, alignment: .leading)
+                        Text(row.1)
+                            .bodyFont(14)
+                            .foregroundStyle(SlopTheme.ink)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                    .accessibilityElement(children: .combine)
+                    if index < summaryRows.count - 1 { Hairline() }
+                }
+            }
+            .slopSurface(cornerRadius: 12)
+            if let warning = readinessWarning {
+                Label(warning, systemImage: "exclamationmark.triangle.fill")
+                    .bodyFont(12, weight: .medium)
+                    .foregroundStyle(Hue.amber.strongText)
+            }
+        }
+    }
+
+    private var summaryRows: [(String, String)] {
+        let notSet = String(localized: "Not set")
+        let name = draft.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let goal = (draft.goalEvent ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let style = (draft.coachingPhilosophy ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        var week = draft.runDaysPerWeek.map { String(localized: "\($0) run days") } ?? String(localized: "Flexible run days")
+        if let day = draft.preferredLongRunDay, !day.isEmpty { week += String(localized: " · long run \(day)") }
+        let strength = draft.strengthDaysPerWeek ?? 0
+        week += strength > 0 ? String(localized: " · \(strength)× strength") : String(localized: " · no strength")
+        return [
+            (String(localized: "Name"), name.isEmpty ? notSet : name),
+            (String(localized: "Goal"), goal.isEmpty ? notSet : goal),
+            (String(localized: "Week"), week),
+            (String(localized: "Coaching style"), style.isEmpty ? String(localized: "Not set — your coach uses its judgment") : style),
+            (String(localized: "Runs"), runsSummary),
+            (String(localized: "AI coach"), AIProvider(settingsValue: settings?.aiProvider).displayName),
+        ]
+    }
+
+    private var runsSummary: String {
+        switch settings?.dataSource {
+        case "apple_health": String(localized: "Apple Health")
+        case "demo": String(localized: "Demo runs")
+        default: settings?.stravaConnected == true ? "Strava" : String(localized: "Strava (not connected yet)")
+        }
+    }
+
+    private var readinessWarning: String? {
+        guard let settings else { return nil }
+        if !hasRunSource { return String(localized: "Connect a source of runs first for a useful assessment.") }
+        let provider = AIProvider(settingsValue: settings.aiProvider)
+        if !AIProviderSection.isAvailable(provider, settings) {
+            return String(localized: "\(provider.cliName) wasn't found on your server, so generating a plan will fail until it's installed.")
+        }
+        return nil
+    }
+
+    // MARK: Actions
+
+    private var hasRunSource: Bool {
+        guard let settings else { return false }
+        switch settings.dataSource {
+        case "strava_api": return settings.stravaConnected
+        case "apple_health": return settings.appleHealth?.hasData == true || session.health.isEnabled
+        case "demo": return true
+        default: return false
+        }
+    }
+
+    private func text(_ keyPath: WritableKeyPath<AthleteProfile, String?>) -> Binding<String> {
+        Binding(get: { draft[keyPath: keyPath] ?? "" }, set: { draft[keyPath: keyPath] = $0 })
+    }
+
+    /// Adds `phrase` to a free-text list, after whatever the athlete already wrote.
+    static func append(_ phrase: String, to current: String?, separator: String) -> String {
+        var trimmed = (current ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.localizedCaseInsensitiveContains(phrase) else { return current ?? "" }
+        guard !trimmed.isEmpty else { return phrase }
+        while let last = trimmed.last, ",.;".contains(last) { trimmed.removeLast() }
+        return trimmed + separator + phrase
+    }
+
+    private func saveProfile() async throws {
+        var profile = draft
+        profile.name = profile.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard profile != settings?.athlete else { return }
+        try await session.updateSettings(SettingsPatch(athlete: profile))
+    }
+
+    private func go(to next: Step) {
+        focus = nil
+        run("Couldn't save your answers") {
+            try await saveProfile()
+            withAnimation(.easeOut(duration: 0.2)) { storedStep = next.rawValue }
+        }
+    }
+
+    private func setDataSource(_ source: String) {
+        run("Couldn't change where runs come from") {
+            try await session.updateSettings(SettingsPatch(dataSource: source))
+            await session.reloadAfterSourceChange()
+        }
+    }
+
+    private func finish(generatePlan: Bool) {
+        focus = nil
+        run("Couldn't finish setup") {
+            try await saveProfile()
+            try await session.updateSettings(SettingsPatch(onboardingCompleted: true))
+            storedStep = Step.about.rawValue
+            onFinish(generatePlan)
+        }
+    }
+
+    private func run(_ title: LocalizedStringResource, _ action: @escaping () async throws -> Void) {
+        Task {
+            isBusy = true
+            defer { isBusy = false }
+            await $error.capture(title) { try await action() }
+        }
+    }
+}
+
+// MARK: - Pieces
+
+/// A tappable choice in the web's chip style (`rounded-lg px-3 text-xs font-bold`).
+private struct OnboardingChip: View {
+    let title: String
+    let selected: Bool
+    let action: () -> Void
+    @Environment(\.slop) private var theme
+
+    init(_ title: String, selected: Bool, action: @escaping () -> Void) {
+        self.title = title
+        self.selected = selected
+        self.action = action
+    }
+
+    var body: some View {
+        Button(action: action) {
+            Text(title)
+                .bodyFont(13, weight: .bold)
+                .foregroundStyle(selected ? .white : SlopTheme.body)
+                .padding(.horizontal, 12)
+                .frame(minHeight: 40)
+                .background(selected ? theme.accentSolid : theme.panel, in: .rect(cornerRadius: 10))
+                .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(selected ? .clear : SlopTheme.border))
+                .contentShape(.rect(cornerRadius: 10))
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
+private struct ActiveBadge: View {
+    @Environment(\.slop) private var theme
+
+    var body: some View {
+        Text("Active")
+            .bodyFont(10, weight: .bold)
+            .foregroundStyle(.white)
+            .padding(.horizontal, 7)
+            .padding(.vertical, 2)
+            .background(theme.accentSolid, in: .rect(cornerRadius: 6))
+    }
+}

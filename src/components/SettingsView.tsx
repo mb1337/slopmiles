@@ -18,6 +18,7 @@ import {
   QrCode,
   RefreshCw,
   ShieldCheck,
+  Sparkles,
   Sun,
   Terminal,
   Trash2,
@@ -713,28 +714,43 @@ export function SettingsView({
           <section>
             <div className="flex min-h-[28px] flex-wrap items-center justify-between gap-2">
               <h2 className="font-display text-lg font-bold text-slop-ink">Training Profile</h2>
-              <div role="status" aria-live="polite">
-                {profileSaveStatus === 'saving' && (
-                  <span className="inline-flex items-center gap-1.5 text-xs font-bold text-stone-600 dark:text-stone-400">
-                    <RefreshCw aria-hidden="true" className="h-3 w-3 animate-spin" />
-                    Saving...
-                  </span>
-                )}
-                {profileSaveStatus === 'saved' && (
-                  <span className="inline-flex items-center gap-1 text-xs font-bold text-emerald-700 dark:text-emerald-400">
-                    <Check aria-hidden="true" className="h-3 w-3" />
-                    Saved
-                  </span>
-                )}
-                {profileSaveStatus === 'error' && (
-                  <button
-                    type="button"
-                    onClick={() => void flushAthleteSave()}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-rose-100 px-2.5 py-1 text-xs font-bold text-rose-900 transition hover:bg-rose-200 dark:bg-rose-500/20 dark:text-rose-200 dark:hover:bg-rose-500/30"
-                  >
-                    Save failed · Retry
-                  </button>
-                )}
+              <div className="flex items-center gap-2">
+                <div role="status" aria-live="polite">
+                  {profileSaveStatus === 'saving' && (
+                    <span className="inline-flex items-center gap-1.5 text-xs font-bold text-stone-600 dark:text-stone-400">
+                      <RefreshCw aria-hidden="true" className="h-3 w-3 animate-spin" />
+                      Saving...
+                    </span>
+                  )}
+                  {profileSaveStatus === 'saved' && (
+                    <span className="inline-flex items-center gap-1 text-xs font-bold text-emerald-700 dark:text-emerald-400">
+                      <Check aria-hidden="true" className="h-3 w-3" />
+                      Saved
+                    </span>
+                  )}
+                  {profileSaveStatus === 'error' && (
+                    <button
+                      type="button"
+                      onClick={() => void flushAthleteSave()}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-rose-100 px-2.5 py-1 text-xs font-bold text-rose-900 transition hover:bg-rose-200 dark:bg-rose-500/20 dark:text-rose-200 dark:hover:bg-rose-500/30"
+                    >
+                      Save failed · Retry
+                    </button>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    void (async () => {
+                      await flushAthleteSave();
+                      await persistInstant({ onboardingCompleted: false }, 'Opening setup');
+                    })();
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-bold text-slop-accent transition hover:bg-black/[0.05] dark:hover:bg-white/[0.07]"
+                >
+                  <Sparkles aria-hidden="true" className="h-3.5 w-3.5" />
+                  Guided setup
+                </button>
               </div>
             </div>
 
@@ -754,6 +770,7 @@ export function SettingsView({
                   value={athlete.name}
                   onChange={(e) => updateAthlete({ name: e.target.value }, 'debounced')}
                   onBlur={() => void flushAthleteSave()}
+                  placeholder="Your name"
                   className="slop-input mt-1 w-full rounded-xl px-3 py-2 text-base font-medium sm:text-sm"
                 />
               </div>

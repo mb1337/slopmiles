@@ -74,6 +74,9 @@ const RacesView = lazy(() =>
 const SettingsView = lazy(() =>
   import('./components/SettingsView').then((m) => ({ default: m.SettingsView }))
 );
+const OnboardingView = lazy(() =>
+  import('./components/OnboardingView').then((m) => ({ default: m.OnboardingView }))
+);
 const TrainingView = lazy(() =>
   import('./components/TrainingView').then((m) => ({ default: m.TrainingView }))
 );
@@ -1538,6 +1541,40 @@ export default function App() {
             setAuthError(null);
             setAuthState('authenticated');
             void loadAll();
+          }}
+        />
+      </Suspense>
+    );
+  }
+
+  // A fresh server: walk through setup before showing the (empty) app.
+  if (settings && !loading && !isOfflineMode && !settings.onboardingCompleted) {
+    return (
+      <Suspense fallback={viewLoadingFallback}>
+        <OnboardingView
+          settings={settings}
+          isBackfillingRuns={isBackfillingRuns}
+          notice={
+            errorBanner
+              ? { type: 'err', text: errorBanner }
+              : infoBanner
+                ? { type: 'ok', text: infoBanner }
+                : null
+          }
+          onSettingsUpdated={(next) => {
+            const sourceChanged = settings.dataSource !== next.dataSource;
+            setSettings(next);
+            if (sourceChanged) {
+              setLiveSync(null);
+              void refreshPersistedRuns();
+            }
+          }}
+          onFinished={(next, { generatePlan }) => {
+            setSettings(next);
+            setErrorBanner(null);
+            setInfoBanner(null);
+            navigate({ tab: 'training', settingsTab: 'general' }, { scrollToTop: true });
+            if (generatePlan) void handleGenerateReview();
           }}
         />
       </Suspense>

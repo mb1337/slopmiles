@@ -13,6 +13,7 @@ struct TrainingProfileSection: View {
     @State private var draft: AthleteProfile
     @State private var status: SaveStatus = .idle
     @State private var pendingSave: Task<Void, Never>?
+    @State private var setupError: ErrorMessage?
     @FocusState private var focus: Field?
 
     private enum SaveStatus: Equatable { case idle, saving, saved, failed(String) }
@@ -34,10 +35,23 @@ struct TrainingProfileSection: View {
 
     var body: some View {
         SettingsSection(String(localized: "Training Profile"), showsRule: false) {
-            statusView
+            HStack(spacing: 4) {
+                statusView
+                Button {
+                    Task {
+                        if isDirty { await save() }
+                        await $setupError.capture("Couldn't open guided setup") {
+                            try await session.updateSettings(SettingsPatch(onboardingCompleted: false))
+                        }
+                    }
+                } label: {
+                    Label("Guided Setup", systemImage: "sparkles").labelStyle(TightLabelStyle())
+                }
+                .buttonStyle(GhostButtonStyle(color: theme.accent))
+            }
         } content: {
             FieldLabel(String(localized: "Name")) {
-                TextField("Runner", text: $draft.name)
+                TextField("Your name", text: $draft.name)
                     .textContentType(.name)
                     .focused($focus, equals: .name)
                     .slopField(focused: focus == .name)
@@ -105,6 +119,7 @@ struct TrainingProfileSection: View {
         .onDisappear {
             if isDirty { scheduleSave(after: .zero) }
         }
+        .errorAlert($setupError)
     }
 
     @ViewBuilder
@@ -210,7 +225,7 @@ struct TrainingProfileSection: View {
     private func save() async {
         var profile = draft
         profile.name = profile.name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard profile != athlete, !profile.name.isEmpty else { return }
+        guard profile != athlete else { return }
         status = .saving
         do {
             try await session.updateSettings(SettingsPatch(athlete: profile))

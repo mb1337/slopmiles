@@ -338,7 +338,7 @@ struct ShoeTrackingTests {
 @Suite("Settings editing")
 struct SettingsEditingTests {
     private static let settingsJSON = """
-    {"dataSource":"strava_api","aiProvider":"codex_cli","themeColor":"cobalt","themeMode":"system",
+    {"dataSource":"strava_api","aiProvider":"codex_cli","themeColor":"cobalt","themeMode":"system","onboardingCompleted":true,
      "stravaConnected":true,"stravaAthleteName":"Runner",
      "athlete":{"name":"Runner","runDaysPerWeek":5,"preferredLongRunDay":"Sunday","units":"km",
        "injuriesOrConstraints":"","coachingPhilosophy":"80/20","strengthDaysPerWeek":2,
@@ -379,6 +379,12 @@ struct SettingsEditingTests {
         let schedule = try json(SettingsPatch(schedule: try settings().schedule))
         #expect(Set(schedule.keys) == ["schedule"])
         #expect((schedule["schedule"] as? [String: Any])?["assessmentLookbackDays"] as? Int == 84)
+    }
+
+    @Test func onboardingPatch() throws {
+        let body = try json(SettingsPatch(onboardingCompleted: true))
+        #expect(Set(body.keys) == ["onboardingCompleted"])
+        #expect(body["onboardingCompleted"] as? Bool == true)
     }
 
     @Test func modelSlotsMatchTheWebApp() throws {
@@ -432,7 +438,7 @@ struct SettingsEditingTests {
 
     @Test func olderServersWithoutModelFieldsStillDecode() throws {
         let json = """
-        {"dataSource":"demo","aiProvider":"antigravity_cli","themeColor":"tangerine","stravaConnected":false,
+        {"dataSource":"demo","aiProvider":"antigravity_cli","themeColor":"tangerine","stravaConnected":false,"onboardingCompleted":true,
          "athlete":{"name":"","runDaysPerWeek":null,"units":"mi"},
          "schedule":{"enabled":false,"dayOfWeek":0,"hour":18,"minute":0,"timezone":"UTC","lookbackDays":7}}
         """
