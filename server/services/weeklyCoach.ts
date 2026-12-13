@@ -519,7 +519,7 @@ export async function generateWeeklyCoachingReview(
       throw new Error(outcome.unavailableError);
     }
 
-    const result = workspace.readResult();
+    const result = readCoachWorkspaceResult(workspace.readResult, outcome.response);
     applyCoachVdotChange(result.vdot);
     return {
       analysis: result.analysis,
@@ -530,6 +530,33 @@ export async function generateWeeklyCoachingReview(
     };
   } finally {
     workspace.cleanup();
+  }
+}
+
+const COACH_MESSAGE_ERROR_LIMIT = 500;
+
+/**
+ * Reads the coach's workspace output. A coach CLI can exit cleanly without doing its work (for
+ * example when its sandbox blocks every command), and then the output check is the first thing to
+ * fail. Its last message usually says why, so it is added to the error and logged.
+ */
+export function readCoachWorkspaceResult<T>(read: () => T, coachResponse: string | undefined): T {
+  try {
+    return read();
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    const coachMessage = (coachResponse ?? '').replace(/\s+/g, ' ').trim();
+    if (!coachMessage) {
+      console.error(`[weeklyCoach] Coach output invalid: ${message}`);
+      throw err;
+    }
+    const quoted =
+      coachMessage.length > COACH_MESSAGE_ERROR_LIMIT
+        ? `${coachMessage.slice(0, COACH_MESSAGE_ERROR_LIMIT)}…`
+        : coachMessage;
+    const detailed = `${message} Coach's last message: "${quoted}"`;
+    console.error(`[weeklyCoach] Coach output invalid: ${detailed}`);
+    throw new Error(detailed, { cause: err });
   }
 }
 
@@ -699,7 +726,7 @@ Read \`INSTRUCTIONS.md\` first.
       throw new Error(outcome.unavailableError);
     }
 
-    const result = workspace.readResult();
+    const result = readCoachWorkspaceResult(workspace.readResult, outcome.response);
     applyCoachVdotChange(result.vdot);
     return {
       markdown: result.markdown,
