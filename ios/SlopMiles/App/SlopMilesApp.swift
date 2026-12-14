@@ -57,8 +57,9 @@ struct RootView: View {
             } message: { payload in
                 let target = payload.serverURL.absoluteString
                 if case .signedIn(let session) = model.phase {
-                    let currentHost = session.client.baseURL.host() ?? session.client.baseURL.absoluteString
-                    Text("You’re currently signed in to \(currentHost). Sign out and pair with \(target) instead?")
+                    // The full address: two servers on one host differ only by port.
+                    let current = session.client.baseURL.absoluteString
+                    Text("You’re currently signed in to \(current). Sign out and pair with \(target) instead?")
                 } else {
                     Text("A link asked SlopMiles to connect to \(target). Only continue if this is your own SlopMiles server.")
                 }

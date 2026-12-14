@@ -82,7 +82,8 @@ self.addEventListener('fetch', (event) => {
 
   const url = new URL(request.url);
 
-  // Cache Google Fonts stylesheets & font files for clean offline typography
+  // Cache Google Fonts stylesheets & font files for clean offline typography. This worker runs
+  // under the CSP sw.js is served with, so its connect-src must allow both font origins.
   if (url.origin === 'https://fonts.googleapis.com' || url.origin === 'https://fonts.gstatic.com') {
     event.respondWith(
       caches.open(FONT_CACHE).then(async (cache) => {

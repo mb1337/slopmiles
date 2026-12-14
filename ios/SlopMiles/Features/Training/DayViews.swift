@@ -62,8 +62,8 @@ struct DayRow: View {
                 Text(day.primaryTitle)
                     .bodyFont(14, weight: day.isEmpty ? .medium : .bold)
                     .foregroundStyle(titleColor)
-                    .strikethrough(day.workout?.isCrossedOff == true && day.workout?.workoutType != .rest)
-                    .opacity(day.workout?.isCrossedOff == true && day.workout?.workoutType != .rest ? 0.55 : 1)
+                    .strikethrough(day.workout?.isCrossedOff == true)
+                    .opacity(day.workout?.isCrossedOff == true ? 0.55 : 1)
                     .lineLimit(1)
                 metrics
             }

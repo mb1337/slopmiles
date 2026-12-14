@@ -174,7 +174,7 @@ import {
   discardCoachChatProposal,
   runCoachChatTurn,
 } from './services/coachChat.js';
-import { cleanupStaleWorkspaces } from './services/coachWorkspace.js';
+import { cleanupStaleWorkspaces, isValidIsoDate } from './services/coachWorkspace.js';
 import {
   DEMO_UNAVAILABLE_IN_PRODUCTION_MESSAGE,
   isDemoDataAvailable,
@@ -302,7 +302,8 @@ const cspHeader = [
   "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
   "font-src 'self' https://fonts.gstatic.com",
   "img-src 'self' data:",
-  "connect-src 'self'",
+  // The service worker (served with this policy) fetches and caches Google Fonts itself.
+  "connect-src 'self' https://fonts.googleapis.com https://fonts.gstatic.com",
   "worker-src 'self'",
   "manifest-src 'self'",
   "object-src 'none'",
@@ -1453,7 +1454,7 @@ app.post('/api/races', (req, res) => {
   const body = req.body ?? {};
   const date = typeof body.date === 'string' ? body.date.trim() : '';
   const distance = typeof body.distance === 'string' ? body.distance.trim() : '';
-  if (!date || !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+  if (!isValidIsoDate(date)) {
     res.status(400).json({ error: 'Valid race date (YYYY-MM-DD) is required.' });
     return;
   }
@@ -1484,7 +1485,7 @@ app.put('/api/races/:id', (req, res) => {
   const body = req.body ?? {};
   const date = typeof body.date === 'string' ? body.date.trim() : existing.date;
   const distance = typeof body.distance === 'string' ? body.distance.trim() : existing.distance;
-  if (!date || !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+  if (!isValidIsoDate(date)) {
     res.status(400).json({ error: 'Valid race date (YYYY-MM-DD) is required.' });
     return;
   }

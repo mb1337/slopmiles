@@ -563,8 +563,51 @@ export function getAthleteProfile(): AthleteProfile {
   return { ...DEFAULT_ATHLETE, ...(getKv<Partial<AthleteProfile>>('athlete_profile') ?? {}) };
 }
 
+const ATHLETE_TEXT_LIMITS: Record<
+  Exclude<keyof AthleteProfile, 'runDaysPerWeek' | 'units' | 'strengthDaysPerWeek'>,
+  number
+> = {
+  name: 120,
+  goalEvent: 500,
+  preferredLongRunDay: 20,
+  injuriesOrConstraints: 10_000,
+  coachingPhilosophy: 10_000,
+  strengthEquipment: 2_000,
+  strengthNotes: 10_000,
+};
+
+/**
+ * Keeps only known profile fields with valid values from an untrusted patch (`PUT /api/settings`),
+ * so a bad value can never reach the coach prompts or break a native client's decoding.
+ */
+export function sanitizeAthleteProfilePatch(raw: unknown): Partial<AthleteProfile> {
+  if (!raw || typeof raw !== 'object') return {};
+  const input = raw as Record<string, unknown>;
+  const patch: Partial<AthleteProfile> = {};
+  for (const [key, limit] of Object.entries(ATHLETE_TEXT_LIMITS) as Array<
+    [keyof typeof ATHLETE_TEXT_LIMITS, number]
+  >) {
+    const value = input[key];
+    if (typeof value === 'string') patch[key] = value.slice(0, limit);
+  }
+  if ('runDaysPerWeek' in input) {
+    const value = input.runDaysPerWeek;
+    if (value === null) {
+      patch.runDaysPerWeek = null;
+    } else if (typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= 7) {
+      patch.runDaysPerWeek = value;
+    }
+  }
+  if (input.units === 'mi' || input.units === 'km') patch.units = input.units;
+  const strength = input.strengthDaysPerWeek;
+  if (typeof strength === 'number' && Number.isInteger(strength) && strength >= 0 && strength <= 7) {
+    patch.strengthDaysPerWeek = strength;
+  }
+  return patch;
+}
+
 export function saveAthleteProfile(patch: Partial<AthleteProfile>): AthleteProfile {
-  const next = { ...getAthleteProfile(), ...patch };
+  const next = { ...getAthleteProfile(), ...sanitizeAthleteProfilePatch(patch) };
   setKv('athlete_profile', next);
   return next;
 }
@@ -2784,8 +2827,22 @@ interface CoachChatSessionRow {
   last_message: string | null;
 }
 
+/** Plain text for a one-line chat preview: drops Markdown markers the clients would show raw. */
+export function stripMarkdownForPreview(markdown: string): string {
+  return markdown
+    .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/^\s{0,3}(?:#{1,6}\s+|>\s?|[-*+]\s+|\d+[.)]\s+)/gm, '')
+    .replace(/(\*\*|__)(.+?)\1/g, '$2')
+    .replace(/(^|[^\w*])[*_]([^*_\s][^*_]*?)[*_](?=[^\w*]|$)/g, '$1$2')
+    .replace(/`([^`]+)`/g, '$1')
+    .replace(/\|/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 function rowToCoachChatSession(row: CoachChatSessionRow): CoachChatSession {
-  const cleanedPreview = row.last_message?.replace(/\s+/g, ' ').trim();
+  const cleanedPreview = row.last_message ? stripMarkdownForPreview(row.last_message) : undefined;
   return {
     id: row.id,
     title: row.title,

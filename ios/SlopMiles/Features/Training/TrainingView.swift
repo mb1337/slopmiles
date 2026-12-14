@@ -52,7 +52,10 @@ struct TrainingView: View {
                         GenerationBanner(job: job)
                     }
 
-                    if let week, session.hasLoadedReports || session.hasLoadedRuns {
+                    // The builder always yields the current week, so an unreachable server would
+                    // otherwise show an empty week instead of the error and a way to retry.
+                    if let week, session.hasLoadedReports || session.hasLoadedRuns,
+                       session.loadError == nil || !session.reports.isEmpty {
                         VStack(alignment: .leading, spacing: 16) {
                             WeekSelectorBar(
                                 weeks: weeks,
@@ -89,7 +92,7 @@ struct TrainingView: View {
                             .frame(minHeight: 300)
                     } else if let loadError = session.loadError {
                         MascotEmptyState(String(localized: "Couldn't load your plan"), message: loadError) {
-                            Button("Try Again") { Task { await session.loadReports() } }
+                            Button("Try Again") { Task { await session.refreshAll() } }
                                 .buttonStyle(AccentButtonStyle(fullWidth: false))
                         }
                     }
@@ -134,6 +137,12 @@ struct TrainingView: View {
 
     private func select(_ id: String?) {
         selectedWeekID = id
+    }
+
+    /// `originReviewWeek`: the week whose review wrote this week's plan, when this week shows no review.
+    private func originReviewWeek(for week: TrainingWeek) -> TrainingWeek? {
+        guard week.reviewReport == nil, let plan = week.planReport else { return nil }
+        return session.trainingWeeks.first { $0.id != week.id && $0.reviewReport?.id == plan.id }
     }
 
     /// Shows the day or review a tapped notification points at. Waits while the plan it
@@ -263,7 +272,7 @@ struct TrainingView: View {
         let activeShoesCount = session.shoes.count { !$0.retired }
 
         VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 10) {
+            FlowLayout(spacing: 10, lineSpacing: 6) {
                 if week.planReport != nil {
                     if completable.isEmpty {
                         Text("Rest week")
@@ -284,6 +293,27 @@ struct TrainingView: View {
                         .padding(.vertical, 3)
                         .foregroundStyle((strength.done == strength.total ? Hue.emerald : Hue.violet).text)
                         .background((strength.done == strength.total ? Hue.emerald : Hue.violet).pillBackground, in: .capsule)
+                    }
+                    let unplanned = week.days.count { $0.workout == nil && !$0.runs.isEmpty }
+                    if unplanned > 0 {
+                        Text(unplanned == 1 ? "+ 1 unplanned run day" : "+ \(unplanned) unplanned run days")
+                            .bodyFont(12, weight: .semibold)
+                            .foregroundStyle(SlopTheme.muted)
+                    }
+                    if let origin = originReviewWeek(for: week) {
+                        Button {
+                            select(origin.id)
+                            Task {
+                                try? await Task.sleep(for: .milliseconds(350))
+                                withAnimation { proxy.scrollTo(Self.reviewAnchor, anchor: .top) }
+                            }
+                        } label: {
+                            Label("Prior review", systemImage: "arrow.left")
+                                .labelStyle(TightLabelStyle())
+                                .bodyFont(12, weight: .bold)
+                                .foregroundStyle(theme.accent)
+                        }
+                        .buttonStyle(.plain)
                     }
                 } else {
                     let active = week.days.count { !$0.runs.isEmpty }

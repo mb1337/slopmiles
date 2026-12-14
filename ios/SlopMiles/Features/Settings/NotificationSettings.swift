@@ -277,7 +277,7 @@ private struct AlertPreferencesSection: View {
         .errorAlert($error)
     }
 
-    private func toggleRow(_ title: String, detail: String, isOn: Bool, onChange: @escaping (Bool) -> Void) -> some View {
+    private func toggleRow(_ title: String, detail: String, isOn: Bool, onChange: @escaping @MainActor (Bool) -> Void) -> some View {
         Toggle(isOn: Binding(get: { isOn }, set: onChange)) {
             VStack(alignment: .leading, spacing: 3) {
                 Text(title)
