@@ -51,12 +51,8 @@ struct RoadmapView: View {
                             }
                             phaseList(cycle, roadmap: roadmap)
                             VolumeTrajectory(roadmap: roadmap, runs: session.runs)
-                        } else if !cycles.contains(where: { $0.roadmap != nil }) {
-                            if let job = session.generationJob {
-                                GenerationBanner(job: job)
-                            } else {
-                                noRoadmapBanner
-                            }
+                        } else if let job = session.generationJob {
+                            GenerationBanner(job: job)
                         }
 
                         if let assessment = cycle.assessment {
@@ -170,22 +166,6 @@ struct RoadmapView: View {
         } else {
             selectedID = id
         }
-    }
-
-    private var noRoadmapBanner: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 10) {
-            Image(systemName: "safari")
-                .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(theme.accent)
-            Text("No macrocycle roadmap has been created for your current block yet. Ask Coach in Chat to design one now.")
-                .bodyFont(13)
-                .foregroundStyle(SlopTheme.body)
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(theme.panel, in: .rect(cornerRadius: 12))
-        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(SlopTheme.border))
     }
 
     // MARK: Selector

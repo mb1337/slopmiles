@@ -6,7 +6,6 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
-  Compass,
   Copy,
   Flag,
   RefreshCw,
@@ -182,11 +181,6 @@ export function RoadmapView({
     currentIndex >= 0 ? macrocycles[currentIndex] : null;
   const hasOlder = currentIndex >= 0 && currentIndex < macrocycles.length - 1;
   const hasNewer = currentIndex > 0;
-
-  const hasAnyRoadmap = useMemo(
-    () => macrocycles.some((m) => m.roadmap !== null),
-    [macrocycles]
-  );
 
   // Reset selected phase & confirmations when switching macrocycles
   useEffect(() => {
@@ -445,27 +439,6 @@ export function RoadmapView({
         </div>
       ) : (
         <div key={selectedMacrocycle.id} className="slop-msg-in space-y-8">
-          {/* Gentle banner ONLY for upgraded existing DBs that have an assessment but zero roadmaps yet */}
-          {!selectedRoadmap && !hasAnyRoadmap && (
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-black/[0.08] bg-slop-panel px-4 py-3 text-xs dark:border-white/[0.1]">
-              <div className="flex min-w-0 items-center gap-2.5">
-                <Compass aria-hidden="true" className="h-4 w-4 shrink-0 text-slop-accent" />
-                <span className="min-w-0 text-stone-700 dark:text-stone-300">
-                  No macrocycle roadmap has been created for your current block yet. Ask Coach in
-                  Chat to design one now.
-                </span>
-              </div>
-              <button
-                type="button"
-                onClick={onOpenCoach}
-                className="slop-btn bg-slop-accent inline-flex shrink-0 items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-bold text-white"
-              >
-                <span>Talk to Coach</span>
-                <ArrowRight aria-hidden="true" className="h-3.5 w-3.5" />
-              </button>
-            </div>
-          )}
-
           {/* ==================== MACROCYCLE ROADMAP SECTION (OMITTED FOR INITIAL ASSESSMENT) ==================== */}
           {selectedRoadmap && (
             <section className="space-y-6">
