@@ -313,7 +313,6 @@ export const api = {
     brand?: string;
     initialDistanceMeters?: number;
     maxDistanceMeters?: number | null;
-    isDefault?: boolean;
     notes?: string;
     imageDataUrl?: string;
   }) =>
@@ -329,7 +328,6 @@ export const api = {
       brand?: string | null;
       initialDistanceMeters?: number;
       maxDistanceMeters?: number | null;
-      isDefault?: boolean;
       retired?: boolean;
       notes?: string | null;
       imageDataUrl?: string;
@@ -343,6 +341,12 @@ export const api = {
         body: JSON.stringify(payload),
       }
     ),
+
+  reorderShoes: (shoeIds: string[]) =>
+    apiRequest<{ shoes: ShoeWithStats[] }>('/api/shoes/order', {
+      method: 'PUT',
+      body: JSON.stringify({ shoeIds }),
+    }),
 
   deleteShoe: (id: string) =>
     apiRequest<{

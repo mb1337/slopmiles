@@ -92,10 +92,17 @@ export function computeShoesWithStats(
   });
 }
 
+/** Active shoes in rotation order, then retired shoes, most recently retired first. */
 export function sortShoesForDisplay<T extends Shoe>(shoes: ReadonlyArray<T>): T[] {
   return [...shoes].sort((a, b) => {
     if (a.retired !== b.retired) return a.retired ? 1 : -1;
-    if (a.isDefault !== b.isDefault) return a.isDefault ? -1 : 1;
+    if (a.retired) {
+      const byRetired = (b.retiredAt ?? b.updatedAt).localeCompare(a.retiredAt ?? a.updatedAt);
+      if (byRetired !== 0) return byRetired;
+    } else {
+      const byOrder = (a.sortOrder ?? 0) - (b.sortOrder ?? 0);
+      if (byOrder !== 0) return byOrder;
+    }
     return a.createdAt.localeCompare(b.createdAt);
   });
 }

@@ -275,6 +275,7 @@ db.exec(`
     image_mime TEXT,
     image_updated_at TEXT,
     notes TEXT,
+    sort_order INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
   );
@@ -380,6 +381,26 @@ db.exec(`
   db.exec(
     'CREATE UNIQUE INDEX IF NOT EXISTS idx_auth_login_codes_id ON auth_login_codes (id) WHERE id IS NOT NULL'
   );
+}
+
+// Backfill the athlete-chosen shoe order on pre-existing shoes tables, keeping the order they
+// were shown in before (primary first, then oldest).
+{
+  const cols = new Set(
+    (db.prepare('PRAGMA table_info(shoes)').all() as unknown as Array<{ name: string }>).map(
+      (c) => c.name
+    )
+  );
+  if (!cols.has('sort_order')) {
+    db.exec('ALTER TABLE shoes ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 0');
+    const ids = db
+      .prepare('SELECT id FROM shoes ORDER BY retired ASC, is_default DESC, created_at ASC')
+      .all() as unknown as Array<{ id: string }>;
+    const update = db.prepare('UPDATE shoes SET sort_order = ? WHERE id = ?');
+    ids.forEach((row, index) => update.run(index, row.id));
+  }
+  // "Primary" shoes were replaced by the athlete's rotation order.
+  db.exec('UPDATE shoes SET is_default = 0 WHERE is_default != 0');
 }
 
 export interface StravaTokenRecord {
@@ -2531,6 +2552,7 @@ interface ShoeRow {
   image_mime: string | null;
   image_updated_at: string | null;
   notes: string | null;
+  sort_order: number | null;
   created_at: string;
   updated_at: string;
 }
@@ -2550,12 +2572,13 @@ function rowToShoe(row: ShoeRow): Shoe {
     row.max_distance_meters > 0
       ? { maxDistanceMeters: row.max_distance_meters }
       : {}),
-    isDefault: Boolean(row.is_default),
+    isDefault: false,
     retired: Boolean(row.retired),
     ...(row.retired_at ? { retiredAt: row.retired_at } : {}),
     hasImage,
     ...(hasImage && row.image_updated_at ? { imageUpdatedAt: row.image_updated_at } : {}),
     ...(row.notes ? { notes: row.notes } : {}),
+    sortOrder: typeof row.sort_order === 'number' ? row.sort_order : 0,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -2563,7 +2586,13 @@ function rowToShoe(row: ShoeRow): Shoe {
 
 export function listShoes(): Shoe[] {
   const rows = db
-    .prepare('SELECT * FROM shoes ORDER BY retired ASC, is_default DESC, created_at ASC')
+    .prepare(
+      `SELECT * FROM shoes
+       ORDER BY retired ASC,
+         CASE WHEN retired = 0 THEN sort_order END ASC,
+         CASE WHEN retired = 1 THEN COALESCE(retired_at, updated_at) END DESC,
+         created_at ASC`
+    )
     .all() as unknown as ShoeRow[];
   return rows.map(rowToShoe);
 }
@@ -2598,7 +2627,6 @@ export interface SaveShoeInput {
   brand?: string | null;
   initialDistanceMeters?: number;
   maxDistanceMeters?: number | null;
-  isDefault?: boolean;
   retired?: boolean;
   notes?: string | null;
 }
@@ -2645,36 +2673,41 @@ export function saveShoe(input: SaveShoeInput): Shoe {
     const retired =
       input.retired !== undefined ? Boolean(input.retired) : Boolean(existingRow?.retired);
     const retiredAt = retired ? (existingRow?.retired_at ?? nowIso) : null;
-    const isDefault = retired
-      ? false
-      : input.isDefault !== undefined
-        ? Boolean(input.isDefault)
-        : Boolean(existingRow?.is_default);
 
     const notes =
       input.notes !== undefined
         ? (input.notes?.trim().slice(0, 500) || null)
         : (existingRow?.notes ?? null);
 
-    if (isDefault) {
-      db.prepare('UPDATE shoes SET is_default = 0 WHERE id != ?').run(id);
-    }
+    // New shoes, and retired shoes put back into the rotation, go to the front of it.
+    const joinsRotation = !retired && (!existingRow || Boolean(existingRow.retired));
+    const frontSortOrder = joinsRotation
+      ? Number(
+          (
+            db
+              .prepare('SELECT COALESCE(MIN(sort_order), 0) - 1 AS v FROM shoes WHERE id != ? AND retired = 0')
+              .get(id) as { v: number }
+          ).v
+        )
+      : null;
 
     if (existingRow) {
       db.prepare(
         `UPDATE shoes
          SET name = ?, brand = ?, initial_distance_meters = ?, max_distance_meters = ?,
-             is_default = ?, retired = ?, retired_at = ?, notes = ?, updated_at = ?
+             is_default = ?, retired = ?, retired_at = ?, notes = ?,
+             sort_order = COALESCE(?, sort_order), updated_at = ?
          WHERE id = ?`
       ).run(
         cleanName,
         brand,
         initialDistanceMeters,
         maxDistanceMeters,
-        isDefault ? 1 : 0,
+        0, // is_default: "primary" shoes are gone; the rotation order replaces them
         retired ? 1 : 0,
         retiredAt,
         notes,
+        frontSortOrder,
         nowIso,
         id
       );
@@ -2683,18 +2716,20 @@ export function saveShoe(input: SaveShoeInput): Shoe {
         `INSERT INTO shoes (
            id, name, brand, initial_distance_meters, max_distance_meters,
            is_default, retired, retired_at, image_filename, image_mime, image_updated_at,
-           notes, created_at, updated_at
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, ?, ?, ?)`
+           notes, sort_order, created_at, updated_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, ?,
+           COALESCE(?, (SELECT COALESCE(MAX(sort_order), -1) + 1 FROM shoes)), ?, ?)`
       ).run(
         id,
         cleanName,
         brand,
         initialDistanceMeters,
         maxDistanceMeters,
-        isDefault ? 1 : 0,
+        0, // is_default: "primary" shoes are gone; the rotation order replaces them
         retired ? 1 : 0,
         retiredAt,
         notes,
+        frontSortOrder,
         nowIso,
         nowIso
       );
@@ -2733,6 +2768,34 @@ export function setShoeImageMeta(
     ).run(meta.filename, meta.mime, meta.updatedAt, nowIso, id);
   }
   return getShoeById(id);
+}
+
+/**
+ * Sets the rotation order: listed shoes take positions in the order given, and any shoe left out
+ * keeps its relative place after them. Unknown IDs are ignored.
+ */
+export function reorderShoes(shoeIds: ReadonlyArray<string>): void {
+  withTransaction(() => {
+    const existing = (
+      db
+        .prepare('SELECT id FROM shoes ORDER BY sort_order ASC, created_at ASC')
+        .all() as unknown as Array<{ id: string }>
+    ).map((r) => r.id);
+    const known = new Set(existing);
+    const ordered: string[] = [];
+    const seen = new Set<string>();
+    for (const raw of shoeIds) {
+      const id = typeof raw === 'string' ? raw.trim() : '';
+      if (!known.has(id) || seen.has(id)) continue;
+      seen.add(id);
+      ordered.push(id);
+    }
+    for (const id of existing) {
+      if (!seen.has(id)) ordered.push(id);
+    }
+    const update = db.prepare('UPDATE shoes SET sort_order = ? WHERE id = ?');
+    ordered.forEach((id, index) => update.run(index, id));
+  });
 }
 
 export function deleteShoe(id: string): boolean {

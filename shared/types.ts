@@ -133,12 +133,15 @@ export interface Shoe {
   initialDistanceMeters: number;
   /** Target lifespan mileage (in meters), e.g. 643738m (400 mi). */
   maxDistanceMeters?: number;
+  /** Retired: always false. Kept so older native clients still decode shoes. */
   isDefault: boolean;
   retired: boolean;
   retiredAt?: string;
   hasImage: boolean;
   imageUpdatedAt?: string;
   notes?: string;
+  /** Position in the athlete's rotation (ascending). Retired shoes leave the rotation. */
+  sortOrder: number;
   createdAt: string;
   updatedAt: string;
 }

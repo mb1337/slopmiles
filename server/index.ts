@@ -74,6 +74,7 @@ import {
   listRunCorrections,
   listRunNotes,
   listShoesWithStats,
+  reorderShoes,
   listSyncedRuns,
   listWeeklyReports,
   purgeExpiredAuthRecords,
@@ -1235,7 +1236,6 @@ app.post('/api/shoes', shoeJsonParser, (req, res) => {
             ? null
             : Number(body.maxDistanceMeters)
           : undefined,
-      isDefault: Boolean(body.isDefault),
       notes: typeof body.notes === 'string' ? body.notes : undefined,
     });
 
@@ -1255,6 +1255,17 @@ app.post('/api/shoes', shoeJsonParser, (req, res) => {
   } catch (err) {
     res.status(400).json({ error: err instanceof Error ? err.message : String(err) });
   }
+});
+
+// Registered before PUT /api/shoes/:id so "order" isn't taken for a shoe ID.
+app.put('/api/shoes/order', shoeJsonParser, (req, res) => {
+  const shoeIds = (req.body ?? {}).shoeIds;
+  if (!Array.isArray(shoeIds) || shoeIds.some((id) => typeof id !== 'string')) {
+    res.status(400).json({ error: 'shoeIds must be an array of shoe IDs.' });
+    return;
+  }
+  reorderShoes(shoeIds as string[]);
+  res.json({ shoes: listShoesWithStats() });
 });
 
 app.put('/api/shoes/:id', shoeJsonParser, (req, res) => {
@@ -1286,7 +1297,6 @@ app.put('/api/shoes/:id', shoeJsonParser, (req, res) => {
             ? null
             : Number(body.maxDistanceMeters)
           : undefined,
-      isDefault: typeof body.isDefault === 'boolean' ? body.isDefault : undefined,
       retired: typeof body.retired === 'boolean' ? body.retired : undefined,
       notes: body.notes !== undefined ? (body.notes === null ? null : String(body.notes)) : undefined,
     });

@@ -422,6 +422,12 @@ nonisolated extension APIClient {
         try await send(.put, "api/shoes/\(id)", body: draft, timeout: 60, as: ShoeMutationResponse.self).shoes
     }
 
+    /// Sets the rotation order: every shoe's ID, first to last.
+    func reorderShoes(_ shoeIDs: [String]) async throws -> [Shoe] {
+        struct Body: Encodable, Sendable { let shoeIds: [String] }
+        return try await send(.put, "api/shoes/order", body: Body(shoeIds: shoeIDs), as: ShoesResponse.self).shoes
+    }
+
     func deleteShoe(id: String) async throws -> RunShoeResponse {
         try await send(.delete, "api/shoes/\(id)")
     }

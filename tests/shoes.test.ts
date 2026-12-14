@@ -73,7 +73,6 @@ describe('shoe mileage tracking persistence & calculations', () => {
       brand: 'Nike',
       initialDistanceMeters: 100_000,
       maxDistanceMeters: 650_000,
-      isDefault: true,
       notes: 'Daily trainer',
     });
     const speed = db.saveShoe({
@@ -83,7 +82,8 @@ describe('shoe mileage tracking persistence & calculations', () => {
       maxDistanceMeters: 500_000,
     });
 
-    assert.equal(peg.isDefault, true);
+    // "Primary" shoes are gone: the flag is always false.
+    assert.equal(peg.isDefault, false);
     assert.equal(speed.isDefault, false);
 
     // Assign runs to shoes
@@ -115,25 +115,18 @@ describe('shoe mileage tracking persistence & calculations', () => {
 
     const stats = db.listShoesWithStats({ source: 'strava_api' });
     assert.equal(stats.length, 2);
-    // Primary shoe sorted first
-    assert.equal(stats[0].id, peg.id);
-    assert.equal(stats[0].loggedDistanceMeters, 8500);
-    assert.equal(stats[0].totalDistanceMeters, 108_500);
+    // Newest shoe first in the rotation
+    assert.equal(stats[0].id, speed.id);
+    assert.equal(stats[0].loggedDistanceMeters, 10_000);
+    assert.equal(stats[0].totalDistanceMeters, 10_000);
     assert.equal(stats[0].runsCount, 1);
-    assert.equal(stats[0].lastUsedDate, '2026-12-08');
+    assert.equal(stats[0].lastUsedDate, '2026-12-10');
 
-    assert.equal(stats[1].id, speed.id);
-    assert.equal(stats[1].loggedDistanceMeters, 10_000);
-    assert.equal(stats[1].totalDistanceMeters, 10_000);
+    assert.equal(stats[1].id, peg.id);
+    assert.equal(stats[1].loggedDistanceMeters, 8500);
+    assert.equal(stats[1].totalDistanceMeters, 108_500);
     assert.equal(stats[1].runsCount, 1);
-    assert.equal(stats[1].lastUsedDate, '2026-12-10');
-
-    // Switching primary shoe unsets previous default
-    db.saveShoe({ id: speed.id, name: speed.name, isDefault: true });
-    const afterDefaultSwitch = db.listShoesWithStats({ source: 'strava_api' });
-    assert.equal(afterDefaultSwitch[0].id, speed.id);
-    assert.equal(afterDefaultSwitch[0].isDefault, true);
-    assert.equal(afterDefaultSwitch[1].isDefault, false);
+    assert.equal(stats[1].lastUsedDate, '2026-12-08');
 
     // Retiring a shoe keeps mileage history and moves it after active shoes
     db.saveShoe({ id: speed.id, name: speed.name, retired: true });
@@ -141,7 +134,6 @@ describe('shoe mileage tracking persistence & calculations', () => {
     assert.equal(afterRetire[0].id, peg.id);
     assert.equal(afterRetire[1].id, speed.id);
     assert.equal(afterRetire[1].retired, true);
-    assert.equal(afterRetire[1].isDefault, false);
     assert.equal(afterRetire[1].totalDistanceMeters, 10_000);
 
     // Clearing a run's shoe drops its mileage from the shoe
@@ -173,6 +165,64 @@ describe('shoe mileage tracking persistence & calculations', () => {
     const renamed = db.saveShoe({ id: branded.id, name: 'Clifton 9' });
     assert.equal(renamed.name, 'Clifton 9');
     assert.equal(shoeDisplayName(renamed), 'Clifton 9');
+  });
+
+  it('keeps shoes in the rotation order the athlete sets', () => {
+    for (const shoe of db.listShoes()) db.deleteShoe(shoe.id);
+
+    const first = db.saveShoe({ name: 'Pegasus' });
+    const second = db.saveShoe({ name: 'Clifton' });
+    const third = db.saveShoe({ name: 'Vaporfly' });
+    const ids = () => db.listShoesWithStats().map((s) => s.id);
+
+    // New shoes go to the front; editing a shoe leaves it where it is.
+    assert.deepEqual(ids(), [third.id, second.id, first.id]);
+    db.saveShoe({ id: first.id, notes: 'Daily' });
+    assert.deepEqual(ids(), [third.id, second.id, first.id]);
+
+    db.reorderShoes([first.id, second.id, third.id]);
+    assert.deepEqual(ids(), [first.id, second.id, third.id]);
+
+    // Shoes left out keep their place after the listed ones; unknown and repeated IDs are ignored.
+    db.reorderShoes([third.id, 'missing', third.id]);
+    assert.deepEqual(ids(), [third.id, first.id, second.id]);
+
+    // A shoe put back into the rotation goes to the front.
+    db.saveShoe({ id: second.id, retired: true });
+    assert.deepEqual(ids(), [third.id, first.id, second.id]);
+    db.saveShoe({ id: second.id, retired: false });
+    assert.deepEqual(ids(), [second.id, third.id, first.id]);
+
+    const fourth = db.saveShoe({ name: 'Novablast' });
+    assert.deepEqual(ids(), [fourth.id, second.id, third.id, first.id]);
+    assert.deepEqual(
+      sortShoesForDisplay(db.listShoes()).map((s) => s.id),
+      [fourth.id, second.id, third.id, first.id]
+    );
+  });
+
+  it('lists retired shoes after the rotation, most recently retired first', async () => {
+    for (const shoe of db.listShoes()) db.deleteShoe(shoe.id);
+
+    const active = db.saveShoe({ name: 'Active' });
+    const retiredFirst = db.saveShoe({ name: 'Retired first' });
+    const retiredSecond = db.saveShoe({ name: 'Retired second' });
+    db.saveShoe({ id: retiredFirst.id, retired: true });
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    db.saveShoe({ id: retiredSecond.id, retired: true });
+    // Editing a retired shoe doesn't change when it was retired.
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    db.saveShoe({ id: retiredFirst.id, notes: 'Worn out' });
+
+    const listed = db.listShoesWithStats();
+    assert.deepEqual(
+      listed.map((s) => s.id),
+      [active.id, retiredSecond.id, retiredFirst.id]
+    );
+    assert.deepEqual(
+      sortShoesForDisplay([...listed].reverse()).map((s) => s.id),
+      listed.map((s) => s.id)
+    );
   });
 
   it('validates, stores, replaces, and deletes shoe images safely on disk', () => {
@@ -229,6 +279,7 @@ describe('shoe mileage tracking persistence & calculations', () => {
         isDefault: false,
         retired: true,
         hasImage: false,
+        sortOrder: 0,
         createdAt: '2026-01-01T00:00:00Z',
         updatedAt: '2026-01-01T00:00:00Z',
       },
@@ -239,6 +290,7 @@ describe('shoe mileage tracking persistence & calculations', () => {
         isDefault: true,
         retired: false,
         hasImage: false,
+        sortOrder: 1,
         createdAt: '2026-02-01T00:00:00Z',
         updatedAt: '2026-02-01T00:00:00Z',
       },

@@ -15,28 +15,9 @@ struct TrainingView: View {
     @State private var scrollPosition = ScrollPosition()
     /// The day a tapped notification asked for, kept until its week's view switches over.
     @State private var focusedDay: String?
-    @State private var shoeSheet: ShoeSheetTarget?
+    @State private var isAddingShoe = false
     @State private var error: ErrorMessage?
     @State private var copied = false
-
-    private enum ShoeSheetTarget: Identifiable {
-        case add
-        case edit(Shoe)
-
-        var id: String {
-            switch self {
-            case .add: "add"
-            case .edit(let shoe): "edit-\(shoe.id)"
-            }
-        }
-
-        var shoe: Shoe? {
-            switch self {
-            case .add: nil
-            case .edit(let shoe): shoe
-            }
-        }
-    }
 
     private var today: String { DateFormatting.today }
 
@@ -75,12 +56,6 @@ struct TrainingView: View {
 
                         weekSchedule(week, proxy: proxy)
 
-                        ShoesSection(
-                            onAddShoe: { shoeSheet = .add },
-                            onEditShoe: { shoe in shoeSheet = .edit(shoe) }
-                        )
-                        .id("shoe-rotation-section")
-
                         if let review = week.reviewReport {
                             CoachReviewSection(report: review)
                                 .id(Self.reviewAnchor)
@@ -115,8 +90,8 @@ struct TrainingView: View {
         }
         .slopScreenBackground()
         .refreshable { await refresh() }
-        .sheet(item: $shoeSheet) { target in
-            ShoeEditorSheet(shoe: target.shoe)
+        .sheet(isPresented: $isAddingShoe) {
+            ShoeEditorSheet(shoe: nil)
         }
         .errorAlert($error)
         .onAppear {
@@ -239,7 +214,7 @@ struct TrainingView: View {
                             .monoFont(11, weight: .semibold)
                             .foregroundStyle(SlopTheme.muted)
                     }
-                    RunShoeQuickPicker(run: quick.run, compactLabel: true, onAddShoe: { shoeSheet = .add })
+                    RunShoeQuickPicker(run: quick.run, compactLabel: true, onAddShoe: { isAddingShoe = true })
                 }
                 .padding(12)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -254,7 +229,7 @@ struct TrainingView: View {
                         day: day,
                         isOpen: expandedDay == day.date,
                         onToggle: { reveal.toggle(day.date, in: $expandedDay) },
-                        onAddShoe: { shoeSheet = .add }
+                        onAddShoe: { isAddingShoe = true }
                     )
                     .accordionRow(day.date, reveal: reveal, position: $scrollPosition)
                 }
@@ -325,7 +300,7 @@ struct TrainingView: View {
 
             FlowLayout(spacing: 8, lineSpacing: 8) {
                 Button {
-                    withAnimation { proxy.scrollTo("shoe-rotation-section", anchor: .top) }
+                    session.showShoeSettings = true
                 } label: {
                     Label {
                         Text(activeShoesCount > 0 ? "Shoes (\(activeShoesCount))" : "Shoes")

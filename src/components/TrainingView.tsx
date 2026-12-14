@@ -64,7 +64,6 @@ import { MascotImage } from './MascotImage';
 import { PeriodStatStrip } from './PeriodStatStrip';
 import { RunShoeQuickPicker } from './RunShoeQuickPicker';
 import { ShoeFormDialog, type ShoeFormSubmitPayload } from './ShoeFormDialog';
-import { ShoesSection } from './ShoesSection';
 import { RunningShoeSvg, ShoeThumbnail } from './ShoeThumbnail';
 import { WeekSelector } from './WeekSelector';
 
@@ -101,8 +100,8 @@ interface TrainingViewProps {
   onDeleteRunNote?: (noteId: string) => Promise<void>;
   onSelectRunShoe?: (runId: string, shoeId: string | null) => Promise<void>;
   onSaveShoe?: (payload: ShoeFormSubmitPayload, editingShoeId: string | null) => Promise<void>;
-  onToggleRetireShoe?: (shoe: ShoeWithStats) => Promise<void>;
-  onDeleteShoe?: (shoeId: string) => Promise<void>;
+  /** Opens the Shoe Rotation section in Settings. */
+  onOpenShoes?: () => void;
   onOpenSettings?: (tab: 'connections') => void;
 }
 
@@ -141,15 +140,13 @@ export function TrainingView({
   onDeleteRunNote,
   onSelectRunShoe,
   onSaveShoe,
-  onToggleRetireShoe,
-  onDeleteShoe,
+  onOpenShoes,
   onOpenSettings,
 }: TrainingViewProps) {
   const [selectedWeekId, setSelectedWeekId] = useState<string | null>(null);
   const [selectedDate, setSelectedDate] = useState<string | null>(null);
   const [expandedAccordionDate, setExpandedAccordionDate] = useState<string | null>(null);
   const [shoeDialogOpen, setShoeDialogOpen] = useState(false);
-  const [editingShoe, setEditingShoe] = useState<ShoeWithStats | null>(null);
   const [copiedMarkdown, setCopiedMarkdown] = useState<'idle' | 'copied' | 'failed'>('idle');
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastHandledFocusSignalRef = useRef(0);
@@ -172,15 +169,7 @@ export function TrainingView({
   const shoesById = useMemo(() => new Map(shoes.map((s) => [s.id, s])), [shoes]);
   const activeShoes = useMemo(() => shoes.filter((s) => !s.retired), [shoes]);
 
-  const openAddShoe = useCallback(() => {
-    setEditingShoe(null);
-    setShoeDialogOpen(true);
-  }, []);
-
-  const openEditShoe = useCallback((shoe: ShoeWithStats) => {
-    setEditingShoe(shoe);
-    setShoeDialogOpen(true);
-  }, []);
+  const openAddShoe = useCallback(() => setShoeDialogOpen(true), []);
 
   const combinedRuns = useMemo(() => {
     const liveRuns = liveSync && liveSync.source === settings.dataSource ? liveSync.runs : [];
@@ -814,23 +803,21 @@ export function TrainingView({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={() => {
-                document
-                  .getElementById('shoe-rotation-section')
-                  ?.scrollIntoView({ behavior: getScrollBehavior(), block: 'start' });
-              }}
-              className="slop-btn inline-flex items-center gap-1.5 rounded-xl border border-black/[0.09] px-3 py-1.5 text-xs font-bold text-stone-700 hover:bg-slop-panel hover:text-slop-ink dark:border-white/[0.1] dark:text-stone-300 pointer-coarse:min-h-11"
-            >
-              <RunningShoeSvg className="h-3.5 w-3.5 text-slop-accent" />
-              <span>Shoes</span>
-              {activeShoes.length > 0 && (
-                <span className="font-mono-num text-[11px] text-stone-500 dark:text-stone-400">
-                  ({activeShoes.length})
-                </span>
-              )}
-            </button>
+            {!isOffline && onOpenShoes && (
+              <button
+                type="button"
+                onClick={onOpenShoes}
+                className="slop-btn inline-flex items-center gap-1.5 rounded-xl border border-black/[0.09] px-3 py-1.5 text-xs font-bold text-stone-700 hover:bg-slop-panel hover:text-slop-ink dark:border-white/[0.1] dark:text-stone-300 pointer-coarse:min-h-11"
+              >
+                <RunningShoeSvg className="h-3.5 w-3.5 text-slop-accent" />
+                <span>Shoes</span>
+                {activeShoes.length > 0 && (
+                  <span className="font-mono-num text-[11px] text-stone-500 dark:text-stone-400">
+                    ({activeShoes.length})
+                  </span>
+                )}
+              </button>
+            )}
             {planReport && (
               <>
                 <button
@@ -1408,21 +1395,6 @@ export function TrainingView({
         </div>
       </section>
 
-      {/* ==================== SHOE ROTATION & MILEAGE TRACKING ==================== */}
-      <ShoesSection
-        shoes={shoes}
-        units={units}
-        isOffline={isOffline}
-        onAddShoe={openAddShoe}
-        onEditShoe={openEditShoe}
-        onToggleRetireShoe={async (shoe) => {
-          if (onToggleRetireShoe) await onToggleRetireShoe(shoe);
-        }}
-        onDeleteShoe={async (shoeId) => {
-          if (onDeleteShoe) await onDeleteShoe(shoeId);
-        }}
-      />
-
       {/* ==================== COACH'S REVIEW (ONLY FOR REVIEWED WEEKS) & TREND ==================== */}
       <CoachReviewSection
         selectedWeek={selectedWeek}
@@ -1444,12 +1416,9 @@ export function TrainingView({
       {onSaveShoe && (
         <ShoeFormDialog
           open={shoeDialogOpen}
-          shoe={editingShoe}
+          shoe={null}
           units={units}
-          onClose={() => {
-            setShoeDialogOpen(false);
-            setEditingShoe(null);
-          }}
+          onClose={() => setShoeDialogOpen(false)}
           onSubmit={onSaveShoe}
         />
       )}

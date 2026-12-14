@@ -7,12 +7,15 @@ nonisolated struct Shoe: Codable, Sendable, Hashable, Identifiable {
     var brand: String?
     var initialDistanceMeters: Double
     var maxDistanceMeters: Double?
+    /// "Primary" shoes are gone; servers send `false`. Kept so the shoe still decodes.
     var isDefault: Bool
     var retired: Bool
     var retiredAt: String?
     var hasImage: Bool
     var imageUpdatedAt: String?
     var notes: String?
+    /// Position in the athlete's rotation; missing from servers older than `PUT /api/shoes/order`.
+    var sortOrder: Int?
     var createdAt: String
     var updatedAt: String
     var loggedDistanceMeters: Double
@@ -42,14 +45,13 @@ nonisolated struct ShoeDraft: Encodable, Sendable {
     var clearBrand: Bool = false
     /// When `true`, explicitly encodes `"notes": null` to clear existing notes.
     var clearNotes: Bool = false
-    var isDefault: Bool?
     var retired: Bool?
     var notes: String?
     var imageDataUrl: String?
     var removeImage: Bool?
 
     private enum CodingKeys: String, CodingKey {
-        case name, brand, initialDistanceMeters, maxDistanceMeters, isDefault, retired, notes, imageDataUrl, removeImage
+        case name, brand, initialDistanceMeters, maxDistanceMeters, retired, notes, imageDataUrl, removeImage
     }
 
     func encode(to encoder: any Encoder) throws {
@@ -66,7 +68,6 @@ nonisolated struct ShoeDraft: Encodable, Sendable {
         } else {
             try container.encodeIfPresent(maxDistanceMeters, forKey: .maxDistanceMeters)
         }
-        try container.encodeIfPresent(isDefault, forKey: .isDefault)
         try container.encodeIfPresent(retired, forKey: .retired)
         if clearNotes {
             try container.encodeNil(forKey: .notes)
@@ -131,7 +132,14 @@ nonisolated enum ShoeStatsCalculator {
     static func sortForDisplay(_ shoes: [Shoe]) -> [Shoe] {
         shoes.sorted { lhs, rhs in
             if lhs.retired != rhs.retired { return !lhs.retired }
-            if lhs.isDefault != rhs.isDefault { return lhs.isDefault }
+            if lhs.retired {
+                // Retired shoes: most recently retired first.
+                let lhsDate = lhs.retiredAt ?? lhs.updatedAt, rhsDate = rhs.retiredAt ?? rhs.updatedAt
+                if lhsDate != rhsDate { return lhsDate > rhsDate }
+            } else {
+                let lhsOrder = lhs.sortOrder ?? 0, rhsOrder = rhs.sortOrder ?? 0
+                if lhsOrder != rhsOrder { return lhsOrder < rhsOrder }
+            }
             return lhs.createdAt < rhs.createdAt
         }
     }

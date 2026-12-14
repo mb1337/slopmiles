@@ -14,7 +14,7 @@ import type {
   ThemeColorId,
   WeeklyReportRecord,
 } from '../shared/types';
-import { computeShoesWithStats } from '../shared/runShoes';
+import { computeShoesWithStats, sortShoesForDisplay } from '../shared/runShoes';
 import { mergeRunsById } from '../shared/trainingWeeks';
 import {
   api,
@@ -1378,7 +1378,6 @@ export default function App() {
             brand: payload.brand,
             initialDistanceMeters: payload.initialDistanceMeters,
             maxDistanceMeters: payload.maxDistanceMeters,
-            isDefault: payload.isDefault,
             notes: payload.notes,
             ...(payload.imageDataUrl ? { imageDataUrl: payload.imageDataUrl } : {}),
             ...(payload.removeImage ? { removeImage: true } : {}),
@@ -1388,7 +1387,6 @@ export default function App() {
             brand: payload.brand ?? undefined,
             initialDistanceMeters: payload.initialDistanceMeters,
             maxDistanceMeters: payload.maxDistanceMeters,
-            isDefault: payload.isDefault,
             notes: payload.notes ?? undefined,
             ...(payload.imageDataUrl ? { imageDataUrl: payload.imageDataUrl } : {}),
           });
@@ -1420,6 +1418,35 @@ export default function App() {
       setErrorBanner(err instanceof Error ? err.message : String(err));
     }
   }, []);
+
+  const handleReorderShoes = useCallback(
+    async (orderedIds: string[]) => {
+      setErrorBanner(null);
+      const prevShoes = shoes;
+      // Optimistic so the moved shoe lands right away; the server's list replaces it.
+      const position = new Map(orderedIds.map((id, index) => [id, index]));
+      setShoes(
+        sortShoesForDisplay(
+          prevShoes.map((s) => ({ ...s, sortOrder: position.get(s.id) ?? orderedIds.length + s.sortOrder }))
+        )
+      );
+      try {
+        const res = await api.reorderShoes(orderedIds);
+        setShoes(res.shoes);
+      } catch (err) {
+        setShoes(prevShoes);
+        if (err instanceof AuthRequiredError) return;
+        setErrorBanner(err instanceof Error ? err.message : String(err));
+      }
+    },
+    [shoes]
+  );
+
+  const [focusShoesSignal, setFocusShoesSignal] = useState(0);
+  const openShoeSettings = useCallback(() => {
+    navigate({ tab: 'settings', settingsTab: 'general' });
+    setFocusShoesSignal((n) => n + 1);
+  }, [navigate]);
 
   const resolvedThemeMode = useResolvedThemeMode();
 
@@ -1910,8 +1937,7 @@ export default function App() {
                   onDeleteRunNote={handleDeleteRunNote}
                   onSelectRunShoe={handleSelectRunShoe}
                   onSaveShoe={handleSaveShoe}
-                  onToggleRetireShoe={handleToggleRetireShoe}
-                  onDeleteShoe={handleDeleteShoe}
+                  onOpenShoes={openShoeSettings}
                   onOpenSettings={(settingsTab) => navigate({ tab: 'settings', settingsTab })}
                 />
               )}
@@ -2083,6 +2109,13 @@ export default function App() {
                   onBackfillRuns={handleBackfillRuns}
                   onDeleteAllData={handleDeleteAllData}
                   onLogout={handleLogout}
+                  shoes={shoes}
+                  focusShoesSignal={focusShoesSignal}
+                  onShoesFocused={() => setFocusShoesSignal(0)}
+                  onSaveShoe={handleSaveShoe}
+                  onToggleRetireShoe={handleToggleRetireShoe}
+                  onDeleteShoe={handleDeleteShoe}
+                  onReorderShoes={handleReorderShoes}
                 />
               )}
             </Suspense>

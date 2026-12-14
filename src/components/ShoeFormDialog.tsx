@@ -29,7 +29,6 @@ export interface ShoeFormSubmitPayload {
   brand?: string | null;
   initialDistanceMeters: number;
   maxDistanceMeters: number | null;
-  isDefault: boolean;
   notes?: string | null;
   imageDataUrl?: string;
   removeImage?: boolean;
@@ -62,14 +61,12 @@ export function ShoeFormDialog({
   const maxDistId = useId();
   const notesId = useId();
   const photoInputId = useId();
-  const defaultCheckboxId = useId();
 
   const [name, setName] = useState('');
   const [brand, setBrand] = useState('');
   const [initialDist, setInitialDist] = useState('');
   const [maxDist, setMaxDist] = useState('');
   const [notes, setNotes] = useState('');
-  const [isDefault, setIsDefault] = useState(false);
 
   const [pendingImageDataUrl, setPendingImageDataUrl] = useState<string | null>(null);
   const [removeExistingImage, setRemoveExistingImage] = useState(false);
@@ -100,7 +97,6 @@ export function ShoeFormDialog({
           : '650'
     );
     setNotes(shoe?.notes ?? '');
-    setIsDefault(Boolean(shoe?.isDefault));
     setPendingImageDataUrl(null);
     setRemoveExistingImage(false);
     setProcessingImage(false);
@@ -171,7 +167,6 @@ export function ShoeFormDialog({
           brand: brand.trim() || null,
           initialDistanceMeters: parsedInitial,
           maxDistanceMeters: parsedMax,
-          isDefault,
           notes: notes.trim() || null,
           ...(pendingImageDataUrl ? { imageDataUrl: pendingImageDataUrl } : {}),
           ...(removeExistingImage && !pendingImageDataUrl ? { removeImage: true } : {}),
@@ -469,26 +464,6 @@ export function ShoeFormDialog({
               className="slop-input mt-1 w-full rounded-xl px-3 py-2 text-base sm:text-sm"
             />
           </div>
-
-          {/* Primary / Default Shoe */}
-          {!shoe?.retired && (
-            <div className="flex items-center gap-2.5 pt-0.5">
-              <input
-                id={defaultCheckboxId}
-                name="isDefault"
-                type="checkbox"
-                checked={isDefault}
-                onChange={(e) => setIsDefault(e.target.checked)}
-                className="h-4 w-4 rounded border-black/25 accent-slop-accent"
-              />
-              <label
-                htmlFor={defaultCheckboxId}
-                className="text-xs font-semibold text-stone-700 dark:text-stone-300"
-              >
-                Pin first in quick-select bar (primary trainer)
-              </label>
-            </div>
-          )}
 
           {/* Actions */}
           <div className="flex flex-wrap justify-end gap-2 border-t border-black/[0.07] pt-4 dark:border-white/[0.08]">

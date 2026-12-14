@@ -351,6 +351,34 @@ struct ShoeTrackingTests {
         #expect(computed[0].lastUsedDate == "2026-12-10")
     }
 
+    @Test func sortsShoesByRotationOrder() {
+        func shoe(_ id: String, order: Int?, retiredAt: String? = nil, created: String) -> Shoe {
+            Shoe(
+                id: id, name: id, brand: nil, initialDistanceMeters: 0, maxDistanceMeters: nil,
+                isDefault: false, retired: retiredAt != nil, retiredAt: retiredAt, hasImage: false, imageUpdatedAt: nil,
+                notes: nil, sortOrder: order, createdAt: created, updatedAt: created,
+                loggedDistanceMeters: 0, totalDistanceMeters: 0, runsCount: 0, lastUsedDate: nil
+            )
+        }
+        let sorted = ShoeStatsCalculator.sortForDisplay([
+            shoe("retired-old", order: 0, retiredAt: "2026-03-01T00:00:00Z", created: "2026-01-01"),
+            shoe("second", order: 2, created: "2026-02-01"),
+            shoe("retired-new", order: 9, retiredAt: "2026-09-01T00:00:00Z", created: "2026-01-05"),
+            shoe("first", order: 1, created: "2026-03-01"),
+            shoe("tie-old", order: 3, created: "2026-01-02"),
+            shoe("tie-new", order: 3, created: "2026-04-01"),
+        ])
+        // The rotation in the athlete's order, then retired shoes, most recently retired first.
+        #expect(sorted.map(\.id) == ["first", "second", "tie-old", "tie-new", "retired-new", "retired-old"])
+
+        // Servers without rotation order send no sortOrder: fall back to oldest first.
+        let legacy = ShoeStatsCalculator.sortForDisplay([
+            shoe("b", order: nil, created: "2026-02-01"),
+            shoe("a", order: nil, created: "2026-01-01"),
+        ])
+        #expect(legacy.map(\.id) == ["a", "b"])
+    }
+
     @Test func resizesLargeShoePhotoToCompactJPEG() throws {
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1

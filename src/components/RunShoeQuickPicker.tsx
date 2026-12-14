@@ -1,3 +1,4 @@
+import { useLayoutEffect, useRef } from 'react';
 import { Check, Plus } from 'lucide-react';
 import type { ShoeWithStats, StravaRun, UnitPreference } from '../../shared/types';
 import { shoeDisplayName } from '../../shared/runShoes';
@@ -31,6 +32,21 @@ export function RunShoeQuickPicker({
 }: RunShoeQuickPickerProps) {
   const assignedShoe = run.shoeId ? shoes.find((s) => s.id === run.shoeId) ?? null : null;
   const selectableShoes = shoes.filter((s) => !s.retired || s.id === run.shoeId);
+  const scrollerRef = useRef<HTMLDivElement | null>(null);
+
+  // With more shoes than fit, the row scrolls sideways: keep the run's shoe in view when it opens.
+  useLayoutEffect(() => {
+    const scroller = scrollerRef.current;
+    if (!scroller || !run.shoeId || scroller.scrollWidth <= scroller.clientWidth) return;
+    const chip = scroller.querySelector<HTMLElement>('[aria-pressed="true"]');
+    if (!chip) return;
+    const left = chip.offsetLeft; // the scroller is positioned, so this is within its content
+    const right = left + chip.offsetWidth;
+    if (left < scroller.scrollLeft || right > scroller.scrollLeft + scroller.clientWidth) {
+      scroller.scrollLeft = Math.max(0, left - (scroller.clientWidth - chip.offsetWidth) / 2);
+    }
+    // Only when the picker opens for a run, not on every tap.
+  }, [run.id]);
 
   if (isOffline) {
     if (!assignedShoe) return null;
@@ -90,9 +106,10 @@ export function RunShoeQuickPicker({
       )}
 
       <div
+        ref={scrollerRef}
         role="group"
         aria-label={`Select shoe worn for ${run.name}`}
-        className="flex flex-wrap items-center gap-2.5"
+        className="relative -m-2 flex snap-x snap-proximity scroll-px-2 items-center gap-2.5 overflow-x-auto overscroll-x-contain p-2 [scrollbar-width:thin]"
       >
         {selectableShoes.map((shoe) => {
           const isSelected = run.shoeId === shoe.id;
@@ -108,7 +125,7 @@ export function RunShoeQuickPicker({
                 if (!onSelectShoe) return;
                 void onSelectShoe(run.id, isSelected ? null : shoe.id);
               }}
-              className={`slop-btn relative shrink-0 rounded-xl transition ${
+              className={`slop-btn relative shrink-0 snap-start rounded-xl transition ${
                 isSelected
                   ? 'ring-2 ring-slop-accent ring-offset-2 ring-offset-slop-surface'
                   : 'opacity-80 hover:opacity-100'

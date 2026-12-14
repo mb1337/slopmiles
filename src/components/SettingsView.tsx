@@ -35,6 +35,7 @@ import type {
   DefaultWorkoutTimes,
   ScheduleConfig,
   SchedulerStatus,
+  ShoeWithStats,
   ThemeColorId,
   ThemeMode,
   WeeklyReportRecord,
@@ -69,6 +70,7 @@ import { MobilePairingDialog } from './MobilePairingDialog';
 import { NotificationsView } from './NotificationsView';
 import { AppleHealthSummary } from './AppleHealthSummary';
 import { ScheduleView } from './ScheduleView';
+import { ShoeRotationSettings, type ShoeRotationSettingsProps } from './ShoeRotationSettings';
 
 export type SettingsTab = 'general' | 'auto_review' | 'notifications' | 'connections';
 
@@ -88,6 +90,13 @@ interface SettingsViewProps {
   onBackfillRuns: (days?: number) => Promise<void>;
   onDeleteAllData: () => Promise<void>;
   onLogout: () => Promise<void>;
+  shoes: ShoeWithStats[];
+  focusShoesSignal?: number;
+  onShoesFocused?: () => void;
+  onSaveShoe: ShoeRotationSettingsProps['onSaveShoe'];
+  onToggleRetireShoe: ShoeRotationSettingsProps['onToggleRetireShoe'];
+  onDeleteShoe: ShoeRotationSettingsProps['onDeleteShoe'];
+  onReorderShoes: ShoeRotationSettingsProps['onReorderShoes'];
 }
 
 type ProfileSaveStatus = 'idle' | 'error';
@@ -108,6 +117,13 @@ export function SettingsView({
   onBackfillRuns,
   onDeleteAllData,
   onLogout,
+  shoes,
+  focusShoesSignal,
+  onShoesFocused,
+  onSaveShoe,
+  onToggleRetireShoe,
+  onDeleteShoe,
+  onReorderShoes,
 }: SettingsViewProps) {
 
   const nameId = useId();
@@ -1047,6 +1063,17 @@ export function SettingsView({
               />
             </div>
           </section>
+
+          <ShoeRotationSettings
+            shoes={shoes}
+            units={athlete.units}
+            focusSignal={focusShoesSignal}
+            onFocused={onShoesFocused}
+            onSaveShoe={onSaveShoe}
+            onToggleRetireShoe={onToggleRetireShoe}
+            onDeleteShoe={onDeleteShoe}
+            onReorderShoes={onReorderShoes}
+          />
 
           {/* Theme & Appearance */}
           <section className="border-t border-black/[0.08] pt-7 dark:border-white/[0.08]">

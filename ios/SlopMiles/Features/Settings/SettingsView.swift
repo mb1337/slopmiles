@@ -22,26 +22,40 @@ struct SettingsView: View {
     @Environment(\.slop) private var theme
     @State private var page: Page = .profile
 
+    static let shoeRotationAnchor = "shoe-rotation-section"
+
     var body: some View {
         VStack(spacing: 0) {
             tabStrip
-            ScrollView {
-                VStack(alignment: .leading, spacing: 28) {
-                    switch page {
-                    case .profile: ProfilePage()
-                    case .coach: CoachPage()
-                    case .notifications:
-                        NotificationsPage(onOpenProfile: { page = .profile }, onOpenCoach: { page = .coach })
-                    case .connection: ConnectionPage()
+            ScrollViewReader { proxy in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 28) {
+                        switch page {
+                        case .profile: ProfilePage()
+                        case .coach: CoachPage()
+                        case .notifications:
+                            NotificationsPage(onOpenProfile: { page = .profile }, onOpenCoach: { page = .coach })
+                        case .connection: ConnectionPage()
+                        }
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.top, 24)
+                    .padding(.bottom, 32)
+                }
+                .refreshable {
+                    await session.loadSettings()
+                    if page == .notifications { try? await session.push.load() }
+                }
+                .onChange(of: session.showShoeSettings, initial: true) { _, show in
+                    guard show else { return }
+                    session.showShoeSettings = false
+                    page = .profile
+                    Task {
+                        // Let the tab switch and the Profile page lay out first.
+                        try? await Task.sleep(for: .milliseconds(350))
+                        withAnimation { proxy.scrollTo(Self.shoeRotationAnchor, anchor: .top) }
                     }
                 }
-                .padding(.horizontal, 16)
-                .padding(.top, 24)
-                .padding(.bottom, 32)
-            }
-            .refreshable {
-                await session.loadSettings()
-                if page == .notifications { try? await session.push.load() }
             }
         }
         .slopScreenBackground()
@@ -138,6 +152,26 @@ struct ReadOnlyField: View {
 private struct ProfilePage: View {
     @Environment(AppSession.self) private var session
     @State private var error: ErrorMessage?
+    @State private var shoeSheet: ShoeSheetTarget?
+
+    private enum ShoeSheetTarget: Identifiable {
+        case add
+        case edit(Shoe)
+
+        var id: String {
+            switch self {
+            case .add: "add"
+            case .edit(let shoe): "edit-\(shoe.id)"
+            }
+        }
+
+        var shoe: Shoe? {
+            switch self {
+            case .add: nil
+            case .edit(let shoe): shoe
+            }
+        }
+    }
 
     var body: some View {
         if let settings = session.settings {
@@ -145,7 +179,15 @@ private struct ProfilePage: View {
                 TrainingProfileSection(athlete: settings.athlete)
                 VdotSection(vdot: settings.currentVdot)
                 DefaultWorkoutTimesSection(times: settings.defaultWorkoutTimes ?? [:])
+                ShoesSection(
+                    onAddShoe: { shoeSheet = .add },
+                    onEditShoe: { shoe in shoeSheet = .edit(shoe) }
+                )
+                .id(SettingsView.shoeRotationAnchor)
                 themeSection(settings)
+            }
+            .sheet(item: $shoeSheet) { target in
+                ShoeEditorSheet(shoe: target.shoe)
             }
             .errorAlert($error)
         } else {

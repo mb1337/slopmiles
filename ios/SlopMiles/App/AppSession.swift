@@ -49,6 +49,8 @@ final class AppSession {
     var roadmapFocusAssessmentID: String?
     /// Opens Settings → Notifications, from a tapped test notification.
     var showNotificationSettings = false
+    /// Opens Settings → Profile at Shoe Rotation, from the Training tab's Shoes button.
+    var showShoeSettings = false
 
     @ObservationIgnored private var generationWatcher: Task<Void, Never>?
 
@@ -625,6 +627,23 @@ final class AppSession {
     func toggleRetireShoe(_ shoe: Shoe) async throws {
         let draft = ShoeDraft(name: shoe.name, retired: !shoe.retired)
         shoes = try await call { try await $0.updateShoe(id: shoe.id, draft) }
+    }
+
+    /// Saves a new rotation order (every shoe's ID, first to last), showing it right away.
+    func reorderShoes(_ orderedIDs: [String]) async throws {
+        let previousShoes = shoes
+        let position = Dictionary(uniqueKeysWithValues: orderedIDs.enumerated().map { ($1, $0) })
+        shoes = ShoeStatsCalculator.sortForDisplay(shoes.map { shoe in
+            var copy = shoe
+            copy.sortOrder = position[shoe.id] ?? orderedIDs.count + (shoe.sortOrder ?? 0)
+            return copy
+        })
+        do {
+            shoes = try await call { try await $0.reorderShoes(orderedIDs) }
+        } catch {
+            shoes = previousShoes
+            throw error
+        }
     }
 
     func deleteShoe(_ shoe: Shoe) async throws {

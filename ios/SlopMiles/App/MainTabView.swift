@@ -42,6 +42,9 @@ struct MainTabView: View {
             await session.refreshAll()
             await session.push.resumeIfEnabled()
         }
+        .onChange(of: session.showShoeSettings) { _, show in
+            if show { selection = .settings }
+        }
         .onChange(of: registrar.pendingRoute, initial: true) { _, route in
             guard let route else { return }
             registrar.pendingRoute = nil

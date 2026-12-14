@@ -111,7 +111,7 @@ Endpoints a companion app is most likely to use:
 | Runs | `GET /api/runs`, `GET /api/runs/live` (fetches from Strava; with Apple Health, re-reads what the phone uploaded) |
 | Apple Health | `GET /api/apple-health/status`, `POST /api/apple-health/sync`, `POST /api/apple-health/disable`, `DELETE /api/apple-health/data` (see [Apple Health](#5-apple-health)) |
 | Run notes | `GET /api/run-notes`, `POST /api/runs/:runId/notes` |
-| Shoes & mileage | `GET/POST /api/shoes`, `PUT/DELETE /api/shoes/:id`, `GET/PUT/DELETE /api/shoes/:id/image`, `PUT/DELETE /api/runs/:runId/shoe` |
+| Shoes & mileage | `GET/POST /api/shoes`, `PUT/DELETE /api/shoes/:id`, `GET/PUT/DELETE /api/shoes/:id/image`, `PUT/DELETE /api/runs/:runId/shoe`. Shoes come back with the active rotation first, in the athlete's order (`sortOrder`), then retired shoes, most recently retired first; show retired shoes in their own list. New shoes, and retired shoes put back into service, join the front of the rotation. `PUT /api/shoes/order` (`{ "shoeIds": [...] }`) sets the rotation: listed shoes take positions in the order given, the rest keep their place after them. The response is `{ shoes }`. "Primary" shoes are gone: `isDefault` is always `false` and is ignored on writes. |
 | Races | `GET/POST /api/races`, `PUT/DELETE /api/races/:id` |
 | Coach chat | `GET /api/coach/chat`, `POST /api/coach/chat`, `POST /api/coach/chat/messages/:id/apply` |
 | Review follow-up questions | `POST /api/reports/:id/follow-up-answers` |

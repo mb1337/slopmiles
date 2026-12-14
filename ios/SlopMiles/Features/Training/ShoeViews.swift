@@ -206,6 +206,8 @@ struct RunShoeQuickPicker: View {
     @Environment(\.units) private var units
     @Environment(\.slop) private var theme
     @State private var error: ErrorMessage?
+    /// Opens on the run's shoe, so it's in view when the row scrolls.
+    @State private var scrolledShoeID: String?
 
     private var selectableShoes: [Shoe] {
         session.shoes.filter { !$0.retired || $0.id == run.shoeId }
@@ -254,27 +256,36 @@ struct RunShoeQuickPicker: View {
                     .buttonStyle(.plain)
                 }
             } else {
-                FlowLayout(spacing: 8, lineSpacing: 8) {
-                    ForEach(selectableShoes) { shoe in
-                        shoeChip(shoe)
-                    }
-                    if let onAddShoe {
-                        Button(action: onAddShoe) {
-                            Image(systemName: "plus")
-                                .font(.system(size: 16, weight: .bold))
-                                .foregroundStyle(SlopTheme.muted)
-                                .frame(width: 64, height: ShoeThumbnailView.Size.md.dimensions.height)
-                                .background(theme.ground, in: .rect(cornerRadius: 14))
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 14)
-                                        .strokeBorder(SlopTheme.borderStrong, style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
-                                )
-                                .padding(4)
+                // One row that scrolls sideways, however many shoes there are.
+                ScrollView(.horizontal) {
+                    LazyHStack(spacing: 8) {
+                        ForEach(selectableShoes) { shoe in
+                            shoeChip(shoe)
+                                .id(shoe.id)
                         }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Add shoe")
+                        if let onAddShoe {
+                            Button(action: onAddShoe) {
+                                Image(systemName: "plus")
+                                    .font(.system(size: 16, weight: .bold))
+                                    .foregroundStyle(SlopTheme.muted)
+                                    .frame(width: 64, height: ShoeThumbnailView.Size.md.dimensions.height)
+                                    .background(theme.ground, in: .rect(cornerRadius: 14))
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 14)
+                                            .strokeBorder(SlopTheme.borderStrong, style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
+                                    )
+                                    .padding(4)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Add shoe")
+                        }
                     }
+                    .scrollTargetLayout()
                 }
+                .scrollIndicators(.hidden)
+                .scrollPosition(id: $scrolledShoeID, anchor: .center)
+                .onAppear { scrolledShoeID = run.shoeId }
+                .onChange(of: run.id) { _, _ in scrolledShoeID = run.shoeId }
             }
         }
         .sensoryFeedback(.selection, trigger: run.shoeId)
@@ -320,7 +331,7 @@ struct RunShoeQuickPicker: View {
     }
 }
 
-// MARK: - Shoe Rotation section (Training tab)
+// MARK: - Shoe Rotation section (Settings → Profile)
 
 struct ShoesSection: View {
     let onAddShoe: () -> Void
@@ -331,6 +342,7 @@ struct ShoesSection: View {
     @Environment(\.slop) private var theme
 
     @State private var showRetired = false
+    @State private var isReordering = false
     @State private var pendingDelete: Shoe?
     @State private var cameraShoe: Shoe?
     @State private var photoPickerShoe: Shoe?
@@ -339,8 +351,10 @@ struct ShoesSection: View {
     @State private var error: ErrorMessage?
 
     private var activeShoes: [Shoe] { session.shoes.filter { !$0.retired } }
-    private var retiredShoes: [Shoe] { session.shoes.filter(\.retired) }
-    private var visibleShoes: [Shoe] { showRetired ? session.shoes : activeShoes }
+    /// Retired shoes leave the rotation: their own list, most recently retired first.
+    private var retiredShoes: [Shoe] {
+        session.shoes.filter(\.retired).sorted { ($0.retiredAt ?? $0.updatedAt) > ($1.retiredAt ?? $1.updatedAt) }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -349,17 +363,11 @@ struct ShoesSection: View {
                     Text("Shoe Rotation")
                         .displayFont(18)
                         .foregroundStyle(SlopTheme.ink)
-                    Text("\(activeShoes.count) active\(retiredShoes.isEmpty ? "" : " · \(retiredShoes.count) retired")")
+                    Text("\(activeShoes.count) active")
                         .monoFont(11, weight: .semibold)
                         .foregroundStyle(SlopTheme.muted)
                 }
                 Spacer(minLength: 8)
-                if !retiredShoes.isEmpty {
-                    Button(showRetired ? "Hide retired" : "Retired (\(retiredShoes.count))") {
-                        showRetired.toggle()
-                    }
-                    .buttonStyle(OutlineButtonStyle(compact: true))
-                }
                 Button(action: onAddShoe) {
                     Label("Add Shoe", systemImage: "plus")
                         .labelStyle(TightLabelStyle())
@@ -372,14 +380,29 @@ struct ShoesSection: View {
                 .buttonStyle(.plain)
             }
 
-            if visibleShoes.isEmpty {
+            if activeShoes.count > 1 {
+                Button {
+                    isReordering = true
+                } label: {
+                    Label("Reorder", systemImage: "arrow.up.arrow.down")
+                        .labelStyle(TightLabelStyle(iconColor: theme.accent))
+                }
+                .buttonStyle(OutlineButtonStyle(compact: true))
+            }
+
+            if activeShoes.isEmpty {
                 emptyState
             } else {
                 VStack(spacing: 12) {
-                    ForEach(visibleShoes) { shoe in
+                    ForEach(activeShoes) { shoe in
                         shoeCard(shoe)
                     }
                 }
+            }
+
+            if !retiredShoes.isEmpty {
+                retiredList
+                    .padding(.top, 10)
             }
         }
         .padding(.top, 28)
@@ -404,6 +427,9 @@ struct ShoesSection: View {
             }
             .ignoresSafeArea()
         }
+        .sheet(isPresented: $isReordering) {
+            ShoeReorderSheet()
+        }
         .confirmationDialog(
             "Delete \(pendingDelete?.displayName ?? "shoe")?",
             isPresented: Binding(get: { pendingDelete != nil }, set: { if !$0 { pendingDelete = nil } }),
@@ -421,6 +447,39 @@ struct ShoesSection: View {
             Text("Permanently delete \(shoe.displayName) and its photo? Runs tagged with it will remain without a shoe. Use Retire to keep mileage history.")
         }
         .errorAlert($error)
+    }
+
+    private var retiredList: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Button {
+                withAnimation(.snappy) { showRetired.toggle() }
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 12, weight: .bold))
+                        .rotationEffect(.degrees(showRetired ? 90 : 0))
+                    Text("Retired")
+                        .bodyFont(15, weight: .bold)
+                        .foregroundStyle(SlopTheme.ink)
+                    Text("\(retiredShoes.count)")
+                        .monoFont(12, weight: .semibold)
+                        .foregroundStyle(SlopTheme.muted)
+                }
+                .foregroundStyle(SlopTheme.secondary)
+                .frame(minHeight: 36)
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .accessibilityValue(showRetired ? "Expanded" : "Collapsed")
+
+            if showRetired {
+                VStack(spacing: 12) {
+                    ForEach(retiredShoes) { shoe in
+                        shoeCard(shoe)
+                    }
+                }
+            }
+        }
     }
 
     private var emptyState: some View {
@@ -523,11 +582,13 @@ struct ShoesSection: View {
                                 .tracking(0.5)
                                 .foregroundStyle(SlopTheme.muted)
                         }
-                        if shoe.isDefault && !shoe.retired {
-                            Pill(text: String(localized: "Primary"), hue: .orange, systemImage: "star.fill", strong: true)
-                        }
                         if shoe.retired {
-                            Pill(text: String(localized: "Retired"), hue: .stone)
+                            Pill(
+                                text: shoe.retiredAt.flatMap(DateFormatting.parseTimestamp).map {
+                                    String(localized: "Retired \($0.formatted(.dateTime.month(.abbreviated).day()))")
+                                } ?? String(localized: "Retired"),
+                                hue: .stone
+                            )
                         }
                     }
 
@@ -693,6 +754,90 @@ struct ShoesSection: View {
     }
 }
 
+// MARK: - Reorder Shoes Sheet
+
+/// Drag active shoes into the order the run shoe picker shows them in.
+struct ShoeReorderSheet: View {
+    @Environment(AppSession.self) private var session
+    @Environment(\.units) private var units
+    @Environment(\.slop) private var theme
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var order: [Shoe] = []
+    @State private var isSaving = false
+    @State private var error: ErrorMessage?
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    ForEach(order) { shoe in
+                        HStack(spacing: 12) {
+                            ShoeThumbnailView(shoe: shoe, size: .sm)
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(shoe.displayName)
+                                    .bodyFont(15, weight: .semibold)
+                                    .foregroundStyle(SlopTheme.ink)
+                                    .lineLimit(1)
+                                Text(units.distance(meters: shoe.totalDistanceMeters))
+                                    .monoFont(11, weight: .medium)
+                                    .foregroundStyle(SlopTheme.muted)
+                            }
+                        }
+                        .listRowBackground(theme.ground)
+                    }
+                    .onMove { order.move(fromOffsets: $0, toOffset: $1) }
+                } footer: {
+                    Text("Shoes appear in this order when you tag a run.")
+                }
+            }
+            .environment(\.editMode, .constant(.active))
+            .scrollContentBackground(.hidden)
+            .slopScreenBackground()
+            .navigationTitle("Reorder Shoes")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }
+                        .disabled(isSaving)
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button {
+                        Task { await save() }
+                    } label: {
+                        if isSaving {
+                            ProgressView()
+                        } else {
+                            Text("Done").bold()
+                        }
+                    }
+                    .disabled(isSaving)
+                }
+            }
+        }
+        .onAppear { order = session.shoes.filter { !$0.retired } }
+        .sensoryFeedback(.selection, trigger: order.map(\.id))
+        .errorAlert($error)
+    }
+
+    private func save() async {
+        let active = session.shoes.filter { !$0.retired }.map(\.id)
+        let ids = order.map(\.id)
+        guard ids != active else {
+            dismiss()
+            return
+        }
+        isSaving = true
+        defer { isSaving = false }
+        var saved = false
+        await $error.capture("Couldn't reorder shoes") {
+            try await session.reorderShoes(ids)
+            saved = true
+        }
+        if saved { dismiss() }
+    }
+}
+
 // MARK: - Add / Edit Shoe Sheet (with Take Photo & Choose Photo)
 
 struct ShoeEditorSheet: View {
@@ -708,7 +853,6 @@ struct ShoeEditorSheet: View {
     @State private var initialDistance = ""
     @State private var maxDistance = ""
     @State private var notes = ""
-    @State private var isDefault = false
 
     @State private var pendingImageDataURL: String?
     @State private var pendingPreview: UIImage?
@@ -796,15 +940,6 @@ struct ShoeEditorSheet: View {
                             .slopField(focused: focusedField == .notes)
                     }
 
-                    if shoe?.retired != true {
-                        Toggle(isOn: $isDefault) {
-                            Text("Pin first in quick-select bar")
-                                .bodyFont(14, weight: .semibold)
-                                .foregroundStyle(SlopTheme.ink)
-                        }
-                        .tint(theme.accentSolid)
-                        .padding(.top, 2)
-                    }
                 }
                 .padding(16)
             }
@@ -923,7 +1058,6 @@ struct ShoeEditorSheet: View {
             initialDistance = shoe.initialDistanceMeters > 0 ? formatUnitNumber(shoe.initialDistanceMeters) : ""
             maxDistance = shoe.maxDistanceMeters.map { formatUnitNumber($0) } ?? ""
             notes = shoe.notes ?? ""
-            isDefault = shoe.isDefault
         } else {
             maxDistance = units.units == .mi ? "400" : "650"
         }
@@ -1007,7 +1141,6 @@ struct ShoeEditorSheet: View {
             clearMaxDistance: shoe != nil && parsedMax == nil,
             clearBrand: shoe != nil && brand.nonEmpty == nil,
             clearNotes: shoe != nil && notes.nonEmpty == nil,
-            isDefault: isDefault,
             notes: notes.nonEmpty,
             imageDataUrl: pendingImageDataURL,
             removeImage: removeExistingImage && pendingImageDataURL == nil ? true : nil
