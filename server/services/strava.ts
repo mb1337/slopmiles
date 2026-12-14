@@ -140,14 +140,30 @@ interface RawStravaActivity {
   workout_type?: number;
   description?: string;
   perceived_exertion?: number;
-  splits_metric?: Array<{
-    split: number;
-    distance: number;
-    elapsed_time: number;
-    average_speed: number;
-    elevation_difference?: number;
-    average_heartrate?: number;
-  }>;
+  splits_metric?: RawStravaSplit[];
+  splits_standard?: RawStravaSplit[];
+}
+
+interface RawStravaSplit {
+  split: number;
+  distance: number;
+  elapsed_time: number;
+  average_speed: number;
+  elevation_difference?: number;
+  average_heartrate?: number;
+}
+
+function normalizeStravaSplits(raw: RawStravaSplit[] | undefined): RunSplit[] | undefined {
+  return raw?.length
+    ? raw.map((s) => ({
+        splitNumber: s.split,
+        distanceMeters: s.distance,
+        elapsedSeconds: s.elapsed_time,
+        averageSpeedMps: s.average_speed,
+        elevationDiffMeters: s.elevation_difference,
+        averageHeartrate: s.average_heartrate,
+      }))
+    : undefined;
 }
 
 function mapWorkoutType(code?: number): string | undefined {
@@ -164,14 +180,8 @@ function mapWorkoutType(code?: number): string | undefined {
 }
 
 export function normalizeStravaActivity(raw: RawStravaActivity): StravaRun {
-  const splits: RunSplit[] | undefined = raw.splits_metric?.map((s) => ({
-    splitNumber: s.split,
-    distanceMeters: s.distance,
-    elapsedSeconds: s.elapsed_time,
-    averageSpeedMps: s.average_speed,
-    elevationDiffMeters: s.elevation_difference,
-    averageHeartrate: s.average_heartrate,
-  }));
+  const splits = normalizeStravaSplits(raw.splits_metric);
+  const mileSplits = normalizeStravaSplits(raw.splits_standard);
 
   return {
     id: String(raw.id),
@@ -195,6 +205,7 @@ export function normalizeStravaActivity(raw: RawStravaActivity): StravaRun {
     perceivedExertion:
       raw.perceived_exertion !== undefined ? Number(raw.perceived_exertion) : undefined,
     splits,
+    ...(mileSplits ? { mileSplits } : {}),
     source: 'strava_api',
   };
 }

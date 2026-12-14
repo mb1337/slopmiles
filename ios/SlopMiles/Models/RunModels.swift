@@ -49,7 +49,10 @@ nonisolated struct StravaRun: Codable, Sendable, Hashable, Identifiable {
     var description: String?
     var perceivedExertion: Double?
     var sufferScore: Double?
+    /// Per-kilometer splits.
     var splits: [RunSplit]?
+    /// Per-mile splits, when the server has them.
+    var mileSplits: [RunSplit]?
     var source: String
     var correction: RunCorrectionInfo?
     var notes: [RunNote]?

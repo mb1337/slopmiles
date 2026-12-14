@@ -42,6 +42,7 @@ import {
   WORKOUT_STYLES,
 } from '../lib/format';
 import { MarkdownContent } from './MarkdownContent';
+import { RunBreakdown } from './RunBreakdown';
 import { RunShoeQuickPicker } from './RunShoeQuickPicker';
 
 export interface DayDetailContentProps {
@@ -389,31 +390,7 @@ function LoggedRunDetailCard({
         </div>
       )}
 
-      {run.splits && run.splits.length > 0 && (
-        <div className="mt-3.5 space-y-1.5">
-          <div className="text-[0.6875rem] font-bold uppercase tracking-wider text-stone-500 dark:text-stone-400">
-            {run.correction &&
-            (run.correction.overrides.distanceMeters !== undefined ||
-              run.correction.overrides.movingTimeSeconds !== undefined)
-              ? 'Original Watch Splits'
-              : 'Splits'}
-          </div>
-          <div className="flex flex-wrap gap-x-3 gap-y-1">
-            {run.splits.map((s) => (
-              <span
-                key={s.splitNumber}
-                className="font-mono-num text-[0.75rem] font-semibold text-slop-ink"
-              >
-                <span className="text-stone-400 dark:text-stone-500">#{s.splitNumber}</span>{' '}
-                {formatPace(s.averageSpeedMps, units)}
-                {typeof s.averageHeartrate === 'number' && s.averageHeartrate > 0 && (
-                  <span className="ml-1 text-rose-600 dark:text-rose-400">{Math.round(s.averageHeartrate)}♥</span>
-                )}
-              </span>
-            ))}
-          </div>
-        </div>
-      )}
+      <RunBreakdown run={run} units={units} />
     </div>
   );
 }

@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// The extra Apple Health metrics under a logged run: time in heart-rate zones, running form,
-/// effort, conditions, and the watch's laps or segments.
+/// effort and conditions. The watch's laps or segments are in `RunBreakdownView`.
 struct HealthRunDetails: View {
     let health: HealthRunSummary
 
@@ -20,9 +20,6 @@ struct HealthRunDetails: View {
                 }
                 .monoFont(11, weight: .semibold)
                 .foregroundStyle(SlopTheme.muted)
-            }
-            if let laps = health.laps, laps.count > 1 {
-                lapList(laps)
             }
         }
     }
@@ -93,24 +90,5 @@ struct HealthRunDetails: View {
                 .map { String(localized: "Zone \($0 + 1): \(UnitFormatter.minutes(zones[$0] / 60))") }
                 .joined(separator: ", ")
         )
-    }
-
-    private func lapList(_ laps: [HealthLap]) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            EyebrowText(laps.first?.kind == "segment" ? String(localized: "Segments") : String(localized: "Laps"))
-            Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 4) {
-                ForEach(laps.prefix(30), id: \.index) { lap in
-                    GridRow {
-                        Text("\(lap.index)").foregroundStyle(SlopTheme.faint)
-                        Text(UnitFormatter.duration(seconds: lap.durationSeconds))
-                        Text(lap.distanceMeters.map { units.distance(meters: $0) } ?? "—")
-                        Text(lap.averageSpeedMps.map { units.pace(speedMps: $0) } ?? "—")
-                        Text(lap.averageHeartrate.map { "\(Int($0.rounded())) bpm" } ?? "—")
-                    }
-                }
-            }
-            .monoFont(11, weight: .medium)
-            .foregroundStyle(SlopTheme.body)
-        }
     }
 }

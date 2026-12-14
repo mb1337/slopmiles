@@ -656,17 +656,8 @@ struct LoggedRunCard: View {
             notesSection
                 .padding(.top, 12)
 
-            if let splits = run.splits, !splits.isEmpty {
-                VStack(alignment: .leading, spacing: 6) {
-                    EyebrowText(String(localized: "Splits"))
-                    FlowLayout(spacing: 12, lineSpacing: 4) {
-                        ForEach(splits) { split in
-                            splitText(split)
-                        }
-                    }
-                }
+            RunBreakdownView(run: run)
                 .padding(.top, 14)
-            }
         }
         .sheet(item: $noteDraft) { note in
             TextEditorSheet(title: String(localized: "Edit Note"), initialText: note.content, prompt: String(localized: "Note")) { text in
@@ -809,17 +800,6 @@ struct LoggedRunCard: View {
             .accessibilityLabel("Delete run note")
         }
         .padding(.vertical, 4)
-    }
-
-    private func splitText(_ split: RunSplit) -> some View {
-        let number = Text("#\(split.splitNumber)").foregroundStyle(SlopTheme.faint)
-        let pace = Text(units.pace(speedMps: split.averageSpeedMps)).foregroundStyle(SlopTheme.ink)
-        let text: Text = if let hr = split.averageHeartrate, hr > 0 {
-            Text("\(number) \(pace) \(Text("\(Int(hr.rounded()))♥").foregroundStyle(Color(light: Hue.rose.c600, dark: Hue.rose.c400)))")
-        } else {
-            Text("\(number) \(pace)")
-        }
-        return text.monoFont(12, weight: .semibold)
     }
 }
 

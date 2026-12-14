@@ -114,7 +114,10 @@ export interface StravaRun {
   workoutType?: string;
   description?: string;
   perceivedExertion?: number;
+  /** Per-kilometer splits. */
   splits?: RunSplit[];
+  /** Per-mile splits, when known (Strava detail fetches and Apple Health runs). */
+  mileSplits?: RunSplit[];
   source: DataSourceMode;
   correction?: StravaRunCorrectionInfo;
   notes?: RunNote[];
@@ -318,6 +321,11 @@ export interface AppleHealthStatus {
 export interface HealthLap {
   index: number;
   kind: 'lap' | 'segment' | 'activity';
+  /**
+   * Set on segments when the watch logged both kilometer and mile segments: the run then carries
+   * both series (each indexed from 1), and clients show the one in the athlete's units.
+   */
+  unit?: UnitPreference;
   startOffsetSeconds: number;
   durationSeconds: number;
   distanceMeters?: number;

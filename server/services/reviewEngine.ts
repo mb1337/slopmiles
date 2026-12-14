@@ -425,6 +425,7 @@ export function mergeInitialRunsWithRecent(params: {
       mergedRawById.set(recent.id, {
         ...recent,
         splits: recent.splits?.length ? recent.splits : existing.splits,
+        mileSplits: recent.mileSplits?.length ? recent.mileSplits : existing.mileSplits,
         description: recent.description ?? existing.description,
       });
     } else {

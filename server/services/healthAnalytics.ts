@@ -347,6 +347,7 @@ export interface WorkoutAnalysis {
   aerobicDecouplingPct?: number;
   efficiencyFactor?: number; // meters per minute per bpm
   splits?: RunSplit[];
+  mileSplits?: RunSplit[];
   laps?: HealthLap[];
 }
 
@@ -450,36 +451,11 @@ export function analyzeHealthWorkout(
     efficiencyFactor = round(distanceMeters / (movingSeconds / 60) / averageHeartrate, 3);
   }
 
-  // Per-kilometer splits
-  let splits: RunSplit[] | undefined;
-  if (dist.length >= 2 && isNum(distanceMeters) && distanceMeters >= 500) {
-    splits = [];
-    const total = dist[dist.length - 1][1];
-    let prevT = dist[0][0];
-    let prevD = 0;
-    for (let km = 1; prevD < total - 1; km++) {
-      const target = Math.min(km * 1000, total);
-      const t = target >= total ? dist[dist.length - 1][0] : timeAtValue(dist, target);
-      if (t === undefined) break;
-      const segDist = target - prevD;
-      if (segDist < 100 && target >= total) break; // ignore a tiny final fragment
-      const moving = Math.max(1, t - prevT - pausedSecondsBetween(pauses, prevT, t));
-      const avgHr = hr.length ? meanOver(hr, prevT, t) : undefined;
-      const a0 = altitude.length ? interpolateAt(altitude, prevT) : undefined;
-      const a1 = altitude.length ? interpolateAt(altitude, t) : undefined;
-      splits.push({
-        splitNumber: km,
-        distanceMeters: round(segDist, 1),
-        elapsedSeconds: round(moving),
-        averageSpeedMps: round(segDist / moving, 3),
-        ...(a0 !== undefined && a1 !== undefined ? { elevationDiffMeters: round(a1 - a0, 1) } : {}),
-        ...(avgHr !== undefined ? { averageHeartrate: round(avgHr, 1) } : {}),
-      });
-      prevT = t;
-      prevD = target;
-    }
-    if (splits.length === 0) splits = undefined;
-  }
+  // Per-kilometer and per-mile splits
+  const splitCtx = { dist, hr, altitude, pauses };
+  const enoughForSplits = dist.length >= 2 && isNum(distanceMeters) && distanceMeters >= 500;
+  const splits = enoughForSplits ? buildSplits(1000, splitCtx) : undefined;
+  const mileSplits = enoughForSplits ? buildSplits(METERS_PER_MILE, splitCtx) : undefined;
 
   // Laps, segments, and activities of multi-activity workouts
   const laps = buildLaps(w, { hr, power, cadence, dist, pauses, elapsedSeconds });
@@ -504,8 +480,73 @@ export function analyzeHealthWorkout(
     ...(aerobicDecouplingPct !== undefined ? { aerobicDecouplingPct } : {}),
     ...(efficiencyFactor !== undefined ? { efficiencyFactor } : {}),
     ...(splits ? { splits } : {}),
+    ...(mileSplits ? { mileSplits } : {}),
     ...(laps.length ? { laps } : {}),
   };
+}
+
+const METERS_PER_MILE = 1609.344;
+
+/** Splits every `unitMeters` of distance, with moving time (pauses removed), HR and elevation change. */
+function buildSplits(
+  unitMeters: number,
+  ctx: { dist: HealthSeries; hr: HealthSeries; altitude: HealthSeries; pauses: Array<[number, number]> }
+): RunSplit[] | undefined {
+  const { dist, hr, altitude, pauses } = ctx;
+  const splits: RunSplit[] = [];
+  const total = dist[dist.length - 1][1];
+  let prevT = dist[0][0];
+  let prevD = 0;
+  for (let n = 1; prevD < total - 1; n++) {
+    const target = Math.min(n * unitMeters, total);
+    const t = target >= total ? dist[dist.length - 1][0] : timeAtValue(dist, target);
+    if (t === undefined) break;
+    const segDist = target - prevD;
+    if (segDist < 100 && target >= total) break; // ignore a tiny final fragment
+    const moving = Math.max(1, t - prevT - pausedSecondsBetween(pauses, prevT, t));
+    const avgHr = hr.length ? meanOver(hr, prevT, t) : undefined;
+    const a0 = altitude.length ? interpolateAt(altitude, prevT) : undefined;
+    const a1 = altitude.length ? interpolateAt(altitude, t) : undefined;
+    splits.push({
+      splitNumber: n,
+      distanceMeters: round(segDist, 1),
+      elapsedSeconds: round(moving),
+      averageSpeedMps: round(segDist / moving, 3),
+      ...(a0 !== undefined && a1 !== undefined ? { elevationDiffMeters: round(a1 - a0, 1) } : {}),
+      ...(avgHr !== undefined ? { averageHeartrate: round(avgHr, 1) } : {}),
+    });
+    prevT = t;
+    prevD = target;
+  }
+  return splits.length ? splits : undefined;
+}
+
+type TimeWindow = { from: number; to: number };
+
+/**
+ * Apple Watch logs a segment at every kilometer and at every mile, so a run carries two
+ * overlapping segment series. Splits them apart (each series is back to back) and tags the
+ * series with the shorter first segment `km`, the other `mi`, so clients can show the one in
+ * the athlete's units. A single series, or anything other than two, passes through untagged.
+ */
+function splitSegmentSeries(ranged: TimeWindow[]): Array<TimeWindow & { unit?: HealthLap['unit'] }> {
+  const series: TimeWindow[][] = [];
+  for (const r of ranged) {
+    let best: TimeWindow[] | undefined;
+    let bestGap = Infinity;
+    for (const s of series) {
+      const gap = r.from - s[s.length - 1].to;
+      if (gap >= -2 && Math.abs(gap) < bestGap) {
+        best = s;
+        bestGap = Math.abs(gap);
+      }
+    }
+    if (best) best.push(r);
+    else series.push([r]);
+  }
+  if (series.length !== 2) return ranged;
+  const [km, mi] = series.toSorted((a, b) => a[0].to - b[0].to);
+  return [...km.map((r) => ({ ...r, unit: 'km' as const })), ...mi.map((r) => ({ ...r, unit: 'mi' as const }))];
 }
 
 function buildLaps(
@@ -523,7 +564,7 @@ function buildLaps(
   const toSec = (iso: string | undefined) =>
     iso && Number.isFinite(Date.parse(iso)) ? (Date.parse(iso) - startMs) / 1000 : undefined;
 
-  type Window = { kind: HealthLap['kind']; from: number; to: number };
+  type Window = { kind: HealthLap['kind']; from: number; to: number; unit?: HealthLap['unit'] };
   const windows: Window[] = [];
   const activities = Array.isArray(w.activities) ? w.activities : [];
   if (activities.length > 1) {
@@ -541,7 +582,7 @@ function buildLaps(
         .filter((r): r is { from: number; to: number } => r.from !== undefined && r.to !== undefined && r.to > r.from)
         .toSorted((a, b) => a.from - b.from);
       if (ranged.length > 1) {
-        windows.push(...ranged.map((r) => ({ kind, ...r })));
+        windows.push(...splitSegmentSeries(ranged).map((w) => ({ kind, ...w })));
         break;
       }
       // Laps recorded as instants: each lap runs from the previous marker to this one.
@@ -560,7 +601,11 @@ function buildLaps(
     }
   }
 
-  return windows.slice(0, 200).map((win, idx) => {
+  const nextIndex = new Map<HealthLap['unit'], number>();
+  return windows.slice(0, 200).map((win) => {
+    // Each unit series counts from 1 on its own.
+    const index = (nextIndex.get(win.unit) ?? 0) + 1;
+    nextIndex.set(win.unit, index);
     const moving = Math.max(0, win.to - win.from - pausedSecondsBetween(ctx.pauses, win.from, win.to));
     const d0 = ctx.dist.length ? interpolateAt(ctx.dist, win.from) : undefined;
     const d1 = ctx.dist.length ? interpolateAt(ctx.dist, win.to) : undefined;
@@ -570,8 +615,9 @@ function buildLaps(
     const avgPower = ctx.power.length ? meanOver(ctx.power, win.from, win.to) : undefined;
     const avgCadence = ctx.cadence.length ? meanOver(ctx.cadence, win.from, win.to) : undefined;
     return {
-      index: idx + 1,
+      index,
       kind: win.kind,
+      ...(win.unit ? { unit: win.unit } : {}),
       startOffsetSeconds: round(win.from),
       durationSeconds: round(moving),
       ...(distance !== undefined && distance > 0 ? { distanceMeters: round(distance, 1) } : {}),
@@ -660,6 +706,7 @@ export function healthWorkoutToRun(
     ...(a.averageCadenceSpm !== undefined ? { averageCadence: round(a.averageCadenceSpm / 2, 1) } : {}),
     ...(isNum(w.effortScore) ? { perceivedExertion: w.effortScore } : {}),
     ...(a.splits ? { splits: a.splits } : {}),
+    ...(a.mileSplits ? { mileSplits: a.mileSplits } : {}),
     source: 'apple_health',
     health,
   };

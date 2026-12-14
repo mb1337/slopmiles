@@ -370,6 +370,7 @@ interface WorkspaceContextRun {
   perceivedExertion?: number;
   description?: string;
   splits?: RunSplit[];
+  mileSplits?: RunSplit[];
   source: DataSourceMode;
   correction?: {
     reason: string;
@@ -447,6 +448,7 @@ function toWorkspaceContextRun(
       : {}),
     ...(entry.description ? { description: entry.description } : {}),
     ...(entry.splits?.length ? { splits: entry.splits } : {}),
+    ...(entry.mileSplits?.length ? { mileSplits: entry.mileSplits } : {}),
     source: entry.source,
     ...(entry.correction
       ? {

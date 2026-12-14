@@ -367,11 +367,15 @@ function workoutCmd() {
       w.splits.map((p) => [p.splitNumber, dist(p.distanceMeters), dur(p.elapsedSeconds), pace(p.averageSpeedMps), r0(p.averageHeartrate), isNum(p.elevationDiffMeters) ? elev(p.elevationDiffMeters) : '-'])
     );
   }
-  if (Array.isArray(w.laps) && w.laps.length) {
-    console.log('Laps / segments (from the watch):');
+  // The watch can log kilometer and mile segments side by side (tagged `unit`); keep the athlete's.
+  const lapUnits = Array.isArray(w.laps) ? w.laps.map((l) => l.unit).filter(Boolean) : [];
+  const lapUnit = lapUnits.includes(units) ? units : lapUnits[0];
+  const laps = Array.isArray(w.laps) ? w.laps.filter((l) => !lapUnit || l.unit === lapUnit) : [];
+  if (laps.length) {
+    console.log(`Laps / segments (from the watch${lapUnit ? `, per ${lapUnit}` : ''}):`);
     printTable(
       ['#', 'kind', 'start', 'time', 'dist', 'pace', 'HR', 'max', 'power', 'cad'],
-      w.laps.map((l) => [l.index, l.kind, dur(l.startOffsetSeconds), dur(l.durationSeconds), dist(l.distanceMeters), pace(l.averageSpeedMps), r0(l.averageHeartrate), r0(l.maxHeartrate), r0(l.averagePowerWatts), r0(l.averageCadenceSpm)])
+      laps.map((l) => [l.index, l.kind, dur(l.startOffsetSeconds), dur(l.durationSeconds), dist(l.distanceMeters), pace(l.averageSpeedMps), r0(l.averageHeartrate), r0(l.maxHeartrate), r0(l.averagePowerWatts), r0(l.averageCadenceSpm)])
     );
   }
   const step = numOpt('--series', 0);

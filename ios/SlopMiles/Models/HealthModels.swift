@@ -44,6 +44,8 @@ nonisolated struct AppleHealthSyncResponse: Decodable, Sendable {
 nonisolated struct HealthLap: Codable, Sendable, Hashable {
     var index: Int
     var kind: String
+    /// Set when the watch logged both kilometer and mile segments; show the athlete's units.
+    var unit: UnitPreference?
     var startOffsetSeconds: Double
     var durationSeconds: Double
     var distanceMeters: Double?
@@ -238,5 +240,19 @@ nonisolated enum DataSources {
         case "demo": String(localized: "Demo")
         default: String(localized: "Strava")
         }
+    }
+}
+
+extension HealthRunSummary {
+    /// The laps the run card lists, or nil when there are fewer than two. The watch can log
+    /// kilometer and mile segments side by side (tagged `unit`); this keeps the athlete's units.
+    func displayedLaps(units: UnitPreference) -> [HealthLap]? {
+        guard let laps else { return nil }
+        let tagged = laps.compactMap(\.unit)
+        let shown = tagged.first.map { fallback in
+            let unit = tagged.contains(units) ? units : fallback
+            return laps.filter { $0.unit == unit }
+        } ?? laps
+        return shown.count > 1 ? shown : nil
     }
 }

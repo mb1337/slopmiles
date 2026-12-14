@@ -108,11 +108,17 @@ nonisolated struct UnitFormatter: Sendable, Hashable {
     /// "8:32 /mi" (`formatPace`: whole minutes, rounded seconds).
     func pace(speedMps: Double) -> String {
         guard speedMps > 0 else { return "—" }
+        return "\(paceClock(speedMps: speedMps)) /\(unitLabel)"
+    }
+
+    /// "8:32" — pace without its unit (`formatPaceClock`).
+    func paceClock(speedMps: Double) -> String {
+        guard speedMps > 0 else { return "—" }
         let perUnit = metersPerUnit / speedMps
         var minutes = Int(perUnit / 60)
         var seconds = Int((perUnit.truncatingRemainder(dividingBy: 60)).rounded())
         if seconds == 60 { minutes += 1; seconds = 0 }
-        return String(format: "%d:%02d /%@", minutes, seconds, unitLabel)
+        return String(format: "%d:%02d", minutes, seconds)
     }
 
     /// "1:02:03" or "45:10"

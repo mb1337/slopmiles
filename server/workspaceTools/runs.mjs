@@ -10,6 +10,7 @@ import {
   getWeekStartIso,
   parseCliArgs,
   readJson,
+  units,
 } from './_lib.mjs';
 
 const runs = readJson(path.join('context', 'runs.json'), []) || [];
@@ -150,8 +151,10 @@ for (const r of slice) {
       console.log(`  Run Note (id=${n.id}${dt ? `, ${dt}` : ''}): ${n.content}`);
     }
   }
-  if (showSplits && Array.isArray(r.splits) && r.splits.length > 0) {
-    const parts = r.splits.map(
+  const perMile = units === 'mi' && Array.isArray(r.mileSplits) && r.mileSplits.length > 0;
+  const splits = perMile ? r.mileSplits : r.splits;
+  if (showSplits && Array.isArray(splits) && splits.length > 0) {
+    const parts = splits.map(
       (s) =>
         `#${s.splitNumber}:${fmtPace(s.averageSpeedMps)}${s.averageHeartrate ? `@${Math.round(s.averageHeartrate)}` : ''}${typeof s.elevationDiffMeters === 'number' ? `(${fmtElevDiff(s.elevationDiffMeters)})` : ''}`
     );
@@ -159,8 +162,8 @@ for (const r of slice) {
       r.correction &&
       (r.correction.overrides?.distanceMeters !== undefined ||
         r.correction.overrides?.movingTimeSeconds !== undefined)
-        ? 'Splits (raw watch)'
-        : 'Splits';
+        ? `Splits per ${perMile ? 'mile' : 'km'} (raw watch)`
+        : `Splits per ${perMile ? 'mile' : 'km'}`;
     console.log(`  ${splitsLabel}: ${parts.join(', ')}`);
   }
 }

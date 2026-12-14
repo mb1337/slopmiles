@@ -886,6 +886,7 @@ function mergePersistedRunDetails(existing: StravaRun | null, incoming: StravaRu
         ? cleanIncoming.perceivedExertion
         : cleanExisting.perceivedExertion,
     splits: cleanIncoming.splits?.length ? cleanIncoming.splits : cleanExisting.splits,
+    mileSplits: cleanIncoming.mileSplits?.length ? cleanIncoming.mileSplits : cleanExisting.mileSplits,
   };
 }
 

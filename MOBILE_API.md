@@ -108,7 +108,7 @@ Endpoints a companion app is most likely to use:
 | --- | --- |
 | Weekly plans & reviews | `GET /api/reports`, `GET /api/reports/:id` |
 | Mark a workout done / adjust it | `PATCH /api/reports/:reportId/workouts/:workoutId` |
-| Runs | `GET /api/runs`, `GET /api/runs/live` (fetches from Strava; with Apple Health, re-reads what the phone uploaded) |
+| Runs | `GET /api/runs`, `GET /api/runs/live` (fetches from Strava; with Apple Health, re-reads what the phone uploaded). `splits` are per kilometer; `mileSplits`, when present, are per mile; show the set in the athlete's units. On Apple Health runs, `health.laps` can hold both the watch's kilometer and mile segments, each tagged `unit` and numbered from 1; show the series in the athlete's units (or the other one if that is all there is). |
 | Apple Health | `GET /api/apple-health/status`, `POST /api/apple-health/sync`, `POST /api/apple-health/disable`, `DELETE /api/apple-health/data` (see [Apple Health](#5-apple-health)) |
 | Run notes | `GET /api/run-notes`, `POST /api/runs/:runId/notes` |
 | Shoes & mileage | `GET/POST /api/shoes`, `PUT/DELETE /api/shoes/:id`, `GET/PUT/DELETE /api/shoes/:id/image`, `PUT/DELETE /api/runs/:runId/shoe`. Shoes come back with the active rotation first, in the athlete's order (`sortOrder`), then retired shoes, most recently retired first; show retired shoes in their own list. New shoes, and retired shoes put back into service, join the front of the rotation. `PUT /api/shoes/order` (`{ "shoeIds": [...] }`) sets the rotation: listed shoes take positions in the order given, the rest keep their place after them. The response is `{ shoes }`. "Primary" shoes are gone: `isDefault` is always `false` and is ignored on writes. |

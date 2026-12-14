@@ -173,11 +173,43 @@ describe('Apple Health analytics', () => {
     assert.ok(profile.zones.every((z, i) => i === 0 || z.minBpm === profile.zones[i - 1].maxBpm));
   });
 
+  it('separates overlapping kilometer and mile segments into tagged series', () => {
+    // 3 m/s for 20 min = 3.6 km: km segments end every 333.3 s, mile segments every 536.4 s.
+    const run = syntheticRun('seg', '2026-12-08T12:00:00Z', 20);
+    const startMs = Date.parse(run.startDate);
+    const at = (s: number) => new Date(startMs + s * 1000).toISOString();
+    const series = (every: number) => {
+      const bounds = [];
+      for (let t = 0; t < 1200; t += every) bounds.push([t, Math.min(t + every, 1200)]);
+      return bounds.map(([from, to]) => ({ type: 'segment', start: at(from), end: at(to) }));
+    };
+    run.events = [...series(1000 / 3), ...series(1609.344 / 3)].toSorted((a, b) => a.start.localeCompare(b.start));
+    const laps = analytics.analyzeHealthWorkout(run, profile).laps ?? [];
+    const km = laps.filter((l) => l.unit === 'km');
+    const mi = laps.filter((l) => l.unit === 'mi');
+    assert.equal(km.length, 4);
+    assert.equal(mi.length, 3);
+    assert.equal(km.length + mi.length, laps.length);
+    assert.deepEqual(km.map((l) => l.index), [1, 2, 3, 4]);
+    assert.deepEqual(mi.map((l) => l.index), [1, 2, 3]);
+    assert.ok(Math.abs((km[0].distanceMeters ?? 0) - 1000) < 5);
+    assert.ok(Math.abs((mi[0].distanceMeters ?? 0) - 1609.3) < 5);
+  });
+
+  it('leaves a single segment series untagged', () => {
+    const laps = analytics.analyzeHealthWorkout(syntheticRun('one', '2026-12-08T12:00:00Z', 60, { laps: 3 }), profile).laps ?? [];
+    assert.equal(laps.length, 3);
+    assert.ok(laps.every((l) => l.unit === undefined));
+  });
+
   it('computes zones, splits, laps, decoupling and load for a run', () => {
     const run = syntheticRun('r1', '2026-12-08T12:00:00Z', 60, { laps: 3 });
     const a = analytics.analyzeHealthWorkout(run, profile);
     assert.equal(a.splits?.length, 11); // 10.8 km
     assert.ok(Math.abs((a.splits?.[0].averageSpeedMps ?? 0) - 3) < 0.01);
+    assert.equal(a.mileSplits?.length, 7); // 6.71 mi
+    assert.ok(Math.abs((a.mileSplits?.[0].distanceMeters ?? 0) - 1609.3) < 0.1);
+    assert.ok(Math.abs((a.mileSplits?.[0].elapsedSeconds ?? 0) - 536) < 2);
     assert.equal(a.laps?.length, 3);
     assert.equal(a.laps?.[0].kind, 'segment');
     assert.ok(Math.abs((a.laps?.[0].durationSeconds ?? 0) - 1200) < 1);

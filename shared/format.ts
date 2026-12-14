@@ -17,13 +17,26 @@ export function formatDistanceFromMeters(
 
 export function formatPace(speedMps: number, units: UnitPreference): string {
   if (!speedMps || speedMps <= 0) return '—';
+  return `${formatPaceClock(speedMps, units)} /${units}`;
+}
+
+/** Pace without its unit, e.g. "8:53". */
+export function formatPaceClock(speedMps: number, units: UnitPreference): string {
+  if (!speedMps || speedMps <= 0) return '—';
   const secondsPerUnit = units === 'mi' ? 1609.344 / speedMps : 1000 / speedMps;
   const min = Math.floor(secondsPerUnit / 60);
   const sec = Math.round(secondsPerUnit % 60);
-  if (sec === 60) {
-    return `${min + 1}:00 /${units}`;
-  }
-  return `${min}:${String(sec).padStart(2, '0')} /${units}`;
+  if (sec === 60) return `${min + 1}:00`;
+  return `${min}:${String(sec).padStart(2, '0')}`;
+}
+
+/** A stopwatch time: "5:28" or "1:02:05". */
+export function formatClock(seconds: number): string {
+  const total = Math.max(0, Math.round(seconds));
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = String(total % 60).padStart(2, '0');
+  return h > 0 ? `${h}:${String(m).padStart(2, '0')}:${s}` : `${m}:${s}`;
 }
 
 export function formatDuration(seconds: number): string {
