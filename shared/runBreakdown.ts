@@ -7,6 +7,8 @@ export interface BreakdownRow {
   meters?: number;
   speedMps?: number;
   heartRate?: number;
+  /** Climbing within the row when known, otherwise the net change (Strava splits). */
+  elevationMeters?: number;
 }
 
 export interface BreakdownSection {
@@ -50,6 +52,7 @@ export function runBreakdown(run: StravaRun, units: UnitPreference): BreakdownSe
         meters: l.distanceMeters,
         speedMps: l.averageSpeedMps,
         heartRate: l.averageHeartrate,
+        elevationMeters: l.elevationGainMeters,
       })),
     });
   }
@@ -63,6 +66,7 @@ export function runBreakdown(run: StravaRun, units: UnitPreference): BreakdownSe
         meters: s.distanceMeters,
         speedMps: s.averageSpeedMps,
         heartRate: s.averageHeartrate,
+        elevationMeters: s.elevationGainMeters ?? s.elevationDiffMeters,
       })),
     });
   }

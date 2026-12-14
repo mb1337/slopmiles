@@ -5,7 +5,10 @@ nonisolated struct RunSplit: Codable, Sendable, Hashable, Identifiable {
     var distanceMeters: Double
     var elapsedSeconds: Double
     var averageSpeedMps: Double
+    /// Net change from start to end (Strava's `elevation_difference`).
     var elevationDiffMeters: Double?
+    /// Climbing within the split (Apple Health runs).
+    var elevationGainMeters: Double?
     var averageHeartrate: Double?
 
     var id: Int { splitNumber }

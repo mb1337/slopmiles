@@ -49,6 +49,7 @@ function BreakdownTable({
   const scaleMax = Math.max(...scale);
   const scaleMin = Math.min(...scale);
   const hasHeartRate = section.rows.some((r) => r.heartRate && r.heartRate > 0);
+  const hasElevation = section.rows.some((r) => r.elevationMeters !== undefined);
   // Faster rows get longer bars; the slowest still shows a stub so every row reads as a bar.
   const barPct = (speed?: number) => {
     if (!speed || speed <= 0) return 0;
@@ -56,9 +57,17 @@ function BreakdownTable({
     const t = Math.min(1, Math.max(0, (speed - scaleMin) / (scaleMax - scaleMin)));
     return 28 + 72 * t;
   };
-  const columns = hasHeartRate
-    ? 'grid-cols-[1.25rem_3.25rem_2.75rem_2.75rem_minmax(2rem,1fr)_3rem]'
-    : 'grid-cols-[1.25rem_3.25rem_2.75rem_2.75rem_minmax(2rem,1fr)]';
+  // Fixed, content-sized columns keep the table compact instead of stretching across wide cards.
+  const gridTemplateColumns = [
+    '1.25rem', // #
+    '3rem', // time
+    '2.25rem', // distance
+    '2.5rem', // pace
+    '2.25rem', // pace bar
+    ...(hasElevation ? ['2.25rem'] : []),
+    ...(hasHeartRate ? ['2.5rem'] : []),
+  ].join(' ');
+  const rowClass = 'grid w-max max-w-full items-center gap-x-2';
 
   return (
     <div className="mt-3.5" role="table" aria-label={title}>
@@ -67,7 +76,8 @@ function BreakdownTable({
       </div>
       <div
         role="row"
-        className={`grid ${columns} items-center gap-x-2.5 pb-1 text-[0.625rem] font-semibold uppercase tracking-wider text-stone-400 dark:text-stone-500`}
+        style={{ gridTemplateColumns }}
+        className={`${rowClass} pb-1 text-[0.625rem] font-semibold uppercase tracking-wider text-stone-400 dark:text-stone-500`}
       >
         <span role="columnheader">#</span>
         <span role="columnheader" className="text-right">
@@ -82,6 +92,13 @@ function BreakdownTable({
         <span role="columnheader">
           <span className="sr-only">Relative pace</span>
         </span>
+        {hasElevation && (
+          <span role="columnheader" className="text-right" title="Elevation gain">
+            <span aria-hidden="true">↗</span>
+            {units === 'mi' ? 'ft' : 'm'}
+            <span className="sr-only"> elevation gain</span>
+          </span>
+        )}
         {hasHeartRate && (
           <span role="columnheader" className="text-right">
             HR
@@ -95,7 +112,8 @@ function BreakdownTable({
           <div
             key={row.n}
             role="row"
-            className={`font-mono-num grid ${columns} items-center gap-x-2.5 border-t border-black/[0.05] py-[0.3125rem] text-[0.75rem] font-semibold text-slop-ink dark:border-white/[0.06]`}
+            style={{ gridTemplateColumns }}
+            className={`${rowClass} font-mono-num border-t border-black/[0.05] py-[0.3125rem] text-[0.75rem] font-semibold text-slop-ink dark:border-white/[0.06]`}
           >
             <span role="cell" className="text-stone-400 dark:text-stone-500">
               {row.n}
@@ -115,6 +133,11 @@ function BreakdownTable({
                 style={{ width: `${pct}%` }}
               />
             </span>
+            {hasElevation && (
+              <span role="cell" className="text-right text-stone-500 dark:text-stone-400">
+                {formatElevationChange(row.elevationMeters, units)}
+              </span>
+            )}
             {hasHeartRate && (
               <span role="cell" className="text-right text-rose-600 dark:text-rose-400">
                 {row.heartRate && row.heartRate > 0 ? `${Math.round(row.heartRate)}♥` : ''}
@@ -125,4 +148,11 @@ function BreakdownTable({
       })}
     </div>
   );
+}
+
+/** "+12", "−3" or "0", in feet or meters. */
+function formatElevationChange(meters: number | undefined, units: UnitPreference): string {
+  if (meters === undefined) return '';
+  const value = Math.round(units === 'mi' ? meters * 3.28084 : meters);
+  return value > 0 ? `+${value}` : value < 0 ? `−${-value}` : '0';
 }

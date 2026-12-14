@@ -325,6 +325,16 @@ function elevationGainFromAltitude(series: HealthSeries | undefined): number | u
   return gain;
 }
 
+/** Elevation gain between two offsets (seconds) of a sorted altitude series. */
+function elevationGainBetween(altitude: HealthSeries, from: number, to: number): number | undefined {
+  if (altitude.length < 2) return undefined;
+  const a0 = interpolateAt(altitude, from);
+  const a1 = interpolateAt(altitude, to);
+  if (a0 === undefined || a1 === undefined) return undefined;
+  const inside = altitude.filter(([t]) => t > from && t < to);
+  return elevationGainFromAltitude([[from, a0], ...inside, [to, a1]]);
+}
+
 // ---------------------------------------------------------------------------
 // Per-workout analysis
 // ---------------------------------------------------------------------------
@@ -458,7 +468,7 @@ export function analyzeHealthWorkout(
   const mileSplits = enoughForSplits ? buildSplits(METERS_PER_MILE, splitCtx) : undefined;
 
   // Laps, segments, and activities of multi-activity workouts
-  const laps = buildLaps(w, { hr, power, cadence, dist, pauses, elapsedSeconds });
+  const laps = buildLaps(w, { hr, power, cadence, dist, altitude, pauses, elapsedSeconds });
 
   return {
     movingSeconds: round(movingSeconds),
@@ -507,12 +517,14 @@ function buildSplits(
     const avgHr = hr.length ? meanOver(hr, prevT, t) : undefined;
     const a0 = altitude.length ? interpolateAt(altitude, prevT) : undefined;
     const a1 = altitude.length ? interpolateAt(altitude, t) : undefined;
+    const gain = elevationGainBetween(altitude, prevT, t);
     splits.push({
       splitNumber: n,
       distanceMeters: round(segDist, 1),
       elapsedSeconds: round(moving),
       averageSpeedMps: round(segDist / moving, 3),
       ...(a0 !== undefined && a1 !== undefined ? { elevationDiffMeters: round(a1 - a0, 1) } : {}),
+      ...(gain !== undefined ? { elevationGainMeters: round(gain, 1) } : {}),
       ...(avgHr !== undefined ? { averageHeartrate: round(avgHr, 1) } : {}),
     });
     prevT = t;
@@ -556,6 +568,7 @@ function buildLaps(
     power: HealthSeries;
     cadence: HealthSeries;
     dist: HealthSeries;
+    altitude: HealthSeries;
     pauses: Array<[number, number]>;
     elapsedSeconds: number;
   }
@@ -614,6 +627,7 @@ function buildLaps(
     const maxHr = ctx.hr.length ? maxOver(ctx.hr, win.from, win.to) : undefined;
     const avgPower = ctx.power.length ? meanOver(ctx.power, win.from, win.to) : undefined;
     const avgCadence = ctx.cadence.length ? meanOver(ctx.cadence, win.from, win.to) : undefined;
+    const gain = elevationGainBetween(ctx.altitude, win.from, win.to);
     return {
       index,
       kind: win.kind,
@@ -628,6 +642,7 @@ function buildLaps(
       ...(maxHr !== undefined ? { maxHeartrate: round(maxHr) } : {}),
       ...(avgPower !== undefined ? { averagePowerWatts: round(avgPower) } : {}),
       ...(avgCadence !== undefined ? { averageCadenceSpm: round(avgCadence, 1) } : {}),
+      ...(gain !== undefined ? { elevationGainMeters: round(gain, 1) } : {}),
     };
   });
 }

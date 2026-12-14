@@ -36,7 +36,10 @@ export interface RunSplit {
   distanceMeters: number;
   elapsedSeconds: number;
   averageSpeedMps: number;
+  /** Net change from start to end (Strava's `elevation_difference`). */
   elevationDiffMeters?: number;
+  /** Climbing within the split (Apple Health runs). */
+  elevationGainMeters?: number;
   averageHeartrate?: number;
 }
 
@@ -334,6 +337,7 @@ export interface HealthLap {
   maxHeartrate?: number;
   averagePowerWatts?: number;
   averageCadenceSpm?: number;
+  elevationGainMeters?: number;
 }
 
 /** Summary of an Apple Health run, attached to `StravaRun.health`. Series stay on the server. */

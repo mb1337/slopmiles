@@ -210,6 +210,13 @@ describe('Apple Health analytics', () => {
     assert.equal(a.mileSplits?.length, 7); // 6.71 mi
     assert.ok(Math.abs((a.mileSplits?.[0].distanceMeters ?? 0) - 1609.3) < 0.1);
     assert.ok(Math.abs((a.mileSplits?.[0].elapsedSeconds ?? 0) - 536) < 2);
+    // Altitude is 200 + 10·sin(t/300): every split and segment climbs a little, never more than the 20 m range.
+    for (const row of [...(a.splits ?? []), ...(a.mileSplits ?? []), ...(a.laps ?? [])]) {
+      const gain = row.elevationGainMeters;
+      assert.ok(gain !== undefined && gain >= 0 && gain <= 20.5, `gain ${gain}`);
+    }
+    const climbed = (a.laps ?? []).reduce((sum, l) => sum + (l.elevationGainMeters ?? 0), 0);
+    assert.ok(climbed > 0 && Math.abs(climbed - (a.elevationGainMeters ?? 0)) < 10);
     assert.equal(a.laps?.length, 3);
     assert.equal(a.laps?.[0].kind, 'segment');
     assert.ok(Math.abs((a.laps?.[0].durationSeconds ?? 0) - 1200) < 1);

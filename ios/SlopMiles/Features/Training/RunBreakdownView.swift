@@ -7,6 +7,8 @@ struct BreakdownRow: Hashable, Identifiable {
     var meters: Double?
     var speedMps: Double?
     var heartRate: Double?
+    /// Climbing within the row when known, otherwise the net change (Strava splits).
+    var elevationMeters: Double?
     var id: Int { n }
 }
 
@@ -35,7 +37,7 @@ extension StravaRun {
             sections.append(BreakdownSection(
                 kind: laps.first?.kind == "segment" ? .segments : .laps,
                 rows: laps.map {
-                    BreakdownRow(n: $0.index, seconds: $0.durationSeconds, meters: $0.distanceMeters, speedMps: $0.averageSpeedMps, heartRate: $0.averageHeartrate)
+                    BreakdownRow(n: $0.index, seconds: $0.durationSeconds, meters: $0.distanceMeters, speedMps: $0.averageSpeedMps, heartRate: $0.averageHeartrate, elevationMeters: $0.elevationGainMeters)
                 }
             ))
         }
@@ -44,7 +46,7 @@ extension StravaRun {
             sections.append(BreakdownSection(
                 kind: .splits,
                 rows: splits.map {
-                    BreakdownRow(n: $0.splitNumber, seconds: $0.elapsedSeconds, meters: $0.distanceMeters, speedMps: $0.averageSpeedMps, heartRate: $0.averageHeartrate)
+                    BreakdownRow(n: $0.splitNumber, seconds: $0.elapsedSeconds, meters: $0.distanceMeters, speedMps: $0.averageSpeedMps, heartRate: $0.averageHeartrate, elevationMeters: $0.elevationGainMeters ?? $0.elevationDiffMeters)
                 }
             ))
         }
@@ -86,6 +88,7 @@ private struct BreakdownTable: View {
         let scaleMax = scale.max() ?? 0
         let scaleMin = scale.min() ?? 0
         let hasHeartRate = section.rows.contains { ($0.heartRate ?? 0) > 0 }
+        let hasElevation = section.rows.contains { $0.elevationMeters != nil }
 
         VStack(alignment: .leading, spacing: 4) {
             EyebrowText(section.title)
@@ -95,7 +98,8 @@ private struct BreakdownTable: View {
                     Text("Time").gridColumnAlignment(.trailing)
                     Text(units.unitLabel).gridColumnAlignment(.trailing)
                     Text("/\(units.unitLabel)").gridColumnAlignment(.trailing)
-                    Color.clear.frame(height: 1)
+                    Color.clear.frame(width: Self.barWidth, height: 1)
+                    if hasElevation { Text("↗\(units.units == .mi ? "ft" : "m")").gridColumnAlignment(.trailing) }
                     if hasHeartRate { Text("HR").gridColumnAlignment(.trailing) }
                 }
                 .bodyFont(9, weight: .semibold)
@@ -115,6 +119,10 @@ private struct BreakdownTable: View {
                         Text(row.speedMps.map { units.paceClock(speedMps: $0) } ?? "—")
                             .fontWeight(.bold)
                         paceBar(row.speedMps, fastest: scaleMax, slowest: scaleMin, isFastest: scale.count > 1 && row.speedMps == scaleMax)
+                        if hasElevation {
+                            Text(elevationText(row.elevationMeters))
+                                .foregroundStyle(SlopTheme.muted)
+                        }
                         if hasHeartRate {
                             Text(row.heartRate.flatMap { $0 > 0 ? "\(Int($0.rounded()))♥" : nil } ?? "")
                                 .foregroundStyle(Self.heartRed)
@@ -139,8 +147,7 @@ private struct BreakdownTable: View {
         }()
         return Capsule()
             .fill(SlopTheme.track)
-            .frame(height: 6)
-            .frame(maxWidth: .infinity)
+            .frame(width: Self.barWidth, height: 6)
             .overlay(alignment: .leading) {
                 GeometryReader { geo in
                     Capsule()
@@ -149,13 +156,26 @@ private struct BreakdownTable: View {
                 }
             }
             .clipShape(Capsule())
-            .frame(minWidth: 24)
+    }
+
+    private static let barWidth: CGFloat = 36
+
+    private var elevationFactor: Double { units.units == .mi ? 3.28084 : 1 }
+
+    /// "+12", "−3" or "0", in feet or meters.
+    private func elevationText(_ meters: Double?) -> String {
+        guard let meters else { return "" }
+        let value = Int((meters * elevationFactor).rounded())
+        return value > 0 ? "+\(value)" : value < 0 ? "−\(-value)" : "0"
     }
 
     private func accessibilityLabel(_ row: BreakdownRow) -> String {
         var parts = ["\(section.title) \(row.n)", UnitFormatter.duration(seconds: row.seconds)]
         if let meters = row.meters { parts.append(units.distance(meters: meters)) }
         if let speed = row.speedMps { parts.append(units.pace(speedMps: speed)) }
+        if let elevation = row.elevationMeters {
+            parts.append(String(localized: "\(elevationText(elevation)) \(units.units == .mi ? "feet" : "meters") elevation"))
+        }
         if let hr = row.heartRate, hr > 0 { parts.append("\(Int(hr.rounded())) bpm") }
         return parts.joined(separator: ", ")
     }

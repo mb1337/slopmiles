@@ -54,6 +54,7 @@ nonisolated struct HealthLap: Codable, Sendable, Hashable {
     var maxHeartrate: Double?
     var averagePowerWatts: Double?
     var averageCadenceSpm: Double?
+    var elevationGainMeters: Double?
 }
 
 /// Extra metrics on Apple Health runs (`StravaRun.health`).
