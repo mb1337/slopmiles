@@ -1,7 +1,8 @@
 import Charts
 import SwiftUI
 
-/// The Roadmap tab: the coach's macrocycle, its phases and planned vs. logged weekly volume.
+/// The Roadmap tab: the coach's macrocycles, their phases and planned vs. logged weekly volume,
+/// and the assessments behind them, the initial one included even before any roadmap exists.
 struct RoadmapView: View {
     @Environment(AppSession.self) private var session
     @Environment(\.units) private var units
@@ -13,8 +14,10 @@ struct RoadmapView: View {
     @State private var scrollPosition = ScrollPosition()
     @State private var copied = false
     @State private var deletingRoadmap: MacrocycleRoadmap?
+    @State private var deletingAssessment: RoadmapAssessment?
     @State private var error: ErrorMessage?
 
+    private static let assessmentAnchor = "roadmap-assessment"
     private var today: String { DateFormatting.today }
 
     private var cycles: [RoadmapCycle] {
@@ -26,59 +29,73 @@ struct RoadmapView: View {
         )
     }
 
-    /// `getDefaultMacrocycleId`: the current cycle, else the one covering today, else the newest.
-    private func defaultID(_ cycles: [RoadmapCycle]) -> String? {
-        cycles.first { $0.isCurrent }?.id
-            ?? cycles.first { $0.roadmap.covers(today) }?.id
-            ?? cycles.first?.id
-    }
-
     var body: some View {
         let cycles = cycles
-        let roadmaps = cycles.map(\.roadmap)
-        let defaultID = defaultID(cycles)
+        let defaultID = RoadmapCycle.defaultID(cycles, today: today)
         let cycle = cycles.first { $0.id == (selectedID ?? defaultID) } ?? cycles.first
-        let roadmap = cycle?.roadmap
 
-        ScrollView {
-            VStack(alignment: .leading, spacing: 28) {
-                if let cycle, let roadmap {
-                    VStack(alignment: .leading, spacing: 16) {
-                        selector(roadmaps, selected: roadmap, isDefault: roadmap.id == defaultID)
-                        CycleHeader(cycle: cycle, runs: session.runs)
-                    }
-                    .padding(.bottom, 20)
-                    .overlay(alignment: .bottom) { Hairline() }
+        ScrollViewReader { proxy in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 28) {
+                    if let cycle {
+                        VStack(alignment: .leading, spacing: 16) {
+                            selector(cycles, selected: cycle, isDefault: cycle.id == defaultID)
+                            CycleHeader(cycle: cycle, stats: cycle.stats(runs: session.runs))
+                        }
+                        .padding(.bottom, 20)
+                        .overlay(alignment: .bottom) { Hairline() }
 
-                    details(roadmap)
-                    phaseList(cycle)
-                    VolumeTrajectory(roadmap: roadmap, runs: session.runs)
-                } else if !session.hasLoadedRoadmaps {
-                    LoadingView(title: "Loading your roadmap…")
-                        .frame(minHeight: 300)
-                } else if session.needsInitialAssessment {
-                    if let job = session.generationJob {
-                        GenerationBanner(job: job)
+                        if let roadmap = cycle.roadmap {
+                            details(roadmap, source: sourceCycle(of: cycle, in: cycles)) { source in
+                                show(source.id, proxy: proxy)
+                            }
+                            phaseList(cycle, roadmap: roadmap)
+                            VolumeTrajectory(roadmap: roadmap, runs: session.runs)
+                        } else if !cycles.contains(where: { $0.roadmap != nil }) {
+                            if let job = session.generationJob {
+                                GenerationBanner(job: job)
+                            } else {
+                                noRoadmapBanner
+                            }
+                        }
+
+                        if let assessment = cycle.assessment {
+                            AssessmentSection(assessment: assessment) { deletingAssessment = assessment }
+                                .id(assessment.id)
+                                .padding(.top, cycle.roadmap == nil ? 0 : 28)
+                                .overlay(alignment: .top) { if cycle.roadmap != nil { Hairline() } }
+                                .id(Self.assessmentAnchor)
+                        }
+                    } else if !session.hasLoadedRoadmaps {
+                        LoadingView(title: "Loading your roadmap…")
+                            .frame(minHeight: 300)
+                    } else if session.needsInitialAssessment {
+                        if let job = session.generationJob {
+                            GenerationBanner(job: job)
+                        }
+                        MascotEmptyState(
+                            String(localized: "No roadmap yet"),
+                            message: String(localized: "Your coach builds a multi-week macrocycle roadmap from your initial assessment, along with your first weekly plan.")
+                        ) {
+                            InitialAssessmentButton(fullWidth: false)
+                        }
+                    } else {
+                        MascotEmptyState(
+                            String(localized: "No roadmap yet"),
+                            message: String(localized: "Your coach assesses each completed cycle and designs the next roadmap. Ask Coach to build one now.")
+                        )
                     }
-                    MascotEmptyState(
-                        String(localized: "No roadmap yet"),
-                        message: String(localized: "Your coach builds a multi-week macrocycle roadmap from your initial assessment, along with your first weekly plan.")
-                    ) {
-                        InitialAssessmentButton(fullWidth: false)
-                    }
-                } else {
-                    MascotEmptyState(
-                        String(localized: "No roadmap yet"),
-                        message: String(localized: "Your coach assesses each completed cycle and designs the next roadmap. Ask Coach to build one now.")
-                    )
                 }
+                .padding(.horizontal, 16)
+                .padding(.top, 20)
+                .padding(.bottom, 32)
+                .accordionContent()
             }
-            .padding(.horizontal, 16)
-            .padding(.top, 20)
-            .padding(.bottom, 32)
-            .accordionContent()
+            .accordionScrollView(reveal, position: $scrollPosition)
+            .onChange(of: focusKey(cycles), initial: true) { _, _ in
+                applyFocus(cycles, proxy: proxy)
+            }
         }
-        .accordionScrollView(reveal, position: $scrollPosition)
         .slopScreenBackground()
         .refreshable { await session.loadRoadmaps() }
         .confirmationDialog(
@@ -98,41 +115,108 @@ struct RoadmapView: View {
         } message: { roadmap in
             Text("\(roadmap.title) and its phases are removed. Your weekly plans stay. It can't be undone.")
         }
+        .confirmationDialog(
+            "Delete this assessment?",
+            isPresented: Binding(get: { deletingAssessment != nil }, set: { if !$0 { deletingAssessment = nil } }),
+            titleVisibility: .visible,
+            presenting: deletingAssessment
+        ) { assessment in
+            Button("Delete Assessment", role: .destructive) {
+                Task {
+                    await $error.capture("Couldn't delete the assessment") {
+                        try await session.deleteAssessment(assessment)
+                        selectedID = nil
+                    }
+                }
+            }
+        } message: { _ in
+            Text("The assessment is removed. Roadmaps and weekly plans built from it stay. It can't be undone.")
+        }
         .errorAlert($error)
-        .onChange(of: roadmap?.id, initial: true) { _, _ in
+        .onChange(of: cycle?.id, initial: true) { _, _ in
             expandedPhase = cycle?.currentPhaseID
         }
     }
 
+    // MARK: Navigation
+
+    /// `sourceAssessmentPeriod`: the cycle holding the assessment this roadmap was built from.
+    private func sourceCycle(of cycle: RoadmapCycle, in cycles: [RoadmapCycle]) -> RoadmapCycle? {
+        guard let sourceID = cycle.roadmap?.sourceAssessmentId, cycle.assessment == nil else { return nil }
+        return cycles.first { $0.assessment?.id == sourceID }
+    }
+
+    /// Selects a cycle and scrolls to its assessment.
+    private func show(_ id: String, proxy: ScrollViewProxy) {
+        selectedID = id
+        Task {
+            try? await Task.sleep(for: .milliseconds(350))
+            withAnimation(.smooth) { proxy.scrollTo(Self.assessmentAnchor, anchor: .top) }
+        }
+    }
+
+    private func focusKey(_ cycles: [RoadmapCycle]) -> String {
+        "\(session.roadmapFocusAssessmentID ?? "")|\(cycles.map(\.id).joined(separator: ","))"
+    }
+
+    /// Shows the assessment a tapped notification points at, once it has loaded.
+    private func applyFocus(_ cycles: [RoadmapCycle], proxy: ScrollViewProxy) {
+        guard let focus = session.roadmapFocusAssessmentID,
+              let id = RoadmapCycle.id(forAssessment: focus, in: cycles, roadmaps: session.roadmaps)
+        else { return }
+        session.roadmapFocusAssessmentID = nil
+        if cycles.first(where: { $0.id == id })?.assessment?.id == focus {
+            show(id, proxy: proxy)
+        } else {
+            selectedID = id
+        }
+    }
+
+    private var noRoadmapBanner: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Image(systemName: "safari")
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(theme.accent)
+            Text("No macrocycle roadmap has been created for your current block yet. Ask Coach in Chat to design one now.")
+                .bodyFont(13)
+                .foregroundStyle(SlopTheme.body)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(theme.panel, in: .rect(cornerRadius: 12))
+        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(SlopTheme.border))
+    }
+
     // MARK: Selector
 
-    private func selector(_ roadmaps: [MacrocycleRoadmap], selected: MacrocycleRoadmap, isDefault: Bool) -> some View {
-        let index = roadmaps.firstIndex { $0.id == selected.id } ?? 0
+    private func selector(_ cycles: [RoadmapCycle], selected: RoadmapCycle, isDefault: Bool) -> some View {
+        let index = cycles.firstIndex { $0.id == selected.id } ?? 0
         return HStack(spacing: 8) {
             HStack(spacing: 0) {
-                step("chevron.left", label: "Older roadmap", enabled: index < roadmaps.count - 1) {
-                    selectedID = roadmaps[index + 1].id
+                step("chevron.left", label: "Older cycle", enabled: index < cycles.count - 1) {
+                    selectedID = cycles[index + 1].id
                 }
                 Hairline(vertical: true)
                 Menu {
-                    ForEach(roadmaps) { roadmap in
+                    ForEach(cycles) { cycle in
                         Button {
-                            selectedID = roadmap.id
+                            selectedID = cycle.id
                         } label: {
-                            if roadmap.id == selected.id {
-                                Label(roadmap.title, systemImage: "checkmark")
+                            if cycle.id == selected.id {
+                                Label(title(of: cycle), systemImage: "checkmark")
                             } else {
-                                Text(roadmap.title)
+                                Text(title(of: cycle))
                             }
-                            Text(rangeLabel(roadmap, withYear: true))
+                            Text(rangeLabel(cycle))
                         }
                     }
                 } label: {
                     HStack(spacing: 8) {
-                        Image(systemName: "calendar")
+                        Image(systemName: selected.roadmap == nil ? "doc.text.magnifyingglass" : "calendar")
                             .font(.system(size: 13))
                             .foregroundStyle(SlopTheme.muted)
-                        Text(rangeLabel(selected, withYear: true))
+                        Text(rangeLabel(selected))
                             .bodyFont(14, weight: .bold)
                             .foregroundStyle(SlopTheme.ink)
                             .lineLimit(1)
@@ -147,8 +231,8 @@ struct RoadmapView: View {
                     .contentShape(.rect)
                 }
                 Hairline(vertical: true)
-                step("chevron.right", label: "Newer roadmap", enabled: index > 0) {
-                    selectedID = roadmaps[index - 1].id
+                step("chevron.right", label: "Newer cycle", enabled: index > 0) {
+                    selectedID = cycles[index - 1].id
                 }
             }
             .fixedSize(horizontal: false, vertical: true)
@@ -167,11 +251,17 @@ struct RoadmapView: View {
         }
     }
 
-    private func rangeLabel(_ roadmap: MacrocycleRoadmap, withYear: Bool) -> String {
-        guard withYear, let end = DateFormatting.parseDay(roadmap.endDate) else {
-            return DateFormatting.weekRange(roadmap.startDate, roadmap.endDate)
+    /// The selector's name for a cycle (`optionMeta` in RoadmapSelector.tsx).
+    private func title(of cycle: RoadmapCycle) -> String {
+        if let roadmap = cycle.roadmap { return roadmap.title }
+        return cycle.isInitialBaseline ? String(localized: "Initial Assessment") : String(localized: "Assessment")
+    }
+
+    private func rangeLabel(_ cycle: RoadmapCycle) -> String {
+        guard let end = DateFormatting.parseDay(cycle.endDate) else {
+            return DateFormatting.weekRange(cycle.startDate, cycle.endDate)
         }
-        return "\(DateFormatting.monthDay(roadmap.startDate)) – \(end.formatted(.dateTime.month(.abbreviated).day().year()))"
+        return "\(DateFormatting.monthDay(cycle.startDate)) – \(end.formatted(.dateTime.month(.abbreviated).day().year()))"
     }
 
     private func step(_ symbol: String, label: LocalizedStringKey, enabled: Bool, action: @escaping () -> Void) -> some View {
@@ -190,7 +280,7 @@ struct RoadmapView: View {
 
     // MARK: Details
 
-    private func details(_ roadmap: MacrocycleRoadmap) -> some View {
+    private func details(_ roadmap: MacrocycleRoadmap, source: RoadmapCycle?, onSource: @escaping (RoadmapCycle) -> Void) -> some View {
         let weeks = roadmap.phases.reduce(0) { $0 + max(1, $1.weeksCount) }
         return VStack(alignment: .leading, spacing: 8) {
             FlowLayout(spacing: 10, lineSpacing: 4) {
@@ -210,6 +300,20 @@ struct RoadmapView: View {
                     .labelStyle(TightLabelStyle())
                     .bodyFont(11, weight: .semibold)
                     .foregroundStyle(SlopTheme.muted)
+                if let source {
+                    Button {
+                        onSource(source)
+                    } label: {
+                        Label(
+                            source.isInitialBaseline ? String(localized: "Initial assessment") : String(localized: "Prior assessment"),
+                            systemImage: "arrow.left"
+                        )
+                        .labelStyle(TightLabelStyle())
+                        .bodyFont(11, weight: .bold)
+                        .foregroundStyle(theme.accent)
+                    }
+                    .buttonStyle(.plain)
+                }
             }
 
             Text(roadmap.title)
@@ -262,8 +366,7 @@ struct RoadmapView: View {
 
     // MARK: Phases
 
-    private func phaseList(_ cycle: RoadmapCycle) -> some View {
-        let roadmap = cycle.roadmap
+    private func phaseList(_ cycle: RoadmapCycle, roadmap: MacrocycleRoadmap) -> some View {
         let spans = weekSpans(roadmap.phases)
         let current = cycle.isCurrent ? cycle.currentPhaseID : nil
         return VStack(spacing: 0) {
@@ -451,20 +554,17 @@ private struct PhaseRow: View {
 
 private struct CycleHeader: View {
     let cycle: RoadmapCycle
-    let runs: [StravaRun]
+    let stats: PeriodStats
 
     @Environment(\.units) private var units
     @Environment(\.slop) private var theme
 
     var body: some View {
-        let today = DateFormatting.today
-        let roadmap = cycle.roadmap
         let total = cycle.totalDays
-        let elapsed = cycle.elapsedDays
         let daysLeft = cycle.daysUntil
         let pct = cycle.progressPct
-        let isCurrent = cycle.isCurrent
-        let periodRuns = runs.filter { $0.localDay >= roadmap.startDate && $0.localDay <= min(roadmap.endDate, today) }
+        // Progress counts down only for the roadmap being trained now.
+        let isCurrent = cycle.isCurrent && cycle.roadmap != nil
 
         VStack(alignment: .leading, spacing: 14) {
             VStack(alignment: .leading, spacing: 8) {
@@ -482,12 +582,16 @@ private struct CycleHeader: View {
                                 .foregroundStyle(SlopTheme.muted)
                         }
                         Spacer(minLength: 4)
-                        Text(daysLeft <= 0 ? "Assessment on next review · \(total)d" : "\(pct)% · \(elapsed)/\(total)d")
+                        Text(daysLeft <= 0 ? "Assessment on next review · \(total)d" : "\(pct)% · \(cycle.elapsedDays)/\(total)d")
                             .monoFont(11)
                             .foregroundStyle(theme.accent)
                     } else {
-                        let weeks = Int((Double(total) / 7).rounded())
-                        EyebrowText(cycle.isFuture ? String(localized: "Upcoming cycle") : String(localized: "Completed cycle"))
+                        let weeks = cycle.totalWeeks
+                        EyebrowText(
+                            cycle.isInitialBaseline ? String(localized: "Initial baseline")
+                                : cycle.isFuture ? String(localized: "Upcoming cycle")
+                                : String(localized: "Completed cycle")
+                        )
                         Text("\(weeks)")
                             .monoFont(22)
                         Text(weeks == 1 ? "week" : "weeks")
@@ -495,7 +599,7 @@ private struct CycleHeader: View {
                             .foregroundStyle(SlopTheme.muted)
                         Spacer(minLength: 4)
                         if !cycle.isFuture {
-                            Text("Completed")
+                            Text(cycle.isAssessed ? "Assessed" : "Completed")
                                 .monoFont(11)
                                 .foregroundStyle(Hue.emerald.strongText)
                         }
@@ -506,20 +610,132 @@ private struct CycleHeader: View {
 
             Hairline()
 
-            let distanceKm = periodRuns.reduce(0) { $0 + $1.distanceMeters } / 1000
-            let moving = periodRuns.reduce(0) { $0 + $1.movingTimeSeconds }
-            let hr = periodRuns.compactMap(\.averageHeartrate)
             StatStrip(items: [
                 StatStripItem(
                     label: String(localized: "Distance"),
-                    value: units.distance(km: distanceKm),
-                    footnote: periodRuns.count == 1 ? String(localized: "1 run") : String(localized: "\(periodRuns.count) runs")
+                    value: units.distance(km: stats.distanceKm),
+                    footnote: stats.runsCount == 1 ? String(localized: "1 run") : String(localized: "\(stats.runsCount) runs")
                 ),
-                StatStripItem(label: String(localized: "Avg Pace"), value: moving > 0 ? units.pace(speedMps: distanceKm * 1000 / moving) : "—"),
-                StatStripItem(label: String(localized: "Elevation"), value: "+\(units.elevation(meters: periodRuns.reduce(0) { $0 + $1.totalElevationGainMeters }))"),
-                StatStripItem(label: String(localized: "Avg HR"), value: hr.isEmpty ? "—" : "\(Int((hr.reduce(0, +) / Double(hr.count)).rounded())) bpm"),
+                StatStripItem(label: String(localized: "Avg Pace"), value: stats.movingSeconds > 0 ? units.pace(speedMps: stats.avgSpeedMps) : "—"),
+                StatStripItem(label: String(localized: "Elevation"), value: "+\(units.elevation(meters: stats.elevationMeters))"),
+                StatStripItem(label: String(localized: "Avg HR"), value: stats.avgHeartrate.map { "\(Int($0.rounded())) bpm" } ?? "—"),
             ])
         }
+    }
+}
+
+// MARK: - Assessment
+
+/// The assessment section of the web's Roadmap view: what the coach found looking back over a
+/// window of training, below its roadmap or on its own.
+private struct AssessmentSection: View {
+    let assessment: RoadmapAssessment
+    let onDelete: () -> Void
+
+    @Environment(\.units) private var units
+    @Environment(\.slop) private var theme
+    @State private var copied = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            FlowLayout(spacing: 10, lineSpacing: 4) {
+                EyebrowText(
+                    assessment.isInitial ? String(localized: "Initial Assessment") : String(localized: "Macrocycle Assessment"),
+                    color: theme.accent
+                )
+                if let start = assessment.windowStartDate, let end = assessment.windowEndDate {
+                    Text("\(DateFormatting.weekRange(start, end)) (\(weeks)w)")
+                        .monoFont(12)
+                        .foregroundStyle(SlopTheme.ink)
+                }
+                if let race = assessment.raceName?.nonEmpty {
+                    Pill(text: race, hue: .fuchsia, systemImage: "flag.fill", strong: true)
+                }
+                if let model = modelLabel {
+                    Label(model, systemImage: "sparkles")
+                        .labelStyle(TightLabelStyle())
+                        .bodyFont(11, weight: .semibold)
+                        .foregroundStyle(SlopTheme.muted)
+                }
+            }
+
+            Text(summaryLine)
+                .monoFont(11, weight: .medium)
+                .foregroundStyle(SlopTheme.muted)
+
+            if let reason = assessment.triggerReason?.nonEmpty {
+                Text(reason)
+                    .italic()
+                    .bodyFont(12)
+                    .foregroundStyle(SlopTheme.muted)
+            }
+
+            if let markdown = assessment.markdown?.nonEmpty {
+                Button {
+                    UIPasteboard.general.string = markdown
+                    copied = true
+                    Task {
+                        try? await Task.sleep(for: .seconds(2))
+                        copied = false
+                    }
+                } label: {
+                    Label(copied ? "Copied" : "Copy", systemImage: copied ? "checkmark" : "doc.on.doc")
+                        .labelStyle(TightLabelStyle())
+                }
+                .buttonStyle(GhostButtonStyle())
+                .padding(.leading, -10)
+                .accessibilityLabel(copied ? "Copied" : "Copy assessment as Markdown")
+            }
+
+            Button(action: onDelete) {
+                Label("Delete assessment", systemImage: "trash")
+                    .labelStyle(TightLabelStyle())
+            }
+            .buttonStyle(GhostButtonStyle(color: Hue.rose.strongText))
+            .padding(.leading, -10)
+
+            Hairline()
+                .padding(.vertical, 12)
+
+            if let markdown = assessment.markdown?.nonEmpty {
+                MarkdownView(markdown)
+                    .bodyFont(14)
+                    .foregroundStyle(SlopTheme.body)
+            } else {
+                Text("This assessment has no write-up.")
+                    .bodyFont(14)
+                    .foregroundStyle(SlopTheme.muted)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var weeks: Int {
+        if let days = assessment.lookbackDays { return max(1, Int((days / 7).rounded())) }
+        guard let start = assessment.windowStartDate, let end = assessment.windowEndDate else { return 1 }
+        return max(1, Int((Double((DateFormatting.daysBetween(start, end) ?? 0) + 1) / 7).rounded()))
+    }
+
+    private var modelLabel: String? {
+        if assessment.generatorMode == "demo_fallback" { return String(localized: "Preview") }
+        return assessment.modelUsed?.nonEmpty
+    }
+
+    /// "12 runs · 6h 40m · 58.2 mi · 148 bpm avg · Generated Dec 1, 2026 at 7:02 AM"
+    private var summaryLine: String {
+        let runs = assessment.runsCount ?? 0
+        var parts = [
+            runs == 1 ? String(localized: "1 run") : String(localized: "\(runs) runs"),
+            UnitFormatter.minutes((assessment.totalMovingSeconds ?? 0) / 60),
+            units.distance(km: assessment.totalDistanceKm ?? 0),
+        ]
+        if let hr = assessment.avgHeartrate, hr > 0 {
+            parts.append(String(localized: "\(Int(hr.rounded())) bpm avg"))
+        }
+        if let created = assessment.createdAt.flatMap(DateFormatting.parseTimestamp) {
+            parts.append(String(localized: "Generated \(created.formatted(date: .abbreviated, time: .shortened))"))
+        }
+        return parts.joined(separator: " · ")
     }
 }
 

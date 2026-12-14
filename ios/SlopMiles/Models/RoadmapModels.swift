@@ -40,12 +40,30 @@ nonisolated struct MacrocycleRoadmap: Codable, Sendable, Hashable, Identifiable 
     func phase(on day: String) -> RoadmapPhase? { phases.first { $0.startDate <= day && day <= $0.endDate } }
 }
 
-/// The parts of an `AssessmentRecord` the app needs to tell finished cycles from the current one.
+/// `AssessmentRecord`: the coach's look back over a window of training, either the initial
+/// assessment (`triggerType == "initial"`) or the end-of-cycle review of a roadmap.
+/// Fields past `dataSource` are optional so a sparse record still decodes.
 nonisolated struct RoadmapAssessment: Codable, Sendable, Hashable, Identifiable {
     var id: String
     var roadmapId: String?
     var triggerType: String?
     var dataSource: String?
+    var createdAt: String?
+    var windowStartDate: String?
+    var windowEndDate: String?
+    var lookbackDays: Double?
+    var generatorMode: String?
+    var modelUsed: String?
+    var triggerReason: String?
+    var raceName: String?
+    var runsCount: Int?
+    var totalDistanceKm: Double?
+    var totalMovingSeconds: Double?
+    var totalElevationMeters: Double?
+    var avgHeartrate: Double?
+    var markdown: String?
+
+    var isInitial: Bool { triggerType == "initial" }
 }
 
 /// `GET /api/roadmaps`
@@ -54,45 +72,105 @@ nonisolated struct RoadmapsResponse: Codable, Sendable {
     var assessments: [RoadmapAssessment]?
 }
 
-/// A roadmap with the cycle status the web computes in `buildMacrocycles` (shared/macrocycles.ts).
+/// `AssessmentPeriodStats`: what was logged over a cycle.
+nonisolated struct PeriodStats: Sendable, Hashable {
+    var runsCount: Int
+    var distanceKm: Double
+    var movingSeconds: Double
+    var elevationMeters: Double
+    var avgHeartrate: Double?
+
+    var avgSpeedMps: Double { movingSeconds > 0 ? distanceKm * 1000 / movingSeconds : 0 }
+
+    /// `computeRunStats`
+    init(runs: [StravaRun]) {
+        let hr = runs.compactMap(\.averageHeartrate)
+        runsCount = runs.count
+        distanceKm = runs.reduce(0) { $0 + $1.distanceMeters } / 1000
+        movingSeconds = runs.reduce(0) { $0 + $1.movingTimeSeconds }
+        elevationMeters = runs.reduce(0) { $0 + $1.totalElevationGainMeters }
+        avgHeartrate = hr.isEmpty ? nil : hr.reduce(0, +) / Double(hr.count)
+    }
+
+    /// `statsFromAssessment`
+    init(assessment a: RoadmapAssessment) {
+        runsCount = a.runsCount ?? 0
+        distanceKm = a.totalDistanceKm ?? 0
+        movingSeconds = a.totalMovingSeconds ?? 0
+        elevationMeters = a.totalElevationMeters ?? 0
+        avgHeartrate = a.avgHeartrate
+    }
+}
+
+/// One entry of the Roadmap tab, as the web's `MacrocyclePeriod` (shared/macrocycles.ts): a
+/// roadmap with the assessment that closed it, if any, or an assessment on its own (the initial
+/// assessment, or one whose roadmap is gone).
 nonisolated struct RoadmapCycle: Sendable, Identifiable {
-    var roadmap: MacrocycleRoadmap
-    /// An assessment reviewed this roadmap, so its cycle is closed.
-    var isAssessed: Bool
+    /// `roadmap:<id>` or `assessment:<id>`, as the web names periods.
+    var id: String
+    var startDate: String
+    var endDate: String
+    var totalWeeks: Int
+    var roadmap: MacrocycleRoadmap?
+    var assessment: RoadmapAssessment?
+    var isInitialBaseline: Bool
     var isCurrent: Bool
+    var isPast: Bool
     var totalDays: Int
     var elapsedDays: Int
     var daysUntil: Int
     var progressPct: Int
     var currentPhaseID: String?
 
-    var id: String { roadmap.id }
-    var isFuture: Bool { !isCurrent && !isAssessed && roadmap.startDate > DateFormatting.today }
+    /// An assessment reviewed this cycle, so it's closed.
+    var isAssessed: Bool { assessment != nil }
+    var isFuture: Bool { !isCurrent && !isPast && startDate > DateFormatting.today }
 
-    /// Cycles newest first, as the web orders them (end date, then creation time).
+    /// What was logged over the cycle: runs from its start to today (or to the assessment that
+    /// closed it), else the totals the assessment recorded.
+    func stats(runs: [StravaRun], today: String = DateFormatting.today) -> PeriodStats {
+        guard roadmap != nil else { return assessment.map(PeriodStats.init(assessment:)) ?? PeriodStats(runs: []) }
+        let cutoff = assessment?.windowEndDate ?? min(today, endDate)
+        let periodRuns = runs.filter { $0.localDay >= startDate && $0.localDay <= cutoff }
+        if periodRuns.isEmpty, let assessment { return PeriodStats(assessment: assessment) }
+        return PeriodStats(runs: periodRuns)
+    }
+
+    /// `buildMacrocycles`: cycles with the current one first, then newest first.
     static func build(roadmaps: [MacrocycleRoadmap], assessments: [RoadmapAssessment], dataSource: String?, today: String) -> [RoadmapCycle] {
         let roadmaps = roadmaps
             .filter { DataSources.sharesHistory($0.dataSource, dataSource) }
             .sorted { ($0.endDate, $0.createdAt) > ($1.endDate, $1.createdAt) }
-        let assessments = assessments.filter { DataSources.sharesHistory($0.dataSource, dataSource) }
+        let assessments = assessments
+            .filter { DataSources.sharesHistory($0.dataSource, dataSource) }
+            .sorted { ($0.windowEndDate ?? "", $0.createdAt ?? "") > ($1.windowEndDate ?? "", $1.createdAt ?? "") }
         var used = Set<String>()
         let latestID = roadmaps.first?.id
 
-        return roadmaps.map { roadmap in
+        var cycles: [RoadmapCycle] = roadmaps.map { roadmap in
+            // The initial assessment, and the one that created this roadmap, never close it.
             let match = assessments.first {
-                !used.contains($0.id) && $0.triggerType != "initial"
+                !used.contains($0.id) && !$0.isInitial
                     && $0.id != roadmap.sourceAssessmentId && $0.roadmapId == roadmap.id
             }
             if let match { used.insert(match.id) }
             let assessed = match != nil
+            let latestUnassessed = roadmap.id == latestID && !assessed
 
             let anchor = TrainingWeekBuilder.addDays(roadmap.startDate, -1)
             let total = max(1, DateFormatting.daysBetween(anchor, roadmap.endDate) ?? 1)
             let elapsed = assessed ? total : min(total, max(0, DateFormatting.daysBetween(anchor, today) ?? 0))
+            let span = (DateFormatting.daysBetween(roadmap.startDate, roadmap.endDate) ?? 0) + 1
             return RoadmapCycle(
+                id: "roadmap:\(roadmap.id)",
+                startDate: roadmap.startDate,
+                endDate: roadmap.endDate,
+                totalWeeks: max(1, Int((Double(span) / 7).rounded())),
                 roadmap: roadmap,
-                isAssessed: assessed,
-                isCurrent: !assessed && (roadmap.covers(today) || roadmap.id == latestID),
+                assessment: match,
+                isInitialBaseline: false,
+                isCurrent: !assessed && (roadmap.covers(today) || latestUnassessed),
+                isPast: assessed || (!latestUnassessed && roadmap.endDate < today),
                 totalDays: total,
                 elapsedDays: elapsed,
                 daysUntil: DateFormatting.daysBetween(today, roadmap.endDate) ?? 0,
@@ -100,6 +178,57 @@ nonisolated struct RoadmapCycle: Sendable, Identifiable {
                 currentPhaseID: activePhaseID(roadmap, today: today)
             )
         }
+
+        // Assessments no roadmap claimed: the initial baseline, or one whose roadmap is gone.
+        for assessment in assessments where !used.contains(assessment.id) {
+            guard let start = assessment.windowStartDate, let end = assessment.windowEndDate else { continue }
+            let total = max(1, (DateFormatting.daysBetween(start, end) ?? 0) + 1)
+            cycles.append(RoadmapCycle(
+                id: "assessment:\(assessment.id)",
+                startDate: start,
+                endDate: end,
+                totalWeeks: max(1, Int(((assessment.lookbackDays ?? Double(total)) / 7).rounded())),
+                roadmap: nil,
+                assessment: assessment,
+                isInitialBaseline: assessment.isInitial,
+                isCurrent: false,
+                isPast: true,
+                totalDays: total,
+                elapsedDays: total,
+                daysUntil: DateFormatting.daysBetween(today, end) ?? 0,
+                progressPct: 100,
+                currentPhaseID: nil
+            ))
+        }
+
+        return cycles.sorted { a, b in
+            if a.isCurrent != b.isCurrent { return a.isCurrent }
+            if a.endDate != b.endDate { return a.endDate > b.endDate }
+            if a.startDate != b.startDate { return a.startDate > b.startDate }
+            let aCreated = a.roadmap?.createdAt ?? a.assessment?.createdAt ?? ""
+            let bCreated = b.roadmap?.createdAt ?? b.assessment?.createdAt ?? ""
+            return aCreated > bCreated
+        }
+    }
+
+    /// `getDefaultMacrocycleId`: the current roadmap, else the one covering today, else the
+    /// newest roadmap, else the newest assessment.
+    static func defaultID(_ cycles: [RoadmapCycle], today: String) -> String? {
+        cycles.first { $0.isCurrent && $0.roadmap != nil }?.id
+            ?? cycles.first { $0.roadmap?.covers(today) == true }?.id
+            ?? cycles.first { $0.roadmap != nil }?.id
+            ?? cycles.first?.id
+    }
+
+    /// Where a tapped assessment notification leads (the web's `?assessment=` handling): the
+    /// roadmap the assessment closed or created, else the assessment on its own.
+    static func id(forAssessment id: String, in cycles: [RoadmapCycle], roadmaps: [MacrocycleRoadmap]) -> String? {
+        if let closing = cycles.first(where: { $0.assessment?.id == id && $0.roadmap != nil }) { return closing.id }
+        if let created = roadmaps.first(where: { $0.sourceAssessmentId == id }),
+           cycles.contains(where: { $0.id == "roadmap:\(created.id)" }) {
+            return "roadmap:\(created.id)"
+        }
+        return cycles.first { $0.assessment?.id == id }?.id
     }
 
     /// `findActivePhaseId`

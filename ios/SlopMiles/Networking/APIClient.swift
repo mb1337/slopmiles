@@ -370,6 +370,10 @@ nonisolated extension APIClient {
         _ = try await sendRaw(.delete, "api/roadmaps/\(id)")
     }
 
+    func deleteAssessment(id: String) async throws {
+        _ = try await sendRaw(.delete, "api/assessments/\(id)")
+    }
+
     /// Reverts a coach's correction of a synced run to the original data.
     func deleteRunCorrection(runID: String) async throws -> RunCorrectionDeleteResponse {
         try await send(.delete, "api/run-corrections/\(runID)", timeout: 60)

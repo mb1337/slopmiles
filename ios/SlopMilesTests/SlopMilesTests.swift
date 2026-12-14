@@ -261,6 +261,37 @@ struct WebParityTests {
         #expect(!closed.isCurrent)
         #expect(closed.progressPct == 100)
     }
+
+    @Test func assessmentsAppearAsTheirOwnCycles() throws {
+        let data = Data("""
+        {"roadmaps":[{"id":"r1","createdAt":"2026-12-12T00:00:00Z","generatorMode":"ai","modelUsed":"m",
+          "title":"T","summary":"","startDate":"2026-12-14","endDate":"2027-03-07","sourceAssessmentId":"a0","phases":[]}],
+         "assessments":[{"id":"a0","createdAt":"2026-12-12T00:00:00Z","windowStartDate":"2026-09-19",
+          "windowEndDate":"2026-12-11","lookbackDays":84,"dataSource":"strava","generatorMode":"ai","modelUsed":"m",
+          "triggerType":"initial","runsCount":40,"totalDistanceKm":320.5,"totalMovingSeconds":108000,
+          "totalElevationMeters":2100,"avgHeartrate":null,"markdown":"# Baseline"}]}
+        """.utf8)
+        let response = try JSONDecoder().decode(RoadmapsResponse.self, from: data)
+        let initial = try #require(response.assessments?.first)
+        #expect(initial.markdown == "# Baseline")
+        #expect(initial.avgHeartrate == nil)
+
+        // The initial assessment is its own cycle, after the roadmap it created.
+        let cycles = RoadmapCycle.build(roadmaps: response.roadmaps, assessments: [initial], dataSource: nil, today: "2026-12-20")
+        #expect(cycles.map(\.id) == ["roadmap:r1", "assessment:a0"])
+        #expect(cycles[1].isInitialBaseline)
+        #expect(cycles[1].totalWeeks == 12)
+        #expect(cycles[1].stats(runs: []).runsCount == 40)
+        #expect(RoadmapCycle.defaultID(cycles, today: "2026-12-20") == "roadmap:r1")
+        // A notification about the initial assessment opens the roadmap it created, as on the web.
+        #expect(RoadmapCycle.id(forAssessment: "a0", in: cycles, roadmaps: response.roadmaps) == "roadmap:r1")
+
+        // With no roadmap at all, the initial assessment is still there to read.
+        let alone = RoadmapCycle.build(roadmaps: [], assessments: [initial], dataSource: nil, today: "2026-12-20")
+        #expect(alone.map(\.id) == ["assessment:a0"])
+        #expect(RoadmapCycle.defaultID(alone, today: "2026-12-20") == "assessment:a0")
+        #expect(RoadmapCycle.id(forAssessment: "a0", in: alone, roadmaps: []) == "assessment:a0")
+    }
 }
 
 @Suite("Shoe tracking")

@@ -45,6 +45,8 @@ final class AppSession {
     }
 
     var trainingFocus: TrainingFocus?
+    /// The assessment the Roadmap tab should show next, from a tapped notification.
+    var roadmapFocusAssessmentID: String?
     /// Opens Settings → Notifications, from a tapped test notification.
     var showNotificationSettings = false
 
@@ -510,6 +512,15 @@ final class AppSession {
     func deleteRoadmap(_ roadmap: MacrocycleRoadmap) async throws {
         try await call { try await $0.deleteRoadmap(id: roadmap.id) }
         roadmaps.removeAll { $0.id == roadmap.id }
+        await loadRoadmaps()
+    }
+
+    func deleteAssessment(_ assessment: RoadmapAssessment) async throws {
+        try await call { try await $0.deleteAssessment(id: assessment.id) }
+        roadmapAssessments.removeAll { $0.id == assessment.id }
+        for index in roadmaps.indices where roadmaps[index].sourceAssessmentId == assessment.id {
+            roadmaps[index].sourceAssessmentId = nil
+        }
         await loadRoadmaps()
     }
 

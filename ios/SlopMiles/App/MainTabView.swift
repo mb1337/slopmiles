@@ -95,8 +95,9 @@ struct MainTabView: View {
         case .reviews:
             selection = .training
             session.trainingFocus = .latestReview
-        case .roadmap:
+        case .roadmap(let assessmentID):
             selection = .roadmap
+            session.roadmapFocusAssessmentID = assessmentID
         case .notificationSettings:
             selection = .settings
             session.showNotificationSettings = true
