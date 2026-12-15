@@ -90,6 +90,30 @@ struct AppSessionTests {
         #expect(session.roadmapsLoadError == nil)
     }
 
+    @Test func raceLoadFailuresLastUntilTheListIsCurrent() async throws {
+        let (session, server) = makeSession("races")
+        let list = #"{"races":[{"id":"r1","name":"Lakefront Half","date":"2027-03-06","distance":"Half Marathon","createdAt":""}]}"#
+        #expect(!session.hasLoadedRaces)
+        server.set("GET /api/races", status: 500, #"{"error":"Offline"}"#)
+        await session.loadRaces()
+        #expect(session.hasLoadedRaces)
+        #expect(session.racesLoadError == "Offline")
+
+        server.set("GET /api/races", list)
+        await session.loadRaces()
+        #expect(session.racesLoadError == nil)
+        #expect(session.races.map(\.id) == ["r1"])
+
+        // A failed refresh keeps the races it had, and a saved race returns the current list.
+        server.set("GET /api/races", status: 500, #"{"error":"Offline"}"#)
+        await session.loadRaces()
+        #expect(session.racesLoadError == "Offline")
+        #expect(session.races.map(\.id) == ["r1"])
+        server.set("POST /api/races", list)
+        try await session.saveRace(RaceDraft(date: "2027-03-06"), id: nil)
+        #expect(session.racesLoadError == nil)
+    }
+
     @Test func usesTheServersTimeZoneOnceSettingsLoad() async {
         let (session, _) = makeSession("zone")
         #expect(session.timeZone == .current)

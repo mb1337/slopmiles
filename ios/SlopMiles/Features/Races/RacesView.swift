@@ -20,12 +20,13 @@ struct RacesView: View {
         ScrollViewReader { proxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: 28) {
-                    calendar
+                    if let loadError = session.racesLoadError { loadErrorBanner(loadError) }
+                    calendar(proxy: proxy)
                     form
                         .id("form")
                         .padding(.top, 24)
                         .overlay(alignment: .top) { Hairline() }
-                    raceList(title: String(localized: "Upcoming"), races: session.upcomingRaces, emptyText: String(localized: "No upcoming races. Add one above and your coach will plan around it."), proxy: proxy)
+                    raceList(title: String(localized: "Upcoming"), races: session.upcomingRaces, emptyText: upcomingEmptyText, proxy: proxy)
                     if !session.pastRaces.isEmpty {
                         raceList(title: String(localized: "Past"), races: session.pastRaces, emptyText: nil, proxy: proxy)
                     }
@@ -56,9 +57,42 @@ struct RacesView: View {
         .errorAlert($error)
     }
 
+    // MARK: Loading
+
+    private func loadErrorBanner(_ message: String) -> some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .foregroundStyle(Hue.rose.strongText)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(session.races.isEmpty ? "Couldn't load your races" : "Couldn't refresh your races")
+                    .bodyFont(13, weight: .bold)
+                Text(message)
+                    .bodyFont(13)
+            }
+            .foregroundStyle(Hue.rose.strongText)
+            Spacer(minLength: 0)
+            Button("Try Again") { Task { await session.refreshAll() } }
+                .buttonStyle(OutlineButtonStyle(compact: true))
+                .disabled(session.isRefreshing)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Hue.rose.solid.opacity(0.35)))
+    }
+
+    /// Only says there are no races once the server has said so.
+    private var upcomingEmptyText: String {
+        if !session.hasLoadedRaces { return String(localized: "Loading your races…") }
+        if session.racesLoadError != nil, session.races.isEmpty {
+            return String(localized: "Your races will show here once they load.")
+        }
+        return String(localized: "No upcoming races. Add one above and your coach will plan around it.")
+    }
+
     // MARK: Calendar
 
-    private var calendar: some View {
+    private func calendar(proxy: ScrollViewProxy) -> some View {
         let racesByDate = Dictionary(grouping: session.races, by: \.date)
         let today = session.today
         let selectedDay = DateFormatting.dayString(from: formDate)
@@ -69,15 +103,13 @@ struct RacesView: View {
                 Spacer()
                 HStack(spacing: 6) {
                     monthButton("chevron.left", label: "Previous month") { shiftMonth(-1) }
-                    Button("Today") {
-                        month = Calendar.current.dateInterval(of: .month, for: .now)?.start ?? .now
-                    }
-                    .bodyFont(12, weight: .bold)
-                    .foregroundStyle(theme.accent)
-                    .padding(.horizontal, 12)
-                    .frame(minHeight: 36)
-                    .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(SlopTheme.borderStrong))
-                    .buttonStyle(.plain)
+                    Button("Today") { showMonth(of: todayDate) }
+                        .bodyFont(12, weight: .bold)
+                        .foregroundStyle(theme.accent)
+                        .padding(.horizontal, 12)
+                        .frame(minHeight: 36)
+                        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(SlopTheme.borderStrong))
+                        .buttonStyle(.plain)
                     monthButton("chevron.right", label: "Next month") { shiftMonth(1) }
                 }
             }
@@ -99,7 +131,7 @@ struct RacesView: View {
                     ForEach(Array(cells.chunked(into: 7).enumerated()), id: \.offset) { _, row in
                         GridRow {
                             ForEach(Array(row.enumerated()), id: \.offset) { _, day in
-                                cell(day, racesByDate: racesByDate, today: today, selectedDay: selectedDay)
+                                cell(day, racesByDate: racesByDate, today: today, selectedDay: selectedDay, proxy: proxy)
                             }
                         }
                     }
@@ -117,7 +149,8 @@ struct RacesView: View {
         return Array(symbols[first...] + symbols[..<first])
     }
 
-    /// Day strings for the month grid, `nil` for leading/trailing blanks.
+    /// Day strings for the month grid, `nil` for leading/trailing blanks. Always six weeks, so
+    /// the form below doesn't jump when picking a date there changes the month.
     private var cells: [String?] {
         let calendar = Calendar.current
         guard let range = calendar.range(of: .day, in: .month, for: month) else { return [] }
@@ -129,20 +162,19 @@ struct RacesView: View {
                 cells.append(DateFormatting.dayString(from: date))
             }
         }
-        while cells.count % 7 != 0 { cells.append(nil) }
+        while cells.count < 6 * 7 { cells.append(nil) }
         return cells
     }
 
     @ViewBuilder
-    private func cell(_ day: String?, racesByDate: [String: [RaceEvent]], today: String, selectedDay: String) -> some View {
+    private func cell(_ day: String?, racesByDate: [String: [RaceEvent]], today: String, selectedDay: String, proxy: ScrollViewProxy) -> some View {
         if let day {
             let races = racesByDate[day] ?? []
             let isToday = day == today
             let isSelected = day == selectedDay
             Button {
-                formDate = DateFormatting.parseDay(day) ?? formDate
-                if races.count == 1 { startEditing(races[0]) }
-                else if editingID != nil { editingID = nil }
+                select(day, races: races)
+                scrollToForm(proxy)
             } label: {
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 2) {
@@ -153,7 +185,13 @@ struct RacesView: View {
                             .padding(.vertical, isToday ? 2 : 0)
                             .background(isToday ? theme.accentSolid : .clear, in: .rect(cornerRadius: 6))
                         Spacer(minLength: 0)
-                        if !races.isEmpty {
+                        if races.count > 1 {
+                            // The chip below names the first race.
+                            Text(verbatim: "+\(races.count - 1)")
+                                .bodyFont(10, weight: .bold)
+                                .foregroundStyle(theme.accent)
+                                .fixedSize()
+                        } else if !races.isEmpty {
                             Image(systemName: "flag.fill")
                                 .font(.system(size: 9))
                                 .foregroundStyle(theme.accent)
@@ -201,6 +239,30 @@ struct RacesView: View {
         .accessibilityLabel(label)
     }
 
+    /// Tapping a day moves the form there: a day's only race opens for editing, and any other day
+    /// starts a new race. A race being added keeps what's typed; one being edited doesn't.
+    private func select(_ day: String, races: [RaceEvent]) {
+        if races.count == 1 {
+            // Tapping the race that's already open keeps its unsaved changes.
+            if editingID != races[0].id { startEditing(races[0]) }
+        } else if editingID != nil {
+            resetForm(to: day)
+        }
+        formDate = DateFormatting.parseDay(day) ?? formDate
+        focusedField = nil
+    }
+
+    private func scrollToForm(_ proxy: ScrollViewProxy) {
+        withAnimation { proxy.scrollTo("form", anchor: .top) }
+    }
+
+    private func showMonth(of date: Date) {
+        month = Calendar.current.dateInterval(of: .month, for: date)?.start ?? month
+    }
+
+    /// The server's today, at this phone's midnight.
+    private var todayDate: Date { DateFormatting.parseDay(session.today) ?? .now }
+
     private func shiftMonth(_ delta: Int) {
         month = Calendar.current.date(byAdding: .month, value: delta, to: month) ?? month
     }
@@ -214,16 +276,23 @@ struct RacesView: View {
                     .displayFont(20)
                 Spacer()
                 if editingID != nil {
-                    Button("Cancel", action: resetForm)
+                    Button("Cancel") { resetForm() }
                         .buttonStyle(GhostButtonStyle())
                 }
             }
 
             FieldLabel(String(localized: "Date")) {
-                DatePicker("Date", selection: $formDate, displayedComponents: .date)
+                DatePicker("Date", selection: Binding(
+                    get: { formDate },
+                    set: { date in
+                        formDate = date
+                        showMonth(of: date)
+                    }
+                ), displayedComponents: .date)
                     .labelsHidden()
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .slopField()
+                otherRacesOnDay
             }
 
             FieldLabel(String(localized: "Distance")) {
@@ -280,16 +349,46 @@ struct RacesView: View {
         }
     }
 
+    /// The races already on the form's day, so a day with several can be edited from the calendar.
+    @ViewBuilder
+    private var otherRacesOnDay: some View {
+        let day = DateFormatting.dayString(from: formDate)
+        let races = session.races.filter { $0.date == day && $0.id != editingID }
+        if !races.isEmpty {
+            VStack(alignment: .leading, spacing: 6) {
+                Text(editingID == nil ? "Already on this day. Tap to edit:" : "Also on this day. Tap to edit:")
+                    .bodyFont(12)
+                    .foregroundStyle(SlopTheme.muted)
+                FlowLayout(spacing: 6, lineSpacing: 6) {
+                    ForEach(races) { race in
+                        Button { startEditing(race) } label: {
+                            Label(race.name, systemImage: "pencil").labelStyle(TightLabelStyle())
+                        }
+                        .buttonStyle(OutlineButtonStyle(compact: true))
+                        .accessibilityLabel("Edit \(race.name)")
+                    }
+                }
+            }
+            .padding(.top, 2)
+        }
+    }
+
     private func startEditing(_ race: RaceEvent) {
         editingID = race.id
         draft = RaceDraft(race)
         formDate = DateFormatting.parseDay(race.date) ?? formDate
+        focusedField = nil
+        showMonth(of: formDate)
     }
 
-    private func resetForm() {
+    /// Back to a blank new race, today unless given a day.
+    private func resetForm(to day: String? = nil) {
+        let day = day ?? session.today
         editingID = nil
-        draft = RaceDraft(date: DateFormatting.dayString(from: .now), distance: "")
+        draft = RaceDraft(date: day, distance: "")
+        formDate = DateFormatting.parseDay(day) ?? .now
         focusedField = nil
+        showMonth(of: formDate)
     }
 
     private func save() async {
@@ -302,6 +401,8 @@ struct RacesView: View {
         await $error.capture("Couldn't save race") {
             try await session.saveRace(body, id: editingID)
             resetForm()
+            // Keep the race that was just saved in view.
+            if let saved = DateFormatting.parseDay(body.date) { showMonth(of: saved) }
         }
     }
 
@@ -321,7 +422,7 @@ struct RacesView: View {
                 if index > 0 { Hairline() }
                 RaceRow(race: race, today: session.today) {
                     startEditing(race)
-                    withAnimation { proxy.scrollTo("form", anchor: .top) }
+                    scrollToForm(proxy)
                 } onRemove: {
                     pendingDelete = race
                 }

@@ -26,6 +26,7 @@ final class AppSession {
     private(set) var hasLoadedReports = false
     private(set) var hasLoadedRuns = false
     private(set) var hasLoadedRoadmaps = false
+    private(set) var hasLoadedRaces = false
     /// Plans, runs and races grouped into training weeks, newest first (cached on input changes).
     private(set) var trainingWeeks: [TrainingWeek] = []
 
@@ -41,6 +42,8 @@ final class AppSession {
     private(set) var loadError: String?
     /// The last failure to load roadmaps (shown when there's nothing cached to display).
     private(set) var roadmapsLoadError: String?
+    /// The last failure to load races, until a load or a saved change brings the current list.
+    private(set) var racesLoadError: String?
     /// Set when the server's API version stopped matching this build.
     var compatibilityError: String?
 
@@ -268,10 +271,21 @@ final class AppSession {
     }
 
     func loadRaces() async {
-        if let races = try? await call({ try await $0.races() }) {
-            self.races = races
-            rebuildTrainingWeeks()
+        do {
+            applyRaces(try await call { try await $0.races() })
+        } catch where error.isCancellation {
+            return
+        } catch {
+            racesLoadError = error.localizedDescription
         }
+        hasLoadedRaces = true
+    }
+
+    private func applyRaces(_ races: [RaceEvent]) {
+        self.races = races
+        racesLoadError = nil
+        hasLoadedRaces = true
+        rebuildTrainingWeeks()
     }
 
     func loadShoes() async {
@@ -634,15 +648,13 @@ final class AppSession {
     }
 
     func saveRace(_ draft: RaceDraft, id: String?) async throws {
-        races = try await call { client in
+        applyRaces(try await call { client in
             if let id { try await client.updateRace(id: id, draft) } else { try await client.createRace(draft) }
-        }
-        rebuildTrainingWeeks()
+        })
     }
 
     func deleteRace(_ race: RaceEvent) async throws {
-        races = try await call { try await $0.deleteRace(id: race.id) }
-        rebuildTrainingWeeks()
+        applyRaces(try await call { try await $0.deleteRace(id: race.id) })
     }
 
     // MARK: Run notes
