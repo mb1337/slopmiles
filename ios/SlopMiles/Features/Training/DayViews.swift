@@ -610,11 +610,6 @@ struct LoggedRunCard: View {
             RunShoeQuickPicker(run: run, onAddShoe: onAddShoe)
                 .padding(.top, 12)
 
-            if let health = run.health {
-                HealthRunDetails(health: health)
-                    .padding(.top, 12)
-            }
-
             if let correction = run.correction {
                 RuledCallout(color: Hue.amber.solid.opacity(0.8)) {
                     Label("Corrected Workout", systemImage: "pencil")
