@@ -39,6 +39,8 @@ final class AppSession {
     var amendmentError: String?
     /// The last failure to load plans (shown when there's nothing cached to display).
     private(set) var loadError: String?
+    /// The last failure to load roadmaps (shown when there's nothing cached to display).
+    private(set) var roadmapsLoadError: String?
     /// Set when the server's API version stopped matching this build.
     var compatibilityError: String?
 
@@ -179,9 +181,15 @@ final class AppSession {
     }
 
     func loadRoadmaps() async {
-        if let response = try? await call({ try await $0.roadmaps() }) {
-            self.roadmaps = response.roadmaps
-            self.roadmapAssessments = response.assessments ?? []
+        do {
+            let response = try await call { try await $0.roadmaps() }
+            roadmaps = response.roadmaps
+            roadmapAssessments = response.assessments ?? []
+            roadmapsLoadError = nil
+        } catch where error.isCancellation {
+            return
+        } catch {
+            roadmapsLoadError = error.localizedDescription
         }
         hasLoadedRoadmaps = true
     }

@@ -301,6 +301,7 @@ struct AccentButtonStyle: ButtonStyle {
 /// A borderless text button (`text-[11px] font-bold text-stone-600 hover:bg-slop-panel`).
 struct GhostButtonStyle: ButtonStyle {
     var color: Color = SlopTheme.secondary
+    @Environment(\.isEnabled) private var isEnabled
     @Environment(\.slop) private var theme
 
     func makeBody(configuration: Configuration) -> some View {
@@ -311,6 +312,7 @@ struct GhostButtonStyle: ButtonStyle {
             .frame(minHeight: 36)
             .background(configuration.isPressed ? theme.panel : .clear, in: .rect(cornerRadius: 8))
             .contentShape(.rect)
+            .opacity(isEnabled ? 1 : 0.5)
     }
 }
 

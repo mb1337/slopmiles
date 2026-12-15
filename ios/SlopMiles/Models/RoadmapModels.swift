@@ -38,6 +38,82 @@ nonisolated struct MacrocycleRoadmap: Codable, Sendable, Hashable, Identifiable 
 
     func covers(_ day: String) -> Bool { startDate <= day && day <= endDate }
     func phase(on day: String) -> RoadmapPhase? { phases.first { $0.startDate <= day && day <= $0.endDate } }
+
+    /// `findPhaseForWeek`: the phase holding the week's midpoint, else the one sharing the most days.
+    func phase(forWeekFrom start: String, to end: String) -> RoadmapPhase? {
+        if let middle = phase(on: TrainingWeekBuilder.addDays(start, 3)) { return middle }
+        var best: RoadmapPhase?
+        var bestOverlap = 0
+        for phase in phases {
+            let from = max(phase.startDate, start), to = min(phase.endDate, end)
+            guard from <= to else { continue }
+            let days = (DateFormatting.daysBetween(from, to) ?? 0) + 1
+            if days > bestOverlap {
+                bestOverlap = days
+                best = phase
+            }
+        }
+        return best ?? phases.last
+    }
+
+    /// The `weeks` of `buildMacrocycles`: the training weeks this roadmap touches, aligned to the
+    /// review day like the Training tab, so the first and last can reach past the roadmap's dates.
+    /// `runs` are those from the active data source.
+    func weeks(runs: [StravaRun], reviewDayOfWeek: Int, today: String, timeZone: TimeZone = .current) -> [RoadmapWeek] {
+        let logged = runs.map { (day: $0.localDay(in: timeZone), seconds: $0.movingTimeSeconds) }
+        let weekStartDow = TrainingWeekBuilder.weekStartDow(reviewDayOfWeek: reviewDayOfWeek)
+        let last = TrainingWeekBuilder.weekStart(for: endDate, weekStartDow: weekStartDow)
+        var cursor = TrainingWeekBuilder.weekStart(for: startDate, weekStartDow: weekStartDow)
+        var weeks: [RoadmapWeek] = []
+        while cursor <= last, weeks.count < 60 {
+            let start = cursor, end = TrainingWeekBuilder.addDays(cursor, 6)
+            let phase = phase(forWeekFrom: start, to: end)
+            let minutes = (logged.filter { $0.day >= start && $0.day <= end }.reduce(0) { $0 + $1.seconds } / 60).rounded()
+            let targetMin = phase?.targetWeeklyMinutesMin ?? 0
+            weeks.append(RoadmapWeek(
+                number: weeks.count + 1,
+                startDate: start,
+                endDate: end,
+                phaseID: phase?.id,
+                targetMin: targetMin,
+                targetMax: max(targetMin, phase?.targetWeeklyMinutesMax ?? 0),
+                loggedMinutes: start > today && minutes == 0 ? nil : minutes
+            ))
+            cursor = TrainingWeekBuilder.addDays(cursor, 7)
+        }
+        return weeks
+    }
+}
+
+/// `MacrocycleWeekPoint`: one training week of a roadmap, planned and logged.
+nonisolated struct RoadmapWeek: Sendable, Hashable, Identifiable {
+    /// 1-based within the roadmap.
+    var number: Int
+    var startDate: String
+    var endDate: String
+    var phaseID: String?
+    var targetMin: Double
+    var targetMax: Double
+    /// Nil for a future week with nothing logged.
+    var loggedMinutes: Double?
+
+    var id: Int { number }
+    var label: String { "W\(number)" }
+
+    /// The target as a bar at least `minHeight` tall, so a fixed target (min == max) still shows.
+    /// Nil when the week has no target.
+    func targetBar(minHeight: Double) -> ClosedRange<Double>? {
+        guard targetMax > 0 else { return nil }
+        guard targetMax - targetMin < minHeight else { return targetMin...targetMax }
+        let bottom = max(0, (targetMin + targetMax - minHeight) / 2)
+        return bottom...(bottom + minHeight)
+    }
+
+    /// The weeks to label on a chart's axis: all of a short cycle, at most 8 evenly spaced from 12 weeks up.
+    static func axisLabels(_ weeks: [RoadmapWeek]) -> [String] {
+        let step = weeks.count < 12 ? 1 : Int((Double(weeks.count) / 8).rounded(.up))
+        return stride(from: 0, to: weeks.count, by: step).map { weeks[$0].label }
+    }
 }
 
 /// `AssessmentRecord`: the coach's look back over a window of training, either the initial
@@ -119,7 +195,10 @@ nonisolated struct RoadmapCycle: Sendable, Identifiable {
     var isFuture: Bool
     var totalDays: Int
     var elapsedDays: Int
+    /// Days until the cycle ends.
     var daysUntil: Int
+    /// Days until a roadmap that hasn't begun starts, else 0.
+    var daysUntilStart: Int
     var progressPct: Int
     var currentPhaseID: String?
 
@@ -180,6 +259,7 @@ nonisolated struct RoadmapCycle: Sendable, Identifiable {
                 totalDays: total,
                 elapsedDays: elapsed,
                 daysUntil: DateFormatting.daysBetween(today, roadmap.endDate) ?? 0,
+                daysUntilStart: assessed ? 0 : max(0, DateFormatting.daysBetween(today, roadmap.startDate) ?? 0),
                 progressPct: assessed ? 100 : Int((Double(elapsed) / Double(total) * 100).rounded()),
                 currentPhaseID: activePhaseID(roadmap, today: today)
             )
@@ -203,6 +283,7 @@ nonisolated struct RoadmapCycle: Sendable, Identifiable {
                 totalDays: total,
                 elapsedDays: total,
                 daysUntil: DateFormatting.daysBetween(today, end) ?? 0,
+                daysUntilStart: 0,
                 progressPct: 100,
                 currentPhaseID: nil
             ))
@@ -225,6 +306,12 @@ nonisolated struct RoadmapCycle: Sendable, Identifiable {
             ?? cycles.first { $0.roadmap?.covers(today) == true }?.id
             ?? cycles.first { $0.roadmap != nil }?.id
             ?? cycles.first?.id
+    }
+
+    /// The cycle holding the assessment this one's roadmap was built from.
+    func source(in cycles: [RoadmapCycle]) -> RoadmapCycle? {
+        guard let sourceID = roadmap?.sourceAssessmentId, sourceID != assessment?.id else { return nil }
+        return cycles.first { $0.assessment?.id == sourceID }
     }
 
     /// Where a tapped assessment notification leads (the web's `?assessment=` handling): the

@@ -78,6 +78,18 @@ struct AppSessionTests {
         #expect(session.hasSyncProblem)
     }
 
+    @Test func roadmapLoadFailuresLastUntilALoadWorks() async {
+        let (session, server) = makeSession("roadmaps")
+        server.set("GET /api/roadmaps", status: 500, #"{"error":"Offline"}"#)
+        await session.loadRoadmaps()
+        #expect(session.hasLoadedRoadmaps)
+        #expect(session.roadmapsLoadError == "Offline")
+
+        server.set("GET /api/roadmaps", #"{"roadmaps":[]}"#)
+        await session.loadRoadmaps()
+        #expect(session.roadmapsLoadError == nil)
+    }
+
     @Test func usesTheServersTimeZoneOnceSettingsLoad() async {
         let (session, _) = makeSession("zone")
         #expect(session.timeZone == .current)

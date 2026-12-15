@@ -286,6 +286,7 @@ struct WebParityTests {
         let upcoming = RoadmapCycle.build(roadmaps: [roadmap], assessments: [], dataSource: nil, today: "2026-12-12")[0]
         #expect(upcoming.isCurrent)
         #expect(upcoming.daysUntil == 85)
+        #expect(upcoming.daysUntilStart == 2)
         #expect(upcoming.totalDays == 84)
         #expect(upcoming.elapsedDays == 0)
         #expect(upcoming.currentPhaseID == "p1")
@@ -297,6 +298,64 @@ struct WebParityTests {
         let closed = RoadmapCycle.build(roadmaps: [roadmap], assessments: [review], dataSource: nil, today: "2027-03-10")[0]
         #expect(!closed.isCurrent)
         #expect(closed.progressPct == 100)
+        #expect(closed.daysUntilStart == 0)
+        let started = RoadmapCycle.build(roadmaps: [roadmap], assessments: [], dataSource: nil, today: "2026-12-14")[0]
+        #expect(started.daysUntilStart == 0)
+    }
+
+    /// A Wednesday-to-Tuesday roadmap reviewed on Sundays: weeks run Monday to Sunday.
+    @Test func roadmapWeeksFollowTheReviewDay() throws {
+        let roadmap = try JSONDecoder().decode(MacrocycleRoadmap.self, from: Data("""
+        {"id":"r1","createdAt":"2026-12-12T00:00:00Z","generatorMode":"ai","modelUsed":"m",
+         "title":"T","summary":"","startDate":"2026-12-09","endDate":"2026-12-29","phases":[
+          {"id":"p1","name":"Base","phaseType":"base","startDate":"2026-12-09","endDate":"2026-12-15",
+           "weeksCount":1,"targetWeeklyMinutesMin":180,"targetWeeklyMinutesMax":180,"details":""},
+          {"id":"p2","name":"Build","phaseType":"build","startDate":"2026-12-16","endDate":"2026-12-29",
+           "weeksCount":2,"targetWeeklyMinutesMin":200,"targetWeeklyMinutesMax":240,"details":""}]}
+        """.utf8))
+        func run(_ day: String) -> StravaRun {
+            StravaRun(
+                id: day, name: day, sportType: "Run", startDate: "\(day)T13:00:00Z", startDateLocal: "\(day)T07:00:00Z",
+                distanceMeters: 8000, movingTimeSeconds: 2400, elapsedTimeSeconds: 2400,
+                totalElevationGainMeters: 30, averageSpeedMps: 3.33, source: "strava_api"
+            )
+        }
+        let weeks = roadmap.weeks(runs: [run("2026-12-13"), run("2026-12-14")], reviewDayOfWeek: 0, today: "2026-12-14")
+        #expect(weeks.map(\.startDate) == ["2026-12-07", "2026-12-14", "2026-12-21", "2026-12-28"])
+        // The second week starts in Base but is mostly Build; the last one's midpoint is past the end.
+        #expect(weeks.map(\.phaseID) == ["p1", "p2", "p2", "p2"])
+        #expect(weeks.map(\.loggedMinutes) == [40, 40, nil, nil])
+
+        // Reviewed on Tuesdays, the weeks line up with the roadmap.
+        let aligned = roadmap.weeks(runs: [], reviewDayOfWeek: 2, today: "2026-12-14")
+        #expect(aligned.map(\.startDate) == ["2026-12-09", "2026-12-16", "2026-12-23"])
+
+        // A fixed target still has a bar, centered on it; a range keeps its own height.
+        #expect(weeks[0].targetBar(minHeight: 10) == 175...185)
+        #expect(weeks[1].targetBar(minHeight: 10) == 200...240)
+    }
+
+    @Test(arguments: [(11, 11), (12, 6), (16, 8), (20, 7), (60, 8)])
+    func longCyclesLabelFewerWeeks(count: Int, labels: Int) {
+        let weeks = (1...count).map { RoadmapWeek(number: $0, startDate: "", endDate: "", targetMin: 0, targetMax: 0) }
+        #expect(RoadmapWeek.axisLabels(weeks).count == labels)
+        #expect(RoadmapWeek.axisLabels(weeks).first == "W1")
+        #expect(weeks[0].targetBar(minHeight: 10) == nil)
+    }
+
+    @Test func sourceAssessmentStaysReachableOnceACycleIsAssessed() throws {
+        let roadmap = try JSONDecoder().decode(MacrocycleRoadmap.self, from: Data("""
+        {"id":"r1","createdAt":"2026-12-12T00:00:00Z","generatorMode":"ai","modelUsed":"m","title":"T","summary":"",
+         "startDate":"2026-12-14","endDate":"2027-03-07","sourceAssessmentId":"a0","phases":[]}
+        """.utf8))
+        let initial = RoadmapAssessment(id: "a0", triggerType: "initial", windowStartDate: "2026-09-19", windowEndDate: "2026-12-11")
+        let review = RoadmapAssessment(id: "a1", roadmapId: "r1", triggerType: "cycle_end", windowStartDate: "2026-12-14", windowEndDate: "2027-03-07")
+        for assessments in [[initial], [initial, review]] {
+            let cycles = RoadmapCycle.build(roadmaps: [roadmap], assessments: assessments, dataSource: nil, today: "2027-03-08")
+            let cycle = try #require(cycles.first { $0.roadmap != nil })
+            #expect(cycle.isAssessed == (assessments.count == 2))
+            #expect(cycle.source(in: cycles)?.id == "assessment:a0")
+        }
     }
 
     @Test func assessmentsAppearAsTheirOwnCycles() throws {

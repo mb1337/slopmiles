@@ -37,6 +37,10 @@ struct RoadmapView: View {
         ScrollViewReader { proxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: 28) {
+                    if let job = session.generationJob {
+                        GenerationBanner(job: job)
+                    }
+
                     if let cycle {
                         VStack(alignment: .leading, spacing: 16) {
                             selector(cycles, selected: cycle, isDefault: cycle.id == defaultID)
@@ -51,18 +55,20 @@ struct RoadmapView: View {
                         .overlay(alignment: .bottom) { Hairline() }
 
                         if let roadmap = cycle.roadmap {
-                            details(roadmap, source: sourceCycle(of: cycle, in: cycles)) { source in
+                            details(roadmap, source: cycle.source(in: cycles), isAssessed: cycle.isAssessed) { source in
                                 show(source.id, proxy: proxy)
                             }
                             phaseList(cycle, roadmap: roadmap)
                             VolumeTrajectory(
                                 roadmap: roadmap,
-                                runs: session.runs.from(source: session.settings?.dataSource),
-                                today: today,
-                                timeZone: session.timeZone
+                                weeks: roadmap.weeks(
+                                    runs: session.runs.from(source: session.settings?.dataSource),
+                                    reviewDayOfWeek: session.settings?.schedule.dayOfWeek ?? 0,
+                                    today: today,
+                                    timeZone: session.timeZone
+                                ),
+                                today: today
                             )
-                        } else if let job = session.generationJob {
-                            GenerationBanner(job: job)
                         }
 
                         if let assessment = cycle.assessment {
@@ -75,10 +81,12 @@ struct RoadmapView: View {
                     } else if !session.hasLoadedRoadmaps {
                         LoadingView(title: "Loading your roadmap…")
                             .frame(minHeight: 300)
-                    } else if session.needsInitialAssessment {
-                        if let job = session.generationJob {
-                            GenerationBanner(job: job)
+                    } else if let loadError = session.roadmapsLoadError {
+                        MascotEmptyState(String(localized: "Couldn't load your roadmap"), message: loadError) {
+                            Button("Try Again") { Task { await session.refreshAll() } }
+                                .buttonStyle(AccentButtonStyle(fullWidth: false))
                         }
+                    } else if session.needsInitialAssessment {
                         MascotEmptyState(
                             String(localized: "No roadmap yet"),
                             message: String(localized: "Your coach builds a multi-week macrocycle roadmap from your initial assessment, along with your first weekly plan.")
@@ -103,7 +111,7 @@ struct RoadmapView: View {
             }
         }
         .slopScreenBackground()
-        .refreshable { await session.loadRoadmaps() }
+        .refreshable { await session.refreshAll() }
         .confirmationDialog(
             "Delete this roadmap?",
             isPresented: Binding(get: { deletingRoadmap != nil }, set: { if !$0 { deletingRoadmap = nil } }),
@@ -139,18 +147,19 @@ struct RoadmapView: View {
             Text("The assessment is removed. Roadmaps and weekly plans built from it stay. It can't be undone.")
         }
         .errorAlert($error)
+        .onChange(of: session.isGenerating) { _, isGenerating in
+            // The coach may be writing to what an open dialog would delete.
+            if isGenerating {
+                deletingRoadmap = nil
+                deletingAssessment = nil
+            }
+        }
         .onChange(of: cycle?.id, initial: true) { _, _ in
             expandedPhase = cycle?.currentPhaseID
         }
     }
 
     // MARK: Navigation
-
-    /// `sourceAssessmentPeriod`: the cycle holding the assessment this roadmap was built from.
-    private func sourceCycle(of cycle: RoadmapCycle, in cycles: [RoadmapCycle]) -> RoadmapCycle? {
-        guard let sourceID = cycle.roadmap?.sourceAssessmentId, cycle.assessment == nil else { return nil }
-        return cycles.first { $0.assessment?.id == sourceID }
-    }
 
     /// Selects a cycle and scrolls to its assessment.
     private func show(_ id: String, proxy: ScrollViewProxy) {
@@ -270,8 +279,14 @@ struct RoadmapView: View {
 
     // MARK: Details
 
-    private func details(_ roadmap: MacrocycleRoadmap, source: RoadmapCycle?, onSource: @escaping (RoadmapCycle) -> Void) -> some View {
+    private func details(
+        _ roadmap: MacrocycleRoadmap,
+        source: RoadmapCycle?,
+        isAssessed: Bool,
+        onSource: @escaping (RoadmapCycle) -> Void
+    ) -> some View {
         let weeks = roadmap.phases.reduce(0) { $0 + max(1, $1.weeksCount) }
+        let sourceTitle = source?.isInitialBaseline == true ? String(localized: "Initial assessment") : String(localized: "Prior assessment")
         return VStack(alignment: .leading, spacing: 8) {
             FlowLayout(spacing: 10, lineSpacing: 4) {
                 EyebrowText(String(localized: "Macrocycle Roadmap"), color: theme.accent)
@@ -290,17 +305,15 @@ struct RoadmapView: View {
                     .labelStyle(TightLabelStyle())
                     .bodyFont(11, weight: .semibold)
                     .foregroundStyle(SlopTheme.muted)
-                if let source {
+                // Once the cycle has its own assessment below, the one before it is secondary.
+                if let source, isAssessed {
                     Button {
                         onSource(source)
                     } label: {
-                        Label(
-                            source.isInitialBaseline ? String(localized: "Initial assessment") : String(localized: "Prior assessment"),
-                            systemImage: "arrow.left"
-                        )
-                        .labelStyle(TightLabelStyle())
-                        .bodyFont(11, weight: .bold)
-                        .foregroundStyle(theme.accent)
+                        Label(sourceTitle, systemImage: "arrow.left")
+                            .labelStyle(TightLabelStyle())
+                            .bodyFont(11, weight: .bold)
+                            .foregroundStyle(theme.accent)
                     }
                     .buttonStyle(.plain)
                 }
@@ -310,6 +323,11 @@ struct RoadmapView: View {
                 .displayFont(22)
                 .foregroundStyle(SlopTheme.ink)
                 .padding(.top, 2)
+
+            if let source, !isAssessed {
+                SourceAssessmentButton(title: sourceTitle, range: rangeLabel(source)) { onSource(source) }
+                    .padding(.vertical, 4)
+            }
 
             if let summary = roadmap.summary.nonEmpty {
                 MarkdownView(summary)
@@ -338,6 +356,7 @@ struct RoadmapView: View {
                     .labelStyle(TightLabelStyle())
             }
             .buttonStyle(GhostButtonStyle(color: Hue.rose.strongText))
+            .disabled(session.isGenerating)
             .padding(.leading, -10)
         }
     }
@@ -358,7 +377,7 @@ struct RoadmapView: View {
 
     private func phaseList(_ cycle: RoadmapCycle, roadmap: MacrocycleRoadmap) -> some View {
         let spans = weekSpans(roadmap.phases)
-        let current = cycle.isCurrent ? cycle.currentPhaseID : nil
+        let current = cycle.isCurrent && cycle.daysUntilStart == 0 ? cycle.currentPhaseID : nil
         return VStack(spacing: 0) {
             ForEach(Array(roadmap.phases.enumerated()), id: \.element.id) { index, phase in
                 if index > 0 { Hairline() }
@@ -540,6 +559,41 @@ private struct PhaseRow: View {
     }
 }
 
+/// The way to the assessment a roadmap was built from, while the cycle has none of its own.
+private struct SourceAssessmentButton: View {
+    let title: String
+    let range: String
+    let action: () -> Void
+
+    @Environment(\.slop) private var theme
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                Image(systemName: "arrow.left")
+                    .font(.system(size: 14, weight: .bold))
+                    .foregroundStyle(theme.accent)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .bodyFont(14, weight: .bold)
+                        .foregroundStyle(theme.accent)
+                    Text("Roadmap source · \(range)")
+                        .bodyFont(12)
+                        .foregroundStyle(SlopTheme.secondary)
+                        .multilineTextAlignment(.leading)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .background(theme.softTint, in: .rect(cornerRadius: 12))
+            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(theme.accent.opacity(0.35)))
+            .contentShape(.rect(cornerRadius: 12))
+        }
+        .buttonStyle(.plain)
+    }
+}
+
 // MARK: - Cycle header
 
 private struct CycleHeader: View {
@@ -555,11 +609,26 @@ private struct CycleHeader: View {
         let pct = cycle.progressPct
         // Progress counts down only for the roadmap being trained now.
         let isCurrent = cycle.isCurrent && cycle.roadmap != nil
+        let daysUntilStart = cycle.daysUntilStart
 
         VStack(alignment: .leading, spacing: 14) {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    if isCurrent {
+                    if daysUntilStart > 0 {
+                        EyebrowText(String(localized: "Upcoming cycle"))
+                        Text("Starts in")
+                            .monoFont(12, weight: .semibold)
+                            .foregroundStyle(SlopTheme.muted)
+                        Text("\(daysUntilStart)")
+                            .monoFont(22)
+                        Text(daysUntilStart == 1 ? "day" : "days")
+                            .monoFont(12, weight: .semibold)
+                            .foregroundStyle(SlopTheme.muted)
+                        Spacer(minLength: 4)
+                        Text(cycle.totalWeeks == 1 ? "1 week" : "\(cycle.totalWeeks) weeks")
+                            .monoFont(11)
+                            .foregroundStyle(theme.accent)
+                    } else if isCurrent {
                         EyebrowText(String(localized: "Current cycle"))
                         if daysLeft <= 0 {
                             Text("Cycle complete")
@@ -578,9 +647,7 @@ private struct CycleHeader: View {
                     } else {
                         let weeks = cycle.totalWeeks
                         EyebrowText(
-                            cycle.isInitialBaseline ? String(localized: "Initial baseline")
-                                : cycle.isFuture ? String(localized: "Upcoming cycle")
-                                : String(localized: "Completed cycle")
+                            cycle.isInitialBaseline ? String(localized: "Initial baseline") : String(localized: "Completed cycle")
                         )
                         Text("\(weeks)")
                             .monoFont(22)
@@ -588,11 +655,9 @@ private struct CycleHeader: View {
                             .monoFont(12, weight: .semibold)
                             .foregroundStyle(SlopTheme.muted)
                         Spacer(minLength: 4)
-                        if !cycle.isFuture {
-                            Text(cycle.isAssessed ? "Assessed" : "Completed")
-                                .monoFont(11)
-                                .foregroundStyle(Hue.emerald.strongText)
-                        }
+                        Text(cycle.isAssessed ? "Assessed" : "Completed")
+                            .monoFont(11)
+                            .foregroundStyle(Hue.emerald.strongText)
                     }
                 }
                 SlopProgressBar(fraction: Double(pct) / 100)
@@ -622,6 +687,7 @@ private struct AssessmentSection: View {
     let assessment: RoadmapAssessment
     let onDelete: () -> Void
 
+    @Environment(AppSession.self) private var session
     @Environment(\.units) private var units
     @Environment(\.slop) private var theme
     @State private var copied = false
@@ -682,6 +748,7 @@ private struct AssessmentSection: View {
                     .labelStyle(TightLabelStyle())
             }
             .buttonStyle(GhostButtonStyle(color: Hue.rose.strongText))
+            .disabled(session.isGenerating)
             .padding(.leading, -10)
 
             Hairline()
@@ -733,54 +800,18 @@ private struct AssessmentSection: View {
 
 private struct VolumeTrajectory: View {
     let roadmap: MacrocycleRoadmap
-    /// Runs from the active data source.
-    let runs: [StravaRun]
+    let weeks: [RoadmapWeek]
     let today: String
-    let timeZone: TimeZone
     @Environment(\.slop) private var theme
 
-    private struct WeekPoint: Identifiable {
-        let id: Int
-        let start: String
-        let label: String
-        let targetMin: Double
-        let targetMax: Double
-        let actual: Double?
-    }
-
-    private var points: [WeekPoint] {
-        let logged = runs.map { (day: $0.localDay(in: timeZone), seconds: $0.movingTimeSeconds) }
-        var result: [WeekPoint] = []
-        var cursor = roadmap.startDate
-        var number = 1
-        while cursor <= roadmap.endDate, number <= 60 {
-            let end = TrainingWeekBuilder.addDays(cursor, 6)
-            let phase = roadmap.phase(on: cursor)
-            let start = cursor
-            let minutes = logged.filter { $0.day >= start && $0.day <= end }.reduce(0) { $0 + $1.seconds } / 60
-            result.append(WeekPoint(
-                id: number,
-                start: cursor,
-                label: "W\(number)",
-                targetMin: phase?.targetWeeklyMinutesMin ?? 0,
-                targetMax: phase?.targetWeeklyMinutesMax ?? 0,
-                actual: cursor > today ? nil : minutes.rounded()
-            ))
-            cursor = TrainingWeekBuilder.addDays(cursor, 7)
-            number += 1
-        }
-        return result
-    }
-
     var body: some View {
-        let points = points
-        if points.count >= 2 {
+        if weeks.count >= 2 {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(alignment: .firstTextBaseline) {
                     Text("Volume Trajectory")
                         .displayFont(17)
                     Spacer()
-                    Text("\(points.count) weeks")
+                    Text("\(weeks.count) weeks")
                         .monoFont(12, weight: .medium)
                         .foregroundStyle(SlopTheme.muted)
                 }
@@ -788,27 +819,30 @@ private struct VolumeTrajectory: View {
                     .bodyFont(12)
                     .foregroundStyle(SlopTheme.muted)
 
-                let top = max(points.map(\.targetMax).max() ?? 0, points.compactMap(\.actual).max() ?? 0, 60) * 1.1
+                let top = max(weeks.map(\.targetMax).max() ?? 0, weeks.compactMap(\.loggedMinutes).max() ?? 0, 60) * 1.1
+                let labels = Set(RoadmapWeek.axisLabels(weeks))
                 Chart {
-                    ForEach(points) { point in
+                    // Every week keeps its place on the axis, with or without a target.
+                    ForEach(weeks) { week in
+                        let bar = week.targetBar(minHeight: top * 0.04) ?? 0...0
                         BarMark(
-                            x: .value("Week", point.label),
-                            yStart: .value("Target min", point.targetMin),
-                            yEnd: .value("Target max", point.targetMax),
+                            x: .value("Week", week.label),
+                            yStart: .value("Target min", bar.lowerBound),
+                            yEnd: .value("Target max", bar.upperBound),
                             width: .ratio(0.7)
                         )
-                        .foregroundStyle(theme.softTint)
+                        .foregroundStyle(theme.accent.opacity(0.28))
                         .clipShape(.rect(cornerRadius: 4))
                     }
-                    ForEach(points.filter { $0.actual != nil }) { point in
-                        LineMark(x: .value("Week", point.label), y: .value("Logged", point.actual ?? 0))
+                    ForEach(weeks.filter { $0.loggedMinutes != nil }) { week in
+                        LineMark(x: .value("Week", week.label), y: .value("Logged", week.loggedMinutes ?? 0))
                             .foregroundStyle(theme.accent)
                             .lineStyle(StrokeStyle(lineWidth: 2.5, lineCap: .round))
                             .interpolationMethod(.monotone)
                             .symbol(.circle)
                             .symbolSize(24)
                     }
-                    if let current = points.last(where: { $0.start <= today }), roadmap.covers(today) {
+                    if let current = weeks.last(where: { $0.startDate <= today }), roadmap.covers(today) {
                         RuleMark(x: .value("Week", current.label))
                             .foregroundStyle(theme.accent.opacity(0.35))
                             .lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 3]))
@@ -827,9 +861,10 @@ private struct VolumeTrajectory: View {
                     }
                 }
                 .chartXAxis {
+                    // A category axis marks every week even when given fewer values, so skip labels here.
                     AxisMarks { value in
-                        AxisValueLabel {
-                            if let label = value.as(String.self) {
+                        if let label = value.as(String.self), labels.contains(label) {
+                            AxisValueLabel {
                                 Text(label).monoFont(10, weight: .medium).foregroundStyle(SlopTheme.muted)
                             }
                         }

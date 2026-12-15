@@ -72,7 +72,7 @@ nonisolated enum TrainingWeekBuilder {
         dataSource: String?,
         timeZone: TimeZone = .current
     ) -> [TrainingWeek] {
-        let weekStartDow = (((reviewDayOfWeek % 7) + 7) % 7 + 1) % 7 // 0 = Sunday
+        let weekStartDow = weekStartDow(reviewDayOfWeek: reviewDayOfWeek)
         let reports = allReports
             .filter { DataSources.sharesHistory($0.dataSource, dataSource) }
             .sorted { $0.createdAt > $1.createdAt }
@@ -257,6 +257,11 @@ nonisolated enum TrainingWeekBuilder {
     static func weekday(of day: String) -> Int {
         guard let date = date(day) else { return 1 }
         return utc.component(.weekday, from: date)
+    }
+
+    /// `getWeekStartDow`: training weeks start the day after the review day (0 = Sunday).
+    static func weekStartDow(reviewDayOfWeek: Int) -> Int {
+        (((reviewDayOfWeek % 7) + 7) % 7 + 1) % 7
     }
 
     static func weekStart(for day: String, weekStartDow: Int) -> String {
