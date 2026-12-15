@@ -7,7 +7,6 @@ import type {
   RaceEvent,
   RoadmapPhase,
   StravaRun,
-  UnitPreference,
 } from './types.js';
 import {
   addDaysIso,
@@ -382,48 +381,4 @@ export function getDefaultMacrocycleId(
   if (latestRoadmap) return latestRoadmap.id;
 
   return periods[0].id;
-}
-
-export function formatRoadmapAsMarkdown(
-  roadmap: MacrocycleRoadmap,
-  units: UnitPreference
-): string {
-  const fmtDistRange = (minKm?: number, maxKm?: number): string => {
-    if (!minKm && !maxKm) return '';
-    const factor = units === 'mi' ? 1 / 1.609344 : 1;
-    const a = minKm ? Math.round(minKm * factor) : null;
-    const b = maxKm ? Math.round(maxKm * factor) : null;
-    if (a && b && a !== b) return ` (~${a}–${b} ${units}/wk)`;
-    if (a || b) return ` (~${a ?? b} ${units}/wk)`;
-    return '';
-  };
-
-  const lines: string[] = [
-    `# ${roadmap.title}`,
-    `> **Window:** ${roadmap.startDate} to ${roadmap.endDate}${roadmap.goalRaceName ? ` · **Goal Race:** ${roadmap.goalRaceName}${roadmap.goalRaceDate ? ` (${roadmap.goalRaceDate})` : ''}` : ''}`,
-    '',
-  ];
-
-  if (roadmap.summary.trim()) {
-    lines.push(roadmap.summary.trim(), '');
-  }
-
-  lines.push('## Training Phases', '');
-  for (const phase of roadmap.phases) {
-    const volText =
-      phase.targetWeeklyMinutesMin === phase.targetWeeklyMinutesMax
-        ? `${phase.targetWeeklyMinutesMin} min/wk`
-        : `${phase.targetWeeklyMinutesMin}–${phase.targetWeeklyMinutesMax} min/wk`;
-    const distText = fmtDistRange(phase.targetWeeklyDistanceKmMin, phase.targetWeeklyDistanceKmMax);
-    lines.push(
-      `### ${phase.name} (${phase.startDate} – ${phase.endDate}, ${phase.weeksCount}w)`,
-      `*${phase.phaseType.toUpperCase()} · Target: ${volText}${distText}*`,
-      ''
-    );
-    if (phase.details.trim()) {
-      lines.push(phase.details.trim(), '');
-    }
-  }
-
-  return lines.join('\n').trim() + '\n';
 }

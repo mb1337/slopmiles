@@ -441,16 +441,6 @@ export const api = {
       roadmaps?: MacrocycleRoadmap[];
     }>('/api/assessments'),
 
-  deleteAssessment: (id: string) =>
-    apiRequest<{ ok: boolean }>(`/api/assessments/${encodeURIComponent(id)}`, {
-      method: 'DELETE',
-    }),
-
-  deleteRoadmap: (id: string) =>
-    apiRequest<{ ok: boolean }>(`/api/roadmaps/${encodeURIComponent(id)}`, {
-      method: 'DELETE',
-    }),
-
   answerFollowUpQuestions: (
     reportId: string,
     answers: Array<{ questionId: string; answer: string }>,

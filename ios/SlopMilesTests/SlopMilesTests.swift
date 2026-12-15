@@ -343,21 +343,6 @@ struct WebParityTests {
         #expect(weeks[0].targetBar(minHeight: 10) == nil)
     }
 
-    @Test func sourceAssessmentStaysReachableOnceACycleIsAssessed() throws {
-        let roadmap = try JSONDecoder().decode(MacrocycleRoadmap.self, from: Data("""
-        {"id":"r1","createdAt":"2026-12-12T00:00:00Z","generatorMode":"ai","modelUsed":"m","title":"T","summary":"",
-         "startDate":"2026-12-14","endDate":"2027-03-07","sourceAssessmentId":"a0","phases":[]}
-        """.utf8))
-        let initial = RoadmapAssessment(id: "a0", triggerType: "initial", windowStartDate: "2026-09-19", windowEndDate: "2026-12-11")
-        let review = RoadmapAssessment(id: "a1", roadmapId: "r1", triggerType: "cycle_end", windowStartDate: "2026-12-14", windowEndDate: "2027-03-07")
-        for assessments in [[initial], [initial, review]] {
-            let cycles = RoadmapCycle.build(roadmaps: [roadmap], assessments: assessments, dataSource: nil, today: "2027-03-08")
-            let cycle = try #require(cycles.first { $0.roadmap != nil })
-            #expect(cycle.isAssessed == (assessments.count == 2))
-            #expect(cycle.source(in: cycles)?.id == "assessment:a0")
-        }
-    }
-
     @Test func assessmentsAppearAsTheirOwnCycles() throws {
         let data = Data("""
         {"roadmaps":[{"id":"r1","createdAt":"2026-12-12T00:00:00Z","generatorMode":"ai","modelUsed":"m",

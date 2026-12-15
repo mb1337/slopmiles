@@ -13,7 +13,6 @@ import type {
 } from '../shared/types.js';
 import {
   buildMacrocycles,
-  formatRoadmapAsMarkdown,
   getDefaultMacrocycleId,
 } from '../shared/macrocycles.js';
 import {
@@ -284,15 +283,6 @@ describe('buildMacrocycles pairing (assessments are to roadmaps what weekly revi
     assert.equal(macrocycles[2].roadmap, null);
     assert.equal(macrocycles[2].assessment?.id, 'assess-init');
     assert.equal(macrocycles[2].isInitialBaseline, true);
-  });
-
-  it('formats a roadmap cleanly as Markdown', () => {
-    const md = formatRoadmapAsMarkdown(makeRoadmap(), 'mi');
-    assert.match(md, /# Spring Half Marathon Build/);
-    assert.match(md, /### Aerobic Base/);
-    assert.match(md, /220–260 min\/wk/);
-    assert.match(md, /- Easy runs \+ 4x20s strides/);
-    assert.match(md, /Keep 80%\+ strictly easy\./);
   });
 });
 

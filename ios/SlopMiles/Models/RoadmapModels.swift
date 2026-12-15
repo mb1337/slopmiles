@@ -308,12 +308,6 @@ nonisolated struct RoadmapCycle: Sendable, Identifiable {
             ?? cycles.first?.id
     }
 
-    /// The cycle holding the assessment this one's roadmap was built from.
-    func source(in cycles: [RoadmapCycle]) -> RoadmapCycle? {
-        guard let sourceID = roadmap?.sourceAssessmentId, sourceID != assessment?.id else { return nil }
-        return cycles.first { $0.assessment?.id == sourceID }
-    }
-
     /// Where a tapped assessment notification leads (the web's `?assessment=` handling): the
     /// roadmap the assessment closed or created, else the assessment on its own.
     static func id(forAssessment id: String, in cycles: [RoadmapCycle], roadmaps: [MacrocycleRoadmap]) -> String? {

@@ -12,10 +12,6 @@ struct RoadmapView: View {
     @State private var expandedPhase: String?
     @State private var reveal = AccordionReveal()
     @State private var scrollPosition = ScrollPosition()
-    @State private var copied = false
-    @State private var deletingRoadmap: MacrocycleRoadmap?
-    @State private var deletingAssessment: RoadmapAssessment?
-    @State private var error: ErrorMessage?
 
     private static let assessmentAnchor = "roadmap-assessment"
     private var today: String { session.today }
@@ -55,9 +51,7 @@ struct RoadmapView: View {
                         .overlay(alignment: .bottom) { Hairline() }
 
                         if let roadmap = cycle.roadmap {
-                            details(roadmap, source: cycle.source(in: cycles), isAssessed: cycle.isAssessed) { source in
-                                show(source.id, proxy: proxy)
-                            }
+                            details(roadmap)
                             phaseList(cycle, roadmap: roadmap)
                             VolumeTrajectory(
                                 roadmap: roadmap,
@@ -72,7 +66,7 @@ struct RoadmapView: View {
                         }
 
                         if let assessment = cycle.assessment {
-                            AssessmentSection(assessment: assessment) { deletingAssessment = assessment }
+                            AssessmentSection(assessment: assessment)
                                 .id(assessment.id)
                                 .padding(.top, cycle.roadmap == nil ? 0 : 28)
                                 .overlay(alignment: .top) { if cycle.roadmap != nil { Hairline() } }
@@ -112,48 +106,6 @@ struct RoadmapView: View {
         }
         .slopScreenBackground()
         .refreshable { await session.refreshAll() }
-        .confirmationDialog(
-            "Delete this roadmap?",
-            isPresented: Binding(get: { deletingRoadmap != nil }, set: { if !$0 { deletingRoadmap = nil } }),
-            titleVisibility: .visible,
-            presenting: deletingRoadmap
-        ) { roadmap in
-            Button("Delete Roadmap", role: .destructive) {
-                Task {
-                    await $error.capture("Couldn't delete the roadmap") {
-                        try await session.deleteRoadmap(roadmap)
-                        selectedID = nil
-                    }
-                }
-            }
-        } message: { roadmap in
-            Text("\(roadmap.title) and its phases are removed. Your weekly plans stay. It can't be undone.")
-        }
-        .confirmationDialog(
-            "Delete this assessment?",
-            isPresented: Binding(get: { deletingAssessment != nil }, set: { if !$0 { deletingAssessment = nil } }),
-            titleVisibility: .visible,
-            presenting: deletingAssessment
-        ) { assessment in
-            Button("Delete Assessment", role: .destructive) {
-                Task {
-                    await $error.capture("Couldn't delete the assessment") {
-                        try await session.deleteAssessment(assessment)
-                        selectedID = nil
-                    }
-                }
-            }
-        } message: { _ in
-            Text("The assessment is removed. Roadmaps and weekly plans built from it stay. It can't be undone.")
-        }
-        .errorAlert($error)
-        .onChange(of: session.isGenerating) { _, isGenerating in
-            // The coach may be writing to what an open dialog would delete.
-            if isGenerating {
-                deletingRoadmap = nil
-                deletingAssessment = nil
-            }
-        }
         .onChange(of: cycle?.id, initial: true) { _, _ in
             expandedPhase = cycle?.currentPhaseID
         }
@@ -279,14 +231,8 @@ struct RoadmapView: View {
 
     // MARK: Details
 
-    private func details(
-        _ roadmap: MacrocycleRoadmap,
-        source: RoadmapCycle?,
-        isAssessed: Bool,
-        onSource: @escaping (RoadmapCycle) -> Void
-    ) -> some View {
+    private func details(_ roadmap: MacrocycleRoadmap) -> some View {
         let weeks = roadmap.phases.reduce(0) { $0 + max(1, $1.weeksCount) }
-        let sourceTitle = source?.isInitialBaseline == true ? String(localized: "Initial assessment") : String(localized: "Prior assessment")
         return VStack(alignment: .leading, spacing: 8) {
             FlowLayout(spacing: 10, lineSpacing: 4) {
                 EyebrowText(String(localized: "Macrocycle Roadmap"), color: theme.accent)
@@ -305,18 +251,6 @@ struct RoadmapView: View {
                     .labelStyle(TightLabelStyle())
                     .bodyFont(11, weight: .semibold)
                     .foregroundStyle(SlopTheme.muted)
-                // Once the cycle has its own assessment below, the one before it is secondary.
-                if let source, isAssessed {
-                    Button {
-                        onSource(source)
-                    } label: {
-                        Label(sourceTitle, systemImage: "arrow.left")
-                            .labelStyle(TightLabelStyle())
-                            .bodyFont(11, weight: .bold)
-                            .foregroundStyle(theme.accent)
-                    }
-                    .buttonStyle(.plain)
-                }
             }
 
             Text(roadmap.title)
@@ -324,53 +258,12 @@ struct RoadmapView: View {
                 .foregroundStyle(SlopTheme.ink)
                 .padding(.top, 2)
 
-            if let source, !isAssessed {
-                SourceAssessmentButton(title: sourceTitle, range: rangeLabel(source)) { onSource(source) }
-                    .padding(.vertical, 4)
-            }
-
             if let summary = roadmap.summary.nonEmpty {
                 MarkdownView(summary)
                     .bodyFont(14)
                     .foregroundStyle(SlopTheme.body)
             }
-
-            Button {
-                UIPasteboard.general.string = markdown(roadmap)
-                copied = true
-                Task {
-                    try? await Task.sleep(for: .seconds(2))
-                    copied = false
-                }
-            } label: {
-                Label(copied ? "Copied" : "Copy", systemImage: copied ? "checkmark" : "doc.on.doc")
-                    .labelStyle(TightLabelStyle())
-            }
-            .buttonStyle(GhostButtonStyle())
-            .padding(.leading, -10)
-
-            Button {
-                deletingRoadmap = roadmap
-            } label: {
-                Label("Delete roadmap", systemImage: "trash")
-                    .labelStyle(TightLabelStyle())
-            }
-            .buttonStyle(GhostButtonStyle(color: Hue.rose.strongText))
-            .disabled(session.isGenerating)
-            .padding(.leading, -10)
         }
-    }
-
-    private func markdown(_ roadmap: MacrocycleRoadmap) -> String {
-        var lines = ["# \(roadmap.title)", "", "\(DateFormatting.weekRange(roadmap.startDate, roadmap.endDate))", ""]
-        if let summary = roadmap.summary.nonEmpty { lines += [summary, ""] }
-        for phase in roadmap.phases {
-            lines.append("## \(phase.name) (\(phase.phaseType.label), \(phase.weeksCount)w)")
-            lines.append("\(DateFormatting.weekRange(phase.startDate, phase.endDate)) · \(volumeRange(phase))")
-            if let details = phase.details.nonEmpty { lines += ["", details] }
-            lines.append("")
-        }
-        return lines.joined(separator: "\n")
     }
 
     // MARK: Phases
@@ -559,41 +452,6 @@ private struct PhaseRow: View {
     }
 }
 
-/// The way to the assessment a roadmap was built from, while the cycle has none of its own.
-private struct SourceAssessmentButton: View {
-    let title: String
-    let range: String
-    let action: () -> Void
-
-    @Environment(\.slop) private var theme
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 12) {
-                Image(systemName: "arrow.left")
-                    .font(.system(size: 14, weight: .bold))
-                    .foregroundStyle(theme.accent)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(title)
-                        .bodyFont(14, weight: .bold)
-                        .foregroundStyle(theme.accent)
-                    Text("Roadmap source · \(range)")
-                        .bodyFont(12)
-                        .foregroundStyle(SlopTheme.secondary)
-                        .multilineTextAlignment(.leading)
-                }
-                Spacer(minLength: 0)
-            }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 10)
-            .background(theme.softTint, in: .rect(cornerRadius: 12))
-            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(theme.accent.opacity(0.35)))
-            .contentShape(.rect(cornerRadius: 12))
-        }
-        .buttonStyle(.plain)
-    }
-}
-
 // MARK: - Cycle header
 
 private struct CycleHeader: View {
@@ -685,12 +543,9 @@ private struct CycleHeader: View {
 /// window of training, below its roadmap or on its own.
 private struct AssessmentSection: View {
     let assessment: RoadmapAssessment
-    let onDelete: () -> Void
 
-    @Environment(AppSession.self) private var session
     @Environment(\.units) private var units
     @Environment(\.slop) private var theme
-    @State private var copied = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -725,31 +580,6 @@ private struct AssessmentSection: View {
                     .bodyFont(12)
                     .foregroundStyle(SlopTheme.muted)
             }
-
-            if let markdown = assessment.markdown?.nonEmpty {
-                Button {
-                    UIPasteboard.general.string = markdown
-                    copied = true
-                    Task {
-                        try? await Task.sleep(for: .seconds(2))
-                        copied = false
-                    }
-                } label: {
-                    Label(copied ? "Copied" : "Copy", systemImage: copied ? "checkmark" : "doc.on.doc")
-                        .labelStyle(TightLabelStyle())
-                }
-                .buttonStyle(GhostButtonStyle())
-                .padding(.leading, -10)
-                .accessibilityLabel(copied ? "Copied" : "Copy assessment as Markdown")
-            }
-
-            Button(action: onDelete) {
-                Label("Delete assessment", systemImage: "trash")
-                    .labelStyle(TightLabelStyle())
-            }
-            .buttonStyle(GhostButtonStyle(color: Hue.rose.strongText))
-            .disabled(session.isGenerating)
-            .padding(.leading, -10)
 
             Hairline()
                 .padding(.vertical, 12)

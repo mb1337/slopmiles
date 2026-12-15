@@ -597,28 +597,13 @@ final class AppSession {
         try? await coach.load()
     }
 
-    // MARK: Deleting plans & roadmaps
+    // MARK: Deleting plans
 
     /// Deletes a weekly review together with the plan it wrote.
     func deleteReport(_ report: WeeklyReport) async throws {
         try await call { try await $0.deleteReport(id: report.id) }
         reports.removeAll { $0.id == report.id }
         rebuildTrainingWeeks()
-    }
-
-    func deleteRoadmap(_ roadmap: MacrocycleRoadmap) async throws {
-        try await call { try await $0.deleteRoadmap(id: roadmap.id) }
-        roadmaps.removeAll { $0.id == roadmap.id }
-        await loadRoadmaps()
-    }
-
-    func deleteAssessment(_ assessment: RoadmapAssessment) async throws {
-        try await call { try await $0.deleteAssessment(id: assessment.id) }
-        roadmapAssessments.removeAll { $0.id == assessment.id }
-        for index in roadmaps.indices where roadmaps[index].sourceAssessmentId == assessment.id {
-            roadmaps[index].sourceAssessmentId = nil
-        }
-        await loadRoadmaps()
     }
 
     /// Reverts the coach's correction of a synced run to the original data.

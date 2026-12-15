@@ -1,16 +1,12 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
-  ArrowLeft,
   ArrowRight,
-  Check,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
-  Copy,
   Flag,
   RefreshCw,
   Sparkles,
-  Trash2,
 } from 'lucide-react';
 import {
   Bar,
@@ -33,12 +29,10 @@ import type {
 } from '../../shared/types';
 import {
   buildMacrocycles,
-  formatRoadmapAsMarkdown,
   getDefaultMacrocycleId,
   type MacrocyclePeriod,
 } from '../../shared/macrocycles';
 import { mergeRunsById } from '../../shared/trainingWeeks';
-import { copyTextToClipboard } from '../lib/browser';
 import {
   formatDateTime,
   formatDistance,
@@ -51,7 +45,6 @@ import {
 import { getThemePalette, useResolvedThemeMode } from '../lib/themes';
 import { MarkdownContent } from './MarkdownContent';
 import { MascotImage } from './MascotImage';
-import { InlineDeleteConfirm } from './InlineDeleteConfirm';
 import { PeriodStatStrip } from './PeriodStatStrip';
 import { RoadmapSelector } from './RoadmapSelector';
 
@@ -69,8 +62,6 @@ interface RoadmapViewProps {
   onSelectMacrocycleId: (id: string | null) => void;
   onRunInitialAssessmentAndPlan: () => void;
   onOpenCoach: () => void;
-  onDeleteAssessment: (id: string) => void;
-  onDeleteRoadmap: (id: string) => void;
 }
 
 function formatVolumeRange(minMin: number, maxMin: number): string {
@@ -107,17 +98,9 @@ export function RoadmapView({
   onSelectMacrocycleId,
   onRunInitialAssessmentAndPlan,
   onOpenCoach,
-  onDeleteAssessment,
-  onDeleteRoadmap,
 }: RoadmapViewProps) {
   const [selectedPhaseId, setSelectedPhaseId] = useState<string | null>(null);
   const [expandedMobilePhaseId, setExpandedMobilePhaseId] = useState<string | null>(null);
-  const [copiedKey, setCopiedKey] = useState<'idle' | 'roadmap' | 'assessment' | 'failed'>('idle');
-  const [confirmingDeleteRoadmapId, setConfirmingDeleteRoadmapId] = useState<string | null>(null);
-  const [confirmingDeleteAssessmentId, setConfirmingDeleteAssessmentId] = useState<string | null>(
-    null
-  );
-  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const units = settings.athlete.units;
   const resolvedMode = useResolvedThemeMode();
@@ -182,11 +165,8 @@ export function RoadmapView({
   const hasOlder = currentIndex >= 0 && currentIndex < macrocycles.length - 1;
   const hasNewer = currentIndex > 0;
 
-  // Reset selected phase & confirmations when switching macrocycles
+  // Reset selected phase when switching macrocycles
   useEffect(() => {
-    setCopiedKey('idle');
-    setConfirmingDeleteRoadmapId(null);
-    setConfirmingDeleteAssessmentId(null);
     const phases = selectedMacrocycle?.roadmap?.phases ?? [];
     if (phases.length === 0) {
       setSelectedPhaseId(null);
@@ -202,26 +182,12 @@ export function RoadmapView({
     setExpandedMobilePhaseId(preferred);
   }, [selectedMacrocycle?.id, selectedMacrocycle?.currentPhaseId, selectedMacrocycle?.roadmap?.phases]);
 
-  useEffect(() => {
-    return () => {
-      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
-    };
-  }, []);
-
   const stepMacrocycle = (direction: 'older' | 'newer') => {
     if (direction === 'older' && hasOlder) {
       onSelectMacrocycleId(macrocycles[currentIndex + 1].id);
     } else if (direction === 'newer' && hasNewer) {
       onSelectMacrocycleId(macrocycles[currentIndex - 1].id);
     }
-  };
-
-  const handleCopyText = async (text: string, key: 'roadmap' | 'assessment') => {
-    if (!text) return;
-    if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
-    const ok = await copyTextToClipboard(text);
-    setCopiedKey(ok ? key : 'failed');
-    copyTimerRef.current = setTimeout(() => setCopiedKey('idle'), 2000);
   };
 
   const selectedRoadmap = selectedMacrocycle?.roadmap ?? null;
@@ -236,13 +202,6 @@ export function RoadmapView({
 
   const selectedPhase: RoadmapPhase | null =
     selectedPhaseIndex >= 0 ? phases[selectedPhaseIndex] : null;
-
-  const sourceAssessmentPeriod = useMemo(() => {
-    if (!selectedMacrocycle?.sourceAssessmentId || selectedMacrocycle.assessment) return null;
-    return (
-      macrocycles.find((m) => m.assessment?.id === selectedMacrocycle.sourceAssessmentId) ?? null
-    );
-  }, [selectedMacrocycle, macrocycles]);
 
   // Compute week span labels ("W1–W4") for each phase
   const phaseWeekSpans = useMemo(() => {
@@ -442,129 +401,49 @@ export function RoadmapView({
           {/* ==================== MACROCYCLE ROADMAP SECTION (OMITTED FOR INITIAL ASSESSMENT) ==================== */}
           {selectedRoadmap && (
             <section className="space-y-6">
-              {/* Roadmap Header & Actions */}
-              <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-                <div className="min-w-0">
-                  <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
-                    <span className="text-[11px] font-bold uppercase tracking-wider text-slop-accent">
-                      Macrocycle Roadmap
+              {/* Roadmap Header */}
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-slop-accent">
+                    Macrocycle Roadmap
+                  </span>
+                  <span className="font-mono-num text-xs font-semibold text-stone-600 dark:text-stone-400">
+                    {formatShortDate(selectedRoadmap.startDate)} –{' '}
+                    {formatShortDate(selectedRoadmap.endDate)} ({selectedMacrocycle.totalWeeks}w ·{' '}
+                    {phases.length} {phases.length === 1 ? 'phase' : 'phases'})
+                  </span>
+                  {selectedRoadmap.goalRaceName && (
+                    <span className="inline-flex items-center gap-1 rounded-md bg-fuchsia-100 px-2 py-0.5 text-[10px] font-bold text-fuchsia-900 dark:bg-fuchsia-500/20 dark:text-fuchsia-300">
+                      <Flag aria-hidden="true" className="h-2.5 w-2.5" />
+                      {selectedRoadmap.goalRaceName}
+                      {selectedRoadmap.goalRaceDate
+                        ? ` · ${formatShortDate(selectedRoadmap.goalRaceDate)}`
+                        : ''}
                     </span>
-                    <span className="font-mono-num text-xs font-semibold text-stone-600 dark:text-stone-400">
-                      {formatShortDate(selectedRoadmap.startDate)} –{' '}
-                      {formatShortDate(selectedRoadmap.endDate)} ({selectedMacrocycle.totalWeeks}w ·{' '}
-                      {phases.length} {phases.length === 1 ? 'phase' : 'phases'})
-                    </span>
-                    {selectedRoadmap.goalRaceName && (
-                      <span className="inline-flex items-center gap-1 rounded-md bg-fuchsia-100 px-2 py-0.5 text-[10px] font-bold text-fuchsia-900 dark:bg-fuchsia-500/20 dark:text-fuchsia-300">
-                        <Flag aria-hidden="true" className="h-2.5 w-2.5" />
-                        {selectedRoadmap.goalRaceName}
-                        {selectedRoadmap.goalRaceDate
-                          ? ` · ${formatShortDate(selectedRoadmap.goalRaceDate)}`
-                          : ''}
-                      </span>
-                    )}
-                    <span className="inline-flex max-w-full items-center gap-1 text-[11px] font-semibold text-stone-500 dark:text-stone-400">
-                      <Sparkles aria-hidden="true" className="h-3 w-3 shrink-0 text-slop-accent" />
-                      <span className="truncate">
-                        {selectedRoadmap.generatorMode !== 'demo_fallback'
-                          ? selectedRoadmap.modelUsed
-                          : 'Preview'}
-                      </span>
-                    </span>
-                    {sourceAssessmentPeriod && (
-                      <button
-                        type="button"
-                        onClick={() => onSelectMacrocycleId(sourceAssessmentPeriod.id)}
-                        className="inline-flex items-center gap-1 text-[11px] font-bold text-slop-accent hover:underline"
-                      >
-                        <ArrowLeft aria-hidden="true" className="h-3 w-3" />
-                        {sourceAssessmentPeriod.isInitialBaseline
-                          ? 'Initial assessment'
-                          : 'Prior assessment'}
-                      </button>
-                    )}
-                  </div>
-
-                  <h2 className="font-display mt-1.5 text-xl font-bold text-slop-ink sm:text-2xl">
-                    {selectedRoadmap.title}
-                  </h2>
-
-                  {selectedRoadmap.summary && (
-                    <div className="mt-2">
-                      <MarkdownContent
-                        content={selectedRoadmap.summary}
-                        className="text-sm text-stone-700 dark:text-stone-300"
-                      />
-                    </div>
                   )}
+                  <span className="inline-flex max-w-full items-center gap-1 text-[11px] font-semibold text-stone-500 dark:text-stone-400">
+                    <Sparkles aria-hidden="true" className="h-3 w-3 shrink-0 text-slop-accent" />
+                    <span className="truncate">
+                      {selectedRoadmap.generatorMode !== 'demo_fallback'
+                        ? selectedRoadmap.modelUsed
+                        : 'Preview'}
+                    </span>
+                  </span>
                 </div>
 
-                <div className="flex shrink-0 items-center gap-1.5">
-                  {confirmingDeleteRoadmapId === selectedRoadmap.id ? (
-                    <InlineDeleteConfirm
-                      label="Delete roadmap?"
-                      confirmLabel="Delete"
-                      onCancel={() => setConfirmingDeleteRoadmapId(null)}
-                      onConfirm={() => {
-                        setConfirmingDeleteRoadmapId(null);
-                        onDeleteRoadmap(selectedRoadmap.id);
-                      }}
+                <h2 className="font-display mt-1.5 text-xl font-bold text-slop-ink sm:text-2xl">
+                  {selectedRoadmap.title}
+                </h2>
+
+                {selectedRoadmap.summary && (
+                  <div className="mt-2">
+                    <MarkdownContent
+                      content={selectedRoadmap.summary}
+                      className="text-sm text-stone-700 dark:text-stone-300"
                     />
-                  ) : (
-                    <>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          void handleCopyText(
-                            formatRoadmapAsMarkdown(selectedRoadmap, units),
-                            'roadmap'
-                          )
-                        }
-                        aria-label="Copy roadmap as Markdown"
-                        title="Copy roadmap as Markdown"
-                        className="slop-btn inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[0.6875rem] font-bold text-stone-600 hover:bg-slop-panel hover:text-slop-ink dark:text-stone-400"
-                      >
-                        {copiedKey === 'roadmap' ? (
-                          <>
-                            <Check
-                              aria-hidden="true"
-                              className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400"
-                            />
-                            <span>Copied</span>
-                          </>
-                        ) : copiedKey === 'failed' ? (
-                          <span>Copy failed</span>
-                        ) : (
-                          <>
-                            <Copy aria-hidden="true" className="h-3.5 w-3.5" />
-                            <span>Copy</span>
-                          </>
-                        )}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setConfirmingDeleteRoadmapId(selectedRoadmap.id)}
-                        aria-label="Delete roadmap"
-                        title="Delete roadmap"
-                        className="slop-btn inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[0.6875rem] font-bold text-stone-500 hover:bg-rose-50 hover:text-rose-700 dark:text-stone-400 dark:hover:bg-rose-500/20 dark:hover:text-rose-300"
-                      >
-                        <Trash2 aria-hidden="true" className="h-3.5 w-3.5" />
-                        <span>Delete</span>
-                      </button>
-                    </>
-                  )}
-                </div>
+                  </div>
+                )}
               </div>
-
-              <span role="status" aria-live="polite" className="sr-only">
-                {copiedKey === 'roadmap'
-                  ? 'Roadmap copied to clipboard'
-                  : copiedKey === 'assessment'
-                    ? 'Assessment copied to clipboard'
-                    : copiedKey === 'failed'
-                      ? 'Copy failed'
-                      : ''}
-              </span>
 
               {/* ==================== TRAINING PHASES: MOBILE ACCORDION (< lg) ==================== */}
               {phases.length > 0 && (
@@ -1029,105 +908,50 @@ export function RoadmapView({
               }
             >
               {/* Compact Metadata Header */}
-              <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-                <div className="min-w-0">
-                  <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
-                    <span className="text-[11px] font-bold uppercase tracking-wider text-slop-accent">
-                      {selectedAssessment.triggerType === 'initial'
-                        ? 'Initial Assessment'
-                        : 'Macrocycle Assessment'}
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-slop-accent">
+                    {selectedAssessment.triggerType === 'initial'
+                      ? 'Initial Assessment'
+                      : 'Macrocycle Assessment'}
+                  </span>
+                  <span className="font-mono-num text-xs font-bold text-slop-ink">
+                    {formatShortDate(selectedAssessment.windowStartDate)} –{' '}
+                    {formatShortDate(selectedAssessment.windowEndDate)} (
+                    {Math.max(1, Math.round(selectedAssessment.lookbackDays / 7))}w)
+                  </span>
+                  {selectedAssessment.raceName && (
+                    <span className="inline-flex items-center gap-1 rounded-md bg-fuchsia-100 px-2 py-0.5 text-[10px] font-bold text-fuchsia-900 dark:bg-fuchsia-500/20 dark:text-fuchsia-300">
+                      <Flag aria-hidden="true" className="h-2.5 w-2.5" />
+                      {selectedAssessment.raceName}
                     </span>
-                    <span className="font-mono-num text-xs font-bold text-slop-ink">
-                      {formatShortDate(selectedAssessment.windowStartDate)} –{' '}
-                      {formatShortDate(selectedAssessment.windowEndDate)} (
-                      {Math.max(1, Math.round(selectedAssessment.lookbackDays / 7))}w)
+                  )}
+                  <span className="inline-flex max-w-full items-center gap-1 text-[11px] font-semibold text-stone-500 dark:text-stone-400">
+                    <Sparkles aria-hidden="true" className="h-3 w-3 shrink-0 text-slop-accent" />
+                    <span className="truncate">
+                      {selectedAssessment.generatorMode !== 'demo_fallback'
+                        ? selectedAssessment.modelUsed
+                        : 'Preview'}
                     </span>
-                    {selectedAssessment.raceName && (
-                      <span className="inline-flex items-center gap-1 rounded-md bg-fuchsia-100 px-2 py-0.5 text-[10px] font-bold text-fuchsia-900 dark:bg-fuchsia-500/20 dark:text-fuchsia-300">
-                        <Flag aria-hidden="true" className="h-2.5 w-2.5" />
-                        {selectedAssessment.raceName}
-                      </span>
-                    )}
-                    <span className="inline-flex max-w-full items-center gap-1 text-[11px] font-semibold text-stone-500 dark:text-stone-400">
-                      <Sparkles aria-hidden="true" className="h-3 w-3 shrink-0 text-slop-accent" />
-                      <span className="truncate">
-                        {selectedAssessment.generatorMode !== 'demo_fallback'
-                          ? selectedAssessment.modelUsed
-                          : 'Preview'}
-                      </span>
-                    </span>
-                  </div>
+                  </span>
+                </div>
 
-                  <p className="font-mono-num mt-1 text-[0.6875rem] font-medium text-stone-500 dark:text-stone-400">
-                    {selectedAssessment.runsCount}{' '}
-                    {selectedAssessment.runsCount === 1 ? 'run' : 'runs'} ·{' '}
-                    {formatMinutes(Math.round(selectedAssessment.totalMovingSeconds / 60))} ·{' '}
-                    {formatDistance(selectedAssessment.totalDistanceKm, units)}
-                    {selectedAssessment.avgHeartrate
-                      ? ` · ${Math.round(selectedAssessment.avgHeartrate)} bpm avg`
-                      : ''}{' '}
-                    · Generated {formatDateTime(selectedAssessment.createdAt)}
+                <p className="font-mono-num mt-1 text-[0.6875rem] font-medium text-stone-500 dark:text-stone-400">
+                  {selectedAssessment.runsCount}{' '}
+                  {selectedAssessment.runsCount === 1 ? 'run' : 'runs'} ·{' '}
+                  {formatMinutes(Math.round(selectedAssessment.totalMovingSeconds / 60))} ·{' '}
+                  {formatDistance(selectedAssessment.totalDistanceKm, units)}
+                  {selectedAssessment.avgHeartrate
+                    ? ` · ${Math.round(selectedAssessment.avgHeartrate)} bpm avg`
+                    : ''}{' '}
+                  · Generated {formatDateTime(selectedAssessment.createdAt)}
+                </p>
+
+                {selectedAssessment.triggerReason && (
+                  <p className="mt-1 text-xs italic text-stone-500 dark:text-stone-400">
+                    {selectedAssessment.triggerReason}
                   </p>
-
-                  {selectedAssessment.triggerReason && (
-                    <p className="mt-1 text-xs italic text-stone-500 dark:text-stone-400">
-                      {selectedAssessment.triggerReason}
-                    </p>
-                  )}
-                </div>
-
-                <div className="flex shrink-0 items-center gap-1.5">
-                  {confirmingDeleteAssessmentId === selectedAssessment.id ? (
-                    <InlineDeleteConfirm
-                      label="Delete?"
-                      confirmLabel="Delete"
-                      onCancel={() => setConfirmingDeleteAssessmentId(null)}
-                      onConfirm={() => {
-                        setConfirmingDeleteAssessmentId(null);
-                        onDeleteAssessment(selectedAssessment.id);
-                      }}
-                    />
-                  ) : (
-                    <>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          void handleCopyText(selectedAssessment.markdown, 'assessment')
-                        }
-                        aria-label="Copy assessment as Markdown"
-                        title="Copy assessment as Markdown"
-                        className="slop-btn inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[0.6875rem] font-bold text-stone-600 hover:bg-slop-panel hover:text-slop-ink dark:text-stone-400"
-                      >
-                        {copiedKey === 'assessment' ? (
-                          <>
-                            <Check
-                              aria-hidden="true"
-                              className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400"
-                            />
-                            <span>Copied</span>
-                          </>
-                        ) : copiedKey === 'failed' ? (
-                          <span>Copy failed</span>
-                        ) : (
-                          <>
-                            <Copy aria-hidden="true" className="h-3.5 w-3.5" />
-                            <span>Copy</span>
-                          </>
-                        )}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setConfirmingDeleteAssessmentId(selectedAssessment.id)}
-                        aria-label="Delete assessment"
-                        title="Delete assessment"
-                        className="slop-btn inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[0.6875rem] font-bold text-stone-500 hover:bg-rose-50 hover:text-rose-700 dark:text-stone-400 dark:hover:bg-rose-500/20 dark:hover:text-rose-300"
-                      >
-                        <Trash2 aria-hidden="true" className="h-3.5 w-3.5" />
-                        <span>Delete</span>
-                      </button>
-                    </>
-                  )}
-                </div>
+                )}
               </div>
 
               {/* Pure Markdown Assessment Body directly on open canvas */}

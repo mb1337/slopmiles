@@ -1168,41 +1168,6 @@ export default function App() {
     }
   };
 
-  const handleDeleteAssessment = async (id: string) => {
-    try {
-      await api.deleteAssessment(id);
-      setAssessments((prev) => prev.filter((a) => a.id !== id));
-      setRoadmaps((prev) =>
-        prev.map((rm) =>
-          rm.sourceAssessmentId === id ? { ...rm, sourceAssessmentId: undefined } : rm
-        )
-      );
-      setReports((prev) =>
-        prev.map((r) => (r.assessmentId === id ? { ...r, assessmentId: undefined } : r))
-      );
-      if (selectedMacrocycleId === `assessment:${id}`) {
-        setSelectedMacrocycleId(null);
-      }
-    } catch (err) {
-      setErrorBanner(err instanceof Error ? err.message : String(err));
-    }
-  };
-
-  const handleDeleteRoadmap = async (id: string) => {
-    try {
-      await api.deleteRoadmap(id);
-      setRoadmaps((prev) => prev.filter((rm) => rm.id !== id));
-      setAssessments((prev) =>
-        prev.map((a) => (a.roadmapId === id ? { ...a, roadmapId: undefined } : a))
-      );
-      if (selectedMacrocycleId === `roadmap:${id}`) {
-        setSelectedMacrocycleId(null);
-      }
-    } catch (err) {
-      setErrorBanner(err instanceof Error ? err.message : String(err));
-    }
-  };
-
   const updateWorkoutCompletion = async (
     reportId: string,
     workoutId: string,
@@ -2037,8 +2002,6 @@ export default function App() {
                   onSelectMacrocycleId={setSelectedMacrocycleId}
                   onRunInitialAssessmentAndPlan={handleGenerateReview}
                   onOpenCoach={() => switchTab('coach')}
-                  onDeleteAssessment={handleDeleteAssessment}
-                  onDeleteRoadmap={handleDeleteRoadmap}
                 />
               )}
 
