@@ -57,6 +57,7 @@ struct HealthRunDetails: View {
 
     private func zoneBar(_ zones: [Double]) -> some View {
         let total = zones.reduce(0, +)
+        let gaps = CGFloat(max(0, zones.filter { $0 > 0 }.count - 1)) * 2
         return VStack(alignment: .leading, spacing: 6) {
             EyebrowText(String(localized: "Heart Rate Zones"))
             GeometryReader { proxy in
@@ -64,7 +65,7 @@ struct HealthRunDetails: View {
                     ForEach(0..<5, id: \.self) { index in
                         if zones[index] > 0 {
                             Self.zoneHues[index].solid
-                                .frame(width: max(2, (proxy.size.width - 8) * zones[index] / total))
+                                .frame(width: max(2, (proxy.size.width - gaps) * zones[index] / total))
                         }
                     }
                 }
