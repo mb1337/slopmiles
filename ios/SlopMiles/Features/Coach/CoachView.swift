@@ -564,15 +564,17 @@ private struct ChatModelMenu: View {
     let settings: AppSettings
 
     @Environment(AppSession.self) private var session
-    @State private var models: [AiModelInfo] = []
     @State private var isSaving = false
     @State private var error: ErrorMessage?
 
     var body: some View {
         let slot = ProviderModelSlot(settings: settings, task: .chat)
+        let store = session.providerModels
+        let models = store.models(for: slot.provider)
         let label = slot.activeLabel(models)
+        let request = ProviderModelStore.Request(provider: slot.provider, cliAvailable: slot.cliAvailable)
         Menu {
-            Picker("Chat model", selection: binding(slot.model, key: slot.modelKey)) {
+            Picker("Chat model", selection: binding(slot.model) { slot.fields(selecting: $0, from: models) }) {
                 if slot.allowsDefaultModel {
                     Text(slot.defaultModelLabel(models)).tag("")
                 }
@@ -582,13 +584,26 @@ private struct ChatModelMenu: View {
             }
             .pickerStyle(.inline)
             if let effort = slot.effort {
-                Picker(effort.label, selection: binding(effort.value, key: effort.key)) {
+                Picker(effort.label, selection: binding(effort.value) { [effort.key: $0] }) {
                     Text("Default").tag("")
                     ForEach(slot.effortLevels(models), id: \.self) { level in
                         Text(ProviderModelSlot.effortLabel(level)).tag(level)
                     }
                 }
                 .pickerStyle(.menu)
+            }
+            Section {
+                Button {
+                    Task { await store.load(request) }
+                } label: {
+                    Label(store.isLoading(slot.provider) ? "Refreshing Models…" : "Refresh Models", systemImage: "arrow.clockwise")
+                }
+                .disabled(store.isLoading(slot.provider))
+                .menuActionDismissBehavior(.disabled)
+            } header: {
+                if store.entries[slot.provider]?.error != nil {
+                    Text("Couldn't list live \(slot.provider.cliName) models")
+                }
             }
         } label: {
             HStack(spacing: 6) {
@@ -610,27 +625,18 @@ private struct ChatModelMenu: View {
         .disabled(isSaving)
         .opacity(isSaving ? 0.6 : 1)
         .accessibilityLabel("Chat model: \(label)")
-        .task(id: slot.provider) { await load(slot.provider) }
+        .task(id: request) { await store.load(request) }
         .errorAlert($error)
     }
 
-    private func load(_ provider: AIProvider) async {
-        models = provider.fallbackModels
-        // The built-in list stands in when the CLI can't list its models, as on the web.
-        if let response = try? await session.call({ try await $0.providerModels(provider) }),
-           !response.models.isEmpty {
-            models = response.models
-        }
-    }
-
-    private func binding(_ value: String, key: String) -> Binding<String> {
+    private func binding(_ value: String, fields: @escaping (String) -> [String: String]) -> Binding<String> {
         Binding(get: { value }, set: { newValue in
             guard newValue != value else { return }
             Task {
                 isSaving = true
                 defer { isSaving = false }
                 await $error.capture("Couldn't change the chat model") {
-                    try await session.updateSettings(SettingsPatch(providerFields: [key: newValue]))
+                    try await session.updateSettings(SettingsPatch(providerFields: fields(newValue)))
                 }
             }
         })

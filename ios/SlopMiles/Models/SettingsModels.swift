@@ -27,6 +27,13 @@ nonisolated struct AthleteProfile: Codable, Sendable, Hashable {
         case coachingPhilosophy, strengthDaysPerWeek, strengthEquipment, strengthNotes
     }
 
+    /// The profile as it's saved. Compare with this, so a trailing space in the name isn't an edit.
+    var trimmingName: AthleteProfile {
+        var profile = self
+        profile.name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        return profile
+    }
+
     /// Writes every field, since `PUT /api/settings` merges the profile: a missing
     /// `runDaysPerWeek` would keep the old value, while `null` means "Flexible".
     func encode(to encoder: any Encoder) throws {
@@ -308,10 +315,25 @@ nonisolated struct ProviderModelSlot: Sendable, Hashable {
     /// `getAvailableEffortLevels`: levels for the selected model, keeping the saved one.
     func effortLevels(_ models: [AiModelInfo]) -> [String] {
         guard let effort else { return [] }
-        let selected = models.first { $0.id == model } ?? models.first { $0.isDefault == true }
-        var levels = selected?.reasoningEfforts.flatMap { $0.isEmpty ? nil : $0 } ?? effort.fallbackLevels
+        var levels = supportedEffortLevels(of: model, in: models)
         if !effort.value.isEmpty, !levels.contains(effort.value) { levels.append(effort.value) }
         return levels
+    }
+
+    private func supportedEffortLevels(of model: String, in models: [AiModelInfo]) -> [String] {
+        let selected = models.first { $0.id == model } ?? models.first { $0.isDefault == true }
+        return selected?.reasoningEfforts.flatMap { $0.isEmpty ? nil : $0 } ?? effort?.fallbackLevels ?? []
+    }
+
+    /// The settings that switch to `newModel`, resetting a saved effort it doesn't support to
+    /// the CLI's default in the same save.
+    func fields(selecting newModel: String, from models: [AiModelInfo]) -> [String: String] {
+        var fields = [modelKey: newModel]
+        if let effort, !effort.value.isEmpty,
+           !supportedEffortLevels(of: newModel, in: models).contains(effort.value) {
+            fields[effort.key] = ""
+        }
+        return fields
     }
 
     /// `formatReasoningEffortLabel`

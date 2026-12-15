@@ -469,6 +469,34 @@ struct SettingsEditingTests {
         #expect(agy.modelOptions([]).map(\.id) == ["gemini-4-neon-high"])
     }
 
+    @Test func switchingModelsResetsAnUnsupportedEffort() throws {
+        var settings = try settings()
+        let models = [
+            AiModelInfo(id: "gpt-6.2-sol", label: "GPT-6.2 Sol", reasoningEfforts: ["low", "high", "max"], isDefault: true),
+            AiModelInfo(id: "mini", label: "Mini", reasoningEfforts: ["low"]),
+        ]
+        let review = ProviderModelSlot(settings: settings, task: .review)
+        #expect(review.fields(selecting: "mini", from: models) == ["codexModel": "mini", "codexReasoningEffort": ""])
+        #expect(review.fields(selecting: "gpt-6.2-sol", from: models) == ["codexModel": "gpt-6.2-sol"])
+        // A blank model is the CLI's default one.
+        #expect(review.fields(selecting: "", from: models) == ["codexModel": ""])
+
+        let chat = ProviderModelSlot(settings: settings, task: .chat)
+        #expect(chat.fields(selecting: "mini", from: models) == ["codexChatModel": "mini"])
+
+        settings.aiProvider = "antigravity_cli"
+        #expect(ProviderModelSlot(settings: settings, task: .review).fields(selecting: "x", from: []) == ["agyModel": "x"])
+    }
+
+    @Test func trailingSpaceInTheNameIsNotAnEdit() throws {
+        let athlete = try settings().athlete
+        var draft = athlete
+        draft.name += " "
+        #expect(draft.trimmingName == athlete)
+        draft.name += "Two"
+        #expect(draft.trimmingName != athlete)
+    }
+
     @Test func chatModelButtonReadsLikeTheWebHeader() throws {
         var settings = try settings()
         settings.codexChatModel = ""
@@ -538,5 +566,95 @@ struct SettingsEditingTests {
         #expect(WorkoutTimeGroups.normalizedTime("7:5") == nil)
         #expect(WorkoutTimeGroups.unusedTime(["05:00", "05:30"]) == "06:00")
         #expect(WorkoutTimeGroups.summary(nil).components(separatedBy: " · ").count == 2)
+    }
+}
+
+@Suite("Suggestion chips")
+struct SuggestionTextTests {
+    private func without(_ phrase: String, _ text: String) -> String { SuggestionText.remove(phrase, from: text) }
+
+    @Test func appendingDropsTrailingPunctuation() {
+        #expect(SuggestionText.append("Barbell", to: nil, separator: ", ") == "Barbell")
+        #expect(SuggestionText.append("Barbell", to: "Dumbbells, ", separator: ", ") == "Dumbbells, Barbell")
+        #expect(SuggestionText.append("Be direct", to: "I like hills.", separator: ". ") == "I like hills. Be direct")
+        #expect(SuggestionText.append("barbell", to: "Barbell.", separator: ", ") == "Barbell.")
+    }
+
+    @Test func togglingTwiceRestoresTheText() {
+        for text in ["", "Dumbbells", "Dumbbells, Foam Roller"] {
+            let on = SuggestionText.toggle("Barbell", in: text, separator: ", ")
+            #expect(SuggestionText.contains("Barbell", in: on))
+            #expect(SuggestionText.toggle("Barbell", in: on, separator: ", ") == text)
+        }
+    }
+
+    @Test func removingKeepsTheAthletesOwnWords() {
+        #expect(without("Barbell", "Barbell, Dumbbells") == "Dumbbells")
+        #expect(without("Barbell", "Dumbbells, barbell, Foam Roller") == "Dumbbells, Foam Roller")
+        #expect(without("Be direct", "I like hills. Be direct.") == "I like hills.")
+        #expect(without("Dumbbells", "I own Dumbbells, bands") == "I own, bands")
+        #expect(without("Dumbbells", "two Dumbbells at home") == "two at home")
+        #expect(without("Barbell", "two Barbells, bands") == "two, bands")
+        #expect(without("Barbell", "Bands\nBarbell\nBox") == "Bands\nBox")
+        #expect(without("Barbell", "Barbell, barbell") == "")
+    }
+}
+
+@MainActor
+@Suite("Provider models")
+struct ProviderModelStoreTests {
+    private final class Server {
+        var replies: [Result<ProviderModelsResponse, any Error>]
+        var calls = 0
+        init(_ replies: [Result<ProviderModelsResponse, any Error>]) { self.replies = replies }
+        func next() async throws -> ProviderModelsResponse {
+            calls += 1
+            let reply = replies.removeFirst()
+            await Task.yield()
+            return try reply.get()
+        }
+    }
+
+    private static let live = ProviderModelsResponse(models: [AiModelInfo(id: "gpt-6.2-sol", label: "GPT-6.2 Sol")], live: true)
+    private static let missing = ProviderModelsResponse(models: AIProvider.codex.fallbackModels, live: false, error: "Codex CLI binary not found")
+    private let installed = ProviderModelStore.Request(provider: .codex, cliAvailable: true)
+    private let notInstalled = ProviderModelStore.Request(provider: .codex, cliAvailable: false)
+
+    @Test func installingTheCLIReplacesTheFallbackModels() async {
+        let server = Server([.success(Self.missing), .success(Self.live)])
+        let store = ProviderModelStore { _ in try await server.next() }
+        // The install finishes while the first answer is still on its way.
+        async let before: Void = store.load(notInstalled)
+        async let after: Void = store.load(installed)
+        _ = await (before, after)
+        #expect(server.calls == 2)
+        #expect(store.models(for: .codex).map(\.id) == ["gpt-6.2-sol"])
+        #expect(store.entries[.codex]?.isLive == true)
+        #expect(!store.isLoading(.codex))
+    }
+
+    @Test func pickersShareOneFetch() async {
+        let server = Server([.success(Self.live)])
+        let store = ProviderModelStore { _ in try await server.next() }
+        async let review: Void = store.load(installed)
+        async let chat: Void = store.load(installed)
+        _ = await (review, chat)
+        #expect(server.calls == 1)
+    }
+
+    @Test func aFailedRefreshKeepsLiveModelsAndCanBeRetried() async {
+        let standIn = ProviderModelsResponse(models: AIProvider.codex.fallbackModels, live: true)
+        let server = Server([.failure(URLError(.timedOut)), .success(Self.live), .failure(URLError(.timedOut)), .success(standIn)])
+        let store = ProviderModelStore { _ in try await server.next() }
+        await store.load(installed)
+        #expect(store.models(for: .codex) == AIProvider.codex.fallbackModels)
+        #expect(store.entries[.codex]?.error != nil)
+        await store.load(installed)
+        #expect(store.entries[.codex]?.error == nil)
+        for isLive in [false, true] {
+            await store.load(installed)
+            #expect(store.models(for: .codex).map(\.id) == ["gpt-6.2-sol"])
+            #expect(store.entries[.codex]?.isLive == isLive)
+        }
     }
 }

@@ -45,6 +45,7 @@ struct OnboardingView: View {
     @State private var harnesses: [HarnessInfo] = []
     @State private var serverInDocker = false
     @State private var runningProviders: Set<String> = []
+    @State private var copiedCommand: String?
     @FocusState private var focus: Field?
 
     private enum Field { case name, goal, injuries, philosophy, equipment, strengthNotes }
@@ -82,6 +83,11 @@ struct OnboardingView: View {
         .task(id: step == .coach) {
             guard step == .coach else { return }
             await loadHarnesses()
+        }
+        .task(id: coachRequest) {
+            // Listing models doubles as the sign-in check, so ask again each time the step opens.
+            guard let coachRequest, coachRequest.cliAvailable else { return }
+            await session.providerModels.load(coachRequest)
         }
         .task(id: anyHarnessRunning) {
             guard anyHarnessRunning else { return }
@@ -129,7 +135,20 @@ struct OnboardingView: View {
 
     private var footer: some View {
         VStack(spacing: 10) {
-            if step == .finish {
+            if step == .finish, !session.needsInitialAssessment {
+                HStack(spacing: 10) {
+                    backButton
+                    Button {
+                        finish(generatePlan: false)
+                    } label: {
+                        HStack(spacing: 8) {
+                            if isBusy { ProgressView().tint(.white) } else { Image(systemName: "checkmark") }
+                            Text("Save & Close")
+                        }
+                    }
+                    .buttonStyle(AccentButtonStyle())
+                }
+            } else if step == .finish {
                 Button {
                     finish(generatePlan: true)
                 } label: {
@@ -293,10 +312,9 @@ struct OnboardingView: View {
                     .slopField(focused: focus == .philosophy, minHeight: 88)
                 FlowLayout(spacing: 6, lineSpacing: 6) {
                     ForEach(Self.coachingSuggestions, id: \.self) { phrase in
-                        let has = (draft.coachingPhilosophy ?? "").localizedCaseInsensitiveContains(phrase)
+                        let has = SuggestionText.contains(phrase, in: draft.coachingPhilosophy)
                         OnboardingChip(has ? "✓ \(phrase)" : "+ \(phrase)", selected: has) {
-                            guard !has else { return }
-                            draft.coachingPhilosophy = Self.append(phrase, to: draft.coachingPhilosophy, separator: ". ")
+                            draft.coachingPhilosophy = SuggestionText.toggle(phrase, in: draft.coachingPhilosophy, separator: ". ")
                         }
                     }
                 }
@@ -331,10 +349,9 @@ struct OnboardingView: View {
                         .slopField(focused: focus == .equipment)
                     FlowLayout(spacing: 6, lineSpacing: 6) {
                         ForEach(TrainingProfileSection.equipment, id: \.self) { item in
-                            let has = (draft.strengthEquipment ?? "").localizedCaseInsensitiveContains(item)
+                            let has = SuggestionText.contains(item, in: draft.strengthEquipment)
                             OnboardingChip(has ? "✓ \(item)" : "+ \(item)", selected: has) {
-                                guard !has else { return }
-                                draft.strengthEquipment = Self.append(item, to: draft.strengthEquipment, separator: ", ")
+                                draft.strengthEquipment = SuggestionText.toggle(item, in: draft.strengthEquipment, separator: ", ")
                             }
                         }
                     }
@@ -488,13 +505,22 @@ struct OnboardingView: View {
         harnesses.first { $0.provider == provider.rawValue }
     }
 
+    private func isInstalled(_ provider: AIProvider, _ settings: AppSettings) -> Bool {
+        harnessInfo(for: provider)?.installed ?? AIProviderSection.isAvailable(provider, settings)
+    }
+
+    /// The models to ask the server for while the AI coach step is showing.
+    private var coachRequest: ProviderModelStore.Request? {
+        guard step == .coach, let settings else { return nil }
+        let provider = AIProvider(settingsValue: settings.aiProvider)
+        return .init(provider: provider, cliAvailable: isInstalled(provider, settings))
+    }
+
     private var coach: some View {
         VStack(alignment: .leading, spacing: 16) {
-            let anyInstalled = AIProvider.allCases.contains { option in
-                if let info = harnessInfo(for: option) { return info.installed }
-                guard let settings else { return false }
-                return AIProviderSection.isAvailable(option, settings)
-            }
+            let anyInstalled = settings.map { settings in
+                AIProvider.allCases.contains { isInstalled($0, settings) }
+            } ?? false
             heading(
                 String(localized: "Your AI coach"),
                 anyInstalled
@@ -503,38 +529,92 @@ struct OnboardingView: View {
             )
             if let settings {
                 let current = AIProvider(settingsValue: settings.aiProvider)
-                let currentInfo = harnessInfo(for: current)
-                let currentAvailable = currentInfo?.installed ?? AIProviderSection.isAvailable(current, settings)
                 VStack(spacing: 8) {
                     ForEach(AIProvider.allCases) { option in
                         providerRow(
                             option,
                             selected: option == current,
-                            available: harnessInfo(for: option)?.installed ?? AIProviderSection.isAvailable(option, settings),
+                            available: isInstalled(option, settings),
                             info: harnessInfo(for: option)
                         )
                     }
                 }
-                if currentAvailable {
+                if isInstalled(current, settings) {
+                    signInStatus(current)
                     VStack(alignment: .leading, spacing: 6) {
-                        Text("Sign in on your server")
-                            .bodyFont(12, weight: .bold)
-                            .foregroundStyle(SlopTheme.ink)
-                        Text(current.signInCommand(inDocker: serverInDocker))
-                            .monoFont(11, weight: .semibold)
-                            .foregroundStyle(SlopTheme.secondary)
-                            .textSelection(.enabled)
+                        ProviderModelPicker(settings: settings, task: .review, cliAvailable: true, showsLoadError: false)
+                        Text("For weekly reviews and plans. Choose a chat model in Chat or Settings → Coach.")
+                            .bodyFont(12)
+                            .foregroundStyle(SlopTheme.muted)
                     }
-                    .padding(12)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(theme.panel.opacity(0.6), in: .rect(cornerRadius: 12))
-                    .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(SlopTheme.border))
                 } else {
                     Text("Tap Install on a harness above, or continue and install one later in Settings → Coach.")
                         .bodyFont(12)
                         .foregroundStyle(SlopTheme.muted)
                 }
                 weeklyReview(settings.schedule)
+            }
+        }
+    }
+
+    /// Whether the CLI is signed in on the server, and how to sign in if it isn't.
+    @ViewBuilder
+    private func signInStatus(_ provider: AIProvider) -> some View {
+        let store = session.providerModels
+        let entry = store.entries[provider]
+        let isChecking = store.isLoading(provider)
+        if entry?.isLive == true {
+            Label("\(provider.displayName) is installed and signed in.", systemImage: "checkmark.circle.fill")
+                .bodyFont(13, weight: .semibold)
+                .foregroundStyle(Hue.emerald.strongText)
+        } else if let entry {
+            let command = provider.signInCommand(inDocker: serverInDocker)
+            VStack(alignment: .leading, spacing: 10) {
+                Text("Sign in to \(provider.displayName) on your server")
+                    .bodyFont(12, weight: .bold)
+                    .foregroundStyle(SlopTheme.ink)
+                Text(command)
+                    .monoFont(11, weight: .semibold)
+                    .foregroundStyle(SlopTheme.secondary)
+                    .textSelection(.enabled)
+                if let error = entry.error {
+                    Text(error)
+                        .bodyFont(11, weight: .medium)
+                        .foregroundStyle(Hue.amber.strongText)
+                        .lineLimit(4)
+                }
+                HStack(spacing: 8) {
+                    Button {
+                        UIPasteboard.general.string = command
+                        copiedCommand = command
+                    } label: {
+                        let copied = copiedCommand == command
+                        Label(copied ? "Copied" : "Copy", systemImage: copied ? "checkmark" : "doc.on.doc")
+                            .labelStyle(TightLabelStyle())
+                    }
+                    .buttonStyle(OutlineButtonStyle())
+                    Button {
+                        Task { await store.load(.init(provider: provider, cliAvailable: true)) }
+                    } label: {
+                        HStack(spacing: 6) {
+                            if isChecking { ProgressView().controlSize(.small) } else { Image(systemName: "arrow.clockwise") }
+                            Text(isChecking ? "Checking…" : "Check Again")
+                        }
+                    }
+                    .buttonStyle(OutlineButtonStyle())
+                    .disabled(isChecking)
+                }
+            }
+            .padding(12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(theme.panel.opacity(0.6), in: .rect(cornerRadius: 12))
+            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(SlopTheme.border))
+        } else {
+            HStack(spacing: 8) {
+                ProgressView().controlSize(.small)
+                Text("Checking sign-in…")
+                    .bodyFont(12, weight: .semibold)
+                    .foregroundStyle(SlopTheme.secondary)
             }
         }
     }
@@ -631,7 +711,8 @@ struct OnboardingView: View {
         runningProviders = nextRunning
         harnesses = next
         if finishedAny {
-            await session.loadSettings()
+            // In its own task: the polling that calls this is cancelled once nothing is running.
+            await Task { await session.loadSettings() }.value
         }
     }
 
@@ -675,7 +756,9 @@ struct OnboardingView: View {
         VStack(alignment: .leading, spacing: 18) {
             heading(
                 String(localized: "You're all set"),
-                String(localized: "Your coach starts with an initial assessment of your recent running, a roadmap toward your goal and your first week of training.")
+                session.needsInitialAssessment
+                    ? String(localized: "Your coach starts with an initial assessment of your recent running, a roadmap toward your goal and your first week of training.")
+                    : String(localized: "Your coach uses these answers in chat and from the next weekly review on. Your current plan stays as it is.")
             )
             VStack(spacing: 0) {
                 ForEach(Array(summaryRows.enumerated()), id: \.offset) { index, row in
@@ -734,7 +817,11 @@ struct OnboardingView: View {
 
     private var readinessWarning: String? {
         guard let settings else { return nil }
-        if !hasRunSource { return String(localized: "Connect a source of runs first for a useful assessment.") }
+        if !hasRunSource {
+            return session.needsInitialAssessment
+                ? String(localized: "Connect a source of runs first for a useful assessment.")
+                : String(localized: "Connect a source of runs so your coach can review your weeks.")
+        }
         let provider = AIProvider(settingsValue: settings.aiProvider)
         if !AIProviderSection.isAvailable(provider, settings) {
             return String(localized: "\(provider.cliName) wasn't found on your server, so generating a plan will fail until it's installed.")
@@ -758,18 +845,8 @@ struct OnboardingView: View {
         Binding(get: { draft[keyPath: keyPath] ?? "" }, set: { draft[keyPath: keyPath] = $0 })
     }
 
-    /// Adds `phrase` to a free-text list, after whatever the athlete already wrote.
-    static func append(_ phrase: String, to current: String?, separator: String) -> String {
-        var trimmed = (current ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.localizedCaseInsensitiveContains(phrase) else { return current ?? "" }
-        guard !trimmed.isEmpty else { return phrase }
-        while let last = trimmed.last, ",.;".contains(last) { trimmed.removeLast() }
-        return trimmed + separator + phrase
-    }
-
     private func saveProfile() async throws {
-        var profile = draft
-        profile.name = profile.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let profile = draft.trimmingName
         guard profile != settings?.athlete else { return }
         try await session.updateSettings(SettingsPatch(athlete: profile))
     }

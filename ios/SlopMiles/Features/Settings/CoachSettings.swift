@@ -269,7 +269,10 @@ struct AIProviderSection: View {
             if let activeInfo = harnessInfo(for: provider) {
                 harnessActions(activeInfo)
             }
-            ProviderModelPicker(settings: settings, task: .review)
+            let installed = harnessInfo(for: provider)?.installed
+            ProviderModelPicker(settings: settings, task: .review, cliAvailable: installed)
+            // Both list the same CLI's models, so the review picker alone reports a failure.
+            ProviderModelPicker(settings: settings, task: .chat, cliAvailable: installed, showsLoadError: false)
         }
         .task { await loadHarnesses(checkUpdates: false) }
         .task(id: anyHarnessRunning) {
@@ -452,7 +455,8 @@ struct AIProviderSection: View {
         runningProviders = nextRunning
         harnesses = next
         if finishedAny {
-            await session.loadSettings()
+            // In its own task: the polling that calls this is cancelled once nothing is running.
+            await Task { await session.loadSettings() }.value
         }
     }
 
@@ -485,13 +489,11 @@ struct AIProviderSection: View {
 struct ProviderModelPicker: View {
     let settings: AppSettings
     let task: ProviderModelSlot.Task
-    var compact = false
+    /// Whether the CLI is installed, when the caller knows better than `settings`.
+    var cliAvailable: Bool?
+    var showsLoadError = true
 
     @Environment(AppSession.self) private var session
-    @State private var models: [AiModelInfo] = []
-    @State private var loadedFor: AIProvider?
-    @State private var loadError: String?
-    @State private var isLoading = false
     @State private var isSaving = false
     @State private var error: ErrorMessage?
 
@@ -499,21 +501,23 @@ struct ProviderModelPicker: View {
 
     var body: some View {
         let slot = slot
-        let options = slot.modelOptions(models)
+        let models = session.providerModels.models(for: slot.provider)
+        let isLoading = session.providerModels.isLoading(slot.provider)
+        let request = ProviderModelStore.Request(provider: slot.provider, cliAvailable: cliAvailable ?? slot.cliAvailable)
         VStack(alignment: .leading, spacing: 12) {
             FieldLabel(task == .review ? String(localized: "Weekly Review Model") : String(localized: "Chat Model")) {
                 HStack(spacing: 8) {
-                    Picker("Model", selection: modelBinding(slot)) {
+                    Picker("Model", selection: modelBinding(slot, models)) {
                         if slot.allowsDefaultModel {
                             Text(slot.defaultModelLabel(models)).tag("")
                         }
-                        ForEach(options) { model in
+                        ForEach(slot.modelOptions(models)) { model in
                             Text(model.optionLabel).tag(model.id)
                         }
                     }
                     .menuPickerField()
                     Button {
-                        Task { await load(force: true) }
+                        Task { await session.providerModels.load(request) }
                     } label: {
                         Group {
                             if isLoading { ProgressView().controlSize(.small) } else { Image(systemName: "arrow.clockwise") }
@@ -525,8 +529,8 @@ struct ProviderModelPicker: View {
                     .disabled(isLoading)
                     .accessibilityLabel("Refresh models")
                 }
-                if let loadError {
-                    Text(loadError)
+                if showsLoadError, let loadError = session.providerModels.entries[slot.provider]?.error {
+                    Text("Couldn't list live \(slot.provider.cliName) models: \(loadError)")
                         .bodyFont(11, weight: .semibold)
                         .foregroundStyle(Hue.rose.strongText)
                 }
@@ -544,30 +548,15 @@ struct ProviderModelPicker: View {
             }
         }
         .disabled(isSaving)
-        .task(id: slot.provider) { await load(force: false) }
+        .task(id: request) { await session.providerModels.load(request) }
         .errorAlert($error)
     }
 
-    private func load(force: Bool) async {
-        let provider = slot.provider
-        guard force || loadedFor != provider else { return }
-        isLoading = true
-        defer { isLoading = false }
-        do {
-            let response = try await session.call { try await $0.providerModels(provider) }
-            models = response.models.isEmpty ? provider.fallbackModels : response.models
-            loadError = response.live == false
-                ? response.error.map { String(localized: "Couldn't list live \(provider.cliName) models: \($0)") }
-                : nil
-        } catch {
-            models = provider.fallbackModels
-            loadError = error.localizedDescription
-        }
-        loadedFor = provider
-    }
-
-    private func modelBinding(_ slot: ProviderModelSlot) -> Binding<String> {
-        Binding(get: { slot.model }, set: { value in save([slot.modelKey: value]) })
+    private func modelBinding(_ slot: ProviderModelSlot, _ models: [AiModelInfo]) -> Binding<String> {
+        Binding(get: { slot.model }, set: { value in
+            guard value != slot.model else { return }
+            save(slot.fields(selecting: value, from: models))
+        })
     }
 
     private func effortBinding(_ effort: ProviderModelSlot.Effort) -> Binding<String> {

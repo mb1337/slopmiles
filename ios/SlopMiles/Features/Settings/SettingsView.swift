@@ -43,7 +43,10 @@ struct SettingsView: View {
                     .padding(.bottom, 32)
                 }
                 .refreshable {
-                    await session.loadSettings()
+                    async let settings: Void = session.loadSettings()
+                    async let health: Void = session.health.refreshStatus()
+                    async let shoes: Void = session.loadShoes()
+                    _ = await (settings, health, shoes)
                     if page == .notifications { try? await session.push.load() }
                 }
                 .onChange(of: session.showShoeSettings, initial: true) { _, show in
@@ -297,6 +300,9 @@ private struct ConnectionPage: View {
     @State private var confirmingSignOut = false
     @State private var authSession: AuthSessionSummary?
 
+    /// The server runs with `AUTH_DISABLED=true`, so there's no token to revoke.
+    private var signInDisabled: Bool { session.client.token == nil }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 28) {
             AppleHealthSection()
@@ -312,7 +318,7 @@ private struct ConnectionPage: View {
                         ReadOnlyField(label: String(localized: "Device"), value: authSession.label)
                         ReadOnlyField(label: String(localized: "Paired"), value: DateFormatting.relative(authSession.createdAt))
                     }
-                } else if session.client.token == nil {
+                } else if signInDisabled {
                     ReadOnlyField(label: String(localized: "Sign-in"), value: String(localized: "Disabled on server"))
                 }
                 HStack(spacing: 8) {
@@ -326,7 +332,7 @@ private struct ConnectionPage: View {
                     Button {
                         confirmingSignOut = true
                     } label: {
-                        Label(session.client.token == nil ? "Disconnect" : "Sign Out", systemImage: "rectangle.portrait.and.arrow.right")
+                        Label(signInDisabled ? "Disconnect" : "Sign Out", systemImage: "rectangle.portrait.and.arrow.right")
                             .labelStyle(TightLabelStyle())
                             .foregroundStyle(Hue.rose.strongText)
                     }
@@ -334,7 +340,7 @@ private struct ConnectionPage: View {
                 }
             }
 
-            if session.client.token != nil {
+            if !signInDisabled {
                 SignedInDevicesSection()
             }
 
@@ -346,15 +352,19 @@ private struct ConnectionPage: View {
                 .frame(maxWidth: .infinity)
         }
         .confirmationDialog(
-            "Sign out of \(session.client.baseURL.host() ?? "this server")?",
+            signInDisabled
+                ? "Disconnect from \(session.client.baseURL.host() ?? "this server")?"
+                : "Sign out of \(session.client.baseURL.host() ?? "this server")?",
             isPresented: $confirmingSignOut,
             titleVisibility: .visible
         ) {
-            Button("Sign Out", role: .destructive) {
+            Button(signInDisabled ? "Disconnect" : "Sign Out", role: .destructive) {
                 Task { await model.signOut() }
             }
         } message: {
-            Text("This revokes the app's token on the server. You'll need a new login code to pair again.")
+            Text(signInDisabled
+                ? "This phone forgets the server. Sign-in is off there, so you only need its address to connect again."
+                : "This revokes the app's token on the server. You'll need a new login code to pair again.")
         }
         .task {
             authSession = try? await session.call { try await $0.authStatus() }.session

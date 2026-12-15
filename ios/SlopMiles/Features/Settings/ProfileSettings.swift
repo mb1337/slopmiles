@@ -30,7 +30,7 @@ struct TrainingProfileSection: View {
         _draft = State(initialValue: athlete)
     }
 
-    private var isDirty: Bool { draft != athlete }
+    private var isDirty: Bool { draft.trimmingName != athlete.trimmingName }
 
     var body: some View {
         SettingsSection(String(localized: "Training Profile"), showsRule: false) {
@@ -109,11 +109,16 @@ struct TrainingProfileSection: View {
             scheduleSave(after: focus == nil ? .milliseconds(400) : .seconds(1.2))
         }
         .onChange(of: focus) { old, _ in
+            if old == .name { draft.name = draft.trimmingName.name }
             if old != nil { scheduleSave(after: .zero) }
         }
         .onChange(of: athlete) { old, new in
             // Follow server-side changes unless there are unsaved edits.
-            if draft == old { draft = new }
+            guard draft.trimmingName == old.trimmingName else { return }
+            let typedName = draft.name
+            draft = new
+            // Keep the space between two names while it's being typed.
+            if focus == .name, new.trimmingName.name == old.trimmingName.name { draft.name = typedName }
         }
         .onDisappear {
             if isDirty { scheduleSave(after: .zero) }
@@ -156,11 +161,9 @@ struct TrainingProfileSection: View {
                     .slopField(focused: focus == .equipment)
                 FlowLayout(spacing: 6, lineSpacing: 6) {
                     ForEach(Self.equipment, id: \.self) { item in
-                        let has = (draft.strengthEquipment ?? "").localizedCaseInsensitiveContains(item)
+                        let has = SuggestionText.contains(item, in: draft.strengthEquipment)
                         Button {
-                            guard !has else { return }
-                            let current = (draft.strengthEquipment ?? "").trimmingCharacters(in: .whitespaces)
-                            draft.strengthEquipment = current.isEmpty ? item : "\(current), \(item)"
+                            draft.strengthEquipment = SuggestionText.toggle(item, in: draft.strengthEquipment, separator: ", ")
                         } label: {
                             Text(has ? "✓ \(item)" : "+ \(item)")
                                 .bodyFont(11, weight: .bold)
@@ -204,11 +207,9 @@ struct TrainingProfileSection: View {
     }
 
     private func save() async {
-        var profile = draft
-        profile.name = profile.name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard profile != athlete else { return }
+        guard isDirty else { return }
         do {
-            try await session.updateSettings(SettingsPatch(athlete: profile))
+            try await session.updateSettings(SettingsPatch(athlete: draft.trimmingName))
             saveError = nil
         } catch {
             saveError = error.localizedDescription

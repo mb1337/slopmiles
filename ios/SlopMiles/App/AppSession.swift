@@ -61,6 +61,11 @@ final class AppSession {
     let shoeImages = ShoeImageStore()
     /// Push notifications for this server.
     let push: PushStore
+    /// The models each AI CLI on the server offers.
+    @ObservationIgnored private(set) lazy var providerModels = ProviderModelStore { [weak self] provider in
+        guard let self else { throw CancellationError() }
+        return try await call { try await $0.providerModels(provider) }
+    }
 
     init(client: APIClient, health: HealthSyncController? = nil, onAuthLost: @escaping () -> Void) {
         self.client = client
