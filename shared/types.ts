@@ -398,9 +398,11 @@ export interface PlannedWorkout {
   strengthAddon?: string;
   rationale: string;
   completed?: boolean;
+  /** `manual` on an incomplete strength day: the athlete unchecked it; Health sync must not re-complete it. */
   completionSource?: WorkoutCompletionSource;
   matchedRun?: MatchedSyncedRun;
   strengthCompleted?: boolean;
+  /** `manual` with `strengthCompleted: false`: the athlete unchecked it; Health sync must not re-complete it. */
   strengthCompletionSource?: StrengthCompletionSource;
   athleteNotes?: string;
 }

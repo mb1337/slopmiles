@@ -2143,7 +2143,7 @@ export function createWeeklyReviewWorkspace(params: {
             ...(isCompletableWorkout(w)
               ? {
                   completed: Boolean(w.completed),
-                  completionSource: w.completionSource ?? null,
+                  completionSource: w.completed ? (w.completionSource ?? null) : null,
                   matchedRun: w.matchedRun
                     ? {
                         runId: w.matchedRun.runId,

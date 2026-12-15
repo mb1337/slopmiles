@@ -596,8 +596,23 @@ export function matchSyncedRunsToPlan(
 }
 
 /**
+ * True when the athlete unchecked strength that Apple Health would otherwise complete. Stored as
+ * an incomplete status with a `manual` source, so later syncs leave it unchecked.
+ */
+export function isHealthStrengthDismissed(
+  workout: Pick<
+    PlannedWorkout,
+    'workoutType' | 'completed' | 'completionSource' | 'strengthCompleted' | 'strengthCompletionSource'
+  >
+): boolean {
+  return workout.workoutType === 'strength'
+    ? !workout.completed && workout.completionSource === 'manual'
+    : !workout.strengthCompleted && workout.strengthCompletionSource === 'manual';
+}
+
+/**
  * Matches uploaded Apple Health strength workouts to planned `strength` days and
- * `strengthAddon` routines by local date, without overriding manual check-offs.
+ * `strengthAddon` routines by local date, without overriding manual check-offs or unchecks.
  */
 export function matchHealthStrengthWorkoutsToPlan(
   plan: PlannedWorkout[],
@@ -639,7 +654,7 @@ export function matchHealthStrengthWorkoutsToPlan(
 
     if (workout.workoutType === 'strength') {
       if (hasHealthStrength) {
-        if (!workout.completed) {
+        if (!workout.completed && !isHealthStrengthDismissed(workout)) {
           changed = true;
           newlyCompletedCount++;
           const {
@@ -678,7 +693,7 @@ export function matchHealthStrengthWorkoutsToPlan(
     }
 
     if (hasHealthStrength) {
-      if (!workout.strengthCompleted) {
+      if (!workout.strengthCompleted && !isHealthStrengthDismissed(workout)) {
         changed = true;
         newlyCompletedCount++;
         return {

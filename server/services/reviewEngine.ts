@@ -791,15 +791,16 @@ export async function amendWeeklyReviewReport(options: {
     const sourceChanged =
       amendTarget.dataSource !== dataSource ||
       amendTarget.runsSnapshot.some((run) => run.source !== dataSource);
-    const hasClosedWeekWindow =
-      !isInitialReview ||
-      Boolean(amendTarget.analysis.reviewMarkdown?.trim()) ||
-      (Boolean(amendTarget.planStartDate) && todayIso >= amendTarget.planStartDate);
-    const shouldExtendWindowToToday =
-      extendWindowToToday && !hasClosedWeekWindow && todayIso > amendTarget.weekEndDate;
+    // A review written before its week ended can still take in the rest of that week, but never
+    // runs from the week it planned: those belong to the next review.
+    const planStartDate = amendTarget.planStartDate || amendTarget.analysis.plan[0]?.date;
+    const lastReviewableDate = planStartDate ? addDaysIso(planStartDate, -1) : todayIso;
+    const extendedWeekEndDate = todayIso < lastReviewableDate ? todayIso : lastReviewableDate;
+    const shouldExtendWindow =
+      extendWindowToToday && extendedWeekEndDate > amendTarget.weekEndDate;
     const fetchLookbackDays = sourceChanged
       ? Math.max(standardLookbackDays, daysSinceWeekStart + 2)
-      : shouldExtendWindowToToday
+      : shouldExtendWindow
         ? Math.max(standardLookbackDays, daysSinceInitialEnd + 2)
         : Math.min(35, Math.max(standardLookbackDays, daysSinceWeekStart + 1));
     const rawRecentRuns = (await fetchRuns(dataSource, fetchLookbackDays)).map((r) =>
@@ -810,7 +811,7 @@ export async function amendWeeklyReviewReport(options: {
     const races = options.inputs?.races ?? listRaces();
     const memories = options.inputs?.memories ?? listCoachMemories();
     const weekStartDate = amendTarget.weekStartDate;
-    const weekEndDate = shouldExtendWindowToToday ? todayIso : amendTarget.weekEndDate;
+    const weekEndDate = shouldExtendWindow ? extendedWeekEndDate : amendTarget.weekEndDate;
     const { mergedRuns, addedRuns: unmatchedRuns, updatedRuns } = mergeInitialRunsWithRecent({
       dataSource,
       initialSnapshot: amendTarget.runsSnapshot,
@@ -1272,6 +1273,24 @@ export function buildEndOfCycleTriggerReason(roadmapTitle: string, raceName?: st
   return `End of macrocycle (${title}) after ${race}`;
 }
 
+/**
+ * The end-of-cycle assessment behind the active roadmap, when the weekly review that should have
+ * followed it failed. The retry attaches it, since the new roadmap means it won't run again.
+ */
+function findUnreportedCycleAssessment(
+  activeRoadmap: MacrocycleRoadmap | null,
+  assessments: AssessmentRecord[],
+  previousReports: WeeklyReportRecord[]
+): AssessmentRecord | undefined {
+  if (!activeRoadmap?.sourceAssessmentId) return undefined;
+  const assessment = assessments.find((a) => a.id === activeRoadmap.sourceAssessmentId);
+  if (assessment?.triggerType !== 'end_of_cycle') return undefined;
+  const alreadyReported = previousReports.some(
+    (r) => r.assessmentId === assessment.id || r.createdAt >= assessment.createdAt
+  );
+  return alreadyReported ? undefined : assessment;
+}
+
 export interface WeeklyReviewJobResult {
   report: WeeklyReportRecord;
   assessment?: AssessmentRecord;
@@ -1534,6 +1553,13 @@ export async function runWeeklyReviewJob(options?: {
       } finally {
         options?.onPhaseChange?.('weekly_review');
       }
+    } else if (priorActiveRoadmap) {
+      triggeredAssessment = findUnreportedCycleAssessment(
+        priorActiveRoadmap,
+        previousAssessments,
+        previousReports
+      );
+      if (triggeredAssessment) triggeredRoadmap = priorActiveRoadmap;
     }
 
     const activeRoadmap = getActiveRoadmap(dataSource);

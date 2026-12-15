@@ -14,6 +14,7 @@ const capturedRunsPath = path.join(tempDataDir, 'captured-runs.json');
 const capturedInvocationsPath = path.join(tempDataDir, 'captured-invocations.json');
 const slowPhaseDelayPath = path.join(tempDataDir, 'slow-phase-delay.flag');
 const failAssessmentFlagPath = path.join(tempDataDir, 'fail-assessment.flag');
+const failWeeklyFlagPath = path.join(tempDataDir, 'fail-weekly.flag');
 
 fs.writeFileSync(
   mockAgyPath,
@@ -36,6 +37,11 @@ const isWeeklyWorkspace = fs.existsSync(reviewPath);
 
 if (isAssessmentWorkspace && fs.existsSync(${JSON.stringify(failAssessmentFlagPath)})) {
   process.stderr.write('Simulated end-of-cycle assessment CLI failure\\n');
+  process.exit(1);
+}
+
+if (isWeeklyWorkspace && fs.existsSync(${JSON.stringify(failWeeklyFlagPath)})) {
+  process.stderr.write('Simulated weekly review CLI failure\\n');
   process.exit(1);
 }
 
@@ -515,6 +521,86 @@ describe('scheduler active job status and end-of-macrocycle assessment lifecycle
       assert.equal(after.lastCompletedJob?.kind, 'weekly_review');
     } finally {
       fs.rmSync(failAssessmentFlagPath, { force: true });
+    }
+  });
+
+  it('attaches the end-of-cycle assessment to the retry when the weekly review after it fails', async () => {
+    fs.writeFileSync(mockRoadmapEndDatePath, '2027-06-20', 'utf8');
+    fs.writeFileSync(failWeeklyFlagPath, '1', 'utf8');
+    const review = (now: string) =>
+      schedulerModule.runManualOrWebhookReview('manual', {
+        allowDemoFallback: true,
+        now: new Date(now),
+        fetchRunsOverride: async () => [makeRun('run-eoc-retry', '2027-03-26')],
+      });
+    try {
+      await assert.rejects(() => review('2027-03-28T12:00:00Z'));
+    } finally {
+      fs.rmSync(failWeeklyFlagPath, { force: true });
+    }
+    const assessment = dbModule.listAssessments(1, 'demo')[0];
+    assert.equal(assessment.triggerType, 'end_of_cycle');
+    assert.equal(dbModule.getActiveRoadmap('demo')?.sourceAssessmentId, assessment.id);
+
+    const retry = await review('2027-03-28T12:10:00Z');
+    assert.equal(retry.assessment?.id, assessment.id);
+    assert.equal(retry.roadmap?.sourceAssessmentId, assessment.id);
+    assert.equal(retry.report.assessmentId, assessment.id);
+    assert.equal(
+      schedulerModule.getSchedulerStatus().lastCompletedJob?.assessmentId,
+      assessment.id
+    );
+    assert.equal(dbModule.listAssessments(1, 'demo')[0].id, assessment.id);
+
+    // Already reported, so the next review doesn't announce it again.
+    const next = await review('2027-04-04T12:00:00Z');
+    assert.equal(next.assessment, undefined);
+    assert.equal(next.report.assessmentId, undefined);
+  });
+
+  it('extends a review written before its week ended, but never into the planned week', async () => {
+    const base = dbModule.listWeeklyReports(1, 'demo')[0];
+    const saturdayReview = {
+      ...base,
+      id: 'rep-mid-week',
+      createdAt: '2027-04-10T18:00:00Z',
+      weekStartDate: '2027-04-05',
+      weekEndDate: '2027-04-10',
+      planStartDate: '2027-04-12',
+      planEndDate: '2027-04-18',
+      runsSnapshot: [makeRun('friday', '2027-04-09')],
+      analysis: {
+        ...base.analysis,
+        reviewMarkdown: '## Week so far',
+        plan: base.analysis.plan.map((workout, i) => ({
+          ...workout,
+          id: `mid-week-${i}`,
+          date: addDaysIso('2027-04-12', i),
+          completed: false,
+          completionSource: undefined,
+          matchedRun: undefined,
+        })),
+      },
+    };
+    const runs = [
+      makeRun('friday', '2027-04-09'),
+      makeRun('sunday-long', '2027-04-11'),
+      makeRun('next-monday', '2027-04-12'),
+    ];
+    try {
+      // Amended on the Sunday, and again once the planned week has started.
+      for (const now of ['2027-04-11T23:00:00Z', '2027-04-13T18:00:00Z']) {
+        dbModule.saveWeeklyReport(saturdayReview);
+        const { report } = await schedulerModule.runChatReviewAmendment({
+          reportId: saturdayReview.id,
+          now: new Date(now),
+          fetchRunsOverride: async () => runs,
+        });
+        assert.equal(report.weekEndDate, '2027-04-11');
+        assert.deepEqual(report.runsSnapshot.map((run) => run.id).sort(), ['friday', 'sunday-long']);
+      }
+    } finally {
+      dbModule.deleteWeeklyReport(saturdayReview.id);
     }
   });
 

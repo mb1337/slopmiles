@@ -747,6 +747,34 @@ describe('Apple Health strength workout auto-completion', () => {
     assert.equal(plan1[3].completed, true);
     assert.equal(plan1[3].completionSource, undefined);
 
+    // Unchecking auto-completed strength survives later syncs, until it is checked again
+    const monAndTue = () => {
+      const [mon, tue] = db.getWeeklyReportById('rep-health-strength-1')!.analysis.plan;
+      return [mon.strengthCompleted, tue.completed];
+    };
+    db.updateWorkoutCompletion('rep-health-strength-1', 'mon-easy-addon', { strengthCompleted: false });
+    db.updateWorkoutCompletion('rep-health-strength-1', 'tue-standalone-strength', { completed: false });
+    syncMatchedRunsToReports({ dataSource: 'apple_health' });
+    health.ingestAppleHealthSync(
+      health.parseAppleHealthSyncRequest({ workouts: [strengthMon, strengthTue] })
+    );
+    assert.deepEqual(monAndTue(), [false, false]);
+    // A manual check then uncheck sticks too, and so does the strengthCompleted alias on strength days
+    for (const strengthCompleted of [true, false]) {
+      db.updateWorkoutCompletion('rep-health-strength-1', 'mon-easy-addon', { strengthCompleted });
+      db.updateWorkoutCompletion('rep-health-strength-1', 'tue-standalone-strength', { strengthCompleted });
+      syncMatchedRunsToReports({ dataSource: 'apple_health' });
+      assert.deepEqual(monAndTue(), [strengthCompleted, strengthCompleted]);
+    }
+    // An uncheck on a day without a Health strength workout doesn't block a later one
+    db.updateWorkoutCompletion('rep-health-strength-1', 'thu-legacy-manual-strength', { completed: false });
+    assert.equal(
+      db.getWeeklyReportById('rep-health-strength-1')!.analysis.plan[3].completionSource,
+      undefined
+    );
+    db.saveWeeklyReport(makePlanReport());
+    syncMatchedRunsToReports({ dataSource: 'apple_health' });
+
     // Deleting HK-STR-MON reconciles Monday's synced_health strengthAddon back to false
     health.ingestAppleHealthSync(
       health.parseAppleHealthSyncRequest({
