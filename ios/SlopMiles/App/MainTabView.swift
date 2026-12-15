@@ -174,6 +174,7 @@ private struct AppHeader: View {
 
 /// `[● 11m ago ⟳]`: the time since the last Strava or Apple Health sync; tapping syncs now.
 private struct SyncPill: View {
+    /// The header's alert, only written here: the dot follows the session's own errors.
     @Binding var error: ErrorMessage?
     @Environment(AppSession.self) private var session
     @Environment(\.slop) private var theme
@@ -223,9 +224,10 @@ private struct SyncPill: View {
         return date.formatted(.dateTime.month(.abbreviated).day().hour().minute())
     }
 
-    /// `syncStatusDot`: accent while syncing, rose after a failed sync, otherwise emerald.
+    /// `syncStatusDot`: accent while syncing, rose after a failed sync or load (even once its alert
+    /// is dismissed), otherwise emerald.
     private var dotColor: Color {
         if session.isSyncingRuns || session.health.isSyncing { return theme.accent }
-        return error == nil ? Hue.emerald.solid : Hue.rose.solid
+        return session.hasSyncProblem ? Hue.rose.solid : Hue.emerald.solid
     }
 }

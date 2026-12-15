@@ -116,6 +116,7 @@ nonisolated struct RoadmapCycle: Sendable, Identifiable {
     var isInitialBaseline: Bool
     var isCurrent: Bool
     var isPast: Bool
+    var isFuture: Bool
     var totalDays: Int
     var elapsedDays: Int
     var daysUntil: Int
@@ -124,14 +125,16 @@ nonisolated struct RoadmapCycle: Sendable, Identifiable {
 
     /// An assessment reviewed this cycle, so it's closed.
     var isAssessed: Bool { assessment != nil }
-    var isFuture: Bool { !isCurrent && !isPast && startDate > DateFormatting.today }
 
     /// What was logged over the cycle: runs from its start to today (or to the assessment that
     /// closed it), else the totals the assessment recorded.
-    func stats(runs: [StravaRun], today: String = DateFormatting.today) -> PeriodStats {
+    func stats(runs: [StravaRun], dataSource: String?, today: String, timeZone: TimeZone = .current) -> PeriodStats {
         guard roadmap != nil else { return assessment.map(PeriodStats.init(assessment:)) ?? PeriodStats(runs: []) }
         let cutoff = assessment?.windowEndDate ?? min(today, endDate)
-        let periodRuns = runs.filter { $0.localDay >= startDate && $0.localDay <= cutoff }
+        let periodRuns = runs.from(source: dataSource).filter {
+            let day = $0.localDay(in: timeZone)
+            return day >= startDate && day <= cutoff
+        }
         if periodRuns.isEmpty, let assessment { return PeriodStats(assessment: assessment) }
         return PeriodStats(runs: periodRuns)
     }
@@ -160,6 +163,8 @@ nonisolated struct RoadmapCycle: Sendable, Identifiable {
             let anchor = TrainingWeekBuilder.addDays(roadmap.startDate, -1)
             let total = max(1, DateFormatting.daysBetween(anchor, roadmap.endDate) ?? 1)
             let elapsed = assessed ? total : min(total, max(0, DateFormatting.daysBetween(anchor, today) ?? 0))
+            let isCurrent = !assessed && (roadmap.covers(today) || latestUnassessed)
+            let isPast = assessed || (!latestUnassessed && roadmap.endDate < today)
             let span = (DateFormatting.daysBetween(roadmap.startDate, roadmap.endDate) ?? 0) + 1
             return RoadmapCycle(
                 id: "roadmap:\(roadmap.id)",
@@ -169,8 +174,9 @@ nonisolated struct RoadmapCycle: Sendable, Identifiable {
                 roadmap: roadmap,
                 assessment: match,
                 isInitialBaseline: false,
-                isCurrent: !assessed && (roadmap.covers(today) || latestUnassessed),
-                isPast: assessed || (!latestUnassessed && roadmap.endDate < today),
+                isCurrent: isCurrent,
+                isPast: isPast,
+                isFuture: !isCurrent && !isPast && roadmap.startDate > today,
                 totalDays: total,
                 elapsedDays: elapsed,
                 daysUntil: DateFormatting.daysBetween(today, roadmap.endDate) ?? 0,
@@ -193,6 +199,7 @@ nonisolated struct RoadmapCycle: Sendable, Identifiable {
                 isInitialBaseline: assessment.isInitial,
                 isCurrent: false,
                 isPast: true,
+                isFuture: false,
                 totalDays: total,
                 elapsedDays: total,
                 daysUntil: DateFormatting.daysBetween(today, end) ?? 0,

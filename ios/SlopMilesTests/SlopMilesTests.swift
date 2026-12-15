@@ -281,7 +281,7 @@ struct WebParityTests {
         #expect(cycles.map(\.id) == ["roadmap:r1", "assessment:a0"])
         #expect(cycles[1].isInitialBaseline)
         #expect(cycles[1].totalWeeks == 12)
-        #expect(cycles[1].stats(runs: []).runsCount == 40)
+        #expect(cycles[1].stats(runs: [], dataSource: nil, today: "2026-12-20").runsCount == 40)
         #expect(RoadmapCycle.defaultID(cycles, today: "2026-12-20") == "roadmap:r1")
         // A notification about the initial assessment opens the roadmap it created, as on the web.
         #expect(RoadmapCycle.id(forAssessment: "a0", in: cycles, roadmaps: response.roadmaps) == "roadmap:r1")

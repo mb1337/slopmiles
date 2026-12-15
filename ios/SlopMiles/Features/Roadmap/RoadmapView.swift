@@ -18,7 +18,7 @@ struct RoadmapView: View {
     @State private var error: ErrorMessage?
 
     private static let assessmentAnchor = "roadmap-assessment"
-    private var today: String { DateFormatting.today }
+    private var today: String { session.today }
 
     private var cycles: [RoadmapCycle] {
         RoadmapCycle.build(
@@ -40,7 +40,12 @@ struct RoadmapView: View {
                     if let cycle {
                         VStack(alignment: .leading, spacing: 16) {
                             selector(cycles, selected: cycle, isDefault: cycle.id == defaultID)
-                            CycleHeader(cycle: cycle, stats: cycle.stats(runs: session.runs))
+                            CycleHeader(cycle: cycle, stats: cycle.stats(
+                                runs: session.runs,
+                                dataSource: session.settings?.dataSource,
+                                today: today,
+                                timeZone: session.timeZone
+                            ))
                         }
                         .padding(.bottom, 20)
                         .overlay(alignment: .bottom) { Hairline() }
@@ -50,7 +55,12 @@ struct RoadmapView: View {
                                 show(source.id, proxy: proxy)
                             }
                             phaseList(cycle, roadmap: roadmap)
-                            VolumeTrajectory(roadmap: roadmap, runs: session.runs)
+                            VolumeTrajectory(
+                                roadmap: roadmap,
+                                runs: session.runs.from(source: session.settings?.dataSource),
+                                today: today,
+                                timeZone: session.timeZone
+                            )
                         } else if let job = session.generationJob {
                             GenerationBanner(job: job)
                         }
@@ -723,7 +733,10 @@ private struct AssessmentSection: View {
 
 private struct VolumeTrajectory: View {
     let roadmap: MacrocycleRoadmap
+    /// Runs from the active data source.
     let runs: [StravaRun]
+    let today: String
+    let timeZone: TimeZone
     @Environment(\.slop) private var theme
 
     private struct WeekPoint: Identifiable {
@@ -736,7 +749,7 @@ private struct VolumeTrajectory: View {
     }
 
     private var points: [WeekPoint] {
-        let today = DateFormatting.today
+        let logged = runs.map { (day: $0.localDay(in: timeZone), seconds: $0.movingTimeSeconds) }
         var result: [WeekPoint] = []
         var cursor = roadmap.startDate
         var number = 1
@@ -744,7 +757,7 @@ private struct VolumeTrajectory: View {
             let end = TrainingWeekBuilder.addDays(cursor, 6)
             let phase = roadmap.phase(on: cursor)
             let start = cursor
-            let minutes = runs.filter { $0.localDay >= start && $0.localDay <= end }.reduce(0) { $0 + $1.movingTimeSeconds } / 60
+            let minutes = logged.filter { $0.day >= start && $0.day <= end }.reduce(0) { $0 + $1.seconds } / 60
             result.append(WeekPoint(
                 id: number,
                 start: cursor,
@@ -795,7 +808,7 @@ private struct VolumeTrajectory: View {
                             .symbol(.circle)
                             .symbolSize(24)
                     }
-                    if let current = points.last(where: { $0.start <= DateFormatting.today }), roadmap.covers(DateFormatting.today) {
+                    if let current = points.last(where: { $0.start <= today }), roadmap.covers(today) {
                         RuleMark(x: .value("Week", current.label))
                             .foregroundStyle(theme.accent.opacity(0.35))
                             .lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 3]))

@@ -17,6 +17,8 @@ final class AppSession {
     private(set) var roadmapAssessments: [RoadmapAssessment] = []
     private(set) var lastRunSync: String?
     private(set) var isSyncingRuns = false
+    /// Why the last Strava sync failed, until one succeeds (Apple Health keeps its own `lastError`).
+    private(set) var lastSyncError: String?
     /// `refreshAll` is running.
     var isRefreshing: Bool { refreshCount > 0 }
     private var refreshCount = 0
@@ -33,6 +35,8 @@ final class AppSession {
     private(set) var isStartingReview = false
     /// Why the last review or Initial Assessment the app started failed, shown where it can be run again.
     private(set) var reviewError: String?
+    /// Why the coach's last plan update (amendment) failed, until it's dismissed or one succeeds.
+    var amendmentError: String?
     /// The last failure to load plans (shown when there's nothing cached to display).
     private(set) var loadError: String?
     /// Set when the server's API version stopped matching this build.
@@ -84,6 +88,17 @@ final class AppSession {
     /// This phone uploads Apple Health and the server uses it.
     var usesAppleHealth: Bool { health.isEnabled && settings?.dataSource == "apple_health" }
 
+    /// The last sync or plan load failed, or Apple Health couldn't upload: the header's dot is rose.
+    var hasSyncProblem: Bool { loadError != nil || health.lastError != nil || lastSyncError != nil }
+
+    /// The schedule's time zone, which the server plans days in; this phone's until settings load.
+    var timeZone: TimeZone {
+        settings.flatMap { TimeZone(identifier: $0.schedule.timezone) } ?? .current
+    }
+
+    /// Today's `YYYY-MM-DD` in the server's time zone.
+    var today: String { DateFormatting.today(in: timeZone) }
+
     var units: UnitFormatter { UnitFormatter(units: settings?.athlete.units ?? .mi) }
     /// The server's theme color, or the last one seen while settings load.
     var theme: ThemeColorID {
@@ -96,8 +111,7 @@ final class AppSession {
     static let appearanceKey = "appearance"
 
     func stop() {
-        generationWatcher?.cancel()
-        generationWatcher = nil
+        stopWatchingGeneration()
         health.stop()
         shoeImages.removeAll()
     }
@@ -107,9 +121,10 @@ final class AppSession {
             reports: reports,
             runs: runs,
             races: races,
-            today: DateFormatting.today,
+            today: today,
             reviewDayOfWeek: settings?.schedule.dayOfWeek ?? 0,
-            dataSource: settings?.dataSource
+            dataSource: settings?.dataSource,
+            timeZone: timeZone
         )
         publishWidgetSnapshot()
     }
@@ -120,10 +135,11 @@ final class AppSession {
         guard let settings, hasLoadedReports, hasLoadedRuns, loadError == nil else { return }
         WidgetSync.publish(WidgetSnapshotBuilder.build(
             weeks: trainingWeeks,
-            today: DateFormatting.today,
+            today: today,
             theme: settings.themeColor,
             units: units,
-            defaultTimes: settings.defaultWorkoutTimes
+            defaultTimes: settings.defaultWorkoutTimes,
+            timeZone: timeZone
         ))
     }
 
@@ -235,6 +251,8 @@ final class AppSession {
             reports = try await call { try await $0.reports() }
             loadError = nil
             rebuildTrainingWeeks()
+        } catch where error.isCancellation {
+            return
         } catch {
             loadError = error.localizedDescription
         }
@@ -260,6 +278,8 @@ final class AppSession {
         lastRunSync = response.liveSync?.fetchedAt
         hasLoadedRuns = true
         rebuildTrainingWeeks()
+        // The source was switched elsewhere: without the new settings these runs would be filtered out.
+        if let source = settings?.dataSource, source != response.source { await loadSettings() }
     }
 
     /// Uploads new Apple Health workouts (when this phone is the source) or pulls new activities
@@ -272,9 +292,16 @@ final class AppSession {
             try await health.sync(reason: .manual)
             return
         }
-        let live = try await call { try await $0.syncLiveRuns() }
-        lastRunSync = live.fetchedAt
-        try await loadRuns()
+        let live: LiveRunsResponse
+        do {
+            live = try await call { try await $0.syncLiveRuns() }
+            lastRunSync = live.fetchedAt
+            try await loadRuns()
+            lastSyncError = nil
+        } catch {
+            if !error.isCancellation { lastSyncError = error.localizedDescription }
+            throw error
+        }
         await loadShoes()
         await loadReports()
         if live.autoAmendmentStarted == true { watchGeneration() }
@@ -282,6 +309,7 @@ final class AppSession {
 
     /// After an Apple Health upload: the server already matched runs to plans.
     func reloadAfterHealthSync(autoAmendmentStarted: Bool, sourceChanged: Bool = false) async {
+        lastSyncError = nil
         try? await loadRuns()
         async let shoes: Void = loadShoes()
         async let reports: Void = loadReports()
@@ -294,6 +322,7 @@ final class AppSession {
 
     /// After the data source changes, runs and roadmaps come from a different place.
     func reloadAfterSourceChange() async {
+        lastSyncError = nil
         try? await loadRuns()
         async let reports: Void = loadReports()
         async let roadmaps: Void = loadRoadmaps()
@@ -310,7 +339,7 @@ final class AppSession {
 
     var currentReport: WeeklyReport? {
         guard let source = settings?.dataSource else { return nil }
-        return reports.currentReport(today: DateFormatting.today, dataSource: source)
+        return reports.currentReport(today: today, dataSource: source)
     }
 
     func replace(_ report: WeeklyReport) {
@@ -369,18 +398,21 @@ final class AppSession {
     func watchGeneration() {
         guard generationWatcher == nil else { return }
         generationWatcher = Task { [weak self] in
-            defer { self?.generationWatcher = nil }
+            // Once cancelled, `generationWatcher` is already nil or a newer watcher.
+            defer { if !Task.isCancelled { self?.generationWatcher = nil } }
             let started = Date.now
             var watchedJob: ActiveGenerationJob?
             var finished: CompletedGenerationJob?
             // Give the job up to a minute to show up, then follow it for at most 20 minutes.
             while !Task.isCancelled, Date.now.timeIntervalSince(started) < 20 * 60 {
                 guard let self else { return }
-                if let status = try? await self.call({ try await $0.schedulerStatus() }) {
+                let status = try? await self.call { try await $0.schedulerStatus() }
+                guard !Task.isCancelled else { return }
+                if let status {
                     self.generationJob = status.isRunningNow ? status.activeJob : nil
                     if status.isRunningNow, let job = status.activeJob {
                         if let watched = watchedJob, watched.id != job.id {
-                            finished = status.lastCompletedJob
+                            self.recordOutcome(of: status.lastCompletedJob)
                         }
                         watchedJob = job
                     } else if watchedJob != nil {
@@ -392,17 +424,39 @@ final class AppSession {
                 }
                 try? await Task.sleep(for: .seconds(4))
             }
-            guard let self else { return }
+            guard let self, !Task.isCancelled else { return }
             self.generationJob = nil
-            if let finished, finished.kind == "initial_assessment" || finished.kind == "weekly_review" {
-                self.reviewError = finished.failed
-                    ? (finished.message ?? String(localized: "Your coach couldn't finish."))
-                    : nil
-            }
-            async let reports: Void = self.loadReports()
-            async let roadmaps: Void = self.loadRoadmaps()
-            _ = await (reports, roadmaps)
+            self.recordOutcome(of: finished)
+            await self.reloadAfterGeneration()
         }
+    }
+
+    var isWatchingGeneration: Bool { generationWatcher != nil }
+
+    private func stopWatchingGeneration() {
+        generationWatcher?.cancel()
+        generationWatcher = nil
+        generationJob = nil
+    }
+
+    /// Keeps or clears the message for how a review, assessment or amendment ended.
+    private func recordOutcome(of job: CompletedGenerationJob?) {
+        guard let job else { return }
+        let failure = job.failed ? (job.message ?? String(localized: "Your coach couldn't finish.")) : nil
+        switch job.kind {
+        case "initial_assessment", "weekly_review": reviewError = failure
+        case "amendment", "auto_amendment": amendmentError = failure
+        default: break
+        }
+    }
+
+    /// A finished job can change the plan, the roadmap, VDOT (in settings) and the runs it synced.
+    private func reloadAfterGeneration() async {
+        async let settings: Void = loadSettings()
+        async let runs: Void = loadRunsQuietly()
+        async let reports: Void = loadReports()
+        async let roadmaps: Void = loadRoadmaps()
+        _ = await (settings, runs, reports, roadmaps)
     }
 
     /// No plan in the current history yet: the coach's next run is the Initial Assessment.
@@ -441,12 +495,16 @@ final class AppSession {
             }
             return
         } catch {
+            stopWatchingGeneration()
             reviewError = error.localizedDescription
+            // The server refuses a review while another job runs: follow that one instead.
+            await checkGeneration()
             return
         }
-        async let reports: Void = loadReports()
-        async let roadmaps: Void = loadRoadmaps()
-        _ = await (reports, roadmaps)
+        stopWatchingGeneration()
+        await reloadAfterGeneration()
+        // An auto-amendment that waited for the review may have started.
+        await checkGeneration()
     }
 
     /// A review, assessment or amendment is starting or running on the server.
@@ -506,6 +564,8 @@ final class AppSession {
         roadmapAssessments = []
         lastRunSync = nil
         reviewError = nil
+        amendmentError = nil
+        lastSyncError = nil
         await health.resetLocalSyncState()
         rebuildTrainingWeeks()
         coach.startNewChat()
@@ -556,12 +616,12 @@ final class AppSession {
     // MARK: Races
 
     var upcomingRaces: [RaceEvent] {
-        let today = DateFormatting.today
+        let today = self.today
         return races.filter { $0.date >= today }.sorted { $0.date < $1.date }
     }
 
     var pastRaces: [RaceEvent] {
-        let today = DateFormatting.today
+        let today = self.today
         return races.filter { $0.date < today }.sorted { $0.date > $1.date }
     }
 
@@ -599,7 +659,7 @@ final class AppSession {
         // Optimistic update so single-tap selection and shoe mileage respond immediately.
         if let index = runs.firstIndex(where: { $0.id == runID }) {
             runs[index].shoeId = shoeID
-            shoes = ShoeStatsCalculator.recompute(shoes: shoes, runs: runs)
+            shoes = ShoeStatsCalculator.recompute(shoes: shoes, runs: runs, timeZone: timeZone)
             rebuildTrainingWeeks()
         }
 

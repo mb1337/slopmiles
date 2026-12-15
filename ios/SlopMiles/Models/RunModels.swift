@@ -64,10 +64,20 @@ nonisolated struct StravaRun: Codable, Sendable, Hashable, Identifiable {
     /// Extra metrics on Apple Health runs.
     var health: HealthRunSummary?
 
-    /// Local `YYYY-MM-DD` the run happened on.
-    var localDay: String {
+    /// `YYYY-MM-DD` the run happened on: its own wall clock when known, else `timeZone` (the server's).
+    func localDay(in timeZone: TimeZone) -> String {
         if let local = startDateLocal, local.count >= 10 { return String(local.prefix(10)) }
-        return DateFormatting.dayString(from: DateFormatting.parseTimestamp(startDate) ?? .now)
+        return DateFormatting.dayString(from: DateFormatting.parseTimestamp(startDate) ?? .now, in: timeZone)
+    }
+}
+
+nonisolated extension [StravaRun] {
+    /// Runs recorded by the active data source, as the web's `r.source === dataSource`. Unlike
+    /// plans (`DataSources.sharesHistory`), Strava and Apple Health runs are never combined: the
+    /// same run can come from both.
+    func from(source: String?) -> [StravaRun] {
+        guard let source else { return self }
+        return filter { $0.source == source }
     }
 }
 

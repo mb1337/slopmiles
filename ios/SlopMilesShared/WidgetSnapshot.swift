@@ -66,6 +66,16 @@ nonisolated struct WidgetSnapshot: Codable, Sendable, Equatable {
     var weeks: [Week]
     /// Planned workouts from today on (rest days excluded), oldest first.
     var workouts: [Workout]
+    /// The server's time zone identifier, which the days above are in. Optional so snapshots
+    /// saved by older builds still decode.
+    var timeZone: String?
+
+    /// The calendar whose midnight moves the widget to the next day.
+    var calendar: Calendar {
+        var calendar = Calendar.current
+        if let zone = timeZone.flatMap(TimeZone.init(identifier:)) { calendar.timeZone = zone }
+        return calendar
+    }
 
     func week(containing day: String) -> Week? {
         weeks.first { $0.contains(day) }

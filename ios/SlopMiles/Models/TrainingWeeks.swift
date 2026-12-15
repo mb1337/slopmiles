@@ -69,7 +69,8 @@ nonisolated enum TrainingWeekBuilder {
         races: [RaceEvent],
         today: String,
         reviewDayOfWeek: Int,
-        dataSource: String?
+        dataSource: String?,
+        timeZone: TimeZone = .current
     ) -> [TrainingWeek] {
         let weekStartDow = (((reviewDayOfWeek % 7) + 7) % 7 + 1) % 7 // 0 = Sunday
         let reports = allReports
@@ -83,8 +84,8 @@ nonisolated enum TrainingWeekBuilder {
             if day < earliest { earliest = day }
             if day > latest { latest = day }
         }
-        for run in runs {
-            let day = run.localDay
+        for run in runs.from(source: dataSource) {
+            let day = run.localDay(in: timeZone)
             track(day)
             runsByDate[day, default: []].append(run)
         }

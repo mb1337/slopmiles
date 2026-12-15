@@ -99,7 +99,7 @@ nonisolated struct RunShoeResponse: Codable, Sendable {
 
 /// Pure mileage & sorting helper matching `shared/runShoes.ts` for instant optimistic updates.
 nonisolated enum ShoeStatsCalculator {
-    static func recompute(shoes: [Shoe], runs: [StravaRun]) -> [Shoe] {
+    static func recompute(shoes: [Shoe], runs: [StravaRun], timeZone: TimeZone = .current) -> [Shoe] {
         var loggedByShoe: [String: Double] = [:]
         var countByShoe: [String: Int] = [:]
         var lastUsedByShoe: [String: String] = [:]
@@ -109,7 +109,7 @@ nonisolated enum ShoeStatsCalculator {
             let meters = run.distanceMeters.isFinite && run.distanceMeters > 0 ? run.distanceMeters : 0
             loggedByShoe[shoeID, default: 0] += meters
             countByShoe[shoeID, default: 0] += 1
-            let day = run.localDay
+            let day = run.localDay(in: timeZone)
             if !day.isEmpty, lastUsedByShoe[shoeID].map({ day > $0 }) ?? true {
                 lastUsedByShoe[shoeID] = day
             }

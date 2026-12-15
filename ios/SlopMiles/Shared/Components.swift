@@ -463,6 +463,37 @@ struct GenerationBanner: View {
     }
 }
 
+/// Why the coach couldn't update the plan, until dismissed or a later update works.
+struct AmendmentErrorBanner: View {
+    let message: String
+    let onDismiss: () -> Void
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .foregroundStyle(Hue.rose.strongText)
+                .accessibilityHidden(true)
+            Text("Your coach couldn't update your plan: \(message)")
+                .bodyFont(13, weight: .semibold)
+                .foregroundStyle(Hue.rose.strongText)
+            Spacer(minLength: 0)
+            Button(action: onDismiss) {
+                Image(systemName: "xmark")
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundStyle(SlopTheme.muted)
+                    .frame(width: 32, height: 32)
+                    .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .padding(-8)
+            .accessibilityLabel("Dismiss")
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Hue.rose.solid.opacity(0.35)))
+    }
+}
+
 /// "Run Initial Assessment & First Plan": starts the coach's first assessment on the server,
 /// with progress while it runs and the reason when it fails.
 struct InitialAssessmentButton: View {

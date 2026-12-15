@@ -3,13 +3,17 @@ import Foundation
 nonisolated enum DateFormatting {
     private static var calendar: Calendar { Calendar.current }
 
-    /// Local `YYYY-MM-DD` for a date (the format the server uses for plan and race days).
-    static func dayString(from date: Date) -> String {
+    /// `YYYY-MM-DD` for a date (the format the server uses for plan and race days), in this
+    /// phone's time zone unless given another.
+    static func dayString(from date: Date, in timeZone: TimeZone = .current) -> String {
+        var calendar = calendar
+        calendar.timeZone = timeZone
         let c = calendar.dateComponents([.year, .month, .day], from: date)
         return String(format: "%04d-%02d-%02d", c.year ?? 0, c.month ?? 0, c.day ?? 0)
     }
 
-    static var today: String { dayString(from: .now) }
+    /// Today in the server's time zone; views use `AppSession.today`.
+    static func today(in timeZone: TimeZone) -> String { dayString(from: .now, in: timeZone) }
 
     /// Parses `YYYY-MM-DD` as local midnight.
     static func parseDay(_ day: String) -> Date? {
@@ -81,7 +85,7 @@ nonisolated enum DateFormatting {
     }
 
     /// "in 23 days", "tomorrow", "today", "5 days ago"
-    static func countdown(to day: String, from today: String = DateFormatting.today) -> String {
+    static func countdown(to day: String, from today: String) -> String {
         guard let days = daysBetween(today, day) else { return "" }
         switch days {
         case 0: return String(localized: "Today")

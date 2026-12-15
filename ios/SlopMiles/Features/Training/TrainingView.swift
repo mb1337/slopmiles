@@ -19,7 +19,7 @@ struct TrainingView: View {
     @State private var error: ErrorMessage?
     @State private var copied = false
 
-    private var today: String { DateFormatting.today }
+    private var today: String { session.today }
 
     var body: some View {
         let weeks = session.trainingWeeks
@@ -31,6 +31,8 @@ struct TrainingView: View {
                 VStack(alignment: .leading, spacing: 28) {
                     if let job = session.generationJob {
                         GenerationBanner(job: job)
+                    } else if let message = session.amendmentError {
+                        AmendmentErrorBanner(message: message) { session.amendmentError = nil }
                     }
 
                     // The builder always yields the current week, so an unreachable server would
@@ -61,7 +63,7 @@ struct TrainingView: View {
                                 .id(Self.reviewAnchor)
                         }
 
-                        WeeklyVolumeSection(weeks: weeks, selectedID: week.id, onSelect: select)
+                        WeeklyVolumeSection(weeks: weeks, today: today, selectedID: week.id, onSelect: select)
                     } else if !session.hasLoadedReports {
                         LoadingView(title: "Loading your plan…")
                             .frame(minHeight: 300)
@@ -575,6 +577,7 @@ private struct GetStartedCallout: View {
 
 private struct WeeklyVolumeSection: View {
     let weeks: [TrainingWeek]
+    let today: String
     let selectedID: String
     let onSelect: (String?) -> Void
 
@@ -591,8 +594,7 @@ private struct WeeklyVolumeSection: View {
     }
 
     private var points: [Point] {
-        let today = DateFormatting.today
-        return weeks
+        weeks
             .filter { $0.startDate <= today }
             .prefix(12)
             .reversed()

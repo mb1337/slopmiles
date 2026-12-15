@@ -10,7 +10,8 @@ enum WidgetSnapshotBuilder {
         today: String,
         theme: ThemeColorID,
         units: UnitFormatter,
-        defaultTimes: [String: String]?
+        defaultTimes: [String: String]?,
+        timeZone: TimeZone = .current
     ) -> WidgetSnapshot {
         let relevant = weeks
             .filter { $0.endDate >= today }
@@ -55,7 +56,8 @@ enum WidgetSnapshotBuilder {
             backgroundLight: colors.surfaceLight,
             backgroundDark: colors.surfaceDark,
             weeks: snapshotWeeks,
-            workouts: workouts
+            workouts: workouts,
+            timeZone: timeZone.identifier
         )
     }
 }

@@ -6,7 +6,7 @@ struct RacesView: View {
     @Environment(\.slop) private var theme
 
     @State private var month = Calendar.current.dateInterval(of: .month, for: .now)?.start ?? .now
-    @State private var draft = RaceDraft(date: DateFormatting.today, distance: "")
+    @State private var draft = RaceDraft(date: DateFormatting.dayString(from: .now), distance: "")
     @State private var formDate = Date.now
     @State private var editingID: String?
     @State private var isSaving = false
@@ -60,7 +60,7 @@ struct RacesView: View {
 
     private var calendar: some View {
         let racesByDate = Dictionary(grouping: session.races, by: \.date)
-        let today = DateFormatting.today
+        let today = session.today
         let selectedDay = DateFormatting.dayString(from: formDate)
         return VStack(alignment: .leading, spacing: 16) {
             HStack {
@@ -288,7 +288,7 @@ struct RacesView: View {
 
     private func resetForm() {
         editingID = nil
-        draft = RaceDraft(date: DateFormatting.today, distance: "")
+        draft = RaceDraft(date: DateFormatting.dayString(from: .now), distance: "")
         focusedField = nil
     }
 
@@ -319,7 +319,7 @@ struct RacesView: View {
             }
             ForEach(Array(races.enumerated()), id: \.element.id) { index, race in
                 if index > 0 { Hairline() }
-                RaceRow(race: race) {
+                RaceRow(race: race, today: session.today) {
                     startEditing(race)
                     withAnimation { proxy.scrollTo("form", anchor: .top) }
                 } onRemove: {
@@ -334,13 +334,14 @@ struct RacesView: View {
 
 private struct RaceRow: View {
     let race: RaceEvent
+    let today: String
     let onEdit: () -> Void
     let onRemove: () -> Void
 
     @Environment(\.slop) private var theme
 
     var body: some View {
-        let days = DateFormatting.daysBetween(DateFormatting.today, race.date) ?? 0
+        let days = DateFormatting.daysBetween(today, race.date) ?? 0
         VStack(alignment: .leading, spacing: 6) {
             FlowLayout(spacing: 10, lineSpacing: 4) {
                 Text(race.name)

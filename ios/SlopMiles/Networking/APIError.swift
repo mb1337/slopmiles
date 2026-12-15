@@ -50,6 +50,15 @@ nonisolated enum APIError: LocalizedError, Sendable, Equatable {
     }
 }
 
+extension Error {
+    /// The task was cancelled (a newer load replaced it, or its view went away), not a failure.
+    nonisolated var isCancellation: Bool {
+        if self is CancellationError { return true }
+        if case .transport(code: .cancelled, _)? = self as? APIError { return true }
+        return (self as? URLError)?.code == .cancelled
+    }
+}
+
 /// `{ "error": "<message>", "code"?: "AUTH_REQUIRED" }`
 nonisolated struct ServerErrorBody: Decodable, Sendable {
     var error: String?

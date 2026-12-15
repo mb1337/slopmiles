@@ -1,0 +1,187 @@
+import Foundation
+import Testing
+@testable import SlopMiles
+
+@Suite("App session")
+@MainActor
+struct AppSessionTests {
+    @Test func aRefusedReviewStopsWatchingAndCanBeRetried() async {
+        let (session, server) = makeSession("refused")
+        server.set("POST /api/reviews/generate", status: 400, #"{"error":"No AI CLI is installed."}"#)
+
+        await session.runReview()
+        #expect(session.reviewError == "No AI CLI is installed.")
+        #expect(!session.isGenerating)
+        #expect(!session.isWatchingGeneration)
+
+        await session.runReview()
+        #expect(server.count("POST /api/reviews/generate") == 2)
+    }
+
+    @Test func aFinishedReviewReloadsRunsAndSettings() async {
+        let (session, server) = makeSession("finished")
+        server.set("POST /api/reviews/generate", "{}")
+
+        await session.runReview()
+        #expect(session.reviewError == nil)
+        #expect(!session.isGenerating)
+        #expect(!session.isWatchingGeneration)
+        for path in ["settings", "runs", "reports", "roadmaps"] {
+            #expect(server.count("GET /api/\(path)") == 1, "\(path)")
+        }
+    }
+
+    /// The server refuses a review while it's amending a plan; the app follows the amendment.
+    @Test(.timeLimit(.minutes(1)), arguments: ["amendment", "auto_amendment"])
+    func amendmentFailuresAreShown(kind: String) async throws {
+        let (session, server) = makeSession("busy-\(kind.replacingOccurrences(of: "_", with: "-"))")
+        server.set("POST /api/reviews/generate", status: 400, #"{"error":"A review or assessment is already in progress."}"#)
+        server.set("GET /api/scheduler/status", """
+        {"enabled":true,"isRunningNow":true,"recentLogs":[],"cronExpression":"",
+         "activeJob":{"id":"j1","kind":"\(kind)","startedAt":"2026-12-14T00:00:00Z"}}
+        """)
+        await session.runReview()
+        #expect(session.generationJob?.id == "j1")
+        #expect(session.isWatchingGeneration)
+
+        // Let the watcher see the job before it ends.
+        let seen = server.count("GET /api/scheduler/status")
+        while server.count("GET /api/scheduler/status") <= seen { try await Task.sleep(for: .milliseconds(20)) }
+        server.set("GET /api/scheduler/status", """
+        {"enabled":true,"isRunningNow":false,"recentLogs":[],"cronExpression":"",
+         "lastCompletedJob":{"id":"j1","kind":"\(kind)","startedAt":"","finishedAt":"","status":"error","message":"Codex timed out"}}
+        """)
+        while session.isWatchingGeneration { try await Task.sleep(for: .milliseconds(20)) }
+        #expect(session.amendmentError == "Codex timed out")
+        #expect(!session.isGenerating)
+        #expect(server.count("GET /api/runs") == 1)
+        #expect(server.count("GET /api/settings") == 1)
+    }
+
+    @Test func syncProblemsLastUntilASyncWorks() async throws {
+        let (session, server) = makeSession("sync")
+        server.set("GET /api/runs/live", status: 502, #"{"error":"Strava is down"}"#)
+        await #expect(throws: APIError.self) { try await session.syncRuns() }
+        #expect(session.lastSyncError == "Strava is down")
+        #expect(session.hasSyncProblem)
+
+        // Loading plans works, but the runs are still out of date.
+        await session.loadReports()
+        #expect(session.hasSyncProblem)
+
+        server.set("GET /api/runs/live", #"{"source":"strava_api","fetchedAt":"2026-12-14T00:00:00Z"}"#)
+        try await session.syncRuns()
+        #expect(!session.hasSyncProblem)
+
+        server.set("GET /api/reports", status: 500, #"{"error":"Offline"}"#)
+        await session.loadReports()
+        #expect(session.hasSyncProblem)
+    }
+
+    @Test func usesTheServersTimeZoneOnceSettingsLoad() async {
+        let (session, _) = makeSession("zone")
+        #expect(session.timeZone == .current)
+        await session.loadSettings()
+        #expect(session.timeZone.identifier == "Pacific/Kiritimati")
+        #expect(session.today == DateFormatting.today(in: session.timeZone))
+    }
+
+    private func makeSession(_ name: String) -> (AppSession, StubServer) {
+        let url = URL(string: "https://\(name).session.test")!
+        let server = StubServer(host: url.host()!)
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [StubProtocol.self]
+        let client = APIClient(baseURL: url, token: "test", session: URLSession(configuration: configuration))
+        return (AppSession(client: client, onAuthLost: {}), server)
+    }
+}
+
+@Suite("Run sources and time zones")
+struct RunSourceTests {
+    private func run(_ id: String, source: String, start: String = "2026-12-09T13:00:00Z", local: String? = "2026-12-09T07:00:00Z") -> StravaRun {
+        StravaRun(
+            id: id, name: id, sportType: "Run", startDate: start, startDateLocal: local,
+            distanceMeters: 8000, movingTimeSeconds: 2400, elapsedTimeSeconds: 2400,
+            totalElevationGainMeters: 30, averageSpeedMps: 3.33, source: source
+        )
+    }
+
+    /// The same run synced from Strava and Apple Health must not count twice.
+    @Test(arguments: ["strava_api", "apple_health", "demo"])
+    func countsOnlyRunsFromTheActiveSource(source: String) throws {
+        let runs = ["strava_api", "apple_health", "demo"].map { run($0, source: $0) }
+        let weeks = TrainingWeekBuilder.build(
+            reports: [], runs: runs, races: [], today: "2026-12-10", reviewDayOfWeek: 0, dataSource: source
+        )
+        #expect(weeks.flatMap(\.runs).map(\.id) == [source])
+
+        let roadmap = try JSONDecoder().decode(MacrocycleRoadmap.self, from: Data("""
+        {"id":"r1","createdAt":"2026-12-01T00:00:00Z","generatorMode":"ai","modelUsed":"m",
+         "title":"T","summary":"","startDate":"2026-12-07","endDate":"2027-02-28","phases":[]}
+        """.utf8))
+        let cycle = RoadmapCycle.build(roadmaps: [roadmap], assessments: [], dataSource: source, today: "2026-12-10")[0]
+        #expect(cycle.stats(runs: runs, dataSource: source, today: "2026-12-10").runsCount == 1)
+    }
+
+    @Test func runDaysFallBackToTheServersTimeZone() throws {
+        let chicago = try #require(TimeZone(identifier: "America/Chicago"))
+        let tokyo = try #require(TimeZone(identifier: "Asia/Tokyo"))
+        let unknown = run("r", source: "strava_api", start: "2026-12-10T03:00:00Z", local: nil)
+        #expect(unknown.localDay(in: chicago) == "2026-12-09")
+        #expect(unknown.localDay(in: tokyo) == "2026-12-10")
+        // A known wall clock wins, so runs while traveling keep their day.
+        #expect(run("r", source: "strava_api").localDay(in: tokyo) == "2026-12-09")
+    }
+}
+
+/// Canned JSON responses per "METHOD /path", for one host.
+private nonisolated final class StubServer: @unchecked Sendable {
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var servers: [String: StubServer] = [:]
+
+    private var requests: [String] = []
+    private var responses: [String: (Int, String)] = [
+        "GET /api/reports": (200, #"{"reports":[]}"#),
+        "GET /api/roadmaps": (200, #"{"roadmaps":[]}"#),
+        "GET /api/shoes": (200, #"{"shoes":[]}"#),
+        "GET /api/runs": (200, #"{"source":"strava_api","runs":[],"totalCount":0}"#),
+        "GET /api/scheduler/status": (200, #"{"enabled":true,"isRunningNow":false,"recentLogs":[],"cronExpression":""}"#),
+        "GET /api/settings": (200, """
+        {"dataSource":"strava_api","aiProvider":"codex_cli","themeColor":"grape","stravaConnected":true,"onboardingCompleted":true,
+         "athlete":{"name":"Runner","units":"km"},
+         "schedule":{"enabled":true,"dayOfWeek":0,"hour":18,"minute":30,"timezone":"Pacific/Kiritimati","lookbackDays":7}}
+        """),
+    ]
+
+    init(host: String) { Self.lock.withLock { Self.servers[host] = self } }
+
+    func set(_ route: String, status: Int = 200, _ json: String) {
+        Self.lock.withLock { responses[route] = (status, json) }
+    }
+
+    func count(_ route: String) -> Int { Self.lock.withLock { requests.count { $0 == route } } }
+
+    static func respond(to request: URLRequest) -> (Int, String) {
+        let route = "\(request.httpMethod ?? "GET") \(request.url?.path ?? "")"
+        return lock.withLock {
+            guard let server = servers[request.url?.host() ?? ""] else { return (500, "{}") }
+            server.requests.append(route)
+            return server.responses[route] ?? (404, #"{"error":"Not found"}"#)
+        }
+    }
+}
+
+private nonisolated final class StubProtocol: URLProtocol, @unchecked Sendable {
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        let (status, json) = StubServer.respond(to: request)
+        let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data(json.utf8))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+
+    override func stopLoading() {}
+}

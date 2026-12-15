@@ -41,14 +41,16 @@ struct TrainingWeekProvider: TimelineProvider {
     func getSnapshot(in context: Context, completion: @escaping (TrainingWeekEntry) -> Void) {
         let stored = WidgetSnapshotStore.load()
         let snapshot = stored ?? (context.isPreview ? .preview : nil)
-        completion(TrainingWeekEntry(date: .now, day: WidgetSnapshot.dayString(from: .now), snapshot: snapshot))
+        let day = WidgetSnapshot.dayString(from: .now, calendar: snapshot?.calendar ?? .current)
+        completion(TrainingWeekEntry(date: .now, day: day, snapshot: snapshot))
     }
 
     func getTimeline(in context: Context, completion: @escaping (Timeline<TrainingWeekEntry>) -> Void) {
         completion(Self.timeline(snapshot: WidgetSnapshotStore.load(), now: .now))
     }
 
-    static func timeline(snapshot: WidgetSnapshot?, now: Date, calendar: Calendar = .current) -> Timeline<TrainingWeekEntry> {
+    static func timeline(snapshot: WidgetSnapshot?, now: Date) -> Timeline<TrainingWeekEntry> {
+        let calendar = snapshot?.calendar ?? .current
         var entries = [TrainingWeekEntry(date: now, day: WidgetSnapshot.dayString(from: now, calendar: calendar), snapshot: snapshot)]
         var midnight = calendar.startOfDay(for: now)
         let lastDay = snapshot?.lastDay
