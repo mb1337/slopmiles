@@ -62,14 +62,14 @@ final class AppSession {
     /// Push notifications for this server.
     let push: PushStore
 
-    init(client: APIClient, onAuthLost: @escaping () -> Void) {
+    init(client: APIClient, health: HealthSyncController? = nil, onAuthLost: @escaping () -> Void) {
         self.client = client
         self.onAuthLost = onAuthLost
         self.coach = CoachStore()
-        self.health = HealthSyncController(serverURL: client.baseURL)
+        self.health = health ?? HealthSyncController(serverURL: client.baseURL)
         self.push = PushStore(serverURL: client.baseURL)
         coach.session = self
-        health.session = self
+        self.health.session = self
         push.session = self
     }
 
@@ -276,10 +276,14 @@ final class AppSession {
     }
 
     /// After an Apple Health upload: the server already matched runs to plans.
-    func reloadAfterHealthSync(autoAmendmentStarted: Bool) async {
+    func reloadAfterHealthSync(autoAmendmentStarted: Bool, sourceChanged: Bool = false) async {
         try? await loadRuns()
-        await loadShoes()
-        await loadReports()
+        async let shoes: Void = loadShoes()
+        async let reports: Void = loadReports()
+        if sourceChanged {
+            await loadRoadmaps()
+        }
+        _ = await (shoes, reports)
         if autoAmendmentStarted { watchGeneration() }
     }
 
@@ -495,10 +499,14 @@ final class AppSession {
         shoes = []
         roadmaps = []
         roadmapAssessments = []
+        lastRunSync = nil
         reviewError = nil
+        await health.resetLocalSyncState()
         rebuildTrainingWeeks()
         coach.startNewChat()
-        await refreshAll()
+        async let refresh: Void = refreshAll()
+        async let healthStatus: Void = health.refreshStatus()
+        _ = await (refresh, healthStatus)
         try? await coach.load()
     }
 

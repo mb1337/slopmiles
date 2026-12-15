@@ -2,12 +2,26 @@ import CoreLocation
 import Foundation
 import HealthKit
 
+nonisolated protocol HealthDataReading: Sendable {
+    var isAvailable: Bool { get }
+    func requestAuthorization() async throws
+    func syncWorkouts(
+        since anchorData: Data?,
+        batchSize: Int,
+        progress: @escaping @Sendable (Int, Int) async -> Void,
+        send: @escaping @Sendable ([HealthWorkoutUpload]) async throws -> Void
+    ) async throws -> HealthKitReader.WorkoutSyncResult
+    func dailyMetrics(from: Date, to: Date) async -> [HealthDailyUpload]
+    func characteristics() async -> HealthCharacteristicsUpload?
+}
+
 /// Reads Apple Health and turns it into the server's upload shapes (`AppleHealthSyncRequest`).
 /// Everything HealthKit returns stays inside these calls; only `Sendable` upload values leave.
-nonisolated struct HealthKitReader: Sendable {
+nonisolated struct HealthKitReader: HealthDataReading, Sendable {
     let store: HKHealthStore
 
     static var isAvailable: Bool { HKHealthStore.isHealthDataAvailable() }
+    var isAvailable: Bool { Self.isAvailable }
 
     /// Workout history uploaded the first time Apple Health is turned on.
     static let initialWorkoutHistoryDays = 730
@@ -108,11 +122,7 @@ nonisolated struct HealthKitReader: Sendable {
             return value.isEmpty ? nil : value
         }
 
-        let distanceType: HKQuantityTypeIdentifier = switch activity {
-        case .cycling, .handCycling: .distanceCycling
-        case .swimming: .distanceSwimming
-        default: .distanceWalkingRunning
-        }
+        let distanceType = Self.distanceType(for: activity)
         let distance = workout.statistics(for: HKQuantityType(distanceType))?.sumQuantity()?.doubleValue(for: .meter())
 
         let bpm = HKUnit.count().unitDivided(by: .minute())
@@ -147,12 +157,13 @@ nonisolated struct HealthKitReader: Sendable {
         }
         let activities: [HealthWorkoutUpload.Activity] = workout.workoutActivities.count > 1
             ? workout.workoutActivities.map { a in
-                .init(
+                let subDistanceType = Self.distanceType(for: a.workoutConfiguration.activityType)
+                return .init(
                     activityType: Self.activityName(a.workoutConfiguration.activityType),
                     start: a.startDate.formatted(.iso8601),
                     end: a.endDate?.formatted(.iso8601),
                     durationSeconds: a.duration,
-                    distanceMeters: a.statistics(for: HKQuantityType(distanceType))?.sumQuantity()?.doubleValue(for: .meter()),
+                    distanceMeters: a.statistics(for: HKQuantityType(subDistanceType))?.sumQuantity()?.doubleValue(for: .meter()),
                     averageHeartrate: a.statistics(for: HKQuantityType(.heartRate))?.averageQuantity()?.doubleValue(for: bpm)
                 )
             }
@@ -187,6 +198,14 @@ nonisolated struct HealthKitReader: Sendable {
             activities: activities.isEmpty ? nil : activities,
             series: series
         )
+    }
+
+    static func distanceType(for activity: HKWorkoutActivityType) -> HKQuantityTypeIdentifier {
+        switch activity {
+        case .cycling, .handCycling: .distanceCycling
+        case .swimming: .distanceSwimming
+        default: .distanceWalkingRunning
+        }
     }
 
     // MARK: Series
@@ -227,29 +246,55 @@ nonisolated struct HealthKitReader: Sendable {
         return out.sorted { $0.t < $1.t }
     }
 
+    static func withSourceFallback<T>(
+        sameSource: () async -> [T],
+        anySource: () async -> [T]
+    ) async -> [T] {
+        let primary = await sameSource()
+        return primary.isEmpty ? await anySource() : primary
+    }
+
+    private func valuesWithSourceFallback(
+        _ id: HKQuantityTypeIdentifier,
+        unit: HKUnit,
+        workout: HKWorkout
+    ) async -> [(t: Double, span: Double, v: Double)] {
+        await Self.withSourceFallback(
+            sameSource: { await values(id, unit: unit, workout: workout, sameSource: true) },
+            anySource: { await values(id, unit: unit, workout: workout, sameSource: false) }
+        )
+    }
+
+    private func bucketedSeries(
+        _ id: HKQuantityTypeIdentifier,
+        unit: HKUnit,
+        workout: HKWorkout
+    ) async -> HealthSeriesPoints? {
+        let samples = await valuesWithSourceFallback(id, unit: unit, workout: workout)
+        return Self.bucketed(samples.map { ($0.t, $0.v) })
+    }
+
     private func series(for workout: HKWorkout, isRun: Bool) async -> (series: HealthWorkoutUpload.Series?, stepTotal: Double?) {
         let bpm = HKUnit.count().unitDivided(by: .minute())
-        var hr = await values(.heartRate, unit: bpm, workout: workout)
-        if hr.isEmpty { hr = await values(.heartRate, unit: bpm, workout: workout, sameSource: false) }
-        var series = HealthWorkoutUpload.Series(heartRate: Self.bucketed(hr.map { ($0.t, $0.v) }))
+        var series = HealthWorkoutUpload.Series(heartRate: await bucketedSeries(.heartRate, unit: bpm, workout: workout))
         var stepTotal: Double?
 
         if workout.workoutActivityType == .cycling {
-            series.power = Self.bucketed(await values(.cyclingPower, unit: .watt(), workout: workout).map { ($0.t, $0.v) })
-            series.cadence = Self.bucketed(await values(.cyclingCadence, unit: bpm, workout: workout).map { ($0.t, $0.v) })
-            series.distance = Self.cumulative(await values(.distanceCycling, unit: .meter(), workout: workout))
+            series.power = await bucketedSeries(.cyclingPower, unit: .watt(), workout: workout)
+            series.cadence = await bucketedSeries(.cyclingCadence, unit: bpm, workout: workout)
+            series.distance = Self.cumulative(await valuesWithSourceFallback(.distanceCycling, unit: .meter(), workout: workout))
         }
         if isRun || workout.workoutActivityType == .walking || workout.workoutActivityType == .hiking {
-            series.distance = Self.cumulative(await values(.distanceWalkingRunning, unit: .meter(), workout: workout))
+            series.distance = Self.cumulative(await valuesWithSourceFallback(.distanceWalkingRunning, unit: .meter(), workout: workout))
             series.altitude = await altitudeSeries(for: workout)
         }
         if isRun {
-            series.speed = Self.bucketed(await values(.runningSpeed, unit: .meter().unitDivided(by: .second()), workout: workout).map { ($0.t, $0.v) })
-            series.power = Self.bucketed(await values(.runningPower, unit: .watt(), workout: workout).map { ($0.t, $0.v) })
-            series.strideLength = Self.bucketed(await values(.runningStrideLength, unit: .meter(), workout: workout).map { ($0.t, $0.v) })
-            series.verticalOscillation = Self.bucketed(await values(.runningVerticalOscillation, unit: .meterUnit(with: .centi), workout: workout).map { ($0.t, $0.v) })
-            series.groundContactTime = Self.bucketed(await values(.runningGroundContactTime, unit: .secondUnit(with: .milli), workout: workout).map { ($0.t, $0.v) })
-            let steps = await values(.stepCount, unit: .count(), workout: workout)
+            series.speed = await bucketedSeries(.runningSpeed, unit: .meter().unitDivided(by: .second()), workout: workout)
+            series.power = await bucketedSeries(.runningPower, unit: .watt(), workout: workout)
+            series.strideLength = await bucketedSeries(.runningStrideLength, unit: .meter(), workout: workout)
+            series.verticalOscillation = await bucketedSeries(.runningVerticalOscillation, unit: .meterUnit(with: .centi), workout: workout)
+            series.groundContactTime = await bucketedSeries(.runningGroundContactTime, unit: .secondUnit(with: .milli), workout: workout)
+            let steps = await valuesWithSourceFallback(.stepCount, unit: .count(), workout: workout)
             series.cadence = Self.bucketed(steps.compactMap { $0.span >= 1 ? ($0.t, $0.v / ($0.span / 60)) : nil })
             let total = steps.reduce(0) { $0 + $1.v }
             if total > 0 { stepTotal = total }
@@ -280,6 +325,50 @@ nonisolated struct HealthKitReader: Sendable {
         return Self.bucketed(points.sorted { $0.0 < $1.0 })
     }
 
+    struct EffortSample: Sendable, Hashable {
+        var startDate: Date
+        var endDate: Date
+        var value: Double
+    }
+
+    static func bestEffortScore(for startDate: Date, _ endDate: Date, from samples: [EffortSample]) -> Double? {
+        struct Candidate {
+            let iou: Double
+            let overlap: Double
+            let endDate: Date
+            let value: Double
+        }
+        var best: Candidate?
+        for sample in samples {
+            let overlap = min(endDate, sample.endDate).timeIntervalSince(max(startDate, sample.startDate))
+            let isContainedPoint: Bool = {
+                if sample.startDate == sample.endDate {
+                    return sample.startDate >= startDate && sample.startDate <= endDate
+                }
+                if startDate == endDate {
+                    return startDate >= sample.startDate && startDate <= sample.endDate
+                }
+                return false
+            }()
+            guard overlap > 0 || isContainedPoint else { continue }
+            let union = max(endDate, sample.endDate).timeIntervalSince(min(startDate, sample.startDate))
+            let positiveOverlap = max(0, overlap)
+            let iou = union > 0 ? positiveOverlap / union : (isContainedPoint ? 1 : 0)
+            let candidate = Candidate(iou: iou, overlap: positiveOverlap, endDate: sample.endDate, value: sample.value)
+            if let current = best {
+                let better = candidate.iou != current.iou
+                    ? candidate.iou > current.iou
+                    : candidate.overlap != current.overlap
+                        ? candidate.overlap > current.overlap
+                        : candidate.endDate > current.endDate
+                if better { best = candidate }
+            } else {
+                best = candidate
+            }
+        }
+        return best?.value
+    }
+
     private func effortScores(for workout: HKWorkout) async -> (rated: Double?, estimated: Double?) {
         // Effort samples are stamped with the workout's dates (rated ones can be added later).
         let predicate = HKQuery.predicateForSamples(
@@ -287,15 +376,22 @@ nonisolated struct HealthKitReader: Sendable {
             end: workout.endDate.addingTimeInterval(60),
             options: []
         )
-        func latest(_ id: HKQuantityTypeIdentifier) async -> Double? {
+        func best(_ id: HKQuantityTypeIdentifier) async -> Double? {
             let descriptor = HKSampleQueryDescriptor(
                 predicates: [.quantitySample(type: HKQuantityType(id), predicate: predicate)],
-                sortDescriptors: [SortDescriptor(\.endDate, order: .reverse)],
-                limit: 1
+                sortDescriptors: [SortDescriptor(\.endDate, order: .reverse)]
             )
-            return (try? await descriptor.result(for: store))?.first?.quantity.doubleValue(for: .appleEffortScore())
+            guard let samples = try? await descriptor.result(for: store) else { return nil }
+            let mapped = samples.map {
+                EffortSample(
+                    startDate: $0.startDate,
+                    endDate: $0.endDate,
+                    value: $0.quantity.doubleValue(for: .appleEffortScore())
+                )
+            }
+            return Self.bestEffortScore(for: workout.startDate, workout.endDate, from: mapped)
         }
-        return (await latest(.workoutEffortScore), await latest(.estimatedWorkoutEffortScore))
+        return (await best(.workoutEffortScore), await best(.estimatedWorkoutEffortScore))
     }
 
     private func heartRateRecovery(after workout: HKWorkout) async -> Double? {
@@ -315,18 +411,22 @@ nonisolated struct HealthKitReader: Sendable {
 
     /// Bucket means at `seriesBucketSeconds`, rounded to keep uploads small.
     static func bucketed(_ points: [(Double, Double)]) -> HealthSeriesPoints? {
-        guard !points.isEmpty else { return nil }
         var out: HealthSeriesPoints = []
-        var bucket = floor(points[0].0 / seriesBucketSeconds)
-        var sum = 0.0, count = 0.0, firstT = points[0].0
-        for (t, v) in points where t >= -1 {
+        var bucket: Double?
+        var sum = 0.0, count = 0.0, firstT = 0.0
+        for (rawT, v) in points where rawT >= -1 {
+            // HealthKit can stamp initial samples slightly before workout.startDate; clamp to >= 0
+            // so the server's series validator does not drop the opening bucket.
+            let t = max(0, rawT)
             let b = floor(t / seriesBucketSeconds)
-            if b != bucket, count > 0 {
+            if let current = bucket, b != current, count > 0 {
                 out.append([rounded(firstT, 1), rounded(sum / count, 2)])
-                sum = 0; count = 0; firstT = t
+                sum = 0; count = 0
             }
-            if count == 0 { firstT = t }
-            bucket = b
+            if count == 0 {
+                firstT = t
+                bucket = b
+            }
             sum += v
             count += 1
         }
@@ -445,47 +545,110 @@ nonisolated struct HealthKitReader: Sendable {
         end.addingTimeInterval(6 * 3600)
     }
 
+    struct SleepSample: Sendable, Hashable {
+        var sourceBundleID: String
+        var value: Int
+        var startDate: Date
+        var endDate: Date
+    }
+
     private func sleepByNight(from: Date, to: Date) async -> [String: HealthSleepUpload] {
         let descriptor = HKSampleQueryDescriptor(
             predicates: [.categorySample(type: HKCategoryType(.sleepAnalysis), predicate: HKQuery.predicateForSamples(withStart: from, end: to))],
             sortDescriptors: [SortDescriptor(\.startDate)]
         )
         guard let samples = try? await descriptor.result(for: store) else { return [:] }
+        return Self.summarizeSleepByNight(samples.map {
+            SleepSample(
+                sourceBundleID: $0.sourceRevision.source.bundleIdentifier,
+                value: $0.value,
+                startDate: $0.startDate,
+                endDate: $0.endDate
+            )
+        })
+    }
+
+    static func summarizeSleepByNight(_ samples: [SleepSample]) -> [String: HealthSleepUpload] {
         // Group by night, then by source: watches, phones and sleep apps overlap, so use one source per night.
-        var nights: [String: [String: [HKCategorySample]]] = [:]
-        for sample in samples {
+        var nights: [String: [String: [SleepSample]]] = [:]
+        for sample in samples where sample.endDate > sample.startDate {
             let night = DateFormatting.dayString(from: Self.nightDate(sample.endDate))
-            nights[night, default: [:]][sample.sourceRevision.source.bundleIdentifier, default: []].append(sample)
+            nights[night, default: [:]][sample.sourceBundleID, default: []].append(sample)
         }
+
+        let coreValue = HKCategoryValueSleepAnalysis.asleepCore.rawValue
+        let deepValue = HKCategoryValueSleepAnalysis.asleepDeep.rawValue
+        let remValue = HKCategoryValueSleepAnalysis.asleepREM.rawValue
+        let unspecifiedValue = HKCategoryValueSleepAnalysis.asleepUnspecified.rawValue
+        let awakeValue = HKCategoryValueSleepAnalysis.awake.rawValue
+        let inBedValue = HKCategoryValueSleepAnalysis.inBed.rawValue
+        let stageValues: Set<Int> = [coreValue, deepValue, remValue]
+        let stageOrAwakeValues: Set<Int> = [coreValue, deepValue, remValue, awakeValue]
+
+        func mergedMinutes(_ intervals: [(Date, Date)]) -> Double {
+            guard !intervals.isEmpty else { return 0 }
+            let sorted = intervals.sorted { $0.0 == $1.0 ? $0.1 < $1.1 : $0.0 < $1.0 }
+            var totalSeconds = 0.0
+            var currentStart = sorted[0].0
+            var currentEnd = sorted[0].1
+            for interval in sorted.dropFirst() {
+                if interval.0 <= currentEnd {
+                    if interval.1 > currentEnd { currentEnd = interval.1 }
+                } else {
+                    totalSeconds += currentEnd.timeIntervalSince(currentStart)
+                    currentStart = interval.0
+                    currentEnd = interval.1
+                }
+            }
+            totalSeconds += currentEnd.timeIntervalSince(currentStart)
+            return totalSeconds / 60
+        }
+
+        func categoryMinutes(_ sourceSamples: [SleepSample], _ values: Set<Int>) -> Double {
+            mergedMinutes(sourceSamples.filter { values.contains($0.value) }.map { ($0.startDate, $0.endDate) })
+        }
+
+        func asleepIntervals(_ sourceSamples: [SleepSample]) -> [(Date, Date)] {
+            let stageIntervals = sourceSamples
+                .filter { stageValues.contains($0.value) }
+                .map { ($0.startDate, $0.endDate) }
+            let stageOrAwake = sourceSamples
+                .filter { stageOrAwakeValues.contains($0.value) }
+                .map { ($0.startDate, $0.endDate) }
+            // Many sleep apps log an overall asleepUnspecified span alongside Core/Deep/REM stages.
+            // Drop any unspecified span that overlaps stage or awake spans so it is never double-counted.
+            let nonOverlappingUnspecified = sourceSamples
+                .filter { $0.value == unspecifiedValue }
+                .map { ($0.startDate, $0.endDate) }
+                .filter { unspecified in
+                    !stageOrAwake.contains { span in
+                        unspecified.0 < span.1 && span.0 < unspecified.1
+                    }
+                }
+            return stageIntervals + nonOverlappingUnspecified
+        }
+
         var out: [String: HealthSleepUpload] = [:]
         for (night, bySource) in nights {
-            func minutes(_ samples: [HKCategorySample], _ values: Set<Int>) -> Double {
-                samples.filter { values.contains($0.value) }
-                    .reduce(0) { $0 + $1.endDate.timeIntervalSince($1.startDate) } / 60
-            }
-            let stageValues: Set<Int> = [
-                HKCategoryValueSleepAnalysis.asleepCore.rawValue,
-                HKCategoryValueSleepAnalysis.asleepDeep.rawValue,
-                HKCategoryValueSleepAnalysis.asleepREM.rawValue,
-            ]
-            let asleepValues = stageValues.union([HKCategoryValueSleepAnalysis.asleepUnspecified.rawValue])
-            // Prefer a source that records sleep stages, then the one with the most sleep.
-            guard let best = bySource.values.max(by: { a, b in
-                let aStages = minutes(a, stageValues) > 0, bStages = minutes(b, stageValues) > 0
+            // Prefer a source that records sleep stages, then the one with the most deduplicated sleep.
+            guard let best = bySource.sorted(by: { $0.key < $1.key }).map(\.value).max(by: { a, b in
+                let aStages = categoryMinutes(a, stageValues) > 0, bStages = categoryMinutes(b, stageValues) > 0
                 if aStages != bStages { return !aStages }
-                return minutes(a, asleepValues) < minutes(b, asleepValues)
+                let aAsleep = mergedMinutes(asleepIntervals(a)), bAsleep = mergedMinutes(asleepIntervals(b))
+                if aAsleep != bAsleep { return aAsleep < bAsleep }
+                return categoryMinutes(a, [inBedValue]) < categoryMinutes(b, [inBedValue])
             }) else { continue }
-            let asleep = minutes(best, asleepValues)
-            let inBed = minutes(best, [HKCategoryValueSleepAnalysis.inBed.rawValue])
+            let asleep = mergedMinutes(asleepIntervals(best))
+            let inBed = categoryMinutes(best, [inBedValue])
             guard asleep > 0 || inBed > 0 else { continue }
-            let hasStages = minutes(best, stageValues) > 0
+            let hasStages = categoryMinutes(best, stageValues) > 0
             out[night] = HealthSleepUpload(
                 inBedMinutes: inBed > 0 ? inBed.rounded() : nil,
                 asleepMinutes: asleep > 0 ? asleep.rounded() : nil,
-                coreMinutes: hasStages ? minutes(best, [HKCategoryValueSleepAnalysis.asleepCore.rawValue]).rounded() : nil,
-                deepMinutes: hasStages ? minutes(best, [HKCategoryValueSleepAnalysis.asleepDeep.rawValue]).rounded() : nil,
-                remMinutes: hasStages ? minutes(best, [HKCategoryValueSleepAnalysis.asleepREM.rawValue]).rounded() : nil,
-                awakeMinutes: hasStages ? minutes(best, [HKCategoryValueSleepAnalysis.awake.rawValue]).rounded() : nil,
+                coreMinutes: hasStages ? categoryMinutes(best, [coreValue]).rounded() : nil,
+                deepMinutes: hasStages ? categoryMinutes(best, [deepValue]).rounded() : nil,
+                remMinutes: hasStages ? categoryMinutes(best, [remValue]).rounded() : nil,
+                awakeMinutes: hasStages ? categoryMinutes(best, [awakeValue]).rounded() : nil,
                 bedtime: best.map(\.startDate).min()?.formatted(.iso8601),
                 wakeTime: best.map(\.endDate).max()?.formatted(.iso8601)
             )

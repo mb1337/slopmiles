@@ -385,7 +385,7 @@ nonisolated extension APIClient {
 
     // Runs
 
-    func runs(limit: Int = 400) async throws -> RunsResponse {
+    func runs(limit: Int = 2000) async throws -> RunsResponse {
         try await send(.get, "api/runs", query: [URLQueryItem(name: "limit", value: String(limit))], timeout: 60)
     }
 

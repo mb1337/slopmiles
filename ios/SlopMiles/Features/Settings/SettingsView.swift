@@ -364,13 +364,14 @@ private struct ConnectionPage: View {
 
 // MARK: - Apple Health
 
-private struct AppleHealthSection: View {
+struct AppleHealthSection: View {
     @Environment(AppSession.self) private var session
     @Environment(\.slop) private var theme
     @State private var error: ErrorMessage?
     @State private var confirmingDisable = false
     @State private var confirmingDelete = false
     @State private var isWorking = false
+    @State private var isEnablingLocally = false
 
     private var health: HealthSyncController { session.health }
 
@@ -386,10 +387,14 @@ private struct AppleHealthSection: View {
                     .foregroundStyle(SlopTheme.muted)
             } else {
                 Toggle(isOn: Binding(
-                    get: { health.isEnabled },
+                    get: { Self.toggleIsOn(isEnabled: health.isEnabled, isEnabling: health.isEnabling || isEnablingLocally) },
                     set: { on in
                         if on {
-                            run("Couldn't turn on Apple Health") { try await health.enable() }
+                            isEnablingLocally = true
+                            run("Couldn't turn on Apple Health") {
+                                defer { isEnablingLocally = false }
+                                try await health.enable()
+                            }
                         } else {
                             confirmingDisable = true
                         }
@@ -400,7 +405,7 @@ private struct AppleHealthSection: View {
                         .foregroundStyle(SlopTheme.ink)
                 }
                 .tint(theme.accent)
-                .disabled(isWorking)
+                .disabled(isWorking || health.isEnabling)
 
                 if health.isEnabled || health.isSyncing {
                     statusRow
@@ -438,7 +443,7 @@ private struct AppleHealthSection: View {
             Circle()
                 .fill(health.lastError != nil ? Hue.rose.solid : isActive ? Hue.emerald.solid : Hue.amber.solid)
                 .frame(width: 8, height: 8)
-            Text(statusText)
+            statusTextView
                 .bodyFont(14, weight: .semibold)
             Spacer(minLength: 0)
             if health.isSyncing { ProgressView().controlSize(.small) }
@@ -454,15 +459,27 @@ private struct AppleHealthSection: View {
         }
     }
 
-    private var statusText: String {
-        if health.isSyncing && health.lastSyncedAt == nil { return String(localized: "Uploading your history…") }
-        if !isActive {
-            return String(localized: "Uploading, but \(session.dataSourceLabel) is the active source")
+    @ViewBuilder
+    private var statusTextView: some View {
+        if health.isSyncing && (health.lastSyncedAt == nil || health.isEnabling) {
+            Text("Uploading your history…")
+        } else if !isActive {
+            Text("Uploading, but \(session.dataSourceLabel) is the active source")
+        } else if let date = health.lastSyncedAt {
+            TimelineView(.periodic(from: .now, by: 30)) { context in
+                Text(Self.activeStatusText(lastSyncedAt: date, relativeTo: context.date))
+            }
+        } else {
+            Text("Active")
         }
-        if let date = health.lastSyncedAt {
-            return String(localized: "Active · synced \(date.formatted(.relative(presentation: .named)))")
-        }
-        return String(localized: "Active")
+    }
+
+    static func toggleIsOn(isEnabled: Bool, isEnabling: Bool) -> Bool {
+        isEnabled || isEnabling
+    }
+
+    static func activeStatusText(lastSyncedAt date: Date, relativeTo now: Date = .now) -> String {
+        String(localized: "Active · synced \(DateFormatting.relative(date, relativeTo: now))")
     }
 
     @ViewBuilder
@@ -502,12 +519,12 @@ private struct AppleHealthSection: View {
             }
             .buttonStyle(OutlineButtonStyle())
         }
-        .disabled(isWorking)
+        .disabled(isWorking || health.isEnabling)
     }
 
     private func run(_ title: LocalizedStringResource, _ action: @escaping () async throws -> Void) {
+        isWorking = true
         Task {
-            isWorking = true
             defer { isWorking = false }
             await $error.capture(title) { try await action() }
         }

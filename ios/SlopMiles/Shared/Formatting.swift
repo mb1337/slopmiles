@@ -74,6 +74,12 @@ nonisolated enum DateFormatting {
         return date.formatted(.relative(presentation: .named))
     }
 
+    static func relative(_ date: Date, relativeTo now: Date = .now) -> String {
+        let formatter = RelativeDateTimeFormatter()
+        formatter.dateTimeStyle = .named
+        return formatter.localizedString(for: date, relativeTo: now)
+    }
+
     /// "in 23 days", "tomorrow", "today", "5 days ago"
     static func countdown(to day: String, from today: String = DateFormatting.today) -> String {
         guard let days = daysBetween(today, day) else { return "" }
