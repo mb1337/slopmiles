@@ -116,10 +116,24 @@ nonisolated struct WeeklyReport: Codable, Sendable, Hashable, Identifiable {
         (analysis.followUpQuestions ?? []).filter { !$0.isAnswered }
     }
 
+    /// The non-blank drafts that answer a question still open on this report.
+    func openAnswers(in drafts: [String: String]) -> [String: String] {
+        let open = Set(unansweredQuestions.map(\.id))
+        return drafts.filter { open.contains($0.key) }.compactMapValues(\.nonEmpty)
+    }
+
     func covers(_ day: String) -> Bool { planStartDate <= day && day <= planEndDate }
 }
 
 extension [WeeklyReport] {
+    /// Whether the server would amend this report's plan with new follow-up answers: only the
+    /// newest report in its history, while its plan is still running.
+    func canAmendPlan(of report: WeeklyReport, today: String) -> Bool {
+        let latest = filter { DataSources.sharesHistory($0.dataSource, report.dataSource) }
+            .max { $0.createdAt < $1.createdAt }
+        return latest?.id == report.id && report.hasReview && report.planEndDate >= today
+    }
+
     /// The report whose plan covers `today`, else the newest plan that already started,
     /// else the newest report. Mirrors how the web dashboard lands on the current week.
     func currentReport(today: String, dataSource: String? = nil) -> WeeklyReport? {

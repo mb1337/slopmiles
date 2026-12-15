@@ -119,11 +119,13 @@ struct CoachReviewSection: View {
             }
 
             if !unanswered.isEmpty {
-                Toggle(isOn: $updatePlan) {
-                    Text("Update my plan with these answers")
-                        .bodyFont(13, weight: .semibold)
+                if canUpdatePlan {
+                    Toggle(isOn: $updatePlan) {
+                        Text("Update my plan with these answers")
+                            .bodyFont(13, weight: .semibold)
+                    }
+                    .tint(theme.accentSolid)
                 }
-                .tint(theme.accentSolid)
 
                 Button {
                     Task { await send() }
@@ -134,7 +136,7 @@ struct CoachReviewSection: View {
                     }
                 }
                 .buttonStyle(AccentButtonStyle())
-                .disabled(isSending || filledAnswers.isEmpty)
+                .disabled(isSending || session.isGenerating || filledAnswers.isEmpty)
             }
         }
         .padding(16)
@@ -145,16 +147,23 @@ struct CoachReviewSection: View {
         Binding(get: { answers[id, default: ""] }, set: { answers[id] = $0 })
     }
 
+    /// Drafts for questions still open on this review; the server rejects any other ID.
     private var filledAnswers: [String: String] {
-        answers.compactMapValues(\.nonEmpty)
+        report.openAnswers(in: answers)
+    }
+
+    private var canUpdatePlan: Bool {
+        session.reports.canAmendPlan(of: report, today: session.today)
     }
 
     private func send() async {
+        let sent = filledAnswers
+        guard !sent.isEmpty, !session.isGenerating else { return }
         isSending = true
         defer { isSending = false }
         await $error.capture("Couldn't send answers") {
-            try await session.answerFollowUps(reportID: report.id, answers: filledAnswers, updatePlan: updatePlan)
-            answers = [:]
+            try await session.answerFollowUps(reportID: report.id, answers: sent, updatePlan: updatePlan && canUpdatePlan)
+            for id in sent.keys { answers[id] = nil }
         }
     }
 }

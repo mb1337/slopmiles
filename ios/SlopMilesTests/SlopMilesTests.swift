@@ -133,6 +133,43 @@ struct TrainingLogicTests {
         #expect([demo].currentReport(today: today, dataSource: "strava_api") == nil)
     }
 
+    @Test func followUpAnswersStayWithTheirReport() {
+        var report = report(id: "a", start: "2026-12-07", end: "2026-12-13", created: "2026-12-06T18:00:00Z")
+        report.analysis.followUpQuestions = [
+            CoachFollowUpQuestion(id: "open", question: "?", askedAt: ""),
+            CoachFollowUpQuestion(id: "blank", question: "?", askedAt: ""),
+            CoachFollowUpQuestion(id: "done", question: "?", askedAt: "", answer: "Yes"),
+        ]
+        let drafts = ["open": " Fine ", "blank": "  ", "done": "Again", "other-week": "Sore"]
+        #expect(report.openAnswers(in: drafts) == ["open": "Fine"])
+    }
+
+    @Test func onlyTheLatestRunningPlanCanBeAmended() {
+        var older = report(id: "older", start: "2026-12-07", end: "2026-12-13", created: "2026-12-06T18:00:00Z")
+        var latest = report(id: "latest", start: "2026-12-14", end: "2026-12-20", created: "2026-12-13T18:00:00Z")
+        older.analysis.reviewMarkdown = "Good week"
+        latest.analysis.reviewMarkdown = "Good week"
+        let reports = [older, latest]
+        #expect(reports.canAmendPlan(of: latest, today: "2026-12-20"))
+        #expect(!reports.canAmendPlan(of: latest, today: "2026-12-21"))
+        #expect(!reports.canAmendPlan(of: older, today: "2026-12-13"))
+    }
+
+    @Test func defaultTimesFollowTheWorkoutsDate() throws {
+        func workout(day: String, date: String) throws -> PlannedWorkout {
+            try JSONDecoder().decode(PlannedWorkout.self, from: Data("""
+            {"id":"w","dayOfWeek":"\(day)","date":"\(date)","title":"Run","workoutType":"easy",
+             "targetDistanceKm":5,"targetDurationMinutes":30}
+            """.utf8))
+        }
+        let defaults = ["monday": "06:15", "sunday": "09:30"]
+        // 2026-12-14 is a Monday, whatever the coach wrote.
+        #expect(try workout(day: "Sun", date: "2026-12-14").resolvedScheduledTime(defaults: defaults) == "06:15")
+        #expect(try workout(day: "Sunday", date: "2026-12-20").resolvedScheduledTime(defaults: defaults) == "09:30")
+        #expect(try workout(day: "Sunday", date: "soon").resolvedScheduledTime(defaults: defaults) == "09:30")
+        #expect(try workout(day: "Sunday", date: "2026-12-19").resolvedScheduledTime(defaults: nil) == "08:00")
+    }
+
     @Test func onlyCrossAndStrengthAreManuallyCompletable() {
         #expect(WorkoutType.allCases.filter(\.isManuallyCompletable) == [.strength, .cross])
     }

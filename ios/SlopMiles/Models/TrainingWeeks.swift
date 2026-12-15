@@ -277,12 +277,24 @@ nonisolated extension PlannedWorkout {
     /// `hasScheduledWorkoutActivity`
     var hasScheduledActivity: Bool { workoutType != .rest || normalizedStrengthAddon != nil }
 
+    /// The `defaultWorkoutTimes` key for this workout's date (`getWeekdayKeyFromDateIso`), or
+    /// for the weekday the coach wrote when the date can't be read.
+    var weekdayKey: String {
+        let day = String(date.prefix(10))
+        guard TrainingWeekBuilder.date(day) != nil else { return dayOfWeek.lowercased() }
+        let index = TrainingWeekBuilder.weekday(of: day) - 1
+        return WeekdayKey.allCases.first { $0.calendarIndex == index }?.rawValue ?? dayOfWeek.lowercased()
+    }
+
+    func defaultScheduledTime(defaults: [String: String]?) -> String? {
+        defaults?[weekdayKey] ?? Self.defaultTimes[weekdayKey]
+    }
+
     /// `resolveWorkoutScheduledTime`
     func resolvedScheduledTime(defaults: [String: String]?) -> String? {
         guard hasScheduledActivity else { return nil }
         if let time = scheduledTime, time.count == 5 { return time }
-        let key = dayOfWeek.lowercased()
-        return defaults?[key] ?? Self.defaultTimes[key]
+        return defaultScheduledTime(defaults: defaults)
     }
 
     /// `isWorkoutTitleCrossedOff`

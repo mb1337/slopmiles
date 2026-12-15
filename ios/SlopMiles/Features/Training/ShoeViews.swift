@@ -345,6 +345,8 @@ struct ShoesSection: View {
     @State private var isReordering = false
     @State private var pendingDelete: Shoe?
     @State private var cameraShoe: Shoe?
+    @State private var isPickingPhoto = false
+    /// Kept after the picker closes: it dismisses before it delivers the picked photo.
     @State private var photoPickerShoe: Shoe?
     @State private var quickPickedItem: PhotosPickerItem?
     @State private var uploadingShoeID: String?
@@ -408,10 +410,7 @@ struct ShoesSection: View {
         .padding(.top, 28)
         .overlay(alignment: .top) { Hairline() }
         .photosPicker(
-            isPresented: Binding(
-                get: { photoPickerShoe != nil },
-                set: { if !$0 { photoPickerShoe = nil } }
-            ),
+            isPresented: $isPickingPhoto,
             selection: $quickPickedItem,
             matching: .images
         )
@@ -537,6 +536,7 @@ struct ShoesSection: View {
                     }
                     Button {
                         photoPickerShoe = shoe
+                        isPickingPhoto = true
                     } label: {
                         Label("Choose from Library", systemImage: "photo.on.rectangle")
                     }
@@ -1074,7 +1074,8 @@ struct ShoeEditorSheet: View {
     private func parseMeters(_ raw: String) -> Double? {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
-        guard let value = Double(trimmed), value.isFinite else { return .nan }
+        // The decimal pad types the locale's separator, which is a comma in much of the world.
+        guard let value = Double(trimmed.replacingOccurrences(of: ",", with: ".")), value.isFinite else { return .nan }
         return (value * units.metersPerUnit).rounded()
     }
 

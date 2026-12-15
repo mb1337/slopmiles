@@ -288,8 +288,13 @@ struct DayDetailContent: View {
 
     @ViewBuilder
     private func workoutSection(_ workout: PlannedWorkout) -> some View {
+        let showsNotes = workout.athleteNotes?.nonEmpty != nil || (day.workoutReportID != nil && !day.isFuture)
+        // Rest days often have nothing above the notes, so nothing to space them from.
+        let hasContentAboveNotes = hasSpecs(workout) || workout.hasScheduledActivity
+            || workout.workoutType.isManuallyCompletable || workout.details?.nonEmpty != nil
+
         VStack(alignment: .leading, spacing: 0) {
-            specLine(workout)
+            if hasSpecs(workout) { specLine(workout) }
 
             if let reportID = day.workoutReportID, workout.hasScheduledActivity,
                let time = workout.resolvedScheduledTime(defaults: session.settings?.defaultWorkoutTimes) {
@@ -314,15 +319,17 @@ struct DayDetailContent: View {
                     .padding(.top, 16)
             }
 
-            notes(workout)
-                .padding(.top, 14)
+            if showsNotes {
+                notes(workout)
+                    .padding(.top, hasContentAboveNotes ? 14 : 0)
+            }
 
             if let rationale = workout.rationale?.nonEmpty {
                 Text("\(Text("Coach's Note:").bold().italic(false).foregroundStyle(SlopTheme.secondary)) \(rationale)")
                     .italic()
                     .bodyFont(12)
                     .foregroundStyle(SlopTheme.muted)
-                    .padding(.top, 12)
+                    .padding(.top, hasContentAboveNotes || showsNotes ? 12 : 0)
             }
         }
         .sheet(isPresented: $editingNotes) {
@@ -336,6 +343,12 @@ struct DayDetailContent: View {
                 }
             }
         }
+    }
+
+    private func hasSpecs(_ workout: PlannedWorkout) -> Bool {
+        workout.targetDurationMinutes > 0 || workout.targetDistanceKm > 0
+            || workout.targetPaceDescription.flatMap(meaningful) != nil
+            || workout.targetHrZone.flatMap(meaningful) != nil
     }
 
     private func specLine(_ workout: PlannedWorkout) -> some View {
@@ -360,7 +373,9 @@ struct DayDetailContent: View {
                     .foregroundStyle(SlopTheme.body)
             }
             if let hr {
-                DotSeparator().monoFont(12)
+                if workout.targetDurationMinutes > 0 || workout.targetDistanceKm > 0 || pace != nil {
+                    DotSeparator().monoFont(12)
+                }
                 Text(hr)
                     .bodyFont(12, weight: .semibold)
                     .foregroundStyle(SlopTheme.secondary)
@@ -519,10 +534,12 @@ private struct ScheduledTimeRow: View {
 
     @Environment(AppSession.self) private var session
     @Environment(\.slop) private var theme
+    /// Saves run in order, so a slow earlier response can't overwrite a later edit.
+    @State private var saveQueue: Task<Void, Never>?
+    @State private var resets = 0
 
     private var defaultTime: String? {
-        let key = workout.dayOfWeek.lowercased()
-        return session.settings?.defaultWorkoutTimes?[key] ?? PlannedWorkout.defaultTimes[key]
+        workout.defaultScheduledTime(defaults: session.settings?.defaultWorkoutTimes)
     }
 
     var body: some View {
@@ -534,13 +551,15 @@ private struct ScheduledTimeRow: View {
                 .symbolRenderingMode(.monochrome)
                 .tint(theme.accent)
 
-            DatePicker("Scheduled time", selection: binding, displayedComponents: .hourAndMinute)
-                .labelsHidden()
-                .monoFont(14)
+            RowTimePicker(label: String(localized: "Scheduled time"), time: time, discardToken: resets) {
+                await update(.set($0))
+            }
+            .monoFont(14)
 
             if workout.scheduledTimeCustomized == true, let defaultTime, defaultTime != time {
                 Button {
-                    update(.reset)
+                    resets += 1
+                    Task { await update(.reset) }
                 } label: {
                     Label("Reset", systemImage: "arrow.counterclockwise")
                         .labelStyle(TightLabelStyle())
@@ -550,23 +569,16 @@ private struct ScheduledTimeRow: View {
         }
     }
 
-    private var binding: Binding<Date> {
-        Binding {
-            let parts = time.split(separator: ":").compactMap { Int($0) }
-            return Calendar.current.date(from: DateComponents(hour: parts.first ?? 7, minute: parts.last ?? 0)) ?? .now
-        } set: { date in
-            let c = Calendar.current.dateComponents([.hour, .minute], from: date)
-            let value = String(format: "%02d:%02d", c.hour ?? 0, c.minute ?? 0)
-            if value != time { update(.set(value)) }
-        }
-    }
-
-    private func update(_ change: APIClient.WorkoutPatch.TimeChange) {
-        Task {
+    private func update(_ change: APIClient.WorkoutPatch.TimeChange) async {
+        let previous = saveQueue
+        let task = Task {
+            await previous?.value
             await $error.capture("Couldn't change the time") {
                 try await session.updateWorkout(workout, in: reportID, patch: .init(scheduledTime: change))
             }
         }
+        saveQueue = task
+        await task.value
     }
 }
 

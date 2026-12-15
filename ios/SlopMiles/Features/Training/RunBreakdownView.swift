@@ -79,6 +79,25 @@ private struct BreakdownTable: View {
     private static let heartRed = Color(light: Hue.rose.c600, dark: Hue.rose.c400)
 
     var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            EyebrowText(section.title)
+            // Narrow phones and larger text tighten the columns, then drop the bar (the pace is
+            // spelled out anyway), and only then scroll sideways.
+            ViewThatFits(in: .horizontal) {
+                table(spacing: 10)
+                table(spacing: 6)
+                table(spacing: 6, showsBar: false)
+                ScrollView(.horizontal) { table(spacing: 10, showsBar: false) }
+                    .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+                    .scrollIndicatorsFlash(onAppear: true)
+            }
+            .lineLimit(1)
+            .monoFont(12, weight: .semibold)
+            .foregroundStyle(SlopTheme.ink)
+        }
+    }
+
+    private func table(spacing: CGFloat, showsBar: Bool = true) -> some View {
         let speeds = section.rows.compactMap(\.speedMps).filter { $0 > 0 }
         // Scale bars from the full-length rows, so a short final kick doesn't flatten the rest.
         let fullSpeeds = section.rows
@@ -90,51 +109,48 @@ private struct BreakdownTable: View {
         let hasHeartRate = section.rows.contains { ($0.heartRate ?? 0) > 0 }
         let hasElevation = section.rows.contains { $0.elevationMeters != nil }
 
-        VStack(alignment: .leading, spacing: 4) {
-            EyebrowText(section.title)
-            Grid(alignment: .leading, horizontalSpacing: 10, verticalSpacing: 0) {
-                GridRow {
-                    Text("#")
-                    Text("Time").gridColumnAlignment(.trailing)
-                    Text(units.unitLabel).gridColumnAlignment(.trailing)
-                    Text("/\(units.unitLabel)").gridColumnAlignment(.trailing)
-                    Color.clear.frame(width: Self.barWidth, height: 1)
-                    if hasElevation { Text("↗\(units.units == .mi ? "ft" : "m")").gridColumnAlignment(.trailing) }
-                    if hasHeartRate { Text("HR").gridColumnAlignment(.trailing) }
-                }
-                .bodyFont(9, weight: .semibold)
-                .textCase(.uppercase)
-                .tracking(0.5)
-                .foregroundStyle(SlopTheme.faint)
-                .padding(.bottom, 4)
-                .accessibilityHidden(true)
-
-                ForEach(section.rows) { row in
-                    Divider().overlay(SlopTheme.border).gridCellUnsizedAxes(.horizontal)
-                    GridRow {
-                        Text("\(row.n)").foregroundStyle(SlopTheme.faint)
-                        Text(UnitFormatter.duration(seconds: row.seconds))
-                        Text(row.meters.map { (units.distanceValue(meters: $0)).formatted(.number.precision(.fractionLength(2))) } ?? "—")
-                            .foregroundStyle(SlopTheme.muted)
-                        Text(row.speedMps.map { units.paceClock(speedMps: $0) } ?? "—")
-                            .fontWeight(.bold)
-                        paceBar(row.speedMps, fastest: scaleMax, slowest: scaleMin, isFastest: scale.count > 1 && row.speedMps == scaleMax)
-                        if hasElevation {
-                            Text(elevationText(row.elevationMeters))
-                                .foregroundStyle(SlopTheme.muted)
-                        }
-                        if hasHeartRate {
-                            Text(row.heartRate.flatMap { $0 > 0 ? "\(Int($0.rounded()))♥" : nil } ?? "")
-                                .foregroundStyle(Self.heartRed)
-                        }
-                    }
-                    .padding(.vertical, 5)
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel(accessibilityLabel(row))
-                }
+        return Grid(alignment: .leading, horizontalSpacing: spacing, verticalSpacing: 0) {
+            GridRow {
+                Text("#")
+                Text("Time").gridColumnAlignment(.trailing)
+                Text(units.unitLabel).gridColumnAlignment(.trailing)
+                Text("/\(units.unitLabel)").gridColumnAlignment(.trailing)
+                if showsBar { Color.clear.frame(width: Self.barWidth, height: 1) }
+                if hasElevation { Text("↗\(units.units == .mi ? "ft" : "m")").gridColumnAlignment(.trailing) }
+                if hasHeartRate { Text("HR").gridColumnAlignment(.trailing) }
             }
-            .monoFont(12, weight: .semibold)
-            .foregroundStyle(SlopTheme.ink)
+            .bodyFont(9, weight: .semibold)
+            .textCase(.uppercase)
+            .tracking(0.5)
+            .foregroundStyle(SlopTheme.faint)
+            .padding(.bottom, 4)
+            .accessibilityHidden(true)
+
+            ForEach(section.rows) { row in
+                Divider().overlay(SlopTheme.border).gridCellUnsizedAxes(.horizontal)
+                GridRow {
+                    Text("\(row.n)").foregroundStyle(SlopTheme.faint)
+                    Text(UnitFormatter.duration(seconds: row.seconds))
+                    Text(row.meters.map { (units.distanceValue(meters: $0)).formatted(.number.precision(.fractionLength(2))) } ?? "—")
+                        .foregroundStyle(SlopTheme.muted)
+                    Text(row.speedMps.map { units.paceClock(speedMps: $0) } ?? "—")
+                        .fontWeight(.bold)
+                    if showsBar {
+                        paceBar(row.speedMps, fastest: scaleMax, slowest: scaleMin, isFastest: scale.count > 1 && row.speedMps == scaleMax)
+                    }
+                    if hasElevation {
+                        Text(elevationText(row.elevationMeters))
+                            .foregroundStyle(SlopTheme.muted)
+                    }
+                    if hasHeartRate {
+                        Text(row.heartRate.flatMap { $0 > 0 ? "\(Int($0.rounded()))♥" : nil } ?? "")
+                            .foregroundStyle(Self.heartRed)
+                    }
+                }
+                .padding(.vertical, 5)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(accessibilityLabel(row))
+            }
         }
     }
 

@@ -575,16 +575,21 @@ struct DefaultWorkoutTimesSection: View {
     }
 }
 
-/// A row's time. Spinning the wheels changes the shown time at once but saves only once they
-/// settle, so passing over another row's time doesn't merge the two rows mid-edit.
-private struct RowTimePicker: View {
+/// A time that saves itself. Spinning the wheels changes the shown time at once but saves only
+/// once they settle, so the times passed over on the way aren't saved. `onCommit` should run
+/// saves in order and return when its own is done.
+struct RowTimePicker: View {
     let label: String
     let time: String
     var debounces = true
+    /// Changing this drops an edit that hasn't been saved yet.
+    var discardToken = 0
     let onCommit: (String) async -> Void
 
     @State private var draft: String?
     @State private var pending: Task<Void, Never>?
+    /// Saves under way. `time` may still be the old value until they finish.
+    @State private var saving = 0
 
     var body: some View {
         DatePicker(
@@ -596,15 +601,22 @@ private struct RowTimePicker: View {
             displayedComponents: .hourAndMinute
         )
         .labelsHidden()
+        .onChange(of: discardToken) { _, _ in
+            pending?.cancel()
+            pending = nil
+            draft = nil
+        }
         .onDisappear {
             // Save an unfinished edit if the row goes away mid-wait.
             guard let draft, pending != nil else { return }
             pending?.cancel()
-            if draft != time { Task { [onCommit] in await onCommit(draft) } }
+            if draft != time || saving > 0 { Task { [onCommit] in await onCommit(draft) } }
         }
     }
 
     private func change(to next: String) {
+        // Returning to `time` is still a change if an earlier edit is on its way to the server.
+        let needsSave = next != time || saving > 0
         draft = next
         pending?.cancel()
         pending = Task {
@@ -613,7 +625,11 @@ private struct RowTimePicker: View {
                 guard !Task.isCancelled else { return }
             }
             pending = nil
-            if next != time { await onCommit(next) }
+            if needsSave {
+                saving += 1
+                await onCommit(next)
+                saving -= 1
+            }
             // Drop the draft unless the user has kept editing since this save started.
             if draft == next { draft = nil }
         }

@@ -9,6 +9,8 @@ struct AutoReviewSection: View {
 
     @Environment(AppSession.self) private var session
     @Environment(\.slop) private var theme
+    /// Saves run in order, each on top of the last one's result, because a save sends the whole schedule.
+    @State private var saveQueue: Task<Void, Never>?
     @State private var showingTimeZones = false
     @State private var error: ErrorMessage?
 
@@ -43,8 +45,7 @@ struct AutoReviewSection: View {
                         .foregroundStyle(SlopTheme.muted)
                 }
                 FieldLabel(String(localized: "Review Time")) {
-                    DatePicker("Review Time", selection: timeBinding, displayedComponents: .hourAndMinute)
-                        .labelsHidden()
+                    RowTimePicker(label: String(localized: "Review Time"), time: reviewTime) { await setReviewTime($0) }
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .slopField()
                 }
@@ -150,28 +151,35 @@ struct AutoReviewSection: View {
         Binding(get: { schedule.assessmentLookbackDays ?? 84 }, set: { value in save { $0.assessmentLookbackDays = value } })
     }
 
-    private var timeBinding: Binding<Date> {
-        Binding(
-            get: { DefaultWorkoutTimesSection.date(from: String(format: "%02d:%02d", schedule.hour, schedule.minute)) },
-            set: { date in
-                let components = Calendar.current.dateComponents([.hour, .minute], from: date)
-                save {
-                    $0.hour = components.hour ?? 0
-                    $0.minute = components.minute ?? 0
-                }
-            }
-        )
+    private var reviewTime: String { String(format: "%02d:%02d", schedule.hour, schedule.minute) }
+
+    private func setReviewTime(_ time: String) async {
+        let parts = time.split(separator: ":").compactMap { Int($0) }
+        guard parts.count == 2 else { return }
+        await enqueueSave {
+            $0.hour = parts[0]
+            $0.minute = parts[1]
+        }
     }
 
-    private func save(_ change: (inout ScheduleConfig) -> Void) {
-        var next = schedule
-        change(&next)
-        guard next != schedule else { return }
-        Task {
+    private func save(_ change: @escaping (inout ScheduleConfig) -> Void) {
+        Task { await enqueueSave(change) }
+    }
+
+    private func enqueueSave(_ change: @escaping (inout ScheduleConfig) -> Void) async {
+        let previous = saveQueue
+        let task = Task {
+            await previous?.value
+            let current = session.settings?.schedule ?? schedule
+            var next = current
+            change(&next)
+            guard next != current else { return }
             await $error.capture("Couldn't save the schedule") {
                 try await session.updateSettings(SettingsPatch(schedule: next))
             }
         }
+        saveQueue = task
+        await task.value
     }
 }
 

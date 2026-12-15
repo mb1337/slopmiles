@@ -59,8 +59,12 @@ struct TrainingView: View {
                         weekSchedule(week, proxy: proxy)
 
                         if let review = week.reviewReport {
-                            CoachReviewSection(report: review)
-                                .id(Self.reviewAnchor)
+                            VStack(spacing: 0) {
+                                // Drafted answers belong to one review, so each gets its own state.
+                                CoachReviewSection(report: review)
+                                    .id(review.id)
+                            }
+                            .id(Self.reviewAnchor)
                         }
 
                         WeeklyVolumeSection(weeks: weeks, today: today, selectedID: week.id, onSelect: select)
@@ -502,10 +506,12 @@ private struct VolumeHeader: View {
                     Text("min")
                         .monoFont(12, weight: .semibold)
                         .foregroundStyle(SlopTheme.muted)
-                    Text("(\(UnitFormatter.minutes(logged)))")
-                        .bodyFont(11, weight: .medium)
-                        .foregroundStyle(SlopTheme.muted)
-                        .lineLimit(1)
+                    if logged >= 60 {
+                        Text("(\(UnitFormatter.minutes(logged)))")
+                            .bodyFont(11, weight: .medium)
+                            .foregroundStyle(SlopTheme.muted)
+                            .lineLimit(1)
+                    }
                     Spacer(minLength: 4)
                     if let vdot = week.planReport?.planVdot {
                         Text("VDOT \(vdot.value.formatted(.number.precision(.fractionLength(1))))")
