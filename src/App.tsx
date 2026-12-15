@@ -799,11 +799,8 @@ export default function App() {
     isAutoAmending ||
     Boolean(serverActiveJob);
 
-  const loadingBannerMode: LoadingBannerMode | null = isGenerating
-    ? reports.filter((r) => sharesHistory(r.dataSource, settings?.dataSource)).length === 0
-      ? 'initial_assessment'
-      : 'weekly_review'
-    : serverActiveJob?.kind === 'initial_assessment'
+  const serverActiveBannerMode: LoadingBannerMode | null =
+    serverActiveJob?.kind === 'initial_assessment'
       ? 'initial_assessment'
       : serverActiveJob?.kind === 'assessment'
         ? 'assessment'
@@ -812,6 +809,14 @@ export default function App() {
           : serverActiveJob?.kind === 'amendment'
             ? 'amendment'
             : null;
+
+  const loadingBannerMode: LoadingBannerMode | null =
+    serverActiveBannerMode ??
+    (isGenerating
+      ? reports.filter((r) => sharesHistory(r.dataSource, settings?.dataSource)).length === 0
+        ? 'initial_assessment'
+        : 'weekly_review'
+      : null);
 
   const loadingBannerStartedAt = serverActiveJob?.startedAt || localGenerationStartedAt;
 
@@ -824,6 +829,35 @@ export default function App() {
     !isOfflineMode &&
     !isGenerating &&
     (isAutoAmending || Boolean(scheduler?.isRunningNow));
+
+  // Poll scheduler status during a manual generation so phase transitions (e.g. end-of-cycle
+  // assessment -> weekly review) update the banner while handleGenerateReview awaits completion.
+  useEffect(() => {
+    if (authState !== 'authenticated' || isOfflineMode || !isGenerating) return;
+    let cancelled = false;
+    let inFlight = false;
+
+    const poll = async () => {
+      if (inFlight) return;
+      inFlight = true;
+      try {
+        const sched = await api.getSchedulerStatus();
+        if (!cancelled) setScheduler(sched);
+      } catch (err) {
+        if (err instanceof AuthRequiredError) return;
+      } finally {
+        inFlight = false;
+      }
+    };
+
+    const interval = window.setInterval(() => {
+      void poll();
+    }, 2500);
+    return () => {
+      cancelled = true;
+      window.clearInterval(interval);
+    };
+  }, [authState, isOfflineMode, isGenerating]);
 
   // Poll scheduler status while a server-side generation or background auto-amendment is running
   useEffect(() => {

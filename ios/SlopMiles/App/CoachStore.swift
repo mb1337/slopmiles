@@ -46,7 +46,7 @@ final class CoachStore {
             messages = response.messages
             hasLoaded = true
             loadError = nil
-        } catch is CancellationError {
+        } catch where error.isCancellation {
             throw CancellationError()
         } catch {
             if loadID == id { loadError = error.localizedDescription }
@@ -76,6 +76,7 @@ final class CoachStore {
         loadID = nil
         activeSessionID = nil
         messages = []
+        if hasLoaded { loadError = nil }
     }
 
     func send(_ text: String) async throws {
@@ -125,6 +126,8 @@ final class CoachStore {
                 loadID = nil
                 activeSessionID = recovered.chat.activeSessionId
                 messages = recovered.chat.messages
+                hasLoaded = true
+                loadError = nil
             }
             return recovered.actions
         }

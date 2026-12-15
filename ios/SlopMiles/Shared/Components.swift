@@ -41,8 +41,7 @@ extension Binding<ErrorMessage?> {
     func capture(_ title: LocalizedStringResource, _ action: () async throws -> Void) async {
         do {
             try await action()
-        } catch is CancellationError {
-        } catch let error as URLError where error.code == .cancelled {
+        } catch where error.isCancellation {
         } catch {
             wrappedValue = ErrorMessage(title, error)
         }

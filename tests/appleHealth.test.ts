@@ -821,6 +821,35 @@ describe('Apple Health strength workout auto-completion', () => {
     health.ingestAppleHealthSync(
       health.parseAppleHealthSyncRequest({ workouts: [strengthMon, strengthTue] })
     );
+
+    // Unchecking Monday then deleting HK-STR-MON clears the dismissal so a new Health strength
+    // workout logged later on Monday auto-completes again.
+    db.updateWorkoutCompletion('rep-health-strength-1', 'mon-easy-addon', { strengthCompleted: false });
+    assert.equal(
+      db.getWeeklyReportById('rep-health-strength-1')!.analysis.plan[0].strengthCompletionSource,
+      'manual'
+    );
+    health.ingestAppleHealthSync(
+      health.parseAppleHealthSyncRequest({ deletedWorkoutIds: ['HK-STR-MON'] })
+    );
+    assert.equal(
+      db.getWeeklyReportById('rep-health-strength-1')!.analysis.plan[0].strengthCompletionSource,
+      undefined
+    );
+    health.ingestAppleHealthSync(
+      health.parseAppleHealthSyncRequest({
+        workouts: [{ ...strengthMon, id: 'HK-STR-MON-REAL' }],
+      })
+    );
+    syncMatchedRunsToReports({ dataSource: 'apple_health' });
+    assert.equal(
+      db.getWeeklyReportById('rep-health-strength-1')!.analysis.plan[0].strengthCompleted,
+      true
+    );
+    assert.equal(
+      db.getWeeklyReportById('rep-health-strength-1')!.analysis.plan[0].strengthCompletionSource,
+      'synced_health'
+    );
     const prevCliPath = db.getAgyCliPath();
     const mockCliPath = path.join(tmpDir, 'mock-agy-preserve.mjs');
     fs.writeFileSync(

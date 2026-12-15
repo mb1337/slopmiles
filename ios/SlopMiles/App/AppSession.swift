@@ -466,7 +466,7 @@ final class AppSession {
         guard let job else { return }
         let failure = job.failed ? (job.message ?? String(localized: "Your coach couldn't finish.")) : nil
         switch job.kind {
-        case "initial_assessment", "weekly_review": reviewError = failure
+        case "initial_assessment", "assessment", "weekly_review": reviewError = failure
         case "amendment", "auto_amendment": amendmentError = failure
         default: break
         }

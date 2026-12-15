@@ -382,6 +382,7 @@ private actor MockHealthReader: HealthDataReading {
     nonisolated var isAvailable: Bool { true }
 
     private var pauseAuth = false
+    private var authorizationStarted = false
     private var authStartedWaiters: [CheckedContinuation<Void, Never>] = []
     private var authReleaseWaiters: [CheckedContinuation<Void, Never>] = []
 
@@ -396,6 +397,7 @@ private actor MockHealthReader: HealthDataReading {
     func setNextSyncError(_ error: (any Error)?) { nextSyncError = error }
 
     func waitForAuthorizationStart() async {
+        if authorizationStarted { return }
         await withCheckedContinuation { authStartedWaiters.append($0) }
     }
 
@@ -418,6 +420,7 @@ private actor MockHealthReader: HealthDataReading {
 
     func requestAuthorization() async throws {
         if pauseAuth {
+            authorizationStarted = true
             for waiter in authStartedWaiters { waiter.resume() }
             authStartedWaiters.removeAll()
             await withCheckedContinuation { authReleaseWaiters.append($0) }

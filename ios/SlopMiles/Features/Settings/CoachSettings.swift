@@ -580,7 +580,10 @@ struct ProviderModelPicker: View {
     }
 
     private func effortBinding(_ effort: ProviderModelSlot.Effort) -> Binding<String> {
-        Binding(get: { effort.value }, set: { value in save([effort.key: value]) })
+        Binding(get: { effort.value }, set: { value in
+            guard value != effort.value else { return }
+            save([effort.key: value])
+        })
     }
 
     private func save(_ fields: [String: String]) {

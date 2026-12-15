@@ -169,6 +169,7 @@ nonisolated final class StubServer: @unchecked Sendable {
     nonisolated(unsafe) private static var servers: [String: StubServer] = [:]
 
     private var requests: [String] = []
+    private var failures: [String: any Error] = [:]
     private var responses: [String: (Int, String)] = [
         "GET /api/reports": (200, #"{"reports":[]}"#),
         "GET /api/roadmaps": (200, #"{"roadmaps":[]}"#),
@@ -195,18 +196,28 @@ nonisolated final class StubServer: @unchecked Sendable {
     init(host: String) { Self.lock.withLock { Self.servers[host] = self } }
 
     func set(_ route: String, status: Int = 200, _ json: String) {
-        Self.lock.withLock { responses[route] = (status, json) }
+        Self.lock.withLock {
+            failures.removeValue(forKey: route)
+            responses[route] = (status, json)
+        }
+    }
+
+    func fail(_ route: String, _ error: any Error) {
+        Self.lock.withLock { failures[route] = error }
     }
 
     func count(_ route: String) -> Int { Self.lock.withLock { requests.count { $0 == route } } }
 
-    static func respond(to request: URLRequest) -> (Int, String) {
+    static func respond(to request: URLRequest) -> Result<(Int, String), any Error> {
         let route = "\(request.httpMethod ?? "GET") \(request.url?.path ?? "")"
         return lock.withLock {
-            guard let server = servers[request.url?.host() ?? ""] else { return (500, "{}") }
+            guard let server = servers[request.url?.host() ?? ""] else { return .success((500, "{}")) }
             server.requests.append(route)
             let query = request.url?.query.map { "\(route)?\($0)" }
-            return query.flatMap { server.responses[$0] } ?? server.responses[route] ?? (404, #"{"error":"Not found"}"#)
+            if let error = query.flatMap({ server.failures[$0] }) ?? server.failures[route] {
+                return .failure(error)
+            }
+            return .success(query.flatMap { server.responses[$0] } ?? server.responses[route] ?? (404, #"{"error":"Not found"}"#))
         }
     }
 }
@@ -216,11 +227,15 @@ nonisolated final class StubProtocol: URLProtocol, @unchecked Sendable {
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
 
     override func startLoading() {
-        let (status, json) = StubServer.respond(to: request)
-        let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!
-        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
-        client?.urlProtocol(self, didLoad: Data(json.utf8))
-        client?.urlProtocolDidFinishLoading(self)
+        switch StubServer.respond(to: request) {
+        case .failure(let error):
+            client?.urlProtocol(self, didFailWithError: error)
+        case .success(let (status, json)):
+            let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!
+            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocol(self, didLoad: Data(json.utf8))
+            client?.urlProtocolDidFinishLoading(self)
+        }
     }
 
     override func stopLoading() {}

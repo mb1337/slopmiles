@@ -1092,12 +1092,18 @@ function stageCoachChatProposal(
         if (
           !isCompletableWorkout({ workoutType: nextType }) ||
           nextWorkout.completionSource === 'synced_run' ||
-          (nextType !== 'strength' && nextWorkout.completionSource === 'synced_health')
+          (nextType !== 'strength' && nextWorkout.completionSource === 'synced_health') ||
+          (nextType !== 'strength' &&
+            !nextWorkout.completed &&
+            nextWorkout.completionSource === 'manual')
         ) {
           delete nextWorkout.completionSource;
           nextWorkout.completed = false;
         }
-      } else if (nextWorkout.completionSource === 'synced_health') {
+      } else if (
+        nextWorkout.completionSource === 'synced_health' ||
+        nextWorkout.completionSource === 'manual'
+      ) {
         delete nextWorkout.completionSource;
         nextWorkout.completed = false;
       }
@@ -1308,9 +1314,9 @@ function stageCoachChatProposal(
     const correctionsChanged = runCorrectionsApplied.length > 0 || runCorrectionsRemoved.length > 0;
     if (workoutsChanged || correctionsChanged) {
       const liveSync = getLiveRunsWithCorrections();
-      const syncedReports = liveSync
-        ? syncMatchedRunsToReports({ dataSource: liveSync.source, runs: liveSync.runs })
-        : [];
+      const syncedReports = syncMatchedRunsToReports(
+        liveSync ? { dataSource: liveSync.source, runs: liveSync.runs } : {}
+      );
       if (!amendment && syncedReports.length > 0) {
         const targetId = updatedReport?.id ?? targetReport?.id;
         updatedReport = (targetId

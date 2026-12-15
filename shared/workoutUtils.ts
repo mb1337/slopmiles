@@ -671,7 +671,10 @@ export function matchHealthStrengthWorkoutsToPlan(
         return workout;
       }
 
-      if (shouldReconcileDate && workout.completionSource === 'synced_health') {
+      if (
+        shouldReconcileDate &&
+        (workout.completionSource === 'synced_health' || isHealthStrengthDismissed(workout))
+      ) {
         changed = true;
         const {
           completionSource: _removedSource,
@@ -705,7 +708,10 @@ export function matchHealthStrengthWorkoutsToPlan(
       return workout;
     }
 
-    if (shouldReconcileDate && workout.strengthCompletionSource === 'synced_health') {
+    if (
+      shouldReconcileDate &&
+      (workout.strengthCompletionSource === 'synced_health' || isHealthStrengthDismissed(workout))
+    ) {
       changed = true;
       const { strengthCompletionSource: _removedSource, ...rest } = workout;
       return {

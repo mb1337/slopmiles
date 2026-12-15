@@ -78,6 +78,9 @@ struct CoachReviewSection: View {
         } message: {
             Text("This also removes the \(DateFormatting.weekRange(report.planStartDate, report.planEndDate)) plan it wrote. It can't be undone.")
         }
+        .onChange(of: session.isGenerating) { _, generating in
+            if generating { confirmingDelete = false }
+        }
         .errorAlert($error)
     }
 

@@ -637,6 +637,34 @@ struct SettingsEditingTests {
         #expect(WeekdayKey.allCases.first == .monday)
     }
 
+    @Test func mergingWorkoutTimeSlotsNeverDuplicatesRows() {
+        let renamed = DefaultWorkoutTimesSection.renameSlot("t:07:00", to: "t:08:00", in: ["t:07:00", "t:08:00"])
+        #expect(renamed == ["t:08:00"])
+
+        let ordered = DefaultWorkoutTimesSection.orderRows(
+            ["t:08:00", "t:06:30"],
+            by: ["t:08:00", "t:08:00"],
+            slot: { $0 }
+        )
+        #expect(ordered == ["t:08:00", "t:06:30"])
+    }
+
+    @Test func shoeDistanceParserHandlesCommasAndThousandsSeparators() {
+        let km = UnitFormatter(units: .km)
+        let us = Locale(identifier: "en_US")
+        let de = Locale(identifier: "de_DE")
+
+        #expect(ShoeEditorSheet.parseMeters("400", units: km, locale: us) == 400_000)
+        #expect(ShoeEditorSheet.parseMeters("12.5", units: km, locale: us) == 12_500)
+        #expect(ShoeEditorSheet.parseMeters("12,5", units: km, locale: de) == 12_500)
+        #expect(ShoeEditorSheet.parseMeters("12,5", units: km, locale: us) == 12_500)
+        #expect(ShoeEditorSheet.parseMeters("1,200", units: km, locale: us) == 1_200_000)
+        #expect(ShoeEditorSheet.parseMeters("1,200.5", units: km, locale: us) == 1_200_500)
+        #expect(ShoeEditorSheet.parseMeters("1.200,5", units: km, locale: de) == 1_200_500)
+        #expect(ShoeEditorSheet.parseMeters("12abc", units: km, locale: us)?.isNaN == true)
+        #expect(ShoeEditorSheet.parseMeters("   ", units: km, locale: us) == nil)
+    }
+
     @Test func groupsWorkoutTimesLikeTheWebEditor() {
         let times = WorkoutTimeGroups.normalized(["monday": "6:30", "wednesday": "06:30", "friday": "bad"])
         #expect(times[.monday] == "06:30")

@@ -2603,7 +2603,11 @@ ${planGuidance}
       const resetCompletion =
         !isCompletable ||
         (!preserveRunMatch && existingWorkout?.completionSource === 'synced_run') ||
-        (!preserveHealthStrength && existingWorkout?.completionSource === 'synced_health');
+        (!preserveHealthStrength && existingWorkout?.completionSource === 'synced_health') ||
+        (preserveRunMatch && existingWorkout?.completionSource === 'manual') ||
+        (!preserveHealthStrength &&
+          !existingWorkout?.completed &&
+          existingWorkout?.completionSource === 'manual');
 
       return {
         id: existingWorkout?.id ?? crypto.randomUUID(),

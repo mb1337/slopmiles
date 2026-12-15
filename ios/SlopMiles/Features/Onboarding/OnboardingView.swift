@@ -390,6 +390,7 @@ struct OnboardingView: View {
                         if settings.dataSource != "demo" {
                             Button("Use Demo Runs") { setDataSource("demo") }
                                 .buttonStyle(OutlineButtonStyle())
+                                .disabled(isBusy)
                         }
                     }
                 }
@@ -416,16 +417,21 @@ struct OnboardingView: View {
                             .bodyFont(12, weight: .semibold)
                             .foregroundStyle(SlopTheme.secondary)
                     }
-                } else if !active {
+                } else if !active || !health.isEnabled {
                     Button {
                         run("Couldn't turn on Apple Health") {
                             if health.isEnabled { try await health.activate() } else { try await health.enable() }
                             await session.loadSettings()
                         }
                     } label: {
-                        Label("Use Apple Health", systemImage: "heart.fill").labelStyle(TightLabelStyle())
+                        Label(
+                            health.isEnabled ? String(localized: "Use Apple Health") : String(localized: "Enable Apple Health"),
+                            systemImage: "heart.fill"
+                        )
+                        .labelStyle(TightLabelStyle())
                     }
                     .buttonStyle(OutlineButtonStyle())
+                    .disabled(isBusy)
                 }
             }
         }
@@ -445,6 +451,7 @@ struct OnboardingView: View {
                 if !active {
                     Button("Use Strava") { setDataSource("strava_api") }
                         .buttonStyle(OutlineButtonStyle())
+                        .disabled(isBusy)
                 }
             } else {
                 HStack(spacing: 8) {
@@ -877,8 +884,9 @@ struct OnboardingView: View {
     }
 
     private func run(_ title: LocalizedStringResource, _ action: @escaping () async throws -> Void) {
+        guard !isBusy else { return }
+        isBusy = true
         Task {
-            isBusy = true
             defer { isBusy = false }
             await $error.capture(title) { try await action() }
         }

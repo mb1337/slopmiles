@@ -4,8 +4,13 @@ import Testing
 
 /// Hold A's reply until the user has opened B.
 private nonisolated final class ChatProtocol: URLProtocol, @unchecked Sendable {
-    static let started = AsyncStream<Void>.makeStream()
-    static let release = AsyncStream<Void>.makeStream()
+    nonisolated(unsafe) static var started = AsyncStream<Void>.makeStream()
+    nonisolated(unsafe) static var release = AsyncStream<Void>.makeStream()
+
+    static func reset() {
+        started = AsyncStream<Void>.makeStream()
+        release = AsyncStream<Void>.makeStream()
+    }
 
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
@@ -42,6 +47,7 @@ private nonisolated final class ChatProtocol: URLProtocol, @unchecked Sendable {
 
 @MainActor
 @Test func replyStaysInTheConversationThatSentIt() async throws {
+    ChatProtocol.reset()
     let configuration = URLSessionConfiguration.ephemeral
     configuration.protocolClasses = [ChatProtocol.self]
     let client = APIClient(baseURL: URL(string: "https://chat.test")!, token: nil, session: URLSession(configuration: configuration))
@@ -216,6 +222,15 @@ struct CoachStoreTests {
         server.set("GET /api/coach/chat", conversation("A", sessions: [chat("A", count: 2)], messages: earlier))
         try await session.coach.load()
         #expect(session.coach.hasLoaded)
+        #expect(session.coach.loadError == nil)
+    }
+
+    @Test func cancelledLoadDoesNotRecordLoadError() async {
+        let (session, server) = StubServer.makeSession("chat-load-cancel")
+        server.fail("GET /api/coach/chat", URLError(.cancelled))
+        await #expect(throws: CancellationError.self) { try await session.coach.load() }
+        #expect(!session.coach.hasLoaded)
+        #expect(!session.coach.isLoading)
         #expect(session.coach.loadError == nil)
     }
 }

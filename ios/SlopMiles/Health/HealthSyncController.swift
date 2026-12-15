@@ -350,7 +350,7 @@ final class HealthSyncController {
                     sourceChanged: sourceChanged
                 )
             }
-        } catch is CancellationError {
+        } catch where error.isCancellation {
             throw CancellationError()
         } catch {
             lastError = error.localizedDescription

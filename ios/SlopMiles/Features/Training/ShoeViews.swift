@@ -349,7 +349,7 @@ struct ShoesSection: View {
     /// Kept after the picker closes: it dismisses before it delivers the picked photo.
     @State private var photoPickerShoe: Shoe?
     @State private var quickPickedItem: PhotosPickerItem?
-    @State private var uploadingShoeID: String?
+    @State private var uploadingShoeIDs: Set<String> = []
     @State private var error: ErrorMessage?
 
     private var activeShoes: [Shoe] { session.shoes.filter { !$0.retired } }
@@ -556,7 +556,7 @@ struct ShoesSection: View {
                 } label: {
                     ZStack(alignment: .bottomTrailing) {
                         ShoeThumbnailView(shoe: shoe, size: .md)
-                        if uploadingShoeID == shoe.id {
+                        if uploadingShoeIDs.contains(shoe.id) {
                             RoundedRectangle(cornerRadius: ShoeThumbnailView.Size.md.cornerRadius, style: .continuous)
                                 .fill(.black.opacity(0.45))
                                 .frame(width: ShoeThumbnailView.Size.md.dimensions.width, height: ShoeThumbnailView.Size.md.dimensions.height)
@@ -721,8 +721,8 @@ struct ShoesSection: View {
     }
 
     private func handleQuickCapturedImage(_ image: UIImage, for shoe: Shoe) async {
-        uploadingShoeID = shoe.id
-        defer { uploadingShoeID = nil }
+        uploadingShoeIDs.insert(shoe.id)
+        defer { uploadingShoeIDs.remove(shoe.id) }
         await $error.capture("Couldn't upload shoe photo") {
             let prepared = try await Task.detached(priority: .userInitiated) {
                 try ShoeImageProcessor.prepareUpload(from: image)
@@ -732,8 +732,8 @@ struct ShoesSection: View {
     }
 
     private func handleQuickLibraryPick(_ item: PhotosPickerItem, for shoe: Shoe) async {
-        uploadingShoeID = shoe.id
-        defer { uploadingShoeID = nil }
+        uploadingShoeIDs.insert(shoe.id)
+        defer { uploadingShoeIDs.remove(shoe.id) }
         await $error.capture("Couldn't upload shoe photo") {
             guard let rawData = try await item.loadTransferable(type: Data.self) else {
                 throw ShoeImageProcessor.ImageError.unreadable
@@ -746,8 +746,8 @@ struct ShoesSection: View {
     }
 
     private func removeQuickPhoto(for shoe: Shoe) async {
-        uploadingShoeID = shoe.id
-        defer { uploadingShoeID = nil }
+        uploadingShoeIDs.insert(shoe.id)
+        defer { uploadingShoeIDs.remove(shoe.id) }
         await $error.capture("Couldn't remove shoe photo") {
             try await session.deleteShoeImage(shoeID: shoe.id)
         }
@@ -1072,11 +1072,29 @@ struct ShoeEditorSheet: View {
     }
 
     private func parseMeters(_ raw: String) -> Double? {
+        Self.parseMeters(raw, units: units)
+    }
+
+    static func parseMeters(_ raw: String, units: UnitFormatter, locale: Locale = .current) -> Double? {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
-        // The decimal pad types the locale's separator, which is a comma in much of the world.
-        guard let value = Double(trimmed.replacingOccurrences(of: ",", with: ".")), value.isFinite else { return .nan }
-        return (value * units.metersPerUnit).rounded()
+        if let value = Double(trimmed), value.isFinite {
+            return (value * units.metersPerUnit).rounded()
+        }
+        let formatter = NumberFormatter()
+        formatter.locale = locale
+        formatter.numberStyle = .decimal
+        formatter.isLenient = false
+        if let number = formatter.number(from: trimmed) {
+            let value = number.doubleValue
+            if value.isFinite { return (value * units.metersPerUnit).rounded() }
+        }
+        // Accept a single decimal comma even when the locale uses a dot (e.g. decimal pad input).
+        if trimmed.filter({ $0 == "," }).count == 1, !trimmed.contains("."),
+           let value = Double(trimmed.replacingOccurrences(of: ",", with: ".")), value.isFinite {
+            return (value * units.metersPerUnit).rounded()
+        }
+        return .nan
     }
 
     private func openCamera() async {

@@ -59,7 +59,7 @@ import {
 } from '../shared/runShoes.js';
 import { addDaysIso, mergeRunsById } from '../shared/trainingWeeks.js';
 import { applyFollowUpAnswers } from '../shared/followUpQuestions.js';
-import { historySourcesFor, isDataSourceMode } from '../shared/dataSources.js';
+import { historySourcesFor, isDataSourceMode, sharesHistory } from '../shared/dataSources.js';
 import {
   getHealthWorkoutLocalDateIso,
   getLocalDateIso,
@@ -1156,17 +1156,26 @@ export function deleteHealthWorkouts(
   }
   return withTransaction(() => {
     let deleted = 0;
+    const timezone = getScheduleConfig().timezone;
     const selectWorkoutMeta = db.prepare(
-      'SELECT activity_type, local_date FROM health_workouts WHERE id = ?'
+      'SELECT activity_type, local_date, workout_json FROM health_workouts WHERE id = ?'
     );
     const delWorkout = db.prepare('DELETE FROM health_workouts WHERE id = ?');
     const delRun = db.prepare("DELETE FROM synced_runs WHERE id = ? AND source = 'apple_health'");
     const recordStrengthDate = (id: string) => {
       const existing = selectWorkoutMeta.get(id) as
-        | { activity_type: string; local_date: string }
+        | { activity_type: string; local_date: string; workout_json?: string | null }
         | undefined;
-      if (existing && isHealthStrengthActivity(existing.activity_type) && existing.local_date) {
-        affectedStrengthDates.add(existing.local_date);
+      if (!existing || !isHealthStrengthActivity(existing.activity_type)) return;
+      if (existing.local_date) affectedStrengthDates.add(existing.local_date);
+      if (existing.workout_json) {
+        try {
+          const parsed = JSON.parse(existing.workout_json) as HealthWorkoutUpload;
+          const computed = getHealthWorkoutLocalDateIso(parsed, timezone);
+          if (computed) affectedStrengthDates.add(computed);
+        } catch {
+          // Ignore malformed JSON; local_date was already recorded.
+        }
       }
     };
     for (const id of ids) {
@@ -1925,9 +1934,10 @@ export function updateWorkoutCompletion(
     if (item.id !== workoutId) return item;
 
     const next = { ...item };
+    const usesHealthHistory = sharesHistory(report.dataSource, 'apple_health');
     // Keep a `manual` source on an uncheck that Apple Health would otherwise undo at the next sync.
     const keepsUncheck = (source?: string) =>
-      source === 'synced_health' || hasHealthStrengthOnDate(item.date);
+      source === 'synced_health' || (usesHealthHistory && hasHealthStrengthOnDate(item.date));
 
     if (patch.completed !== undefined && canManuallyCompleteWorkout(next)) {
       next.completed = patch.completed;

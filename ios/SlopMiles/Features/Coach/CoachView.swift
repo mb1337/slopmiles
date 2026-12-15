@@ -30,8 +30,20 @@ struct CoachView: View {
                                 LoadingView(title: "Loading conversation…")
                                     .frame(height: 260)
                             }
-                        } else if coach.messages.isEmpty, !coach.isSending {
-                            emptyState
+                        } else if coach.messages.isEmpty, coach.pendingMessage == nil {
+                            if coach.isLoading {
+                                LoadingView(title: "Loading conversation…")
+                                    .frame(height: 260)
+                            } else if coach.activeSessionID != nil, let loadError = coach.loadError {
+                                MascotEmptyState(String(localized: "Couldn't load chat"), message: loadError) {
+                                    Button("Try Again") {
+                                        Task { try? await coach.load() }
+                                    }
+                                    .buttonStyle(AccentButtonStyle(fullWidth: false))
+                                }
+                            } else {
+                                emptyState
+                            }
                         }
                         ForEach(coach.messages) { message in
                             MessageView(message: message, error: $error)
@@ -62,7 +74,7 @@ struct CoachView: View {
         }
         .slopScreenBackground()
         .sheet(isPresented: $showingSessions) {
-            SessionsSheet(error: $error)
+            SessionsSheet()
         }
         .task {
             if !coach.hasLoaded {
@@ -480,7 +492,6 @@ private struct ProposalCard: View {
 // MARK: - Sessions
 
 private struct SessionsSheet: View {
-    @Binding var error: ErrorMessage?
     @Environment(CoachStore.self) private var coach
     @Environment(\.dismiss) private var dismiss
     @Environment(\.slop) private var theme
@@ -488,6 +499,7 @@ private struct SessionsSheet: View {
     @State private var renaming: CoachChatSession?
     @State private var newTitle = ""
     @State private var deleting: CoachChatSession?
+    @State private var error: ErrorMessage?
 
     var body: some View {
         NavigationStack {
@@ -530,6 +542,7 @@ private struct SessionsSheet: View {
                     Task { await $error.capture("Couldn't rename") { try await coach.rename(chat, to: title) } }
                 }
             }
+            .errorAlert($error)
         }
         .presentationDetents([.medium, .large])
     }
@@ -538,7 +551,7 @@ private struct SessionsSheet: View {
         HStack(spacing: 4) {
             Button {
                 dismiss()
-                Task { await $error.capture("Couldn't open conversation") { try await coach.open(chat) } }
+                Task { try? await coach.open(chat) }
             } label: {
                 VStack(alignment: .leading, spacing: 3) {
                     HStack {

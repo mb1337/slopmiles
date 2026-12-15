@@ -412,8 +412,38 @@ struct DefaultWorkoutTimesSection: View {
             Row(id: $0.days[0].rawValue, slot: "t:\($0.time)", time: $0.time, days: $0.days, isNew: false)
         }
         candidates += newRows.map { Row(id: $0.id, slot: $0.id, time: $0.time, days: [], isNew: true) }
-        let known = slotOrder.compactMap { slot in candidates.first { $0.slot == slot } }
-        return known + candidates.filter { row in !known.contains { $0.slot == row.slot } }
+        return Self.orderRows(candidates, by: slotOrder)
+    }
+
+    /// Orders `candidates` by `slotOrder`, deduplicating slots so merged times never duplicate rows.
+    static func orderRows<T>(_ candidates: [T], by slotOrder: [String], slot: (T) -> String) -> [T] {
+        var seen: Set<String> = []
+        var ordered: [T] = []
+        for key in slotOrder where seen.insert(key).inserted {
+            if let match = candidates.first(where: { slot($0) == key }) {
+                ordered.append(match)
+            }
+        }
+        for row in candidates where seen.insert(slot(row)).inserted {
+            ordered.append(row)
+        }
+        return ordered
+    }
+
+    private static func orderRows(_ candidates: [Row], by slotOrder: [String]) -> [Row] {
+        orderRows(candidates, by: slotOrder, slot: \.slot)
+    }
+
+    static func renameSlot(_ from: String, to: String, in slotOrder: [String]) -> [String] {
+        var seen: Set<String> = []
+        var result: [String] = []
+        for slot in slotOrder {
+            let mapped = slot == from ? to : slot
+            if seen.insert(mapped).inserted {
+                result.append(mapped)
+            }
+        }
+        return result
     }
 
     var body: some View {
@@ -534,9 +564,13 @@ struct DefaultWorkoutTimesSection: View {
             if let index = newRows.firstIndex(where: { $0.id == row.id }) { newRows[index].time = time }
             return
         }
+        // Only update days still assigned to this row's time so a flushed picker edit on
+        // disappear never reverts a weekday that was just moved to another row.
+        let days = row.days.filter { effectiveTimes[$0] == row.time }
+        guard !days.isEmpty else { return }
         holdSlotOrder()
         renameSlot(row.slot, to: "t:\(time)")
-        await save(Dictionary(uniqueKeysWithValues: row.days.map { ($0, time) }))
+        await save(Dictionary(uniqueKeysWithValues: days.map { ($0, time) }))
     }
 
     private func holdSlotOrder() {
@@ -544,7 +578,7 @@ struct DefaultWorkoutTimesSection: View {
     }
 
     private func renameSlot(_ from: String, to: String) {
-        slotOrder = slotOrder.map { $0 == from ? to : $0 }
+        slotOrder = Self.renameSlot(from, to: to, in: slotOrder)
     }
 
     private func save(_ patch: [WeekdayKey: String]) async {

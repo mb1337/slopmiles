@@ -11,6 +11,7 @@ struct RacesView: View {
     @State private var editingID: String?
     @State private var isSaving = false
     @State private var pendingDelete: RaceEvent?
+    @State private var syncedInitialToday: String?
     @State private var error: ErrorMessage?
     @FocusState private var focusedField: Field?
 
@@ -38,6 +39,8 @@ struct RacesView: View {
             .scrollDismissesKeyboard(.interactively)
         }
         .slopScreenBackground()
+        .onAppear { syncInitialDayIfUntouched() }
+        .onChange(of: session.today) { _, _ in syncInitialDayIfUntouched() }
         .refreshable { await session.loadRaces() }
         .confirmationDialog(
             "Remove \(pendingDelete?.name ?? "race")?",
@@ -379,6 +382,20 @@ struct RacesView: View {
         formDate = DateFormatting.parseDay(race.date) ?? formDate
         focusedField = nil
         showMonth(of: formDate)
+    }
+
+    /// Aligns the untouched initial form date and calendar month with the server's `today`.
+    private func syncInitialDayIfUntouched() {
+        let today = session.today
+        guard syncedInitialToday != today else { return }
+        syncedInitialToday = today
+        guard editingID == nil,
+              draft.distance.isEmpty,
+              draft.name.isEmpty,
+              draft.goalTime.isEmpty,
+              draft.notes.isEmpty,
+              DateFormatting.dayString(from: formDate) != today else { return }
+        resetForm(to: today)
     }
 
     /// Back to a blank new race, today unless given a day.
