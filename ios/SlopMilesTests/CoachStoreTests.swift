@@ -204,4 +204,18 @@ struct CoachStoreTests {
         #expect(applied.memoriesRemoved?.count == 1)
         #expect(try actions("pending").runCorrectionsRemoved?.count == 1)
     }
+
+    @Test func loadFailureRecordsErrorUntilRetrySucceeds() async throws {
+        let (session, server) = StubServer.makeSession("chat-load-error")
+        server.set("GET /api/coach/chat", status: 503, #"{"error":"Offline"}"#)
+        await #expect(throws: APIError.self) { try await session.coach.load() }
+        #expect(!session.coach.hasLoaded)
+        #expect(!session.coach.isLoading)
+        #expect(session.coach.loadError == "Offline")
+
+        server.set("GET /api/coach/chat", conversation("A", sessions: [chat("A", count: 2)], messages: earlier))
+        try await session.coach.load()
+        #expect(session.coach.hasLoaded)
+        #expect(session.coach.loadError == nil)
+    }
 }

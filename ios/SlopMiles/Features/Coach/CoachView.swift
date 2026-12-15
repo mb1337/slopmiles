@@ -19,8 +19,17 @@ struct CoachView: View {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 24) {
                         if !coach.hasLoaded {
-                            LoadingView(title: "Loading conversation…")
-                                .frame(height: 260)
+                            if let loadError = coach.loadError, !coach.isLoading {
+                                MascotEmptyState(String(localized: "Couldn't load chat"), message: loadError) {
+                                    Button("Try Again") {
+                                        Task { try? await coach.load() }
+                                    }
+                                    .buttonStyle(AccentButtonStyle(fullWidth: false))
+                                }
+                            } else {
+                                LoadingView(title: "Loading conversation…")
+                                    .frame(height: 260)
+                            }
                         } else if coach.messages.isEmpty, !coach.isSending {
                             emptyState
                         }
@@ -57,11 +66,15 @@ struct CoachView: View {
         }
         .task {
             if !coach.hasLoaded {
-                await $error.capture("Couldn't load chat") { try await coach.load() }
+                try? await coach.load()
             }
         }
         .refreshable {
-            await $error.capture("Couldn't load chat") { try await coach.refresh() }
+            if coach.hasLoaded {
+                await $error.capture("Couldn't load chat") { try await coach.refresh() }
+            } else {
+                try? await coach.load()
+            }
         }
         .errorAlert($error)
     }

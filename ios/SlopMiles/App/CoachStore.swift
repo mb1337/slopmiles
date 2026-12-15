@@ -10,6 +10,8 @@ final class CoachStore {
     private(set) var activeSessionID: String?
     private(set) var messages: [CoachChatMessage] = []
     private(set) var hasLoaded = false
+    /// Why the last conversation load failed, shown inline until a load succeeds.
+    private(set) var loadError: String?
 
     /// A turn can take minutes, during which the user can open a different conversation.
     private var pendingTurn: (sessionID: String?, text: String)?
@@ -34,13 +36,22 @@ final class CoachStore {
     func load(sessionID: String? = nil) async throws {
         let id = UUID()
         loadID = id
+        loadError = nil
         defer { if loadID == id { loadID = nil } }
-        let response = try await call { try await $0.coachChat(sessionID: sessionID ?? activeSessionID) }
-        guard loadID == id else { return }
-        sessions = response.sessions
-        activeSessionID = response.activeSessionId
-        messages = response.messages
-        hasLoaded = true
+        do {
+            let response = try await call { try await $0.coachChat(sessionID: sessionID ?? activeSessionID) }
+            guard loadID == id else { return }
+            sessions = response.sessions
+            activeSessionID = response.activeSessionId
+            messages = response.messages
+            hasLoaded = true
+            loadError = nil
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            if loadID == id { loadError = error.localizedDescription }
+            throw error
+        }
     }
 
     /// Reloads the open conversation, or only the list while a new one is being composed.
@@ -96,6 +107,7 @@ final class CoachStore {
                 loadID = nil
                 activeSessionID = response.session.id
                 hasLoaded = true
+                loadError = nil
                 for superseded in response.supersededMessages ?? [] { replace(superseded) }
                 for item in [response.userMessage, response.assistantMessage]
                     where !messages.contains(where: { $0.id == item.id }) {
