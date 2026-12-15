@@ -141,6 +141,28 @@ nonisolated struct CoachChatActions: Codable, Sendable, Hashable {
     var runCorrectionsRemoved: [ProposedRunCorrectionRemoval]?
     var reviewAmended: ProposedReviewAmendment?
     var proposal: CoachChatProposal?
+
+    /// These actions without the ones an applied proposal made, which its own card already lists.
+    var excludingAppliedProposal: CoachChatActions {
+        guard let proposal, proposal.status == .applied else { return self }
+        var actions = self
+        if proposal.workouts != nil { actions.updatedWorkouts = nil }
+        if proposal.notesRemoved != nil { actions.memoriesRemoved = nil }
+        if proposal.runNotesRemoved != nil { actions.runNotesRemoved = nil }
+        if proposal.runCorrections != nil { actions.runCorrectionsApplied = nil }
+        if proposal.runCorrectionsRemoved != nil { actions.runCorrectionsRemoved = nil }
+        if proposal.reviewAmendment != nil { actions.reviewAmended = nil }
+        return actions
+    }
+
+    var changedRunNotes: Bool {
+        [runNotesAdded, runNotesUpdated, runNotesRemoved].contains { $0?.isEmpty == false }
+    }
+
+    /// Corrections change a run's distance and time, so shoe mileage and matched workouts too.
+    var changedRunCorrections: Bool {
+        runCorrectionsApplied?.isEmpty == false || runCorrectionsRemoved?.isEmpty == false
+    }
 }
 
 nonisolated struct CoachChatMessage: Codable, Sendable, Hashable, Identifiable {
@@ -177,6 +199,7 @@ nonisolated struct SendCoachMessageResponse: Codable, Sendable {
 nonisolated struct ApplyProposalResponse: Codable, Sendable {
     var message: CoachChatMessage
     var updatedReport: WeeklyReport?
+    var updatedRoadmap: MacrocycleRoadmap?
     var autoAmendmentStarted: Bool?
 }
 

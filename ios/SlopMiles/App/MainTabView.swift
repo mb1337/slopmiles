@@ -61,7 +61,9 @@ struct MainTabView: View {
             if new == .active, wasBackgrounded {
                 wasBackgrounded = false
                 Task {
+                    async let chat: Void? = try? session.coach.refresh()
                     await session.refreshAll()
+                    _ = await chat
                     await session.health.syncIfStale()
                 }
             }

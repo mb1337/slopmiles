@@ -43,6 +43,17 @@ final class CoachStore {
         hasLoaded = true
     }
 
+    /// Reloads the open conversation, or only the list while a new one is being composed.
+    func refresh() async throws {
+        guard hasLoaded, activeSessionID == nil else { return try await load() }
+        let id = UUID()
+        loadID = id
+        defer { if loadID == id { loadID = nil } }
+        let response = try await call { try await $0.coachChat(sessionID: nil) }
+        guard loadID == id else { return }
+        sessions = response.sessions
+    }
+
     func open(_ chat: CoachChatSession) async throws {
         activeSessionID = chat.id
         messages = []
@@ -59,7 +70,19 @@ final class CoachStore {
     func send(_ text: String) async throws {
         let message = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !message.isEmpty, !isSending else { return }
+        let actions = try await runTurn(message)
+        await reload(after: actions)
+    }
+
+    /// Sends a message and shows the reply. Returns what the coach changed during the turn.
+    private func runTurn(_ message: String) async throws -> CoachChatActions? {
         let sessionID = activeSessionID
+        let baseline = TurnBaseline(
+            sessionID: sessionID,
+            // The list still knows the count when opening the conversation failed.
+            messageCount: max(messages.count, activeSession?.messageCount ?? 0),
+            knownSessionIDs: hasLoaded ? Set(sessions.map(\.id)) : nil
+        )
         pendingTurn = (sessionID, message)
         defer { pendingTurn = nil }
         let reportID = session?.currentReport?.id
@@ -72,6 +95,7 @@ final class CoachStore {
                 // Invalidate a refresh that started before the turn completed.
                 loadID = nil
                 activeSessionID = response.session.id
+                hasLoaded = true
                 for superseded in response.supersededMessages ?? [] { replace(superseded) }
                 for item in [response.userMessage, response.assistantMessage]
                     where !messages.contains(where: { $0.id == item.id }) {
@@ -79,16 +103,73 @@ final class CoachStore {
                 }
             }
             if let report = response.updatedReport { session?.replace(report) }
-            if response.assistantMessage.actions?.vdotUpdated != nil { await session?.loadSettings() }
+            return response.assistantMessage.actions
         } catch {
             // The turn may have finished on the server even if the connection dropped
-            // (e.g. the app was backgrounded): reload to pick it up.
-            if sessionID != nil, activeSessionID == sessionID, (try? await load(sessionID: sessionID)) != nil,
-               activeSessionID == sessionID,
-               messages.contains(where: { $0.role == .user && $0.content == message }) {
-                return
+            // (e.g. the app was backgrounded): pick it up from there.
+            guard let recovered = try? await recoverTurn(message, since: baseline) else { throw error }
+            sessions = recovered.chat.sessions
+            if activeSessionID == sessionID {
+                loadID = nil
+                activeSessionID = recovered.chat.activeSessionId
+                messages = recovered.chat.messages
             }
-            throw error
+            return recovered.actions
+        }
+    }
+
+    /// What the app knew before sending, so an older message with the same text isn't mistaken
+    /// for the one just sent.
+    private struct TurnBaseline {
+        var sessionID: String?
+        var messageCount: Int
+        /// Nil when conversations never loaded, so a new one can't be told apart.
+        var knownSessionIDs: Set<String>?
+    }
+
+    /// Finds the finished turn for `message` on the server, if there is one.
+    private func recoverTurn(
+        _ message: String,
+        since baseline: TurnBaseline
+    ) async throws -> (chat: CoachChatResponse, actions: CoachChatActions?)? {
+        func finished(_ chat: CoachChatResponse, after count: Int) -> (chat: CoachChatResponse, actions: CoachChatActions?)? {
+            let new = chat.messages.dropFirst(count)
+            guard let sent = new.lastIndex(where: { $0.role == .user && $0.content == message }) else { return nil }
+            return (chat, new[sent...].first { $0.role == .assistant }?.actions)
+        }
+
+        if let sessionID = baseline.sessionID {
+            let chat = try await call { try await $0.coachChat(sessionID: sessionID) }
+            // The server answers with its default conversation if this one is gone.
+            guard chat.activeSessionId == sessionID else { return nil }
+            return finished(chat, after: baseline.messageCount)
+        }
+
+        // The server created the conversation with this message, so look for one that wasn't there.
+        guard let known = baseline.knownSessionIDs else { return nil }
+        let latest = try await call { try await $0.coachChat(sessionID: nil) }
+        for candidate in latest.sessions where !known.contains(candidate.id) {
+            let chat = latest.activeSessionId == candidate.id
+                ? latest
+                : try await call { try await $0.coachChat(sessionID: candidate.id) }
+            guard chat.activeSessionId == candidate.id,
+                  chat.messages.first(where: { $0.role == .user })?.content == message else { continue }
+            return finished(chat, after: 0)
+        }
+        return nil
+    }
+
+    /// Reloads what the coach's changes touched outside the chat.
+    private func reload(after actions: CoachChatActions?) async {
+        guard let session, let actions else { return }
+        // Amending a review syncs runs first, and can set VDOT.
+        let amended = actions.reviewAmended != nil
+        let correctedRuns = actions.changedRunCorrections || amended
+        if actions.vdotUpdated != nil || amended { await session.loadSettings() }
+        if correctedRuns || actions.changedRunNotes { try? await session.loadRuns() }
+        if correctedRuns {
+            await session.loadShoes()
+            await session.loadReports()
         }
     }
 
@@ -98,12 +179,15 @@ final class CoachStore {
         let response = try await call { try await $0.applyProposal(messageID: message.id) }
         replace(response.message)
         if let report = response.updatedReport { session?.replace(report) }
-        if response.message.actions?.proposal?.racesAdded != nil
-            || response.message.actions?.proposal?.racesUpdated != nil
-            || response.message.actions?.proposal?.racesRemoved != nil {
+        if response.autoAmendmentStarted == true { session?.watchGeneration() }
+        let actions = response.message.actions
+        if actions?.proposal?.racesAdded != nil
+            || actions?.proposal?.racesUpdated != nil
+            || actions?.proposal?.racesRemoved != nil {
             await session?.loadRaces()
         }
-        if response.autoAmendmentStarted == true { session?.watchGeneration() }
+        if response.updatedRoadmap != nil { await session?.loadRoadmaps() }
+        await reload(after: actions)
     }
 
     func discard(_ message: CoachChatMessage) async throws {

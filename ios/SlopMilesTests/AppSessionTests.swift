@@ -98,14 +98,7 @@ struct AppSessionTests {
         #expect(session.today == DateFormatting.today(in: session.timeZone))
     }
 
-    private func makeSession(_ name: String) -> (AppSession, StubServer) {
-        let url = URL(string: "https://\(name).session.test")!
-        let server = StubServer(host: url.host()!)
-        let configuration = URLSessionConfiguration.ephemeral
-        configuration.protocolClasses = [StubProtocol.self]
-        let client = APIClient(baseURL: url, token: "test", session: URLSession(configuration: configuration))
-        return (AppSession(client: client, onAuthLost: {}), server)
-    }
+    private func makeSession(_ name: String) -> (AppSession, StubServer) { StubServer.makeSession(name) }
 }
 
 @Suite("Run sources and time zones")
@@ -146,8 +139,8 @@ struct RunSourceTests {
     }
 }
 
-/// Canned JSON responses per "METHOD /path", for one host.
-private nonisolated final class StubServer: @unchecked Sendable {
+/// Canned JSON responses per "METHOD /path" (or "METHOD /path?query"), for one host.
+nonisolated final class StubServer: @unchecked Sendable {
     private static let lock = NSLock()
     nonisolated(unsafe) private static var servers: [String: StubServer] = [:]
 
@@ -165,6 +158,16 @@ private nonisolated final class StubServer: @unchecked Sendable {
         """),
     ]
 
+    /// A session talking to its own stub server, so tests can run in parallel.
+    @MainActor static func makeSession(_ name: String) -> (AppSession, StubServer) {
+        let url = URL(string: "https://\(name).session.test")!
+        let server = StubServer(host: url.host()!)
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [StubProtocol.self]
+        let client = APIClient(baseURL: url, token: "test", session: URLSession(configuration: configuration))
+        return (AppSession(client: client, onAuthLost: {}), server)
+    }
+
     init(host: String) { Self.lock.withLock { Self.servers[host] = self } }
 
     func set(_ route: String, status: Int = 200, _ json: String) {
@@ -178,12 +181,13 @@ private nonisolated final class StubServer: @unchecked Sendable {
         return lock.withLock {
             guard let server = servers[request.url?.host() ?? ""] else { return (500, "{}") }
             server.requests.append(route)
-            return server.responses[route] ?? (404, #"{"error":"Not found"}"#)
+            let query = request.url?.query.map { "\(route)?\($0)" }
+            return query.flatMap { server.responses[$0] } ?? server.responses[route] ?? (404, #"{"error":"Not found"}"#)
         }
     }
 }
 
-private nonisolated final class StubProtocol: URLProtocol, @unchecked Sendable {
+nonisolated final class StubProtocol: URLProtocol, @unchecked Sendable {
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
 

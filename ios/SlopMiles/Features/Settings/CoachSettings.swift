@@ -240,6 +240,7 @@ struct AIProviderSection: View {
     @State private var isCheckingUpdates = false
     @State private var harnesses: [HarnessInfo] = []
     @State private var runningProviders: Set<String> = []
+    @State private var confirmingUninstall = false
     @State private var error: ErrorMessage?
 
     private var provider: AIProvider { AIProvider(settingsValue: settings.aiProvider) }
@@ -413,14 +414,25 @@ struct AIProviderSection: View {
 
                 if info.canUninstall {
                     Button(role: .destructive) {
-                        runHarnessAction("Couldn't remove \(info.displayName)") {
-                            try await session.call { try await $0.uninstallHarness(provider) }
-                        }
+                        confirmingUninstall = true
                     } label: {
                         Label("Remove", systemImage: "trash").labelStyle(TightLabelStyle())
                     }
                     .buttonStyle(OutlineButtonStyle())
                     .disabled(isSaving || isRunning || session.isGenerating)
+                    .confirmationDialog(
+                        "Remove \(info.displayName)?",
+                        isPresented: $confirmingUninstall,
+                        titleVisibility: .visible
+                    ) {
+                        Button("Remove \(info.cliName)", role: .destructive) {
+                            runHarnessAction("Couldn't remove \(info.displayName)") {
+                                try await session.call { try await $0.uninstallHarness(provider) }
+                            }
+                        }
+                    } message: {
+                        Text("This uninstalls the copy SlopMiles manages on your server. Without another copy there, your coach can't work until you install it again.")
+                    }
                 }
             }
 
@@ -591,6 +603,7 @@ struct CoachMemoriesSection: View {
     @State private var memories: [CoachMemory] = []
     @State private var hasLoaded = false
     @State private var editing: MemoryEditorTarget?
+    @State private var deleting: CoachMemory?
     @State private var error: ErrorMessage?
 
     static let categories = ["injury", "schedule", "preference", "goal", "general"]
@@ -654,11 +667,7 @@ struct CoachMemoriesSection: View {
             .buttonStyle(.plain)
             .accessibilityHint("Edit memory")
             Button {
-                Task {
-                    await $error.capture("Couldn't delete memory") {
-                        memories = try await session.call { try await $0.deleteMemory(id: memory.id) }
-                    }
-                }
+                deleting = memory
             } label: {
                 Image(systemName: "trash")
                     .font(.system(size: 13))
@@ -668,6 +677,21 @@ struct CoachMemoriesSection: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Forget memory")
+            .confirmationDialog(
+                "Forget this memory?",
+                isPresented: Binding(get: { deleting?.id == memory.id }, set: { if !$0 { deleting = nil } }),
+                titleVisibility: .visible
+            ) {
+                Button("Forget Memory", role: .destructive) {
+                    Task {
+                        await $error.capture("Couldn't delete memory") {
+                            memories = try await session.call { try await $0.deleteMemory(id: memory.id) }
+                        }
+                    }
+                }
+            } message: {
+                Text("Your coach will no longer know: “\(memory.content)”")
+            }
         }
         .padding(12)
     }

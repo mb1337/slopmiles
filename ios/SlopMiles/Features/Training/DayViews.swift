@@ -594,6 +594,7 @@ struct LoggedRunCard: View {
     @Environment(\.units) private var units
     @Environment(\.slop) private var theme
     @State private var noteDraft: RunNote?
+    @State private var deletingNote: RunNote?
     @State private var addingNote = false
     @State private var isReverting = false
     @State private var error: ErrorMessage?
@@ -790,12 +791,7 @@ struct LoggedRunCard: View {
             .accessibilityHint("Edits the note")
 
             Button {
-                Task {
-                    await $error.capture("Couldn't delete note") {
-                        let notes = try await session.call { try await $0.deleteRunNote(id: note.id) }
-                        session.updateNotes(notes, forRun: run.id)
-                    }
-                }
+                deletingNote = note
             } label: {
                 Image(systemName: "trash")
                     .font(.system(size: 13))
@@ -805,6 +801,22 @@ struct LoggedRunCard: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Delete run note")
+            .confirmationDialog(
+                "Delete this note?",
+                isPresented: Binding(get: { deletingNote?.id == note.id }, set: { if !$0 { deletingNote = nil } }),
+                titleVisibility: .visible
+            ) {
+                Button("Delete Note", role: .destructive) {
+                    Task {
+                        await $error.capture("Couldn't delete note") {
+                            let notes = try await session.call { try await $0.deleteRunNote(id: note.id) }
+                            session.updateNotes(notes, forRun: run.id)
+                        }
+                    }
+                }
+            } message: {
+                Text("“\(note.content)”")
+            }
         }
         .padding(.vertical, 4)
     }

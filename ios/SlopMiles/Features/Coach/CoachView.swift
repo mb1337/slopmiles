@@ -61,7 +61,7 @@ struct CoachView: View {
             }
         }
         .refreshable {
-            await $error.capture("Couldn't load chat") { try await coach.load() }
+            await $error.capture("Couldn't load chat") { try await coach.refresh() }
         }
         .errorAlert($error)
     }
@@ -267,7 +267,7 @@ private struct MessageView: View {
                         .bodyFont(14)
                         .foregroundStyle(SlopTheme.ink)
                     if let actions = message.actions {
-                        ActionsSummary(actions: actions)
+                        ActionsSummary(actions: actions.excludingAppliedProposal)
                         if let proposal = actions.proposal {
                             ProposalCard(message: message, proposal: proposal, error: $error)
                         }
@@ -307,7 +307,7 @@ private struct TintedCard<Content: View>: View {
     }
 }
 
-/// Changes the coach already made during this turn.
+/// Changes the coach made that aren't listed on a proposal card.
 private struct ActionsSummary: View {
     let actions: CoachChatActions
 
@@ -333,6 +333,9 @@ private struct ActionsSummary: View {
         }
         for correction in actions.runCorrectionsApplied ?? [] {
             lines.append(("pencil", "\(correction.runName): \(correction.changeSummary)"))
+        }
+        for removal in actions.runCorrectionsRemoved ?? [] {
+            lines.append(("arrow.uturn.backward", String(localized: "Undid correction on \(removal.runName)")))
         }
         if let vdot = actions.vdotUpdated {
             lines.append(("gauge.with.needle", String(localized: "VDOT set to \(vdot.value.formatted(.number.precision(.fractionLength(1))))")))
@@ -471,6 +474,7 @@ private struct SessionsSheet: View {
 
     @State private var renaming: CoachChatSession?
     @State private var newTitle = ""
+    @State private var deleting: CoachChatSession?
 
     var body: some View {
         NavigationStack {
@@ -518,41 +522,77 @@ private struct SessionsSheet: View {
     }
 
     private func row(_ chat: CoachChatSession) -> some View {
-        Button {
-            dismiss()
-            Task { await $error.capture("Couldn't open conversation") { try await coach.open(chat) } }
-        } label: {
-            VStack(alignment: .leading, spacing: 3) {
-                HStack {
-                    Text(chat.title).bodyFont(14, weight: .bold).lineLimit(1)
-                    if chat.id == coach.activeSessionID {
-                        Image(systemName: "checkmark").foregroundStyle(theme.accent)
+        HStack(spacing: 4) {
+            Button {
+                dismiss()
+                Task { await $error.capture("Couldn't open conversation") { try await coach.open(chat) } }
+            } label: {
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack {
+                        Text(chat.title).bodyFont(14, weight: .bold).lineLimit(1)
+                        if chat.id == coach.activeSessionID {
+                            Image(systemName: "checkmark").foregroundStyle(theme.accent)
+                        }
                     }
+                    if let preview = chat.lastMessagePreview {
+                        Text(preview).bodyFont(12).foregroundStyle(SlopTheme.muted).lineLimit(2)
+                    }
+                    Text(DateFormatting.relative(chat.updatedAt))
+                        .bodyFont(11, weight: .medium)
+                        .foregroundStyle(SlopTheme.faint)
                 }
-                if let preview = chat.lastMessagePreview {
-                    Text(preview).bodyFont(12).foregroundStyle(SlopTheme.muted).lineLimit(2)
-                }
-                Text(DateFormatting.relative(chat.updatedAt))
-                    .bodyFont(11, weight: .medium)
-                    .foregroundStyle(SlopTheme.faint)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(.rect)
             }
+            .buttonStyle(.plain)
+
+            Menu {
+                renameButton(chat)
+                archiveButton(chat)
+                Button("Delete", systemImage: "trash", role: .destructive) { deleting = chat }
+            } label: {
+                Image(systemName: "ellipsis")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(SlopTheme.muted)
+                    .frame(width: 44, height: 44)
+                    .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Options for \(chat.title)")
         }
         .foregroundStyle(SlopTheme.ink)
         .listRowBackground(theme.panel)
         .swipeActions {
-            Button("Delete", systemImage: "trash", role: .destructive) {
+            // Not `role: .destructive`, which removes the row before the deletion is confirmed.
+            Button("Delete", systemImage: "trash") { deleting = chat }
+                .tint(.red)
+            archiveButton(chat)
+                .tint(.indigo)
+        }
+        .contextMenu { renameButton(chat) }
+        .confirmationDialog(
+            "Delete this conversation?",
+            isPresented: Binding(get: { deleting?.id == chat.id }, set: { if !$0 { deleting = nil } }),
+            titleVisibility: .visible
+        ) {
+            Button("Delete Conversation", role: .destructive) {
                 Task { await $error.capture("Couldn't delete conversation") { try await coach.delete(chat) } }
             }
-            Button(chat.isArchived ? "Unarchive" : "Archive", systemImage: "archivebox") {
-                Task { await $error.capture("Couldn't archive conversation") { try await coach.setArchived(chat, archived: !chat.isArchived) } }
-            }
-            .tint(.indigo)
+        } message: {
+            Text("“\(chat.title)” and its messages are permanently deleted. Archive it instead to keep them.")
         }
-        .contextMenu {
-            Button("Rename", systemImage: "pencil") {
-                newTitle = chat.title
-                renaming = chat
-            }
+    }
+
+    private func renameButton(_ chat: CoachChatSession) -> some View {
+        Button("Rename", systemImage: "pencil") {
+            newTitle = chat.title
+            renaming = chat
+        }
+    }
+
+    private func archiveButton(_ chat: CoachChatSession) -> some View {
+        Button(chat.isArchived ? "Unarchive" : "Archive", systemImage: "archivebox") {
+            Task { await $error.capture("Couldn't archive conversation") { try await coach.setArchived(chat, archived: !chat.isArchived) } }
         }
     }
 }
