@@ -9,7 +9,7 @@ import { getActiveReviewModelLabel } from '../lib/models';
 import { getThemePalette, useResolvedThemeMode } from '../lib/themes';
 import { MascotImage } from './MascotImage';
 
-export type LoadingBannerMode = 'weekly_review' | 'initial_assessment' | 'amendment';
+export type LoadingBannerMode = 'weekly_review' | 'initial_assessment' | 'assessment' | 'amendment';
 
 interface WeeklyReviewLoadingBannerProps {
   settings: AppSettings | null;
@@ -55,9 +55,11 @@ export function WeeklyReviewLoadingBanner({
   const headingLabel =
     mode === 'initial_assessment'
       ? 'Building your initial assessment, roadmap & first plan'
-      : mode === 'amendment'
-        ? 'Updating your weekly review'
-        : 'Building your weekly review';
+      : mode === 'assessment'
+        ? 'Running end-of-cycle assessment & building next roadmap'
+        : mode === 'amendment'
+          ? 'Updating your weekly review'
+          : 'Building your weekly review';
 
   return (
     <div className="overflow-hidden rounded-xl border border-slop-accent/20 border-l-3 border-l-slop-accent bg-slop-soft-tint/70 px-4 py-3 sm:px-5">

@@ -368,7 +368,8 @@ export interface HealthRunSummary {
   hasSeries?: boolean;
 }
 
-export type WorkoutCompletionSource = 'manual' | 'synced_run';
+export type WorkoutCompletionSource = 'manual' | 'synced_run' | 'synced_health';
+export type StrengthCompletionSource = 'manual' | 'synced_health';
 
 export interface MatchedSyncedRun {
   runId: string;
@@ -400,6 +401,7 @@ export interface PlannedWorkout {
   completionSource?: WorkoutCompletionSource;
   matchedRun?: MatchedSyncedRun;
   strengthCompleted?: boolean;
+  strengthCompletionSource?: StrengthCompletionSource;
   athleteNotes?: string;
 }
 

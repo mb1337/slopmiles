@@ -792,7 +792,8 @@ export default function App() {
   const effectiveIsGeneratingReview =
     isGenerating ||
     serverActiveJob?.kind === 'weekly_review' ||
-    serverActiveJob?.kind === 'initial_assessment';
+    serverActiveJob?.kind === 'initial_assessment' ||
+    serverActiveJob?.kind === 'assessment';
   const effectiveIsBusy =
     effectiveIsGeneratingReview ||
     isAutoAmending ||
@@ -804,11 +805,13 @@ export default function App() {
       : 'weekly_review'
     : serverActiveJob?.kind === 'initial_assessment'
       ? 'initial_assessment'
-      : serverActiveJob?.kind === 'weekly_review'
-        ? 'weekly_review'
-        : serverActiveJob?.kind === 'amendment'
-          ? 'amendment'
-          : null;
+      : serverActiveJob?.kind === 'assessment'
+        ? 'assessment'
+        : serverActiveJob?.kind === 'weekly_review'
+          ? 'weekly_review'
+          : serverActiveJob?.kind === 'amendment'
+            ? 'amendment'
+            : null;
 
   const loadingBannerStartedAt = serverActiveJob?.startedAt || localGenerationStartedAt;
 

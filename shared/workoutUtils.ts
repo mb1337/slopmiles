@@ -1,6 +1,7 @@
 import type {
   DataSourceMode,
   DefaultWorkoutTimes,
+  HealthWorkoutUpload,
   MatchedSyncedRun,
   PlannedWorkout,
   StravaRun,
@@ -91,6 +92,14 @@ const RUNNING_SPORT_TYPES: ReadonlySet<string> = new Set([
   'VirtualRun',
   'TrackRun',
   'Treadmill',
+]);
+
+const STRENGTH_HEALTH_ACTIVITY_TYPES: ReadonlySet<string> = new Set([
+  'traditionalstrengthtraining',
+  'functionalstrengthtraining',
+  'coretraining',
+  'strengthtraining',
+  'strength',
 ]);
 
 const MIN_MATCH_MOVING_SECONDS = 180; // 3 minutes
@@ -186,6 +195,37 @@ export function isEligibleSyncedRun(run: StravaRun): boolean {
     run.movingTimeSeconds >= MIN_MATCH_MOVING_SECONDS ||
     run.distanceMeters >= MIN_MATCH_DISTANCE_METERS
   );
+}
+
+export function isHealthStrengthActivity(activityType?: string | null): boolean {
+  if (!activityType) return false;
+  const normalized = activityType.trim().toLowerCase();
+  if (!normalized) return false;
+  return STRENGTH_HEALTH_ACTIVITY_TYPES.has(normalized) || normalized.includes('strength');
+}
+
+export function isEligibleHealthStrengthWorkout(
+  workout: Pick<HealthWorkoutUpload, 'activityType' | 'startDate' | 'endDate' | 'durationSeconds'>
+): boolean {
+  if (!isHealthStrengthActivity(workout.activityType)) return false;
+  const startMs = Date.parse(workout.startDate);
+  const endMs = Date.parse(workout.endDate);
+  const elapsedSeconds =
+    Number.isFinite(startMs) && Number.isFinite(endMs) && endMs > startMs
+      ? (endMs - startMs) / 1000
+      : 0;
+  const activeSeconds =
+    typeof workout.durationSeconds === 'number' && Number.isFinite(workout.durationSeconds)
+      ? workout.durationSeconds
+      : elapsedSeconds;
+  return activeSeconds >= MIN_MATCH_MOVING_SECONDS;
+}
+
+export function getHealthWorkoutLocalDateIso(
+  workout: Pick<HealthWorkoutUpload, 'startDate' | 'timeZone'>,
+  fallbackTimezone?: string
+): string {
+  return getRunLocalDateIso(workout.startDate, workout.timeZone || fallbackTimezone);
 }
 
 export interface RunLocalTimestamp {
@@ -542,6 +582,120 @@ export function matchSyncedRunsToPlan(
       return {
         ...rest,
         completed: false,
+      };
+    }
+
+    return workout;
+  });
+
+  return {
+    plan: changed ? nextPlan : plan,
+    changed,
+    newlyCompletedCount,
+  };
+}
+
+/**
+ * Matches uploaded Apple Health strength workouts to planned `strength` days and
+ * `strengthAddon` routines by local date, without overriding manual check-offs.
+ */
+export function matchHealthStrengthWorkoutsToPlan(
+  plan: PlannedWorkout[],
+  workouts: Array<
+    Pick<HealthWorkoutUpload, 'id' | 'activityType' | 'startDate' | 'endDate' | 'durationSeconds' | 'timeZone'>
+  >,
+  options?: {
+    timezone?: string;
+    reconcileMissing?: boolean;
+    reconcileDates?: ReadonlySet<string>;
+  }
+): {
+  plan: PlannedWorkout[];
+  changed: boolean;
+  newlyCompletedCount: number;
+} {
+  if (
+    plan.length === 0 ||
+    (workouts.length === 0 && !options?.reconcileMissing && !options?.reconcileDates?.size)
+  ) {
+    return { plan, changed: false, newlyCompletedCount: 0 };
+  }
+
+  const strengthDates = new Set<string>();
+  for (const workout of workouts) {
+    if (!isEligibleHealthStrengthWorkout(workout)) continue;
+    const localDate = getHealthWorkoutLocalDateIso(workout, options?.timezone);
+    if (localDate) strengthDates.add(localDate);
+  }
+
+  let changed = false;
+  let newlyCompletedCount = 0;
+
+  const nextPlan = plan.map((workout) => {
+    const hasHealthStrength = strengthDates.has(workout.date);
+    const shouldReconcileDate = Boolean(
+      options?.reconcileMissing || options?.reconcileDates?.has(workout.date)
+    );
+
+    if (workout.workoutType === 'strength') {
+      if (hasHealthStrength) {
+        if (!workout.completed) {
+          changed = true;
+          newlyCompletedCount++;
+          const {
+            strengthCompleted: _sc,
+            strengthCompletionSource: _scs,
+            ...rest
+          } = workout;
+          return {
+            ...rest,
+            completed: true,
+            completionSource: 'synced_health' as const,
+          };
+        }
+        return workout;
+      }
+
+      if (shouldReconcileDate && workout.completionSource === 'synced_health') {
+        changed = true;
+        const {
+          completionSource: _removedSource,
+          strengthCompleted: _sc,
+          strengthCompletionSource: _scs,
+          ...rest
+        } = workout;
+        return {
+          ...rest,
+          completed: false,
+        };
+      }
+
+      return workout;
+    }
+
+    if (!hasSeparateStrengthAddon(workout)) {
+      return workout;
+    }
+
+    if (hasHealthStrength) {
+      if (!workout.strengthCompleted) {
+        changed = true;
+        newlyCompletedCount++;
+        return {
+          ...workout,
+          strengthCompleted: true,
+          strengthCompletionSource: 'synced_health' as const,
+        };
+      }
+      return workout;
+    }
+
+    if (shouldReconcileDate && workout.strengthCompletionSource === 'synced_health') {
+      changed = true;
+      const { strengthCompletionSource: _removedSource, ...rest } = workout;
+      return {
+        ...rest,
+        strengthCompleted: false,
       };
     }
 

@@ -1089,13 +1089,21 @@ function stageCoachChatProposal(
       };
       if (!isRunWorkoutType(nextType)) {
         delete nextWorkout.matchedRun;
-        if (!isCompletableWorkout({ workoutType: nextType }) || nextWorkout.completionSource === 'synced_run') {
+        if (
+          !isCompletableWorkout({ workoutType: nextType }) ||
+          nextWorkout.completionSource === 'synced_run' ||
+          (nextType !== 'strength' && nextWorkout.completionSource === 'synced_health')
+        ) {
           delete nextWorkout.completionSource;
           nextWorkout.completed = false;
         }
+      } else if (nextWorkout.completionSource === 'synced_health') {
+        delete nextWorkout.completionSource;
+        nextWorkout.completed = false;
       }
       if (nextType === 'strength' || !nextStrengthAddon) {
         delete nextWorkout.strengthCompleted;
+        delete nextWorkout.strengthCompletionSource;
       }
 
       appliedWorkoutSummaries.push({

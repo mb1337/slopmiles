@@ -11,6 +11,9 @@ const mockAgyPath = path.join(tempDataDir, 'mock-agy.mjs');
 const mockRoadmapEndDatePath = path.join(tempDataDir, 'mock-roadmap-end.txt');
 const capturedRacesPath = path.join(tempDataDir, 'captured-races.json');
 const capturedRunsPath = path.join(tempDataDir, 'captured-runs.json');
+const capturedInvocationsPath = path.join(tempDataDir, 'captured-invocations.json');
+const slowPhaseDelayPath = path.join(tempDataDir, 'slow-phase-delay.flag');
+const failAssessmentFlagPath = path.join(tempDataDir, 'fail-assessment.flag');
 
 fs.writeFileSync(
   mockAgyPath,
@@ -27,11 +30,41 @@ const configuredEndDate = fs.existsSync(endDateFile)
   : '';
 
 const assessmentPath = path.join(outputDir, 'assessment.md');
-if (fs.existsSync(assessmentPath)) {
+const reviewPath = path.join(outputDir, 'review.md');
+const isAssessmentWorkspace = fs.existsSync(assessmentPath);
+const isWeeklyWorkspace = fs.existsSync(reviewPath);
+
+if (isAssessmentWorkspace && fs.existsSync(${JSON.stringify(failAssessmentFlagPath)})) {
+  process.stderr.write('Simulated end-of-cycle assessment CLI failure\\n');
+  process.exit(1);
+}
+
+const traceFile = ${JSON.stringify(capturedInvocationsPath)};
+if (fs.existsSync(traceFile)) {
+  const entries = JSON.parse(fs.readFileSync(traceFile, 'utf8'));
+  const roadmapInRoot = fs.existsSync('roadmap.json')
+    ? JSON.parse(fs.readFileSync('roadmap.json', 'utf8'))
+    : null;
+  const assessmentsInContext = fs.existsSync('context/assessments.json')
+    ? JSON.parse(fs.readFileSync('context/assessments.json', 'utf8'))
+    : [];
+  entries.push({
+    kind: isAssessmentWorkspace ? 'assessment' : isWeeklyWorkspace ? 'weekly_review' : 'amend_review',
+    roadmapId: roadmapInRoot?.id ?? null,
+    roadmapStartDate: roadmapInRoot?.startDate ?? null,
+    assessmentIds: assessmentsInContext.map((a) => a.id),
+  });
+  fs.writeFileSync(traceFile, JSON.stringify(entries), 'utf8');
+}
+
+if ((isAssessmentWorkspace || isWeeklyWorkspace) && fs.existsSync(${JSON.stringify(slowPhaseDelayPath)})) {
+  await new Promise((resolve) => setTimeout(resolve, 40));
+}
+
+if (isAssessmentWorkspace) {
   fs.writeFileSync(assessmentPath, '# Mock Assessment\\n\\nSolid base progression.', 'utf8');
 }
-const reviewPath = path.join(outputDir, 'review.md');
-if (fs.existsSync(reviewPath)) {
+if (isWeeklyWorkspace) {
   fs.writeFileSync(reviewPath, '## Weekly Review\\n\\nConsistent mileage.', 'utf8');
 }
 const roadmapPath = path.join(outputDir, 'roadmap.json');
@@ -98,6 +131,9 @@ process.env.AGY_CLI_PATH = mockAgyPath;
 
 const dbModule = await import('../server/db.js');
 const schedulerModule = await import('../server/services/scheduler.js');
+const { buildEndOfCycleTriggerReason } = await import('../server/services/reviewEngine.js');
+const { addDaysIso, buildTrainingWeeks } = await import('../shared/trainingWeeks.js');
+const { formatTimestampLocalDate } = await import('../shared/workoutUtils.js');
 const { applyCoachChatProposal } = await import('../server/services/coachChat.js');
 
 before(() => {
@@ -226,18 +262,38 @@ describe('scheduler active job status and end-of-macrocycle assessment lifecycle
     assert.equal(thirdResult.assessment, undefined);
     assert.equal(thirdResult.roadmap, undefined);
 
-    // 4. Weekly review on 2026-12-27 (end of macrocycle!) -> assessment runs automatically and creates next roadmap
+    // 4. Weekly review on 2026-12-27 (end of macrocycle!) -> assessment runs FIRST and creates next roadmap before Week 1 is planned
     fs.writeFileSync(mockRoadmapEndDatePath, '2027-03-21', 'utf8');
+    fs.writeFileSync(capturedInvocationsPath, '[]', 'utf8');
+    fs.writeFileSync(slowPhaseDelayPath, '1', 'utf8');
 
-    const fourthResult = await schedulerModule.runManualOrWebhookReview('manual', {
-      allowDemoFallback: true,
-      now: new Date('2026-12-27T12:00:00Z'),
-      fetchRunsOverride: async () => [
-        makeRun('before-cycle', '2026-12-06'),
-        makeRun('run-wk-4', '2026-12-25'),
-        makeRun('after-cycle', '2026-12-28'),
-      ],
-    });
+    const observedJobIds = new Set<string>();
+    const observedKinds: string[] = [];
+    const poll = setInterval(() => {
+      const current = schedulerModule.getSchedulerStatus().activeJob;
+      if (current) {
+        observedJobIds.add(current.id);
+        if (observedKinds[observedKinds.length - 1] !== current.kind) {
+          observedKinds.push(current.kind);
+        }
+      }
+    }, 5);
+
+    let fourthResult!: Awaited<ReturnType<typeof schedulerModule.runManualOrWebhookReview>>;
+    try {
+      fourthResult = await schedulerModule.runManualOrWebhookReview('manual', {
+        allowDemoFallback: true,
+        now: new Date('2026-12-27T12:00:00Z'),
+        fetchRunsOverride: async () => [
+          makeRun('before-cycle', '2026-12-06'),
+          makeRun('run-wk-4', '2026-12-25'),
+          makeRun('after-cycle', '2026-12-28'),
+        ],
+      });
+    } finally {
+      clearInterval(poll);
+      fs.rmSync(slowPhaseDelayPath, { force: true });
+    }
 
     assert.ok(fourthResult.assessment);
     assert.equal(fourthResult.assessment.triggerType, 'end_of_cycle');
@@ -254,6 +310,29 @@ describe('scheduler active job status and end-of-macrocycle assessment lifecycle
     assert.equal(fourthResult.roadmap.startDate, '2026-12-28');
     assert.equal(fourthResult.roadmap.endDate, '2027-03-21');
     assert.equal(dbModule.getActiveRoadmap('demo')?.id, fourthResult.roadmap.id);
+
+    // End-of-cycle assessment must complete BEFORE weekly review workspace is invoked,
+    // and activeJob must transition assessment -> weekly_review under the SAME job id.
+    const invocations = JSON.parse(fs.readFileSync(capturedInvocationsPath, 'utf8')) as Array<{
+      kind: string;
+      roadmapId: string | null;
+      roadmapStartDate: string | null;
+      assessmentIds: string[];
+    }>;
+    assert.equal(invocations.length, 2);
+    assert.equal(invocations[0].kind, 'assessment');
+    assert.equal(invocations[1].kind, 'weekly_review');
+    assert.equal(invocations[1].roadmapId, fourthResult.roadmap.id);
+    assert.equal(invocations[1].roadmapStartDate, '2026-12-28');
+    assert.ok(invocations[1].assessmentIds.includes(fourthResult.assessment.id));
+    fs.rmSync(capturedInvocationsPath, { force: true });
+
+    const afterFourth = schedulerModule.getSchedulerStatus();
+    assert.equal(observedJobIds.size, 1);
+    assert.equal(afterFourth.lastCompletedJob?.id, [...observedJobIds][0]);
+    assert.equal(afterFourth.lastCompletedJob?.kind, 'weekly_review');
+    assert.ok(observedKinds.includes('assessment'), `expected to observe assessment phase, got ${observedKinds.join(',')}`);
+    assert.equal(observedKinds[observedKinds.length - 1], 'weekly_review');
   });
 
   it('clears activeJob and records error details when a weekly review fails', async () => {
@@ -298,6 +377,7 @@ describe('scheduler active job status and end-of-macrocycle assessment lifecycle
     dbModule.updateWorkoutCompletion(report.id, workout.id, edits);
     const runs = [
       ...report.runsSnapshot,
+      makeRun('next-week-monday', '2026-12-28'),
       makeRun('after-amendment-window', '2026-12-29'),
     ];
     deferred.resolve(runs);
@@ -313,7 +393,7 @@ describe('scheduler active job status and end-of-macrocycle assessment lifecycle
     assert.equal(savedWorkout.completed, workout.completed);
     assert.equal(savedWorkout.scheduledTime, edits.scheduledTime);
     assert.equal(savedWorkout.athleteNotes, edits.athleteNotes);
-    assert.equal(retry.report.weekEndDate, '2026-12-28');
+    assert.equal(retry.report.weekEndDate, '2026-12-27');
     assert.deepEqual(retry.report.runsSnapshot.map((run) => run.id), ['run-wk-4']);
   });
 
@@ -416,5 +496,211 @@ describe('scheduler active job status and end-of-macrocycle assessment lifecycle
       dbModule.saveScheduleConfig(original);
       sqlite.close();
     }
+  });
+
+  it('keeps generating the weekly review when an end-of-cycle assessment fails', async () => {
+    fs.writeFileSync(failAssessmentFlagPath, '1', 'utf8');
+    try {
+      const result = await schedulerModule.runManualOrWebhookReview('manual', {
+        allowDemoFallback: true,
+        now: new Date('2027-03-21T12:00:00Z'),
+        fetchRunsOverride: async () => [makeRun('run-eoc-fail', '2027-03-19')],
+      });
+      assert.ok(result.report);
+      assert.equal(result.assessment, undefined);
+      assert.equal(result.roadmap, undefined);
+      const after = schedulerModule.getSchedulerStatus();
+      assert.equal(after.activeJob, null);
+      assert.equal(after.lastCompletedJob?.status, 'success');
+      assert.equal(after.lastCompletedJob?.kind, 'weekly_review');
+    } finally {
+      fs.rmSync(failAssessmentFlagPath, { force: true });
+    }
+  });
+
+  it('preserves weekEndDate and excludes next-week runs when follow-up answers amend a closed week', async () => {
+    const todayIso = formatTimestampLocalDate(new Date().toISOString(), 'America/Chicago');
+    const closedStart = addDaysIso(todayIso, -13);
+    const closedEnd = addDaysIso(todayIso, -7);
+    const planStart = addDaysIso(todayIso, -6);
+    const planEnd = todayIso;
+    const inWeekRunDate = addDaysIso(todayIso, -8);
+    const nextWeekRunDate = addDaysIso(todayIso, -3);
+
+    const closedRun = {
+      ...makeRun('followup-in-week', inWeekRunDate),
+      source: 'apple_health' as const,
+      distanceMeters: 8000,
+    };
+    const nextWeekRun = {
+      ...makeRun('followup-next-week', nextWeekRunDate),
+      source: 'apple_health' as const,
+      distanceMeters: 10000,
+    };
+
+    const closedReportId = 'rep-followup-closed-week';
+    dbModule.saveDataSource('apple_health');
+    try {
+      dbModule.upsertSyncedRuns([closedRun, nextWeekRun], 'apple_health');
+      dbModule.saveWeeklyReport({
+        id: closedReportId,
+        createdAt: `${closedEnd}T18:00:00Z`,
+        dataSource: 'apple_health',
+        generatorMode: 'antigravity_cli',
+        modelUsed: 'test',
+        triggerType: 'scheduled',
+        weekStartDate: closedStart,
+        weekEndDate: closedEnd,
+        planStartDate: planStart,
+        planEndDate: planEnd,
+        runsCount: 1,
+        totalDistanceKm: 8,
+        totalMovingSeconds: 2600,
+        totalElevationMeters: 45,
+        avgHeartrate: 142,
+        runsSnapshot: [closedRun],
+        analysis: {
+          summary: 'Solid closed week.',
+          reviewMarkdown: '## Closed Week Review\n\nGood effort.',
+          keyHighlights: [],
+          warnings: [],
+          nextWeekFocus: 'Stay steady.',
+          plan: [
+            {
+              id: 'w-next-day',
+              dayOfWeek: 'Thursday',
+              date: nextWeekRunDate,
+              title: 'Easy Aerobic Run',
+              workoutType: 'easy',
+              targetDistanceKm: 10,
+              targetDurationMinutes: 50,
+              targetPaceDescription: '9:00 /mi',
+              targetHrZone: 'Z2',
+              details: '50 min easy',
+              strengthAddon: '',
+              rationale: 'Base',
+              completed: false,
+            },
+          ],
+          followUpQuestions: [
+            { id: 'q1', question: 'How did your legs feel after Sunday?' },
+          ],
+        },
+        followUpAnswers: [
+          {
+            questionId: 'q1',
+            question: 'How did your legs feel after Sunday?',
+            answer: 'Fresh and ready to go.',
+            answeredAt: new Date().toISOString(),
+          },
+        ],
+      });
+
+      const started = schedulerModule.startFollowUpAnswersAmendment({
+        reportId: closedReportId,
+        allowDemoFallback: true,
+      });
+      assert.equal(started, true);
+
+      while (schedulerModule.getSchedulerStatus().isRunningNow) {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+
+      const afterStatus = schedulerModule.getSchedulerStatus();
+      assert.equal(afterStatus.lastCompletedJob?.status, 'success');
+      assert.equal(afterStatus.lastCompletedJob?.kind, 'amendment');
+
+      const amended = dbModule.getWeeklyReportById(closedReportId)!;
+      assert.equal(amended.weekStartDate, closedStart);
+      assert.equal(amended.weekEndDate, closedEnd);
+      assert.deepEqual(amended.runsSnapshot.map((r) => r.id), ['followup-in-week']);
+      assert.equal(amended.totalDistanceKm, 8);
+
+      const priorPlanReportId = 'rep-prior-planned-closed-week';
+      const priorEnd = addDaysIso(closedStart, -1);
+      const priorStart = addDaysIso(closedStart, -7);
+      const priorPlanReport: import('../shared/types.js').WeeklyReportRecord = {
+        id: priorPlanReportId,
+        createdAt: `${priorEnd}T18:00:00Z`,
+        dataSource: 'apple_health',
+        generatorMode: 'antigravity_cli',
+        modelUsed: 'test',
+        triggerType: 'scheduled',
+        weekStartDate: priorStart,
+        weekEndDate: priorEnd,
+        planStartDate: closedStart,
+        planEndDate: closedEnd,
+        runsCount: 0,
+        totalDistanceKm: 0,
+        totalMovingSeconds: 0,
+        totalElevationMeters: 0,
+        avgHeartrate: null,
+        runsSnapshot: [],
+        analysis: {
+          summary: 'Prior week.',
+          reviewMarkdown: '',
+          keyHighlights: [],
+          warnings: [],
+          nextWeekFocus: '',
+          plan: [
+            {
+              id: 'w-closed-day',
+              dayOfWeek: 'Saturday',
+              date: inWeekRunDate,
+              title: 'Easy Aerobic Run',
+              workoutType: 'easy',
+              targetDistanceKm: 8,
+              targetDurationMinutes: 43,
+              targetPaceDescription: '9:00 /mi',
+              targetHrZone: 'Z2',
+              details: '43 min easy',
+              strengthAddon: '',
+              rationale: 'Base',
+              completed: false,
+            },
+          ],
+        },
+      };
+
+      const reviewDayOfWeek = new Date(`${closedEnd}T12:00:00Z`).getUTCDay();
+      const weeks = buildTrainingWeeks({
+        reports: [amended, priorPlanReport],
+        runs: [closedRun, nextWeekRun],
+        todayIso,
+        reviewDayOfWeek,
+        timezone: 'America/Chicago',
+        dataSource: 'apple_health',
+        runsAreAuthoritative: true,
+      });
+      const closedWeek = weeks.find((w) => w.endDate === closedEnd);
+      const upcomingWeek = weeks.find((w) => w.startDate === planStart);
+      assert.ok(closedWeek);
+      assert.equal(closedWeek.reviewReport?.id, closedReportId);
+      assert.ok(upcomingWeek);
+      assert.equal(upcomingWeek.reviewReport, null);
+      assert.deepEqual(upcomingWeek.runs.map((r) => r.id), ['followup-next-week']);
+    } finally {
+      dbModule.deleteAllAppleHealthData();
+      dbModule.saveDataSource('demo');
+    }
+  });
+
+  it('deduplicates race names in end-of-cycle triggerReason', () => {
+    assert.equal(
+      buildEndOfCycleTriggerReason('Winter Frost 10K', 'Winter Frost 10K'),
+      'End of macrocycle (Winter Frost 10K)'
+    );
+    assert.equal(
+      buildEndOfCycleTriggerReason('Winter Frost 10K Build', 'winter frost 10k'),
+      'End of macrocycle (Winter Frost 10K Build)'
+    );
+    assert.equal(
+      buildEndOfCycleTriggerReason('Spring Base Block', 'Turkey Trot 5K'),
+      'End of macrocycle (Spring Base Block) after Turkey Trot 5K'
+    );
+    assert.equal(
+      buildEndOfCycleTriggerReason('Autumn Build', undefined),
+      'End of macrocycle (Autumn Build)'
+    );
   });
 });

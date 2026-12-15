@@ -93,7 +93,7 @@ const lastAutoAmendFingerprintByReportId = new Map<string, string>();
 
 async function runTrackedJob<T>(
   kind: ActiveGenerationJobKind,
-  run: () => Promise<T>,
+  run: (setKind: (nextKind: ActiveGenerationJobKind) => void) => Promise<T>,
   opts: {
     summarizeSuccess: (res: T, job: ActiveGenerationJob) => Omit<Parameters<typeof finishActiveJob>[1], 'status'>;
     onSuccess?: (res: T, job: ActiveGenerationJob) => void;
@@ -101,9 +101,15 @@ async function runTrackedJob<T>(
   }
 ): Promise<T> {
   const runningJob = beginActiveJob(kind);
+  const setKind = (nextKind: ActiveGenerationJobKind) => {
+    runningJob.kind = nextKind;
+    if (activeJob?.id === runningJob.id) {
+      activeJob = { ...runningJob };
+    }
+  };
   let outcome: Parameters<typeof finishActiveJob>[1] = { status: 'success' };
   try {
-    const res = await run();
+    const res = await run(setKind);
     outcome = { status: 'success', ...opts.summarizeSuccess(res, runningJob) };
     opts.onSuccess?.(res, runningJob);
     return res;
@@ -276,10 +282,11 @@ export function refreshWeeklyScheduler(): void {
       try {
         await runTrackedJob(
           inferWeeklyReviewJobKind(),
-          () =>
+          (setKind) =>
             runWeeklyReviewJob({
               triggerType: 'scheduled',
               allowDemoFallback: false,
+              onPhaseChange: setKind,
             }),
           {
             summarizeSuccess: (res) => ({
@@ -345,13 +352,14 @@ export async function runManualOrWebhookReview(
   }
   return runTrackedJob(
     inferWeeklyReviewJobKind(),
-    () =>
+    (setKind) =>
       runWeeklyReviewJob({
         triggerType,
         allowDemoFallback: opts?.allowDemoFallback ?? false,
         lookbackDaysOverride: opts?.lookbackDaysOverride,
         now: opts?.now,
         fetchRunsOverride: opts?.fetchRunsOverride,
+        onPhaseChange: setKind,
       }),
     {
       summarizeSuccess: (res) => ({
@@ -398,6 +406,7 @@ export function startFollowUpAnswersAmendment(opts: {
     reason: "The athlete answered the coach's follow-up questions (see context/follow_up.json).",
     requestSource: 'follow_up_answers',
     allowDemoFallback: opts.allowDemoFallback,
+    extendWindowToToday: false,
   }).catch((err) => {
     console.error('[scheduler] Follow-up answers amendment failed:', err);
   });

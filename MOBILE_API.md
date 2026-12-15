@@ -135,7 +135,7 @@ A phone can make Apple Health the server's data source. It then replaces Strava:
 
 ### `POST /api/apple-health/sync`
 
-Uploads workouts and daily metrics (`AppleHealthSyncRequest` in `shared/types.ts`). Send history in batches: at most 200 workouts and 800 days per request, and up to 25 MB. Mark the last request of a sync `"final": true` (the default); only then does the server match runs to plans and possibly amend last week's review. `"enable": true` switches the data source to Apple Health.
+Uploads workouts and daily metrics (`AppleHealthSyncRequest` in `shared/types.ts`). Send history in batches: at most 200 workouts and 800 days per request, and up to 25 MB. Mark the last request of a sync `"final": true` (the default); only then does the server match runs and eligible strength workouts to plans and possibly amend last week's review. `"enable": true` switches the data source to Apple Health.
 
 ```json
 {
@@ -164,7 +164,7 @@ Uploads workouts and daily metrics (`AppleHealthSyncRequest` in `shared/types.ts
 ```
 
 - Series are `[secondsSinceWorkoutStart, value]` pairs: `heartRate` (bpm), `distance` (cumulative m), `speed` (m/s), `power` (W), `cadence` (steps/min), `strideLength` (m), `verticalOscillation` (cm), `groundContactTime` (ms) and `altitude` (m). Route coordinates are never sent.
-- Workouts are keyed by `id` and replaced when sent again. Non-running workouts (cycling, strength, yoga, …) are kept for training load and the coach, but are not runs.
+- Workouts are keyed by `id` and replaced when sent again. Non-running workouts (cycling, strength, yoga, …) are kept for training load and the coach, and eligible strength workouts (`traditionalStrengthTraining`, `functionalStrengthTraining`, `coreTraining`, etc. with >= 180s duration) automatically mark matching-local-date planned `strengthAddon`s (`strengthCompleted: true`, `strengthCompletionSource: 'synced_health'`) and standalone `strength` workouts (`completed: true`, `completionSource: 'synced_health'`) without overriding manual check-offs.
 - A day's `sleep`, `respiratoryRate` and `wristTemperatureC` belong to the night ending that morning.
 - The response is `AppleHealthSyncResponse`: `{ ok, status, settings, upserted: { workouts, runs, days }, deleted, updatedReports?, autoAmendmentStarted? }`. `400` means the body was invalid.
 

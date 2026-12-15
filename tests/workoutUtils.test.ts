@@ -1,18 +1,22 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import type { PlannedWorkout, StravaRun } from '../shared/types.js';
+import type { HealthWorkoutUpload, PlannedWorkout, StravaRun } from '../shared/types.js';
 import {
   formatTimestampLocalDate,
   formatTimestampLocalDateTime,
+  getHealthWorkoutLocalDateIso,
   getRunLocalDateIso,
   getRunLocalTimestamp,
   hasSeparateStrengthAddon,
   isCompletableWorkout,
+  isEligibleHealthStrengthWorkout,
   isEligibleSyncedRun,
+  isHealthStrengthActivity,
   isStrengthTrainingCompleted,
   isWorkoutCompleted,
   isWorkoutFullyComplete,
   isWorkoutTitleCrossedOff,
+  matchHealthStrengthWorkoutsToPlan,
   withRestDayCompletion,
   matchSyncedRunsToPlan,
 } from '../shared/workoutUtils.js';
@@ -366,5 +370,194 @@ describe('matchSyncedRunsToPlan', () => {
     assert.equal(res.changed, true);
     assert.equal(res.plan[0].completed, false);
     assert.equal(res.plan[0].matchedRun, undefined);
+  });
+});
+
+function makeHealthWorkout(overrides: Partial<HealthWorkoutUpload> = {}): HealthWorkoutUpload {
+  return {
+    id: overrides.id ?? 'hw-strength-1',
+    activityType: overrides.activityType ?? 'traditionalStrengthTraining',
+    startDate: overrides.startDate ?? '2026-12-08T18:00:00Z',
+    endDate: overrides.endDate ?? '2026-12-08T18:45:00Z',
+    durationSeconds: overrides.durationSeconds ?? 2700,
+    timeZone: overrides.timeZone ?? 'America/Chicago',
+    ...overrides,
+  };
+}
+
+describe('matchHealthStrengthWorkoutsToPlan', () => {
+  it('recognizes eligible strength activities and filters out short or non-strength workouts', () => {
+    assert.equal(isHealthStrengthActivity('traditionalStrengthTraining'), true);
+    assert.equal(isHealthStrengthActivity('functionalStrengthTraining'), true);
+    assert.equal(isHealthStrengthActivity('coreTraining'), true);
+    assert.equal(isHealthStrengthActivity('strength_training'), true);
+    assert.equal(isHealthStrengthActivity('running'), false);
+    assert.equal(isHealthStrengthActivity('yoga'), false);
+
+    assert.equal(
+      isEligibleHealthStrengthWorkout(makeHealthWorkout({ durationSeconds: 180 })),
+      true
+    );
+    assert.equal(
+      isEligibleHealthStrengthWorkout(makeHealthWorkout({ durationSeconds: 179 })),
+      false
+    );
+    assert.equal(
+      isEligibleHealthStrengthWorkout(makeHealthWorkout({ activityType: 'cycling', durationSeconds: 1800 })),
+      false
+    );
+    assert.equal(
+      getHealthWorkoutLocalDateIso(
+        makeHealthWorkout({ startDate: '2026-12-09T02:30:00Z', timeZone: 'America/Chicago' }),
+        'UTC'
+      ),
+      '2026-12-08'
+    );
+  });
+
+  it('auto-completes planned strengthAddon and standalone strength workouts by local date without changing run completion', () => {
+    const plan: PlannedWorkout[] = [
+      makeWorkout({
+        id: 'tue-run',
+        date: '2026-12-08',
+        workoutType: 'easy',
+        strengthAddon: '25 min lower-body & core strength',
+        completed: false,
+      }),
+      makeWorkout({
+        id: 'wed-strength',
+        dayOfWeek: 'Wednesday',
+        date: '2026-12-09',
+        title: 'Full Body Strength',
+        workoutType: 'strength',
+        targetDistanceKm: 0,
+        targetDurationMinutes: 40,
+        strengthAddon: '',
+        completed: false,
+      }),
+      makeWorkout({
+        id: 'thu-rest',
+        dayOfWeek: 'Thursday',
+        date: '2026-12-10',
+        title: 'Rest + Core',
+        workoutType: 'rest',
+        targetDistanceKm: 0,
+        targetDurationMinutes: 0,
+        strengthAddon: '15 min core stability',
+        completed: false,
+      }),
+    ];
+
+    const workouts: HealthWorkoutUpload[] = [
+      // 2026-12-09T01:30Z is 2026-12-08 19:30 in America/Chicago
+      makeHealthWorkout({
+        id: 'hw-1',
+        activityType: 'traditionalStrengthTraining',
+        startDate: '2026-12-09T01:30:00Z',
+        endDate: '2026-12-09T02:05:00Z',
+        durationSeconds: 2100,
+        timeZone: 'America/Chicago',
+      }),
+      makeHealthWorkout({
+        id: 'hw-2',
+        activityType: 'functionalStrengthTraining',
+        startDate: '2026-12-09T17:00:00Z',
+        endDate: '2026-12-09T17:40:00Z',
+        durationSeconds: 2400,
+        timeZone: 'America/Chicago',
+      }),
+      makeHealthWorkout({
+        id: 'hw-3',
+        activityType: 'coreTraining',
+        startDate: '2026-12-10T18:00:00Z',
+        endDate: '2026-12-10T18:20:00Z',
+        durationSeconds: 1200,
+        timeZone: 'America/Chicago',
+      }),
+    ];
+
+    const res = matchHealthStrengthWorkoutsToPlan(plan, workouts, { timezone: 'UTC' });
+    assert.equal(res.changed, true);
+    assert.equal(res.newlyCompletedCount, 3);
+
+    assert.equal(res.plan[0].completed, false);
+    assert.equal(res.plan[0].strengthCompleted, true);
+    assert.equal(res.plan[0].strengthCompletionSource, 'synced_health');
+
+    assert.equal(res.plan[1].completed, true);
+    assert.equal(res.plan[1].completionSource, 'synced_health');
+
+    assert.equal(res.plan[2].completed, false);
+    assert.equal(res.plan[2].strengthCompleted, true);
+    assert.equal(res.plan[2].strengthCompletionSource, 'synced_health');
+    assert.equal(isStrengthTrainingCompleted(res.plan[2]), true);
+    assert.equal(isWorkoutFullyComplete(res.plan[1]), true);
+    assert.equal(isWorkoutFullyComplete(res.plan[0]), false);
+  });
+
+  it('preserves manual check-offs and only reconciles synced_health completions on missing/reconciled dates', () => {
+    const plan: PlannedWorkout[] = [
+      makeWorkout({
+        id: 'mon-manual-addon',
+        date: '2026-12-07',
+        workoutType: 'easy',
+        strengthAddon: 'Core circuit',
+        strengthCompleted: true,
+        strengthCompletionSource: 'manual',
+      }),
+      makeWorkout({
+        id: 'tue-legacy-manual-strength',
+        date: '2026-12-08',
+        workoutType: 'strength',
+        targetDistanceKm: 0,
+        completed: true,
+      }),
+      makeWorkout({
+        id: 'wed-synced-strength',
+        date: '2026-12-09',
+        workoutType: 'strength',
+        targetDistanceKm: 0,
+        completed: true,
+        completionSource: 'synced_health',
+      }),
+      makeWorkout({
+        id: 'thu-synced-addon',
+        date: '2026-12-10',
+        workoutType: 'easy',
+        strengthAddon: 'Single-leg strength',
+        strengthCompleted: true,
+        strengthCompletionSource: 'synced_health',
+      }),
+    ];
+
+    // Without reconcileMissing, missing workouts leave synced_health intact
+    const noReconcile = matchHealthStrengthWorkoutsToPlan(plan, [], { timezone: 'America/Chicago' });
+    assert.equal(noReconcile.changed, false);
+
+    // Reconcile only Wednesday -> clears wed-synced-strength, keeps thu-synced-addon & manual rows
+    const partial = matchHealthStrengthWorkoutsToPlan(plan, [], {
+      timezone: 'America/Chicago',
+      reconcileDates: new Set(['2026-12-09', '2026-12-07', '2026-12-08']),
+    });
+    assert.equal(partial.changed, true);
+    assert.equal(partial.plan[0].strengthCompleted, true);
+    assert.equal(partial.plan[0].strengthCompletionSource, 'manual');
+    assert.equal(partial.plan[1].completed, true);
+    assert.equal(partial.plan[2].completed, false);
+    assert.equal(partial.plan[2].completionSource, undefined);
+    assert.equal(partial.plan[3].strengthCompleted, true);
+    assert.equal(partial.plan[3].strengthCompletionSource, 'synced_health');
+
+    // Full reconcileMissing clears remaining synced_health while preserving manual & legacy manual
+    const full = matchHealthStrengthWorkoutsToPlan(plan, [], {
+      timezone: 'America/Chicago',
+      reconcileMissing: true,
+    });
+    assert.equal(full.changed, true);
+    assert.equal(full.plan[0].strengthCompleted, true);
+    assert.equal(full.plan[1].completed, true);
+    assert.equal(full.plan[2].completed, false);
+    assert.equal(full.plan[3].strengthCompleted, false);
+    assert.equal(full.plan[3].strengthCompletionSource, undefined);
   });
 });

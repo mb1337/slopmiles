@@ -2598,9 +2598,12 @@ ${planGuidance}
 
       const normalizedStrengthAddon = normalizeStrengthAddon(mdSections.strengthAddon) ?? '';
       const preserveRunMatch = isRunWorkoutType(workoutType);
+      const preserveHealthStrength = workoutType === 'strength';
       const isCompletable = isCompletableWorkout({ workoutType });
       const resetCompletion =
-        !isCompletable || (!preserveRunMatch && existingWorkout?.completionSource === 'synced_run');
+        !isCompletable ||
+        (!preserveRunMatch && existingWorkout?.completionSource === 'synced_run') ||
+        (!preserveHealthStrength && existingWorkout?.completionSource === 'synced_health');
 
       return {
         id: existingWorkout?.id ?? crypto.randomUUID(),
@@ -2618,7 +2621,9 @@ ${planGuidance}
         completed: resetCompletion ? false : (existingWorkout?.completed ?? false),
         ...(!resetCompletion &&
         existingWorkout?.completionSource &&
-        (preserveRunMatch || existingWorkout.completionSource === 'manual')
+        (preserveRunMatch ||
+          existingWorkout.completionSource === 'manual' ||
+          (preserveHealthStrength && existingWorkout.completionSource === 'synced_health'))
           ? { completionSource: existingWorkout.completionSource }
           : {}),
         ...(preserveRunMatch && existingWorkout?.matchedRun
@@ -2628,6 +2633,11 @@ ${planGuidance}
         normalizedStrengthAddon &&
         existingWorkout?.strengthCompleted !== undefined
           ? { strengthCompleted: existingWorkout.strengthCompleted }
+          : {}),
+        ...(workoutType !== 'strength' &&
+        normalizedStrengthAddon &&
+        existingWorkout?.strengthCompletionSource !== undefined
+          ? { strengthCompletionSource: existingWorkout.strengthCompletionSource }
           : {}),
         ...(existingWorkout?.athleteNotes !== undefined
           ? { athleteNotes: existingWorkout.athleteNotes }

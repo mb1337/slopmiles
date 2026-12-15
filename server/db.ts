@@ -57,7 +57,7 @@ import {
   sortShoesForDisplay,
   stripRunShoe,
 } from '../shared/runShoes.js';
-import { mergeRunsById } from '../shared/trainingWeeks.js';
+import { addDaysIso, mergeRunsById } from '../shared/trainingWeeks.js';
 import { applyFollowUpAnswers } from '../shared/followUpQuestions.js';
 import { historySourcesFor, isDataSourceMode } from '../shared/dataSources.js';
 import {
@@ -65,6 +65,8 @@ import {
   getRunLocalDateIso,
   getWeekdayKeyFromDateIso,
   hasScheduledWorkoutActivity,
+  isHealthStrengthActivity,
+  matchHealthStrengthWorkoutsToPlan,
   matchSyncedRunsToPlan,
   canManuallyCompleteWorkout,
   withRestDayCompletion,
@@ -1139,15 +1141,34 @@ export function upsertHealthWorkouts(
   });
 }
 
-/** A workout can be deleted or replaced with a non-running activity under the same ID. */
-export function deleteHealthWorkouts(ids: string[], nonRunIds: string[] = []) {
+/** A workout can be deleted or replaced with another activity under the same ID. */
+export function deleteHealthWorkouts(
+  ids: string[],
+  nonRunIds: string[] = [],
+  replacedIds: string[] = []
+) {
   const removedRunIds = new Set<string>();
-  if (!ids.length && !nonRunIds.length) return { deleted: 0, removedRunIds };
+  const affectedStrengthDates = new Set<string>();
+  if (!ids.length && !nonRunIds.length && !replacedIds.length) {
+    return { deleted: 0, removedRunIds, affectedStrengthDates };
+  }
   return withTransaction(() => {
     let deleted = 0;
+    const selectWorkoutMeta = db.prepare(
+      'SELECT activity_type, local_date FROM health_workouts WHERE id = ?'
+    );
     const delWorkout = db.prepare('DELETE FROM health_workouts WHERE id = ?');
     const delRun = db.prepare("DELETE FROM synced_runs WHERE id = ? AND source = 'apple_health'");
+    const recordStrengthDate = (id: string) => {
+      const existing = selectWorkoutMeta.get(id) as
+        | { activity_type: string; local_date: string }
+        | undefined;
+      if (existing && isHealthStrengthActivity(existing.activity_type) && existing.local_date) {
+        affectedStrengthDates.add(existing.local_date);
+      }
+    };
     for (const id of ids) {
+      recordStrengthDate(id);
       const a = Number(delWorkout.run(id).changes) || 0;
       const b = Number(delRun.run(id).changes) || 0;
       if (a || b) deleted++;
@@ -1156,31 +1177,67 @@ export function deleteHealthWorkouts(ids: string[], nonRunIds: string[] = []) {
     for (const id of nonRunIds) {
       if (delRun.run(id).changes) removedRunIds.add(id);
     }
-    return { deleted, removedRunIds };
+    for (const id of replacedIds) {
+      recordStrengthDate(id);
+    }
+    return { deleted, removedRunIds, affectedStrengthDates };
   });
 }
 
-/** Remove copies of deleted runs without discarding the athlete's plans or written reviews. */
-export function removeHealthRunReferences(ids: ReadonlySet<string> | 'all'): WeeklyReportRecord[] {
-  if (ids !== 'all' && !ids.size) return [];
+/** Remove copies of deleted runs and orphaned Health strength completions without discarding plans or reviews. */
+export function removeHealthRunReferences(
+  ids: ReadonlySet<string> | 'all',
+  affectedStrengthDates?: ReadonlySet<string>
+): WeeklyReportRecord[] {
+  const isClearAll = ids === 'all';
+  const hasStrengthDates = Boolean(affectedStrengthDates?.size);
+  if (!isClearAll && !ids.size && !hasStrengthDates) return [];
   if (getLiveRunsCache()?.source === 'apple_health') saveLiveRunsCache(null);
   const reports = listWeeklyReports(-1, 'apple_health');
-  if (ids === 'all') {
+  let deletedRunIds: ReadonlySet<string>;
+  if (isClearAll) {
     // Include snapshots left by older versions even if the projection was already removed.
     const rows = db.prepare("SELECT id FROM synced_runs WHERE source = 'apple_health'").all();
     const all = new Set(rows.map((row) => String(row.id)));
     for (const report of reports) {
       for (const run of report.runsSnapshot) if (run.source === 'apple_health') all.add(run.id);
     }
-    ids = all;
+    deletedRunIds = all;
+  } else {
+    deletedRunIds = ids;
   }
+
+  const timezone = getScheduleConfig().timezone;
+  let remainingStrengthWorkouts: HealthWorkoutUpload[] = [];
+  if (!isClearAll && affectedStrengthDates && affectedStrengthDates.size > 0) {
+    const sortedDates = Array.from(affectedStrengthDates).sort();
+    remainingStrengthWorkouts = listHealthWorkouts({
+      nonRunsOnly: true,
+      startDate: addDaysIso(sortedDates[0], -2),
+      endDate: addDaysIso(sortedDates[sortedDates.length - 1], 2),
+    });
+  }
+
   const updated: WeeklyReportRecord[] = [];
   for (const report of reports) {
-    const runs = report.runsSnapshot.filter((run) => run.source !== 'apple_health' || !ids.has(run.id));
-    const { plan, changed } = matchSyncedRunsToPlan(report.analysis.plan, [], { deletedRunIds: ids });
-    if (!changed && runs.length === report.runsSnapshot.length) continue;
+    const runs = deletedRunIds.size
+      ? report.runsSnapshot.filter((run) => run.source !== 'apple_health' || !deletedRunIds.has(run.id))
+      : report.runsSnapshot;
+    const runMatch = deletedRunIds.size
+      ? matchSyncedRunsToPlan(report.analysis.plan, [], { deletedRunIds })
+      : { plan: report.analysis.plan, changed: false, newlyCompletedCount: 0 };
+    const strengthMatch =
+      isClearAll || hasStrengthDates
+        ? matchHealthStrengthWorkoutsToPlan(runMatch.plan, remainingStrengthWorkouts, {
+            timezone,
+            ...(isClearAll ? { reconcileMissing: true } : { reconcileDates: affectedStrengthDates }),
+          })
+        : { plan: runMatch.plan, changed: false, newlyCompletedCount: 0 };
+    if (!runMatch.changed && !strengthMatch.changed && runs.length === report.runsSnapshot.length) {
+      continue;
+    }
     report.runsSnapshot = runs;
-    report.analysis.plan = plan;
+    report.analysis.plan = strengthMatch.plan;
     saveWeeklyReport(report);
     updated.push(report);
   }
@@ -1191,6 +1248,7 @@ export function listHealthWorkouts(options?: {
   startDate?: string; // local YYYY-MM-DD
   endDate?: string;
   runsOnly?: boolean;
+  nonRunsOnly?: boolean;
   ids?: string[];
   limit?: number;
 }): HealthWorkoutUpload[] {
@@ -1205,6 +1263,7 @@ export function listHealthWorkouts(options?: {
     params.push(options.endDate);
   }
   if (options?.runsOnly) clauses.push('is_run = 1');
+  if (options?.nonRunsOnly) clauses.push('is_run = 0');
   if (options?.ids) {
     if (options.ids.length === 0) return [];
     clauses.push(`id IN (${options.ids.map(() => '?').join(', ')})`);
@@ -1864,6 +1923,7 @@ export function updateWorkoutCompletion(
       if (next.workoutType === 'strength') {
         // Dedicated strength days use `completed` as the single source of truth.
         delete next.strengthCompleted;
+        delete next.strengthCompletionSource;
         if (patch.completed === undefined) {
           next.completed = patch.strengthCompleted;
           if (patch.strengthCompleted) {
@@ -1874,9 +1934,15 @@ export function updateWorkoutCompletion(
         }
       } else {
         next.strengthCompleted = patch.strengthCompleted;
+        if (patch.strengthCompleted) {
+          next.strengthCompletionSource = 'manual';
+        } else {
+          delete next.strengthCompletionSource;
+        }
       }
     } else if (next.workoutType === 'strength') {
       delete next.strengthCompleted;
+      delete next.strengthCompletionSource;
     }
 
     if (patch.athleteNotes !== undefined) {

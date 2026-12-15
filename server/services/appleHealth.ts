@@ -3,7 +3,8 @@
  *
  * Every workout is kept with its full series in `health_workouts`. Running workouts are also
  * projected into `synced_runs` (source `apple_health`) so plans, reviews and the run list work
- * the same as with Strava. Daily metrics (sleep, HRV, resting HR, VO2max, …) live in
+ * the same as with Strava, and strength workouts auto-complete matching-date planned strength
+ * workouts and add-ons. Daily metrics (sleep, HRV, resting HR, VO2max, …) live in
  * `health_daily_metrics`. `buildHealthCoachContext` turns all of it into the coach workspace's
  * `context/health/` files.
  */
@@ -390,9 +391,15 @@ function ingestBatch(parsed: ParsedAppleHealthSync): AppleHealthIngestResult {
     isRun: isHealthRunActivity(workout.activityType),
     localDate: healthWorkoutLocalTimestamp(workout, timezone).date,
   }));
-  // Replacing a run with another activity also invalidates its old run projection.
+  // Replacing a run with another activity also invalidates its old run projection,
+  // and replacing/deleting a strength workout may clear auto-completed strength slots.
   const nonRunIds = workoutRows.filter((row) => !row.isRun).map((row) => row.workout.id);
-  const { deleted, removedRunIds } = deleteHealthWorkouts(parsed.deletedWorkoutIds, nonRunIds);
+  const replacedIds = workoutRows.map((row) => row.workout.id);
+  const { deleted, removedRunIds, affectedStrengthDates } = deleteHealthWorkouts(
+    parsed.deletedWorkoutIds,
+    nonRunIds,
+    replacedIds
+  );
   for (const row of workoutRows) if (row.isRun) removedRunIds.delete(row.workout.id);
   const workoutsUpserted = upsertHealthWorkouts(workoutRows);
   const days = upsertHealthDailyMetrics(parsed.dailyMetrics);
@@ -417,7 +424,7 @@ function ingestBatch(parsed: ParsedAppleHealthSync): AppleHealthIngestResult {
     upserted: { workouts: workoutsUpserted, runs, days },
     deleted,
     rejectedWorkouts: parsed.rejectedWorkouts,
-    updatedReports: removeHealthRunReferences(removedRunIds),
+    updatedReports: removeHealthRunReferences(removedRunIds, affectedStrengthDates),
   };
 }
 

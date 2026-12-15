@@ -602,3 +602,224 @@ describe('coach health tools', () => {
     }
   });
 });
+
+describe('Apple Health strength workout auto-completion', () => {
+  it('auto-completes strengthAddon and standalone strength workouts with zero runs, preserves manual check-offs, and reconciles deletions/replacements/wipes', async () => {
+    db.saveDataSource('apple_health');
+    db.saveScheduleConfig({ timezone: 'America/Chicago' });
+    db.deleteAllAppleHealthData();
+
+    const makePlanReport = (): WeeklyReportRecord => ({
+      id: 'rep-health-strength-1',
+      createdAt: '2026-12-06T20:00:00Z',
+      dataSource: 'apple_health',
+      generatorMode: 'demo',
+      modelUsed: 'test',
+      triggerType: 'manual',
+      weekStartDate: '2026-11-30',
+      weekEndDate: '2026-12-06',
+      planStartDate: '2026-12-07',
+      planEndDate: '2026-12-13',
+      runsCount: 0,
+      totalDistanceKm: 0,
+      totalMovingSeconds: 0,
+      totalElevationMeters: 0,
+      avgHeartrate: null,
+      runsSnapshot: [],
+      analysis: {
+        summary: 'Test week',
+        reviewMarkdown: '## Review',
+        keyHighlights: [],
+        warnings: [],
+        nextWeekFocus: '',
+        plan: [
+          {
+            id: 'mon-easy-addon',
+            dayOfWeek: 'Monday',
+            date: '2026-12-07',
+            title: 'Easy Run',
+            workoutType: 'easy',
+            targetDistanceKm: 8,
+            targetDurationMinutes: 45,
+            targetPaceDescription: '9:00 /mi',
+            targetHrZone: 'Z2',
+            details: '45m easy',
+            strengthAddon: '20 min lower body strength',
+            rationale: 'Durability',
+            completed: false,
+          },
+          {
+            id: 'tue-standalone-strength',
+            dayOfWeek: 'Tuesday',
+            date: '2026-12-08',
+            title: 'Full Body Strength',
+            workoutType: 'strength',
+            targetDistanceKm: 0,
+            targetDurationMinutes: 40,
+            targetPaceDescription: '',
+            targetHrZone: '',
+            details: '40m strength',
+            strengthAddon: '',
+            rationale: 'Power',
+            completed: false,
+          },
+          {
+            id: 'wed-manual-addon',
+            dayOfWeek: 'Wednesday',
+            date: '2026-12-09',
+            title: 'Easy + Core',
+            workoutType: 'easy',
+            targetDistanceKm: 6,
+            targetDurationMinutes: 35,
+            targetPaceDescription: '9:00 /mi',
+            targetHrZone: 'Z2',
+            details: '35m easy',
+            strengthAddon: '15 min core',
+            rationale: 'Core stability',
+            completed: false,
+            strengthCompleted: true,
+            strengthCompletionSource: 'manual',
+          },
+          {
+            id: 'thu-legacy-manual-strength',
+            dayOfWeek: 'Thursday',
+            date: '2026-12-10',
+            title: 'Mobility & Strength',
+            workoutType: 'strength',
+            targetDistanceKm: 0,
+            targetDurationMinutes: 30,
+            targetPaceDescription: '',
+            targetHrZone: '',
+            details: '30m mobility/strength',
+            strengthAddon: '',
+            rationale: 'Recovery',
+            completed: true,
+          },
+        ],
+      },
+    });
+
+    db.saveWeeklyReport(makePlanReport());
+
+    const strengthMon: HealthWorkoutUpload = {
+      id: 'HK-STR-MON',
+      activityType: 'traditionalStrengthTraining',
+      startDate: '2026-12-07T18:00:00Z',
+      endDate: '2026-12-07T18:30:00Z',
+      timeZone: 'America/Chicago',
+      durationSeconds: 1800,
+    };
+    const strengthTue: HealthWorkoutUpload = {
+      id: 'HK-STR-TUE',
+      activityType: 'functionalStrengthTraining',
+      startDate: '2026-12-09T01:00:00Z', // 2026-12-08 19:00 America/Chicago
+      endDate: '2026-12-09T01:40:00Z',
+      timeZone: 'America/Chicago',
+      durationSeconds: 2400,
+    };
+    const shortStrengthFri: HealthWorkoutUpload = {
+      id: 'HK-STR-SHORT',
+      activityType: 'coreTraining',
+      startDate: '2026-12-11T18:00:00Z',
+      endDate: '2026-12-11T18:02:00Z',
+      timeZone: 'America/Chicago',
+      durationSeconds: 120,
+    };
+
+    // Sync ONLY strength workouts (0 running workouts in DB!)
+    const ingest1 = health.ingestAppleHealthSync(
+      health.parseAppleHealthSyncRequest({
+        workouts: [strengthMon, strengthTue, shortStrengthFri],
+      })
+    );
+    assert.equal(ingest1.upserted.runs, 0);
+    const updated1 = syncMatchedRunsToReports({ dataSource: 'apple_health' });
+    assert.equal(updated1.length, 1);
+    const plan1 = updated1[0].analysis.plan;
+    assert.equal(plan1[0].completed, false);
+    assert.equal(plan1[0].strengthCompleted, true);
+    assert.equal(plan1[0].strengthCompletionSource, 'synced_health');
+    assert.equal(plan1[1].completed, true);
+    assert.equal(plan1[1].completionSource, 'synced_health');
+    // Manual check-offs remain untouched
+    assert.equal(plan1[2].strengthCompleted, true);
+    assert.equal(plan1[2].strengthCompletionSource, 'manual');
+    assert.equal(plan1[3].completed, true);
+    assert.equal(plan1[3].completionSource, undefined);
+
+    // Deleting HK-STR-MON reconciles Monday's synced_health strengthAddon back to false
+    health.ingestAppleHealthSync(
+      health.parseAppleHealthSyncRequest({
+        deletedWorkoutIds: ['HK-STR-MON'],
+      })
+    );
+    const afterDelete = db.getWeeklyReportById('rep-health-strength-1')!;
+    assert.equal(afterDelete.analysis.plan[0].strengthCompleted, false);
+    assert.equal(afterDelete.analysis.plan[0].strengthCompletionSource, undefined);
+    assert.equal(afterDelete.analysis.plan[1].completed, true);
+
+    // Replacing HK-STR-TUE with yoga clears Tuesday's synced_health standalone strength completion
+    health.ingestAppleHealthSync(
+      health.parseAppleHealthSyncRequest({
+        workouts: [
+          strengthMon,
+          {
+            ...strengthTue,
+            activityType: 'yoga',
+          },
+        ],
+      })
+    );
+    const afterReplace = db.getWeeklyReportById('rep-health-strength-1')!;
+    assert.equal(afterReplace.analysis.plan[1].completed, false);
+    assert.equal(afterReplace.analysis.plan[1].completionSource, undefined);
+
+    // Re-add HK-STR-TUE then wipe all Apple Health data -> clears synced_health but preserves manual check-offs
+    health.ingestAppleHealthSync(
+      health.parseAppleHealthSyncRequest({ workouts: [strengthTue] })
+    );
+    syncMatchedRunsToReports({ dataSource: 'apple_health' });
+    assert.equal(db.getWeeklyReportById('rep-health-strength-1')!.analysis.plan[1].completed, true);
+
+    db.deleteAllAppleHealthData();
+    const afterWipe = db.getWeeklyReportById('rep-health-strength-1')!;
+    assert.equal(afterWipe.analysis.plan[0].strengthCompleted, false);
+    assert.equal(afterWipe.analysis.plan[1].completed, false);
+    assert.equal(afterWipe.analysis.plan[2].strengthCompleted, true);
+    assert.equal(afterWipe.analysis.plan[2].strengthCompletionSource, 'manual');
+    assert.equal(afterWipe.analysis.plan[3].completed, true);
+
+    // Re-sync strength workouts and amend report -> strength auto-completion is preserved/re-matched on amended plan
+    health.ingestAppleHealthSync(
+      health.parseAppleHealthSyncRequest({ workouts: [strengthMon, strengthTue] })
+    );
+    const prevCliPath = db.getAgyCliPath();
+    const mockCliPath = path.join(tmpDir, 'mock-agy-preserve.mjs');
+    fs.writeFileSync(
+      mockCliPath,
+      `#!${process.execPath}\nconsole.log(JSON.stringify({ status: 'SUCCESS', response: 'Done', duration_seconds: 0.1 }));\n`,
+      { mode: 0o755 }
+    );
+    db.saveAiProvider('antigravity_cli');
+    db.saveAgyCliPath(mockCliPath);
+    try {
+      const amended = await amendWeeklyReviewReport({
+        reportId: 'rep-health-strength-1',
+        triggerType: 'manual',
+        force: true,
+        allowDemoFallback: false,
+        now: new Date('2026-12-09T15:00:00Z'),
+        fetchRunsOverride: async () => [],
+      });
+      assert.equal(amended.report.analysis.plan[0].strengthCompleted, true);
+      assert.equal(amended.report.analysis.plan[0].strengthCompletionSource, 'synced_health');
+      assert.equal(amended.report.analysis.plan[1].completed, true);
+      assert.equal(amended.report.analysis.plan[1].completionSource, 'synced_health');
+      assert.equal(amended.report.analysis.plan[2].strengthCompleted, true);
+      assert.equal(amended.report.analysis.plan[2].strengthCompletionSource, 'manual');
+      assert.equal(amended.report.analysis.plan[3].completed, true);
+    } finally {
+      db.saveAgyCliPath(prevCliPath);
+    }
+  });
+});

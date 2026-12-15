@@ -1,12 +1,14 @@
 import crypto from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import type {
+  ActiveGenerationJobKind,
   AssessmentRecord,
   AssessmentTriggerType,
   AthleteProfile,
   CoachMemory,
   DataSourceMode,
   GeneratorMode,
+  HealthWorkoutUpload,
   LiveRunsSyncState,
   MacrocycleRoadmap,
   PlannedWorkout,
@@ -37,6 +39,7 @@ import {
   getRunLocalDateIso,
   getWeekdayKeyFromDateIso,
   hasScheduledWorkoutActivity,
+  matchHealthStrengthWorkoutsToPlan,
   matchSyncedRunsToPlan,
   normalizeScheduledTime,
 } from '../../shared/workoutUtils.js';
@@ -52,6 +55,7 @@ import {
   getWeeklyReportById,
   listAssessments,
   listCoachMemories,
+  listHealthWorkouts,
   listRaces,
   listRoadmaps,
   listRunCorrections,
@@ -166,9 +170,63 @@ export interface LiveRunsSyncResult extends LiveRunsSyncState {
   deletedRunIds?: string[];
 }
 
+function listHealthWorkoutsForPlans(plans: ReadonlyArray<PlannedWorkout[]>): HealthWorkoutUpload[] {
+  let minDate: string | undefined;
+  let maxDate: string | undefined;
+  for (const plan of plans) {
+    for (const workout of plan) {
+      if (!workout.date) continue;
+      if (!minDate || workout.date < minDate) minDate = workout.date;
+      if (!maxDate || workout.date > maxDate) maxDate = workout.date;
+    }
+  }
+  if (!minDate || !maxDate) return [];
+  return listHealthWorkouts({
+    nonRunsOnly: true,
+    startDate: addDaysIso(minDate, -2),
+    endDate: addDaysIso(maxDate, 2),
+  });
+}
+
+function matchPlanWorkouts(
+  plan: PlannedWorkout[],
+  runs: StravaRun[],
+  options: {
+    timezone?: string;
+    dataSource: DataSourceMode;
+    deletedRunIds?: ReadonlySet<string>;
+    healthWorkouts?: HealthWorkoutUpload[];
+    reconcileHealthStrength?: boolean;
+  }
+): {
+  plan: PlannedWorkout[];
+  changed: boolean;
+  newlyCompletedCount: number;
+} {
+  const runMatch = matchSyncedRunsToPlan(plan, runs, {
+    timezone: options.timezone,
+    dataSource: options.dataSource,
+    deletedRunIds: options.deletedRunIds,
+  });
+  if (options.dataSource !== 'apple_health') {
+    return runMatch;
+  }
+  const healthWorkouts = options.healthWorkouts ?? listHealthWorkoutsForPlans([runMatch.plan]);
+  const strengthMatch = matchHealthStrengthWorkoutsToPlan(runMatch.plan, healthWorkouts, {
+    timezone: options.timezone,
+    reconcileMissing: options.reconcileHealthStrength ?? true,
+  });
+  return {
+    plan: strengthMatch.plan,
+    changed: runMatch.changed || strengthMatch.changed,
+    newlyCompletedCount: runMatch.newlyCompletedCount + strengthMatch.newlyCompletedCount,
+  };
+}
+
 export function syncMatchedRunsToReports(options?: {
   dataSource?: DataSourceMode;
   runs?: StravaRun[];
+  healthWorkouts?: HealthWorkoutUpload[];
   timezone?: string;
   reportLimit?: number;
   deletedRunIds?: ReadonlySet<string>;
@@ -181,25 +239,47 @@ export function syncMatchedRunsToReports(options?: {
       runs = persisted;
     } else {
       const live = getLiveRunsWithCorrections();
-      if (!live || live.source !== dataSource) return [];
-      runs = live.runs;
+      if (live && live.source === dataSource) {
+        runs = live.runs;
+      } else if (dataSource === 'apple_health' || options?.healthWorkouts !== undefined) {
+        runs = [];
+      } else {
+        return [];
+      }
     }
   }
   const deletedRunIds = options?.deletedRunIds;
   // Intentional: when no runs are in the sync window (and none were explicitly deleted),
   // skip matching so older matched runs outside the lookback window are preserved.
-  if (runs.length === 0 && !deletedRunIds?.size) return [];
+  // For Apple Health we still match/reconcile persisted Health strength workouts.
+  if (
+    runs.length === 0 &&
+    !deletedRunIds?.size &&
+    dataSource !== 'apple_health' &&
+    options?.healthWorkouts === undefined
+  ) {
+    return [];
+  }
 
   const timezone = options?.timezone ?? getScheduleConfig().timezone;
   const reports = listWeeklyReports(options?.reportLimit ?? 20, dataSource);
+  if (reports.length === 0) return [];
+
+  const healthWorkouts =
+    dataSource === 'apple_health' || options?.healthWorkouts !== undefined
+      ? (options?.healthWorkouts ?? listHealthWorkoutsForPlans(reports.map((r) => r.analysis.plan)))
+      : undefined;
+
   const updatedReports: WeeklyReportRecord[] = [];
 
   for (const report of reports) {
-    const { plan, changed } = matchSyncedRunsToPlan(report.analysis.plan, runs, {
+    const effectiveSource = runSourceForRecord(report.dataSource, dataSource);
+    const { plan, changed } = matchPlanWorkouts(report.analysis.plan, runs, {
       timezone,
       // Strava-era plans match Apple Health runs (and vice versa): they share one history.
-      dataSource: runSourceForRecord(report.dataSource, dataSource),
+      dataSource: effectiveSource,
       deletedRunIds,
+      ...(effectiveSource === 'apple_health' ? { healthWorkouts } : {}),
     });
     if (!changed) continue;
     const updated: WeeklyReportRecord = {
@@ -711,9 +791,15 @@ export async function amendWeeklyReviewReport(options: {
     const sourceChanged =
       amendTarget.dataSource !== dataSource ||
       amendTarget.runsSnapshot.some((run) => run.source !== dataSource);
+    const hasClosedWeekWindow =
+      !isInitialReview ||
+      Boolean(amendTarget.analysis.reviewMarkdown?.trim()) ||
+      (Boolean(amendTarget.planStartDate) && todayIso >= amendTarget.planStartDate);
+    const shouldExtendWindowToToday =
+      extendWindowToToday && !hasClosedWeekWindow && todayIso > amendTarget.weekEndDate;
     const fetchLookbackDays = sourceChanged
       ? Math.max(standardLookbackDays, daysSinceWeekStart + 2)
-      : extendWindowToToday
+      : shouldExtendWindowToToday
         ? Math.max(standardLookbackDays, daysSinceInitialEnd + 2)
         : Math.min(35, Math.max(standardLookbackDays, daysSinceWeekStart + 1));
     const rawRecentRuns = (await fetchRuns(dataSource, fetchLookbackDays)).map((r) =>
@@ -724,10 +810,7 @@ export async function amendWeeklyReviewReport(options: {
     const races = options.inputs?.races ?? listRaces();
     const memories = options.inputs?.memories ?? listCoachMemories();
     const weekStartDate = amendTarget.weekStartDate;
-    const weekEndDate =
-      extendWindowToToday && todayIso > amendTarget.weekEndDate
-        ? todayIso
-        : amendTarget.weekEndDate;
+    const weekEndDate = shouldExtendWindowToToday ? todayIso : amendTarget.weekEndDate;
     const { mergedRuns, addedRuns: unmatchedRuns, updatedRuns } = mergeInitialRunsWithRecent({
       dataSource,
       initialSnapshot: amendTarget.runsSnapshot,
@@ -847,7 +930,7 @@ export async function amendWeeklyReviewReport(options: {
     const matchingRunsById = new Map<string, StravaRun>();
     for (const r of mergedRuns) matchingRunsById.set(r.id, r);
     for (const r of recentCorrected) matchingRunsById.set(r.id, r);
-    const matchedPlan = matchSyncedRunsToPlan(
+    const matchedPlan = matchPlanWorkouts(
       applyDefaultScheduledTimesToPlan(analysis.plan, amendTarget.analysis.plan),
       Array.from(matchingRunsById.values()),
       {
@@ -1177,6 +1260,18 @@ export async function runAssessmentJob(options?: {
   }
 }
 
+export function buildEndOfCycleTriggerReason(roadmapTitle: string, raceName?: string): string {
+  const title = roadmapTitle.trim();
+  const race = raceName?.trim() || '';
+  if (!title) {
+    return race ? `End of macrocycle after ${race}` : 'End of macrocycle';
+  }
+  if (!race || title.toLowerCase().includes(race.toLowerCase())) {
+    return `End of macrocycle (${title})`;
+  }
+  return `End of macrocycle (${title}) after ${race}`;
+}
+
 export interface WeeklyReviewJobResult {
   report: WeeklyReportRecord;
   assessment?: AssessmentRecord;
@@ -1190,6 +1285,7 @@ export async function runWeeklyReviewJob(options?: {
   allowDemoFallback?: boolean;
   now?: Date;
   fetchRunsOverride?: (source: DataSourceMode, lookbackDays: number) => Promise<StravaRun[]>;
+  onPhaseChange?: (kind: ActiveGenerationJobKind) => void;
 }): Promise<WeeklyReviewJobResult> {
   const triggerType = options?.triggerType ?? 'manual';
   const now = options?.now ?? new Date();
@@ -1325,7 +1421,7 @@ export async function runWeeklyReviewJob(options?: {
         lookbackDays,
       });
 
-      const matchedPlan = matchSyncedRunsToPlan(
+      const matchedPlan = matchPlanWorkouts(
         applyDefaultScheduledTimesToPlan(analysis.plan),
         runs,
         {
@@ -1409,7 +1505,39 @@ export async function runWeeklyReviewJob(options?: {
     const weekEndDate =
       todayIso >= reviewedWeekStart && todayIso <= reviewedWeekEnd ? todayIso : reviewedWeekEnd;
     const runs = filterRunsToWindow(fetchedCorrected, weekStartDate, weekEndDate, schedule.timezone);
+    const priorActiveRoadmap = getActiveRoadmap(dataSource);
+
+    // Assessments always happen automatically at the end of a macrocycle, never in the middle.
+    // Run the end-of-cycle assessment and build the next roadmap *first* so the upcoming week's
+    // plan is anchored to the new cycle and sees the fresh assessment.
+    let triggeredAssessment: AssessmentRecord | undefined;
+    let triggeredRoadmap: MacrocycleRoadmap | undefined;
+    if (priorActiveRoadmap && priorActiveRoadmap.endDate <= todayIso) {
+      options?.onPhaseChange?.('assessment');
+      try {
+        const matchedRace = priorActiveRoadmap.goalRaceId
+          ? races.find((r) => r.id === priorActiveRoadmap.goalRaceId)
+          : undefined;
+        const jobRes = await runAssessmentJob({
+          triggerType: 'end_of_cycle',
+          reason: buildEndOfCycleTriggerReason(priorActiveRoadmap.title, matchedRace?.name),
+          race: matchedRace,
+          dataSourceOverride: dataSource,
+          allowDemoFallback: options?.allowDemoFallback ?? false,
+          now,
+          fetchRunsOverride: options?.fetchRunsOverride,
+        });
+        triggeredAssessment = jobRes.assessment;
+        triggeredRoadmap = jobRes.roadmap;
+      } catch (assessErr) {
+        console.error('[reviewEngine] End-of-macrocycle assessment execution failed:', assessErr);
+      } finally {
+        options?.onPhaseChange?.('weekly_review');
+      }
+    }
+
     const activeRoadmap = getActiveRoadmap(dataSource);
+    const assessmentsForReview = listAssessments(8, dataSource);
     const previousRoadmaps = listRoadmaps(8, dataSource);
 
     const { analysis, generatorMode, modelUsed } =
@@ -1419,7 +1547,7 @@ export async function runWeeklyReviewJob(options?: {
         lookbackDays: getInclusiveSpanDays(weekStartDate, weekEndDate),
         recentRuns: fetchedCorrected,
         isInitialReview: false,
-        assessments: previousAssessments,
+        assessments: assessmentsForReview,
         activeRoadmap,
         roadmaps: previousRoadmaps,
         previousPlanWorkouts,
@@ -1432,7 +1560,7 @@ export async function runWeeklyReviewJob(options?: {
         now,
       });
 
-    const matchedPlan = matchSyncedRunsToPlan(
+    const matchedPlan = matchPlanWorkouts(
       applyDefaultScheduledTimesToPlan(analysis.plan),
       fetchedCorrected,
       {
@@ -1445,6 +1573,7 @@ export async function runWeeklyReviewJob(options?: {
     const report: WeeklyReportRecord = {
       id: crypto.randomUUID(),
       createdAt: now.toISOString(),
+      ...(triggeredAssessment ? { assessmentId: triggeredAssessment.id } : {}),
       planVdot: getCurrentVdot(),
       weekStartDate,
       weekEndDate,
@@ -1481,34 +1610,6 @@ export async function runWeeklyReviewJob(options?: {
         : `Next weekly plan (no prior plan to review) · ${runs.length} runs ${describeLogGenerator(dataSource, modelUsed)}`,
       reportId: report.id,
     });
-
-    // Assessments always happen automatically at the end of a macrocycle, never in the middle.
-    let triggeredAssessment: AssessmentRecord | undefined;
-    let triggeredRoadmap: MacrocycleRoadmap | undefined;
-    if (activeRoadmap && activeRoadmap.endDate <= todayIso) {
-      try {
-        const matchedRace = activeRoadmap.goalRaceId
-          ? races.find((r) => r.id === activeRoadmap.goalRaceId)
-          : undefined;
-        const jobRes = await runAssessmentJob({
-          triggerType: 'end_of_cycle',
-          reason: matchedRace
-            ? `End of macrocycle (${activeRoadmap.title}) after ${matchedRace.name}`
-            : `End of macrocycle (${activeRoadmap.title})`,
-          race: matchedRace,
-          dataSourceOverride: dataSource,
-          allowDemoFallback: options?.allowDemoFallback ?? false,
-          now,
-          fetchRunsOverride: options?.fetchRunsOverride,
-        });
-        triggeredAssessment = jobRes.assessment;
-        triggeredRoadmap = jobRes.roadmap;
-        report.assessmentId = triggeredAssessment.id;
-        saveWeeklyReport(report);
-      } catch (assessErr) {
-        console.error('[reviewEngine] End-of-macrocycle assessment execution failed:', assessErr);
-      }
-    }
 
     return {
       report,
