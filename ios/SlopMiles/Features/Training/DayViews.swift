@@ -166,7 +166,8 @@ struct DayRow: View {
             .monoFont(11, weight: .semibold)
             .foregroundStyle(Hue.emerald.strongText)
         } else if let workout = day.workout, workout.targetDurationMinutes > 0 || workout.targetDistanceKm > 0 {
-            let time = workout.resolvedScheduledTime(defaults: session.settings?.defaultWorkoutTimes)
+            let time = workout.matchedRun == nil
+                ? workout.resolvedScheduledTime(defaults: session.settings?.defaultWorkoutTimes) : nil
             HStack(spacing: 0) {
                 if let time {
                     Text(DateFormatting.clockTime(time))
@@ -289,8 +290,10 @@ struct DayDetailContent: View {
     @ViewBuilder
     private func workoutSection(_ workout: PlannedWorkout) -> some View {
         let showsNotes = workout.athleteNotes?.nonEmpty != nil || canAddNotes
+        // Once the run is in, its own start time is what matters.
+        let showsSchedule = workout.matchedRun == nil && workout.hasScheduledActivity
         // Rest days often have nothing above the notes, so nothing to space them from.
-        let hasContentAboveNotes = hasSpecs(workout) || workout.hasScheduledActivity
+        let hasContentAboveNotes = hasSpecs(workout) || showsSchedule
             || workout.workoutType.isManuallyCompletable || workout.details?.nonEmpty != nil
 
         VStack(alignment: .leading, spacing: 0) {
@@ -305,7 +308,7 @@ struct DayDetailContent: View {
                 specLine(workout)
             }
 
-            if let reportID = day.workoutReportID, workout.hasScheduledActivity,
+            if showsSchedule, let reportID = day.workoutReportID,
                let time = workout.resolvedScheduledTime(defaults: session.settings?.defaultWorkoutTimes) {
                 ScheduledTimeRow(day: day, workout: workout, reportID: reportID, time: time, error: $error)
                     .padding(.top, 8)
@@ -877,6 +880,7 @@ struct LoggedRunCard: View {
     @ViewBuilder
     private var telemetry: some View {
         let parts: [String] = [
+            run.localTime(in: session.timeZone).map { String(localized: "Started \(DateFormatting.clockTime($0))") },
             isComparedToPlan || (run.averageHeartrate ?? 0) > 0 ? "+\(units.elevation(meters: run.totalElevationGainMeters))" : nil,
             (run.maxHeartrate ?? 0) > 0 ? "Max \(Int((run.maxHeartrate ?? 0).rounded())) bpm" : nil,
             (run.averageCadence ?? 0) > 0 ? "\(Int(((run.averageCadence ?? 0) * 2).rounded())) spm" : nil,

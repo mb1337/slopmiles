@@ -135,6 +135,13 @@ struct RunSourceTests {
         )
     }
 
+    @Test func startTimeIsTheRunsOwnClock() throws {
+        let newYork = try #require(TimeZone(identifier: "America/New_York"))
+        #expect(run("own", source: "strava_api").localTime(in: newYork) == "07:00")
+        #expect(run("zone", source: "apple_health", local: nil).localTime(in: newYork) == "08:00")
+        #expect(run("day", source: "strava_api", local: "2026-12-09").localTime(in: newYork) == nil)
+    }
+
     /// The same run synced from Strava and Apple Health must not count twice.
     @Test(arguments: ["strava_api", "apple_health", "demo"])
     func countsOnlyRunsFromTheActiveSource(source: String) throws {

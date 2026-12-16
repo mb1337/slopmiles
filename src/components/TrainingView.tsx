@@ -1069,7 +1069,7 @@ export function TrainingView({
                       </div>
                     ) : w && (w.targetDurationMinutes > 0 || w.targetDistanceKm > 0) ? (
                       <div className="font-mono-num mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] font-medium text-stone-500 dark:text-stone-400">
-                        {(() => {
+                        {!w.matchedRun && (() => {
                           const scheduledLabel = formatScheduledTime12h(
                             resolveWorkoutScheduledTime(w, settings.defaultWorkoutTimes)
                           );
@@ -1114,6 +1114,7 @@ export function TrainingView({
                     <DayDetailContent
                       day={day}
                       units={units}
+                      timezone={settings.schedule.timezone}
                       defaultWorkoutTimes={settings.defaultWorkoutTimes}
                       compact
                       onToggleWorkout={onToggleWorkout}
@@ -1298,7 +1299,7 @@ export function TrainingView({
                     >
                       {title}
                     </div>
-                    {!hasRuns && w && (() => {
+                    {!hasRuns && w && !w.matchedRun && (() => {
                       const scheduledLabel = formatScheduledTime12h(
                         resolveWorkoutScheduledTime(w, settings.defaultWorkoutTimes)
                       );
@@ -1369,6 +1370,7 @@ export function TrainingView({
             <DayDetailPanel
               day={selectedDay}
               units={units}
+              timezone={settings.schedule.timezone}
               defaultWorkoutTimes={settings.defaultWorkoutTimes}
               canStepPrev={canStepPrevDay}
               canStepNext={canStepNextDay}

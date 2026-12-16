@@ -23,6 +23,7 @@ import type {
 import type { TrainingDay } from '../../shared/trainingWeeks';
 import {
   formatScheduledTime12h,
+  getRunLocalTimestamp,
   getWeekdayKeyFromDateIso,
   hasScheduledWorkoutActivity,
   hasSeparateStrengthAddon,
@@ -52,6 +53,8 @@ import { RunShoeQuickPicker } from './RunShoeQuickPicker';
 export interface DayDetailContentProps {
   day: TrainingDay;
   units: UnitPreference;
+  /** For start times of runs that don't carry their own local time. */
+  timezone?: string;
   defaultWorkoutTimes?: DefaultWorkoutTimes;
   onToggleWorkout: (reportId: string, workoutId: string, completed: boolean) => void;
   onToggleStrength: (reportId: string, workoutId: string, strengthCompleted: boolean) => void;
@@ -145,6 +148,7 @@ function StrengthAddonCard({
 function LoggedRunDetailCard({
   run,
   units,
+  timezone,
   isMatchedToWorkout,
   isComparedToPlan,
   shoes = [],
@@ -157,6 +161,7 @@ function LoggedRunDetailCard({
 }: {
   run: StravaRun;
   units: UnitPreference;
+  timezone?: string;
   isMatchedToWorkout: boolean;
   /** The run's main metrics already show next to the plan's targets, so leave them out here. */
   isComparedToPlan: boolean;
@@ -173,6 +178,9 @@ function LoggedRunDetailCard({
   /** The note being edited, or 'new' while adding one. */
   const [editingNoteId, setEditingNoteId] = useState<string | null>(null);
   const runNotes = run.notes ?? [];
+  const startTime = formatScheduledTime12h(
+    getRunLocalTimestamp(run.startDate, timezone, run.startDateLocal).time
+  );
   const hasHeartrate = typeof run.averageHeartrate === 'number' && run.averageHeartrate > 0;
 
   return (
@@ -252,6 +260,7 @@ function LoggedRunDetailCard({
 
       {/* Secondary telemetry row */}
       <div className="font-mono-num mt-2.5 flex flex-wrap gap-x-3.5 gap-y-1 text-[11px] font-semibold text-stone-500 dark:text-stone-400">
+        {startTime && <span>Started {startTime}</span>}
         {(hasHeartrate || isComparedToPlan) && (
           <span>+{formatElevation(run.totalElevationGainMeters, units)}</span>
         )}
@@ -444,6 +453,7 @@ function LoggedRunDetailCard({
 export function DayDetailContent({
   day,
   units,
+  timezone,
   defaultWorkoutTimes,
   onToggleWorkout,
   onToggleStrength,
@@ -480,7 +490,8 @@ export function DayDetailContent({
 
   const showPacePill = workout && isMeaningfulMetricLabel(workout, workout.targetPaceDescription);
   const showHrPill = workout && isMeaningfulMetricLabel(workout, workout.targetHrZone);
-  const hasActiveSchedule = workout ? hasScheduledWorkoutActivity(workout) : false;
+  // Once the run is in, its own start time is what matters.
+  const hasActiveSchedule = workout ? !workout.matchedRun && hasScheduledWorkoutActivity(workout) : false;
   const effectiveScheduledTime = workout
     ? resolveWorkoutScheduledTime(workout, defaultWorkoutTimes)
     : undefined;
@@ -781,6 +792,7 @@ export function DayDetailContent({
                 <LoggedRunDetailCard
                   run={run}
                   units={units}
+                  timezone={timezone}
                   isMatchedToWorkout={matchedRunId === run.id}
                   isComparedToPlan={comparedRun !== undefined && matchedRunId === run.id}
                   shoes={shoes}
@@ -812,6 +824,7 @@ export function DayDetailContent({
 export function DayDetailPanel({
   day,
   units,
+  timezone,
   defaultWorkoutTimes,
   canStepPrev,
   canStepNext,
@@ -891,6 +904,7 @@ export function DayDetailPanel({
       <DayDetailContent
         day={day}
         units={units}
+        timezone={timezone}
         defaultWorkoutTimes={defaultWorkoutTimes}
         onToggleWorkout={onToggleWorkout}
         onToggleStrength={onToggleStrength}

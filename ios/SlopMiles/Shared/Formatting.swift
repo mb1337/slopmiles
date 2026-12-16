@@ -12,6 +12,14 @@ nonisolated enum DateFormatting {
         return String(format: "%04d-%02d-%02d", c.year ?? 0, c.month ?? 0, c.day ?? 0)
     }
 
+    /// `HH:MM` (24h) for a date.
+    static func timeString(from date: Date, in timeZone: TimeZone) -> String {
+        var calendar = calendar
+        calendar.timeZone = timeZone
+        let c = calendar.dateComponents([.hour, .minute], from: date)
+        return String(format: "%02d:%02d", c.hour ?? 0, c.minute ?? 0)
+    }
+
     /// Today in the server's time zone; views use `AppSession.today`.
     static func today(in timeZone: TimeZone) -> String { dayString(from: .now, in: timeZone) }
 

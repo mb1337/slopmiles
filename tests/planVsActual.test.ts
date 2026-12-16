@@ -12,6 +12,7 @@ const run: StravaRun = {
   name: 'Morning Run',
   sportType: 'Run',
   startDate: '2026-12-14T13:00:00Z',
+  startDateLocal: '2026-12-14T07:04:00Z',
   distanceMeters: 8200,
   movingTimeSeconds: 2650,
   elapsedTimeSeconds: 2700,
@@ -56,6 +57,7 @@ function render(planned: PlannedWorkout, runs: StravaRun[]): string {
     createElement(DayDetailContent, {
       day,
       units: 'km',
+      timezone: 'America/New_York',
       onToggleWorkout: () => {},
       onToggleStrength: () => {},
     })
@@ -95,6 +97,19 @@ describe('planned vs actual', () => {
   it('uses the loaded run over the plan summary, and the summary when the run is not loaded', () => {
     assert.equal(tableRows(render(workout, [{ ...run, distanceMeters: 9000 }]))[1][2], '9.0 km');
     assert.equal(tableRows(render(workout, []))[1][2], '8.2 km');
+  });
+
+  it("replaces the scheduled time with the run's own start time", () => {
+    const scheduled = { ...workout, scheduledTime: '19:30' };
+    const html = render(scheduled, [run]);
+    assert.doesNotMatch(html, /7:30 PM/);
+    assert.match(html, /Started 7:04 AM/);
+    // Without the run's own clock, the athlete's time zone.
+    const { startDateLocal: _local, ...noLocal } = run;
+    assert.match(render(scheduled, [noLocal]), /Started 8:00 AM/);
+
+    const { matchedRun: _matched, ...open } = scheduled;
+    assert.match(render(open, []), /7:30 PM/);
   });
 
   it('keeps the run metrics on runs that are not compared', () => {

@@ -69,6 +69,15 @@ nonisolated struct StravaRun: Codable, Sendable, Hashable, Identifiable {
         if let local = startDateLocal, local.count >= 10 { return String(local.prefix(10)) }
         return DateFormatting.dayString(from: DateFormatting.parseTimestamp(startDate) ?? .now, in: timeZone)
     }
+
+    /// `HH:MM` the run started at, on the same clock as `localDay`. Nil when only the day is known.
+    func localTime(in timeZone: TimeZone) -> String? {
+        if let local = startDateLocal, local.count >= 10 {
+            return local.firstMatch(of: /^\d{4}-\d{2}-\d{2}[T ](\d{2}:\d{2})/).map { String($0.1) }
+        }
+        guard let date = DateFormatting.parseTimestamp(startDate) else { return nil }
+        return DateFormatting.timeString(from: date, in: timeZone)
+    }
 }
 
 nonisolated extension [StravaRun] {
