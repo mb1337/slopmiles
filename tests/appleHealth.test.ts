@@ -9,6 +9,7 @@ import type {
   HealthDailyMetrics,
   HealthSeries,
   HealthWorkoutUpload,
+  RunCorrection,
   StravaRun,
   WeeklyReportRecord,
 } from '../shared/types.js';
@@ -371,6 +372,54 @@ describe('Apple Health ingest', () => {
       timezone: 'America/Chicago',
     });
     assert.equal(detection.hasChanges, false);
+  });
+
+  it('does not auto-amend for a renamed run, but does when its training data also changed', () => {
+    const run: StravaRun = {
+      id: '123',
+      name: 'Morning Run',
+      sportType: 'Run',
+      startDate: '2026-12-02T12:00:00.000Z',
+      distanceMeters: 5400,
+      movingTimeSeconds: 1800,
+      elapsedTimeSeconds: 1800,
+      totalElevationGainMeters: 0,
+      averageSpeedMps: 3,
+      source: 'strava_api',
+    };
+    const report: WeeklyReportRecord = {
+      ...db.listWeeklyReports(1, 'apple_health')[0],
+      weekStartDate: '2026-11-30',
+      weekEndDate: '2026-12-06',
+      runsSnapshot: [run],
+    };
+    const detect = (recent: StravaRun, runCorrections: RunCorrection[] = []) =>
+      detectPreviousWeekDataChanges({
+        report,
+        rawRecentRuns: [recent],
+        runCorrections,
+        timezone: 'America/Chicago',
+      });
+    const correction = (overrides: RunCorrection['overrides']): RunCorrection => ({
+      runId: run.id,
+      reason: 'Fix the run',
+      overrides,
+      source: 'coach_chat',
+      createdAt: '2026-12-07T12:00:00Z',
+      updatedAt: '2026-12-07T12:00:00Z',
+    });
+
+    assert.equal(detect({ ...run, name: 'River loop' }).hasChanges, false);
+    assert.equal(detect(run, [correction({ name: 'River loop' })]).hasChanges, false);
+
+    const longer = detect({ ...run, distanceMeters: 6000 });
+    const longerAndRenamed = detect({ ...run, name: 'River loop', distanceMeters: 6000 });
+    assert.equal(longerAndRenamed.hasChanges, true);
+    assert.equal(longerAndRenamed.fingerprint, longer.fingerprint);
+    assert.equal(
+      detect(run, [correction({ name: 'River loop', distanceMeters: 6000 })]).hasChanges,
+      true
+    );
   });
 });
 

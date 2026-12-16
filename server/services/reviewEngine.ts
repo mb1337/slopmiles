@@ -22,6 +22,7 @@ import type {
 } from '../../shared/types.js';
 import {
   applyRunCorrections,
+  hasRunCorrectionOverrides,
   runCorrectionOverridesEqual,
   stripRunCorrection,
 } from '../../shared/runCorrections.js';
@@ -470,6 +471,17 @@ export function hasRunMateriallyChanged(prev: StravaRun, next: StravaRun): boole
   return false;
 }
 
+/** Drops the name, including one set by a correction, so a rename alone doesn't count as a change. */
+function withoutRunName(run: StravaRun): StravaRun {
+  const unnamed = { ...run, name: '' };
+  if (run.correction?.overrides.name === undefined) return unnamed;
+  const { name: _name, ...overrides } = run.correction.overrides;
+  return {
+    ...unnamed,
+    correction: hasRunCorrectionOverrides(overrides) ? { ...run.correction, overrides } : undefined,
+  };
+}
+
 export function mergeInitialRunsWithRecent(params: {
   initialSnapshot: StravaRun[];
   rawRecentRuns: StravaRun[];
@@ -561,13 +573,19 @@ export function detectPreviousWeekDataChanges(params: {
   ) {
     return { hasChanges: false, addedRuns: [], updatedRuns: [], fingerprint: '', reason: '' };
   }
-  const { addedRuns, updatedRuns } = mergeInitialRunsWithRecent({
+  const { addedRuns, updatedRuns: allUpdatedRuns } = mergeInitialRunsWithRecent({
     initialSnapshot: report.runsSnapshot,
     rawRecentRuns,
     runCorrections,
     weekStartDate: report.weekStartDate,
     weekEndDate: report.weekEndDate,
     timezone,
+  });
+  // Manual amendments still pick up renames.
+  const snapshotById = new Map(snapshot.map((r) => [r.id, r]));
+  const updatedRuns = allUpdatedRuns.filter((run) => {
+    const prev = snapshotById.get(run.id);
+    return !prev || hasRunMateriallyChanged(withoutRunName(prev), withoutRunName(run));
   });
 
   if (addedRuns.length === 0 && updatedRuns.length === 0) {
@@ -594,7 +612,6 @@ export function detectPreviousWeekDataChanges(params: {
     updated: updatedRuns
       .map((r) => ({
         id: r.id,
-        n: r.name,
         sp: r.sportType,
         d: Math.round(r.distanceMeters),
         t: Math.round(r.movingTimeSeconds),
