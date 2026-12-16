@@ -304,6 +304,14 @@ struct DayDetailContent: View {
                     heartRate: workout.targetHrZone.flatMap(meaningful),
                     run: comparedRun
                 )
+                if let reportID = day.workoutReportID {
+                    WorkoutEffortLine(
+                        reportID: reportID,
+                        workout: workout,
+                        run: day.runs.first { $0.id == comparedRun.runId }
+                    )
+                    .id(workout.id)
+                }
             } else if hasSpecs(workout) {
                 specLine(workout)
             }

@@ -72,6 +72,31 @@ nonisolated struct PlannedWorkout: Codable, Sendable, Hashable, Identifiable {
     }()
 }
 
+/// How hard a run was against its plan. Mirrors shared/workoutEffort.ts.
+nonisolated struct WorkoutEffort: Codable, Sendable, Hashable {
+    /// 0 (much easier) through 2 (as planned) to 4 (much harder), and can fall between levels.
+    var score: Double
+    /// 0–1.
+    var confidence: Double
+
+    enum Verdict: Int, Sendable {
+        case muchEasier, littleEasier, asPlanned, littleHarder, muchHarder
+    }
+
+    /// Below this the answer is too spread out to show as a verdict.
+    static let minimumConfidence = 0.5
+
+    /// Nil when it's hard to tell.
+    var verdict: Verdict? {
+        confidence < Self.minimumConfidence ? nil : Verdict(rawValue: Int(score.rounded()))
+    }
+}
+
+nonisolated struct WorkoutEffortResponse: Codable, Sendable {
+    /// Nil when scoring is off on the server, or the workout has no matched run.
+    var effort: WorkoutEffort?
+}
+
 nonisolated struct CoachFollowUpQuestion: Codable, Sendable, Hashable, Identifiable {
     var id: String
     var question: String

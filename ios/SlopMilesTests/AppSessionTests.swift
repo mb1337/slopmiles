@@ -122,6 +122,23 @@ struct AppSessionTests {
         #expect(session.today == DateFormatting.today(in: session.timeZone))
     }
 
+    @Test func loadsWorkoutEffort() async throws {
+        let (session, server) = makeSession("effort")
+        let route = "GET /api/reports/r1/workouts/w1/effort"
+        func load() async throws -> WorkoutEffort? {
+            try await session.call { try await $0.workoutEffort(reportID: "r1", workoutID: "w1") }
+        }
+        server.set(route, #"{"effort":{"score":3.2,"confidence":0.81}}"#)
+        #expect(try await load()?.verdict == .littleHarder)
+
+        // Scoring is off on the server.
+        server.set(route, #"{"effort":null}"#)
+        #expect(try await load() == nil)
+
+        server.set(route, status: 502, #"{"error":"Google is down"}"#)
+        await #expect(throws: APIError.server(status: 502, message: "Google is down")) { try await load() }
+    }
+
     private func makeSession(_ name: String) -> (AppSession, StubServer) { StubServer.makeSession(name) }
 }
 

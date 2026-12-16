@@ -170,6 +170,18 @@ struct TrainingLogicTests {
         #expect(try workout(day: "Sunday", date: "2026-12-19").resolvedScheduledTime(defaults: nil) == "08:00")
     }
 
+    /// Same rounding and cutoff as `workoutEffortLabel` in shared/workoutEffort.ts.
+    @Test(arguments: [
+        (0.0, 0.9, WorkoutEffort.Verdict.muchEasier),
+        (1.4, 0.9, .littleEasier),
+        (1.5, 0.5, .asPlanned),
+        (4.0, 0.9, .muchHarder),
+        (4.0, 0.49, nil),
+    ] as [(Double, Double, WorkoutEffort.Verdict?)])
+    func readsEffortLikeTheWebApp(score: Double, confidence: Double, expected: WorkoutEffort.Verdict?) {
+        #expect(WorkoutEffort(score: score, confidence: confidence).verdict == expected)
+    }
+
     @Test func onlyCrossAndStrengthAreManuallyCompletable() {
         #expect(WorkoutType.allCases.filter(\.isManuallyCompletable) == [.strength, .cross])
     }

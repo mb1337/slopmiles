@@ -352,6 +352,11 @@ nonisolated extension APIClient {
         try await send(.patch, "api/reports/\(reportID)/workouts/\(workoutID)", body: patch, as: ReportResponse.self).report
     }
 
+    /// How hard the workout's matched run was compared with its plan. The server remembers answers.
+    func workoutEffort(reportID: String, workoutID: String) async throws -> WorkoutEffort? {
+        try await send(.get, "api/reports/\(reportID)/workouts/\(workoutID)/effort", as: WorkoutEffortResponse.self).effort
+    }
+
     func answerFollowUps(reportID: String, answers: [String: String], updatePlan: Bool) async throws -> FollowUpAnswersResponse {
         struct Answer: Encodable, Sendable { let questionId: String; let answer: String }
         struct Body: Encodable, Sendable { let answers: [Answer]; let updatePlan: Bool }
