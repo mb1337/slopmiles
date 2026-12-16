@@ -140,8 +140,9 @@ function readiness() {
       `VO2max (Apple Watch estimate): ${vo2.vo2Max.toFixed(1)} on ${vo2.date}${older ? ` (was ${older.vo2Max.toFixed(1)} on ${older.date})` : ''}`
     );
   }
+  if (!rows.some((d) => d.flags?.length)) return;
   console.log(
-    'Flags: hrv_low (below baseline by >1 SD), resting_hr_high (>1 SD and 3+ bpm above), short_sleep (<6h or 1h below usual), respiratory_rate_high, wrist_temp_high (+0.5C). One flag is noise; several on the same morning, or flags on consecutive days, justify easing intensity.'
+    'What the flags above mean: hrv_low (below baseline by >1 SD), resting_hr_high (>1 SD and 3+ bpm above), short_sleep (<6h or 1h below usual), respiratory_rate_high, wrist_temp_high (+0.5C). One flag is noise; several on the same morning, or flags on consecutive days, justify easing intensity.'
   );
 }
 

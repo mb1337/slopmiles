@@ -11,7 +11,8 @@ nonisolated struct APIClient: Sendable {
     }
 
     /// Coach turns and plan amendments run a local AI CLI on the server and can take minutes.
-    static let longRunningTimeout: TimeInterval = 15 * 60
+    /// The longest case is an end-of-cycle assessment and then a weekly review, about 10 minutes each.
+    static let longRunningTimeout: TimeInterval = 25 * 60
 
     let baseURL: URL
     let token: String?

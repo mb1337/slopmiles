@@ -1,5 +1,7 @@
+import crypto from 'node:crypto';
 import type { AiProviderMode } from '../../shared/types.js';
 import {
+  finishCoachRun,
   getAgyChatModel,
   getAgyCliPath,
   getAgyModel,
@@ -14,6 +16,7 @@ import {
   getPiCliPath,
   getPiModel,
   getPiThinkingLevel,
+  startCoachRun,
 } from '../db.js';
 import {
   getModelDisplayLabel,
@@ -25,9 +28,16 @@ import {
   isCodexCliInstalled,
   runCodexWorkspacePrompt,
 } from './codexCli.js';
+import type { CliRunDetails } from './cliRuntime.js';
 import { getPiModelDisplayLabel, isPiCliInstalled, runPiWorkspacePrompt } from './piCli.js';
 
 export type CoachTaskKind = 'weekly_review' | 'coach_chat';
+
+/** Reviews and assessments read weeks of data and can take several minutes. */
+const TASK_TIMEOUT_MS: Record<CoachTaskKind, number> = {
+  weekly_review: 630_000,
+  coach_chat: 330_000,
+};
 
 export interface WorkspacePromptRequest {
   task: CoachTaskKind;
@@ -44,6 +54,8 @@ export type WorkspacePromptOutcome =
       response: string;
       generatorMode: AiProviderMode;
       modelUsed: string;
+      /** The saved record of this run, so the caller can mark it failed if the output is unusable. */
+      runId: string;
     }
   | {
       available: false;
@@ -177,61 +189,68 @@ export async function runWorkspaceCoachPrompt(
     return availability;
   }
 
+  const runId = crypto.randomUUID();
+  const details: CliRunDetails = {};
+  startCoachRun({
+    id: runId,
+    label: request.logLabel,
+    provider: availability.generatorMode,
+    model: availability.modelUsed,
+  });
+  try {
+    const { response, modelUsed } = await runProviderPrompt(request, availability, details);
+    finishCoachRun(runId, { status: 'success', ...details });
+    return {
+      available: true,
+      response,
+      generatorMode: availability.generatorMode,
+      modelUsed: modelUsed ?? availability.modelUsed,
+      runId,
+    };
+  } catch (err) {
+    finishCoachRun(runId, {
+      status: 'error',
+      error: err instanceof Error ? err.message : String(err),
+      ...details,
+    });
+    throw err;
+  }
+}
+
+async function runProviderPrompt(
+  request: WorkspacePromptRequest,
+  availability: Extract<WorkspaceCoachAvailability, { available: true }>,
+  details: CliRunDetails
+): Promise<{ response: string; modelUsed?: string }> {
+  const common = {
+    cwd: request.cwd,
+    prompt: request.prompt,
+    model: availability.model,
+    timeoutMs: request.timeoutMs ?? TASK_TIMEOUT_MS[request.task],
+    logLabel: request.logLabel,
+    details,
+  };
   switch (availability.generatorMode) {
     case 'antigravity_cli': {
       const { response } = await runAgyWorkspacePrompt({
-        cwd: request.cwd,
-        prompt: request.prompt,
-        model: availability.model,
+        ...common,
         agyCliPath: availability.agyCliPath,
-        timeoutMs: request.timeoutMs,
-        logLabel: request.logLabel,
       });
-
-      return {
-        available: true,
-        response,
-        generatorMode: availability.generatorMode,
-        modelUsed: availability.modelUsed,
-      };
+      return { response };
     }
-
     case 'codex_cli': {
       const { response } = await runCodexWorkspacePrompt({
-        cwd: request.cwd,
-        prompt: request.prompt,
-        model: availability.model,
+        ...common,
         reasoningEffort: availability.reasoningEffort,
         codexCliPath: availability.codexCliPath,
-        timeoutMs: request.timeoutMs,
-        logLabel: request.logLabel,
       });
-
-      return {
-        available: true,
-        response,
-        generatorMode: availability.generatorMode,
-        modelUsed: availability.modelUsed,
-      };
+      return { response };
     }
-
-    case 'pi_cli': {
-      const { response, modelUsed } = await runPiWorkspacePrompt({
-        cwd: request.cwd,
-        prompt: request.prompt,
-        model: availability.model,
+    case 'pi_cli':
+      return runPiWorkspacePrompt({
+        ...common,
         thinkingLevel: availability.thinkingLevel,
         piCliPath: availability.piCliPath,
-        timeoutMs: request.timeoutMs,
-        logLabel: request.logLabel,
       });
-
-      return {
-        available: true,
-        response,
-        generatorMode: availability.generatorMode,
-        modelUsed: modelUsed ?? availability.modelUsed,
-      };
-    }
   }
 }

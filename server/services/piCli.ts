@@ -3,14 +3,18 @@ import os from 'node:os';
 import path from 'node:path';
 import type { AiModelInfo } from '../../shared/types.js';
 import {
+  addRunStep,
   buildSafeChildEnv,
+  type CliRunDetails,
   type CliRunStats,
+  type CliRunStep,
   formatCliRunStats,
   formatLevelLabel,
   readTokenCount,
   resolveCliBinaryPath,
   runCliCommand,
   stripAnsi,
+  toRunStep,
 } from './cliRuntime.js';
 
 /** Thinking levels accepted by `pi --thinking`. pi clamps them to what each model supports. */
@@ -85,7 +89,7 @@ function runCommand(
   bin: string,
   args: string[],
   timeoutMs: number,
-  options?: { cwd?: string; stdinText?: string }
+  options?: { cwd?: string; stdinText?: string; onOutput?: (stdout: string) => void }
 ): Promise<{ stdout: string; stderr: string; code: number | null }> {
   return runCliCommand({
     bin,
@@ -95,6 +99,7 @@ function runCommand(
     label: 'pi',
     cwd: options?.cwd,
     stdinText: options?.stdinText,
+    onOutput: options?.onOutput,
   });
 }
 
@@ -251,12 +256,15 @@ export function parsePiJsonOutput(stdout: string): {
   thinkingLevel?: string;
   parsedEventCount: number;
   stats: CliRunStats;
+  steps: CliRunStep[];
 } {
   let sessionId: string | undefined;
   let lastAssistantText = '';
   let final: PiAssistantSummary | undefined;
   let parsedEventCount = 0;
   const stats: CliRunStats = { toolCalls: 0 };
+  const steps: CliRunStep[] = [];
+  const stepsByCallId = new Map<string, CliRunStep>();
 
   for (const rawLine of stdout.split(/\r?\n/)) {
     const line = rawLine.trim();
@@ -278,10 +286,21 @@ export function parsePiJsonOutput(stdout: string): {
       continue;
     }
     const message = event.message as Record<string, unknown>;
+    if (message.role === 'toolResult' && message.isError === true) {
+      const step = stepsByCallId.get(String(message.toolCallId));
+      if (step) step.error = toRunStep('', '', summarizeAssistantMessage(message).text || 'failed').error;
+      continue;
+    }
     if (message.role !== 'assistant') continue;
 
     final = summarizeAssistantMessage(message);
     addPiMessageStats(stats, message);
+    for (const part of Array.isArray(message.content) ? message.content : []) {
+      if (part?.type !== 'toolCall') continue;
+      const step = toRunStep(String(part.name ?? 'tool'), part.arguments?.command ?? part.arguments?.path);
+      addRunStep(steps, step);
+      if (part.id) stepsByCallId.set(String(part.id), step);
+    }
     if (final.text) {
       lastAssistantText = final.text;
     }
@@ -297,6 +316,7 @@ export function parsePiJsonOutput(stdout: string): {
     thinkingLevel: final?.thinkingLevel,
     parsedEventCount,
     stats,
+    steps,
   };
 }
 
@@ -338,6 +358,7 @@ export async function runPiWorkspacePrompt(options: {
   piCliPath?: string | null;
   timeoutMs?: number;
   logLabel?: string;
+  details?: CliRunDetails;
 }): Promise<{ response: string; modelUsed?: string; sessionId?: string; durationSeconds: number }> {
   const piBin = resolvePiCliPath(options.piCliPath) ?? 'pi';
   const args = buildPiWorkspaceArgs(options);
@@ -354,6 +375,11 @@ export async function runPiWorkspacePrompt(options: {
   const { stdout, stderr, code } = await runCommand(piBin, args, options.timeoutMs ?? 330_000, {
     cwd: options.cwd,
     stdinText: options.prompt,
+    onOutput: (stdout) => {
+      if (!options.details) return;
+      const { stats, steps, sessionId } = parsePiJsonOutput(stdout);
+      Object.assign(options.details, { stats, steps, externalId: sessionId });
+    },
   });
   const durationSeconds = (Date.now() - startedAt) / 1000;
   const parsed = parsePiJsonOutput(stdout);

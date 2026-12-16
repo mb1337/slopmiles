@@ -83,6 +83,7 @@ import {
   isDemoDataAvailable,
 } from './services/demoData.js';
 import { isPiCliInstalled, resolvePiCliPath } from './services/piCli.js';
+import type { CliRunStats, CliRunStep } from './services/cliRuntime.js';
 import {
   deleteAllShoeImageFiles,
   deleteShoeImageFile,
@@ -186,6 +187,20 @@ db.exec(`
     status TEXT NOT NULL,
     message TEXT NOT NULL,
     report_id TEXT
+  );
+
+  CREATE TABLE IF NOT EXISTS coach_runs (
+    id TEXT PRIMARY KEY,
+    started_at TEXT NOT NULL,
+    finished_at TEXT,
+    label TEXT NOT NULL,
+    provider TEXT NOT NULL,
+    model TEXT NOT NULL,
+    status TEXT NOT NULL,
+    error TEXT,
+    external_id TEXT,
+    stats TEXT,
+    steps TEXT
   );
 
   CREATE TABLE IF NOT EXISTS races (
@@ -2336,6 +2351,106 @@ export function listSchedulerLogs(limit = 20): SchedulerLogEntry[] {
   }));
 }
 
+/** A coach CLI run, kept to see where the coach fails or wastes time. */
+export interface CoachRunRecord {
+  id: string;
+  startedAt: string;
+  finishedAt?: string;
+  label: string;
+  provider: string;
+  model: string;
+  /** `interrupted`: the server stopped while the coach was working. */
+  status: 'running' | 'success' | 'error' | 'interrupted';
+  error?: string;
+  /** The CLI's own id for the run, for finding its transcript. */
+  externalId?: string;
+  stats?: CliRunStats;
+  steps?: CliRunStep[];
+}
+
+const MAX_COACH_RUNS = 200;
+
+export function startCoachRun(
+  run: Pick<CoachRunRecord, 'id' | 'label' | 'provider' | 'model'>
+): void {
+  db.prepare(
+    `INSERT INTO coach_runs (id, started_at, label, provider, model, status)
+     VALUES (?, ?, ?, ?, ?, 'running')`
+  ).run(run.id, new Date().toISOString(), run.label, run.provider, run.model);
+  db.prepare(
+    `DELETE FROM coach_runs WHERE id NOT IN (
+       SELECT id FROM coach_runs ORDER BY started_at DESC, rowid DESC LIMIT ?
+     )`
+  ).run(MAX_COACH_RUNS);
+}
+
+export function finishCoachRun(
+  id: string,
+  result: Pick<CoachRunRecord, 'error' | 'externalId' | 'stats' | 'steps'> & {
+    status: 'success' | 'error';
+  }
+): void {
+  db.prepare(
+    `UPDATE coach_runs
+     SET finished_at = ?, status = ?, error = ?, external_id = ?, stats = ?, steps = ?
+     WHERE id = ?`
+  ).run(
+    new Date().toISOString(),
+    result.status,
+    result.error?.slice(0, 1000) ?? null,
+    result.externalId ?? null,
+    result.stats ? JSON.stringify(result.stats) : null,
+    result.steps ? JSON.stringify(result.steps) : null,
+    id
+  );
+}
+
+/** For a run that ended normally but left output SlopMiles couldn't use. */
+export function failCoachRun(id: string, error: string): void {
+  db.prepare("UPDATE coach_runs SET status = 'error', error = ? WHERE id = ?").run(
+    error.slice(0, 1000),
+    id
+  );
+}
+
+/** Marks runs the last server process never finished. Call once at startup. */
+export function markInterruptedCoachRuns(): CoachRunRecord[] {
+  const interrupted = listCoachRuns(MAX_COACH_RUNS).filter((run) => run.status === 'running');
+  db.prepare("UPDATE coach_runs SET status = 'interrupted' WHERE status = 'running'").run();
+  return interrupted;
+}
+
+export function listCoachRuns(limit = 20): CoachRunRecord[] {
+  const rows = db
+    .prepare('SELECT * FROM coach_runs ORDER BY started_at DESC, rowid DESC LIMIT ?')
+    .all(limit) as unknown as Array<{
+    id: string;
+    started_at: string;
+    finished_at: string | null;
+    label: string;
+    provider: string;
+    model: string;
+    status: CoachRunRecord['status'];
+    error: string | null;
+    external_id: string | null;
+    stats: string | null;
+    steps: string | null;
+  }>;
+  return rows.map((r) => ({
+    id: r.id,
+    startedAt: r.started_at,
+    finishedAt: r.finished_at ?? undefined,
+    label: r.label,
+    provider: r.provider,
+    model: r.model,
+    status: r.status,
+    error: r.error ?? undefined,
+    externalId: r.external_id ?? undefined,
+    stats: r.stats ? (JSON.parse(r.stats) as CliRunStats) : undefined,
+    steps: r.steps ? (JSON.parse(r.steps) as CliRunStep[]) : undefined,
+  }));
+}
+
 interface RaceRow {
   id: string;
   name: string;
@@ -3744,6 +3859,7 @@ export function deleteAllUserData(): DeletedDataCounts {
     deleteAllShoeImageFiles();
 
     db.prepare('DELETE FROM vdot_history').run();
+    db.prepare('DELETE FROM coach_runs').run();
     db.prepare('DELETE FROM kv_store WHERE key IN (?, ?, ?)').run(
       'apple_health_meta',
       'live_runs_cache',

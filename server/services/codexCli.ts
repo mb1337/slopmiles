@@ -4,14 +4,18 @@ import os from 'node:os';
 import path from 'node:path';
 import type { AiModelInfo } from '../../shared/types.js';
 import {
+  addRunStep,
   buildSafeChildEnv,
+  type CliRunDetails,
   type CliRunStats,
+  type CliRunStep,
   formatCliRunStats,
   formatLevelLabel,
   readTokenCount,
   resolveCliBinaryPath,
   runCliCommand,
   stripAnsi,
+  toRunStep,
 } from './cliRuntime.js';
 
 export const FALLBACK_CODEX_MODELS: AiModelInfo[] = [
@@ -75,7 +79,7 @@ function runCommandWithStdin(
   bin: string,
   args: string[],
   timeoutMs: number,
-  options?: { cwd?: string; stdinText?: string }
+  options?: { cwd?: string; stdinText?: string; onOutput?: (stdout: string) => void }
 ): Promise<{ stdout: string; stderr: string; code: number | null }> {
   return runCliCommand({
     bin,
@@ -85,6 +89,7 @@ function runCommandWithStdin(
     label: 'Codex CLI',
     cwd: options?.cwd,
     stdinText: options?.stdinText,
+    onOutput: options?.onOutput,
   });
 }
 
@@ -390,6 +395,25 @@ const CODEX_TOOL_ITEM_TYPES = new Set([
   'web_search',
 ]);
 
+function toCodexRunStep(type: string, item: Record<string, unknown>): CliRunStep {
+  if (type === 'command_execution') {
+    const failed = typeof item.exit_code === 'number' && item.exit_code !== 0;
+    const command =
+      typeof item.command === 'string' ? item.command.replace(/^\S*sh -lc (['"]?)([\s\S]*)\1$/, '$2') : '';
+    return toRunStep(
+      type,
+      command,
+      failed ? `exit ${item.exit_code}: ${item.aggregated_output ?? ''}` : undefined
+    );
+  }
+  if (type === 'file_change') {
+    const changes = Array.isArray(item.changes) ? (item.changes as Array<{ path?: unknown }>) : [];
+    const files = changes.flatMap((c) => (typeof c?.path === 'string' ? [path.basename(c.path)] : []));
+    return toRunStep(type, files.join(', '), item.status === 'failed' ? 'failed' : undefined);
+  }
+  return toRunStep(type, item.query ?? item.tool);
+}
+
 function extractAgentMessageText(item: Record<string, unknown>): string {
   if (typeof item.text === 'string' && item.text.trim()) {
     return item.text.trim();
@@ -418,6 +442,7 @@ export function parseCodexJsonlOutput(stdout: string): {
   topError?: string;
   parsedEventCount: number;
   stats: CliRunStats;
+  steps: CliRunStep[];
 } {
   let threadId: string | undefined;
   let lastAgentMessage = '';
@@ -425,6 +450,7 @@ export function parseCodexJsonlOutput(stdout: string): {
   let topError: string | undefined;
   let parsedEventCount = 0;
   const stats: CliRunStats = { toolCalls: 0 };
+  const steps: CliRunStep[] = [];
 
   for (const rawLine of stdout.split(/\r?\n/)) {
     const line = rawLine.trim();
@@ -454,6 +480,7 @@ export function parseCodexJsonlOutput(stdout: string): {
         }
       } else if (type === 'item.completed' && CODEX_TOOL_ITEM_TYPES.has(itemType)) {
         stats.toolCalls = (stats.toolCalls ?? 0) + 1;
+        addRunStep(steps, toCodexRunStep(itemType, item));
       }
     } else if (type === 'turn.completed' && event.usage && typeof event.usage === 'object') {
       const usage = event.usage as Record<string, unknown>;
@@ -488,6 +515,7 @@ export function parseCodexJsonlOutput(stdout: string): {
     topError,
     parsedEventCount,
     stats,
+    steps,
   };
 }
 
@@ -499,6 +527,7 @@ export async function runCodexWorkspacePrompt(options: {
   codexCliPath?: string | null;
   timeoutMs?: number;
   logLabel?: string;
+  details?: CliRunDetails;
 }): Promise<{ response: string; threadId?: string; durationSeconds?: number }> {
   const codexBin = resolveCodexCliPath(options.codexCliPath) ?? 'codex';
   const sandboxEnv = (process.env.CODEX_SANDBOX || '').trim().toLowerCase();
@@ -562,6 +591,11 @@ export async function runCodexWorkspacePrompt(options: {
       {
         cwd: options.cwd,
         stdinText: options.prompt,
+        onOutput: (stdout) => {
+          if (!options.details) return;
+          const { stats, steps, threadId } = parseCodexJsonlOutput(stdout);
+          Object.assign(options.details, { stats, steps, externalId: threadId });
+        },
       }
     );
 

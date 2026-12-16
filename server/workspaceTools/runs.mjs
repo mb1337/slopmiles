@@ -83,6 +83,22 @@ if (hasFlag('--summary')) {
     cur.meters += r.distanceMeters;
     byWeek.set(key, cur);
   }
+  // Averages over finished weeks only, counting weeks without runs, so nobody has to add them up.
+  if (filtered.length > 0 && TODAY_ISO) {
+    const firstWeek = Array.from(byWeek.keys()).sort()[0];
+    const currentWeek = getWeekStartIso(TODAY_ISO);
+    const lastWeek = addDaysIso(currentWeek, 6) === TODAY_ISO ? currentWeek : addDaysIso(currentWeek, -7);
+    for (const weeks of [4, 8, 12]) {
+      const from = addDaysIso(lastWeek, -7 * (weeks - 1));
+      // The first logged week may be cut off by the start of the history.
+      if (!firstWeek || from <= firstWeek) break;
+      const inRange = Array.from(byWeek.entries()).filter(([wk]) => wk >= from && wk <= lastWeek);
+      const total = (pick) => inRange.reduce((a, [, st]) => a + pick(st), 0) / weeks;
+      console.log(
+        `Last ${weeks} full weeks, per week: ${total((st) => st.count).toFixed(1)} runs, ${Math.round(total((st) => st.sec) / 60)}m, ${fmtDist(total((st) => st.meters))}`
+      );
+    }
+  }
   for (const [wk, st] of Array.from(byWeek.entries()).sort((a, b) => b[0].localeCompare(a[0]))) {
     console.log(
       `- Week of ${wk}..${addDaysIso(wk, 6)}: ${st.count} runs, ${Math.round(st.sec / 60)}m, ${fmtDist(st.meters)}`

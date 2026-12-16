@@ -2,6 +2,8 @@ import path from 'node:path';
 import type { AiModelInfo } from '../../shared/types.js';
 import {
   buildSafeChildEnv,
+  type CliRunDetails,
+  type CliRunStats,
   formatCliRunStats,
   readTokenCount,
   resolveCliBinaryPath,
@@ -109,6 +111,7 @@ export async function runAgyWorkspacePrompt(options: {
   agyCliPath?: string | null;
   timeoutMs?: number;
   logLabel?: string;
+  details?: CliRunDetails;
 }): Promise<{ response: string; conversationId?: string; durationSeconds?: number }> {
   const agyBin = resolveAgyCliPath(options.agyCliPath) ?? 'agy';
   const useSandbox = !['false', '0'].includes((process.env.AGY_SANDBOX || '').trim().toLowerCase());
@@ -125,14 +128,17 @@ export async function runAgyWorkspacePrompt(options: {
   } else {
     args.push('--mode', 'auto');
   }
-  args.push('--print-timeout', '300s', '--model', options.model, '-p', options.prompt);
+  const timeoutMs = options.timeoutMs ?? 330_000;
+  // Ends a little before our own limit, so agy can stop cleanly and report why.
+  const printTimeoutSeconds = Math.max(30, Math.round(timeoutMs / 1000) - 30);
+  args.push('--print-timeout', `${printTimeoutSeconds}s`, '--model', options.model, '-p', options.prompt);
 
   const label = options.logLabel || 'coach workspace turn';
   console.log(`[agy] Running ${label} with model=${options.model} in ${path.basename(options.cwd)}...`);
   const { stdout, stderr, code } = await runCliCommand({
     bin: agyBin,
     args,
-    timeoutMs: options.timeoutMs ?? 330_000,
+    timeoutMs,
     env: buildSafeChildEnv(),
     cwd: options.cwd,
     label: 'Antigravity CLI',
@@ -148,6 +154,7 @@ export async function runAgyWorkspacePrompt(options: {
   }
 
   const envelope = JSON.parse(trimmed.slice(jsonStart, jsonEnd + 1)) as AgyPrintJsonEnvelope;
+  if (options.details) options.details.externalId = envelope.conversation_id;
 
   if (envelope.status && envelope.status !== 'SUCCESS') {
     throw new Error(
@@ -176,15 +183,16 @@ export async function runAgyWorkspacePrompt(options: {
   // agy doesn't report tool calls, and its input_tokens leaves out the ones read from cache.
   const uncachedInputTokens = readTokenCount(envelope.usage?.input_tokens);
   const cachedInputTokens = readTokenCount(envelope.usage?.cache_read_tokens);
-  const stats = formatCliRunStats({
+  const stats: CliRunStats = {
     durationSeconds: envelope.duration_seconds,
     inputTokens:
       uncachedInputTokens === undefined ? undefined : uncachedInputTokens + (cachedInputTokens ?? 0),
     cachedInputTokens,
     outputTokens: readTokenCount(envelope.usage?.output_tokens),
-  });
+  };
+  if (options.details) options.details.stats = stats;
   console.log(
-    `[agy] ${label} completed in ${stats} (conv=${envelope.conversation_id ?? 'n/a'})`
+    `[agy] ${label} completed in ${formatCliRunStats(stats)} (conv=${envelope.conversation_id ?? 'n/a'})`
   );
 
   return {

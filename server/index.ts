@@ -77,6 +77,7 @@ import {
   reorderShoes,
   listSyncedRuns,
   listWeeklyReports,
+  markInterruptedCoachRuns,
   purgeExpiredAuthRecords,
   revokeAuthLoginCodeById,
   revokeOtherAuthSessions,
@@ -2255,6 +2256,9 @@ app.use('/api', (err: unknown, _req: express.Request, res: express.Response, nex
 
 // Clean up any leftover scratch workspaces & expired auth tokens on startup
 cleanupStaleWorkspaces();
+for (const run of markInterruptedCoachRuns()) {
+  console.warn(`[coach] The server stopped during "${run.label}" (started ${run.startedAt}); nothing from it was saved.`);
+}
 purgeExpiredAuthRecords();
 
 // Start cron scheduler & HTTP server

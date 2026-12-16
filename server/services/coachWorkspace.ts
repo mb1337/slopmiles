@@ -69,6 +69,7 @@ import {
   type VdotDraft,
 } from '../../shared/vdot.js';
 import type { HealthCoachContext } from './appleHealth.js';
+import { buildSkillsSection, writeCoachSkills, type CoachSkill } from './coachSkills.js';
 import {
   formatTimestampLocalDate,
   formatTimestampLocalDateTime,
@@ -131,16 +132,47 @@ const assessmentGuidance = `Open with a short # headline and the most important 
 const roadmapFieldsGuidance = `Use \`title\`, \`startDate\`, \`endDate\`, and chronological \`phases\` covering the block without gaps or overlaps. Use YYYY-MM-DD dates. Add a one-sentence Markdown \`summary\` and link the \`goalRaceId\` from \`races.json\` if relevant.
    - Each phase needs \`name\`, \`phaseType\` (${VALID_MACROCYCLE_PHASE_TYPES.map((type) => `\`${type}\``).join(' | ')}), \`startDate\`, and \`endDate\`. Preserve existing phase IDs when editing.
    - Keep full-week running volume in \`targetWeeklyMinutesMin\` and \`targetWeeklyMinutesMax\`, with optional \`targetWeeklyDistanceKmMin\` and \`targetWeeklyDistanceKmMax\`. Check these against recent training and available days.
-   - Phase cards show dates and targets. Use short names (2–4 words). In \`details\`, give one training priority, a concrete example and a sign to progress or back off in a few lines of Markdown.`;
+   - Phase cards show dates and targets. Use short names (2–4 words). In \`details\`, give one training priority, a concrete example and a sign to progress or back off in a few lines of Markdown.
+   - Example phase: \`{ "name": "Build endurance", "phaseType": "build", "startDate": "2027-01-04", "endDate": "2027-01-24", "targetWeeklyMinutesMin": 160, "targetWeeklyMinutesMax": 180, "details": "Extend the long run..." }\``;
 
 const workoutMarkdownGuidance = `Start with the action. The card already shows the title and metrics. Skip headings and repeated summaries. Leave the file empty if the schedule entry is enough.
    - For a structured session use short, consecutive Markdown bullets in execution order. Lead each with the time or reps. Specify effort, exactly when to recover, and any decision to back off at the point it matters. Check the steps add up to the scheduled time. For races distinguish the event distance and goal from the full session including warm-up and cool-down.
    - For strength give duration, rounds and a short bullet per exercise with reps or hold time. Honor \`strengthNotes\` and listed equipment. Only for separately tracked post-run strength, put the routine last under \`## Strength Add-on\` on its own line. Keep add-on time separate from run minutes and respect total time limits.`;
 
-const vdotToolGuidance =
-  '`node tools/vdot.mjs` — Daniels VDOT calculator. With no arguments it prints the saved VDOT from `vdot.json` with its training paces (E easy, C cruise just above easy, M, T, I, R) and equivalent race times. To evaluate a new result: `--distance 10k --time 42:30`, `--run <ID> [--elapsed]`, `--vdot 48`, or `--pace 7:10 --zone T`; add `--predict half` for one projected time. `--history` lists past VDOT changes (also shown per week as "Plan VDOT" in `reports.mjs`).';
+const validatorGuidance =
+  'It checks every file format and prints what to fix, then totals the plan and roadmap (weekly minutes, hard share, dates, word counts), so there is no need to read its source or add these up yourself.';
 
-const vdotFileGuidance = `\`vdot.json\` (editable, **saved automatically**): the athlete's current VDOT \`{ "value", "source", "detail", "effortDate", "runId"? }\` (\`{}\` when none is set). Base workout target paces on it via \`node tools/vdot.mjs\`. Update it whenever a race, time trial, or clear trend in workouts shows fitness has changed, or when it is more than ${Math.round(VDOT_STALE_DAYS / 7)} weeks old and recent data supports a better value. \`value\`: ${VDOT_MIN}–${VDOT_MAX}, one decimal. \`source\`: \`${VALID_VDOT_SOURCES.join(' | ')}\`. \`detail\`: what it is based on (e.g. "Turkey Trot 5K in 19:57"). \`effortDate\`: YYYY-MM-DD of that effort. \`runId\`: the logged run, if any. Never derive VDOT from an easy run; prefer all-out efforts, and use \`workout\`/\`estimate\` only for conservative adjustments. Mention any change to the athlete.`;
+const vdotToolGuidance =
+  '`node tools/vdot.mjs` — the saved VDOT from `vdot.json` with its training paces and equivalent race times';
+
+const vdotFileGuidance = `\`vdot.json\` (editable, **saved automatically**): the athlete's current VDOT (\`{}\` when none is set). Base workout target paces on it. Update it when a race, time trial, or clear trend in workouts shows fitness has changed, or when it is more than ${Math.round(VDOT_STALE_DAYS / 7)} weeks old and recent data supports a better value. Read the \`vdot\` skill first.`;
+
+const vdotSkill: CoachSkill = {
+  name: 'vdot',
+  description:
+    'Work out a VDOT or training paces from a race, time trial or workout. Read before editing `vdot.json`.',
+  body: `# VDOT
+
+## Calculator
+- \`node tools/vdot.mjs\` — saved VDOT with training paces (E easy, C cruise just above easy, M, T, I, R) and equivalent race times
+- \`node tools/vdot.mjs --distance 10k --time 42:30\` — VDOT from a result
+- \`node tools/vdot.mjs --run <ID> [--elapsed]\` — VDOT from a logged run
+- \`node tools/vdot.mjs --pace 7:10 --zone T\` — VDOT that matches a training pace
+- \`node tools/vdot.mjs --vdot 48\` — paces for a given VDOT
+- Add \`--predict half\` for one projected time. \`--history\` lists past changes (also shown per week as "Plan VDOT" in \`reports.mjs\`).
+
+One calculation from the best evidence is enough. Nearby values change paces by only a few seconds.
+
+## \`vdot.json\`
+\`{ "value", "source", "detail", "effortDate", "runId"? }\`
+- \`value\`: ${VDOT_MIN}–${VDOT_MAX}, one decimal.
+- \`source\`: \`${VALID_VDOT_SOURCES.join(' | ')}\`.
+- \`detail\`: what it is based on (e.g. "Turkey Trot 5K in 19:57").
+- \`effortDate\`: YYYY-MM-DD of that effort.
+- \`runId\`: the logged run, if any.
+
+Never derive VDOT from an easy run. Prefer all-out efforts, and use \`workout\` or \`estimate\` only for conservative adjustments. Mention any change to the athlete.`,
+};
 
 const workoutScheduleGuidance = `Valid \`workoutType\`: \`${VALID_WORKOUT_TYPES.join(' | ')}\`. Set duration and distance to \`0\` for \`rest\`, and distance to \`0\` for \`strength\` and \`cross\`.
    - Calendar titles are plain text. Use 2–4 words (aim for 22 characters or fewer), e.g. "Easy run" or "3 × 5 min tempo". Omit day, total time and "+ strength" (separate badge).
@@ -213,31 +245,42 @@ const healthToolList = (units: UnitPreference) => `- \`node tools/health.mjs rea
 - \`node tools/health.mjs form [--days 90]\` — running dynamics trend
 - \`node tools/health.mjs hr-profile\` — max/resting HR and zone ranges`;
 
+function buildHealthSkill(units: UnitPreference): CoachSkill {
+  return {
+    name: 'apple-health',
+    description:
+      'Look deeper into Apple Health data: sleep, HRV, training load, heart-rate zones, cross-training, running form, or one workout in detail.',
+    body: `# Apple Health
+Runs come from Apple Health (Apple Watch), which records much more than Strava: second-by-second heart rate, running power and dynamics, watch laps, effort ratings, sleep stages, HRV, resting HR, VO2max and every cross-training workout. Run ids in \`runs.mjs\` are the same ids \`health.mjs workout --id\` takes.
+
+## Commands
+${healthToolList(units)}
+
+## Reading the numbers
+- HR zones are estimates from recorded maximums and resting HR (\`hr-profile\`). Prefer pace or effort cues unless the athlete trains by HR.
+- TRIMP load counts cross-training. Count it when judging fatigue, never as run volume.
+- Apple Watch VO2max is an estimate. Base \`vdot.json\` on races and time trials.`,
+  };
+}
+
 function buildHealthInstructions(
   health: HealthCoachContext | null | undefined,
-  mode: HealthWorkspaceMode,
-  units: UnitPreference
+  mode: HealthWorkspaceMode
 ): string {
   if (!health) return '';
   const focus =
     mode === 'chat'
-      ? '- For questions about fatigue, sleep, illness, "should I run today", a specific session or fitness trends, check the relevant command before answering, and cite one or two concrete numbers.'
+      ? '- For questions about fatigue, sleep, illness or "should I run today", run `node tools/health.mjs readiness` before answering, and cite one or two concrete numbers. For a specific session, fitness trends or anything else, read the `apple-health` skill for the right command.'
       : mode === 'weekly_review'
-        ? "- Before writing the review, run `readiness --days 7`, `zones --days 7` and `load --days 14`, and `workout --id <ID>` for the week's key session. Shape next week with them: hold or ease intensity after several recovery flags or a load spike (ACWR > 1.5), and keep easy days easy when too much time sits in Z3. Mention a health signal only when it changes the plan."
-        : '- Use `trends`, `efficiency`, `form`, `zones` and `load` across the window to judge aerobic development (rising efficiency, falling decoupling, resting HR and HRV trends), intensity distribution, durability and fatigue. Ground each finding in numbers.';
+        ? "- Before writing the review, run `node tools/health.mjs` with `readiness --days 7`, `zones --days 7` and `load --days 14`, and `workout --id <ID>` for the week's key session. Shape next week with them: hold or ease intensity after several recovery flags or a load spike (ACWR > 1.5), and keep easy days easy when too much time sits in Z3. Mention a health signal only when it changes the plan. The `apple-health` skill lists more commands."
+        : '- Run `node tools/health.mjs` with `trends`, `efficiency`, `form`, `zones` and `load` across the window to judge aerobic development (rising efficiency, falling decoupling, resting HR and HRV trends), intensity distribution, durability and fatigue. Ground each finding in numbers. The `apple-health` skill lists options and more commands.';
   // Chat puts the snapshot in the changing part of its prompt so this text stays the same between turns.
   const snapshotSection = mode === 'chat' ? '' : `\nCurrent snapshot:\n${health.snapshot}\n`;
   return `## Apple Health
-Runs come from Apple Health (Apple Watch), which records much more than Strava: second-by-second heart rate, running power and dynamics, watch laps, effort ratings, sleep stages, HRV, resting HR, VO2max and every cross-training workout. Run ids in \`runs.mjs\` are the same ids \`health.mjs workout --id\` takes.
-${healthToolList(units)}
-${snapshotSection}
-How to use it:
+Runs come from Apple Health, with sleep, HRV, training load, HR zones and cross-training available too.
 ${focus}
 - Recovery flags are signals, not diagnoses. One flagged morning is noise; several flags together or on consecutive days justify an easier day. Never diagnose illness; suggest rest or a check-up when signals and symptoms line up.
-- HR zones are estimates from recorded maximums and resting HR (\`hr-profile\`). Prefer pace or effort cues unless the athlete trains by HR.
-- TRIMP load counts cross-training. Count it when judging fatigue, never as run volume.
-- Apple Watch VO2max is an estimate. Base \`vdot.json\` on races and time trials.
-
+${snapshotSection}
 `;
 }
 
@@ -1073,6 +1116,52 @@ function getAthletePlanFields(
   };
 }
 
+const runCorrectionsSkill: CoachSkill = {
+  name: 'run-corrections',
+  description:
+    'Fix wrong data on a logged run (distance, time, heart rate, name) or undo a fix. Read before editing `run_corrections.json`.',
+  body: `# Run corrections
+\`run_corrections.json\` overlays corrections onto synced runs. **The original synced data is always preserved**, and the athlete approves each change.
+
+- **Only edit it when the athlete explicitly asks to fix a logged run** (forgot to start the watch, inaccurate treadmill distance, bad HR reading) **or revert a previous correction**. For context about a run whose data is accurate, use \`run_notes.json\`.
+- First find the run with \`node tools/runs.mjs --days 14\`, then \`node tools/runs.mjs --id <ID>\` for its \`runId\` and exact synced values.
+- Entry: \`{ "runId": "<exact id>", "reason": "<concise explanation>", ...overrideFields }\`.
+- Include **only** the fields being corrected: \`distanceMeters\` (1 mi = 1609.344 m, 1 km = 1000 m), \`movingTimeSeconds\`, \`elapsedTimeSeconds\`, \`totalElevationGainMeters\`, \`averageHeartrate\` (30–250 or \`null\` to ignore bad HR), \`maxHeartrate\` (30–250 or \`null\`), \`perceivedExertion\` (1–10 or \`null\`), \`name\`, \`sportType\`, \`description\`.
+- Pace is recomputed from the corrected distance and moving time, so leave out \`averageSpeedMps\`. If only one of distance or time is known to be wrong, correct that one and tell the athlete how the pace changes.
+- Keep existing entries unless the athlete asks to update or revert one.`,
+};
+
+function buildPlanChangesSkill(report: WeeklyReportRecord): CoachSkill {
+  return {
+    name: 'plan-changes',
+    description:
+      'Change, move or swap planned workouts, or redo the weekly review with new data. Read before editing `plan/` or `amend_review.json`.',
+    body: `# Plan changes
+The athlete approves each change before it applies.
+
+## \`plan/schedule.json\` & \`plan/workouts/<date>.md\`
+   - Edit only the days the athlete asked about, and never touch \`readOnly: true\` days. To move a workout, change the entries for both dates and both workout files; keep every \`date\` in place.
+   - ${workoutScheduleGuidance}
+   - ${workoutMarkdownGuidance}
+
+## \`amend_review.json\`
+Set \`{ "amend": true, "reason": "<concise summary>" }\` **only** when the athlete asks to amend, refresh or re-evaluate the active review itself (${report.weekStartDate}–${report.weekEndDate}) with newly logged runs or updated data. When applied, SlopMiles syncs fresh runs and amends the review and upcoming plan in place, keeping completed and past days. For ordinary workout changes edit \`plan/schedule.json\` instead. If the athlete also asked for run corrections, race edits or notes, edit those files too; they are applied first.`,
+  };
+}
+
+function buildRoadmapChangesSkill(reviewDayName: string): CoachSkill {
+  return {
+    name: 'roadmap-changes',
+    description:
+      'Create, shorten, extend or reshape the multi-week macrocycle. Read before editing `roadmap.json`.',
+    body: `# Roadmap changes
+The athlete approves each change before it applies.
+
+   - Weekly reviews run on ${reviewDayName}, so end the macrocycle on a ${reviewDayName}, and match the final phase's end date to \`endDate\`. The end-of-cycle assessment has no separate date.
+   - ${roadmapFieldsGuidance}`,
+  };
+}
+
 export function createChatWorkspace(params: {
   /** Names the folder. Reusing one keeps the path the same between turns; its contents are always rebuilt. */
   workspaceId?: string;
@@ -1334,7 +1423,7 @@ export function createChatWorkspace(params: {
   );
 
   writeHealthWorkspaceFiles(dir, params.health, { todayIso: params.todayIso, weekStartDow });
-  const healthSection = buildHealthInstructions(params.health, 'chat', params.athlete.units);
+  const healthSection = buildHealthInstructions(params.health, 'chat');
 
   writeCommonTools(dir, 'chat', {
     initialCorrectionRunIds: existingRunCorrections.map((c) => c.runId),
@@ -1345,6 +1434,15 @@ export function createChatWorkspace(params: {
     vdotHistory: params.vdotHistory,
     timezone: params.timezone,
   });
+
+  const skills: CoachSkill[] = [
+    ...(params.activeReport ? [buildPlanChangesSkill(params.activeReport)] : []),
+    buildRoadmapChangesSkill(reviewDayName),
+    runCorrectionsSkill,
+    vdotSkill,
+    ...(params.health ? [buildHealthSkill(params.athlete.units)] : []),
+  ];
+  writeCoachSkills(dir, skills);
 
   const instructions = `# Coach Chat Workspace
 
@@ -1359,9 +1457,9 @@ Run these with Node only when you need deeper history:
 - \`node tools/assessments.mjs [--limit N] [--id ID] [--full]\` — inspect past multi-week assessments
 - \`node tools/roadmaps.mjs [--limit N] [--id ID] [--full]\` — inspect active and past macrocycle roadmaps
 - ${vdotToolGuidance}
-- \`node tools/validate.mjs\` — if you edited any file, always run this before replying and fix any errors
+- \`node tools/validate.mjs\` — if you edited any file, always run this before replying and fix any errors. ${validatorGuidance}
 
-${healthSection}## Workspace Files
+${healthSection}${buildSkillsSection(skills)}## Workspace Files
 - \`profile.json\` (read-only): athlete settings and \`coachingPhilosophy\`.
 - \`context/history.md\` (read-only, present when prior messages exist): full transcript of this chat session.
 - \`notes.json\` (editable): Durable athlete-wide Field Notes array \`[{ id?, category, content }]\`. Categories: \`injury | schedule | preference | goal | general\`. Adding or editing notes is **auto-applied**; removing notes is **staged for user approval**. Always keep every existing note's \`id\`; omit \`id\` only for brand-new notes. Include date \`${params.todayIso}\` for injuries/niggles.
@@ -1371,26 +1469,15 @@ ${healthSection}## Workspace Files
   - Omit \`id\` for brand-new run notes; always preserve every existing entry and its \`id\` unless updating or removing it.
   - Use \`run_notes.json\` (not \`run_corrections.json\`) when attaching context/notes to a run whose watch metrics are accurate.
 - \`races.json\` (editable, **staged for user approval**): Race Calendar array \`[{ id?, name, date, distance, goalTime, notes }]\`. Add only when given a concrete \`YYYY-MM-DD\` date and distance (never invent dates); omit \`id\` for new races. Always preserve all existing races and their \`id\`s unless the athlete asked to remove one.
-- \`run_corrections.json\` (editable, **staged for user approval**): Non-destructive corrections overlaid onto synced Strava runs (**original synced data is always preserved**).
-  - **ONLY edit \`run_corrections.json\` when the athlete explicitly asks to correct/fix a synced workout** (e.g., forgot to start watch, inaccurate treadmill distance, bad HR reading) **or revert a previous correction**. Never edit synced runs unprompted.
-  - First look up the exact run with \`node tools/runs.mjs --days 14\` and \`node tools/runs.mjs --id <ID>\` to verify its \`runId\` and exact synced values.
-  - Entry schema: \`{ "runId": "<exact id>", "reason": "<concise explanation>", ...overrideFields }\`.
-  - Allowed override fields (include **only** the fields being corrected): \`distanceMeters\` (1 mi = 1609.344 m, 1 km = 1000 m), \`movingTimeSeconds\` (1 min = 60 s), \`elapsedTimeSeconds\`, \`totalElevationGainMeters\`, \`averageHeartrate\` (30–250 or \`null\` to ignore bad HR), \`maxHeartrate\` (30–250 or \`null\`), \`perceivedExertion\` (1–10 or \`null\`), \`name\`, \`sportType\`, \`description\`.
-  - \`averageSpeedMps\` (pace) is recomputed automatically from corrected distance & moving time—do not include it.
-  - Always preserve existing entries in \`run_corrections.json\` unless the athlete asks to update or remove (revert) one.
+- \`run_corrections.json\` (editable, **staged for user approval**): Corrections to a logged run's data. Edit only when the athlete asks to fix a logged run or revert a correction, after reading the \`run-corrections\` skill.
 - \`plan/review.md\` (read-only, present when a weekly review exists): the active weekly coaching review in Markdown.
 - \`plan/follow_up.json\` (read-only, present when the review asked any): follow-up questions the coach asked in the weekly review, with the athlete's answers (\`answer: null\` if not answered yet). Use the answers as athlete-confirmed context.
-- \`plan/schedule.json\` & \`plan/workouts/<date>.md\` (editable, **staged for user approval**):
-  - Edit only when proposing plan changes, and never touch \`readOnly: true\` days. ${workoutScheduleGuidance}
-  - ${athletePlanFieldsGuidance}
-  - ${workoutMarkdownGuidance}
-${
+- \`plan/schedule.json\` & \`plan/workouts/<date>.md\` (editable, **staged for user approval**): the current plan. Read the \`plan-changes\` skill before editing. ${athletePlanFieldsGuidance}${
   params.activeReport
-    ? `- \`amend_review.json\` (editable, **staged for user approval**): Set \`{ "amend": true, "reason": "<concise summary>" }\` **ONLY** when the athlete asks to amend/refresh/re-evaluate the active review itself (${params.activeReport.weekStartDate}–${params.activeReport.weekEndDate}) with newly logged runs or updated data. When applied, SlopMiles syncs fresh runs and amends the review & upcoming plan in place (preserving completed/past days). Do **not** set \`amend: true\` for ordinary single-day workout tweaks—edit \`plan/schedule.json\` instead. If the athlete also requested run corrections, race edits, or notes in the same turn, edit those files too; they will be applied first before amending the review.`
+    ? '\n- `amend_review.json` (editable, **staged for user approval**): asks for the active review itself to be redone with new data. The `plan-changes` skill explains when.'
     : ''
 }
-- \`roadmap.json\` (editable, **staged for user approval**): Edit the macrocycle when the athlete asks for a roadmap change or a major shift warrants it. Assessments always run automatically when the macrocycle ends (\`endDate\`), never in the middle, and have no separate date. Answer mid-cycle progress checks in chat. Weekly reviews run on ${reviewDayName}, so end the macrocycle on a ${reviewDayName} when creating, shortening or extending it, and match the final phase's end date to \`endDate\`.
-   - ${roadmapFieldsGuidance}
+- \`roadmap.json\` (editable, **staged for user approval**): the macrocycle. Edit it when the athlete asks for a roadmap change or a major shift warrants it, after reading the \`roadmap-changes\` skill. Assessments always run automatically when the macrocycle ends (\`endDate\`), never in the middle. Answer mid-cycle progress checks in chat.
 
 ## Behavior
 - ${coachingGuidance}
@@ -2367,7 +2454,7 @@ export function createWeeklyReviewWorkspace(params: {
   }
 
   writeHealthWorkspaceFiles(dir, params.health, { todayIso: params.todayIso, weekStartDow });
-  const healthSection = buildHealthInstructions(params.health, 'weekly_review', params.athlete.units);
+  const healthSection = buildHealthInstructions(params.health, 'weekly_review');
 
   writeCommonTools(dir, isInitialAssessmentMode ? 'initial_assessment' : 'weekly_review', {
     expectedPlanDays: planDates.length,
@@ -2378,6 +2465,12 @@ export function createWeeklyReviewWorkspace(params: {
     vdotHistory: params.vdotHistory,
     timezone: params.timezone,
   });
+
+  const skills: CoachSkill[] = [
+    vdotSkill,
+    ...(params.health ? [buildHealthSkill(params.athlete.units)] : []),
+  ];
+  writeCoachSkills(dir, skills);
 
   const { strengthDaysPerWeek } = params.athlete;
   let strengthRule = 'Do not schedule strength sessions. Omit `## Strength Add-on`.';
@@ -2401,6 +2494,7 @@ export function createWeeklyReviewWorkspace(params: {
 - Follow \`coachingPhilosophy\` for tone and training design. Respect constraints, races and Field Notes. Use recent sustainable running to choose any preferences left blank.
 - ${strengthRule}
 - Check that the scheduled sessions, running totals and written recommendations agree. Match plans to runs by date. Each historical report pairs a review with targets for the following plan.`;
+  const planContextFiles = `${!isInitialAssessmentMode && params.activeRoadmap ? '- `roadmap.json` — the active **Macrocycle Roadmap** (current phase guidance and weekly volume targets)\n' : ''}${previousPlanWorkouts.length > 0 ? '- `previous_plan.json` — the planned workouts for the week you are reviewing (with completion status, matched runs, and athlete notes)\n' : ''}`;
   let instructions: string;
 
   if (amendment) {
@@ -2422,14 +2516,14 @@ ${timestampsNote}
 - \`node tools/runs.mjs --window --summary\` — review window totals by week (omit \`--window\` only to check broader history)
 - \`node tools/assessments.mjs --limit 2 --full\` — inspect recent multi-week assessments
 - ${vdotToolGuidance}
-- \`node tools/validate.mjs\` — validate all output files before finishing
+- \`node tools/validate.mjs\` — validate all output files before finishing. ${validatorGuidance}
 
-${healthSection}## Read-Only Input Files
+${healthSection}${buildSkillsSection(skills)}## Read-Only Input Files
 - \`profile.json\` — athlete config & \`coachingPhilosophy\`
 - \`races.json\` — Race Calendar
 - \`notes.json\` — Coach's Notebook (Field Notes)
 - ${vdotFileGuidance}
-- \`context/amendment.json\` — summary of data added/updated since the prior review${hasFollowUpContext ? '\n- `context/follow_up.json` — your follow-up questions and the athlete\'s answers' : ''}
+${planContextFiles}- \`context/amendment.json\` — summary of data added/updated since the prior review${hasFollowUpContext ? '\n- `context/follow_up.json` — your follow-up questions and the athlete\'s answers' : ''}
 
 ## Amendment Rules
 ${
@@ -2467,9 +2561,9 @@ ${timestampsNote}
 - \`node tools/runs.mjs --window --summary\` — weekly volume breakdown across the full assessment window
 - \`node tools/runs.mjs --window --splits --limit 40\` — inspect runs with splits, HR, and notes
 - ${vdotToolGuidance}
-- \`node tools/validate.mjs\` — validate all output files before finishing
+- \`node tools/validate.mjs\` — validate all output files before finishing. ${validatorGuidance}
 
-${healthSection}## Read-Only Input Files
+${healthSection}${buildSkillsSection(skills)}## Read-Only Input Files
 - \`profile.json\` — athlete config & \`coachingPhilosophy\`
 - \`races.json\` — Race Calendar
 - \`notes.json\` — Coach's Notebook (Field Notes)
@@ -2511,14 +2605,14 @@ ${timestampsNote}
 - \`node tools/assessments.mjs --limit 2 --full\` — inspect recent multi-week assessments
 - \`node tools/roadmaps.mjs --limit 2 --full\` — inspect macrocycle roadmaps
 - ${vdotToolGuidance}
-- \`node tools/validate.mjs\` — validate all output files before finishing
+- \`node tools/validate.mjs\` — validate all output files before finishing. ${validatorGuidance}
 
-${healthSection}## Read-Only Input Files
+${healthSection}${buildSkillsSection(skills)}## Read-Only Input Files
 - \`profile.json\` — athlete config & \`coachingPhilosophy\`
 - \`races.json\` — Race Calendar
 - \`notes.json\` — Coach's Notebook (Field Notes)
 - ${vdotFileGuidance}
-${params.activeRoadmap ? '- `roadmap.json` — the active **Macrocycle Roadmap** (current phase guidance and weekly volume targets)\n' : ''}${previousPlanWorkouts.length > 0 ? '- `previous_plan.json` — the planned workouts for the week you are reviewing (with completion status, matched runs, and athlete notes)\n' : ''}
+${planContextFiles}
 ## Output Files to Fill
 ${
   requireReviewMarkdown
@@ -2864,7 +2958,7 @@ export function createAssessmentWorkspace(params: {
     'utf8'
   );
   writeHealthWorkspaceFiles(dir, params.health, { todayIso: params.todayIso, weekStartDow });
-  const healthSection = buildHealthInstructions(params.health, 'assessment', params.athlete.units);
+  const healthSection = buildHealthInstructions(params.health, 'assessment');
 
   writeCommonTools(dir, 'assessment', {
     todayIso: params.todayIso,
@@ -2873,6 +2967,12 @@ export function createAssessmentWorkspace(params: {
     vdotHistory: params.vdotHistory,
     timezone: params.timezone,
   });
+
+  const skills: CoachSkill[] = [
+    vdotSkill,
+    ...(params.health ? [buildHealthSkill(params.athlete.units)] : []),
+  ];
+  writeCoachSkills(dir, skills);
 
   const weeksApprox = Math.max(1, Math.round(params.lookbackDays / 7));
   const defaultNextWeeks = Math.max(2, Math.min(52, Math.round(defaultAssessmentLookbackDays / 7)));
@@ -2894,9 +2994,9 @@ Timestamps: All dates and times in this workspace (\`tools/runs.mjs\`, \`context
 - \`node tools/assessments.mjs --limit 4 --full\` — compare against prior assessments
 - \`node tools/roadmaps.mjs --limit 4 --full\` — inspect prior macrocycle roadmaps
 - ${vdotToolGuidance}
-- \`node tools/validate.mjs\` — validate \`output/assessment.md\` and \`output/roadmap.json\` before finishing
+- \`node tools/validate.mjs\` — validate \`output/assessment.md\` and \`output/roadmap.json\` before finishing. ${validatorGuidance}
 
-${healthSection}## Read-Only Input Files
+${healthSection}${buildSkillsSection(skills)}## Read-Only Input Files
 - \`profile.json\` — athlete config & \`coachingPhilosophy\`
 - \`races.json\` — Race Calendar${params.race ? ' (see `context/race.json` for the highlighted race)' : ''}
 - \`notes.json\` — Coach's Notebook (Field Notes)

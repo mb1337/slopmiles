@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import fs from 'node:fs';
 import path from 'node:path';
-import { TODAY_ISO, config, root } from './_lib.mjs';
+import { TODAY_ISO, addDaysIso, config, fmtDistKm, isNum, readJson, root } from './_lib.mjs';
 
 const VALID_TYPES = new Set([
   'easy',
@@ -436,8 +436,99 @@ if (config.mode === 'chat') {
   validateReviewWorkspace();
 }
 
+const HARD_TYPES = new Set(['tempo', 'intervals', 'hills', 'race']);
+const NON_RUN_TYPES = new Set(['rest', 'strength', 'cross']);
+const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+const dayName = (iso) => DAYS[new Date(`${iso}T12:00:00Z`).getUTCDay()];
+const isIso = (v) => typeof v === 'string' && ISO_RE.test(v);
+const sum = (list, key) => list.reduce((total, item) => total + (isNum(item?.[key]) ? item[key] : 0), 0);
+
+function printRoadmapTotals(rel) {
+  const phases = (readJson(rel)?.phases || []).filter((p) => p && isIso(p.startDate) && isIso(p.endDate));
+  if (phases.length === 0) return;
+  console.log(`\n${rel}:`);
+  phases.forEach((p, i) => {
+    const days = Math.round((Date.parse(p.endDate) - Date.parse(p.startDate)) / 86400000) + 1;
+    console.log(
+      `- ${p.name}: ${dayName(p.startDate).slice(0, 3)} ${p.startDate}..${dayName(p.endDate).slice(0, 3)} ${p.endDate} (${days % 7 === 0 ? `${days / 7} wk` : `${days} days`}), ${p.targetWeeklyMinutesMin}-${p.targetWeeklyMinutesMax} min/wk`
+    );
+    const prev = phases[i - 1];
+    if (prev && p.startDate !== addDaysIso(prev.endDate, 1)) {
+      console.log(`  CHECK: should start ${addDaysIso(prev.endDate, 1)}, the day after "${prev.name}" ends`);
+    }
+  });
+}
+
+function printPlanTotals(rel, roadmapRel) {
+  const plan = readJson(rel);
+  if (!Array.isArray(plan) || plan.length === 0 || !plan.every((w) => isIso(w?.date))) return;
+  const runs = plan.filter((w) => !NON_RUN_TYPES.has(w.workoutType));
+  const hard = runs.filter((w) => HARD_TYPES.has(w.workoutType));
+  const strength = plan.filter((w) => w.workoutType === 'strength');
+  const runMinutes = sum(runs, 'targetDurationMinutes');
+  const hardMinutes = sum(hard, 'targetDurationMinutes');
+  console.log(`\n${rel} (${plan[0].date}..${plan[plan.length - 1].date}):`);
+  console.log(
+    `- Running: ${runs.length} runs, ${runMinutes} min, ${fmtDistKm(sum(runs, 'targetDistanceKm'))}${strength.length ? ` | Strength: ${strength.length} days, ${sum(strength, 'targetDurationMinutes')} min` : ''}`
+  );
+  if (runMinutes > 0) {
+    console.log(
+      `- Hard sessions (tempo, intervals, hills, race): ${hardMinutes} of ${runMinutes} min (${Math.round((hardMinutes / runMinutes) * 100)}%), counting their easy warm-up, recovery and cool-down`
+    );
+  }
+  const phase = (readJson(roadmapRel)?.phases || []).find(
+    (p) => p && p.startDate <= plan[0].date && p.endDate >= plan[0].date
+  );
+  if (phase && plan.length === 7 && isNum(phase.targetWeeklyMinutesMin) && isNum(phase.targetWeeklyMinutesMax)) {
+    const { targetWeeklyMinutesMin: min, targetWeeklyMinutesMax: max } = phase;
+    const verdict = runMinutes < min ? 'below' : runMinutes > max ? 'above' : 'within';
+    console.log(`- Roadmap phase "${phase.name}": ${min}-${max} min/wk, so this plan is ${verdict} target`);
+  }
+  for (const w of plan) {
+    if (w.dayOfWeek && w.dayOfWeek !== dayName(w.date)) {
+      console.log(`- CHECK: ${w.date} is a ${dayName(w.date)}, not ${w.dayOfWeek}`);
+    }
+  }
+}
+
+function printWordCount(rel, target) {
+  const file = path.join(root, rel);
+  const text = fs.existsSync(file) ? fs.readFileSync(file, 'utf8').trim() : '';
+  if (text) console.log(`\n${rel}: ${text.split(/\s+/).length} words (aim for about ${target}; a little over is fine)`);
+}
+
+/** In chat, only totals what the coach edited: the files are set up before tool_config.json. */
+function editedSinceSetup(...rels) {
+  const modified = (rel) => {
+    const file = path.join(root, rel);
+    return fs.existsSync(file) ? fs.statSync(file).mtimeMs : 0;
+  };
+  const setUpAt = modified('context/tool_config.json');
+  return rels.some((rel) => modified(rel) > setUpAt);
+}
+
+function printTotals() {
+  if (config.mode === 'chat') {
+    if (editedSinceSetup('plan/schedule.json')) printPlanTotals('plan/schedule.json', 'roadmap.json');
+    if (editedSinceSetup('roadmap.json')) printRoadmapTotals('roadmap.json');
+    return;
+  }
+  const writesAssessment = config.mode !== 'weekly_review';
+  if (writesAssessment) {
+    printWordCount('output/assessment.md', '250-400');
+    printRoadmapTotals('output/roadmap.json');
+  } else if (config.requireReviewMarkdown) {
+    printWordCount('output/review.md', '80-130');
+  }
+  if (config.mode !== 'assessment') {
+    printPlanTotals('output/schedule.json', writesAssessment ? 'output/roadmap.json' : 'roadmap.json');
+  }
+}
+
 if (errors.length > 0) {
   console.error('VALIDATION FAILED:\n- ' + errors.join('\n- '));
-  process.exit(1);
+  process.exitCode = 1;
+} else {
+  console.log('VALIDATION OK');
 }
-console.log('VALIDATION OK');
+printTotals();

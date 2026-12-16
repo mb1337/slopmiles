@@ -730,6 +730,23 @@ interface ReviewAmendmentInputs {
   runNotes: RunNote[];
 }
 
+/** The workouts planned for a date range, from the newest report that covers each day. */
+function collectPlannedWorkouts(
+  reports: WeeklyReportRecord[],
+  startDate: string,
+  endDate: string
+): PlannedWorkout[] {
+  const byDate = new Map<string, PlannedWorkout>();
+  for (const report of reports) {
+    for (const workout of report.analysis.plan ?? []) {
+      if (workout.date >= startDate && workout.date <= endDate && !byDate.has(workout.date)) {
+        byDate.set(workout.date, workout);
+      }
+    }
+  }
+  return Array.from(byDate.values()).sort((a, b) => a.date.localeCompare(b.date));
+}
+
 export async function amendWeeklyReviewReport(options: {
   reportId: string;
   triggerType: 'manual' | 'scheduled' | 'webhook';
@@ -919,6 +936,11 @@ export async function amendWeeklyReviewReport(options: {
         assessments: listAssessments(8, dataSource),
         activeRoadmap: getActiveRoadmap(dataSource),
         roadmaps: listRoadmaps(8, dataSource),
+        previousPlanWorkouts: collectPlannedWorkouts(
+          previousReports.filter((report) => report.id !== amendTarget.id),
+          weekStartDate,
+          weekEndDate
+        ),
         memories,
         runCorrections,
         runNotes,
@@ -1500,20 +1522,10 @@ export async function runWeeklyReviewJob(options?: {
 
     // Subsequent weekly review: review ONLY if the immediately preceding week had a plan
     // Collect planned workouts from the most recent report(s) covering the reviewed week
-    const previousPlanByDate = new Map<string, PlannedWorkout>();
-    for (const rep of previousReports) {
-      for (const workout of rep.analysis.plan ?? []) {
-        if (
-          workout.date >= reviewedWeekStart &&
-          workout.date <= reviewedWeekEnd &&
-          !previousPlanByDate.has(workout.date)
-        ) {
-          previousPlanByDate.set(workout.date, workout);
-        }
-      }
-    }
-    const previousPlanWorkouts = Array.from(previousPlanByDate.values()).sort((a, b) =>
-      a.date.localeCompare(b.date)
+    const previousPlanWorkouts = collectPlannedWorkouts(
+      previousReports,
+      reviewedWeekStart,
+      reviewedWeekEnd
     );
     const hasPlannedPreviousWeek = previousPlanWorkouts.length > 0;
 

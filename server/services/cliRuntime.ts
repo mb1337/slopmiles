@@ -116,6 +116,11 @@ export function buildSafeChildEnv(options?: {
     const val = source[key];
     if (val !== undefined) env[key] = val;
   }
+  // The coach's lookup tools run with `node`, which a server started by launchd or cron may not have
+  // on its PATH. Last, so it never replaces a version the CLI would otherwise find.
+  const nodeDir = path.dirname(process.execPath);
+  const pathDirs = (env.PATH ?? '').split(path.delimiter).filter(Boolean);
+  if (!pathDirs.includes(nodeDir)) env.PATH = [...pathDirs, nodeDir].join(path.delimiter);
   if (options?.extraKeys) {
     for (const key of options.extraKeys) {
       const val = source[key];
@@ -140,8 +145,10 @@ export function runCliCommand(options: {
   label?: string;
   cwd?: string;
   stdinText?: string;
+  /** Receives everything printed when the command ends, or so far when it times out. */
+  onOutput?: (stdout: string) => void;
 }): Promise<{ stdout: string; stderr: string; code: number | null }> {
-  const { bin, args, timeoutMs, env, cwd, stdinText } = options;
+  const { bin, args, timeoutMs, env, cwd, stdinText, onOutput } = options;
   const timeoutLabel = options.label || 'Command';
   return new Promise((resolve, reject) => {
     const hasStdin = stdinText !== undefined;
@@ -164,6 +171,7 @@ export function runCliCommand(options: {
         child.kill('SIGKILL');
       }, 3_000);
       killEscalationTimer.unref?.();
+      onOutput?.(stdout);
       reject(new Error(`${timeoutLabel} timed out after ${Math.round(timeoutMs / 1000)}s`));
     }, timeoutMs);
 
@@ -191,6 +199,7 @@ export function runCliCommand(options: {
       if (settled) return;
       settled = true;
       cleanup();
+      onOutput?.(stdout);
       resolve({ stdout, stderr, code });
     });
 
@@ -210,6 +219,42 @@ export interface CliRunStats {
   inputTokens?: number;
   cachedInputTokens?: number;
   outputTokens?: number;
+}
+
+/** One tool call made by the coach. */
+export interface CliRunStep {
+  tool: string;
+  /** The start of the command, or the file or search it was about. */
+  detail?: string;
+  /** Set when the call failed. */
+  error?: string;
+}
+
+/** What a CLI reported about a run, filled in even when the run fails. */
+export interface CliRunDetails {
+  stats?: CliRunStats;
+  steps?: CliRunStep[];
+  /** The CLI's own id for the run, for finding its transcript. */
+  externalId?: string;
+}
+
+const MAX_RUN_STEPS = 100;
+
+/** Shortens a tool call for the run record: first line only, so file contents stay out of it. */
+export function toRunStep(tool: string, detail?: unknown, error?: unknown): CliRunStep {
+  const shorten = (value: unknown, max: number) =>
+    typeof value === 'string' ? value.trim().slice(0, max) : '';
+  const firstLine = shorten(typeof detail === 'string' ? detail.trim().split('\n')[0] : '', 200);
+  const errorText = shorten(error, 300);
+  return {
+    tool,
+    ...(firstLine ? { detail: firstLine } : {}),
+    ...(errorText ? { error: errorText } : {}),
+  };
+}
+
+export function addRunStep(steps: CliRunStep[], step: CliRunStep): void {
+  if (steps.length < MAX_RUN_STEPS) steps.push(step);
 }
 
 /** Returns the value if it is a usable token count. */

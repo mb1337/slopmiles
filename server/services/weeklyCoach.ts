@@ -23,6 +23,7 @@ import { addDaysIso, diffDaysIso, getDayOfWeekName, getFirstPlanDates } from '..
 import { formatTimestampLocalDateTime, getLocalDateIso } from '../../shared/workoutUtils.js';
 import type { VdotDraft } from '../../shared/vdot.js';
 import {
+  failCoachRun,
   getCurrentVdot,
   getDataSource,
   getDefaultWorkoutTimes,
@@ -219,6 +220,7 @@ function buildWeeklyReviewPrompt(params: {
   planDates: Array<{ dayOfWeek: string; date: string }>;
   isPartialFirstWeek: boolean;
   hasPlannedPreviousWeek: boolean;
+  hasPreviousPlan: boolean;
   lookbackDays: number;
   isInitialReview: boolean;
   activeRoadmap?: MacrocycleRoadmap | null;
@@ -237,6 +239,7 @@ function buildWeeklyReviewPrompt(params: {
     planDates,
     isPartialFirstWeek,
     hasPlannedPreviousWeek,
+    hasPreviousPlan,
     lookbackDays,
     isInitialReview,
     activeRoadmap,
@@ -261,6 +264,10 @@ function buildWeeklyReviewPrompt(params: {
     const hasExistingReview = Boolean(amendment.baseReport.analysis.reviewMarkdown?.trim());
     const hasFollowUps =
       hasExistingReview && (amendment.baseReport.analysis.followUpQuestions?.length ?? 0) > 0;
+    const planContextFiles = [
+      ...(hasPreviousPlan ? ['previous_plan.json'] : []),
+      ...(activeRoadmap ? ['roadmap.json'] : []),
+    ];
     const reviewLabel = isInitialReview ? 'initial plan' : 'weekly review';
     const sinceLocal = formatTimestampLocalDateTime(amendment.sinceIso, timezone);
     const triggerLabel = amendment.autoTriggered
@@ -273,16 +280,16 @@ function buildWeeklyReviewPrompt(params: {
     return `You are a running coach conducting ${triggerLabel} to the athlete's ${reviewLabel} (originally from ${amendment.baseReport.weekEndDate} for the ${planDaysCount}-day plan ${calendarList}). Today is ${todayLabel}.
 
 ## What Changed Since the Prior Review
-- Added/changed since ${sinceLocal}: ${deltaSummary}${amendment.chatReason ? `\n- ${amendment.requestSource === 'follow_up_answers' ? 'Trigger' : 'Athlete request'}: ${amendment.chatReason}` : ''}
+- Added/changed since ${sinceLocal}: ${deltaSummary}${amendment.chatReason ? `\n- ${amendment.autoTriggered || amendment.requestSource === 'follow_up_answers' ? 'Trigger' : 'Athlete request'}: ${amendment.chatReason}` : ''}
 - Extended review window: ${amendment.baseReport.weekStartDate} through ${amendment.extendedWeekEndDate} (${lookbackDays} days / ${weeksLabel})
 - Full window totals: ${runs.length} runs | ${totalMinutes}m${isMultiWeek ? ` (~${avgWeeklyMinutes}m/wk avg — plan for ${planDaysCount} days)` : ''} | ${formatDist(totalMeters, units)} | ${formatElev(totalElev, units)}
-- Input files: \`profile.json\`, \`races.json\` (${upcomingRacesCount} upcoming), \`notes.json\` (${memoriesCount} notes), \`context/amendment.json\`
+- Input files: \`profile.json\`, \`races.json\` (${upcomingRacesCount} upcoming), \`notes.json\` (${memoriesCount} notes)${planContextFiles.map((file) => `, \`${file}\``).join('')}, \`context/amendment.json\`
 
 ## Workspace Overview
 Read \`INSTRUCTIONS.md\` first. ${hasExistingReview ? '`output/review.md`, ' : ''}\`output/schedule.json\`, and all ${planDaysCount} files in \`output/workouts/<date>.md\` are **already pre-populated** with the existing ${hasExistingReview ? 'review and ' : ''}plan.
 
 ## Task
-1. Read \`INSTRUCTIONS.md\`, \`context/amendment.json\`${hasFollowUps ? ', `context/follow_up.json` (your follow-up questions and the athlete\'s answers)' : ''}, and \`profile.json\` (plus \`races.json\` and \`notes.json\` if non-empty).
+1. Read \`INSTRUCTIONS.md\`, \`context/amendment.json\`${hasFollowUps ? ', `context/follow_up.json` (your follow-up questions and the athlete\'s answers)' : ''}${planContextFiles.map((file) => `, \`${file}\``).join('')}, and \`profile.json\` (plus \`races.json\` and \`notes.json\` if non-empty).
 2. ${hasRunChanges ? 'Inspect the newly added/updated runs with `node tools/runs.mjs --new --splits` and check updated window totals with `node tools/runs.mjs --window --summary`.' : 'Review updated window totals with `node tools/runs.mjs --window --summary` and `node tools/runs.mjs --window --splits`.'}
 ${hasExistingReview ? `3. Amend \`output/review.md\` (keep it brief) so it accurately incorporates the extra data${hasFollowUps ? ' and the athlete\'s answers' : ''} across ${amendment.baseReport.weekStartDate}–${amendment.extendedWeekEndDate}, and update \`output/questions.json\` (follow-up questions; usually \`[]\`).\n4.` : '3.'} Amend \`output/schedule.json\` and \`output/workouts/<date>.md\` **only where the extra data or athlete request warrants adjustment** (never modify \`readOnly: true\` past/completed days; keep workouts that still fit unchanged).
 ${hasExistingReview ? '5.' : '4.'} Run \`node tools/validate.mjs\` and fix any errors before finishing.`;
@@ -492,6 +499,7 @@ export async function generateWeeklyCoachingReview(
       planDates,
       isPartialFirstWeek,
       hasPlannedPreviousWeek,
+      hasPreviousPlan: previousPlanWorkouts.length > 0,
       lookbackDays,
       isInitialReview,
       activeRoadmap: options?.activeRoadmap,
@@ -521,7 +529,7 @@ export async function generateWeeklyCoachingReview(
       throw new Error(outcome.unavailableError);
     }
 
-    const result = readCoachWorkspaceResult(workspace.readResult, outcome.response);
+    const result = readCoachWorkspaceResult(workspace.readResult, outcome.response, outcome.runId);
     applyCoachVdotChange(result.vdot);
     return {
       analysis: result.analysis,
@@ -542,11 +550,16 @@ const COACH_MESSAGE_ERROR_LIMIT = 500;
  * example when its sandbox blocks every command), and then the output check is the first thing to
  * fail. Its last message usually says why, so it is added to the error and logged.
  */
-export function readCoachWorkspaceResult<T>(read: () => T, coachResponse: string | undefined): T {
+export function readCoachWorkspaceResult<T>(
+  read: () => T,
+  coachResponse: string | undefined,
+  runId?: string
+): T {
   try {
     return read();
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
+    if (runId) failCoachRun(runId, `Unusable output: ${message}`);
     const coachMessage = (coachResponse ?? '').replace(/\s+/g, ' ').trim();
     if (!coachMessage) {
       console.error(`[weeklyCoach] Coach output invalid: ${message}`);
@@ -728,7 +741,7 @@ Read \`INSTRUCTIONS.md\` first.
       throw new Error(outcome.unavailableError);
     }
 
-    const result = readCoachWorkspaceResult(workspace.readResult, outcome.response);
+    const result = readCoachWorkspaceResult(workspace.readResult, outcome.response, outcome.runId);
     applyCoachVdotChange(result.vdot);
     return {
       markdown: result.markdown,

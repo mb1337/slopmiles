@@ -514,7 +514,7 @@ describe('coach health tools', () => {
     assert.equal(Object.keys(context.series).sort().join(','), 'HK-A,HK-B,HK-C');
   });
 
-  function withHealthWorkspace(fn: (tool: (...args: string[]) => string, instructions: string) => void) {
+  function withHealthWorkspace(fn: (tool: (...args: string[]) => string, instructions: string, dir: string) => void) {
     const ws = createChatWorkspace({
       todayIso,
       timezone: 'America/Chicago',
@@ -528,18 +528,20 @@ describe('coach health tools', () => {
     });
     try {
       const toolPath = path.join(ws.dir, 'tools', 'health.mjs');
-      fn((...args) => execFileSync(process.execPath, [toolPath, ...args], { encoding: 'utf8', stdio: 'pipe' }), ws.instructions);
+      fn((...args) => execFileSync(process.execPath, [toolPath, ...args], { encoding: 'utf8', stdio: 'pipe' }), ws.instructions, ws.dir);
     } finally {
       ws.cleanup();
     }
   }
 
   it('documents the tools in the chat instructions without the changing snapshot', () => {
-    withHealthWorkspace((_tool, instructions) => {
+    withHealthWorkspace((_tool, instructions, dir) => {
       assert.doesNotMatch(instructions, /Current snapshot/);
       assert.match(instructions, /## Apple Health/);
       assert.match(instructions, /node tools\/health\.mjs readiness/);
-      assert.match(instructions, /splits per mile/);
+      const skill = fs.readFileSync(path.join(dir, '.agents/skills/apple-health/SKILL.md'), 'utf8');
+      assert.match(skill, /splits per mile/);
+      assert.doesNotMatch(instructions, /splits per mile/);
     });
   });
 
@@ -593,7 +595,7 @@ describe('coach health tools', () => {
     const without = createWeeklyReviewWorkspace(base);
     try {
       assert.ok(fs.existsSync(path.join(withHealth.dir, 'tools', 'health.mjs')));
-      assert.match(fs.readFileSync(path.join(withHealth.dir, 'INSTRUCTIONS.md'), 'utf8'), /run `readiness --days 7`/);
+      assert.match(fs.readFileSync(path.join(withHealth.dir, 'INSTRUCTIONS.md'), 'utf8'), /`readiness --days 7`/);
       assert.match(fs.readFileSync(path.join(withHealth.dir, 'INSTRUCTIONS.md'), 'utf8'), /Current snapshot/);
       assert.ok(!fs.existsSync(path.join(without.dir, 'tools', 'health.mjs')));
       assert.doesNotMatch(fs.readFileSync(path.join(without.dir, 'INSTRUCTIONS.md'), 'utf8'), /Apple Health/);
