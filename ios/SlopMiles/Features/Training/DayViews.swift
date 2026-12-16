@@ -994,38 +994,38 @@ struct TextEditorSheet: View {
 
     var body: some View {
         NavigationStack {
-            VStack(alignment: .leading, spacing: 12) {
-                TextField(prompt, text: $text, axis: .vertical)
-                    .lineLimit(4...14)
-                    .focused($focused)
-                    .slopField(focused: focused, minHeight: 120)
-                Spacer()
-            }
-            .padding(16)
-            .slopScreenBackground()
-            .navigationTitle(title)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel", role: .cancel) { dismiss() }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Save", role: .confirm) {
-                        Task {
-                            isSaving = true
-                            defer { isSaving = false }
-                            await $error.capture("Couldn't save") {
-                                try await save(text.trimmingCharacters(in: .whitespacesAndNewlines))
-                                dismiss()
+            TextField(prompt, text: $text, axis: .vertical)
+                .lineLimit(3...)
+                .focused($focused)
+                .frame(maxHeight: .infinity, alignment: .topLeading)
+                .slopField(focused: focused)
+                .padding(16)
+                .slopScreenBackground()
+                .navigationTitle(title)
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("Cancel", role: .cancel) { dismiss() }
+                    }
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Save", role: .confirm) {
+                            Task {
+                                isSaving = true
+                                defer { isSaving = false }
+                                await $error.capture("Couldn't save") {
+                                    try await save(text.trimmingCharacters(in: .whitespacesAndNewlines))
+                                    dismiss()
+                                }
                             }
                         }
+                        .disabled(isSaving || (text.nonEmpty == nil && initialText.isEmpty))
                     }
-                    .disabled(isSaving || (text.nonEmpty == nil && initialText.isEmpty))
                 }
-            }
-            .errorAlert($error)
+                .errorAlert($error)
         }
-        .presentationDetents([.medium, .large])
+        // A half sheet with the keyboard up: the keyboard adds its own height, so `.medium` would fill
+        // the screen, and offering `.large` makes the sheet jump to it as the keyboard opens.
+        .presentationDetents([.height(220)])
         .onAppear {
             text = initialText
             focused = true
