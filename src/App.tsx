@@ -1210,6 +1210,12 @@ export default function App() {
     }
   };
 
+  /** Rejects when the notes weren't saved, so the form can keep the text and show why. */
+  const handleSaveWorkoutNotes = async (reportId: string, workoutId: string, athleteNotes: string) => {
+    const res = await api.updateWorkoutCompletion(reportId, workoutId, { athleteNotes });
+    setReports((prev) => prev.map((r) => (r.id === reportId ? res.report : r)));
+  };
+
   /** Resolves true when the answers were saved, so the form can clear its drafts. */
   const handleAnswerFollowUps = async (
     reportId: string,
@@ -1300,20 +1306,28 @@ export default function App() {
     }
   };
 
+  const applyRunNotesResult = (res: { liveSync: LiveRunsSyncState | null; runs?: StravaRun[] }) => {
+    if (res.liveSync) {
+      setLiveSync(res.liveSync);
+    } else {
+      void syncLiveRuns(false);
+    }
+    if (res.runs) {
+      setPersistedRuns(res.runs);
+    } else {
+      void refreshPersistedRuns();
+    }
+  };
+
+  /** Rejects when the note wasn't saved, so the form can keep the text and show why. */
+  const handleSaveRunNote = async (runId: string, noteId: string | null, content: string) => {
+    applyRunNotesResult(await api.saveRunNote(runId, noteId, content));
+  };
+
   const handleDeleteRunNote = async (noteId: string) => {
     setErrorBanner(null);
     try {
-      const res = await api.deleteRunNote(noteId);
-      if (res.liveSync) {
-        setLiveSync(res.liveSync);
-      } else {
-        void syncLiveRuns(false);
-      }
-      if (res.runs) {
-        setPersistedRuns(res.runs);
-      } else {
-        void refreshPersistedRuns();
-      }
+      applyRunNotesResult(await api.deleteRunNote(noteId));
       void api.getShoes().then((s) => setShoes(s.shoes)).catch(() => undefined);
     } catch (err) {
       setErrorBanner(err instanceof Error ? err.message : String(err));
@@ -1936,6 +1950,8 @@ export default function App() {
                   onToggleStrength={handleToggleStrength}
                   onUpdateWorkoutTime={handleUpdateWorkoutTime}
                   onRevertRunCorrection={handleRevertRunCorrection}
+                  onSaveWorkoutNotes={handleSaveWorkoutNotes}
+                  onSaveRunNote={handleSaveRunNote}
                   onDeleteRunNote={handleDeleteRunNote}
                   onSelectRunShoe={handleSelectRunShoe}
                   onSaveShoe={handleSaveShoe}

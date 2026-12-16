@@ -7,7 +7,9 @@ import {
   Dumbbell,
   Flag,
   Pencil,
+  Plus,
   RotateCcw,
+  SquarePen,
   StickyNote,
   Trash2,
 } from 'lucide-react';
@@ -42,6 +44,7 @@ import {
   WORKOUT_STYLES,
 } from '../lib/format';
 import { MarkdownContent } from './MarkdownContent';
+import { AddNoteButton, NoteEditor } from './NoteEditor';
 import { hasWorkoutTargets, isMeaningfulMetricLabel, PlanVsActual } from './PlanVsActual';
 import { RunBreakdown } from './RunBreakdown';
 import { RunShoeQuickPicker } from './RunShoeQuickPicker';
@@ -58,6 +61,9 @@ export interface DayDetailContentProps {
     scheduledTime: string | null
   ) => Promise<void>;
   onRevertRunCorrection?: (runId: string) => Promise<void>;
+  /** Both reject when the note wasn't saved. */
+  onSaveWorkoutNotes?: (reportId: string, workoutId: string, notes: string) => Promise<void>;
+  onSaveRunNote?: (runId: string, noteId: string | null, content: string) => Promise<void>;
   onDeleteRunNote?: (noteId: string) => Promise<void>;
   shoes?: ShoeWithStats[];
   isOffline?: boolean;
@@ -146,6 +152,7 @@ function LoggedRunDetailCard({
   onSelectRunShoe,
   onAddShoe,
   onRevertRunCorrection,
+  onSaveRunNote,
   onDeleteRunNote,
 }: {
   run: StravaRun;
@@ -158,10 +165,13 @@ function LoggedRunDetailCard({
   onSelectRunShoe?: (runId: string, shoeId: string | null) => Promise<void>;
   onAddShoe?: () => void;
   onRevertRunCorrection?: (runId: string) => Promise<void>;
+  onSaveRunNote?: (noteId: string | null, content: string) => Promise<void>;
   onDeleteRunNote?: (noteId: string) => Promise<void>;
 }) {
   const [reverting, setReverting] = useState(false);
   const [deletingNoteId, setDeletingNoteId] = useState<string | null>(null);
+  /** The note being edited, or 'new' while adding one. */
+  const [editingNoteId, setEditingNoteId] = useState<string | null>(null);
   const runNotes = run.notes ?? [];
   const hasHeartrate = typeof run.averageHeartrate === 'number' && run.averageHeartrate > 0;
 
@@ -342,6 +352,19 @@ function LoggedRunDetailCard({
           <ul className="mt-1.5 divide-y divide-black/[0.06] dark:divide-white/[0.08]">
             {runNotes.map((note) => {
               const isDeleting = deletingNoteId === note.id;
+              if (onSaveRunNote && editingNoteId === note.id) {
+                return (
+                  <li key={note.id} className="py-2 first:pt-0.5 last:pb-0">
+                    <NoteEditor
+                      label="Edit run note"
+                      placeholder="Note"
+                      initialText={note.content}
+                      onSave={(text) => onSaveRunNote(note.id, text)}
+                      onClose={() => setEditingNoteId(null)}
+                    />
+                  </li>
+                );
+              }
               return (
                 <li
                   key={note.id}
@@ -358,6 +381,17 @@ function LoggedRunDetailCard({
                       <span>{formatShortDate(note.updatedAt)}</span>
                     </div>
                   </div>
+                  {onSaveRunNote && (
+                    <button
+                      type="button"
+                      onClick={() => setEditingNoteId(note.id)}
+                      aria-label="Edit run note"
+                      title="Edit run note"
+                      className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-stone-400 transition hover:bg-slop-panel hover:text-slop-ink dark:text-stone-500"
+                    >
+                      <Pencil className="h-3.5 w-3.5" />
+                    </button>
+                  )}
                   {onDeleteRunNote && (
                     <button
                       type="button"
@@ -384,6 +418,24 @@ function LoggedRunDetailCard({
         </div>
       )}
 
+      {onSaveRunNote && (
+        <div className="mt-3">
+          {editingNoteId === 'new' ? (
+            <NoteEditor
+              label="Run note"
+              placeholder="Tell your coach how this run felt, or why it was cut short."
+              onSave={(text) => onSaveRunNote(null, text)}
+              onClose={() => setEditingNoteId(null)}
+            />
+          ) : (
+            <AddNoteButton onClick={() => setEditingNoteId('new')}>
+              <Plus aria-hidden="true" className="h-3.5 w-3.5" />
+              Add note
+            </AddNoteButton>
+          )}
+        </div>
+      )}
+
       <RunBreakdown run={run} units={units} />
     </div>
   );
@@ -397,6 +449,8 @@ export function DayDetailContent({
   onToggleStrength,
   onUpdateWorkoutTime,
   onRevertRunCorrection,
+  onSaveWorkoutNotes,
+  onSaveRunNote,
   onDeleteRunNote,
   shoes = [],
   isOffline = false,
@@ -406,8 +460,12 @@ export function DayDetailContent({
 }: DayDetailContentProps) {
   const scheduledTimeInputId = useId();
   const [savingTime, setSavingTime] = useState(false);
+  const [editingNotes, setEditingNotes] = useState(false);
   const workout = day.workout;
   const reportId = day.workoutReportId;
+  const canEditNotes = Boolean(reportId && onSaveWorkoutNotes);
+  // A logged run takes its own notes, so the workout only offers one when there is no run.
+  const canAddNotes = canEditNotes && !day.isFuture && day.runs.length === 0;
   const matchedRunId = workout?.matchedRun?.runId;
   // The plan keeps a summary of its matched run, for when the run itself isn't loaded.
   const comparedRun =
@@ -654,11 +712,42 @@ export function DayDetailContent({
             />
           )}
 
-          {workout.athleteNotes && (
-            <div className="mt-3.5 max-w-3xl border-l-2 border-stone-300 pl-3.5 text-xs leading-relaxed text-stone-700 dark:border-stone-600 dark:text-stone-300">
-              <strong className="text-slop-ink">Your Notes: </strong>
-              {workout.athleteNotes}
+          {editingNotes && reportId && onSaveWorkoutNotes ? (
+            <div className="mt-3.5">
+              <NoteEditor
+                label="Your notes"
+                placeholder="How did it go? Anything your coach should know?"
+                initialText={workout.athleteNotes}
+                allowEmpty={Boolean(workout.athleteNotes)}
+                onSave={(text) => onSaveWorkoutNotes(reportId, workout.id, text)}
+                onClose={() => setEditingNotes(false)}
+              />
             </div>
+          ) : workout.athleteNotes ? (
+            <div className="mt-3.5 max-w-3xl border-l-2 border-stone-300 pl-3.5 text-xs leading-relaxed text-stone-700 dark:border-stone-600 dark:text-stone-300">
+              <p className="whitespace-pre-wrap break-words">
+                <strong className="text-slop-ink">Your Notes: </strong>
+                {workout.athleteNotes}
+              </p>
+              {canEditNotes && (
+                <button
+                  type="button"
+                  onClick={() => setEditingNotes(true)}
+                  className="mt-1 text-[11px] font-bold text-slop-accent hover:underline pointer-coarse:py-3"
+                >
+                  Edit notes
+                </button>
+              )}
+            </div>
+          ) : (
+            canAddNotes && (
+              <div className="mt-3">
+                <AddNoteButton onClick={() => setEditingNotes(true)}>
+                  <SquarePen aria-hidden="true" className="h-3.5 w-3.5" />
+                  Add notes for your coach
+                </AddNoteButton>
+              </div>
+            )
           )}
 
           {workout.rationale && (
@@ -699,6 +788,9 @@ export function DayDetailContent({
                   onSelectRunShoe={onSelectRunShoe}
                   onAddShoe={onAddShoe}
                   onRevertRunCorrection={onRevertRunCorrection}
+                  onSaveRunNote={
+                    onSaveRunNote ? (noteId, content) => onSaveRunNote(run.id, noteId, content) : undefined
+                  }
                   onDeleteRunNote={onDeleteRunNote}
                 />
               </div>
@@ -728,6 +820,8 @@ export function DayDetailPanel({
   onToggleStrength,
   onUpdateWorkoutTime,
   onRevertRunCorrection,
+  onSaveWorkoutNotes,
+  onSaveRunNote,
   onDeleteRunNote,
   shoes,
   isOffline,
@@ -802,6 +896,8 @@ export function DayDetailPanel({
         onToggleStrength={onToggleStrength}
         onUpdateWorkoutTime={onUpdateWorkoutTime}
         onRevertRunCorrection={onRevertRunCorrection}
+        onSaveWorkoutNotes={onSaveWorkoutNotes}
+        onSaveRunNote={onSaveRunNote}
         onDeleteRunNote={onDeleteRunNote}
         shoes={shoes}
         isOffline={isOffline}

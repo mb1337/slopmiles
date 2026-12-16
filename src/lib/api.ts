@@ -296,6 +296,23 @@ export const api = {
       method: 'DELETE',
     }),
 
+  /** Adds a note to a run, or rewrites the note `noteId`. */
+  saveRunNote: (runId: string, noteId: string | null, content: string) =>
+    apiRequest<{
+      note: RunNote;
+      notes: RunNote[];
+      liveSync: LiveRunsSyncState | null;
+      runs?: StravaRun[];
+    }>(
+      noteId
+        ? `/api/run-notes/${encodeURIComponent(noteId)}`
+        : `/api/runs/${encodeURIComponent(runId)}/notes`,
+      {
+        method: noteId ? 'PUT' : 'POST',
+        body: JSON.stringify({ content }),
+      }
+    ),
+
   deleteRunNote: (id: string) =>
     apiRequest<{
       ok: boolean;

@@ -288,7 +288,7 @@ struct DayDetailContent: View {
 
     @ViewBuilder
     private func workoutSection(_ workout: PlannedWorkout) -> some View {
-        let showsNotes = workout.athleteNotes?.nonEmpty != nil || (day.workoutReportID != nil && !day.isFuture)
+        let showsNotes = workout.athleteNotes?.nonEmpty != nil || canAddNotes
         // Rest days often have nothing above the notes, so nothing to space them from.
         let hasContentAboveNotes = hasSpecs(workout) || workout.hasScheduledActivity
             || workout.workoutType.isManuallyCompletable || workout.details?.nonEmpty != nil
@@ -478,6 +478,11 @@ struct DayDetailContent: View {
         }
     }
 
+    /// A logged run takes its own notes, so the workout only offers one when there is no run.
+    private var canAddNotes: Bool {
+        day.workoutReportID != nil && !day.isFuture && day.runs.isEmpty
+    }
+
     @ViewBuilder
     private func notes(_ workout: PlannedWorkout) -> some View {
         if let notes = workout.athleteNotes?.nonEmpty {
@@ -492,7 +497,7 @@ struct DayDetailContent: View {
                         .foregroundStyle(theme.accent)
                 }
             }
-        } else if day.workoutReportID != nil, !day.isFuture {
+        } else if canAddNotes {
             Button {
                 editingNotes = true
             } label: {

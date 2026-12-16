@@ -97,6 +97,9 @@ interface TrainingViewProps {
     scheduledTime: string | null
   ) => Promise<void>;
   onRevertRunCorrection?: (runId: string) => Promise<void>;
+  /** Both reject when the note wasn't saved. */
+  onSaveWorkoutNotes?: (reportId: string, workoutId: string, notes: string) => Promise<void>;
+  onSaveRunNote?: (runId: string, noteId: string | null, content: string) => Promise<void>;
   onDeleteRunNote?: (noteId: string) => Promise<void>;
   onSelectRunShoe?: (runId: string, shoeId: string | null) => Promise<void>;
   onSaveShoe?: (payload: ShoeFormSubmitPayload, editingShoeId: string | null) => Promise<void>;
@@ -137,6 +140,8 @@ export function TrainingView({
   onToggleStrength,
   onUpdateWorkoutTime,
   onRevertRunCorrection,
+  onSaveWorkoutNotes,
+  onSaveRunNote,
   onDeleteRunNote,
   onSelectRunShoe,
   onSaveShoe,
@@ -1115,6 +1120,8 @@ export function TrainingView({
                       onToggleStrength={onToggleStrength}
                       onUpdateWorkoutTime={isOffline ? undefined : onUpdateWorkoutTime}
                       onRevertRunCorrection={isOffline ? undefined : onRevertRunCorrection}
+                      onSaveWorkoutNotes={isOffline ? undefined : onSaveWorkoutNotes}
+                      onSaveRunNote={isOffline ? undefined : onSaveRunNote}
                       onDeleteRunNote={isOffline ? undefined : onDeleteRunNote}
                       shoes={shoes}
                       isOffline={isOffline}
@@ -1370,6 +1377,8 @@ export function TrainingView({
               onToggleStrength={onToggleStrength}
               onUpdateWorkoutTime={isOffline ? undefined : onUpdateWorkoutTime}
               onRevertRunCorrection={isOffline ? undefined : onRevertRunCorrection}
+              onSaveWorkoutNotes={isOffline ? undefined : onSaveWorkoutNotes}
+              onSaveRunNote={isOffline ? undefined : onSaveRunNote}
               onDeleteRunNote={isOffline ? undefined : onDeleteRunNote}
               shoes={shoes}
               isOffline={isOffline}
