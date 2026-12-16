@@ -11,6 +11,7 @@ import type {
   CoachMemory,
   CoachMemoryCategory,
   DataSourceMode,
+  DefaultWorkoutTimes,
   MacrocyclePhaseType,
   MacrocycleRoadmap,
   PlannedWorkout,
@@ -73,11 +74,13 @@ import {
   formatTimestampLocalDateTime,
   getRunLocalDateIso,
   getRunLocalTimestamp,
+  getWeekdayKeyFromDateIso,
   hasSeparateStrengthAddon,
   isCompletableWorkout,
   isRunWorkoutType,
   isWorkoutCompleted,
   normalizeStrengthAddon,
+  resolveWorkoutScheduledTime,
 } from '../../shared/workoutUtils.js';
 
 export const VALID_WORKOUT_TYPES: readonly WorkoutType[] = [
@@ -301,6 +304,9 @@ interface WorkspaceScheduleEntry {
   status?: 'completed' | 'past' | 'editable';
   strengthCompleted?: boolean;
   matchedRunId?: string;
+  /** Set by the athlete in the app. Shown to the coach, ignored when its edits are read back. */
+  scheduledTime?: string;
+  athleteNotes?: string;
   title: string;
   workoutType: WorkoutType;
   targetDurationMinutes: number;
@@ -367,6 +373,8 @@ interface WorkspaceContextRun {
   maxHeartrate?: number;
   sufferScore?: number;
   perceivedExertion?: number;
+  temperatureC?: number;
+  humidityPercent?: number;
   description?: string;
   splits?: RunSplit[];
   mileSplits?: RunSplit[];
@@ -444,6 +452,12 @@ function toWorkspaceContextRun(
     ...(entry.sufferScore !== undefined ? { sufferScore: entry.sufferScore } : {}),
     ...(entry.perceivedExertion !== undefined
       ? { perceivedExertion: entry.perceivedExertion }
+      : {}),
+    ...(entry.health?.temperatureC !== undefined
+      ? { temperatureC: entry.health.temperatureC }
+      : {}),
+    ...(entry.health?.humidityPercent !== undefined
+      ? { humidityPercent: entry.health.humidityPercent }
       : {}),
     ...(entry.description ? { description: entry.description } : {}),
     ...(entry.splits?.length ? { splits: entry.splits } : {}),
@@ -1043,6 +1057,22 @@ export interface ChatWorkspaceChanges {
   vdot?: VdotDraft;
 }
 
+const athletePlanFieldsGuidance =
+  '`scheduledTime` (planned local start, often just their usual time for that weekday) and `athleteNotes` (what the athlete wrote about that workout) are read-only, and any edits to them are ignored. Use them for timing and recovery. The athlete changes both in the app.';
+
+/** The parts of a planned workout that only the athlete sets. */
+function getAthletePlanFields(
+  workout: PlannedWorkout,
+  defaultWorkoutTimes?: DefaultWorkoutTimes
+): Pick<WorkspaceScheduleEntry, 'scheduledTime' | 'athleteNotes'> {
+  const scheduledTime = resolveWorkoutScheduledTime(workout, defaultWorkoutTimes);
+  const athleteNotes = workout.athleteNotes?.trim();
+  return {
+    ...(scheduledTime ? { scheduledTime } : {}),
+    ...(athleteNotes ? { athleteNotes } : {}),
+  };
+}
+
 export function createChatWorkspace(params: {
   /** Names the folder. Reusing one keeps the path the same between turns; its contents are always rebuilt. */
   workspaceId?: string;
@@ -1051,6 +1081,7 @@ export function createChatWorkspace(params: {
   reviewDayOfWeek?: number;
   athlete: AthleteProfile;
   activeReport: WeeklyReportRecord | null;
+  defaultWorkoutTimes?: DefaultWorkoutTimes;
   allReports: WeeklyReportRecord[];
   assessments?: AssessmentRecord[];
   activeRoadmap?: MacrocycleRoadmap | null;
@@ -1153,6 +1184,7 @@ export function createChatWorkspace(params: {
     }
 
     const scheduleEntries: WorkspaceScheduleEntry[] = params.activeReport.analysis.plan.map((w) => {
+      const athleteFields = getAthletePlanFields(w, params.defaultWorkoutTimes);
       const isEditable = !isWorkoutCompleted(w) && w.date >= params.todayIso;
       if (isEditable) {
         const serializedMd = serializeWorkoutMarkdown({
@@ -1173,6 +1205,7 @@ export function createChatWorkspace(params: {
           dayOfWeek: w.dayOfWeek,
           readOnly: false,
           status: 'editable',
+          ...athleteFields,
           ...(hasSeparateStrengthAddon(w) ? { strengthCompleted: Boolean(w.strengthCompleted) } : {}),
           title: w.title,
           workoutType: w.workoutType,
@@ -1189,6 +1222,7 @@ export function createChatWorkspace(params: {
         dayOfWeek: w.dayOfWeek,
         readOnly: true,
         status: isWorkoutCompleted(w) ? 'completed' : 'past',
+        ...athleteFields,
         ...(hasSeparateStrengthAddon(w) ? { strengthCompleted: Boolean(w.strengthCompleted) } : {}),
         ...(w.matchedRun ? { matchedRunId: w.matchedRun.runId } : {}),
         title: w.title,
@@ -1348,6 +1382,7 @@ ${healthSection}## Workspace Files
 - \`plan/follow_up.json\` (read-only, present when the review asked any): follow-up questions the coach asked in the weekly review, with the athlete's answers (\`answer: null\` if not answered yet). Use the answers as athlete-confirmed context.
 - \`plan/schedule.json\` & \`plan/workouts/<date>.md\` (editable, **staged for user approval**):
   - Edit only when proposing plan changes, and never touch \`readOnly: true\` days. ${workoutScheduleGuidance}
+  - ${athletePlanFieldsGuidance}
   - ${workoutMarkdownGuidance}
 ${
   params.activeReport
@@ -1989,6 +2024,7 @@ export function createWeeklyReviewWorkspace(params: {
   isPartialFirstWeek?: boolean;
   previousPlanWorkouts?: PlannedWorkout[];
   hasPlannedPreviousWeek?: boolean;
+  defaultWorkoutTimes?: DefaultWorkoutTimes;
   amendment?: ReviewAmendmentContext;
   currentVdot?: VdotRecord | null;
   vdotHistory?: VdotHistoryEntry[];
@@ -2141,6 +2177,7 @@ export function createWeeklyReviewWorkspace(params: {
             dayOfWeek: w.dayOfWeek,
             title: w.title,
             workoutType: w.workoutType,
+            ...getAthletePlanFields(w, params.defaultWorkoutTimes),
             targetDurationMinutes: w.targetDurationMinutes,
             targetDistanceKm: w.targetDistanceKm,
             targetPaceDescription: w.targetPaceDescription,
@@ -2173,7 +2210,6 @@ export function createWeeklyReviewWorkspace(params: {
             ...(hasSeparateStrengthAddon(w)
               ? { strengthCompleted: Boolean(w.strengthCompleted) }
               : {}),
-            ...(w.athleteNotes ? { athleteNotes: w.athleteNotes } : {}),
           };
         }),
         null,
@@ -2240,6 +2276,7 @@ export function createWeeklyReviewWorkspace(params: {
         date: d.date,
         dayOfWeek: d.dayOfWeek,
         ...(isLocked ? { readOnly: true, status: isWorkoutCompleted(existing) ? 'completed' : 'past' } : {}),
+        ...getAthletePlanFields(existing, params.defaultWorkoutTimes),
         title: existing.title,
         workoutType: existing.workoutType,
         targetDurationMinutes: existing.targetDurationMinutes,
@@ -2250,9 +2287,11 @@ export function createWeeklyReviewWorkspace(params: {
         workoutFile: `workouts/${d.date}.md`,
       };
     }
+    const defaultTime = params.defaultWorkoutTimes?.[getWeekdayKeyFromDateIso(d.date)];
     return {
       date: d.date,
       dayOfWeek: d.dayOfWeek,
+      ...(defaultTime ? { scheduledTime: defaultTime } : {}),
       title: '',
       workoutType: 'easy',
       targetDurationMinutes: 0,
@@ -2406,6 +2445,7 @@ ${
    - Keep the exact ${planDaysCount} dates & \`dayOfWeek\` entries in order.
    - ${lockedDates.size > 0 ? 'Never modify days marked `readOnly: true` (already completed or in the past). ' : ''}**Amend in place rather than rewriting from scratch**: preserve existing workouts and structure that still fit well, and adjust only the upcoming days/targets that warrant changes based on the newly added runs, notes, races, corrections, or athlete request.
    - ${workoutScheduleGuidance}
+   - ${athletePlanFieldsGuidance}
    - If a race in \`races.json\` falls on one of the plan dates, set \`workoutType: "race"\` on that date.
    - ${workoutMarkdownGuidance}
 
@@ -2446,6 +2486,7 @@ ${healthSection}## Read-Only Input Files
 3. \`output/schedule.json\`:
    - Keep the exact ${planDaysCount} dates & \`dayOfWeek\` entries in order, aligned with Phase 1 of \`output/roadmap.json\`.${isPartialFirstWeek ? `\n   - Because this is a **${planDaysCount}-day partial first week**, scale volume and key sessions proportionally to ${planDaysCount}/7 of a normal week (do not cram 7 days of mileage into ${planDaysCount} days).` : ''}
    - ${workoutScheduleGuidance}
+   - ${athletePlanFieldsGuidance}
    - If a race in \`races.json\` falls on one of the plan dates, set \`workoutType: "race"\` on that date.
 4. \`output/workouts/<date>.md\`:
    - ${workoutMarkdownGuidance}
@@ -2491,6 +2532,7 @@ ${
 }2. \`output/schedule.json\`:
    - Keep the exact ${planDaysCount} dates & \`dayOfWeek\` entries in order.${params.activeRoadmap ? ' Match volume and workouts to the phase covering the plan dates in `roadmap.json` (which can differ from today’s phase). Adjust for fatigue, injury or schedule constraints.' : ''}
    - ${workoutScheduleGuidance}
+   - ${athletePlanFieldsGuidance}
    - If a race in \`races.json\` falls on one of the ${planDaysCount} dates, set \`workoutType: "race"\` on that date.
 3. \`output/workouts/<date>.md\`:
    - ${workoutMarkdownGuidance}${

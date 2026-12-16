@@ -8,6 +8,8 @@ import {
   fmtDist,
   fmtHm,
   fmtPace,
+  fmtTemp,
+  fmtWeather,
   getWeekStartIso,
   isNum,
   parseCliArgs,
@@ -38,7 +40,6 @@ const dist = (meters) => fmtDist(meters, '-');
 const dur = (sec) => (isNum(sec) ? fmtClock(sec) : '-');
 const elev = (meters) =>
   isNum(meters) ? (units === 'mi' ? `${Math.round(meters * 3.28084)} ft` : `${Math.round(meters)} m`) : '-';
-const temp = (c) => (isNum(c) ? (units === 'mi' ? `${Math.round((c * 9) / 5 + 32)}F` : `${Math.round(c)}C`) : '-');
 const since = (days) => addDaysIso(TODAY_ISO, -(Math.max(1, Math.floor(days)) - 1));
 const zoneShares = (seconds) => {
   if (!Array.isArray(seconds)) return null;
@@ -327,8 +328,8 @@ function workoutCmd() {
   console.log(
     `Time ${dur(w.movingSeconds)} moving / ${dur(w.elapsedSeconds)} elapsed${w.distanceMeters ? `, ${dist(w.distanceMeters)} @ ${pace(w.averageSpeedMps)}` : ''}${isNum(w.maxSpeedMps) && w.isRun ? `, fastest ${pace(w.maxSpeedMps)}` : ''}${isNum(w.elevationGainMeters) ? `, +${elev(w.elevationGainMeters)}` : ''}${isNum(w.activeEnergyKcal) ? `, ${Math.round(w.activeEnergyKcal)} kcal` : ''}`
   );
-  const cond = [isNum(w.temperatureC) ? temp(w.temperatureC) : '', isNum(w.humidityPercent) ? `${Math.round(w.humidityPercent)}% humidity` : ''].filter(Boolean);
-  if (cond.length) console.log(`Weather: ${cond.join(', ')}`);
+  const weather = fmtWeather(w);
+  if (weather) console.log(`Weather: ${weather}`);
   const eff = [isNum(w.effortScore) ? `rated ${w.effortScore}/10` : '', isNum(w.estimatedEffortScore) ? `watch estimate ${w.estimatedEffortScore.toFixed(1)}/10` : ''].filter(Boolean);
   if (eff.length) console.log(`Effort: ${eff.join(', ')}`);
   if (isNum(w.averageHeartrate)) {
@@ -443,7 +444,7 @@ function efficiency() {
     ['date', 'id', 'dur', 'pace', 'HR', 'EF', 'decoupling', 'Z1-2%', 'temp'],
     runs.map((w) => {
       const zs = zoneShares(w.hrZoneSeconds);
-      return [w.date, w.id, dur(w.movingSeconds), pace(w.averageSpeedMps), r0(w.averageHeartrate), w.efficiencyFactor.toFixed(3), isNum(w.aerobicDecouplingPct) ? `${w.aerobicDecouplingPct.toFixed(1)}%` : '-', zs ? zs[0] + zs[1] : '-', temp(w.temperatureC)];
+      return [w.date, w.id, dur(w.movingSeconds), pace(w.averageSpeedMps), r0(w.averageHeartrate), w.efficiencyFactor.toFixed(3), isNum(w.aerobicDecouplingPct) ? `${w.aerobicDecouplingPct.toFixed(1)}%` : '-', zs ? zs[0] + zs[1] : '-', fmtTemp(w.temperatureC)];
     })
   );
   const easy = runs.filter((w) => {

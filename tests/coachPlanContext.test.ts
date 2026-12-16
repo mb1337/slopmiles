@@ -1,0 +1,260 @@
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { after, describe, it } from 'node:test';
+import type {
+  AthleteProfile,
+  DefaultWorkoutTimes,
+  PlannedWorkout,
+  StravaRun,
+  WeeklyReportRecord,
+} from '../shared/types.js';
+import { addDaysIso, getDayOfWeekName } from '../shared/trainingWeeks.js';
+import { getLocalDateIso } from '../shared/workoutUtils.js';
+import {
+  createChatWorkspace,
+  createWeeklyReviewWorkspace,
+} from '../server/services/coachWorkspace.js';
+
+const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'slopmiles-plan-context-test-'));
+after(() => fs.rmSync(tmpDir, { recursive: true, force: true }));
+
+const db = await import('../server/db.js');
+const { runCoachChatTurn } = await import('../server/services/coachChat.js');
+
+const athlete: AthleteProfile = {
+  name: 'Test Runner',
+  runDaysPerWeek: 4,
+  preferredLongRunDay: 'Sunday',
+  units: 'mi',
+  injuriesOrConstraints: '',
+  coachingPhilosophy: '',
+  strengthDaysPerWeek: 0,
+  strengthEquipment: '',
+  strengthNotes: '',
+};
+
+const TIMES: DefaultWorkoutTimes = {
+  sunday: '08:00',
+  monday: '06:30',
+  tuesday: '06:30',
+  wednesday: '06:30',
+  thursday: '06:30',
+  friday: '06:30',
+  saturday: '09:00',
+};
+
+function makeWorkout(date: string, overrides: Partial<PlannedWorkout> = {}): PlannedWorkout {
+  return {
+    id: `w-${date}`,
+    date,
+    dayOfWeek: getDayOfWeekName(date),
+    title: 'Easy run',
+    workoutType: 'easy',
+    targetDistanceKm: 8,
+    targetDurationMinutes: 45,
+    targetPaceDescription: 'Conversational',
+    targetHrZone: '',
+    details: 'Run easy.',
+    rationale: '',
+    completed: false,
+    ...overrides,
+  };
+}
+
+function makeReport(plan: PlannedWorkout[]): WeeklyReportRecord {
+  const start = plan[0].date;
+  return {
+    id: 'report-1',
+    createdAt: `${addDaysIso(start, -1)}T12:00:00Z`,
+    weekStartDate: addDaysIso(start, -7),
+    weekEndDate: addDaysIso(start, -1),
+    planStartDate: start,
+    planEndDate: plan[plan.length - 1].date,
+    dataSource: 'strava_api',
+    generatorMode: 'codex_cli',
+    modelUsed: 'test',
+    triggerType: 'manual',
+    runsCount: 0,
+    totalDistanceKm: 0,
+    totalMovingSeconds: 0,
+    totalElevationMeters: 0,
+    avgHeartrate: null,
+    runsSnapshot: [],
+    analysis: {
+      reviewMarkdown: '# Steady week',
+      nextWeekTargetMinutes: 90,
+      nextWeekTargetDistanceKm: 16,
+      plan,
+    },
+  };
+}
+
+const readJson = (dir: string, ...rel: string[]) =>
+  JSON.parse(fs.readFileSync(path.join(dir, ...rel), 'utf8'));
+
+describe('athlete plan details for the coach', () => {
+  const plan = [
+    makeWorkout('2026-12-07', { scheduledTime: '18:15', athleteNotes: 'Calf tight, cut it short.' }),
+    makeWorkout('2026-12-08', { athleteNotes: '  ' }),
+    makeWorkout('2026-12-09', { workoutType: 'rest', title: 'Rest', targetDurationMinutes: 0, targetDistanceKm: 0 }),
+  ];
+  const report = makeReport(plan);
+
+  it('shows times and notes in the chat plan and ignores edits to them', () => {
+    const ws = createChatWorkspace({
+      todayIso: '2026-12-08',
+      athlete,
+      activeReport: report,
+      defaultWorkoutTimes: TIMES,
+      allReports: [report],
+      liveRuns: [],
+      races: [],
+      memories: [],
+    });
+    try {
+      const schedule = readJson(ws.dir, 'plan', 'schedule.json');
+      assert.equal(schedule[0].scheduledTime, '18:15');
+      assert.equal(schedule[0].athleteNotes, 'Calf tight, cut it short.');
+      assert.equal(schedule[1].scheduledTime, '06:30');
+      assert.ok(!('athleteNotes' in schedule[1]));
+      assert.ok(!('scheduledTime' in schedule[2]));
+      assert.match(ws.instructions, /`scheduledTime` .* are read-only/);
+
+      schedule[1].scheduledTime = '20:00';
+      schedule[1].athleteNotes = 'Written by the coach';
+      fs.writeFileSync(path.join(ws.dir, 'plan', 'schedule.json'), JSON.stringify(schedule));
+      assert.deepEqual(ws.readChanges().workouts, []);
+
+      schedule[1].title = 'Tempo run';
+      fs.writeFileSync(path.join(ws.dir, 'plan', 'schedule.json'), JSON.stringify(schedule));
+      const [change] = ws.readChanges().workouts;
+      assert.equal(change.patch.title, 'Tempo run');
+      assert.ok(!('scheduledTime' in change.patch));
+      assert.ok(!('athleteNotes' in change.patch));
+    } finally {
+      ws.cleanup();
+    }
+  });
+
+  it('shows times in weekly reviews for the reviewed week and the new plan', () => {
+    const ws = createWeeklyReviewWorkspace({
+      todayIso: '2026-12-13',
+      lookbackDays: 7,
+      isInitialReview: false,
+      athlete,
+      runs: [],
+      previousReports: [report],
+      races: [],
+      memories: [],
+      planDates: [
+        { dayOfWeek: 'Monday', date: '2026-12-14' },
+        { dayOfWeek: 'Saturday', date: '2026-12-19' },
+      ],
+      previousPlanWorkouts: plan,
+      hasPlannedPreviousWeek: true,
+      defaultWorkoutTimes: TIMES,
+    });
+    try {
+      const previous = readJson(ws.dir, 'previous_plan.json');
+      assert.equal(previous[0].scheduledTime, '18:15');
+      assert.equal(previous[0].athleteNotes, 'Calf tight, cut it short.');
+      assert.deepEqual(
+        readJson(ws.dir, 'output', 'schedule.json').map((d: { scheduledTime: string }) => d.scheduledTime),
+        ['06:30', '09:00']
+      );
+    } finally {
+      ws.cleanup();
+    }
+  });
+
+  it('puts times and notes in the chat prompt', async () => {
+    const promptPath = path.join(tmpDir, 'prompt.txt');
+    const agyPath = path.join(tmpDir, 'mock-agy.mjs');
+    fs.writeFileSync(
+      agyPath,
+      `#!${process.execPath}
+import fs from 'node:fs';
+const args = process.argv.slice(2);
+fs.writeFileSync(${JSON.stringify(promptPath)}, args[args.indexOf('-p') + 1]);
+process.stdout.write(JSON.stringify({ status: 'SUCCESS', response: 'ok' }));
+`,
+      { mode: 0o755 }
+    );
+    const today = getLocalDateIso(new Date(), db.getScheduleConfig().timezone);
+    db.saveDataSource('strava_api');
+    db.saveAiProvider('antigravity_cli');
+    db.saveAgyCliPath(agyPath);
+    db.saveLiveRunsCache({
+      source: 'strava_api',
+      lookbackDays: 7,
+      fetchedAt: new Date().toISOString(),
+      runs: [],
+    });
+    db.saveWeeklyReport(
+      makeReport([
+        makeWorkout(today, { scheduledTime: '18:15', athleteNotes: 'Calf\ntight.' }),
+        makeWorkout(addDaysIso(today, 1), { scheduledTime: '06:30', athleteNotes: 'x'.repeat(300) }),
+      ])
+    );
+    await runCoachChatTurn({ message: 'Should I still run?', allowDemoFallback: false });
+
+    const prompt = fs.readFileSync(promptPath, 'utf8');
+    assert.match(prompt, new RegExp(`\\[${today} \\w{3} 18:15 · .*Easy run .*athlete note: "Calf tight\\."`));
+    assert.match(prompt, /06:30 · .*"x{200}\.\.\. \[full note in plan\/schedule\.json\]"/);
+  });
+});
+
+describe('tools/runs.mjs effort, tags and weather', () => {
+  const makeRun = (id: string, overrides: Partial<StravaRun>): StravaRun => ({
+    id,
+    name: id,
+    sportType: 'Run',
+    startDate: '2026-12-06T14:00:00Z',
+    distanceMeters: 8000,
+    movingTimeSeconds: 2700,
+    elapsedTimeSeconds: 2700,
+    totalElevationGainMeters: 10,
+    averageSpeedMps: 2.96,
+    source: 'strava_api',
+    ...overrides,
+  });
+
+  it('prints each only when the run has it', () => {
+    const ws = createChatWorkspace({
+      todayIso: '2026-12-08',
+      athlete,
+      activeReport: null,
+      allReports: [],
+      liveRuns: [
+        makeRun('tagged', { workoutType: 'long', perceivedExertion: 7 }),
+        makeRun('plain', { workoutType: 'default' }),
+        makeRun('hot', {
+          source: 'apple_health',
+          health: { activityType: 'running', temperatureC: 29, humidityPercent: 70 },
+        }),
+        makeRun('freezing', {
+          source: 'apple_health',
+          health: { activityType: 'running', temperatureC: 0 },
+        }),
+      ],
+      races: [],
+      memories: [],
+    });
+    try {
+      const out = execFileSync(process.execPath, [path.join(ws.dir, 'tools', 'runs.mjs')], {
+        encoding: 'utf8',
+      });
+      const line = (id: string) => out.split('\n').find((l) => l.includes(`id=${id}`)) ?? '';
+      assert.match(line('tagged'), /\(Run, tagged long run\).*\| RPE 7\/10/);
+      assert.match(line('plain'), /\(Run\) 45m/);
+      assert.doesNotMatch(line('plain'), /RPE|tagged|humidity/);
+      assert.match(line('hot'), / \| 84F, 70% humidity$/);
+      assert.match(line('freezing'), / \| 32F$/);
+    } finally {
+      ws.cleanup();
+    }
+  });
+});

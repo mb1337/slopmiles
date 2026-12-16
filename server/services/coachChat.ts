@@ -10,6 +10,7 @@ import type {
   CoachChatSession,
   CoachMemory,
   CoachMemoryCategory,
+  DefaultWorkoutTimes,
   GeneratorMode,
   LiveRunsSyncState,
   MacrocycleRoadmap,
@@ -47,6 +48,7 @@ import {
   isRunWorkoutType,
   isWorkoutCompleted,
   normalizeStrengthAddon,
+  resolveWorkoutScheduledTime,
 } from '../../shared/workoutUtils.js';
 import {
   appendCoachChatMessage,
@@ -62,6 +64,7 @@ import {
   getCoachChatSessionById,
   getCoachMemoryById,
   getDataSource,
+  getDefaultWorkoutTimes,
   getLiveRunsCache,
   getRaceById,
   getCurrentVdot,
@@ -131,6 +134,7 @@ function deriveSessionTitle(firstMessage: string): string {
 const MAX_INLINE_HISTORY_MESSAGES = 8;
 const MAX_INLINE_HISTORY_CHARS = 8_000;
 const MAX_INLINE_MESSAGE_CHARS = 12_000;
+const MAX_INLINE_WORKOUT_NOTE_CHARS = 200;
 
 function formatChatMessageLine(
   m: CoachChatMessage,
@@ -236,6 +240,7 @@ function buildCoachChatPrompt(params: {
   timezone?: string;
   athlete: AthleteProfile;
   report: WeeklyReportRecord | null;
+  defaultWorkoutTimes: DefaultWorkoutTimes;
   activeRoadmap?: MacrocycleRoadmap | null;
   races: RaceEvent[];
   memoriesCount: number;
@@ -255,6 +260,7 @@ function buildCoachChatPrompt(params: {
     timezone,
     athlete,
     report,
+    defaultWorkoutTimes,
     activeRoadmap,
     races,
     memoriesCount,
@@ -316,7 +322,13 @@ function buildCoachChatPrompt(params: {
         const strengthTag = hasSeparateStrengthAddon(w)
           ? ` · strength ${w.strengthCompleted ? 'done' : 'pending'}`
           : '';
-        return `- [${w.date} ${w.dayOfWeek.slice(0, 3)} · ${baseState}${strengthTag}] ${w.title} (${w.workoutType}, ${w.targetDurationMinutes}m)`;
+        const time = resolveWorkoutScheduledTime(w, defaultWorkoutTimes);
+        const note = w.athleteNotes?.replace(/\s+/g, ' ').trim() ?? '';
+        const noteText =
+          note.length > MAX_INLINE_WORKOUT_NOTE_CHARS
+            ? `${note.slice(0, MAX_INLINE_WORKOUT_NOTE_CHARS)}... [full note in plan/schedule.json]`
+            : note;
+        return `- [${w.date} ${w.dayOfWeek.slice(0, 3)}${time ? ` ${time}` : ''} · ${baseState}${strengthTag}] ${w.title} (${w.workoutType}, ${w.targetDurationMinutes}m)${noteText ? ` · athlete note: "${noteText}"` : ''}`;
       })
       .join('\n');
     planSnapshot = `Plan ${report.planStartDate}..${report.planEndDate} | Target ${getPlanTargetMinutes(report)}m\n${days}`;
@@ -594,6 +606,7 @@ async function executeCoachChatTurn(options: CoachChatTurnOptions): Promise<Coac
   const recentRoadmaps = listRoadmaps(8, source);
   const activeRoadmap = getActiveRoadmap(source);
   const reviewDayName = getReviewDayName(schedule.dayOfWeek);
+  const defaultWorkoutTimes = getDefaultWorkoutTimes();
 
   const requested = options.reportId ? getWeeklyReportById(options.reportId) : null;
   const activeReport = (requested && reportsForCoach([requested], source)[0]) ?? allReports[0] ?? null;
@@ -649,6 +662,7 @@ async function executeCoachChatTurn(options: CoachChatTurnOptions): Promise<Coac
       reviewDayOfWeek: schedule.dayOfWeek,
       athlete,
       activeReport,
+      defaultWorkoutTimes,
       allReports,
       assessments: recentAssessments,
       activeRoadmap,
@@ -685,6 +699,7 @@ async function executeCoachChatTurn(options: CoachChatTurnOptions): Promise<Coac
         timezone: schedule.timezone,
         athlete,
         report: activeReport,
+        defaultWorkoutTimes,
         activeRoadmap,
         races,
         memoriesCount: existingMemories.length,

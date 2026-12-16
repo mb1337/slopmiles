@@ -99,6 +99,21 @@ export function fmtElevDiff(meters) {
   return `${val >= 0 ? '+' : ''}${val}${suffix}`;
 }
 
+export function fmtTemp(celsius, empty = '-') {
+  if (!isNum(celsius)) return empty;
+  return units === 'mi' ? `${Math.round((celsius * 9) / 5 + 32)}F` : `${Math.round(celsius)}C`;
+}
+
+/** "84F, 70% humidity", with whichever parts were recorded. Empty when neither was. */
+export function fmtWeather({ temperatureC, humidityPercent }) {
+  return [
+    fmtTemp(temperatureC, ''),
+    isNum(humidityPercent) ? `${Math.round(humidityPercent)}% humidity` : '',
+  ]
+    .filter(Boolean)
+    .join(', ');
+}
+
 export function printTable(headers, rows) {
   const widths = headers.map((h, i) =>
     Math.max(h.length, ...rows.map((r) => String(r[i] ?? '').length))

@@ -25,6 +25,7 @@ import type { VdotDraft } from '../../shared/vdot.js';
 import {
   getCurrentVdot,
   getDataSource,
+  getDefaultWorkoutTimes,
   getScheduleConfig,
   listVdotHistory,
   saveCurrentVdot,
@@ -471,6 +472,7 @@ export async function generateWeeklyCoachingReview(
     isPartialFirstWeek,
     previousPlanWorkouts,
     hasPlannedPreviousWeek,
+    defaultWorkoutTimes: getDefaultWorkoutTimes(),
     amendment,
     currentVdot: getCurrentVdot(),
     vdotHistory: listVdotHistory(),
