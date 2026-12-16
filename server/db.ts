@@ -203,6 +203,12 @@ db.exec(`
     steps TEXT
   );
 
+  CREATE TABLE IF NOT EXISTS decision_cache (
+    key TEXT PRIMARY KEY,
+    created_at TEXT NOT NULL,
+    answer_json TEXT NOT NULL
+  );
+
   CREATE TABLE IF NOT EXISTS races (
     id TEXT PRIMARY KEY,
     name TEXT NOT NULL,
@@ -2318,6 +2324,26 @@ export function deleteRoadmap(id: string): boolean {
   });
 }
 
+const MAX_CACHED_DECISIONS = 1000;
+
+export function getCachedDecision<T>(key: string): T | null {
+  const row = db.prepare('SELECT answer_json FROM decision_cache WHERE key = ?').get(key) as
+    | { answer_json: string }
+    | undefined;
+  return row ? (JSON.parse(row.answer_json) as T) : null;
+}
+
+export function saveCachedDecision(key: string, answer: unknown): void {
+  db.prepare(
+    'INSERT OR REPLACE INTO decision_cache (key, created_at, answer_json) VALUES (?, ?, ?)'
+  ).run(key, new Date().toISOString(), JSON.stringify(answer));
+  db.prepare(
+    `DELETE FROM decision_cache WHERE key NOT IN (
+       SELECT key FROM decision_cache ORDER BY created_at DESC, rowid DESC LIMIT ?
+     )`
+  ).run(MAX_CACHED_DECISIONS);
+}
+
 export function appendSchedulerLog(entry: SchedulerLogEntry): void {
   db.prepare(
     `INSERT INTO scheduler_logs (id, timestamp, trigger_type, status, message, report_id)
@@ -3862,6 +3888,7 @@ export function deleteAllUserData(): DeletedDataCounts {
 
     db.prepare('DELETE FROM vdot_history').run();
     db.prepare('DELETE FROM coach_runs').run();
+    db.prepare('DELETE FROM decision_cache').run();
     db.prepare('DELETE FROM kv_store WHERE key IN (?, ?, ?)').run(
       'apple_health_meta',
       'live_runs_cache',

@@ -8,8 +8,10 @@ import type {
   ScheduleConfig,
   SchedulerStatus,
   StravaRun,
+  WeeklyReportRecord,
 } from '../../shared/types.js';
 import {
+  appendSchedulerLog,
   getDataSource,
   getLiveRunsCache,
   getPushNotificationConfig,
@@ -31,6 +33,8 @@ import {
   type AmendReviewResult,
   type WeeklyReviewJobResult,
 } from './reviewEngine.js';
+import { isDecisionsConfigured } from './decisions.js';
+import { scoreRunEditImpact } from './runDecisions.js';
 
 let activeTask: ScheduledTask | null = null;
 let workoutReminderTask: ScheduledTask | null = null;
@@ -413,12 +417,51 @@ export function startFollowUpAnswersAmendment(opts: {
   return true;
 }
 
-export function maybeTriggerAutoAmendmentForPreviousWeek(options?: {
+/** Edits less likely than this to change the coaching don't rewrite the review. */
+const MIN_RUN_EDIT_IMPACT = 0.3;
+
+/**
+ * Whether edits to already reviewed runs are worth rewriting the review for. Without the Decisions
+ * API, or when it fails, every edit is.
+ */
+async function areRunEditsWorthAmending(
+  report: WeeklyReportRecord,
+  updatedRuns: StravaRun[]
+): Promise<boolean> {
+  if (!isDecisionsConfigured()) return true;
+  try {
+    const { value, cached } = await scoreRunEditImpact(report.runsSnapshot, updatedRuns);
+    const worthAmending = value >= MIN_RUN_EDIT_IMPACT;
+    const likelihood = `${Math.round(value * 100)}% likely to change the coaching`;
+    console.log(
+      `[scheduler] Run edits for review ${report.id}: ${likelihood}; ${worthAmending ? 'amending' : 'keeping the review'}.`
+    );
+    if (!worthAmending && !cached) {
+      appendSchedulerLog({
+        id: crypto.randomUUID(),
+        timestamp: new Date().toISOString(),
+        triggerType: 'scheduled',
+        status: 'success',
+        message: `Kept the ${report.weekStartDate}–${report.weekEndDate} review after ${updatedRuns.length} run ${updatedRuns.length === 1 ? 'edit' : 'edits'} (${likelihood}).`,
+        reportId: report.id,
+      });
+    }
+    return worthAmending;
+  } catch (err) {
+    console.warn(
+      '[scheduler] Could not judge run edits, so amending the review:',
+      err instanceof Error ? err.message : err
+    );
+    return true;
+  }
+}
+
+export async function maybeTriggerAutoAmendmentForPreviousWeek(options?: {
   dataSource?: DataSourceMode;
   rawRecentRuns?: StravaRun[];
   now?: Date;
   fetchRunsOverride?: Parameters<typeof amendWeeklyReviewReport>[0]['fetchRunsOverride'];
-}): { triggered: boolean; queued?: boolean; reportId?: string; reason?: string } {
+}): Promise<{ triggered: boolean; queued?: boolean; reportId?: string; reason?: string }> {
   const dataSource = options?.dataSource ?? getDataSource();
   const latestReport = listWeeklyReports(1, dataSource)[0] ?? null;
   if (!latestReport || !latestReport.analysis.reviewMarkdown?.trim()) {
@@ -447,6 +490,18 @@ export function maybeTriggerAutoAmendmentForPreviousWeek(options?: {
     return { triggered: false };
   }
   lastAutoAmendFingerprintByReportId.set(latestReport.id, detection.fingerprint);
+
+  // New runs always count. Edits alone might be trivial.
+  if (
+    detection.addedRuns.length === 0 &&
+    !(await areRunEditsWorthAmending(latestReport, detection.updatedRuns))
+  ) {
+    return { triggered: false };
+  }
+  // A later sync found different changes while this one was being judged, and handles them all.
+  if (lastAutoAmendFingerprintByReportId.get(latestReport.id) !== detection.fingerprint) {
+    return { triggered: false };
+  }
 
   const job: QueuedAutoAmend = {
     reportId: latestReport.id,

@@ -119,7 +119,7 @@ async function defaultRunSync(): Promise<void> {
   if (getDataSource() !== 'strava_api' || !getStravaTokens()?.refreshToken) return;
   const state = await syncLiveRuns({ force: true });
   // Reads the freshly saved raw runs cache to detect changes to last week's reviewed runs.
-  maybeTriggerAutoAmendmentForPreviousWeek({ dataSource: state.source });
+  await maybeTriggerAutoAmendmentForPreviousWeek({ dataSource: state.source });
 }
 
 const DEFAULT_SYNC_CONFIG: WebhookSyncConfig = {

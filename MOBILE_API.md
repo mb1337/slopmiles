@@ -108,6 +108,7 @@ Endpoints a companion app is most likely to use:
 | --- | --- |
 | Weekly plans & reviews | `GET /api/reports`, `GET /api/reports/:id` |
 | Mark a workout done / adjust it | `PATCH /api/reports/:reportId/workouts/:workoutId` |
+| Effort against the plan | `GET /api/reports/:reportId/workouts/:workoutId/effort` → `{ effort: { score, confidence } \| null }`. `score` runs from 0 (much easier than planned) through 2 (as planned) to 4 (much harder) and can fall between levels; `confidence` is 0–1, and below 0.5 the answer is hard to tell. `null` means scoring is off on the server or the workout has no matched run. `502` means the scoring service failed. |
 | Runs | `GET /api/runs`, `GET /api/runs/live` (fetches from Strava; with Apple Health, re-reads what the phone uploaded). `splits` are per kilometer; `mileSplits`, when present, are per mile; show the set in the athlete's units. On Apple Health runs, `health.laps` can hold both the watch's kilometer and mile segments, each tagged `unit` and numbered from 1; show the series in the athlete's units (or the other one if that is all there is). |
 | Apple Health | `GET /api/apple-health/status`, `POST /api/apple-health/sync`, `POST /api/apple-health/disable`, `DELETE /api/apple-health/data` (see [Apple Health](#5-apple-health)) |
 | Run notes | `GET /api/run-notes`, `POST /api/runs/:runId/notes` |

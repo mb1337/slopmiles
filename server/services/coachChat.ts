@@ -595,7 +595,7 @@ async function executeCoachChatTurn(options: CoachChatTurnOptions): Promise<Coac
   if (!cachedLive) {
     cachedLive = await syncLiveRuns({ force: false }).catch(() => null);
     if (cachedLive && !cachedLive.fromCache) {
-      maybeTriggerAutoAmendmentForPreviousWeek({
+      await maybeTriggerAutoAmendmentForPreviousWeek({
         dataSource: cachedLive.source,
         rawRecentRuns: cachedLive.runs,
       });
@@ -1408,7 +1408,7 @@ export async function applyCoachChatProposal(
   if (!applied) throw new Error('The proposal could not be applied.');
 
   const autoAmend = !reviewAmendment && applied.correctionsChanged
-    ? maybeTriggerAutoAmendmentForPreviousWeek({
+    ? await maybeTriggerAutoAmendmentForPreviousWeek({
         now: options?.now,
         fetchRunsOverride: options?.fetchRunsOverride,
       })

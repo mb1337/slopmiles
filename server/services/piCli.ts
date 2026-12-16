@@ -56,7 +56,8 @@ const PI_EXTRA_ENV_KEYS = [
 
 // pi supports dozens of providers, each keyed by its own *_API_KEY variable (OPENROUTER_API_KEY,
 // ANTHROPIC_API_KEY, ...), plus Azure OpenAI and Amazon Bedrock settings.
-const PI_PROVIDER_ENV_PATTERN = /^(?:[A-Z0-9_]+_API_KEY|AZURE_OPENAI_[A-Z_]+|AWS_[A-Z_]+)$/;
+// The Decisions API key is SlopMiles' own, not a pi provider.
+const PI_PROVIDER_ENV_PATTERN = /^(?!GEMINI_DECISIONS_)(?:[A-Z0-9_]+_API_KEY|AZURE_OPENAI_[A-Z_]+|AWS_[A-Z_]+)$/;
 
 export function buildSafePiEnv(source: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
   return buildSafeChildEnv({

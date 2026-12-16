@@ -49,6 +49,7 @@ import { AddNoteButton, NoteEditor } from './NoteEditor';
 import { hasWorkoutTargets, isMeaningfulMetricLabel, PlanVsActual } from './PlanVsActual';
 import { RunBreakdown } from './RunBreakdown';
 import { RunShoeQuickPicker } from './RunShoeQuickPicker';
+import { WorkoutEffortLine } from './WorkoutEffortLine';
 
 export interface DayDetailContentProps {
   day: TrainingDay;
@@ -615,6 +616,14 @@ export function DayDetailContent({
               {comparedRun && (
                 <div className={compact ? '' : 'mt-3'}>
                   <PlanVsActual workout={workout} run={comparedRun} units={units} />
+                  {reportId && workout.matchedRun && !isOffline && (
+                    <WorkoutEffortLine
+                      key={workout.id}
+                      reportId={reportId}
+                      workout={workout}
+                      run={comparedRun}
+                    />
+                  )}
                 </div>
               )}
 

@@ -37,6 +37,7 @@ import type {
   VdotRecord,
   WeeklyReportRecord,
 } from '../../shared/types';
+import type { WorkoutEffortResponse } from '../../shared/workoutEffort';
 
 let onAuthRequiredCallback: (() => void) | null = null;
 
@@ -101,6 +102,11 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ code }),
     }),
+
+  getWorkoutEffort: (reportId: string, workoutId: string) =>
+    apiRequest<WorkoutEffortResponse>(
+      `/api/reports/${encodeURIComponent(reportId)}/workouts/${encodeURIComponent(workoutId)}/effort`
+    ),
 
   logout: () => apiRequest<{ ok: boolean }>('/api/auth/logout', { method: 'POST' }),
 

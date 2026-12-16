@@ -204,6 +204,8 @@ import {
   startFollowUpAnswersAmendment,
   stopWeeklyScheduler,
 } from './services/scheduler.js';
+import { scoreWorkoutEffort } from './services/runDecisions.js';
+import type { WorkoutEffortResponse } from '../shared/workoutEffort.js';
 import {
   describePushDeviceLabel,
   sendTestPushNotification,
@@ -977,7 +979,7 @@ app.get('/api/runs/live', async (req, res) => {
     const lookbackDaysOverride = req.query.days ? Number(req.query.days) : undefined;
     const state = await syncLiveRuns({ force, lookbackDaysOverride });
     const autoAmend = !state.fromCache
-      ? maybeTriggerAutoAmendmentForPreviousWeek({
+      ? await maybeTriggerAutoAmendmentForPreviousWeek({
           dataSource: state.source,
           rawRecentRuns: state.runs,
         })
@@ -1060,10 +1062,11 @@ app.post(
         // last week's review if its runs changed (as a Strava webhook sync does).
         const state = await syncLiveRuns({ force: true });
         for (const report of state.updatedReports ?? []) updatedReports.set(report.id, report);
-        autoAmendmentStarted = maybeTriggerAutoAmendmentForPreviousWeek({
+        const autoAmend = await maybeTriggerAutoAmendmentForPreviousWeek({
           dataSource: state.source,
           rawRecentRuns: state.runs,
-        }).triggered;
+        });
+        autoAmendmentStarted = autoAmend.triggered;
       }
       res.json({
         ok: true,
@@ -1106,7 +1109,7 @@ app.get('/api/run-corrections', (_req, res) => {
   res.json({ corrections: listRunCorrections() });
 });
 
-app.delete('/api/run-corrections/:runId', (req, res) => {
+app.delete('/api/run-corrections/:runId', async (req, res) => {
   const deleted = deleteRunCorrection(req.params.runId);
   if (!deleted) {
     res.status(404).json({ error: 'Run correction not found' });
@@ -1118,7 +1121,7 @@ app.delete('/api/run-corrections/:runId', (req, res) => {
     dataSource: liveSync?.source ?? getDataSource(),
     runs: persistedRuns.length > 0 ? persistedRuns : liveSync?.runs,
   });
-  const autoAmend = maybeTriggerAutoAmendmentForPreviousWeek();
+  const autoAmend = await maybeTriggerAutoAmendmentForPreviousWeek();
   res.json({
     ok: true,
     corrections: listRunCorrections(),
@@ -1717,6 +1720,24 @@ app.patch('/api/reports/:reportId/workouts/:workoutId', (req, res) => {
     res.json({ report: updated });
   } catch (err) {
     res.status(400).json({ error: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+// How hard a workout's matched run was compared with its plan
+app.get('/api/reports/:reportId/workouts/:workoutId/effort', async (req, res) => {
+  const report = getWeeklyReportById(req.params.reportId);
+  const workout = report?.analysis.plan.find((w) => w.id === req.params.workoutId);
+  if (!report || !workout) {
+    res.status(404).json({ error: 'Report or workout not found' });
+    return;
+  }
+  try {
+    const body: WorkoutEffortResponse = { effort: await scoreWorkoutEffort(report, workout) };
+    res.json(body);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    console.warn('[decisions] Could not score workout effort:', message);
+    res.status(502).json({ error: message });
   }
 });
 
