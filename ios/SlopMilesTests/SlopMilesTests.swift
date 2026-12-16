@@ -196,11 +196,15 @@ struct FormattingTests {
         #expect(UnitFormatter.minutes(120) == "2h 0m")
     }
 
-    @Test func parsesDaysAndTimestamps() {
+    @Test func parsesDaysAndTimestamps() throws {
         #expect(DateFormatting.daysBetween("2026-12-12", "2026-12-25") == 13)
         #expect(DateFormatting.parseTimestamp("2026-12-12T15:04:05.123Z") != nil)
         #expect(DateFormatting.parseTimestamp("2026-12-12T15:04:05Z") != nil)
         #expect(DateFormatting.countdown(to: "2026-12-13", from: "2026-12-12") == "Tomorrow")
+
+        // An evening in Chicago is already the next day in UTC.
+        let chicago = try #require(TimeZone(identifier: "America/Chicago"))
+        #expect(DateFormatting.monthDay(ofTimestamp: "2026-12-16T03:26:00.000Z", in: chicago) == DateFormatting.monthDay("2026-12-15"))
     }
 }
 

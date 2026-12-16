@@ -55,6 +55,12 @@ nonisolated enum DateFormatting {
         return date.formatted(.dateTime.month(.abbreviated).day())
     }
 
+    /// "Dec 8", the day an ISO-8601 timestamp falls on in `timeZone`.
+    static func monthDay(ofTimestamp timestamp: String, in timeZone: TimeZone) -> String {
+        guard let date = parseTimestamp(timestamp) else { return monthDay(timestamp) }
+        return monthDay(dayString(from: date, in: timeZone))
+    }
+
     /// "Mon"
     static func weekdayAbbreviation(_ day: String) -> String {
         guard let date = parseDay(day) else { return "" }

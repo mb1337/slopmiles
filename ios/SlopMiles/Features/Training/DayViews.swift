@@ -934,7 +934,7 @@ struct LoggedRunCard: View {
                     if note.isFromCoach {
                         Text("Coach ·").fontWeight(.bold).foregroundStyle(Hue.sky.text)
                     }
-                    Text(DateFormatting.monthDay(String(note.updatedAt.prefix(10))))
+                    Text(DateFormatting.monthDay(ofTimestamp: note.updatedAt, in: session.timeZone))
                 }
                 .bodyFont(10, weight: .semibold)
                 .foregroundStyle(SlopTheme.muted)
