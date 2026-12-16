@@ -17,7 +17,7 @@ struct TrainingProfileSection: View {
     @State private var setupError: ErrorMessage?
     @FocusState private var focus: Field?
 
-    private enum Field { case name, goal, philosophy, injuries, equipment, strengthNotes }
+    private enum Field { case name, goal, location, philosophy, injuries, equipment, strengthNotes }
 
     static let weekdays = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
     static let equipment = [
@@ -87,6 +87,15 @@ struct TrainingProfileSection: View {
                     Text("Kilometers (km & min/km)").tag(UnitPreference.km)
                 }
                 .pickerStyle(.segmented)
+            }
+            FieldLabel(String(localized: "Where You Run")) {
+                TextField("Denver, CO", text: text(\.location))
+                    .textContentType(.addressCityAndState)
+                    .focused($focus, equals: .location)
+                    .slopField(focused: focus == .location)
+                Text("Your coach searches the web for the forecast here when planning your week. Leave blank to plan without weather.")
+                    .bodyFont(12)
+                    .foregroundStyle(SlopTheme.muted)
             }
             FieldLabel(String(localized: "Coaching Style & Philosophy")) {
                 TextField("Polarized 80/20, time-on-feet progression, direct and data-focused…", text: text(\.coachingPhilosophy), axis: .vertical)

@@ -16,6 +16,8 @@ nonisolated struct AthleteProfile: Codable, Sendable, Hashable {
     var runDaysPerWeek: Int?
     var preferredLongRunDay: String?
     var units: UnitPreference
+    /// Where the athlete usually runs, for the coach's weather lookups.
+    var location: String?
     var injuriesOrConstraints: String?
     var coachingPhilosophy: String?
     var strengthDaysPerWeek: Int?
@@ -23,7 +25,7 @@ nonisolated struct AthleteProfile: Codable, Sendable, Hashable {
     var strengthNotes: String?
 
     private enum CodingKeys: String, CodingKey {
-        case name, goalEvent, runDaysPerWeek, preferredLongRunDay, units, injuriesOrConstraints
+        case name, goalEvent, runDaysPerWeek, preferredLongRunDay, units, location, injuriesOrConstraints
         case coachingPhilosophy, strengthDaysPerWeek, strengthEquipment, strengthNotes
     }
 
@@ -43,6 +45,7 @@ nonisolated struct AthleteProfile: Codable, Sendable, Hashable {
         if let runDaysPerWeek { try c.encode(runDaysPerWeek, forKey: .runDaysPerWeek) } else { try c.encodeNil(forKey: .runDaysPerWeek) }
         try c.encode(preferredLongRunDay ?? "", forKey: .preferredLongRunDay)
         try c.encode(units, forKey: .units)
+        try c.encode(location ?? "", forKey: .location)
         try c.encode(injuriesOrConstraints ?? "", forKey: .injuriesOrConstraints)
         try c.encode(coachingPhilosophy ?? "", forKey: .coachingPhilosophy)
         try c.encode(strengthDaysPerWeek ?? 0, forKey: .strengthDaysPerWeek)

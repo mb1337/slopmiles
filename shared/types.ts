@@ -536,6 +536,8 @@ export interface AthleteProfile {
   runDaysPerWeek: number | null;
   preferredLongRunDay: string; // '' means no preference / coach decides
   units: UnitPreference;
+  /** Where the athlete usually runs (e.g. "Denver, CO"), for weather lookups. Blank skips them. */
+  location?: string;
   injuriesOrConstraints: string;
   coachingPhilosophy: string;
   strengthDaysPerWeek: number;

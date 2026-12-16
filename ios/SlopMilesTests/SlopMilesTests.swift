@@ -512,6 +512,7 @@ struct SettingsEditingTests {
         #expect(sent.keys.contains("runDaysPerWeek"))
         #expect(sent["runDaysPerWeek"] is NSNull)
         #expect(sent["goalEvent"] as? String == "")
+        #expect(sent["location"] as? String == "")
         #expect(sent["units"] as? String == "km")
     }
 

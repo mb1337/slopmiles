@@ -289,6 +289,9 @@ function buildCoachChatPrompt(params: {
   if (athlete.preferredLongRunDay) {
     profileLines.push(`- Preferred long run day: ${athlete.preferredLongRunDay}`);
   }
+  if (athlete.location?.trim()) {
+    profileLines.push(`- Usually runs in: ${athlete.location.trim()}`);
+  }
   if (athlete.injuriesOrConstraints?.trim()) {
     profileLines.push(`- Injuries / Constraints: ${athlete.injuriesOrConstraints.trim()}`);
   }

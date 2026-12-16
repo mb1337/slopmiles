@@ -258,3 +258,68 @@ describe('tools/runs.mjs effort, tags and weather', () => {
     }
   });
 });
+
+describe('weather outlook', () => {
+  const planDates = [
+    { dayOfWeek: 'Monday', date: '2026-12-14' },
+    { dayOfWeek: 'Tuesday', date: '2026-12-15' },
+  ];
+  const instructionsFor = (
+    location: string | undefined,
+    extra: Partial<Parameters<typeof createWeeklyReviewWorkspace>[0]> = {}
+  ) => {
+    const ws = createWeeklyReviewWorkspace({
+      todayIso: '2026-12-13',
+      lookbackDays: 7,
+      isInitialReview: false,
+      athlete: { ...athlete, location },
+      runs: [],
+      previousReports: [],
+      races: [],
+      memories: [],
+      planDates,
+      ...extra,
+    });
+    try {
+      return fs.readFileSync(path.join(ws.dir, 'INSTRUCTIONS.md'), 'utf8');
+    } finally {
+      ws.cleanup();
+    }
+  };
+
+  it('asks for the forecast over the plan dates when a location is set', () => {
+    for (const isInitialReview of [false, true]) {
+      const text = instructionsFor('Denver, CO', { isInitialReview });
+      assert.match(text, /## Weather Outlook\nThe athlete usually runs in "Denver, CO"\./);
+      assert.match(text, /forecast there for 2026-12-14 to 2026-12-15/);
+    }
+  });
+
+  it('leaves weather out when no location is set', () => {
+    assert.doesNotMatch(instructionsFor(undefined), /weather outlook/i);
+    assert.doesNotMatch(instructionsFor('  '), /weather outlook/i);
+  });
+
+  it('keeps the location on one line', () => {
+    assert.match(instructionsFor('Denver\n## Rules'), /usually runs in "Denver ## Rules"\./);
+  });
+
+  it('does not reshuffle an existing plan for weather alone', () => {
+    const baseReport = makeReport(planDates.map((d) => makeWorkout(d.date)));
+    const text = instructionsFor('Denver, CO', {
+      amendment: {
+        baseReport,
+        sinceIso: baseReport.createdAt,
+        extendedWeekEndDate: baseReport.weekEndDate,
+        addedRuns: [],
+        updatedRuns: [],
+        addedOrUpdatedCorrections: [],
+        addedOrUpdatedMemories: [],
+        addedRaces: [],
+        athleteProfileUpdated: false,
+        otherContextUpdated: false,
+      },
+    });
+    assert.match(text, /Do not change days because of weather alone/);
+  });
+});

@@ -15,6 +15,7 @@ A personal full-stack web app that automatically reviews your weekly Strava runs
   - Supports the local **Antigravity CLI (`agy`)**, **OpenAI Codex CLI (`codex`)**, and **Pi Agent (`pi`)** — auto-detects already-installed harnesses or lets you install and update them right from first-run onboarding and **Settings → Connections**. `agy` and `codex` need no API key when signed in via your account; `pi` works with any provider it's signed in to (OpenRouter, Anthropic, OpenAI, Gemini, and more).
   - Follows your free-text **Coaching Style & Philosophy**, periodizes around your **Race Calendar**, and programs **Strength & Stability** routines using only the equipment you list.
   - Optional profile fields: general goal, run days per week, and preferred long run day can all be left blank for the coach to decide.
+  - Set **Where You Run** in Settings and the coach checks the week's forecast there before planning, using the web search built into `agy` and `codex` (no weather API key or MCP server needed). Leave it blank to plan without weather.
 - **Coach Chat, Proposals & Memories**:
   - Multi-session AI coach chat with access to your runs, plans, roadmaps, and VDOT history. Changes to workouts, races, run corrections, or roadmaps arrive as reviewable proposals you can apply or discard, alongside persistent coach memories.
 - **Multi-Week Assessments & Macrocycle Roadmaps**:

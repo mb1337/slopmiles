@@ -131,6 +131,7 @@ export function SettingsView({
   const runDaysId = useId();
   const longRunDayId = useId();
   const unitsId = useId();
+  const locationId = useId();
   const philosophyId = useId();
   const injuriesId = useId();
   const strengthDaysId = useId();
@@ -888,6 +889,34 @@ export function SettingsView({
                   <option value="mi">Miles (mi &amp; min/mi)</option>
                   <option value="km">Kilometers (km &amp; min/km)</option>
                 </select>
+              </div>
+
+              <div className="min-w-0 sm:col-span-2 lg:col-span-3">
+                <label
+                  htmlFor={locationId}
+                  className="block text-xs font-bold text-stone-700 dark:text-stone-300"
+                >
+                  Where You Run
+                </label>
+                <input
+                  id={locationId}
+                  name="location"
+                  type="text"
+                  maxLength={200}
+                  value={athlete.location ?? ''}
+                  onChange={(e) => updateAthlete({ location: e.target.value }, 'debounced')}
+                  onBlur={() => void flushAthleteSave()}
+                  placeholder="Denver, CO"
+                  aria-describedby={`${locationId}-hint`}
+                  className="slop-input mt-1 w-full rounded-xl px-3 py-2 text-base font-medium sm:text-sm"
+                />
+                <p
+                  id={`${locationId}-hint`}
+                  className="mt-1 text-xs text-stone-600 dark:text-stone-400"
+                >
+                  Your coach searches the web for the forecast here when planning your week. Leave
+                  blank to plan without weather.
+                </p>
               </div>
 
               <div className="min-w-0 sm:col-span-2 lg:col-span-3">

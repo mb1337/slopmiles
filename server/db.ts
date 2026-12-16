@@ -443,6 +443,7 @@ const DEFAULT_ATHLETE: AthleteProfile = {
   runDaysPerWeek: null,
   preferredLongRunDay: '',
   units: 'mi',
+  location: '', // Optional; only asked for in Settings.
   injuriesOrConstraints: '',
   coachingPhilosophy: '',
   strengthDaysPerWeek: 0,
@@ -610,6 +611,7 @@ const ATHLETE_TEXT_LIMITS: Record<
   name: 120,
   goalEvent: 500,
   preferredLongRunDay: 20,
+  location: 200,
   injuriesOrConstraints: 10_000,
   coachingPhilosophy: 10_000,
   strengthEquipment: 2_000,

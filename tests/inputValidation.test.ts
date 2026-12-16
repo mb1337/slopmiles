@@ -32,6 +32,7 @@ describe('athlete profile validation', () => {
   it('caps text lengths', () => {
     const patch = db.sanitizeAthleteProfilePatch({ name: 'x'.repeat(500) });
     assert.equal(patch.name?.length, 120);
+    assert.equal(db.sanitizeAthleteProfilePatch({ location: 'x'.repeat(500) }).location?.length, 200);
   });
 
   it('leaves stored values alone when the patch is invalid', () => {
