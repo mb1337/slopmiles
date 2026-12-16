@@ -189,11 +189,13 @@ struct TrainingView: View {
 
     // MARK: Week schedule
 
+    /// The week's latest run without a shoe, shown above the days even while its own day is open:
+    /// today is open by default, so a run that just synced would otherwise be easy to miss.
     private func untaggedQuickEntry(in week: TrainingWeek) -> (day: TrainingDay, run: StravaRun)? {
         guard session.shoes.contains(where: { !$0.retired }) else { return nil }
         for day in week.days.reversed() {
             if let run = day.runs.first(where: { $0.shoeId == nil }) {
-                return day.date == expandedDay ? nil : (day, run)
+                return (day, run)
             }
         }
         return nil
@@ -220,7 +222,7 @@ struct TrainingView: View {
                             .monoFont(11, weight: .semibold)
                             .foregroundStyle(SlopTheme.muted)
                     }
-                    RunShoeQuickPicker(run: quick.run, compactLabel: true, onAddShoe: { isAddingShoe = true })
+                    RunShoeQuickPicker(run: quick.run, onAddShoe: { isAddingShoe = true })
                 }
                 .padding(12)
                 .frame(maxWidth: .infinity, alignment: .leading)

@@ -471,8 +471,9 @@ export function TrainingView({
     );
   }, [weekDays]);
 
-  // Most recent untagged run in the selected week (for 1-tap tagging right on the Training tab
-  // even when another day—like today's rest day—is currently open).
+  // Most recent untagged run in the selected week, for 1-tap tagging above the days. Shown even
+  // while its own day is open: today is open by default, so a run that just synced would
+  // otherwise be easy to miss.
   const quickTagEntry = useMemo(() => {
     if (isOffline || activeShoes.length === 0 || !selectedWeek) return null;
     for (let i = selectedWeek.days.length - 1; i >= 0; i--) {
@@ -484,13 +485,6 @@ export function TrainingView({
     }
     return null;
   }, [isOffline, activeShoes.length, selectedWeek]);
-
-  const showQuickTagOnDesktop = Boolean(
-    quickTagEntry && quickTagEntry.day.date !== selectedDay?.date
-  );
-  const showQuickTagOnMobile = Boolean(
-    quickTagEntry && quickTagEntry.day.date !== expandedAccordionDate
-  );
 
   const copyPlanAsMarkdown = async () => {
     if (!planReport) return;
@@ -859,17 +853,9 @@ export function TrainingView({
           </div>
         </div>
 
-        {/* Single-tap quick shoe tag bar when an earlier run this week is untagged */}
-        {quickTagEntry && (showQuickTagOnDesktop || showQuickTagOnMobile) && (
-          <div
-            className={`mt-3.5 rounded-xl border border-slop-accent/25 bg-slop-soft-tint/45 px-3.5 py-2.5 ${
-              showQuickTagOnDesktop && showQuickTagOnMobile
-                ? 'block'
-                : showQuickTagOnDesktop
-                  ? 'hidden lg:block'
-                  : 'lg:hidden'
-            }`}
-          >
+        {/* Single-tap quick shoe tag bar when a run this week is untagged */}
+        {quickTagEntry && (
+          <div className="mt-3.5 rounded-xl border border-slop-accent/25 bg-slop-soft-tint/45 px-3.5 py-2.5">
             <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-xs">
               <div className="flex min-w-0 flex-wrap items-center gap-1.5">
                 <span className="font-bold uppercase tracking-wider text-slop-accent text-[10px]">
@@ -894,7 +880,6 @@ export function TrainingView({
               isOffline={isOffline}
               onSelectShoe={onSelectRunShoe}
               onAddShoe={onSaveShoe ? openAddShoe : undefined}
-              compactLabel
             />
           </div>
         )}

@@ -199,13 +199,15 @@ struct CameraCaptureView: UIViewControllerRepresentable {
 
 struct RunShoeQuickPicker: View {
     let run: StravaRun
-    var compactLabel = false
+    /// In a run's details: one row naming the shoe, which opens the full picker when tapped.
+    var collapsible = false
     var onAddShoe: (() -> Void)?
 
     @Environment(AppSession.self) private var session
     @Environment(\.units) private var units
     @Environment(\.slop) private var theme
     @State private var error: ErrorMessage?
+    @State private var isExpanded = false
     /// Opens on the run's shoe, so it's in view when the row scrolls.
     @State private var scrolledShoeID: String?
 
@@ -219,19 +221,8 @@ struct RunShoeQuickPicker: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            if !compactLabel {
-                HStack(spacing: 4) {
-                    EyebrowText(String(localized: "Shoe"))
-                    if assignedShoe != nil {
-                        Text("· Tap to switch or clear")
-                            .bodyFont(11)
-                            .foregroundStyle(SlopTheme.muted)
-                    } else if !selectableShoes.isEmpty {
-                        Text("· Tap shoe worn")
-                            .bodyFont(11, weight: .semibold)
-                            .foregroundStyle(theme.accent)
-                    }
-                }
+            if collapsible, !selectableShoes.isEmpty {
+                disclosureRow
             }
 
             if selectableShoes.isEmpty {
@@ -255,7 +246,7 @@ struct RunShoeQuickPicker: View {
                     }
                     .buttonStyle(.plain)
                 }
-            } else {
+            } else if !collapsible || isExpanded {
                 // One row that scrolls sideways, however many shoes there are.
                 ScrollView(.horizontal) {
                     LazyHStack(spacing: 8) {
@@ -292,11 +283,39 @@ struct RunShoeQuickPicker: View {
         .errorAlert($error)
     }
 
+    private var disclosureRow: some View {
+        Button {
+            withAnimation(AccordionReveal.animation) { isExpanded.toggle() }
+        } label: {
+            HStack(spacing: 8) {
+                EyebrowText(String(localized: "Shoe"))
+                if let assignedShoe {
+                    ShoeThumbnailView(shoe: assignedShoe, size: .sm)
+                }
+                Text(assignedShoe?.displayName ?? String(localized: "None"))
+                    .bodyFont(12, weight: .semibold)
+                    .foregroundStyle(assignedShoe == nil ? SlopTheme.muted : SlopTheme.body)
+                    .lineLimit(1)
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(isExpanded ? theme.accent : SlopTheme.faint)
+                    .rotationEffect(.degrees(isExpanded ? 180 : 0))
+            }
+            .frame(minHeight: 36)
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Shoe: \(assignedShoe?.displayName ?? String(localized: "None"))")
+        .accessibilityValue(isExpanded ? "Expanded" : "Collapsed")
+        .accessibilityHint("Shows shoes to choose from")
+    }
+
     private func shoeChip(_ shoe: Shoe) -> some View {
         let isSelected = run.shoeId == shoe.id
         let shape = RoundedRectangle(cornerRadius: ShoeThumbnailView.Size.md.cornerRadius + 4, style: .continuous)
         return Button {
             let nextID: String? = isSelected ? nil : shoe.id
+            withAnimation(AccordionReveal.animation) { isExpanded = false }
             Task {
                 await $error.capture("Couldn't update shoe") {
                     try await session.setRunShoe(runID: run.id, shoeID: nextID)

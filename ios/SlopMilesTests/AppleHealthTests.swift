@@ -278,6 +278,34 @@ struct AppleHealthTests {
     }
 
     @MainActor
+    @Test func backgroundDeliveryReloadsRunsOnlyWhileAppIsOpen() async throws {
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let url = URL(string: "https://background-delivery.test")!
+        defaults.set(true, forKey: "appleHealth.\(url.absoluteString).enabled")
+
+        let server = MockHealthServer()
+        var inBackground = true
+        let controller = HealthSyncController(
+            serverURL: url,
+            defaults: defaults,
+            reader: MockHealthReader(),
+            observer: MockHealthObserver(),
+            isAppInBackground: { inBackground }
+        )
+        let session = AppSession(client: server.makeClient(url: url), health: controller, onAuthLost: {})
+        await session.loadSettings()
+
+        try await controller.sync(reason: .background)
+        #expect(!session.hasLoadedRuns)
+
+        inBackground = false
+        try await controller.sync(reason: .background)
+        #expect(session.hasLoadedRuns)
+    }
+
+    @MainActor
     @Test func enableReloadsRoadmapsWhenSourceChangesAndTracksIsEnabling() async throws {
         let suite = UUID().uuidString
         let defaults = try #require(UserDefaults(suiteName: suite))

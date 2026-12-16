@@ -620,7 +620,7 @@ struct LoggedRunCard: View {
             telemetry
                 .padding(.top, 10)
 
-            RunShoeQuickPicker(run: run, onAddShoe: onAddShoe)
+            RunShoeQuickPicker(run: run, collapsible: true, onAddShoe: onAddShoe)
                 .padding(.top, 12)
 
             if let correction = run.correction {

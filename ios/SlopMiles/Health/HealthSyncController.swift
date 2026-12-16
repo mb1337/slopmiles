@@ -89,6 +89,7 @@ final class HealthSyncController {
     @ObservationIgnored private let observer: any HealthChangeObserving
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private let keyPrefix: String
+    @ObservationIgnored private let isAppInBackground: () -> Bool
     @ObservationIgnored private var currentSync: ActiveSync?
     @ObservationIgnored private var isStopping = false
     @ObservationIgnored private var isStopped = false
@@ -97,9 +98,11 @@ final class HealthSyncController {
         serverURL: URL,
         defaults: UserDefaults = .standard,
         reader: (any HealthDataReading)? = nil,
-        observer: (any HealthChangeObserving)? = nil
+        observer: (any HealthChangeObserving)? = nil,
+        isAppInBackground: @escaping () -> Bool = { UIApplication.shared.applicationState == .background }
     ) {
         self.defaults = defaults
+        self.isAppInBackground = isAppInBackground
         let store = reader == nil || observer == nil ? HKHealthStore() : nil
         self.reader = reader ?? HealthKitReader(store: store!)
         self.observer = observer ?? HealthKitChangeObserver(store: store!)
@@ -344,7 +347,9 @@ final class HealthSyncController {
             status = response.status
             let sourceChanged = session.settings?.dataSource != response.settings.dataSource
             session.applySettings(response.settings)
-            if reason != .background || sourceChanged {
+            // HealthKit also reports new workouts while the app is open, so show them right away.
+            // In the background the reload waits until the app is opened again.
+            if reason != .background || sourceChanged || !isAppInBackground() {
                 await session.reloadAfterHealthSync(
                     autoAmendmentStarted: response.autoAmendmentStarted == true,
                     sourceChanged: sourceChanged

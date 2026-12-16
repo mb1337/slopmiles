@@ -274,6 +274,7 @@ function LoggedRunDetailCard({
         isOffline={isOffline}
         onSelectShoe={onSelectRunShoe}
         onAddShoe={onAddShoe}
+        collapsible
       />
 
       {/* Correction details */}
