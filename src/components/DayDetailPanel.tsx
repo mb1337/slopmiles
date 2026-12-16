@@ -42,6 +42,7 @@ import {
   WORKOUT_STYLES,
 } from '../lib/format';
 import { MarkdownContent } from './MarkdownContent';
+import { hasWorkoutTargets, isMeaningfulMetricLabel, PlanVsActual } from './PlanVsActual';
 import { RunBreakdown } from './RunBreakdown';
 import { RunShoeQuickPicker } from './RunShoeQuickPicker';
 
@@ -69,18 +70,6 @@ interface DayDetailPanelProps extends DayDetailContentProps {
   canStepPrev: boolean;
   canStepNext: boolean;
   onStepDay: (delta: -1 | 1) => void;
-}
-
-const REDUNDANT_REST_LABEL_RE = /^(rest(\s+day)?|recovery|n\/?a|none|-+)$/i;
-
-function isMeaningfulMetricLabel(workout: PlannedWorkout, value?: string): boolean {
-  if (!value) return false;
-  const trimmed = value.trim();
-  if (!trimmed) return false;
-  if (workout.workoutType === 'rest' && REDUNDANT_REST_LABEL_RE.test(trimmed)) {
-    return false;
-  }
-  return true;
 }
 
 function getPrimaryActionLabel(workout: PlannedWorkout): string {
@@ -151,6 +140,7 @@ function LoggedRunDetailCard({
   run,
   units,
   isMatchedToWorkout,
+  isComparedToPlan,
   shoes = [],
   isOffline = false,
   onSelectRunShoe,
@@ -161,6 +151,8 @@ function LoggedRunDetailCard({
   run: StravaRun;
   units: UnitPreference;
   isMatchedToWorkout: boolean;
+  /** The run's main metrics already show next to the plan's targets, so leave them out here. */
+  isComparedToPlan: boolean;
   shoes?: ShoeWithStats[];
   isOffline?: boolean;
   onSelectRunShoe?: (runId: string, shoeId: string | null) => Promise<void>;
@@ -171,6 +163,7 @@ function LoggedRunDetailCard({
   const [reverting, setReverting] = useState(false);
   const [deletingNoteId, setDeletingNoteId] = useState<string | null>(null);
   const runNotes = run.notes ?? [];
+  const hasHeartrate = typeof run.averageHeartrate === 'number' && run.averageHeartrate > 0;
 
   return (
     <div className="py-1">
@@ -208,48 +201,48 @@ function LoggedRunDetailCard({
       </div>
 
       {/* Primary 4-metric strip: open hairline-bounded band */}
-      <div className="mt-3 grid grid-cols-2 gap-x-6 gap-y-2.5 border-y border-black/[0.07] py-3 dark:border-white/[0.08] sm:grid-cols-4">
-        <div className="min-w-0">
-          <div className="text-[0.6875rem] font-medium uppercase tracking-wider text-stone-500 dark:text-stone-400">
-            Distance
+      {!isComparedToPlan && (
+        <div className="mt-3 grid grid-cols-2 gap-x-6 gap-y-2.5 border-y border-black/[0.07] py-3 dark:border-white/[0.08] sm:grid-cols-4">
+          <div className="min-w-0">
+            <div className="text-[0.6875rem] font-medium uppercase tracking-wider text-stone-500 dark:text-stone-400">
+              Distance
+            </div>
+            <div className="font-mono-num mt-0.5 text-sm font-bold text-slop-ink sm:text-base">
+              {formatDistanceFromMeters(run.distanceMeters, units)}
+            </div>
           </div>
-          <div className="font-mono-num mt-0.5 text-sm font-bold text-slop-ink sm:text-base">
-            {formatDistanceFromMeters(run.distanceMeters, units)}
+          <div className="min-w-0">
+            <div className="text-[0.6875rem] font-medium uppercase tracking-wider text-stone-500 dark:text-stone-400">
+              Moving Time
+            </div>
+            <div className="font-mono-num mt-0.5 text-sm font-bold text-slop-ink sm:text-base">
+              {formatDuration(run.movingTimeSeconds)}
+            </div>
+          </div>
+          <div className="min-w-0">
+            <div className="text-[0.6875rem] font-medium uppercase tracking-wider text-stone-500 dark:text-stone-400">
+              Avg Pace
+            </div>
+            <div className="font-mono-num mt-0.5 text-sm font-bold text-slop-ink sm:text-base">
+              {formatPace(run.averageSpeedMps, units)}
+            </div>
+          </div>
+          <div className="min-w-0">
+            <div className="text-[0.6875rem] font-medium uppercase tracking-wider text-stone-500 dark:text-stone-400">
+              {hasHeartrate ? 'Avg HR' : 'Elevation'}
+            </div>
+            <div className="font-mono-num mt-0.5 text-sm font-bold text-slop-ink sm:text-base">
+              {hasHeartrate
+                ? `${Math.round(run.averageHeartrate ?? 0)} bpm`
+                : `+${formatElevation(run.totalElevationGainMeters, units)}`}
+            </div>
           </div>
         </div>
-        <div className="min-w-0">
-          <div className="text-[0.6875rem] font-medium uppercase tracking-wider text-stone-500 dark:text-stone-400">
-            Moving Time
-          </div>
-          <div className="font-mono-num mt-0.5 text-sm font-bold text-slop-ink sm:text-base">
-            {formatDuration(run.movingTimeSeconds)}
-          </div>
-        </div>
-        <div className="min-w-0">
-          <div className="text-[0.6875rem] font-medium uppercase tracking-wider text-stone-500 dark:text-stone-400">
-            Avg Pace
-          </div>
-          <div className="font-mono-num mt-0.5 text-sm font-bold text-slop-ink sm:text-base">
-            {formatPace(run.averageSpeedMps, units)}
-          </div>
-        </div>
-        <div className="min-w-0">
-          <div className="text-[0.6875rem] font-medium uppercase tracking-wider text-stone-500 dark:text-stone-400">
-            {typeof run.averageHeartrate === 'number' && run.averageHeartrate > 0
-              ? 'Avg HR'
-              : 'Elevation'}
-          </div>
-          <div className="font-mono-num mt-0.5 text-sm font-bold text-slop-ink sm:text-base">
-            {typeof run.averageHeartrate === 'number' && run.averageHeartrate > 0
-              ? `${Math.round(run.averageHeartrate)} bpm`
-              : `+${formatElevation(run.totalElevationGainMeters, units)}`}
-          </div>
-        </div>
-      </div>
+      )}
 
       {/* Secondary telemetry row */}
       <div className="font-mono-num mt-2.5 flex flex-wrap gap-x-3.5 gap-y-1 text-[11px] font-semibold text-stone-500 dark:text-stone-400">
-        {typeof run.averageHeartrate === 'number' && run.averageHeartrate > 0 && (
+        {(hasHeartrate || isComparedToPlan) && (
           <span>+{formatElevation(run.totalElevationGainMeters, units)}</span>
         )}
         {typeof run.maxHeartrate === 'number' && run.maxHeartrate > 0 && (
@@ -415,6 +408,12 @@ export function DayDetailContent({
   const [savingTime, setSavingTime] = useState(false);
   const workout = day.workout;
   const reportId = day.workoutReportId;
+  const matchedRunId = workout?.matchedRun?.runId;
+  // The plan keeps a summary of its matched run, for when the run itself isn't loaded.
+  const comparedRun =
+    workout && hasWorkoutTargets(workout)
+      ? (day.runs.find((run) => run.id === matchedRunId) ?? workout.matchedRun)
+      : undefined;
   const strengthContent = workout ? normalizeStrengthAddon(workout.strengthAddon) : '';
   const hasSeparateStrength = workout ? hasSeparateStrengthAddon(workout) : false;
   const isFutureIncomplete = day.isFuture && Boolean(workout && !workout.completed);
@@ -502,10 +501,7 @@ export function DayDetailContent({
               )}
 
               {/* Target metrics inline spec row */}
-              {(workout.targetDurationMinutes > 0 ||
-                workout.targetDistanceKm > 0 ||
-                showPacePill ||
-                showHrPill) && (
+              {!comparedRun && hasWorkoutTargets(workout) && (
                 <div
                   className={`flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-stone-600 dark:text-stone-400 ${compact ? '' : 'mt-1.5'}`}
                 >
@@ -544,6 +540,12 @@ export function DayDetailContent({
                       </span>
                     </>
                   )}
+                </div>
+              )}
+
+              {comparedRun && (
+                <div className={compact ? '' : 'mt-3'}>
+                  <PlanVsActual workout={workout} run={comparedRun} units={units} />
                 </div>
               )}
 
@@ -690,7 +692,8 @@ export function DayDetailContent({
                 <LoggedRunDetailCard
                   run={run}
                   units={units}
-                  isMatchedToWorkout={workout?.matchedRun?.runId === run.id}
+                  isMatchedToWorkout={matchedRunId === run.id}
+                  isComparedToPlan={comparedRun !== undefined && matchedRunId === run.id}
                   shoes={shoes}
                   isOffline={isOffline}
                   onSelectRunShoe={onSelectRunShoe}

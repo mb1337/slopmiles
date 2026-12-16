@@ -1,0 +1,92 @@
+import type { MatchedSyncedRun, PlannedWorkout, StravaRun, UnitPreference } from '../../shared/types';
+import {
+  formatDistance,
+  formatDistanceFromMeters,
+  formatDuration,
+  formatMinutes,
+  formatPace,
+} from '../lib/format';
+
+const REDUNDANT_REST_LABEL_RE = /^(rest(\s+day)?|recovery|n\/?a|none|-+)$/i;
+
+export function isMeaningfulMetricLabel(workout: PlannedWorkout, value?: string): boolean {
+  const trimmed = value?.trim();
+  if (!trimmed) return false;
+  return workout.workoutType !== 'rest' || !REDUNDANT_REST_LABEL_RE.test(trimmed);
+}
+
+export function hasWorkoutTargets(workout: PlannedWorkout): boolean {
+  return (
+    workout.targetDurationMinutes > 0 ||
+    workout.targetDistanceKm > 0 ||
+    isMeaningfulMetricLabel(workout, workout.targetPaceDescription) ||
+    isMeaningfulMetricLabel(workout, workout.targetHrZone)
+  );
+}
+
+/** The workout's targets next to what the matched run recorded. */
+export function PlanVsActual({
+  workout,
+  run,
+  units,
+}: {
+  workout: PlannedWorkout;
+  run: StravaRun | MatchedSyncedRun;
+  units: UnitPreference;
+}) {
+  const heartRate = run.averageHeartrate ?? 0;
+  const rows: { label: string; planned: string | null; actual: string | null }[] = [
+    {
+      label: 'Duration',
+      planned: workout.targetDurationMinutes > 0 ? formatMinutes(workout.targetDurationMinutes) : null,
+      actual: run.movingTimeSeconds > 0 ? formatDuration(run.movingTimeSeconds) : null,
+    },
+    {
+      label: 'Distance',
+      planned: workout.targetDistanceKm > 0 ? `~${formatDistance(workout.targetDistanceKm, units)}` : null,
+      actual: run.distanceMeters > 0 ? formatDistanceFromMeters(run.distanceMeters, units) : null,
+    },
+    {
+      label: 'Pace',
+      planned: isMeaningfulMetricLabel(workout, workout.targetPaceDescription)
+        ? workout.targetPaceDescription.trim()
+        : null,
+      actual: run.averageSpeedMps > 0 ? formatPace(run.averageSpeedMps, units) : null,
+    },
+    {
+      label: 'Heart rate',
+      planned: isMeaningfulMetricLabel(workout, workout.targetHrZone) ? workout.targetHrZone.trim() : null,
+      actual: heartRate > 0 ? `${Math.round(heartRate)} bpm` : null,
+    },
+  ].filter((row) => row.planned || row.actual);
+
+  return (
+    <table className="w-full max-w-xl table-fixed border-y border-black/[0.07] text-left text-xs dark:border-white/[0.08] sm:text-sm">
+      <caption className="sr-only">Planned targets compared with the synced run</caption>
+      <thead>
+        <tr className="text-[0.6875rem] uppercase tracking-wider">
+          <td className="w-24 sm:w-32" />
+          <th scope="col" className="py-2 pr-3 font-medium text-stone-500 dark:text-stone-400">
+            Planned
+          </th>
+          <th scope="col" className="py-2 font-bold text-emerald-700 dark:text-emerald-400">
+            Actual
+          </th>
+        </tr>
+      </thead>
+      <tbody className="divide-y divide-black/[0.06] border-t border-black/[0.06] dark:divide-white/[0.08] dark:border-white/[0.08]">
+        {rows.map(({ label, planned, actual }) => (
+          <tr key={label} className="align-baseline">
+            <th scope="row" className="py-2 pr-3 text-xs font-medium text-stone-500 dark:text-stone-400">
+              {label}
+            </th>
+            <td className="font-mono-num break-words py-2 pr-3 font-semibold text-stone-700 dark:text-stone-300">
+              {planned ?? '—'}
+            </td>
+            <td className="font-mono-num break-words py-2 font-bold text-slop-ink">{actual ?? '—'}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
