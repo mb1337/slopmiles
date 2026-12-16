@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { after, describe, it } from 'node:test';
+import { after, describe, it, mock } from 'node:test';
 
 const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'slopmiles-agy-test-'));
 const mockModePath = path.join(tmpDir, 'mock-mode.json');
@@ -42,6 +42,33 @@ describe('runAgyWorkspacePrompt', () => {
     });
     assert.equal(out.response, 'Done.');
     assert.equal(out.conversationId, 'c1');
+  });
+
+  it('logs usage with cached tokens counted as part of the input', async () => {
+    setMockMode({
+      envelope: {
+        conversation_id: 'c1',
+        status: 'SUCCESS',
+        response: 'Done.',
+        duration_seconds: 28.13,
+        usage: { input_tokens: 19844, output_tokens: 3440, cache_read_tokens: 24106, total_tokens: 23284 },
+      },
+    });
+    const log = mock.method(console, 'log', () => {});
+    try {
+      await agyCli.runAgyWorkspacePrompt({
+        cwd: tmpDir,
+        prompt: 'Write the plan',
+        model: 'gemini-4-neon-medium',
+        agyCliPath: mockAgyPath,
+      });
+      assert.match(
+        String(log.mock.calls.at(-1)?.arguments[0]),
+        /completed in 28\.1s, 43950 tokens in \(55% cached\), 3440 tokens out/
+      );
+    } finally {
+      log.mock.restore();
+    }
   });
 
   it('fails with the denied tool and sandbox warning when headless mode denies an action', async () => {

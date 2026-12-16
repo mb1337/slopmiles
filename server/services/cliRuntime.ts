@@ -203,6 +203,37 @@ export function runCliCommand(options: {
   });
 }
 
+export interface CliRunStats {
+  durationSeconds?: number;
+  toolCalls?: number;
+  /** All input tokens, including the ones read from the provider's cache. */
+  inputTokens?: number;
+  cachedInputTokens?: number;
+  outputTokens?: number;
+}
+
+/** Returns the value if it is a usable token count. */
+export function readTokenCount(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : undefined;
+}
+
+/** Summarizes a coach run for the server log, leaving out whatever the CLI didn't report. */
+export function formatCliRunStats(stats: CliRunStats): string {
+  const parts = [`${stats.durationSeconds?.toFixed(1) ?? '?'}s`];
+  if (stats.toolCalls !== undefined) {
+    parts.push(`${stats.toolCalls} tool ${stats.toolCalls === 1 ? 'call' : 'calls'}`);
+  }
+  if (stats.inputTokens !== undefined) {
+    const cached =
+      stats.cachedInputTokens !== undefined && stats.inputTokens > 0
+        ? ` (${Math.round((stats.cachedInputTokens / stats.inputTokens) * 100)}% cached)`
+        : '';
+    parts.push(`${stats.inputTokens} tokens in${cached}`);
+  }
+  if (stats.outputTokens !== undefined) parts.push(`${stats.outputTokens} tokens out`);
+  return parts.join(', ');
+}
+
 export function stripAnsi(text: string): string {
   return text.replace(/\x1b\[[0-9;]*[a-zA-Z]/g, '');
 }

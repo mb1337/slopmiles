@@ -2,6 +2,8 @@ import path from 'node:path';
 import type { AiModelInfo } from '../../shared/types.js';
 import {
   buildSafeChildEnv,
+  formatCliRunStats,
+  readTokenCount,
   resolveCliBinaryPath,
   runCliCommand,
   stripAnsi,
@@ -95,6 +97,7 @@ interface AgyPrintJsonEnvelope {
     input_tokens?: number;
     output_tokens?: number;
     thinking_tokens?: number;
+    cache_read_tokens?: number;
     total_tokens?: number;
   };
 }
@@ -170,8 +173,18 @@ export async function runAgyWorkspacePrompt(options: {
     );
   }
 
+  // agy doesn't report tool calls, and its input_tokens leaves out the ones read from cache.
+  const uncachedInputTokens = readTokenCount(envelope.usage?.input_tokens);
+  const cachedInputTokens = readTokenCount(envelope.usage?.cache_read_tokens);
+  const stats = formatCliRunStats({
+    durationSeconds: envelope.duration_seconds,
+    inputTokens:
+      uncachedInputTokens === undefined ? undefined : uncachedInputTokens + (cachedInputTokens ?? 0),
+    cachedInputTokens,
+    outputTokens: readTokenCount(envelope.usage?.output_tokens),
+  });
   console.log(
-    `[agy] ${label} completed in ${envelope.duration_seconds?.toFixed(1) ?? '?'}s (conv=${envelope.conversation_id ?? 'n/a'})`
+    `[agy] ${label} completed in ${stats} (conv=${envelope.conversation_id ?? 'n/a'})`
   );
 
   return {

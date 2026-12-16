@@ -222,13 +222,12 @@ function buildHealthInstructions(
       : mode === 'weekly_review'
         ? "- Before writing the review, run `readiness --days 7`, `zones --days 7` and `load --days 14`, and `workout --id <ID>` for the week's key session. Shape next week with them: hold or ease intensity after several recovery flags or a load spike (ACWR > 1.5), and keep easy days easy when too much time sits in Z3. Mention a health signal only when it changes the plan."
         : '- Use `trends`, `efficiency`, `form`, `zones` and `load` across the window to judge aerobic development (rising efficiency, falling decoupling, resting HR and HRV trends), intensity distribution, durability and fatigue. Ground each finding in numbers.';
+  // Chat puts the snapshot in the changing part of its prompt so this text stays the same between turns.
+  const snapshotSection = mode === 'chat' ? '' : `\nCurrent snapshot:\n${health.snapshot}\n`;
   return `## Apple Health
 Runs come from Apple Health (Apple Watch), which records much more than Strava: second-by-second heart rate, running power and dynamics, watch laps, effort ratings, sleep stages, HRV, resting HR, VO2max and every cross-training workout. Run ids in \`runs.mjs\` are the same ids \`health.mjs workout --id\` takes.
 ${healthToolList(units)}
-
-Current snapshot:
-${health.snapshot}
-
+${snapshotSection}
 How to use it:
 ${focus}
 - Recovery flags are signals, not diagnoses. One flagged morning is noise; several flags together or on consecutive days justify an easier day. Never diagnose illness; suggest rest or a check-up when signals and symptoms line up.
@@ -1045,6 +1044,8 @@ export interface ChatWorkspaceChanges {
 }
 
 export function createChatWorkspace(params: {
+  /** Names the folder. Reusing one keeps the path the same between turns; its contents are always rebuilt. */
+  workspaceId?: string;
   todayIso: string;
   timezone?: string;
   reviewDayOfWeek?: number;
@@ -1067,6 +1068,8 @@ export function createChatWorkspace(params: {
   health?: HealthCoachContext | null;
 }): {
   dir: string;
+  /** Goes straight into the prompt, so the coach doesn't spend a tool call reading it from a file. */
+  instructions: string;
   cleanup: () => void;
   readChanges: () => ChatWorkspaceChanges;
 } {
@@ -1076,7 +1079,8 @@ export function createChatWorkspace(params: {
   const reviewDayName = params.reviewDayName ?? 'Sunday';
   const weekStartDow = getWeekStartDow(params.reviewDayOfWeek ?? 0);
   const todayDow = getDayOfWeekName(params.todayIso);
-  const dir = path.join(getWorkspacesRoot(), `chat-${crypto.randomUUID()}`);
+  const dir = path.join(getWorkspacesRoot(), `chat-${params.workspaceId ?? crypto.randomUUID()}`);
+  fs.rmSync(dir, { recursive: true, force: true });
   fs.mkdirSync(path.join(dir, 'context'), { recursive: true, mode: 0o700 });
 
   fs.writeFileSync(path.join(dir, 'profile.json'), JSON.stringify(params.athlete, null, 2), 'utf8');
@@ -1321,7 +1325,7 @@ Run these with Node only when you need deeper history:
 - \`node tools/assessments.mjs [--limit N] [--id ID] [--full]\` — inspect past multi-week assessments
 - \`node tools/roadmaps.mjs [--limit N] [--id ID] [--full]\` — inspect active and past macrocycle roadmaps
 - ${vdotToolGuidance}
-- \`node tools/validate.mjs\` — run after editing any file to verify format
+- \`node tools/validate.mjs\` — if you edited any file, always run this before replying and fix any errors
 
 ${healthSection}## Workspace Files
 - \`profile.json\` (read-only): athlete settings and \`coachingPhilosophy\`.
@@ -1343,25 +1347,25 @@ ${healthSection}## Workspace Files
 - \`plan/review.md\` (read-only, present when a weekly review exists): the active weekly coaching review in Markdown.
 - \`plan/follow_up.json\` (read-only, present when the review asked any): follow-up questions the coach asked in the weekly review, with the athlete's answers (\`answer: null\` if not answered yet). Use the answers as athlete-confirmed context.
 - \`plan/schedule.json\` & \`plan/workouts/<date>.md\` (editable, **staged for user approval**):
-  - Edit workouts where \`readOnly: false\`. ${workoutScheduleGuidance}
+  - Edit only when proposing plan changes, and never touch \`readOnly: true\` days. ${workoutScheduleGuidance}
   - ${workoutMarkdownGuidance}
 ${
   params.activeReport
     ? `- \`amend_review.json\` (editable, **staged for user approval**): Set \`{ "amend": true, "reason": "<concise summary>" }\` **ONLY** when the athlete asks to amend/refresh/re-evaluate the active review itself (${params.activeReport.weekStartDate}–${params.activeReport.weekEndDate}) with newly logged runs or updated data. When applied, SlopMiles syncs fresh runs and amends the review & upcoming plan in place (preserving completed/past days). Do **not** set \`amend: true\` for ordinary single-day workout tweaks—edit \`plan/schedule.json\` instead. If the athlete also requested run corrections, race edits, or notes in the same turn, edit those files too; they will be applied first before amending the review.`
     : ''
 }
-- \`roadmap.json\` (editable, **staged for user approval**): Edit the macrocycle when the athlete asks for a roadmap change or a major shift warrants it. Answer mid-cycle progress checks in chat. An assessment runs when the macrocycle ends. Match the final phase's end date to \`endDate\` and prefer a ${reviewDayName} end date.
+- \`roadmap.json\` (editable, **staged for user approval**): Edit the macrocycle when the athlete asks for a roadmap change or a major shift warrants it. Assessments always run automatically when the macrocycle ends (\`endDate\`), never in the middle, and have no separate date. Answer mid-cycle progress checks in chat. Weekly reviews run on ${reviewDayName}, so end the macrocycle on a ${reviewDayName} when creating, shortening or extending it, and match the final phase's end date to \`endDate\`.
    - ${roadmapFieldsGuidance}
 
 ## Behavior
 - ${coachingGuidance}
-- Answer first. For advice, give one relevant observation and a practical next step. Use short paragraphs or consecutive dash bullets, one sentence per point. Avoid numbered lists, tables and headings in chat.
+- For advice and what-if questions, answer in chat without proposing plan, roadmap, race or run correction changes. Automatic saves still apply: record durable details the athlete shares in Field Notes or Run Notes, and update \`vdot.json\` when a result they report shows their fitness changed. When asked to change something, edit only the requested items. An explicit request to save nothing applies to all files, including notes and VDOT.
+- Check applicable Field Notes in \`notes.json\` before prescribing training. Use the other files and lookup tools only when needed to answer accurately.
+- Answer first. For ordinary questions aim for 40–80 words. For advice, give one relevant observation and a practical next step. Use short paragraphs or consecutive dash bullets, one sentence per point. Avoid numbered lists, tables and headings in chat.
 - Keep one-off adjustments out of durable Field Notes. For an ambiguous change ask only for the missing essentials before editing.
 - Plan edits, macrocycle roadmap edits, race edits, synced run corrections/reverts, note removals (Field Notes and Run Notes), and review amendments you make in this workspace are shown to the user as a proposal to **Apply** or **Discard**; new and updated Field Notes and Run Notes are saved automatically.
-- Use natural wording like "I’ve proposed moving your long run to Sunday" or "I saved your shoe note on Tuesday’s run." Leave the workout steps in the proposal. Never claim an edit you didn't make.
+- Use natural wording like "I’ve proposed moving your long run to Sunday" or "I saved your shoe note on Tuesday’s run." Leave the workout steps, button labels and full breakdown to the app. Never claim an edit you didn't make.
 `;
-
-  fs.writeFileSync(path.join(dir, 'INSTRUCTIONS.md'), instructions, 'utf8');
 
   const cleanup = () => {
     try {
@@ -1950,7 +1954,7 @@ ${
     };
   };
 
-  return { dir, cleanup, readChanges };
+  return { dir, instructions, cleanup, readChanges };
 }
 
 export interface WeeklyReviewWorkspaceResult {

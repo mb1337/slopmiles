@@ -224,7 +224,13 @@ function formatHistoryMarkdown(
   );
 }
 
+/**
+ * Ordered from least to most likely to change between turns, because model providers only reuse
+ * cached work up to the first difference. Keep the current time and message last.
+ */
 function buildCoachChatPrompt(params: {
+  instructions: string;
+  healthSnapshot?: string;
   todayIso: string;
   nowLocalDateTime?: string;
   timezone?: string;
@@ -232,7 +238,6 @@ function buildCoachChatPrompt(params: {
   report: WeeklyReportRecord | null;
   activeRoadmap?: MacrocycleRoadmap | null;
   races: RaceEvent[];
-  reviewDayName: string;
   memoriesCount: number;
   runsCount: number;
   runCorrectionsCount: number;
@@ -243,6 +248,8 @@ function buildCoachChatPrompt(params: {
   userMessageInFile?: boolean;
 }): string {
   const {
+    instructions,
+    healthSnapshot,
     todayIso,
     nowLocalDateTime,
     timezone,
@@ -250,7 +257,6 @@ function buildCoachChatPrompt(params: {
     report,
     activeRoadmap,
     races,
-    reviewDayName,
     memoriesCount,
     runsCount,
     runCorrectionsCount,
@@ -367,9 +373,10 @@ function buildCoachChatPrompt(params: {
   const todayLabel = `${todayIso} (${todayDow}${localTimePart ? ` ${localTimePart}` : ''}${timezone ? `, ${timezone}` : ''})`;
 
   const sections: string[] = [
-    `You are the athlete's running coach in SlopMiles. Today is ${todayLabel}. All dates and timestamps in this workspace are already in local time. Read \`INSTRUCTIONS.md\` in this workspace before using tools or editing files.`,
+    `You are the athlete's running coach in SlopMiles. The workspace instructions are below in full.`,
+    instructions.trim(),
     `## Athlete Config\n${profileLines.join('\n')}`,
-    `## Current Snapshot\n- ${nextRaceLine}\n- ${activeRoadmapLine}\n- ${vdotLine}\n- Field Notes in \`notes.json\`: ${memoriesCount}\n- Runs available via \`node tools/runs.mjs\`: ${runsCount}${runMetaSuffix}\n\n${planSnapshot}`,
+    `## Current Snapshot\n- ${nextRaceLine}\n- ${activeRoadmapLine}\n- ${vdotLine}\n- Field Notes in \`notes.json\`: ${memoriesCount}\n- Runs available via \`node tools/runs.mjs\`: ${runsCount}${runMetaSuffix}\n\n${planSnapshot}${healthSnapshot ? `\n\nApple Health:\n${healthSnapshot}` : ''}`,
   ];
 
   if (recentLines.length > 0) {
@@ -380,6 +387,7 @@ function buildCoachChatPrompt(params: {
     sections.push(`## Recent Session History\n${historyNote}${recentLines.join('\n')}`);
   }
 
+  sections.push(`## Now\n${todayLabel}`);
   if (userMessageInFile) {
     sections.push(
       `## Athlete Message\n_(Long message written to \`context/message.md\` — read that file in full before replying.)_`
@@ -387,24 +395,6 @@ function buildCoachChatPrompt(params: {
   } else {
     sections.push(`## Athlete Message\n${userMessage}`);
   }
-
-  sections.push(
-    `## Action Rules
-- For advice and what-if questions, answer in chat without proposing plan, roadmap, race or run correction changes. Automatic saves still apply: record durable details the athlete shares in Field Notes or Run Notes, and update \`vdot.json\` when a result they report shows their fitness changed. When asked to change something, edit only the requested items. An explicit request to save nothing applies to all files, including notes and VDOT.
-- Check applicable Field Notes in \`notes.json\` before prescribing training. Use \`node tools/runs.mjs\`, \`node tools/reports.mjs\`, \`node tools/assessments.mjs\`, \`node tools/roadmaps.mjs\`, or \`node tools/vdot.mjs\`, or read \`races.json\`, \`roadmap.json\`, \`context/history.md\`, \`plan/review.md\`, \`plan/workouts/<date>.md\`, only when needed to answer accurately.
-- Edit \`notes.json\` for durable athlete-wide Field Notes (additions/updates are saved automatically; removals are staged for approval — always preserve existing \`id\` fields).
-- Edit \`run_notes.json\` to attach or update a note on a specific logged run (e.g., how it felt, terrain/weather, shoes, fueling, or a coach debrief takeaway for that run — additions/updates are saved automatically; removals are staged for approval). Look up the exact \`runId\` via \`node tools/runs.mjs\` first and keep existing entries and their \`id\`s.
-- Edit \`vdot.json\` whenever the evidence shows the athlete's VDOT has changed (saved automatically, no approval needed); check paces with \`node tools/vdot.mjs\`, base workout target paces on the saved VDOT, and tell the athlete when you change it.
-- Edit \`plan/schedule.json\`, \`plan/workouts/<date>.md\`, \`roadmap.json\`, or \`races.json\` only when proposing plan, macrocycle roadmap, or race changes (staged for the athlete to Apply or Discard). Never edit \`readOnly: true\` days. Always keep existing races and their \`id\`s in \`races.json\`.
-- Edit \`run_corrections.json\` ONLY when the athlete explicitly asks to correct a synced workout (e.g., forgot to start watch, inaccurate treadmill distance, bad HR reading) or revert a correction (staged for Apply or Discard; original synced data is always preserved). Look up the exact \`runId\` via \`node tools/runs.mjs\` first and keep all existing entries unless updating/reverting one.${
-      report
-        ? `\n- Edit \`amend_review.json\` (\`{ "amend": true, "reason": "<concise summary>" }\`) ONLY when the athlete asks to amend/refresh/re-evaluate the active review (${report.weekStartDate}–${report.weekEndDate}) with newly logged runs or updated coaching data (staged for Apply or Discard). Do not use this for simple single-day workout tweaks.`
-        : ''
-    }
-- Assessments always happen automatically at the end of a macrocycle (\`roadmap.json\` \`endDate\`), never in the middle — there is no separate assessment date. Weekly reviews run on ${reviewDayName}, so align \`roadmap.json\` \`endDate\` to a ${reviewDayName} when creating, shortening, or extending a macrocycle. If the athlete asks for a mid-block progress check, answer directly in chat.
-- If you edited any file, run \`node tools/validate.mjs\` before replying.
-- Follow the chat guidance in \`INSTRUCTIONS.md\`. Use the athlete's coaching style and preferred units (${units}). For ordinary questions aim for 40–80 words. For edits, briefly say what you proposed or saved in natural language. Leave button labels and the full breakdown to the app.`
-  );
 
   return sections.join('\n\n');
 }
@@ -536,12 +526,40 @@ export interface CoachChatTurnResult {
   currentVdot?: VdotRecord | null;
 }
 
-export async function runCoachChatTurn(options: {
+interface CoachChatTurnOptions {
   message: string;
   sessionId?: string;
   reportId?: string;
   allowDemoFallback?: boolean;
-}): Promise<CoachChatTurnResult> {
+}
+
+/** The last queued turn of each chat that has one running. */
+const pendingTurnBySession = new Map<string, Promise<unknown>>();
+
+/**
+ * Workspace folder name of each chat's last successful turn, reused so the path stays the same.
+ * A failed turn gives its name up: its harness may outlive the timeout and keep writing there.
+ */
+const workspaceIdBySession = new Map<string, string>();
+
+/** Runs a chat's turns one at a time, so each one sees the messages and saves of the one before. */
+export async function runCoachChatTurn(
+  options: CoachChatTurnOptions
+): Promise<CoachChatTurnResult> {
+  const { sessionId } = options;
+  if (!sessionId) return executeCoachChatTurn(options);
+
+  const previous = pendingTurnBySession.get(sessionId) ?? Promise.resolve();
+  const turn = previous.catch(() => {}).then(() => executeCoachChatTurn(options));
+  pendingTurnBySession.set(sessionId, turn);
+  try {
+    return await turn;
+  } finally {
+    if (pendingTurnBySession.get(sessionId) === turn) pendingTurnBySession.delete(sessionId);
+  }
+}
+
+async function executeCoachChatTurn(options: CoachChatTurnOptions): Promise<CoachChatTurnResult> {
   const trimmedMessage = options.message.trim();
   if (!trimmedMessage) {
     throw new Error('Message cannot be empty.');
@@ -603,6 +621,7 @@ export async function runCoachChatTurn(options: {
   let changes: ChatWorkspaceChanges;
   let generatorMode: GeneratorMode;
   let modelUsed: string;
+  let workspaceId: string | undefined;
 
   const availability = checkWorkspaceCoachAvailability('coach_chat');
   if (!availability.available) {
@@ -616,7 +635,15 @@ export async function runCoachChatTurn(options: {
       throw new Error(availability.unavailableError);
     }
   } else {
+    const health = buildHealthCoachContext({
+      todayIso,
+      timezone: schedule.timezone,
+      active: source === 'apple_health',
+    });
+    workspaceId = (session && workspaceIdBySession.get(session.id)) || crypto.randomUUID();
+    if (session) workspaceIdBySession.delete(session.id);
     const workspace = createChatWorkspace({
+      workspaceId,
       todayIso,
       timezone: schedule.timezone,
       reviewDayOfWeek: schedule.dayOfWeek,
@@ -636,11 +663,7 @@ export async function runCoachChatTurn(options: {
       historyMarkdown: formatHistoryMarkdown(history, athlete.name, schedule.timezone),
       currentVdot,
       vdotHistory: listVdotHistory(),
-      health: buildHealthCoachContext({
-        todayIso,
-        timezone: schedule.timezone,
-        active: source === 'apple_health',
-      }),
+      health,
     });
 
     try {
@@ -655,6 +678,8 @@ export async function runCoachChatTurn(options: {
       }
 
       const prompt = buildCoachChatPrompt({
+        instructions: workspace.instructions,
+        healthSnapshot: health?.snapshot,
         todayIso,
         nowLocalDateTime: formatTimestampLocalDateTime(userCreatedAt, schedule.timezone),
         timezone: schedule.timezone,
@@ -662,7 +687,6 @@ export async function runCoachChatTurn(options: {
         report: activeReport,
         activeRoadmap,
         races,
-        reviewDayName,
         memoriesCount: existingMemories.length,
         runsCount: totalContextRuns,
         runCorrectionsCount: runCorrections.length,
@@ -699,6 +723,7 @@ export async function runCoachChatTurn(options: {
     session =
       updateCoachChatSession(session.id, { title: deriveSessionTitle(trimmedMessage) }) ?? session;
   }
+  if (workspaceId) workspaceIdBySession.set(session.id, workspaceId);
 
   // Auto-apply non-destructive Field Notes & Run Notes additions/updates; removals are staged below
   const { memoriesAdded, memoriesUpdated } = applyAutoNotes(changes);

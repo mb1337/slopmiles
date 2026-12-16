@@ -1,0 +1,189 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { after, before, beforeEach, describe, it } from 'node:test';
+import { formatCliRunStats } from '../server/services/cliRuntime.js';
+import { parseCodexJsonlOutput } from '../server/services/codexCli.js';
+import { parsePiJsonOutput } from '../server/services/piCli.js';
+
+const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'slopmiles-chat-turns-test-'));
+const mockAgyPath = path.join(tmpDir, 'mock-agy.mjs');
+const turnsPath = path.join(tmpDir, 'turns.jsonl');
+
+// Replies after a short delay, records what it was given, and leaves a stray file in the workspace.
+fs.writeFileSync(
+  mockAgyPath,
+  `#!${process.execPath}
+import fs from 'node:fs';
+const args = process.argv.slice(2);
+const prompt = args[args.indexOf('-p') + 1];
+const startedAt = Date.now();
+const files = fs.readdirSync('.');
+fs.writeFileSync('stray.txt', 'left over');
+setTimeout(() => {
+  fs.appendFileSync(${JSON.stringify(turnsPath)}, JSON.stringify({ cwd: process.cwd(), prompt, files, startedAt, endedAt: Date.now() }) + '\\n');
+  if (prompt.endsWith('FAIL')) {
+    process.stderr.write('mock failure');
+    process.exit(1);
+  }
+  process.stdout.write(JSON.stringify({ status: 'SUCCESS', response: 'Reply to: ' + prompt.split('\\n').at(-1) }));
+}, 100);
+`,
+  { mode: 0o755 }
+);
+
+interface RecordedTurn {
+  cwd: string;
+  prompt: string;
+  files: string[];
+  startedAt: number;
+  endedAt: number;
+}
+
+const readTurns = (): RecordedTurn[] =>
+  fs
+    .readFileSync(turnsPath, 'utf8')
+    .trim()
+    .split('\n')
+    .map((line) => JSON.parse(line) as RecordedTurn);
+
+const db = await import('../server/db.js');
+const { runCoachChatTurn } = await import('../server/services/coachChat.js');
+
+const send = (message: string, sessionId?: string) =>
+  runCoachChatTurn({ message, sessionId, allowDemoFallback: false });
+
+describe('coach chat turns', () => {
+  before(() => {
+    db.saveAiProvider('antigravity_cli');
+    db.saveAgyCliPath(mockAgyPath);
+    db.saveLiveRunsCache({
+      source: db.getDataSource(),
+      lookbackDays: 7,
+      fetchedAt: new Date().toISOString(),
+      runs: [],
+    });
+  });
+  beforeEach(() => fs.rmSync(turnsPath, { force: true }));
+  after(() => fs.rmSync(tmpDir, { recursive: true, force: true }));
+
+  it('starts with the full instructions and ends with the time and message', async () => {
+    const { session } = await send('First question');
+    await send('Second question', session.id);
+    const [first, second] = readTurns();
+
+    const order = [
+      '# Coach Chat Workspace',
+      '## Behavior',
+      '## Athlete Config',
+      '## Current Snapshot',
+      '## Recent Session History',
+      '## Now',
+      '## Athlete Message',
+    ].map((heading) => second.prompt.indexOf(`\n${heading}\n`));
+    assert.ok(order.every((index) => index >= 0));
+    assert.deepEqual(order, [...order].sort((a, b) => a - b));
+    assert.ok(second.prompt.endsWith('\nSecond question'));
+    assert.ok(!second.files.includes('INSTRUCTIONS.md'));
+
+    // Nothing before the history differs, so a provider can reuse its cache for all of it.
+    const unchanged = second.prompt.slice(0, second.prompt.indexOf('## Recent Session History'));
+    assert.ok(first.prompt.startsWith(unchanged));
+  });
+
+  it('reuses the folder path between turns but rebuilds its contents', async () => {
+    const { session } = await send('One');
+    await send('Two', session.id);
+    await send('Another chat');
+    const [one, two, other] = readTurns();
+    assert.equal(two.cwd, one.cwd);
+    assert.ok(!two.files.includes('stray.txt'));
+    assert.notEqual(other.cwd, one.cwd);
+    assert.ok(!fs.existsSync(one.cwd));
+  });
+
+  it('moves to a new folder after a failed turn', async () => {
+    const { session } = await send('One');
+    await assert.rejects(send('FAIL', session.id), /mock failure/);
+    await send('Retry', session.id);
+    await send('After', session.id);
+    const [one, failed, retry, next] = readTurns();
+    assert.equal(failed.cwd, one.cwd);
+    assert.notEqual(retry.cwd, failed.cwd);
+    assert.equal(next.cwd, retry.cwd);
+  });
+
+  it('runs overlapping turns in one chat in order, even after a failure', async () => {
+    const { session } = await send('Start');
+    const results = await Promise.allSettled([
+      send('Alpha', session.id),
+      send('FAIL', session.id),
+      send('Beta', session.id),
+    ]);
+    assert.deepEqual(results.map((r) => r.status), ['fulfilled', 'rejected', 'fulfilled']);
+
+    const turns = readTurns();
+    assert.deepEqual(
+      turns.map((t) => t.prompt.split('\n').at(-1)),
+      ['Start', 'Alpha', 'FAIL', 'Beta']
+    );
+    for (let i = 1; i < turns.length; i++) {
+      assert.ok(turns[i].startedAt >= turns[i - 1].endedAt);
+    }
+    assert.match(turns[3].prompt, /Reply to: Alpha/);
+    assert.deepEqual(
+      db.listCoachChatMessages(session.id).map((m) => m.content),
+      ['Start', 'Reply to: Start', 'Alpha', 'Reply to: Alpha', 'Beta', 'Reply to: Beta']
+    );
+  });
+
+  it('lets different chats run at the same time', async () => {
+    const a = (await send('Chat A')).session;
+    const b = (await send('Chat B')).session;
+    await Promise.all([send('A2', a.id), send('B2', b.id)]);
+    const [, , first, second] = readTurns();
+    assert.ok(second.startedAt < first.endedAt);
+  });
+});
+
+describe('coach run stats', () => {
+  it('reads tool calls and token usage from Codex', () => {
+    const { stats } = parseCodexJsonlOutput(
+      [
+        { type: 'item.started', item: { type: 'command_execution' } },
+        { type: 'item.completed', item: { type: 'command_execution' } },
+        { type: 'item.completed', item: { type: 'file_change' } },
+        { type: 'item.completed', item: { type: 'error', message: 'deprecated' } },
+        { type: 'item.completed', item: { type: 'agent_message', text: 'ok' } },
+        {
+          type: 'turn.completed',
+          usage: { input_tokens: 2000, cached_input_tokens: 1500, output_tokens: 50 },
+        },
+      ]
+        .map((event) => JSON.stringify(event))
+        .join('\n')
+    );
+    assert.equal(
+      formatCliRunStats({ ...stats, durationSeconds: 12.34 }),
+      '12.3s, 2 tool calls, 2000 tokens in (75% cached), 50 tokens out'
+    );
+  });
+
+  it('adds up usage across the messages of a Pi run', () => {
+    const message = (content: unknown[], usage: Record<string, number>) =>
+      JSON.stringify({ type: 'message_end', message: { role: 'assistant', content, usage } });
+    const { stats } = parsePiJsonOutput(
+      [
+        message([{ type: 'toolCall', name: 'bash' }], { input: 100, output: 10, cacheRead: 0, cacheWrite: 300 }),
+        message([{ type: 'text', text: 'ok' }], { input: 100, output: 20, cacheRead: 500, cacheWrite: 0 }),
+      ].join('\n')
+    );
+    assert.deepEqual(stats, { toolCalls: 1, inputTokens: 1000, cachedInputTokens: 500, outputTokens: 30 });
+  });
+
+  it('leaves out what a CLI does not report', () => {
+    assert.equal(formatCliRunStats({}), '?s');
+    assert.equal(formatCliRunStats({ durationSeconds: 3, toolCalls: 1 }), '3.0s, 1 tool call');
+  });
+});

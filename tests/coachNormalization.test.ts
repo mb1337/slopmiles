@@ -224,8 +224,8 @@ describe('coach workspace timestamp and data normalization', () => {
       assert.equal(changes.runCorrectionsRemoved.length, 1);
       assert.equal(changes.runCorrectionsRemoved[0].runDate, '2026-12-03');
 
-      // INSTRUCTIONS.md clearly states timezone and local-time normalization
-      const instructions = fs.readFileSync(path.join(ws.dir, 'INSTRUCTIONS.md'), 'utf8');
+      // The instructions clearly state timezone and local-time normalization
+      const { instructions } = ws;
       assert.match(instructions, /Today: 2026-12-04 \(Friday\) · Timezone: America\/Chicago/);
       assert.match(instructions, /normalized to local time/);
     } finally {

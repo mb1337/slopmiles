@@ -5,7 +5,10 @@ import path from 'node:path';
 import type { AiModelInfo } from '../../shared/types.js';
 import {
   buildSafeChildEnv,
+  type CliRunStats,
+  formatCliRunStats,
   formatLevelLabel,
+  readTokenCount,
   resolveCliBinaryPath,
   runCliCommand,
   stripAnsi,
@@ -380,6 +383,13 @@ export function getCodexModelDisplayLabel(modelId: string, reasoningEffort?: str
   return effortLabel ? `${baseLabel} (${effortLabel})` : baseLabel;
 }
 
+const CODEX_TOOL_ITEM_TYPES = new Set([
+  'command_execution',
+  'file_change',
+  'mcp_tool_call',
+  'web_search',
+]);
+
 function extractAgentMessageText(item: Record<string, unknown>): string {
   if (typeof item.text === 'string' && item.text.trim()) {
     return item.text.trim();
@@ -407,12 +417,14 @@ export function parseCodexJsonlOutput(stdout: string): {
   turnError?: string;
   topError?: string;
   parsedEventCount: number;
+  stats: CliRunStats;
 } {
   let threadId: string | undefined;
   let lastAgentMessage = '';
   let turnError: string | undefined;
   let topError: string | undefined;
   let parsedEventCount = 0;
+  const stats: CliRunStats = { toolCalls: 0 };
 
   for (const rawLine of stdout.split(/\r?\n/)) {
     const line = rawLine.trim();
@@ -440,7 +452,14 @@ export function parseCodexJsonlOutput(stdout: string): {
         if (text) {
           lastAgentMessage = text;
         }
+      } else if (type === 'item.completed' && CODEX_TOOL_ITEM_TYPES.has(itemType)) {
+        stats.toolCalls = (stats.toolCalls ?? 0) + 1;
       }
+    } else if (type === 'turn.completed' && event.usage && typeof event.usage === 'object') {
+      const usage = event.usage as Record<string, unknown>;
+      stats.inputTokens = readTokenCount(usage.input_tokens);
+      stats.cachedInputTokens = readTokenCount(usage.cached_input_tokens);
+      stats.outputTokens = readTokenCount(usage.output_tokens);
     } else if (type === 'turn.failed') {
       const errObj =
         event.error && typeof event.error === 'object'
@@ -468,6 +487,7 @@ export function parseCodexJsonlOutput(stdout: string): {
     turnError,
     topError,
     parsedEventCount,
+    stats,
   };
 }
 
@@ -576,7 +596,7 @@ export async function runCodexWorkspacePrompt(options: {
     const response = (fileMessage || parsed.lastAgentMessage || fallbackPlainStdout).trim();
 
     console.log(
-      `[codex] ${label} completed in ${durationSeconds.toFixed(1)}s (thread=${parsed.threadId ?? 'n/a'})`
+      `[codex] ${label} completed in ${formatCliRunStats({ ...parsed.stats, durationSeconds })} (thread=${parsed.threadId ?? 'n/a'})`
     );
 
     return {

@@ -4,7 +4,10 @@ import path from 'node:path';
 import type { AiModelInfo } from '../../shared/types.js';
 import {
   buildSafeChildEnv,
+  type CliRunStats,
+  formatCliRunStats,
   formatLevelLabel,
+  readTokenCount,
   resolveCliBinaryPath,
   runCliCommand,
   stripAnsi,
@@ -216,6 +219,23 @@ function summarizeAssistantMessage(message: Record<string, unknown>): PiAssistan
   };
 }
 
+/** Adds one assistant message to the run's totals. pi reports cached input apart from `input`. */
+function addPiMessageStats(stats: CliRunStats, message: Record<string, unknown>): void {
+  if (Array.isArray(message.content)) {
+    const toolCalls = message.content.filter(
+      (part) => part && typeof part === 'object' && (part as { type?: unknown }).type === 'toolCall'
+    ).length;
+    stats.toolCalls = (stats.toolCalls ?? 0) + toolCalls;
+  }
+  if (!message.usage || typeof message.usage !== 'object') return;
+  const usage = message.usage as Record<string, unknown>;
+  const cacheRead = readTokenCount(usage.cacheRead) ?? 0;
+  const input = (readTokenCount(usage.input) ?? 0) + cacheRead + (readTokenCount(usage.cacheWrite) ?? 0);
+  stats.inputTokens = (stats.inputTokens ?? 0) + input;
+  stats.cachedInputTokens = (stats.cachedInputTokens ?? 0) + cacheRead;
+  stats.outputTokens = (stats.outputTokens ?? 0) + (readTokenCount(usage.output) ?? 0);
+}
+
 /**
  * Parses `pi -p --mode json` output: one JSON event per line. The coach's answer is the text of the
  * last assistant message. pi exits 0 even when the model call fails, so the caller must check
@@ -230,11 +250,13 @@ export function parsePiJsonOutput(stdout: string): {
   model?: string;
   thinkingLevel?: string;
   parsedEventCount: number;
+  stats: CliRunStats;
 } {
   let sessionId: string | undefined;
   let lastAssistantText = '';
   let final: PiAssistantSummary | undefined;
   let parsedEventCount = 0;
+  const stats: CliRunStats = { toolCalls: 0 };
 
   for (const rawLine of stdout.split(/\r?\n/)) {
     const line = rawLine.trim();
@@ -259,6 +281,7 @@ export function parsePiJsonOutput(stdout: string): {
     if (message.role !== 'assistant') continue;
 
     final = summarizeAssistantMessage(message);
+    addPiMessageStats(stats, message);
     if (final.text) {
       lastAssistantText = final.text;
     }
@@ -273,6 +296,7 @@ export function parsePiJsonOutput(stdout: string): {
     model: final?.model,
     thinkingLevel: final?.thinkingLevel,
     parsedEventCount,
+    stats,
   };
 }
 
@@ -282,7 +306,7 @@ export function buildPiWorkspaceArgs(options: { model?: string; thinkingLevel?: 
     '--mode',
     'json',
     '--no-session',
-    // Coaching turns are driven by the workspace's INSTRUCTIONS.md and the prompt. Keep the user's
+    // Coaching turns are driven by SlopMiles' own instructions and prompt. Keep the user's
     // personal coding setup (AGENTS.md/CLAUDE.md, skills, prompt templates, MCP servers) out of them.
     '--no-context-files',
     '--no-skills',
@@ -352,7 +376,7 @@ export async function runPiWorkspacePrompt(options: {
     parsed.lastAssistantText || (parsed.parsedEventCount === 0 ? stdout.trim() : '');
 
   console.log(
-    `[pi] ${label} completed in ${durationSeconds.toFixed(1)}s (model=${parsed.provider ?? '?'}/${parsed.model ?? '?'})`
+    `[pi] ${label} completed in ${formatCliRunStats({ ...parsed.stats, durationSeconds })} (model=${parsed.provider ?? '?'}/${parsed.model ?? '?'})`
   );
 
   // Report the model pi actually ran: with no model configured it falls back to its own default.

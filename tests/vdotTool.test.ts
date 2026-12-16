@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import fs from 'node:fs';
 import { describe, it } from 'node:test';
 import path from 'node:path';
 import type { AthleteProfile, StravaRun } from '../shared/types.js';
@@ -47,7 +46,7 @@ function withWorkspace(units: 'mi' | 'km', fn: (vdot: (...args: string[]) => str
   try {
     const tool = path.join(ws.dir, 'tools', 'vdot.mjs');
     fn((...args) => execFileSync(process.execPath, [tool, ...args], { encoding: 'utf8', stdio: 'pipe' }));
-    assert.match(fs.readFileSync(path.join(ws.dir, 'INSTRUCTIONS.md'), 'utf8'), /node tools\/vdot\.mjs/);
+    assert.match(ws.instructions, /node tools\/vdot\.mjs/);
   } finally {
     ws.cleanup();
   }
