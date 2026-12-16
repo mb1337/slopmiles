@@ -24,6 +24,21 @@ export function hasWorkoutTargets(workout: PlannedWorkout): boolean {
   );
 }
 
+/**
+ * A target such as "Z2 (133–147 bpm)". When it doesn't fit on one line, the part in parentheses
+ * moves to the next line whole, and ranges never break at their dash.
+ */
+function PlannedTarget({ target }: { target: string }) {
+  const unbroken = target.replace(/–/g, '\u2060–\u2060');
+  const [, value, note] = /^(.*\S)\s+(\(.+\))$/.exec(unbroken) ?? [];
+  if (!note) return unbroken;
+  return (
+    <>
+      {value} <span className="inline-block">{note}</span>
+    </>
+  );
+}
+
 /** The workout's targets next to what the matched run recorded. */
 export function PlanVsActual({
   workout,
@@ -69,7 +84,7 @@ export function PlanVsActual({
           <th scope="col" className="py-2 pr-3 font-medium text-stone-500 dark:text-stone-400">
             Planned
           </th>
-          <th scope="col" className="py-2 font-bold text-emerald-700 dark:text-emerald-400">
+          <th scope="col" className="w-20 py-2 font-bold text-emerald-700 dark:text-emerald-400 sm:w-40">
             Actual
           </th>
         </tr>
@@ -81,7 +96,7 @@ export function PlanVsActual({
               {label}
             </th>
             <td className="font-mono-num break-words py-2 pr-3 font-semibold text-stone-700 dark:text-stone-300">
-              {planned ?? '—'}
+              <PlannedTarget target={planned ?? '—'} />
             </td>
             <td className="font-mono-num break-words py-2 font-bold text-slop-ink">{actual ?? '—'}</td>
           </tr>

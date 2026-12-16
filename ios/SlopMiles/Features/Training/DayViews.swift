@@ -542,6 +542,8 @@ private struct PlanVsActualTable: View {
     let run: MatchedSyncedRun
 
     @Environment(\.units) private var units
+    /// Fits the longest recorded value ("10:09 /mi"), which leaves the rest of the row to the targets.
+    @ScaledMetric(relativeTo: .caption) private var actualWidth: CGFloat = 76
 
     private struct Row: Identifiable {
         let label: String
@@ -587,7 +589,7 @@ private struct PlanVsActualTable: View {
                         .bodyFont(12, weight: .medium)
                         .foregroundStyle(SlopTheme.muted)
                 } planned: {
-                    Text(row.planned ?? "—")
+                    PlannedTargetText(row.planned ?? "—")
                         .monoFont(13, weight: .semibold)
                         .foregroundStyle(SlopTheme.body)
                 } actual: {
@@ -611,9 +613,39 @@ private struct PlanVsActualTable: View {
         HStack(alignment: .firstTextBaseline, spacing: 12) {
             label().frame(width: 76, alignment: .leading)
             planned().frame(maxWidth: .infinity, alignment: .leading)
-            actual().frame(maxWidth: .infinity, alignment: .leading)
+            actual().frame(width: min(actualWidth, 120), alignment: .leading)
         }
         .padding(.vertical, 8)
+    }
+}
+
+/// A target such as "Z2 (133–147 bpm)". When it doesn't fit on one line, the part in parentheses
+/// moves to the next line whole, and ranges don't break at their dash.
+private struct PlannedTargetText: View {
+    private let rawTarget: String
+
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    init(_ target: String) { rawTarget = target }
+
+    /// At accessibility sizes a range can be wider than the column, where the dash is the best place to break.
+    private var target: String {
+        typeSize.isAccessibilitySize ? rawTarget : rawTarget.replacing("–", with: "\u{2060}–\u{2060}")
+    }
+
+    var body: some View {
+        let target = target
+        if let match = target.wholeMatch(of: /(.*\S)\s+(\(.+\))/) {
+            ViewThatFits(in: .horizontal) {
+                Text(target).lineLimit(1)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(String(match.1))
+                    Text(String(match.2))
+                }
+            }
+        } else {
+            Text(target)
+        }
     }
 }
 
