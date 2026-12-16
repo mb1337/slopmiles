@@ -1,5 +1,5 @@
 import { dataSourceLabel, sharesHistory } from '../shared/dataSources';
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { LogOut, Moon, RefreshCw, Sun, WifiOff, X } from 'lucide-react';
 import type {
   AppSettings,
@@ -25,6 +25,7 @@ import {
 } from './lib/api';
 import { getScrollBehavior } from './lib/browser';
 import { clearCoachDraft } from './lib/coachDraft';
+import { lazyView } from './lib/lazyView';
 import { useMobileKeyboard } from './lib/mobileKeyboard';
 import {
   buildOfflineCurrentWeekSnapshot,
@@ -59,27 +60,13 @@ import {
   type LoadingBannerMode,
 } from './components/WeeklyReviewLoadingBanner';
 
-const RoadmapView = lazy(() =>
-  import('./components/RoadmapView').then((m) => ({ default: m.RoadmapView }))
-);
-const CoachChatView = lazy(() =>
-  import('./components/CoachChatView').then((m) => ({ default: m.CoachChatView }))
-);
-const LoginView = lazy(() =>
-  import('./components/LoginView').then((m) => ({ default: m.LoginView }))
-);
-const RacesView = lazy(() =>
-  import('./components/RacesView').then((m) => ({ default: m.RacesView }))
-);
-const SettingsView = lazy(() =>
-  import('./components/SettingsView').then((m) => ({ default: m.SettingsView }))
-);
-const OnboardingView = lazy(() =>
-  import('./components/OnboardingView').then((m) => ({ default: m.OnboardingView }))
-);
-const TrainingView = lazy(() =>
-  import('./components/TrainingView').then((m) => ({ default: m.TrainingView }))
-);
+const RoadmapView = lazyView(() => import('./components/RoadmapView').then((m) => m.RoadmapView));
+const CoachChatView = lazyView(() => import('./components/CoachChatView').then((m) => m.CoachChatView));
+const LoginView = lazyView(() => import('./components/LoginView').then((m) => m.LoginView));
+const RacesView = lazyView(() => import('./components/RacesView').then((m) => m.RacesView));
+const SettingsView = lazyView(() => import('./components/SettingsView').then((m) => m.SettingsView));
+const OnboardingView = lazyView(() => import('./components/OnboardingView').then((m) => m.OnboardingView));
+const TrainingView = lazyView(() => import('./components/TrainingView').then((m) => m.TrainingView));
 
 type TabKey = 'training' | 'roadmap' | 'coach' | 'races' | 'settings';
 

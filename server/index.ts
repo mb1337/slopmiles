@@ -2253,6 +2253,11 @@ if (fs.existsSync(clientDist)) {
   if (fs.existsSync(assetsDir)) {
     app.use('/assets', express.static(assetsDir, { maxAge: '1y', immutable: true }));
   }
+  // A script from an older build is gone. Say so, rather than sending the page below in its place.
+  app.use('/assets', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.status(404).end();
+  });
   app.use(express.static(clientDist, { index: false }));
   app.get('/{*splat}', (_req, res) => {
     res.setHeader('Cache-Control', 'no-cache');
