@@ -139,6 +139,17 @@ describe('athlete plan details for the coach', () => {
     }
   });
 
+  const matched = (runId: string, distanceMeters: number, movingTimeSeconds: number, averageHeartrate: number) => ({
+    runId,
+    name: runId,
+    sportType: 'Run',
+    startDate: '2026-12-07T13:00:00Z',
+    distanceMeters,
+    movingTimeSeconds,
+    averageSpeedMps: distanceMeters / movingTimeSeconds,
+    averageHeartrate,
+  });
+
   it('shows times in weekly reviews for the reviewed week and the new plan', () => {
     const ws = createWeeklyReviewWorkspace({
       todayIso: '2026-12-13',
@@ -153,7 +164,14 @@ describe('athlete plan details for the coach', () => {
         { dayOfWeek: 'Monday', date: '2026-12-14' },
         { dayOfWeek: 'Saturday', date: '2026-12-19' },
       ],
-      previousPlanWorkouts: plan,
+      previousPlanWorkouts: [
+        {
+          ...plan[0],
+          matchedRun: matched('race', 5000, 1200, 180),
+          matchedRuns: [matched('warmup', 2000, 720, 130), matched('race', 5000, 1200, 180)],
+        },
+        ...plan.slice(1),
+      ],
       hasPlannedPreviousWeek: true,
       defaultWorkoutTimes: TIMES,
     });
@@ -161,6 +179,14 @@ describe('athlete plan details for the coach', () => {
       const previous = readJson(ws.dir, 'previous_plan.json');
       assert.equal(previous[0].scheduledTime, '18:15');
       assert.equal(previous[0].athleteNotes, 'Calf tight, cut it short.');
+      assert.deepEqual(
+        previous[0].matchedRuns.map((run: { runId: string }) => run.runId),
+        ['warmup', 'race']
+      );
+      assert.deepEqual(
+        [previous[0].sessionTotals.distanceKm, previous[0].sessionTotals.movingMinutes, previous[0].sessionTotals.averageHeartrate],
+        [7, 32, 161.3]
+      );
       assert.deepEqual(
         readJson(ws.dir, 'output', 'schedule.json').map((d: { scheduledTime: string }) => d.scheduledTime),
         ['06:30', '09:00']

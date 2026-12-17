@@ -1723,7 +1723,7 @@ app.patch('/api/reports/:reportId/workouts/:workoutId', (req, res) => {
   }
 });
 
-// How hard a workout's matched run was compared with its plan
+// How hard a workout's matched runs were compared with its plan
 app.get('/api/reports/:reportId/workouts/:workoutId/effort', async (req, res) => {
   const report = getWeeklyReportById(req.params.reportId);
   const workout = report?.analysis.plan.find((w) => w.id === req.params.workoutId);
@@ -2286,6 +2286,8 @@ for (const run of markInterruptedCoachRuns()) {
   console.warn(`[coach] The server stopped during "${run.label}" (started ${run.startedAt}); nothing from it was saved.`);
 }
 purgeExpiredAuthRecords();
+// Plans saved by older versions know only one run per workout; add the rest of that day's runs.
+syncMatchedRunsToReports({ reportLimit: -1 });
 
 // Start cron scheduler & HTTP server
 refreshWeeklyScheduler();

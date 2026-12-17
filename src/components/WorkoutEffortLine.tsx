@@ -15,20 +15,21 @@ function verdictColor(effort: WorkoutEffort): string {
     : 'text-amber-700 dark:text-amber-400';
 }
 
-/** How hard the matched run was compared with its plan. Shows nothing when the server has scoring off. */
+/** How hard the workout's matched runs were compared with its plan. Shows nothing when the server has scoring off. */
 export function WorkoutEffortLine({
   reportId,
   workout,
-  run,
+  runs,
 }: {
   reportId: string;
   workout: PlannedWorkout;
-  run: StravaRun | MatchedSyncedRun;
+  /** Keep the same array between renders: a new one asks the server again. */
+  runs: (StravaRun | MatchedSyncedRun)[];
 }) {
   const [effort, setEffort] = useState<WorkoutEffort | null>(null);
   const [failed, setFailed] = useState(false);
 
-  // The server remembers answers, so asking again when the workout or run reloads is cheap.
+  // The server remembers answers, so asking again when the workout or its runs reload is cheap.
   useEffect(() => {
     let cancelled = false;
     setFailed(false);
@@ -45,7 +46,7 @@ export function WorkoutEffortLine({
     return () => {
       cancelled = true;
     };
-  }, [reportId, workout, run]);
+  }, [reportId, workout, runs]);
 
   if (!effort && !failed) return null;
   return (

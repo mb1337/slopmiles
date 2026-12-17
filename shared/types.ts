@@ -400,7 +400,13 @@ export interface PlannedWorkout {
   completed?: boolean;
   /** `manual` on an incomplete strength day: the athlete unchecked it; Health sync must not re-complete it. */
   completionSource?: WorkoutCompletionSource;
+  /** The main (longest) run of `matchedRuns`, for clients that only know about one. */
   matchedRun?: MatchedSyncedRun;
+  /**
+   * Every run recorded for this workout, in the order they were run. Together they are the session
+   * to compare with the targets. Missing on older plans; read it with `getSessionRuns`.
+   */
+  matchedRuns?: MatchedSyncedRun[];
   strengthCompleted?: boolean;
   /** `manual` with `strengthCompleted: false`: the athlete unchecked it; Health sync must not re-complete it. */
   strengthCompletionSource?: StrengthCompletionSource;

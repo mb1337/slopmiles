@@ -1,4 +1,5 @@
-import type { MatchedSyncedRun, PlannedWorkout, StravaRun, UnitPreference } from '../../shared/types';
+import type { PlannedWorkout, UnitPreference } from '../../shared/types';
+import type { SessionTotals } from '../../shared/workoutSession';
 import {
   formatDistance,
   formatDistanceFromMeters,
@@ -39,34 +40,34 @@ function PlannedTarget({ target }: { target: string }) {
   );
 }
 
-/** The workout's targets next to what the matched run recorded. */
+/** The workout's targets next to what its matched run, or several runs combined, recorded. */
 export function PlanVsActual({
   workout,
-  run,
+  session,
   units,
 }: {
   workout: PlannedWorkout;
-  run: StravaRun | MatchedSyncedRun;
+  session: SessionTotals;
   units: UnitPreference;
 }) {
-  const heartRate = run.averageHeartrate ?? 0;
+  const heartRate = session.averageHeartrate ?? 0;
   const rows: { label: string; planned: string | null; actual: string | null }[] = [
     {
       label: 'Duration',
       planned: workout.targetDurationMinutes > 0 ? formatMinutes(workout.targetDurationMinutes) : null,
-      actual: run.movingTimeSeconds > 0 ? formatDuration(run.movingTimeSeconds) : null,
+      actual: session.movingTimeSeconds > 0 ? formatDuration(session.movingTimeSeconds) : null,
     },
     {
       label: 'Distance',
       planned: workout.targetDistanceKm > 0 ? `~${formatDistance(workout.targetDistanceKm, units)}` : null,
-      actual: run.distanceMeters > 0 ? formatDistanceFromMeters(run.distanceMeters, units) : null,
+      actual: session.distanceMeters > 0 ? formatDistanceFromMeters(session.distanceMeters, units) : null,
     },
     {
       label: 'Pace',
       planned: isMeaningfulMetricLabel(workout, workout.targetPaceDescription)
         ? workout.targetPaceDescription.trim()
         : null,
-      actual: run.averageSpeedMps > 0 ? formatPace(run.averageSpeedMps, units) : null,
+      actual: session.averageSpeedMps > 0 ? formatPace(session.averageSpeedMps, units) : null,
     },
     {
       label: 'Heart rate',
@@ -77,7 +78,7 @@ export function PlanVsActual({
 
   return (
     <table className="w-full max-w-xl table-fixed border-y border-black/[0.07] text-left text-xs dark:border-white/[0.08] sm:text-sm">
-      <caption className="sr-only">Planned targets compared with the synced run</caption>
+      <caption className="sr-only">Planned targets compared with what was recorded</caption>
       <thead>
         <tr className="text-[0.6875rem] uppercase tracking-wider">
           <td className="w-24 sm:w-32" />

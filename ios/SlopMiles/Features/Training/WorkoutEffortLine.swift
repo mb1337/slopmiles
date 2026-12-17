@@ -1,22 +1,22 @@
 import SwiftUI
 
-/// `WorkoutEffortLine` in WorkoutEffortLine.tsx: how hard the matched run was compared with its plan.
+/// `WorkoutEffortLine` in WorkoutEffortLine.tsx: how hard the workout's runs were compared with its plan.
 /// Shows nothing when the server has scoring off, is too old to have it, or can't be reached.
 struct WorkoutEffortLine: View {
     let reportID: String
     let workout: PlannedWorkout
-    /// The matched run, when it's loaded.
-    let run: StravaRun?
+    /// The workout's runs that are loaded.
+    let runs: [StravaRun]
 
     @Environment(AppSession.self) private var session
     @State private var effort: WorkoutEffort?
     @State private var failed = false
 
-    /// Asks again when the workout or run changes.
+    /// Asks again when the workout or its runs change.
     private struct Request: Equatable {
         let reportID: String
         let workout: PlannedWorkout
-        let run: StravaRun?
+        let runs: [StravaRun]
     }
 
     var body: some View {
@@ -31,7 +31,7 @@ struct WorkoutEffortLine: View {
         }
         .bodyFont(12)
         .foregroundStyle(SlopTheme.muted)
-        .task(id: Request(reportID: reportID, workout: workout, run: run)) { await load() }
+        .task(id: Request(reportID: reportID, workout: workout, runs: runs)) { await load() }
     }
 
     private func line(_ effort: WorkoutEffort) -> some View {

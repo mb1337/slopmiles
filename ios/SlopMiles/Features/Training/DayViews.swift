@@ -297,18 +297,18 @@ struct DayDetailContent: View {
             || workout.workoutType.isManuallyCompletable || workout.details?.nonEmpty != nil
 
         VStack(alignment: .leading, spacing: 0) {
-            if let comparedRun {
+            if let comparedSession {
                 PlanVsActualTable(
                     workout: workout,
                     pace: workout.targetPaceDescription.flatMap(meaningful),
                     heartRate: workout.targetHrZone.flatMap(meaningful),
-                    run: comparedRun
+                    session: comparedSession
                 )
                 if let reportID = day.workoutReportID {
                     WorkoutEffortLine(
                         reportID: reportID,
                         workout: workout,
-                        run: day.runs.first { $0.id == comparedRun.runId }
+                        runs: day.workoutRuns
                     )
                     .id(workout.id)
                 }
@@ -371,17 +371,10 @@ struct DayDetailContent: View {
             || workout.targetHrZone.flatMap(meaningful) != nil
     }
 
-    /// The matched run to show next to the workout's targets. The plan keeps a summary of it, for
-    /// when the run itself isn't loaded.
-    private var comparedRun: MatchedSyncedRun? {
-        guard let workout = day.workout, hasSpecs(workout), let matched = workout.matchedRun else { return nil }
-        guard let run = day.runs.first(where: { $0.id == matched.runId }) else { return matched }
-        var current = matched
-        current.distanceMeters = run.distanceMeters
-        current.movingTimeSeconds = run.movingTimeSeconds
-        current.averageSpeedMps = run.averageSpeedMps
-        current.averageHeartrate = run.averageHeartrate
-        return current
+    /// What the workout's runs add up to, to show next to its targets.
+    private var comparedSession: SessionTotals? {
+        guard let workout = day.workout, hasSpecs(workout) else { return nil }
+        return day.sessionTotals
     }
 
     private func specLine(_ workout: PlannedWorkout) -> some View {
@@ -537,12 +530,13 @@ struct DayDetailContent: View {
                     }
                 }
             }
+            let matchedIDs = Set((day.workout?.sessionRuns ?? []).map(\.runId))
             ForEach(Array(day.runs.enumerated()), id: \.element.id) { index, run in
                 if index > 0 { Hairline() }
                 LoggedRunCard(
                     run: run,
-                    isMatched: day.workout?.matchedRun?.runId == run.id,
-                    isComparedToPlan: comparedRun?.runId == run.id,
+                    isMatched: matchedIDs.contains(run.id),
+                    isComparedToPlan: comparedSession != nil && matchedIDs == [run.id],
                     onAddShoe: onAddShoe
                 )
             }
@@ -550,12 +544,13 @@ struct DayDetailContent: View {
     }
 }
 
-/// `PlanVsActual` in PlanVsActual.tsx: the workout's targets next to what the matched run recorded.
+/// `PlanVsActual` in PlanVsActual.tsx: the workout's targets next to what its matched run, or
+/// several runs combined, recorded.
 private struct PlanVsActualTable: View {
     let workout: PlannedWorkout
     let pace: String?
     let heartRate: String?
-    let run: MatchedSyncedRun
+    let session: SessionTotals
 
     @Environment(\.units) private var units
     /// Fits the longest recorded value ("10:09 /mi"), which leaves the rest of the row to the targets.
@@ -569,17 +564,17 @@ private struct PlanVsActualTable: View {
     }
 
     private var rows: [Row] {
-        let averageHeartrate = run.averageHeartrate ?? 0
+        let averageHeartrate = session.averageHeartrate ?? 0
         return [
             Row(label: String(localized: "Duration"),
                 planned: workout.targetDurationMinutes > 0 ? UnitFormatter.minutes(workout.targetDurationMinutes) : nil,
-                actual: run.movingTimeSeconds > 0 ? UnitFormatter.compactDuration(seconds: run.movingTimeSeconds) : nil),
+                actual: session.movingTimeSeconds > 0 ? UnitFormatter.compactDuration(seconds: session.movingTimeSeconds) : nil),
             Row(label: String(localized: "Distance"),
                 planned: workout.targetDistanceKm > 0 ? "~\(units.distance(km: workout.targetDistanceKm))" : nil,
-                actual: run.distanceMeters > 0 ? units.distance(meters: run.distanceMeters) : nil),
+                actual: session.distanceMeters > 0 ? units.distance(meters: session.distanceMeters) : nil),
             Row(label: String(localized: "Pace"),
                 planned: pace,
-                actual: run.averageSpeedMps > 0 ? units.pace(speedMps: run.averageSpeedMps) : nil),
+                actual: session.averageSpeedMps > 0 ? units.pace(speedMps: session.averageSpeedMps) : nil),
             Row(label: String(localized: "Heart rate"),
                 planned: heartRate,
                 actual: averageHeartrate > 0 ? "\(Int(averageHeartrate.rounded())) bpm" : nil),
@@ -746,7 +741,7 @@ private struct ScheduledTimeRow: View {
 struct LoggedRunCard: View {
     let run: StravaRun
     let isMatched: Bool
-    /// The run's main metrics already show next to the plan's targets, so they are left out here.
+    /// This run alone is next to the plan's targets, so its main metrics are left out here.
     var isComparedToPlan = false
     var onAddShoe: (() -> Void)?
 

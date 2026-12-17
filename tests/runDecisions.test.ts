@@ -185,6 +185,28 @@ describe('scoring effort against the plan', () => {
     assert.equal(questions.answer.criteria.length, 5);
   });
 
+  it('describes each run of a session in order, under its combined totals', async () => {
+    const splits = [{ splitNumber: 1, distanceMeters: 1000, movingTimeSeconds: 240, averageSpeedMps: 4.17 }];
+    const warmup = { ...RUN, id: 'warmup', name: 'Warmup', distanceMeters: 2000, movingTimeSeconds: 720, averageHeartrate: 130 };
+    const race = { ...RUN, id: 'race', name: '5K Race', distanceMeters: 5000, movingTimeSeconds: 1200, averageHeartrate: 180, splits } as StravaRun;
+    db.upsertSyncedRuns([race, warmup]);
+    const session = {
+      ...WORKOUT,
+      matchedRuns: [warmup, race].map((run) => ({ ...WORKOUT.matchedRun!, runId: run.id })),
+    };
+    mockAnswer({ type: 'score', score: 2, confidence: 0.8 });
+    await scoreWorkoutEffort(REPORT, session);
+    const { input, questions } = requests[0].body;
+    assert.match(
+      input,
+      /COMPLETED SESSION \(recorded as 2 runs.*Distance: 7\.00 km.*Average heart rate: 161 bpm.*RUN 1 OF 2\n- Name: Warmup.*130 bpm.*RUN 2 OF 2\n- Name: 5K Race.*180 bpm.*Splits:/s
+    );
+    assert.match(questions.answer.instructions, /several runs/);
+
+    const missing = { ...session, matchedRuns: [...session.matchedRuns, { ...WORKOUT.matchedRun!, runId: 'gone' }] };
+    assert.equal(await scoreWorkoutEffort(REPORT, missing), null);
+  });
+
   it('asks again once the run changes', async () => {
     mockAnswer({ type: 'score', score: 3, confidence: 0.8 });
     await scoreWorkoutEffort(REPORT, WORKOUT);

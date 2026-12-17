@@ -83,6 +83,7 @@ import {
   normalizeStrengthAddon,
   resolveWorkoutScheduledTime,
 } from '../../shared/workoutUtils.js';
+import { combineRuns, getSessionRuns, type SessionTotals } from '../../shared/workoutSession.js';
 
 export const VALID_WORKOUT_TYPES: readonly WorkoutType[] = [
   'easy',
@@ -372,7 +373,8 @@ interface WorkspaceScheduleEntry {
   readOnly?: boolean;
   status?: 'completed' | 'past' | 'editable';
   strengthCompleted?: boolean;
-  matchedRunId?: string;
+  /** In the order they were run. */
+  matchedRunIds?: string[];
   /** Set by the athlete in the app. Shown to the coach, ignored when its edits are read back. */
   scheduledTime?: string;
   athleteNotes?: string;
@@ -700,7 +702,7 @@ function buildContextReports(reports: WeeklyReportRecord[], timezone?: string) {
       targetDurationMinutes: w.targetDurationMinutes,
       ...(isCompletableWorkout(w) ? { completed: Boolean(w.completed) } : {}),
       ...(hasSeparateStrengthAddon(w) ? { strengthCompleted: Boolean(w.strengthCompleted) } : {}),
-      ...(w.matchedRun ? { matchedRunId: w.matchedRun.runId } : {}),
+      ...(w.matchedRun ? { matchedRunIds: getSessionRuns(w).map((run) => run.runId) } : {}),
     })),
   }));
 }
@@ -1339,7 +1341,7 @@ export function createChatWorkspace(params: {
         status: isWorkoutCompleted(w) ? 'completed' : 'past',
         ...athleteFields,
         ...(hasSeparateStrengthAddon(w) ? { strengthCompleted: Boolean(w.strengthCompleted) } : {}),
-        ...(w.matchedRun ? { matchedRunId: w.matchedRun.runId } : {}),
+        ...(w.matchedRun ? { matchedRunIds: getSessionRuns(w).map((run) => run.runId) } : {}),
         title: w.title,
         workoutType: w.workoutType,
         targetDurationMinutes: w.targetDurationMinutes,
@@ -2280,11 +2282,18 @@ export function createWeeklyReviewWorkspace(params: {
   }
 
   if (previousPlanWorkouts.length > 0) {
+    const describeTotals = (totals: SessionTotals) => ({
+      distanceDisplay: formatDistanceForUnits(totals.distanceMeters, params.athlete.units),
+      paceDisplay: formatPaceForUnits(totals.averageSpeedMps, params.athlete.units),
+      distanceKm: Math.round((totals.distanceMeters / 1000) * 100) / 100,
+      movingMinutes: Math.round(totals.movingTimeSeconds / 60),
+      averageHeartrate: totals.averageHeartrate ? Math.round(totals.averageHeartrate * 10) / 10 : null,
+    });
     fs.writeFileSync(
       path.join(dir, 'previous_plan.json'),
       JSON.stringify(
         previousPlanWorkouts.map((w) => {
-          const matchedCtx = w.matchedRun ? workspaceRunsById.get(w.matchedRun.runId) : undefined;
+          const sessionRuns = getSessionRuns(w);
           return {
             date: w.date,
             dayOfWeek: w.dayOfWeek,
@@ -2298,26 +2307,18 @@ export function createWeeklyReviewWorkspace(params: {
               ? {
                   completed: Boolean(w.completed),
                   completionSource: w.completed ? (w.completionSource ?? null) : null,
-                  matchedRun: w.matchedRun
-                    ? {
-                        runId: w.matchedRun.runId,
-                        name: w.matchedRun.name,
-                        ...(matchedCtx?.startTimeLocal
-                          ? { startTimeLocal: matchedCtx.startTimeLocal }
-                          : {}),
-                        distanceDisplay: formatDistanceForUnits(
-                          w.matchedRun.distanceMeters,
-                          params.athlete.units
-                        ),
-                        paceDisplay: formatPaceForUnits(
-                          w.matchedRun.averageSpeedMps,
-                          params.athlete.units
-                        ),
-                        distanceKm: Math.round((w.matchedRun.distanceMeters / 1000) * 100) / 100,
-                        movingMinutes: Math.round(w.matchedRun.movingTimeSeconds / 60),
-                        averageHeartrate: w.matchedRun.averageHeartrate ?? null,
-                      }
-                    : null,
+                  matchedRuns: sessionRuns.map((run) => {
+                    const startTimeLocal = workspaceRunsById.get(run.runId)?.startTimeLocal;
+                    return {
+                      runId: run.runId,
+                      name: run.name,
+                      ...(startTimeLocal ? { startTimeLocal } : {}),
+                      ...describeTotals(run),
+                    };
+                  }),
+                  ...(sessionRuns.length > 1
+                    ? { sessionTotals: describeTotals(combineRuns(sessionRuns)) }
+                    : {}),
                 }
               : {}),
             ...(hasSeparateStrengthAddon(w)
@@ -2526,7 +2527,7 @@ export function createWeeklyReviewWorkspace(params: {
 - Follow \`coachingPhilosophy\` for tone and training design. Respect constraints, races and Field Notes. Use recent sustainable running to choose any preferences left blank.
 - ${strengthRule}
 - Check that the scheduled sessions, running totals and written recommendations agree. Match plans to runs by date. Each historical report pairs a review with targets for the following plan.`;
-  const planContextFiles = `${!isInitialAssessmentMode && params.activeRoadmap ? '- `roadmap.json` — the active **Macrocycle Roadmap** (current phase guidance and weekly volume targets)\n' : ''}${previousPlanWorkouts.length > 0 ? '- `previous_plan.json` — the planned workouts for the week you are reviewing (with completion status, matched runs, and athlete notes)\n' : ''}`;
+  const planContextFiles = `${!isInitialAssessmentMode && params.activeRoadmap ? '- `roadmap.json` — the active **Macrocycle Roadmap** (current phase guidance and weekly volume targets)\n' : ''}${previousPlanWorkouts.length > 0 ? '- `previous_plan.json` — the planned workouts for the week you are reviewing (with completion status, matched runs, and athlete notes). A workout recorded as several runs, such as a warmup, race and cooldown, lists them in order in `matchedRuns`; compare its targets with `sessionTotals`, which adds them up\n' : ''}`;
   let instructions: string;
 
   if (amendment) {
@@ -2803,7 +2804,10 @@ ${planGuidance}
           ? { completionSource: existingWorkout.completionSource }
           : {}),
         ...(preserveRunMatch && existingWorkout?.matchedRun
-          ? { matchedRun: existingWorkout.matchedRun }
+          ? {
+              matchedRun: existingWorkout.matchedRun,
+              ...(existingWorkout.matchedRuns ? { matchedRuns: existingWorkout.matchedRuns } : {}),
+            }
           : {}),
         ...(workoutType !== 'strength' &&
         normalizedStrengthAddon &&

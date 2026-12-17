@@ -170,6 +170,57 @@ struct TrainingLogicTests {
         #expect(try workout(day: "Sunday", date: "2026-12-19").resolvedScheduledTime(defaults: nil) == "08:00")
     }
 
+    /// Same totals as `combineRuns` in shared/workoutSession.ts.
+    @Test func combinesAWorkoutsRunsIntoOneSession() throws {
+        func matched(_ id: String, meters: Double, seconds: Double, heartRate: Double?) -> MatchedSyncedRun {
+            MatchedSyncedRun(
+                runId: id, name: id, sportType: "Run", startDate: "2026-12-12T15:00:00Z",
+                distanceMeters: meters, movingTimeSeconds: seconds, averageSpeedMps: 4.2, averageHeartrate: heartRate
+            )
+        }
+        func loaded(_ id: String, meters: Double, seconds: Double) throws -> StravaRun {
+            try JSONDecoder().decode(StravaRun.self, from: Data("""
+            {"id":"\(id)","name":"\(id)","sportType":"Run","startDate":"2026-12-12T15:00:00Z","distanceMeters":\(meters),
+             "movingTimeSeconds":\(seconds),"elapsedTimeSeconds":\(seconds),"totalElevationGainMeters":0,
+             "averageSpeedMps":4,"averageHeartrate":180,"source":"strava_api"}
+            """.utf8))
+        }
+        let warmup = matched("warmup", meters: 4000, seconds: 1500, heartRate: 130)
+        let race = matched("race", meters: 5000, seconds: 1200, heartRate: 180)
+        let cooldown = matched("cooldown", meters: 2000, seconds: 900, heartRate: nil)
+
+        var workout = try JSONDecoder().decode(PlannedWorkout.self, from: Data("""
+        {"id":"w","dayOfWeek":"Saturday","date":"2026-12-12","title":"5K","workoutType":"race",
+         "targetDistanceKm":10,"targetDurationMinutes":60}
+        """.utf8))
+        var day = TrainingDay(
+            date: "2026-12-12", weekday: 7, isToday: true, isPast: false, isFuture: false,
+            workout: workout, workoutReportID: "r", runs: [], races: []
+        )
+        #expect(day.sessionTotals == nil)
+
+        // An older server sends only `matchedRun`; a single run keeps its own averages.
+        workout.matchedRun = race
+        day.workout = workout
+        #expect(day.sessionTotals?.averageSpeedMps == 4.2)
+
+        workout.matchedRuns = [warmup, race, cooldown]
+        day.workout = workout
+        let totals = try #require(day.sessionTotals)
+        #expect(totals.distanceMeters == 11000)
+        #expect(totals.movingTimeSeconds == 3600)
+        // The cooldown recorded no heart rate, so it doesn't count.
+        let speed: Double = 11000 / 3600
+        let heartRate: Double = (130 * 1500 + 180 * 1200) / 2700
+        #expect(totals.averageSpeedMps == speed)
+        #expect(totals.averageHeartrate == heartRate)
+
+        // Loaded runs win over the plan's summaries.
+        day.runs = [try loaded("other", meters: 900, seconds: 300), try loaded("race", meters: 5100, seconds: 1200)]
+        #expect(day.sessionTotals?.distanceMeters == 11100)
+        #expect(day.workoutRuns.map(\.id) == ["race"])
+    }
+
     /// Same rounding and cutoff as `workoutEffortLabel` in shared/workoutEffort.ts.
     @Test(arguments: [
         (0.0, 0.9, WorkoutEffort.Verdict.muchEasier),

@@ -106,9 +106,9 @@ Endpoints a companion app is most likely to use:
 
 | Purpose | Endpoint |
 | --- | --- |
-| Weekly plans & reviews | `GET /api/reports`, `GET /api/reports/:id` |
+| Weekly plans & reviews | `GET /api/reports`, `GET /api/reports/:id` (see [Matched runs](#matched-runs)) |
 | Mark a workout done / adjust it | `PATCH /api/reports/:reportId/workouts/:workoutId` |
-| Effort against the plan | `GET /api/reports/:reportId/workouts/:workoutId/effort` → `{ effort: { score, confidence } \| null }`. `score` runs from 0 (much easier than planned) through 2 (as planned) to 4 (much harder) and can fall between levels; `confidence` is 0–1, and below 0.5 the answer is hard to tell. `null` means scoring is off on the server or the workout has no matched run. `502` means the scoring service failed. |
+| Effort against the plan | `GET /api/reports/:reportId/workouts/:workoutId/effort` → `{ effort: { score, confidence } \| null }`. `score` runs from 0 (much easier than planned) through 2 (as planned) to 4 (much harder) and can fall between levels; `confidence` is 0–1, and below 0.5 the answer is hard to tell. The workout's matched runs are judged together. `null` means scoring is off on the server or the workout has no matched run. `502` means the scoring service failed. |
 | Runs | `GET /api/runs`, `GET /api/runs/live` (fetches from Strava; with Apple Health, re-reads what the phone uploaded). `splits` are per kilometer; `mileSplits`, when present, are per mile; show the set in the athlete's units. On Apple Health runs, `health.laps` can hold both the watch's kilometer and mile segments, each tagged `unit` and numbered from 1; show the series in the athlete's units (or the other one if that is all there is). |
 | Apple Health | `GET /api/apple-health/status`, `POST /api/apple-health/sync`, `POST /api/apple-health/disable`, `DELETE /api/apple-health/data` (see [Apple Health](#5-apple-health)) |
 | Run notes | `GET /api/run-notes`, `POST /api/runs/:runId/notes` |
@@ -129,6 +129,17 @@ Endpoints a companion app is most likely to use:
 | Weekly review / Initial Assessment | `POST /api/reviews/generate` (body `{}`) runs the weekly review now; with no plan in the current history the coach runs the Initial Assessment, builds the first roadmap and the first weekly plan. The response arrives when the coach is done (often minutes): use a long timeout, and follow progress with `GET /api/scheduler/status` (`activeJob.kind` is `"initial_assessment"` or `"weekly_review"`, switching to `"assessment"` under the same `activeJob.id` while an end-of-cycle assessment and next roadmap run; `lastCompletedJob` has `status` and `message` once it ends). The job keeps running if the client disconnects. |
 | Calendar export | `GET /api/reports/:id/export.ics` |
 | Push notifications | `GET /api/push/status`, `PUT /api/push/config`, `POST /api/push/apns/register`, `POST /api/push/apns/unregister`, `POST /api/push/test`, `DELETE /api/push/subscriptions/:id` (see [Push notifications](#6-push-notifications)) |
+
+### Matched runs
+
+A workout is often recorded as several runs, such as a warmup, a race and a cooldown. All of a day's runs that are long enough count as one session for that day's planned run workout (`analysis.plan[]`):
+
+- `matchedRuns` lists them in the order they were run, each with `runId`, `name`, `sportType`, `startDate`, `distanceMeters`, `movingTimeSeconds`, `averageSpeedMps` and, when recorded, `averageHeartrate`. A workout with one run has a list of one.
+- `matchedRun` is the one that covered the most distance, for clients that show a single run.
+
+To compare a session with the workout's targets, add up distance and moving time, work out pace from those sums, and weight average heart rate by moving time over the runs that have it (`combineRuns` in [`shared/workoutSession.ts`](./shared/workoutSession.ts)). With a single run, use its own averages. If `matchedRuns` is missing (older servers), use `matchedRun` alone.
+
+The runs in `GET /api/runs` stay separate. If a plan has two run workouts on one date, each run belongs to only one of them.
 
 ## 5. Apple Health
 

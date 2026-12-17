@@ -1,4 +1,4 @@
-import { useId, useState } from 'react';
+import { useId, useMemo, useState } from 'react';
 import {
   Check,
   ChevronLeft,
@@ -21,6 +21,7 @@ import type {
   UnitPreference,
 } from '../../shared/types';
 import type { TrainingDay } from '../../shared/trainingWeeks';
+import { combineRuns, getSessionRuns } from '../../shared/workoutSession';
 import {
   formatScheduledTime12h,
   getRunLocalTimestamp,
@@ -164,7 +165,7 @@ function LoggedRunDetailCard({
   units: UnitPreference;
   timezone?: string;
   isMatchedToWorkout: boolean;
-  /** The run's main metrics already show next to the plan's targets, so leave them out here. */
+  /** This run alone is next to the plan's targets, so leave its main metrics out here. */
   isComparedToPlan: boolean;
   shoes?: ShoeWithStats[];
   isOffline?: boolean;
@@ -477,11 +478,20 @@ export function DayDetailContent({
   const canEditNotes = Boolean(reportId && onSaveWorkoutNotes);
   // A logged run takes its own notes, so the workout only offers one when there is no run.
   const canAddNotes = canEditNotes && !day.isFuture && day.runs.length === 0;
-  const matchedRunId = workout?.matchedRun?.runId;
-  // The plan keeps a summary of its matched run, for when the run itself isn't loaded.
-  const comparedRun =
-    workout && hasWorkoutTargets(workout)
-      ? (day.runs.find((run) => run.id === matchedRunId) ?? workout.matchedRun)
+  const matchedRunIds = new Set(workout && getSessionRuns(workout).map((run) => run.runId));
+  // The plan keeps a summary of each matched run, for when the run itself isn't loaded.
+  const sessionRuns = useMemo(
+    () =>
+      workout
+        ? getSessionRuns(workout).map(
+            (matched) => day.runs.find((run) => run.id === matched.runId) ?? matched
+          )
+        : [],
+    [workout, day.runs]
+  );
+  const comparedSession =
+    workout && sessionRuns.length > 0 && hasWorkoutTargets(workout)
+      ? combineRuns(sessionRuns)
       : undefined;
   const strengthContent = workout ? normalizeStrengthAddon(workout.strengthAddon) : '';
   const hasSeparateStrength = workout ? hasSeparateStrengthAddon(workout) : false;
@@ -571,7 +581,7 @@ export function DayDetailContent({
               )}
 
               {/* Target metrics inline spec row */}
-              {!comparedRun && hasWorkoutTargets(workout) && (
+              {!comparedSession && hasWorkoutTargets(workout) && (
                 <div
                   className={`flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-stone-600 dark:text-stone-400 ${compact ? '' : 'mt-1.5'}`}
                 >
@@ -613,15 +623,15 @@ export function DayDetailContent({
                 </div>
               )}
 
-              {comparedRun && (
+              {comparedSession && (
                 <div className={compact ? '' : 'mt-3'}>
-                  <PlanVsActual workout={workout} run={comparedRun} units={units} />
-                  {reportId && workout.matchedRun && !isOffline && (
+                  <PlanVsActual workout={workout} session={comparedSession} units={units} />
+                  {reportId && !isOffline && (
                     <WorkoutEffortLine
                       key={workout.id}
                       reportId={reportId}
                       workout={workout}
-                      run={comparedRun}
+                      runs={sessionRuns}
                     />
                   )}
                 </div>
@@ -802,8 +812,12 @@ export function DayDetailContent({
                   run={run}
                   units={units}
                   timezone={timezone}
-                  isMatchedToWorkout={matchedRunId === run.id}
-                  isComparedToPlan={comparedRun !== undefined && matchedRunId === run.id}
+                  isMatchedToWorkout={matchedRunIds.has(run.id)}
+                  isComparedToPlan={
+                    comparedSession !== undefined &&
+                    sessionRuns.length === 1 &&
+                    matchedRunIds.has(run.id)
+                  }
                   shoes={shoes}
                   isOffline={isOffline}
                   onSelectRunShoe={onSelectRunShoe}

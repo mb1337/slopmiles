@@ -14,6 +14,7 @@ import {
   getDefaultTrainingWeekId,
   mergeRunsById,
 } from '../../shared/trainingWeeks.js';
+import { getSessionRuns } from '../../shared/workoutSession.js';
 
 export const OFFLINE_SNAPSHOT_STORAGE_KEY = 'slopmiles_offline_current_week_v1';
 
@@ -107,7 +108,7 @@ export function buildOfflineCurrentWeekSnapshot(params: {
   const referencedRunIds = new Set<string>();
   for (const report of retainedReports) {
     for (const workout of report.analysis.plan) {
-      if (workout.matchedRun?.runId) referencedRunIds.add(workout.matchedRun.runId);
+      for (const run of getSessionRuns(workout)) referencedRunIds.add(run.runId);
     }
   }
 

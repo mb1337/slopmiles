@@ -8,6 +8,13 @@ import type {
   WeekdayKey,
   WorkoutType,
 } from './types.js';
+import {
+  compareRunStarts,
+  getSessionRuns,
+  pickMainRun,
+  runsOverlap,
+  splitRunsBetweenWorkouts,
+} from './workoutSession.js';
 
 export const WEEKDAY_KEYS: readonly WeekdayKey[] = [
   'sunday',
@@ -127,7 +134,7 @@ export function canManuallyCompleteWorkout(workout: Pick<PlannedWorkout, 'workou
 
 export function withRestDayCompletion(workout: PlannedWorkout, todayIso: string): PlannedWorkout {
   if (workout.workoutType !== 'rest') return workout;
-  const { completionSource, matchedRun, ...rest } = workout;
+  const { completionSource, matchedRun, matchedRuns, ...rest } = workout;
   return { ...rest, completed: workout.date < todayIso };
 }
 
@@ -426,29 +433,10 @@ function matchedRunsEqual(a?: MatchedSyncedRun, b?: MatchedSyncedRun): boolean {
   );
 }
 
-function pickBestMatchingRun(candidates: StravaRun[], workout: PlannedWorkout): StravaRun {
-  if (candidates.length === 1) return candidates[0];
-
-  const targetSec = workout.targetDurationMinutes > 0 ? workout.targetDurationMinutes * 60 : 0;
-  const targetMeters = workout.targetDistanceKm > 0 ? workout.targetDistanceKm * 1000 : 0;
-
-  return candidates.toSorted((a, b) => {
-    if (targetSec > 0) {
-      const diffA = Math.abs(a.movingTimeSeconds - targetSec);
-      const diffB = Math.abs(b.movingTimeSeconds - targetSec);
-      if (diffA !== diffB) return diffA - diffB;
-    } else if (targetMeters > 0) {
-      const diffA = Math.abs(a.distanceMeters - targetMeters);
-      const diffB = Math.abs(b.distanceMeters - targetMeters);
-      if (diffA !== diffB) return diffA - diffB;
-    }
-    if (b.movingTimeSeconds !== a.movingTimeSeconds) {
-      return b.movingTimeSeconds - a.movingTimeSeconds;
-    }
-    return a.id.localeCompare(b.id);
-  })[0];
-}
-
+/**
+ * Completes each planned run workout with that day's eligible runs, combined as one session. The
+ * result depends only on which runs exist, not on the order they synced in.
+ */
 export function matchSyncedRunsToPlan(
   plan: PlannedWorkout[],
   runs: StravaRun[],
@@ -494,99 +482,68 @@ export function matchSyncedRunsToPlan(
   let changed = false;
   let newlyCompletedCount = 0;
 
-  // Track claimed run IDs across the plan so a single synced run cannot complete two workouts on the same day.
-  const claimedRunIds = new Set<string>();
-  const needsPass2 = new Set<number>();
-
-  // Pass 1: preserve or refresh workouts that already hold a valid matchedRun, claiming their run IDs first.
-  const pass1Plan = plan.map((workout, idx) => {
-    if (!isRunWorkoutType(workout.workoutType)) {
-      return workout;
-    }
-
-    if (!workout.matchedRun) {
-      needsPass2.add(idx);
-      return workout;
-    }
-
-    const existingId = workout.matchedRun.runId;
-    const dayRuns = eligibleByDate.get(workout.date) ?? [];
-    const existingInEligible = !claimedRunIds.has(existingId)
-      ? dayRuns.find((r) => r.id === existingId)
-      : undefined;
-
-    if (existingInEligible) {
-      claimedRunIds.add(existingId);
-      const refreshed = toMatchedSyncedRun(existingInEligible);
-      if (
-        !workout.completed ||
-        workout.completionSource !== 'synced_run' ||
-        !matchedRunsEqual(workout.matchedRun, refreshed)
-      ) {
-        changed = true;
-        if (!workout.completed) newlyCompletedCount++;
-        return {
-          ...workout,
-          completed: true,
-          completionSource: 'synced_run' as const,
-          matchedRun: refreshed,
-        };
-      }
-      return workout;
-    }
-
-    // If the previously matched run is still in the sync payload (edited/invalidated),
-    // already claimed by another workout, or confirmed deleted in the synced window,
-    // handle replacement or clearing in Pass 2.
-    if (runsById.has(existingId) || claimedRunIds.has(existingId) || deletedRunIds?.has(existingId)) {
-      needsPass2.add(idx);
-      return workout;
-    }
-
-    // Previously matched run is outside the current sync window — preserve as-is.
-    claimedRunIds.add(existingId);
-    return workout;
+  const workoutIdxsByDate = new Map<string, number[]>();
+  plan.forEach((workout, idx) => {
+    if (!isRunWorkoutType(workout.workoutType)) return;
+    const idxs = workoutIdxsByDate.get(workout.date);
+    if (idxs) idxs.push(idx);
+    else workoutIdxsByDate.set(workout.date, [idx]);
   });
 
-  // Pass 2: match remaining run workouts (and replace/clear invalidated ones) from unclaimed runs.
-  const nextPlan = pass1Plan.map((workout, idx) => {
-    if (!needsPass2.has(idx)) {
-      return workout;
-    }
+  const nextPlan = [...plan];
+  for (const [date, idxs] of workoutIdxsByDate) {
+    const workouts = idxs.map((idx) => plan[idx]);
+    const synced = (eligibleByDate.get(date) ?? []).map(toMatchedSyncedRun);
+    const held = new Map(
+      workouts.flatMap((workout) => getSessionRuns(workout).map((run) => [run.runId, run] as const))
+    );
+    // Keep runs that are only outside the current sync window. Those still in the payload are in
+    // `synced` if they're eligible, and an overlapping one is the same run from another source.
+    const outsideWindow = [...held.values()].filter(
+      (run) =>
+        !runsById.has(run.runId) &&
+        !deletedRunIds?.has(run.runId) &&
+        !synced.some((other) => runsOverlap(run, other))
+    );
+    if (synced.length === 0 && outsideWindow.length === held.size) continue;
 
-    const dayRuns = eligibleByDate.get(workout.date) ?? [];
-    const availableRuns = dayRuns.filter((r) => !claimedRunIds.has(r.id));
-
-    if (availableRuns.length > 0) {
-      const best = pickBestMatchingRun(availableRuns, workout);
-      claimedRunIds.add(best.id);
-      const matched = toMatchedSyncedRun(best);
-      changed = true;
-
-      if (!workout.completed) {
-        newlyCompletedCount++;
+    const dayRuns = [...synced, ...outsideWindow].sort(compareRunStarts);
+    splitRunsBetweenWorkouts(workouts, dayRuns).forEach((sessionRuns, position) => {
+      const workout = workouts[position];
+      if (sessionRuns.length === 0) {
+        if (!workout.matchedRun) return;
+        changed = true;
+        const {
+          matchedRun: _removedMatch,
+          matchedRuns: _removedRuns,
+          completionSource: _removedSource,
+          ...rest
+        } = workout;
+        nextPlan[idxs[position]] = { ...rest, completed: false };
+        return;
       }
 
-      return {
+      const mainRun = pickMainRun(sessionRuns);
+      if (
+        workout.completed &&
+        workout.completionSource === 'synced_run' &&
+        matchedRunsEqual(workout.matchedRun, mainRun) &&
+        workout.matchedRuns?.length === sessionRuns.length &&
+        sessionRuns.every((run, i) => matchedRunsEqual(workout.matchedRuns?.[i], run))
+      ) {
+        return;
+      }
+      changed = true;
+      if (!workout.completed) newlyCompletedCount++;
+      nextPlan[idxs[position]] = {
         ...workout,
         completed: true,
-        completionSource: 'synced_run' as const,
-        matchedRun: matched,
+        completionSource: 'synced_run',
+        matchedRun: mainRun,
+        matchedRuns: sessionRuns,
       };
-    }
-
-    // No unclaimed replacement available; if this workout had an invalidated matchedRun, clear it.
-    if (workout.matchedRun) {
-      changed = true;
-      const { matchedRun: _removedMatch, completionSource: _removedSource, ...rest } = workout;
-      return {
-        ...rest,
-        completed: false,
-      };
-    }
-
-    return workout;
-  });
+    });
+  }
 
   return {
     plan: changed ? nextPlan : plan,

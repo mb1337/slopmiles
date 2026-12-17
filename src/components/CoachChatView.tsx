@@ -29,6 +29,7 @@ import type {
   CoachMemoryCategory,
   LiveRunsSyncState,
   MacrocycleRoadmap,
+  PlannedWorkout,
   RaceEvent,
   WeeklyReportRecord,
 } from '../../shared/types';
@@ -64,6 +65,7 @@ import {
   isWorkoutTitleCrossedOff,
   normalizeStrengthAddon,
 } from '../../shared/workoutUtils';
+import { getSessionRuns } from '../../shared/workoutSession';
 import {
   COACH_CHAT_LOADING_MESSAGES,
   useRotatingLoadingMessage,
@@ -102,6 +104,11 @@ interface CoachChatViewProps {
   onOpenRaces: () => void;
   onGenerateReview: () => void;
 }
+
+const sessionRunNames = (workout: PlannedWorkout) =>
+  getSessionRuns(workout)
+    .map((run) => run.name)
+    .join(' + ');
 
 const MEMORY_CATEGORY_META: Record<
   CoachMemoryCategory,
@@ -1396,7 +1403,7 @@ export function CoachChatView({
                                 </span>
                                 {workout.matchedRun && (
                                   <span
-                                    title={`Matched to synced run: ${workout.matchedRun.name}`}
+                                    title={`Matched to: ${sessionRunNames(workout)}`}
                                     className="shrink-0 rounded bg-emerald-100 px-1 text-[9px] font-bold text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-300"
                                   >
                                     Synced
@@ -1457,7 +1464,7 @@ export function CoachChatView({
                             </div>
                             {workout.matchedRun && (
                               <div className="text-[10px] font-semibold text-emerald-700 dark:text-emerald-400">
-                                ✓ Matched: {workout.matchedRun.name}
+                                ✓ Matched: {sessionRunNames(workout)}
                               </div>
                             )}
                             {workout.details && <MarkdownContent content={workout.details} />}

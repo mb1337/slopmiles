@@ -27,6 +27,26 @@ nonisolated struct TrainingDay: Sendable, Hashable, Identifiable {
         return isPast ? String(localized: "No run") : String(localized: "Not planned")
     }
 
+    /// The loaded runs recorded for the planned workout, in the order they were run.
+    var workoutRuns: [StravaRun] {
+        (workout?.sessionRuns ?? []).compactMap { matched in runs.first { $0.id == matched.runId } }
+    }
+
+    /// What the planned workout's runs add up to. The plan keeps a summary of each run, for when
+    /// the run itself isn't loaded.
+    var sessionTotals: SessionTotals? {
+        guard let matched = workout?.sessionRuns, !matched.isEmpty else { return nil }
+        return SessionTotals(matched.map { summary in
+            guard let run = runs.first(where: { $0.id == summary.runId }) else { return summary }
+            var current = summary
+            current.distanceMeters = run.distanceMeters
+            current.movingTimeSeconds = run.movingTimeSeconds
+            current.averageSpeedMps = run.averageSpeedMps
+            current.averageHeartrate = run.averageHeartrate
+            return current
+        })
+    }
+
     var isEmpty: Bool { workout == nil && runs.isEmpty && races.isEmpty }
 
     /// A past, non-rest workout that was neither completed nor matched by a run.
@@ -147,6 +167,7 @@ nonisolated enum TrainingWeekBuilder {
                 if workout?.workoutType == .rest {
                     workout?.completed = date < today
                     workout?.matchedRun = nil
+                    workout?.matchedRuns = nil
                 }
                 days.append(TrainingDay(
                     date: date,

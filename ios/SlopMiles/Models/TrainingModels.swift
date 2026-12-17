@@ -30,6 +30,33 @@ nonisolated struct MatchedSyncedRun: Codable, Sendable, Hashable {
     var averageHeartrate: Double?
 }
 
+/// Several runs added up as if they were one recording, ignoring the gaps between them.
+/// Mirrors `combineRuns` in shared/workoutSession.ts.
+nonisolated struct SessionTotals: Sendable, Hashable {
+    var distanceMeters: Double
+    var movingTimeSeconds: Double
+    var averageSpeedMps: Double
+    /// Weighted by moving time, over the runs that recorded heart rate.
+    var averageHeartrate: Double?
+
+    init(_ runs: [MatchedSyncedRun]) {
+        distanceMeters = runs.reduce(0) { $0 + $1.distanceMeters }
+        movingTimeSeconds = runs.reduce(0) { $0 + $1.movingTimeSeconds }
+        // A single run keeps its own recorded averages.
+        if runs.count == 1 {
+            averageSpeedMps = runs[0].averageSpeedMps
+            averageHeartrate = runs[0].averageHeartrate
+            return
+        }
+        averageSpeedMps = movingTimeSeconds > 0 ? distanceMeters / movingTimeSeconds : 0
+        let withHeartRate = runs.filter { ($0.averageHeartrate ?? 0) > 0 }
+        let seconds = withHeartRate.reduce(0) { $0 + $1.movingTimeSeconds }
+        averageHeartrate = seconds > 0
+            ? withHeartRate.reduce(0) { $0 + ($1.averageHeartrate ?? 0) * $1.movingTimeSeconds } / seconds
+            : nil
+    }
+}
+
 nonisolated struct PlannedWorkout: Codable, Sendable, Hashable, Identifiable {
     var id: String
     var dayOfWeek: String
@@ -49,9 +76,18 @@ nonisolated struct PlannedWorkout: Codable, Sendable, Hashable, Identifiable {
     var rationale: String?
     var completed: Bool?
     var completionSource: String?
+    /// The main run of `matchedRuns`.
     var matchedRun: MatchedSyncedRun?
+    /// Every run recorded for this workout, in the order they were run. Nil from older servers; read `sessionRuns`.
+    var matchedRuns: [MatchedSyncedRun]?
     var strengthCompleted: Bool?
     var athleteNotes: String?
+
+    /// Mirrors `getSessionRuns` in shared/workoutSession.ts.
+    var sessionRuns: [MatchedSyncedRun] {
+        if let matchedRuns, !matchedRuns.isEmpty { return matchedRuns }
+        return matchedRun.map { [$0] } ?? []
+    }
 
     /// Mirrors `normalizeStrengthAddon`: the coach sometimes writes "None" instead of leaving it blank.
     var normalizedStrengthAddon: String? {

@@ -50,6 +50,7 @@ import {
   normalizeStrengthAddon,
   resolveWorkoutScheduledTime,
 } from '../../shared/workoutUtils.js';
+import { getSessionRuns } from '../../shared/workoutSession.js';
 import {
   appendCoachChatMessage,
   createCoachChatSession,
@@ -315,9 +316,10 @@ function buildCoachChatPrompt(params: {
   if (report) {
     const days = report.analysis.plan
       .map((w) => {
+        const sessionRunCount = getSessionRuns(w).length;
         const baseState = isWorkoutCompleted(w)
-          ? w.matchedRun
-            ? 'DONE (synced run)'
+          ? sessionRunCount > 0
+            ? `DONE (${sessionRunCount === 1 ? 'synced run' : `${sessionRunCount} synced runs`})`
             : 'DONE'
           : w.date < todayIso
             ? 'PAST'
@@ -1132,6 +1134,7 @@ function stageCoachChatProposal(
       };
       if (!isRunWorkoutType(nextType)) {
         delete nextWorkout.matchedRun;
+        delete nextWorkout.matchedRuns;
         if (
           !isCompletableWorkout({ workoutType: nextType }) ||
           nextWorkout.completionSource === 'synced_run' ||

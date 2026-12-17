@@ -15,6 +15,7 @@ import {
 } from '../../shared/format.js';
 import { splitsForUnits } from '../../shared/runBreakdown.js';
 import { formatVdotSummary } from '../../shared/vdot.js';
+import { combineRuns, getSessionRuns } from '../../shared/workoutSession.js';
 import { isRunWorkoutType } from '../../shared/workoutUtils.js';
 import { WORKOUT_EFFORT_LABELS, type WorkoutEffort } from '../../shared/workoutEffort.js';
 import { getAthleteProfile, getSyncedRunById } from '../db.js';
@@ -89,37 +90,16 @@ export function scoreRunEditImpact(snapshot: StravaRun[], updatedRuns: StravaRun
   });
 }
 
-/** The plan and the run side by side, as text. */
-export function describeWorkoutAndRun(options: {
-  workout: PlannedWorkout;
-  run: StravaRun;
-  units: UnitPreference;
-  vdotSummary?: string;
-  heartRateZones?: string;
-}): string {
-  const { workout, run, units } = options;
-  const lines = (facts: [string, string | undefined][]) =>
-    facts.filter(([, value]) => value?.trim()).map(([label, value]) => `- ${label}: ${value?.trim()}`);
-  const splits = (splitsForUnits(run, units) ?? []).slice(0, MAX_SPLITS);
-  const athlete = lines([
-    ['VDOT', options.vdotSummary],
-    ['Heart-rate zones', options.heartRateZones],
-  ]);
+type Fact = [label: string, value: string | undefined];
 
+const factLines = (facts: Fact[]) =>
+  facts.filter(([, value]) => value?.trim()).map(([label, value]) => `- ${label}: ${value?.trim()}`);
+
+/** One recording's facts and splits. */
+function describeRun(run: StravaRun, units: UnitPreference): string[] {
+  const splits = (splitsForUnits(run, units) ?? []).slice(0, MAX_SPLITS);
   return [
-    'PLANNED WORKOUT',
-    ...lines([
-      ['Type', workout.workoutType],
-      ['Title', workout.title],
-      ['Duration', workout.targetDurationMinutes > 0 ? formatMinutes(workout.targetDurationMinutes) : ''],
-      ['Distance', workout.targetDistanceKm > 0 ? formatDistance(workout.targetDistanceKm, units) : ''],
-      ['Pace', workout.targetPaceDescription],
-      ['Heart rate', workout.targetHrZone],
-      ['Details', clip(workout.details)],
-    ]),
-    '',
-    'COMPLETED RUN',
-    ...lines([
+    ...factLines([
       ...runFacts(run, units),
       ['Temperature', run.health?.temperatureC !== undefined ? `${Math.round(run.health.temperatureC)} C` : ''],
       [
@@ -139,19 +119,76 @@ export function describeWorkoutAndRun(options: {
           ),
         ]
       : []),
+  ];
+}
+
+/** Several recordings as one session: the totals, then each run in order. */
+function describeSession(runs: StravaRun[], units: UnitPreference): string[] {
+  const totals = combineRuns(runs);
+  return [
+    `COMPLETED SESSION (recorded as ${runs.length} runs, gaps between them not counted)`,
+    ...factLines([
+      ['Distance', formatDistanceFromMeters(totals.distanceMeters, units, 2)],
+      ['Moving time', formatDuration(totals.movingTimeSeconds)],
+      ['Average pace', totals.averageSpeedMps > 0 ? formatPace(totals.averageSpeedMps, units) : ''],
+      ['Average heart rate', bpm(totals.averageHeartrate)],
+    ]),
+    ...runs.flatMap((run, idx) => [
+      '',
+      `RUN ${idx + 1} OF ${runs.length}`,
+      ...factLines([['Name', clip(run.name)]]),
+      ...describeRun(run, units),
+    ]),
+  ];
+}
+
+/** The plan and the completed run or runs side by side, as text. */
+export function describeWorkoutAndRuns(options: {
+  workout: PlannedWorkout;
+  /** In the order they were run. */
+  runs: StravaRun[];
+  units: UnitPreference;
+  vdotSummary?: string;
+  heartRateZones?: string;
+}): string {
+  const { workout, runs, units } = options;
+  const athlete = factLines([
+    ['VDOT', options.vdotSummary],
+    ['Heart-rate zones', options.heartRateZones],
+  ]);
+
+  return [
+    'PLANNED WORKOUT',
+    ...factLines([
+      ['Type', workout.workoutType],
+      ['Title', workout.title],
+      ['Duration', workout.targetDurationMinutes > 0 ? formatMinutes(workout.targetDurationMinutes) : ''],
+      ['Distance', workout.targetDistanceKm > 0 ? formatDistance(workout.targetDistanceKm, units) : ''],
+      ['Pace', workout.targetPaceDescription],
+      ['Heart rate', workout.targetHrZone],
+      ['Details', clip(workout.details)],
+    ]),
+    '',
+    ...(runs.length === 1
+      ? ['COMPLETED RUN', ...describeRun(runs[0], units)]
+      : describeSession(runs, units)),
     ...(athlete.length > 0 ? ['', 'ATHLETE', ...athlete] : []),
   ].join('\n');
 }
 
-/** Scores a matched run's effort against its plan. Null when scoring is off or there is no match. */
+/** Scores a workout's matched runs against its plan. Null when scoring is off or a run is missing. */
 export async function scoreWorkoutEffort(
   report: WeeklyReportRecord,
   workout: PlannedWorkout
 ): Promise<WorkoutEffort | null> {
-  const runId = workout.matchedRun?.runId;
-  if (!isDecisionsConfigured() || !runId || !isRunWorkoutType(workout.workoutType)) return null;
-  const run = getSyncedRunById(runId, report.dataSource);
-  if (!run) return null;
+  if (!isDecisionsConfigured() || !isRunWorkoutType(workout.workoutType)) return null;
+  const matched = getSessionRuns(workout);
+  // After a switch of data source, an older plan can be matched to runs from the new one.
+  const runs = matched
+    .map(({ runId }) => getSyncedRunById(runId, report.dataSource) ?? getSyncedRunById(runId))
+    .filter((run) => run !== null);
+  // Part of a session says little about the whole.
+  if (runs.length === 0 || runs.length < matched.length) return null;
 
   // Without Apple Health data the zones are only a guess, so leave them out.
   const profile = getHeartRateProfile(workout.date);
@@ -161,9 +198,9 @@ export async function scoreWorkoutEffort(
       : profile.zones.map((z) => `Z${z.zone} ${z.label} ${z.minBpm}-${z.maxBpm}`).join(', ');
 
   const { value, confidence } = await askDecision(
-    describeWorkoutAndRun({
+    describeWorkoutAndRuns({
       workout,
-      run,
+      runs,
       units: getAthleteProfile().units,
       vdotSummary: report.planVdot ? formatVdotSummary(report.planVdot) : undefined,
       heartRateZones,
@@ -171,7 +208,9 @@ export async function scoreWorkoutEffort(
     {
       type: 'score',
       instructions:
-        'How hard was the completed run compared with the effort the planned workout asked for? Judge intensity from heart rate, pace, splits, and how the athlete felt, allowing for hills and heat. Ignore whether it was longer or shorter than planned unless that changed how hard it was.',
+        runs.length === 1
+          ? 'How hard was the completed run compared with the effort the planned workout asked for? Judge intensity from heart rate, pace, splits, and how the athlete felt, allowing for hills and heat. Ignore whether it was longer or shorter than planned unless that changed how hard it was.'
+          : 'The athlete recorded this workout as several runs, listed in the order they were run, such as a warmup, the main effort, and a cooldown. How hard was the whole session compared with the effort the planned workout asked for? Work out which part of the workout each run was and compare it with what the plan asked of that part, rather than judging by the combined averages. Judge intensity from heart rate, pace, splits, and how the athlete felt, allowing for hills and heat. Ignore whether it was longer or shorter than planned unless that changed how hard it was.',
       criteria: WORKOUT_EFFORT_LABELS,
     }
   );

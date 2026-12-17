@@ -697,6 +697,7 @@ function getInclusiveSpanDays(startIso: string, endIso: string): number {
   return Math.max(1, diff + 1);
 }
 
+/** Saves freshly fetched runs. Returns the IDs of runs that turned out to be deleted. */
 function updateLiveRunsCacheFromFetch(
   dataSource: DataSourceMode,
   rawRuns: StravaRun[],
@@ -704,13 +705,26 @@ function updateLiveRunsCacheFromFetch(
   standardLookbackDays: number,
   now: Date,
   timezone?: string
-): void {
+): string[] {
   const windowStartIso = new Date(
     now.getTime() - fetchLookbackDays * 86400_000 + 60_000
   ).toISOString();
   // Apple Health is push-only. Uploads or deletions may have arrived while the coach ran.
-  if (dataSource === 'apple_health') return;
-  reconcileSyncedRunsInWindow(rawRuns, { source: dataSource, windowStartIso, timezone });
+  if (dataSource === 'apple_health') return [];
+  const { deletedIds } = reconcileSyncedRunsInWindow(rawRuns, {
+    source: dataSource,
+    windowStartIso,
+    timezone,
+  });
+  // Later syncs won't report these deletions again, so take the runs out of saved plans now.
+  if (deletedIds.length > 0) {
+    syncMatchedRunsToReports({
+      dataSource,
+      runs: [],
+      timezone,
+      deletedRunIds: new Set(deletedIds),
+    });
+  }
   if (fetchLookbackDays >= standardLookbackDays) {
     const cutoffMs = now.getTime() - standardLookbackDays * 86400_000;
     const liveCacheRuns =
@@ -731,6 +745,7 @@ function updateLiveRunsCacheFromFetch(
       runs: rawRuns,
     });
   }
+  return deletedIds;
 }
 
 export interface AmendReviewResult {
@@ -903,9 +918,9 @@ export async function amendWeeklyReviewReport(options: {
       );
 
     if (!hasExtraData && !force) {
-      const currentReport = getWeeklyReportById(reportId);
-      if (!currentReport) throw new Error('Target weekly review report was deleted.');
+      if (!getWeeklyReportById(reportId)) throw new Error('Target weekly review report was deleted.');
       updateRunCache();
+      const currentReport = getWeeklyReportById(reportId)!;
       const summary = `No new runs or coaching data added since ${isInitialReview ? 'initial' : 'prior'} review (${formatLogDateRange(amendTarget.weekStartDate, amendTarget.weekEndDate)}); kept review unchanged.`;
       appendSchedulerLog({
         id: crypto.randomUUID(),
@@ -1053,7 +1068,10 @@ export async function amendWeeklyReviewReport(options: {
       if (!isDeepStrictEqual(getWeeklyReportById(reportId), originalReport)) {
         throw new Error('The report changed during the amendment. Retry to include your latest edits.');
       }
-      updateRunCache();
+      const deletedRunIds = new Set(updateRunCache());
+      amendedReport.analysis.plan = matchSyncedRunsToPlan(amendedReport.analysis.plan, [], {
+        deletedRunIds,
+      }).plan;
       options.commitProposal?.(result);
       saveWeeklyReport(amendedReport);
       appendSchedulerLog({

@@ -119,4 +119,30 @@ describe('planned vs actual', () => {
     assert.match(html, /Moving Time/);
     assert.match(render(workout, [run, { ...run, id: 'run-2' }]), /Moving Time/);
   });
+
+  it('adds up every run of the workout, marks each one, and keeps their own metrics', () => {
+    const warmup: StravaRun = {
+      ...run,
+      id: 'warmup',
+      name: 'Warmup',
+      startDate: '2026-12-14T12:30:00Z',
+      distanceMeters: 2000,
+      movingTimeSeconds: 800,
+      averageSpeedMps: 2.5,
+      averageHeartrate: undefined,
+    };
+    const session = {
+      ...workout,
+      matchedRuns: [toMatchedSyncedRun(warmup), toMatchedSyncedRun(run)],
+    };
+    const html = render(session, [run, warmup]);
+    assert.deepEqual(
+      tableRows(html).map((row) => row[2]),
+      ['57m 30s', '10.2 km', '5:38 /km', '142 bpm']
+    );
+    assert.equal(html.match(/Matched to Plan/g)?.length, 2);
+    assert.equal(html.match(/Moving Time/g)?.length, 2);
+    // The plan's summaries stand in for runs that aren't loaded.
+    assert.equal(tableRows(render(session, [run]))[1][2], '10.2 km');
+  });
 });
