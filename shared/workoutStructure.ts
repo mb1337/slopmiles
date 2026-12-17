@@ -19,6 +19,10 @@ interface CoachStep {
   meters?: number;
   /** "6:25-6:35", per mile or kilometer. */
   pace?: string;
+  /** What to set a treadmill to: "9.2" or "9.0-9.4", in mph or km/h. Only on treadmill runs. */
+  speed?: string | number;
+  /** Treadmill incline in percent. Only on treadmill runs. */
+  incline?: number;
   /** "150-160", in bpm. */
   hr?: string;
 }
@@ -35,6 +39,9 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 const inRange = (value: unknown, min: number, max: number): value is number =>
   typeof value === 'number' && Number.isFinite(value) && value >= min && value <= max;
 
+/** One mph or km/h in meters per second. */
+const speedUnitMps = (units: UnitPreference) => unitMeters(units) / 3600;
+
 const unitMeters = (units: UnitPreference) => (units === 'mi' ? METERS_PER_MILE : 1000);
 
 function parseRange(text: unknown, pattern: RegExp): [string, string] | null {
@@ -47,8 +54,9 @@ const clockSeconds = (clock: string) => {
   return minutes * 60 + seconds;
 };
 
-function parseStep(raw: unknown, units: UnitPreference): WorkoutStep | null {
+function parseStep(raw: unknown, units: UnitPreference, treadmill: boolean): WorkoutStep | null {
   if (!isRecord(raw)) return null;
+  if (treadmill && (raw.seconds === undefined || raw.meters !== undefined || raw.pace)) return null;
   const step: WorkoutStep = {};
   if (raw.seconds !== undefined) {
     if (raw.meters !== undefined || !inRange(raw.seconds, 5, 6 * 3600)) return null;
@@ -56,6 +64,17 @@ function parseStep(raw: unknown, units: UnitPreference): WorkoutStep | null {
   } else if (raw.meters !== undefined) {
     if (!inRange(raw.meters, 20, 200_000)) return null;
     step.distanceMeters = Math.round(raw.meters);
+  }
+  if (raw.speed !== undefined && raw.speed !== '') {
+    const [, slow, fast = slow] = /^(\d{1,2}(?:\.\d+)?)(?:\s*[-–]\s*(\d{1,2}(?:\.\d+)?))?(?:\s*(?:mph|km\/h))?$/.exec(String(raw.speed).trim()) ?? [];
+    const speeds = [slow, fast].map((speed) => Number(speed) * speedUnitMps(units));
+    if (!treadmill || !speeds.every((speed) => inRange(speed, 0.8, 9))) return null;
+    step.minSpeedMps = Math.min(...speeds);
+    step.maxSpeedMps = Math.max(...speeds);
+  }
+  if (raw.incline !== undefined) {
+    if (!treadmill || !inRange(raw.incline, 0, 40)) return null;
+    step.inclinePercent = Math.round(raw.incline * 10) / 10;
   }
   if (raw.pace) {
     const range = parseRange(
@@ -76,8 +95,15 @@ function parseStep(raw: unknown, units: UnitPreference): WorkoutStep | null {
   return step;
 }
 
-/** Reads the coach's version. Null when there is none, or any part of it doesn't make sense. */
-export function parseCoachStructure(raw: unknown, units: UnitPreference): WorkoutStructure | null {
+/**
+ * Reads the coach's version. Null when there is none, or any part of it doesn't make sense. On a
+ * treadmill every step needs a time, none can have a distance, and belt speed takes the place of pace.
+ */
+export function parseCoachStructure(
+  raw: unknown,
+  units: UnitPreference,
+  { treadmill = false }: { treadmill?: boolean } = {}
+): WorkoutStructure | null {
   if (!isRecord(raw) || !Array.isArray(raw.blocks) || raw.blocks.length === 0) return null;
   const blocks: WorkoutBlock[] = [];
   for (const block of raw.blocks as unknown[]) {
@@ -86,41 +112,57 @@ export function parseCoachStructure(raw: unknown, units: UnitPreference): Workou
     if (!inRange(repeat, 1, MAX_STEPS) || !Number.isInteger(repeat)) return null;
     const steps: WorkoutIntervalStep[] = [];
     for (const rawStep of block.steps as unknown[]) {
-      const step = parseStep(rawStep, units);
+      const step = parseStep(rawStep, units, treadmill);
       const purpose = isRecord(rawStep) ? rawStep.purpose : undefined;
       if (!step || (purpose !== 'work' && purpose !== 'recovery')) return null;
       steps.push({ purpose, ...step });
     }
     blocks.push({ repeat, steps });
   }
-  const warmup = raw.warmup ? parseStep(raw.warmup, units) : undefined;
-  const cooldown = raw.cooldown ? parseStep(raw.cooldown, units) : undefined;
+  const warmup = raw.warmup ? parseStep(raw.warmup, units, treadmill) : undefined;
+  const cooldown = raw.cooldown ? parseStep(raw.cooldown, units, treadmill) : undefined;
   if (warmup === null || cooldown === null) return null;
   const structure = { ...(warmup && { warmup }), blocks, ...(cooldown && { cooldown }) };
   const steps = flattenStructure(structure);
   return steps.length <= MAX_STEPS && steps.some((step) => step.kind === 'work') ? structure : null;
 }
 
-function toCoachStep(step: WorkoutStep & { purpose?: 'work' | 'recovery' }, units: UnitPreference): CoachStep {
+function formatSpeedRange(step: WorkoutStep, units: UnitPreference, dash: string): string {
+  const [slow, fast] = [step.minSpeedMps, step.maxSpeedMps].map((mps) => ((mps ?? 0) / speedUnitMps(units)).toFixed(1));
+  return slow === fast ? slow : `${slow}${dash}${fast}`;
+}
+
+function toCoachStep(
+  step: WorkoutStep & { purpose?: 'work' | 'recovery' },
+  units: UnitPreference,
+  treadmill: boolean
+): CoachStep {
   return {
     ...(step.purpose && { purpose: step.purpose }),
     ...(step.durationSeconds && { seconds: step.durationSeconds }),
     ...(step.distanceMeters && { meters: step.distanceMeters }),
     ...(step.minSpeedMps && step.maxSpeedMps
-      ? { pace: `${formatPaceClock(step.maxSpeedMps, units)}-${formatPaceClock(step.minSpeedMps, units)}` }
+      ? treadmill
+        ? { speed: formatSpeedRange(step, units, '-') }
+        : { pace: `${formatPaceClock(step.maxSpeedMps, units)}-${formatPaceClock(step.minSpeedMps, units)}` }
       : {}),
+    ...(step.inclinePercent !== undefined && { incline: step.inclinePercent }),
     ...(step.minHeartrate && step.maxHeartrate ? { hr: `${step.minHeartrate}-${step.maxHeartrate}` } : {}),
   };
 }
 
-export function toCoachStructure(structure: WorkoutStructure, units: UnitPreference): CoachStructure {
+export function toCoachStructure(
+  structure: WorkoutStructure,
+  units: UnitPreference,
+  { treadmill = false }: { treadmill?: boolean } = {}
+): CoachStructure {
   return {
-    ...(structure.warmup && { warmup: toCoachStep(structure.warmup, units) }),
+    ...(structure.warmup && { warmup: toCoachStep(structure.warmup, units, treadmill) }),
     blocks: structure.blocks.map(({ repeat, steps }) => ({
       repeat,
-      steps: steps.map((step) => toCoachStep(step, units)),
+      steps: steps.map((step) => toCoachStep(step, units, treadmill)),
     })),
-    ...(structure.cooldown && { cooldown: toCoachStep(structure.cooldown, units) }),
+    ...(structure.cooldown && { cooldown: toCoachStep(structure.cooldown, units, treadmill) }),
   };
 }
 
@@ -173,12 +215,28 @@ export function formatStepGoal(step: WorkoutStep, units: UnitPreference): string
   return formatDistanceFromMeters(distanceMeters, units);
 }
 
-/** A step's pace or heart rate range: "6:25–6:35 /mi" or "150–160 bpm". Empty when it has none. */
-export function formatStepTarget(step: WorkoutStep, units: UnitPreference): string {
+/**
+ * A step's pace or heart rate range: "6:25–6:35 /mi" or "150–160 bpm". On a treadmill, its belt
+ * speed, incline and heart rate: "9.2 mph at 1% · 150–160 bpm". Empty when it has none.
+ */
+export function formatStepTarget(
+  step: WorkoutStep,
+  units: UnitPreference,
+  { treadmill = false }: { treadmill?: boolean } = {}
+): string {
+  const heartRate = step.minHeartrate && step.maxHeartrate ? `${step.minHeartrate}–${step.maxHeartrate} bpm` : '';
+  if (treadmill) {
+    const speed = step.minSpeedMps && step.maxSpeedMps
+      ? `${formatSpeedRange(step, units, '–')} ${units === 'mi' ? 'mph' : 'km/h'}`
+      : '';
+    const { inclinePercent: incline } = step;
+    const belt = incline === undefined ? speed : speed ? `${speed} at ${incline}%` : `${incline}% incline`;
+    return [belt, heartRate].filter(Boolean).join(' · ');
+  }
   if (step.minSpeedMps && step.maxSpeedMps) {
     const fast = formatPaceClock(step.maxSpeedMps, units);
     const slow = formatPaceClock(step.minSpeedMps, units);
     return `${fast === slow ? fast : `${fast}–${slow}`} /${units}`;
   }
-  return step.minHeartrate && step.maxHeartrate ? `${step.minHeartrate}–${step.maxHeartrate} bpm` : '';
+  return heartRate;
 }

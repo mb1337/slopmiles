@@ -192,6 +192,7 @@ export function buildWorkoutReminderNotification(params: {
   if (workout.targetDurationMinutes > 0) {
     parts.push(formatDurationMinutes(workout.targetDurationMinutes));
   }
+  if (workout.treadmill) parts.push('Treadmill');
   if (
     workout.targetDistanceKm > 0 &&
     workout.workoutType !== 'strength' &&

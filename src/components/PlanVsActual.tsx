@@ -65,7 +65,7 @@ export function PlanVsActual({
   const paceCue = isMeaningfulMetricLabel(workout, workout.targetPaceDescription)
     ? workout.targetPaceDescription.trim()
     : null;
-  const wholeRunRows: ComparisonRow[] = [
+  const targets: ComparisonRow[] = [
     {
       label: 'Duration',
       planned: workout.targetDurationMinutes > 0 ? formatMinutes(workout.targetDurationMinutes) : null,
@@ -87,6 +87,10 @@ export function PlanVsActual({
       actual: heartRate > 0 ? `${Math.round(heartRate)} bpm` : null,
     },
   ];
+  // A treadmill run's recorded distance and pace say nothing, so only its targets are shown.
+  const wholeRunRows = workout.treadmill
+    ? targets.map((row) => (row.label === 'Distance' || row.label === 'Pace' ? { ...row, actual: null } : row))
+    : targets;
   const rows = (
     workout.structure
       ? [
@@ -136,7 +140,7 @@ export function PlanVsActual({
       {workout.structure && (comparison === null || comparison?.estimated) && (
         <p className="mt-2 text-xs text-stone-500 dark:text-stone-400">
           {comparison === null
-            ? "The planned parts couldn't be told apart in this run, so pace isn't compared."
+            ? `The planned parts couldn't be told apart in this run, so ${workout.treadmill ? "they aren't" : "pace isn't"} compared.`
             : 'Some parts were worked out from changes in your pace.'}
         </p>
       )}

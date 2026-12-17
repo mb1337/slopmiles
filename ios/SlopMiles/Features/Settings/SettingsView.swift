@@ -306,6 +306,7 @@ private struct ConnectionPage: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 28) {
             AppleHealthSection()
+            AppleWatchSection()
 
             if let settings = session.settings {
                 StravaSection(settings: settings)
@@ -537,6 +538,74 @@ struct AppleHealthSection: View {
         Task {
             defer { isWorking = false }
             await $error.capture(title) { try await action() }
+        }
+    }
+}
+
+// MARK: - Apple Watch
+
+struct AppleWatchSection: View {
+    @Environment(AppSession.self) private var session
+    @Environment(\.slop) private var theme
+    @State private var error: ErrorMessage?
+    /// Where the switch was just moved, until that's done.
+    @State private var pending: Bool?
+
+    private var watch: WatchWorkoutController { session.watch }
+
+    var body: some View {
+        SettingsSection(
+            String(localized: "Apple Watch"),
+            subtitle: String(localized: "Puts your upcoming runs in the watch's Workout app, with each step and its target. They follow your plan as it changes.")
+        ) {
+            if !watch.isSupported {
+                Text("This device can't schedule workouts for Apple Watch.")
+                    .bodyFont(13)
+                    .foregroundStyle(SlopTheme.muted)
+            } else {
+                Toggle(isOn: Binding(
+                    get: { pending ?? watch.isEnabled },
+                    set: { on in
+                        pending = on
+                        Task {
+                            defer { pending = nil }
+                            await $error.capture("Couldn't send runs to Apple Watch") {
+                                if on { try await watch.enable() } else { await watch.disable() }
+                            }
+                        }
+                    }
+                )) {
+                    Text("Send Runs to Apple Watch")
+                        .bodyFont(14, weight: .semibold)
+                        .foregroundStyle(SlopTheme.ink)
+                }
+                .tint(theme.accent)
+                .disabled(pending != nil)
+
+                if watch.isEnabled { status }
+            }
+        }
+        .task { await watch.recheck() }
+        .errorAlert($error)
+    }
+
+    @ViewBuilder
+    private var status: some View {
+        let problem = watch.isAllowed
+            ? watch.lastError
+            : String(localized: "SlopMiles isn't allowed to schedule workouts. In the Watch app on this iPhone, open Workout and allow SlopMiles.")
+        let count = watch.scheduledWorkoutIDs.count
+        HStack(spacing: 10) {
+            Circle()
+                .fill(problem != nil ? Hue.rose.solid : count > 0 ? Hue.emerald.solid : Hue.amber.solid)
+                .frame(width: 8, height: 8)
+            Text(count == 0 ? "No upcoming runs scheduled" : count == 1 ? "1 upcoming run scheduled" : "\(count) upcoming runs scheduled")
+                .bodyFont(14, weight: .semibold)
+        }
+        if let problem {
+            Text(problem)
+                .bodyFont(12)
+                .foregroundStyle(Hue.rose.strongText)
         }
     }
 }

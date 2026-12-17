@@ -375,6 +375,7 @@ struct TrainingView: View {
             var specs: [String] = []
             if workout.targetDurationMinutes > 0 { specs.append("\(Int(workout.targetDurationMinutes)) min") }
             if workout.targetDistanceKm > 0 { specs.append("~\(units.distance(km: workout.targetDistanceKm))") }
+            if workout.isTreadmill { specs.append(String(localized: "Treadmill")) }
             if let pace = workout.targetPaceDescription?.nonEmpty { specs.append(pace) }
             if !specs.isEmpty { lines.append(specs.joined(separator: " · ")) }
             if let details = workout.details?.nonEmpty { lines.append(""); lines.append(details) }

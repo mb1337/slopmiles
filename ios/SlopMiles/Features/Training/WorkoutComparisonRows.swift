@@ -32,21 +32,22 @@ extension WorkoutComparison {
 
             let times = step.planned.repeat ?? 1
             let name = goal ?? String(localized: "Hard part")
-            let heartRate = step.planned.minHeartrate == nil ? nil : step.average?.averageHeartrate
+            let onTreadmill = treadmill == true
+            let heartRate = step.planned.minHeartrate == nil && !onTreadmill ? nil : step.average?.averageHeartrate
             var note: String?
             if times > 1 {
                 note = String(localized: "\(step.completed) of \(times)")
-                if heartRate == nil, step.pieces.count > 1, let slowest = step.pieces.map(\.averageSpeedMps).min() {
+                if heartRate == nil, !onTreadmill, step.pieces.count > 1, let slowest = step.pieces.map(\.averageSpeedMps).min() {
                     note? += " · " + String(localized: "slowest \(units.paceClock(speedMps: slowest))")
                 }
             } else {
-                note = hasDistanceGoal ? howLong : howFar
+                note = hasDistanceGoal || onTreadmill ? howLong : howFar
             }
             return PlanVsActualRow(
                 label: times > 1 ? "\(times) × \(name)" : name,
-                planned: units.target(of: step.planned) ?? (onlyOneHardPart ? paceCue : nil),
+                planned: units.target(of: step.planned, treadmill: onTreadmill) ?? (onlyOneHardPart ? paceCue : nil),
                 actual: heartRate.map { "\(Int($0.rounded())) bpm" }
-                    ?? step.average.map { units.pace(speedMps: $0.averageSpeedMps) },
+                    ?? (onTreadmill ? nil : step.average.map { units.pace(speedMps: $0.averageSpeedMps) }),
                 note: step.average == nil ? nil : note
             )
         }
@@ -70,8 +71,25 @@ extension UnitFormatter {
         return meters < 2000 ? "\(Int(meters)) m" : distance(meters: meters)
     }
 
-    /// "6:25–6:35 /mi" or "150–160 bpm" (`formatStepTarget`). Nil when the step has no range.
-    nonisolated func target(of step: WorkoutStep) -> String? {
+    /// Meters per second in one mph or km/h.
+    nonisolated var speedUnitMps: Double { (units == .mi ? 1609.344 : 1000) / 3600 }
+
+    /// "6:25–6:35 /mi" or "150–160 bpm", or on a treadmill "9.2 mph at 1% · 150–160 bpm"
+    /// (`formatStepTarget`). Nil when the step has no range.
+    nonisolated func target(of step: WorkoutStep, treadmill: Bool = false) -> String? {
+        if treadmill {
+            var speed: String?
+            if let slow = step.minSpeedMps, let fast = step.maxSpeedMps {
+                let (from, to) = (String(format: "%.1f", slow / speedUnitMps), String(format: "%.1f", fast / speedUnitMps))
+                speed = "\(from == to ? from : "\(from)–\(to)") \(units == .mi ? "mph" : "km/h")"
+            }
+            let incline = step.inclinePercent.map { $0.formatted(.number.precision(.fractionLength(0...1))) + "%" }
+            let belt = speed.map { speed in incline.map { "\(speed) at \($0)" } ?? speed } ?? incline.map { "\($0) incline" }
+            var heartRate = step
+            heartRate.minSpeedMps = nil
+            let parts = [belt, target(of: heartRate)].compactMap(\.self)
+            return parts.isEmpty ? nil : parts.joined(separator: " · ")
+        }
         if let slow = step.minSpeedMps, let fast = step.maxSpeedMps {
             let (from, to) = (paceClock(speedMps: fast), paceClock(speedMps: slow))
             return "\(from == to ? from : "\(from)–\(to)") /\(unitLabel)"

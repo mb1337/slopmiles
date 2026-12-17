@@ -66,6 +66,8 @@ final class AppSession {
     let coach: CoachStore
     /// Apple Health uploads from this phone.
     let health: HealthSyncController
+    /// Upcoming runs in Apple Watch's Workout app.
+    let watch: WatchWorkoutController
     /// Authenticated shoe photo cache.
     let shoeImages = ShoeImageStore()
     /// Push notifications for this server.
@@ -76,11 +78,17 @@ final class AppSession {
         return try await call { try await $0.providerModels(provider) }
     }
 
-    init(client: APIClient, health: HealthSyncController? = nil, onAuthLost: @escaping () -> Void) {
+    init(
+        client: APIClient,
+        health: HealthSyncController? = nil,
+        watch: WatchWorkoutController? = nil,
+        onAuthLost: @escaping () -> Void
+    ) {
         self.client = client
         self.onAuthLost = onAuthLost
         self.coach = CoachStore()
         self.health = health ?? HealthSyncController(serverURL: client.baseURL)
+        self.watch = watch ?? WatchWorkoutController(serverURL: client.baseURL)
         self.push = PushStore(serverURL: client.baseURL)
         coach.session = self
         self.health.session = self
@@ -118,6 +126,7 @@ final class AppSession {
     func stop() {
         stopWatchingGeneration()
         health.stop()
+        watch.stop()
         shoeImages.removeAll()
     }
 
@@ -132,6 +141,7 @@ final class AppSession {
             timeZone: timeZone
         )
         publishWidgetSnapshot()
+        updateWatch()
     }
 
     /// Hands the current and next week to the widget once plans, runs and settings have all
@@ -145,6 +155,17 @@ final class AppSession {
             units: units,
             defaultTimes: settings.defaultWorkoutTimes,
             timeZone: timeZone
+        ))
+    }
+
+    /// Like the widget, the watch keeps what it has until settings and plans have loaded.
+    private func updateWatch() {
+        guard let settings, hasLoadedReports, loadError == nil else { return }
+        watch.update(WatchWorkoutBuilder.schedule(
+            weeks: trainingWeeks,
+            today: today,
+            units: settings.athlete.units,
+            defaultTimes: settings.defaultWorkoutTimes
         ))
     }
 
@@ -340,6 +361,15 @@ final class AppSession {
         }
         _ = await (shoes, reports)
         if autoAmendmentStarted { watchGeneration() }
+    }
+
+    /// Brings the watch up to date while the app stays in the background, such as a plan the coach
+    /// wrote overnight.
+    func refreshWatchInBackground() async {
+        guard watch.isEnabled else { return }
+        await loadReports()
+        updateWatch()
+        await watch.finishUpdates()
     }
 
     /// After the data source changes, runs and roadmaps come from a different place.

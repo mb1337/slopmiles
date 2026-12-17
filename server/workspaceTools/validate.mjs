@@ -115,6 +115,21 @@ function validateRoadmapObj(obj, label, requirePopulated, requireFutureEndDate =
 
 const isRange = (v, re) => typeof v === 'string' && re.test(v.trim());
 
+function validateTreadmill(w, label) {
+  if (w?.treadmill === undefined || w.treadmill === false) return;
+  if (w.treadmill !== true) {
+    errors.push(`${label}: "treadmill" must be true, or left out`);
+    return;
+  }
+  if (['rest', 'strength', 'cross', 'race'].includes(w.workoutType)) {
+    errors.push(`${label}: a ${w.workoutType} day can't have "treadmill"; remove it`);
+    return;
+  }
+  if (w.targetDistanceKm) {
+    errors.push(`${label}: treadmill runs are planned by time, so targetDistanceKm must be 0`);
+  }
+}
+
 /** Mirrors `parseCoachStructure` in shared/workoutStructure.ts, which drops a structure that breaks these rules. */
 function validateStructure(w, label) {
   const s = w?.structure;
@@ -131,6 +146,21 @@ function validateStructure(w, label) {
   }
   const checkStep = (step, where) => {
     if (!step || typeof step !== 'object') return fail(where, 'must be an object');
+    if (w.treadmill && (step.seconds === undefined || step.meters !== undefined || step.pace)) {
+      fail(where, 'needs "seconds" and can\'t have "meters" or "pace" on a treadmill run; give a belt "speed" instead');
+    }
+    if (step.speed !== undefined && step.speed !== '') {
+      const [, slow, fast = slow] = /^(\d{1,2}(?:\.\d+)?)(?:\s*[-–]\s*(\d{1,2}(?:\.\d+)?))?(?:\s*(?:mph|km\/h))?$/.exec(String(step.speed).trim()) ?? [];
+      const perSecond = (units === 'mi' ? MILE : 1000) / 3600;
+      if (!w.treadmill) fail(where, '"speed" is only for treadmill runs; use "pace"');
+      else if (![slow, fast].every((v) => Number(v) * perSecond >= 0.8 && Number(v) * perSecond <= 9)) {
+        fail(where, `"speed" must be a belt speed in ${units === 'mi' ? 'mph' : 'km/h'}, e.g. "9.2" or "9.0-9.4"`);
+      }
+    }
+    if (step.incline !== undefined) {
+      if (!w.treadmill) fail(where, '"incline" is only for treadmill runs');
+      else if (!(isNum(step.incline) && step.incline >= 0 && step.incline <= 40)) fail(where, '"incline" must be a percentage from 0 to 40, e.g. 1');
+    }
     if (step.seconds !== undefined && step.meters !== undefined) fail(where, 'takes "seconds" or "meters", not both');
     if (step.seconds !== undefined && !(isNum(step.seconds) && step.seconds >= 5 && step.seconds <= 21600)) {
       fail(where, '"seconds" must be a number from 5 to 21600');
@@ -289,7 +319,10 @@ function validateChatWorkspace() {
           if (typeof w?.targetDurationMinutes !== 'number' || w.targetDurationMinutes < 0) {
             errors.push(`plan/schedule.json[${i}] (${w?.date}): targetDurationMinutes must be >= 0`);
           }
-          if (!w?.readOnly) validateStructure(w, `plan/schedule.json[${i}] (${w?.date})`);
+          if (!w?.readOnly) {
+            validateTreadmill(w, `plan/schedule.json[${i}] (${w?.date})`);
+            validateStructure(w, `plan/schedule.json[${i}] (${w?.date})`);
+          }
           if (!w?.readOnly && w?.workoutFile && !fs.existsSync(path.join(root, 'plan', w.workoutFile))) {
             errors.push(`plan/${w.workoutFile}: file missing`);
           }
@@ -502,7 +535,10 @@ function validateReviewWorkspace() {
         if (typeof w?.targetDistanceKm !== 'number' || w.targetDistanceKm < 0) {
           errors.push(`output/schedule.json[${i}] (${w?.date}): targetDistanceKm must be >= 0`);
         }
-        if (!w?.readOnly) validateStructure(w, `output/schedule.json[${i}] (${w?.date})`);
+        if (!w?.readOnly) {
+          validateTreadmill(w, `output/schedule.json[${i}] (${w?.date})`);
+          validateStructure(w, `output/schedule.json[${i}] (${w?.date})`);
+        }
         const mdPath = path.join(root, 'output', w?.workoutFile || `workouts/${w?.date}.md`);
         if (!fs.existsSync(mdPath)) {
           errors.push(`Missing workout markdown: ${path.relative(root, mdPath)}`);
@@ -550,11 +586,12 @@ function printPlanTotals(rel, roadmapRel) {
   const runs = plan.filter((w) => !NON_RUN_TYPES.has(w.workoutType));
   const hard = runs.filter((w) => HARD_TYPES.has(w.workoutType));
   const strength = plan.filter((w) => w.workoutType === 'strength');
+  const treadmill = runs.filter((w) => w.treadmill);
   const runMinutes = sum(runs, 'targetDurationMinutes');
   const hardMinutes = sum(hard, 'targetDurationMinutes');
   console.log(`\n${rel} (${plan[0].date}..${plan[plan.length - 1].date}):`);
   console.log(
-    `- Running: ${runs.length} runs, ${runMinutes} min, ${fmtDistKm(sum(runs, 'targetDistanceKm'))}${strength.length ? ` | Strength: ${strength.length} days, ${sum(strength, 'targetDurationMinutes')} min` : ''}`
+    `- Running: ${runs.length} runs, ${runMinutes} min, ${fmtDistKm(sum(runs, 'targetDistanceKm'))}${treadmill.length ? ` (not counting ${treadmill.length} on the treadmill, planned by time)` : ''}${strength.length ? ` | Strength: ${strength.length} days, ${sum(strength, 'targetDurationMinutes')} min` : ''}`
   );
   if (runMinutes > 0) {
     console.log(
@@ -572,6 +609,11 @@ function printPlanTotals(rel, roadmapRel) {
   for (const w of hard) {
     if (!w.structure && !w.readOnly) {
       console.log(`- CHECK: ${w.date} "${w.title}" has no "structure", so its hard parts can't be compared with the run`);
+    }
+  }
+  for (const w of treadmill) {
+    if (!w.structure && !w.readOnly && !/\d{2,3}\s*[-–]\s*\d{2,3}\s*bpm/.test(w.targetHrZone ?? '')) {
+      console.log(`- CHECK: ${w.date} "${w.title}" is on the treadmill without a bpm range in targetHrZone, so the watch can't guide the effort`);
     }
   }
   for (const w of plan) {

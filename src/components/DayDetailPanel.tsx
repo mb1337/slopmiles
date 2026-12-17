@@ -600,6 +600,12 @@ export function DayDetailContent({
                       </span>
                     </>
                   )}
+                  {workout.treadmill && (
+                    <>
+                      <span aria-hidden="true" className="text-stone-300 dark:text-stone-600">·</span>
+                      <span className="font-semibold text-stone-700 dark:text-stone-300">Treadmill</span>
+                    </>
+                  )}
                   {showPacePill && (
                     <>
                       {(workout.targetDurationMinutes > 0 || workout.targetDistanceKm > 0) && (

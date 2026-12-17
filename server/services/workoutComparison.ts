@@ -350,13 +350,18 @@ function findSteps(points: CutPoint[], planned: PlannedStep[]): Placed[] | null 
 export function compareStructure(
   structure: NonNullable<PlannedWorkout['structure']>,
   runs: StravaRun[],
-  workouts: ReadonlyMap<string, HealthWorkoutUpload>
+  workouts: ReadonlyMap<string, HealthWorkoutUpload>,
+  { treadmill = false }: { treadmill?: boolean } = {}
 ): WorkoutComparison | null {
   if (runs.length === 0) return null;
   const steps = flattenStructure(structure);
   const points = cutPoints(runs, workouts);
   if (!(points[points.length - 1].seconds > 0)) return null;
-  const placed = findSteps(points, steps);
+  // The belt speed can't be held against the pace a watch guesses on a treadmill.
+  const toFind = treadmill
+    ? steps.map((step) => ({ ...step, minSpeedMps: undefined, maxSpeedMps: undefined }))
+    : steps;
+  const placed = findSteps(points, toFind);
   if (!placed) return null;
 
   const rows = new Map<string, StepComparison>();
@@ -395,6 +400,7 @@ export function compareStructure(
   return {
     steps: [...rows.values()],
     estimated: placed.some(({ step, from, to }) => step.kind === 'work' && !(from.mark && to.mark)),
+    ...(treadmill ? { treadmill } : {}),
   };
 }
 
@@ -419,7 +425,7 @@ export function compareWorkout(
 ): WorkoutComparison | null {
   if (!workout.structure || runs.length === 0) return null;
   const uploads = listHealthWorkouts({ ids: runs.map((run) => run.id) });
-  return compareStructure(workout.structure, runs, new Map(uploads.map((upload) => [upload.id, upload])));
+  return compareStructure(workout.structure, runs, new Map(uploads.map((upload) => [upload.id, upload])), workout);
 }
 
 const STEP_NAMES = { warmup: 'Warmup', work: 'Hard part', recovery: 'Recovery', cooldown: 'Cooldown' };
@@ -427,15 +433,18 @@ const STEP_NAMES = { warmup: 'Warmup', work: 'Hard part', recovery: 'Recovery', 
 /** One line per step for the coach and the effort rating, e.g. "Hard part, 6 x 800 m at 6:25–6:35 /mi: 6 of 6 done, ...". */
 export function describeComparison(comparison: WorkoutComparison, units: UnitPreference): string[] {
   const describePiece = (piece: SessionPiece) =>
-    `${formatDuration(piece.durationSeconds)} at ${formatPace(piece.averageSpeedMps, units)}${
-      piece.averageHeartrate ? `, ${piece.averageHeartrate} bpm` : ''
-    }`;
+    [
+      `${formatDuration(piece.durationSeconds)}${
+        comparison.treadmill ? '' : ` at ${formatPace(piece.averageSpeedMps, units)}`
+      }`,
+      ...(piece.averageHeartrate ? [`${piece.averageHeartrate} bpm`] : []),
+    ].join(', ');
   return comparison.steps.map((step) => {
     const { planned, pieces, average } = step;
     const goal = [planned.repeat > 1 ? `${planned.repeat} x` : '', formatStepGoal(planned, units)]
       .filter(Boolean)
       .join(' ');
-    const target = formatStepTarget(planned, units);
+    const target = formatStepTarget(planned, units, comparison);
     const label = `${STEP_NAMES[step.kind]}${goal ? `, ${goal}` : ''}${target ? ` at ${target}` : ''}`;
     if (!average) return `${label}: not found in the recording`;
     if (planned.repeat === 1) return `${label}: ${describePiece(average)}`;

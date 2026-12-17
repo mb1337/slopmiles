@@ -180,6 +180,7 @@ struct DayRow: View {
                 dotted([
                     workout.targetDurationMinutes > 0 ? "\(Int(workout.targetDurationMinutes)) min" : nil,
                     workout.targetDistanceKm > 0 ? "~\(units.distance(km: workout.targetDistanceKm))" : nil,
+                    workout.isTreadmill ? String(localized: "Treadmill") : nil,
                 ])
                 .foregroundStyle(SlopTheme.muted)
             }
@@ -395,6 +396,12 @@ struct DayDetailContent: View {
                     .monoFont(12, weight: .semibold)
                     .foregroundStyle(SlopTheme.body)
             }
+            if workout.isTreadmill {
+                if workout.targetDurationMinutes > 0 { DotSeparator().monoFont(12) }
+                Text("Treadmill")
+                    .bodyFont(12, weight: .semibold)
+                    .foregroundStyle(SlopTheme.body)
+            }
             if let pace {
                 if workout.targetDurationMinutes > 0 || workout.targetDistanceKm > 0 { DotSeparator().monoFont(12) }
                 Text(pace)
@@ -574,19 +581,21 @@ private struct PlanVsActualTable: View {
 
     private var rows: [PlanVsActualRow] {
         let averageHeartrate = totals.averageHeartrate ?? 0
+        // A treadmill run's recorded distance and pace say nothing, so only its targets are shown.
+        let treadmill = workout.isTreadmill
         let length = [
             PlanVsActualRow(label: String(localized: "Duration"),
                 planned: workout.targetDurationMinutes > 0 ? UnitFormatter.minutes(workout.targetDurationMinutes) : nil,
                 actual: totals.movingTimeSeconds > 0 ? UnitFormatter.compactDuration(seconds: totals.movingTimeSeconds) : nil),
             PlanVsActualRow(label: String(localized: "Distance"),
                 planned: workout.targetDistanceKm > 0 ? "~\(units.distance(km: workout.targetDistanceKm))" : nil,
-                actual: totals.distanceMeters > 0 ? units.distance(meters: totals.distanceMeters) : nil),
+                actual: totals.distanceMeters > 0 && !treadmill ? units.distance(meters: totals.distanceMeters) : nil),
         ]
         // A structured workout compares each part: its overall pace mixes easy and hard running.
         let rest = workout.structure != nil ? parts?.comparison?.rows(units: units, paceCue: pace) ?? [] : [
             PlanVsActualRow(label: String(localized: "Pace"),
                 planned: pace,
-                actual: totals.averageSpeedMps > 0 ? units.pace(speedMps: totals.averageSpeedMps) : nil),
+                actual: totals.averageSpeedMps > 0 && !treadmill ? units.pace(speedMps: totals.averageSpeedMps) : nil),
             PlanVsActualRow(label: String(localized: "Heart rate"),
                 planned: heartRate,
                 actual: averageHeartrate > 0 ? "\(Int(averageHeartrate.rounded())) bpm" : nil),
@@ -597,7 +606,9 @@ private struct PlanVsActualTable: View {
     private var partsNote: String? {
         guard workout.structure != nil, let parts else { return nil }
         guard let comparison = parts.comparison else {
-            return String(localized: "The planned parts couldn't be told apart in this run, so pace isn't compared.")
+            return workout.isTreadmill
+                ? String(localized: "The planned parts couldn't be told apart in this run, so they aren't compared.")
+                : String(localized: "The planned parts couldn't be told apart in this run, so pace isn't compared.")
         }
         return comparison.estimated ? String(localized: "Some parts were worked out from changes in your pace.") : nil
     }
@@ -763,6 +774,15 @@ private struct ScheduledTimeRow: View {
                         .labelStyle(TightLabelStyle())
                 }
                 .buttonStyle(GhostButtonStyle(color: SlopTheme.muted))
+            }
+
+            if session.watch.scheduledWorkoutIDs.contains(workout.id) {
+                Spacer(minLength: 0)
+                Label("On Watch", systemImage: "applewatch")
+                    .labelStyle(TightLabelStyle())
+                    .bodyFont(11, weight: .bold)
+                    .foregroundStyle(SlopTheme.muted)
+                    .accessibilityLabel("Scheduled on Apple Watch")
             }
         }
     }

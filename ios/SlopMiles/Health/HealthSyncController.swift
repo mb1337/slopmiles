@@ -354,6 +354,8 @@ final class HealthSyncController {
                     autoAmendmentStarted: response.autoAmendmentStarted == true,
                     sourceChanged: sourceChanged
                 )
+            } else {
+                await session.refreshWatchInBackground()
             }
         } catch where error.isCancellation {
             throw CancellationError()

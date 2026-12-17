@@ -142,6 +142,10 @@ To compare a session with the workout's targets, add up distance and moving time
 
 The runs in `GET /api/runs` stay separate. If a plan has two run workouts on one date, each run belongs to only one of them.
 
+### Treadmill runs
+
+`treadmill: true` in `analysis.plan[]` marks a run the coach put on a treadmill, because of the weather or because the athlete asked. It is missing from every other workout and never set on races. Recorded treadmill distance and pace are unreliable, so these runs are planned by time, belt speed and heart rate: `targetDistanceKm` is `0`, and `structure` steps have a `durationSeconds`, never a distance. Unlike other steps, they can have both a speed and a heart rate range; show the speed as what to set the belt to, in mph or km/h (often `minSpeedMps` equals `maxSpeedMps`). They can also have an `inclinePercent`, with or without a speed; `0` means flat, missing means the coach gave none. Show these as treadmill runs, and leave the recorded distance and pace out when comparing the plan with what was run.
+
 ### Structured workouts
 
 A run with distinct parts (intervals, tempo, a race with a warmup) has a `structure` in `analysis.plan[]`: an optional `warmup`, `blocks` (each a list of `steps` done `repeat` times) and an optional `cooldown`. A step lasts `durationSeconds` or `distanceMeters`, or until the athlete ends it when it has neither. It can have a pace range (`minSpeedMps`, `maxSpeedMps`) or a heart rate range (`minHeartrate`, `maxHeartrate`). Steps in blocks have a `purpose`, `work` or `recovery`. Steady runs, and plans from older servers, have no `structure`.
@@ -150,6 +154,7 @@ A run with distinct parts (intervals, tempo, a race with a warmup) has a `struct
 
 - `steps` has one entry per planned step, in order, with repeats together: `kind` (`warmup`, `work`, `recovery`, `cooldown`), `planned` (the step plus `repeat`), `pieces` (one per repeat that was run, each with `durationSeconds`, `distanceMeters`, `averageSpeedMps` and sometimes `averageHeartrate`), `completed` (repeats that covered at least 80% of the goal) and `average` (missing when none were run).
 - `estimated` is true when some hard parts were found from pace alone.
+- `treadmill` is `true` for a treadmill run: don't show its pieces' distances or paces.
 - `comparison` is `null` when the workout has no `structure` or no runs, or when its parts can't be told apart in them.
 
 For a workout with a `structure`, don't compare the session's overall pace or heart rate with the targets: it mixes easy and hard running. Show duration and distance, then each part (`comparisonRows` in [`shared/workoutComparison.ts`](./shared/workoutComparison.ts)).

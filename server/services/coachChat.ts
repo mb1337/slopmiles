@@ -1119,7 +1119,8 @@ function stageCoachChatProposal(
         : existing.workoutType;
       const nextDuration =
         nextType === 'rest' ? 0 : Math.max(0, Math.round(Number(p.targetDurationMinutes) || 0));
-      const nextDistKm = ['rest', 'strength', 'cross'].includes(nextType)
+      const treadmill = Boolean(p.treadmill) && isRunWorkoutType(nextType);
+      const nextDistKm = ['rest', 'strength', 'cross'].includes(nextType) || treadmill
         ? 0
         : Math.max(0, Math.round((Number(p.targetDistanceKm) || 0) * 10) / 10);
 
@@ -1140,6 +1141,11 @@ function stageCoachChatProposal(
         nextWorkout.structure = p.structure;
       } else {
         delete nextWorkout.structure;
+      }
+      if (treadmill) {
+        nextWorkout.treadmill = true;
+      } else {
+        delete nextWorkout.treadmill;
       }
       if (!isRunWorkoutType(nextType)) {
         delete nextWorkout.matchedRun;

@@ -1458,6 +1458,7 @@ export function CoachChatView({
                               {workout.targetDistanceKm > 0
                                 ? ` · ~${formatDistance(workout.targetDistanceKm, units)}`
                                 : ''}
+                              {workout.treadmill && ' · Treadmill'}
                               {workout.targetPaceDescription?.trim()
                                 ? ` · ${workout.targetPaceDescription.trim()}`
                                 : ''}

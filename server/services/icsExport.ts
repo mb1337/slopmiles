@@ -37,7 +37,7 @@ export function buildIcsForReport(
     const startMinutes = parseScheduledTimeMinutes(scheduledTime);
     const durationMin = w.targetDurationMinutes > 0 ? w.targetDurationMinutes : 45;
     const desc = [
-      `Type: ${w.workoutType.toUpperCase()}`,
+      `Type: ${w.workoutType.toUpperCase()}${w.treadmill ? ' (treadmill)' : ''}`,
       w.targetDurationMinutes > 0
         ? `Duration: ${w.targetDurationMinutes} min${w.targetDistanceKm > 0 ? ` (~${(w.targetDistanceKm / 1.609344).toFixed(1)} mi)` : ''}`
         : 'Rest Day',
@@ -72,7 +72,7 @@ export function buildIcsForReport(
       `UID:${w.id}@slopmiles.local`,
       dtStartLine,
       dtEndLine,
-      `SUMMARY:${w.title.replace(/,/g, '\\,')}`,
+      `SUMMARY:${w.title.replace(/,/g, '\\,')}${w.treadmill ? ' (treadmill)' : ''}`,
       `DESCRIPTION:${desc}`,
       'END:VEVENT'
     );

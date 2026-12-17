@@ -318,6 +318,7 @@ describe('weather outlook', () => {
       const text = instructionsFor('Denver, CO', { isInitialReview });
       assert.match(text, /## Weather Outlook\nThe athlete usually runs in "Denver, CO"\./);
       assert.match(text, /forecast there for 2026-12-14 to 2026-12-15/);
+      assert.match(text, /put that run on the treadmill \(`treadmill: true`\)/);
     }
   });
 

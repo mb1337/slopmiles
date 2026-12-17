@@ -94,15 +94,18 @@ export function scoreRunEditImpact(snapshot: StravaRun[], updatedRuns: StravaRun
 
 type Fact = [label: string, value: string | undefined];
 
+const TREADMILL_UNRELIABLE = new Set(['Distance', 'Average pace', 'Elevation gain']);
+
 const factLines = (facts: Fact[]) =>
   facts.filter(([, value]) => value?.trim()).map(([label, value]) => `- ${label}: ${value?.trim()}`);
 
-/** One recording's facts and splits. */
-function describeRun(run: StravaRun, units: UnitPreference): string[] {
-  const splits = (splitsForUnits(run, units) ?? []).slice(0, MAX_SPLITS);
+/** One recording's facts and splits, without the distance and pace when it was on a treadmill. */
+function describeRun(run: StravaRun, units: UnitPreference, treadmill: boolean): string[] {
+  const splits = treadmill ? [] : (splitsForUnits(run, units) ?? []).slice(0, MAX_SPLITS);
+  const facts = runFacts(run, units);
   return [
     ...factLines([
-      ...runFacts(run, units),
+      ...(treadmill ? facts.filter(([label]) => !TREADMILL_UNRELIABLE.has(label)) : facts),
       ['Temperature', run.health?.temperatureC !== undefined ? `${Math.round(run.health.temperatureC)} C` : ''],
       [
         'Minutes in heart-rate zones 1-5',
@@ -125,21 +128,21 @@ function describeRun(run: StravaRun, units: UnitPreference): string[] {
 }
 
 /** Several recordings as one session: the totals, then each run in order. */
-function describeSession(runs: StravaRun[], units: UnitPreference): string[] {
+function describeSession(runs: StravaRun[], units: UnitPreference, treadmill: boolean): string[] {
   const totals = combineRuns(runs);
   return [
     `COMPLETED SESSION (recorded as ${runs.length} runs, gaps between them not counted)`,
     ...factLines([
-      ['Distance', formatDistanceFromMeters(totals.distanceMeters, units, 2)],
+      ['Distance', treadmill ? '' : formatDistanceFromMeters(totals.distanceMeters, units, 2)],
       ['Moving time', formatDuration(totals.movingTimeSeconds)],
-      ['Average pace', totals.averageSpeedMps > 0 ? formatPace(totals.averageSpeedMps, units) : ''],
+      ['Average pace', totals.averageSpeedMps > 0 && !treadmill ? formatPace(totals.averageSpeedMps, units) : ''],
       ['Average heart rate', bpm(totals.averageHeartrate)],
     ]),
     ...runs.flatMap((run, idx) => [
       '',
       `RUN ${idx + 1} OF ${runs.length}`,
       ...factLines([['Name', clip(run.name)]]),
-      ...describeRun(run, units),
+      ...describeRun(run, units, treadmill),
     ]),
   ];
 }
@@ -155,6 +158,7 @@ export function describeWorkoutAndRuns(options: {
   heartRateZones?: string;
 }): string {
   const { workout, runs, units } = options;
+  const treadmill = Boolean(workout.treadmill);
   const athlete = factLines([
     ['VDOT', options.vdotSummary],
     ['Heart-rate zones', options.heartRateZones],
@@ -163,7 +167,7 @@ export function describeWorkoutAndRuns(options: {
   return [
     'PLANNED WORKOUT',
     ...factLines([
-      ['Type', workout.workoutType],
+      ['Type', `${workout.workoutType}${treadmill ? ', on a treadmill' : ''}`],
       ['Title', workout.title],
       ['Duration', workout.targetDurationMinutes > 0 ? formatMinutes(workout.targetDurationMinutes) : ''],
       ['Distance', workout.targetDistanceKm > 0 ? formatDistance(workout.targetDistanceKm, units) : ''],
@@ -173,8 +177,8 @@ export function describeWorkoutAndRuns(options: {
     ]),
     '',
     ...(runs.length === 1
-      ? ['COMPLETED RUN', ...describeRun(runs[0], units)]
-      : describeSession(runs, units)),
+      ? ['COMPLETED RUN', ...describeRun(runs[0], units, treadmill)]
+      : describeSession(runs, units, treadmill)),
     ...(options.comparison
       ? ['', 'EACH PLANNED PART AND WHAT WAS RUN', ...describeComparison(options.comparison, units).map((line) => `- ${line}`)]
       : []),

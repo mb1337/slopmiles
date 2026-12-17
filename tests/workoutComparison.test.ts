@@ -132,8 +132,55 @@ describe('workout structure', () => {
     ]) {
       assert.equal(parseCoachStructure(withStep(step), 'mi'), null, JSON.stringify(step));
     }
+    const onTreadmill = (step: object) => parseCoachStructure(withStep(step), 'mi', { treadmill: true });
+    assert.ok(onTreadmill({ ...work, seconds: 240, hr: '160-170' }));
+    for (const step of [
+      work,
+      { ...work, meters: 800 },
+      { ...work, seconds: 240, pace: '6:00-6:10' },
+      { ...work, seconds: 240, speed: 'fast' },
+      { ...work, seconds: 240, speed: 92 },
+      { ...work, seconds: 240, incline: 50 },
+      { ...work, seconds: 240, incline: '1%' },
+    ]) {
+      assert.equal(onTreadmill(step), null, JSON.stringify(step));
+    }
+    assert.equal(parseCoachStructure(withStep({ ...work, seconds: 240, speed: '9.2' }), 'mi'), null, 'only on a treadmill');
+    assert.equal(parseCoachStructure(withStep({ ...work, seconds: 240, incline: 1 }), 'mi'), null, 'only on a treadmill');
     assert.equal(parseCoachStructure({ blocks: [] }, 'mi'), null);
     assert.equal(parseCoachStructure('6 x 800', 'mi'), null);
+  });
+
+  it('sets a treadmill by belt speed, with heart rate beside it', () => {
+    const treadmill = { treadmill: true };
+    const belt = (speed: string | number, units: 'mi' | 'km' = 'mi') => {
+      const steps = [{ purpose: 'work' as const, seconds: 240, speed, hr: '165-175' }];
+      const structure = parseCoachStructure({ blocks: [{ repeat: 4, steps }] }, units, treadmill)!;
+      return [
+        formatStepTarget(structure.blocks[0].steps[0], units, treadmill),
+        toCoachStructure(structure, units, treadmill).blocks[0].steps[0].speed,
+      ];
+    };
+    assert.deepEqual(belt('9.2'), ['9.2 mph · 165–175 bpm', '9.2']);
+    assert.deepEqual(belt(9.2), ['9.2 mph · 165–175 bpm', '9.2']);
+    assert.deepEqual(belt('9.0-9.4 mph'), ['9.0–9.4 mph · 165–175 bpm', '9.0-9.4']);
+    assert.deepEqual(belt('14.8', 'km'), ['14.8 km/h · 165–175 bpm', '14.8']);
+
+    const hills = {
+      blocks: [{
+        repeat: 6,
+        steps: [
+          { purpose: 'work' as const, seconds: 60, speed: '7.0', incline: 6.5 },
+          { purpose: 'recovery' as const, seconds: 90, incline: 0 },
+        ],
+      }],
+    };
+    const structure = parseCoachStructure(hills, 'mi', treadmill)!;
+    assert.deepEqual(toCoachStructure(structure, 'mi', treadmill), hills);
+    assert.deepEqual(
+      structure.blocks[0].steps.map((step) => formatStepTarget(step, 'mi', treadmill)),
+      ['7.0 mph at 6.5%', '0% incline']
+    );
   });
 
   it('keeps familiar distances as they are written', () => {
@@ -304,6 +351,31 @@ describe('piece by piece comparison', () => {
     assert.match(lines[1], /^Hard part, 4 x 800 m at 3:53–4:10 \/km: 4 of 4 done, average .* Each: /);
     assert.match(lines[2], /^Recovery, 4 x 2 min: 4 of 4 done/);
   });
+
+  it('finds the parts of a treadmill run whatever the belt speed was', () => {
+    // A belt speed far above the pace the watch guessed.
+    const planned: WorkoutStructure = {
+      ...intervals,
+      blocks: intervals.blocks.map((block) => ({
+        ...block,
+        steps: block.steps.map((step) => (step.purpose === 'work' ? { ...step, minSpeedMps: 6, maxSpeedMps: 6 } : step)),
+      })),
+    };
+    const upload = makeUpload(asPlanned());
+    const result = compareStructure(planned, [healthWorkoutToRun(upload, profile)], new Map([[upload.id, upload]]), { treadmill: true })!;
+    assert.equal(result.steps[1].completed, 4);
+    assert.equal(comparisonRows(result, 'km', null)[1].planned, '21.6 km/h');
+  });
+
+  it('leaves distance and pace out of a treadmill run', () => {
+    const result = { ...compare(intervals, [makeUpload(asPlanned())])!, treadmill: true as const };
+    const text = JSON.stringify([comparisonRows(result, 'km', null).map(({ actual, note }) => [actual, note]), describeComparison(
+      { ...result, steps: result.steps.map((step) => ({ ...step, planned: { repeat: step.planned.repeat, durationSeconds: 180 } })) },
+      'km'
+    )]);
+    assert.match(text, /bpm/);
+    assert.doesNotMatch(text, /km|slowest/);
+  });
 });
 
 describe('structure in the coach files', () => {
@@ -418,6 +490,48 @@ describe('structure in the coach files', () => {
       schedule[1].workoutType = 'cross';
       save();
       assert.equal(ws.readChanges().workouts[0].patch.structure, undefined);
+    });
+  });
+
+  it('moves a run to the treadmill, by time and heart rate only', () => {
+    withWorkspace(({ ws, schedule, save, validate }) => {
+      const day = schedule[1];
+      day.treadmill = true;
+      save();
+      const errors = validate();
+      assert.match(errors, /targetDistanceKm must be 0/);
+      assert.match(errors, /can't have "meters" or "pace" on a treadmill run/);
+      const [dropped] = ws.readChanges().workouts;
+      assert.equal(dropped.patch.targetDistanceKm, 0, 'the distance goes even if the coach left it');
+      assert.equal(dropped.patch.structure, undefined);
+
+      day.targetDistanceKm = 0;
+      day.targetHrZone = '165-175 bpm';
+      const [work] = day.structure.blocks[0].steps;
+      delete work.pace;
+      work.hr = '165-175';
+      work.speed = '92';
+      save();
+      assert.match(validate(), /"speed" must be a belt speed in mph/);
+      work.speed = '8.7';
+      work.incline = '1%';
+      save();
+      assert.match(validate(), /"incline" must be a percentage/);
+      work.incline = 1;
+      save();
+      assert.doesNotMatch(validate(), /treadmill run|must be 0/);
+      const [change] = ws.readChanges().workouts;
+      assert.equal(change.patch.treadmill, true);
+      const step = change.patch.structure?.blocks[0].steps[0];
+      assert.equal(step?.maxHeartrate, 175);
+      assert.equal((step?.minSpeedMps ?? 0).toFixed(2), '3.89');
+      assert.equal(step?.inclinePercent, 1);
+      assert.match(change.changeSummary, /moved to the treadmill/);
+
+      day.workoutType = 'race';
+      save();
+      assert.match(validate(), /a race day can't have "treadmill"/);
+      assert.equal(ws.readChanges().workouts[0].patch.treadmill, undefined);
     });
   });
 

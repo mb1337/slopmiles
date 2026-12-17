@@ -26,6 +26,8 @@ export interface WorkoutComparison {
   steps: StepComparison[];
   /** True when at least one hard part was found from changes in pace, not from a recording, watch step or lap. */
   estimated: boolean;
+  /** Run on a treadmill: the pieces' distances and paces can't be trusted, so don't show them. Planned speeds are belt speeds. */
+  treadmill?: true;
 }
 
 export interface WorkoutComparisonResponse {
@@ -72,7 +74,7 @@ export function comparisonRows(
         actual: (planned.distanceMeters ? howFar : howLong) ?? null,
       };
     }
-    const byHeartRate = Boolean(planned.minHeartrate && average?.averageHeartrate);
+    const byHeartRate = Boolean(comparison.treadmill || (planned.minHeartrate && average?.averageHeartrate));
     const slowest = byHeartRate ? undefined : slowestPiece(step);
     const note =
       planned.repeat > 1
@@ -80,13 +82,15 @@ export function comparisonRows(
             `${step.completed} of ${planned.repeat}`,
             slowest && `slowest ${formatPaceClock(slowest.averageSpeedMps, units)}`,
           ]
-        : [planned.distanceMeters ? howLong : howFar];
+        : [planned.distanceMeters || comparison.treadmill ? howLong : howFar];
     return {
       label: `${planned.repeat > 1 ? `${planned.repeat} × ` : ''}${goal || 'Hard part'}`,
-      planned: formatStepTarget(planned, units) || (onlyOneHardPart ? paceCue : null),
+      planned: formatStepTarget(planned, units, comparison) || (onlyOneHardPart ? paceCue : null),
       actual: average
         ? byHeartRate
-          ? `${average.averageHeartrate} bpm`
+          ? average.averageHeartrate
+            ? `${average.averageHeartrate} bpm`
+            : null
           : formatPace(average.averageSpeedMps, units)
         : null,
       note: average && note.filter(Boolean).join(' · '),

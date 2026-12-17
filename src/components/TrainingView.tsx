@@ -508,7 +508,7 @@ export function TrainingView({
         );
         const sections = [
           `## ${w.dayOfWeek} (${w.date}${scheduledTime ? ` · ${scheduledTime}` : ''}) — ${w.title}`,
-          `*${w.workoutType.toUpperCase()} · ${dur}${dist}${w.targetPaceDescription ? ` · ${w.targetPaceDescription}` : ''}*`,
+          `*${w.workoutType.toUpperCase()}${w.treadmill ? ' · Treadmill' : ''} · ${dur}${dist}${w.targetPaceDescription ? ` · ${w.targetPaceDescription}` : ''}*`,
           w.details ? `\n${w.details}` : '',
           strengthAddon ? `\n**Strength & Stability**\n${strengthAddon}` : '',
         ].filter(Boolean);
@@ -1089,6 +1089,12 @@ export function TrainingView({
                             <span>~{formatDistance(w.targetDistanceKm, units)}</span>
                           </>
                         )}
+                        {w.treadmill && (
+                          <>
+                            <span className="text-stone-300 dark:text-stone-600">·</span>
+                            <span>Treadmill</span>
+                          </>
+                        )}
                       </div>
                     ) : null}
                   </div>
@@ -1306,6 +1312,7 @@ export function TrainingView({
                       return scheduledLabel ? (
                         <div className="font-mono-num mt-1 text-[10px] font-semibold text-stone-500 dark:text-stone-400">
                           {scheduledLabel}
+                          {w.treadmill && <span className="block">Treadmill</span>}
                         </div>
                       ) : null;
                     })()}

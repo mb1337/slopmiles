@@ -66,6 +66,8 @@ nonisolated struct WorkoutStep: Codable, Sendable, Hashable {
     var maxSpeedMps: Double?
     var minHeartrate: Double?
     var maxHeartrate: Double?
+    /// What to set a treadmill's incline to.
+    var inclinePercent: Double?
     /// `work` or `recovery` on the steps of a block.
     var purpose: String?
     /// How many times the step is done. Only in comparisons.
@@ -108,6 +110,8 @@ nonisolated struct WorkoutComparison: Codable, Sendable, Hashable {
     var steps: [Step]
     /// Some hard parts were found from changes in pace.
     var estimated: Bool
+    /// The pieces' distances and paces can't be trusted.
+    var treadmill: Bool?
 }
 
 nonisolated struct WorkoutComparisonResponse: Codable, Sendable {
@@ -132,6 +136,8 @@ nonisolated struct PlannedWorkout: Codable, Sendable, Hashable, Identifiable {
     var details: String?
     /// Nil for steady runs and from older servers.
     var structure: WorkoutStructure?
+    /// Planned by time, belt speed, incline and heart rate: recorded treadmill distance and pace are unreliable.
+    var treadmill: Bool?
     var strengthAddon: String?
     var rationale: String?
     var completed: Bool?
@@ -142,6 +148,8 @@ nonisolated struct PlannedWorkout: Codable, Sendable, Hashable, Identifiable {
     var matchedRuns: [MatchedSyncedRun]?
     var strengthCompleted: Bool?
     var athleteNotes: String?
+
+    var isTreadmill: Bool { treadmill == true }
 
     /// Mirrors `getSessionRuns` in shared/workoutSession.ts.
     var sessionRuns: [MatchedSyncedRun] {

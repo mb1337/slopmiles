@@ -384,8 +384,9 @@ export interface MatchedSyncedRun {
 
 /**
  * One step of a structured workout. It lasts for a time or a distance, never both; with neither,
- * the athlete ends it. A step targets pace or heart rate, not both. This has the same shape as
- * Apple's WorkoutKit, so a plan can become a watch workout without guessing.
+ * the athlete ends it. A step targets pace or heart rate, not both, except on a treadmill, where
+ * the speed is what to set the belt to and heart rate is how hard it should be. This has the same
+ * shape as Apple's WorkoutKit, so a plan can become a watch workout without guessing.
  */
 export interface WorkoutStep {
   durationSeconds?: number;
@@ -394,6 +395,8 @@ export interface WorkoutStep {
   maxSpeedMps?: number;
   minHeartrate?: number;
   maxHeartrate?: number;
+  /** What to set a treadmill's incline to. Only on treadmill runs. */
+  inclinePercent?: number;
 }
 
 export interface WorkoutIntervalStep extends WorkoutStep {
@@ -427,6 +430,12 @@ export interface PlannedWorkout {
   details: string;
   /** The steps of a run with distinct parts. Missing for steady runs and plans saved before it existed. */
   structure?: WorkoutStructure;
+  /**
+   * A run to do on a treadmill. Recorded treadmill distance and pace can't be trusted, so it is
+   * planned by time, belt speed, incline and heart rate, `targetDistanceKm` is 0, and only time and heart
+   * rate are compared afterwards. Left out of other workouts.
+   */
+  treadmill?: true;
   strengthAddon?: string;
   rationale: string;
   completed?: boolean;
@@ -862,6 +871,7 @@ export interface ProposedWorkoutPatch {
   targetHrZone: string;
   details: string;
   structure?: WorkoutStructure;
+  treadmill?: true;
   strengthAddon: string;
   rationale: string;
 }
