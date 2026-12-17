@@ -45,6 +45,7 @@ import {
   formatShortDate,
   WORKOUT_STYLES,
 } from '../lib/format';
+import { useWorkoutComparison } from '../lib/useWorkoutComparison';
 import { MarkdownContent } from './MarkdownContent';
 import { AddNoteButton, NoteEditor } from './NoteEditor';
 import { hasWorkoutTargets, isMeaningfulMetricLabel, PlanVsActual } from './PlanVsActual';
@@ -493,6 +494,7 @@ export function DayDetailContent({
     workout && sessionRuns.length > 0 && hasWorkoutTargets(workout)
       ? combineRuns(sessionRuns)
       : undefined;
+  const comparison = useWorkoutComparison(reportId, workout, sessionRuns, isOffline);
   const strengthContent = workout ? normalizeStrengthAddon(workout.strengthAddon) : '';
   const hasSeparateStrength = workout ? hasSeparateStrengthAddon(workout) : false;
   const isFutureIncomplete = day.isFuture && Boolean(workout && !workout.completed);
@@ -625,7 +627,12 @@ export function DayDetailContent({
 
               {comparedSession && (
                 <div className={compact ? '' : 'mt-3'}>
-                  <PlanVsActual workout={workout} session={comparedSession} units={units} />
+                  <PlanVsActual
+                    workout={workout}
+                    session={comparedSession}
+                    comparison={comparison}
+                    units={units}
+                  />
                   {reportId && !isOffline && (
                     <WorkoutEffortLine
                       key={workout.id}

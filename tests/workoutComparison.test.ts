@@ -1,0 +1,435 @@
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import { describe, it } from 'node:test';
+import type {
+  AthleteProfile,
+  HealthWorkoutEvent,
+  HealthWorkoutUpload,
+  PlannedWorkout,
+  StravaRun,
+  WeeklyReportRecord,
+  WorkoutStructure,
+} from '../shared/types.js';
+import { comparisonRows } from '../shared/workoutComparison.js';
+import {
+  formatStepGoal,
+  formatStepTarget,
+  parseCoachStructure,
+  toCoachStructure,
+} from '../shared/workoutStructure.js';
+import { createChatWorkspace } from '../server/services/coachWorkspace.js';
+import { analyzeHealthWorkout, healthWorkoutToRun } from '../server/services/healthAnalytics.js';
+import { compareStructure, describeComparison } from '../server/services/workoutComparison.js';
+
+const START = Date.parse('2026-12-08T12:00:00Z');
+const profile = { maxHr: 190, restingHr: 55, zones: [] } as unknown as Parameters<typeof analyzeHealthWorkout>[1];
+const iso = (seconds: number) => new Date(START + seconds * 1000).toISOString();
+
+type Stretch = [seconds: number, metersPerSecond: number];
+
+/** A watch workout run at a steady speed for each stretch. */
+function makeUpload(stretches: Stretch[], extra: Partial<HealthWorkoutUpload> = {}): HealthWorkoutUpload {
+  const distance: [number, number][] = [[0, 0]];
+  const heartRate: [number, number][] = [];
+  let t = 0;
+  let meters = 0;
+  for (const [seconds, speed] of stretches) {
+    for (let end = t + seconds; t < end; ) {
+      const dt = Math.min(5, end - t);
+      t += dt;
+      meters += dt * speed;
+      distance.push([t, meters]);
+      heartRate.push([t, speed > 3.5 ? 170 : 140]);
+    }
+  }
+  return {
+    id: 'w1',
+    activityType: 'running',
+    startDate: iso(0),
+    endDate: iso(t),
+    durationSeconds: t,
+    distanceMeters: meters,
+    series: { distance, heartRate },
+    ...extra,
+  };
+}
+
+const boundsOf = (stretches: Stretch[]) => {
+  let t = 0;
+  return stretches.map(([seconds]) => [t, (t += seconds)] as const);
+};
+
+const compare = (structure: WorkoutStructure, uploads: HealthWorkoutUpload[]) =>
+  compareStructure(
+    structure,
+    uploads.map((upload) => healthWorkoutToRun(upload, profile)),
+    new Map(uploads.map((upload) => [upload.id, upload]))
+  );
+
+const EASY = 2.8;
+const FAST = 4.2;
+const JOG = 2.2;
+
+const intervals: WorkoutStructure = {
+  warmup: { durationSeconds: 600 },
+  blocks: [
+    {
+      repeat: 4,
+      steps: [
+        { purpose: 'work', distanceMeters: 800, minSpeedMps: 4, maxSpeedMps: 4.3 },
+        { purpose: 'recovery', durationSeconds: 120 },
+      ],
+    },
+  ],
+  cooldown: { durationSeconds: 600 },
+};
+
+/** The planned session, run as planned: 190 s is 798 m at the fast pace. */
+const asPlanned = (reps = 4): Stretch[] => [
+  [600, EASY],
+  ...Array.from({ length: reps }, (): Stretch[] => [[190, FAST], [120, JOG]]).flat(),
+  [600, EASY],
+];
+
+describe('workout structure', () => {
+  const coach = {
+    warmup: { seconds: 900 },
+    blocks: [
+      {
+        repeat: 6,
+        steps: [
+          { purpose: 'work' as const, meters: 800, pace: '6:25-6:35' },
+          { purpose: 'recovery' as const, seconds: 120 },
+        ],
+      },
+    ],
+    cooldown: { seconds: 600 },
+  };
+
+  it('reads the coach format and writes the same thing back', () => {
+    const structure = parseCoachStructure(coach, 'mi');
+    assert.ok(structure);
+    assert.deepEqual(toCoachStructure(structure, 'mi'), coach);
+    const [work] = structure.blocks[0].steps;
+    assert.equal(formatStepGoal(work, 'mi'), '800 m');
+    assert.equal(formatStepTarget(work, 'mi'), '6:25–6:35 /mi');
+  });
+
+  it('rejects steps that do not make sense', () => {
+    const withStep = (step: object) => ({ blocks: [{ repeat: 2, steps: [step] }] });
+    const work = { purpose: 'work' };
+    assert.ok(parseCoachStructure(withStep(work), 'mi'), 'open-ended steps are fine');
+    for (const step of [
+      { ...work, seconds: 60, meters: 400 },
+      { ...work, seconds: -5 },
+      { ...work, pace: 'hard' },
+      { ...work, pace: '4:00-4:10 /km' },
+      { ...work, pace: '6:00-6:10', hr: '150-160' },
+      { purpose: 'recovery', seconds: 60 },
+      { seconds: 60 },
+    ]) {
+      assert.equal(parseCoachStructure(withStep(step), 'mi'), null, JSON.stringify(step));
+    }
+    assert.equal(parseCoachStructure({ blocks: [] }, 'mi'), null);
+    assert.equal(parseCoachStructure('6 x 800', 'mi'), null);
+  });
+
+  it('keeps familiar distances as they are written', () => {
+    const goals = [400, 1609, 3219, 5000, 21097].map((distanceMeters) => formatStepGoal({ distanceMeters }, 'mi'));
+    assert.deepEqual(goals, ['400 m', '1 mi', '2 mi', '5 km', '13.1 mi']);
+    assert.deepEqual(
+      [20, 90, 150, 900].map((durationSeconds) => formatStepGoal({ durationSeconds }, 'mi')),
+      ['20 sec', '90 sec', '2:30 min', '15 min']
+    );
+  });
+});
+
+describe('piece by piece comparison', () => {
+  it('uses the steps of a watch workout', () => {
+    const stretches = asPlanned();
+    const activities = boundsOf(stretches).map(([from, to]) => ({
+      activityType: 'running',
+      start: iso(from),
+      end: iso(to),
+    }));
+    const result = compare(intervals, [makeUpload(stretches, { activities })]);
+    assert.ok(result);
+    assert.equal(result.estimated, false);
+    const [warmup, work, recovery, cooldown] = result.steps;
+    assert.equal(warmup.average?.durationSeconds, 600);
+    assert.equal(work.completed, 4);
+    assert.deepEqual(work.pieces.map((piece) => piece.durationSeconds), [190, 190, 190, 190]);
+    assert.ok(Math.abs(work.average!.averageSpeedMps - FAST) < 0.02);
+    assert.ok(work.average!.averageHeartrate! > 165);
+    assert.equal(recovery.completed, 4);
+    assert.equal(cooldown.average?.durationSeconds, 600);
+  });
+
+  it('repairs a watch step that runs on to the end of the workout', () => {
+    const stretches = asPlanned();
+    const bounds = boundsOf(stretches);
+    const end = bounds[bounds.length - 1][1];
+    // The second rep never ended, and its recovery is missing.
+    const activities = bounds
+      .map(([from, to], i) => ({ activityType: 'running', start: iso(from), end: iso(i === 3 ? end : to) }))
+      .filter((_, i) => i !== 4);
+    const upload = makeUpload(stretches, { activities });
+    const laps = analyzeHealthWorkout(upload, profile).laps!;
+    laps.slice(1).forEach((lap, i) => {
+      assert.ok(lap.startOffsetSeconds >= laps[i].startOffsetSeconds + laps[i].durationSeconds);
+    });
+    const work = compare(intervals, [upload])?.steps[1];
+    assert.equal(work?.completed, 4);
+    for (const piece of work!.pieces) assert.ok(Math.abs(piece.durationSeconds - 190) <= 5);
+  });
+
+  it('uses button marks, and shows them as laps', () => {
+    const stretches = asPlanned();
+    const events: HealthWorkoutEvent[] = boundsOf(stretches)
+      .slice(1)
+      .map(([from]) => ({ type: 'marker', start: iso(from) }));
+    const upload = makeUpload(stretches, { events });
+    assert.equal(analyzeHealthWorkout(upload, profile).laps?.length, stretches.length);
+    const result = compare(intervals, [upload]);
+    assert.equal(result?.estimated, false);
+    assert.equal(result?.steps[1].completed, 4);
+  });
+
+  it('finds the parts from pace when only automatic splits were recorded', () => {
+    const upload = makeUpload(asPlanned());
+    const distance = upload.series!.distance!;
+    const timeAt = (meters: number) => distance.find(([, d]) => d >= meters)![0];
+    const total = distance[distance.length - 1][1];
+    const events: HealthWorkoutEvent[] = [];
+    for (let m = 1000; m < total; m += 1000) {
+      events.push({ type: 'segment', start: iso(m === 1000 ? 0 : timeAt(m - 1000)), end: iso(timeAt(m)) });
+    }
+    const result = compare(intervals, [{ ...upload, events }]);
+    assert.equal(result?.estimated, true);
+    const [warmup, work] = result!.steps;
+    assert.ok(Math.abs(warmup.average!.durationSeconds - 600) <= 10);
+    assert.equal(work.completed, 4);
+    for (const piece of work.pieces) assert.ok(Math.abs(piece.durationSeconds - 190) <= 10);
+  });
+
+  it('counts only the reps that were run', () => {
+    const work = compare(intervals, [makeUpload(asPlanned(3))])?.steps[1];
+    assert.equal(work?.completed, 3);
+    assert.equal(work?.planned.repeat, 4);
+  });
+
+  describe('with 4 x 800 m and 4 x 400 m planned', () => {
+    const twoSets: WorkoutStructure = {
+      warmup: { durationSeconds: 600 },
+      blocks: [800, 400].map((distanceMeters) => ({
+        repeat: 4,
+        steps: [
+          { purpose: 'work', distanceMeters },
+          { purpose: 'recovery', durationSeconds: 120 },
+        ],
+      })),
+      cooldown: { durationSeconds: 600 },
+    };
+    const ran = (long: number, short: number): Stretch[] => [
+      [600, EASY],
+      ...Array.from({ length: long }, (): Stretch[] => [[190, FAST], [120, JOG]]).flat(),
+      ...Array.from({ length: short }, (): Stretch[] => [[90, 4.5], [120, JOG]]).flat(),
+      [600, EASY],
+    ];
+
+    for (const [long, short] of [[4, 4], [3, 4], [4, 3], [4, 0], [0, 4]]) {
+      it(`finds ${long} and ${short}, with or without watch steps`, () => {
+        const stretches = ran(long, short);
+        const activities = boundsOf(stretches).map(([from, to]) => ({
+          activityType: 'running',
+          start: iso(from),
+          end: iso(to),
+        }));
+        for (const extra of [{ activities }, {}]) {
+          const result = compare(twoSets, [makeUpload(stretches, extra)]);
+          const reps = result?.steps.filter((step) => step.kind === 'work');
+          assert.deepEqual(reps?.map((step) => step.completed), [long, short]);
+          // A dropped rep is left out, not made up from easy running.
+          assert.deepEqual(reps?.map((step) => step.pieces.length), [long, short]);
+        }
+      });
+    }
+  });
+
+  it('compares nothing when the run does not look like the plan', () => {
+    assert.equal(compare(intervals, [makeUpload([[2700, EASY]])]), null);
+  });
+
+  it('reads a warmup, race and cooldown from separate recordings without any series', () => {
+    const recording = (id: string, hour: number, distanceMeters: number, movingTimeSeconds: number): StravaRun => ({
+      id,
+      name: id,
+      sportType: 'Run',
+      startDate: `2026-12-12T${String(hour).padStart(2, '0')}:00:00Z`,
+      distanceMeters,
+      movingTimeSeconds,
+      elapsedTimeSeconds: movingTimeSeconds,
+      totalElevationGainMeters: 0,
+      averageSpeedMps: distanceMeters / movingTimeSeconds,
+      source: 'strava_api',
+    });
+    const race: WorkoutStructure = {
+      warmup: { durationSeconds: 900 },
+      blocks: [{ repeat: 1, steps: [{ purpose: 'work', distanceMeters: 5000 }] }],
+      cooldown: { durationSeconds: 600 },
+    };
+    const runs = [recording('warmup', 14, 2500, 900), recording('race', 15, 5020, 1200), recording('cooldown', 16, 1600, 620)];
+    const result = compareStructure(race, runs, new Map());
+    assert.equal(result?.estimated, false);
+    assert.deepEqual(
+      result?.steps.map((step) => [step.kind, step.average?.durationSeconds, step.average?.distanceMeters]),
+      [['warmup', 900, 2500], ['work', 1200, 5020], ['cooldown', 620, 1600]]
+    );
+    assert.deepEqual(comparisonRows(result!, 'km', '5K effort'), [
+      { label: 'Warmup', planned: '15 min', actual: '15m' },
+      { label: '5 km', planned: '5K effort', actual: '3:59 /km', note: '20m' },
+      { label: 'Cooldown', planned: '10 min', actual: '10m 20s' },
+    ]);
+  });
+
+  it('describes the result in rows and in words', () => {
+    const result = compare(intervals, [makeUpload(asPlanned())])!;
+    const rows = comparisonRows(result, 'km', null);
+    assert.deepEqual(rows.map((row) => row.label), ['Warmup', '4 × 800 m', 'Cooldown']);
+    assert.equal(rows[1].planned, '3:53–4:10 /km');
+    assert.match(rows[1].note!, /^4 of 4 · slowest \d:\d\d$/);
+    const lines = describeComparison(result, 'km');
+    assert.match(lines[1], /^Hard part, 4 x 800 m at 3:53–4:10 \/km: 4 of 4 done, average .* Each: /);
+    assert.match(lines[2], /^Recovery, 4 x 2 min: 4 of 4 done/);
+  });
+});
+
+describe('structure in the coach files', () => {
+  const athlete: AthleteProfile = {
+    name: 'Test',
+    units: 'mi',
+    goals: '',
+    coachingPhilosophy: '',
+    runDaysPerWeek: 4,
+    strengthDaysPerWeek: 0,
+    strengthEquipment: [],
+    strengthNotes: '',
+  } as unknown as AthleteProfile;
+  const structure = parseCoachStructure(
+    {
+      warmup: { seconds: 900 },
+      blocks: [{ repeat: 5, steps: [{ purpose: 'work', seconds: 180, pace: '6:47-6:58' }, { purpose: 'recovery', seconds: 120 }] }],
+      cooldown: { seconds: 600 },
+    },
+    'mi'
+  )!;
+  const workout = (date: string, extra: Partial<PlannedWorkout>): PlannedWorkout => ({
+    id: date,
+    date,
+    dayOfWeek: 'Tuesday',
+    title: '5 × 3 min',
+    workoutType: 'intervals',
+    targetDistanceKm: 9,
+    targetDurationMinutes: 50,
+    targetPaceDescription: '5K effort',
+    targetHrZone: '',
+    details: 'Run it.',
+    structure,
+    rationale: '',
+    ...extra,
+  });
+  const plan = [workout('2026-12-07', { completed: true, completionSource: 'synced_run' }), workout('2026-12-08', {})];
+  const report = {
+    id: 'r1',
+    createdAt: '2026-12-06T12:00:00Z',
+    weekStartDate: '2026-11-30',
+    weekEndDate: '2026-12-06',
+    planStartDate: '2026-12-07',
+    planEndDate: '2026-12-08',
+    dataSource: 'strava_api',
+    runsSnapshot: [],
+    analysis: { reviewMarkdown: '# Week', plan },
+  } as unknown as WeeklyReportRecord;
+
+  function withWorkspace(
+    test: (tools: {
+      ws: ReturnType<typeof createChatWorkspace>;
+      schedule: Array<Record<string, any>>;
+      save: () => void;
+      validate: () => string;
+    }) => void
+  ) {
+    const ws = createChatWorkspace({
+      todayIso: '2026-12-08',
+      athlete,
+      activeReport: report,
+      stepResults: new Map([['2026-12-07', ['Warmup, 15 min: 15m']]]),
+      allReports: [report],
+      liveRuns: [],
+      races: [],
+      memories: [],
+    });
+    const file = path.join(ws.dir, 'plan', 'schedule.json');
+    const schedule = JSON.parse(fs.readFileSync(file, 'utf8'));
+    try {
+      test({
+        ws,
+        schedule,
+        save: () => fs.writeFileSync(file, JSON.stringify(schedule)),
+        validate: () => {
+          try {
+            return execFileSync(process.execPath, ['tools/validate.mjs'], { cwd: ws.dir, encoding: 'utf8' });
+          } catch (err) {
+            const { stdout, stderr } = err as { stdout: string; stderr: string };
+            return `${stdout}${stderr}`;
+          }
+        },
+      });
+    } finally {
+      ws.cleanup();
+    }
+  }
+
+  it('shows steps and results, and an untouched plan is not a change', () => {
+    withWorkspace(({ ws, schedule, validate }) => {
+      assert.deepEqual(schedule[1].structure, toCoachStructure(structure, 'mi'));
+      assert.deepEqual(schedule[0].stepResults, ['Warmup, 15 min: 15m']);
+      assert.ok(!('stepResults' in schedule[1]));
+      assert.deepEqual(ws.readChanges().workouts, []);
+      assert.doesNotMatch(validate(), /structure/);
+    });
+  });
+
+  it('stages edited steps as a change', () => {
+    withWorkspace(({ ws, schedule, save }) => {
+      schedule[1].structure.blocks[0].repeat = 4;
+      save();
+      const [change] = ws.readChanges().workouts;
+      assert.equal(change.changeSummary, 'Updated workout steps');
+      assert.equal(change.patch.structure?.blocks[0].repeat, 4);
+      assert.equal(change.expectedPrevious?.structure?.blocks[0].repeat, 5);
+    });
+  });
+
+  it('drops steps when the workout is no longer a run', () => {
+    withWorkspace(({ ws, schedule, save }) => {
+      schedule[1].workoutType = 'cross';
+      save();
+      assert.equal(ws.readChanges().workouts[0].patch.structure, undefined);
+    });
+  });
+
+  it('has the validator catch bad steps and steps that do not add up', () => {
+    withWorkspace(({ schedule, save, validate }) => {
+      schedule[1].structure.blocks[0].steps[0].pace = 'hard';
+      save();
+      assert.match(validate(), /steps\[0\] "pace" must be a range per mi/);
+      schedule[1].structure = toCoachStructure(structure, 'mi');
+      schedule[1].structure.blocks[0].repeat = 10;
+      save();
+      assert.match(validate(), /adds up to about 75 min but targetDurationMinutes is 50/);
+    });
+  });
+});

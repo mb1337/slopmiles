@@ -15,12 +15,14 @@ import {
 } from '../../shared/format.js';
 import { splitsForUnits } from '../../shared/runBreakdown.js';
 import { formatVdotSummary } from '../../shared/vdot.js';
-import { combineRuns, getSessionRuns } from '../../shared/workoutSession.js';
+import { combineRuns } from '../../shared/workoutSession.js';
+import type { WorkoutComparison } from '../../shared/workoutComparison.js';
 import { isRunWorkoutType } from '../../shared/workoutUtils.js';
 import { WORKOUT_EFFORT_LABELS, type WorkoutEffort } from '../../shared/workoutEffort.js';
-import { getAthleteProfile, getSyncedRunById } from '../db.js';
+import { getAthleteProfile } from '../db.js';
 import { getHeartRateProfile } from './appleHealth.js';
 import { askDecision, isDecisionsConfigured } from './decisions.js';
+import { compareWorkout, describeComparison, loadSessionRuns } from './workoutComparison.js';
 
 const MAX_TEXT_CHARS = 1_000;
 const MAX_SPLITS = 40;
@@ -148,6 +150,7 @@ export function describeWorkoutAndRuns(options: {
   /** In the order they were run. */
   runs: StravaRun[];
   units: UnitPreference;
+  comparison?: WorkoutComparison | null;
   vdotSummary?: string;
   heartRateZones?: string;
 }): string {
@@ -172,8 +175,22 @@ export function describeWorkoutAndRuns(options: {
     ...(runs.length === 1
       ? ['COMPLETED RUN', ...describeRun(runs[0], units)]
       : describeSession(runs, units)),
+    ...(options.comparison
+      ? ['', 'EACH PLANNED PART AND WHAT WAS RUN', ...describeComparison(options.comparison, units).map((line) => `- ${line}`)]
+      : []),
     ...(athlete.length > 0 ? ['', 'ATHLETE', ...athlete] : []),
   ].join('\n');
+}
+
+function effortInstructions(runCount: number, hasParts: boolean): string {
+  const judging =
+    'Judge intensity from heart rate, pace, splits, and how the athlete felt, allowing for hills and heat. Ignore whether it was longer or shorter than planned unless that changed how hard it was.';
+  if (hasParts) {
+    return `How hard was the completed workout compared with the effort the plan asked for? The plan has separate parts, listed last with what was run for each. Judge mainly by the hard parts: their pace or heart rate against the target, and how many were done. The warmup, recoveries, and cooldown only matter if they were run hard, and whole-run averages mix easy and hard running, so don't compare those with the target. ${judging}`;
+  }
+  return runCount === 1
+    ? `How hard was the completed run compared with the effort the planned workout asked for? ${judging}`
+    : `The athlete recorded this workout as several runs, listed in the order they were run, such as a warmup, the main effort, and a cooldown. How hard was the whole session compared with the effort the planned workout asked for? Work out which part of the workout each run was and compare it with what the plan asked of that part, rather than judging by the combined averages. ${judging}`;
 }
 
 /** Scores a workout's matched runs against its plan. Null when scoring is off or a run is missing. */
@@ -182,13 +199,9 @@ export async function scoreWorkoutEffort(
   workout: PlannedWorkout
 ): Promise<WorkoutEffort | null> {
   if (!isDecisionsConfigured() || !isRunWorkoutType(workout.workoutType)) return null;
-  const matched = getSessionRuns(workout);
-  // After a switch of data source, an older plan can be matched to runs from the new one.
-  const runs = matched
-    .map(({ runId }) => getSyncedRunById(runId, report.dataSource) ?? getSyncedRunById(runId))
-    .filter((run) => run !== null);
-  // Part of a session says little about the whole.
-  if (runs.length === 0 || runs.length < matched.length) return null;
+  const runs = loadSessionRuns(workout, report.dataSource);
+  if (runs.length === 0) return null;
+  const comparison = compareWorkout(workout, report.dataSource, runs);
 
   // Without Apple Health data the zones are only a guess, so leave them out.
   const profile = getHeartRateProfile(workout.date);
@@ -202,15 +215,13 @@ export async function scoreWorkoutEffort(
       workout,
       runs,
       units: getAthleteProfile().units,
+      comparison,
       vdotSummary: report.planVdot ? formatVdotSummary(report.planVdot) : undefined,
       heartRateZones,
     }),
     {
       type: 'score',
-      instructions:
-        runs.length === 1
-          ? 'How hard was the completed run compared with the effort the planned workout asked for? Judge intensity from heart rate, pace, splits, and how the athlete felt, allowing for hills and heat. Ignore whether it was longer or shorter than planned unless that changed how hard it was.'
-          : 'The athlete recorded this workout as several runs, listed in the order they were run, such as a warmup, the main effort, and a cooldown. How hard was the whole session compared with the effort the planned workout asked for? Work out which part of the workout each run was and compare it with what the plan asked of that part, rather than judging by the combined averages. Judge intensity from heart rate, pace, splits, and how the athlete felt, allowing for hills and heat. Ignore whether it was longer or shorter than planned unless that changed how hard it was.',
+      instructions: effortInstructions(runs.length, comparison !== null),
       criteria: WORKOUT_EFFORT_LABELS,
     }
   );

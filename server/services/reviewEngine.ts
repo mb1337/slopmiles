@@ -90,6 +90,7 @@ import {
   getLocalDateIso,
   isMajorRace,
 } from './weeklyCoach.js';
+import { describeStepResults } from './workoutComparison.js';
 
 export { alignDateToReviewDay, computeDefaultRoadmapEndDate, isMajorRace };
 
@@ -955,6 +956,11 @@ export async function amendWeeklyReviewReport(options: {
       autoTriggered,
     };
 
+    const previousPlanWorkouts = collectPlannedWorkouts(
+      previousReports.filter((report) => report.id !== amendTarget.id),
+      weekStartDate,
+      weekEndDate
+    );
     const { analysis, generatorMode, modelUsed } = await generateWeeklyCoachingReview(
       mergedRuns,
       athlete,
@@ -968,11 +974,8 @@ export async function amendWeeklyReviewReport(options: {
         assessments: listAssessments(8, dataSource),
         activeRoadmap: getActiveRoadmap(dataSource),
         roadmaps: listRoadmaps(8, dataSource),
-        previousPlanWorkouts: collectPlannedWorkouts(
-          previousReports.filter((report) => report.id !== amendTarget.id),
-          weekStartDate,
-          weekEndDate
-        ),
+        previousPlanWorkouts,
+        stepResults: describeStepResults(previousPlanWorkouts, dataSource, athlete.units),
         memories,
         runCorrections,
         runNotes,
@@ -1624,6 +1627,7 @@ export async function runWeeklyReviewJob(options?: {
         activeRoadmap,
         roadmaps: previousRoadmaps,
         previousPlanWorkouts,
+        stepResults: describeStepResults(previousPlanWorkouts, dataSource, athlete.units),
         hasPlannedPreviousWeek,
         planDates: nextPlanDates,
         isPartialFirstWeek: false,

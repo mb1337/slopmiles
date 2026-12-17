@@ -357,6 +357,13 @@ nonisolated extension APIClient {
         try await send(.get, "api/reports/\(reportID)/workouts/\(workoutID)/effort", as: WorkoutEffortResponse.self).effort
     }
 
+    /// What was run for each step of a structured workout.
+    func workoutComparison(reportID: String, workoutID: String) async throws -> WorkoutComparisonResponse {
+        try await send(
+            .get, "api/reports/\(reportID)/workouts/\(workoutID)/comparison", as: WorkoutComparisonResponse.self
+        )
+    }
+
     func answerFollowUps(reportID: String, answers: [String: String], updatePlan: Bool) async throws -> FollowUpAnswersResponse {
         struct Answer: Encodable, Sendable { let questionId: String; let answer: String }
         struct Body: Encodable, Sendable { let answers: [Answer]; let updatePlan: Bool }

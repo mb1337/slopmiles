@@ -84,6 +84,12 @@ import {
   resolveWorkoutScheduledTime,
 } from '../../shared/workoutUtils.js';
 import { combineRuns, getSessionRuns, type SessionTotals } from '../../shared/workoutSession.js';
+import {
+  parseCoachStructure,
+  structuresEqual,
+  toCoachStructure,
+  type CoachStructure,
+} from '../../shared/workoutStructure.js';
 
 export const VALID_WORKOUT_TYPES: readonly WorkoutType[] = [
   'easy',
@@ -203,7 +209,10 @@ The athlete usually runs in ${JSON.stringify(location)}. ${
 
 const workoutScheduleGuidance = `Valid \`workoutType\`: \`${VALID_WORKOUT_TYPES.join(' | ')}\`. Set duration and distance to \`0\` for \`rest\`, and distance to \`0\` for \`strength\` and \`cross\`.
    - Calendar titles are plain text. Use 2–4 words (aim for 22 characters or fewer), e.g. "Easy run" or "3 × 5 min tempo". Omit day, total time and "+ strength" (separate badge).
-   - For runs, give a short pace or effort cue in \`targetPaceDescription\` (e.g. "Conversational"). Keep duration, estimated km and pace consistent. Only set \`targetHrZone\` with known zones. For key workouts use \`rationale\` for one short, personal reason shown under "Coach's Note". All three fields are plain text. Leave unused fields empty.`;
+   - For runs, give a short pace or effort cue in \`targetPaceDescription\` (e.g. "Conversational"). Keep duration, estimated km and pace consistent. Only set \`targetHrZone\` with known zones. For key workouts use \`rationale\` for one short, personal reason shown under "Coach's Note". All three fields are plain text. Leave unused fields empty.
+   - Give every run with distinct parts (intervals, tempo, hills, strides, races, progression runs) a \`structure\`, so the app can compare each part with what was run. Leave it out of steady runs. It must describe the same session as the workout file, and its parts must add up to \`targetDurationMinutes\`.
+     Example: \`{ "warmup": { "seconds": 900 }, "blocks": [{ "repeat": 6, "steps": [{ "purpose": "work", "meters": 800, "pace": "6:25-6:35" }, { "purpose": "recovery", "seconds": 120 }] }], "cooldown": { "seconds": 600 } }\`
+     Each step takes \`seconds\` or \`meters\`, not both. \`purpose\` is \`work\` or \`recovery\`. A step can have a \`pace\` range per mile or km (the athlete's \`units\`) or an \`hr\` range in bpm ("150-160"), not both. Use several blocks when the sets differ. A race is one \`work\` step of the race distance, with the warm-up and cool-down around it.`;
 
 
 // ---------------------------------------------------------------------------
@@ -384,6 +393,9 @@ interface WorkspaceScheduleEntry {
   targetDistanceKm: number;
   targetPaceDescription?: string;
   targetHrZone?: string;
+  structure?: CoachStructure;
+  /** What was run for each step. Only on completed days. */
+  stepResults?: string[];
   rationale?: string;
   workoutFile?: string;
 }
@@ -1062,8 +1074,9 @@ function buildWorkoutChangeSummary(prev: PlannedWorkout, next: PlannedWorkout): 
     parts.push(`${prev.targetDurationMinutes}m → ${next.targetDurationMinutes}m`);
   }
   if (parts.length > 0) return parts.join(' · ');
-  if (prev.strengthAddon !== next.strengthAddon) return 'Updated strength add-on';
+  if ((prev.strengthAddon ?? '') !== (next.strengthAddon ?? '')) return 'Updated strength add-on';
   if (prev.details !== next.details) return 'Updated workout details';
+  if (!structuresEqual(prev.structure, next.structure)) return 'Updated workout steps';
   return `Updated ${next.title}`;
 }
 
@@ -1080,6 +1093,7 @@ export function workoutToComparablePatch(w: PlannedWorkout): ProposedWorkoutPatc
     targetPaceDescription: normalizeTextField(w.targetPaceDescription),
     targetHrZone: normalizeTextField(w.targetHrZone),
     details: normalizeTextField(w.details),
+    ...(w.structure ? { structure: w.structure } : {}),
     strengthAddon: normalizeStrengthAddon(w.strengthAddon) ?? '',
     rationale: normalizeTextField(w.rationale),
   };
@@ -1096,10 +1110,39 @@ export function workoutPatchesDiffer(a: ProposedWorkoutPatch, b: ProposedWorkout
     normalizeTextField(a.targetPaceDescription) !== normalizeTextField(b.targetPaceDescription) ||
     normalizeTextField(a.targetHrZone) !== normalizeTextField(b.targetHrZone) ||
     normalizeTextField(a.details) !== normalizeTextField(b.details) ||
+    !structuresEqual(a.structure, b.structure) ||
     (normalizeStrengthAddon(a.strengthAddon) ?? '') !==
       (normalizeStrengthAddon(b.strengthAddon) ?? '') ||
     normalizeTextField(a.rationale) !== normalizeTextField(b.rationale)
   );
+}
+
+/** A workout's steps as its `structure` entry in the coach's schedule files. */
+const structureEntry = (
+  workout: PlannedWorkout,
+  units: UnitPreference
+): Pick<WorkspaceScheduleEntry, 'structure'> =>
+  workout.structure ? { structure: toCoachStructure(workout.structure, units) } : {};
+
+/** What was run for each step of a completed workout, in words, by workout id. */
+export type StepResults = ReadonlyMap<string, string[]>;
+
+const stepResultsEntry = (
+  workout: PlannedWorkout,
+  results?: StepResults | null
+): Pick<WorkspaceScheduleEntry, 'stepResults'> => {
+  const stepResults = results?.get(workout.id);
+  return stepResults ? { stepResults } : {};
+};
+
+/** Reads `structure` back. Only runs have steps, and steps that don't make sense are left out. */
+function parseStructureEntry(
+  entry: Partial<WorkspaceScheduleEntry>,
+  workoutType: WorkoutType,
+  units: UnitPreference
+): Pick<PlannedWorkout, 'structure'> {
+  const structure = isRunWorkoutType(workoutType) ? parseCoachStructure(entry.structure, units) : null;
+  return structure ? { structure } : {};
 }
 
 export interface ChatWorkspaceChanges {
@@ -1198,6 +1241,7 @@ export function createChatWorkspace(params: {
   reviewDayOfWeek?: number;
   athlete: AthleteProfile;
   activeReport: WeeklyReportRecord | null;
+  stepResults?: StepResults | null;
   defaultWorkoutTimes?: DefaultWorkoutTimes;
   allReports: WeeklyReportRecord[];
   assessments?: AssessmentRecord[];
@@ -1312,6 +1356,12 @@ export function createChatWorkspace(params: {
         const baselinePatch: ProposedWorkoutPatch = {
           ...workoutToComparablePatch(w),
           details: roundTrippedMd.details,
+          // Read back from what the coach is given, so rounding a pace doesn't look like an edit.
+          structure: parseStructureEntry(
+            structureEntry(w, params.athlete.units),
+            w.workoutType,
+            params.athlete.units
+          ).structure,
           strengthAddon: roundTrippedMd.strengthAddon,
         };
         editableByDate.set(w.date, { original: w, baselinePatch });
@@ -1330,6 +1380,7 @@ export function createChatWorkspace(params: {
           targetDistanceKm: w.targetDistanceKm,
           targetPaceDescription: w.targetPaceDescription,
           targetHrZone: w.targetHrZone,
+          ...structureEntry(w, params.athlete.units),
           rationale: w.rationale,
           workoutFile: relFile,
         };
@@ -1348,6 +1399,8 @@ export function createChatWorkspace(params: {
         targetDistanceKm: w.targetDistanceKm,
         targetPaceDescription: w.targetPaceDescription,
         targetHrZone: w.targetHrZone,
+        ...structureEntry(w, params.athlete.units),
+        ...stepResultsEntry(w, params.stepResults),
         rationale: w.rationale,
       };
     });
@@ -1500,7 +1553,7 @@ ${healthSection}${buildSkillsSection(skills)}## Workspace Files
 - \`run_corrections.json\` (editable, **staged for user approval**): Corrections to a logged run's data. Edit only when the athlete asks to fix a logged run or revert a correction, after reading the \`run-corrections\` skill.
 - \`plan/review.md\` (read-only, present when a weekly review exists): the active weekly coaching review in Markdown.
 - \`plan/follow_up.json\` (read-only, present when the review asked any): follow-up questions the coach asked in the weekly review, with the athlete's answers (\`answer: null\` if not answered yet). Use the answers as athlete-confirmed context.
-- \`plan/schedule.json\` & \`plan/workouts/<date>.md\` (editable, **staged for user approval**): the current plan. Read the \`plan-changes\` skill before editing. ${athletePlanFieldsGuidance}${
+- \`plan/schedule.json\` & \`plan/workouts/<date>.md\` (editable, **staged for user approval**): the current plan. Read the \`plan-changes\` skill before editing. ${athletePlanFieldsGuidance} On completed days, \`stepResults\` (read-only) is what was run for each step of a structured workout.${
   params.activeReport
     ? '\n- `amend_review.json` (editable, **staged for user approval**): asks for the active review itself to be redone with new data. The `plan-changes` skill explains when.'
     : ''
@@ -1616,6 +1669,7 @@ ${healthSection}${buildSkillsSection(skills)}## Workspace Files
                   ? normalizeTextField(entry.targetHrZone)
                   : '',
               details: mdSections.details,
+              ...parseStructureEntry(entry, nextType, params.athlete.units),
               strengthAddon: normalizeStrengthAddon(mdSections.strengthAddon) ?? '',
               rationale:
                 typeof entry.rationale === 'string' ? normalizeTextField(entry.rationale) : '',
@@ -1625,6 +1679,7 @@ ${healthSection}${buildSkillsSection(skills)}## Workspace Files
               const nextWorkout: PlannedWorkout = {
                 ...original,
                 ...nextPatch,
+                structure: nextPatch.structure,
               };
               workouts.push({
                 date: original.date,
@@ -2138,6 +2193,7 @@ export function createWeeklyReviewWorkspace(params: {
   nextSevenDays?: Array<{ dayOfWeek: string; date: string }>;
   isPartialFirstWeek?: boolean;
   previousPlanWorkouts?: PlannedWorkout[];
+  stepResults?: StepResults;
   hasPlannedPreviousWeek?: boolean;
   defaultWorkoutTimes?: DefaultWorkoutTimes;
   amendment?: ReviewAmendmentContext;
@@ -2303,6 +2359,8 @@ export function createWeeklyReviewWorkspace(params: {
             targetDurationMinutes: w.targetDurationMinutes,
             targetDistanceKm: w.targetDistanceKm,
             targetPaceDescription: w.targetPaceDescription,
+            ...structureEntry(w, params.athlete.units),
+            ...stepResultsEntry(w, params.stepResults),
             ...(isCompletableWorkout(w)
               ? {
                   completed: Boolean(w.completed),
@@ -2397,6 +2455,7 @@ export function createWeeklyReviewWorkspace(params: {
         targetDistanceKm: existing.targetDistanceKm,
         targetPaceDescription: existing.targetPaceDescription,
         targetHrZone: existing.targetHrZone,
+        ...structureEntry(existing, params.athlete.units),
         rationale: existing.rationale,
         workoutFile: `workouts/${d.date}.md`,
       };
@@ -2527,7 +2586,7 @@ export function createWeeklyReviewWorkspace(params: {
 - Follow \`coachingPhilosophy\` for tone and training design. Respect constraints, races and Field Notes. Use recent sustainable running to choose any preferences left blank.
 - ${strengthRule}
 - Check that the scheduled sessions, running totals and written recommendations agree. Match plans to runs by date. Each historical report pairs a review with targets for the following plan.`;
-  const planContextFiles = `${!isInitialAssessmentMode && params.activeRoadmap ? '- `roadmap.json` — the active **Macrocycle Roadmap** (current phase guidance and weekly volume targets)\n' : ''}${previousPlanWorkouts.length > 0 ? '- `previous_plan.json` — the planned workouts for the week you are reviewing (with completion status, matched runs, and athlete notes). A workout recorded as several runs, such as a warmup, race and cooldown, lists them in order in `matchedRuns`; compare its targets with `sessionTotals`, which adds them up\n' : ''}`;
+  const planContextFiles = `${!isInitialAssessmentMode && params.activeRoadmap ? '- `roadmap.json` — the active **Macrocycle Roadmap** (current phase guidance and weekly volume targets)\n' : ''}${previousPlanWorkouts.length > 0 ? '- `previous_plan.json` — the planned workouts for the week you are reviewing (with completion status, matched runs, and athlete notes). A workout recorded as several runs, such as a warmup, race and cooldown, lists them in order in `matchedRuns`; compare its targets with `sessionTotals`, which adds them up. Judge a structured workout by `stepResults`, what was run for each planned step, rather than its overall pace\n' : ''}`;
   let instructions: string;
 
   if (amendment) {
@@ -2793,6 +2852,7 @@ ${planGuidance}
         targetPaceDescription: (entry.targetPaceDescription ?? '').trim(),
         targetHrZone: (entry.targetHrZone ?? '').trim(),
         details: mdSections.details,
+        ...parseStructureEntry(entry, workoutType, params.athlete.units),
         strengthAddon: normalizedStrengthAddon,
         rationale: (entry.rationale ?? '').trim(),
         completed: resetCompletion ? false : (existingWorkout?.completed ?? false),

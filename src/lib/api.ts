@@ -38,6 +38,7 @@ import type {
   WeeklyReportRecord,
 } from '../../shared/types';
 import type { WorkoutEffortResponse } from '../../shared/workoutEffort';
+import type { WorkoutComparisonResponse } from '../../shared/workoutComparison';
 
 let onAuthRequiredCallback: (() => void) | null = null;
 
@@ -102,6 +103,11 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ code }),
     }),
+
+  getWorkoutComparison: (reportId: string, workoutId: string) =>
+    apiRequest<WorkoutComparisonResponse>(
+      `/api/reports/${encodeURIComponent(reportId)}/workouts/${encodeURIComponent(workoutId)}/comparison`
+    ),
 
   getWorkoutEffort: (reportId: string, workoutId: string) =>
     apiRequest<WorkoutEffortResponse>(

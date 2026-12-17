@@ -355,7 +355,11 @@ export function getHeartRateProfile(todayIso?: string): HeartRateProfile {
   });
 }
 
-const profileKey = (p: HeartRateProfile) => `${p.maxHr}/${p.restingHr}/${p.sex ?? ''}`;
+/** Raise this when runs are read differently from the same upload, so stored ones are refreshed at the next sync. */
+const PROJECTION_VERSION = 2;
+
+const profileKey = (p: HeartRateProfile) =>
+  `${p.maxHr}/${p.restingHr}/${p.sex ?? ''}/v${PROJECTION_VERSION}`;
 
 /** Re-projects Apple Health running workouts into synced runs (all of them, or `ids`). */
 export function reprojectHealthRuns(profile: HeartRateProfile, ids?: string[]): number {

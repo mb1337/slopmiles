@@ -1,4 +1,9 @@
 import type { PlannedWorkout, UnitPreference } from '../../shared/types';
+import {
+  comparisonRows,
+  type ComparisonRow,
+  type WorkoutComparison,
+} from '../../shared/workoutComparison';
 import type { SessionTotals } from '../../shared/workoutSession';
 import {
   formatDistance,
@@ -40,18 +45,27 @@ function PlannedTarget({ target }: { target: string }) {
   );
 }
 
-/** The workout's targets next to what its matched run, or several runs combined, recorded. */
+/**
+ * The workout's targets next to what its matched run, or several runs combined, recorded. A
+ * structured workout compares each part instead of the overall pace, which mixes easy and hard.
+ */
 export function PlanVsActual({
   workout,
   session,
+  comparison,
   units,
 }: {
   workout: PlannedWorkout;
   session: SessionTotals;
+  /** Null when the planned parts couldn't be found in the runs. */
+  comparison?: WorkoutComparison | null;
   units: UnitPreference;
 }) {
   const heartRate = session.averageHeartrate ?? 0;
-  const rows: { label: string; planned: string | null; actual: string | null }[] = [
+  const paceCue = isMeaningfulMetricLabel(workout, workout.targetPaceDescription)
+    ? workout.targetPaceDescription.trim()
+    : null;
+  const wholeRunRows: ComparisonRow[] = [
     {
       label: 'Duration',
       planned: workout.targetDurationMinutes > 0 ? formatMinutes(workout.targetDurationMinutes) : null,
@@ -64,9 +78,7 @@ export function PlanVsActual({
     },
     {
       label: 'Pace',
-      planned: isMeaningfulMetricLabel(workout, workout.targetPaceDescription)
-        ? workout.targetPaceDescription.trim()
-        : null,
+      planned: paceCue,
       actual: session.averageSpeedMps > 0 ? formatPace(session.averageSpeedMps, units) : null,
     },
     {
@@ -74,35 +86,60 @@ export function PlanVsActual({
       planned: isMeaningfulMetricLabel(workout, workout.targetHrZone) ? workout.targetHrZone.trim() : null,
       actual: heartRate > 0 ? `${Math.round(heartRate)} bpm` : null,
     },
-  ].filter((row) => row.planned || row.actual);
+  ];
+  const rows = (
+    workout.structure
+      ? [
+          ...wholeRunRows.filter(({ label }) => label === 'Duration' || label === 'Distance'),
+          ...(comparison ? comparisonRows(comparison, units, paceCue) : []),
+        ]
+      : wholeRunRows
+  ).filter((row) => row.planned || row.actual);
 
   return (
-    <table className="w-full max-w-xl table-fixed border-y border-black/[0.07] text-left text-xs dark:border-white/[0.08] sm:text-sm">
-      <caption className="sr-only">Planned targets compared with what was recorded</caption>
-      <thead>
-        <tr className="text-[0.6875rem] uppercase tracking-wider">
-          <td className="w-24 sm:w-32" />
-          <th scope="col" className="py-2 pr-3 font-medium text-stone-500 dark:text-stone-400">
-            Planned
-          </th>
-          <th scope="col" className="w-20 py-2 font-bold text-emerald-700 dark:text-emerald-400 sm:w-40">
-            Actual
-          </th>
-        </tr>
-      </thead>
-      <tbody className="divide-y divide-black/[0.06] border-t border-black/[0.06] dark:divide-white/[0.08] dark:border-white/[0.08]">
-        {rows.map(({ label, planned, actual }) => (
-          <tr key={label} className="align-baseline">
-            <th scope="row" className="py-2 pr-3 text-xs font-medium text-stone-500 dark:text-stone-400">
-              {label}
+    <>
+      <table className="w-full max-w-xl table-fixed border-y border-black/[0.07] text-left text-xs dark:border-white/[0.08] sm:text-sm">
+        <caption className="sr-only">Planned targets compared with what was recorded</caption>
+        <thead>
+          <tr className="text-[0.6875rem] uppercase tracking-wider">
+            <td className="w-24 sm:w-32" />
+            <th scope="col" className="py-2 pr-3 font-medium text-stone-500 dark:text-stone-400">
+              Planned
             </th>
-            <td className="font-mono-num break-words py-2 pr-3 font-semibold text-stone-700 dark:text-stone-300">
-              <PlannedTarget target={planned ?? '—'} />
-            </td>
-            <td className="font-mono-num break-words py-2 font-bold text-slop-ink">{actual ?? '—'}</td>
+            <th
+              scope="col"
+              className={`${workout.structure ? 'w-28' : 'w-20'} py-2 font-bold text-emerald-700 dark:text-emerald-400 sm:w-40`}
+            >
+              Actual
+            </th>
           </tr>
-        ))}
-      </tbody>
-    </table>
+        </thead>
+        <tbody className="divide-y divide-black/[0.06] border-t border-black/[0.06] dark:divide-white/[0.08] dark:border-white/[0.08]">
+          {rows.map(({ label, planned, actual, note }, idx) => (
+            <tr key={idx} className="align-baseline">
+              <th scope="row" className="py-2 pr-3 text-xs font-medium text-stone-500 dark:text-stone-400">
+                {label}
+              </th>
+              <td className="font-mono-num break-words py-2 pr-3 font-semibold text-stone-700 dark:text-stone-300">
+                <PlannedTarget target={planned ?? '—'} />
+              </td>
+              <td className="font-mono-num break-words py-2 font-bold text-slop-ink">
+                {actual ?? '—'}
+                {note && (
+                  <span className="block font-sans text-[0.6875rem] font-medium text-stone-500 dark:text-stone-400">{note}</span>
+                )}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {workout.structure && (comparison === null || comparison?.estimated) && (
+        <p className="mt-2 text-xs text-stone-500 dark:text-stone-400">
+          {comparison === null
+            ? "The planned parts couldn't be told apart in this run, so pace isn't compared."
+            : 'Some parts were worked out from changes in your pace.'}
+        </p>
+      )}
+    </>
   );
 }

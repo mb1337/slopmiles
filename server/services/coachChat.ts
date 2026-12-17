@@ -125,6 +125,7 @@ import {
   runChatReviewAmendment,
 } from './scheduler.js';
 import { getLocalDateIso, getReviewDayName } from './weeklyCoach.js';
+import { describeStepResults } from './workoutComparison.js';
 
 function deriveSessionTitle(firstMessage: string): string {
   const cleaned = firstMessage.replace(/\s+/g, ' ').trim();
@@ -667,6 +668,9 @@ async function executeCoachChatTurn(options: CoachChatTurnOptions): Promise<Coac
       reviewDayOfWeek: schedule.dayOfWeek,
       athlete,
       activeReport,
+      stepResults:
+        activeReport &&
+        describeStepResults(activeReport.analysis.plan, activeReport.dataSource, athlete.units),
       defaultWorkoutTimes,
       allReports,
       assessments: recentAssessments,
@@ -1132,6 +1136,11 @@ function stageCoachChatProposal(
         strengthAddon: nextStrengthAddon,
         rationale: p.rationale.trim(),
       };
+      if (p.structure && isRunWorkoutType(nextType)) {
+        nextWorkout.structure = p.structure;
+      } else {
+        delete nextWorkout.structure;
+      }
       if (!isRunWorkoutType(nextType)) {
         delete nextWorkout.matchedRun;
         delete nextWorkout.matchedRuns;

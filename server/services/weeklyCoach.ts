@@ -42,6 +42,7 @@ import {
   createAssessmentWorkspace,
   createWeeklyReviewWorkspace,
   type ReviewAmendmentContext,
+  type StepResults,
 } from './coachWorkspace.js';
 import {
   buildFallbackRoadmapDraft,
@@ -359,6 +360,7 @@ export async function generateWeeklyCoachingReview(
     activeRoadmap?: MacrocycleRoadmap | null;
     roadmaps?: MacrocycleRoadmap[];
     previousPlanWorkouts?: PlannedWorkout[];
+    stepResults?: StepResults;
     hasPlannedPreviousWeek?: boolean;
     planDates?: Array<{ dayOfWeek: string; date: string }>;
     isPartialFirstWeek?: boolean;
@@ -478,6 +480,7 @@ export async function generateWeeklyCoachingReview(
     planDates,
     isPartialFirstWeek,
     previousPlanWorkouts,
+    stepResults: options?.stepResults,
     hasPlannedPreviousWeek,
     defaultWorkoutTimes: getDefaultWorkoutTimes(),
     amendment,

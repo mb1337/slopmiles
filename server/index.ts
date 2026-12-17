@@ -206,6 +206,8 @@ import {
 } from './services/scheduler.js';
 import { scoreWorkoutEffort } from './services/runDecisions.js';
 import type { WorkoutEffortResponse } from '../shared/workoutEffort.js';
+import { compareWorkout } from './services/workoutComparison.js';
+import type { WorkoutComparisonResponse } from '../shared/workoutComparison.js';
 import {
   describePushDeviceLabel,
   sendTestPushNotification,
@@ -1739,6 +1741,18 @@ app.get('/api/reports/:reportId/workouts/:workoutId/effort', async (req, res) =>
     console.warn('[decisions] Could not score workout effort:', message);
     res.status(502).json({ error: message });
   }
+});
+
+// A structured workout's planned steps next to what was run for each
+app.get('/api/reports/:reportId/workouts/:workoutId/comparison', (req, res) => {
+  const report = getWeeklyReportById(req.params.reportId);
+  const workout = report?.analysis.plan.find((w) => w.id === req.params.workoutId);
+  if (!report || !workout) {
+    res.status(404).json({ error: 'Report or workout not found' });
+    return;
+  }
+  const body: WorkoutComparisonResponse = { comparison: compareWorkout(workout, report.dataSource) };
+  res.json(body);
 });
 
 app.get('/api/reports/:id/export.ics', (req, res) => {

@@ -5,7 +5,10 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import type { PlannedWorkout, StravaRun } from '../shared/types.js';
 import type { TrainingDay } from '../shared/trainingWeeks.js';
 import { toMatchedSyncedRun } from '../shared/workoutUtils.js';
+import type { WorkoutComparison } from '../shared/workoutComparison.js';
+import { combineRuns } from '../shared/workoutSession.js';
 import { DayDetailContent } from '../src/components/DayDetailPanel.js';
+import { PlanVsActual } from '../src/components/PlanVsActual.js';
 
 const run: StravaRun = {
   id: 'run-1',
@@ -144,5 +147,49 @@ describe('planned vs actual', () => {
     assert.equal(html.match(/Moving Time/g)?.length, 2);
     // The plan's summaries stand in for runs that aren't loaded.
     assert.equal(tableRows(render(session, [run]))[1][2], '10.2 km');
+  });
+
+  it('compares each part of a structured workout instead of its overall pace', () => {
+    const structured: PlannedWorkout = {
+      ...workout,
+      workoutType: 'intervals',
+      structure: {
+        warmup: { durationSeconds: 900 },
+        blocks: [{ repeat: 4, steps: [{ purpose: 'work', distanceMeters: 800, minSpeedMps: 4, maxSpeedMps: 4.2 }] }],
+      },
+    };
+    // Until the parts are known, the overall pace would only mislead.
+    assert.deepEqual(tableRows(render(structured, [run])).map((row) => row[0]), ['Duration', 'Distance']);
+
+    const piece = { durationSeconds: 195, distanceMeters: 800, averageSpeedMps: 800 / 195 };
+    const table = (comparison: WorkoutComparison | null) =>
+      renderToStaticMarkup(
+        createElement(PlanVsActual, { workout: structured, session: combineRuns([run]), units: 'km', comparison })
+      );
+    const html = table({
+      estimated: true,
+      steps: [
+        {
+          kind: 'warmup',
+          planned: { repeat: 1, durationSeconds: 900 },
+          pieces: [{ ...piece, durationSeconds: 840 }],
+          completed: 1,
+          average: { ...piece, durationSeconds: 840 },
+        },
+        {
+          kind: 'work',
+          planned: { repeat: 4, distanceMeters: 800, minSpeedMps: 4, maxSpeedMps: 4.2 },
+          pieces: [piece, { ...piece, averageSpeedMps: 4 }, piece],
+          completed: 3,
+          average: piece,
+        },
+      ],
+    });
+    const rows = tableRows(html);
+    assert.deepEqual(rows[2], ['Warmup', '15 min', '14m']);
+    assert.equal(rows[3][0], '4 × 800 m');
+    assert.match(rows[3][2], /^4:04 \/km<span[^>]*>3 of 4 · slowest 4:10<\/span>$/);
+    assert.match(html, /changes in your pace/);
+    assert.match(table(null), /couldn&#x27;t be told apart/);
   });
 });

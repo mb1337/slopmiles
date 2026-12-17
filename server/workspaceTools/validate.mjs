@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import fs from 'node:fs';
 import path from 'node:path';
-import { TODAY_ISO, addDaysIso, config, fmtDistKm, isNum, readJson, root } from './_lib.mjs';
+import { MILE, TODAY_ISO, addDaysIso, config, fmtDistKm, isNum, readJson, root, units } from './_lib.mjs';
 
 const VALID_TYPES = new Set([
   'easy',
@@ -113,6 +113,89 @@ function validateRoadmapObj(obj, label, requirePopulated, requireFutureEndDate =
   }
 }
 
+const isRange = (v, re) => typeof v === 'string' && re.test(v.trim());
+
+/** Mirrors `parseCoachStructure` in shared/workoutStructure.ts, which drops a structure that breaks these rules. */
+function validateStructure(w, label) {
+  const s = w?.structure;
+  if (s === undefined || s === null) return;
+  const before = errors.length;
+  const fail = (where, message) => errors.push(`${label}: structure.${where} ${message}`);
+  if (['rest', 'strength', 'cross'].includes(w.workoutType)) {
+    errors.push(`${label}: only runs can have a "structure"; remove it`);
+    return;
+  }
+  if (typeof s !== 'object' || !Array.isArray(s.blocks) || s.blocks.length === 0) {
+    fail('blocks', 'must be a non-empty array of { "repeat", "steps" }');
+    return;
+  }
+  const checkStep = (step, where) => {
+    if (!step || typeof step !== 'object') return fail(where, 'must be an object');
+    if (step.seconds !== undefined && step.meters !== undefined) fail(where, 'takes "seconds" or "meters", not both');
+    if (step.seconds !== undefined && !(isNum(step.seconds) && step.seconds >= 5 && step.seconds <= 21600)) {
+      fail(where, '"seconds" must be a number from 5 to 21600');
+    }
+    if (step.meters !== undefined && !(isNum(step.meters) && step.meters >= 20 && step.meters <= 200000)) {
+      fail(where, '"meters" must be a number from 20 to 200000');
+    }
+    if (step.pace && step.hr) fail(where, 'takes "pace" or "hr", not both');
+    if (step.pace && !isRange(step.pace, new RegExp(`^\\d{1,2}:[0-5]\\d\\s*[-–]\\s*\\d{1,2}:[0-5]\\d(\\s*/\\s*${units})?$`))) {
+      fail(where, `"pace" must be a range per ${units}, e.g. "6:25-6:35"`);
+    }
+    if (step.hr && !isRange(step.hr, /^\d{2,3}\s*[-–]\s*\d{2,3}(\s*bpm)?$/)) {
+      fail(where, '"hr" must be a range in bpm, e.g. "150-160"');
+    }
+    return undefined;
+  };
+  const steps = [];
+  if (s.warmup) {
+    checkStep(s.warmup, 'warmup');
+    steps.push(s.warmup);
+  }
+  let hasWork = false;
+  s.blocks.forEach((block, b) => {
+    const repeat = block?.repeat ?? 1;
+    if (!Number.isInteger(repeat) || repeat < 1 || repeat > 120) {
+      fail(`blocks[${b}]`, '"repeat" must be a whole number from 1 to 120');
+      return;
+    }
+    if (!Array.isArray(block.steps) || block.steps.length === 0) {
+      fail(`blocks[${b}]`, 'needs a non-empty "steps" array');
+      return;
+    }
+    block.steps.forEach((step, i) => {
+      checkStep(step, `blocks[${b}].steps[${i}]`);
+      if (step?.purpose === 'work') hasWork = true;
+      else if (step?.purpose !== 'recovery') fail(`blocks[${b}].steps[${i}]`, '"purpose" must be "work" or "recovery"');
+    });
+    for (let i = 0; i < repeat; i++) steps.push(...block.steps);
+  });
+  if (s.cooldown) {
+    checkStep(s.cooldown, 'cooldown');
+    steps.push(s.cooldown);
+  }
+  if (!hasWork) fail('blocks', 'need at least one step with "purpose": "work"');
+  if (steps.length > 120) fail('blocks', 'add up to more than 120 steps');
+  if (errors.length > before || !(w.targetDurationMinutes > 0)) return;
+
+  // Steps given as a distance without a pace are timed at the session's average pace, so allow for error.
+  const secondsPerMeter = w.targetDistanceKm > 0 ? (w.targetDurationMinutes * 60) / (w.targetDistanceKm * 1000) : 0.37;
+  const clock = (text) => text.split(':').reduce((total, part) => total * 60 + Number(part), 0);
+  const minutes =
+    steps.reduce((total, step) => {
+      if (step.seconds) return total + step.seconds;
+      if (!step.meters) return total;
+      const paces = step.pace?.match(/\d{1,2}:\d{2}/g)?.map(clock);
+      const perMeter = paces ? (paces[0] + paces[1]) / 2 / (units === 'mi' ? MILE : 1000) : secondsPerMeter;
+      return total + step.meters * perMeter;
+    }, 0) / 60;
+  if (steps.every((step) => step.seconds || step.meters) && Math.abs(minutes - w.targetDurationMinutes) > Math.max(5, w.targetDurationMinutes * 0.2)) {
+    errors.push(
+      `${label}: structure adds up to about ${Math.round(minutes)} min but targetDurationMinutes is ${w.targetDurationMinutes}; make them and the workout file describe the same session`
+    );
+  }
+}
+
 function validateVdotFile() {
   const vdotPath = path.join(root, 'vdot.json');
   if (!fs.existsSync(vdotPath)) return;
@@ -206,6 +289,7 @@ function validateChatWorkspace() {
           if (typeof w?.targetDurationMinutes !== 'number' || w.targetDurationMinutes < 0) {
             errors.push(`plan/schedule.json[${i}] (${w?.date}): targetDurationMinutes must be >= 0`);
           }
+          if (!w?.readOnly) validateStructure(w, `plan/schedule.json[${i}] (${w?.date})`);
           if (!w?.readOnly && w?.workoutFile && !fs.existsSync(path.join(root, 'plan', w.workoutFile))) {
             errors.push(`plan/${w.workoutFile}: file missing`);
           }
@@ -418,6 +502,7 @@ function validateReviewWorkspace() {
         if (typeof w?.targetDistanceKm !== 'number' || w.targetDistanceKm < 0) {
           errors.push(`output/schedule.json[${i}] (${w?.date}): targetDistanceKm must be >= 0`);
         }
+        if (!w?.readOnly) validateStructure(w, `output/schedule.json[${i}] (${w?.date})`);
         const mdPath = path.join(root, 'output', w?.workoutFile || `workouts/${w?.date}.md`);
         if (!fs.existsSync(mdPath)) {
           errors.push(`Missing workout markdown: ${path.relative(root, mdPath)}`);
@@ -483,6 +568,11 @@ function printPlanTotals(rel, roadmapRel) {
     const { targetWeeklyMinutesMin: min, targetWeeklyMinutesMax: max } = phase;
     const verdict = runMinutes < min ? 'below' : runMinutes > max ? 'above' : 'within';
     console.log(`- Roadmap phase "${phase.name}": ${min}-${max} min/wk, so this plan is ${verdict} target`);
+  }
+  for (const w of hard) {
+    if (!w.structure && !w.readOnly) {
+      console.log(`- CHECK: ${w.date} "${w.title}" has no "structure", so its hard parts can't be compared with the run`);
+    }
   }
   for (const w of plan) {
     if (w.dayOfWeek && w.dayOfWeek !== dayName(w.date)) {

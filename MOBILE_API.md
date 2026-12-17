@@ -109,6 +109,7 @@ Endpoints a companion app is most likely to use:
 | Weekly plans & reviews | `GET /api/reports`, `GET /api/reports/:id` (see [Matched runs](#matched-runs)) |
 | Mark a workout done / adjust it | `PATCH /api/reports/:reportId/workouts/:workoutId` |
 | Effort against the plan | `GET /api/reports/:reportId/workouts/:workoutId/effort` → `{ effort: { score, confidence } \| null }`. `score` runs from 0 (much easier than planned) through 2 (as planned) to 4 (much harder) and can fall between levels; `confidence` is 0–1, and below 0.5 the answer is hard to tell. The workout's matched runs are judged together. `null` means scoring is off on the server or the workout has no matched run. `502` means the scoring service failed. |
+| Parts of a structured workout | `GET /api/reports/:reportId/workouts/:workoutId/comparison` → `{ comparison: { steps, estimated } \| null }` (see [Structured workouts](#structured-workouts)) |
 | Runs | `GET /api/runs`, `GET /api/runs/live` (fetches from Strava; with Apple Health, re-reads what the phone uploaded). `splits` are per kilometer; `mileSplits`, when present, are per mile; show the set in the athlete's units. On Apple Health runs, `health.laps` can hold both the watch's kilometer and mile segments, each tagged `unit` and numbered from 1; show the series in the athlete's units (or the other one if that is all there is). |
 | Apple Health | `GET /api/apple-health/status`, `POST /api/apple-health/sync`, `POST /api/apple-health/disable`, `DELETE /api/apple-health/data` (see [Apple Health](#5-apple-health)) |
 | Run notes | `GET /api/run-notes`, `POST /api/runs/:runId/notes` |
@@ -140,6 +141,18 @@ A workout is often recorded as several runs, such as a warmup, a race and a cool
 To compare a session with the workout's targets, add up distance and moving time, work out pace from those sums, and weight average heart rate by moving time over the runs that have it (`combineRuns` in [`shared/workoutSession.ts`](./shared/workoutSession.ts)). With a single run, use its own averages. If `matchedRuns` is missing (older servers), use `matchedRun` alone.
 
 The runs in `GET /api/runs` stay separate. If a plan has two run workouts on one date, each run belongs to only one of them.
+
+### Structured workouts
+
+A run with distinct parts (intervals, tempo, a race with a warmup) has a `structure` in `analysis.plan[]`: an optional `warmup`, `blocks` (each a list of `steps` done `repeat` times) and an optional `cooldown`. A step lasts `durationSeconds` or `distanceMeters`, or until the athlete ends it when it has neither. It can have a pace range (`minSpeedMps`, `maxSpeedMps`) or a heart rate range (`minHeartrate`, `maxHeartrate`). Steps in blocks have a `purpose`, `work` or `recovery`. Steady runs, and plans from older servers, have no `structure`.
+
+`GET /api/reports/:reportId/workouts/:workoutId/comparison` finds each part in the matched runs, from separate recordings, watch steps, lap button marks or changes in pace:
+
+- `steps` has one entry per planned step, in order, with repeats together: `kind` (`warmup`, `work`, `recovery`, `cooldown`), `planned` (the step plus `repeat`), `pieces` (one per repeat that was run, each with `durationSeconds`, `distanceMeters`, `averageSpeedMps` and sometimes `averageHeartrate`), `completed` (repeats that covered at least 80% of the goal) and `average` (missing when none were run).
+- `estimated` is true when some hard parts were found from pace alone.
+- `comparison` is `null` when the workout has no `structure` or no runs, or when its parts can't be told apart in them.
+
+For a workout with a `structure`, don't compare the session's overall pace or heart rate with the targets: it mixes easy and hard running. Show duration and distance, then each part (`comparisonRows` in [`shared/workoutComparison.ts`](./shared/workoutComparison.ts)).
 
 ## 5. Apple Health
 

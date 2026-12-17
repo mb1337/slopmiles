@@ -382,6 +382,36 @@ export interface MatchedSyncedRun {
   averageHeartrate?: number;
 }
 
+/**
+ * One step of a structured workout. It lasts for a time or a distance, never both; with neither,
+ * the athlete ends it. A step targets pace or heart rate, not both. This has the same shape as
+ * Apple's WorkoutKit, so a plan can become a watch workout without guessing.
+ */
+export interface WorkoutStep {
+  durationSeconds?: number;
+  distanceMeters?: number;
+  minSpeedMps?: number;
+  maxSpeedMps?: number;
+  minHeartrate?: number;
+  maxHeartrate?: number;
+}
+
+export interface WorkoutIntervalStep extends WorkoutStep {
+  purpose: 'work' | 'recovery';
+}
+
+/** Steps done in order, the whole set `repeat` times. */
+export interface WorkoutBlock {
+  repeat: number;
+  steps: WorkoutIntervalStep[];
+}
+
+export interface WorkoutStructure {
+  warmup?: WorkoutStep;
+  blocks: WorkoutBlock[];
+  cooldown?: WorkoutStep;
+}
+
 export interface PlannedWorkout {
   id: string;
   dayOfWeek: string; // Monday..Sunday
@@ -395,6 +425,8 @@ export interface PlannedWorkout {
   targetPaceDescription: string;
   targetHrZone: string;
   details: string;
+  /** The steps of a run with distinct parts. Missing for steady runs and plans saved before it existed. */
+  structure?: WorkoutStructure;
   strengthAddon?: string;
   rationale: string;
   completed?: boolean;
@@ -829,6 +861,7 @@ export interface ProposedWorkoutPatch {
   targetPaceDescription: string;
   targetHrZone: string;
   details: string;
+  structure?: WorkoutStructure;
   strengthAddon: string;
   rationale: string;
 }

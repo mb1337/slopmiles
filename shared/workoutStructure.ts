@@ -1,0 +1,184 @@
+import { formatDistanceFromMeters, formatPaceClock } from './format.js';
+import type {
+  UnitPreference,
+  WorkoutBlock,
+  WorkoutIntervalStep,
+  WorkoutStep,
+  WorkoutStructure,
+} from './types.js';
+
+const METERS_PER_MILE = 1609.344;
+const MAX_STEPS = 120;
+
+export type WorkoutStepKind = 'warmup' | 'work' | 'recovery' | 'cooldown';
+
+/** A step as the coach writes it: seconds or meters, and ranges as text in the athlete's units. */
+interface CoachStep {
+  purpose?: 'work' | 'recovery';
+  seconds?: number;
+  meters?: number;
+  /** "6:25-6:35", per mile or kilometer. */
+  pace?: string;
+  /** "150-160", in bpm. */
+  hr?: string;
+}
+
+export interface CoachStructure {
+  warmup?: CoachStep;
+  blocks: Array<{ repeat: number; steps: CoachStep[] }>;
+  cooldown?: CoachStep;
+}
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
+const inRange = (value: unknown, min: number, max: number): value is number =>
+  typeof value === 'number' && Number.isFinite(value) && value >= min && value <= max;
+
+const unitMeters = (units: UnitPreference) => (units === 'mi' ? METERS_PER_MILE : 1000);
+
+function parseRange(text: unknown, pattern: RegExp): [string, string] | null {
+  const match = typeof text === 'string' ? pattern.exec(text.trim()) : null;
+  return match && [match[1], match[2]];
+}
+
+const clockSeconds = (clock: string) => {
+  const [minutes, seconds] = clock.split(':').map(Number);
+  return minutes * 60 + seconds;
+};
+
+function parseStep(raw: unknown, units: UnitPreference): WorkoutStep | null {
+  if (!isRecord(raw)) return null;
+  const step: WorkoutStep = {};
+  if (raw.seconds !== undefined) {
+    if (raw.meters !== undefined || !inRange(raw.seconds, 5, 6 * 3600)) return null;
+    step.durationSeconds = Math.round(raw.seconds);
+  } else if (raw.meters !== undefined) {
+    if (!inRange(raw.meters, 20, 200_000)) return null;
+    step.distanceMeters = Math.round(raw.meters);
+  }
+  if (raw.pace) {
+    const range = parseRange(
+      raw.pace,
+      new RegExp(`^(\\d{1,2}:[0-5]\\d)\\s*[-–]\\s*(\\d{1,2}:[0-5]\\d)(?:\\s*/\\s*${units})?$`)
+    );
+    if (!range || raw.hr) return null;
+    const speeds = range.map((clock) => unitMeters(units) / clockSeconds(clock));
+    if (!speeds.every((speed) => inRange(speed, 0.8, 9))) return null;
+    step.minSpeedMps = Math.min(...speeds);
+    step.maxSpeedMps = Math.max(...speeds);
+  } else if (raw.hr) {
+    const range = parseRange(raw.hr, /^(\d{2,3})\s*[-–]\s*(\d{2,3})(?:\s*bpm)?$/)?.map(Number);
+    if (!range?.every((bpm) => inRange(bpm, 60, 230))) return null;
+    step.minHeartrate = Math.min(...range);
+    step.maxHeartrate = Math.max(...range);
+  }
+  return step;
+}
+
+/** Reads the coach's version. Null when there is none, or any part of it doesn't make sense. */
+export function parseCoachStructure(raw: unknown, units: UnitPreference): WorkoutStructure | null {
+  if (!isRecord(raw) || !Array.isArray(raw.blocks) || raw.blocks.length === 0) return null;
+  const blocks: WorkoutBlock[] = [];
+  for (const block of raw.blocks as unknown[]) {
+    if (!isRecord(block) || !Array.isArray(block.steps) || block.steps.length === 0) return null;
+    const repeat = block.repeat ?? 1;
+    if (!inRange(repeat, 1, MAX_STEPS) || !Number.isInteger(repeat)) return null;
+    const steps: WorkoutIntervalStep[] = [];
+    for (const rawStep of block.steps as unknown[]) {
+      const step = parseStep(rawStep, units);
+      const purpose = isRecord(rawStep) ? rawStep.purpose : undefined;
+      if (!step || (purpose !== 'work' && purpose !== 'recovery')) return null;
+      steps.push({ purpose, ...step });
+    }
+    blocks.push({ repeat, steps });
+  }
+  const warmup = raw.warmup ? parseStep(raw.warmup, units) : undefined;
+  const cooldown = raw.cooldown ? parseStep(raw.cooldown, units) : undefined;
+  if (warmup === null || cooldown === null) return null;
+  const structure = { ...(warmup && { warmup }), blocks, ...(cooldown && { cooldown }) };
+  const steps = flattenStructure(structure);
+  return steps.length <= MAX_STEPS && steps.some((step) => step.kind === 'work') ? structure : null;
+}
+
+function toCoachStep(step: WorkoutStep & { purpose?: 'work' | 'recovery' }, units: UnitPreference): CoachStep {
+  return {
+    ...(step.purpose && { purpose: step.purpose }),
+    ...(step.durationSeconds && { seconds: step.durationSeconds }),
+    ...(step.distanceMeters && { meters: step.distanceMeters }),
+    ...(step.minSpeedMps && step.maxSpeedMps
+      ? { pace: `${formatPaceClock(step.maxSpeedMps, units)}-${formatPaceClock(step.minSpeedMps, units)}` }
+      : {}),
+    ...(step.minHeartrate && step.maxHeartrate ? { hr: `${step.minHeartrate}-${step.maxHeartrate}` } : {}),
+  };
+}
+
+export function toCoachStructure(structure: WorkoutStructure, units: UnitPreference): CoachStructure {
+  return {
+    ...(structure.warmup && { warmup: toCoachStep(structure.warmup, units) }),
+    blocks: structure.blocks.map(({ repeat, steps }) => ({
+      repeat,
+      steps: steps.map((step) => toCoachStep(step, units)),
+    })),
+    ...(structure.cooldown && { cooldown: toCoachStep(structure.cooldown, units) }),
+  };
+}
+
+export const structuresEqual = (a?: WorkoutStructure, b?: WorkoutStructure) =>
+  JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+
+export interface PlannedStep extends WorkoutStep {
+  kind: WorkoutStepKind;
+  /** Steps that share a row are repeats of one step: `warmup`, `0.1` (block 0, step 1), `cooldown`. */
+  row: string;
+  /** Which time through which block this is: `0.2` is the third time through block 0. */
+  repeat?: string;
+}
+
+/** Every step in the order it is run, with repeats written out. */
+export function flattenStructure(structure: WorkoutStructure): PlannedStep[] {
+  return [
+    ...(structure.warmup ? [{ ...structure.warmup, kind: 'warmup' as const, row: 'warmup' }] : []),
+    ...structure.blocks.flatMap((block, blockIdx) =>
+      Array.from({ length: block.repeat }, (_, repeatIdx) =>
+        block.steps.map(({ purpose, ...step }, stepIdx) => ({
+          ...step,
+          kind: purpose,
+          row: `${blockIdx}.${stepIdx}`,
+          repeat: `${blockIdx}.${repeatIdx}`,
+        }))
+      ).flat()
+    ),
+    ...(structure.cooldown ? [{ ...structure.cooldown, kind: 'cooldown' as const, row: 'cooldown' }] : []),
+  ];
+}
+
+/** What a step asks for: "800 m", "1 mi", "90 sec", "15 min", "1:30 min". Empty when open-ended. */
+export function formatStepGoal(step: WorkoutStep, units: UnitPreference): string {
+  const { durationSeconds, distanceMeters } = step;
+  if (durationSeconds) {
+    if (durationSeconds < 60 || (durationSeconds < 120 && durationSeconds % 60 !== 0)) {
+      return `${durationSeconds} sec`;
+    }
+    const seconds = durationSeconds % 60;
+    const minutes = Math.floor(durationSeconds / 60);
+    return seconds ? `${minutes}:${String(seconds).padStart(2, '0')} min` : `${minutes} min`;
+  }
+  if (!distanceMeters) return '';
+  // Track distances and round miles or kilometers read as written, whatever the athlete's units.
+  const miles = distanceMeters / METERS_PER_MILE;
+  if (miles > 0.95 && Math.abs(miles - Math.round(miles)) * METERS_PER_MILE < 10) return `${Math.round(miles)} mi`;
+  if (distanceMeters % 1000 === 0) return `${distanceMeters / 1000} km`;
+  if (distanceMeters < 2000) return `${distanceMeters} m`;
+  return formatDistanceFromMeters(distanceMeters, units);
+}
+
+/** A step's pace or heart rate range: "6:25–6:35 /mi" or "150–160 bpm". Empty when it has none. */
+export function formatStepTarget(step: WorkoutStep, units: UnitPreference): string {
+  if (step.minSpeedMps && step.maxSpeedMps) {
+    const fast = formatPaceClock(step.maxSpeedMps, units);
+    const slow = formatPaceClock(step.minSpeedMps, units);
+    return `${fast === slow ? fast : `${fast}–${slow}`} /${units}`;
+  }
+  return step.minHeartrate && step.maxHeartrate ? `${step.minHeartrate}–${step.maxHeartrate} bpm` : '';
+}

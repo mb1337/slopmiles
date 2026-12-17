@@ -221,6 +221,28 @@ struct TrainingLogicTests {
         #expect(day.workoutRuns.map(\.id) == ["race"])
     }
 
+    /// Same rows as "reads a warmup, race and cooldown" and "describes the result" in tests/workoutComparison.test.ts.
+    @Test func comparesEachPartOfAStructuredWorkout() throws {
+        let response = try JSONDecoder().decode(WorkoutComparisonResponse.self, from: Data("""
+        {"comparison":{"estimated":false,"steps":[
+          {"kind":"warmup","planned":{"repeat":1,"durationSeconds":900},"completed":1,
+           "pieces":[{"durationSeconds":840,"distanceMeters":2400,"averageSpeedMps":2.86}],
+           "average":{"durationSeconds":840,"distanceMeters":2400,"averageSpeedMps":2.86}},
+          {"kind":"work","planned":{"repeat":4,"distanceMeters":800,"minSpeedMps":4,"maxSpeedMps":4.3},"completed":2,
+           "pieces":[{"durationSeconds":190,"distanceMeters":800,"averageSpeedMps":4.2},
+                     {"durationSeconds":200,"distanceMeters":800,"averageSpeedMps":4}],
+           "average":{"durationSeconds":195,"distanceMeters":800,"averageSpeedMps":4.1}},
+          {"kind":"recovery","planned":{"repeat":4,"durationSeconds":120},"completed":0,"pieces":[]},
+          {"kind":"cooldown","planned":{"repeat":1,"distanceMeters":1609},"completed":0,"pieces":[]}]}}
+        """.utf8))
+        let rows = try #require(response.comparison).rows(units: UnitFormatter(units: .km), paceCue: "5K effort")
+        #expect(rows == [
+            PlanVsActualRow(label: "Warmup", planned: "15 min", actual: "14m"),
+            PlanVsActualRow(label: "4 × 800 m", planned: "3:53–4:10 /km", actual: "4:04 /km", note: "2 of 4 · slowest 4:10"),
+            PlanVsActualRow(label: "Cooldown", planned: "1.6 km", actual: nil),
+        ])
+    }
+
     /// Same rounding and cutoff as `workoutEffortLabel` in shared/workoutEffort.ts.
     @Test(arguments: [
         (0.0, 0.9, WorkoutEffort.Verdict.muchEasier),

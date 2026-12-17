@@ -57,6 +57,64 @@ nonisolated struct SessionTotals: Sendable, Hashable {
     }
 }
 
+/// One step of a structured workout: a time or a distance, or neither when the athlete ends it.
+/// Mirrors `WorkoutStep` in shared/types.ts.
+nonisolated struct WorkoutStep: Codable, Sendable, Hashable {
+    var durationSeconds: Double?
+    var distanceMeters: Double?
+    var minSpeedMps: Double?
+    var maxSpeedMps: Double?
+    var minHeartrate: Double?
+    var maxHeartrate: Double?
+    /// `work` or `recovery` on the steps of a block.
+    var purpose: String?
+    /// How many times the step is done. Only in comparisons.
+    var `repeat`: Int?
+}
+
+nonisolated struct WorkoutStructure: Codable, Sendable, Hashable {
+    struct Block: Codable, Sendable, Hashable {
+        var `repeat`: Int
+        var steps: [WorkoutStep]
+    }
+
+    var warmup: WorkoutStep?
+    var blocks: [Block]
+    var cooldown: WorkoutStep?
+}
+
+/// A structured workout's steps next to what was run for each. Mirrors shared/workoutComparison.ts.
+nonisolated struct WorkoutComparison: Codable, Sendable, Hashable {
+    struct Piece: Codable, Sendable, Hashable {
+        var durationSeconds: Double
+        var distanceMeters: Double
+        var averageSpeedMps: Double
+        var averageHeartrate: Double?
+    }
+
+    enum Kind: String, LenientStringEnum {
+        case warmup, work, recovery, cooldown, other
+        static let unknownCase = Kind.other
+    }
+
+    struct Step: Codable, Sendable, Hashable {
+        var kind: Kind
+        var planned: WorkoutStep
+        var pieces: [Piece]
+        var completed: Int
+        var average: Piece?
+    }
+
+    var steps: [Step]
+    /// Some hard parts were found from changes in pace.
+    var estimated: Bool
+}
+
+nonisolated struct WorkoutComparisonResponse: Codable, Sendable {
+    /// Nil when the steps can't be told apart in the workout's runs.
+    var comparison: WorkoutComparison?
+}
+
 nonisolated struct PlannedWorkout: Codable, Sendable, Hashable, Identifiable {
     var id: String
     var dayOfWeek: String
@@ -72,6 +130,8 @@ nonisolated struct PlannedWorkout: Codable, Sendable, Hashable, Identifiable {
     var targetPaceDescription: String?
     var targetHrZone: String?
     var details: String?
+    /// Nil for steady runs and from older servers.
+    var structure: WorkoutStructure?
     var strengthAddon: String?
     var rationale: String?
     var completed: Bool?

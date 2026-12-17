@@ -302,8 +302,11 @@ struct DayDetailContent: View {
                     workout: workout,
                     pace: workout.targetPaceDescription.flatMap(meaningful),
                     heartRate: workout.targetHrZone.flatMap(meaningful),
-                    session: comparedSession
+                    totals: comparedSession,
+                    reportID: day.workoutReportID,
+                    runs: day.workoutRuns
                 )
+                .id(workout.id)
                 if let reportID = day.workoutReportID {
                     WorkoutEffortLine(
                         reportID: reportID,
@@ -550,35 +553,62 @@ private struct PlanVsActualTable: View {
     let workout: PlannedWorkout
     let pace: String?
     let heartRate: String?
-    let session: SessionTotals
+    let totals: SessionTotals
+    let reportID: String?
+    /// The workout's runs that are loaded.
+    let runs: [StravaRun]
 
+    @Environment(AppSession.self) private var session
     @Environment(\.units) private var units
+    /// Nil until the server answers, or when it can't be reached or is too old to compare parts.
+    @State private var parts: WorkoutComparisonResponse?
     /// Fits the longest recorded value ("10:09 /mi"), which leaves the rest of the row to the targets.
     @ScaledMetric(relativeTo: .caption) private var actualWidth: CGFloat = 76
 
-    private struct Row: Identifiable {
-        let label: String
-        let planned: String?
-        let actual: String?
-        var id: String { label }
+    /// Asks again when the workout or its runs change.
+    private struct Request: Equatable {
+        let reportID: String?
+        let workout: PlannedWorkout
+        let runs: [StravaRun]
     }
 
-    private var rows: [Row] {
-        let averageHeartrate = session.averageHeartrate ?? 0
-        return [
-            Row(label: String(localized: "Duration"),
+    private var rows: [PlanVsActualRow] {
+        let averageHeartrate = totals.averageHeartrate ?? 0
+        let length = [
+            PlanVsActualRow(label: String(localized: "Duration"),
                 planned: workout.targetDurationMinutes > 0 ? UnitFormatter.minutes(workout.targetDurationMinutes) : nil,
-                actual: session.movingTimeSeconds > 0 ? UnitFormatter.compactDuration(seconds: session.movingTimeSeconds) : nil),
-            Row(label: String(localized: "Distance"),
+                actual: totals.movingTimeSeconds > 0 ? UnitFormatter.compactDuration(seconds: totals.movingTimeSeconds) : nil),
+            PlanVsActualRow(label: String(localized: "Distance"),
                 planned: workout.targetDistanceKm > 0 ? "~\(units.distance(km: workout.targetDistanceKm))" : nil,
-                actual: session.distanceMeters > 0 ? units.distance(meters: session.distanceMeters) : nil),
-            Row(label: String(localized: "Pace"),
+                actual: totals.distanceMeters > 0 ? units.distance(meters: totals.distanceMeters) : nil),
+        ]
+        // A structured workout compares each part: its overall pace mixes easy and hard running.
+        let rest = workout.structure != nil ? parts?.comparison?.rows(units: units, paceCue: pace) ?? [] : [
+            PlanVsActualRow(label: String(localized: "Pace"),
                 planned: pace,
-                actual: session.averageSpeedMps > 0 ? units.pace(speedMps: session.averageSpeedMps) : nil),
-            Row(label: String(localized: "Heart rate"),
+                actual: totals.averageSpeedMps > 0 ? units.pace(speedMps: totals.averageSpeedMps) : nil),
+            PlanVsActualRow(label: String(localized: "Heart rate"),
                 planned: heartRate,
                 actual: averageHeartrate > 0 ? "\(Int(averageHeartrate.rounded())) bpm" : nil),
-        ].filter { $0.planned != nil || $0.actual != nil }
+        ]
+        return (length + rest).filter { $0.planned != nil || $0.actual != nil }
+    }
+
+    private var partsNote: String? {
+        guard workout.structure != nil, let parts else { return nil }
+        guard let comparison = parts.comparison else {
+            return String(localized: "The planned parts couldn't be told apart in this run, so pace isn't compared.")
+        }
+        return comparison.estimated ? String(localized: "Some parts were worked out from changes in your pace.") : nil
+    }
+
+    private func loadParts() async {
+        guard workout.structure != nil, let reportID else { return }
+        let latest = try? await session.call {
+            try await $0.workoutComparison(reportID: reportID, workoutID: workout.id)
+        }
+        guard !Task.isCancelled else { return }
+        parts = latest
     }
 
     var body: some View {
@@ -593,7 +623,7 @@ private struct PlanVsActualTable: View {
             }
             .accessibilityHidden(true)
 
-            ForEach(rows) { row in
+            ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
                 Hairline()
                 columns {
                     Text(row.label)
@@ -604,16 +634,31 @@ private struct PlanVsActualTable: View {
                         .monoFont(13, weight: .semibold)
                         .foregroundStyle(SlopTheme.body)
                 } actual: {
-                    Text(row.actual ?? "—")
-                        .monoFont(13)
-                        .foregroundStyle(SlopTheme.ink)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(row.actual ?? "—")
+                            .monoFont(13)
+                            .foregroundStyle(SlopTheme.ink)
+                        if let note = row.note {
+                            Text(note)
+                                .bodyFont(11, weight: .medium)
+                                .foregroundStyle(SlopTheme.muted)
+                        }
+                    }
                 }
                 .accessibilityElement()
                 .accessibilityLabel(row.label)
-                .accessibilityValue("Planned \(row.planned ?? String(localized: "none")), actual \(row.actual ?? String(localized: "none"))")
+                .accessibilityValue("Planned \(row.planned ?? String(localized: "none")), actual \([row.actual ?? String(localized: "none"), row.note].compactMap(\.self).joined(separator: ", "))")
             }
             Hairline()
+            if let partsNote {
+                Text(partsNote)
+                    .bodyFont(12)
+                    .foregroundStyle(SlopTheme.muted)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.top, 8)
+            }
         }
+        .task(id: Request(reportID: reportID, workout: workout, runs: runs)) { await loadParts() }
     }
 
     private func columns(
@@ -624,7 +669,7 @@ private struct PlanVsActualTable: View {
         HStack(alignment: .firstTextBaseline, spacing: 12) {
             label().frame(width: 76, alignment: .leading)
             planned().frame(maxWidth: .infinity, alignment: .leading)
-            actual().frame(width: min(actualWidth, 120), alignment: .leading)
+            actual().frame(width: min(workout.structure == nil ? actualWidth : actualWidth * 1.45, 130), alignment: .leading)
         }
         .padding(.vertical, 8)
     }

@@ -203,6 +203,18 @@ describe('scoring effort against the plan', () => {
     );
     assert.match(questions.answer.instructions, /several runs/);
 
+    mockAnswer({ type: 'score', score: 2, confidence: 0.8 });
+    await scoreWorkoutEffort(REPORT, {
+      ...session,
+      structure: {
+        warmup: { durationSeconds: 720 },
+        blocks: [{ repeat: 1, steps: [{ purpose: 'work', distanceMeters: 5000 }] }],
+      },
+    });
+    const structured = requests[requests.length - 1].body;
+    assert.match(structured.input, /EACH PLANNED PART.*Warmup, 12 min: 12m at .*Hard part, 5 km: 20m at 4:00 \/km, 180 bpm/s);
+    assert.match(structured.questions.answer.instructions, /mainly by the hard parts/);
+
     const missing = { ...session, matchedRuns: [...session.matchedRuns, { ...WORKOUT.matchedRun!, runId: 'gone' }] };
     assert.equal(await scoreWorkoutEffort(REPORT, missing), null);
   });

@@ -182,7 +182,7 @@ function heartRateZone(bpm: number, profile: HeartRateProfile): number {
 /** Longest gap (seconds) one sample is assumed to cover. */
 const MAX_SAMPLE_SPAN_SECONDS = 30;
 
-function sortedSeries(series: HealthSeries | undefined): HealthSeries {
+export function sortedSeries(series: HealthSeries | undefined): HealthSeries {
   if (!Array.isArray(series)) return [];
   return series
     .filter((p) => Array.isArray(p) && isNum(p[0]) && isNum(p[1]))
@@ -190,7 +190,7 @@ function sortedSeries(series: HealthSeries | undefined): HealthSeries {
 }
 
 /** Linear interpolation of a time series at time `t` (clamped to its ends). */
-function interpolateAt(series: HealthSeries, t: number): number | undefined {
+export function interpolateAt(series: HealthSeries, t: number): number | undefined {
   if (series.length === 0) return undefined;
   if (t <= series[0][0]) return series[0][1];
   const last = series[series.length - 1];
@@ -208,7 +208,7 @@ function interpolateAt(series: HealthSeries, t: number): number | undefined {
 }
 
 /** Time-weighted mean of a series over [from, to]. */
-function meanOver(series: HealthSeries, from: number, to: number): number | undefined {
+export function meanOver(series: HealthSeries, from: number, to: number): number | undefined {
   if (series.length === 0 || to <= from) return undefined;
   let weighted = 0;
   let total = 0;
@@ -239,7 +239,7 @@ function maxOver(series: HealthSeries, from: number, to: number): number | undef
 }
 
 /** Cumulative distance series; derived from speed when no distance samples were sent. */
-function distanceSeries(w: HealthWorkoutUpload): HealthSeries {
+export function distanceSeries(w: HealthWorkoutUpload): HealthSeries {
   const distance = sortedSeries(w.series?.distance);
   if (distance.length >= 2) return distance;
   const speed = sortedSeries(w.series?.speed);
@@ -271,7 +271,7 @@ function timeAtValue(series: HealthSeries, value: number): number | undefined {
 }
 
 /** Paused intervals in seconds since workout start (pause→resume and auto-pause). */
-function pausedIntervals(w: HealthWorkoutUpload): Array<[number, number]> {
+export function pausedIntervals(w: HealthWorkoutUpload): Array<[number, number]> {
   const startMs = Date.parse(w.startDate);
   const endSec = (Date.parse(w.endDate) - startMs) / 1000;
   if (!Number.isFinite(startMs) || !Array.isArray(w.events)) return [];
@@ -298,7 +298,7 @@ function pausedIntervals(w: HealthWorkoutUpload): Array<[number, number]> {
   return intervals;
 }
 
-function pausedSecondsBetween(intervals: Array<[number, number]>, from: number, to: number): number {
+export function pausedSecondsBetween(intervals: Array<[number, number]>, from: number, to: number): number {
   let total = 0;
   for (const [a, b] of intervals) {
     const start = Math.max(a, from);
@@ -561,6 +561,61 @@ function splitSegmentSeries(ranged: TimeWindow[]): Array<TimeWindow & { unit?: H
   return [...km.map((r) => ({ ...r, unit: 'km' as const })), ...mi.map((r) => ({ ...r, unit: 'mi' as const }))];
 }
 
+type LapWindow = TimeWindow & { kind: HealthLap['kind']; unit?: HealthLap['unit'] };
+
+/**
+ * Where the watch divided a workout, in seconds since it started: the steps of a custom workout,
+ * else the athlete's button marks, else segments or laps.
+ */
+export function lapWindows(w: HealthWorkoutUpload, elapsedSeconds: number): LapWindow[] {
+  const startMs = Date.parse(w.startDate);
+  const toSec = (iso: string | undefined) =>
+    iso && Number.isFinite(Date.parse(iso)) ? (Date.parse(iso) - startMs) / 1000 : undefined;
+  const betweenInstants = (instants: number[], kind: HealthLap['kind']): LapWindow[] => {
+    const bounds = [0, ...instants, elapsedSeconds];
+    return bounds
+      .slice(1)
+      .map((to, i) => ({ kind, from: bounds[i], to }))
+      .filter((window) => window.to - window.from >= 5);
+  };
+
+  const steps = (Array.isArray(w.activities) ? w.activities : [])
+    .flatMap((a): LapWindow[] => {
+      const from = toSec(a.start);
+      const to = toSec(a.end) ?? (from !== undefined && isNum(a.durationSeconds) ? from + a.durationSeconds : undefined);
+      return from !== undefined && to !== undefined && to > from ? [{ kind: 'activity', from, to }] : [];
+    })
+    .toSorted((a, b) => a.from - b.from)
+    // The watch sometimes ends a step when the whole workout ends. The next step's start is right.
+    .map((step, i, all) => ({ ...step, to: Math.min(step.to, all[i + 1]?.from ?? Infinity) }))
+    .filter((step) => step.to > step.from);
+  if (steps.length > 1) return steps;
+
+  const events = Array.isArray(w.events) ? w.events : [];
+  const instantsOf = (kind: string) =>
+    events
+      .filter((e) => e?.type === kind && !e.end)
+      .map((e) => toSec(e.start))
+      .filter((t): t is number => t !== undefined && t > 0 && t < elapsedSeconds)
+      .toSorted((a, b) => a - b);
+
+  const marks = instantsOf('marker');
+  if (marks.length > 0) return betweenInstants(marks, 'lap');
+
+  for (const kind of ['segment', 'lap'] as const) {
+    const ranged = events
+      .filter((e) => e?.type === kind)
+      .map((e) => ({ from: toSec(e.start), to: toSec(e.end) }))
+      .filter((r): r is TimeWindow => r.from !== undefined && r.to !== undefined && r.to > r.from)
+      .toSorted((a, b) => a.from - b.from);
+    if (ranged.length > 1) return splitSegmentSeries(ranged).map((window) => ({ kind, ...window }));
+    // Laps recorded as instants: each lap runs from the previous marker to this one.
+    const instants = instantsOf(kind);
+    if (instants.length >= 1) return betweenInstants(instants, kind);
+  }
+  return [];
+}
+
 function buildLaps(
   w: HealthWorkoutUpload,
   ctx: {
@@ -573,47 +628,7 @@ function buildLaps(
     elapsedSeconds: number;
   }
 ): HealthLap[] {
-  const startMs = Date.parse(w.startDate);
-  const toSec = (iso: string | undefined) =>
-    iso && Number.isFinite(Date.parse(iso)) ? (Date.parse(iso) - startMs) / 1000 : undefined;
-
-  type Window = { kind: HealthLap['kind']; from: number; to: number; unit?: HealthLap['unit'] };
-  const windows: Window[] = [];
-  const activities = Array.isArray(w.activities) ? w.activities : [];
-  if (activities.length > 1) {
-    for (const a of activities) {
-      const from = toSec(a.start);
-      const to = toSec(a.end) ?? (from !== undefined && isNum(a.durationSeconds) ? from + a.durationSeconds : undefined);
-      if (from !== undefined && to !== undefined && to > from) windows.push({ kind: 'activity', from, to });
-    }
-  }
-  if (windows.length === 0 && Array.isArray(w.events)) {
-    for (const kind of ['segment', 'lap'] as const) {
-      const ranged = w.events
-        .filter((e) => e?.type === kind)
-        .map((e) => ({ from: toSec(e.start), to: toSec(e.end) }))
-        .filter((r): r is { from: number; to: number } => r.from !== undefined && r.to !== undefined && r.to > r.from)
-        .toSorted((a, b) => a.from - b.from);
-      if (ranged.length > 1) {
-        windows.push(...splitSegmentSeries(ranged).map((w) => ({ kind, ...w })));
-        break;
-      }
-      // Laps recorded as instants: each lap runs from the previous marker to this one.
-      const instants = w.events
-        .filter((e) => e?.type === kind && !e.end)
-        .map((e) => toSec(e.start))
-        .filter((t): t is number => t !== undefined && t > 0 && t < ctx.elapsedSeconds)
-        .toSorted((a, b) => a - b);
-      if (instants.length >= 1) {
-        const bounds = [0, ...instants, ctx.elapsedSeconds];
-        for (let i = 1; i < bounds.length; i++) {
-          if (bounds[i] - bounds[i - 1] >= 5) windows.push({ kind, from: bounds[i - 1], to: bounds[i] });
-        }
-        break;
-      }
-    }
-  }
-
+  const windows = lapWindows(w, ctx.elapsedSeconds);
   const nextIndex = new Map<HealthLap['unit'], number>();
   return windows.slice(0, 200).map((win) => {
     // Each unit series counts from 1 on its own.
