@@ -26,10 +26,39 @@ nonisolated struct RunNote: Codable, Sendable, Hashable, Identifiable {
     var isFromCoach: Bool { source == "coach_chat" }
 }
 
+nonisolated struct RunCorrectionOverrides: Codable, Sendable, Hashable {
+    var name: String?
+    var sportType: String?
+    var distanceMeters: Double?
+    var movingTimeSeconds: Double?
+    var elapsedTimeSeconds: Double?
+    var totalElevationGainMeters: Double?
+    var averageHeartrate: Double?
+    var maxHeartrate: Double?
+    var perceivedExertion: Double?
+    var description: String?
+}
+
+nonisolated struct RunCorrectionOriginal: Codable, Sendable, Hashable {
+    var name: String?
+    var sportType: String?
+    var distanceMeters: Double
+    var movingTimeSeconds: Double
+    var elapsedTimeSeconds: Double?
+    var totalElevationGainMeters: Double?
+    var averageSpeedMps: Double
+    var averageHeartrate: Double?
+    var maxHeartrate: Double?
+    var perceivedExertion: Double?
+    var description: String?
+}
+
 nonisolated struct RunCorrectionInfo: Codable, Sendable, Hashable {
     var reason: String
     var correctedAt: String
     var source: String
+    var overrides: RunCorrectionOverrides?
+    var original: RunCorrectionOriginal?
 }
 
 nonisolated struct StravaRun: Codable, Sendable, Hashable, Identifiable {
@@ -59,10 +88,28 @@ nonisolated struct StravaRun: Codable, Sendable, Hashable, Identifiable {
     var source: String
     var correction: RunCorrectionInfo?
     var notes: [RunNote]?
+    /// True for indoor/treadmill runs (Strava `trainer`/`VirtualRun` or Apple Health `isIndoor`).
+    var isIndoor: Bool?
     /// Assigned running shoe ID, when tagged.
     var shoeId: String?
     /// Extra metrics on Apple Health runs.
     var health: HealthRunSummary?
+
+    var hasCorrectedDistance: Bool {
+        correction?.overrides?.distanceMeters != nil
+    }
+
+    var hasCorrectedDistanceOrTime: Bool {
+        correction?.overrides?.distanceMeters != nil || correction?.overrides?.movingTimeSeconds != nil
+    }
+
+    /// Mirrors `isTreadmillRun` in `shared/runCorrections.ts`.
+    func isTreadmillRun(workout: PlannedWorkout? = nil) -> Bool {
+        if workout?.isTreadmill == true { return true }
+        if isIndoor == true || health?.isIndoor == true { return true }
+        if sportType == "VirtualRun" { return true }
+        return name.range(of: #"\b(treadmill|indoor)\b"#, options: [.regularExpression, .caseInsensitive]) != nil
+    }
 
     /// `YYYY-MM-DD` the run happened on: its own wall clock when known, else `timeZone` (the server's).
     func localDay(in timeZone: TimeZone) -> String {

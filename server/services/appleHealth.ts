@@ -16,6 +16,7 @@ import type {
   HealthSeries,
   HealthSleepSummary,
   HealthWorkoutUpload,
+  RunCorrection,
   RunSplit,
   WeeklyReportRecord,
 } from '../../shared/types.js';
@@ -28,6 +29,7 @@ import {
   getScheduleConfig,
   listHealthDailyMetrics,
   listHealthWorkouts,
+  listRunCorrections,
   removeHealthRunReferences,
   saveAppleHealthMeta,
   upsertHealthDailyMetrics,
@@ -497,6 +499,7 @@ export function buildHealthCoachContextFromData(options: {
   timezone?: string;
   workouts: HealthWorkoutUpload[];
   daily: HealthDailyMetrics[];
+  runCorrections?: RunCorrection[];
   characteristics?: HealthCharacteristics;
   lastSyncAt?: string;
   device?: string;
@@ -514,6 +517,7 @@ export function buildHealthCoachContextFromData(options: {
     todayIso,
   });
 
+  const correctionsById = new Map((options.runCorrections ?? []).map((c) => [c.runId, c]));
   const trimpByDate = new Map<string, number>();
   const series: HealthCoachContext['series'] = {};
   const workouts: HealthWorkoutDigest[] = [];
@@ -522,6 +526,39 @@ export function buildHealthCoachContextFromData(options: {
     if (!local.date || local.date < startDate || local.date > todayIso) continue;
     const a = analyzeHealthWorkout(w, profile);
     if (a.trimp) trimpByDate.set(local.date, (trimpByDate.get(local.date) ?? 0) + a.trimp);
+    const corr = correctionsById.get(w.id)?.overrides;
+    const movingSeconds = corr?.movingTimeSeconds ?? a.movingSeconds;
+    const elapsedSeconds = corr?.elapsedTimeSeconds ?? a.elapsedSeconds;
+    const distanceMeters = corr?.distanceMeters ?? a.distanceMeters;
+    const averageHeartrate =
+      corr?.averageHeartrate === null
+        ? undefined
+        : corr?.averageHeartrate !== undefined
+          ? corr.averageHeartrate
+          : a.averageHeartrate;
+    const maxHeartrate =
+      corr?.maxHeartrate === null
+        ? undefined
+        : corr?.maxHeartrate !== undefined
+          ? corr.maxHeartrate
+          : a.maxHeartrate;
+    const distanceOrTimeChanged =
+      corr?.distanceMeters !== undefined || corr?.movingTimeSeconds !== undefined;
+    const averageSpeedMps = distanceOrTimeChanged
+      ? distanceMeters !== undefined && movingSeconds > 0
+        ? Math.round((distanceMeters / movingSeconds) * 1000) / 1000
+        : undefined
+      : a.averageSpeedMps;
+    const efficiencyFactor =
+      distanceOrTimeChanged || corr?.averageHeartrate !== undefined
+        ? distanceMeters !== undefined &&
+          distanceMeters > 0 &&
+          movingSeconds > 0 &&
+          averageHeartrate !== undefined &&
+          averageHeartrate > 0
+          ? Math.round((distanceMeters / (movingSeconds / 60) / averageHeartrate) * 1000) / 1000
+          : undefined
+        : a.efficiencyFactor;
     const hasSeries = Boolean(w.series && Object.values(w.series).some((s) => s?.length));
     workouts.push(
       compact({
@@ -532,13 +569,13 @@ export function buildHealthCoachContextFromData(options: {
         activityType: w.activityType,
         isRun: isHealthRunActivity(w.activityType),
         isIndoor: w.isIndoor,
-        movingSeconds: a.movingSeconds,
-        elapsedSeconds: a.elapsedSeconds,
-        distanceMeters: a.distanceMeters,
-        averageSpeedMps: a.averageSpeedMps,
+        movingSeconds,
+        elapsedSeconds,
+        distanceMeters,
+        averageSpeedMps,
         maxSpeedMps: a.maxSpeedMps,
-        averageHeartrate: a.averageHeartrate,
-        maxHeartrate: a.maxHeartrate,
+        averageHeartrate,
+        maxHeartrate,
         minHeartrate: a.minHeartrate,
         cadenceSpm: a.averageCadenceSpm,
         averagePowerWatts: a.averagePowerWatts,
@@ -546,17 +583,22 @@ export function buildHealthCoachContextFromData(options: {
         strideLengthMeters: w.stats?.strideLength?.avg,
         verticalOscillationCm: w.stats?.verticalOscillation?.avg,
         groundContactTimeMs: w.stats?.groundContactTime?.avg,
-        elevationGainMeters: a.elevationGainMeters,
+        elevationGainMeters: corr?.totalElevationGainMeters ?? a.elevationGainMeters,
         temperatureC: w.temperatureC,
         humidityPercent: w.humidityPercent,
         activeEnergyKcal: w.activeEnergyKcal,
-        effortScore: w.effortScore,
+        effortScore:
+          corr?.perceivedExertion === null
+            ? undefined
+            : corr?.perceivedExertion !== undefined
+              ? corr.perceivedExertion
+              : w.effortScore,
         estimatedEffortScore: w.estimatedEffortScore,
         heartRateRecoveryBpm: w.heartRateRecoveryBpm,
         hrZoneSeconds: a.hrZoneSeconds,
         trimp: a.trimp,
         aerobicDecouplingPct: a.aerobicDecouplingPct,
-        efficiencyFactor: a.efficiencyFactor,
+        efficiencyFactor,
         splits: a.splits,
         laps: a.laps,
         source: [w.sourceName, w.deviceName].filter(Boolean).join(' · ') || undefined,
@@ -688,6 +730,7 @@ export function buildHealthCoachContext(options: {
     timezone: options.timezone,
     workouts,
     daily,
+    runCorrections: listRunCorrections(),
     characteristics: meta.characteristics,
     lastSyncAt: meta.lastSyncAt,
     ...(device ? { device } : {}),

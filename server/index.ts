@@ -51,14 +51,17 @@ import {
   getCodexCliPath,
   getDataSource,
   getDefaultWorkoutTimes,
+  getLiveRunsCache,
   getPiCliPath,
   getPushNotificationConfig,
   getRaceById,
   getRoadmapById,
+  getRunCorrectionByRunId,
   getRunNoteById,
   getScheduleConfig,
   getShoeById,
   getShoeImageMeta,
+  getSyncedRunById,
   getThemeColor,
   getThemeMode,
   getWeeklyReportById,
@@ -106,6 +109,7 @@ import {
   savePiThinkingLevel,
   savePushNotificationConfig,
   saveRace,
+  saveRunCorrection,
   saveRunNote,
   saveScheduleConfig,
   saveSecrets,
@@ -124,6 +128,11 @@ import {
 import { resolveDefaultChatSession } from '../shared/chatSessions.js';
 import { API_VERSION, MIN_SUPPORTED_API_VERSION } from '../shared/apiVersion.js';
 import { isDataSourceMode } from '../shared/dataSources.js';
+import {
+  buildManualRunCorrection,
+  getBaseRunValues,
+  stripRunCorrection,
+} from '../shared/runCorrections.js';
 import {
   buildMobilePairingUri,
   isLoopbackServerUrl,
@@ -1106,9 +1115,78 @@ app.delete('/api/apple-health/data', (_req, res) => {
   res.json({ ok: true, deleted, status: getAppleHealthStatus(), settings: getAppSettings() });
 });
 
-// Synced Run Corrections (non-destructive overlays keeping original Strava data)
+// Synced Run Corrections (non-destructive overlays keeping original Strava/Health data)
 app.get('/api/run-corrections', (_req, res) => {
   res.json({ corrections: listRunCorrections() });
+});
+
+function findRawRunForCorrection(runId: string) {
+  const currentSource = getDataSource();
+  const sources: DataSourceMode[] = [
+    currentSource,
+    ...(['apple_health', 'strava_api', 'demo'] as DataSourceMode[]).filter(
+      (s) => s !== currentSource
+    ),
+  ];
+  for (const source of sources) {
+    const found = getSyncedRunById(runId, source, false);
+    if (found) return stripRunCorrection(found);
+  }
+  const live = getLiveRunsCache();
+  const cached = live?.runs.find((r) => r.id === runId);
+  return cached ? stripRunCorrection(cached) : null;
+}
+
+app.put('/api/run-corrections/:runId', async (req, res) => {
+  const runId = String(req.params.runId || '').trim();
+  if (!runId) {
+    res.status(400).json({ error: 'Run ID is required.' });
+    return;
+  }
+  const body = req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : null;
+  if (!body) {
+    res.status(400).json({ error: 'Request body must be a JSON object.' });
+    return;
+  }
+
+  const existing = getRunCorrectionByRunId(runId);
+  const rawRun = findRawRunForCorrection(runId);
+  const original = rawRun ? getBaseRunValues(rawRun) : existing?.originalSnapshot;
+  if (!original) {
+    res.status(404).json({ error: 'Run not found' });
+    return;
+  }
+
+  const built = buildManualRunCorrection({
+    runId,
+    body,
+    original,
+    existing,
+    nowIso: new Date().toISOString(),
+  });
+  if (!built.ok) {
+    res.status(400).json({ error: built.error });
+    return;
+  }
+
+  const correction = saveRunCorrection(built.correction);
+
+  const liveSync = getLiveRunsWithCorrections();
+  const persistedRuns = listSyncedRuns({ applyCorrections: true });
+  const updatedReports = syncMatchedRunsToReports({
+    dataSource: liveSync?.source ?? getDataSource(),
+    runs: persistedRuns.length > 0 ? persistedRuns : liveSync?.runs,
+  });
+  const autoAmend = await maybeTriggerAutoAmendmentForPreviousWeek();
+  res.json({
+    ok: true,
+    correction,
+    corrections: listRunCorrections(),
+    liveSync,
+    runs: persistedRuns,
+    ...(updatedReports.length > 0 ? { updatedReports } : {}),
+    ...(autoAmend.triggered ? { autoAmendmentStarted: true } : {}),
+  });
 });
 
 app.delete('/api/run-corrections/:runId', async (req, res) => {

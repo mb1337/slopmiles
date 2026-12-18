@@ -122,9 +122,29 @@ nonisolated struct UnitFormatter: Sendable, Hashable {
 
     func distanceValue(meters: Double) -> Double { meters / metersPerUnit }
 
-    /// "5.2 mi" — one decimal, like the web's `formatDistance`.
-    func distance(meters: Double) -> String {
-        "\(distanceValue(meters: meters).formatted(.number.precision(.fractionLength(1)).grouping(.never))) \(unitLabel)"
+    /// "5.2 mi" — one decimal by default, like the web's `formatDistance`.
+    func distance(meters: Double, decimals: Int = 1) -> String {
+        "\(distanceValue(meters: meters).formatted(.number.precision(.fractionLength(decimals)).grouping(.never))) \(unitLabel)"
+    }
+
+    /// Formats a meter distance for a decimal text field in `units`, e.g. "5.00".
+    func distanceInput(meters: Double) -> String {
+        guard meters.isFinite, meters > 0 else { return "" }
+        return String(format: "%.2f", distanceValue(meters: meters))
+    }
+
+    /// Parses a user-entered distance in `units` into meters (0 < m <= 500,000), or nil if invalid.
+    func parseDistanceMeters(_ raw: String) -> Double? {
+        let normalized = raw
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: ",", with: ".")
+        guard normalized.wholeMatch(of: /(?:\d+(?:\.\d+)?|\.\d+)/) != nil,
+              let value = Double(normalized),
+              value.isFinite, value > 0
+        else { return nil }
+        let meters = ((value * metersPerUnit) * 10).rounded() / 10
+        guard meters > 0, meters <= 500_000 else { return nil }
+        return meters
     }
 
     func distance(km: Double) -> String { distance(meters: km * 1000) }

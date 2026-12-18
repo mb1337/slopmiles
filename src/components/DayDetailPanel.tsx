@@ -9,6 +9,7 @@ import {
   Pencil,
   Plus,
   RotateCcw,
+  Ruler,
   SquarePen,
   StickyNote,
   Trash2,
@@ -21,6 +22,11 @@ import type {
   UnitPreference,
 } from '../../shared/types';
 import type { TrainingDay } from '../../shared/trainingWeeks';
+import {
+  hasCorrectedDistance,
+  isTreadmillRun,
+  sessionHasCorrectedDistance,
+} from '../../shared/runCorrections';
 import { combineRuns, getSessionRuns } from '../../shared/workoutSession';
 import {
   formatScheduledTime12h,
@@ -51,6 +57,7 @@ import { AddNoteButton, NoteEditor } from './NoteEditor';
 import { hasWorkoutTargets, isMeaningfulMetricLabel, PlanVsActual } from './PlanVsActual';
 import { RunBreakdown } from './RunBreakdown';
 import { RunShoeQuickPicker } from './RunShoeQuickPicker';
+import { TreadmillDistanceEditor } from './TreadmillDistanceEditor';
 import { WorkoutEffortLine } from './WorkoutEffortLine';
 
 export interface DayDetailContentProps {
@@ -66,6 +73,8 @@ export interface DayDetailContentProps {
     workoutId: string,
     scheduledTime: string | null
   ) => Promise<void>;
+  /** Rejects when the save fails, so the distance editor keeps the entered value. */
+  onSaveRunCorrection?: (runId: string, distanceMeters: number) => Promise<void>;
   onRevertRunCorrection?: (runId: string) => Promise<void>;
   /** Both reject when the note wasn't saved. */
   onSaveWorkoutNotes?: (reportId: string, workoutId: string, notes: string) => Promise<void>;
@@ -154,10 +163,12 @@ function LoggedRunDetailCard({
   timezone,
   isMatchedToWorkout,
   isComparedToPlan,
+  isTreadmill,
   shoes = [],
   isOffline = false,
   onSelectRunShoe,
   onAddShoe,
+  onSaveRunCorrection,
   onRevertRunCorrection,
   onSaveRunNote,
   onDeleteRunNote,
@@ -168,15 +179,18 @@ function LoggedRunDetailCard({
   isMatchedToWorkout: boolean;
   /** This run alone is next to the plan's targets, so leave its main metrics out here. */
   isComparedToPlan: boolean;
+  isTreadmill: boolean;
   shoes?: ShoeWithStats[];
   isOffline?: boolean;
   onSelectRunShoe?: (runId: string, shoeId: string | null) => Promise<void>;
   onAddShoe?: () => void;
+  onSaveRunCorrection?: (runId: string, distanceMeters: number) => Promise<void>;
   onRevertRunCorrection?: (runId: string) => Promise<void>;
   onSaveRunNote?: (noteId: string | null, content: string) => Promise<void>;
   onDeleteRunNote?: (noteId: string) => Promise<void>;
 }) {
   const [reverting, setReverting] = useState(false);
+  const [editingDistance, setEditingDistance] = useState(false);
   const [deletingNoteId, setDeletingNoteId] = useState<string | null>(null);
   /** The note being edited, or 'new' while adding one. */
   const [editingNoteId, setEditingNoteId] = useState<string | null>(null);
@@ -185,6 +199,9 @@ function LoggedRunDetailCard({
     getRunLocalTimestamp(run.startDate, timezone, run.startDateLocal).time
   );
   const hasHeartrate = typeof run.averageHeartrate === 'number' && run.averageHeartrate > 0;
+  const canCorrectDistance = Boolean(
+    onSaveRunCorrection && (isTreadmill || hasCorrectedDistance(run))
+  );
 
   return (
     <div className="py-1">
@@ -300,24 +317,36 @@ function LoggedRunDetailCard({
               <Pencil className="h-3 w-3" />
               Corrected Workout
             </span>
-            {onRevertRunCorrection && (
-              <button
-                type="button"
-                disabled={reverting}
-                onClick={async () => {
-                  setReverting(true);
-                  try {
-                    await onRevertRunCorrection(run.id);
-                  } finally {
-                    setReverting(false);
-                  }
-                }}
-                className="inline-flex items-center gap-1 rounded-lg border border-black/[0.09] px-2 py-0.5 text-[11px] font-bold text-stone-700 transition hover:bg-rose-50 hover:text-rose-700 disabled:opacity-50 dark:border-white/[0.12] dark:text-stone-300 dark:hover:bg-rose-500/20 dark:hover:text-rose-300"
-              >
-                <RotateCcw className="h-3 w-3" />
-                {reverting ? 'Reverting...' : 'Revert'}
-              </button>
-            )}
+            <div className="flex items-center gap-1.5">
+              {canCorrectDistance && !editingDistance && (
+                <button
+                  type="button"
+                  onClick={() => setEditingDistance(true)}
+                  className="inline-flex items-center gap-1 rounded-lg border border-black/[0.09] px-2 py-0.5 text-[11px] font-bold text-stone-700 transition hover:bg-slop-panel hover:text-slop-ink dark:border-white/[0.12] dark:text-stone-300"
+                >
+                  <Ruler aria-hidden="true" className="h-3 w-3" />
+                  Edit distance
+                </button>
+              )}
+              {onRevertRunCorrection && (
+                <button
+                  type="button"
+                  disabled={reverting}
+                  onClick={async () => {
+                    setReverting(true);
+                    try {
+                      await onRevertRunCorrection(run.id);
+                    } finally {
+                      setReverting(false);
+                    }
+                  }}
+                  className="inline-flex items-center gap-1 rounded-lg border border-black/[0.09] px-2 py-0.5 text-[11px] font-bold text-stone-700 transition hover:bg-rose-50 hover:text-rose-700 disabled:opacity-50 dark:border-white/[0.12] dark:text-stone-300 dark:hover:bg-rose-500/20 dark:hover:text-rose-300"
+                >
+                  <RotateCcw className="h-3 w-3" />
+                  {reverting ? 'Reverting...' : 'Revert'}
+                </button>
+              )}
+            </div>
           </div>
           <p className="mt-1 text-xs leading-snug text-stone-700 dark:text-stone-300">
             {run.correction.reason}
@@ -346,6 +375,15 @@ function LoggedRunDetailCard({
             )}
           </div>
         </div>
+      )}
+
+      {editingDistance && onSaveRunCorrection && (
+        <TreadmillDistanceEditor
+          run={run}
+          units={units}
+          onSave={(distanceMeters) => onSaveRunCorrection(run.id, distanceMeters)}
+          onClose={() => setEditingDistance(false)}
+        />
       )}
 
       {run.description && (
@@ -430,9 +468,9 @@ function LoggedRunDetailCard({
         </div>
       )}
 
-      {onSaveRunNote && (
+      {(onSaveRunNote || (canCorrectDistance && !run.correction)) && (
         <div className="mt-3">
-          {editingNoteId === 'new' ? (
+          {onSaveRunNote && editingNoteId === 'new' ? (
             <NoteEditor
               label="Run note"
               placeholder="Tell your coach how this run felt, or why it was cut short."
@@ -440,10 +478,20 @@ function LoggedRunDetailCard({
               onClose={() => setEditingNoteId(null)}
             />
           ) : (
-            <AddNoteButton onClick={() => setEditingNoteId('new')}>
-              <Plus aria-hidden="true" className="h-3.5 w-3.5" />
-              Add note
-            </AddNoteButton>
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+              {onSaveRunNote && (
+                <AddNoteButton onClick={() => setEditingNoteId('new')}>
+                  <Plus aria-hidden="true" className="h-3.5 w-3.5" />
+                  Add note
+                </AddNoteButton>
+              )}
+              {canCorrectDistance && !run.correction && !editingDistance && (
+                <AddNoteButton onClick={() => setEditingDistance(true)}>
+                  <Ruler aria-hidden="true" className="h-3.5 w-3.5" />
+                  Correct distance
+                </AddNoteButton>
+              )}
+            </div>
           )}
         </div>
       )}
@@ -461,6 +509,7 @@ export function DayDetailContent({
   onToggleWorkout,
   onToggleStrength,
   onUpdateWorkoutTime,
+  onSaveRunCorrection,
   onRevertRunCorrection,
   onSaveWorkoutNotes,
   onSaveRunNote,
@@ -637,6 +686,7 @@ export function DayDetailContent({
                     workout={workout}
                     session={comparedSession}
                     comparison={comparison}
+                    treadmillDistanceCorrected={sessionHasCorrectedDistance(sessionRuns)}
                     units={units}
                   />
                   {reportId && !isOffline && (
@@ -831,10 +881,15 @@ export function DayDetailContent({
                     sessionRuns.length === 1 &&
                     matchedRunIds.has(run.id)
                   }
+                  isTreadmill={isTreadmillRun(
+                    run,
+                    matchedRunIds.has(run.id) ? workout : null
+                  )}
                   shoes={shoes}
                   isOffline={isOffline}
                   onSelectRunShoe={onSelectRunShoe}
                   onAddShoe={onAddShoe}
+                  onSaveRunCorrection={onSaveRunCorrection}
                   onRevertRunCorrection={onRevertRunCorrection}
                   onSaveRunNote={
                     onSaveRunNote ? (noteId, content) => onSaveRunNote(run.id, noteId, content) : undefined
@@ -868,6 +923,7 @@ export function DayDetailPanel({
   onToggleWorkout,
   onToggleStrength,
   onUpdateWorkoutTime,
+  onSaveRunCorrection,
   onRevertRunCorrection,
   onSaveWorkoutNotes,
   onSaveRunNote,
@@ -945,6 +1001,7 @@ export function DayDetailPanel({
         onToggleWorkout={onToggleWorkout}
         onToggleStrength={onToggleStrength}
         onUpdateWorkoutTime={onUpdateWorkoutTime}
+        onSaveRunCorrection={onSaveRunCorrection}
         onRevertRunCorrection={onRevertRunCorrection}
         onSaveWorkoutNotes={onSaveWorkoutNotes}
         onSaveRunNote={onSaveRunNote}

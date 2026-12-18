@@ -53,12 +53,15 @@ export function PlanVsActual({
   workout,
   session,
   comparison,
+  treadmillDistanceCorrected = false,
   units,
 }: {
   workout: PlannedWorkout;
   session: SessionTotals;
   /** Null when the planned parts couldn't be found in the runs. */
   comparison?: WorkoutComparison | null;
+  /** True when the athlete entered the treadmill's exact distance for the matched run(s). */
+  treadmillDistanceCorrected?: boolean;
   units: UnitPreference;
 }) {
   const heartRate = session.averageHeartrate ?? 0;
@@ -87,8 +90,9 @@ export function PlanVsActual({
       actual: heartRate > 0 ? `${Math.round(heartRate)} bpm` : null,
     },
   ];
-  // A treadmill run's recorded distance and pace say nothing, so only its targets are shown.
-  const wholeRunRows = workout.treadmill
+  // Watch distance and pace on a treadmill are guesses, unless the athlete entered the treadmill distance.
+  const hideTreadmillDistance = Boolean(workout.treadmill && !treadmillDistanceCorrected);
+  const wholeRunRows = hideTreadmillDistance
     ? targets.map((row) => (row.label === 'Distance' || row.label === 'Pace' ? { ...row, actual: null } : row))
     : targets;
   const rows = (

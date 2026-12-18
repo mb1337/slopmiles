@@ -124,6 +124,8 @@ export interface StravaRun {
   source: DataSourceMode;
   correction?: StravaRunCorrectionInfo;
   notes?: RunNote[];
+  /** True for indoor/treadmill runs (Strava `trainer` / `VirtualRun` or Apple Health `isIndoor`). */
+  isIndoor?: boolean;
   /** Assigned running shoe ID (if tagged by the athlete). */
   shoeId?: string;
   /** Extra metrics recorded by Apple Health (only on `apple_health` runs). */

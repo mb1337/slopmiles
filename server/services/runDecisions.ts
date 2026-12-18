@@ -14,6 +14,7 @@ import {
   formatPace,
 } from '../../shared/format.js';
 import { splitsForUnits } from '../../shared/runBreakdown.js';
+import { hasCorrectedDistance, sessionHasCorrectedDistance } from '../../shared/runCorrections.js';
 import { formatVdotSummary } from '../../shared/vdot.js';
 import { combineRuns } from '../../shared/workoutSession.js';
 import type { WorkoutComparison } from '../../shared/workoutComparison.js';
@@ -95,17 +96,20 @@ export function scoreRunEditImpact(snapshot: StravaRun[], updatedRuns: StravaRun
 type Fact = [label: string, value: string | undefined];
 
 const TREADMILL_UNRELIABLE = new Set(['Distance', 'Average pace', 'Elevation gain']);
+const TREADMILL_CORRECTED_UNRELIABLE = new Set(['Elevation gain']);
 
 const factLines = (facts: Fact[]) =>
   facts.filter(([, value]) => value?.trim()).map(([label, value]) => `- ${label}: ${value?.trim()}`);
 
-/** One recording's facts and splits, without the distance and pace when it was on a treadmill. */
+/** One recording's facts and splits, leaving out watch distance and pace on an uncorrected treadmill run. */
 function describeRun(run: StravaRun, units: UnitPreference, treadmill: boolean): string[] {
   const splits = treadmill ? [] : (splitsForUnits(run, units) ?? []).slice(0, MAX_SPLITS);
   const facts = runFacts(run, units);
+  const unreliable =
+    treadmill && hasCorrectedDistance(run) ? TREADMILL_CORRECTED_UNRELIABLE : TREADMILL_UNRELIABLE;
   return [
     ...factLines([
-      ...(treadmill ? facts.filter(([label]) => !TREADMILL_UNRELIABLE.has(label)) : facts),
+      ...(treadmill ? facts.filter(([label]) => !unreliable.has(label)) : facts),
       ['Temperature', run.health?.temperatureC !== undefined ? `${Math.round(run.health.temperatureC)} C` : ''],
       [
         'Minutes in heart-rate zones 1-5',
@@ -130,12 +134,13 @@ function describeRun(run: StravaRun, units: UnitPreference, treadmill: boolean):
 /** Several recordings as one session: the totals, then each run in order. */
 function describeSession(runs: StravaRun[], units: UnitPreference, treadmill: boolean): string[] {
   const totals = combineRuns(runs);
+  const trustDistance = !treadmill || sessionHasCorrectedDistance(runs);
   return [
     `COMPLETED SESSION (recorded as ${runs.length} runs, gaps between them not counted)`,
     ...factLines([
-      ['Distance', treadmill ? '' : formatDistanceFromMeters(totals.distanceMeters, units, 2)],
+      ['Distance', trustDistance ? formatDistanceFromMeters(totals.distanceMeters, units, 2) : ''],
       ['Moving time', formatDuration(totals.movingTimeSeconds)],
-      ['Average pace', totals.averageSpeedMps > 0 && !treadmill ? formatPace(totals.averageSpeedMps, units) : ''],
+      ['Average pace', totals.averageSpeedMps > 0 && trustDistance ? formatPace(totals.averageSpeedMps, units) : ''],
       ['Average heart rate', bpm(totals.averageHeartrate)],
     ]),
     ...runs.flatMap((run, idx) => [

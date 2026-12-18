@@ -62,15 +62,22 @@ struct RunBreakdownView: View {
 
     var body: some View {
         let sections = run.breakdown(units: units.units)
+        let corrected = run.hasCorrectedDistanceOrTime
         if !sections.isEmpty {
             VStack(alignment: .leading, spacing: 14) {
-                ForEach(sections) { BreakdownTable(section: $0) }
+                ForEach(sections) { section in
+                    BreakdownTable(
+                        title: corrected ? String(localized: "Original Watch \(section.title)") : section.title,
+                        section: section
+                    )
+                }
             }
         }
     }
 }
 
 private struct BreakdownTable: View {
+    let title: String
     let section: BreakdownSection
 
     @Environment(\.units) private var units
@@ -80,7 +87,7 @@ private struct BreakdownTable: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            EyebrowText(section.title)
+            EyebrowText(title)
             // Narrow phones and larger text tighten the columns, then drop the bar (the pace is
             // spelled out anyway), and only then scroll sideways.
             ViewThatFits(in: .horizontal) {

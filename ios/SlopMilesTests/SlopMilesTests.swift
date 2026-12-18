@@ -857,3 +857,56 @@ struct ProviderModelStoreTests {
         }
     }
 }
+
+@Suite("Treadmill distance corrections")
+struct TreadmillDistanceTests {
+    @Test func parsesAndFormatsDistanceInputs() {
+        let mi = UnitFormatter(units: .mi)
+        #expect(mi.parseDistanceMeters("5") == 8046.7)
+        #expect(mi.parseDistanceMeters("5.25") == 8449.1)
+        #expect(mi.parseDistanceMeters("5,25") == 8449.1)
+        #expect(mi.parseDistanceMeters("0") == nil)
+        #expect(mi.parseDistanceMeters("-2") == nil)
+        #expect(mi.parseDistanceMeters("abc") == nil)
+        #expect(mi.distanceInput(meters: 8046.7) == "5.00")
+
+        let km = UnitFormatter(units: .km)
+        #expect(km.parseDistanceMeters("8.42") == 8420)
+        #expect(km.parseDistanceMeters(".5") == 500)
+        #expect(km.parseDistanceMeters("1000") == nil)
+        #expect(km.distanceInput(meters: 8420) == "8.42")
+    }
+
+    @Test func detectsTreadmillRunsAndDecodesCorrectionOverrides() throws {
+        let json = """
+        {"id":"r1","name":"Morning Indoor Run","sportType":"Run","startDate":"2026-12-14T13:00:00Z",
+         "distanceMeters":8046.7,"movingTimeSeconds":2700,"elapsedTimeSeconds":2710,
+         "totalElevationGainMeters":0,"averageSpeedMps":2.98,"source":"apple_health",
+         "isIndoor":true,
+         "correction":{"reason":"Treadmill distance","correctedAt":"2026-12-14T14:00:00Z","source":"manual",
+           "overrides":{"distanceMeters":8046.7},
+           "original":{"distanceMeters":7050,"movingTimeSeconds":2700,"averageSpeedMps":2.611}}}
+        """
+        let run = try JSONDecoder().decode(StravaRun.self, from: Data(json.utf8))
+        #expect(run.isTreadmillRun())
+        #expect(run.hasCorrectedDistance)
+        #expect(run.hasCorrectedDistanceOrTime)
+        #expect(run.correction?.original?.distanceMeters == 7050)
+
+        var outdoor = run
+        outdoor.name = "Morning Run"
+        outdoor.isIndoor = nil
+        outdoor.health = nil
+        outdoor.correction = nil
+        #expect(!outdoor.isTreadmillRun())
+        #expect(!outdoor.hasCorrectedDistance)
+
+        var treadmillPlan = PlannedWorkout(
+            id: "w1", dayOfWeek: "Monday", date: "2026-12-14", title: "Easy",
+            workoutType: .easy, targetDistanceKm: 0, targetDurationMinutes: 45,
+            targetPaceDescription: "6.5 mph", targetHrZone: "Z2", details: "", rationale: ""
+        )
+        treadmillPlan.treadmill = true
+        #expect(outdoor.isTreadmillRun(workout: treadmillPlan))
+    }
+}

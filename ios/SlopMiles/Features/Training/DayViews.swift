@@ -553,6 +553,7 @@ struct DayDetailContent: View {
                     run: run,
                     isMatched: matchedIDs.contains(run.id),
                     isComparedToPlan: comparedSession != nil && matchedIDs == [run.id],
+                    isTreadmill: run.isTreadmillRun(workout: matchedIDs.contains(run.id) ? day.workout : nil),
                     onAddShoe: onAddShoe
                 )
             }
@@ -587,21 +588,22 @@ private struct PlanVsActualTable: View {
 
     private var rows: [PlanVsActualRow] {
         let averageHeartrate = totals.averageHeartrate ?? 0
-        // A treadmill run's recorded distance and pace say nothing, so only its targets are shown.
+        // Watch distance and pace on a treadmill are guesses, unless the athlete entered the treadmill distance.
         let treadmill = workout.isTreadmill
+        let distanceTrusted = !treadmill || (!runs.isEmpty && runs.allSatisfy(\.hasCorrectedDistance))
         let length = [
             PlanVsActualRow(label: String(localized: "Duration"),
                 planned: workout.targetDurationMinutes > 0 ? UnitFormatter.minutes(workout.targetDurationMinutes) : nil,
                 actual: totals.movingTimeSeconds > 0 ? UnitFormatter.compactDuration(seconds: totals.movingTimeSeconds) : nil),
             PlanVsActualRow(label: String(localized: "Distance"),
                 planned: workout.targetDistanceKm > 0 ? "~\(units.distance(km: workout.targetDistanceKm))" : nil,
-                actual: totals.distanceMeters > 0 && !treadmill ? units.distance(meters: totals.distanceMeters) : nil),
+                actual: totals.distanceMeters > 0 && distanceTrusted ? units.distance(meters: totals.distanceMeters) : nil),
         ]
         // A structured workout compares each part: its overall pace mixes easy and hard running.
         let rest = workout.structure != nil ? parts?.comparison?.rows(units: units, paceCue: pace) ?? [] : [
             PlanVsActualRow(label: String(localized: "Pace"),
                 planned: pace,
-                actual: totals.averageSpeedMps > 0 && !treadmill ? units.pace(speedMps: totals.averageSpeedMps) : nil),
+                actual: totals.averageSpeedMps > 0 && distanceTrusted ? units.pace(speedMps: totals.averageSpeedMps) : nil),
             PlanVsActualRow(label: String(localized: "Heart rate"),
                 planned: heartRate,
                 actual: averageHeartrate > 0 ? "\(Int(averageHeartrate.rounded())) bpm" : nil),
@@ -831,6 +833,7 @@ struct LoggedRunCard: View {
     let isMatched: Bool
     /// This run alone is next to the plan's targets, so its main metrics are left out here.
     var isComparedToPlan = false
+    var isTreadmill = false
     var onAddShoe: (() -> Void)?
 
     @Environment(AppSession.self) private var session
@@ -839,8 +842,11 @@ struct LoggedRunCard: View {
     @State private var noteDraft: RunNote?
     @State private var deletingNote: RunNote?
     @State private var addingNote = false
+    @State private var editingDistance = false
     @State private var isReverting = false
     @State private var error: ErrorMessage?
+
+    private var canCorrectDistance: Bool { isTreadmill || run.hasCorrectedDistance }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -877,23 +883,46 @@ struct LoggedRunCard: View {
                     Text(correction.reason)
                         .bodyFont(12)
                         .foregroundStyle(SlopTheme.body)
-                    Button {
-                        Task {
-                            isReverting = true
-                            defer { isReverting = false }
-                            await $error.capture("Couldn't revert the correction") {
-                                try await session.revertRunCorrection(runID: run.id)
+                    if let orig = correction.original {
+                        let origParts: [String] = ([
+                            units.distance(meters: orig.distanceMeters),
+                            UnitFormatter.compactDuration(seconds: orig.movingTimeSeconds),
+                            units.pace(speedMps: orig.averageSpeedMps),
+                            (orig.averageHeartrate ?? 0) > 0 ? "\(Int((orig.averageHeartrate ?? 0).rounded())) bpm" : nil,
+                        ] as [String?]).compactMap(\.self)
+                        Text("\(Text("Original:").bold()) \(origParts.joined(separator: " · "))")
+                            .monoFont(11, weight: .medium)
+                            .foregroundStyle(SlopTheme.muted)
+                    }
+                    HStack(spacing: 12) {
+                        if canCorrectDistance {
+                            Button {
+                                editingDistance = true
+                            } label: {
+                                Label("Edit distance", systemImage: "ruler")
+                                    .labelStyle(TightLabelStyle())
+                            }
+                            .buttonStyle(GhostButtonStyle(color: theme.accent))
+                            .padding(.leading, -10)
+                        }
+                        Button {
+                            Task {
+                                isReverting = true
+                                defer { isReverting = false }
+                                await $error.capture("Couldn't revert the correction") {
+                                    try await session.revertRunCorrection(runID: run.id)
+                                }
+                            }
+                        } label: {
+                            HStack(spacing: 6) {
+                                if isReverting { ProgressView().controlSize(.small) } else { Image(systemName: "arrow.uturn.backward") }
+                                Text("Revert")
                             }
                         }
-                    } label: {
-                        HStack(spacing: 6) {
-                            if isReverting { ProgressView().controlSize(.small) } else { Image(systemName: "arrow.uturn.backward") }
-                            Text("Revert to synced data")
-                        }
+                        .buttonStyle(GhostButtonStyle(color: Hue.amber.strongText))
+                        .padding(.leading, canCorrectDistance ? 0 : -10)
+                        .disabled(isReverting)
                     }
-                    .buttonStyle(GhostButtonStyle(color: Hue.amber.strongText))
-                    .padding(.leading, -10)
-                    .disabled(isReverting)
                 }
                 .padding(.top, 12)
             }
@@ -926,6 +955,11 @@ struct LoggedRunCard: View {
             ) { text in
                 let notes = try await session.call { try await $0.addRunNote(runID: run.id, content: text) }
                 session.updateNotes(notes, forRun: run.id)
+            }
+        }
+        .sheet(isPresented: $editingDistance) {
+            TreadmillDistanceSheet(run: run) { distanceMeters in
+                try await session.saveRunCorrection(runID: run.id, distanceMeters: distanceMeters)
             }
         }
         .errorAlert($error)
@@ -1004,14 +1038,26 @@ struct LoggedRunCard: View {
                     }
                 }
             }
-            Button {
-                addingNote = true
-            } label: {
-                Label("Add note", systemImage: "plus")
-                    .labelStyle(TightLabelStyle())
+            HStack(spacing: 12) {
+                Button {
+                    addingNote = true
+                } label: {
+                    Label("Add note", systemImage: "plus")
+                        .labelStyle(TightLabelStyle())
+                }
+                .buttonStyle(GhostButtonStyle(color: theme.accent))
+                .padding(.leading, -10)
+
+                if canCorrectDistance && run.correction == nil {
+                    Button {
+                        editingDistance = true
+                    } label: {
+                        Label("Correct distance", systemImage: "ruler")
+                            .labelStyle(TightLabelStyle())
+                    }
+                    .buttonStyle(GhostButtonStyle(color: theme.accent))
+                }
             }
-            .buttonStyle(GhostButtonStyle(color: theme.accent))
-            .padding(.leading, -10)
         }
     }
 
@@ -1119,6 +1165,94 @@ struct TextEditorSheet: View {
         .presentationDetents([.height(220)])
         .onAppear {
             text = initialText
+            focused = true
+        }
+    }
+}
+
+// MARK: - Treadmill distance sheet
+
+/// Half sheet for entering the exact distance shown on the treadmill.
+private struct TreadmillDistanceSheet: View {
+    let run: StravaRun
+    let save: (Double) async throws -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.units) private var units
+    @State private var rawDistance = ""
+    @State private var isSaving = false
+    @State private var error: ErrorMessage?
+    @FocusState private var focused: Bool
+
+    private var watchDistanceMeters: Double {
+        run.correction?.original?.distanceMeters ?? run.distanceMeters
+    }
+
+    private var parsedMeters: Double? {
+        units.parseDistanceMeters(rawDistance)
+    }
+
+    private var previewPace: String? {
+        guard let meters = parsedMeters, run.movingTimeSeconds > 0 else { return nil }
+        return units.pace(speedMps: meters / run.movingTimeSeconds)
+    }
+
+    var body: some View {
+        NavigationStack {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Watch recorded \(units.distance(meters: watchDistanceMeters, decimals: 2))")
+                    .bodyFont(12, weight: .medium)
+                    .foregroundStyle(SlopTheme.muted)
+
+                HStack(spacing: 10) {
+                    TextField(units.distanceInput(meters: watchDistanceMeters), text: $rawDistance)
+                        .keyboardType(.decimalPad)
+                        .monoFont(18)
+                        .foregroundStyle(SlopTheme.ink)
+                        .focused($focused)
+                        .slopField(focused: focused)
+
+                    Text(units.unitLabel)
+                        .monoFont(14, weight: .semibold)
+                        .foregroundStyle(SlopTheme.muted)
+                }
+
+                if let previewPace {
+                    Text("Avg pace \(previewPace)")
+                        .monoFont(12, weight: .semibold)
+                        .foregroundStyle(SlopTheme.secondary)
+                }
+
+                Spacer(minLength: 0)
+            }
+            .padding(16)
+            .slopScreenBackground()
+            .navigationTitle("Treadmill Distance")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel", role: .cancel) { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Save", role: .confirm) {
+                        guard let meters = parsedMeters else { return }
+                        Task {
+                            isSaving = true
+                            defer { isSaving = false }
+                            await $error.capture("Couldn't save distance") {
+                                try await save(meters)
+                                dismiss()
+                            }
+                        }
+                    }
+                    .disabled(isSaving || parsedMeters == nil)
+                }
+            }
+            .errorAlert($error)
+        }
+        .presentationDetents([.height(240)])
+        .onAppear {
+            rawDistance = run.hasCorrectedDistance ? units.distanceInput(meters: run.distanceMeters) : ""
             focused = true
         }
     }

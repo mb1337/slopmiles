@@ -296,6 +296,23 @@ export const api = {
       body: JSON.stringify({ days }),
     }),
 
+  saveRunCorrection: (
+    runId: string,
+    payload: { distanceMeters: number; reason?: string }
+  ) =>
+    apiRequest<{
+      ok: boolean;
+      correction: RunCorrection;
+      corrections: RunCorrection[];
+      liveSync: LiveRunsSyncState | null;
+      runs?: StravaRun[];
+      updatedReports?: WeeklyReportRecord[];
+      autoAmendmentStarted?: boolean;
+    }>(`/api/run-corrections/${encodeURIComponent(runId)}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+
   deleteRunCorrection: (runId: string) =>
     apiRequest<{
       ok: boolean;

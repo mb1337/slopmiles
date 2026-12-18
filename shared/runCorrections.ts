@@ -5,12 +5,19 @@ import {
   formatPace,
 } from './format.js';
 import type {
+  MatchedSyncedRun,
+  PlannedWorkout,
   RunCorrection,
   RunCorrectionFields,
   RunCorrectionOriginal,
   StravaRun,
   UnitPreference,
 } from './types.js';
+
+export const DEFAULT_TREADMILL_DISTANCE_REASON = 'Treadmill distance';
+export const MAX_CORRECTED_DISTANCE_METERS = 500_000;
+const METERS_PER_MILE = 1609.344;
+const TREADMILL_NAME_RE = /\b(treadmill|indoor)\b/i;
 
 export const RUN_CORRECTION_OVERRIDE_KEYS = [
   'name',
@@ -169,6 +176,116 @@ export function sanitizeRunCorrectionFields(
   }
 
   return out;
+}
+
+export function hasCorrectedDistance(
+  run: Pick<StravaRun, 'correction'> | MatchedSyncedRun | null | undefined
+): boolean {
+  return Boolean(
+    run &&
+      'correction' in run &&
+      run.correction &&
+      run.correction.overrides.distanceMeters !== undefined
+  );
+}
+
+export function sessionHasCorrectedDistance(
+  runs: ReadonlyArray<Pick<StravaRun, 'correction'> | MatchedSyncedRun>
+): boolean {
+  return runs.length > 0 && runs.every((run) => hasCorrectedDistance(run));
+}
+
+export function isTreadmillRun(
+  run: Pick<StravaRun, 'name' | 'sportType' | 'isIndoor' | 'health'>,
+  workout?: Pick<PlannedWorkout, 'treadmill'> | null
+): boolean {
+  if (workout?.treadmill) return true;
+  if (run.isIndoor || run.health?.isIndoor) return true;
+  if (run.sportType === 'VirtualRun') return true;
+  return TREADMILL_NAME_RE.test(run.name);
+}
+
+/** Parses a user-entered distance string (in `units`) to meters, or null if invalid. */
+export function parseDistanceInputToMeters(raw: string, units: UnitPreference): number | null {
+  const normalized = raw.trim().replace(/,/g, '.');
+  if (!/^(?:\d+(?:\.\d+)?|\.\d+)$/.test(normalized)) return null;
+  const value = Number(normalized);
+  if (!Number.isFinite(value) || value <= 0) return null;
+  const meters = roundTo(value * (units === 'mi' ? METERS_PER_MILE : 1000), 1);
+  if (meters <= 0 || meters > MAX_CORRECTED_DISTANCE_METERS) return null;
+  return meters;
+}
+
+/** Formats a meter distance as a decimal input value in `units` (e.g. "5.00"). */
+export function formatDistanceInputValue(meters: number, units: UnitPreference): string {
+  if (!Number.isFinite(meters) || meters <= 0) return '';
+  const value = meters / (units === 'mi' ? METERS_PER_MILE : 1000);
+  return value.toFixed(2);
+}
+
+/**
+ * Validates and builds a manual run correction overlay for `PUT /api/run-corrections/:runId`.
+ * Preserves unrelated existing overrides and keeps an explicit valid `distanceMeters` even when it
+ * is within 1 m of the watch reading (so confirming a treadmill distance still marks it verified).
+ */
+export function buildManualRunCorrection(params: {
+  runId: string;
+  body: Record<string, unknown>;
+  original: RunCorrectionOriginal;
+  existing?: RunCorrection | null;
+  nowIso: string;
+}): { ok: true; correction: RunCorrection } | { ok: false; error: string } {
+  const { runId, body, original, existing, nowIso } = params;
+  const incomingRaw =
+    body.overrides && typeof body.overrides === 'object' && !Array.isArray(body.overrides)
+      ? (body.overrides as Record<string, unknown>)
+      : body;
+
+  let explicitDistanceMeters: number | undefined;
+  if ('distanceMeters' in incomingRaw && incomingRaw.distanceMeters !== undefined) {
+    const rawDist = incomingRaw.distanceMeters;
+    if (
+      typeof rawDist !== 'number' ||
+      !Number.isFinite(rawDist) ||
+      rawDist <= 0 ||
+      rawDist > MAX_CORRECTED_DISTANCE_METERS
+    ) {
+      return { ok: false, error: 'Distance must be a positive number within a realistic range.' };
+    }
+    explicitDistanceMeters = roundTo(rawDist, 1);
+  }
+
+  const mergedRaw: Record<string, unknown> = {
+    ...(existing?.overrides ?? {}),
+    ...incomingRaw,
+  };
+  const sanitized = sanitizeRunCorrectionFields(mergedRaw, original);
+  if (explicitDistanceMeters !== undefined) {
+    sanitized.distanceMeters = explicitDistanceMeters;
+  }
+
+  if (!hasRunCorrectionOverrides(sanitized)) {
+    return { ok: false, error: 'At least one corrected field is required.' };
+  }
+
+  const rawReason = typeof body.reason === 'string' ? body.reason.trim().slice(0, 300) : '';
+  const reason =
+    rawReason ||
+    existing?.reason?.trim() ||
+    (explicitDistanceMeters !== undefined ? DEFAULT_TREADMILL_DISTANCE_REASON : 'Manual correction');
+
+  return {
+    ok: true,
+    correction: {
+      runId,
+      reason,
+      overrides: sanitized,
+      originalSnapshot: existing?.originalSnapshot ?? original,
+      source: 'manual',
+      createdAt: existing?.createdAt ?? nowIso,
+      updatedAt: nowIso,
+    },
+  };
 }
 
 export function hasRunCorrectionOverrides(overrides?: RunCorrectionFields | null): boolean {

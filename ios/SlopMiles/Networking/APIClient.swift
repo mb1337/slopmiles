@@ -379,7 +379,22 @@ nonisolated extension APIClient {
         _ = try await sendRaw(.delete, "api/reports/\(id)")
     }
 
-    /// Reverts a coach's correction of a synced run to the original data.
+    private struct RunCorrectionBody: Encodable, Sendable {
+        var distanceMeters: Double
+        var reason: String?
+    }
+
+    /// Saves a manual distance correction for a synced run (keeping original watch data).
+    func saveRunCorrection(runID: String, distanceMeters: Double, reason: String? = nil) async throws -> RunCorrectionDeleteResponse {
+        try await send(
+            .put,
+            "api/run-corrections/\(runID)",
+            body: RunCorrectionBody(distanceMeters: distanceMeters, reason: reason),
+            timeout: 60
+        )
+    }
+
+    /// Reverts a correction of a synced run to the original data.
     func deleteRunCorrection(runID: String) async throws -> RunCorrectionDeleteResponse {
         try await send(.delete, "api/run-corrections/\(runID)", timeout: 60)
     }

@@ -636,9 +636,21 @@ final class AppSession {
         rebuildTrainingWeeks()
     }
 
-    /// Reverts the coach's correction of a synced run to the original data.
+    /// Saves a manual distance correction (e.g. treadmill distance) for a synced run.
+    func saveRunCorrection(runID: String, distanceMeters: Double, reason: String? = nil) async throws {
+        let response = try await call {
+            try await $0.saveRunCorrection(runID: runID, distanceMeters: distanceMeters, reason: reason)
+        }
+        await applyRunCorrectionResponse(response)
+    }
+
+    /// Reverts a correction of a synced run to the original data.
     func revertRunCorrection(runID: String) async throws {
         let response = try await call { try await $0.deleteRunCorrection(runID: runID) }
+        await applyRunCorrectionResponse(response)
+    }
+
+    private func applyRunCorrectionResponse(_ response: RunCorrectionDeleteResponse) async {
         if let serverRuns = response.runs {
             runs = serverRuns.sorted { $0.startDate > $1.startDate }
         } else {

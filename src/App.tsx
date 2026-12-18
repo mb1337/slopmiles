@@ -1264,30 +1264,49 @@ export default function App() {
     setInfoBanner('All training data deleted. Your connections and settings were kept.');
   }, []);
 
+  const applyRunCorrectionResult = (
+    res: {
+      liveSync: LiveRunsSyncState | null;
+      runs?: StravaRun[];
+      updatedReports?: WeeklyReportRecord[];
+      autoAmendmentStarted?: boolean;
+    },
+    successMessage: string
+  ) => {
+    if (res.liveSync) {
+      setLiveSync(res.liveSync);
+    } else {
+      void syncLiveRuns(false);
+    }
+    if (res.runs) {
+      setPersistedRuns(res.runs);
+    } else {
+      void refreshPersistedRuns();
+    }
+    void api.getShoes().then((s) => setShoes(s.shoes)).catch(() => undefined);
+    if (res.updatedReports?.length) {
+      const byId = new Map(res.updatedReports.map((r) => [r.id, r]));
+      setReports((prev) => prev.map((r) => byId.get(r.id) ?? r));
+    }
+    if (res.autoAmendmentStarted) {
+      notifyAutoAmendmentStarted();
+    } else {
+      setInfoBanner(successMessage);
+    }
+  };
+
+  /** Rejects when the save fails, so the distance editor can stay open and show the error. */
+  const handleSaveRunCorrection = async (runId: string, distanceMeters: number) => {
+    setErrorBanner(null);
+    const res = await api.saveRunCorrection(runId, { distanceMeters });
+    applyRunCorrectionResult(res, 'Treadmill distance saved.');
+  };
+
   const handleRevertRunCorrection = async (runId: string) => {
     setErrorBanner(null);
     try {
       const res = await api.deleteRunCorrection(runId);
-      if (res.liveSync) {
-        setLiveSync(res.liveSync);
-      } else {
-        void syncLiveRuns(false);
-      }
-      if (res.runs) {
-        setPersistedRuns(res.runs);
-      } else {
-        void refreshPersistedRuns();
-      }
-      void api.getShoes().then((s) => setShoes(s.shoes)).catch(() => undefined);
-      if (res.updatedReports?.length) {
-        const byId = new Map(res.updatedReports.map((r) => [r.id, r]));
-        setReports((prev) => prev.map((r) => byId.get(r.id) ?? r));
-      }
-      if (res.autoAmendmentStarted) {
-        notifyAutoAmendmentStarted();
-      } else {
-        setInfoBanner('Workout reverted to original synced data.');
-      }
+      applyRunCorrectionResult(res, 'Workout reverted to original synced data.');
     } catch (err) {
       setErrorBanner(err instanceof Error ? err.message : String(err));
     }
@@ -1936,6 +1955,7 @@ export default function App() {
                   onToggleWorkout={handleToggleWorkout}
                   onToggleStrength={handleToggleStrength}
                   onUpdateWorkoutTime={handleUpdateWorkoutTime}
+                  onSaveRunCorrection={handleSaveRunCorrection}
                   onRevertRunCorrection={handleRevertRunCorrection}
                   onSaveWorkoutNotes={handleSaveWorkoutNotes}
                   onSaveRunNote={handleSaveRunNote}

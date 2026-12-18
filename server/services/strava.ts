@@ -140,6 +140,7 @@ interface RawStravaActivity {
   workout_type?: number;
   description?: string;
   perceived_exertion?: number;
+  trainer?: boolean | number;
   splits_metric?: RawStravaSplit[];
   splits_standard?: RawStravaSplit[];
 }
@@ -182,11 +183,13 @@ function mapWorkoutType(code?: number): string | undefined {
 export function normalizeStravaActivity(raw: RawStravaActivity): StravaRun {
   const splits = normalizeStravaSplits(raw.splits_metric);
   const mileSplits = normalizeStravaSplits(raw.splits_standard);
+  const sportType = raw.sport_type || raw.type || 'Run';
+  const isIndoor = Boolean(raw.trainer) || sportType === 'VirtualRun';
 
   return {
     id: String(raw.id),
     name: raw.name || 'Untitled Run',
-    sportType: raw.sport_type || raw.type || 'Run',
+    sportType,
     startDate: raw.start_date || raw.start_date_local || new Date().toISOString(),
     ...(raw.start_date_local ? { startDateLocal: raw.start_date_local } : {}),
     distanceMeters: Number(raw.distance ?? 0),
@@ -206,6 +209,7 @@ export function normalizeStravaActivity(raw: RawStravaActivity): StravaRun {
       raw.perceived_exertion !== undefined ? Number(raw.perceived_exertion) : undefined,
     splits,
     ...(mileSplits ? { mileSplits } : {}),
+    ...(isIndoor ? { isIndoor: true } : {}),
     source: 'strava_api',
   };
 }
