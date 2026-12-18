@@ -1,4 +1,5 @@
-import type { PlannedWorkout, UnitPreference } from '../../shared/types';
+import { hasCorrectedDistance, isTreadmillRun } from '../../shared/runCorrections';
+import type { MatchedSyncedRun, PlannedWorkout, StravaRun, UnitPreference } from '../../shared/types';
 import {
   comparisonRows,
   type ComparisonRow,
@@ -53,15 +54,15 @@ export function PlanVsActual({
   workout,
   session,
   comparison,
-  treadmillDistanceCorrected = false,
+  runs = [],
   units,
 }: {
   workout: PlannedWorkout;
   session: SessionTotals;
   /** Null when the planned parts couldn't be found in the runs. */
   comparison?: WorkoutComparison | null;
-  /** True when the athlete entered the treadmill's exact distance for the matched run(s). */
-  treadmillDistanceCorrected?: boolean;
+  /** The runs in `session`, to tell which were on a treadmill and which have a corrected distance. */
+  runs?: ReadonlyArray<StravaRun | MatchedSyncedRun>;
   units: UnitPreference;
 }) {
   const heartRate = session.averageHeartrate ?? 0;
@@ -90,8 +91,12 @@ export function PlanVsActual({
       actual: heartRate > 0 ? `${Math.round(heartRate)} bpm` : null,
     },
   ];
-  // Watch distance and pace on a treadmill are guesses, unless the athlete entered the treadmill distance.
-  const hideTreadmillDistance = Boolean(workout.treadmill && !treadmillDistanceCorrected);
+  // Planned on a treadmill, or recorded indoors even on a day planned outside.
+  const treadmillRuns = runs.filter((run) => isTreadmillRun(run, workout));
+  const onTreadmill = Boolean(workout.treadmill) || treadmillRuns.length > 0;
+  // Watch distance and pace on a treadmill are guesses, unless the athlete entered each treadmill distance.
+  const hideTreadmillDistance =
+    onTreadmill && !(treadmillRuns.length > 0 && treadmillRuns.every((run) => hasCorrectedDistance(run)));
   const wholeRunRows = hideTreadmillDistance
     ? targets.map((row) => (row.label === 'Distance' || row.label === 'Pace' ? { ...row, actual: null } : row))
     : targets;
@@ -144,7 +149,7 @@ export function PlanVsActual({
       {workout.structure && (comparison === null || comparison?.estimated) && (
         <p className="mt-2 text-xs text-stone-500 dark:text-stone-400">
           {comparison === null
-            ? `The planned parts couldn't be told apart in this run, so ${workout.treadmill ? "they aren't" : "pace isn't"} compared.`
+            ? `The planned parts couldn't be told apart in this run, so ${onTreadmill ? "they aren't" : "pace isn't"} compared.`
             : 'Some parts were worked out from changes in your pace.'}
         </p>
       )}

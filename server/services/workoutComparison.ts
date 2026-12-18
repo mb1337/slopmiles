@@ -14,6 +14,7 @@ import {
   type StepComparison,
   type WorkoutComparison,
 } from '../../shared/workoutComparison.js';
+import { isTreadmillRun } from '../../shared/runCorrections.js';
 import { getSessionRuns } from '../../shared/workoutSession.js';
 import {
   flattenStructure,
@@ -425,7 +426,9 @@ export function compareWorkout(
 ): WorkoutComparison | null {
   if (!workout.structure || runs.length === 0) return null;
   const uploads = listHealthWorkouts({ ids: runs.map((run) => run.id) });
-  return compareStructure(workout.structure, runs, new Map(uploads.map((upload) => [upload.id, upload])), workout);
+  // Planned on a treadmill, or any of the runs recorded indoors, even on a day planned outside.
+  const treadmill = runs.some((run) => isTreadmillRun(run, workout));
+  return compareStructure(workout.structure, runs, new Map(uploads.map((upload) => [upload.id, upload])), { treadmill });
 }
 
 const STEP_NAMES = { warmup: 'Warmup', work: 'Hard part', recovery: 'Recovery', cooldown: 'Cooldown' };

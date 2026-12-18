@@ -908,5 +908,24 @@ struct TreadmillDistanceTests {
         )
         treadmillPlan.treadmill = true
         #expect(outdoor.isTreadmillRun(workout: treadmillPlan))
+
+        // Plan vs actual: an indoor run on a day planned outside hides the watch's distance until corrected.
+        var outdoorPlan = treadmillPlan
+        outdoorPlan.treadmill = nil
+        var uncorrected = run
+        uncorrected.correction = nil
+        #expect([uncorrected].onTreadmill(for: outdoorPlan))
+        #expect(![uncorrected].distanceTrusted(for: outdoorPlan))
+        #expect([run].distanceTrusted(for: outdoorPlan))
+        #expect(![outdoor].onTreadmill(for: outdoorPlan))
+        #expect([outdoor].distanceTrusted(for: outdoorPlan))
+        // An outdoor warmup with an uncorrected indoor main run: the totals can't be trusted.
+        #expect(![outdoor, uncorrected].distanceTrusted(for: outdoorPlan))
+        #expect([outdoor, run].distanceTrusted(for: outdoorPlan))
+        // Planned on a treadmill: untrusted until every run is corrected, as before.
+        #expect(![outdoor].distanceTrusted(for: treadmillPlan))
+        #expect(![run, outdoor].distanceTrusted(for: treadmillPlan))
+        #expect([run].distanceTrusted(for: treadmillPlan))
+        #expect(![StravaRun]().distanceTrusted(for: treadmillPlan))
     }
 }

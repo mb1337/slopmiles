@@ -588,9 +588,9 @@ private struct PlanVsActualTable: View {
 
     private var rows: [PlanVsActualRow] {
         let averageHeartrate = totals.averageHeartrate ?? 0
-        // Watch distance and pace on a treadmill are guesses, unless the athlete entered the treadmill distance.
-        let treadmill = workout.isTreadmill
-        let distanceTrusted = !treadmill || (!runs.isEmpty && runs.allSatisfy(\.hasCorrectedDistance))
+        // Watch distance and pace on a treadmill are guesses, unless the athlete entered each treadmill distance.
+        // That's a run planned on one, or recorded indoors even on a day planned outside.
+        let distanceTrusted = runs.distanceTrusted(for: workout)
         let length = [
             PlanVsActualRow(label: String(localized: "Duration"),
                 planned: workout.targetDurationMinutes > 0 ? UnitFormatter.minutes(workout.targetDurationMinutes) : nil,
@@ -614,7 +614,7 @@ private struct PlanVsActualTable: View {
     private var partsNote: String? {
         guard workout.structure != nil, let parts else { return nil }
         guard let comparison = parts.comparison else {
-            return workout.isTreadmill
+            return runs.onTreadmill(for: workout)
                 ? String(localized: "The planned parts couldn't be told apart in this run, so they aren't compared.")
                 : String(localized: "The planned parts couldn't be told apart in this run, so pace isn't compared.")
         }

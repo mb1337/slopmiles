@@ -320,6 +320,33 @@ describe('manual treadmill distance corrections', () => {
     assert.doesNotMatch(correctedText, /- Elevation gain:/);
   });
 
+  it('leaves watch distance and pace out of effort scoring for an indoor run on a day planned outside', () => {
+    const { treadmill: _treadmill, ...outdoorWorkout } = TREADMILL_WORKOUT;
+    const indoorText = describeWorkoutAndRuns({ workout: outdoorWorkout, runs: [BASE_RUN], units: 'mi' });
+    assert.doesNotMatch(indoorText, /- Distance:/);
+    assert.doesNotMatch(indoorText, /- Average pace:/);
+    assert.doesNotMatch(indoorText, /- Splits:/);
+    assert.match(indoorText, /- Where: Indoors, on a treadmill/);
+    assert.match(indoorText, /- Average heart rate:/);
+
+    const outdoorRun: StravaRun = { ...BASE_RUN, name: 'Morning Run', health: { activityType: 'running' } };
+    const outdoorText = describeWorkoutAndRuns({ workout: outdoorWorkout, runs: [outdoorRun], units: 'mi' });
+    assert.match(outdoorText, /- Distance:/);
+    assert.match(outdoorText, /- Average pace:/);
+    assert.match(outdoorText, /- Splits:/);
+    assert.doesNotMatch(outdoorText, /- Where:/);
+
+    // An outdoor warmup and an indoor main run: the session's totals can't be trusted either.
+    const sessionText = describeWorkoutAndRuns({
+      workout: outdoorWorkout,
+      runs: [{ ...outdoorRun, id: 'run-out-1' }, BASE_RUN],
+      units: 'mi',
+    });
+    const [totals, ...perRun] = sessionText.split('RUN 1 OF 2');
+    assert.doesNotMatch(totals, /- Distance:|- Average pace:/);
+    assert.match(perRun.join(''), /- Splits:/);
+  });
+
   it('applies run distance corrections to Apple Health coach context workouts', () => {
     const upload: HealthWorkoutUpload = {
       id: BASE_RUN.id,
@@ -400,6 +427,26 @@ describe('treadmill distance UI rendering', () => {
     assert.match(html, /Edit distance<\/button>/);
     assert.match(html, /Original Watch Splits/);
     assert.doesNotMatch(html, /Correct distance<\/button>/);
+  });
+
+  it('hides watch distance and pace in PlanVsActual for an indoor run on a day planned outside', () => {
+    const { treadmill: _treadmill, ...outdoorWorkout } = TREADMILL_WORKOUT;
+    const plan: PlannedWorkout = { ...outdoorWorkout, title: 'Easy Run', targetDistanceKm: 8, targetPaceDescription: '9:00 /mi' };
+    const html = renderToStaticMarkup(
+      createElement(DayDetailContent, {
+        day: makeDay(BASE_RUN, plan),
+        units: 'mi',
+        onToggleWorkout: () => {},
+        onToggleStrength: () => {},
+        onSaveRunCorrection: async () => {},
+        onRevertRunCorrection: async () => {},
+        onSaveRunNote: async () => {},
+      })
+    );
+    assert.match(html, /~5\.0 mi/);
+    assert.doesNotMatch(html, /4\.4 mi/);
+    assert.doesNotMatch(html, /10:1\d \/mi/);
+    assert.match(html, /144 bpm/);
   });
 
   it('does not show Correct distance on ordinary outdoor runs', () => {

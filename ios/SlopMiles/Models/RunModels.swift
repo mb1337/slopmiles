@@ -135,6 +135,20 @@ nonisolated extension [StravaRun] {
         guard let source else { return self }
         return filter { $0.source == source }
     }
+
+    /// A workout's runs were on a treadmill: it was planned on one, or a run was recorded indoors.
+    /// As `onTreadmill` in PlanVsActual.tsx.
+    func onTreadmill(for workout: PlannedWorkout) -> Bool {
+        workout.isTreadmill || contains { $0.isTreadmillRun(workout: workout) }
+    }
+
+    /// The watch's total distance and pace can be shown: off a treadmill, or every treadmill run's
+    /// distance has been corrected. As `hideTreadmillDistance` in PlanVsActual.tsx.
+    func distanceTrusted(for workout: PlannedWorkout) -> Bool {
+        guard onTreadmill(for: workout) else { return true }
+        let treadmillRuns = filter { $0.isTreadmillRun(workout: workout) }
+        return !treadmillRuns.isEmpty && treadmillRuns.allSatisfy(\.hasCorrectedDistance)
+    }
 }
 
 nonisolated struct LiveSyncState: Codable, Sendable, Hashable {

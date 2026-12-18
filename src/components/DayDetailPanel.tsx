@@ -25,7 +25,6 @@ import type { TrainingDay } from '../../shared/trainingWeeks';
 import {
   hasCorrectedDistance,
   isTreadmillRun,
-  sessionHasCorrectedDistance,
 } from '../../shared/runCorrections';
 import { combineRuns, getSessionRuns } from '../../shared/workoutSession';
 import {
@@ -686,7 +685,7 @@ export function DayDetailContent({
                     workout={workout}
                     session={comparedSession}
                     comparison={comparison}
-                    treadmillDistanceCorrected={sessionHasCorrectedDistance(sessionRuns)}
+                    runs={sessionRuns}
                     units={units}
                   />
                   {reportId && !isOffline && (

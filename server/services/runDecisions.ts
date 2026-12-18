@@ -14,7 +14,7 @@ import {
   formatPace,
 } from '../../shared/format.js';
 import { splitsForUnits } from '../../shared/runBreakdown.js';
-import { hasCorrectedDistance, sessionHasCorrectedDistance } from '../../shared/runCorrections.js';
+import { hasCorrectedDistance, isTreadmillRun } from '../../shared/runCorrections.js';
 import { formatVdotSummary } from '../../shared/vdot.js';
 import { combineRuns } from '../../shared/workoutSession.js';
 import type { WorkoutComparison } from '../../shared/workoutComparison.js';
@@ -101,8 +101,12 @@ const TREADMILL_CORRECTED_UNRELIABLE = new Set(['Elevation gain']);
 const factLines = (facts: Fact[]) =>
   facts.filter(([, value]) => value?.trim()).map(([label, value]) => `- ${label}: ${value?.trim()}`);
 
-/** One recording's facts and splits, leaving out watch distance and pace on an uncorrected treadmill run. */
-function describeRun(run: StravaRun, units: UnitPreference, treadmill: boolean): string[] {
+/**
+ * One recording's facts and splits, leaving out watch distance and pace on an uncorrected treadmill run:
+ * one planned on a treadmill, or recorded indoors.
+ */
+function describeRun(run: StravaRun, units: UnitPreference, workout: PlannedWorkout): string[] {
+  const treadmill = isTreadmillRun(run, workout);
   const splits = treadmill ? [] : (splitsForUnits(run, units) ?? []).slice(0, MAX_SPLITS);
   const facts = runFacts(run, units);
   const unreliable =
@@ -110,6 +114,8 @@ function describeRun(run: StravaRun, units: UnitPreference, treadmill: boolean):
   return [
     ...factLines([
       ...(treadmill ? facts.filter(([label]) => !unreliable.has(label)) : facts),
+      // The plan already says so when the run was planned on a treadmill.
+      ['Where', treadmill && !workout.treadmill ? 'Indoors, on a treadmill' : ''],
       ['Temperature', run.health?.temperatureC !== undefined ? `${Math.round(run.health.temperatureC)} C` : ''],
       [
         'Minutes in heart-rate zones 1-5',
@@ -132,9 +138,9 @@ function describeRun(run: StravaRun, units: UnitPreference, treadmill: boolean):
 }
 
 /** Several recordings as one session: the totals, then each run in order. */
-function describeSession(runs: StravaRun[], units: UnitPreference, treadmill: boolean): string[] {
+function describeSession(runs: StravaRun[], units: UnitPreference, workout: PlannedWorkout): string[] {
   const totals = combineRuns(runs);
-  const trustDistance = !treadmill || sessionHasCorrectedDistance(runs);
+  const trustDistance = runs.every((run) => !isTreadmillRun(run, workout) || hasCorrectedDistance(run));
   return [
     `COMPLETED SESSION (recorded as ${runs.length} runs, gaps between them not counted)`,
     ...factLines([
@@ -147,7 +153,7 @@ function describeSession(runs: StravaRun[], units: UnitPreference, treadmill: bo
       '',
       `RUN ${idx + 1} OF ${runs.length}`,
       ...factLines([['Name', clip(run.name)]]),
-      ...describeRun(run, units, treadmill),
+      ...describeRun(run, units, workout),
     ]),
   ];
 }
@@ -163,7 +169,6 @@ export function describeWorkoutAndRuns(options: {
   heartRateZones?: string;
 }): string {
   const { workout, runs, units } = options;
-  const treadmill = Boolean(workout.treadmill);
   const athlete = factLines([
     ['VDOT', options.vdotSummary],
     ['Heart-rate zones', options.heartRateZones],
@@ -172,7 +177,7 @@ export function describeWorkoutAndRuns(options: {
   return [
     'PLANNED WORKOUT',
     ...factLines([
-      ['Type', `${workout.workoutType}${treadmill ? ', on a treadmill' : ''}`],
+      ['Type', `${workout.workoutType}${workout.treadmill ? ', on a treadmill' : ''}`],
       ['Title', workout.title],
       ['Duration', workout.targetDurationMinutes > 0 ? formatMinutes(workout.targetDurationMinutes) : ''],
       ['Distance', workout.targetDistanceKm > 0 ? formatDistance(workout.targetDistanceKm, units) : ''],
@@ -182,8 +187,8 @@ export function describeWorkoutAndRuns(options: {
     ]),
     '',
     ...(runs.length === 1
-      ? ['COMPLETED RUN', ...describeRun(runs[0], units, treadmill)]
-      : describeSession(runs, units, treadmill)),
+      ? ['COMPLETED RUN', ...describeRun(runs[0], units, workout)]
+      : describeSession(runs, units, workout)),
     ...(options.comparison
       ? ['', 'EACH PLANNED PART AND WHAT WAS RUN', ...describeComparison(options.comparison, units).map((line) => `- ${line}`)]
       : []),

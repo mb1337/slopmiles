@@ -21,7 +21,8 @@ import {
 } from '../shared/workoutStructure.js';
 import { createChatWorkspace } from '../server/services/coachWorkspace.js';
 import { analyzeHealthWorkout, healthWorkoutToRun } from '../server/services/healthAnalytics.js';
-import { compareStructure, describeComparison } from '../server/services/workoutComparison.js';
+import { upsertHealthWorkouts } from '../server/db.js';
+import { compareStructure, compareWorkout, describeComparison } from '../server/services/workoutComparison.js';
 
 const START = Date.parse('2026-12-08T12:00:00Z');
 const profile = { maxHr: 190, restingHr: 55, zones: [] } as unknown as Parameters<typeof analyzeHealthWorkout>[1];
@@ -365,6 +366,19 @@ describe('piece by piece comparison', () => {
     const result = compareStructure(planned, [healthWorkoutToRun(upload, profile)], new Map([[upload.id, upload]]), { treadmill: true })!;
     assert.equal(result.steps[1].completed, 4);
     assert.equal(comparisonRows(result, 'km', null)[1].planned, '21.6 km/h');
+  });
+
+  it('treats an indoor run as a treadmill run on a day planned outside', () => {
+    const workout = { id: 'w-indoor', date: '2026-12-08', workoutType: 'intervals', structure: intervals } as PlannedWorkout;
+    const indoor = makeUpload(asPlanned(), { id: 'w-indoor-run', isIndoor: true });
+    const outdoor = makeUpload(asPlanned(), { id: 'w-outdoor-run' });
+    upsertHealthWorkouts([indoor, outdoor].map((upload) => ({ workout: upload, isRun: true, localDate: '2026-12-08' })));
+
+    const indoorResult = compareWorkout(workout, 'apple_health', [healthWorkoutToRun(indoor, profile)])!;
+    assert.equal(indoorResult.treadmill, true);
+    assert.equal(indoorResult.steps[1].completed, 4);
+    const outdoorResult = compareWorkout(workout, 'apple_health', [healthWorkoutToRun(outdoor, profile)])!;
+    assert.equal(outdoorResult.treadmill, undefined);
   });
 
   it('leaves distance and pace out of a treadmill run', () => {

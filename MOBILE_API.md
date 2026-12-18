@@ -155,7 +155,7 @@ A run with distinct parts (intervals, tempo, a race with a warmup) has a `struct
 
 - `steps` has one entry per planned step, in order, with repeats together: `kind` (`warmup`, `work`, `recovery`, `cooldown`), `planned` (the step plus `repeat`), `pieces` (one per repeat that was run, each with `durationSeconds`, `distanceMeters`, `averageSpeedMps` and sometimes `averageHeartrate`), `completed` (repeats that covered at least 80% of the goal) and `average` (missing when none were run).
 - `estimated` is true when some hard parts were found from pace alone.
-- `treadmill` is `true` for a treadmill run: don't show its pieces' distances or paces.
+- `treadmill` is `true` for a treadmill run, whether it was planned on one or any matched run was recorded indoors: don't show its pieces' distances or paces, and show planned speeds as belt speeds.
 - `comparison` is `null` when the workout has no `structure` or no runs, or when its parts can't be told apart in them.
 
 For a workout with a `structure`, don't compare the session's overall pace or heart rate with the targets: it mixes easy and hard running. Show duration and distance, then each part (`comparisonRows` in [`shared/workoutComparison.ts`](./shared/workoutComparison.ts)).
