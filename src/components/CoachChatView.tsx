@@ -3,9 +3,11 @@ import {
   Archive,
   ArchiveRestore,
   ArrowRight,
+  ArrowUp,
   Calendar,
   Check,
   ChevronDown,
+  ChevronLeft,
   ChevronRight,
   Dumbbell,
   Flag,
@@ -14,7 +16,6 @@ import {
   Plus,
   RefreshCw,
   RotateCcw,
-  Send,
   StickyNote,
   Trash2,
   X,
@@ -151,6 +152,18 @@ const MEMORY_CATEGORY_ORDER: CoachMemoryCategory[] = [
 
 type SidebarAccordionSection = 'sessions' | 'notes' | 'week';
 
+/** Marks the history entry of a conversation opened over the phone session list. */
+const THREAD_HISTORY_KEY = 'slopChatThread';
+
+function historyStateObject(): Record<string, unknown> {
+  const state: unknown = window.history.state;
+  return state && typeof state === 'object' ? (state as Record<string, unknown>) : {};
+}
+
+function isThreadHistoryEntry(): boolean {
+  return historyStateObject()[THREAD_HISTORY_KEY] === true;
+}
+
 const CHAT_STARTER_PROMPTS = [
   'How should I approach this week?',
   'My legs feel heavy today. Should I adjust?',
@@ -203,9 +216,19 @@ export function CoachChatView({
   const [isDesktopViewport, setIsDesktopViewport] = useState(() =>
     typeof window !== 'undefined' ? window.matchMedia('(min-width: 1024px)').matches : true
   );
+  // Below `lg` the chat opens on the session list; a conversation is pushed on top of it.
+  // A draft saved against a conversation reopens that conversation instead.
+  const [mobileView, setMobileView] = useState<'list' | 'thread'>(() =>
+    resolveInitialCoachSessionRequest(initialDraft) ? 'thread' : 'list'
+  );
+  const showMobileList = !isDesktopViewport && mobileView === 'list';
+  const showMobileThread = !isDesktopViewport && mobileView === 'thread';
 
   // Push-over sidebar state (accordion: Sessions, Field Notes, Remaining This Week)
-  const [sidebarOpen, setSidebarOpen] = useState(false);
+  // Desktop opens with the Sessions & Notes panel showing; phones have the list as their page.
+  const [sidebarOpen, setSidebarOpen] = useState(() =>
+    typeof window !== 'undefined' ? window.matchMedia('(min-width: 1024px)').matches : false
+  );
   const [activeAccordion, setActiveAccordion] = useState<SidebarAccordionSection | null>(
     'sessions'
   );
@@ -231,6 +254,13 @@ export function CoachChatView({
   const sessionFocusTimeRef = useRef<number | null>(null);
   const draftRef = useRef(draft);
   draftRef.current = draft;
+  // On phones the list's "new chat" box and an open conversation keep separate drafts.
+  const listDraftRef = useRef('');
+  const threadDraftRef = useRef<{ sessionId: string | null; text: string } | null>(null);
+  const activeSessionIdRef = useRef(activeSessionId);
+  activeSessionIdRef.current = activeSessionId;
+  const mobileViewRef = useRef(mobileView);
+  mobileViewRef.current = mobileView;
   const sessionsRef = useRef(sessions);
   sessionsRef.current = sessions;
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
@@ -293,11 +323,11 @@ export function CoachChatView({
     }
     const sessionTarget: CoachDraftSessionTarget = loading
       ? initialDraft.sessionTarget
-      : activeSessionId
+      : activeSessionId && !showMobileList
         ? { kind: 'session', sessionId: activeSessionId }
         : { kind: 'new' };
     saveCoachDraft({ text: draft, sessionTarget });
-  }, [draft, activeSessionId, loading, sending, initialDraft]);
+  }, [draft, activeSessionId, loading, sending, initialDraft, showMobileList]);
 
   useLayoutEffect(() => {
     if (loading || loadingSession) return;
@@ -309,7 +339,7 @@ export function CoachChatView({
       return;
     }
     el.scrollTo({ top: el.scrollHeight, behavior: getScrollBehavior() });
-  }, [loading, loadingSession, messages.length, pendingUserText, sending]);
+  }, [loading, loadingSession, messages.length, pendingUserText, sending, showMobileList]);
 
   const activeSessions = useMemo(
     () => sessions.filter((s) => !s.archivedAt),
@@ -353,6 +383,10 @@ export function CoachChatView({
         setMessages([]);
         setRecentlyAdjustedDates(new Set());
         hasInitialScrolledRef.current = false;
+        // On phones a stale conversation goes back to the list rather than going blank.
+        if (mobileViewRef.current === 'thread' && window.innerWidth < 1024) {
+          handleBackToList();
+        }
       }
     };
 
@@ -385,11 +419,10 @@ export function CoachChatView({
     return memories.filter((m) => m.category === memoryFilter);
   }, [memories, memoryFilter]);
 
-  const sendMessage = async () => {
+  const sendMessage = async (targetSessionId: string | null = activeSessionId) => {
     const text = draft.trim();
-    if (!text || sending || loading || loadingSession) return;
+    if (!text || sending || loading || (loadingSession && targetSessionId !== null)) return;
 
-    const targetSessionId = activeSessionId;
     setError(null);
     setSending(true);
     setPendingUserText(text);
@@ -443,8 +476,7 @@ export function CoachChatView({
     }
   };
 
-  const handleStartNewSession = () => {
-    if (sending) return;
+  const resetToNewSession = () => {
     sessionRequestIdRef.current += 1;
     sessionFocusTimeRef.current = null;
     setError(null);
@@ -454,17 +486,88 @@ export function CoachChatView({
     setMessages([]);
     setRecentlyAdjustedDates(new Set());
     hasInitialScrolledRef.current = false;
+  };
+
+  const handleStartNewSession = () => {
+    if (sending) return;
+    resetToNewSession();
     if (window.innerWidth < 1024) {
       setSidebarOpen(false);
     }
     textareaRef.current?.focus();
   };
 
+  // ---- Phone navigation: session list ⇄ conversation ----
+  // Opening a conversation adds a history entry, so the browser's back gesture returns to the list.
+
+  const showListView = () => {
+    if (mobileViewRef.current !== 'thread') return;
+    threadDraftRef.current = { sessionId: activeSessionIdRef.current, text: draftRef.current };
+    setDraft(listDraftRef.current);
+    setMobileView('list');
+  };
+
+  /** Pushes the conversation for `sessionId` (null: a new one) over the list. */
+  const showThreadView = (sessionId: string | null, options?: { listDraftSent?: boolean }) => {
+    if (window.innerWidth >= 1024) return;
+    if (mobileViewRef.current === 'list') {
+      listDraftRef.current = options?.listDraftSent ? '' : draftRef.current;
+      const saved = threadDraftRef.current;
+      setDraft(!options?.listDraftSent && saved?.sessionId === sessionId ? saved.text : '');
+    }
+    hasInitialScrolledRef.current = false;
+    setMobileView('thread');
+    if (!isThreadHistoryEntry()) {
+      window.history.pushState({ ...historyStateObject(), [THREAD_HISTORY_KEY]: true }, '');
+    }
+  };
+
+  const handleBackToList = () => {
+    if (isThreadHistoryEntry()) {
+      window.history.back();
+    } else {
+      showListView();
+    }
+  };
+
+  useEffect(() => {
+    const handlePopState = () => {
+      if (!isThreadHistoryEntry()) showListView();
+    };
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+    // Registered once: showListView only reads refs and state setters.
+  }, []);
+
+  // Keep the history entry in step with the view the chat opened on: a reload or a return from
+  // another tab lands on the list, and a restored conversation draft opens over it.
+  useEffect(() => {
+    if (mobileViewRef.current === 'list' && isThreadHistoryEntry()) {
+      const { [THREAD_HISTORY_KEY]: _thread, ...rest } = historyStateObject();
+      window.history.replaceState(rest, '');
+    } else if (
+      mobileViewRef.current === 'thread' &&
+      window.innerWidth < 1024 &&
+      !isThreadHistoryEntry()
+    ) {
+      window.history.pushState({ ...historyStateObject(), [THREAD_HISTORY_KEY]: true }, '');
+    }
+  }, []);
+
+  const sendFromList = () => {
+    if (!draft.trim() || sending || loading) return;
+    resetToNewSession();
+    void sendMessage(null);
+    showThreadView(null, { listDraftSent: true });
+  };
+
   const handleSelectSession = async (sessionId: string) => {
     if (sending || sessionId === activeSessionId) {
       if (window.innerWidth < 1024) setSidebarOpen(false);
+      if (sessionId === activeSessionId) showThreadView(sessionId);
       return;
     }
+    showThreadView(sessionId);
     const requestId = ++sessionRequestIdRef.current;
     sessionFocusTimeRef.current = Date.now();
     setError(null);
@@ -507,6 +610,9 @@ export function CoachChatView({
         setMessages([]);
         setRecentlyAdjustedDates(new Set());
         hasInitialScrolledRef.current = false;
+        if (mobileViewRef.current === 'thread' && window.innerWidth < 1024) {
+          handleBackToList();
+        }
       }
     } catch (err) {
       if (requestId !== sessionRequestIdRef.current) return;
@@ -699,7 +805,11 @@ export function CoachChatView({
   useEffect(() => {
     if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
     const mq = window.matchMedia('(min-width: 1024px)');
-    const handleChange = () => setIsDesktopViewport(mq.matches);
+    const handleChange = () => {
+      setIsDesktopViewport(mq.matches);
+      // Narrowing to a phone layout shouldn't pop the desktop panel up as a modal drawer.
+      if (!mq.matches) setSidebarOpen(false);
+    };
     handleChange();
     mq.addEventListener('change', handleChange);
     return () => mq.removeEventListener('change', handleChange);
@@ -726,7 +836,10 @@ export function CoachChatView({
     const left = Math.max(16, Math.min(rect.left, window.innerWidth - popWidth - 16));
     pop.style.position = 'fixed';
     pop.style.inset = 'auto';
-    pop.style.top = `${rect.bottom + 6}px`;
+    // The trigger sits in the composer at the bottom, so open upward when there's no room below.
+    const popHeight = pop.offsetHeight || 320;
+    const fitsBelow = rect.bottom + 6 + popHeight <= window.innerHeight - 8;
+    pop.style.top = `${fitsBelow ? rect.bottom + 6 : Math.max(8, rect.top - 6 - popHeight)}px`;
     pop.style.left = `${left}px`;
     pop.style.minWidth = `${Math.min(230, popWidth)}px`;
   }, []);
@@ -829,7 +942,317 @@ export function CoachChatView({
     }
   };
 
-  const renderSidebarContent = () => {
+  /** Greeting and starters for an empty chat; starters fill the box so they can be edited first. */
+  const renderGreeting = () => (
+    <div className="flex flex-col items-center justify-center-safe py-6 text-center sm:py-16">
+      <div
+        className="mb-4 h-16 w-16 overflow-hidden rounded-2xl"
+        style={{ backgroundColor: theme.highlight }}
+      >
+        <MascotImage
+          src={theme.mascotSrc}
+          avifSrc={theme.mascotAvifSrc}
+          alt=""
+          ariaHidden={true}
+        />
+      </div>
+      <h2 className="font-display text-xl font-bold text-slop-ink">
+        Hey {settings.athlete.name || 'Runner'} — how are the legs?
+      </h2>
+      <p className="mt-1.5 text-xs text-stone-500 dark:text-stone-400">
+        Ask about your plan, report how a run felt, or request a change.
+      </p>
+      {/* Starters fill the box rather than sending, so they can be edited first. */}
+      <div className="mt-5 flex max-w-xl flex-wrap justify-center gap-2">
+        {CHAT_STARTER_PROMPTS.map((prompt) => (
+          <button
+            key={prompt}
+            type="button"
+            onClick={() => {
+              setDraft(prompt);
+              textareaRef.current?.focus();
+            }}
+            className="slop-btn rounded-xl border border-black/[0.09] bg-slop-ground px-3 py-2 text-left text-xs font-semibold text-stone-700 transition hover:border-slop-accent/40 hover:bg-slop-soft-tint hover:text-slop-ink dark:border-white/[0.12] dark:text-stone-300 pointer-coarse:min-h-11"
+          >
+            {prompt}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+
+  /** The phone Chat page: every session, with the box below for starting a new one. */
+  const renderMobileSessionPage = () => (
+    <div className="min-h-0 flex-1 overflow-y-auto overscroll-y-contain bg-slop-ground">
+      {loading ? (
+        <div className="flex h-64 items-center justify-center text-xs font-semibold text-stone-500 dark:text-stone-400">
+          <RefreshCw className="mr-2 h-4 w-4 animate-spin text-slop-accent" />
+          Loading sessions...
+        </div>
+      ) : sessions.length === 0 && !sending ? (
+        <div className="px-4 py-6">{renderGreeting()}</div>
+      ) : (
+        <div className="mx-auto max-w-3xl py-2">{renderSessionList('page')}</div>
+      )}
+    </div>
+  );
+
+  /** The session rows: in the sidebar on desktop, and as the whole Chat page on phones. */
+  const renderSessionList = (variant: 'sidebar' | 'page') => (
+    <>
+      {archivedSessions.length > 0 && (
+        <div
+          className={`mb-2 flex items-center gap-1.5 ${variant === 'page' ? 'px-4 pt-1' : 'px-1'}`}
+        >
+          <button
+            type="button"
+            onClick={() => setSessionTab('active')}
+            className={`shrink-0 rounded-lg px-2.5 py-1 text-[11px] font-bold transition ${
+              sessionTab === 'active'
+                ? 'bg-[#1F1D1A] text-white dark:bg-stone-100 dark:text-[#171614]'
+                : 'text-stone-600 hover:bg-black/[0.05] dark:text-stone-400 dark:hover:bg-white/[0.08]'
+            }`}
+          >
+            Active ({activeSessions.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setSessionTab('archived')}
+            className={`inline-flex shrink-0 items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-bold transition ${
+              sessionTab === 'archived'
+                ? 'bg-[#1F1D1A] text-white dark:bg-stone-100 dark:text-[#171614]'
+                : 'text-stone-600 hover:bg-black/[0.05] dark:text-stone-400 dark:hover:bg-white/[0.08]'
+            }`}
+          >
+            <Archive className="h-3 w-3" />
+            Archived ({archivedSessions.length})
+          </button>
+        </div>
+      )}
+
+      {variant === 'sidebar' && sessionTab === 'active' && activeSessionId === null && (
+        <div className="mb-1 border-l-2 border-slop-accent bg-slop-soft-tint/70 px-3 py-2.5 text-xs">
+          <div className="flex items-center justify-between gap-2">
+            <span className="font-bold text-slop-ink">New Session</span>
+            <span className="text-[10px] font-bold uppercase tracking-wider text-slop-accent">
+              Draft
+            </span>
+          </div>
+          <p className="mt-0.5 text-[11px] text-stone-500 dark:text-stone-400">
+            Send a message to start this conversation.
+          </p>
+        </div>
+      )}
+
+      {/* A new conversation still waiting for its first reply has no row of its own yet. */}
+      {variant === 'page' && sessionTab === 'active' && sending && activeSessionId === null && (
+        <button
+          type="button"
+          onClick={() => showThreadView(null)}
+          className="mb-1 flex w-full items-start gap-2 border-l-2 border-slop-accent bg-slop-soft-tint/65 py-3 pl-3.5 pr-4 text-left"
+        >
+          <span className="min-w-0 flex-1">
+            <span className="flex items-center justify-between gap-2">
+              <span className="truncate text-sm font-bold text-slop-ink">New conversation</span>
+              <span className="inline-flex shrink-0 items-center gap-1 text-[11px] font-bold text-slop-accent">
+                <RefreshCw aria-hidden="true" className="h-3 w-3 animate-spin" />
+                Replying
+              </span>
+            </span>
+            {pendingUserText && (
+              <span className="mt-0.5 line-clamp-2 block break-words text-xs leading-snug text-stone-500 dark:text-stone-400">
+                {pendingUserText}
+              </span>
+            )}
+          </span>
+        </button>
+      )}
+
+      {visibleSessions.length === 0 ? (
+        <p className="px-2 py-5 text-center text-xs text-stone-500 dark:text-stone-400">
+          {sessionTab === 'archived'
+            ? 'No archived sessions.'
+            : archivedSessions.length > 0
+              ? 'No active sessions. Check Archived for older chats.'
+              : 'No past sessions yet.'}
+        </p>
+      ) : (
+        <div className="divide-y divide-black/[0.06] dark:divide-white/[0.07]">
+          {visibleSessions.map((sess) => {
+            const isActive = sess.id === activeSessionId;
+            // On the phone list no conversation is open, so only the one being replied to stands out.
+            const isHighlighted = variant === 'sidebar' ? isActive : isActive && sending;
+            const isArchived = Boolean(sess.archivedAt);
+            const isBusy =
+              deletingSessionId === sess.id || archivingSessionId === sess.id;
+            const label = (
+              <>
+            <div className="flex items-center justify-between gap-1.5">
+              <span
+                className={`truncate font-bold text-slop-ink ${
+                  variant === 'page' ? 'text-sm' : 'text-xs'
+                }`}
+              >
+                {sess.title}
+              </span>
+              {variant === 'page' && isActive && sending && (
+                <span className="inline-flex shrink-0 items-center gap-1 text-[11px] font-bold text-slop-accent">
+                  <RefreshCw aria-hidden="true" className="h-3 w-3 animate-spin" />
+                  Replying
+                </span>
+              )}
+            </div>
+            {sess.lastMessagePreview && (
+              <p
+                className={`mt-0.5 line-clamp-2 break-words leading-snug text-stone-500 dark:text-stone-400 ${
+                  variant === 'page' ? 'text-xs' : 'text-[11px]'
+                }`}
+              >
+                {sess.lastMessagePreview}
+              </p>
+            )}
+            <div className="font-mono-num mt-1 flex items-center gap-2 text-[10px] font-medium text-stone-400 dark:text-stone-500">
+              <span>{formatShortDate(sess.updatedAt)}</span>
+              <span>·</span>
+              <span>
+                {sess.messageCount} {sess.messageCount === 1 ? 'msg' : 'msgs'}
+              </span>
+            </div>
+              </>
+            );
+
+            if (variant === 'page') {
+              // Swiping a row left reveals Archive and Delete: a horizontal scroller that snaps
+              // either to the row or to its actions, so no gesture code is needed.
+              return (
+                <div
+                  key={sess.id}
+                  className="flex snap-x snap-mandatory overflow-x-auto overscroll-x-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+                >
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      const row = e.currentTarget.parentElement;
+                      // A tap on a row with its actions showing puts them away.
+                      if (row && row.scrollLeft > 4) {
+                        row.scrollTo({ left: 0, behavior: getScrollBehavior() });
+                        return;
+                      }
+                      void handleSelectSession(sess.id);
+                    }}
+                    disabled={(sending && !isActive) || isBusy}
+                    className={`w-full min-w-0 shrink-0 snap-start border-l-2 py-3 pl-3.5 pr-4 text-left transition disabled:opacity-60 ${
+                      isHighlighted
+                        ? 'border-slop-accent bg-slop-soft-tint/65'
+                        : 'border-transparent bg-slop-ground'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                  <div className="flex shrink-0 snap-end">
+                    <button
+                      type="button"
+                      onClick={() => void handleArchiveSession(sess.id, !isArchived)}
+                      disabled={
+                        sending || Boolean(archivingSessionId) || Boolean(deletingSessionId)
+                      }
+                      aria-label={
+                        isArchived
+                          ? `Unarchive session ${sess.title}`
+                          : `Archive session ${sess.title}`
+                      }
+                      className="flex w-20 flex-col items-center justify-center gap-1 bg-indigo-600 text-[11px] font-bold text-white disabled:opacity-60"
+                    >
+                      {isArchived ? (
+                        <ArchiveRestore aria-hidden="true" className="h-4 w-4" />
+                      ) : (
+                        <Archive aria-hidden="true" className="h-4 w-4" />
+                      )}
+                      {isArchived ? 'Unarchive' : 'Archive'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleDeleteSession(sess.id)}
+                      disabled={
+                        sending || Boolean(deletingSessionId) || Boolean(archivingSessionId)
+                      }
+                      aria-label={`Delete session ${sess.title}`}
+                      className="flex w-20 flex-col items-center justify-center gap-1 bg-rose-600 text-[11px] font-bold text-white disabled:opacity-60"
+                    >
+                      <Trash2 aria-hidden="true" className="h-4 w-4" />
+                      Delete
+                    </button>
+                  </div>
+                </div>
+              );
+            }
+
+            return (
+              <div
+                key={sess.id}
+                className={`group flex items-start gap-2 border-l-2 px-2.5 py-2.5 transition ${
+                  isHighlighted
+                    ? 'border-slop-accent bg-slop-soft-tint/65'
+                    : 'border-transparent hover:bg-black/[0.03] dark:hover:bg-white/[0.04]'
+                }`}
+              >
+                <button
+                  type="button"
+                  onClick={() => void handleSelectSession(sess.id)}
+                  disabled={(sending && !isActive) || isBusy}
+                  className="min-w-0 flex-1 text-left disabled:opacity-60"
+                >
+                  {label}
+                </button>
+
+                <div className="flex shrink-0 items-center gap-0.5">
+                  <button
+                    type="button"
+                    onClick={() => void handleArchiveSession(sess.id, !isArchived)}
+                    disabled={
+                      sending || Boolean(archivingSessionId) || Boolean(deletingSessionId)
+                    }
+                    aria-label={
+                      isArchived
+                        ? `Unarchive session ${sess.title}`
+                        : `Archive session ${sess.title}`
+                    }
+                    title={isArchived ? 'Unarchive session' : 'Archive session'}
+                    className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-stone-400 transition disabled:opacity-40 dark:text-stone-500 ${
+                      isArchived
+                        ? 'hover:bg-emerald-50 hover:text-emerald-700 dark:hover:bg-emerald-500/20 dark:hover:text-emerald-300'
+                        : 'hover:bg-amber-50 hover:text-amber-700 dark:hover:bg-amber-500/20 dark:hover:text-amber-300'
+                    }`}
+                  >
+                    {isArchived ? (
+                      <ArchiveRestore className="h-3.5 w-3.5" />
+                    ) : (
+                      <Archive className="h-3.5 w-3.5" />
+                    )}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => void handleDeleteSession(sess.id)}
+                    disabled={
+                      sending || Boolean(deletingSessionId) || Boolean(archivingSessionId)
+                    }
+                    aria-label={`Delete session ${sess.title}`}
+                    title="Delete session"
+                    className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-stone-400 transition hover:bg-rose-50 hover:text-rose-700 disabled:opacity-40 dark:text-stone-500 dark:hover:bg-rose-500/20 dark:hover:text-rose-300`}
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </>
+  );
+
+  const renderSidebarContent = ({ includeSessions = true }: { includeSessions?: boolean } = {}) => {
     const sessionsExpanded = activeAccordion === 'sessions';
     const notesExpanded = activeAccordion === 'notes';
     const weekExpanded = activeAccordion === 'week';
@@ -838,7 +1261,9 @@ export function CoachChatView({
       <div className="flex h-full flex-col bg-slop-rail">
         {/* Header */}
         <div className="flex shrink-0 items-center justify-between gap-2 border-b border-black/[0.07] px-5 py-3.5 dark:border-white/[0.08]">
-          <h2 className="font-display text-base font-bold text-slop-ink">Sessions &amp; Notes</h2>
+          <h2 className="font-display text-base font-bold text-slop-ink">
+            {includeSessions ? 'Sessions & Notes' : 'Notes & This Week'}
+          </h2>
           <button
             type="button"
             onClick={() => setSidebarOpen(false)}
@@ -849,7 +1274,8 @@ export function CoachChatView({
           </button>
         </div>
 
-        {/* ==================== ACCORDION 1: SESSIONS ==================== */}
+        {/* ==================== ACCORDION 1: SESSIONS (on phones they have their own page) ==================== */}
+        {includeSessions && (
         <div
           className={`flex flex-col border-b border-black/[0.07] dark:border-white/[0.08] ${
             sessionsExpanded ? 'min-h-0 flex-1 overflow-hidden' : 'shrink-0'
@@ -887,144 +1313,11 @@ export function CoachChatView({
 
           {sessionsExpanded && (
             <div className="min-h-0 flex-1 overflow-y-auto overscroll-y-contain px-3 pb-3">
-              {archivedSessions.length > 0 && (
-                <div className="mb-2 flex items-center gap-1.5 px-1">
-                  <button
-                    type="button"
-                    onClick={() => setSessionTab('active')}
-                    className={`shrink-0 rounded-lg px-2.5 py-1 text-[11px] font-bold transition ${
-                      sessionTab === 'active'
-                        ? 'bg-[#1F1D1A] text-white dark:bg-stone-100 dark:text-[#171614]'
-                        : 'text-stone-600 hover:bg-black/[0.05] dark:text-stone-400 dark:hover:bg-white/[0.08]'
-                    }`}
-                  >
-                    Active ({activeSessions.length})
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setSessionTab('archived')}
-                    className={`inline-flex shrink-0 items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-bold transition ${
-                      sessionTab === 'archived'
-                        ? 'bg-[#1F1D1A] text-white dark:bg-stone-100 dark:text-[#171614]'
-                        : 'text-stone-600 hover:bg-black/[0.05] dark:text-stone-400 dark:hover:bg-white/[0.08]'
-                    }`}
-                  >
-                    <Archive className="h-3 w-3" />
-                    Archived ({archivedSessions.length})
-                  </button>
-                </div>
-              )}
-
-              {sessionTab === 'active' && activeSessionId === null && (
-                <div className="mb-1 border-l-2 border-slop-accent bg-slop-soft-tint/70 px-3 py-2.5 text-xs">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="font-bold text-slop-ink">New Session</span>
-                    <span className="text-[10px] font-bold uppercase tracking-wider text-slop-accent">
-                      Draft
-                    </span>
-                  </div>
-                  <p className="mt-0.5 text-[11px] text-stone-500 dark:text-stone-400">
-                    Send a message to start this conversation.
-                  </p>
-                </div>
-              )}
-
-              {visibleSessions.length === 0 ? (
-                <p className="px-2 py-5 text-center text-xs text-stone-500 dark:text-stone-400">
-                  {sessionTab === 'archived'
-                    ? 'No archived sessions.'
-                    : archivedSessions.length > 0
-                      ? 'No active sessions. Check Archived for older chats.'
-                      : 'No past sessions yet.'}
-                </p>
-              ) : (
-                <div className="divide-y divide-black/[0.06] dark:divide-white/[0.07]">
-                  {visibleSessions.map((sess) => {
-                    const isActive = sess.id === activeSessionId;
-                    const isArchived = Boolean(sess.archivedAt);
-                    const isBusy =
-                      deletingSessionId === sess.id || archivingSessionId === sess.id;
-                    return (
-                      <div
-                        key={sess.id}
-                        className={`group flex items-start gap-2 border-l-2 px-2.5 py-2.5 transition ${
-                          isActive
-                            ? 'border-slop-accent bg-slop-soft-tint/65'
-                            : 'border-transparent hover:bg-black/[0.03] dark:hover:bg-white/[0.04]'
-                        }`}
-                      >
-                        <button
-                          type="button"
-                          onClick={() => void handleSelectSession(sess.id)}
-                          disabled={sending || isBusy}
-                          className="min-w-0 flex-1 text-left"
-                        >
-                          <div className="flex items-center gap-1.5">
-                            <span className="truncate text-xs font-bold text-slop-ink">
-                              {sess.title}
-                            </span>
-                          </div>
-                          {sess.lastMessagePreview && (
-                            <p className="mt-0.5 line-clamp-2 break-words text-[11px] leading-snug text-stone-500 dark:text-stone-400">
-                              {sess.lastMessagePreview}
-                            </p>
-                          )}
-                          <div className="font-mono-num mt-1 flex items-center gap-2 text-[10px] font-medium text-stone-400 dark:text-stone-500">
-                            <span>{formatShortDate(sess.updatedAt)}</span>
-                            <span>·</span>
-                            <span>
-                              {sess.messageCount} {sess.messageCount === 1 ? 'msg' : 'msgs'}
-                            </span>
-                          </div>
-                        </button>
-
-                        <div className="flex shrink-0 items-center gap-0.5">
-                          <button
-                            type="button"
-                            onClick={() => void handleArchiveSession(sess.id, !isArchived)}
-                            disabled={
-                              sending || Boolean(archivingSessionId) || Boolean(deletingSessionId)
-                            }
-                            aria-label={
-                              isArchived
-                                ? `Unarchive session ${sess.title}`
-                                : `Archive session ${sess.title}`
-                            }
-                            title={isArchived ? 'Unarchive session' : 'Archive session'}
-                            className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-stone-400 transition disabled:opacity-40 dark:text-stone-500 ${
-                              isArchived
-                                ? 'hover:bg-emerald-50 hover:text-emerald-700 dark:hover:bg-emerald-500/20 dark:hover:text-emerald-300'
-                                : 'hover:bg-amber-50 hover:text-amber-700 dark:hover:bg-amber-500/20 dark:hover:text-amber-300'
-                            }`}
-                          >
-                            {isArchived ? (
-                              <ArchiveRestore className="h-3.5 w-3.5" />
-                            ) : (
-                              <Archive className="h-3.5 w-3.5" />
-                            )}
-                          </button>
-
-                          <button
-                            type="button"
-                            onClick={() => void handleDeleteSession(sess.id)}
-                            disabled={
-                              sending || Boolean(deletingSessionId) || Boolean(archivingSessionId)
-                            }
-                            aria-label={`Delete session ${sess.title}`}
-                            title="Delete session"
-                            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-stone-400 transition hover:bg-rose-50 hover:text-rose-700 disabled:opacity-40 dark:text-stone-500 dark:hover:bg-rose-500/20 dark:hover:text-rose-300"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </button>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
+              {renderSessionList('sidebar')}
             </div>
           )}
         </div>
+        )}
 
         {/* ==================== ACCORDION 2: FIELD NOTES ==================== */}
         <div
@@ -1548,171 +1841,101 @@ export function CoachChatView({
     <div className="relative flex min-h-0 flex-1 flex-row overflow-hidden bg-slop-ground">
       {/* ==================== MAIN FULL-SCREEN CHAT COLUMN ==================== */}
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
-        {/* Clean Chat Header */}
-        <div className="relative z-20 flex shrink-0 items-center justify-between gap-2 border-b border-black/[0.07] bg-slop-ground px-4 py-2.5 dark:border-white/[0.08] sm:px-6 sm:py-3">
-          <div className="flex min-w-0 flex-1 items-center gap-2.5">
-            <div
-              className="hidden h-8 w-8 shrink-0 overflow-hidden rounded-xl lg:block"
-              style={{ backgroundColor: theme.highlight }}
+        {/* Chat header: a page title over the phone list, a back bar in a phone conversation */}
+        {showMobileThread ? (
+          <div className="relative z-20 flex shrink-0 items-center gap-1 border-b border-black/[0.07] bg-slop-ground px-1.5 py-1 dark:border-white/[0.08]">
+            <button
+              type="button"
+              onClick={handleBackToList}
+              aria-label="Back to sessions"
+              title="Back to sessions"
+              className="slop-btn inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-slop-ink transition hover:bg-black/[0.05] dark:hover:bg-white/[0.08]"
             >
-              <MascotImage
-                src={theme.mascotSrc}
-                avifSrc={theme.mascotAvifSrc}
-                alt=""
-                ariaHidden={true}
-              />
-            </div>
-
-            <h1 className="sr-only font-display text-lg font-bold text-slop-ink sm:not-sr-only sm:shrink-0">
+              <ChevronLeft aria-hidden="true" className="h-5 w-5 stroke-[2.25]" />
+            </button>
+            <h1 className="min-w-0 flex-1 truncate text-center font-display text-[0.9375rem] font-bold text-slop-ink">
+              {activeSession?.title ?? 'New conversation'}
+            </h1>
+            {/* Balances the back button so the title stays centred. */}
+            <span aria-hidden="true" className="w-11 shrink-0" />
+          </div>
+        ) : (
+          <div
+            className={`relative z-20 flex shrink-0 items-center gap-2 bg-slop-ground ${
+              isDesktopViewport
+                ? 'border-b border-black/[0.07] px-6 py-3 dark:border-white/[0.08]'
+                : 'px-4 pb-1 pt-4 sm:px-6'
+            }`}
+          >
+            {isDesktopViewport && (
+              <div
+                className="h-8 w-8 shrink-0 overflow-hidden rounded-xl"
+                style={{ backgroundColor: theme.highlight }}
+              >
+                <MascotImage
+                  src={theme.mascotSrc}
+                  avifSrc={theme.mascotAvifSrc}
+                  alt=""
+                  ariaHidden={true}
+                />
+              </div>
+            )}
+            <h1
+              className={`min-w-0 flex-1 truncate font-display font-bold text-slop-ink ${
+                isDesktopViewport ? 'text-lg' : 'text-[1.75rem] leading-tight tracking-tight'
+              }`}
+            >
               Chat
             </h1>
 
-            <div className="relative min-w-0 max-w-full sm:max-w-[260px]">
-              <button
-                ref={modelTriggerRef}
-                type="button"
-                popoverTarget={modelPopoverId}
-                aria-label={`Chat model: ${activeChatModelLabel}`}
-                aria-haspopup={chatEffort ? 'dialog' : 'listbox'}
-                aria-expanded={modelMenuOpen}
-                aria-controls={modelPopoverId}
-                disabled={savingModel || sending}
-                onKeyDown={(e) => {
-                  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-                    e.preventDefault();
-                    modelPopoverRef.current?.showPopover?.();
-                  }
-                }}
-                className="inline-flex min-h-9 max-w-full items-center gap-1.5 rounded-xl border border-black/[0.09] bg-slop-ground px-3 py-1.5 text-xs font-semibold pointer-coarse:min-h-11 text-stone-700 transition hover:bg-slop-panel disabled:opacity-60 dark:border-white/[0.12] dark:text-stone-200"
-              >
-                <span className="truncate">{activeChatModelLabel}</span>
-                <ChevronDown
-                  aria-hidden="true"
-                  className={`h-3.5 w-3.5 shrink-0 text-stone-500 transition-transform duration-150 dark:text-stone-400 ${
-                    modelMenuOpen ? 'rotate-180' : ''
-                  }`}
-                />
-              </button>
-
-              <div
-                ref={modelPopoverRef}
-                id={modelPopoverId}
-                popover="auto"
-                role={chatEffort ? 'dialog' : undefined}
-                aria-label={
-                  chatEffort ? `Chat model and ${chatEffort.label.toLowerCase()}` : undefined
-                }
-                className="slop-popover slop-msg-in max-h-80 min-w-[230px] max-w-[calc(100dvw-2rem)] overflow-y-auto rounded-2xl border border-black/[0.1] bg-slop-surface p-1.5 shadow-lg dark:border-white/[0.12]"
-              >
-                <div
-                  role="listbox"
-                  aria-label="Select chat model"
-                  onKeyDown={handleModelListboxKeyDown}
-                >
-                  {modelOptions.map((m, idx) => {
-                    const selected = m.id === activeChatModel;
-                    return (
-                      <button
-                        key={m.id || '__default__'}
-                        ref={(el) => {
-                          modelOptionRefs.current[idx] = el;
-                        }}
-                        type="button"
-                        role="option"
-                        aria-selected={selected}
-                        onMouseEnter={() => setHighlightedModelIdx(idx)}
-                        onClick={() => void handleSelectChatModel(m.id)}
-                        className={`flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-left text-xs transition ${
-                          selected
-                            ? 'bg-slop-soft-tint text-slop-accent font-bold'
-                            : 'font-medium text-stone-700 hover:bg-slop-panel hover:text-slop-ink dark:text-stone-300'
-                        }`}
-                      >
-                        <span className="truncate">{m.label}</span>
-                        {selected && <Check aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />}
-                      </button>
-                    );
-                  })}
-                </div>
-
-                {chatEffort && (
-                  <div className="mt-1.5 border-t border-black/[0.08] px-2 pb-1 pt-2 dark:border-white/[0.1]">
-                    <div className="text-[0.625rem] font-bold uppercase tracking-wider text-stone-500 dark:text-stone-400">
-                      {chatEffort.label}
-                    </div>
-                    <div
-                      role="radiogroup"
-                      aria-label={chatEffort.label}
-                      className="mt-1.5 flex flex-wrap gap-1"
-                    >
-                      {['', ...availableChatEfforts].map((effort) => {
-                        const selected = effort === activeChatEffort;
-                        return (
-                          <button
-                            key={effort || '__default__'}
-                            type="button"
-                            role="radio"
-                            aria-checked={selected}
-                            onClick={() => void handleSelectChatEffort(effort)}
-                            className={`rounded-lg px-2 py-1 text-[0.6875rem] font-semibold transition ${
-                              selected
-                                ? 'bg-slop-accent text-white'
-                                : 'bg-slop-panel text-stone-700 hover:bg-black/[0.08] dark:text-stone-300 dark:hover:bg-white/[0.1]'
-                            }`}
-                          >
-                            {formatReasoningEffortLabel(effort)}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-                )}
-              </div>
-            </div>
-          </div>
-
-          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
-            {activeSession && !activeSession.archivedAt && (
+            {isDesktopViewport && activeSession && !activeSession.archivedAt && (
               <button
                 type="button"
                 onClick={() => void handleArchiveSession(activeSession.id, true)}
                 disabled={sending || Boolean(archivingSessionId) || Boolean(deletingSessionId)}
                 title="Archive this chat (find it later under Sessions → Archived)"
-                // On phones this lives in the Sessions drawer, keeping the header uncluttered.
-                className="slop-btn hidden h-9 shrink-0 items-center justify-center gap-1.5 rounded-xl border border-black/[0.09] bg-slop-ground px-3 text-xs font-bold text-stone-700 transition hover:bg-slop-panel hover:text-slop-ink disabled:opacity-45 dark:border-white/[0.1] dark:text-stone-300 sm:inline-flex"
+                className="slop-btn inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-xl px-3 text-xs font-bold text-stone-600 transition hover:bg-black/[0.05] hover:text-slop-ink disabled:opacity-45 dark:text-stone-300 dark:hover:bg-white/[0.08]"
               >
                 <Archive aria-hidden="true" className="h-3.5 w-3.5" />
                 Archive
               </button>
             )}
 
-            <button
-              type="button"
-              onClick={handleStartNewSession}
-              disabled={sending || (activeSessionId === null && messages.length === 0)}
-              aria-label="New session"
-              title="New session"
-              className="slop-btn inline-flex h-9 w-9 shrink-0 items-center justify-center gap-1.5 rounded-xl border border-black/[0.09] bg-slop-ground text-xs font-bold text-slop-ink transition hover:bg-slop-panel disabled:opacity-45 dark:border-white/[0.1] sm:w-auto sm:px-3 pointer-coarse:h-11 pointer-coarse:w-11 sm:pointer-coarse:w-auto"
-            >
-              <Plus className="h-4 w-4 stroke-[2.5] text-slop-accent sm:h-3.5 sm:w-3.5" />
-              <span className="hidden sm:inline">New</span>
-            </button>
+            {/* On phones a new chat starts from the box under the session list. */}
+            {isDesktopViewport && (
+              <button
+                type="button"
+                onClick={handleStartNewSession}
+                disabled={sending || (activeSessionId === null && messages.length === 0)}
+                className="slop-btn inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-xl px-3 text-xs font-bold text-slop-ink transition hover:bg-black/[0.05] disabled:opacity-45 dark:hover:bg-white/[0.08]"
+              >
+                <Plus aria-hidden="true" className="h-3.5 w-3.5 stroke-[2.5] text-slop-accent" />
+                New
+              </button>
+            )}
 
             <button
               type="button"
               aria-expanded={sidebarOpen}
               aria-controls={isDesktopViewport ? desktopSidebarId : mobileDrawerId}
-              onClick={() => setSidebarOpen((prev) => !prev)}
+              onClick={() => {
+                // The phone drawer has no Sessions section: the list is the page itself.
+                if (!isDesktopViewport && (activeAccordion === 'sessions' || activeAccordion === null)) {
+                  setActiveAccordion('notes');
+                }
+                setSidebarOpen((prev) => !prev);
+              }}
               title={`${memories.length} field ${memories.length === 1 ? 'note' : 'notes'}`}
-              className={`slop-btn inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-bold text-slop-ink transition sm:gap-2 sm:px-3 pointer-coarse:min-h-11 ${
+              className={`slop-btn inline-flex shrink-0 items-center gap-1.5 rounded-xl px-3 text-xs font-bold text-slop-ink transition ${
+                isDesktopViewport ? 'h-9' : 'h-10'
+              } ${
                 sidebarOpen
-                  ? 'border-slop-accent bg-slop-soft-tint/70'
-                  : 'border-black/[0.09] bg-slop-ground hover:bg-slop-panel dark:border-white/[0.12]'
+                  ? 'bg-slop-soft-tint text-slop-accent'
+                  : 'hover:bg-black/[0.05] dark:hover:bg-white/[0.08]'
               }`}
             >
               <FieldNotesIcon />
-              <span className="hidden sm:inline">Sessions &amp; Notes</span>
-              <span className="sm:hidden">Sessions</span>
+              <span>{isDesktopViewport ? 'Sessions & Notes' : 'Notes'}</span>
               {memories.length > 0 && (
                 <span
                   aria-label={`${memories.length} field ${memories.length === 1 ? 'note' : 'notes'}`}
@@ -1723,10 +1946,10 @@ export function CoachChatView({
               )}
             </button>
           </div>
-        </div>
+        )}
 
         {/* Archived session banner */}
-        {activeSession?.archivedAt && (
+        {activeSession?.archivedAt && !showMobileList && (
           <div className="flex shrink-0 items-center justify-between gap-3 border-b border-black/[0.07] bg-slop-panel px-4 py-2 text-xs text-stone-600 dark:border-white/[0.08] dark:text-stone-300 sm:px-6">
             <span className="inline-flex min-w-0 items-center gap-1.5 font-medium">
               <Archive className="h-3.5 w-3.5 shrink-0 text-stone-400 dark:text-stone-500" />
@@ -1761,7 +1984,10 @@ export function CoachChatView({
           </div>
         )}
 
-        {/* Message Thread */}
+        {/* Message Thread (on phones the session list comes first) */}
+        {showMobileList ? (
+          renderMobileSessionPage()
+        ) : (
         <div
           ref={threadContainerRef}
           className="min-h-0 flex-1 overflow-y-auto overscroll-y-contain bg-slop-ground px-4 py-6 sm:px-6"
@@ -1773,41 +1999,7 @@ export function CoachChatView({
                 Loading conversation...
               </div>
             ) : messages.length === 0 && !pendingUserText ? (
-              <div className="flex flex-col items-center justify-center-safe py-6 text-center sm:py-16">
-                <div
-                  className="mb-4 h-16 w-16 overflow-hidden rounded-2xl"
-                  style={{ backgroundColor: theme.highlight }}
-                >
-                  <MascotImage
-                    src={theme.mascotSrc}
-                    avifSrc={theme.mascotAvifSrc}
-                    alt=""
-                    ariaHidden={true}
-                  />
-                </div>
-                <h2 className="font-display text-xl font-bold text-slop-ink">
-                  Hey {settings.athlete.name || 'Runner'} — how are the legs?
-                </h2>
-                <p className="mt-1.5 text-xs text-stone-500 dark:text-stone-400">
-                  Ask about your plan, report how a run felt, or request a change.
-                </p>
-                {/* Starters fill the box rather than sending, so they can be edited first. */}
-                <div className="mt-5 flex max-w-xl flex-wrap justify-center gap-2">
-                  {CHAT_STARTER_PROMPTS.map((prompt) => (
-                    <button
-                      key={prompt}
-                      type="button"
-                      onClick={() => {
-                        setDraft(prompt);
-                        textareaRef.current?.focus();
-                      }}
-                      className="slop-btn rounded-xl border border-black/[0.09] bg-slop-ground px-3 py-2 text-left text-xs font-semibold text-stone-700 transition hover:border-slop-accent/40 hover:bg-slop-soft-tint hover:text-slop-ink dark:border-white/[0.12] dark:text-stone-300 pointer-coarse:min-h-11"
-                    >
-                      {prompt}
-                    </button>
-                  ))}
-                </div>
-              </div>
+              renderGreeting()
             ) : (
               <>
                 {messages.map((msg) => {
@@ -2038,17 +2230,20 @@ export function CoachChatView({
           </div>
         </div>
 
-        {/* Ultra-Clean Full-Width Bottom Composer */}
+        )}
+
+        {/* Composer: one card holding the message, the chat model and the send button */}
         <form
           onSubmit={(e) => {
             e.preventDefault();
-            void sendMessage();
+            if (showMobileList) sendFromList();
+            else void sendMessage();
           }}
-          className="shrink-0 border-t border-black/[0.07] bg-slop-ground px-4 py-3 dark:border-white/[0.08] sm:px-6"
+          className="shrink-0 bg-slop-ground px-3 pb-3 pt-2 sm:px-6"
         >
-          <div className="mx-auto flex max-w-3xl items-end gap-2">
+          <div className="slop-composer mx-auto max-w-3xl rounded-[1.375rem] px-3 pb-2 pt-2.5">
             <label htmlFor={composerInputId} className="sr-only">
-              Message Coach
+              {showMobileList ? 'Start a new chat with Coach' : 'Message Coach'}
             </label>
             <textarea
               ref={textareaRef}
@@ -2064,26 +2259,137 @@ export function CoachChatView({
                   if (e.nativeEvent.isComposing || e.keyCode === 229) {
                     return;
                   }
-                  void sendMessage();
+                  if (showMobileList) sendFromList();
+                  else void sendMessage();
                 }
               }}
-              disabled={sending}
-              placeholder="Message Coach..."
-              className="slop-input slop-autogrow-textarea min-w-0 flex-1 resize-none rounded-xl px-4 py-2.5 text-base leading-snug font-medium text-slop-ink placeholder:text-stone-500 disabled:opacity-60 dark:placeholder:text-stone-400 sm:text-sm sm:leading-normal"
+              // On the list the next chat can be written while a reply is on its way.
+              disabled={sending && !showMobileList}
+              placeholder={showMobileList ? 'Start a new chat...' : 'Message Coach...'}
+              className="slop-autogrow-textarea block min-h-7 resize-none bg-transparent px-1 py-0.5 text-base leading-snug font-medium text-slop-ink outline-none placeholder:text-stone-500 disabled:opacity-60 dark:placeholder:text-stone-400 sm:text-sm sm:leading-normal"
             />
-            <button
-              type="submit"
-              disabled={sending || loading || loadingSession || !draft.trim()}
-              aria-label={sending ? 'Sending message' : 'Send message'}
-              className="slop-btn bg-slop-accent inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center gap-1.5 rounded-xl text-xs font-bold text-white disabled:opacity-45 sm:w-auto sm:px-5"
-            >
-              {sending ? (
-                <RefreshCw aria-hidden="true" className="h-4 w-4 animate-spin" />
-              ) : (
-                <Send aria-hidden="true" className="h-4 w-4" />
-              )}
-              <span className="hidden sm:inline">{sending ? 'Sending' : 'Send'}</span>
-            </button>
+            <div className="mt-1.5 flex items-center gap-2">
+                <div className="relative min-w-0 max-w-[16rem]">
+                  <button
+                    ref={modelTriggerRef}
+                    type="button"
+                    popoverTarget={modelPopoverId}
+                    aria-label={`Chat model: ${activeChatModelLabel}`}
+                    aria-haspopup={chatEffort ? 'dialog' : 'listbox'}
+                    aria-expanded={modelMenuOpen}
+                    aria-controls={modelPopoverId}
+                    disabled={savingModel || sending}
+                    onKeyDown={(e) => {
+                      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+                        e.preventDefault();
+                        modelPopoverRef.current?.showPopover?.();
+                      }
+                    }}
+                    className="inline-flex h-8 max-w-full items-center gap-1 rounded-full border border-black/[0.09] bg-slop-ground px-3 text-xs font-semibold text-stone-700 transition hover:bg-black/[0.04] disabled:opacity-60 pointer-coarse:h-9 dark:border-white/[0.12] dark:text-stone-200 dark:hover:bg-white/[0.06]"
+                  >
+                    <span className="truncate">{activeChatModelLabel}</span>
+                    <ChevronDown
+                      aria-hidden="true"
+                      className={`h-3 w-3 shrink-0 text-stone-500 transition-transform duration-150 dark:text-stone-400 ${
+                        modelMenuOpen ? 'rotate-180' : ''
+                      }`}
+                    />
+                  </button>
+
+                  <div
+                    ref={modelPopoverRef}
+                    id={modelPopoverId}
+                    popover="auto"
+                    role={chatEffort ? 'dialog' : undefined}
+                    aria-label={
+                      chatEffort ? `Chat model and ${chatEffort.label.toLowerCase()}` : undefined
+                    }
+                    className="slop-popover slop-msg-in max-h-80 min-w-[230px] max-w-[calc(100dvw-2rem)] overflow-y-auto rounded-2xl border border-black/[0.1] bg-slop-surface p-1.5 shadow-lg dark:border-white/[0.12]"
+                  >
+                    <div
+                      role="listbox"
+                      aria-label="Select chat model"
+                      onKeyDown={handleModelListboxKeyDown}
+                    >
+                      {modelOptions.map((m, idx) => {
+                        const selected = m.id === activeChatModel;
+                        return (
+                          <button
+                            key={m.id || '__default__'}
+                            ref={(el) => {
+                              modelOptionRefs.current[idx] = el;
+                            }}
+                            type="button"
+                            role="option"
+                            aria-selected={selected}
+                            onMouseEnter={() => setHighlightedModelIdx(idx)}
+                            onClick={() => void handleSelectChatModel(m.id)}
+                            className={`flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-left text-xs transition ${
+                              selected
+                                ? 'bg-slop-soft-tint text-slop-accent font-bold'
+                                : 'font-medium text-stone-700 hover:bg-slop-panel hover:text-slop-ink dark:text-stone-300'
+                            }`}
+                          >
+                            <span className="truncate">{m.label}</span>
+                            {selected && <Check aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    {chatEffort && (
+                      <div className="mt-1.5 border-t border-black/[0.08] px-2 pb-1 pt-2 dark:border-white/[0.1]">
+                        <div className="text-[0.625rem] font-bold uppercase tracking-wider text-stone-500 dark:text-stone-400">
+                          {chatEffort.label}
+                        </div>
+                        <div
+                          role="radiogroup"
+                          aria-label={chatEffort.label}
+                          className="mt-1.5 flex flex-wrap gap-1"
+                        >
+                          {['', ...availableChatEfforts].map((effort) => {
+                            const selected = effort === activeChatEffort;
+                            return (
+                              <button
+                                key={effort || '__default__'}
+                                type="button"
+                                role="radio"
+                                aria-checked={selected}
+                                onClick={() => void handleSelectChatEffort(effort)}
+                                className={`rounded-lg px-2 py-1 text-[0.6875rem] font-semibold transition ${
+                                  selected
+                                    ? 'bg-slop-accent text-white'
+                                    : 'bg-slop-panel text-stone-700 hover:bg-black/[0.08] dark:text-stone-300 dark:hover:bg-white/[0.1]'
+                                }`}
+                              >
+                                {formatReasoningEffortLabel(effort)}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+              <span className="flex-1" />
+
+              <button
+                type="submit"
+                disabled={
+                  sending || loading || (loadingSession && !showMobileList) || !draft.trim()
+                }
+                aria-label={sending ? 'Sending message' : 'Send message'}
+                title="Send"
+                className="slop-btn bg-slop-accent inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-white transition disabled:opacity-40 pointer-coarse:h-10 pointer-coarse:w-10"
+              >
+                {sending ? (
+                  <RefreshCw aria-hidden="true" className="h-4 w-4 animate-spin" />
+                ) : (
+                  <ArrowUp aria-hidden="true" className="h-[1.125rem] w-[1.125rem] stroke-[2.5]" />
+                )}
+              </button>
+            </div>
           </div>
         </form>
       </div>
@@ -2109,7 +2415,7 @@ export function CoachChatView({
       <dialog
         ref={mobileDrawerRef}
         id={mobileDrawerId}
-        aria-label="Sessions and Field Notes"
+        aria-label="Field Notes and this week"
         onClose={() => {
           if (!isDesktopViewport) setSidebarOpen(false);
         }}
@@ -2121,7 +2427,7 @@ export function CoachChatView({
         className="slop-drawer-dialog lg:hidden"
       >
         <div className="slop-drawer-sheet">
-          {!isDesktopViewport ? renderSidebarContent() : null}
+          {!isDesktopViewport ? renderSidebarContent({ includeSessions: false }) : null}
         </div>
       </dialog>
     </div>

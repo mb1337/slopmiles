@@ -525,6 +525,19 @@ a.bg-slop-accent:hover {
   .slop-input:focus:not(:focus-visible) {
     outline: none;
   }
+
+  /* Chat composer: a card around the message box, lit while the box has focus */
+  .slop-composer {
+    border: 1px solid var(--slop-input-border);
+    background-color: var(--slop-panel);
+    transition: background-color 140ms ease, border-color 140ms ease, box-shadow 140ms ease;
+  }
+
+  .slop-composer:focus-within {
+    background-color: var(--slop-ground);
+    border-color: var(--slop-accent);
+    box-shadow: 0 0 0 3px color-mix(in oklab, var(--slop-accent) 18%, transparent);
+  }
 }
 
 /* Prevent iOS Safari automatic viewport zoom when focusing form controls (< 16px).
@@ -560,6 +573,7 @@ a.bg-slop-accent:hover {
   .slop-surface,
   .slop-surface-subtle,
   .slop-input,
+  .slop-composer,
   .slop-confirm-dialog {
     border: 1px solid ButtonBorder;
     box-shadow: none;

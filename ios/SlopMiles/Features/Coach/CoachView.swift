@@ -1,148 +1,443 @@
 import SwiftUI
 
+/// The Chat tab: the conversation list, with each conversation pushed on top of it.
 struct CoachView: View {
+    @State private var showingThread = false
+
+    var body: some View {
+        NavigationStack {
+            ChatListView(showingThread: $showingThread)
+                .navigationDestination(isPresented: $showingThread) {
+                    ChatThreadView()
+                }
+        }
+    }
+}
+
+// MARK: - Conversation list
+
+/// Every conversation, newest first, with a box at the bottom that starts a new one.
+private struct ChatListView: View {
+    @Binding var showingThread: Bool
+
     @Environment(CoachStore.self) private var coach
     @Environment(AppSession.self) private var session
     @Environment(\.slop) private var theme
 
-    @State private var draft = ""
-    @State private var showingSessions = false
+    @State private var renaming: CoachChatSession?
+    @State private var newTitle = ""
+    @State private var deleting: CoachChatSession?
+    @State private var filter: SessionFilter = .active
+    @State private var error: ErrorMessage?
+    @FocusState private var inputFocused: Bool
+
+    private var draft: Binding<String> {
+        Binding(
+            get: { coach.drafts[CoachStore.newChatDraftKey, default: ""] },
+            set: { coach.drafts[CoachStore.newChatDraftKey] = $0 }
+        )
+    }
+
+    var body: some View {
+        content
+            .scrollDismissesKeyboard(.interactively)
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                ChatComposer(
+                    text: draft,
+                    placeholder: "Start a new chat...",
+                    canSend: !coach.isSending && coach.hasLoaded,
+                    focused: $inputFocused,
+                    send: send
+                )
+            }
+            .slopScreenBackground()
+            // The app header and the tab already say where this is; the title names the back button.
+            .navigationTitle("Chat")
+            .toolbar(.hidden, for: .navigationBar)
+            .task {
+                if !coach.hasLoaded {
+                    try? await coach.load()
+                }
+            }
+            .refreshable {
+                if coach.hasLoaded {
+                    await $error.capture("Couldn't load chat") { try await coach.refresh() }
+                } else {
+                    try? await coach.load()
+                }
+            }
+            .alert("Rename Conversation", isPresented: Binding(
+                get: { renaming != nil },
+                set: { if !$0 { renaming = nil } }
+            )) {
+                TextField("Title", text: $newTitle)
+                Button("Cancel", role: .cancel) {}
+                Button("Rename") {
+                    guard let chat = renaming, let title = newTitle.nonEmpty else { return }
+                    Task { await $error.capture("Couldn't rename") { try await coach.rename(chat, to: title) } }
+                }
+            }
+            .errorAlert($error)
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        if !coach.hasLoaded {
+            ScrollView {
+                if let loadError = coach.loadError, !coach.isLoading {
+                    MascotEmptyState(String(localized: "Couldn't load chat"), message: loadError) {
+                        Button("Try Again") {
+                            Task { try? await coach.load() }
+                        }
+                        .buttonStyle(AccentButtonStyle(fullWidth: false))
+                    }
+                    .padding(.top, 40)
+                } else {
+                    LoadingView(title: "Loading conversations…")
+                        .frame(height: 260)
+                }
+            }
+        } else if coach.sessions.isEmpty, coach.pendingNewChatText == nil {
+            ScrollView {
+                ChatGreeting { suggestion in
+                    draft.wrappedValue = suggestion
+                    inputFocused = true
+                }
+                .padding(16)
+            }
+        } else {
+            // A plain list: full-width rows on the page with hairlines between, no cards.
+            List {
+                Text("Chat")
+                    .displayFont(28)
+                    .foregroundStyle(SlopTheme.ink)
+                    .accessibilityAddTraits(.isHeader)
+                    .listRowInsets(EdgeInsets(top: 8, leading: 20, bottom: 6, trailing: 20))
+                    .listRowSeparator(.hidden)
+                    .listRowBackground(theme.ground)
+                // Like the web list: Active and Archived filters, once anything is archived.
+                if !coach.archivedSessions.isEmpty {
+                    filterPills
+                        .listRowInsets(EdgeInsets(top: 4, leading: 20, bottom: 8, trailing: 20))
+                        .listRowSeparator(.hidden)
+                        .listRowBackground(theme.ground)
+                }
+                if filter == .active, let pending = coach.pendingNewChatText {
+                    Section {
+                        Button {
+                            // Showing the new conversation means none other is open.
+                            if coach.activeSessionID != nil { coach.startNewChat() }
+                            showingThread = true
+                        } label: {
+                            rowLabel(
+                                title: String(localized: "New conversation"),
+                                preview: pending,
+                                detail: nil,
+                                replying: true
+                            )
+                        }
+                        .buttonStyle(.plain)
+                        .listRowInsets(Self.rowInsets)
+                        .listRowSeparatorTint(SlopTheme.border)
+                        .listRowBackground(theme.ground)
+                    }
+                }
+                Section {
+                    let shown = filter == .archived ? coach.archivedSessions : coach.visibleSessions
+                    ForEach(shown) { chat in
+                        row(chat)
+                    }
+                    if shown.isEmpty, coach.pendingNewChatText == nil || filter == .archived {
+                        Text(filter == .archived
+                             ? "No archived conversations."
+                             : "No active conversations. Check Archived for older chats.")
+                            .bodyFont(12)
+                            .foregroundStyle(SlopTheme.muted)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 20)
+                            .listRowSeparator(.hidden)
+                            .listRowBackground(theme.ground)
+                    }
+                }
+            }
+            .listStyle(.plain)
+            .listSectionSeparator(.hidden)
+            .onChange(of: coach.archivedSessions.isEmpty) { _, empty in
+                // With nothing archived the pills go away, so show the active list again.
+                if empty { filter = .active }
+            }
+        }
+    }
+
+    private enum SessionFilter { case active, archived }
+
+    /// The web list's `Active (3)` / `Archived (1)` pills.
+    private var filterPills: some View {
+        HStack(spacing: 6) {
+            filterPill(.active, title: "Active (\(coach.visibleSessions.count))", systemImage: nil)
+            filterPill(.archived, title: "Archived (\(coach.archivedSessions.count))", systemImage: "archivebox")
+            Spacer(minLength: 0)
+        }
+    }
+
+    private func filterPill(_ value: SessionFilter, title: LocalizedStringKey, systemImage: String?) -> some View {
+        let selected = filter == value
+        return Button {
+            withAnimation(.snappy(duration: 0.2)) { filter = value }
+        } label: {
+            HStack(spacing: 4) {
+                if let systemImage {
+                    Image(systemName: systemImage).font(.system(size: 11, weight: .semibold))
+                }
+                Text(title).bodyFont(12, weight: .bold)
+            }
+            .foregroundStyle(selected ? theme.ground : SlopTheme.secondary)
+            .padding(.horizontal, 12)
+            .frame(minHeight: 32)
+            .background(selected ? SlopTheme.ink : .clear, in: .rect(cornerRadius: 8))
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    /// Opens a new conversation, which sends the message itself so a failure shows there.
+    private func send() {
+        guard let text = draft.wrappedValue.nonEmpty, !coach.isSending else { return }
+        draft.wrappedValue = ""
+        coach.startNewChat()
+        coach.queuedNewChatMessage = text
+        showingThread = true
+    }
+
+    private func open(_ chat: CoachChatSession) {
+        showingThread = true
+        // A conversation whose reply is still coming is already open.
+        guard chat.id != coach.activeSessionID || coach.messages.isEmpty else { return }
+        Task { try? await coach.open(chat) }
+    }
+
+    private func row(_ chat: CoachChatSession) -> some View {
+        Button {
+            open(chat)
+        } label: {
+            rowLabel(
+                title: chat.title,
+                preview: chat.lastMessagePreview,
+                detail: DateFormatting.relative(chat.updatedAt),
+                replying: coach.replyingSessionID == chat.id
+            )
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(SlopTheme.ink)
+        .listRowInsets(Self.rowInsets)
+        .listRowSeparatorTint(SlopTheme.border)
+        .listRowBackground(theme.ground)
+        .swipeActions {
+            // Not `role: .destructive`, which removes the row before the deletion is confirmed.
+            Button("Delete", systemImage: "trash") { deleting = chat }
+                .tint(.red)
+            archiveButton(chat)
+                .tint(.indigo)
+        }
+        // Archive and Delete are swipe actions; a long press offers them too, with Rename.
+        .contextMenu {
+            renameButton(chat)
+            archiveButton(chat)
+            Button("Delete", systemImage: "trash", role: .destructive) { deleting = chat }
+        }
+        .confirmationDialog(
+            "Delete this conversation?",
+            isPresented: Binding(get: { deleting?.id == chat.id }, set: { if !$0 { deleting = nil } }),
+            titleVisibility: .visible
+        ) {
+            Button("Delete Conversation", role: .destructive) {
+                Task { await $error.capture("Couldn't delete conversation") { try await coach.delete(chat) } }
+            }
+        } message: {
+            Text("“\(chat.title)” and its messages are permanently deleted. Archive it instead to keep them.")
+        }
+    }
+
+    private static let rowInsets = EdgeInsets(top: 12, leading: 20, bottom: 12, trailing: 20)
+
+    private func rowLabel(title: String, preview: String?, detail: String?, replying: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(spacing: 8) {
+                Text(title).bodyFont(15, weight: .bold).lineLimit(1)
+                Spacer(minLength: 0)
+                if replying {
+                    HStack(spacing: 4) {
+                        ProgressView().controlSize(.mini)
+                        Text("Replying").bodyFont(11, weight: .bold)
+                    }
+                    .foregroundStyle(theme.accent)
+                }
+            }
+            if let preview {
+                Text(preview).bodyFont(13).foregroundStyle(SlopTheme.muted).lineLimit(2)
+            }
+            if let detail {
+                Text(detail)
+                    .bodyFont(11, weight: .medium)
+                    .foregroundStyle(SlopTheme.faint)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(.rect)
+    }
+
+    private func renameButton(_ chat: CoachChatSession) -> some View {
+        Button("Rename", systemImage: "pencil") {
+            newTitle = chat.title
+            renaming = chat
+        }
+    }
+
+    private func archiveButton(_ chat: CoachChatSession) -> some View {
+        Button(chat.isArchived ? "Unarchive" : "Archive", systemImage: "archivebox") {
+            Task { await $error.capture("Couldn't archive conversation") { try await coach.setArchived(chat, archived: !chat.isArchived) } }
+        }
+    }
+}
+
+// MARK: - Conversation
+
+/// One conversation, pushed over the list; the back button returns to it.
+private struct ChatThreadView: View {
+    @Environment(CoachStore.self) private var coach
+    @Environment(\.dismiss) private var dismiss
+
     @State private var error: ErrorMessage?
     @FocusState private var inputFocused: Bool
 
     private let bottomID = "bottom"
 
+    /// A new conversation shares its draft with the list's box.
+    private var draftKey: String { coach.activeSessionID ?? CoachStore.newChatDraftKey }
+
+    private var draft: Binding<String> {
+        let key = draftKey
+        return Binding(
+            get: { coach.drafts[key, default: ""] },
+            set: { coach.drafts[key] = $0 }
+        )
+    }
+
     var body: some View {
-        VStack(spacing: 0) {
-            toolbar
-            ScrollViewReader { proxy in
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 24) {
-                        if !coach.hasLoaded {
-                            if let loadError = coach.loadError, !coach.isLoading {
-                                MascotEmptyState(String(localized: "Couldn't load chat"), message: loadError) {
-                                    Button("Try Again") {
-                                        Task { try? await coach.load() }
-                                    }
-                                    .buttonStyle(AccentButtonStyle(fullWidth: false))
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 24) {
+                    if coach.messages.isEmpty, coach.pendingMessage == nil {
+                        if coach.isLoading {
+                            LoadingView(title: "Loading conversation…")
+                                .frame(height: 260)
+                        } else if coach.activeSessionID != nil, let loadError = coach.loadError {
+                            MascotEmptyState(String(localized: "Couldn't load chat"), message: loadError) {
+                                Button("Try Again") {
+                                    Task { try? await coach.load() }
                                 }
-                            } else {
-                                LoadingView(title: "Loading conversation…")
-                                    .frame(height: 260)
+                                .buttonStyle(AccentButtonStyle(fullWidth: false))
                             }
-                        } else if coach.messages.isEmpty, coach.pendingMessage == nil {
-                            if coach.isLoading {
-                                LoadingView(title: "Loading conversation…")
-                                    .frame(height: 260)
-                            } else if coach.activeSessionID != nil, let loadError = coach.loadError {
-                                MascotEmptyState(String(localized: "Couldn't load chat"), message: loadError) {
-                                    Button("Try Again") {
-                                        Task { try? await coach.load() }
-                                    }
-                                    .buttonStyle(AccentButtonStyle(fullWidth: false))
-                                }
-                            } else {
-                                emptyState
+                        } else {
+                            ChatGreeting { suggestion in
+                                draft.wrappedValue = suggestion
+                                inputFocused = true
                             }
                         }
-                        ForEach(coach.messages) { message in
-                            MessageView(message: message, error: $error)
-                                .id(message.id)
-                        }
-                        if let pending = coach.pendingMessage {
-                            VStack(alignment: .trailing, spacing: 4) {
-                                UserBubble(text: pending)
-                                Text("Sending...")
-                                    .bodyFont(10, weight: .medium)
-                                    .foregroundStyle(SlopTheme.faint)
-                                    .padding(.horizontal, 4)
-                            }
-                            .frame(maxWidth: .infinity, alignment: .trailing)
-                            ThinkingIndicator()
-                        }
-                        Color.clear.frame(height: 1).id(bottomID)
                     }
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 24)
+                    ForEach(coach.messages) { message in
+                        MessageView(message: message, error: $error)
+                            .id(message.id)
+                    }
+                    if let pending = coach.pendingMessage {
+                        VStack(alignment: .trailing, spacing: 4) {
+                            UserBubble(text: pending)
+                            Text("Sending...")
+                                .bodyFont(10, weight: .medium)
+                                .foregroundStyle(SlopTheme.faint)
+                                .padding(.horizontal, 4)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .trailing)
+                        ThinkingIndicator()
+                    }
+                    Color.clear.frame(height: 1).id(bottomID)
                 }
-                .defaultScrollAnchor(.bottom)
-                .scrollDismissesKeyboard(.interactively)
-                .onChange(of: coach.messages.count) { scrollToBottom(proxy) }
-                .onChange(of: coach.pendingMessage) { scrollToBottom(proxy) }
-                .safeAreaInset(edge: .bottom, spacing: 0) { composer }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 24)
+            }
+            .defaultScrollAnchor(.bottom)
+            .scrollDismissesKeyboard(.interactively)
+            .onChange(of: coach.messages.count) { scrollToBottom(proxy) }
+            .onChange(of: coach.pendingMessage) { scrollToBottom(proxy) }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                ChatComposer(
+                    text: draft,
+                    placeholder: "Message Coach...",
+                    canSend: !coach.isSending && !coach.isLoading,
+                    focused: $inputFocused,
+                    send: { sendDraft() }
+                )
+            }
+        }
+        .task {
+            if let queued = coach.queuedNewChatMessage {
+                coach.queuedNewChatMessage = nil
+                send(queued)
             }
         }
         .slopScreenBackground()
-        .sheet(isPresented: $showingSessions) {
-            SessionsSheet()
-        }
-        .task {
-            if !coach.hasLoaded {
-                try? await coach.load()
-            }
-        }
+        .navigationTitle(coach.activeSession?.title ?? String(localized: "New conversation"))
+        .navigationBarTitleDisplayMode(.inline)
         .refreshable {
-            if coach.hasLoaded {
-                await $error.capture("Couldn't load chat") { try await coach.refresh() }
-            } else {
-                try? await coach.load()
-            }
+            await $error.capture("Couldn't load chat") { try await coach.refresh() }
+        }
+        .onChange(of: coach.activeSessionID) { old, new in
+            // Archived or deleted from elsewhere: there is nothing left to show here.
+            if old != nil, new == nil, coach.pendingMessage == nil { dismiss() }
         }
         .errorAlert($error)
     }
 
-    // MARK: Toolbar
-
-    /// Laid out like the web chat header on a phone: the chat model on the left, then New and Sessions.
-    private var toolbar: some View {
-        HStack(spacing: 8) {
-            if let settings = session.settings {
-                ChatModelMenu(settings: settings)
-                    .disabled(coach.isSending)
-            }
-
-            Spacer(minLength: 4)
-
-            Button {
-                coach.startNewChat()
-                inputFocused = true
-            } label: {
-                Image(systemName: "plus")
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(theme.accent)
-                    .frame(width: 44, height: 44)
-                    .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(SlopTheme.borderStrong))
-                    .contentShape(.rect)
-            }
-            .buttonStyle(.plain)
-            .disabled(coach.isSending || coach.messages.isEmpty)
-            .opacity(coach.isSending || coach.messages.isEmpty ? 0.45 : 1)
-            .accessibilityLabel("New session")
-
-            Button {
-                showingSessions = true
-            } label: {
-                Label("Sessions", systemImage: "list.bullet.rectangle")
-                    .labelStyle(TightLabelStyle())
-                    .bodyFont(13, weight: .bold)
-                    .foregroundStyle(SlopTheme.ink)
-                    .padding(.horizontal, 12)
-                    .frame(minHeight: 44)
-                    .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(SlopTheme.borderStrong))
-                    .contentShape(.rect)
-            }
-            .buttonStyle(.plain)
-            .fixedSize()
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 10)
-        .background(theme.ground)
-        .overlay(alignment: .bottom) { Hairline() }
+    private func sendDraft() {
+        guard let text = draft.wrappedValue.nonEmpty else { return }
+        draft.wrappedValue = ""
+        send(text)
     }
 
-    // MARK: Empty state
+    /// Sends `text`, putting it back in the box if the coach never got it.
+    private func send(_ text: String) {
+        let sessionID = coach.activeSessionID
+        let key = draftKey
+        Task {
+            await $error.capture("Your coach couldn't reply") {
+                do {
+                    try await coach.send(text)
+                } catch {
+                    if coach.activeSessionID == sessionID, coach.drafts[key, default: ""].isEmpty {
+                        coach.drafts[key] = text
+                    }
+                    throw error
+                }
+            }
+        }
+    }
 
-    private var emptyState: some View {
+    private func scrollToBottom(_ proxy: ScrollViewProxy) {
+        withAnimation { proxy.scrollTo(bottomID, anchor: .bottom) }
+    }
+}
+
+// MARK: - Shared pieces
+
+/// The greeting and starter prompts for an empty chat. Starters fill the box rather than sending,
+/// so they can be edited first (`CHAT_STARTER_PROMPTS`).
+private struct ChatGreeting: View {
+    let pick: (String) -> Void
+
+    @Environment(AppSession.self) private var session
+
+    var body: some View {
         VStack(spacing: 0) {
             MascotTile(size: 64)
                 .padding(.bottom, 16)
@@ -157,8 +452,7 @@ struct CoachView: View {
             VStack(spacing: 8) {
                 ForEach(suggestions, id: \.self) { suggestion in
                     Button {
-                        draft = suggestion
-                        inputFocused = true
+                        pick(suggestion)
                     } label: {
                         Text(suggestion)
                             .bodyFont(12, weight: .semibold)
@@ -177,7 +471,6 @@ struct CoachView: View {
         .padding(.top, 24)
     }
 
-    /// `CHAT_STARTER_PROMPTS`: starters fill the box rather than sending, so they can be edited first.
     private var suggestions: [String] {
         [
             String(localized: "How should I approach this week?"),
@@ -186,54 +479,78 @@ struct CoachView: View {
             String(localized: "What pace should my easy runs be?"),
         ]
     }
+}
 
-    // MARK: Composer
+/// The message box, as one card: the text on top, then the chat model and the send button.
+private struct ChatComposer: View {
+    @Binding var text: String
+    let placeholder: LocalizedStringKey
+    let canSend: Bool
+    var focused: FocusState<Bool>.Binding
+    let send: () -> Void
 
-    private var composer: some View {
-        HStack(alignment: .bottom, spacing: 8) {
-            TextField("Message Coach...", text: $draft, axis: .vertical)
+    @Environment(AppSession.self) private var session
+    @Environment(\.slop) private var theme
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            TextField(placeholder, text: $text, axis: .vertical)
                 .lineLimit(1...6)
-                .focused($inputFocused)
-                .slopField(focused: inputFocused)
+                .focused(focused)
+                .bodyFont(16)
+                .padding(.horizontal, 4)
+                .padding(.top, 4)
 
-            Button {
-                send()
-            } label: {
-                Image(systemName: "paperplane")
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .frame(width: 46, height: 46)
-                    .background(theme.accentSolid, in: .rect(cornerRadius: 12))
-            }
-            .buttonStyle(.plain)
-            .disabled(coach.isSending || coach.isLoading || draft.nonEmpty == nil)
-            .opacity(coach.isSending || coach.isLoading || draft.nonEmpty == nil ? 0.45 : 1)
-            .accessibilityLabel("Send")
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 10)
-        .background(theme.ground)
-        .overlay(alignment: .top) { Hairline() }
-    }
-
-    private func send() {
-        guard let text = draft.nonEmpty else { return }
-        let sessionID = coach.activeSessionID
-        draft = ""
-        Task {
-            await $error.capture("Your coach couldn't reply") {
-                do {
-                    try await coach.send(text)
-                } catch {
-                    if coach.activeSessionID == sessionID, draft.isEmpty { draft = text }
-                    throw error
+            HStack(spacing: 8) {
+                // The keyboard covers the tab bar, so give a visible way out besides dragging.
+                if focused.wrappedValue {
+                    Button {
+                        focused.wrappedValue = false
+                    } label: {
+                        Image(systemName: "keyboard.chevron.compact.down")
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(SlopTheme.body)
+                            .frame(width: 36, height: 36)
+                            .background(theme.ground, in: .circle)
+                            .overlay(Circle().strokeBorder(SlopTheme.borderStrong))
+                            .contentShape(.circle)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Hide keyboard")
+                    .transition(.move(edge: .leading).combined(with: .opacity))
                 }
+
+                if let settings = session.settings {
+                    ChatModelMenu(settings: settings)
+                }
+
+                Spacer(minLength: 0)
+
+                let enabled = canSend && text.nonEmpty != nil
+                Button(action: send) {
+                    Image(systemName: "arrow.up")
+                        .font(.system(size: 16, weight: .bold))
+                        .foregroundStyle(.white)
+                        .frame(width: 36, height: 36)
+                        .background(theme.accentSolid, in: .circle)
+                }
+                .buttonStyle(.plain)
+                .disabled(!enabled)
+                .opacity(enabled ? 1 : 0.45)
+                .accessibilityLabel("Send")
             }
         }
-    }
-
-    private func scrollToBottom(_ proxy: ScrollViewProxy) {
-        withAnimation { proxy.scrollTo(bottomID, anchor: .bottom) }
+        .padding(10)
+        .background(theme.panel, in: .rect(cornerRadius: 22, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 22, style: .continuous)
+                .strokeBorder(focused.wrappedValue ? theme.accent : SlopTheme.inputBorder, lineWidth: 1)
+        )
+        .padding(.horizontal, 12)
+        .padding(.top, 8)
+        .padding(.bottom, 8)
+        .background(theme.ground)
+        .animation(.snappy(duration: 0.2), value: focused.wrappedValue)
     }
 }
 
@@ -489,147 +806,14 @@ private struct ProposalCard: View {
     }
 }
 
-// MARK: - Sessions
-
-private struct SessionsSheet: View {
-    @Environment(CoachStore.self) private var coach
-    @Environment(\.dismiss) private var dismiss
-    @Environment(\.slop) private var theme
-
-    @State private var renaming: CoachChatSession?
-    @State private var newTitle = ""
-    @State private var deleting: CoachChatSession?
-    @State private var error: ErrorMessage?
-
-    var body: some View {
-        NavigationStack {
-            List {
-                Section {
-                    ForEach(coach.visibleSessions) { chat in
-                        row(chat)
-                    }
-                }
-                if !coach.archivedSessions.isEmpty {
-                    Section("Archived") {
-                        ForEach(coach.archivedSessions) { chat in
-                            row(chat)
-                        }
-                    }
-                }
-            }
-            .scrollContentBackground(.hidden)
-            .background(theme.ground)
-            .overlay {
-                if coach.sessions.isEmpty {
-                    ContentUnavailableView("No conversations yet", systemImage: "bubble.left.and.bubble.right")
-                }
-            }
-            .navigationTitle("Conversations")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Done", role: .close) { dismiss() }
-                }
-            }
-            .alert("Rename Conversation", isPresented: Binding(
-                get: { renaming != nil },
-                set: { if !$0 { renaming = nil } }
-            )) {
-                TextField("Title", text: $newTitle)
-                Button("Cancel", role: .cancel) {}
-                Button("Rename") {
-                    guard let chat = renaming, let title = newTitle.nonEmpty else { return }
-                    Task { await $error.capture("Couldn't rename") { try await coach.rename(chat, to: title) } }
-                }
-            }
-            .errorAlert($error)
-        }
-        .presentationDetents([.medium, .large])
-    }
-
-    private func row(_ chat: CoachChatSession) -> some View {
-        HStack(spacing: 4) {
-            Button {
-                dismiss()
-                Task { try? await coach.open(chat) }
-            } label: {
-                VStack(alignment: .leading, spacing: 3) {
-                    HStack {
-                        Text(chat.title).bodyFont(14, weight: .bold).lineLimit(1)
-                        if chat.id == coach.activeSessionID {
-                            Image(systemName: "checkmark").foregroundStyle(theme.accent)
-                        }
-                    }
-                    if let preview = chat.lastMessagePreview {
-                        Text(preview).bodyFont(12).foregroundStyle(SlopTheme.muted).lineLimit(2)
-                    }
-                    Text(DateFormatting.relative(chat.updatedAt))
-                        .bodyFont(11, weight: .medium)
-                        .foregroundStyle(SlopTheme.faint)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .contentShape(.rect)
-            }
-            .buttonStyle(.plain)
-
-            Menu {
-                renameButton(chat)
-                archiveButton(chat)
-                Button("Delete", systemImage: "trash", role: .destructive) { deleting = chat }
-            } label: {
-                Image(systemName: "ellipsis")
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(SlopTheme.muted)
-                    .frame(width: 44, height: 44)
-                    .contentShape(.rect)
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Options for \(chat.title)")
-        }
-        .foregroundStyle(SlopTheme.ink)
-        .listRowBackground(theme.panel)
-        .swipeActions {
-            // Not `role: .destructive`, which removes the row before the deletion is confirmed.
-            Button("Delete", systemImage: "trash") { deleting = chat }
-                .tint(.red)
-            archiveButton(chat)
-                .tint(.indigo)
-        }
-        .contextMenu { renameButton(chat) }
-        .confirmationDialog(
-            "Delete this conversation?",
-            isPresented: Binding(get: { deleting?.id == chat.id }, set: { if !$0 { deleting = nil } }),
-            titleVisibility: .visible
-        ) {
-            Button("Delete Conversation", role: .destructive) {
-                Task { await $error.capture("Couldn't delete conversation") { try await coach.delete(chat) } }
-            }
-        } message: {
-            Text("“\(chat.title)” and its messages are permanently deleted. Archive it instead to keep them.")
-        }
-    }
-
-    private func renameButton(_ chat: CoachChatSession) -> some View {
-        Button("Rename", systemImage: "pencil") {
-            newTitle = chat.title
-            renaming = chat
-        }
-    }
-
-    private func archiveButton(_ chat: CoachChatSession) -> some View {
-        Button(chat.isArchived ? "Unarchive" : "Archive", systemImage: "archivebox") {
-            Task { await $error.capture("Couldn't archive conversation") { try await coach.setArchived(chat, archived: !chat.isArchived) } }
-        }
-    }
-}
-
 // MARK: - Chat model
 
-/// The web chat header's model button: shows the chat model (and effort) and picks another.
+/// The chat model chip in the message box: shows the chat model (and effort) and picks another.
 private struct ChatModelMenu: View {
     let settings: AppSettings
 
     @Environment(AppSession.self) private var session
+    @Environment(\.slop) private var theme
     @State private var isSaving = false
     @State private var error: ErrorMessage?
 
@@ -683,9 +867,10 @@ private struct ChatModelMenu: View {
             .bodyFont(12, weight: .semibold)
             .foregroundStyle(SlopTheme.body)
             .padding(.horizontal, 12)
-            .frame(minHeight: 44)
-            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(SlopTheme.borderStrong))
-            .contentShape(.rect)
+            .frame(minHeight: 36)
+            .background(theme.ground, in: .capsule)
+            .overlay(Capsule().strokeBorder(SlopTheme.borderStrong))
+            .contentShape(.capsule)
         }
         .menuOrder(.fixed)
         .disabled(isSaving)

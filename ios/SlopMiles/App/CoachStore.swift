@@ -19,6 +19,19 @@ final class CoachStore {
     var pendingMessage: String? {
         pendingTurn?.sessionID == activeSessionID ? pendingTurn?.text : nil
     }
+    /// The first message of a new conversation that the coach is still answering.
+    var pendingNewChatText: String? {
+        guard let pendingTurn, pendingTurn.sessionID == nil else { return nil }
+        return pendingTurn.text
+    }
+    /// The conversation whose reply is on its way (nil for none, or a new one).
+    var replyingSessionID: String? { pendingTurn?.sessionID }
+
+    /// Unsent text: a new conversation's (the list's box) under `newChatDraftKey`, others under their ID.
+    var drafts: [String: String] = [:]
+    static let newChatDraftKey = "new"
+    /// A first message written on the list, sent by the new conversation once it is on screen.
+    var queuedNewChatMessage: String?
     private(set) var busyMessageIDs: Set<String> = []
 
     var isSending: Bool { pendingTurn != nil }
