@@ -54,6 +54,8 @@ private struct ChatListView: View {
             // The app header and the tab already say where this is; the title names the back button.
             .navigationTitle("Chat")
             .toolbar(.hidden, for: .navigationBar)
+            // With the bar hidden, the soft top edge effect would blur the list's own "Chat" title.
+            .scrollEdgeEffectHidden(true, for: .top)
             .task {
                 if !coach.hasLoaded {
                     try? await coach.load()
