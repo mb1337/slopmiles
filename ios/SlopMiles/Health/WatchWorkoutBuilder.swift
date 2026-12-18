@@ -3,27 +3,34 @@ import Foundation
 import HealthKit
 import WorkoutKit
 
-/// A planned run as Apple Watch's Workout app gets it.
+/// A planned workout as Apple Watch's Workout app gets it.
 nonisolated struct WatchWorkout: Sendable, Hashable {
+    enum Kind: String, Sendable, Hashable {
+        case primary
+        case strengthAddon
+    }
+
     /// The `PlannedWorkout` it came from.
     var workoutID: String
-    /// The plan's ID is made from its contents, so a run that changes in any way gets a new one.
+    /// Main workout (run or standalone strength) vs. a post-run or rest-day strength add-on.
+    var kind: Kind = .primary
+    /// The plan's ID is made from its contents, so a workout that changes in any way gets a new one.
     var plan: WorkoutPlan
     /// Local date and time, without a time zone: 07:00 wherever the athlete is.
     var date: DateComponents
 }
 
-/// The plan's runs, sorted into what belongs on the watch.
+/// The plan's runs and structured strength workouts, sorted into what belongs on the watch.
 nonisolated struct WatchSchedule: Sendable, Hashable {
     var today: String
-    /// Runs still to do, soonest first.
+    /// Workouts still to do, soonest first.
     var upcoming: [WatchWorkout] = []
-    /// Plan IDs of runs already done, however they were recorded.
+    /// Plan IDs of workouts already done, however they were recorded.
     var completed: Set<UUID> = []
 }
 
-/// Turns planned runs into WorkoutKit workouts. `WorkoutStep` here is the app's own type;
-/// WorkoutKit's has the module name in front.
+/// Turns planned runs and structured strength routines into WorkoutKit workouts. `WorkoutStep`
+/// here is the app's own type; WorkoutKit's has the module name in front.
 nonisolated enum WatchWorkoutBuilder {
     static func schedule(
         weeks: [TrainingWeek],
@@ -33,23 +40,58 @@ nonisolated enum WatchWorkoutBuilder {
     ) -> WatchSchedule {
         var schedule = WatchSchedule(today: today)
         for day in weeks.flatMap(\.days).sorted(by: { $0.date < $1.date }) {
-            guard let workout = day.workout,
-                  let converted = watchWorkout(for: workout, units: units, defaultTimes: defaultTimes) else { continue }
-            if workout.completed == true {
-                schedule.completed.insert(converted.plan.id)
-            } else if day.date >= today {
-                schedule.upcoming.append(converted)
+            guard let workout = day.workout else { continue }
+            if let primary = watchWorkout(for: workout, units: units, defaultTimes: defaultTimes) {
+                if workout.completed == true {
+                    schedule.completed.insert(primary.plan.id)
+                } else if day.date >= today {
+                    schedule.upcoming.append(primary)
+                }
+            }
+            if let addon = strengthAddonWatchWorkout(for: workout, defaultTimes: defaultTimes) {
+                if workout.strengthCompleted == true {
+                    schedule.completed.insert(addon.plan.id)
+                } else if day.date >= today {
+                    schedule.upcoming.append(addon)
+                }
             }
         }
         return schedule
     }
 
-    /// Nil for anything that isn't a run.
+    /// Every watch workout for one planned day (the primary workout, plus a strength add-on if any).
+    static func watchWorkouts(
+        for workout: PlannedWorkout,
+        units: UnitPreference,
+        defaultTimes: [String: String]?
+    ) -> [WatchWorkout] {
+        [
+            watchWorkout(for: workout, units: units, defaultTimes: defaultTimes),
+            strengthAddonWatchWorkout(for: workout, defaultTimes: defaultTimes),
+        ].compactMap(\.self)
+    }
+
+    /// The day's primary watch workout (a run, or a standalone structured strength session).
     static func watchWorkout(
         for workout: PlannedWorkout,
         units: UnitPreference,
         defaultTimes: [String: String]?
     ) -> WatchWorkout? {
+        if workout.workoutType == .strength {
+            guard let structure = workout.strengthStructure,
+                  let time = workout.resolvedScheduledTime(defaults: defaultTimes),
+                  let date = dateComponents(day: workout.date, time: time) else { return nil }
+            let title = structure.title?.nonEmpty ?? workout.title
+            return WatchWorkout(
+                workoutID: workout.id,
+                kind: .primary,
+                plan: WorkoutPlan(
+                    .custom(customStrengthWorkout(structure, title: title)),
+                    id: strengthPlanID(for: workout, kind: .primary, time: time, title: title, structure: structure)
+                ),
+                date: date
+            )
+        }
         guard workout.workoutType.isRun,
               let time = workout.resolvedScheduledTime(defaults: defaultTimes),
               let date = dateComponents(day: workout.date, time: time) else { return nil }
@@ -62,7 +104,33 @@ nonisolated enum WatchWorkoutBuilder {
         }
         return WatchWorkout(
             workoutID: workout.id,
+            kind: .primary,
             plan: WorkoutPlan(content, id: planID(for: workout, time: time, units: units)),
+            date: date
+        )
+    }
+
+    /// A structured post-run or rest-day strength add-on, scheduled right after the day's run when there is one.
+    static func strengthAddonWatchWorkout(
+        for workout: PlannedWorkout,
+        defaultTimes: [String: String]?
+    ) -> WatchWorkout? {
+        guard workout.hasSeparateStrength,
+              let structure = workout.strengthStructure,
+              let baseTime = workout.resolvedScheduledTime(defaults: defaultTimes) else { return nil }
+        let offsetMinutes = workout.workoutType == .rest ? 0 : max(0, Int(workout.targetDurationMinutes.rounded()))
+        let time = offsetMinutes > 0
+            ? offsetTime(baseTime, addingMinutes: offsetMinutes)
+            : (workout.workoutType.isRun ? offsetTime(baseTime, addingMinutes: 1) : baseTime)
+        guard let date = dateComponents(day: workout.date, time: time) else { return nil }
+        let title = structure.title?.nonEmpty ?? String(localized: "Strength")
+        return WatchWorkout(
+            workoutID: workout.id,
+            kind: .strengthAddon,
+            plan: WorkoutPlan(
+                .custom(customStrengthWorkout(structure, title: title)),
+                id: strengthPlanID(for: workout, kind: .strengthAddon, time: time, title: title, structure: structure)
+            ),
             date: date
         )
     }
@@ -111,6 +179,46 @@ nonisolated enum WatchWorkoutBuilder {
             },
             cooldown: structure.cooldown.map { step($0, treadmill: location == .indoor, units: units) }
         )
+    }
+
+    static func customStrengthWorkout(
+        _ structure: StrengthStructure,
+        title: String
+    ) -> CustomWorkout {
+        CustomWorkout(
+            activity: hkActivity(for: structure.activity),
+            location: .indoor,
+            displayName: title,
+            warmup: structure.warmup.map(strengthStep),
+            blocks: structure.blocks.map { block in
+                IntervalBlock(
+                    steps: block.steps.map {
+                        IntervalStep($0.purpose == "recovery" ? .recovery : .work, step: strengthStep($0))
+                    },
+                    iterations: block.repeat
+                )
+            },
+            cooldown: structure.cooldown.map(strengthStep)
+        )
+    }
+
+    private static func hkActivity(for activity: StrengthActivityType?) -> HKWorkoutActivityType {
+        switch activity {
+        case .functional: .functionalStrengthTraining
+        case .core: .coreTraining
+        case .traditional, .other, nil: .traditionalStrengthTraining
+        }
+    }
+
+    private static func strengthStep(_ step: StrengthStep) -> WorkoutKit.WorkoutStep {
+        let goal: WorkoutGoal = step.durationSeconds.map { .time($0, .seconds) } ?? .open
+        let displayName: String? = switch (step.name?.nonEmpty, step.reps?.nonEmpty) {
+        case (let name?, let reps?): "\(name) · \(reps)"
+        case (let name?, nil): name
+        case (nil, let reps?): reps
+        case (nil, nil): nil
+        }
+        return WorkoutKit.WorkoutStep(goal: goal, displayName: displayName)
     }
 
     private static func step(_ step: WorkoutStep, treadmill: Bool, units: UnitPreference) -> WorkoutKit.WorkoutStep {
@@ -168,6 +276,14 @@ nonisolated enum WatchWorkoutBuilder {
         return DateComponents(year: date[0], month: date[1], day: date[2], hour: clock[0], minute: clock[1])
     }
 
+    /// Shifts an `HH:MM` local time forward within the same day, clamping at 23:59.
+    static func offsetTime(_ time: String, addingMinutes: Int) -> String {
+        let parts = time.split(separator: ":").compactMap { Int($0) }
+        guard parts.count == 2 else { return time }
+        let total = min(23 * 60 + 59, max(0, parts[0] * 60 + parts[1] + addingMinutes))
+        return String(format: "%02d:%02d", total / 60, total % 60)
+    }
+
     /// `YYYY-MM-DD`
     static func day(of date: DateComponents) -> String {
         String(format: "%04d-%02d-%02d", date.year ?? 0, date.month ?? 0, date.day ?? 0)
@@ -205,6 +321,36 @@ nonisolated enum WatchWorkoutBuilder {
             units: units
         ))
         let bytes = Array(SHA256.hash(data: data ?? Data(workout.id.utf8)).prefix(16))
+        return bytes.withUnsafeBytes { UUID(uuid: $0.loadUnaligned(as: uuid_t.self)) }
+    }
+
+    private struct StrengthIdentity: Encodable {
+        var kind: String
+        var workoutID: String
+        var date: String
+        var time: String
+        var title: String
+        var structure: StrengthStructure
+    }
+
+    private static func strengthPlanID(
+        for workout: PlannedWorkout,
+        kind: WatchWorkout.Kind,
+        time: String,
+        title: String,
+        structure: StrengthStructure
+    ) -> UUID {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
+        let data = try? encoder.encode(StrengthIdentity(
+            kind: kind.rawValue,
+            workoutID: workout.id,
+            date: workout.date,
+            time: time,
+            title: title,
+            structure: structure
+        ))
+        let bytes = Array(SHA256.hash(data: data ?? Data("\(workout.id)-\(kind.rawValue)".utf8)).prefix(16))
         return bytes.withUnsafeBytes { UUID(uuid: $0.loadUnaligned(as: uuid_t.self)) }
     }
 }

@@ -1,5 +1,10 @@
 import { formatDistanceFromMeters, formatPaceClock } from './format.js';
 import type {
+  StrengthActivityType,
+  StrengthBlock,
+  StrengthIntervalStep,
+  StrengthStep,
+  StrengthStructure,
   UnitPreference,
   WorkoutBlock,
   WorkoutIntervalStep,
@@ -240,3 +245,188 @@ export function formatStepTarget(
   }
   return heartRate;
 }
+
+// ---------------------------------------------------------------------------
+// Structured strength workouts (for Apple Watch WorkoutKit)
+// ---------------------------------------------------------------------------
+
+export const VALID_STRENGTH_ACTIVITIES: readonly StrengthActivityType[] = [
+  'traditional',
+  'functional',
+  'core',
+];
+
+const MAX_STRENGTH_NAME_LENGTH = 60;
+const MAX_STRENGTH_TITLE_LENGTH = 60;
+const MAX_STRENGTH_REPS_LENGTH = 20;
+
+interface CoachStrengthStep {
+  purpose?: 'work' | 'recovery';
+  name?: string;
+  seconds?: number;
+  reps?: string | number;
+}
+
+export interface CoachStrengthStructure {
+  title?: string;
+  activity?: StrengthActivityType;
+  warmup?: CoachStrengthStep;
+  blocks: Array<{ repeat: number; steps: CoachStrengthStep[] }>;
+  cooldown?: CoachStrengthStep;
+}
+
+const cleanShortText = (value: unknown, maxLength: number): string | undefined => {
+  if (typeof value !== 'string') return undefined;
+  const trimmed = value.replace(/\s+/g, ' ').trim();
+  if (!trimmed || trimmed.length > maxLength) return undefined;
+  return trimmed;
+};
+
+function parseStrengthReps(value: unknown): string | null | undefined {
+  if (value === undefined || value === '') return undefined;
+  if (typeof value === 'number') {
+    return Number.isInteger(value) && value >= 1 && value <= 999 ? String(value) : null;
+  }
+  if (typeof value === 'string') {
+    const trimmed = value.replace(/\s+/g, ' ').trim();
+    return trimmed && trimmed.length <= MAX_STRENGTH_REPS_LENGTH ? trimmed : null;
+  }
+  return null;
+}
+
+function parseStrengthStep(
+  raw: unknown,
+  { requireName, allowReps }: { requireName: boolean; allowReps: boolean }
+): StrengthStep | null {
+  if (!isRecord(raw)) return null;
+  const step: StrengthStep = {};
+  if (raw.name !== undefined && raw.name !== '') {
+    const name = cleanShortText(raw.name, MAX_STRENGTH_NAME_LENGTH);
+    if (!name) return null;
+    step.name = name;
+  } else if (requireName) {
+    return null;
+  }
+
+  const reps = parseStrengthReps(raw.reps);
+  if (reps === null) return null;
+  if (reps !== undefined) {
+    if (!allowReps || raw.seconds !== undefined) return null;
+    step.reps = reps;
+  }
+
+  if (raw.seconds !== undefined) {
+    if (!inRange(raw.seconds, 5, 6 * 3600)) return null;
+    step.durationSeconds = Math.round(raw.seconds);
+  }
+  return step;
+}
+
+export interface PlannedStrengthStep extends StrengthStep {
+  kind: WorkoutStepKind;
+  row: string;
+  repeat?: string;
+}
+
+export function flattenStrengthStructure(structure: StrengthStructure): PlannedStrengthStep[] {
+  return [
+    ...(structure.warmup ? [{ ...structure.warmup, kind: 'warmup' as const, row: 'warmup' }] : []),
+    ...structure.blocks.flatMap((block, blockIdx) =>
+      Array.from({ length: block.repeat }, (_, repeatIdx) =>
+        block.steps.map(({ purpose, ...step }, stepIdx) => ({
+          ...step,
+          kind: purpose,
+          row: `${blockIdx}.${stepIdx}`,
+          repeat: `${blockIdx}.${repeatIdx}`,
+        }))
+      ).flat()
+    ),
+    ...(structure.cooldown ? [{ ...structure.cooldown, kind: 'cooldown' as const, row: 'cooldown' }] : []),
+  ];
+}
+
+/** Reads the coach's strength routine. Null when there is none, or any part doesn't make sense. */
+export function parseCoachStrengthStructure(raw: unknown): StrengthStructure | null {
+  if (!isRecord(raw) || !Array.isArray(raw.blocks) || raw.blocks.length === 0) return null;
+
+  let title: string | undefined;
+  if (raw.title !== undefined && raw.title !== '') {
+    title = cleanShortText(raw.title, MAX_STRENGTH_TITLE_LENGTH);
+    if (!title) return null;
+  }
+
+  let activity: StrengthActivityType | undefined;
+  if (raw.activity !== undefined && raw.activity !== '') {
+    if (
+      typeof raw.activity !== 'string' ||
+      !VALID_STRENGTH_ACTIVITIES.includes(raw.activity as StrengthActivityType)
+    ) {
+      return null;
+    }
+    activity = raw.activity as StrengthActivityType;
+  }
+
+  const blocks: StrengthBlock[] = [];
+  for (const block of raw.blocks as unknown[]) {
+    if (!isRecord(block) || !Array.isArray(block.steps) || block.steps.length === 0) return null;
+    const repeat = block.repeat ?? 1;
+    if (!inRange(repeat, 1, MAX_STEPS) || !Number.isInteger(repeat)) return null;
+    const steps: StrengthIntervalStep[] = [];
+    for (const rawStep of block.steps as unknown[]) {
+      const purpose = isRecord(rawStep) ? rawStep.purpose : undefined;
+      if (purpose !== 'work' && purpose !== 'recovery') return null;
+      const step = parseStrengthStep(rawStep, {
+        requireName: purpose === 'work',
+        allowReps: purpose === 'work',
+      });
+      if (!step) return null;
+      steps.push({ purpose, ...step });
+    }
+    blocks.push({ repeat, steps });
+  }
+
+  const warmup = raw.warmup
+    ? parseStrengthStep(raw.warmup, { requireName: false, allowReps: false })
+    : undefined;
+  const cooldown = raw.cooldown
+    ? parseStrengthStep(raw.cooldown, { requireName: false, allowReps: false })
+    : undefined;
+  if (warmup === null || cooldown === null) return null;
+
+  const structure: StrengthStructure = {
+    ...(title && { title }),
+    ...(activity && { activity }),
+    ...(warmup && { warmup }),
+    blocks,
+    ...(cooldown && { cooldown }),
+  };
+  const steps = flattenStrengthStructure(structure);
+  return steps.length <= MAX_STEPS && steps.some((step) => step.kind === 'work') ? structure : null;
+}
+
+function toCoachStrengthStep(
+  step: StrengthStep & { purpose?: 'work' | 'recovery' }
+): CoachStrengthStep {
+  return {
+    ...(step.purpose && { purpose: step.purpose }),
+    ...(step.name && { name: step.name }),
+    ...(step.durationSeconds && { seconds: step.durationSeconds }),
+    ...(step.reps && { reps: step.reps }),
+  };
+}
+
+export function toCoachStrengthStructure(structure: StrengthStructure): CoachStrengthStructure {
+  return {
+    ...(structure.title && { title: structure.title }),
+    ...(structure.activity && { activity: structure.activity }),
+    ...(structure.warmup && { warmup: toCoachStrengthStep(structure.warmup) }),
+    blocks: structure.blocks.map(({ repeat, steps }) => ({
+      repeat,
+      steps: steps.map((step) => toCoachStrengthStep(step)),
+    })),
+    ...(structure.cooldown && { cooldown: toCoachStrengthStep(structure.cooldown) }),
+  };
+}
+
+export const strengthStructuresEqual = (a?: StrengthStructure, b?: StrengthStructure) =>
+  JSON.stringify(a ?? null) === JSON.stringify(b ?? null);

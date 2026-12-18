@@ -17,6 +17,9 @@ const VALID_TYPES = new Set([
 ]);
 const VALID_CATS = new Set(['injury', 'schedule', 'preference', 'goal', 'general']);
 const VALID_PHASES = new Set(['base', 'build', 'peak', 'taper', 'recovery', 'transition', 'race']);
+const VALID_STRENGTH_ACTIVITIES = new Set(['traditional', 'functional', 'core']);
+const EMPTY_STRENGTH_ADDON_RE =
+  /^(none|n\/?a|nil|null|[-–—]+|no\s+strength(\s+(add-?on|routine|training|session|work|today))?|none\s*([—–\-:(,].*|\b(today|scheduled|needed|required|planned)\b.*))\.?$/i;
 const ISO_RE = /^\d{4}-\d{2}-\d{2}$/;
 const errors = [];
 
@@ -226,6 +229,115 @@ function validateStructure(w, label) {
   }
 }
 
+function hasStrengthAddonMarkdown(mdPath) {
+  if (!fs.existsSync(mdPath)) return false;
+  let inStrength = false;
+  const lines = [];
+  for (const line of fs.readFileSync(mdPath, 'utf8').replace(/\r\n/g, '\n').split('\n')) {
+    const heading = line.match(/^##\s+(.+?)\s*$/);
+    if (heading) {
+      const normalized = heading[1].toLowerCase().replace(/[^a-z]/g, '');
+      if (normalized === 'strengthaddon') {
+        inStrength = true;
+        continue;
+      }
+      if (inStrength) inStrength = false;
+    }
+    if (inStrength) lines.push(line);
+  }
+  const text = lines.join('\n').trim();
+  return Boolean(text && !EMPTY_STRENGTH_ADDON_RE.test(text));
+}
+
+/** Mirrors `parseCoachStrengthStructure` in shared/workoutStructure.ts. */
+function validateStrengthStructure(w, label, mdPath) {
+  const s = w?.strengthStructure;
+  if (s === undefined || s === null) return;
+  const fail = (where, message) => errors.push(`${label}: strengthStructure.${where} ${message}`);
+  const hasStrength = w.workoutType === 'strength' || hasStrengthAddonMarkdown(mdPath);
+  if (!hasStrength) {
+    errors.push(`${label}: "strengthStructure" is only for strength days or workouts with a "## Strength Add-on" section; remove it`);
+    return;
+  }
+  if (typeof s !== 'object' || Array.isArray(s) || !Array.isArray(s.blocks) || s.blocks.length === 0) {
+    fail('blocks', 'must be a non-empty array of { "repeat", "steps" }');
+    return;
+  }
+  if (s.title !== undefined && s.title !== '') {
+    if (typeof s.title !== 'string' || !s.title.trim() || s.title.replace(/\s+/g, ' ').trim().length > 60) {
+      fail('title', 'must be a non-empty string up to 60 characters');
+    }
+  }
+  if (s.activity !== undefined && s.activity !== '' && !VALID_STRENGTH_ACTIVITIES.has(s.activity)) {
+    fail('activity', 'must be "traditional", "functional" or "core"');
+  }
+  const checkStep = (step, where, { requireName, allowReps }) => {
+    if (!step || typeof step !== 'object' || Array.isArray(step)) return fail(where, 'must be an object');
+    if (step.name !== undefined && step.name !== '') {
+      if (typeof step.name !== 'string' || !step.name.trim() || step.name.replace(/\s+/g, ' ').trim().length > 60) {
+        fail(where, '"name" must be a non-empty string up to 60 characters');
+      }
+    } else if (requireName) {
+      fail(where, 'needs an exercise "name" (e.g. "Bulgarian split squat")');
+    }
+    if (step.reps !== undefined && step.reps !== '') {
+      if (!allowReps) {
+        fail(where, '"reps" is only for "work" steps');
+      } else if (step.seconds !== undefined) {
+        fail(where, 'takes "reps" or "seconds", not both');
+      } else if (typeof step.reps === 'number') {
+        if (!Number.isInteger(step.reps) || step.reps < 1 || step.reps > 999) {
+          fail(where, '"reps" must be a whole number from 1 to 999 or a short label like "10/leg"');
+        }
+      } else if (
+        typeof step.reps !== 'string' ||
+        !step.reps.trim() ||
+        step.reps.replace(/\s+/g, ' ').trim().length > 20
+      ) {
+        fail(where, '"reps" must be a non-empty string up to 20 characters (e.g. "10" or "8/leg")');
+      }
+    }
+    if (step.seconds !== undefined && !(isNum(step.seconds) && step.seconds >= 5 && step.seconds <= 21600)) {
+      fail(where, '"seconds" must be a number from 5 to 21600');
+    }
+    return undefined;
+  };
+  let totalSteps = 0;
+  if (s.warmup) {
+    checkStep(s.warmup, 'warmup', { requireName: false, allowReps: false });
+    totalSteps += 1;
+  }
+  let hasWork = false;
+  s.blocks.forEach((block, b) => {
+    const repeat = block?.repeat ?? 1;
+    if (!Number.isInteger(repeat) || repeat < 1 || repeat > 120) {
+      fail(`blocks[${b}]`, '"repeat" must be a whole number from 1 to 120');
+      return;
+    }
+    if (!Array.isArray(block.steps) || block.steps.length === 0) {
+      fail(`blocks[${b}]`, 'needs a non-empty "steps" array');
+      return;
+    }
+    block.steps.forEach((step, i) => {
+      if (step?.purpose === 'work') hasWork = true;
+      else if (step?.purpose !== 'recovery') {
+        fail(`blocks[${b}].steps[${i}]`, '"purpose" must be "work" or "recovery"');
+      }
+      checkStep(step, `blocks[${b}].steps[${i}]`, {
+        requireName: step?.purpose === 'work',
+        allowReps: step?.purpose === 'work',
+      });
+    });
+    totalSteps += repeat * block.steps.length;
+  });
+  if (s.cooldown) {
+    checkStep(s.cooldown, 'cooldown', { requireName: false, allowReps: false });
+    totalSteps += 1;
+  }
+  if (!hasWork) fail('blocks', 'need at least one step with "purpose": "work"');
+  if (totalSteps > 120) fail('blocks', 'add up to more than 120 steps');
+}
+
 function validateVdotFile() {
   const vdotPath = path.join(root, 'vdot.json');
   if (!fs.existsSync(vdotPath)) return;
@@ -319,9 +431,11 @@ function validateChatWorkspace() {
           if (typeof w?.targetDurationMinutes !== 'number' || w.targetDurationMinutes < 0) {
             errors.push(`plan/schedule.json[${i}] (${w?.date}): targetDurationMinutes must be >= 0`);
           }
+          const mdPath = path.join(root, 'plan', w?.workoutFile || `workouts/${w?.date}.md`);
           if (!w?.readOnly) {
             validateTreadmill(w, `plan/schedule.json[${i}] (${w?.date})`);
             validateStructure(w, `plan/schedule.json[${i}] (${w?.date})`);
+            validateStrengthStructure(w, `plan/schedule.json[${i}] (${w?.date})`, mdPath);
           }
           if (!w?.readOnly && w?.workoutFile && !fs.existsSync(path.join(root, 'plan', w.workoutFile))) {
             errors.push(`plan/${w.workoutFile}: file missing`);
@@ -535,11 +649,12 @@ function validateReviewWorkspace() {
         if (typeof w?.targetDistanceKm !== 'number' || w.targetDistanceKm < 0) {
           errors.push(`output/schedule.json[${i}] (${w?.date}): targetDistanceKm must be >= 0`);
         }
+        const mdPath = path.join(root, 'output', w?.workoutFile || `workouts/${w?.date}.md`);
         if (!w?.readOnly) {
           validateTreadmill(w, `output/schedule.json[${i}] (${w?.date})`);
           validateStructure(w, `output/schedule.json[${i}] (${w?.date})`);
+          validateStrengthStructure(w, `output/schedule.json[${i}] (${w?.date})`, mdPath);
         }
-        const mdPath = path.join(root, 'output', w?.workoutFile || `workouts/${w?.date}.md`);
         if (!fs.existsSync(mdPath)) {
           errors.push(`Missing workout markdown: ${path.relative(root, mdPath)}`);
         }
@@ -614,6 +729,14 @@ function printPlanTotals(rel, roadmapRel) {
   for (const w of treadmill) {
     if (!w.structure && !w.readOnly && !/\d{2,3}\s*[-–]\s*\d{2,3}\s*bpm/.test(w.targetHrZone ?? '')) {
       console.log(`- CHECK: ${w.date} "${w.title}" is on the treadmill without a bpm range in targetHrZone, so the watch can't guide the effort`);
+    }
+  }
+  for (const w of plan) {
+    if (w.readOnly) continue;
+    const mdDir = path.dirname(path.join(root, rel));
+    const mdPath = path.join(mdDir, w.workoutFile || `workouts/${w.date}.md`);
+    if (!w.strengthStructure && (w.workoutType === 'strength' || hasStrengthAddonMarkdown(mdPath))) {
+      console.log(`- CHECK: ${w.date} "${w.title}" has strength work without a "strengthStructure", so it can't be sent to Apple Watch`);
     }
   }
   for (const w of plan) {

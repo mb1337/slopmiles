@@ -32,19 +32,35 @@ nonisolated struct SystemWorkoutScheduler: WatchWorkoutScheduling {
     }
 }
 
-/// Keeps the plan's upcoming runs in Apple Watch's Workout app. iOS delivers them to the watch;
-/// there is no SlopMiles watch app.
+/// Keeps the plan's upcoming runs and structured strength workouts in Apple Watch's Workout app.
+/// iOS delivers them to the watch; there is no SlopMiles watch app.
 @Observable
 final class WatchWorkoutController {
     /// The Workout app shows a week back and a week ahead.
     static let daysKept = 7
 
+    private struct PlanKey: Hashable {
+        var workoutID: String
+        var kind: WatchWorkout.Kind
+    }
+
     private(set) var isEnabled: Bool
     /// The athlete allowed SlopMiles to schedule workouts. Assumed until checked.
     private(set) var isAllowed = true
-    /// `PlannedWorkout` IDs of the upcoming runs iOS has accepted.
+    /// `PlannedWorkout` IDs of upcoming primary workouts (runs or standalone strength) iOS has accepted.
     private(set) var scheduledWorkoutIDs: Set<String> = []
+    /// `PlannedWorkout` IDs of upcoming post-run or rest-day strength add-ons iOS has accepted.
+    private(set) var scheduledStrengthAddonIDs: Set<String> = []
+    /// Total upcoming workouts (runs and strength) currently scheduled on Apple Watch.
+    private(set) var scheduledCount = 0
     private(set) var lastError: String?
+
+    private var scheduledPlans: [PlanKey: WorkoutPlan] = [:]
+
+    /// The scheduled `WorkoutPlan` for a day's primary workout or strength add-on, for previewing on iPhone.
+    func plan(for workoutID: String, kind: WatchWorkout.Kind = .primary) -> WorkoutPlan? {
+        scheduledPlans[PlanKey(workoutID: workoutID, kind: kind)]
+    }
 
     @ObservationIgnored private let scheduler: any WatchWorkoutScheduling
     @ObservationIgnored private let defaults: UserDefaults
@@ -132,7 +148,7 @@ final class WatchWorkoutController {
         guard isEnabled, !isStopped, let schedule = latest, schedule != applied else { return }
         isAllowed = await scheduler.isAuthorized()
         guard isAllowed else {
-            scheduledWorkoutIDs = []
+            clearScheduledState()
             return
         }
 
@@ -160,9 +176,15 @@ final class WatchWorkoutController {
         // Scheduling reports no errors, so look at what arrived.
         let present = Set(await scheduler.scheduled().map(\.plan.id))
         let accepted = schedule.upcoming.filter { present.contains($0.plan.id) }
-        scheduledWorkoutIDs = Set(accepted.map(\.workoutID))
+        scheduledWorkoutIDs = Set(accepted.filter { $0.kind == .primary }.map(\.workoutID))
+        scheduledStrengthAddonIDs = Set(accepted.filter { $0.kind == .strengthAddon }.map(\.workoutID))
+        scheduledCount = accepted.count
+        scheduledPlans = Dictionary(
+            accepted.map { (PlanKey(workoutID: $0.workoutID, kind: $0.kind), $0.plan) },
+            uniquingKeysWith: { first, _ in first }
+        )
         let missing = schedule.upcoming.count - accepted.count
-        lastError = missing == 0 ? nil : String(localized: "iOS didn't accept \(missing) of your upcoming runs.")
+        lastError = missing == 0 ? nil : String(localized: "iOS didn't accept \(missing) of your upcoming workouts.")
         applied = missing == 0 ? schedule : nil
     }
 
@@ -170,8 +192,15 @@ final class WatchWorkoutController {
         for existing in await scheduler.scheduled() where !existing.complete {
             await scheduler.remove(existing.plan, at: existing.date)
         }
-        scheduledWorkoutIDs = []
+        clearScheduledState()
         lastError = nil
         applied = nil
+    }
+
+    private func clearScheduledState() {
+        scheduledWorkoutIDs = []
+        scheduledStrengthAddonIDs = []
+        scheduledCount = 0
+        scheduledPlans = [:]
     }
 }

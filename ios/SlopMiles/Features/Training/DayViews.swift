@@ -1,4 +1,5 @@
 import SwiftUI
+import WorkoutKit
 
 // MARK: - Day row (mobile accordion)
 
@@ -456,13 +457,18 @@ struct DayDetailContent: View {
         let done = showToggle && workout.strengthCompleted == true
         let hue: Hue = done ? .emerald : .violet
         return RuledCallout(color: done ? Hue.emerald.solid.opacity(0.7) : Color(hex: Hue.violet.c500).opacity(0.75)) {
-            HStack {
-                Label("Strength & Stability", systemImage: "dumbbell.fill")
-                    .labelStyle(TightLabelStyle())
-                    .bodyFont(11, weight: .bold)
-                    .textCase(.uppercase)
-                    .tracking(0.5)
-                    .foregroundStyle(hue.text)
+            HStack(alignment: .center, spacing: 8) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Label("Strength & Stability", systemImage: "dumbbell.fill")
+                        .labelStyle(TightLabelStyle())
+                        .bodyFont(11, weight: .bold)
+                        .textCase(.uppercase)
+                        .tracking(0.5)
+                        .foregroundStyle(hue.text)
+                    if let watchPlan = session.watch.plan(for: workout.id, kind: .strengthAddon) {
+                        WatchBadge(plan: watchPlan)
+                    }
+                }
                 Spacer(minLength: 8)
                 if showToggle, let reportID = day.workoutReportID {
                     Button {
@@ -776,13 +782,9 @@ private struct ScheduledTimeRow: View {
                 .buttonStyle(GhostButtonStyle(color: SlopTheme.muted))
             }
 
-            if session.watch.scheduledWorkoutIDs.contains(workout.id) {
+            if let watchPlan = session.watch.plan(for: workout.id, kind: .primary) {
                 Spacer(minLength: 0)
-                Label("On Watch", systemImage: "applewatch")
-                    .labelStyle(TightLabelStyle())
-                    .bodyFont(11, weight: .bold)
-                    .foregroundStyle(SlopTheme.muted)
-                    .accessibilityLabel("Scheduled on Apple Watch")
+                WatchBadge(plan: watchPlan)
             }
         }
     }
@@ -797,6 +799,27 @@ private struct ScheduledTimeRow: View {
         }
         saveQueue = task
         await task.value
+    }
+}
+
+/// Shows that a workout is on Apple Watch; tapping opens WorkoutKit's native preview sheet.
+private struct WatchBadge: View {
+    let plan: WorkoutPlan
+    @State private var showingPreview = false
+
+    var body: some View {
+        Button {
+            showingPreview = true
+        } label: {
+            Label("On Watch", systemImage: "applewatch")
+                .labelStyle(TightLabelStyle())
+                .bodyFont(11, weight: .bold)
+                .foregroundStyle(SlopTheme.muted)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Scheduled on Apple Watch")
+        .accessibilityHint("Previews the steps sent to Apple Watch")
+        .workoutPreview(plan, isPresented: $showingPreview)
     }
 }
 

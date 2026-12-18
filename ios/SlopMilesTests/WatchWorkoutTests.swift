@@ -34,10 +34,40 @@ private final class FakeScheduler: WatchWorkoutScheduling {
 struct WatchWorkoutTests {
     private let today = "2026-12-16"
 
-    private func run(_ day: String, type: WorkoutType = .easy, structure: WorkoutStructure? = nil) -> PlannedWorkout {
+    private func run(
+        _ day: String,
+        type: WorkoutType = .easy,
+        structure: WorkoutStructure? = nil,
+        strengthAddon: String? = nil,
+        strengthStructure: StrengthStructure? = nil
+    ) -> PlannedWorkout {
         PlannedWorkout(
             id: "w-\(day)", dayOfWeek: "", date: day, scheduledTime: "06:30", title: "Run \(day)",
-            workoutType: type, targetDistanceKm: 8, targetDurationMinutes: 45, structure: structure
+            workoutType: type, targetDistanceKm: type.isRun ? 8 : 0, targetDurationMinutes: type == .rest ? 0 : 45,
+            structure: structure, strengthAddon: strengthAddon, strengthStructure: strengthStructure
+        )
+    }
+
+    private func sampleStrength(
+        title: String? = "Runner Strength",
+        activity: StrengthActivityType? = .functional
+    ) -> StrengthStructure {
+        StrengthStructure(
+            title: title,
+            activity: activity,
+            warmup: StrengthStep(name: "Hip mobility", durationSeconds: 300),
+            blocks: [
+                .init(repeat: 3, steps: [
+                    StrengthStep(name: "Split squat", reps: "10/leg", purpose: "work"),
+                    StrengthStep(durationSeconds: 60, purpose: "recovery"),
+                ]),
+                .init(repeat: 3, steps: [
+                    StrengthStep(name: "Side plank L", durationSeconds: 45, purpose: "work"),
+                    StrengthStep(name: "Side plank R", durationSeconds: 45, purpose: "work"),
+                    StrengthStep(durationSeconds: 30, purpose: "recovery"),
+                ]),
+            ],
+            cooldown: StrengthStep(name: "Stretch", durationSeconds: 180)
         )
     }
 
@@ -264,5 +294,112 @@ struct WatchWorkoutTests {
         watch.update(schedule([run("2026-12-18")]))
         await watch.finishUpdates()
         #expect(scheduler.items.isEmpty)
+    }
+
+    @Test func standaloneStrengthBecomesCustomWorkout() throws {
+        let workout = try #require(WatchWorkoutBuilder.watchWorkout(
+            for: run("2026-12-17", type: .strength, strengthStructure: sampleStrength()),
+            units: .mi, defaultTimes: nil
+        ))
+        #expect(workout.kind == .primary)
+        guard case .custom(let custom) = workout.plan.workout else {
+            Issue.record("Expected a custom strength workout")
+            return
+        }
+        #expect(custom.activity == .functionalStrengthTraining)
+        #expect(custom.location == .indoor)
+        #expect(custom.displayName == "Runner Strength")
+        #expect(custom.warmup?.goal == .time(300, .seconds))
+        #expect(custom.warmup?.displayName == "Hip mobility")
+        #expect(custom.blocks.map(\.iterations) == [3, 3])
+        #expect(custom.blocks[0].steps[0].purpose == .work)
+        #expect(custom.blocks[0].steps[0].step.goal == .open)
+        #expect(custom.blocks[0].steps[0].step.displayName == "Split squat · 10/leg")
+        #expect(custom.blocks[0].steps[1].purpose == .recovery)
+        #expect(custom.blocks[0].steps[1].step.goal == .time(60, .seconds))
+        #expect(custom.blocks[0].steps[1].step.displayName == nil)
+        #expect(custom.blocks[1].steps[0].step.goal == .time(45, .seconds))
+        #expect(custom.blocks[1].steps[0].step.displayName == "Side plank L")
+        #expect(custom.cooldown?.goal == .time(180, .seconds))
+        #expect(try WorkoutPlan(from: workout.plan.dataRepresentation) == workout.plan)
+        #expect(workout.date == DateComponents(year: 2026, month: 12, day: 17, hour: 6, minute: 30))
+
+        // Activity mapping for traditional and core, and title fallback to workout.title
+        let core = try #require(WatchWorkoutBuilder.watchWorkout(
+            for: run("2026-12-17", type: .strength, strengthStructure: sampleStrength(title: nil, activity: .core)),
+            units: .mi, defaultTimes: nil
+        ))
+        guard case .custom(let coreCustom) = core.plan.workout else {
+            Issue.record("Expected a custom strength workout")
+            return
+        }
+        #expect(coreCustom.activity == .coreTraining)
+        #expect(coreCustom.displayName == "Run 2026-12-17")
+        #expect(core.plan.id != workout.plan.id)
+
+        let traditional = try #require(WatchWorkoutBuilder.watchWorkout(
+            for: run("2026-12-17", type: .strength, strengthStructure: sampleStrength(activity: nil)),
+            units: .mi, defaultTimes: nil
+        ))
+        guard case .custom(let tradCustom) = traditional.plan.workout else {
+            Issue.record("Expected a custom strength workout")
+            return
+        }
+        #expect(tradCustom.activity == .traditionalStrengthTraining)
+    }
+
+    @Test func runAndStrengthAddonScheduleAndCompleteIndependently() async throws {
+        var combo = run(
+            "2026-12-17",
+            type: .easy,
+            strengthAddon: "- 3x10 split squats",
+            strengthStructure: sampleStrength(title: "Post-Run Strength", activity: .core)
+        )
+        var restAddon = run(
+            "2026-12-18",
+            type: .rest,
+            strengthAddon: "- Core stability",
+            strengthStructure: sampleStrength(title: "Rest Day Core", activity: .core)
+        )
+        let converted = WatchWorkoutBuilder.watchWorkouts(for: combo, units: .mi, defaultTimes: nil)
+        #expect(converted.count == 2)
+        #expect(converted[0].kind == .primary)
+        #expect(converted[0].date == DateComponents(year: 2026, month: 12, day: 17, hour: 6, minute: 30))
+        #expect(converted[1].kind == .strengthAddon)
+        #expect(converted[1].date == DateComponents(year: 2026, month: 12, day: 17, hour: 7, minute: 15))
+        #expect(converted[0].plan.id != converted[1].plan.id)
+
+        // Late-night run clamps the add-on to 23:59 on the same day.
+        var late = combo
+        late.scheduledTime = "23:40"
+        let lateAddon = try #require(WatchWorkoutBuilder.strengthAddonWatchWorkout(for: late, defaultTimes: nil))
+        #expect(lateAddon.date == DateComponents(year: 2026, month: 12, day: 17, hour: 23, minute: 59))
+
+        // Rest day add-on keeps its scheduled time without offset.
+        let restWatch = WatchWorkoutBuilder.watchWorkouts(for: restAddon, units: .mi, defaultTimes: nil)
+        #expect(restWatch.count == 1)
+        #expect(restWatch[0].kind == .strengthAddon)
+        #expect(restWatch[0].date == DateComponents(year: 2026, month: 12, day: 18, hour: 6, minute: 30))
+
+        // Controller tracks both IDs, total count, and plans independently as each completes.
+        let scheduler = FakeScheduler()
+        let watch = controller(scheduler)
+        watch.update(schedule([combo, restAddon]))
+        try await watch.enable()
+        #expect(watch.scheduledCount == 3)
+        #expect(watch.scheduledWorkoutIDs == ["w-2026-12-17"])
+        #expect(watch.scheduledStrengthAddonIDs == ["w-2026-12-17", "w-2026-12-18"])
+        #expect(watch.plan(for: "w-2026-12-17", kind: .primary) != nil)
+        #expect(watch.plan(for: "w-2026-12-17", kind: .strengthAddon) != nil)
+
+        // Finishing the run marks only the run complete; the strength add-on stays upcoming.
+        combo.completed = true
+        restAddon.strengthCompleted = true
+        watch.update(schedule([combo, restAddon]))
+        await watch.finishUpdates()
+        #expect(watch.scheduledCount == 1)
+        #expect(watch.scheduledWorkoutIDs.isEmpty)
+        #expect(watch.scheduledStrengthAddonIDs == ["w-2026-12-17"])
+        #expect(scheduler.items.filter(\.complete).count == 2)
     }
 }

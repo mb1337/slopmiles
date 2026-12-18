@@ -85,6 +85,37 @@ nonisolated struct WorkoutStructure: Codable, Sendable, Hashable {
     var cooldown: WorkoutStep?
 }
 
+nonisolated enum StrengthActivityType: String, LenientStringEnum {
+    case traditional, functional, core
+    case other
+
+    static let unknownCase = StrengthActivityType.other
+}
+
+/// One step of a structured strength workout: timed holds/rests use `durationSeconds`;
+/// rep-based sets omit it (advance on the watch when done) and carry `reps`.
+/// Mirrors `StrengthStep` in shared/types.ts.
+nonisolated struct StrengthStep: Codable, Sendable, Hashable {
+    var name: String?
+    var durationSeconds: Double?
+    var reps: String?
+    /// `work` or `recovery` on the steps of a block.
+    var purpose: String?
+}
+
+nonisolated struct StrengthStructure: Codable, Sendable, Hashable {
+    struct Block: Codable, Sendable, Hashable {
+        var `repeat`: Int
+        var steps: [StrengthStep]
+    }
+
+    var title: String?
+    var activity: StrengthActivityType?
+    var warmup: StrengthStep?
+    var blocks: [Block]
+    var cooldown: StrengthStep?
+}
+
 /// A structured workout's steps next to what was run for each. Mirrors shared/workoutComparison.ts.
 nonisolated struct WorkoutComparison: Codable, Sendable, Hashable {
     struct Piece: Codable, Sendable, Hashable {
@@ -139,6 +170,8 @@ nonisolated struct PlannedWorkout: Codable, Sendable, Hashable, Identifiable {
     /// Planned by time, belt speed, incline and heart rate: recorded treadmill distance and pace are unreliable.
     var treadmill: Bool?
     var strengthAddon: String?
+    /// Structured strength steps for Apple Watch, on standalone strength days or strength add-ons.
+    var strengthStructure: StrengthStructure?
     var rationale: String?
     var completed: Bool?
     var completionSource: String?

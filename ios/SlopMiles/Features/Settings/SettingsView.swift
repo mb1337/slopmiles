@@ -556,7 +556,7 @@ struct AppleWatchSection: View {
     var body: some View {
         SettingsSection(
             String(localized: "Apple Watch"),
-            subtitle: String(localized: "Puts your upcoming runs in the watch's Workout app, with each step and its target. They follow your plan as it changes.")
+            subtitle: String(localized: "Puts your upcoming runs and structured strength workouts in the watch's Workout app, with each step and its target. They follow your plan as it changes.")
         ) {
             if !watch.isSupported {
                 Text("This device can't schedule workouts for Apple Watch.")
@@ -569,13 +569,13 @@ struct AppleWatchSection: View {
                         pending = on
                         Task {
                             defer { pending = nil }
-                            await $error.capture("Couldn't send runs to Apple Watch") {
+                            await $error.capture("Couldn't send workouts to Apple Watch") {
                                 if on { try await watch.enable() } else { await watch.disable() }
                             }
                         }
                     }
                 )) {
-                    Text("Send Runs to Apple Watch")
+                    Text("Send Workouts to Apple Watch")
                         .bodyFont(14, weight: .semibold)
                         .foregroundStyle(SlopTheme.ink)
                 }
@@ -594,12 +594,12 @@ struct AppleWatchSection: View {
         let problem = watch.isAllowed
             ? watch.lastError
             : String(localized: "SlopMiles isn't allowed to schedule workouts. In the Watch app on this iPhone, open Workout and allow SlopMiles.")
-        let count = watch.scheduledWorkoutIDs.count
+        let count = watch.scheduledCount
         HStack(spacing: 10) {
             Circle()
                 .fill(problem != nil ? Hue.rose.solid : count > 0 ? Hue.emerald.solid : Hue.amber.solid)
                 .frame(width: 8, height: 8)
-            Text(count == 0 ? "No upcoming runs scheduled" : count == 1 ? "1 upcoming run scheduled" : "\(count) upcoming runs scheduled")
+            Text(count == 0 ? "No upcoming workouts scheduled" : count == 1 ? "1 upcoming workout scheduled" : "\(count) upcoming workouts scheduled")
                 .bodyFont(14, weight: .semibold)
         }
         if let problem {

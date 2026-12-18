@@ -84,7 +84,7 @@ If the token is revoked (in the web app's **Settings → General** or with `npm 
 | `SlopMiles/Networking` | `APIClient` (one method per endpoint), `APIError`, Keychain storage |
 | `SlopMiles/Models` | `Codable` mirrors of the types in `shared/types.ts` that the app uses |
 | `SlopMiles/Features` | SwiftUI screens per tab |
-| `SlopMiles/Health` | `HealthKitReader` (reads HealthKit into upload payloads), `HealthSyncController` (batched uploads, anchors, background delivery), `WatchWorkoutBuilder` (planned runs to WorkoutKit workouts), `WatchWorkoutController` (keeps them scheduled on Apple Watch) |
+| `SlopMiles/Health` | `HealthKitReader` (reads HealthKit into upload payloads), `HealthSyncController` (batched uploads, anchors, background delivery), `WatchWorkoutBuilder` (planned runs and structured strength workouts to WorkoutKit workouts), `WatchWorkoutController` (keeps them scheduled on Apple Watch) |
 | `SlopMiles/Shared` | Theme tokens (`Theme.swift`, from `src/lib/themes.ts`), nav icons, formatting, Markdown rendering, shared components |
 | `SlopMilesWidget` | The WidgetKit extension: timeline provider and views for each widget size |
 | `SlopMilesShared` | Code compiled into both the app and the widget: `WidgetSnapshot` and its App Group store (Foundation only) |

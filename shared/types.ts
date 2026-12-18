@@ -415,6 +415,37 @@ export interface WorkoutStructure {
   cooldown?: WorkoutStep;
 }
 
+export type StrengthActivityType = 'traditional' | 'functional' | 'core';
+
+/**
+ * One step of a structured strength workout. Timed holds and rests use `durationSeconds`; rep-based
+ * sets leave it out (so the athlete advances on the watch when done) and carry `reps` (e.g. "10" or
+ * "8/leg"). `name` appears on the Apple Watch step screen, so keep it concise.
+ */
+export interface StrengthStep {
+  name?: string;
+  durationSeconds?: number;
+  reps?: string;
+}
+
+export interface StrengthIntervalStep extends StrengthStep {
+  purpose: 'work' | 'recovery';
+}
+
+/** Strength steps done in order, repeated `repeat` times (sets of one exercise or rounds of a circuit). */
+export interface StrengthBlock {
+  repeat: number;
+  steps: StrengthIntervalStep[];
+}
+
+export interface StrengthStructure {
+  title?: string;
+  activity?: StrengthActivityType;
+  warmup?: StrengthStep;
+  blocks: StrengthBlock[];
+  cooldown?: StrengthStep;
+}
+
 export interface PlannedWorkout {
   id: string;
   dayOfWeek: string; // Monday..Sunday
@@ -437,6 +468,8 @@ export interface PlannedWorkout {
    */
   treadmill?: true;
   strengthAddon?: string;
+  /** Structured strength steps for Apple Watch, on standalone strength days or strength add-ons. */
+  strengthStructure?: StrengthStructure;
   rationale: string;
   completed?: boolean;
   /** `manual` on an incomplete strength day: the athlete unchecked it; Health sync must not re-complete it. */
@@ -873,6 +906,7 @@ export interface ProposedWorkoutPatch {
   structure?: WorkoutStructure;
   treadmill?: true;
   strengthAddon: string;
+  strengthStructure?: StrengthStructure;
   rationale: string;
 }
 

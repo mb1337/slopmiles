@@ -85,9 +85,13 @@ import {
 } from '../../shared/workoutUtils.js';
 import { combineRuns, getSessionRuns, type SessionTotals } from '../../shared/workoutSession.js';
 import {
+  parseCoachStrengthStructure,
   parseCoachStructure,
+  strengthStructuresEqual,
   structuresEqual,
+  toCoachStrengthStructure,
   toCoachStructure,
+  type CoachStrengthStructure,
   type CoachStructure,
 } from '../../shared/workoutStructure.js';
 
@@ -216,7 +220,10 @@ const workoutScheduleGuidance = `Valid \`workoutType\`: \`${VALID_WORKOUT_TYPES.
    - Set \`treadmill: true\` on a run when the weather rules out a good session outside or the athlete asks for the treadmill. Leave it out of every other run, and never set it on a race. Plan these runs by time, belt speed, incline and heart rate. The distance a watch records on a treadmill is unreliable, so set \`targetDistanceKm\` to \`0\` and give no distances in any field or the workout file.
      Give speeds to set the belt to, in mph or km/h to match the athlete's \`units\` (60 ÷ minutes per mile or km, so 6:31 per mile is 9.2 mph). For a steady run put it in \`targetPaceDescription\` (e.g. "6.4 mph at 1%, conversational") and, with known zones, a bpm range in \`targetHrZone\` (e.g. "135-148 bpm").
      Each \`structure\` step needs \`seconds\`, and takes \`speed\` (\`"9.2"\` or \`"9.0-9.4"\`) instead of \`pace\`, an \`incline\` in percent and an \`hr\` range, in any combination: \`{ "purpose": "work", "seconds": 240, "speed": "9.2", "incline": 1, "hr": "165-175" }\`. Set an incline when it matters, such as 1% to match running outside, or 4-8% at a slower speed for hills, and give recoveries their own so it is clear when to bring it back down. Heart rate lags, so leave \`hr\` out of work steps under 3 minutes. Where speed and heart rate are both given, heart rate decides: say in the workout file to slow the belt if it runs high. To move a run back outside, remove the flag and inclines, use \`pace\` again and set a distance.
-   - When you look back at a treadmill run, ignore its recorded distance and pace, also against the planned speed. Judge it by time, heart rate and how it felt.`;
+   - When you look back at a treadmill run, ignore its recorded distance and pace, also against the planned speed. Judge it by time, heart rate and how it felt.
+   - Give every standalone \`strength\` workout and every workout with a \`## Strength Add-on\` a \`strengthStructure\`, so the iOS app can send it to Apple Watch. Leave it out when there is no strength session. It must match the routine in the workout file or \`## Strength Add-on\`.
+     Example: \`{ "title": "Runner Strength", "activity": "functional", "warmup": { "name": "Hip mobility", "seconds": 300 }, "blocks": [{ "repeat": 3, "steps": [{ "purpose": "work", "name": "Bulgarian split squat", "reps": "10/leg" }, { "purpose": "recovery", "seconds": 60 }] }, { "repeat": 3, "steps": [{ "purpose": "work", "name": "Side plank (L)", "seconds": 45 }, { "purpose": "work", "name": "Side plank (R)", "seconds": 45 }, { "purpose": "recovery", "seconds": 30 }] }], "cooldown": { "name": "Stretch", "seconds": 180 } }\`
+     \`activity\` is \`traditional\` (weights/machines), \`functional\` (bodyweight/bands/circuits) or \`core\` (core/stability). Use plain, concise exercise names in \`name\` without long form cues (aim for ~25–30 characters or fewer, e.g. \`"Bulgarian split squat"\`, \`"Single-leg RDL"\`); \`name\` is required on \`work\` steps and optional on \`recovery\`, \`warmup\` and \`cooldown\`. A \`work\` step takes \`reps\` (e.g. \`"10"\`, \`"8-10"\`, \`"10/leg"\`) for rep-based sets or \`seconds\` for timed holds, not both; \`recovery\`, \`warmup\` and \`cooldown\` take \`seconds\` (or omit it for open-ended). Use \`repeat\` for sets of one exercise or rounds of a circuit. Set a short \`title\` (2–4 words) on post-run add-ons since the day's \`title\` is the run.`;
 
 
 // ---------------------------------------------------------------------------
@@ -399,6 +406,7 @@ interface WorkspaceScheduleEntry {
   targetHrZone?: string;
   treadmill?: boolean;
   structure?: CoachStructure;
+  strengthStructure?: CoachStrengthStructure;
   /** What was run for each step. Only on completed days. */
   stepResults?: string[];
   rationale?: string;
@@ -1083,6 +1091,9 @@ function buildWorkoutChangeSummary(prev: PlannedWorkout, next: PlannedWorkout): 
   }
   if (parts.length > 0) return parts.join(' · ');
   if ((prev.strengthAddon ?? '') !== (next.strengthAddon ?? '')) return 'Updated strength add-on';
+  if (!strengthStructuresEqual(prev.strengthStructure, next.strengthStructure)) {
+    return 'Updated strength steps';
+  }
   if (prev.details !== next.details) return 'Updated workout details';
   if (!structuresEqual(prev.structure, next.structure)) return 'Updated workout steps';
   return `Updated ${next.title}`;
@@ -1104,6 +1115,7 @@ export function workoutToComparablePatch(w: PlannedWorkout): ProposedWorkoutPatc
     ...(w.structure ? { structure: w.structure } : {}),
     ...(w.treadmill ? { treadmill: w.treadmill } : {}),
     strengthAddon: normalizeStrengthAddon(w.strengthAddon) ?? '',
+    ...(w.strengthStructure ? { strengthStructure: w.strengthStructure } : {}),
     rationale: normalizeTextField(w.rationale),
   };
 }
@@ -1123,6 +1135,7 @@ export function workoutPatchesDiffer(a: ProposedWorkoutPatch, b: ProposedWorkout
     Boolean(a.treadmill) !== Boolean(b.treadmill) ||
     (normalizeStrengthAddon(a.strengthAddon) ?? '') !==
       (normalizeStrengthAddon(b.strengthAddon) ?? '') ||
+    !strengthStructuresEqual(a.strengthStructure, b.strengthStructure) ||
     normalizeTextField(a.rationale) !== normalizeTextField(b.rationale)
   );
 }
@@ -1146,6 +1159,26 @@ const stepResultsEntry = (
   const stepResults = results?.get(workout.id);
   return stepResults ? { stepResults } : {};
 };
+
+/** A workout's structured strength routine, as it appears in the coach's schedule files. */
+const strengthFields = (
+  workout: PlannedWorkout
+): Pick<WorkspaceScheduleEntry, 'strengthStructure'> =>
+  workout.strengthStructure &&
+  (workout.workoutType === 'strength' || hasSeparateStrengthAddon(workout))
+    ? { strengthStructure: toCoachStrengthStructure(workout.strengthStructure) }
+    : {};
+
+/** Reads `strengthFields` back. Only standalone strength days and strength add-ons keep it. */
+function parseStrengthFields(
+  entry: Partial<WorkspaceScheduleEntry>,
+  workoutType: WorkoutType,
+  strengthAddon: string
+): Pick<PlannedWorkout, 'strengthStructure'> {
+  if (workoutType !== 'strength' && !normalizeStrengthAddon(strengthAddon)) return {};
+  const strengthStructure = parseCoachStrengthStructure(entry.strengthStructure);
+  return strengthStructure ? { strengthStructure } : {};
+}
 
 /** Reads `runFields` back. Only runs have them, and steps that don't make sense are left out. */
 function parseRunFields(
@@ -1377,6 +1410,11 @@ export function createChatWorkspace(params: {
             params.athlete.units
           ).structure,
           strengthAddon: roundTrippedMd.strengthAddon,
+          strengthStructure: parseStrengthFields(
+            strengthFields(w),
+            w.workoutType,
+            roundTrippedMd.strengthAddon
+          ).strengthStructure,
         };
         editableByDate.set(w.date, { original: w, baselinePatch });
         const relFile = `workouts/${w.date}.md`;
@@ -1395,6 +1433,7 @@ export function createChatWorkspace(params: {
           targetPaceDescription: w.targetPaceDescription,
           targetHrZone: w.targetHrZone,
           ...runFields(w, params.athlete.units),
+          ...strengthFields(w),
           rationale: w.rationale,
           workoutFile: relFile,
         };
@@ -1414,6 +1453,7 @@ export function createChatWorkspace(params: {
         targetPaceDescription: w.targetPaceDescription,
         targetHrZone: w.targetHrZone,
         ...runFields(w, params.athlete.units),
+        ...strengthFields(w),
         ...stepResultsEntry(w, params.stepResults),
         rationale: w.rationale,
       };
@@ -1655,6 +1695,8 @@ ${healthSection}${buildSkillsSection(skills)}## Workspace Files
                     )
                   );
             const nextRunFields = parseRunFields(entry, nextType, params.athlete.units);
+            const normalizedStrengthAddon = normalizeStrengthAddon(mdSections.strengthAddon) ?? '';
+            const nextStrengthFields = parseStrengthFields(entry, nextType, normalizedStrengthAddon);
             const nextDistKm = ['rest', 'strength', 'cross'].includes(nextType) || nextRunFields.treadmill
               ? 0
               : Math.max(
@@ -1685,7 +1727,8 @@ ${healthSection}${buildSkillsSection(skills)}## Workspace Files
                   : '',
               details: mdSections.details,
               ...nextRunFields,
-              strengthAddon: normalizeStrengthAddon(mdSections.strengthAddon) ?? '',
+              strengthAddon: normalizedStrengthAddon,
+              ...nextStrengthFields,
               rationale:
                 typeof entry.rationale === 'string' ? normalizeTextField(entry.rationale) : '',
             };
@@ -1696,6 +1739,7 @@ ${healthSection}${buildSkillsSection(skills)}## Workspace Files
                 ...nextPatch,
                 structure: nextPatch.structure,
                 treadmill: nextPatch.treadmill,
+                strengthStructure: nextPatch.strengthStructure,
               };
               workouts.push({
                 date: original.date,
@@ -2376,6 +2420,7 @@ export function createWeeklyReviewWorkspace(params: {
             targetDistanceKm: w.targetDistanceKm,
             targetPaceDescription: w.targetPaceDescription,
             ...runFields(w, params.athlete.units),
+            ...strengthFields(w),
             ...stepResultsEntry(w, params.stepResults),
             ...(isCompletableWorkout(w)
               ? {
@@ -2472,6 +2517,7 @@ export function createWeeklyReviewWorkspace(params: {
         targetPaceDescription: existing.targetPaceDescription,
         targetHrZone: existing.targetHrZone,
         ...runFields(existing, params.athlete.units),
+        ...strengthFields(existing),
         rationale: existing.rationale,
         workoutFile: `workouts/${d.date}.md`,
       };
@@ -2846,6 +2892,7 @@ ${planGuidance}
       }
 
       const normalizedStrengthAddon = normalizeStrengthAddon(mdSections.strengthAddon) ?? '';
+      const entryStrengthFields = parseStrengthFields(entry, workoutType, normalizedStrengthAddon);
       const preserveRunMatch = isRunWorkoutType(workoutType);
       const preserveHealthStrength = workoutType === 'strength';
       const isCompletable = isCompletableWorkout({ workoutType });
@@ -2871,6 +2918,7 @@ ${planGuidance}
         details: mdSections.details,
         ...entryRunFields,
         strengthAddon: normalizedStrengthAddon,
+        ...entryStrengthFields,
         rationale: (entry.rationale ?? '').trim(),
         completed: resetCompletion ? false : (existingWorkout?.completed ?? false),
         ...(!resetCompletion &&

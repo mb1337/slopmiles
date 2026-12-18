@@ -1142,6 +1142,11 @@ function stageCoachChatProposal(
       } else {
         delete nextWorkout.structure;
       }
+      if (p.strengthStructure && (nextType === 'strength' || Boolean(nextStrengthAddon))) {
+        nextWorkout.strengthStructure = p.strengthStructure;
+      } else {
+        delete nextWorkout.strengthStructure;
+      }
       if (treadmill) {
         nextWorkout.treadmill = true;
       } else {
