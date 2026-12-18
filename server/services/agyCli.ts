@@ -12,6 +12,10 @@ import {
 } from './cliRuntime.js';
 
 const FALLBACK_MODELS: AiModelInfo[] = [
+  { id: 'gemini-helium-high', label: 'Gemini Helium (High)' },
+  { id: 'gemini-helium-xhigh', label: 'Gemini Helium (XHigh)' },
+  { id: 'gemini-helium-medium', label: 'Gemini Helium (Medium)' },
+  { id: 'gemini-helium-low', label: 'Gemini Helium (Low)' },
   { id: 'gemini-4-neon-high', label: 'Gemini 4 Neon (High)' },
   { id: 'gemini-4-neon-xhigh', label: 'Gemini 4 Neon (XHigh)' },
   { id: 'gemini-4-neon-medium', label: 'Gemini 4 Neon (Medium)' },

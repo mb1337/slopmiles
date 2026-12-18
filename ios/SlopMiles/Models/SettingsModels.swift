@@ -210,6 +210,10 @@ nonisolated enum AIProvider: String, CaseIterable, Identifiable, Sendable {
         switch self {
         case .agy:
             [
+                .init(id: "gemini-helium-high", label: "Gemini Helium (High)"),
+                .init(id: "gemini-helium-xhigh", label: "Gemini Helium (XHigh)"),
+                .init(id: "gemini-helium-medium", label: "Gemini Helium (Medium)"),
+                .init(id: "gemini-helium-low", label: "Gemini Helium (Low)"),
                 .init(id: "gemini-4-neon-high", label: "Gemini 4 Neon (High)"),
                 .init(id: "gemini-4-neon-xhigh", label: "Gemini 4 Neon (XHigh)"),
                 .init(id: "gemini-4-neon-medium", label: "Gemini 4 Neon (Medium)"),

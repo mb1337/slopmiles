@@ -1552,7 +1552,7 @@ const agyModelSetting = createInheritedKvSetting({
   chatKey: 'agy_chat_model',
   baseEnv: 'AGY_MODEL',
   chatEnv: 'AGY_CHAT_MODEL',
-  fallback: 'gemini-4-neon-high',
+  fallback: 'gemini-helium-high',
   treatEmptyAsMissing: true,
 });
 export const getAgyModel = agyModelSetting.getBase;
