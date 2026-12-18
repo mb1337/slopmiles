@@ -90,6 +90,8 @@ nonisolated struct AppSettings: Codable, Sendable, Hashable {
     // AI models (optional so older servers still decode)
     var agyModel: String?
     var agyChatModel: String?
+    var agyReasoningEffort: String?
+    var agyChatReasoningEffort: String?
     var agyCliAvailable: Bool?
     var codexModel: String?
     var codexChatModel: String?
@@ -210,17 +212,12 @@ nonisolated enum AIProvider: String, CaseIterable, Identifiable, Sendable {
         switch self {
         case .agy:
             [
-                .init(id: "gemini-helium-high", label: "Gemini Helium (High)"),
-                .init(id: "gemini-helium-xhigh", label: "Gemini Helium (XHigh)"),
-                .init(id: "gemini-helium-medium", label: "Gemini Helium (Medium)"),
-                .init(id: "gemini-helium-low", label: "Gemini Helium (Low)"),
-                .init(id: "gemini-4-neon-high", label: "Gemini 4 Neon (High)"),
-                .init(id: "gemini-4-neon-xhigh", label: "Gemini 4 Neon (XHigh)"),
-                .init(id: "gemini-4-neon-medium", label: "Gemini 4 Neon (Medium)"),
-                .init(id: "gemini-4-neon-low", label: "Gemini 4 Neon (Low)"),
-                .init(id: "gemini-4-carbon-high", label: "Gemini 4 Carbon (High)"),
-                .init(id: "gemini-4-carbon-medium", label: "Gemini 4 Carbon (Medium)"),
-                .init(id: "gemini-4-hydrogen-high", label: "Gemini 4 Hydrogen (High)"),
+                .init(id: "gemini-4-neon", label: "Gemini Neon", reasoningEfforts: ["low", "medium", "high", "xhigh"]),
+                .init(id: "gemini-4-carbon", label: "Gemini Carbon", reasoningEfforts: ["low", "medium", "high"]),
+                .init(id: "gemini-helium", label: "Gemini Helium", reasoningEfforts: ["low", "medium", "high", "xhigh"]),
+                .init(id: "gemini-4-hydrogen", label: "Gemini Hydrogen", reasoningEfforts: ["low", "medium", "high", "xhigh"]),
+                .init(id: "claude-opus-5-5", label: "Claude Opus 5.5", reasoningEfforts: ["low", "medium", "high"]),
+                .init(id: "claude-sonnet-5-5", label: "Claude Sonnet 5.5", reasoningEfforts: ["low", "medium", "high"]),
             ]
         case .codex:
             [
@@ -283,10 +280,15 @@ nonisolated struct ProviderModelSlot: Sendable, Hashable {
             )
         case .agy:
             cliAvailable = settings.agyCliAvailable ?? true
-            allowsDefaultModel = false
+            allowsDefaultModel = true
             model = (chat ? settings.agyChatModel : settings.agyModel) ?? ""
             modelKey = chat ? "agyChatModel" : "agyModel"
-            effort = nil
+            effort = Effort(
+                label: String(localized: "Reasoning Effort"),
+                value: (chat ? settings.agyChatReasoningEffort : settings.agyReasoningEffort) ?? "",
+                key: chat ? "agyChatReasoningEffort" : "agyReasoningEffort",
+                fallbackLevels: ["low", "medium", "high", "xhigh"]
+            )
         }
     }
 
@@ -329,7 +331,8 @@ nonisolated struct ProviderModelSlot: Sendable, Hashable {
 
     private func supportedEffortLevels(of model: String, in models: [AiModelInfo]) -> [String] {
         let selected = models.first { $0.id == model } ?? models.first { $0.isDefault == true }
-        return selected?.reasoningEfforts.flatMap { $0.isEmpty ? nil : $0 } ?? effort?.fallbackLevels ?? []
+        if let efforts = selected?.reasoningEfforts { return efforts }
+        return effort?.fallbackLevels ?? []
     }
 
     /// The settings that switch to `newModel`, resetting a saved effort it doesn't support to

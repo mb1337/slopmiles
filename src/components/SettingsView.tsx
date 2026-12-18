@@ -1527,7 +1527,7 @@ export function SettingsView({
                         key: 'agyCliPath' as const,
                         value: agyCliPath,
                         setValue: setAgyCliPath,
-                        choose: 'models',
+                        choose: 'models and reasoning effort',
                       };
 
               return (

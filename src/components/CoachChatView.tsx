@@ -75,6 +75,7 @@ import {
   formatReasoningEffortLabel,
   getAvailableEffortLevels,
   getDefaultModelOptionLabel,
+  getModelSelectionSettingsPatch,
   getProviderModelSlot,
 } from '../lib/models';
 import { getThemePalette, useResolvedThemeMode } from '../lib/themes';
@@ -780,6 +781,7 @@ export function CoachChatView({
   const activeChatModel = chatSlot.model;
   const activeChatEffort = chatEffort?.value ?? '';
   const availableChatEfforts = getAvailableEffortLevels(chatSlot, availableChatModels);
+  const showChatEffort = Boolean(chatEffort) && availableChatEfforts.length > 0;
   const allowsDefaultChatModel = chatSlot.allowsDefaultModel;
   const defaultChatModelLabel = getDefaultModelOptionLabel(chatSlot, availableChatModels);
 
@@ -918,7 +920,9 @@ export function CoachChatView({
     setSavingModel(true);
     setError(null);
     try {
-      const res = await api.updateSettings({ [chatSlot.modelKey]: nextModel });
+      const res = await api.updateSettings(
+        getModelSelectionSettingsPatch(chatSlot, nextModel, availableChatModels)
+      );
       onSettingsUpdated(res.settings);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -2275,7 +2279,7 @@ export function CoachChatView({
                     type="button"
                     popoverTarget={modelPopoverId}
                     aria-label={`Chat model: ${activeChatModelLabel}`}
-                    aria-haspopup={chatEffort ? 'dialog' : 'listbox'}
+                    aria-haspopup={showChatEffort ? 'dialog' : 'listbox'}
                     aria-expanded={modelMenuOpen}
                     aria-controls={modelPopoverId}
                     disabled={savingModel || sending}
@@ -2300,9 +2304,11 @@ export function CoachChatView({
                     ref={modelPopoverRef}
                     id={modelPopoverId}
                     popover="auto"
-                    role={chatEffort ? 'dialog' : undefined}
+                    role={showChatEffort ? 'dialog' : undefined}
                     aria-label={
-                      chatEffort ? `Chat model and ${chatEffort.label.toLowerCase()}` : undefined
+                      chatEffort && showChatEffort
+                        ? `Chat model and ${chatEffort.label.toLowerCase()}`
+                        : undefined
                     }
                     className="slop-popover slop-msg-in max-h-80 min-w-[230px] max-w-[calc(100dvw-2rem)] overflow-y-auto rounded-2xl border border-black/[0.1] bg-slop-surface p-1.5 shadow-lg dark:border-white/[0.12]"
                   >
@@ -2337,7 +2343,7 @@ export function CoachChatView({
                       })}
                     </div>
 
-                    {chatEffort && (
+                    {chatEffort && showChatEffort && (
                       <div className="mt-1.5 border-t border-black/[0.08] px-2 pb-1 pt-2 dark:border-white/[0.1]">
                         <div className="text-[0.625rem] font-bold uppercase tracking-wider text-stone-500 dark:text-stone-400">
                           {chatEffort.label}

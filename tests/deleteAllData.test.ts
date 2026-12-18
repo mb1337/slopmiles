@@ -51,8 +51,10 @@ describe('deleteAllUserData', () => {
     });
     db.saveDataSource('strava_api');
     db.saveAiProvider('antigravity_cli');
-    db.saveAgyModel('gemini-4-neon-high');
-    db.saveAgyChatModel('gemini-4-neon-medium');
+    db.saveAgyModel('gemini-4-neon');
+    db.saveAgyChatModel('gemini-4-neon');
+    db.saveAgyReasoningEffort('high');
+    db.saveAgyChatReasoningEffort('medium');
     db.saveAgyCliPath('/usr/local/bin/agy');
     db.saveThemeColor('cobalt');
     db.saveThemeMode('dark');
@@ -278,8 +280,10 @@ describe('deleteAllUserData', () => {
     const settings = db.getAppSettings();
     assert.equal(settings.dataSource, 'strava_api');
     assert.equal(settings.aiProvider, 'antigravity_cli');
-    assert.equal(settings.agyModel, 'gemini-4-neon-high');
-    assert.equal(settings.agyChatModel, 'gemini-4-neon-medium');
+    assert.equal(settings.agyModel, 'gemini-4-neon');
+    assert.equal(settings.agyChatModel, 'gemini-4-neon');
+    assert.equal(settings.agyReasoningEffort, 'high');
+    assert.equal(settings.agyChatReasoningEffort, 'medium');
     assert.equal(settings.themeColor, 'cobalt');
     assert.equal(settings.themeMode, 'dark');
     assert.equal(settings.stravaConnected, true);

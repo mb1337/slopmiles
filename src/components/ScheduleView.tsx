@@ -18,6 +18,7 @@ import {
   formatReasoningEffortLabel,
   getAvailableEffortLevels,
   getDefaultModelOptionLabel,
+  getModelSelectionSettingsPatch,
   getProviderModelSlot,
 } from '../lib/models';
 
@@ -121,11 +122,14 @@ export function ScheduleView({
   const activeReviewModel = reviewSlot.model;
   const reviewEffort = reviewSlot.effort;
   const availableEfforts = getAvailableEffortLevels(reviewSlot, availableModels);
+  const showReviewEffort = Boolean(reviewEffort) && availableEfforts.length > 0;
 
   const handleSelectReviewModel = async (nextModel: string) => {
     setModelError(null);
     try {
-      const res = await api.updateSettings({ [reviewSlot.modelKey]: nextModel });
+      const res = await api.updateSettings(
+        getModelSelectionSettingsPatch(reviewSlot, nextModel, availableModels)
+      );
       onUpdated(res.settings);
     } catch (err) {
       setModelError(err instanceof Error ? err.message : String(err));
@@ -182,7 +186,7 @@ export function ScheduleView({
 
             <div className="mt-5 grid grid-cols-1 gap-4 sm:grid-cols-2">
               {/* Weekly Review Model */}
-              <div className={reviewEffort ? 'min-w-0' : 'min-w-0 sm:col-span-2'}>
+              <div className={showReviewEffort ? 'min-w-0' : 'min-w-0 sm:col-span-2'}>
                 <div className="flex items-center justify-between gap-2">
                   <label
                     htmlFor={modelId}
@@ -234,7 +238,7 @@ export function ScheduleView({
                 )}
               </div>
 
-              {reviewEffort && (
+              {reviewEffort && showReviewEffort && (
                 <div className="min-w-0">
                   <label
                     htmlFor={effortId}

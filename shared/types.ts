@@ -754,6 +754,8 @@ export interface AppSettings {
   themeMode: ThemeMode;
   agyModel: string;
   agyChatModel: string;
+  agyReasoningEffort: string;
+  agyChatReasoningEffort: string;
   agyCliPath: string;
   agyCliAvailable: boolean;
   codexModel: string;

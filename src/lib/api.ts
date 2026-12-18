@@ -157,6 +157,8 @@ export const api = {
       themeMode?: ThemeMode;
       agyModel?: string;
       agyChatModel?: string;
+      agyReasoningEffort?: string;
+      agyChatReasoningEffort?: string;
       agyCliPath?: string;
       codexModel?: string;
       codexChatModel?: string;

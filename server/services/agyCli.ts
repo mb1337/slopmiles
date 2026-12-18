@@ -5,25 +5,137 @@ import {
   type CliRunDetails,
   type CliRunStats,
   formatCliRunStats,
+  formatLevelLabel,
   readTokenCount,
   resolveCliBinaryPath,
   runCliCommand,
   stripAnsi,
 } from './cliRuntime.js';
 
-const FALLBACK_MODELS: AiModelInfo[] = [
-  { id: 'gemini-helium-high', label: 'Gemini Helium (High)' },
-  { id: 'gemini-helium-xhigh', label: 'Gemini Helium (XHigh)' },
-  { id: 'gemini-helium-medium', label: 'Gemini Helium (Medium)' },
-  { id: 'gemini-helium-low', label: 'Gemini Helium (Low)' },
-  { id: 'gemini-4-neon-high', label: 'Gemini 4 Neon (High)' },
-  { id: 'gemini-4-neon-xhigh', label: 'Gemini 4 Neon (XHigh)' },
-  { id: 'gemini-4-neon-medium', label: 'Gemini 4 Neon (Medium)' },
-  { id: 'gemini-4-neon-low', label: 'Gemini 4 Neon (Low)' },
-  { id: 'gemini-4-carbon-high', label: 'Gemini 4 Carbon (High)' },
-  { id: 'gemini-4-carbon-medium', label: 'Gemini 4 Carbon (Medium)' },
-  { id: 'gemini-4-hydrogen-high', label: 'Gemini 4 Hydrogen (High)' },
+export const AGY_EFFORT_ORDER = ['none', 'low', 'medium', 'high', 'xhigh', 'max'] as const;
+
+const AGY_ID_EFFORT_RE = /^(.+)-(none|low|medium|high|xhigh|max)$/i;
+const AGY_LABEL_EFFORT_RE = /^(.+?)\s*\((none|low|medium|high|xhigh|max)\)$/i;
+
+export const FALLBACK_AGY_MODELS: AiModelInfo[] = [
+  {
+    id: 'gemini-4-neon',
+    label: 'Gemini Neon',
+    reasoningEfforts: ['low', 'medium', 'high', 'xhigh'],
+  },
+  {
+    id: 'gemini-4-carbon',
+    label: 'Gemini Carbon',
+    reasoningEfforts: ['low', 'medium', 'high'],
+  },
+  {
+    id: 'gemini-helium',
+    label: 'Gemini Helium',
+    reasoningEfforts: ['low', 'medium', 'high', 'xhigh'],
+  },
+  {
+    id: 'gemini-4-hydrogen',
+    label: 'Gemini Hydrogen',
+    reasoningEfforts: ['low', 'medium', 'high', 'xhigh'],
+  },
+  {
+    id: 'claude-opus-5-5',
+    label: 'Claude Opus 5.5',
+    reasoningEfforts: ['low', 'medium', 'high'],
+  },
+  {
+    id: 'claude-sonnet-5-5',
+    label: 'Claude Sonnet 5.5',
+    reasoningEfforts: ['low', 'medium', 'high'],
+  },
 ];
+
+let cachedAgyModels: AiModelInfo[] | null = null;
+
+/**
+ * Splits a legacy effort-suffixed agy model ID (e.g. `gemini-4-neon-high`) into its base model
+ * (`gemini-4-neon`) and reasoning effort (`high`). Base IDs pass through with empty effort.
+ */
+export function splitLegacyAgyModelId(modelId: string): { model: string; effort: string } {
+  const trimmed = modelId.trim();
+  if (!trimmed) return { model: '', effort: '' };
+  const match = AGY_ID_EFFORT_RE.exec(trimmed);
+  if (!match) return { model: trimmed, effort: '' };
+  return { model: match[1], effort: match[2].toLowerCase() };
+}
+
+function sortAgyEfforts(efforts: Iterable<string>): string[] {
+  const rank = (level: string): number => {
+    const idx = AGY_EFFORT_ORDER.indexOf(level as (typeof AGY_EFFORT_ORDER)[number]);
+    return idx === -1 ? AGY_EFFORT_ORDER.length : idx;
+  };
+  return Array.from(new Set(efforts)).sort((a, b) => rank(a) - rank(b));
+}
+
+/**
+ * Parses `agy models` output and collapses `<model>-<effort>` variants (e.g. `gemini-4-neon-high`
+ * / `Gemini Neon (High)`) into one base model entry with its supported `reasoningEfforts`.
+ */
+export function parseAgyModelList(stdout: string): AiModelInfo[] {
+  const cleaned = stripAnsi(stdout)
+    .split(/\r?\n/)
+    .map((line) => (line.split('\r').pop() ?? '').trim())
+    .filter(Boolean);
+
+  const grouped = new Map<string, { id: string; label: string; efforts: Set<string> | null }>();
+  let sawEffortVariant = false;
+
+  for (const line of cleaned) {
+    if (line.startsWith('Error:') || line.includes('Fetching available models')) continue;
+    // agy models outputs tab-separated when piped, or 2+ spaces in a TTY
+    const match = line.match(/^([a-z0-9._-]+)(?:\t+|\s{2,})(.+)$/i);
+    if (!match) continue;
+    const rawId = match[1].trim();
+    const rawLabel = match[2].trim();
+
+    const idMatch = AGY_ID_EFFORT_RE.exec(rawId);
+    const labelMatch = AGY_LABEL_EFFORT_RE.exec(rawLabel);
+    const hasMatchingEffort =
+      idMatch !== null &&
+      ((labelMatch !== null && labelMatch[2].toLowerCase() === idMatch[2].toLowerCase()) ||
+        rawLabel.toLowerCase() === rawId.toLowerCase());
+
+    if (hasMatchingEffort && idMatch) {
+      sawEffortVariant = true;
+      const baseId = idMatch[1];
+      const effort = idMatch[2].toLowerCase();
+      const baseLabel = labelMatch ? labelMatch[1].trim() : baseId;
+      const existing = grouped.get(baseId);
+      if (existing) {
+        if (!existing.efforts) existing.efforts = new Set<string>();
+        existing.efforts.add(effort);
+      } else {
+        grouped.set(baseId, { id: baseId, label: baseLabel, efforts: new Set([effort]) });
+      }
+      continue;
+    }
+
+    if (!grouped.has(rawId)) {
+      grouped.set(rawId, { id: rawId, label: rawLabel, efforts: null });
+    }
+  }
+
+  return Array.from(grouped.values()).map((entry) => {
+    if (entry.efforts) {
+      return {
+        id: entry.id,
+        label: entry.label,
+        reasoningEfforts: sortAgyEfforts(entry.efforts),
+      };
+    }
+    // When agy expands variants for effort-capable models, any remaining row (such as
+    // Orchestrator) rejects `--effort`, so mark it explicitly empty.
+    if (sawEffortVariant) {
+      return { id: entry.id, label: entry.label, reasoningEfforts: [] };
+    }
+    return { id: entry.id, label: entry.label };
+  });
+}
 
 export function resolveAgyCliPath(configuredPath?: string | null): string | null {
   return resolveCliBinaryPath({
@@ -52,42 +164,47 @@ export async function listAgyModels(configuredPath?: string | null): Promise<{
       label: 'Antigravity CLI',
     });
 
-    const cleaned = stripAnsi(stdout)
-      .split(/\r?\n/)
-      .map((line) => line.replace(/^.*\r/, '').trim())
-      .filter(Boolean);
-
-    const parsed: AiModelInfo[] = [];
-    for (const line of cleaned) {
-      if (line.startsWith('Error:') || line.includes('Fetching available models')) continue;
-      // agy models outputs tab-separated when piped, or 2+ spaces in a TTY
-      const match = line.match(/^([a-z0-9._-]+)(?:\t+|\s{2,})(.+)$/i);
-      if (match) {
-        parsed.push({ id: match[1].trim(), label: match[2].trim() });
-      }
-    }
-
+    const parsed = parseAgyModelList(stdout);
     if (parsed.length > 0) {
+      cachedAgyModels = parsed;
       return { models: parsed, live: true };
     }
+
+    const cleaned = stripAnsi(stdout)
+      .split(/\r?\n/)
+      .map((line) => (line.split('\r').pop() ?? '').trim())
+      .filter(Boolean);
     return {
-      models: FALLBACK_MODELS,
+      models: FALLBACK_AGY_MODELS,
       live: false,
       error: cleaned.join(' ') || 'No models returned by agy',
     };
   } catch (err) {
     return {
-      models: FALLBACK_MODELS,
+      models: FALLBACK_AGY_MODELS,
       live: false,
       error: err instanceof Error ? err.message : String(err),
     };
   }
 }
 
-export function getModelDisplayLabel(modelId: string): string {
-  const found = FALLBACK_MODELS.find((m) => m.id === modelId);
-  if (found) return found.label;
-  return modelId;
+export function getModelDisplayLabel(modelId: string, reasoningEffort?: string): string {
+  const split = splitLegacyAgyModelId(modelId);
+  const effectiveEffort = (reasoningEffort ?? '').trim().toLowerCase() || split.effort;
+  const effortLabel = formatLevelLabel(effectiveEffort);
+
+  const lookupPool = cachedAgyModels ?? FALLBACK_AGY_MODELS;
+  let baseLabel: string;
+  if (!split.model) {
+    baseLabel = 'Antigravity CLI';
+  } else {
+    const matched =
+      lookupPool.find((m) => m.id === split.model) ??
+      FALLBACK_AGY_MODELS.find((m) => m.id === split.model);
+    baseLabel = matched ? matched.label : split.model;
+  }
+
+  return effortLabel ? `${baseLabel} (${effortLabel})` : baseLabel;
 }
 
 interface AgyPrintJsonEnvelope {
@@ -111,7 +228,8 @@ interface AgyPrintJsonEnvelope {
 export async function runAgyWorkspacePrompt(options: {
   cwd: string;
   prompt: string;
-  model: string;
+  model?: string;
+  reasoningEffort?: string;
   agyCliPath?: string | null;
   timeoutMs?: number;
   logLabel?: string;
@@ -135,10 +253,32 @@ export async function runAgyWorkspacePrompt(options: {
   const timeoutMs = options.timeoutMs ?? 330_000;
   // Ends a little before our own limit, so agy can stop cleanly and report why.
   const printTimeoutSeconds = Math.max(30, Math.round(timeoutMs / 1000) - 30);
-  args.push('--print-timeout', `${printTimeoutSeconds}s`, '--model', options.model, '-p', options.prompt);
+  args.push('--print-timeout', `${printTimeoutSeconds}s`);
+
+  const split = splitLegacyAgyModelId(options.model ?? '');
+  const trimmedModel = split.model;
+  let trimmedEffort = (options.reasoningEffort ?? '').trim().toLowerCase() || split.effort;
+  if (trimmedModel && trimmedEffort && cachedAgyModels) {
+    const known = cachedAgyModels.find((m) => m.id === trimmedModel);
+    if (known?.reasoningEfforts && known.reasoningEfforts.length === 0) {
+      trimmedEffort = '';
+    }
+  }
+
+  if (trimmedModel) {
+    args.push('--model', trimmedModel);
+  }
+  if (trimmedEffort) {
+    args.push('--effort', trimmedEffort);
+  }
+  args.push('-p', options.prompt);
 
   const label = options.logLabel || 'coach workspace turn';
-  console.log(`[agy] Running ${label} with model=${options.model} in ${path.basename(options.cwd)}...`);
+  const modelTag = trimmedModel || 'default';
+  const effortTag = trimmedEffort ? ` effort=${trimmedEffort}` : '';
+  console.log(
+    `[agy] Running ${label} with model=${modelTag}${effortTag} in ${path.basename(options.cwd)}...`
+  );
   const { stdout, stderr, code } = await runCliCommand({
     bin: agyBin,
     args,

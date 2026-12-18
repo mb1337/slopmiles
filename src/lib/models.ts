@@ -1,18 +1,39 @@
 import type { AiModelInfo, AiProviderMode, AppSettings } from '../../shared/types';
 
 export const DEFAULT_AGY_MODELS: AiModelInfo[] = [
-  { id: 'gemini-helium-high', label: 'Gemini Helium (High)' },
-  { id: 'gemini-helium-xhigh', label: 'Gemini Helium (XHigh)' },
-  { id: 'gemini-helium-medium', label: 'Gemini Helium (Medium)' },
-  { id: 'gemini-helium-low', label: 'Gemini Helium (Low)' },
-  { id: 'gemini-4-neon-high', label: 'Gemini 4 Neon (High)' },
-  { id: 'gemini-4-neon-xhigh', label: 'Gemini 4 Neon (XHigh)' },
-  { id: 'gemini-4-neon-medium', label: 'Gemini 4 Neon (Medium)' },
-  { id: 'gemini-4-neon-low', label: 'Gemini 4 Neon (Low)' },
-  { id: 'gemini-4-carbon-high', label: 'Gemini 4 Carbon (High)' },
-  { id: 'gemini-4-carbon-medium', label: 'Gemini 4 Carbon (Medium)' },
-  { id: 'gemini-4-hydrogen-high', label: 'Gemini 4 Hydrogen (High)' },
+  {
+    id: 'gemini-4-neon',
+    label: 'Gemini Neon',
+    reasoningEfforts: ['low', 'medium', 'high', 'xhigh'],
+  },
+  {
+    id: 'gemini-4-carbon',
+    label: 'Gemini Carbon',
+    reasoningEfforts: ['low', 'medium', 'high'],
+  },
+  {
+    id: 'gemini-helium',
+    label: 'Gemini Helium',
+    reasoningEfforts: ['low', 'medium', 'high', 'xhigh'],
+  },
+  {
+    id: 'gemini-4-hydrogen',
+    label: 'Gemini Hydrogen',
+    reasoningEfforts: ['low', 'medium', 'high', 'xhigh'],
+  },
+  {
+    id: 'claude-opus-5-5',
+    label: 'Claude Opus 5.5',
+    reasoningEfforts: ['low', 'medium', 'high'],
+  },
+  {
+    id: 'claude-sonnet-5-5',
+    label: 'Claude Sonnet 5.5',
+    reasoningEfforts: ['low', 'medium', 'high'],
+  },
 ];
+
+export const DEFAULT_AGY_REASONING_EFFORTS = ['low', 'medium', 'high', 'xhigh'] as const;
 
 export const DEFAULT_CODEX_MODELS: AiModelInfo[] = [
   {
@@ -104,6 +125,8 @@ type ModelSettingKey =
   | 'piModel'
   | 'piChatModel';
 type EffortSettingKey =
+  | 'agyReasoningEffort'
+  | 'agyChatReasoningEffort'
   | 'codexReasoningEffort'
   | 'codexChatReasoningEffort'
   | 'piThinkingLevel'
@@ -176,11 +199,16 @@ export function getProviderModelSlot(
     default:
       return {
         ...base,
-        allowsDefaultModel: false,
+        allowsDefaultModel: true,
         fallbackModels: DEFAULT_AGY_MODELS,
         model: chat ? settings.agyChatModel : settings.agyModel,
         modelKey: chat ? 'agyChatModel' : 'agyModel',
-        effort: null,
+        effort: {
+          label: 'Reasoning Effort',
+          value: chat ? settings.agyChatReasoningEffort : settings.agyReasoningEffort,
+          key: chat ? 'agyChatReasoningEffort' : 'agyReasoningEffort',
+          fallbackLevels: DEFAULT_AGY_REASONING_EFFORTS,
+        },
       };
   }
 }
@@ -190,18 +218,44 @@ export function getDefaultModelOptionLabel(slot: ProviderModelSlot, models: AiMo
   return defaultModel ? `Default (${defaultModel.label})` : `Default (${slot.displayName})`;
 }
 
+function getSupportedEffortLevels(
+  slot: ProviderModelSlot,
+  modelId: string,
+  models: AiModelInfo[]
+): string[] {
+  if (!slot.effort) return [];
+  const selected = models.find((m) => m.id === modelId) ?? models.find((m) => m.isDefault);
+  if (selected?.reasoningEfforts !== undefined) {
+    return [...selected.reasoningEfforts];
+  }
+  return [...slot.effort.fallbackLevels];
+}
+
 /** Effort levels offered for the slot's selected model, keeping the saved value selectable. */
 export function getAvailableEffortLevels(slot: ProviderModelSlot, models: AiModelInfo[]): string[] {
   if (!slot.effort) return [];
-  const selected = models.find((m) => m.id === slot.model) ?? models.find((m) => m.isDefault);
-  const levels =
-    selected?.reasoningEfforts && selected.reasoningEfforts.length > 0
-      ? [...selected.reasoningEfforts]
-      : [...slot.effort.fallbackLevels];
+  const levels = getSupportedEffortLevels(slot, slot.model, models);
   if (slot.effort.value && !levels.includes(slot.effort.value)) {
     levels.push(slot.effort.value);
   }
   return levels;
+}
+
+/** Settings patch to switch models, resetting an effort the new model does not support. */
+export function getModelSelectionSettingsPatch(
+  slot: ProviderModelSlot,
+  nextModel: string,
+  models: AiModelInfo[]
+): Record<string, string> {
+  const patch: Record<string, string> = { [slot.modelKey]: nextModel };
+  if (
+    slot.effort &&
+    slot.effort.value &&
+    !getSupportedEffortLevels(slot, nextModel, models).includes(slot.effort.value)
+  ) {
+    patch[slot.effort.key] = '';
+  }
+  return patch;
 }
 
 export function getActiveReviewModelLabel(settings: AppSettings | null): string | null {

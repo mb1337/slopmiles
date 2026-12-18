@@ -555,11 +555,12 @@ struct ProviderModelPicker: View {
                         .foregroundStyle(Hue.rose.strongText)
                 }
             }
-            if let effort = slot.effort {
+            let effortLevels = slot.effortLevels(models)
+            if let effort = slot.effort, !effortLevels.isEmpty {
                 FieldLabel(effort.label) {
                     Picker(effort.label, selection: effortBinding(effort)) {
                         Text("Default (CLI)").tag("")
-                        ForEach(slot.effortLevels(models), id: \.self) { level in
+                        ForEach(effortLevels, id: \.self) { level in
                             Text(ProviderModelSlot.effortLabel(level)).tag(level)
                         }
                     }

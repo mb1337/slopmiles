@@ -85,8 +85,10 @@ import {
   revokeAuthLoginCodeById,
   revokeOtherAuthSessions,
   saveAgyChatModel,
+  saveAgyChatReasoningEffort,
   saveAgyCliPath,
   saveAgyModel,
+  saveAgyReasoningEffort,
   saveAiProvider,
   saveAthleteProfile,
   saveOnboardingCompleted,
@@ -150,7 +152,7 @@ import {
   type PwaIconVariant,
 } from '../shared/pwaIcons.js';
 import { buildIcsForReport } from './services/icsExport.js';
-import { listAgyModels } from './services/agyCli.js';
+import { listAgyModels, splitLegacyAgyModelId } from './services/agyCli.js';
 import { listCodexModels } from './services/codexCli.js';
 import {
   getHarnessesStatus,
@@ -768,9 +770,26 @@ app.put('/api/settings', (req, res) => {
     ) {
       saveThemeMode(body.themeMode as ThemeMode);
     }
+    const agyModelSplit =
+      typeof body.agyModel === 'string' ? splitLegacyAgyModelId(body.agyModel) : null;
+    const agyChatModelSplit =
+      typeof body.agyChatModel === 'string' ? splitLegacyAgyModelId(body.agyChatModel) : null;
+    const normalizedBody: Record<string, unknown> = {
+      ...body,
+      ...(agyModelSplit ? { agyModel: agyModelSplit.model } : {}),
+      ...(agyModelSplit?.effort && typeof body.agyReasoningEffort !== 'string'
+        ? { agyReasoningEffort: agyModelSplit.effort }
+        : {}),
+      ...(agyChatModelSplit ? { agyChatModel: agyChatModelSplit.model } : {}),
+      ...(agyChatModelSplit?.effort && typeof body.agyChatReasoningEffort !== 'string'
+        ? { agyChatReasoningEffort: agyChatModelSplit.effort }
+        : {}),
+    };
     const providerStringFields: Array<[string, (v: string) => void, boolean?]> = [
-      ['agyModel', saveAgyModel, true],
-      ['agyChatModel', saveAgyChatModel, true],
+      ['agyModel', saveAgyModel],
+      ['agyChatModel', saveAgyChatModel],
+      ['agyReasoningEffort', saveAgyReasoningEffort],
+      ['agyChatReasoningEffort', saveAgyChatReasoningEffort],
       ['agyCliPath', saveAgyCliPath, true],
       ['codexModel', saveCodexModel],
       ['codexChatModel', saveCodexChatModel],
@@ -784,7 +803,7 @@ app.put('/api/settings', (req, res) => {
       ['piCliPath', savePiCliPath, true],
     ];
     for (const [field, setter, requireNonEmpty] of providerStringFields) {
-      const val = body[field];
+      const val = normalizedBody[field];
       if (typeof val === 'string' && (!requireNonEmpty || val.trim())) {
         setter(requireNonEmpty ? val.trim() : val);
       }

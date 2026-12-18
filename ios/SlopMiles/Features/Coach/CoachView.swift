@@ -833,10 +833,11 @@ private struct ChatModelMenu: View {
                 }
             }
             .pickerStyle(.inline)
-            if let effort = slot.effort {
+            let effortLevels = slot.effortLevels(models)
+            if let effort = slot.effort, !effortLevels.isEmpty {
                 Picker(effort.label, selection: binding(effort.value) { [effort.key: $0] }) {
                     Text("Default").tag("")
-                    ForEach(slot.effortLevels(models), id: \.self) { level in
+                    ForEach(effortLevels, id: \.self) { level in
                         Text(ProviderModelSlot.effortLabel(level)).tag(level)
                     }
                 }

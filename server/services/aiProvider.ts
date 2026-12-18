@@ -3,8 +3,10 @@ import type { AiProviderMode } from '../../shared/types.js';
 import {
   finishCoachRun,
   getAgyChatModel,
+  getAgyChatReasoningEffort,
   getAgyCliPath,
   getAgyModel,
+  getAgyReasoningEffort,
   getAiProvider,
   getCodexChatModel,
   getCodexChatReasoningEffort,
@@ -68,6 +70,7 @@ export type WorkspaceCoachAvailability =
       available: true;
       generatorMode: 'antigravity_cli';
       model: string;
+      reasoningEffort: string;
       modelUsed: string;
       agyCliPath: string;
     }
@@ -113,6 +116,8 @@ export function checkWorkspaceCoachAvailability(
     case 'antigravity_cli': {
       const agyCliPath = getAgyCliPath();
       const model = task === 'coach_chat' ? getAgyChatModel() : getAgyModel();
+      const reasoningEffort =
+        task === 'coach_chat' ? getAgyChatReasoningEffort() : getAgyReasoningEffort();
 
       if (!isAgyCliInstalled(agyCliPath)) {
         return {
@@ -126,7 +131,8 @@ export function checkWorkspaceCoachAvailability(
         available: true,
         generatorMode: 'antigravity_cli',
         model,
-        modelUsed: getModelDisplayLabel(model),
+        reasoningEffort,
+        modelUsed: getModelDisplayLabel(model, reasoningEffort),
         agyCliPath,
       };
     }
@@ -234,6 +240,7 @@ async function runProviderPrompt(
     case 'antigravity_cli': {
       const { response } = await runAgyWorkspacePrompt({
         ...common,
+        reasoningEffort: availability.reasoningEffort,
         agyCliPath: availability.agyCliPath,
       });
       return { response };

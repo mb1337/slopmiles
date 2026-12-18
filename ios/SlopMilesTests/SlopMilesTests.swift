@@ -575,7 +575,7 @@ struct SettingsEditingTests {
      "schedule":{"enabled":true,"dayOfWeek":0,"hour":18,"minute":30,"timezone":"America/Chicago",
        "lookbackDays":7,"assessmentLookbackDays":84},
      "codexModel":"gpt-5.4","codexChatModel":"","codexReasoningEffort":"max",
-     "codexChatReasoningEffort":"","codexCliAvailable":true,"agyModel":"gemini-4-neon-high"}
+     "codexChatReasoningEffort":"","codexCliAvailable":true,"agyModel":"gemini-4-neon","agyReasoningEffort":"high"}
     """
 
     private func settings() throws -> AppSettings {
@@ -635,9 +635,11 @@ struct SettingsEditingTests {
         var agySettings = settings
         agySettings.aiProvider = "antigravity_cli"
         let agy = ProviderModelSlot(settings: agySettings, task: .review)
-        #expect(agy.effort == nil)
-        #expect(!agy.allowsDefaultModel)
-        #expect(agy.modelOptions([]).map(\.id) == ["gemini-4-neon-high"])
+        #expect(agy.effort?.key == "agyReasoningEffort")
+        #expect(agy.effort?.value == "high")
+        #expect(agy.allowsDefaultModel)
+        #expect(agy.modelOptions([]).map(\.id) == ["gemini-4-neon"])
+        #expect(agy.effortLevels(AIProvider.agy.fallbackModels) == ["low", "medium", "high", "xhigh"])
     }
 
     @Test func switchingModelsResetsAnUnsupportedEffort() throws {
@@ -656,7 +658,17 @@ struct SettingsEditingTests {
         #expect(chat.fields(selecting: "mini", from: models) == ["codexChatModel": "mini"])
 
         settings.aiProvider = "antigravity_cli"
-        #expect(ProviderModelSlot(settings: settings, task: .review).fields(selecting: "x", from: []) == ["agyModel": "x"])
+        let agyModels = [
+            AiModelInfo(id: "gemini-4-neon", label: "Gemini Neon", reasoningEfforts: ["low", "medium", "high", "xhigh"]),
+            AiModelInfo(id: "gemini-pro-orchestrator-neon", label: "Orchestrator (Neon)", reasoningEfforts: []),
+        ]
+        let agyReview = ProviderModelSlot(settings: settings, task: .review)
+        #expect(agyReview.fields(selecting: "gemini-pro-orchestrator-neon", from: agyModels) == ["agyModel": "gemini-pro-orchestrator-neon", "agyReasoningEffort": ""])
+        #expect(agyReview.fields(selecting: "gemini-4-neon", from: agyModels) == ["agyModel": "gemini-4-neon"])
+        // Models with explicitly empty reasoningEfforts hide effort options once effort is cleared.
+        settings.agyModel = "gemini-pro-orchestrator-neon"
+        settings.agyReasoningEffort = ""
+        #expect(ProviderModelSlot(settings: settings, task: .review).effortLevels(agyModels) == [])
     }
 
     @Test func trailingSpaceInTheNameIsNotAnEdit() throws {

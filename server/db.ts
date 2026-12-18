@@ -76,7 +76,11 @@ import {
   normalizeScheduledTime,
   normalizeStrengthAddon,
 } from '../shared/workoutUtils.js';
-import { isAgyCliInstalled, resolveAgyCliPath } from './services/agyCli.js';
+import {
+  isAgyCliInstalled,
+  resolveAgyCliPath,
+  splitLegacyAgyModelId,
+} from './services/agyCli.js';
 import { isCodexCliInstalled, resolveCodexCliPath } from './services/codexCli.js';
 import {
   DEMO_UNAVAILABLE_IN_PRODUCTION_MESSAGE,
@@ -1547,18 +1551,93 @@ function resolveCliSettingPath(
   return resolver(stored) || fallbackName;
 }
 
-const agyModelSetting = createInheritedKvSetting({
-  baseKey: 'agy_model',
-  chatKey: 'agy_chat_model',
-  baseEnv: 'AGY_MODEL',
-  chatEnv: 'AGY_CHAT_MODEL',
-  fallback: 'gemini-helium-high',
-  treatEmptyAsMissing: true,
-});
-export const getAgyModel = agyModelSetting.getBase;
-export const saveAgyModel = agyModelSetting.saveBase;
-export const getAgyChatModel = agyModelSetting.getChat;
-export const saveAgyChatModel = agyModelSetting.saveChat;
+const lowerTrim = (v: string) => v.trim().toLowerCase();
+
+function migrateLegacyAgyModelSettings(): void {
+  const migratePair = (modelKey: string, effortKey: string) => {
+    const storedModel = getKv<string>(modelKey);
+    if (!storedModel) return;
+    const split = splitLegacyAgyModelId(storedModel);
+    if (!split.effort) return;
+    setKv(modelKey, split.model);
+    if (getKv<string>(effortKey) === null) {
+      setKv(effortKey, split.effort);
+    }
+  };
+  migratePair('agy_model', 'agy_reasoning_effort');
+  migratePair('agy_chat_model', 'agy_chat_reasoning_effort');
+}
+migrateLegacyAgyModelSettings();
+
+function readAgyEnvSlot(
+  modelEnv: string,
+  effortEnv: string
+): { hasModel: boolean; model: string; hasEffort: boolean; effort: string } {
+  const hasModel = process.env[modelEnv] !== undefined;
+  const split = splitLegacyAgyModelId(process.env[modelEnv] ?? '');
+  const hasExplicitEffort = process.env[effortEnv] !== undefined;
+  const effort = hasExplicitEffort ? lowerTrim(process.env[effortEnv] ?? '') : split.effort;
+  return {
+    hasModel,
+    model: split.model,
+    hasEffort: hasExplicitEffort || Boolean(split.effort),
+    effort,
+  };
+}
+
+export function getAgyModel(): string {
+  const stored = getKv<string>('agy_model');
+  if (stored !== null) return splitLegacyAgyModelId(stored).model;
+  return readAgyEnvSlot('AGY_MODEL', 'AGY_REASONING_EFFORT').model;
+}
+export function saveAgyModel(value: string): void {
+  if (getKv<string>('agy_chat_model') === null) {
+    setKv('agy_chat_model', getAgyModel());
+  }
+  setKv('agy_model', value.trim());
+}
+export function getAgyChatModel(): string {
+  const stored = getKv<string>('agy_chat_model');
+  if (stored !== null) return splitLegacyAgyModelId(stored).model;
+  const envChat = readAgyEnvSlot('AGY_CHAT_MODEL', 'AGY_CHAT_REASONING_EFFORT');
+  if (envChat.hasModel) return envChat.model;
+  return getAgyModel();
+}
+export function saveAgyChatModel(value: string): void {
+  setKv('agy_chat_model', value.trim());
+}
+
+export function getAgyReasoningEffort(): string {
+  const stored = getKv<string>('agy_reasoning_effort');
+  if (stored !== null) return stored;
+  const storedModel = getKv<string>('agy_model');
+  if (storedModel !== null) {
+    const legacy = splitLegacyAgyModelId(storedModel).effort;
+    if (legacy) return legacy;
+  }
+  return readAgyEnvSlot('AGY_MODEL', 'AGY_REASONING_EFFORT').effort;
+}
+export function saveAgyReasoningEffort(value: string): void {
+  if (getKv<string>('agy_chat_reasoning_effort') === null) {
+    setKv('agy_chat_reasoning_effort', getAgyReasoningEffort());
+  }
+  setKv('agy_reasoning_effort', lowerTrim(value));
+}
+export function getAgyChatReasoningEffort(): string {
+  const stored = getKv<string>('agy_chat_reasoning_effort');
+  if (stored !== null) return stored;
+  const storedChatModel = getKv<string>('agy_chat_model');
+  if (storedChatModel !== null) {
+    const legacy = splitLegacyAgyModelId(storedChatModel).effort;
+    if (legacy) return legacy;
+  }
+  const envChat = readAgyEnvSlot('AGY_CHAT_MODEL', 'AGY_CHAT_REASONING_EFFORT');
+  if (envChat.hasEffort) return envChat.effort;
+  return getAgyReasoningEffort();
+}
+export function saveAgyChatReasoningEffort(value: string): void {
+  setKv('agy_chat_reasoning_effort', lowerTrim(value));
+}
 export const getAgyCliPath = (): string =>
   resolveCliSettingPath('agy_cli_path', 'AGY_CLI_PATH', resolveAgyCliPath, 'agy');
 export const saveAgyCliPath = (cliPath: string): void => setKv('agy_cli_path', cliPath.trim());
@@ -1574,7 +1653,6 @@ export const saveCodexModel = codexModelSetting.saveBase;
 export const getCodexChatModel = codexModelSetting.getChat;
 export const saveCodexChatModel = codexModelSetting.saveChat;
 
-const lowerTrim = (v: string) => v.trim().toLowerCase();
 const codexEffortSetting = createInheritedKvSetting({
   baseKey: 'codex_reasoning_effort',
   chatKey: 'codex_chat_reasoning_effort',
@@ -1725,6 +1803,8 @@ export function getAppSettings(): AppSettings {
     themeMode: getThemeMode(),
     agyModel: getAgyModel(),
     agyChatModel: getAgyChatModel(),
+    agyReasoningEffort: getAgyReasoningEffort(),
+    agyChatReasoningEffort: getAgyChatReasoningEffort(),
     agyCliPath,
     agyCliAvailable: isAgyCliInstalled(agyCliPath),
     codexModel: getCodexModel(),
