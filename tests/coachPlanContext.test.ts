@@ -22,7 +22,7 @@ const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'slopmiles-plan-context-tes
 after(() => fs.rmSync(tmpDir, { recursive: true, force: true }));
 
 const db = await import('../server/db.js');
-const { runCoachChatTurn } = await import('../server/services/coachChat.js');
+const { applyCoachChatProposal, runCoachChatTurn } = await import('../server/services/coachChat.js');
 
 const athlete: AthleteProfile = {
   name: 'Test Runner',
@@ -230,6 +230,120 @@ process.stdout.write(JSON.stringify({ status: 'SUCCESS', response: 'ok' }));
     const prompt = fs.readFileSync(promptPath, 'utf8');
     assert.match(prompt, new RegExp(`\\[${today} \\w{3} 18:15 · .*Easy run .*athlete note: "Calf tight\\."`));
     assert.match(prompt, /06:30 · .*"x{200}\.\.\. \[full note in plan\/schedule\.json\]"/);
+  });
+
+  it('tells the coach to stage concrete workout changes from advice and applies them cleanly', async () => {
+    const ws = createChatWorkspace({
+      todayIso: '2026-12-08',
+      athlete,
+      activeReport: report,
+      defaultWorkoutTimes: TIMES,
+      allReports: [report],
+      liveRuns: [],
+      races: [],
+      memories: [],
+    });
+    try {
+      assert.match(
+        ws.instructions,
+        /When your advice recommends a concrete change to an upcoming editable workout/
+      );
+      assert.match(
+        ws.instructions,
+        /stage that edit in `plan\/schedule\.json` and `plan\/workouts\/<date>\.md` in the same turn/
+      );
+      assert.match(ws.instructions, /For pure what-if questions or advice that does not change an upcoming workout/);
+      const planChangesSkill = fs.readFileSync(
+        path.join(ws.dir, '.agents', 'skills', 'plan-changes', 'SKILL.md'),
+        'utf8'
+      );
+      assert.match(
+        planChangesSkill,
+        /days the athlete asked to change or that your advice recommends changing/
+      );
+      assert.match(planChangesSkill, /remove `structure`/);
+    } finally {
+      ws.cleanup();
+    }
+
+    const today = getLocalDateIso(new Date(), db.getScheduleConfig().timezone);
+    const thursday = addDaysIso(today, 1);
+    const agyPath = path.join(tmpDir, 'mock-agy-advice.mjs');
+    fs.writeFileSync(
+      agyPath,
+      `#!${process.execPath}
+import fs from 'node:fs';
+const schedule = JSON.parse(fs.readFileSync('plan/schedule.json', 'utf8'));
+const target = schedule.find((d) => d.date === ${JSON.stringify(thursday)});
+Object.assign(target, {
+  title: 'Rest',
+  workoutType: 'rest',
+  targetDurationMinutes: 0,
+  targetDistanceKm: 0,
+  targetPaceDescription: '',
+  targetHrZone: '',
+  rationale: 'Let the Achilles settle instead of loading it with intervals.',
+});
+delete target.structure;
+fs.writeFileSync('plan/schedule.json', JSON.stringify(schedule, null, 2));
+fs.writeFileSync('plan/workouts/' + target.date + '.md', '');
+process.stdout.write(JSON.stringify({
+  status: 'SUCCESS',
+  response: "Skip Thursday's 4 × 4 so the Achilles can settle. I've proposed switching Thursday to rest.",
+}));
+`,
+      { mode: 0o755 }
+    );
+    db.saveDataSource('strava_api');
+    db.saveAiProvider('antigravity_cli');
+    db.saveAgyCliPath(agyPath);
+    db.saveLiveRunsCache({
+      source: 'strava_api',
+      lookbackDays: 7,
+      fetchedAt: new Date().toISOString(),
+      runs: [],
+    });
+    db.saveWeeklyReport(
+      makeReport([
+        makeWorkout(today),
+        makeWorkout(thursday, {
+          title: '4 × 4 min intervals',
+          workoutType: 'intervals',
+          targetDurationMinutes: 50,
+          targetDistanceKm: 9,
+          structure: {
+            warmup: { durationSeconds: 900 },
+            blocks: [
+              {
+                repeat: 4,
+                steps: [
+                  { purpose: 'work', durationSeconds: 240, minSpeedMps: 4.0, maxSpeedMps: 4.15 },
+                  { purpose: 'recovery', durationSeconds: 180 },
+                ],
+              },
+            ],
+            cooldown: { durationSeconds: 600 },
+          },
+        }),
+      ])
+    );
+
+    const turn = await runCoachChatTurn({
+      message: 'My Achilles is sore today — should I still do Thursday 4 × 4?',
+      allowDemoFallback: false,
+    });
+    const staged = turn.assistantMessage.actions?.proposal;
+    assert.equal(staged?.status, 'pending');
+    assert.equal(staged?.workouts?.length, 1);
+    assert.equal(staged?.workouts?.[0].date, thursday);
+    assert.equal(staged?.workouts?.[0].newType, 'rest');
+    assert.equal(staged?.workouts?.[0].patch.structure, undefined);
+
+    const applied = await applyCoachChatProposal(turn.assistantMessage.id);
+    const updatedDay = applied.updatedReport?.analysis.plan.find((w) => w.date === thursday);
+    assert.equal(updatedDay?.workoutType, 'rest');
+    assert.equal(updatedDay?.targetDurationMinutes, 0);
+    assert.equal(updatedDay?.structure, undefined);
   });
 });
 

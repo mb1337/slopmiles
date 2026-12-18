@@ -1253,12 +1253,12 @@ function buildPlanChangesSkill(report: WeeklyReportRecord): CoachSkill {
   return {
     name: 'plan-changes',
     description:
-      'Change, move or swap planned workouts, or redo the weekly review with new data. Read before editing `plan/` or `amend_review.json`.',
+      'Change, move, swap or drop planned workouts (whether requested or recommended in your advice), or redo the weekly review with new data. Read before editing `plan/` or `amend_review.json`.',
     body: `# Plan changes
 The athlete approves each change before it applies.
 
 ## \`plan/schedule.json\` & \`plan/workouts/<date>.md\`
-   - Edit only the days the athlete asked about, and never touch \`readOnly: true\` days. To move a workout, change the entries for both dates and both workout files; keep every \`date\` in place.
+   - Edit only the days the athlete asked to change or that your advice recommends changing, and never touch \`readOnly: true\` days. To move a workout, change the entries for both dates and both workout files; keep every \`date\` in place. When replacing a structured workout with rest or a steady run, remove \`structure\` (and \`treadmill\` or \`strengthStructure\` if they no longer apply).
    - ${workoutScheduleGuidance}
    - ${workoutMarkdownGuidance}
 
@@ -1607,7 +1607,7 @@ ${healthSection}${buildSkillsSection(skills)}## Workspace Files
 - \`run_corrections.json\` (editable, **staged for user approval**): Corrections to a logged run's data. Edit only when the athlete asks to fix a logged run or revert a correction, after reading the \`run-corrections\` skill.
 - \`plan/review.md\` (read-only, present when a weekly review exists): the active weekly coaching review in Markdown.
 - \`plan/follow_up.json\` (read-only, present when the review asked any): follow-up questions the coach asked in the weekly review, with the athlete's answers (\`answer: null\` if not answered yet). Use the answers as athlete-confirmed context.
-- \`plan/schedule.json\` & \`plan/workouts/<date>.md\` (editable, **staged for user approval**): the current plan. Read the \`plan-changes\` skill before editing. ${athletePlanFieldsGuidance} On completed days, \`stepResults\` (read-only) is what was run for each step of a structured workout.${
+- \`plan/schedule.json\` & \`plan/workouts/<date>.md\` (editable, **staged for user approval**): the current plan. Edit when the athlete asks for a change or when your advice recommends a concrete change to an upcoming editable workout; read the \`plan-changes\` skill first. ${athletePlanFieldsGuidance} On completed days, \`stepResults\` (read-only) is what was run for each step of a structured workout.${
   params.activeReport
     ? '\n- `amend_review.json` (editable, **staged for user approval**): asks for the active review itself to be redone with new data. The `plan-changes` skill explains when.'
     : ''
@@ -1616,7 +1616,7 @@ ${healthSection}${buildSkillsSection(skills)}## Workspace Files
 
 ## Behavior
 - ${coachingGuidance}
-- For advice and what-if questions, answer in chat without proposing plan, roadmap, race or run correction changes. Automatic saves still apply: record durable details the athlete shares in Field Notes or Run Notes, and update \`vdot.json\` when a result they report shows their fitness changed. When asked to change something, edit only the requested items. An explicit request to save nothing applies to all files, including notes and VDOT.
+- When your advice recommends a concrete change to an upcoming editable workout (such as skipping, resting, easing, shortening, moving to the treadmill or swapping days for pain, fatigue, illness, weather or schedule), stage that edit in \`plan/schedule.json\` and \`plan/workouts/<date>.md\` in the same turn so the athlete can apply it without asking again. For pure what-if questions or advice that does not change an upcoming workout, answer in chat without proposing plan, roadmap, race or run correction changes. Only propose roadmap, race or run correction edits when asked (or, for the roadmap, when a major shift warrants it). Automatic saves still apply: record durable details the athlete shares in Field Notes or Run Notes, and update \`vdot.json\` when a result they report shows their fitness changed. Edit only the requested or recommended items, never unrelated days. An explicit request not to change or save anything applies to all files, including the plan, notes and VDOT.
 - Check applicable Field Notes in \`notes.json\` before prescribing training. Use the other files and lookup tools only when needed to answer accurately.
 - Answer first. For ordinary questions aim for 40–80 words. For advice, give one relevant observation and a practical next step. Use short paragraphs or consecutive dash bullets, one sentence per point. Avoid numbered lists, tables and headings in chat.
 - Keep one-off adjustments out of durable Field Notes. For an ambiguous change ask only for the missing essentials before editing.
