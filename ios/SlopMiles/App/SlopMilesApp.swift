@@ -31,6 +31,11 @@ struct RootView: View {
         content
             .preferredColorScheme(appearance.colorScheme)
             .onOpenURL { url in
+                if let route = NotificationRoute(appURL: url) {
+                    // A widget tap: `MainTabView` opens the Training tab at that day.
+                    if isSignedIn { PushRegistrar.shared.pendingRoute = route }
+                    return
+                }
                 guard let payload = PairingPayload.parse(url: url) else { return }
                 pendingLinkPayload = payload
             }

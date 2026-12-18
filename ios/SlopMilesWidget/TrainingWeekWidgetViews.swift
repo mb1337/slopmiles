@@ -89,6 +89,7 @@ struct TrainingWeekWidgetView: View {
                 }
             }
             .tint(entry.snapshot?.accent ?? WidgetTokens.fallbackAccent)
+            .widgetURL(WidgetSnapshot.trainingURL(day: entry.nextWorkout?.date))
     }
 
     @ViewBuilder

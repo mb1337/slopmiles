@@ -94,6 +94,16 @@ nonisolated struct WidgetSnapshot: Codable, Sendable, Equatable {
         return String(format: "%04d-%02d-%02d", c.year ?? 0, c.month ?? 0, c.day ?? 0)
     }
 
+    /// The deep link a widget tap opens: the Training tab at `day` (the next workout's day),
+    /// or just the Training tab without one. Parsed by `NotificationRoute(appURL:)` in the app.
+    static func trainingURL(day: String?) -> URL {
+        var components = URLComponents()
+        components.scheme = "slopmiles"
+        components.host = "training"
+        if let day { components.queryItems = [URLQueryItem(name: "date", value: day)] }
+        return components.url ?? URL(string: "slopmiles://training")!
+    }
+
     /// The last day the snapshot says anything about.
     var lastDay: String? {
         (weeks.map(\.endDate) + workouts.map(\.date)).max()

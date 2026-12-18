@@ -83,6 +83,13 @@ nonisolated enum NotificationRoute: Equatable, Sendable {
     case roadmap(assessmentID: String?)
     case notificationSettings
 
+    /// A `slopmiles://training?date=…` link, which the home and lock screen widgets open
+    /// (`WidgetSnapshot.trainingURL(day:)`).
+    init?(appURL url: URL) {
+        guard url.scheme?.lowercased() == "slopmiles", url.host()?.lowercased() == "training" else { return nil }
+        self.init(webPath: "/" + (url.query().map { "?" + $0 } ?? ""))
+    }
+
     init?(webPath raw: String?) {
         guard let raw, !raw.isEmpty,
               let components = URLComponents(string: raw.hasPrefix("/") ? raw : "/" + raw)
