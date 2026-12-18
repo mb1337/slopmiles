@@ -89,6 +89,7 @@ final class AppModel {
     func signOut() async {
         if case .signedIn(let session) = phase {
             session.stop()
+            await session.watch.finishUpdates()
             await session.push.unregisterForSignOut()
             if session.client.token != nil { try? await session.client.logout() }
         }

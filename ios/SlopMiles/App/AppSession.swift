@@ -130,7 +130,7 @@ final class AppSession {
         shoeImages.removeAll()
     }
 
-    private func rebuildTrainingWeeks() {
+    private func rebuildTrainingWeeks(syncWatch: Bool = true) {
         trainingWeeks = TrainingWeekBuilder.build(
             reports: reports,
             runs: runs,
@@ -141,7 +141,7 @@ final class AppSession {
             timeZone: timeZone
         )
         publishWidgetSnapshot()
-        updateWatch()
+        if syncWatch { updateWatch() }
     }
 
     /// Hands the current and next week to the widget once plans, runs and settings have all
@@ -282,13 +282,14 @@ final class AppSession {
         do {
             reports = try await call { try await $0.reports() }
             loadError = nil
+            hasLoadedReports = true
             rebuildTrainingWeeks()
         } catch where error.isCancellation {
             return
         } catch {
             loadError = error.localizedDescription
+            hasLoadedReports = true
         }
-        hasLoadedReports = true
     }
 
     func loadRaces() async {
@@ -394,17 +395,17 @@ final class AppSession {
         return reports.currentReport(today: today, dataSource: source)
     }
 
-    func replace(_ report: WeeklyReport) {
+    func replace(_ report: WeeklyReport, syncWatch: Bool = true) {
         if let index = reports.firstIndex(where: { $0.id == report.id }) {
             reports[index] = report
         } else {
             reports.insert(report, at: 0)
         }
-        rebuildTrainingWeeks()
+        rebuildTrainingWeeks(syncWatch: syncWatch)
     }
 
     func updateWorkout(_ workout: PlannedWorkout, in reportID: String, patch: APIClient.WorkoutPatch) async throws {
-        // Optimistic update so check-offs feel instant.
+        // Optimistic update so check-offs feel instant; wait for server confirmation before mutating Apple Watch.
         if var report = report(id: reportID),
            let index = report.analysis.plan.firstIndex(where: { $0.id == workout.id }) {
             if let completed = patch.completed { report.analysis.plan[index].completed = completed }
@@ -419,10 +420,29 @@ final class AppSession {
                 report.analysis.plan[index].scheduledTimeCustomized = false
             case nil: break
             }
-            replace(report)
+            replace(report, syncWatch: false)
         }
         do {
             let updated = try await call { try await $0.updateWorkout(reportID: reportID, workoutID: workout.id, patch: patch) }
+            if let settings, let refreshed = updated.analysis.plan.first(where: { $0.id == workout.id }) {
+                var reopened: Set<UUID> = []
+                if patch.completed == false,
+                   let primary = WatchWorkoutBuilder.watchWorkout(
+                       for: refreshed,
+                       units: settings.athlete.units,
+                       defaultTimes: settings.defaultWorkoutTimes
+                   ) {
+                    reopened.insert(primary.planID)
+                }
+                if patch.strengthCompleted == false,
+                   let addon = WatchWorkoutBuilder.strengthAddonWatchWorkout(
+                       for: refreshed,
+                       defaultTimes: settings.defaultWorkoutTimes
+                   ) {
+                    reopened.insert(addon.planID)
+                }
+                watch.allowReschedule(reopened)
+            }
             replace(updated)
         } catch {
             if let fresh = try? await call({ try await $0.report(id: reportID) }) { replace(fresh) }

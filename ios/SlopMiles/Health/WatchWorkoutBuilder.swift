@@ -16,6 +16,7 @@ nonisolated struct WatchWorkout: Sendable, Hashable {
     var kind: Kind = .primary
     /// The plan's ID is made from its contents, so a workout that changes in any way gets a new one.
     var plan: WorkoutPlan
+    var planID: UUID { plan.id }
     /// Local date and time, without a time zone: 07:00 wherever the athlete is.
     var date: DateComponents
 }
@@ -96,7 +97,7 @@ nonisolated enum WatchWorkoutBuilder {
               let time = workout.resolvedScheduledTime(defaults: defaultTimes),
               let date = dateComponents(day: workout.date, time: time) else { return nil }
         let location: HKWorkoutSessionLocationType = workout.isTreadmill ? .indoor : .outdoor
-        let content: WorkoutPlan.Workout = if let structure = workout.structure ?? steadyTreadmillStep(workout) {
+        let content: WorkoutPlan.Workout = if let structure = workout.structure {
             .custom(customWorkout(structure, title: workout.title, location: location, units: units))
         } else {
             // Not a custom workout: the watch would record it as one long step instead of mile splits.
@@ -135,29 +136,6 @@ nonisolated enum WatchWorkoutBuilder {
         )
     }
 
-    /// A steady treadmill run as one step, when the coach gave a belt speed and incline ("6.4 mph
-    /// at 1%") or a range such as "135-148 bpm". An ordinary goal run can't show them.
-    private static func steadyTreadmillStep(_ workout: PlannedWorkout) -> WorkoutStructure? {
-        guard workout.isTreadmill, workout.targetDurationMinutes > 0 else { return nil }
-        var step = WorkoutStep(durationSeconds: workout.targetDurationMinutes * 60, purpose: "work")
-        if let range = workout.targetHrZone?.firstMatch(of: /(\d{2,3})\s*[-–]\s*(\d{2,3})\s*bpm/),
-           let low = Double(range.1), let high = Double(range.2), low < high {
-            step.minHeartrate = low
-            step.maxHeartrate = high
-        }
-        if let range = workout.targetPaceDescription?
-            .firstMatch(of: /(\d{1,2}(?:\.\d+)?)(?:\s*[-–]\s*(\d{1,2}(?:\.\d+)?))?\s*(mph|km\/h)/),
-            let slow = Double(range.1), let fast = range.2.map({ Double($0) }) ?? slow, slow <= fast {
-            let unit = UnitFormatter(units: range.3 == "mph" ? .mi : .km).speedUnitMps
-            step.minSpeedMps = slow * unit
-            step.maxSpeedMps = fast * unit
-        }
-        step.inclinePercent = workout.targetPaceDescription?
-            .firstMatch(of: /(\d{1,2}(?:\.\d+)?)\s*%/).flatMap { Double($0.1) }
-        guard step.minHeartrate != nil || step.minSpeedMps != nil || step.inclinePercent != nil else { return nil }
-        return WorkoutStructure(blocks: [.init(repeat: 1, steps: [step])])
-    }
-
     static func customWorkout(
         _ structure: WorkoutStructure,
         title: String,
@@ -168,16 +146,16 @@ nonisolated enum WatchWorkoutBuilder {
             activity: .running,
             location: location,
             displayName: title,
-            warmup: structure.warmup.map { step($0, treadmill: location == .indoor, units: units) },
+            warmup: structure.warmup.map { step($0, location: location, units: units) },
             blocks: structure.blocks.map { block in
                 IntervalBlock(
                     steps: block.steps.map {
-                        IntervalStep($0.purpose == "recovery" ? .recovery : .work, step: step($0, treadmill: location == .indoor, units: units))
+                        IntervalStep($0.purpose == "recovery" ? .recovery : .work, step: step($0, location: location, units: units))
                     },
-                    iterations: block.repeat
+                    iterations: max(1, block.repeat)
                 )
             },
-            cooldown: structure.cooldown.map { step($0, treadmill: location == .indoor, units: units) }
+            cooldown: structure.cooldown.map { step($0, location: location, units: units) }
         )
     }
 
@@ -195,7 +173,7 @@ nonisolated enum WatchWorkoutBuilder {
                     steps: block.steps.map {
                         IntervalStep($0.purpose == "recovery" ? .recovery : .work, step: strengthStep($0))
                     },
-                    iterations: block.repeat
+                    iterations: max(1, block.repeat)
                 )
             },
             cooldown: structure.cooldown.map(strengthStep)
@@ -211,7 +189,11 @@ nonisolated enum WatchWorkoutBuilder {
     }
 
     private static func strengthStep(_ step: StrengthStep) -> WorkoutKit.WorkoutStep {
-        let goal: WorkoutGoal = step.durationSeconds.map { .time($0, .seconds) } ?? .open
+        let goal: WorkoutGoal = if let seconds = step.durationSeconds, seconds.isFinite, seconds > 0 {
+            .time(seconds, .seconds)
+        } else {
+            .open
+        }
         let displayName: String? = switch (step.name?.nonEmpty, step.reps?.nonEmpty) {
         case (let name?, let reps?): "\(name) · \(reps)"
         case (let name?, nil): name
@@ -221,26 +203,36 @@ nonisolated enum WatchWorkoutBuilder {
         return WorkoutKit.WorkoutStep(goal: goal, displayName: displayName)
     }
 
-    private static func step(_ step: WorkoutStep, treadmill: Bool, units: UnitPreference) -> WorkoutKit.WorkoutStep {
+    private static func step(
+        _ step: WorkoutStep,
+        location: HKWorkoutSessionLocationType,
+        units: UnitPreference
+    ) -> WorkoutKit.WorkoutStep {
         // The target is the step's name, so it can be read without an alert. With none, the watch
         // shows the kind of step.
         WorkoutKit.WorkoutStep(
             goal: goal(of: step, units: units),
-            alert: alert(for: step),
-            displayName: UnitFormatter(units: units).target(of: step, treadmill: treadmill)
+            alert: alert(for: step, location: location),
+            displayName: UnitFormatter(units: units).target(of: step, treadmill: location == .indoor)
         )
     }
 
-    /// With neither a time nor a distance, the athlete ends the step on the watch.
+    /// With neither a positive time nor distance, the athlete ends the step on the watch.
     static func goal(of step: WorkoutStep, units: UnitPreference) -> WorkoutGoal {
-        if let seconds = step.durationSeconds { return .time(seconds, .seconds) }
-        return step.distanceMeters.map { distanceGoal(meters: $0, units: units) } ?? .open
+        if let seconds = step.durationSeconds, seconds.isFinite, seconds > 0 { return .time(seconds, .seconds) }
+        if let meters = step.distanceMeters, meters.isFinite, meters > 0 { return distanceGoal(meters: meters, units: units) }
+        return .open
     }
 
     /// The coach plans by time, so distance is only an estimate when both are there.
+    /// Steady treadmill runs always go by duration (never distance).
     private static func goal(of workout: PlannedWorkout, units: UnitPreference) -> WorkoutGoal {
-        if workout.targetDurationMinutes > 0 { return .time(workout.targetDurationMinutes, .minutes) }
-        if workout.targetDistanceKm > 0 { return distanceGoal(meters: workout.targetDistanceKm * 1000, units: units) }
+        if workout.targetDurationMinutes.isFinite, workout.targetDurationMinutes > 0 {
+            return .time(workout.targetDurationMinutes, .minutes)
+        }
+        if !workout.isTreadmill, workout.targetDistanceKm.isFinite, workout.targetDistanceKm > 0 {
+            return distanceGoal(meters: workout.targetDistanceKm * 1000, units: units)
+        }
         return .open
     }
 
@@ -260,11 +252,16 @@ nonisolated enum WatchWorkoutBuilder {
     private static let shortestAlertMeters = 800.0
 
     /// Only heart rate. Pace alerts go off all the time and cover what's left of the rep.
-    private static func alert(for step: WorkoutStep) -> (any WorkoutAlert)? {
-        guard let low = step.minHeartrate, let high = step.maxHeartrate, low <= high,
+    private static func alert(
+        for step: WorkoutStep,
+        location: HKWorkoutSessionLocationType
+    ) -> (any WorkoutAlert)? {
+        guard let low = step.minHeartrate, let high = step.maxHeartrate,
+              low.isFinite, high.isFinite, low > 0, low < high,
               (step.durationSeconds ?? .infinity) >= shortestAlertSeconds,
               (step.distanceMeters ?? .infinity) >= shortestAlertMeters else { return nil }
-        return HeartRateRangeAlert.heartRate(low...high)
+        let alert = HeartRateRangeAlert.heartRate(low...high)
+        return CustomWorkout.supportsAlert(alert, activity: .running, location: location) ? alert : nil
     }
 
     // MARK: Dates and IDs
@@ -298,8 +295,6 @@ nonisolated enum WatchWorkoutBuilder {
         var distanceKm: Double
         var structure: WorkoutStructure?
         var treadmill: Bool
-        var heartRate: String?
-        var speed: String?
         var units: UnitPreference
     }
 
@@ -312,12 +307,9 @@ nonisolated enum WatchWorkoutBuilder {
             time: time,
             title: workout.title,
             minutes: workout.targetDurationMinutes,
-            distanceKm: workout.targetDistanceKm,
+            distanceKm: workout.isTreadmill ? 0 : workout.targetDistanceKm,
             structure: workout.structure,
             treadmill: workout.isTreadmill,
-            // Only a steady treadmill run is sent with these.
-            heartRate: workout.isTreadmill ? workout.targetHrZone : nil,
-            speed: workout.isTreadmill ? workout.targetPaceDescription : nil,
             units: units
         ))
         let bytes = Array(SHA256.hash(data: data ?? Data(workout.id.utf8)).prefix(16))

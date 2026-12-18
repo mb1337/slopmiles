@@ -67,6 +67,7 @@ final class WatchWorkoutController {
     @ObservationIgnored private let enabledKey: String
     @ObservationIgnored private var latest: WatchSchedule?
     @ObservationIgnored private var applied: WatchSchedule?
+    @ObservationIgnored private var reopenedPlanIDs: Set<UUID> = []
     @ObservationIgnored private var isStopped = false
     /// Changes run one after another, so an older plan can't overwrite a newer one.
     @ObservationIgnored private var queue: Task<Void, Never>?
@@ -121,6 +122,14 @@ final class WatchWorkoutController {
         enqueue { await self.apply() }
     }
 
+    /// Lets a workout that the user unchecked in the app be removed and rescheduled on the watch,
+    /// instead of staying marked complete.
+    func allowReschedule(_ planIDs: Set<UUID>) {
+        guard !planIDs.isEmpty else { return }
+        reopenedPlanIDs.formUnion(planIDs)
+        applied = nil
+    }
+
     /// Compares with what iOS has again, in case permission or the watch changed.
     func recheck() async {
         guard isEnabled, !isStopped else { return }
@@ -154,19 +163,23 @@ final class WatchWorkoutController {
 
         let oldest = TrainingWeekBuilder.addDays(schedule.today, -Self.daysKept)
         let wanted = Set(schedule.upcoming.map(\.plan.id))
+        let reopened = reopenedPlanIDs
         var kept: Set<UUID> = []
         for existing in await scheduler.scheduled() {
             let id = existing.plan.id
             let isRecent = WatchWorkoutBuilder.day(of: existing.date) >= oldest
-            if isRecent, existing.complete || wanted.contains(id) {
+            if isRecent, existing.complete, !reopened.contains(id) {
                 kept.insert(id)
-            } else if isRecent, schedule.completed.contains(id) {
+            } else if isRecent, !existing.complete, wanted.contains(id) {
+                kept.insert(id)
+            } else if isRecent, !existing.complete, schedule.completed.contains(id) {
                 await scheduler.markComplete(existing.plan, at: existing.date)
                 kept.insert(id)
             } else {
                 await scheduler.remove(existing.plan, at: existing.date)
             }
         }
+        reopenedPlanIDs.subtract(reopened)
 
         let room = max(0, scheduler.maxCount - kept.count)
         for workout in schedule.upcoming.filter({ !kept.contains($0.plan.id) }).prefix(room) {
@@ -193,6 +206,7 @@ final class WatchWorkoutController {
             await scheduler.remove(existing.plan, at: existing.date)
         }
         clearScheduledState()
+        reopenedPlanIDs.removeAll()
         lastError = nil
         applied = nil
     }

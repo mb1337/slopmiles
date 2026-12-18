@@ -726,11 +726,6 @@ function printPlanTotals(rel, roadmapRel) {
       console.log(`- CHECK: ${w.date} "${w.title}" has no "structure", so its hard parts can't be compared with the run`);
     }
   }
-  for (const w of treadmill) {
-    if (!w.structure && !w.readOnly && !/\d{2,3}\s*[-–]\s*\d{2,3}\s*bpm/.test(w.targetHrZone ?? '')) {
-      console.log(`- CHECK: ${w.date} "${w.title}" is on the treadmill without a bpm range in targetHrZone, so the watch can't guide the effort`);
-    }
-  }
   for (const w of plan) {
     if (w.readOnly) continue;
     const mdDir = path.dirname(path.join(root, rel));

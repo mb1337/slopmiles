@@ -817,6 +817,9 @@ private struct WatchBadge: View {
                 .labelStyle(TightLabelStyle())
                 .bodyFont(11, weight: .bold)
                 .foregroundStyle(SlopTheme.muted)
+                .padding(.vertical, 6)
+                .padding(.horizontal, 4)
+                .contentShape(.rect)
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Scheduled on Apple Watch")

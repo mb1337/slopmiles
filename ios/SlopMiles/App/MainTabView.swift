@@ -64,6 +64,7 @@ struct MainTabView: View {
                     async let chat: Void? = try? session.coach.refresh()
                     await session.refreshAll()
                     _ = await chat
+                    await session.watch.recheck()
                     await session.health.syncIfStale()
                 }
             }

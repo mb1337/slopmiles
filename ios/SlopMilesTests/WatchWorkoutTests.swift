@@ -144,7 +144,7 @@ struct WatchWorkoutTests {
         #expect(WatchWorkoutBuilder.watchWorkout(for: run("2026-12-17", type: .rest), units: .mi, defaultTimes: nil) == nil)
     }
 
-    @Test func treadmillRunsGoByTimeAndHeartRate() throws {
+    @Test func steadyTreadmillRunsUseSimpleDurationGoalIndoorRun() throws {
         func plan(_ workout: PlannedWorkout) throws -> WorkoutPlan {
             try #require(WatchWorkoutBuilder.watchWorkout(for: workout, units: .mi, defaultTimes: nil)).plan
         }
@@ -155,31 +155,58 @@ struct WatchWorkoutTests {
             Issue.record("Expected a goal workout")
             return
         }
+        #expect(goal.activity == .running)
         #expect(goal.location == .indoor)
         #expect(goal.goal == .time(45, .minutes))
 
-        let withoutRange = try plan(steady).id
+        // Heart rate zone and belt speed cues do not turn a steady treadmill run into a custom workout.
+        let baseID = try plan(steady).id
         steady.targetHrZone = "Z2 (135–148 bpm)"
-        #expect(try plan(steady).id != withoutRange)
-        guard case .custom(let guided) = try plan(steady).workout else {
-            Issue.record("Expected a custom workout")
+        steady.targetPaceDescription = "6.4 mph at 1%, conversational"
+        let withCues = try plan(steady)
+        #expect(withCues.id == baseID)
+        guard case .goal(let guidedGoal) = withCues.workout else {
+            Issue.record("Expected a simple goal workout for steady treadmill run")
             return
         }
-        #expect(guided.location == .indoor)
-        let step = try #require(guided.blocks.first?.steps.first?.step)
-        #expect(step.goal == .time(2700, .seconds))
-        #expect(step.displayName == "135–148 bpm")
+        #expect(guidedGoal.location == .indoor)
+        #expect(guidedGoal.goal == .time(45, .minutes))
+
+        // Even without a duration, a steady treadmill run never falls back to a distance goal.
+        var noDuration = steady
+        noDuration.targetDurationMinutes = 0
+        noDuration.targetDistanceKm = 8
+        guard case .goal(let openGoal) = try plan(noDuration).workout else {
+            Issue.record("Expected a goal workout")
+            return
+        }
+        #expect(openGoal.location == .indoor)
+        #expect(openGoal.goal == .open)
+
+        // Structured treadmill runs still become indoor custom workouts with belt speed, incline and HR alert.
+        var structured = steady
+        structured.structure = WorkoutStructure(blocks: [.init(repeat: 1, steps: [
+            WorkoutStep(
+                durationSeconds: 1200,
+                minSpeedMps: 6.4 * 0.44704,
+                maxSpeedMps: 6.4 * 0.44704,
+                minHeartrate: 135,
+                maxHeartrate: 148,
+                inclinePercent: 1,
+                purpose: "work"
+            ),
+        ])])
+        guard case .custom(let custom) = try plan(structured).workout else {
+            Issue.record("Expected a custom workout for structured treadmill run")
+            return
+        }
+        #expect(custom.location == .indoor)
+        let step = try #require(custom.blocks.first?.steps.first?.step)
+        #expect(step.goal == .time(1200, .seconds))
+        #expect(step.displayName == "6.4 mph at 1% · 135–148 bpm")
         let alert = try #require(step.alert as? HeartRateRangeAlert)
         #expect(alert.target.lowerBound.value == 135 || alert.target.lowerBound.converted(to: .hertz).value == 135.0 / 60)
 
-        // The belt speed is shown with it, or on its own.
-        steady.targetPaceDescription = "6.4 mph at 1%, conversational"
-        guard case .custom(let withSpeed) = try plan(steady).workout else {
-            Issue.record("Expected a custom workout")
-            return
-        }
-        #expect(withSpeed.blocks[0].steps[0].step.displayName == "6.4 mph at 1% · 135–148 bpm")
-        #expect(withSpeed.blocks[0].steps[0].step.alert is HeartRateRangeAlert)
         let belt = WorkoutStep(durationSeconds: 90, minSpeedMps: 9.0 * 0.44704, maxSpeedMps: 9.4 * 0.44704)
         #expect(UnitFormatter(units: .mi).target(of: belt, treadmill: true) == "9.0–9.4 mph")
         #expect(UnitFormatter(units: .km).target(of: belt, treadmill: true) == "14.5–15.1 km/h")
@@ -187,13 +214,6 @@ struct WatchWorkoutTests {
         let hill = WorkoutStep(durationSeconds: 60, inclinePercent: 6.5)
         #expect(UnitFormatter(units: .mi).target(of: hill, treadmill: true) == "6.5% incline")
         #expect(UnitFormatter(units: .mi).target(of: WorkoutStep(durationSeconds: 60), treadmill: true) == nil)
-
-        // The same range on an outdoor run stays an ordinary run.
-        steady.treadmill = nil
-        guard case .goal = try plan(steady).workout else {
-            Issue.record("Expected a goal workout")
-            return
-        }
     }
 
     @Test func shortStepsHaveNoHeartRateAlert() throws {
@@ -401,5 +421,135 @@ struct WatchWorkoutTests {
         #expect(watch.scheduledWorkoutIDs.isEmpty)
         #expect(watch.scheduledStrengthAddonIDs == ["w-2026-12-17"])
         #expect(scheduler.items.filter(\.complete).count == 2)
+
+        // Explicitly unchecking a strength workout removes the completed entry and reschedules it.
+        restAddon.strengthCompleted = false
+        let reopenedID = try #require(WatchWorkoutBuilder.strengthAddonWatchWorkout(for: restAddon, defaultTimes: nil)).plan.id
+        watch.allowReschedule([reopenedID])
+        watch.update(schedule([combo, restAddon]))
+        await watch.finishUpdates()
+        #expect(watch.scheduledCount == 2)
+        #expect(watch.scheduledStrengthAddonIDs == ["w-2026-12-17", "w-2026-12-18"])
+        #expect(scheduler.items.filter(\.complete).count == 1)
+        #expect(scheduler.items.first { $0.plan.id == reopenedID }?.complete == false)
+    }
+
+    @Test func invalidStepGoalsAndEqualHeartRateBoundsDoNotCrash() throws {
+        // Equal HR bounds (150-150) and zero/negative durations or distances must not trap WorkoutKit.
+        let runStructure = WorkoutStructure(
+            warmup: WorkoutStep(durationSeconds: 0),
+            blocks: [
+                .init(repeat: 0, steps: [
+                    WorkoutStep(durationSeconds: 300, minHeartrate: 150, maxHeartrate: 150, purpose: "work"),
+                    WorkoutStep(distanceMeters: 0, purpose: "recovery"),
+                ]),
+                .init(repeat: 1, steps: [
+                    WorkoutStep(durationSeconds: -10, minHeartrate: 0, maxHeartrate: 160, purpose: "work"),
+                ]),
+            ],
+            cooldown: WorkoutStep(distanceMeters: -50)
+        )
+        let builtRun = try #require(WatchWorkoutBuilder.watchWorkout(
+            for: run("2026-12-17", type: .intervals, structure: runStructure), units: .mi, defaultTimes: nil
+        ))
+        guard case .custom(let customRun) = builtRun.plan.workout else {
+            Issue.record("Expected a custom workout")
+            return
+        }
+        #expect(customRun.warmup?.goal == .open)
+        #expect(customRun.blocks[0].iterations == 1)
+        #expect(customRun.blocks[0].steps[0].step.alert == nil)
+        #expect(customRun.blocks[0].steps[1].step.goal == .open)
+        #expect(customRun.blocks[1].steps[0].step.goal == .open)
+        #expect(customRun.blocks[1].steps[0].step.alert == nil)
+        #expect(customRun.cooldown?.goal == .open)
+        #expect(try WorkoutPlan(from: builtRun.plan.dataRepresentation) == builtRun.plan)
+
+        let zeroStrength = StrengthStructure(
+            title: "Core",
+            activity: .core,
+            warmup: StrengthStep(name: "Warmup", durationSeconds: 0),
+            blocks: [.init(repeat: 0, steps: [StrengthStep(name: "Plank", durationSeconds: -5, purpose: "work")])],
+            cooldown: StrengthStep(name: "Stretch", durationSeconds: 0)
+        )
+        let builtStrength = try #require(WatchWorkoutBuilder.watchWorkout(
+            for: run("2026-12-17", type: .strength, strengthStructure: zeroStrength), units: .mi, defaultTimes: nil
+        ))
+        guard case .custom(let customStrength) = builtStrength.plan.workout else {
+            Issue.record("Expected a custom strength workout")
+            return
+        }
+        #expect(customStrength.warmup?.goal == .open)
+        #expect(customStrength.blocks[0].iterations == 1)
+        #expect(customStrength.blocks[0].steps[0].step.goal == .open)
+        #expect(customStrength.cooldown?.goal == .open)
+        #expect(try WorkoutPlan(from: builtStrength.plan.dataRepresentation) == builtStrength.plan)
+    }
+
+    @Test @MainActor func failedOptimisticToggleDoesNotMarkWatchCompleteAndUncheckReschedules() async throws {
+        let scheduler = FakeScheduler()
+        let url = URL(string: "https://watch-toggle.session.test")!
+        let server = StubServer(host: url.host()!)
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [StubProtocol.self]
+        let client = APIClient(baseURL: url, token: "test", session: URLSession(configuration: configuration))
+        let watch = WatchWorkoutController(
+            serverURL: url,
+            defaults: UserDefaults(suiteName: UUID().uuidString)!,
+            scheduler: scheduler
+        )
+        let session = AppSession(client: client, watch: watch, onAuthLost: {})
+
+        let day = DateFormatting.today(in: TimeZone(identifier: "Pacific/Kiritimati")!)
+        func reportJSON(completed: Bool) -> String {
+            """
+            {"id":"r1","createdAt":"2026-12-13T00:00:00Z","weekStartDate":"\(day)","weekEndDate":"\(day)",
+             "planStartDate":"\(day)","planEndDate":"\(day)","dataSource":"strava_api",
+             "generatorMode":"ai","modelUsed":"m","triggerType":"manual","runsCount":0,
+             "totalDistanceKm":0,"totalMovingSeconds":0,"totalElevationMeters":0,
+             "analysis":{"reviewMarkdown":"","plan":[{
+               "id":"w1","dayOfWeek":"Thursday","date":"\(day)","scheduledTime":"07:00",
+               "title":"Runner Strength","workoutType":"strength","targetDistanceKm":0,"targetDurationMinutes":30,
+               "completed":\(completed ? "true" : "false"),
+               "strengthStructure":{"title":"Runner Strength","activity":"functional","blocks":[
+                 {"repeat":2,"steps":[{"purpose":"work","name":"Split squat","reps":"10/leg"}]}
+               ]}
+             }]}}
+            """
+        }
+
+        server.set("GET /api/reports", #"{"reports":[\#(reportJSON(completed: false))]}"#)
+        server.set("GET /api/reports/r1", #"{"report":\#(reportJSON(completed: false))}"#)
+        await session.loadSettings()
+        await session.loadReports()
+        try await watch.enable()
+        await watch.finishUpdates()
+        #expect(scheduler.items.count == 1)
+        #expect(scheduler.items[0].complete == false)
+
+        // A failed completion toggle rolls back without ever marking the watch workout complete.
+        server.set("PATCH /api/reports/r1/workouts/w1", status: 500, #"{"error":"Offline"}"#)
+        let workout = try #require(session.reports.first?.analysis.plan.first)
+        await #expect(throws: APIError.self) {
+            try await session.updateWorkout(workout, in: "r1", patch: .init(completed: true))
+        }
+        await watch.finishUpdates()
+        #expect(scheduler.items.count == 1)
+        #expect(scheduler.items[0].complete == false)
+
+        // Confirmed completion marks complete on the watch; confirmed uncheck reschedules it.
+        server.set("PATCH /api/reports/r1/workouts/w1", #"{"report":\#(reportJSON(completed: true))}"#)
+        try await session.updateWorkout(workout, in: "r1", patch: .init(completed: true))
+        await watch.finishUpdates()
+        #expect(scheduler.items.count == 1)
+        #expect(scheduler.items[0].complete == true)
+
+        server.set("PATCH /api/reports/r1/workouts/w1", #"{"report":\#(reportJSON(completed: false))}"#)
+        let completedWorkout = try #require(session.reports.first?.analysis.plan.first)
+        try await session.updateWorkout(completedWorkout, in: "r1", patch: .init(completed: false))
+        await watch.finishUpdates()
+        #expect(scheduler.items.count == 1)
+        #expect(scheduler.items[0].complete == false)
+        #expect(watch.scheduledWorkoutIDs == ["w1"])
     }
 }
