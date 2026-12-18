@@ -46,9 +46,11 @@ struct OnboardingView: View {
     @State private var serverInDocker = false
     @State private var runningProviders: Set<String> = []
     @State private var copiedCommand: String?
+    @State private var scrollPosition = ScrollPosition()
+    @State private var fieldReveal = FocusedFieldReveal<Field>()
     @FocusState private var focus: Field?
 
-    private enum Field { case name, goal, injuries, philosophy, equipment, strengthNotes }
+    private enum Field: Hashable { case name, goal, injuries, philosophy, equipment, strengthNotes }
 
     init(athlete: AthleteProfile, onFinish: @escaping (_ generatePlan: Bool) -> Void) {
         self.onFinish = onFinish
@@ -61,19 +63,29 @@ struct OnboardingView: View {
     var body: some View {
         VStack(spacing: 0) {
             header
-            ScrollViewReader { proxy in
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 24) {
-                        content
-                    }
-                    .padding(.horizontal, 20)
-                    .padding(.top, 8)
-                    .padding(.bottom, 32)
-                    .id(step)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 24) {
+                    content
                 }
-                .scrollDismissesKeyboard(.interactively)
-                .onChange(of: storedStep) { _, _ in proxy.scrollTo(step, anchor: .top) }
+                .padding(.horizontal, 20)
+                .padding(.top, 8)
+                .padding(.bottom, 32)
+                .id(step)
+                .coordinateSpace(.named(FocusedFieldReveal<Field>.space))
             }
+            .scrollPosition($scrollPosition)
+            .scrollDismissesKeyboard(.interactively)
+            .onScrollGeometryChange(for: ScrollGeometry.self) { $0 } action: { old, new in
+                fieldReveal.geometryDidChange(from: old, to: new, position: $scrollPosition)
+            }
+            .onChange(of: focus) { _, new in
+                fieldReveal.focusDidChange(to: new, position: $scrollPosition)
+            }
+            .onChange(of: storedStep) { _, _ in
+                fieldReveal.reset()
+                scrollPosition.scrollTo(edge: .top)
+            }
+            .onDisappear { fieldReveal.reset() }
             footer
         }
         .slopScreenBackground()
@@ -240,6 +252,7 @@ struct OnboardingView: View {
                     .focused($focus, equals: .name)
                     .onSubmit { focus = .goal }
                     .slopField(focused: focus == .name)
+                    .revealField(.name, reveal: fieldReveal, position: $scrollPosition)
             }
             FieldLabel(String(localized: "Units")) {
                 Picker("Units", selection: $draft.units) {
@@ -253,6 +266,7 @@ struct OnboardingView: View {
                     .lineLimit(1...3)
                     .focused($focus, equals: .goal)
                     .slopField(focused: focus == .goal)
+                    .revealField(.goal, reveal: fieldReveal, position: $scrollPosition)
                 Text("A race, a distance, or just how you want running to feel. Add specific races on the Races tab later.")
                     .bodyFont(12)
                     .foregroundStyle(SlopTheme.muted)
@@ -292,6 +306,7 @@ struct OnboardingView: View {
                     .lineLimit(3...8)
                     .focused($focus, equals: .injuries)
                     .slopField(focused: focus == .injuries, minHeight: 88)
+                    .revealField(.injuries, reveal: fieldReveal, position: $scrollPosition)
                 Text("Niggles, past injuries, time limits, days you can't run. Leave blank if none.")
                     .bodyFont(12)
                     .foregroundStyle(SlopTheme.muted)
@@ -310,6 +325,7 @@ struct OnboardingView: View {
                     .lineLimit(3...10)
                     .focused($focus, equals: .philosophy)
                     .slopField(focused: focus == .philosophy, minHeight: 88)
+                    .revealField(.philosophy, reveal: fieldReveal, position: $scrollPosition)
                 FlowLayout(spacing: 6, lineSpacing: 6) {
                     ForEach(Self.coachingSuggestions, id: \.self) { phrase in
                         let has = SuggestionText.contains(phrase, in: draft.coachingPhilosophy)
@@ -347,6 +363,7 @@ struct OnboardingView: View {
                         .lineLimit(1...3)
                         .focused($focus, equals: .equipment)
                         .slopField(focused: focus == .equipment)
+                        .revealField(.equipment, reveal: fieldReveal, position: $scrollPosition)
                     FlowLayout(spacing: 6, lineSpacing: 6) {
                         ForEach(TrainingProfileSection.equipment, id: \.self) { item in
                             let has = SuggestionText.contains(item, in: draft.strengthEquipment)
@@ -362,6 +379,7 @@ struct OnboardingView: View {
                         .lineLimit(2...6)
                         .focused($focus, equals: .strengthNotes)
                         .slopField(focused: focus == .strengthNotes, minHeight: 72)
+                        .revealField(.strengthNotes, reveal: fieldReveal, position: $scrollPosition)
                 }
             }
         }
@@ -934,5 +952,120 @@ private struct ActiveBadge: View {
             .padding(.horizontal, 7)
             .padding(.vertical, 2)
             .background(theme.accentSolid, in: .rect(cornerRadius: 6))
+    }
+}
+
+// MARK: - Focused field reveal
+
+/// Keeps the focused field above a pinned bottom bar when focus moves, the keyboard shrinks
+/// the scroll viewport, or a multi-line field grows while typing.
+///
+/// A plain class kept in `@State`, not `@Observable`: scroll geometry changes on every frame
+/// of a scroll and must not re-render the screen.
+@MainActor
+final class FocusedFieldReveal<ID: Hashable> {
+    nonisolated static var space: String { "focused-field-scroll-content" }
+    static var topMargin: CGFloat { 12 }
+    static var bottomMargin: CGFloat { 16 }
+    private static var animation: Animation { .easeOut(duration: 0.2) }
+
+    private var focusedID: ID?
+    private var frames: [ID: CGRect] = [:]
+    private var geometry: ScrollGeometry?
+    private var pendingScroll: Task<Void, Never>?
+
+    func reset() {
+        pendingScroll?.cancel()
+        pendingScroll = nil
+        focusedID = nil
+        frames.removeAll()
+    }
+
+    func focusDidChange(to id: ID?, position: Binding<ScrollPosition>) {
+        focusedID = id
+        guard id != nil else {
+            pendingScroll?.cancel()
+            pendingScroll = nil
+            return
+        }
+        scheduleScroll(position: position)
+    }
+
+    func frameDidChange(_ frame: CGRect, for id: ID, position: Binding<ScrollPosition>) {
+        let previous = frames[id]
+        frames[id] = frame
+        guard id == focusedID else { return }
+        if previous == nil || frame.maxY > (previous?.maxY ?? 0) + 0.5 {
+            scheduleScroll(position: position)
+        }
+    }
+
+    func geometryDidChange(from old: ScrollGeometry, to new: ScrollGeometry, position: Binding<ScrollPosition>) {
+        geometry = new
+        guard focusedID != nil else { return }
+        let viewportShrank = new.containerSize.height < old.containerSize.height - 0.5
+        let contentGrew = new.contentSize.height > old.contentSize.height + 0.5
+        if viewportShrank || contentGrew {
+            scheduleScroll(position: position)
+        }
+    }
+
+    private func scheduleScroll(position: Binding<ScrollPosition>) {
+        pendingScroll?.cancel()
+        // Wait a turn so SwiftUI finishes committing the field's new frame and content size.
+        pendingScroll = Task { @MainActor [weak self] in
+            guard let self, !Task.isCancelled else { return }
+            self.pendingScroll = nil
+            self.scrollNow(position: position)
+        }
+    }
+
+    private func scrollNow(position: Binding<ScrollPosition>) {
+        guard let id = focusedID, let frame = frames[id], let geometry else { return }
+        guard let target = Self.targetOffset(
+            for: frame,
+            visibleTop: geometry.contentOffset.y,
+            visibleHeight: geometry.containerSize.height
+        ) else { return }
+        withAnimation(Self.animation) {
+            position.wrappedValue.scrollTo(y: target)
+        }
+    }
+
+    /// Returns the `contentOffset.y` needed to keep `frame` cleanly inside the visible viewport,
+    /// or `nil` when it already fits. Prioritizes the bottom edge so growing multi-line fields
+    /// stay above the pinned bar even when taller than the remaining viewport.
+    static func targetOffset(
+        for frame: CGRect,
+        visibleTop: CGFloat,
+        visibleHeight: CGFloat,
+        topMargin: CGFloat = topMargin,
+        bottomMargin: CGFloat = bottomMargin
+    ) -> CGFloat? {
+        guard visibleHeight > 0, frame.height > 0 else { return nil }
+        let visibleBottom = visibleTop + visibleHeight
+        let target: CGFloat
+        if frame.maxY + bottomMargin > visibleBottom {
+            target = max(0, frame.maxY + bottomMargin - visibleHeight)
+        } else if frame.minY - topMargin < visibleTop,
+                  frame.height + topMargin + bottomMargin <= visibleHeight {
+            target = max(0, frame.minY - topMargin)
+        } else {
+            return nil
+        }
+        return abs(target - visibleTop) >= 1 ? target : nil
+    }
+}
+
+private extension View {
+    func revealField<ID: Hashable>(
+        _ id: ID,
+        reveal: FocusedFieldReveal<ID>,
+        position: Binding<ScrollPosition>
+    ) -> some View {
+        let space = FocusedFieldReveal<ID>.space
+        return onGeometryChange(for: CGRect.self) { $0.frame(in: .named(space)) } action: { frame in
+            reveal.frameDidChange(frame, for: id, position: position)
+        }
     }
 }

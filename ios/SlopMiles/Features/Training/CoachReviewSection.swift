@@ -13,6 +13,7 @@ struct CoachReviewSection: View {
     @State private var copied = false
     @State private var confirmingDelete = false
     @State private var error: ErrorMessage?
+    @FocusState private var focusedQuestion: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -116,7 +117,8 @@ struct CoachReviewSection: View {
                     } else {
                         TextField("Your answer", text: binding(for: question.id), axis: .vertical)
                             .lineLimit(2...8)
-                            .slopField()
+                            .focused($focusedQuestion, equals: question.id)
+                            .slopField(focused: focusedQuestion == question.id)
                     }
                 }
             }
@@ -162,6 +164,7 @@ struct CoachReviewSection: View {
     private func send() async {
         let sent = filledAnswers
         guard !sent.isEmpty, !session.isGenerating else { return }
+        focusedQuestion = nil
         isSending = true
         defer { isSending = false }
         await $error.capture("Couldn't send answers") {

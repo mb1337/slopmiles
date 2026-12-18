@@ -84,6 +84,7 @@ struct TrainingView: View {
                 .accordionContent()
             }
             .accordionScrollView(reveal, position: $scrollPosition)
+            .scrollDismissesKeyboard(.interactively)
             .onChange(of: session.trainingFocus, initial: true) { _, _ in
                 applyFocus(weeks: weeks, proxy: proxy)
             }

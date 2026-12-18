@@ -941,3 +941,63 @@ struct TreadmillDistanceTests {
         #expect(![StravaRun]().distanceTrusted(for: treadmillPlan))
     }
 }
+
+@Suite("Focused field reveal")
+struct FocusedFieldRevealTests {
+    @Test @MainActor func returnsNilWhenFieldFitsInsideViewport() {
+        let frame = CGRect(x: 20, y: 120, width: 350, height: 88)
+        #expect(FocusedFieldReveal<String>.targetOffset(for: frame, visibleTop: 0, visibleHeight: 300) == nil)
+    }
+
+    @Test @MainActor func scrollsDownWhenGrowingFieldCrossesBottomEdge() {
+        let frame = CGRect(x: 20, y: 368, width: 350, height: 109) // maxY = 477
+        let target = FocusedFieldReveal<String>.targetOffset(
+            for: frame,
+            visibleTop: 165,
+            visibleHeight: 305,
+            topMargin: 12,
+            bottomMargin: 16
+        )
+        #expect(target == 188) // 477 + 16 - 305
+    }
+
+    @Test @MainActor func scrollsUpWhenFieldStartsAboveViewport() {
+        let frame = CGRect(x: 20, y: 80, width: 350, height: 88)
+        let target = FocusedFieldReveal<String>.targetOffset(
+            for: frame,
+            visibleTop: 200,
+            visibleHeight: 300,
+            topMargin: 12,
+            bottomMargin: 16
+        )
+        #expect(target == 68) // 80 - 12
+    }
+
+    @Test @MainActor func keepsBottomVisibleWhenFieldExceedsViewportHeight() {
+        let frame = CGRect(x: 20, y: 100, width: 350, height: 260) // maxY = 360
+        let target = FocusedFieldReveal<String>.targetOffset(
+            for: frame,
+            visibleTop: 80,
+            visibleHeight: 200,
+            topMargin: 12,
+            bottomMargin: 16
+        )
+        #expect(target == 176) // 360 + 16 - 200
+
+        // Once the bottom is already clear, do not pull back up to minY and hide the bottom.
+        let settled = FocusedFieldReveal<String>.targetOffset(
+            for: frame,
+            visibleTop: 176,
+            visibleHeight: 200,
+            topMargin: 12,
+            bottomMargin: 16
+        )
+        #expect(settled == nil)
+    }
+
+    @Test @MainActor func ignoresEmptyGeometry() {
+        let frame = CGRect(x: 0, y: 100, width: 300, height: 80)
+        #expect(FocusedFieldReveal<String>.targetOffset(for: frame, visibleTop: 0, visibleHeight: 0) == nil)
+        #expect(FocusedFieldReveal<String>.targetOffset(for: .zero, visibleTop: 0, visibleHeight: 300) == nil)
+    }
+}
