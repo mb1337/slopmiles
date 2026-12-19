@@ -51,7 +51,7 @@ private struct ChatListView: View {
                 )
             }
             .slopScreenBackground()
-            // The app header and the tab already say where this is; the title names the back button.
+            // The tab already says where this is; the title names the back button.
             .navigationTitle("Chat")
             .toolbar(.hidden, for: .navigationBar)
             // With the bar hidden, the soft top edge effect would blur the list's own "Chat" title.

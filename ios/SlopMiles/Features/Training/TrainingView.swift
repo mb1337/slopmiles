@@ -29,6 +29,8 @@ struct TrainingView: View {
         ScrollViewReader { proxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: 28) {
+                    SyncStatusLine(error: $error)
+
                     if let job = session.generationJob {
                         GenerationBanner(job: job)
                     } else if let message = session.amendmentError {
@@ -483,6 +485,77 @@ private struct WeekSelectorBar: View {
         .disabled(!enabled)
         .opacity(enabled ? 1 : 0.35)
         .accessibilityLabel(label)
+    }
+}
+
+// MARK: - Sync status
+
+/// `● Synced 11m ago ⟳`: the time since the last Strava or Apple Health sync, rose after a failed
+/// sync or load (even once its alert is dismissed). Tapping syncs now, like pulling to refresh.
+private struct SyncStatusLine: View {
+    /// The tab's alert, only written here: the dot follows the session's own errors.
+    @Binding var error: ErrorMessage?
+    @Environment(AppSession.self) private var session
+    @Environment(\.slop) private var theme
+
+    private var isSyncing: Bool { session.isSyncingRuns || session.health.isSyncing }
+
+    var body: some View {
+        Button {
+            Task { await $error.capture("Couldn't sync with \(session.dataSourceLabel)") { try await session.syncRuns() } }
+        } label: {
+            TimelineView(.periodic(from: .now, by: 30)) { context in
+                HStack(spacing: 6) {
+                    Circle()
+                        .fill(dotColor)
+                        .frame(width: 7, height: 7)
+                    Text(label(now: context.date))
+                        .bodyFont(12, weight: .semibold)
+                        .foregroundStyle(showsProblem ? Hue.rose.solid : SlopTheme.muted)
+                    Image(systemName: "arrow.trianglehead.2.clockwise")
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundStyle(theme.accent)
+                        .symbolEffect(.rotate, options: .repeat(.continuous), isActive: isSyncing)
+                }
+                .frame(minHeight: 32)
+                .contentShape(.rect)
+            }
+        }
+        .buttonStyle(.plain)
+        .disabled(isSyncing)
+        // Pulled out of the 28pt section spacing: it labels the week below rather than standing alone.
+        .padding(.bottom, -16)
+        .accessibilityLabel("Sync \(session.dataSourceLabel) runs")
+        .accessibilityValue(label(now: .now))
+    }
+
+    private var showsProblem: Bool { !isSyncing && session.hasSyncProblem }
+
+    private func label(now: Date) -> String {
+        if isSyncing { return String(localized: "Syncing…") }
+        let lastSync: Date? = session.usesAppleHealth
+            ? session.health.lastSyncedAt
+            : session.lastRunSync.flatMap(DateFormatting.parseTimestamp)
+        guard let date = lastSync else {
+            return showsProblem ? String(localized: "Sync failed") : String(localized: "Not synced yet")
+        }
+        let ago = Self.ago(date, now: now)
+        return showsProblem ? String(localized: "Sync failed · last \(ago)") : String(localized: "Synced \(ago)")
+    }
+
+    private static func ago(_ date: Date, now: Date) -> String {
+        let seconds = max(0, now.timeIntervalSince(date))
+        if seconds < 45 { return String(localized: "just now") }
+        let minutes = Int(seconds / 60)
+        if minutes < 60 { return String(localized: "\(minutes)m ago") }
+        let hours = minutes / 60
+        if hours < 24 { return String(localized: "\(hours)h ago") }
+        return date.formatted(.dateTime.month(.abbreviated).day().hour().minute())
+    }
+
+    private var dotColor: Color {
+        if isSyncing { return theme.accent }
+        return session.hasSyncProblem ? Hue.rose.solid : Hue.emerald.solid
     }
 }
 

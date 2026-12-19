@@ -101,7 +101,7 @@ final class AppSession {
     /// This phone uploads Apple Health and the server uses it.
     var usesAppleHealth: Bool { health.isEnabled && settings?.dataSource == "apple_health" }
 
-    /// The last sync or plan load failed, or Apple Health couldn't upload: the header's dot is rose.
+    /// The last sync or plan load failed, or Apple Health couldn't upload: Training's sync line turns rose.
     var hasSyncProblem: Bool { loadError != nil || health.lastError != nil || lastSyncError != nil }
 
     /// The schedule's time zone, which the server plans days in; this phone's until settings load.
@@ -248,7 +248,7 @@ final class AppSession {
 
     // MARK: Appearance
 
-    /// Switches light/dark mode here and on the server, as the web header's toggle does.
+    /// Switches light/dark mode here and on the server, as Settings → Theme and the web header's toggle do.
     func setAppearance(_ mode: AppearancePreference) async throws {
         if settings == nil { UserDefaults.standard.set(mode.rawValue, forKey: Self.appearanceKey) }
         try await updateAppearance(

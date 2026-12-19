@@ -312,7 +312,7 @@ extension View {
 
 // MARK: - Appearance
 
-/// The header's light/dark toggle. `system` follows the device until the user picks one.
+/// The Theme setting's appearance mode. `system` follows the device until the user picks one.
 enum AppearancePreference: String {
     case system, light, dark
 

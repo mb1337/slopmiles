@@ -30,13 +30,13 @@ final class AccordionReveal {
     /// screen, otherwise down until its bottom clears the tab bar.
     ///
     /// Scrolls by offset rather than `ScrollViewProxy.scrollTo(_:anchor:)`, whose anchors line
-    /// up with the scroll view's edges, which sit behind the header and the floating tab bar.
+    /// up with the scroll view's edges, which sit behind the status bar and the floating tab bar.
     fileprivate func rowDidLayout(_ frame: CGRect, id: String, position: Binding<ScrollPosition>) {
         guard pending == id else { return }
         pending = nil
         guard let geometry else { return }
         // The offset is already inset-adjusted and the container excludes the bars' insets, so
-        // this is the part of the content not hidden under the header or tab bar.
+        // this is the part of the content not hidden under the status bar or tab bar.
         let top = geometry.contentOffset.y
         let height = geometry.containerSize.height
         let target: CGFloat
