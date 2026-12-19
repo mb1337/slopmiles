@@ -22,23 +22,44 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
     }
 }
 
+// These use the completion-handler variants, not the `async` ones, on purpose. For an `async`
+// delegate method Swift's thunk calls UIKit's completion handler from whatever thread the
+// method finished on. `didReceive`'s handler updates the app snapshot, which asserts it is on
+// the main thread, so tapping a notification crashed the app. Here the handler is always
+// called on the main queue.
 extension AppDelegate: UNUserNotificationCenterDelegate {
     /// Shows notifications while the app is open too, and lets the app refresh what changed.
     nonisolated func userNotificationCenter(
         _ center: UNUserNotificationCenter,
-        willPresent notification: UNNotification
-    ) async -> UNNotificationPresentationOptions {
+        willPresent notification: UNNotification,
+        withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
+    ) {
         let category = notification.request.content.userInfo["category"] as? String ?? ""
-        await MainActor.run { PushRegistrar.shared.didReceiveInForeground(category: category) }
-        return [.banner, .list, .sound]
+        let handler = UncheckedSendable(completionHandler)
+        DispatchQueue.main.async {
+            PushRegistrar.shared.didReceiveInForeground(category: category)
+            handler.value([.banner, .list, .sound])
+        }
     }
 
     nonisolated func userNotificationCenter(
         _ center: UNUserNotificationCenter,
-        didReceive response: UNNotificationResponse
-    ) async {
-        guard response.actionIdentifier == UNNotificationDefaultActionIdentifier else { return }
+        didReceive response: UNNotificationResponse,
+        withCompletionHandler completionHandler: @escaping () -> Void
+    ) {
+        let isTap = response.actionIdentifier == UNNotificationDefaultActionIdentifier
         let url = response.notification.request.content.userInfo["url"] as? String
-        await MainActor.run { PushRegistrar.shared.didOpenNotification(url: url) }
+        let handler = UncheckedSendable(completionHandler)
+        DispatchQueue.main.async {
+            if isTap { PushRegistrar.shared.didOpenNotification(url: url) }
+            handler.value()
+        }
     }
+}
+
+/// Carries a UIKit completion handler to the main queue. UIKit expects it to be called there,
+/// and it is called exactly once.
+private nonisolated struct UncheckedSendable<Value>: @unchecked Sendable {
+    let value: Value
+    init(_ value: Value) { self.value = value }
 }
