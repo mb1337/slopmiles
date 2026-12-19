@@ -60,15 +60,33 @@ nonisolated struct MatchedHealthStrength: Codable, Sendable, Hashable {
         return DateFormatting.timeString(from: date, in: timeZone.flatMap(TimeZone.init(identifier:)) ?? fallback)
     }
 
-    /// Mirrors `describeSyncedStrength`: duration, energy, heart rate and effort, as recorded.
-    var stats: [String] {
+    /// `describeSyncedStrength`'s `summary`: start time, duration and energy, for the day's row.
+    func summary(fallback: TimeZone) -> [String] {
         [
-            durationSeconds > 0 ? "\(max(1, Int((durationSeconds / 60).rounded()))) min" : nil,
-            (activeEnergyKcal ?? 0) > 0 ? "\(Int((activeEnergyKcal ?? 0).rounded())) kcal" : nil,
-            (averageHeartrate ?? 0) > 0 ? "\(Int((averageHeartrate ?? 0).rounded())) bpm avg" : nil,
-            (maxHeartrate ?? 0) > 0 ? "\(Int((maxHeartrate ?? 0).rounded())) bpm max" : nil,
+            localStartTime(fallback: fallback).map(DateFormatting.clockTime),
+            durationText,
+            energyText,
+        ].compactMap(\.self)
+    }
+
+    /// `describeSyncedStrength`'s `telemetry`: the line on the Logged Activity card.
+    func telemetry(fallback: TimeZone) -> [String] {
+        [
+            localStartTime(fallback: fallback).map { String(localized: "Started \(DateFormatting.clockTime($0))") },
+            durationText,
+            energyText,
+            (averageHeartrate ?? 0) > 0 ? String(localized: "Avg \(Int((averageHeartrate ?? 0).rounded())) bpm") : nil,
+            (maxHeartrate ?? 0) > 0 ? String(localized: "Max \(Int((maxHeartrate ?? 0).rounded())) bpm") : nil,
             (effortScore ?? 0) > 0 ? String(localized: "Effort \(Int((effortScore ?? 0).rounded()))/10") : nil,
         ].compactMap(\.self)
+    }
+
+    private var durationText: String? {
+        durationSeconds > 0 ? UnitFormatter.compactDuration(seconds: durationSeconds) : nil
+    }
+
+    private var energyText: String? {
+        (activeEnergyKcal ?? 0) > 0 ? "\(Int((activeEnergyKcal ?? 0).rounded())) kcal" : nil
     }
 }
 

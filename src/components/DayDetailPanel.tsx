@@ -113,13 +113,7 @@ function LoggedStrengthCard({
   strength: MatchedHealthStrength;
   timezone?: string;
 }) {
-  const { startTime } = describeSyncedStrength(strength, timezone);
-  const metrics = [
-    { label: 'Duration', value: formatDuration(strength.durationSeconds) },
-    strength.activeEnergyKcal ? { label: 'Active Energy', value: `${strength.activeEnergyKcal} kcal` } : null,
-    strength.averageHeartrate ? { label: 'Avg HR', value: `${strength.averageHeartrate} bpm` } : null,
-    strength.effortScore ? { label: 'Effort', value: `${strength.effortScore}/10` } : null,
-  ].filter((metric): metric is { label: string; value: string } => Boolean(metric));
+  const { telemetry } = describeSyncedStrength(strength, timezone);
 
   return (
     <div className="py-1">
@@ -135,23 +129,13 @@ function LoggedStrengthCard({
         </span>
       </div>
 
-      <div className="mt-3 grid grid-cols-2 gap-x-6 gap-y-2.5 border-y border-black/[0.07] py-3 dark:border-white/[0.08] sm:grid-cols-4">
-        {metrics.map((metric) => (
-          <div key={metric.label} className="min-w-0">
-            <div className="text-[0.6875rem] font-medium uppercase tracking-wider text-stone-500 dark:text-stone-400">
-              {metric.label}
-            </div>
-            <div className="font-mono-num mt-0.5 text-sm font-bold text-slop-ink sm:text-base">
-              {metric.value}
-            </div>
-          </div>
-        ))}
-      </div>
-
-      <div className="font-mono-num mt-2.5 flex flex-wrap gap-x-3.5 gap-y-1 text-[11px] font-semibold text-stone-500 dark:text-stone-400">
-        {startTime && <span>Started {startTime}</span>}
-        {strength.maxHeartrate && <span>Max {strength.maxHeartrate} bpm</span>}
-      </div>
+      {telemetry.length > 0 && (
+        <div className="font-mono-num mt-2.5 flex flex-wrap gap-x-3.5 gap-y-1 text-[11px] font-semibold text-stone-500 dark:text-stone-400">
+          {telemetry.map((part) => (
+            <span key={part}>{part}</span>
+          ))}
+        </div>
+      )}
     </div>
   );
 }

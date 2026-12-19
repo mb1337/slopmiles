@@ -16,6 +16,7 @@ import {
   runsOverlap,
   splitRunsBetweenWorkouts,
 } from './workoutSession.js';
+import { formatDuration } from './format.js';
 
 export const WEEKDAY_KEYS: readonly WeekdayKey[] = [
   'sunday',
@@ -629,24 +630,34 @@ export function healthStrengthActivityLabel(activityType?: string | null): strin
   return 'Strength Training';
 }
 
-/** The local start time ("6:42 PM") and stats of a Health strength workout, for display. */
+/**
+ * How a Health strength workout reads on Training. `summary` is the short line on the day's row,
+ * like a run's distance, time and pace: start time, duration and energy. `telemetry` is the line
+ * on its Logged Activity card, like a run's "Started … · Max … bpm".
+ */
 export function describeSyncedStrength(
   strength: MatchedHealthStrength,
   fallbackTimezone?: string
-): { startTime: string; stats: string[] } {
+): { startTime: string; summary: string[]; telemetry: string[] } {
   const startTime = formatScheduledTime12h(
     getRunLocalTimestamp(strength.startDate, strength.timeZone || fallbackTimezone).time
   );
-  const stats = [
-    strength.durationSeconds > 0
-      ? `${Math.max(1, Math.round(strength.durationSeconds / 60))} min`
-      : null,
-    strength.activeEnergyKcal ? `${strength.activeEnergyKcal} kcal` : null,
-    strength.averageHeartrate ? `${strength.averageHeartrate} bpm avg` : null,
-    strength.maxHeartrate ? `${strength.maxHeartrate} bpm max` : null,
-    strength.effortScore ? `Effort ${strength.effortScore}/10` : null,
-  ].filter((part): part is string => Boolean(part));
-  return { startTime, stats };
+  const duration = strength.durationSeconds > 0 ? formatDuration(strength.durationSeconds) : null;
+  const energy = strength.activeEnergyKcal ? `${strength.activeEnergyKcal} kcal` : null;
+  const present = (parts: Array<string | null>) =>
+    parts.filter((part): part is string => Boolean(part));
+  return {
+    startTime,
+    summary: present([startTime || null, duration, energy]),
+    telemetry: present([
+      startTime ? `Started ${startTime}` : null,
+      duration,
+      energy,
+      strength.averageHeartrate ? `Avg ${strength.averageHeartrate} bpm` : null,
+      strength.maxHeartrate ? `Max ${strength.maxHeartrate} bpm` : null,
+      strength.effortScore ? `Effort ${strength.effortScore}/10` : null,
+    ]),
+  };
 }
 
 type HealthStrengthInput = Pick<

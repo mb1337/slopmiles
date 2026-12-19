@@ -167,7 +167,7 @@ struct DayRow: View {
             .monoFont(11, weight: .semibold)
             .foregroundStyle(Hue.emerald.strongText)
         } else if let workout = day.workout, workout.workoutType == .strength, let strength = workout.syncedStrength {
-            dotted([strength.localStartTime(fallback: session.timeZone).map(DateFormatting.clockTime)] + strength.stats)
+            dotted(strength.summary(fallback: session.timeZone))
                 .monoFont(11, weight: .semibold)
                 .foregroundStyle(Hue.emerald.strongText)
                 .lineLimit(1)
@@ -1347,13 +1347,7 @@ private struct LoggedStrengthCard: View {
                 Pill(text: String(localized: "Matched to Plan"), hue: .emerald, strong: true)
             }
 
-            metricsGrid
-                .padding(.top, 12)
-
-            let telemetry = [
-                strength.localStartTime(fallback: session.timeZone).map { String(localized: "Started \(DateFormatting.clockTime($0))") },
-                (strength.maxHeartrate ?? 0) > 0 ? String(localized: "Max \(Int((strength.maxHeartrate ?? 0).rounded())) bpm") : nil,
-            ].compactMap(\.self)
+            let telemetry = strength.telemetry(fallback: session.timeZone)
             if !telemetry.isEmpty {
                 FlowLayout(spacing: 14, lineSpacing: 4) {
                     ForEach(telemetry, id: \.self) { Text($0) }
@@ -1362,47 +1356,6 @@ private struct LoggedStrengthCard: View {
                 .foregroundStyle(SlopTheme.muted)
                 .padding(.top, 10)
             }
-        }
-    }
-
-    private var metricsGrid: some View {
-        let cells: [(String, String)] = [
-            (String(localized: "Duration"), UnitFormatter.compactDuration(seconds: strength.durationSeconds)),
-            (strength.activeEnergyKcal ?? 0) > 0
-                ? (String(localized: "Active Energy"), "\(Int((strength.activeEnergyKcal ?? 0).rounded())) kcal") : nil,
-            (strength.averageHeartrate ?? 0) > 0
-                ? (String(localized: "Avg HR"), "\(Int((strength.averageHeartrate ?? 0).rounded())) bpm") : nil,
-            (strength.effortScore ?? 0) > 0
-                ? (String(localized: "Effort"), "\(Int((strength.effortScore ?? 0).rounded()))/10") : nil,
-        ].compactMap(\.self)
-        return VStack(spacing: 0) {
-            Hairline()
-            Grid(alignment: .leading, horizontalSpacing: 24, verticalSpacing: 10) {
-                ForEach(0..<((cells.count + 1) / 2), id: \.self) { row in
-                    GridRow {
-                        ForEach(0..<2, id: \.self) { column in
-                            let index = row * 2 + column
-                            if index < cells.count {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(cells[index].0.uppercased())
-                                        .bodyFont(11, weight: .medium)
-                                        .tracking(0.5)
-                                        .foregroundStyle(SlopTheme.muted)
-                                    Text(cells[index].1)
-                                        .monoFont(15)
-                                        .foregroundStyle(SlopTheme.ink)
-                                }
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .accessibilityElement(children: .combine)
-                            } else {
-                                Color.clear.gridCellUnsizedAxes([.horizontal, .vertical])
-                            }
-                        }
-                    }
-                }
-            }
-            .padding(.vertical, 12)
-            Hairline()
         }
     }
 }

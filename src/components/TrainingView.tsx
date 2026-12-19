@@ -113,10 +113,9 @@ interface TrainingViewProps {
   onOpenSettings?: (tab: 'connections') => void;
 }
 
-/** Start time then stats of the Health workout that completed a strength day. */
+/** Start time, duration and energy of the Health workout that completed a strength day. */
 function syncedStrengthSummary(strength: MatchedHealthStrength, timezone?: string): string[] {
-  const { startTime, stats } = describeSyncedStrength(strength, timezone);
-  return startTime ? [startTime, ...stats] : stats;
+  return describeSyncedStrength(strength, timezone).summary;
 }
 
 function getDayPrimaryTitle(day: TrainingDay): string {
