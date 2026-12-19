@@ -84,12 +84,24 @@ export const DEFAULT_PI_THINKING_LEVELS = [
   'max',
 ] as const;
 
+// Claude Code has no command that lists models; these match the server's list.
+export const DEFAULT_CLAUDE_EFFORT_LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
+
+export const DEFAULT_CLAUDE_MODELS: AiModelInfo[] = [
+  { id: 'claude-opus-5-5', label: 'Claude Opus 5.5', reasoningEfforts: [...DEFAULT_CLAUDE_EFFORT_LEVELS] },
+  { id: 'claude-sonnet-5-5', label: 'Claude Sonnet 5.5', reasoningEfforts: [...DEFAULT_CLAUDE_EFFORT_LEVELS] },
+  { id: 'claude-haiku-5-5', label: 'Claude Haiku 5.5', reasoningEfforts: [...DEFAULT_CLAUDE_EFFORT_LEVELS] },
+  { id: 'claude-fable-5-2', label: 'Claude Fable 5.2', reasoningEfforts: [...DEFAULT_CLAUDE_EFFORT_LEVELS] },
+];
+
 export function getProviderDisplayName(provider?: AiProviderMode | null): string {
   switch (provider) {
     case 'codex_cli':
       return 'Codex CLI';
     case 'pi_cli':
       return 'Pi Agent';
+    case 'claude_cli':
+      return 'Claude Code';
     default:
       return 'Antigravity CLI';
   }
@@ -101,6 +113,8 @@ export function getProviderCliName(provider?: AiProviderMode | null): string {
       return 'codex';
     case 'pi_cli':
       return 'pi';
+    case 'claude_cli':
+      return 'claude';
     default:
       return 'agy';
   }
@@ -112,6 +126,8 @@ export function isProviderCliAvailable(settings: AppSettings, provider: AiProvid
       return settings.codexCliAvailable;
     case 'pi_cli':
       return settings.piCliAvailable;
+    case 'claude_cli':
+      return settings.claudeCliAvailable ?? false;
     default:
       return settings.agyCliAvailable;
   }
@@ -126,7 +142,10 @@ type ModelSettingKey =
   | 'piChatModel'
   | 'agySummaryModel'
   | 'codexSummaryModel'
-  | 'piSummaryModel';
+  | 'piSummaryModel'
+  | 'claudeModel'
+  | 'claudeChatModel'
+  | 'claudeSummaryModel';
 type EffortSettingKey =
   | 'agyReasoningEffort'
   | 'agyChatReasoningEffort'
@@ -136,7 +155,10 @@ type EffortSettingKey =
   | 'piChatThinkingLevel'
   | 'agySummaryReasoningEffort'
   | 'codexSummaryReasoningEffort'
-  | 'piSummaryThinkingLevel';
+  | 'piSummaryThinkingLevel'
+  | 'claudeEffort'
+  | 'claudeChatEffort'
+  | 'claudeSummaryEffort';
 
 export interface ProviderEffortSlot {
   /** UI label: Codex calls it reasoning effort, pi calls it thinking level. */
@@ -201,6 +223,19 @@ export function getSummaryModelSlot(settings: AppSettings): ProviderModelSlot {
           fallbackLevels: DEFAULT_PI_THINKING_LEVELS,
         },
       };
+    case 'claude_cli':
+      return {
+        ...base,
+        fallbackModels: DEFAULT_CLAUDE_MODELS,
+        model: settings.claudeSummaryModel ?? '',
+        modelKey: 'claudeSummaryModel',
+        effort: {
+          label: 'Effort',
+          value: settings.claudeSummaryEffort ?? '',
+          key: 'claudeSummaryEffort',
+          fallbackLevels: DEFAULT_CLAUDE_EFFORT_LEVELS,
+        },
+      };
     default:
       return {
         ...base,
@@ -257,6 +292,20 @@ export function getProviderModelSlot(
           value: chat ? settings.piChatThinkingLevel : settings.piThinkingLevel,
           key: chat ? 'piChatThinkingLevel' : 'piThinkingLevel',
           fallbackLevels: DEFAULT_PI_THINKING_LEVELS,
+        },
+      };
+    case 'claude_cli':
+      return {
+        ...base,
+        allowsDefaultModel: true,
+        fallbackModels: DEFAULT_CLAUDE_MODELS,
+        model: (chat ? settings.claudeChatModel : settings.claudeModel) ?? '',
+        modelKey: chat ? 'claudeChatModel' : 'claudeModel',
+        effort: {
+          label: 'Effort',
+          value: (chat ? settings.claudeChatEffort : settings.claudeEffort) ?? '',
+          key: chat ? 'claudeChatEffort' : 'claudeEffort',
+          fallbackLevels: DEFAULT_CLAUDE_EFFORT_LEVELS,
         },
       };
     default:

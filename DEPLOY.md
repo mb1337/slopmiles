@@ -22,10 +22,10 @@ docker --version && docker compose version
 ```bash
 git clone https://github.com/mb1337/slopmiles.git ~/slopmiles
 cd ~/slopmiles
-mkdir -p data agy-home codex-home pi-home
+mkdir -p data agy-home codex-home pi-home claude-home
 ```
 
-*(The container runs as the non-root `node` user, UID `1000`, which matches the default Ubuntu user. If your host user has a different UID—or if upgrading from an older root container—run `sudo chown -R 1000:1000 data agy-home codex-home pi-home`.)*
+*(The container runs as the non-root `node` user, UID `1000`, which matches the default Ubuntu user. If your host user has a different UID—or if upgrading from an older root container—run `sudo chown -R 1000:1000 data agy-home codex-home pi-home claude-home`.)*
 
 ---
 
@@ -82,7 +82,7 @@ To pin a release instead of tracking `main`, also set `SLOPMILES_TAG=1.2.3` in `
 
 ---
 
-## 5. Install & Sign In to an AI CLI (`agy`, `codex`, and/or `pi`)
+## 5. Install & Sign In to an AI CLI (`agy`, `codex`, `pi`, and/or `claude`)
 
 The Docker image stays lean and does **not** bake in AI agent harnesses at build time. Instead, after signing into SlopMiles (step 6 below), pick whichever harness you want during **first-run onboarding** (or anytime in **Settings → Connections**). Installed harnesses are stored in the persistent `slopmiles-harnesses` Docker volume (`/app/harnesses`, already on `PATH` inside the container), so they survive container rebuilds and can be **updated** from the UI without rebuilding the image.
 
@@ -140,6 +140,25 @@ docker compose exec slopmiles pi --list-models
 ```
 
 *(pi has no built-in sandbox, so its coaching turns can run any command inside the container. SlopMiles turns off pi's context files, skills, prompt templates, and MCP servers for these turns and limits it to file and shell tools.)*
+
+### Option D: Claude Code (`claude` · Claude plan or Console API billing)
+SlopMiles installs Claude Code with Anthropic's own installer (`curl -fsSL https://claude.ai/install.sh | bash`) and runs it unmodified. Its sign-in and settings are stored in `./claude-home` (mounted to `/home/node/.claude`, which `CLAUDE_CONFIG_DIR` points at), so they persist across restarts and image rebuilds. Sign in through Anthropic's own flow. It prints a link: open it on any device, approve, and paste the code back into the terminal:
+
+```bash
+docker compose exec -it slopmiles claude auth login
+```
+
+That uses your Claude plan's limits. To bill a Claude Console organization instead, add `--console`. SlopMiles never sees or stores the sign-in.
+
+*(Alternatively, run `claude setup-token` on any machine where you're signed in and set `CLAUDE_CODE_OAUTH_TOKEN` in `.env`. SlopMiles deliberately doesn't pass `ANTHROPIC_API_KEY` to Claude Code: pi reads that key too, and Claude Code would bill it ahead of your plan.)*
+
+Verify the sign-in:
+
+```bash
+docker compose exec slopmiles claude auth status --text
+```
+
+*(Claude Code needs no sandbox settings in Docker. SlopMiles turns off your Claude Code settings, hooks, MCP servers, and slash commands for coaching turns, and lets them edit only their own workspace and run only `node tools/*` commands.)*
 
 ### Agent sandbox in Docker
 

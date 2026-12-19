@@ -34,6 +34,8 @@ services:
       - ./codex-home:/home/node/.codex
       # Persistent Pi Agent (pi) provider sign-ins and settings
       - ./pi-home:/home/node/.pi/agent
+      # Persistent Claude Code (claude) sign-in and settings
+      - ./claude-home:/home/node/.claude
     logging:
       driver: json-file
       options:

@@ -501,6 +501,7 @@ struct AIProviderSection: View {
         case .agy: settings.agyCliAvailable ?? true
         case .codex: settings.codexCliAvailable ?? true
         case .pi: settings.piCliAvailable ?? true
+        case .claude: settings.claudeCliAvailable ?? true
         }
     }
 }

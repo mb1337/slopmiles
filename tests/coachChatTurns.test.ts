@@ -18,6 +18,16 @@ fs.writeFileSync(
 import fs from 'node:fs';
 const args = process.argv.slice(2);
 const prompt = args[args.indexOf('-p') + 1];
+// Chat titles run in their own folder; answer them apart from the coach turns this mock records.
+if (process.cwd().includes('slopmiles-summary-')) {
+  const message = prompt.split('<message>\\n')[1]?.split('\\n</message>')[0] ?? '';
+  const title = prompt.startsWith('Retitle')
+    ? 'Tuesday tempo effort'
+    : message === 'thoughts?' ? 'Thoughts' : 'Title for ' + message;
+  const needsRefinement = !prompt.startsWith('Retitle') && message === 'thoughts?';
+  process.stdout.write(JSON.stringify({ status: 'SUCCESS', response: JSON.stringify({ title, needsRefinement }) }));
+  process.exit(0);
+}
 const startedAt = Date.now();
 const files = fs.readdirSync('.');
 fs.writeFileSync('stray.txt', 'left over');
@@ -144,6 +154,23 @@ describe('coach chat turns', () => {
     await Promise.all([send('A2', a.id), send('B2', b.id)]);
     const [, , first, second] = readTurns();
     assert.ok(second.startedAt < first.endedAt);
+  });
+
+  it('titles every new chat, and retitles one whose first message was vague', async () => {
+    const titleOf = (id: string) => db.getCoachChatSessionById(id)?.title;
+    const settled = async (id: string) => {
+      for (let i = 0; i < 100 && db.getCoachChatSessionById(id)?.summaryPending; i++) {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+      return titleOf(id);
+    };
+
+    const clear = (await send('How was my long run?')).session;
+    assert.equal(await settled(clear.id), 'Title for How was my long run');
+
+    const vague = (await send('thoughts?')).session;
+    assert.equal(vague.title, 'Thoughts');
+    assert.equal(await settled(vague.id), 'Tuesday tempo effort');
   });
 });
 

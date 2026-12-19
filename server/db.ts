@@ -88,6 +88,7 @@ import {
   isDemoDataAvailable,
 } from './services/demoData.js';
 import { isPiCliInstalled, resolvePiCliPath } from './services/piCli.js';
+import { isClaudeCliInstalled, resolveClaudeCliPath } from './services/claudeCli.js';
 import type { CliRunStats, CliRunStep } from './services/cliRuntime.js';
 import {
   deleteAllShoeImageFiles,
@@ -1463,6 +1464,7 @@ export const SUPPORTED_AI_PROVIDERS: readonly AiProviderMode[] = [
   'antigravity_cli',
   'codex_cli',
   'pi_cli',
+  'claude_cli',
 ];
 
 export function getAiProvider(): AiProviderMode {
@@ -1478,6 +1480,7 @@ export function getAiProvider(): AiProviderMode {
   if (isAgyCliInstalled(getKv<string>('agy_cli_path'))) return 'antigravity_cli';
   if (isCodexCliInstalled(getKv<string>('codex_cli_path'))) return 'codex_cli';
   if (isPiCliInstalled(getKv<string>('pi_cli_path'))) return 'pi_cli';
+  if (isClaudeCliInstalled(getKv<string>('claude_cli_path'))) return 'claude_cli';
   return 'antigravity_cli';
 }
 
@@ -1487,6 +1490,8 @@ export function getStoredCliPath(provider: AiProviderMode): string | null {
       return getKv<string>('codex_cli_path');
     case 'pi_cli':
       return getKv<string>('pi_cli_path');
+    case 'claude_cli':
+      return getKv<string>('claude_cli_path');
     case 'antigravity_cli':
       return getKv<string>('agy_cli_path');
   }
@@ -1499,6 +1504,9 @@ export function saveCliPathForProvider(provider: AiProviderMode, cliPath: string
       return;
     case 'pi_cli':
       savePiCliPath(cliPath);
+      return;
+    case 'claude_cli':
+      saveClaudeCliPath(cliPath);
       return;
     case 'antigravity_cli':
       saveAgyCliPath(cliPath);
@@ -1743,6 +1751,41 @@ export const getPiCliPath = (): string =>
   resolveCliSettingPath('pi_cli_path', 'PI_CLI_PATH', resolvePiCliPath, 'pi');
 export const savePiCliPath = (cliPath: string): void => setKv('pi_cli_path', cliPath.trim());
 
+// Blank model and effort use Claude Code's own defaults.
+const claudeModelSetting = createInheritedKvSetting({
+  baseKey: 'claude_model',
+  chatKey: 'claude_chat_model',
+  baseEnv: 'CLAUDE_MODEL',
+  chatEnv: 'CLAUDE_CHAT_MODEL',
+});
+export const getClaudeModel = claudeModelSetting.getBase;
+export const saveClaudeModel = claudeModelSetting.saveBase;
+export const getClaudeChatModel = claudeModelSetting.getChat;
+export const saveClaudeChatModel = claudeModelSetting.saveChat;
+
+const claudeEffortSetting = createInheritedKvSetting({
+  baseKey: 'claude_effort',
+  chatKey: 'claude_chat_effort',
+  baseEnv: 'CLAUDE_EFFORT',
+  chatEnv: 'CLAUDE_CHAT_EFFORT',
+  normalize: lowerTrim,
+});
+export const getClaudeEffort = claudeEffortSetting.getBase;
+export const saveClaudeEffort = claudeEffortSetting.saveBase;
+export const getClaudeChatEffort = claudeEffortSetting.getChat;
+export const saveClaudeChatEffort = claudeEffortSetting.saveChat;
+
+const claudeSummaryModelSetting = createPlainKvSetting('claude_summary_model', 'CLAUDE_SUMMARY_MODEL', 'claude-haiku-5-5');
+const claudeSummaryEffortSetting = createPlainKvSetting('claude_summary_effort', 'CLAUDE_SUMMARY_EFFORT', 'low', lowerTrim);
+export const getClaudeSummaryModel = claudeSummaryModelSetting.get;
+export const saveClaudeSummaryModel = claudeSummaryModelSetting.save;
+export const getClaudeSummaryEffort = claudeSummaryEffortSetting.get;
+export const saveClaudeSummaryEffort = claudeSummaryEffortSetting.save;
+
+export const getClaudeCliPath = (): string =>
+  resolveCliSettingPath('claude_cli_path', 'CLAUDE_CLI_PATH', resolveClaudeCliPath, 'claude');
+export const saveClaudeCliPath = (cliPath: string): void => setKv('claude_cli_path', cliPath.trim());
+
 interface VdotHistoryRow {
   id: string;
   recorded_at: string;
@@ -1841,6 +1884,7 @@ export function getAppSettings(): AppSettings {
   const agyCliPath = getAgyCliPath();
   const codexCliPath = getCodexCliPath();
   const piCliPath = getPiCliPath();
+  const claudeCliPath = getClaudeCliPath();
 
   return {
     dataSource: getDataSource(),
@@ -1872,6 +1916,14 @@ export function getAppSettings(): AppSettings {
     piSummaryThinkingLevel: getPiSummaryThinkingLevel(),
     piCliPath,
     piCliAvailable: isPiCliInstalled(piCliPath),
+    claudeModel: getClaudeModel(),
+    claudeChatModel: getClaudeChatModel(),
+    claudeEffort: getClaudeEffort(),
+    claudeChatEffort: getClaudeChatEffort(),
+    claudeSummaryModel: getClaudeSummaryModel(),
+    claudeSummaryEffort: getClaudeSummaryEffort(),
+    claudeCliPath,
+    claudeCliAvailable: isClaudeCliInstalled(claudeCliPath),
     stravaConnected: Boolean(stravaTokens?.refreshToken),
     stravaAthleteName: stravaTokens?.athleteName ?? null,
     stravaClientIdConfigured: Boolean(stravaClient.clientId && stravaClient.clientSecret),

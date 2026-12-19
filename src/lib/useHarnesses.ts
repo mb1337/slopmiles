@@ -18,6 +18,8 @@ export function getHarnessSignInCommand(provider: AiProviderMode, inDocker: bool
       return inDocker
         ? 'docker compose exec -it slopmiles pi auth login <provider> --no-browser'
         : 'pi auth login <provider>';
+    case 'claude_cli':
+      return inDocker ? 'docker compose exec -it slopmiles claude auth login' : 'claude auth login';
   }
 }
 
@@ -29,6 +31,8 @@ export function getHarnessSignInHint(provider: AiProviderMode): string {
       return 'Sign in with ChatGPT in the server terminal (or set OPENAI_API_KEY in .env).';
     case 'pi_cli':
       return 'Sign in to any provider pi supports (e.g. openrouter, openai-codex) or set its API key in .env.';
+    case 'claude_cli':
+      return 'Sign in with your Claude plan in the server terminal (or `claude auth login --console` for API billing).';
   }
 }
 

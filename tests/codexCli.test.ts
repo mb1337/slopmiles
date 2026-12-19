@@ -25,6 +25,22 @@ const mode = fs.existsSync(${JSON.stringify(mockModePath)})
   ? JSON.parse(fs.readFileSync(${JSON.stringify(mockModePath)}, 'utf8'))
   : {};
 
+const mcpIdx = args.indexOf('mcp');
+if (mcpIdx >= 0 && args[mcpIdx + 1] === 'list') {
+  if (mode.failMcpList) {
+    process.stderr.write('mcp list failed\\n');
+    process.exit(1);
+  }
+  process.stdout.write(
+    JSON.stringify([
+      { name: 'node_repl', enabled: true },
+      { name: 'docs.server', enabled: true },
+      { name: 'old_server', enabled: false },
+    ])
+  );
+  process.exit(0);
+}
+
 if (args[0] === 'login' && args[1] === 'status') {
   if (mode.loggedIn === false) {
     process.stderr.write('Not logged in\\n');
@@ -96,6 +112,14 @@ if (args[0] === 'app-server') {
     fs.writeFileSync(${JSON.stringify(capturedArgsPath)}, JSON.stringify(args), 'utf8');
     fs.writeFileSync(${JSON.stringify(capturedPromptPath)}, stdinPrompt, 'utf8');
 
+    const schemaIdx = args.indexOf('--output-schema');
+    if (schemaIdx >= 0) {
+      fs.writeFileSync(
+        ${JSON.stringify(path.join(tmpDir, 'captured-schema.json'))},
+        fs.readFileSync(args[schemaIdx + 1], 'utf8'),
+        'utf8'
+      );
+    }
     const outIdx = args.indexOf('--output-last-message');
     const outFile = outIdx >= 0 ? args[outIdx + 1] : null;
     const cdIdx = args.indexOf('--cd');
@@ -271,6 +295,11 @@ describe('Codex CLI integration', () => {
     assert.ok(args.includes('model_reasoning_effort="high"'));
     assert.equal(args[args.indexOf('--cd') + 1], wsDir);
     assert.equal(args[args.length - 1], '-');
+    assert.ok(args.includes('mcp_servers={"node_repl"={enabled=false},"docs.server"={enabled=false}}'));
+    for (const flag of ['features.plugins=false', 'features.apps=false', 'features.hooks=false']) {
+      assert.ok(args.includes(flag), flag);
+    }
+    assert.equal(args.includes('--output-schema'), false);
 
     // Output temp dir should be cleaned up automatically
     const outFile = args[args.indexOf('--output-last-message') + 1];
@@ -305,6 +334,55 @@ describe('Codex CLI integration', () => {
       if (prevSandbox === undefined) delete process.env.CODEX_SANDBOX;
       else process.env.CODEX_SANDBOX = prevSandbox;
     }
+  });
+
+  it('runs side tasks read-only with an enforced output schema', async () => {
+    setMockMode({ loggedIn: true, replyText: '{"title":"Taper plan","needsRefinement":false}' });
+    const prevSandbox = process.env.CODEX_SANDBOX;
+    process.env.CODEX_SANDBOX = 'false';
+    try {
+      const wsDir = fs.mkdtempSync(path.join(tmpDir, 'ws-side-'));
+      const schema = { type: 'object', properties: { title: { type: 'string' } } };
+      const out = await codexCli.runCodexWorkspacePrompt({
+        cwd: wsDir,
+        prompt: 'Title this chat',
+        codexCliPath: mockCodexPath,
+        sideTask: true,
+        outputSchema: schema,
+      });
+      assert.equal(out.response, '{"title":"Taper plan","needsRefinement":false}');
+      const args = JSON.parse(fs.readFileSync(capturedArgsPath, 'utf8')) as string[];
+      assert.equal(args[args.indexOf('--sandbox') + 1], 'read-only');
+      assert.equal(args.includes('--dangerously-bypass-approvals-and-sandbox'), false);
+      assert.deepEqual(
+        JSON.parse(fs.readFileSync(path.join(tmpDir, 'captured-schema.json'), 'utf8')),
+        schema
+      );
+    } finally {
+      if (prevSandbox === undefined) delete process.env.CODEX_SANDBOX;
+      else process.env.CODEX_SANDBOX = prevSandbox;
+    }
+  });
+
+  it('refuses a side task whose MCP servers it cannot turn off, but still runs a coach turn', async () => {
+    setMockMode({ loggedIn: true, failMcpList: true, replyText: 'Easy day.' });
+    const wsDir = fs.mkdtempSync(path.join(tmpDir, 'ws-mcp-'));
+    await assert.rejects(
+      () =>
+        codexCli.runCodexWorkspacePrompt({
+          cwd: wsDir,
+          prompt: 'Title this chat',
+          codexCliPath: mockCodexPath,
+          sideTask: true,
+        }),
+      /could not list its MCP servers/
+    );
+    const out = await codexCli.runCodexWorkspacePrompt({
+      cwd: wsDir,
+      prompt: 'Plan tomorrow',
+      codexCliPath: mockCodexPath,
+    });
+    assert.equal(out.response, 'Easy day.');
   });
 
   it('surfaces turn.failed errors from Codex CLI', async () => {

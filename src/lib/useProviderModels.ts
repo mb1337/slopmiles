@@ -1,11 +1,17 @@
 import { useEffect, useState } from 'react';
 import type { AiModelInfo, AiProviderMode } from '../../shared/types';
 import { api } from './api';
-import { DEFAULT_AGY_MODELS, DEFAULT_CODEX_MODELS, DEFAULT_PI_MODELS } from './models';
+import {
+  DEFAULT_AGY_MODELS,
+  DEFAULT_CLAUDE_MODELS,
+  DEFAULT_CODEX_MODELS,
+  DEFAULT_PI_MODELS,
+} from './models';
 
 function getDefaultModelsForProvider(provider: AiProviderMode): AiModelInfo[] {
   if (provider === 'codex_cli') return DEFAULT_CODEX_MODELS;
   if (provider === 'pi_cli') return DEFAULT_PI_MODELS;
+  if (provider === 'claude_cli') return DEFAULT_CLAUDE_MODELS;
   return DEFAULT_AGY_MODELS;
 }
 

@@ -75,7 +75,12 @@ import { ShoeRotationSettings, type ShoeRotationSettingsProps } from './ShoeRota
 
 export type SettingsTab = 'general' | 'auto_review' | 'notifications' | 'connections';
 
-const AI_PROVIDER_OPTIONS: readonly AiProviderMode[] = ['antigravity_cli', 'codex_cli', 'pi_cli'];
+const AI_PROVIDER_OPTIONS: readonly AiProviderMode[] = [
+  'antigravity_cli',
+  'codex_cli',
+  'pi_cli',
+  'claude_cli',
+];
 
 interface SettingsViewProps {
   settings: AppSettings;
@@ -141,6 +146,7 @@ export function SettingsView({
   const agyCliPathId = useId();
   const codexCliPathId = useId();
   const piCliPathId = useId();
+  const claudeCliPathId = useId();
   const stravaClientIdInputId = useId();
   const stravaSecretInputId = useId();
   const stravaRefreshInputId = useId();
@@ -160,9 +166,11 @@ export function SettingsView({
   const [agyCliPath, setAgyCliPath] = useState(settings.agyCliPath);
   const [codexCliPath, setCodexCliPath] = useState(settings.codexCliPath);
   const [piCliPath, setPiCliPath] = useState(settings.piCliPath);
+  const [claudeCliPath, setClaudeCliPath] = useState(settings.claudeCliPath ?? '');
   const [agyModelsLive, setAgyModelsLive] = useState<boolean | null>(null);
   const [codexModelsLive, setCodexModelsLive] = useState<boolean | null>(null);
   const [piModelsLive, setPiModelsLive] = useState<boolean | null>(null);
+  const [claudeModelsLive, setClaudeModelsLive] = useState<boolean | null>(null);
 
   const [dataSource, setDataSource] = useState<DataSourceMode>(settings.dataSource);
   const [stravaClientId, setStravaClientId] = useState('');
@@ -288,6 +296,10 @@ export function SettingsView({
   useEffect(() => {
     setPiCliPath(settings.piCliPath);
   }, [settings.piCliPath]);
+
+  useEffect(() => {
+    setClaudeCliPath(settings.claudeCliPath ?? '');
+  }, [settings.claudeCliPath]);
 
   useEffect(() => {
     setDataSource(settings.dataSource);
@@ -552,6 +564,11 @@ export function SettingsView({
       { provider: 'antigravity_cli', available: settings.agyCliAvailable, setLive: setAgyModelsLive },
       { provider: 'codex_cli', available: settings.codexCliAvailable, setLive: setCodexModelsLive },
       { provider: 'pi_cli', available: settings.piCliAvailable, setLive: setPiModelsLive },
+      {
+        provider: 'claude_cli',
+        available: settings.claudeCliAvailable ?? false,
+        setLive: setClaudeModelsLive,
+      },
     ];
     for (const check of checks) {
       if (!check.available) {
@@ -576,6 +593,8 @@ export function SettingsView({
     settings.codexCliPath,
     settings.piCliAvailable,
     settings.piCliPath,
+    settings.claudeCliAvailable,
+    settings.claudeCliPath,
   ]);
 
   const saveTypedStravaCredentialsIfAny = async () => {
@@ -1409,7 +1428,9 @@ export function SettingsView({
                       ? codexModelsLive
                       : aiProvider === 'pi_cli'
                         ? piModelsLive
-                        : agyModelsLive;
+                        : aiProvider === 'claude_cli'
+                          ? claudeModelsLive
+                          : agyModelsLive;
                   const cliName = getProviderCliName(aiProvider);
                   return (
                     <span
@@ -1431,7 +1452,7 @@ export function SettingsView({
               </div>
             </div>
 
-            <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-3">
+            <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
               {AI_PROVIDER_OPTIONS.map((provider) => {
                 const info = harnessesState.getHarness(provider);
                 const installed = info?.installed ?? isProviderCliAvailable(settings, provider);
@@ -1501,7 +1522,9 @@ export function SettingsView({
                   ? codexModelsLive
                   : aiProvider === 'pi_cli'
                     ? piModelsLive
-                    : agyModelsLive;
+                    : aiProvider === 'claude_cli'
+                      ? claudeModelsLive
+                      : agyModelsLive;
               const job = selectedHarness?.job ?? null;
               const isRunning = job?.status === 'running';
               const actionPending = harnessActionBusy === aiProvider || isRunning;
@@ -1523,7 +1546,15 @@ export function SettingsView({
                         setValue: setPiCliPath,
                         choose: 'models and thinking level',
                       }
-                    : {
+                    : aiProvider === 'claude_cli'
+                      ? {
+                          id: claudeCliPathId,
+                          key: 'claudeCliPath' as const,
+                          value: claudeCliPath,
+                          setValue: setClaudeCliPath,
+                          choose: 'models and effort',
+                        }
+                      : {
                         id: agyCliPathId,
                         key: 'agyCliPath' as const,
                         value: agyCliPath,
@@ -1743,6 +1774,14 @@ export function SettingsView({
                         pi lists models from the providers it&rsquo;s signed in to (
                         <code>pi auth login &lt;provider&gt;</code> or a provider API key). It has no
                         sandbox, so coaching turns run with this server&rsquo;s user permissions.
+                      </p>
+                    )}
+                    {aiProvider === 'claude_cli' && (
+                      <p className="mt-2 text-xs text-stone-500 dark:text-stone-400">
+                        Sign in on the server with <code>claude auth login</code> to use your
+                        Claude plan, or add <code>--console</code> for API billing. SlopMiles never
+                        sees the sign-in. Coaching turns can edit only their own workspace and run
+                        only the coach&rsquo;s tools.
                       </p>
                     )}
                   </div>

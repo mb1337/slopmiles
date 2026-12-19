@@ -110,6 +110,13 @@ nonisolated struct AppSettings: Codable, Sendable, Hashable {
     var piSummaryModel: String?
     var piSummaryThinkingLevel: String?
     var piCliAvailable: Bool?
+    var claudeModel: String?
+    var claudeChatModel: String?
+    var claudeEffort: String?
+    var claudeChatEffort: String?
+    var claudeSummaryModel: String?
+    var claudeSummaryEffort: String?
+    var claudeCliAvailable: Bool?
 }
 
 /// A partial `PUT /api/settings` body. Only the fields that are set are sent.
@@ -174,6 +181,7 @@ nonisolated enum AIProvider: String, CaseIterable, Identifiable, Sendable {
     case agy = "antigravity_cli"
     case codex = "codex_cli"
     case pi = "pi_cli"
+    case claude = "claude_cli"
 
     var id: String { rawValue }
 
@@ -186,6 +194,7 @@ nonisolated enum AIProvider: String, CaseIterable, Identifiable, Sendable {
         case .agy: "Antigravity CLI"
         case .codex: "Codex CLI"
         case .pi: "Pi Agent"
+        case .claude: "Claude Code"
         }
     }
 
@@ -194,6 +203,7 @@ nonisolated enum AIProvider: String, CaseIterable, Identifiable, Sendable {
         case .agy: "agy"
         case .codex: "codex"
         case .pi: "pi"
+        case .claude: "claude"
         }
     }
 
@@ -203,6 +213,7 @@ nonisolated enum AIProvider: String, CaseIterable, Identifiable, Sendable {
         case .agy: "api/agy/models"
         case .codex: "api/codex/models"
         case .pi: "api/pi/models"
+        case .claude: "api/claude/models"
         }
     }
 
@@ -211,6 +222,7 @@ nonisolated enum AIProvider: String, CaseIterable, Identifiable, Sendable {
         case .agy: inDocker ? "docker compose exec -it slopmiles agy" : "agy login"
         case .codex: inDocker ? "docker compose exec -it slopmiles codex login --device-auth" : "codex login --device-auth"
         case .pi: inDocker ? "docker compose exec -it slopmiles pi auth login <provider> --no-browser" : "pi auth login <provider>"
+        case .claude: inDocker ? "docker compose exec -it slopmiles claude auth login" : "claude auth login"
         }
     }
 
@@ -235,6 +247,13 @@ nonisolated enum AIProvider: String, CaseIterable, Identifiable, Sendable {
             ]
         case .pi:
             []
+        case .claude:
+            [
+                .init(id: "claude-opus-5-5", label: "Claude Opus 5.5", reasoningEfforts: ["low", "medium", "high", "xhigh", "max"]),
+                .init(id: "claude-sonnet-5-5", label: "Claude Sonnet 5.5", reasoningEfforts: ["low", "medium", "high", "xhigh", "max"]),
+                .init(id: "claude-haiku-5-5", label: "Claude Haiku 5.5", reasoningEfforts: ["low", "medium", "high", "xhigh", "max"]),
+                .init(id: "claude-fable-5-2", label: "Claude Fable 5.2", reasoningEfforts: ["low", "medium", "high", "xhigh", "max"]),
+            ]
         }
     }
 }
@@ -293,6 +312,19 @@ nonisolated struct ProviderModelSlot: Sendable, Hashable {
                 value: slot.2 ?? "",
                 key: slot.3,
                 fallbackLevels: ["off", "minimal", "low", "medium", "high", "xhigh", "max"]
+            )
+        case .claude:
+            cliAvailable = settings.claudeCliAvailable ?? true
+            slot = switch task {
+            case .review: (settings.claudeModel, "claudeModel", settings.claudeEffort, "claudeEffort")
+            case .chat: (settings.claudeChatModel, "claudeChatModel", settings.claudeChatEffort, "claudeChatEffort")
+            case .summary: (settings.claudeSummaryModel, "claudeSummaryModel", settings.claudeSummaryEffort, "claudeSummaryEffort")
+            }
+            effort = Effort(
+                label: String(localized: "Effort"),
+                value: slot.2 ?? "",
+                key: slot.3,
+                fallbackLevels: ["low", "medium", "high", "xhigh", "max"]
             )
         case .agy:
             cliAvailable = settings.agyCliAvailable ?? true

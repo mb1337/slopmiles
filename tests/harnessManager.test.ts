@@ -11,6 +11,7 @@ process.env.HARNESS_DIR = harnessDir;
 delete process.env.AGY_CLI_PATH;
 delete process.env.CODEX_CLI_PATH;
 delete process.env.PI_CLI_PATH;
+delete process.env.CLAUDE_CLI_PATH;
 delete process.env.AI_PROVIDER;
 
 const db = await import('../server/db.js');
@@ -28,6 +29,7 @@ beforeEach(() => {
   db.saveAgyCliPath('');
   db.saveCodexCliPath('');
   db.savePiCliPath('');
+  db.saveClaudeCliPath('');
 });
 
 function writeFakeNpmInstall(
@@ -234,6 +236,63 @@ describe('harnessManager install, update, and uninstall', () => {
     const fallbackJob = await harnessManager.waitForHarnessJobForTests('antigravity_cli');
     assert.equal(fallbackJob?.status, 'success');
     assert.equal((await harnessManager.getHarnessInfo('antigravity_cli')).version, '1.7.0');
+  });
+
+  it('installs Claude Code with its own installer, copies the binary, and reinstalls to update', async () => {
+    let claudeVersion = '2.1.350';
+    let latestClaudeVersion = '2.1.350';
+    const stagedHomes: string[] = [];
+
+    harnessManager.setHarnessManagerTestHooks({
+      latestVersionFetcher: async (key) => (key === 'claude_cli' ? latestClaudeVersion : null),
+      commandRunner: async (req) => {
+        if (req.bin === 'bash' && req.args[0] === '-c') {
+          assert.equal(req.args[1], 'curl -fsSL https://claude.ai/install.sh | bash');
+          const stagedHome = req.env.HOME!;
+          assert.ok(stagedHome.startsWith(harnessDir), 'claude install uses a staging HOME');
+          stagedHomes.push(stagedHome);
+          // Like the real installer: a versioned binary, and a launcher link to it.
+          const versioned = path.join(stagedHome, '.local', 'share', 'claude', 'versions', claudeVersion);
+          fs.mkdirSync(path.dirname(versioned), { recursive: true });
+          fs.writeFileSync(versioned, `#!/bin/sh\necho "${claudeVersion} (Claude Code)"\n`, 'utf8');
+          fs.chmodSync(versioned, 0o755);
+          const launcher = path.join(stagedHome, '.local', 'bin', 'claude');
+          fs.mkdirSync(path.dirname(launcher), { recursive: true });
+          fs.symlinkSync(versioned, launcher);
+          return { stdout: `Claude Code ${claudeVersion} installed\n`, stderr: '', code: 0 };
+        }
+        if (req.args[0] === '--version') {
+          const out = fs.readFileSync(req.bin, 'utf8').match(/echo "([^"]+)"/)?.[1] ?? '';
+          return { stdout: `${out}\n`, stderr: '', code: 0 };
+        }
+        return { stdout: '', stderr: '', code: 0 };
+      },
+    });
+
+    await harnessManager.startHarnessJob('claude_cli', 'install', { selectAfterInstall: true });
+    assert.equal((await harnessManager.waitForHarnessJobForTests('claude_cli'))?.status, 'success');
+    assert.equal(db.getAiProvider(), 'claude_cli');
+
+    const managedBin = path.join(harnessDir, 'bin', 'claude');
+    const installed = await harnessManager.getHarnessInfo('claude_cli', { checkUpdates: true });
+    assert.equal(installed.path, managedBin);
+    assert.equal(installed.source, 'managed');
+    assert.equal(installed.version, '2.1.350');
+    assert.equal(installed.updateAvailable, false);
+    assert.equal(fs.lstatSync(managedBin).isSymbolicLink(), false, 'the binary is copied, not linked');
+    assert.equal(fs.existsSync(stagedHomes[0]), false, 'the staging HOME is removed');
+
+    latestClaudeVersion = '2.1.353';
+    assert.equal((await harnessManager.getHarnessInfo('claude_cli', { checkUpdates: true })).updateAvailable, true);
+
+    claudeVersion = '2.1.353';
+    await harnessManager.startHarnessJob('claude_cli', 'update');
+    assert.equal((await harnessManager.waitForHarnessJobForTests('claude_cli'))?.status, 'success');
+    assert.equal(stagedHomes.length, 2, 'a managed copy updates by running the installer again');
+    assert.equal((await harnessManager.getHarnessInfo('claude_cli')).version, '2.1.353');
+
+    await harnessManager.uninstallManagedHarness('claude_cli');
+    assert.equal(fs.existsSync(managedBin), false);
   });
 
   it('installs, checks updates, updates, and uninstalls managed codex via install.sh', async () => {

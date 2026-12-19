@@ -176,6 +176,13 @@ export const api = {
       piSummaryModel?: string;
       piSummaryThinkingLevel?: string;
       piCliPath?: string;
+      claudeModel?: string;
+      claudeChatModel?: string;
+      claudeEffort?: string;
+      claudeChatEffort?: string;
+      claudeSummaryModel?: string;
+      claudeSummaryEffort?: string;
+      claudeCliPath?: string;
       athlete?: Partial<AthleteProfile>;
       schedule?: Partial<ScheduleConfig>;
       defaultWorkoutTimes?: Partial<DefaultWorkoutTimes>;
@@ -207,7 +214,9 @@ export const api = {
         ? '/api/codex/models'
         : provider === 'pi_cli'
           ? '/api/pi/models'
-          : '/api/agy/models';
+          : provider === 'claude_cli'
+            ? '/api/claude/models'
+            : '/api/agy/models';
     return apiRequest<{ models: AiModelInfo[]; live: boolean; error?: string }>(endpoint);
   },
 

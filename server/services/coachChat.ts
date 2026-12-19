@@ -130,9 +130,10 @@ import {
 import {
   SESSION_TITLE_GRACE_MS,
   deriveSessionTitle,
+  type GeneratedTitle,
+  generateRefinedSessionTitle,
   generateReplySummary,
   generateSessionTitle,
-  needsGeneratedTitle,
   needsReplySummary,
   settleTitleWithin,
 } from './chatSummaries.js';
@@ -648,9 +649,9 @@ async function executeCoachChatTurn(options: CoachChatTurnOptions): Promise<Coac
   let generatorMode: GeneratorMode;
   let modelUsed: string;
   let workspaceId: string | undefined;
-  // A first message too long for the chat list gets a title from a small model, written while
-  // the coach works on its reply.
-  let pendingTitle: Promise<string | null> | null = null;
+  // A new chat gets a title from a small model, written while the coach works on its reply.
+  let pendingTitle: Promise<GeneratedTitle | null> | null = null;
+  let titleShown: string | null = null;
 
   const availability = checkWorkspaceCoachAvailability('coach_chat');
   if (!availability.available) {
@@ -664,7 +665,7 @@ async function executeCoachChatTurn(options: CoachChatTurnOptions): Promise<Coac
       throw new Error(availability.unavailableError);
     }
   } else {
-    if (isFirstTurn && needsGeneratedTitle(trimmedMessage)) {
+    if (isFirstTurn) {
       pendingTitle = generateSessionTitle(trimmedMessage, availability);
     }
     const health = buildHealthCoachContext({
@@ -759,13 +760,11 @@ async function executeCoachChatTurn(options: CoachChatTurnOptions): Promise<Coac
     const generatedTitle = pendingTitle
       ? await settleTitleWithin(pendingTitle, SESSION_TITLE_GRACE_MS)
       : null;
-    const title = generatedTitle || cutTitle;
+    const title = generatedTitle?.title || cutTitle;
     session = session
       ? (updateCoachChatSession(session.id, { title }) ?? session)
       : createCoachChatSession(title);
-    if (pendingTitle && generatedTitle === undefined) {
-      applyLateSessionTitle(session.id, cutTitle, pendingTitle);
-    }
+    titleShown = title;
   }
   if (!session) throw new Error('Chat session not found.');
   if (workspaceId) workspaceIdBySession.set(session.id, workspaceId);
@@ -854,6 +853,12 @@ async function executeCoachChatTurn(options: CoachChatTurnOptions): Promise<Coac
     actions,
   });
 
+  if (availability.available && pendingTitle && titleShown !== null) {
+    finishSessionTitle(session.id, titleShown, pendingTitle, (shownTitle) =>
+      generateRefinedSessionTitle(trimmedMessage, assistantMessage.content, shownTitle, availability)
+    );
+  }
+
   if (availability.available && needsReplySummary(assistantMessage.content)) {
     saveLateReplySummary(
       session.id,
@@ -880,18 +885,34 @@ async function executeCoachChatTurn(options: CoachChatTurnOptions): Promise<Coac
 }
 
 /**
- * Saves a title that arrived after its reply, unless the chat was renamed meanwhile. The chat
- * keeps its place in the list: a new title is not new activity.
+ * Saves a title that arrived after its reply, then, when the first message left the subject
+ * unclear, one written from the message and the reply. Each is saved only while the chat still
+ * shows the title before it, so a rename wins. The chat keeps its place in the list: a new title
+ * is not new activity.
  */
-function applyLateSessionTitle(sessionId: string, cutTitle: string, pending: Promise<string | null>) {
+function finishSessionTitle(
+  sessionId: string,
+  titleShown: string,
+  pending: Promise<GeneratedTitle | null>,
+  refine: (shownTitle: string) => Promise<string | null>
+) {
+  const replaceTitle = (from: string, to: string): boolean => {
+    const current = getCoachChatSessionById(sessionId);
+    if (!current || current.title !== from) return false;
+    if (to !== from) updateCoachChatSession(sessionId, { title: to, updatedAt: current.updatedAt });
+    return true;
+  };
+
   markChatSummaryPending(sessionId, true);
-  void pending
-    .then((title) => {
-      if (!title) return;
-      const current = getCoachChatSessionById(sessionId);
-      if (!current || current.title !== cutTitle) return;
-      updateCoachChatSession(sessionId, { title, updatedAt: current.updatedAt });
-    })
+  void (async () => {
+    const generated = await pending;
+    if (!generated) return;
+    if (!replaceTitle(titleShown, generated.title)) return;
+    if (!generated.needsRefinement) return;
+    const refined = await refine(generated.title);
+    if (refined) replaceTitle(generated.title, refined);
+  })()
+    .catch((err) => console.warn('[chat] Couldn\'t save the chat title:', err))
     .finally(() => markChatSummaryPending(sessionId, false));
 }
 

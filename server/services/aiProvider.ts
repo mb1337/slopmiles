@@ -13,6 +13,11 @@ import {
   getCodexCliPath,
   getCodexModel,
   getCodexReasoningEffort,
+  getClaudeChatEffort,
+  getClaudeChatModel,
+  getClaudeCliPath,
+  getClaudeEffort,
+  getClaudeModel,
   getPiChatModel,
   getPiChatThinkingLevel,
   getPiCliPath,
@@ -30,6 +35,11 @@ import {
   isCodexCliInstalled,
   runCodexWorkspacePrompt,
 } from './codexCli.js';
+import {
+  getClaudeModelDisplayLabel,
+  isClaudeCliInstalled,
+  runClaudeWorkspacePrompt,
+} from './claudeCli.js';
 import type { CliRunDetails } from './cliRuntime.js';
 import { getPiModelDisplayLabel, isPiCliInstalled, runPiWorkspacePrompt } from './piCli.js';
 
@@ -50,6 +60,8 @@ export interface WorkspacePromptRequest {
   logLabel: string;
   timeoutMs?: number;
   availability?: Extract<WorkspaceCoachAvailability, { available: true }>;
+  /** JSON Schema for the reply. Codex enforces it; other CLIs rely on the prompt asking for JSON. */
+  outputSchema?: object;
 }
 
 export type WorkspacePromptOutcome =
@@ -93,6 +105,14 @@ export type WorkspaceCoachAvailability =
       piCliPath: string;
     }
   | {
+      available: true;
+      generatorMode: 'claude_cli';
+      model: string;
+      reasoningEffort: string;
+      modelUsed: string;
+      claudeCliPath: string;
+    }
+  | {
       available: false;
       previewModelLabel: string;
       unavailableError: string;
@@ -106,6 +126,8 @@ export function getActiveAiProviderLabel(provider: AiProviderMode = getAiProvide
       return 'Antigravity CLI (`agy`)';
     case 'pi_cli':
       return 'Pi Agent (`pi`)';
+    case 'claude_cli':
+      return 'Claude Code (`claude`)';
   }
 }
 
@@ -186,6 +208,29 @@ export function checkWorkspaceCoachAvailability(
         piCliPath,
       };
     }
+
+    case 'claude_cli': {
+      const claudeCliPath = getClaudeCliPath();
+      const model = task === 'weekly_review' ? getClaudeModel() : getClaudeChatModel();
+      const reasoningEffort = task === 'weekly_review' ? getClaudeEffort() : getClaudeChatEffort();
+
+      if (!isClaudeCliInstalled(claudeCliPath)) {
+        return {
+          available: false,
+          previewModelLabel: 'local-preview (claude not found)',
+          unavailableError: `Claude Code not found at "${claudeCliPath}". Install it or update its path in Settings.`,
+        };
+      }
+
+      return {
+        available: true,
+        generatorMode: 'claude_cli',
+        model,
+        reasoningEffort,
+        modelUsed: getClaudeModelDisplayLabel(model, reasoningEffort),
+        claudeCliPath,
+      };
+    }
   }
 }
 
@@ -252,6 +297,8 @@ async function runProviderPrompt(
         ...common,
         reasoningEffort: availability.reasoningEffort,
         codexCliPath: availability.codexCliPath,
+        sideTask: request.task === 'chat_summary',
+        outputSchema: request.outputSchema,
       });
       return { response };
     }
@@ -260,6 +307,14 @@ async function runProviderPrompt(
         ...common,
         thinkingLevel: availability.thinkingLevel,
         piCliPath: availability.piCliPath,
+      });
+    case 'claude_cli':
+      return runClaudeWorkspacePrompt({
+        ...common,
+        effort: availability.reasoningEffort,
+        claudeCliPath: availability.claudeCliPath,
+        sideTask: request.task === 'chat_summary',
+        outputSchema: request.outputSchema,
       });
   }
 }

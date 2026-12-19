@@ -33,6 +33,7 @@ ENV NODE_ENV=production \
     PORT=3001 \
     DATA_DIR=/app/data \
     HARNESS_DIR=/app/harnesses \
+    CLAUDE_CONFIG_DIR=/home/node/.claude \
     PATH="/app/harnesses/bin:/home/node/.local/bin:/usr/local/bin:${PATH}"
 
 COPY package.json package-lock.json ./
@@ -41,8 +42,8 @@ RUN npm ci --omit=dev && npm cache clean --force
 COPY --from=builder --chown=node:node /app/dist ./dist
 COPY --chown=node:node scripts ./scripts
 
-RUN mkdir -p /app/data /app/harnesses/bin /home/node/.gemini /home/node/.codex /home/node/.pi/agent && \
-    chown -R node:node /app/data /app/harnesses /home/node/.gemini /home/node/.codex /home/node/.pi/agent
+RUN mkdir -p /app/data /app/harnesses/bin /home/node/.gemini /home/node/.codex /home/node/.pi/agent /home/node/.claude && \
+    chown -R node:node /app/data /app/harnesses /home/node/.gemini /home/node/.codex /home/node/.pi/agent /home/node/.claude
 
 USER node
 

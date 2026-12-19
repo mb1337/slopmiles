@@ -526,6 +526,54 @@ export function parseCodexJsonlOutput(stdout: string): {
   };
 }
 
+/**
+ * Turns off what the user's own Codex setup adds to every run: plugins, apps and connectors bring
+ * MCP servers, and hooks run commands. The coach needs none of them; only its workspace and shell.
+ */
+const CODEX_NO_PLUGIN_ARGS = [
+  '-c',
+  'features.plugins=false',
+  '-c',
+  'features.apps=false',
+  '-c',
+  'features.connectors=false',
+  '-c',
+  'features.hooks=false',
+  '-c',
+  'features.codex_hooks=false',
+] as const;
+
+const CODEX_MCP_LIST_TIMEOUT_MS = 10_000;
+
+/**
+ * The MCP servers the user's Codex config turns on, with plugins off. `mcp_servers={}` merges
+ * rather than replaces, so each one has to be turned off by name.
+ */
+export async function listEnabledCodexMcpServers(codexBin: string): Promise<string[]> {
+  const { stdout, code } = await runCommandWithStdin(
+    codexBin,
+    [...CODEX_NO_PLUGIN_ARGS, 'mcp', 'list', '--json'],
+    CODEX_MCP_LIST_TIMEOUT_MS
+  );
+  if (code !== 0) throw new Error(`codex mcp list exited (${code})`);
+  const parsed = JSON.parse(stdout) as unknown;
+  if (!Array.isArray(parsed)) throw new Error('codex mcp list returned no list');
+  return parsed.flatMap((server) =>
+    server && typeof server === 'object' && (server as { enabled?: unknown }).enabled === true &&
+    typeof (server as { name?: unknown }).name === 'string'
+      ? [(server as { name: string }).name]
+      : []
+  );
+}
+
+/** Config flags that turn each named MCP server off. */
+export function codexMcpServersOffArgs(names: string[]): string[] {
+  if (names.length === 0) return [];
+  // Codex splits -c keys on every dot, so a quoted table covers names that contain one.
+  const table = names.map((name) => `${JSON.stringify(name)}={enabled=false}`).join(',');
+  return ['-c', `mcp_servers={${table}}`];
+}
+
 export async function runCodexWorkspacePrompt(options: {
   cwd: string;
   prompt: string;
@@ -535,19 +583,45 @@ export async function runCodexWorkspacePrompt(options: {
   timeoutMs?: number;
   logLabel?: string;
   details?: CliRunDetails;
+  /**
+   * A small side task such as a chat title: read-only sandbox, and the run fails rather than
+   * start while the user's MCP servers can't be listed and turned off.
+   */
+  sideTask?: boolean;
+  /** JSON Schema the final message must match; Codex enforces it. */
+  outputSchema?: object;
 }): Promise<{ response: string; threadId?: string; durationSeconds?: number }> {
   const codexBin = resolveCodexCliPath(options.codexCliPath) ?? 'codex';
   const sandboxEnv = (process.env.CODEX_SANDBOX || '').trim().toLowerCase();
   const bypassEnv = ['true', '1'].includes(
     (process.env.CODEX_DANGEROUSLY_BYPASS_SANDBOX || '').trim().toLowerCase()
   );
-  const bypassSandbox = bypassEnv || sandboxEnv === 'false' || sandboxEnv === '0';
+  const bypassSandbox = !options.sideTask && (bypassEnv || sandboxEnv === 'false' || sandboxEnv === '0');
+
+  let mcpOffArgs: string[];
+  try {
+    mcpOffArgs = codexMcpServersOffArgs(await listEnabledCodexMcpServers(codexBin));
+  } catch (err) {
+    const reason = err instanceof Error ? err.message : String(err);
+    if (options.sideTask) {
+      throw new Error(`Codex could not list its MCP servers to turn them off: ${reason}`);
+    }
+    console.warn(`[codex] Couldn't list MCP servers to turn them off (${reason}); running anyway.`);
+    mcpOffArgs = [];
+  }
 
   const outTempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'slopmiles-codex-out-'));
   const lastMessagePath = path.join(outTempDir, 'last-message.txt');
+  const schemaPath = path.join(outTempDir, 'output-schema.json');
+  if (options.outputSchema) {
+    fs.writeFileSync(schemaPath, JSON.stringify(options.outputSchema), 'utf8');
+  }
 
   const args: string[] = [
     'exec',
+    ...mcpOffArgs,
+    ...CODEX_NO_PLUGIN_ARGS,
+    ...(options.outputSchema ? ['--output-schema', schemaPath] : []),
     '--json',
     '--skip-git-repo-check',
     '--ephemeral',
@@ -562,8 +636,9 @@ export async function runCodexWorkspacePrompt(options: {
   if (bypassSandbox) {
     args.push('--dangerously-bypass-approvals-and-sandbox');
   } else {
-    const sandboxMode =
-      sandboxEnv === 'danger-full-access' || sandboxEnv === 'read-only'
+    const sandboxMode = options.sideTask
+      ? 'read-only'
+      : sandboxEnv === 'danger-full-access' || sandboxEnv === 'read-only'
         ? sandboxEnv
         : 'workspace-write';
     args.push('--sandbox', sandboxMode, '-c', 'approval_policy="never"');

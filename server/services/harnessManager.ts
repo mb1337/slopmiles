@@ -17,6 +17,7 @@ import {
   SUPPORTED_AI_PROVIDERS,
 } from '../db.js';
 import { resolveAgyCliPath } from './agyCli.js';
+import { resolveClaudeCliPath } from './claudeCli.js';
 import {
   buildSafeChildEnv,
   getManagedHarnessesBinDir,
@@ -32,10 +33,10 @@ import { resolvePiCliPath } from './piCli.js';
 
 interface HarnessSpec {
   provider: AiProviderMode;
-  cliName: 'agy' | 'codex' | 'pi';
+  cliName: 'agy' | 'codex' | 'pi' | 'claude';
   displayName: string;
-  envVarName: 'AGY_CLI_PATH' | 'CODEX_CLI_PATH' | 'PI_CLI_PATH';
-  kind: 'agy_script' | 'codex_script' | 'npm';
+  envVarName: 'AGY_CLI_PATH' | 'CODEX_CLI_PATH' | 'PI_CLI_PATH' | 'CLAUDE_CLI_PATH';
+  kind: 'agy_script' | 'codex_script' | 'claude_script' | 'npm';
   npmPackage?: string;
   npmIgnoreScripts?: boolean;
 }
@@ -64,11 +65,21 @@ const HARNESS_SPECS: Record<AiProviderMode, HarnessSpec> = {
     npmPackage: '@earendil-works/pi-coding-agent',
     npmIgnoreScripts: true,
   },
+  claude_cli: {
+    provider: 'claude_cli',
+    cliName: 'claude',
+    displayName: 'Claude Code',
+    envVarName: 'CLAUDE_CLI_PATH',
+    kind: 'claude_script',
+  },
 };
 
 const AGY_INSTALL_SCRIPT_URL = 'https://antigravity.google/cli/install.sh';
 const CODEX_INSTALL_SCRIPT_URL = 'https://chatgpt.com/codex/install.sh';
 const CODEX_LATEST_RELEASE_URL = 'https://releases.openai.com/codex/channels/latest';
+const CLAUDE_INSTALL_SCRIPT_URL = 'https://claude.ai/install.sh';
+/** Plain text: the version the installer fetches. */
+const CLAUDE_LATEST_RELEASE_URL = 'https://downloads.claude.ai/claude-code-releases/latest';
 const CODEX_GITHUB_LATEST_RELEASE_URL =
   'https://api.github.com/repos/openai/codex/releases/latest';
 const INSTALL_TIMEOUT_MS = 5 * 60 * 1000;
@@ -207,6 +218,8 @@ function resolveProviderBinaryPath(provider: AiProviderMode): string | null {
       return resolvePiCliPath(stored);
     case 'antigravity_cli':
       return resolveAgyCliPath(stored);
+    case 'claude_cli':
+      return resolveClaudeCliPath(stored);
   }
 }
 
@@ -367,12 +380,28 @@ async function fetchCodexLatestVersion(): Promise<string | null> {
   return null;
 }
 
+async function fetchClaudeLatestVersion(): Promise<string | null> {
+  if (customLatestVersionFetcher) {
+    return customLatestVersionFetcher('claude_cli');
+  }
+  try {
+    const res = await fetch(CLAUDE_LATEST_RELEASE_URL, { signal: AbortSignal.timeout(6_000) });
+    if (!res.ok) return null;
+    const version = (await res.text()).trim();
+    return /^\d+\.\d+\.\d+/.test(version) ? version : null;
+  } catch {
+    return null;
+  }
+}
+
 async function getLatestVersion(
   spec: HarnessSpec,
   forceRefresh: boolean
 ): Promise<string | null> {
   const supportsRemoteCheck =
-    spec.kind === 'codex_script' || (spec.kind === 'npm' && Boolean(spec.npmPackage));
+    spec.kind === 'codex_script' ||
+    spec.kind === 'claude_script' ||
+    (spec.kind === 'npm' && Boolean(spec.npmPackage));
   if (!supportsRemoteCheck) {
     return null;
   }
@@ -386,7 +415,9 @@ async function getLatestVersion(
   const latest =
     spec.kind === 'codex_script'
       ? await fetchCodexLatestVersion()
-      : await fetchNpmLatestVersion(spec.npmPackage!);
+      : spec.kind === 'claude_script'
+        ? await fetchClaudeLatestVersion()
+        : await fetchNpmLatestVersion(spec.npmPackage!);
   latestVersionCache.set(spec.provider, {
     fetchedAt: Date.now(),
     version: latest,
@@ -692,6 +723,93 @@ async function installAgyHarness(onOutput: (chunk: string) => void): Promise<str
   }
 }
 
+/**
+ * Runs Anthropic's installer with a staging home, then copies the binary it installed into the
+ * managed bin folder. The binary is copied as published, unmodified.
+ */
+async function installClaudeHarness(onOutput: (chunk: string) => void): Promise<string> {
+  const harnessesDir = getManagedHarnessesDir();
+  const binDir = getManagedHarnessesBinDir();
+  const stagingHome = path.join(
+    harnessesDir,
+    '.staging',
+    `claude-${process.pid}-${crypto.randomBytes(4).toString('hex')}`
+  );
+  fs.mkdirSync(stagingHome, { recursive: true });
+  fs.mkdirSync(binDir, { recursive: true });
+
+  const env: NodeJS.ProcessEnv = {
+    ...buildSafeChildEnv(),
+    HOME: stagingHome,
+    XDG_CONFIG_HOME: path.join(stagingHome, '.config'),
+    XDG_CACHE_HOME: path.join(stagingHome, '.cache'),
+    XDG_DATA_HOME: path.join(stagingHome, '.local', 'share'),
+  };
+
+  try {
+    onOutput(`$ curl -fsSL ${CLAUDE_INSTALL_SCRIPT_URL} | bash\n`);
+    const result = await runStreamingCommand({
+      bin: 'bash',
+      args: ['-c', `curl -fsSL ${CLAUDE_INSTALL_SCRIPT_URL} | bash`],
+      env,
+      cwd: stagingHome,
+      timeoutMs: INSTALL_TIMEOUT_MS,
+      label: 'Install Claude Code',
+      onOutput,
+    });
+
+    if (result.code !== 0) {
+      throw new Error(summarizeCommandFailure('Installing Claude Code', result));
+    }
+
+    // The installer links ~/.local/bin/claude to the versioned binary it downloaded.
+    const launcher = path.join(stagingHome, '.local', 'bin', 'claude');
+    let stagedBinary: string | null = null;
+    try {
+      stagedBinary = fs.realpathSync(launcher);
+    } catch {
+      stagedBinary = null;
+    }
+    if (!stagedBinary || !isExistingFile(stagedBinary)) {
+      throw new Error(
+        `Claude Code installer finished, but the claude binary was not found at ${launcher}`
+      );
+    }
+
+    const managedBin = path.join(binDir, 'claude');
+    atomicInstallBinary(stagedBinary, managedBin);
+    return managedBin;
+  } finally {
+    try {
+      fs.rmSync(stagingHome, { recursive: true, force: true });
+    } catch {
+      // ignore staging cleanup errors
+    }
+  }
+}
+
+/** A copy SlopMiles installed is reinstalled; one installed outside it updates itself. */
+async function updateClaudeHarness(
+  resolvedPath: string,
+  source: HarnessInstallSource,
+  onOutput: (chunk: string) => void
+): Promise<string> {
+  if (source === 'managed') return installClaudeHarness(onOutput);
+  onOutput(`$ ${resolvedPath} update\n`);
+  const result = await runStreamingCommand({
+    bin: resolvedPath,
+    args: ['update'],
+    env: buildSafeChildEnv(),
+    timeoutMs: INSTALL_TIMEOUT_MS,
+    label: 'Update Claude Code',
+    onOutput,
+  });
+  if (result.code !== 0) {
+    throw new Error(summarizeCommandFailure('Updating Claude Code', result));
+  }
+  return resolvedPath;
+}
+
 async function updateAgyHarness(
   resolvedPath: string,
   source: HarnessInstallSource,
@@ -750,7 +868,9 @@ export async function getHarnessInfo(
   const canUpdate =
     installed &&
     (source === 'managed' ||
-      (spec.kind === 'agy_script' && resolvedPath !== null && isWritableFile(resolvedPath)));
+      ((spec.kind === 'agy_script' || spec.kind === 'claude_script') &&
+        resolvedPath !== null &&
+        isWritableFile(resolvedPath)));
 
   const canInstallManaged = !installed || source !== 'managed';
   const canUninstall = installed && source === 'managed';
@@ -833,6 +953,14 @@ export async function startHarnessJob(
       } else if (spec.kind === 'codex_script') {
         targetPath = await installCodexHarness(onOutput);
         clearConflictingStoredPath(provider, targetPath);
+      } else if (spec.kind === 'claude_script') {
+        targetPath =
+          action === 'update' && currentInfo.path
+            ? await updateClaudeHarness(currentInfo.path, currentInfo.source, onOutput)
+            : await installClaudeHarness(onOutput);
+        if (action === 'install' || currentInfo.source === 'managed') {
+          clearConflictingStoredPath(provider, targetPath);
+        }
       } else if (action === 'update' && currentInfo.path) {
         targetPath = await updateAgyHarness(currentInfo.path, currentInfo.source, onOutput);
         if (currentInfo.source === 'managed') {
@@ -851,7 +979,7 @@ export async function startHarnessJob(
       }
 
       const updated = await getHarnessInfo(provider, {
-        checkUpdates: spec.kind === 'npm' || spec.kind === 'codex_script',
+        checkUpdates: spec.kind !== 'agy_script',
       });
       const versionTag = updated.version ? ` (v${updated.version})` : '';
 

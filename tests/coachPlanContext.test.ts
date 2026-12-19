@@ -204,7 +204,9 @@ describe('athlete plan details for the coach', () => {
       `#!${process.execPath}
 import fs from 'node:fs';
 const args = process.argv.slice(2);
-fs.writeFileSync(${JSON.stringify(promptPath)}, args[args.indexOf('-p') + 1]);
+if (!process.cwd().includes('slopmiles-summary-')) {
+  fs.writeFileSync(${JSON.stringify(promptPath)}, args[args.indexOf('-p') + 1]);
+}
 process.stdout.write(JSON.stringify({ status: 'SUCCESS', response: 'ok' }));
 `,
       { mode: 0o755 }

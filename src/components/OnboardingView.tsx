@@ -51,7 +51,7 @@ const STEPS: ReadonlyArray<{ id: StepId; label: string }> = [
 /** Survives the Strava OAuth round trip, which reloads the app. */
 const STEP_STORAGE_KEY = 'slopmiles:onboarding-step';
 
-const AI_PROVIDERS: AiProviderMode[] = ['antigravity_cli', 'codex_cli', 'pi_cli'];
+const AI_PROVIDERS: AiProviderMode[] = ['antigravity_cli', 'codex_cli', 'pi_cli', 'claude_cli'];
 
 /** Phrases the athlete can tap to add to their coaching style. Nothing is filled in for them. */
 export const COACHING_STYLE_SUGGESTIONS = [
@@ -267,6 +267,7 @@ export function OnboardingView({
     settings.agyCliAvailable,
     settings.codexCliAvailable,
     settings.piCliAvailable,
+    settings.claudeCliAvailable,
   ]);
 
   useEffect(() => {

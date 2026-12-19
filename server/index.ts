@@ -53,6 +53,14 @@ import {
   getDefaultWorkoutTimes,
   getLiveRunsCache,
   getPiCliPath,
+  getClaudeCliPath,
+  saveClaudeModel,
+  saveClaudeChatModel,
+  saveClaudeEffort,
+  saveClaudeChatEffort,
+  saveClaudeSummaryModel,
+  saveClaudeSummaryEffort,
+  saveClaudeCliPath,
   getPushNotificationConfig,
   getRaceById,
   getRoadmapById,
@@ -167,6 +175,7 @@ import {
   uninstallManagedHarness,
 } from './services/harnessManager.js';
 import { listPiModels } from './services/piCli.js';
+import { listClaudeModels } from './services/claudeCli.js';
 import {
   checkAuthRateLimit,
   clearSessionCookie,
@@ -813,6 +822,13 @@ app.put('/api/settings', (req, res) => {
       ['piSummaryModel', savePiSummaryModel],
       ['piSummaryThinkingLevel', savePiSummaryThinkingLevel],
       ['piCliPath', savePiCliPath, true],
+      ['claudeModel', saveClaudeModel],
+      ['claudeChatModel', saveClaudeChatModel],
+      ['claudeEffort', saveClaudeEffort],
+      ['claudeChatEffort', saveClaudeChatEffort],
+      ['claudeSummaryModel', saveClaudeSummaryModel],
+      ['claudeSummaryEffort', saveClaudeSummaryEffort],
+      ['claudeCliPath', saveClaudeCliPath, true],
     ];
     for (const [field, setter, requireNonEmpty] of providerStringFields) {
       const val = normalizedBody[field];
@@ -937,6 +953,12 @@ app.get('/api/codex/models', async (_req, res) => {
 // List models pi can use (only providers it has credentials for)
 app.get('/api/pi/models', async (_req, res) => {
   const result = await listPiModels(getPiCliPath());
+  res.json(result);
+});
+
+// List Claude models and whether Claude Code is signed in
+app.get('/api/claude/models', async (_req, res) => {
+  const result = await listClaudeModels(getClaudeCliPath());
   res.json(result);
 });
 

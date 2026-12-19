@@ -10,14 +10,15 @@ import {
   saveCoachChatMessageSummary,
 } from '../server/db.js';
 import {
+  buildRefinedTitlePrompt,
   buildReplySummaryPrompt,
   buildTitlePrompt,
   cleanGeneratedSummary,
   cleanGeneratedTitle,
   deriveSessionTitle,
   getSummaryModelSetting,
+  isRetryableTitleFailure,
   isSmallModelId,
-  needsGeneratedTitle,
   needsReplySummary,
   pickSummaryModel,
   settleTitleWithin,
@@ -29,24 +30,53 @@ const LONG_QUESTION =
   'I have a half marathon in three weeks and my left calf has been tight since Sunday, should I skip the tempo?';
 
 describe('chat titles and summaries', () => {
-  it('only asks for a title when the first message would be cut off', () => {
-    assert.equal(needsGeneratedTitle('How was my long run?'), false);
-    assert.equal(needsGeneratedTitle('x'.repeat(CHAT_TITLE_MAX_CHARS)), false);
-    assert.equal(needsGeneratedTitle(LONG_QUESTION), true);
+  it('cuts the first message to fit until a title arrives', () => {
+    assert.equal(deriveSessionTitle('How was my long run?'), 'How was my long run?');
     assert.equal(deriveSessionTitle(LONG_QUESTION).length, CHAT_TITLE_MAX_CHARS);
   });
 
-  it('cleans a model reply down to a title that fits', () => {
-    assert.equal(cleanGeneratedTitle('Calf tightness before half'), 'Calf tightness before half');
-    assert.equal(cleanGeneratedTitle('\n"Calf tightness before half."\n'), 'Calf tightness before half');
-    assert.equal(cleanGeneratedTitle('Title: **Taper week plan**'), 'Taper week plan');
-    assert.equal(cleanGeneratedTitle('## Skip the tempo?\nExtra text'), 'Skip the tempo');
-    assert.equal(cleanGeneratedTitle('  \n '), null);
-    assert.equal(cleanGeneratedTitle('word '.repeat(30))!.length, CHAT_TITLE_MAX_CHARS);
+  it('reads the title and refinement flag from a JSON reply', () => {
+    assert.deepEqual(
+      cleanGeneratedTitle('{"title": "Calf tightness before half.", "needsRefinement": false}'),
+      { title: 'Calf tightness before half', needsRefinement: false }
+    );
+    assert.deepEqual(
+      cleanGeneratedTitle('```json\n{"title":"Tomorrow\'s run","needsRefinement":true}\n```'),
+      { title: "Tomorrow's run", needsRefinement: true }
+    );
+    assert.equal(cleanGeneratedTitle('{"needsRefinement": true}'), null);
+    assert.equal(cleanGeneratedTitle('{"title": "   "}'), null);
   });
 
-  it('puts the athlete message in the prompt', () => {
-    assert.match(buildTitlePrompt(LONG_QUESTION), /calf has been tight/);
+  it('falls back to the first line from a CLI that ignored the JSON request', () => {
+    const plain = (text: string) => cleanGeneratedTitle(text)?.title ?? null;
+    assert.equal(plain('Calf tightness before half'), 'Calf tightness before half');
+    assert.equal(plain('\n"Calf tightness before half."\n'), 'Calf tightness before half');
+    assert.equal(plain('Title: **Taper week plan**'), 'Taper week plan');
+    assert.equal(plain('## Skip the tempo?\nExtra text'), 'Skip the tempo');
+    assert.equal(plain('  \n '), null);
+    assert.equal(plain('word '.repeat(30))!.length, CHAT_TITLE_MAX_CHARS);
+    assert.equal(cleanGeneratedTitle('Taper week plan')!.needsRefinement, false);
+  });
+
+  it('puts the athlete message in the prompt and asks for JSON', () => {
+    const prompt = buildTitlePrompt(LONG_QUESTION);
+    assert.match(prompt, /calf has been tight/);
+    assert.match(prompt, /needsRefinement/);
+  });
+
+  it('retitles from the message, the reply and the title shown', () => {
+    const prompt = buildRefinedTitlePrompt('thoughts?', 'Your Tuesday tempo looks too hard.', 'Thoughts');
+    assert.match(prompt, /"Thoughts"/);
+    assert.match(prompt, /<message>\nthoughts\?\n<\/message>/);
+    assert.match(prompt, /<reply>\nYour Tuesday tempo looks too hard\.\n<\/reply>/);
+  });
+
+  it('retries a title only after a failure that may pass', () => {
+    assert.equal(isRetryableTitleFailure(new Error('Codex CLI exited (1): stream disconnected')), true);
+    assert.equal(isRetryableTitleFailure(new Error('Codex CLI turn failed: usage limit reached')), false);
+    assert.equal(isRetryableTitleFailure(new Error('Request failed with 401 Unauthorized')), false);
+    assert.equal(isRetryableTitleFailure(new Error('Codex CLI timed out after 90s')), false);
   });
 
   it('recognizes small model ids', () => {
@@ -151,6 +181,10 @@ describe('chat titles and summaries', () => {
     assert.equal(
       cleanGeneratedSummary('Summary: **Skip** Thursday’s tempo and run easy.\nmore'),
       'Skip Thursday’s tempo and run easy.'
+    );
+    assert.equal(
+      cleanGeneratedSummary('{"summary": "Run easy until the calf settles."}'),
+      'Run easy until the calf settles.'
     );
     assert.equal(cleanGeneratedSummary('word '.repeat(40))!.length, CHAT_PREVIEW_MAX_CHARS);
     assert.equal(cleanGeneratedSummary(''), null);

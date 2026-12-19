@@ -4,7 +4,7 @@
  */
 export type DataSourceMode = 'demo' | 'strava_api' | 'apple_health';
 // Supported local AI CLI providers
-export type AiProviderMode = 'antigravity_cli' | 'codex_cli' | 'pi_cli';
+export type AiProviderMode = 'antigravity_cli' | 'codex_cli' | 'pi_cli' | 'claude_cli';
 export type GeneratorMode = AiProviderMode | 'demo_fallback';
 export type ThemeColorId = 'tangerine' | 'cobalt' | 'matcha' | 'berry' | 'grape' | 'slate';
 export type ThemeMode = 'system' | 'light' | 'dark';
@@ -797,6 +797,14 @@ export interface AppSettings {
   piSummaryThinkingLevel?: string;
   piCliPath: string;
   piCliAvailable: boolean;
+  claudeModel?: string;
+  claudeChatModel?: string;
+  claudeEffort?: string;
+  claudeChatEffort?: string;
+  claudeSummaryModel?: string;
+  claudeSummaryEffort?: string;
+  claudeCliPath?: string;
+  claudeCliAvailable?: boolean;
   stravaConnected: boolean;
   stravaAthleteName: string | null;
   stravaClientIdConfigured: boolean;
