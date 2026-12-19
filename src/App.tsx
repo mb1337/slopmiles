@@ -26,6 +26,7 @@ import {
 import { getScrollBehavior } from './lib/browser';
 import { clearCoachDraft } from './lib/coachDraft';
 import { lazyView } from './lib/lazyView';
+import { useHideOnScroll } from './lib/hideOnScroll';
 import { useMobileKeyboard } from './lib/mobileKeyboard';
 import {
   buildOfflineCurrentWeekSnapshot,
@@ -1511,6 +1512,8 @@ export default function App() {
   const isCoachFullScreen = tab === 'coach' && !isOfflineMode && !loading && Boolean(settings);
   const mobileHeaderRef = useRef<HTMLElement | null>(null);
   const mobileKeyboard = useMobileKeyboard({ trackViewportGeometry: isCoachFullScreen });
+  // Coach pins <main> below the header and never scrolls the window, so keep the header there.
+  const isMobileHeaderHidden = useHideOnScroll({ enabled: !isCoachFullScreen, revealZone: 54 });
 
   useEffect(() => {
     const root = document.documentElement;
@@ -1784,7 +1787,8 @@ export default function App() {
         {/* ==================== MOBILE SLIM TOP HEADER (< lg) ==================== */}
         <header
           ref={mobileHeaderRef}
-          className="sticky top-0 z-30 flex min-h-[calc(54px+env(safe-area-inset-top))] shrink-0 items-center justify-between border-b border-black/[0.07] bg-slop-ground/95 px-4 pt-[env(safe-area-inset-top)] backdrop-blur-sm dark:border-white/[0.08] lg:hidden"
+          data-scroll-hidden={isMobileHeaderHidden ? '' : undefined}
+          className="sticky top-0 z-30 flex min-h-[calc(54px+env(safe-area-inset-top))] shrink-0 items-center justify-between border-b border-black/[0.07] bg-slop-ground/95 px-4 pt-[env(safe-area-inset-top)] backdrop-blur-sm transition-transform duration-300 ease-out will-change-transform data-scroll-hidden:not-focus-within:-translate-y-[calc(100%-env(safe-area-inset-top))] motion-reduce:transition-none dark:border-white/[0.08] lg:hidden"
         >
           <a
             href="/"
