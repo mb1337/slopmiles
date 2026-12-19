@@ -59,6 +59,7 @@ import {
 } from '../shared/runShoes.js';
 import { addDaysIso, mergeRunsById } from '../shared/trainingWeeks.js';
 import { applyFollowUpAnswers } from '../shared/followUpQuestions.js';
+import { cutChatPreview } from '../shared/chatSessions.js';
 import { historySourcesFor, isDataSourceMode } from '../shared/dataSources.js';
 import {
   getHealthWorkoutLocalDateIso,
@@ -410,6 +411,18 @@ db.exec(`
   db.exec(
     'CREATE UNIQUE INDEX IF NOT EXISTS idx_auth_login_codes_id ON auth_login_codes (id) WHERE id IS NOT NULL'
   );
+}
+
+// A short summary of a long coach reply, shown under the chat's title in the chat list.
+{
+  const cols = new Set(
+    (
+      db.prepare('PRAGMA table_info(coach_chat_messages)').all() as unknown as Array<{ name: string }>
+    ).map((c) => c.name)
+  );
+  if (!cols.has('summary')) {
+    db.exec('ALTER TABLE coach_chat_messages ADD COLUMN summary TEXT');
+  }
 }
 
 // Backfill the athlete-chosen shoe order on pre-existing shoes tables, keeping the order they
@@ -1692,6 +1705,40 @@ export const getPiThinkingLevel = piThinkingSetting.getBase;
 export const savePiThinkingLevel = piThinkingSetting.saveBase;
 export const getPiChatThinkingLevel = piThinkingSetting.getChat;
 export const savePiChatThinkingLevel = piThinkingSetting.saveChat;
+/**
+ * The small model that writes chat titles and reply summaries. A blank model picks a small one
+ * the provider is known to offer; a blank effort uses the model's lowest.
+ */
+function createPlainKvSetting(key: string, env: string, fallback: string, normalize = (v: string) => v.trim()) {
+  return {
+    get: (): string => {
+      const stored = getKv<string>(key);
+      if (stored !== null) return stored;
+      const fromEnv = process.env[env];
+      return fromEnv !== undefined ? normalize(fromEnv) : fallback;
+    },
+    save: (value: string): void => setKv(key, normalize(value)),
+  };
+}
+const agySummaryModelSetting = createPlainKvSetting('agy_summary_model', 'AGY_SUMMARY_MODEL', 'gemini-helium');
+const agySummaryEffortSetting = createPlainKvSetting('agy_summary_reasoning_effort', 'AGY_SUMMARY_REASONING_EFFORT', 'low', lowerTrim);
+const codexSummaryModelSetting = createPlainKvSetting('codex_summary_model', 'CODEX_SUMMARY_MODEL', 'gpt-6-luna');
+const codexSummaryEffortSetting = createPlainKvSetting('codex_summary_reasoning_effort', 'CODEX_SUMMARY_REASONING_EFFORT', 'low', lowerTrim);
+const piSummaryModelSetting = createPlainKvSetting('pi_summary_model', 'PI_SUMMARY_MODEL', '');
+const piSummaryThinkingSetting = createPlainKvSetting('pi_summary_thinking_level', 'PI_SUMMARY_THINKING_LEVEL', '', lowerTrim);
+export const getAgySummaryModel = agySummaryModelSetting.get;
+export const saveAgySummaryModel = agySummaryModelSetting.save;
+export const getAgySummaryReasoningEffort = agySummaryEffortSetting.get;
+export const saveAgySummaryReasoningEffort = agySummaryEffortSetting.save;
+export const getCodexSummaryModel = codexSummaryModelSetting.get;
+export const saveCodexSummaryModel = codexSummaryModelSetting.save;
+export const getCodexSummaryReasoningEffort = codexSummaryEffortSetting.get;
+export const saveCodexSummaryReasoningEffort = codexSummaryEffortSetting.save;
+export const getPiSummaryModel = piSummaryModelSetting.get;
+export const savePiSummaryModel = piSummaryModelSetting.save;
+export const getPiSummaryThinkingLevel = piSummaryThinkingSetting.get;
+export const savePiSummaryThinkingLevel = piSummaryThinkingSetting.save;
+
 export const getPiCliPath = (): string =>
   resolveCliSettingPath('pi_cli_path', 'PI_CLI_PATH', resolvePiCliPath, 'pi');
 export const savePiCliPath = (cliPath: string): void => setKv('pi_cli_path', cliPath.trim());
@@ -1805,18 +1852,24 @@ export function getAppSettings(): AppSettings {
     agyChatModel: getAgyChatModel(),
     agyReasoningEffort: getAgyReasoningEffort(),
     agyChatReasoningEffort: getAgyChatReasoningEffort(),
+    agySummaryModel: getAgySummaryModel(),
+    agySummaryReasoningEffort: getAgySummaryReasoningEffort(),
     agyCliPath,
     agyCliAvailable: isAgyCliInstalled(agyCliPath),
     codexModel: getCodexModel(),
     codexChatModel: getCodexChatModel(),
     codexReasoningEffort: getCodexReasoningEffort(),
     codexChatReasoningEffort: getCodexChatReasoningEffort(),
+    codexSummaryModel: getCodexSummaryModel(),
+    codexSummaryReasoningEffort: getCodexSummaryReasoningEffort(),
     codexCliPath,
     codexCliAvailable: isCodexCliInstalled(codexCliPath),
     piModel: getPiModel(),
     piChatModel: getPiChatModel(),
     piThinkingLevel: getPiThinkingLevel(),
     piChatThinkingLevel: getPiChatThinkingLevel(),
+    piSummaryModel: getPiSummaryModel(),
+    piSummaryThinkingLevel: getPiSummaryThinkingLevel(),
     piCliPath,
     piCliAvailable: isPiCliInstalled(piCliPath),
     stravaConnected: Boolean(stravaTokens?.refreshToken),
@@ -3191,6 +3244,23 @@ interface CoachChatSessionRow {
   archived_at: string | null;
   message_count: number;
   last_message: string | null;
+  last_message_summary: string | null;
+}
+
+/**
+ * Chats with a title or reply summary still being written, counted per chat. Kept in memory:
+ * after a restart nothing is being written any more.
+ */
+const pendingChatSummaries = new Map<string, number>();
+
+export function markChatSummaryPending(sessionId: string, pending: boolean): void {
+  const next = (pendingChatSummaries.get(sessionId) ?? 0) + (pending ? 1 : -1);
+  if (next > 0) pendingChatSummaries.set(sessionId, next);
+  else pendingChatSummaries.delete(sessionId);
+}
+
+export function saveCoachChatMessageSummary(messageId: string, summary: string): void {
+  db.prepare('UPDATE coach_chat_messages SET summary = ? WHERE id = ?').run(summary, messageId);
 }
 
 /** Plain text for a one-line chat preview: drops Markdown markers the clients would show raw. */
@@ -3208,7 +3278,9 @@ export function stripMarkdownForPreview(markdown: string): string {
 }
 
 function rowToCoachChatSession(row: CoachChatSessionRow): CoachChatSession {
-  const cleanedPreview = row.last_message ? stripMarkdownForPreview(row.last_message) : undefined;
+  const cleanedPreview =
+    row.last_message_summary?.trim() ||
+    (row.last_message ? stripMarkdownForPreview(row.last_message) : undefined);
   return {
     id: row.id,
     title: row.title,
@@ -3216,11 +3288,8 @@ function rowToCoachChatSession(row: CoachChatSessionRow): CoachChatSession {
     updatedAt: row.updated_at,
     archivedAt: row.archived_at ?? undefined,
     messageCount: Number(row.message_count) || 0,
-    lastMessagePreview: cleanedPreview
-      ? cleanedPreview.length > 90
-        ? `${cleanedPreview.slice(0, 87).trimEnd()}...`
-        : cleanedPreview
-      : undefined,
+    lastMessagePreview: cleanedPreview ? cutChatPreview(cleanedPreview) : undefined,
+    ...(pendingChatSummaries.has(row.id) ? { summaryPending: true } : {}),
   };
 }
 
@@ -3231,7 +3300,8 @@ const COACH_CHAT_SESSION_SELECT = `SELECT
    s.updated_at,
    s.archived_at,
    (SELECT COUNT(*) FROM coach_chat_messages m WHERE m.session_id = s.id) AS message_count,
-   (SELECT m.content FROM coach_chat_messages m WHERE m.session_id = s.id ORDER BY m.created_at DESC LIMIT 1) AS last_message
+   (SELECT m.content FROM coach_chat_messages m WHERE m.session_id = s.id ORDER BY m.created_at DESC LIMIT 1) AS last_message,
+   (SELECT m.summary FROM coach_chat_messages m WHERE m.session_id = s.id ORDER BY m.created_at DESC LIMIT 1) AS last_message_summary
  FROM coach_chat_sessions s`;
 
 export function listCoachChatSessions(): CoachChatSession[] {

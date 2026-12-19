@@ -144,6 +144,13 @@ export function parsePiModelList(stdout: string, defaultModel: string | null = n
   return models;
 }
 
+let cachedPiModels: AiModelInfo[] = [];
+
+/** Models pi last listed (only those it has credentials for), without spawning it. */
+export function getKnownPiModels(): AiModelInfo[] {
+  return cachedPiModels;
+}
+
 export async function listPiModels(configuredPath?: string | null): Promise<{
   models: AiModelInfo[];
   live: boolean;
@@ -162,6 +169,7 @@ export async function listPiModels(configuredPath?: string | null): Promise<{
     );
     const models = parsePiModelList(stdout, readPiDefaultModel());
     if (models.length > 0) {
+      cachedPiModels = models;
       return { models, live: true };
     }
     const detail = stripAnsi(`${stdout}\n${stderr}`)

@@ -95,6 +95,8 @@ import {
   saveWeeklyReport,
   updateCoachChatMessageActions,
   updateCoachChatSession,
+  markChatSummaryPending,
+  saveCoachChatMessageSummary,
   withTransaction,
 } from '../db.js';
 import { buildHealthCoachContext } from './appleHealth.js';
@@ -125,14 +127,17 @@ import {
   maybeTriggerAutoAmendmentForPreviousWeek,
   runChatReviewAmendment,
 } from './scheduler.js';
+import {
+  SESSION_TITLE_GRACE_MS,
+  deriveSessionTitle,
+  generateReplySummary,
+  generateSessionTitle,
+  needsGeneratedTitle,
+  needsReplySummary,
+  settleTitleWithin,
+} from './chatSummaries.js';
 import { getLocalDateIso, getReviewDayName } from './weeklyCoach.js';
 import { describeStepResults } from './workoutComparison.js';
-
-function deriveSessionTitle(firstMessage: string): string {
-  const cleaned = firstMessage.replace(/\s+/g, ' ').trim();
-  if (!cleaned) return 'New Chat';
-  return cleaned.length > 52 ? `${cleaned.slice(0, 49).trimEnd()}...` : cleaned;
-}
 
 const MAX_INLINE_HISTORY_MESSAGES = 8;
 const MAX_INLINE_HISTORY_CHARS = 8_000;
@@ -586,6 +591,7 @@ async function executeCoachChatTurn(options: CoachChatTurnOptions): Promise<Coac
 
   let session = options.sessionId ? getCoachChatSessionById(options.sessionId) : null;
   const history = session ? listCoachChatMessages(session.id) : [];
+  const isFirstTurn = !session || (history.length === 0 && session.title === 'New Chat');
 
   const schedule = getScheduleConfig();
   const todayIso = getLocalDateIso(new Date(), schedule.timezone);
@@ -642,6 +648,9 @@ async function executeCoachChatTurn(options: CoachChatTurnOptions): Promise<Coac
   let generatorMode: GeneratorMode;
   let modelUsed: string;
   let workspaceId: string | undefined;
+  // A first message too long for the chat list gets a title from a small model, written while
+  // the coach works on its reply.
+  let pendingTitle: Promise<string | null> | null = null;
 
   const availability = checkWorkspaceCoachAvailability('coach_chat');
   if (!availability.available) {
@@ -655,6 +664,9 @@ async function executeCoachChatTurn(options: CoachChatTurnOptions): Promise<Coac
       throw new Error(availability.unavailableError);
     }
   } else {
+    if (isFirstTurn && needsGeneratedTitle(trimmedMessage)) {
+      pendingTitle = generateSessionTitle(trimmedMessage, availability);
+    }
     const health = buildHealthCoachContext({
       todayIso,
       timezone: schedule.timezone,
@@ -742,12 +754,20 @@ async function executeCoachChatTurn(options: CoachChatTurnOptions): Promise<Coac
     }
   }
 
-  if (!session) {
-    session = createCoachChatSession(deriveSessionTitle(trimmedMessage));
-  } else if (history.length === 0 && session.title === 'New Chat') {
-    session =
-      updateCoachChatSession(session.id, { title: deriveSessionTitle(trimmedMessage) }) ?? session;
+  if (isFirstTurn) {
+    const cutTitle = deriveSessionTitle(trimmedMessage);
+    const generatedTitle = pendingTitle
+      ? await settleTitleWithin(pendingTitle, SESSION_TITLE_GRACE_MS)
+      : null;
+    const title = generatedTitle || cutTitle;
+    session = session
+      ? (updateCoachChatSession(session.id, { title }) ?? session)
+      : createCoachChatSession(title);
+    if (pendingTitle && generatedTitle === undefined) {
+      applyLateSessionTitle(session.id, cutTitle, pendingTitle);
+    }
   }
+  if (!session) throw new Error('Chat session not found.');
   if (workspaceId) workspaceIdBySession.set(session.id, workspaceId);
 
   // Auto-apply non-destructive Field Notes & Run Notes additions/updates; removals are staged below
@@ -834,6 +854,14 @@ async function executeCoachChatTurn(options: CoachChatTurnOptions): Promise<Coac
     actions,
   });
 
+  if (availability.available && needsReplySummary(assistantMessage.content)) {
+    saveLateReplySummary(
+      session.id,
+      assistantMessage.id,
+      generateReplySummary(assistantMessage.content, availability)
+    );
+  }
+
   const updatedSession = getCoachChatSessionById(session.id) ?? session;
   const runNotesChanged = runNotesAdded.length > 0 || runNotesUpdated.length > 0;
 
@@ -849,6 +877,36 @@ async function executeCoachChatTurn(options: CoachChatTurnOptions): Promise<Coac
     ...(runNotesChanged ? { liveSync: getLiveRunsWithCorrections() } : {}),
     ...(vdotUpdated ? { currentVdot: vdotUpdated } : {}),
   };
+}
+
+/**
+ * Saves a title that arrived after its reply, unless the chat was renamed meanwhile. The chat
+ * keeps its place in the list: a new title is not new activity.
+ */
+function applyLateSessionTitle(sessionId: string, cutTitle: string, pending: Promise<string | null>) {
+  markChatSummaryPending(sessionId, true);
+  void pending
+    .then((title) => {
+      if (!title) return;
+      const current = getCoachChatSessionById(sessionId);
+      if (!current || current.title !== cutTitle) return;
+      updateCoachChatSession(sessionId, { title, updatedAt: current.updatedAt });
+    })
+    .finally(() => markChatSummaryPending(sessionId, false));
+}
+
+/** Saves a reply's summary for the chat list once a small model has written it. */
+function saveLateReplySummary(
+  sessionId: string,
+  messageId: string,
+  pending: Promise<string | null>
+) {
+  markChatSummaryPending(sessionId, true);
+  void pending
+    .then((summary) => {
+      if (summary) saveCoachChatMessageSummary(messageId, summary);
+    })
+    .finally(() => markChatSummaryPending(sessionId, false));
 }
 
 function stageCoachChatProposal(

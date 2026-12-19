@@ -776,18 +776,25 @@ export interface AppSettings {
   agyChatModel: string;
   agyReasoningEffort: string;
   agyChatReasoningEffort: string;
+  /** Small model for chat titles and reply summaries; blank picks one automatically. */
+  agySummaryModel?: string;
+  agySummaryReasoningEffort?: string;
   agyCliPath: string;
   agyCliAvailable: boolean;
   codexModel: string;
   codexChatModel: string;
   codexReasoningEffort: string;
   codexChatReasoningEffort: string;
+  codexSummaryModel?: string;
+  codexSummaryReasoningEffort?: string;
   codexCliPath: string;
   codexCliAvailable: boolean;
   piModel: string;
   piChatModel: string;
   piThinkingLevel: string;
   piChatThinkingLevel: string;
+  piSummaryModel?: string;
+  piSummaryThinkingLevel?: string;
   piCliPath: string;
   piCliAvailable: boolean;
   stravaConnected: boolean;
@@ -1132,7 +1139,10 @@ export interface CoachChatSession {
   updatedAt: string;
   archivedAt?: string;
   messageCount: number;
+  /** A summary of the last reply when one was written, else the last message cut to fit. */
   lastMessagePreview?: string;
+  /** A title or reply summary is still being written: reload the list shortly to show it. */
+  summaryPending?: boolean;
 }
 
 export interface CoachChatMessage {

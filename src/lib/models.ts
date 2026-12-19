@@ -123,14 +123,20 @@ type ModelSettingKey =
   | 'codexModel'
   | 'codexChatModel'
   | 'piModel'
-  | 'piChatModel';
+  | 'piChatModel'
+  | 'agySummaryModel'
+  | 'codexSummaryModel'
+  | 'piSummaryModel';
 type EffortSettingKey =
   | 'agyReasoningEffort'
   | 'agyChatReasoningEffort'
   | 'codexReasoningEffort'
   | 'codexChatReasoningEffort'
   | 'piThinkingLevel'
-  | 'piChatThinkingLevel';
+  | 'piChatThinkingLevel'
+  | 'agySummaryReasoningEffort'
+  | 'codexSummaryReasoningEffort'
+  | 'piSummaryThinkingLevel';
 
 export interface ProviderEffortSlot {
   /** UI label: Codex calls it reasoning effort, pi calls it thinking level. */
@@ -152,6 +158,63 @@ export interface ProviderModelSlot {
   model: string;
   modelKey: ModelSettingKey;
   effort: ProviderEffortSlot | null;
+}
+
+/** What the blank model and effort options mean for the small model behind chat titles and summaries. */
+export const SUMMARY_MODEL_DEFAULT_LABEL = 'Automatic (small model)';
+export const SUMMARY_EFFORT_DEFAULT_LABEL = 'Lowest';
+
+/** The small model the active provider uses for chat titles and reply summaries. */
+export function getSummaryModelSlot(settings: AppSettings): ProviderModelSlot {
+  const provider = settings.aiProvider;
+  const base = {
+    provider,
+    displayName: getProviderDisplayName(provider),
+    cliName: getProviderCliName(provider),
+    cliAvailable: isProviderCliAvailable(settings, provider),
+    allowsDefaultModel: true,
+  };
+  switch (provider) {
+    case 'codex_cli':
+      return {
+        ...base,
+        fallbackModels: DEFAULT_CODEX_MODELS,
+        model: settings.codexSummaryModel ?? '',
+        modelKey: 'codexSummaryModel',
+        effort: {
+          label: 'Reasoning Effort',
+          value: settings.codexSummaryReasoningEffort ?? '',
+          key: 'codexSummaryReasoningEffort',
+          fallbackLevels: DEFAULT_CODEX_REASONING_EFFORTS,
+        },
+      };
+    case 'pi_cli':
+      return {
+        ...base,
+        fallbackModels: DEFAULT_PI_MODELS,
+        model: settings.piSummaryModel ?? '',
+        modelKey: 'piSummaryModel',
+        effort: {
+          label: 'Thinking Level',
+          value: settings.piSummaryThinkingLevel ?? '',
+          key: 'piSummaryThinkingLevel',
+          fallbackLevels: DEFAULT_PI_THINKING_LEVELS,
+        },
+      };
+    default:
+      return {
+        ...base,
+        fallbackModels: DEFAULT_AGY_MODELS,
+        model: settings.agySummaryModel ?? '',
+        modelKey: 'agySummaryModel',
+        effort: {
+          label: 'Reasoning Effort',
+          value: settings.agySummaryReasoningEffort ?? '',
+          key: 'agySummaryReasoningEffort',
+          fallbackLevels: DEFAULT_AGY_REASONING_EFFORTS,
+        },
+      };
+  }
 }
 
 export function getProviderModelSlot(

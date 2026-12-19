@@ -47,6 +47,13 @@ export const FALLBACK_CODEX_MODELS: AiModelInfo[] = [
 
 let cachedCodexModels: AiModelInfo[] | null = null;
 
+/** Models codex was last seen to offer, without spawning it: the live list, its cache file, or the fallback. */
+export function getKnownCodexModels(): AiModelInfo[] {
+  if (cachedCodexModels?.length) return cachedCodexModels;
+  const fromFile = readCodexModelsCacheFile();
+  return fromFile.length > 0 ? fromFile : FALLBACK_CODEX_MODELS;
+}
+
 export function resolveCodexCliPath(configuredPath?: string | null): string | null {
   return resolveCliBinaryPath({
     binaryName: 'codex',

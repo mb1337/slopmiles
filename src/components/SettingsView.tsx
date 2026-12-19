@@ -70,6 +70,7 @@ import { MobilePairingDialog } from './MobilePairingDialog';
 import { NotificationsView } from './NotificationsView';
 import { AppleHealthSummary } from './AppleHealthSummary';
 import { ScheduleView } from './ScheduleView';
+import { SummaryModelPicker } from './SummaryModelPicker';
 import { ShoeRotationSettings, type ShoeRotationSettingsProps } from './ShoeRotationSettings';
 
 export type SettingsTab = 'general' | 'auto_review' | 'notifications' | 'connections';
@@ -1745,6 +1746,8 @@ export function SettingsView({
                       </p>
                     )}
                   </div>
+
+                  <SummaryModelPicker settings={settings} onSave={(patch) => persistInstant(patch)} />
                 </div>
               );
             })()}

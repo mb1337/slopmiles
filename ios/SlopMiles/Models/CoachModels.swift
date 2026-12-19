@@ -7,7 +7,10 @@ nonisolated struct CoachChatSession: Codable, Sendable, Hashable, Identifiable {
     var updatedAt: String
     var archivedAt: String?
     var messageCount: Int
+    /// A summary of the last reply when the server wrote one, else the last message cut to fit.
     var lastMessagePreview: String?
+    /// A title or reply summary is still being written: reload the list shortly to show it.
+    var summaryPending: Bool?
 
     var isArchived: Bool { archivedAt != nil }
 }

@@ -92,16 +92,23 @@ nonisolated struct AppSettings: Codable, Sendable, Hashable {
     var agyChatModel: String?
     var agyReasoningEffort: String?
     var agyChatReasoningEffort: String?
+    /// The small model for chat titles and reply summaries (blank picks one automatically).
+    var agySummaryModel: String?
+    var agySummaryReasoningEffort: String?
     var agyCliAvailable: Bool?
     var codexModel: String?
     var codexChatModel: String?
     var codexReasoningEffort: String?
     var codexChatReasoningEffort: String?
+    var codexSummaryModel: String?
+    var codexSummaryReasoningEffort: String?
     var codexCliAvailable: Bool?
     var piModel: String?
     var piChatModel: String?
     var piThinkingLevel: String?
     var piChatThinkingLevel: String?
+    var piSummaryModel: String?
+    var piSummaryThinkingLevel: String?
     var piCliAvailable: Bool?
 }
 
@@ -234,7 +241,8 @@ nonisolated enum AIProvider: String, CaseIterable, Identifiable, Sendable {
 
 /// The model (and effort) setting the active provider uses for one task (`getProviderModelSlot`).
 nonisolated struct ProviderModelSlot: Sendable, Hashable {
-    enum Task: Sendable { case review, chat }
+    /// `summary` is the small model behind chat titles and reply summaries (`getSummaryModelSlot`).
+    enum Task: Sendable { case review, chat, summary }
 
     struct Effort: Sendable, Hashable {
         /// Codex calls it reasoning effort, pi calls it thinking level.
@@ -244,56 +252,69 @@ nonisolated struct ProviderModelSlot: Sendable, Hashable {
         var fallbackLevels: [String]
     }
 
+    var task: Task
     var provider: AIProvider
     var cliAvailable: Bool
-    /// A blank model means "use the CLI's own default model".
+    /// A blank model means "use the CLI's own default model" (for `summary`: pick a small one).
     var allowsDefaultModel: Bool
     var model: String
     var modelKey: String
     var effort: Effort?
 
     init(settings: AppSettings, task: Task) {
-        let chat = task == .chat
+        self.task = task
         provider = AIProvider(settingsValue: settings.aiProvider)
+        allowsDefaultModel = true
+        // (model, model key, effort, effort key) for this task.
+        let slot: (String?, String, String?, String)
         switch provider {
         case .codex:
             cliAvailable = settings.codexCliAvailable ?? true
-            allowsDefaultModel = true
-            model = (chat ? settings.codexChatModel : settings.codexModel) ?? ""
-            modelKey = chat ? "codexChatModel" : "codexModel"
+            slot = switch task {
+            case .review: (settings.codexModel, "codexModel", settings.codexReasoningEffort, "codexReasoningEffort")
+            case .chat: (settings.codexChatModel, "codexChatModel", settings.codexChatReasoningEffort, "codexChatReasoningEffort")
+            case .summary: (settings.codexSummaryModel, "codexSummaryModel", settings.codexSummaryReasoningEffort, "codexSummaryReasoningEffort")
+            }
             effort = Effort(
                 label: String(localized: "Reasoning Effort"),
-                value: (chat ? settings.codexChatReasoningEffort : settings.codexReasoningEffort) ?? "",
-                key: chat ? "codexChatReasoningEffort" : "codexReasoningEffort",
+                value: slot.2 ?? "",
+                key: slot.3,
                 fallbackLevels: ["low", "medium", "high", "xhigh"]
             )
         case .pi:
             cliAvailable = settings.piCliAvailable ?? true
-            allowsDefaultModel = true
-            model = (chat ? settings.piChatModel : settings.piModel) ?? ""
-            modelKey = chat ? "piChatModel" : "piModel"
+            slot = switch task {
+            case .review: (settings.piModel, "piModel", settings.piThinkingLevel, "piThinkingLevel")
+            case .chat: (settings.piChatModel, "piChatModel", settings.piChatThinkingLevel, "piChatThinkingLevel")
+            case .summary: (settings.piSummaryModel, "piSummaryModel", settings.piSummaryThinkingLevel, "piSummaryThinkingLevel")
+            }
             effort = Effort(
                 label: String(localized: "Thinking Level"),
-                value: (chat ? settings.piChatThinkingLevel : settings.piThinkingLevel) ?? "",
-                key: chat ? "piChatThinkingLevel" : "piThinkingLevel",
+                value: slot.2 ?? "",
+                key: slot.3,
                 fallbackLevels: ["off", "minimal", "low", "medium", "high", "xhigh", "max"]
             )
         case .agy:
             cliAvailable = settings.agyCliAvailable ?? true
-            allowsDefaultModel = true
-            model = (chat ? settings.agyChatModel : settings.agyModel) ?? ""
-            modelKey = chat ? "agyChatModel" : "agyModel"
+            slot = switch task {
+            case .review: (settings.agyModel, "agyModel", settings.agyReasoningEffort, "agyReasoningEffort")
+            case .chat: (settings.agyChatModel, "agyChatModel", settings.agyChatReasoningEffort, "agyChatReasoningEffort")
+            case .summary: (settings.agySummaryModel, "agySummaryModel", settings.agySummaryReasoningEffort, "agySummaryReasoningEffort")
+            }
             effort = Effort(
                 label: String(localized: "Reasoning Effort"),
-                value: (chat ? settings.agyChatReasoningEffort : settings.agyReasoningEffort) ?? "",
-                key: chat ? "agyChatReasoningEffort" : "agyReasoningEffort",
+                value: slot.2 ?? "",
+                key: slot.3,
                 fallbackLevels: ["low", "medium", "high", "xhigh"]
             )
         }
+        model = slot.0 ?? ""
+        modelKey = slot.1
     }
 
     /// `getDefaultModelOptionLabel`
     func defaultModelLabel(_ models: [AiModelInfo]) -> String {
+        if task == .summary { return String(localized: "Automatic (small model)") }
         if let model = models.first(where: { $0.isDefault == true }) {
             return String(localized: "Default (\(model.label))")
         }

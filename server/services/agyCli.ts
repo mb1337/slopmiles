@@ -52,6 +52,11 @@ export const FALLBACK_AGY_MODELS: AiModelInfo[] = [
 
 let cachedAgyModels: AiModelInfo[] | null = null;
 
+/** Models agy was last seen to offer, without spawning it, or the fallback list. */
+export function getKnownAgyModels(): AiModelInfo[] {
+  return cachedAgyModels?.length ? cachedAgyModels : FALLBACK_AGY_MODELS;
+}
+
 /**
  * Splits a legacy effort-suffixed agy model ID (e.g. `gemini-4-neon-high`) into its base model
  * (`gemini-4-neon`) and reasoning effort (`high`). Base IDs pass through with empty effort.

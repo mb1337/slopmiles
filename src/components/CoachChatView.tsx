@@ -316,6 +316,26 @@ export function CoachChatView({
     };
   }, [initialDraft]);
 
+  // The server writes a long reply's list summary (and sometimes the title) after the reply:
+  // reload the list until it has. It always finishes or gives up within a couple of minutes.
+  const summaryPending = sessions.some((s) => s.summaryPending);
+  useEffect(() => {
+    if (!summaryPending || sending) return;
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      api
+        .getCoachChat()
+        .then((res) => {
+          if (!cancelled) setSessions(res.sessions);
+        })
+        .catch(() => undefined);
+    }, 4_000);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [summaryPending, sessions, sending]);
+
   useEffect(() => {
     if (sending) return;
     if (draft.length === 0) {

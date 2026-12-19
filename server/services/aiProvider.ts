@@ -33,12 +33,14 @@ import {
 import type { CliRunDetails } from './cliRuntime.js';
 import { getPiModelDisplayLabel, isPiCliInstalled, runPiWorkspacePrompt } from './piCli.js';
 
-export type CoachTaskKind = 'weekly_review' | 'coach_chat';
+export type CoachTaskKind = 'weekly_review' | 'coach_chat' | 'chat_summary';
 
 /** Reviews and assessments read weeks of data and can take several minutes. */
 const TASK_TIMEOUT_MS: Record<CoachTaskKind, number> = {
   weekly_review: 630_000,
   coach_chat: 330_000,
+  /** A chat title or reply summary from a small model; the chat list keeps cut text if this runs out. */
+  chat_summary: 90_000,
 };
 
 export interface WorkspacePromptRequest {
@@ -115,9 +117,9 @@ export function checkWorkspaceCoachAvailability(
   switch (provider) {
     case 'antigravity_cli': {
       const agyCliPath = getAgyCliPath();
-      const model = task === 'coach_chat' ? getAgyChatModel() : getAgyModel();
+      const model = task === 'weekly_review' ? getAgyModel() : getAgyChatModel();
       const reasoningEffort =
-        task === 'coach_chat' ? getAgyChatReasoningEffort() : getAgyReasoningEffort();
+        task === 'weekly_review' ? getAgyReasoningEffort() : getAgyChatReasoningEffort();
 
       if (!isAgyCliInstalled(agyCliPath)) {
         return {
@@ -139,9 +141,9 @@ export function checkWorkspaceCoachAvailability(
 
     case 'codex_cli': {
       const codexCliPath = getCodexCliPath();
-      const model = task === 'coach_chat' ? getCodexChatModel() : getCodexModel();
+      const model = task === 'weekly_review' ? getCodexModel() : getCodexChatModel();
       const reasoningEffort =
-        task === 'coach_chat' ? getCodexChatReasoningEffort() : getCodexReasoningEffort();
+        task === 'weekly_review' ? getCodexReasoningEffort() : getCodexChatReasoningEffort();
 
       if (!isCodexCliInstalled(codexCliPath)) {
         return {
@@ -163,9 +165,9 @@ export function checkWorkspaceCoachAvailability(
 
     case 'pi_cli': {
       const piCliPath = getPiCliPath();
-      const model = task === 'coach_chat' ? getPiChatModel() : getPiModel();
+      const model = task === 'weekly_review' ? getPiModel() : getPiChatModel();
       const thinkingLevel =
-        task === 'coach_chat' ? getPiChatThinkingLevel() : getPiThinkingLevel();
+        task === 'weekly_review' ? getPiThinkingLevel() : getPiChatThinkingLevel();
 
       if (!isPiCliInstalled(piCliPath)) {
         return {

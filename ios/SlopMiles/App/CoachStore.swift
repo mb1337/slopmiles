@@ -6,7 +6,9 @@ import Observation
 final class CoachStore {
     @ObservationIgnored weak var session: AppSession?
 
-    private(set) var sessions: [CoachChatSession] = []
+    private(set) var sessions: [CoachChatSession] = [] {
+        didSet { followPendingSummaries() }
+    }
     private(set) var activeSessionID: String?
     private(set) var messages: [CoachChatMessage] = []
     private(set) var hasLoaded = false
@@ -16,6 +18,8 @@ final class CoachStore {
     /// A turn can take minutes, during which the user can open a different conversation.
     private var pendingTurn: (sessionID: String?, text: String)?
     private var loadID: UUID?
+    /// Reloads the list while the server is still writing a title or reply summary.
+    @ObservationIgnored private var summaryRefresh: Task<Void, Never>?
     var pendingMessage: String? {
         pendingTurn?.sessionID == activeSessionID ? pendingTurn?.text : nil
     }
@@ -76,6 +80,27 @@ final class CoachStore {
         let response = try await call { try await $0.coachChat(sessionID: nil) }
         guard loadID == id else { return }
         sessions = response.sessions
+    }
+
+    /// The server writes a long reply's list summary (and sometimes the title) after the reply,
+    /// and always finishes or gives up within a couple of minutes: reload the list until it has.
+    private func followPendingSummaries() {
+        guard sessions.contains(where: { $0.summaryPending == true }) else {
+            summaryRefresh?.cancel()
+            summaryRefresh = nil
+            return
+        }
+        guard summaryRefresh == nil else { return }
+        summaryRefresh = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(4))
+            guard let self, !Task.isCancelled else { return }
+            self.summaryRefresh = nil
+            // A turn in flight returns the newer list itself.
+            guard !self.isSending,
+                  let response = try? await self.call({ try await $0.coachChat(sessionID: nil) }),
+                  !Task.isCancelled, !self.isSending else { return }
+            self.sessions = response.sessions
+        }
     }
 
     func open(_ chat: CoachChatSession) async throws {

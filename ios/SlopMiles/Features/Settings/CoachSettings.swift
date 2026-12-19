@@ -282,6 +282,7 @@ struct AIProviderSection: View {
             ProviderModelPicker(settings: settings, task: .review, cliAvailable: installed)
             // Both list the same CLI's models, so the review picker alone reports a failure.
             ProviderModelPicker(settings: settings, task: .chat, cliAvailable: installed, showsLoadError: false)
+            ProviderModelPicker(settings: settings, task: .summary, cliAvailable: installed, showsLoadError: false)
         }
         .task { await loadHarnesses(checkUpdates: false) }
         .task(id: anyHarnessRunning) {
@@ -525,7 +526,7 @@ struct ProviderModelPicker: View {
         let isLoading = session.providerModels.isLoading(slot.provider)
         let request = ProviderModelStore.Request(provider: slot.provider, cliAvailable: cliAvailable ?? slot.cliAvailable)
         VStack(alignment: .leading, spacing: 12) {
-            FieldLabel(task == .review ? String(localized: "Weekly Review Model") : String(localized: "Chat Model")) {
+            FieldLabel(modelLabel) {
                 HStack(spacing: 8) {
                     Picker("Model", selection: modelBinding(slot, models)) {
                         if slot.allowsDefaultModel {
@@ -559,7 +560,7 @@ struct ProviderModelPicker: View {
             if let effort = slot.effort, !effortLevels.isEmpty {
                 FieldLabel(effort.label) {
                     Picker(effort.label, selection: effortBinding(effort)) {
-                        Text("Default (CLI)").tag("")
+                        Text(task == .summary ? "Lowest" : "Default (CLI)").tag("")
                         ForEach(effortLevels, id: \.self) { level in
                             Text(ProviderModelSlot.effortLabel(level)).tag(level)
                         }
@@ -571,6 +572,14 @@ struct ProviderModelPicker: View {
         .disabled(isSaving)
         .task(id: request) { await session.providerModels.load(request) }
         .errorAlert($error)
+    }
+
+    private var modelLabel: String {
+        switch task {
+        case .review: String(localized: "Weekly Review Model")
+        case .chat: String(localized: "Chat Model")
+        case .summary: String(localized: "Titles & Summaries Model")
+        }
     }
 
     private func modelBinding(_ slot: ProviderModelSlot, _ models: [AiModelInfo]) -> Binding<String> {
