@@ -29,7 +29,10 @@ struct TrainingView: View {
         ScrollViewReader { proxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: 28) {
-                    SyncStatusLine(error: $error)
+                    // Shown only after a failed sync or load, so Training opens like Roadmap.
+                    if session.hasSyncProblem {
+                        SyncStatusLine(error: $error)
+                    }
 
                     if let job = session.generationJob {
                         GenerationBanner(job: job)
@@ -490,10 +493,11 @@ private struct WeekSelectorBar: View {
 
 // MARK: - Sync status
 
-/// `● Synced 11m ago ⟳`: the time since the last Strava or Apple Health sync, rose after a failed
-/// sync or load (even once its alert is dismissed). Tapping syncs now, like pulling to refresh.
+/// `● Sync failed · last 11m ago ⟳`: shown in rose after a failed sync or load (even once its alert
+/// is dismissed), with the time since the last good Strava or Apple Health sync. Tapping retries,
+/// like pulling to refresh; a successful sync hides it.
 private struct SyncStatusLine: View {
-    /// The tab's alert, only written here: the dot follows the session's own errors.
+    /// The tab's alert, only written here: the line follows the session's own errors.
     @Binding var error: ErrorMessage?
     @Environment(AppSession.self) private var session
     @Environment(\.slop) private var theme
@@ -511,7 +515,7 @@ private struct SyncStatusLine: View {
                         .frame(width: 7, height: 7)
                     Text(label(now: context.date))
                         .bodyFont(12, weight: .semibold)
-                        .foregroundStyle(showsProblem ? Hue.rose.solid : SlopTheme.muted)
+                        .foregroundStyle(isSyncing ? SlopTheme.muted : Hue.rose.solid)
                     Image(systemName: "arrow.trianglehead.2.clockwise")
                         .font(.system(size: 11, weight: .bold))
                         .foregroundStyle(theme.accent)
@@ -525,22 +529,17 @@ private struct SyncStatusLine: View {
         .disabled(isSyncing)
         // Pulled out of the 28pt section spacing: it labels the week below rather than standing alone.
         .padding(.bottom, -16)
-        .accessibilityLabel("Sync \(session.dataSourceLabel) runs")
+        .accessibilityLabel("Retry \(session.dataSourceLabel) sync")
         .accessibilityValue(label(now: .now))
     }
-
-    private var showsProblem: Bool { !isSyncing && session.hasSyncProblem }
 
     private func label(now: Date) -> String {
         if isSyncing { return String(localized: "Syncing…") }
         let lastSync: Date? = session.usesAppleHealth
             ? session.health.lastSyncedAt
             : session.lastRunSync.flatMap(DateFormatting.parseTimestamp)
-        guard let date = lastSync else {
-            return showsProblem ? String(localized: "Sync failed") : String(localized: "Not synced yet")
-        }
-        let ago = Self.ago(date, now: now)
-        return showsProblem ? String(localized: "Sync failed · last \(ago)") : String(localized: "Synced \(ago)")
+        guard let date = lastSync else { return String(localized: "Sync failed") }
+        return String(localized: "Sync failed · last \(Self.ago(date, now: now))")
     }
 
     private static func ago(_ date: Date, now: Date) -> String {
@@ -553,10 +552,7 @@ private struct SyncStatusLine: View {
         return date.formatted(.dateTime.month(.abbreviated).day().hour().minute())
     }
 
-    private var dotColor: Color {
-        if isSyncing { return theme.accent }
-        return session.hasSyncProblem ? Hue.rose.solid : Hue.emerald.solid
-    }
+    private var dotColor: Color { isSyncing ? theme.accent : Hue.rose.solid }
 }
 
 // MARK: - Volume header

@@ -101,7 +101,7 @@ final class AppSession {
     /// This phone uploads Apple Health and the server uses it.
     var usesAppleHealth: Bool { health.isEnabled && settings?.dataSource == "apple_health" }
 
-    /// The last sync or plan load failed, or Apple Health couldn't upload: Training's sync line turns rose.
+    /// The last sync or plan load failed, or Apple Health couldn't upload: Training shows its sync warning.
     var hasSyncProblem: Bool { loadError != nil || health.lastError != nil || lastSyncError != nil }
 
     /// The schedule's time zone, which the server plans days in; this phone's until settings load.
