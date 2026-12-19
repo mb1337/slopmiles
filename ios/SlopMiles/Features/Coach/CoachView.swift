@@ -99,6 +99,7 @@ private struct ChatListView: View {
                         .frame(height: 260)
                 }
             }
+            .onTapGesture { inputFocused = false }
         } else if coach.sessions.isEmpty, coach.pendingNewChatText == nil {
             ScrollView {
                 ChatGreeting { suggestion in
@@ -107,6 +108,8 @@ private struct ChatListView: View {
                 }
                 .padding(16)
             }
+            // Not simultaneous, so a starter's tap focuses the box instead of also dismissing it.
+            .onTapGesture { inputFocused = false }
         } else {
             // A plain list: full-width rows on the page with hairlines between, no cards.
             List {
@@ -164,6 +167,8 @@ private struct ChatListView: View {
             }
             .listStyle(.plain)
             .listSectionSeparator(.hidden)
+            // Simultaneous so rows still open their conversations; a plain tap gesture swallows them.
+            .simultaneousGesture(TapGesture().onEnded { inputFocused = false })
             .onChange(of: coach.archivedSessions.isEmpty) { _, empty in
                 // With nothing archived the pills go away, so show the active list again.
                 if empty { filter = .active }
@@ -370,6 +375,8 @@ private struct ChatThreadView: View {
             }
             .defaultScrollAnchor(.bottom)
             .scrollDismissesKeyboard(.interactively)
+            // Tapping the conversation puts the keyboard away; buttons and starters keep their taps.
+            .onTapGesture { inputFocused = false }
             .onChange(of: coach.messages.count) { scrollToBottom(proxy) }
             .onChange(of: coach.pendingMessage) { scrollToBottom(proxy) }
             .safeAreaInset(edge: .bottom, spacing: 0) {
@@ -504,24 +511,6 @@ private struct ChatComposer: View {
                 .padding(.top, 4)
 
             HStack(spacing: 8) {
-                // The keyboard covers the tab bar, so give a visible way out besides dragging.
-                if focused.wrappedValue {
-                    Button {
-                        focused.wrappedValue = false
-                    } label: {
-                        Image(systemName: "keyboard.chevron.compact.down")
-                            .font(.system(size: 15, weight: .semibold))
-                            .foregroundStyle(SlopTheme.body)
-                            .frame(width: 36, height: 36)
-                            .background(theme.ground, in: .circle)
-                            .overlay(Circle().strokeBorder(SlopTheme.borderStrong))
-                            .contentShape(.circle)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Hide keyboard")
-                    .transition(.move(edge: .leading).combined(with: .opacity))
-                }
-
                 if let settings = session.settings {
                     ChatModelMenu(settings: settings)
                 }
