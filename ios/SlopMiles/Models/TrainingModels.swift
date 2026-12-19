@@ -46,6 +46,14 @@ nonisolated struct MatchedHealthStrength: Codable, Sendable, Hashable {
     /// Athlete-rated effort, else Apple Watch's estimate, 1–10.
     var effortScore: Double?
 
+    /// `healthStrengthActivityLabel`: "Functional Strength", "Core Training" or "Strength Training".
+    var activityLabel: String {
+        let type = activityType.lowercased()
+        if type.contains("functional") { return String(localized: "Functional Strength") }
+        if type.contains("core") { return String(localized: "Core Training") }
+        return String(localized: "Strength Training")
+    }
+
     /// `HH:MM` the workout started, on the clock it was recorded on (else `fallback`).
     func localStartTime(fallback: TimeZone) -> String? {
         guard let date = DateFormatting.parseTimestamp(startDate) else { return nil }

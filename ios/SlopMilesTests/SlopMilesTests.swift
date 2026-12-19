@@ -188,6 +188,7 @@ struct TrainingLogicTests {
         #expect(day.isScheduleSettled)
         #expect(day.syncedStrength?.localStartTime(fallback: .gmt) == "08:00")
         #expect(day.syncedStrength?.stats == ["30 min", "213 kcal", "119 bpm avg", "Effort 6/10"])
+        #expect(day.syncedStrength?.activityLabel == "Strength Training")
 
         let manual = try workout(#""workoutType":"strength","completed":true,"completionSource":"manual""#)
         #expect(!manual.isStrengthLocked)

@@ -249,7 +249,7 @@ struct DayDetailContent: View {
                 workoutSection(workout)
             }
 
-            if !day.runs.isEmpty {
+            if !day.runs.isEmpty || day.workout?.syncedStrength != nil {
                 runsSection
             }
 
@@ -301,7 +301,8 @@ struct DayDetailContent: View {
         let showsSchedule = !workout.isScheduleSettled && workout.hasScheduledActivity
         // Rest days often have nothing above the notes, so nothing to space them from.
         let hasContentAboveNotes = hasSpecs(workout) || showsSchedule
-            || workout.workoutType.isManuallyCompletable || workout.details?.nonEmpty != nil
+            || (workout.workoutType.isManuallyCompletable && !workout.isStrengthLocked)
+            || workout.details?.nonEmpty != nil
 
         VStack(alignment: .leading, spacing: 0) {
             if let comparedSession {
@@ -326,26 +327,16 @@ struct DayDetailContent: View {
                 specLine(workout)
             }
 
-            if workout.workoutType == .strength, let strength = workout.syncedStrength {
-                SyncedStrengthLine(strength: strength)
-                    .padding(.top, 8)
-            }
-
             if showsSchedule, let reportID = day.workoutReportID,
                let time = workout.resolvedScheduledTime(defaults: session.settings?.defaultWorkoutTimes) {
                 ScheduledTimeRow(day: day, workout: workout, reportID: reportID, time: time, error: $error)
                     .padding(.top, 8)
             }
 
-            if let reportID = day.workoutReportID, workout.workoutType.isManuallyCompletable {
-                Group {
-                    if workout.isStrengthLocked {
-                        SyncedCompleteBadge(label: String(localized: "Strength Completed"))
-                    } else {
-                        completeButton(workout, reportID: reportID)
-                    }
-                }
-                .padding(.top, 12)
+            // Strength Apple Health completed is shown under Logged Activity, with nothing to uncheck.
+            if let reportID = day.workoutReportID, workout.workoutType.isManuallyCompletable, !workout.isStrengthLocked {
+                completeButton(workout, reportID: reportID)
+                    .padding(.top, 12)
             }
 
             if let details = workout.details?.nonEmpty {
@@ -471,7 +462,6 @@ struct DayDetailContent: View {
     private func strengthCallout(_ workout: PlannedWorkout, content: String) -> some View {
         let showToggle = workout.hasSeparateStrength && day.workoutReportID != nil
         let done = showToggle && workout.strengthCompleted == true
-        let synced = showToggle ? workout.syncedStrength : nil
         let hue: Hue = done ? .emerald : .violet
         return RuledCallout(color: done ? Hue.emerald.solid.opacity(0.7) : Color(hex: Hue.violet.c500).opacity(0.75)) {
             HStack(alignment: .center, spacing: 8) {
@@ -487,9 +477,7 @@ struct DayDetailContent: View {
                     }
                 }
                 Spacer(minLength: 8)
-                if showToggle, workout.isStrengthLocked {
-                    SyncedCompleteBadge(label: String(localized: "Strength Completed"), compact: true)
-                } else if showToggle, let reportID = day.workoutReportID {
+                if showToggle, !workout.isStrengthLocked, let reportID = day.workoutReportID {
                     Button {
                         Task {
                             await $error.capture("Couldn't update strength") {
@@ -509,9 +497,6 @@ struct DayDetailContent: View {
                     .disabled(day.isFuture && !done)
                     .opacity(day.isFuture && !done ? 0.45 : 1)
                 }
-            }
-            if let synced {
-                SyncedStrengthLine(strength: synced)
             }
             MarkdownView(content)
                 .bodyFont(13)
@@ -567,6 +552,10 @@ struct DayDetailContent: View {
                             .foregroundStyle(SlopTheme.muted)
                     }
                 }
+            }
+            if let strength = day.workout?.syncedStrength {
+                LoggedStrengthCard(strength: strength)
+                if !day.runs.isEmpty { Hairline() }
             }
             let matchedIDs = Set((day.workout?.sessionRuns ?? []).map(\.runId))
             ForEach(Array(day.runs.enumerated()), id: \.element.id) { index, run in
@@ -1342,41 +1331,78 @@ struct FlowLayout: Layout {
     }
 }
 
-/// The recorded start time and stats of the Apple Health workout that completed a day's strength.
-private struct SyncedStrengthLine: View {
-    @Environment(AppSession.self) private var session
+/// The Apple Health strength workout that completed the day's strength, shown like `LoggedRunCard`.
+private struct LoggedStrengthCard: View {
     let strength: MatchedHealthStrength
 
+    @Environment(AppSession.self) private var session
+
     var body: some View {
-        FlowLayout(spacing: 0, lineSpacing: 4) {
-            if let time = strength.localStartTime(fallback: session.timeZone) {
-                Label(DateFormatting.clockTime(time), systemImage: "clock")
-                    .labelStyle(TightLabelStyle())
+        VStack(alignment: .leading, spacing: 0) {
+            FlowLayout(spacing: 8, lineSpacing: 6) {
+                CheckBadge()
+                Text(strength.activityLabel)
+                    .displayFont(16)
+                    .foregroundStyle(SlopTheme.ink)
+                Pill(text: String(localized: "Matched to Plan"), hue: .emerald, strong: true)
             }
-            ForEach(Array(strength.stats.enumerated()), id: \.offset) { index, part in
-                if index > 0 || strength.localStartTime(fallback: session.timeZone) != nil { DotSeparator() }
-                Text(part)
+
+            metricsGrid
+                .padding(.top, 12)
+
+            let telemetry = [
+                strength.localStartTime(fallback: session.timeZone).map { String(localized: "Started \(DateFormatting.clockTime($0))") },
+                (strength.maxHeartrate ?? 0) > 0 ? String(localized: "Max \(Int((strength.maxHeartrate ?? 0).rounded())) bpm") : nil,
+            ].compactMap(\.self)
+            if !telemetry.isEmpty {
+                FlowLayout(spacing: 14, lineSpacing: 4) {
+                    ForEach(telemetry, id: \.self) { Text($0) }
+                }
+                .monoFont(11, weight: .semibold)
+                .foregroundStyle(SlopTheme.muted)
+                .padding(.top, 10)
             }
         }
-        .monoFont(11, weight: .semibold)
-        .foregroundStyle(Hue.emerald.strongText)
-        .accessibilityElement(children: .combine)
     }
-}
 
-/// Strength Apple Health completed: shown as done, with nothing to uncheck.
-private struct SyncedCompleteBadge: View {
-    let label: String
-    var compact = false
-
-    var body: some View {
-        Label(label, systemImage: "checkmark")
-            .labelStyle(TightLabelStyle())
-            .bodyFont(compact ? 11 : 12, weight: .bold)
-            .foregroundStyle(.white)
-            .padding(.horizontal, compact ? 10 : 16)
-            .frame(maxWidth: compact ? nil : .infinity, minHeight: compact ? 32 : 44)
-            .background(Hue.emerald.solidDark, in: .rect(cornerRadius: compact ? 8 : 12))
-            .accessibilityLabel(Text("\(label), recorded in Apple Health"))
+    private var metricsGrid: some View {
+        let cells: [(String, String)] = [
+            (String(localized: "Duration"), UnitFormatter.compactDuration(seconds: strength.durationSeconds)),
+            (strength.activeEnergyKcal ?? 0) > 0
+                ? (String(localized: "Active Energy"), "\(Int((strength.activeEnergyKcal ?? 0).rounded())) kcal") : nil,
+            (strength.averageHeartrate ?? 0) > 0
+                ? (String(localized: "Avg HR"), "\(Int((strength.averageHeartrate ?? 0).rounded())) bpm") : nil,
+            (strength.effortScore ?? 0) > 0
+                ? (String(localized: "Effort"), "\(Int((strength.effortScore ?? 0).rounded()))/10") : nil,
+        ].compactMap(\.self)
+        return VStack(spacing: 0) {
+            Hairline()
+            Grid(alignment: .leading, horizontalSpacing: 24, verticalSpacing: 10) {
+                ForEach(0..<((cells.count + 1) / 2), id: \.self) { row in
+                    GridRow {
+                        ForEach(0..<2, id: \.self) { column in
+                            let index = row * 2 + column
+                            if index < cells.count {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(cells[index].0.uppercased())
+                                        .bodyFont(11, weight: .medium)
+                                        .tracking(0.5)
+                                        .foregroundStyle(SlopTheme.muted)
+                                    Text(cells[index].1)
+                                        .monoFont(15)
+                                        .foregroundStyle(SlopTheme.ink)
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .accessibilityElement(children: .combine)
+                            } else {
+                                Color.clear.gridCellUnsizedAxes([.horizontal, .vertical])
+                            }
+                        }
+                    }
+                }
+            }
+            .padding(.vertical, 12)
+            Hairline()
+        }
     }
 }

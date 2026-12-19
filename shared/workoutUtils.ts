@@ -621,6 +621,14 @@ export function isWorkoutScheduleSettled(
   );
 }
 
+/** A display name for a Health strength workout's activity type, e.g. "Functional Strength". */
+export function healthStrengthActivityLabel(activityType?: string | null): string {
+  const normalized = (activityType ?? '').trim().toLowerCase();
+  if (normalized.includes('functional')) return 'Functional Strength';
+  if (normalized.includes('core')) return 'Core Training';
+  return 'Strength Training';
+}
+
 /** The local start time ("6:42 PM") and stats of a Health strength workout, for display. */
 export function describeSyncedStrength(
   strength: MatchedHealthStrength,

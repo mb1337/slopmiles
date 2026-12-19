@@ -31,6 +31,7 @@ import { combineRuns, getSessionRuns } from '../../shared/workoutSession';
 import {
   describeSyncedStrength,
   formatScheduledTime12h,
+  healthStrengthActivityLabel,
   getRunLocalTimestamp,
   getSyncedStrength,
   getWeekdayKeyFromDateIso,
@@ -104,49 +105,54 @@ function getPrimaryActionLabel(workout: PlannedWorkout): string {
   return workout.completed ? 'Completed' : 'Mark Complete';
 }
 
-/** The recorded time and stats of the Apple Health workout that completed a day's strength. */
-function SyncedStrengthLine({
+/** The Apple Health strength workout that completed the day's strength, shown like a logged run. */
+function LoggedStrengthCard({
   strength,
   timezone,
 }: {
   strength: MatchedHealthStrength;
   timezone?: string;
 }) {
-  const { startTime, stats } = describeSyncedStrength(strength, timezone);
-  return (
-    <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-0.5 font-mono-num text-[11px] font-semibold text-emerald-700 dark:text-emerald-400">
-      {startTime && (
-        <span className="inline-flex items-center gap-1">
-          <Clock aria-hidden="true" className="h-3 w-3" />
-          {startTime}
-        </span>
-      )}
-      {stats.map((part, index) => (
-        <span key={part} className="inline-flex items-center gap-2">
-          {(index > 0 || startTime) && (
-            <span aria-hidden="true" className="text-stone-300 dark:text-stone-600">
-              ·
-            </span>
-          )}
-          {part}
-        </span>
-      ))}
-    </div>
-  );
-}
+  const { startTime } = describeSyncedStrength(strength, timezone);
+  const metrics = [
+    { label: 'Duration', value: formatDuration(strength.durationSeconds) },
+    strength.activeEnergyKcal ? { label: 'Active Energy', value: `${strength.activeEnergyKcal} kcal` } : null,
+    strength.averageHeartrate ? { label: 'Avg HR', value: `${strength.averageHeartrate} bpm` } : null,
+    strength.effortScore ? { label: 'Effort', value: `${strength.effortScore}/10` } : null,
+  ].filter((metric): metric is { label: string; value: string } => Boolean(metric));
 
-/** A completion recorded by Apple Health: shown as done, and not something to uncheck. */
-function SyncedCompleteBadge({ label, small = false }: { label: string; small?: boolean }) {
   return (
-    <span
-      title="Recorded in Apple Health"
-      className={`inline-flex shrink-0 items-center justify-center gap-1.5 bg-emerald-600 font-bold text-white ${
-        small ? 'rounded-lg px-2.5 py-1 text-[11px]' : 'w-full rounded-xl px-4 py-2 text-xs sm:w-auto'
-      }`}
-    >
-      <Check className={small ? 'h-3 w-3 stroke-[3]' : 'h-3.5 w-3.5 stroke-[2.8]'} />
-      {label}
-    </span>
+    <div className="py-1">
+      <div className="flex min-w-0 flex-wrap items-center gap-2">
+        <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-emerald-500 text-white">
+          <Check className="h-3 w-3 stroke-[3]" />
+        </span>
+        <h4 className="font-display min-w-0 break-words text-base font-bold text-slop-ink">
+          {healthStrengthActivityLabel(strength.activityType)}
+        </h4>
+        <span className="rounded-md bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-900 dark:bg-emerald-500/20 dark:text-emerald-300">
+          Matched to Plan
+        </span>
+      </div>
+
+      <div className="mt-3 grid grid-cols-2 gap-x-6 gap-y-2.5 border-y border-black/[0.07] py-3 dark:border-white/[0.08] sm:grid-cols-4">
+        {metrics.map((metric) => (
+          <div key={metric.label} className="min-w-0">
+            <div className="text-[0.6875rem] font-medium uppercase tracking-wider text-stone-500 dark:text-stone-400">
+              {metric.label}
+            </div>
+            <div className="font-mono-num mt-0.5 text-sm font-bold text-slop-ink sm:text-base">
+              {metric.value}
+            </div>
+          </div>
+        ))}
+      </div>
+
+      <div className="font-mono-num mt-2.5 flex flex-wrap gap-x-3.5 gap-y-1 text-[11px] font-semibold text-stone-500 dark:text-stone-400">
+        {startTime && <span>Started {startTime}</span>}
+        {strength.maxHeartrate && <span>Max {strength.maxHeartrate} bpm</span>}
+      </div>
+    </div>
   );
 }
 
@@ -156,17 +162,15 @@ function StrengthAddonCard({
   onToggle,
   showToggle = true,
   disabled = false,
-  syncedStrength,
-  timezone,
+  locked = false,
 }: {
   content: string;
   completed: boolean;
   onToggle?: () => void;
   showToggle?: boolean;
   disabled?: boolean;
-  /** The Health workout that completed this add-on, which locks it. */
-  syncedStrength?: MatchedHealthStrength;
-  timezone?: string;
+  /** Apple Health completed it: shown as done, with nothing to toggle. */
+  locked?: boolean;
 }) {
   return (
     <div
@@ -187,9 +191,7 @@ function StrengthAddonCard({
           <Dumbbell className="h-3.5 w-3.5" />
           <span>Strength &amp; Stability</span>
         </div>
-        {showToggle && syncedStrength ? (
-          <SyncedCompleteBadge label="Strength Completed" small />
-        ) : showToggle && onToggle && (
+        {showToggle && !locked && onToggle && (
           <button
             type="button"
             disabled={disabled}
@@ -206,9 +208,6 @@ function StrengthAddonCard({
           </button>
         )}
       </div>
-      {showToggle && syncedStrength && (
-        <SyncedStrengthLine strength={syncedStrength} timezone={timezone} />
-      )}
       <MarkdownContent
         content={content}
         className={`mt-1.5 max-w-3xl leading-relaxed text-stone-700 dark:text-stone-300 ${showToggle && completed ? 'opacity-65' : ''}`}
@@ -763,11 +762,6 @@ export function DayDetailContent({
                 </div>
               )}
 
-              {/* Recorded strength workout, in place of the scheduled time */}
-              {workout.workoutType === 'strength' && syncedStrength && (
-                <SyncedStrengthLine strength={syncedStrength} timezone={timezone} />
-              )}
-
               {/* Scheduled Workout Time */}
               {hasActiveSchedule && effectiveScheduledTime && (
                 <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
@@ -811,9 +805,7 @@ export function DayDetailContent({
               )}
             </div>
 
-            {reportId && canManuallyCompleteWorkout(workout) && isStrengthCompletionLocked(workout) ? (
-              <SyncedCompleteBadge label={getPrimaryActionLabel(workout)} />
-            ) : reportId && canManuallyCompleteWorkout(workout) && (
+            {reportId && canManuallyCompleteWorkout(workout) && !isStrengthCompletionLocked(workout) && (
               <button
                 type="button"
                 disabled={isFutureIncomplete}
@@ -861,8 +853,7 @@ export function DayDetailContent({
               content={strengthContent}
               completed={Boolean(workout.strengthCompleted)}
               showToggle={hasSeparateStrength && Boolean(reportId)}
-              syncedStrength={hasSeparateStrength ? syncedStrength : undefined}
-              timezone={timezone}
+              locked={isStrengthCompletionLocked(workout)}
               disabled={isFutureStrengthIncomplete}
               onToggle={
                 reportId
@@ -924,8 +915,8 @@ export function DayDetailContent({
         </div>
       )}
 
-      {/* ==================== LOGGED RUNS ON THIS DAY ==================== */}
-      {day.runs.length > 0 && (
+      {/* ==================== LOGGED ACTIVITY ON THIS DAY ==================== */}
+      {(day.runs.length > 0 || syncedStrength) && (
         <div className={workout ? 'border-t border-black/[0.07] pt-4 dark:border-white/[0.08]' : ''}>
           {(workout || day.runs.length > 1) && (
             <div className="mb-3 flex items-center justify-between gap-2">
@@ -941,6 +932,11 @@ export function DayDetailContent({
             </div>
           )}
           <div className="divide-y divide-black/[0.07] dark:divide-white/[0.08]">
+            {syncedStrength && (
+              <div className="py-3 first:pt-0 last:pb-0">
+                <LoggedStrengthCard strength={syncedStrength} timezone={timezone} />
+              </div>
+            )}
             {day.runs.map((run) => (
               <div key={run.id} className="py-3 first:pt-0 last:pb-0">
                 <LoggedRunDetailCard

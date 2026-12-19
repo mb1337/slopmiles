@@ -18,6 +18,7 @@ import {
   isWorkoutTitleCrossedOff,
   matchHealthStrengthWorkoutsToPlan,
   describeSyncedStrength,
+  healthStrengthActivityLabel,
   isStrengthCompletionLocked,
   isWorkoutScheduleSettled,
   withRestDayCompletion,
@@ -644,6 +645,10 @@ describe('matchHealthStrengthWorkoutsToPlan', () => {
       startTime: '8:00 AM',
       stats: ['30 min', '213 kcal', '119 bpm avg', '151 bpm max', 'Effort 6/10'],
     });
+
+    assert.equal(healthStrengthActivityLabel('traditionalStrengthTraining'), 'Strength Training');
+    assert.equal(healthStrengthActivityLabel('functionalStrengthTraining'), 'Functional Strength');
+    assert.equal(healthStrengthActivityLabel('coreTraining'), 'Core Training');
 
     // Re-matching the same workouts changes nothing
     const again = matchHealthStrengthWorkoutsToPlan(matched.plan, healthWorkouts, {
