@@ -633,7 +633,7 @@ export function healthStrengthActivityLabel(activityType?: string | null): strin
 /**
  * How a Health strength workout reads on Training. `summary` is the short line on the day's row,
  * like a run's distance, time and pace: start time, duration and energy. `telemetry` is the line
- * on its Logged Activity card, like a run's "Started … · Max … bpm".
+ * on its Logged Activity card, like a run's "7:58 PM · Max … bpm".
  */
 export function describeSyncedStrength(
   strength: MatchedHealthStrength,
@@ -650,7 +650,7 @@ export function describeSyncedStrength(
     startTime,
     summary: present([startTime || null, duration, energy]),
     telemetry: present([
-      startTime ? `Started ${startTime}` : null,
+      startTime || null,
       duration,
       energy,
       strength.averageHeartrate ? `Avg ${strength.averageHeartrate} bpm` : null,

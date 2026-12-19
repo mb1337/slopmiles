@@ -72,7 +72,7 @@ nonisolated struct MatchedHealthStrength: Codable, Sendable, Hashable {
     /// `describeSyncedStrength`'s `telemetry`: the line on the Logged Activity card.
     func telemetry(fallback: TimeZone) -> [String] {
         [
-            localStartTime(fallback: fallback).map { String(localized: "Started \(DateFormatting.clockTime($0))") },
+            localStartTime(fallback: fallback).map { DateFormatting.clockTime($0) },
             durationText,
             energyText,
             (averageHeartrate ?? 0) > 0 ? String(localized: "Avg \(Int((averageHeartrate ?? 0).rounded())) bpm") : nil,

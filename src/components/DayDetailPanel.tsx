@@ -323,7 +323,7 @@ function LoggedRunDetailCard({
 
       {/* Secondary telemetry row */}
       <div className="font-mono-num mt-2.5 flex flex-wrap gap-x-3.5 gap-y-1 text-[11px] font-semibold text-stone-500 dark:text-stone-400">
-        {startTime && <span>Started {startTime}</span>}
+        {startTime && <span>{startTime}</span>}
         {(hasHeartrate || isComparedToPlan) && (
           <span>+{formatElevation(run.totalElevationGainMeters, units)}</span>
         )}

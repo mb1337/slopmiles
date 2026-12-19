@@ -644,7 +644,7 @@ describe('matchHealthStrengthWorkoutsToPlan', () => {
     assert.deepEqual(describeSyncedStrength(matched.plan[1].matchedStrength!), {
       startTime: '8:00 AM',
       summary: ['8:00 AM', '30m', '213 kcal'],
-      telemetry: ['Started 8:00 AM', '30m', '213 kcal', 'Avg 119 bpm', 'Max 151 bpm', 'Effort 6/10'],
+      telemetry: ['8:00 AM', '30m', '213 kcal', 'Avg 119 bpm', 'Max 151 bpm', 'Effort 6/10'],
     });
 
     assert.equal(healthStrengthActivityLabel('traditionalStrengthTraining'), 'Strength Training');

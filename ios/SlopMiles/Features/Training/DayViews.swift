@@ -1019,7 +1019,7 @@ struct LoggedRunCard: View {
     @ViewBuilder
     private var telemetry: some View {
         let parts: [String] = [
-            run.localTime(in: session.timeZone).map { String(localized: "Started \(DateFormatting.clockTime($0))") },
+            run.localTime(in: session.timeZone).map { DateFormatting.clockTime($0) },
             isComparedToPlan || (run.averageHeartrate ?? 0) > 0 ? "+\(units.elevation(meters: run.totalElevationGainMeters))" : nil,
             (run.maxHeartrate ?? 0) > 0 ? "Max \(Int((run.maxHeartrate ?? 0).rounded())) bpm" : nil,
             (run.averageCadence ?? 0) > 0 ? "\(Int(((run.averageCadence ?? 0) * 2).rounded())) spm" : nil,
