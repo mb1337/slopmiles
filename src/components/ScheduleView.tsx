@@ -41,9 +41,8 @@ export function ScheduleView({
   onRunNow,
 }: ScheduleViewProps) {
   const enabledId = useId();
-  const dayId = useId();
-  const dayHintId = useId();
   const timeId = useId();
+  const timeHintId = useId();
   const lookbackId = useId();
   const assessmentWindowId = useId();
   const assessmentWindowHintId = useId();
@@ -218,33 +217,6 @@ export function ScheduleView({
 
               <div className="min-w-0">
                 <label
-                  htmlFor={dayId}
-                  className="block text-xs font-bold text-stone-700 dark:text-stone-300"
-                >
-                  Review Day
-                </label>
-                <select
-                  id={dayId}
-                  name="dayOfWeek"
-                  aria-describedby={dayHintId}
-                  value={form.dayOfWeek}
-                  onChange={(e) => updateSchedule({ dayOfWeek: Number(e.target.value) })}
-                  className="slop-input mt-1.5 w-full rounded-xl py-2 pl-3.5 pr-9 text-base font-medium text-slop-ink sm:text-sm"
-                >
-                  {DAYS_OF_WEEK.map((day, idx) => (
-                    <option key={day} value={idx}>
-                      Every {day}
-                    </option>
-                  ))}
-                </select>
-                <p id={dayHintId} className="mt-1 text-[0.6875rem] text-stone-500 dark:text-stone-400">
-                  Plans run <strong>{DAYS_OF_WEEK[(form.dayOfWeek + 1) % 7]}</strong> →{' '}
-                  <strong>{DAYS_OF_WEEK[form.dayOfWeek]}</strong>
-                </p>
-              </div>
-
-              <div className="min-w-0">
-                <label
                   htmlFor={timeId}
                   className="block text-xs font-bold text-stone-700 dark:text-stone-300"
                 >
@@ -262,8 +234,35 @@ export function ScheduleView({
                     if (!match) return;
                     updateSchedule({ hour: Number(match[1]), minute: Number(match[2]) });
                   }}
+                  aria-describedby={timeHintId}
                   className="slop-input mt-1.5 w-full rounded-xl px-3 py-2 font-mono-num text-base font-semibold sm:text-sm"
                 />
+                <p id={timeHintId} className="mt-1 text-[0.6875rem] text-stone-500 dark:text-stone-400">
+                  Every <strong>{DAYS_OF_WEEK[form.dayOfWeek]}</strong>, the night before your week
+                  starts. Set the week start in Profile.
+                </p>
+              </div>
+
+              <div className="min-w-0">
+                <label
+                  htmlFor={timezoneId}
+                  className="block text-xs font-bold text-stone-700 dark:text-stone-300"
+                >
+                  Time Zone
+                </label>
+                <select
+                  id={timezoneId}
+                  name="timezone"
+                  value={form.timezone}
+                  onChange={(e) => updateSchedule({ timezone: e.target.value })}
+                  className="slop-input mt-1.5 w-full rounded-xl py-2 pl-3.5 pr-9 text-base font-medium text-slop-ink sm:text-sm"
+                >
+                  {timeZones.map((tz) => (
+                    <option key={tz} value={tz}>
+                      {tz.replace(/_/g, ' ')}
+                    </option>
+                  ))}
+                </select>
               </div>
 
               <div className="min-w-0">
@@ -323,27 +322,6 @@ export function ScheduleView({
                 </p>
               </div>
 
-              <div className="min-w-0 sm:col-span-2">
-                <label
-                  htmlFor={timezoneId}
-                  className="block text-xs font-bold text-stone-700 dark:text-stone-300"
-                >
-                  Time Zone
-                </label>
-                <select
-                  id={timezoneId}
-                  name="timezone"
-                  value={form.timezone}
-                  onChange={(e) => updateSchedule({ timezone: e.target.value })}
-                  className="slop-input mt-1.5 w-full rounded-xl py-2 pl-3.5 pr-9 text-base font-medium text-slop-ink sm:text-sm"
-                >
-                  {timeZones.map((tz) => (
-                    <option key={tz} value={tz}>
-                      {tz.replace(/_/g, ' ')}
-                    </option>
-                  ))}
-                </select>
-              </div>
             </div>
 
             <div className="mt-6 flex flex-wrap items-center justify-between gap-3 border-t border-black/[0.07] pt-4 dark:border-white/[0.08]">

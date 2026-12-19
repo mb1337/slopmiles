@@ -15,7 +15,7 @@ export function buildStravaAuthUrl(redirectUri: string, state = 'slopmiles'): st
   const { clientId } = getEffectiveStravaClient();
   if (!clientId) {
     throw new Error(
-      'Strava Client ID is not configured. Add STRAVA_CLIENT_ID in .env or Settings → Connections.'
+      'Strava Client ID is not configured. Add STRAVA_CLIENT_ID in .env or Settings → Connection.'
     );
   }
   const params = new URLSearchParams({
@@ -95,7 +95,7 @@ export async function getValidStravaAccessToken(): Promise<string> {
   const tokens = getStravaTokens();
   if (!tokens?.refreshToken) {
     throw new Error(
-      'Strava is not connected yet. Authorize with Strava in Settings → Strava & AI (or paste an activity:read_all refresh token).'
+      'Strava is not connected yet. Authorize with Strava in Settings → Connection (or paste an activity:read_all refresh token).'
     );
   }
 

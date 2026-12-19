@@ -667,6 +667,8 @@ export const api = {
       method: 'DELETE',
     }),
 
+  listCoachMemories: () => apiRequest<{ memories: CoachMemory[] }>('/api/coach/memories'),
+
   createCoachMemory: (payload: { content: string; category: CoachMemoryCategory }) =>
     apiRequest<{ memory: CoachMemory; memories: CoachMemory[] }>('/api/coach/memories', {
       method: 'POST',

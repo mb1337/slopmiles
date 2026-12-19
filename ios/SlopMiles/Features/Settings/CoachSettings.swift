@@ -32,23 +32,13 @@ struct AutoReviewSection: View {
             }
             .tint(theme.accent)
 
-            HStack(alignment: .top, spacing: 12) {
-                FieldLabel(String(localized: "Review Day")) {
-                    Picker("Review Day", selection: binding(\.dayOfWeek)) {
-                        ForEach(0..<7, id: \.self) { index in
-                            Text("Every \(Calendar.current.weekdaySymbols[index])").tag(index)
-                        }
-                    }
-                    .menuPickerField()
-                    Text("Plans run \(Calendar.current.weekdaySymbols[(schedule.dayOfWeek + 1) % 7]) → \(Calendar.current.weekdaySymbols[schedule.dayOfWeek])")
-                        .bodyFont(11)
-                        .foregroundStyle(SlopTheme.muted)
-                }
-                FieldLabel(String(localized: "Review Time")) {
-                    RowTimePicker(label: String(localized: "Review Time"), time: reviewTime) { await setReviewTime($0) }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .slopField()
-                }
+            FieldLabel(String(localized: "Review Time")) {
+                RowTimePicker(label: String(localized: "Review Time"), time: reviewTime) { await setReviewTime($0) }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .slopField()
+                Text("Every \(Calendar.current.weekdaySymbols[schedule.dayOfWeek]), the night before your week starts. Set the week start in Profile.")
+                    .bodyFont(11)
+                    .foregroundStyle(SlopTheme.muted)
             }
 
             HStack(alignment: .top, spacing: 12) {

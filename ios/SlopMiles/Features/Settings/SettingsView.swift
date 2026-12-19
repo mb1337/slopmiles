@@ -179,7 +179,7 @@ private struct ProfilePage: View {
     var body: some View {
         if let settings = session.settings {
             VStack(alignment: .leading, spacing: 28) {
-                TrainingProfileSection(athlete: settings.athlete)
+                TrainingProfileSection(athlete: settings.athlete, schedule: settings.schedule)
                 VdotSection(vdot: settings.currentVdot)
                 DefaultWorkoutTimesSection(times: settings.defaultWorkoutTimes ?? [:])
                 ShoesSection(

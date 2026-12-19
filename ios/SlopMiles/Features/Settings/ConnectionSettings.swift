@@ -70,7 +70,7 @@ struct StravaSection: View {
                 .foregroundStyle(SlopTheme.muted)
             if !settings.stravaConnected {
                 Button {
-                    openURL(session.client.baseURL.appending(path: "settings/connections"))
+                    openURL(session.client.baseURL.appending(path: "settings/connection"))
                 } label: {
                     Label("Open Web App", systemImage: "safari").labelStyle(TightLabelStyle())
                 }

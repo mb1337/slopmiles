@@ -110,7 +110,7 @@ interface TrainingViewProps {
   onSaveShoe?: (payload: ShoeFormSubmitPayload, editingShoeId: string | null) => Promise<void>;
   /** Opens the Shoe Rotation section in Settings. */
   onOpenShoes?: () => void;
-  onOpenSettings?: (tab: 'connections') => void;
+  onOpenSettings?: (tab: 'coach') => void;
 }
 
 /** Start time, duration and energy of the Health workout that completed a strength day. */
@@ -718,11 +718,11 @@ export function TrainingView({
               {getProviderDisplayName(settings.aiProvider)} wasn&rsquo;t
               available, so this is sample coaching.{' '}
               <a
-                href="/settings/connections"
+                href="/settings/coach"
                 onClick={(e) => {
                   if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
                   e.preventDefault();
-                  onOpenSettings?.('connections');
+                  onOpenSettings?.('coach');
                 }}
                 className="font-bold text-slop-accent underline-offset-2 hover:underline"
               >

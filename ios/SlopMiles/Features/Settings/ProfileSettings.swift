@@ -7,6 +7,9 @@ import SwiftUI
 /// steppers right away (`PUT /api/settings { athlete }`).
 struct TrainingProfileSection: View {
     let athlete: AthleteProfile
+    /// The week start is stored as the review day (`schedule.dayOfWeek`): the coach always
+    /// reviews the night before a new week starts.
+    let schedule: ScheduleConfig
 
     @Environment(AppSession.self) private var session
     @Environment(\.slop) private var theme
@@ -15,6 +18,7 @@ struct TrainingProfileSection: View {
     @State private var saveError: String?
     @State private var pendingSave: Task<Void, Never>?
     @State private var setupError: ErrorMessage?
+    @State private var scheduleError: ErrorMessage?
     @FocusState private var focus: Field?
 
     private enum Field { case name, goal, location, philosophy, injuries, equipment, strengthNotes }
@@ -25,8 +29,9 @@ struct TrainingProfileSection: View {
         "Slant Board", "Plyo Box", "Foam Roller", "Full Gym", "Bodyweight Only",
     ]
 
-    init(athlete: AthleteProfile) {
+    init(athlete: AthleteProfile, schedule: ScheduleConfig) {
         self.athlete = athlete
+        self.schedule = schedule
         _draft = State(initialValue: athlete)
     }
 
@@ -81,6 +86,17 @@ struct TrainingProfileSection: View {
                     .menuPickerField()
                 }
             }
+            FieldLabel(String(localized: "Week Starts")) {
+                Picker("Week Starts", selection: weekStartBinding) {
+                    ForEach(0..<7, id: \.self) { index in
+                        Text(Calendar.current.weekdaySymbols[index]).tag(index)
+                    }
+                }
+                .menuPickerField()
+                Text("Your coach reviews the week \(Calendar.current.weekdaySymbols[schedule.dayOfWeek]) night.")
+                    .bodyFont(12)
+                    .foregroundStyle(SlopTheme.muted)
+            }
             FieldLabel(String(localized: "Units")) {
                 Picker("Units", selection: $draft.units) {
                     Text("Miles (mi & min/mi)").tag(UnitPreference.mi)
@@ -133,6 +149,7 @@ struct TrainingProfileSection: View {
             if isDirty { scheduleSave(after: .zero) }
         }
         .errorAlert($setupError)
+        .errorAlert($scheduleError)
     }
 
     private func retryButton(_ message: String) -> some View {
@@ -200,6 +217,23 @@ struct TrainingProfileSection: View {
             Rectangle().fill(Hue.violet.solid.opacity(0.7)).frame(width: 2)
         }
         .padding(.top, 8)
+    }
+
+    private var weekStartBinding: Binding<Int> {
+        Binding(
+            get: { (schedule.dayOfWeek + 1) % 7 },
+            set: { start in
+                Task {
+                    guard var next = session.settings?.schedule else { return }
+                    let reviewDay = (start + 6) % 7
+                    guard next.dayOfWeek != reviewDay else { return }
+                    next.dayOfWeek = reviewDay
+                    await $scheduleError.capture("Couldn't save the week start") {
+                        try await session.updateSettings(SettingsPatch(schedule: next))
+                    }
+                }
+            }
+        )
     }
 
     private func text(_ keyPath: WritableKeyPath<AthleteProfile, String?>) -> Binding<String> {

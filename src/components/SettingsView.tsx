@@ -70,10 +70,11 @@ import { MobilePairingDialog } from './MobilePairingDialog';
 import { NotificationsView } from './NotificationsView';
 import { AppleHealthSummary } from './AppleHealthSummary';
 import { ScheduleView } from './ScheduleView';
+import { CoachMemoriesSection } from './CoachMemoriesSection';
 import { SummaryModelPicker } from './SummaryModelPicker';
 import { ShoeRotationSettings, type ShoeRotationSettingsProps } from './ShoeRotationSettings';
 
-export type SettingsTab = 'general' | 'auto_review' | 'notifications' | 'connections';
+export type SettingsTab = 'general' | 'coach' | 'notifications' | 'connection';
 
 const AI_PROVIDER_OPTIONS: readonly AiProviderMode[] = [
   'antigravity_cli',
@@ -136,6 +137,7 @@ export function SettingsView({
   const goalEventId = useId();
   const runDaysId = useId();
   const longRunDayId = useId();
+  const weekStartId = useId();
   const unitsId = useId();
   const locationId = useId();
   const philosophyId = useId();
@@ -152,7 +154,7 @@ export function SettingsView({
   const stravaRefreshInputId = useId();
   const settingsTabListRef = useRef<HTMLUListElement | null>(null);
 
-  // On narrow screens the tab strip scrolls; keep the current tab in view (e.g. Strava & AI).
+  // On narrow screens the tab strip scrolls; keep the current tab in view (e.g. Connection).
   useEffect(() => {
     const current = settingsTabListRef.current?.querySelector<HTMLElement>('[aria-current="page"]');
     const list = settingsTabListRef.current;
@@ -227,7 +229,7 @@ export function SettingsView({
   }, []);
 
   const harnessesState = useHarnesses({
-    enabled: activeTab === 'connections',
+    enabled: activeTab === 'coach',
     onSettingsUpdated: (next) => onUpdatedRef.current(next),
     onJobFinished: (harness) => {
       if (harness.job?.status === 'success') {
@@ -528,6 +530,22 @@ export function SettingsView({
     }
   };
 
+  // The week start is stored as the review day (`schedule.dayOfWeek`): the coach always
+  // reviews the night before a new week starts.
+  const [weekStartDow, setWeekStartDow] = useState(() => (settings.schedule.dayOfWeek + 1) % 7);
+  useEffect(() => {
+    setWeekStartDow((settings.schedule.dayOfWeek + 1) % 7);
+  }, [settings.schedule.dayOfWeek]);
+
+  const handleSelectWeekStart = (next: number) => {
+    setWeekStartDow(next);
+    onSaveSchedule({ ...settings.schedule, dayOfWeek: (next + 6) % 7 }).catch((err: unknown) => {
+      if (err instanceof AuthRequiredError) return;
+      setWeekStartDow((settings.schedule.dayOfWeek + 1) % 7);
+      showToast('err', err instanceof Error ? err.message : String(err));
+    });
+  };
+
   const handleUpdateDefaultWorkoutTimes = (patch: Partial<DefaultWorkoutTimes>) =>
     persistInstant({ defaultWorkoutTimes: patch });
 
@@ -554,7 +572,7 @@ export function SettingsView({
   const resolvedThemeMode = useResolvedThemeMode();
 
   useEffect(() => {
-    if (activeTab !== 'connections') return;
+    if (activeTab !== 'coach') return;
     let cancelled = false;
     const checks: Array<{
       provider: AiProviderMode;
@@ -717,9 +735,9 @@ export function SettingsView({
           {(
             [
               { id: 'general', label: 'Profile & Theme', href: '/settings' },
-              { id: 'auto_review', label: 'Auto-Review', href: '/settings/auto-review' },
+              { id: 'coach', label: 'Coach', href: '/settings/coach' },
               { id: 'notifications', label: 'Notifications', href: '/settings/notifications' },
-              { id: 'connections', label: 'Strava & AI', href: '/settings/connections' },
+              { id: 'connection', label: 'Connection', href: '/settings/connection' },
             ] as const
           ).map((tb) => {
             const isCurrent = activeTab === tb.id;
@@ -835,6 +853,35 @@ export function SettingsView({
                   placeholder="Build aerobic base, stay un-injured..."
                   className="slop-input mt-1 w-full rounded-xl px-3 py-2 text-base font-medium sm:text-sm"
                 />
+              </div>
+
+              <div className="min-w-0">
+                <label
+                  htmlFor={weekStartId}
+                  className="block text-xs font-bold text-stone-700 dark:text-stone-300"
+                >
+                  Week Starts
+                </label>
+                <select
+                  id={weekStartId}
+                  name="weekStartDay"
+                  aria-describedby={`${weekStartId}-hint`}
+                  value={weekStartDow}
+                  onChange={(e) => handleSelectWeekStart(Number(e.target.value))}
+                  className="slop-input mt-1 w-full rounded-xl py-2 pl-3.5 pr-9 text-base font-medium text-slop-ink sm:text-sm"
+                >
+                  {DAYS_OF_WEEK.map((d, idx) => (
+                    <option key={d} value={idx}>
+                      {d}
+                    </option>
+                  ))}
+                </select>
+                <p
+                  id={`${weekStartId}-hint`}
+                  className="mt-1 text-xs text-stone-600 dark:text-stone-400"
+                >
+                  Your coach reviews the week {DAYS_OF_WEEK[(weekStartDow + 6) % 7]} night.
+                </p>
               </div>
 
               <div className="min-w-0">
@@ -1373,9 +1420,9 @@ export function SettingsView({
         </div>
       )}
 
-      {/* ==================== TAB 2: AUTO-REVIEW SCHEDULE ==================== */}
-      {activeTab === 'auto_review' && (
-        <div className="slop-msg-in">
+      {/* ==================== TAB 2: COACH (AUTO-REVIEW, AI PROVIDER, MEMORIES) ==================== */}
+      {activeTab === 'coach' && (
+        <div className="slop-msg-in space-y-8">
           <ScheduleView
             settings={settings}
             scheduler={scheduler}
@@ -1384,26 +1431,9 @@ export function SettingsView({
             onSaveSchedule={onSaveSchedule}
             onRunNow={onRunNow}
           />
-        </div>
-      )}
 
-      {/* ==================== TAB 3: PUSH NOTIFICATIONS ==================== */}
-      {activeTab === 'notifications' && (
-        <div className="slop-msg-in">
-          <NotificationsView
-            settings={settings}
-            onUpdated={onUpdated}
-            onOpenScheduleTab={() => handleSelectTab('auto_review')}
-            onOpenProfileTab={() => handleSelectTab('general')}
-          />
-        </div>
-      )}
-
-      {/* ==================== TAB 3: STRAVA & AI CONNECTIONS ==================== */}
-      {activeTab === 'connections' && (
-        <div className="slop-msg-in space-y-8">
           {/* AI Provider */}
-          <section>
+          <section className="border-t border-black/[0.08] pt-7 dark:border-white/[0.08]">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="font-display text-lg font-bold text-slop-ink">AI Provider</h2>
               <div className="flex flex-wrap items-center gap-2">
@@ -1759,15 +1789,8 @@ export function SettingsView({
                       className="slop-input mt-1.5 w-full rounded-xl px-3 py-2 font-mono-num text-base text-slop-ink sm:text-sm"
                     />
                     <p className="mt-2 text-xs text-stone-500 dark:text-stone-400">
-                      Choose {field.choose} directly in <strong>Chat</strong> and{' '}
-                      <button
-                        type="button"
-                        onClick={() => handleSelectTab('auto_review')}
-                        className="font-bold text-slop-accent hover:underline"
-                      >
-                        Auto-Review
-                      </button>
-                      .
+                      Choose {field.choose} directly in <strong>Chat</strong> and in{' '}
+                      <strong>Weekly Review Model</strong> above.
                     </p>
                     {aiProvider === 'pi_cli' && (
                       <p className="mt-2 text-xs text-stone-500 dark:text-stone-400">
@@ -1792,8 +1815,27 @@ export function SettingsView({
             })()}
           </section>
 
+          <CoachMemoriesSection className="border-t border-black/[0.08] pt-7 dark:border-white/[0.08]" />
+        </div>
+      )}
+
+      {/* ==================== TAB 3: PUSH NOTIFICATIONS ==================== */}
+      {activeTab === 'notifications' && (
+        <div className="slop-msg-in">
+          <NotificationsView
+            settings={settings}
+            onUpdated={onUpdated}
+            onOpenScheduleTab={() => handleSelectTab('coach')}
+            onOpenProfileTab={() => handleSelectTab('general')}
+          />
+        </div>
+      )}
+
+      {/* ==================== TAB 4: CONNECTION (STRAVA, DEVICES) ==================== */}
+      {activeTab === 'connection' && (
+        <div className="slop-msg-in space-y-8">
           {/* Strava Data Source */}
-          <section className="border-t border-black/[0.08] pt-7 dark:border-white/[0.08]">
+          <section>
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="font-display text-lg font-bold text-slop-ink">Strava</h2>
               {settings.stravaConnected && (

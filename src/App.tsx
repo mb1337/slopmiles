@@ -94,14 +94,14 @@ function parseRouteFromPathname(pathname: string): AppRoute {
   if (first === 'races') return { tab: 'races', settingsTab: 'general' };
   if (first === 'settings') {
     const second = segments[1] ?? '';
-    if (second === 'auto-review' || second === 'auto_review') {
-      return { tab: 'settings', settingsTab: 'auto_review' };
+    if (second === 'coach') {
+      return { tab: 'settings', settingsTab: 'coach' };
     }
     if (second === 'notifications' || second === 'push') {
       return { tab: 'settings', settingsTab: 'notifications' };
     }
-    if (second === 'connections') {
-      return { tab: 'settings', settingsTab: 'connections' };
+    if (second === 'connection') {
+      return { tab: 'settings', settingsTab: 'connection' };
     }
     return { tab: 'settings', settingsTab: 'general' };
   }
@@ -117,9 +117,9 @@ function routeToPathname(route: AppRoute): string {
     case 'races':
       return '/races';
     case 'settings':
-      if (route.settingsTab === 'auto_review') return '/settings/auto-review';
+      if (route.settingsTab === 'coach') return '/settings/coach';
       if (route.settingsTab === 'notifications') return '/settings/notifications';
-      if (route.settingsTab === 'connections') return '/settings/connections';
+      if (route.settingsTab === 'connection') return '/settings/connection';
       return '/settings';
     case 'training':
     default:
@@ -137,9 +137,9 @@ function getDocumentTitle(authState: 'checking' | 'authenticated' | 'unauthentic
     case 'races':
       return 'Races | SlopMiles';
     case 'settings':
-      if (route.settingsTab === 'auto_review') return 'Auto-Review · Settings | SlopMiles';
+      if (route.settingsTab === 'coach') return 'Coach · Settings | SlopMiles';
       if (route.settingsTab === 'notifications') return 'Notifications · Settings | SlopMiles';
-      if (route.settingsTab === 'connections') return 'Connections · Settings | SlopMiles';
+      if (route.settingsTab === 'connection') return 'Connection · Settings | SlopMiles';
       return 'Settings | SlopMiles';
     case 'training':
     default:

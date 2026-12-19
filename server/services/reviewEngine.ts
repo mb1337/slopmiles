@@ -94,7 +94,7 @@ import { describeStepResults } from './workoutComparison.js';
 
 export { alignDateToReviewDay, computeDefaultRoadmapEndDate, isMajorRace };
 
-// ---- Human-readable scheduler log text (shown in Settings → Auto-Review → Recent Runs) ----
+// ---- Human-readable scheduler log text (shown in Settings → Coach → Recent Runs) ----
 
 const LOG_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 

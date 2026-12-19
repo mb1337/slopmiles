@@ -37,6 +37,7 @@ import type {
 import { CHAT_SESSION_INACTIVITY_MS, resolveDefaultChatSession } from '../../shared/chatSessions';
 import { computeEffectiveRunValues } from '../../shared/runCorrections';
 import { api } from '../lib/api';
+import { MEMORY_CATEGORY_META, MEMORY_CATEGORY_ORDER } from '../lib/coachMemories';
 import { getScrollBehavior } from '../lib/browser';
 import {
   applyInitialCoachChatLoad,
@@ -109,45 +110,6 @@ const sessionRunNames = (workout: PlannedWorkout) =>
   getSessionRuns(workout)
     .map((run) => run.name)
     .join(' + ');
-
-const MEMORY_CATEGORY_META: Record<
-  CoachMemoryCategory,
-  { label: string; spine: string; badgeClass: string }
-> = {
-  injury: {
-    label: 'Body',
-    spine: '#E11D48',
-    badgeClass: 'bg-rose-50 text-rose-800 dark:bg-rose-500/15 dark:text-rose-300',
-  },
-  schedule: {
-    label: 'Schedule',
-    spine: '#0284C7',
-    badgeClass: 'bg-sky-50 text-sky-800 dark:bg-sky-500/15 dark:text-sky-300',
-  },
-  goal: {
-    label: 'Goal',
-    spine: '#D97706',
-    badgeClass: 'bg-amber-50 text-amber-800 dark:bg-amber-500/15 dark:text-amber-300',
-  },
-  preference: {
-    label: 'Pref',
-    spine: '#7C3AED',
-    badgeClass: 'bg-violet-50 text-violet-800 dark:bg-violet-500/15 dark:text-violet-300',
-  },
-  general: {
-    label: 'Note',
-    spine: '#059669',
-    badgeClass: 'bg-emerald-50 text-emerald-800 dark:bg-emerald-500/15 dark:text-emerald-300',
-  },
-};
-
-const MEMORY_CATEGORY_ORDER: CoachMemoryCategory[] = [
-  'injury',
-  'schedule',
-  'goal',
-  'preference',
-  'general',
-];
 
 type SidebarAccordionSection = 'sessions' | 'notes' | 'week';
 

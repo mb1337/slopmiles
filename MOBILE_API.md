@@ -29,7 +29,7 @@ Public, no auth. Use it when the user types a server URL, to confirm it is a Slo
 
 Pairing reuses the existing one-time login codes. Users can generate a code in either of two ways:
 
-- **QR code in the web app:** Open **Settings → General → Access & Signed-In Devices → Pair Mobile App** (calls `POST /api/auth/pairing-code` to mint a 5-minute single-use code).
+- **QR code in the web app:** Open **Settings → Profile & Theme → Access & Signed-In Devices → Pair Mobile App** (calls `POST /api/auth/pairing-code` to mint a 5-minute single-use code).
 - **Server CLI:** Run `npm run auth:link -- --label "iPhone app"` (in Docker: `docker compose exec slopmiles npm run auth:link -- --label "iPhone app"`). When a non-loopback address is known (`--url`, `APP_URL`, or detected LAN IP), the CLI also prints a scannable mobile pairing QR code.
 
 ### QR code & deep link format
@@ -82,7 +82,7 @@ GET /api/reports
 Authorization: Bearer <token>
 ```
 
-- Bearer sessions are ordinary sessions. They appear in **Settings → General** with the web sessions, follow the same `AUTH_SESSION_DAYS` expiry (default: never), and can be revoked there or with `npm run auth:link -- --revoke-all`.
+- Bearer sessions are ordinary sessions. They appear in **Settings → Profile & Theme** with the web sessions, follow the same `AUTH_SESSION_DAYS` expiry (default: never), and can be revoked there or with `npm run auth:link -- --revoke-all`.
 - Bearer requests skip the browser same-origin check on writes, since browsers never attach the header on their own. They also never receive a `Set-Cookie`.
 - If a request carries both a bearer header and a session cookie, the bearer header wins.
 - `GET /api/auth/status` reports whether the token is still valid.
@@ -241,7 +241,7 @@ The server sends the same notifications to browsers (Web Push) and native apps (
 - `environment` is `development` for builds signed with a development profile (Xcode), which get APNs sandbox tokens, and `production` for TestFlight, Ad Hoc and App Store builds. If the guess is wrong, the server retries the other environment once and remembers the right one.
 - `bundleId` is used as the APNs topic. `label` is optional; it defaults to the bearer session's label.
 - Registering the same token again updates the device. The response is `201 { device, subscriptions, apns }`, where `device.id` identifies this phone in `subscriptions`.
-- The device belongs to the bearer session that registered it. Revoking that session (sign-out, **Settings → General**, `npm run auth:link -- --revoke-all`) removes it.
+- The device belongs to the bearer session that registered it. Revoking that session (sign-out, **Settings → Profile & Theme**, `npm run auth:link -- --revoke-all`) removes it.
 - iOS can hand out a new token (after a restore or reinstall). Call `registerForRemoteNotifications` on each launch, and when the token changes, unregister the old one and register the new one.
 
 `POST /api/push/apns/unregister` with `{ "deviceToken": "…" }` (or `{ "id": "…" }`) stops notifications to the phone. `POST /api/push/test` with `{ "id": "…" }` sends a test notification to that device, or to every device when the body is empty. `DELETE /api/push/subscriptions/:id` removes any device.

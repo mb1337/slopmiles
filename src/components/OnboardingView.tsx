@@ -365,6 +365,25 @@ export function OnboardingView({
       window.location.href = url;
     });
 
+  // The week start is stored as the review day (`schedule.dayOfWeek`), the night before.
+  const [weekStartDow, setWeekStartDow] = useState(() => (settings.schedule.dayOfWeek + 1) % 7);
+  useEffect(() => {
+    setWeekStartDow((settings.schedule.dayOfWeek + 1) % 7);
+  }, [settings.schedule.dayOfWeek]);
+
+  const selectWeekStart = async (next: number) => {
+    setWeekStartDow(next);
+    setError(null);
+    try {
+      const res = await api.updateSettings({ schedule: { dayOfWeek: (next + 6) % 7 } });
+      onSettingsUpdated(res.settings);
+    } catch (err) {
+      setWeekStartDow((settings.schedule.dayOfWeek + 1) % 7);
+      if (err instanceof AuthRequiredError) return;
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
   const useBrowserTimeZone = (timezone: string) =>
     run(async () => {
       const res = await api.updateSettings({ schedule: { timezone } });
@@ -468,6 +487,23 @@ export function OnboardingView({
     <>
       {stepHeading('Your week', 'How running fits into your life right now.')}
       <div className="space-y-6">
+        <div>
+          <FieldLabel hint={`Your coach reviews the week ${DAYS_OF_WEEK[(weekStartDow + 6) % 7]} night and plans the next.`}>
+            Week starts
+          </FieldLabel>
+          <div className="flex flex-wrap gap-1.5">
+            {DAYS_OF_WEEK.map((day, idx) => (
+              <Chip
+                key={day}
+                selected={weekStartDow === idx}
+                onClick={() => void selectWeekStart(idx)}
+                label={day}
+              >
+                {day.slice(0, 3)}
+              </Chip>
+            ))}
+          </div>
+        </div>
         <div>
           <FieldLabel>Run days per week</FieldLabel>
           <div className="flex flex-wrap gap-1.5">
@@ -799,7 +835,7 @@ export function OnboardingView({
           )}
           {settings.dataSource !== 'apple_health' && !settings.appleHealth?.hasData && (
             <p className="text-xs text-stone-600 dark:text-stone-400">
-              Prefer Apple Watch? Pair the SlopMiles iOS app from Settings → Connections and turn on
+              Prefer Apple Watch? Pair the SlopMiles iOS app from Settings → Profile &amp; Theme and turn on
               Apple Health there.
             </p>
           )}
@@ -1022,7 +1058,7 @@ export function OnboardingView({
           ) : (
             <p className="text-xs text-stone-600 dark:text-stone-400">
               Install a harness above now, or continue and install/configure one later in Settings →
-              Connections.
+              Coach.
             </p>
           )}
 
@@ -1030,9 +1066,10 @@ export function OnboardingView({
             <div className="font-display text-base font-bold text-slop-ink">Weekly review</div>
             <p className="mt-1 text-sm text-stone-600 dark:text-stone-400">
               {schedule.enabled
-                ? `Every ${DAYS_OF_WEEK[schedule.dayOfWeek]} at ${formatScheduleTime(schedule.hour, schedule.minute)} (${schedule.timezone}), your coach reviews the week and plans the next.`
+                ? `Your week starts ${DAYS_OF_WEEK[(schedule.dayOfWeek + 1) % 7]}. The night before, ${DAYS_OF_WEEK[schedule.dayOfWeek]} at ${formatScheduleTime(schedule.hour, schedule.minute)} (${schedule.timezone}), your coach reviews the week and plans the next.`
                 : 'Automatic weekly reviews are off. You can run one any time from Training.'}{' '}
-              Change it in Settings → Auto-Review.
+              Change the week start in Settings → Profile and the review time in Settings →
+              Coach.
             </p>
             {tz && tz !== schedule.timezone && (
               <button

@@ -41,6 +41,8 @@ struct OnboardingView: View {
     @SceneStorage("onboardingStep") private var storedStep = Step.about.rawValue
     @State private var draft: AthleteProfile
     @State private var isBusy = false
+    /// The week start picked here, shown until the saved schedule catches up.
+    @State private var pendingWeekStart: Int?
     @State private var error: ErrorMessage?
     @State private var harnesses: [HarnessInfo] = []
     @State private var serverInDocker = false
@@ -277,6 +279,19 @@ struct OnboardingView: View {
     private var training: some View {
         VStack(alignment: .leading, spacing: 22) {
             heading(String(localized: "Your week"), String(localized: "How running fits into your life right now."))
+            FieldLabel(String(localized: "Week starts")) {
+                FlowLayout(spacing: 6, lineSpacing: 6) {
+                    ForEach(0..<7, id: \.self) { index in
+                        OnboardingChip(Calendar.current.shortWeekdaySymbols[index], selected: weekStart == index) {
+                            selectWeekStart(index)
+                        }
+                        .accessibilityLabel(Calendar.current.weekdaySymbols[index])
+                    }
+                }
+                Text("Your coach reviews the week \(Calendar.current.weekdaySymbols[(weekStart + 6) % 7]) night and plans the next.")
+                    .bodyFont(12)
+                    .foregroundStyle(SlopTheme.muted)
+            }
             FieldLabel(String(localized: "Run days per week")) {
                 FlowLayout(spacing: 6, lineSpacing: 6) {
                     OnboardingChip(String(localized: "Flexible"), selected: draft.runDaysPerWeek == nil) {
@@ -474,7 +489,7 @@ struct OnboardingView: View {
             } else {
                 HStack(spacing: 8) {
                     Button {
-                        openURL(session.client.baseURL.appending(path: "settings/connections"))
+                        openURL(session.client.baseURL.appending(path: "settings/connection"))
                     } label: {
                         Label("Open Web App", systemImage: "safari").labelStyle(TightLabelStyle())
                     }
@@ -751,13 +766,15 @@ struct OnboardingView: View {
 
     private func weeklyReview(_ schedule: ScheduleConfig) -> some View {
         let deviceZone = TimeZone.current.identifier
-        let day = Calendar.current.weekdaySymbols[min(max(schedule.dayOfWeek, 0), 6)]
+        let reviewIndex = min(max(schedule.dayOfWeek, 0), 6)
+        let day = Calendar.current.weekdaySymbols[reviewIndex]
+        let weekStart = Calendar.current.weekdaySymbols[(reviewIndex + 1) % 7]
         let time = DateFormatting.clockTime(String(format: "%02d:%02d", schedule.hour, schedule.minute))
         return VStack(alignment: .leading, spacing: 8) {
             Text("Weekly review")
                 .displayFont(16)
             Text(schedule.enabled
-                ? String(localized: "Every \(day) at \(time) (\(schedule.timezone)), your coach reviews the week and plans the next. Change it in Settings → Coach.")
+                ? String(localized: "Your week starts \(weekStart). The night before, \(day) at \(time) (\(schedule.timezone)), your coach reviews the week and plans the next. Change the week start in Settings → Profile and the review time in Settings → Coach.")
                 : String(localized: "Automatic weekly reviews are off. You can run one any time from Training."))
                 .bodyFont(13)
                 .foregroundStyle(SlopTheme.secondary)
@@ -898,6 +915,23 @@ struct OnboardingView: View {
             try await session.updateSettings(SettingsPatch(onboardingCompleted: true))
             storedStep = Step.about.rawValue
             onFinish(generatePlan)
+        }
+    }
+
+    /// The week start is stored as the review day (`schedule.dayOfWeek`), the night before.
+    private var weekStart: Int {
+        pendingWeekStart ?? ((session.settings?.schedule.dayOfWeek ?? 0) + 1) % 7
+    }
+
+    private func selectWeekStart(_ start: Int) {
+        guard var next = session.settings?.schedule else { return }
+        pendingWeekStart = start
+        next.dayOfWeek = (start + 6) % 7
+        Task {
+            defer { if pendingWeekStart == start { pendingWeekStart = nil } }
+            await $error.capture("Couldn't save the week start") {
+                try await session.updateSettings(SettingsPatch(schedule: next))
+            }
         }
     }
 
