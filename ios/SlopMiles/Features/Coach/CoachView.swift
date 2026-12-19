@@ -512,7 +512,7 @@ private struct ChatComposer: View {
 
             HStack(spacing: 8) {
                 if let settings = session.settings {
-                    ChatModelMenu(settings: settings)
+                    ProviderModelMenu(settings: settings, task: .chat)
                 }
 
                 Spacer(minLength: 0)
@@ -797,91 +797,3 @@ private struct ProposalCard: View {
     }
 }
 
-// MARK: - Chat model
-
-/// The chat model chip in the message box: shows the chat model (and effort) and picks another.
-private struct ChatModelMenu: View {
-    let settings: AppSettings
-
-    @Environment(AppSession.self) private var session
-    @Environment(\.slop) private var theme
-    @State private var isSaving = false
-    @State private var error: ErrorMessage?
-
-    var body: some View {
-        let slot = ProviderModelSlot(settings: settings, task: .chat)
-        let store = session.providerModels
-        let models = store.models(for: slot.provider)
-        let label = slot.activeLabel(models)
-        let request = ProviderModelStore.Request(provider: slot.provider, cliAvailable: slot.cliAvailable)
-        Menu {
-            Picker("Chat model", selection: binding(slot.model) { slot.fields(selecting: $0, from: models) }) {
-                if slot.allowsDefaultModel {
-                    Text(slot.defaultModelLabel(models)).tag("")
-                }
-                ForEach(slot.modelOptions(models)) { model in
-                    Text(model.label).tag(model.id)
-                }
-            }
-            .pickerStyle(.inline)
-            let effortLevels = slot.effortLevels(models)
-            if let effort = slot.effort, !effortLevels.isEmpty {
-                Picker(effort.label, selection: binding(effort.value) { [effort.key: $0] }) {
-                    Text("Default").tag("")
-                    ForEach(effortLevels, id: \.self) { level in
-                        Text(ProviderModelSlot.effortLabel(level)).tag(level)
-                    }
-                }
-                .pickerStyle(.menu)
-            }
-            Section {
-                Button {
-                    Task { await store.load(request) }
-                } label: {
-                    Label(store.isLoading(slot.provider) ? "Refreshing Models…" : "Refresh Models", systemImage: "arrow.clockwise")
-                }
-                .disabled(store.isLoading(slot.provider))
-                .menuActionDismissBehavior(.disabled)
-            } header: {
-                if store.entries[slot.provider]?.error != nil {
-                    Text("Couldn't list live \(slot.provider.cliName) models")
-                }
-            }
-        } label: {
-            HStack(spacing: 6) {
-                Text(label)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                Image(systemName: "chevron.down")
-                    .font(.system(size: 10, weight: .bold))
-                    .foregroundStyle(SlopTheme.muted)
-            }
-            .bodyFont(12, weight: .semibold)
-            .foregroundStyle(SlopTheme.body)
-            .padding(.horizontal, 12)
-            .frame(minHeight: 36)
-            .background(theme.ground, in: .capsule)
-            .overlay(Capsule().strokeBorder(SlopTheme.borderStrong))
-            .contentShape(.capsule)
-        }
-        .menuOrder(.fixed)
-        .disabled(isSaving)
-        .opacity(isSaving ? 0.6 : 1)
-        .accessibilityLabel("Chat model: \(label)")
-        .task(id: request) { await store.load(request) }
-        .errorAlert($error)
-    }
-
-    private func binding(_ value: String, fields: @escaping (String) -> [String: String]) -> Binding<String> {
-        Binding(get: { value }, set: { newValue in
-            guard newValue != value else { return }
-            Task {
-                isSaving = true
-                defer { isSaving = false }
-                await $error.capture("Couldn't change the chat model") {
-                    try await session.updateSettings(SettingsPatch(providerFields: fields(newValue)))
-                }
-            }
-        })
-    }
-}

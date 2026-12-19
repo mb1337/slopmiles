@@ -15,9 +15,6 @@ import type {
 import { api } from '../lib/api';
 import { DAYS_OF_WEEK, formatDateTime, listTimeZones } from '../lib/format';
 import {
-  formatReasoningEffortLabel,
-  getAvailableEffortLevels,
-  getDefaultModelOptionLabel,
   getModelSelectionSettingsPatch,
   getProviderModelSlot,
 } from '../lib/models';
@@ -32,6 +29,7 @@ interface ScheduleViewProps {
 }
 
 import { useProviderModels } from '../lib/useProviderModels';
+import { ModelPicker } from './ModelPicker';
 import { ToggleSwitch } from './ToggleSwitch';
 
 export function ScheduleView({
@@ -43,8 +41,6 @@ export function ScheduleView({
   onRunNow,
 }: ScheduleViewProps) {
   const enabledId = useId();
-  const modelId = useId();
-  const effortId = useId();
   const dayId = useId();
   const dayHintId = useId();
   const timeId = useId();
@@ -119,10 +115,7 @@ export function ScheduleView({
     setModelError(null);
   }, [provider, cliAvailable]);
 
-  const activeReviewModel = reviewSlot.model;
   const reviewEffort = reviewSlot.effort;
-  const availableEfforts = getAvailableEffortLevels(reviewSlot, availableModels);
-  const showReviewEffort = Boolean(reviewEffort) && availableEfforts.length > 0;
 
   const handleSelectReviewModel = async (nextModel: string) => {
     setModelError(null);
@@ -186,14 +179,11 @@ export function ScheduleView({
 
             <div className="mt-5 grid grid-cols-1 gap-4 sm:grid-cols-2">
               {/* Weekly Review Model */}
-              <div className={showReviewEffort ? 'min-w-0' : 'min-w-0 sm:col-span-2'}>
+              <div className="min-w-0 sm:col-span-2">
                 <div className="flex items-center justify-between gap-2">
-                  <label
-                    htmlFor={modelId}
-                    className="text-xs font-bold text-stone-700 dark:text-stone-300"
-                  >
+                  <span className="text-xs font-bold text-stone-700 dark:text-stone-300">
                     Weekly Review Model
-                  </label>
+                  </span>
                   <button
                     type="button"
                     onClick={() => void handleRefreshModels()}
@@ -207,27 +197,15 @@ export function ScheduleView({
                     Refresh
                   </button>
                 </div>
-                <select
-                  id={modelId}
-                  name={reviewSlot.modelKey}
-                  value={activeReviewModel}
-                  onChange={(e) => void handleSelectReviewModel(e.target.value)}
-                  className="slop-input mt-1.5 w-full rounded-xl py-2 pl-3.5 pr-9 text-base font-medium text-slop-ink sm:text-sm"
-                >
-                  {reviewSlot.allowsDefaultModel && (
-                    <option value="">
-                      {getDefaultModelOptionLabel(reviewSlot, availableModels)}
-                    </option>
-                  )}
-                  {!availableModels.some((m) => m.id === activeReviewModel) && activeReviewModel && (
-                    <option value={activeReviewModel}>{activeReviewModel}</option>
-                  )}
-                  {availableModels.map((m) => (
-                    <option key={m.id} value={m.id}>
-                      {m.id.includes(m.label) ? m.id : `${m.label} (${m.id})`}
-                    </option>
-                  ))}
-                </select>
+                <div className="mt-1.5">
+                  <ModelPicker
+                    slot={reviewSlot}
+                    models={availableModels}
+                    label="Weekly review model"
+                    onSelectModel={handleSelectReviewModel}
+                    onSelectEffort={handleSelectReviewEffort}
+                  />
+                </div>
                 {displayedModelError && (
                   <p
                     role="alert"
@@ -237,31 +215,6 @@ export function ScheduleView({
                   </p>
                 )}
               </div>
-
-              {reviewEffort && showReviewEffort && (
-                <div className="min-w-0">
-                  <label
-                    htmlFor={effortId}
-                    className="block text-xs font-bold text-stone-700 dark:text-stone-300"
-                  >
-                    {reviewEffort.label}
-                  </label>
-                  <select
-                    id={effortId}
-                    name={reviewEffort.key}
-                    value={reviewEffort.value}
-                    onChange={(e) => void handleSelectReviewEffort(e.target.value)}
-                    className="slop-input mt-1.5 w-full rounded-xl py-2 pl-3.5 pr-9 text-base font-medium text-slop-ink sm:text-sm"
-                  >
-                    <option value="">Default (CLI)</option>
-                    {availableEfforts.map((effort) => (
-                      <option key={effort} value={effort}>
-                        {formatReasoningEffortLabel(effort)}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              )}
 
               <div className="min-w-0">
                 <label

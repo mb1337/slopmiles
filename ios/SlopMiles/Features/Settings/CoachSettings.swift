@@ -505,8 +505,8 @@ struct AIProviderSection: View {
     }
 }
 
-/// Model (and reasoning effort or thinking level) for reviews or chat, from the models the
-/// server's CLI reports (falling back to the web app's built-in list).
+/// Model (and reasoning effort or thinking level) for one task, picked from the same menu as
+/// the chat box's, from the models the server's CLI reports.
 struct ProviderModelPicker: View {
     let settings: AppSettings
     let task: ProviderModelSlot.Task
@@ -515,93 +515,16 @@ struct ProviderModelPicker: View {
     var showsLoadError = true
 
     @Environment(AppSession.self) private var session
-    @State private var isSaving = false
-    @State private var error: ErrorMessage?
-
-    private var slot: ProviderModelSlot { ProviderModelSlot(settings: settings, task: task) }
 
     var body: some View {
-        let slot = slot
-        let models = session.providerModels.models(for: slot.provider)
-        let isLoading = session.providerModels.isLoading(slot.provider)
-        let request = ProviderModelStore.Request(provider: slot.provider, cliAvailable: cliAvailable ?? slot.cliAvailable)
-        VStack(alignment: .leading, spacing: 12) {
-            FieldLabel(modelLabel) {
-                HStack(spacing: 8) {
-                    Picker("Model", selection: modelBinding(slot, models)) {
-                        if slot.allowsDefaultModel {
-                            Text(slot.defaultModelLabel(models)).tag("")
-                        }
-                        ForEach(slot.modelOptions(models)) { model in
-                            Text(model.optionLabel).tag(model.id)
-                        }
-                    }
-                    .menuPickerField()
-                    Button {
-                        Task { await session.providerModels.load(request) }
-                    } label: {
-                        Group {
-                            if isLoading { ProgressView().controlSize(.small) } else { Image(systemName: "arrow.clockwise") }
-                        }
-                        .frame(width: 44, height: 44)
-                        .contentShape(.rect)
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(isLoading)
-                    .accessibilityLabel("Refresh models")
-                }
-                if showsLoadError, let loadError = session.providerModels.entries[slot.provider]?.error {
-                    Text("Couldn't list live \(slot.provider.cliName) models: \(loadError)")
-                        .bodyFont(11, weight: .semibold)
-                        .foregroundStyle(Hue.rose.strongText)
-                }
-            }
-            let effortLevels = slot.effortLevels(models)
-            if let effort = slot.effort, !effortLevels.isEmpty {
-                FieldLabel(effort.label) {
-                    Picker(effort.label, selection: effortBinding(effort)) {
-                        Text(task == .summary ? "Lowest" : "Default (CLI)").tag("")
-                        ForEach(effortLevels, id: \.self) { level in
-                            Text(ProviderModelSlot.effortLabel(level)).tag(level)
-                        }
-                    }
-                    .menuPickerField()
-                }
-            }
-        }
-        .disabled(isSaving)
-        .task(id: request) { await session.providerModels.load(request) }
-        .errorAlert($error)
-    }
-
-    private var modelLabel: String {
-        switch task {
-        case .review: String(localized: "Weekly Review Model")
-        case .chat: String(localized: "Chat Model")
-        case .summary: String(localized: "Titles & Summaries Model")
-        }
-    }
-
-    private func modelBinding(_ slot: ProviderModelSlot, _ models: [AiModelInfo]) -> Binding<String> {
-        Binding(get: { slot.model }, set: { value in
-            guard value != slot.model else { return }
-            save(slot.fields(selecting: value, from: models))
-        })
-    }
-
-    private func effortBinding(_ effort: ProviderModelSlot.Effort) -> Binding<String> {
-        Binding(get: { effort.value }, set: { value in
-            guard value != effort.value else { return }
-            save([effort.key: value])
-        })
-    }
-
-    private func save(_ fields: [String: String]) {
-        Task {
-            isSaving = true
-            defer { isSaving = false }
-            await $error.capture("Couldn't change the model") {
-                try await session.updateSettings(SettingsPatch(providerFields: fields))
+        let provider = ProviderModelSlot(settings: settings, task: task).provider
+        FieldLabel(ProviderModelMenu.title(task)) {
+            ProviderModelMenu(settings: settings, task: task, cliAvailable: cliAvailable)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            if showsLoadError, let loadError = session.providerModels.entries[provider]?.error {
+                Text("Couldn't list live \(provider.cliName) models: \(loadError)")
+                    .bodyFont(11, weight: .semibold)
+                    .foregroundStyle(Hue.rose.strongText)
             }
         }
     }
