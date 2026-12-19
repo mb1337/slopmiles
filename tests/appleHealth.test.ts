@@ -799,25 +799,23 @@ describe('Apple Health strength workout auto-completion', () => {
     assert.equal(plan1[3].completed, true);
     assert.equal(plan1[3].completionSource, undefined);
 
-    // Unchecking auto-completed strength survives later syncs, until it is checked again
+    // Health-completed strength carries the recorded workout and can't be unchecked
+    assert.equal(plan1[0].matchedStrength?.workoutId, 'HK-STR-MON');
+    assert.equal(plan1[1].matchedStrength?.workoutId, 'HK-STR-TUE');
+    assert.equal(plan1[1].matchedStrength?.durationSeconds, 2400);
+    assert.equal(plan1[2].matchedStrength, undefined);
     const monAndTue = () => {
       const [mon, tue] = db.getWeeklyReportById('rep-health-strength-1')!.analysis.plan;
       return [mon.strengthCompleted, tue.completed];
     };
     db.updateWorkoutCompletion('rep-health-strength-1', 'mon-easy-addon', { strengthCompleted: false });
     db.updateWorkoutCompletion('rep-health-strength-1', 'tue-standalone-strength', { completed: false });
-    syncMatchedRunsToReports({ dataSource: 'apple_health' });
-    health.ingestAppleHealthSync(
-      health.parseAppleHealthSyncRequest({ workouts: [strengthMon, strengthTue] })
-    );
-    assert.deepEqual(monAndTue(), [false, false]);
-    // A manual check then uncheck sticks too, and so does the strengthCompleted alias on strength days
-    for (const strengthCompleted of [true, false]) {
-      db.updateWorkoutCompletion('rep-health-strength-1', 'mon-easy-addon', { strengthCompleted });
-      db.updateWorkoutCompletion('rep-health-strength-1', 'tue-standalone-strength', { strengthCompleted });
-      syncMatchedRunsToReports({ dataSource: 'apple_health' });
-      assert.deepEqual(monAndTue(), [strengthCompleted, strengthCompleted]);
-    }
+    db.updateWorkoutCompletion('rep-health-strength-1', 'tue-standalone-strength', { strengthCompleted: false });
+    assert.deepEqual(monAndTue(), [true, true]);
+    const locked = db.getWeeklyReportById('rep-health-strength-1')!.analysis.plan;
+    assert.equal(locked[0].strengthCompletionSource, 'synced_health');
+    assert.equal(locked[1].completionSource, 'synced_health');
+    assert.equal(locked[1].matchedStrength?.workoutId, 'HK-STR-TUE');
     // An uncheck on a day without a Health strength workout doesn't block a later one
     db.updateWorkoutCompletion('rep-health-strength-1', 'thu-legacy-manual-strength', { completed: false });
     assert.equal(
@@ -874,18 +872,12 @@ describe('Apple Health strength workout auto-completion', () => {
       health.parseAppleHealthSyncRequest({ workouts: [strengthMon, strengthTue] })
     );
 
-    // Unchecking Monday then deleting HK-STR-MON clears the dismissal so a new Health strength
-    // workout logged later on Monday auto-completes again.
-    db.updateWorkoutCompletion('rep-health-strength-1', 'mon-easy-addon', { strengthCompleted: false });
-    assert.equal(
-      db.getWeeklyReportById('rep-health-strength-1')!.analysis.plan[0].strengthCompletionSource,
-      'manual'
-    );
+    // Deleting HK-STR-MON then logging another Monday strength workout completes it again
     health.ingestAppleHealthSync(
       health.parseAppleHealthSyncRequest({ deletedWorkoutIds: ['HK-STR-MON'] })
     );
     assert.equal(
-      db.getWeeklyReportById('rep-health-strength-1')!.analysis.plan[0].strengthCompletionSource,
+      db.getWeeklyReportById('rep-health-strength-1')!.analysis.plan[0].matchedStrength,
       undefined
     );
     health.ingestAppleHealthSync(
@@ -901,6 +893,10 @@ describe('Apple Health strength workout auto-completion', () => {
     assert.equal(
       db.getWeeklyReportById('rep-health-strength-1')!.analysis.plan[0].strengthCompletionSource,
       'synced_health'
+    );
+    assert.equal(
+      db.getWeeklyReportById('rep-health-strength-1')!.analysis.plan[0].matchedStrength?.workoutId,
+      'HK-STR-MON-REAL'
     );
     const prevCliPath = db.getAgyCliPath();
     const mockCliPath = path.join(tmpDir, 'mock-agy-preserve.mjs');

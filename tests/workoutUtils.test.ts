@@ -17,6 +17,9 @@ import {
   isWorkoutFullyComplete,
   isWorkoutTitleCrossedOff,
   matchHealthStrengthWorkoutsToPlan,
+  describeSyncedStrength,
+  isStrengthCompletionLocked,
+  isWorkoutScheduleSettled,
   withRestDayCompletion,
   matchSyncedRunsToPlan,
 } from '../shared/workoutUtils.js';
@@ -561,7 +564,7 @@ describe('matchHealthStrengthWorkoutsToPlan', () => {
     assert.equal(full.plan[3].strengthCompletionSource, undefined);
   });
 
-  it('respects manual uncheck tombstones while Health strength exists and clears them once deleted', () => {
+  it('completes over manual check-offs and old unchecks, keeping the recorded workout', () => {
     const plan: PlannedWorkout[] = [
       makeWorkout({
         id: 'w-addon-dismissed',
@@ -573,11 +576,11 @@ describe('matchHealthStrengthWorkoutsToPlan', () => {
         strengthCompletionSource: 'manual',
       }),
       makeWorkout({
-        id: 'w-strength-dismissed',
+        id: 'w-strength-manual',
         date: '2026-12-08',
         workoutType: 'strength',
         targetDistanceKm: 0,
-        completed: false,
+        completed: true,
         completionSource: 'manual',
       }),
     ];
@@ -591,41 +594,74 @@ describe('matchHealthStrengthWorkoutsToPlan', () => {
         durationSeconds: 1200,
       },
       {
+        id: 'hk-tue-short',
+        activityType: 'traditionalStrengthTraining',
+        startDate: '2026-12-08T12:00:00Z',
+        endDate: '2026-12-08T12:10:00Z',
+        durationSeconds: 600,
+      },
+      {
         id: 'hk-tue',
         activityType: 'traditionalStrengthTraining',
         startDate: '2026-12-08T14:00:00Z',
         endDate: '2026-12-08T14:30:00Z',
-        durationSeconds: 1800,
+        timeZone: 'America/Chicago',
+        durationSeconds: 1800.4,
+        activeEnergyKcal: 212.6,
+        estimatedEffortScore: 6,
+        stats: { heartRate: { avg: 118.7, max: 151 } },
       },
     ];
 
-    // While the Health workout is still present, the manual uncheck sticks
-    const stillDismissed = matchHealthStrengthWorkoutsToPlan(plan, healthWorkouts, {
+    const matched = matchHealthStrengthWorkoutsToPlan(plan, healthWorkouts, {
       timezone: 'America/Chicago',
     });
-    assert.equal(stillDismissed.changed, false);
-    assert.equal(stillDismissed.plan[0].strengthCompleted, false);
-    assert.equal(stillDismissed.plan[1].completed, false);
+    assert.equal(matched.changed, true);
+    assert.equal(matched.newlyCompletedCount, 1);
+    assert.equal(matched.plan[0].strengthCompleted, true);
+    assert.equal(matched.plan[0].strengthCompletionSource, 'synced_health');
+    assert.equal(matched.plan[0].matchedStrength?.workoutId, 'hk-mon');
+    assert.equal(matched.plan[1].completed, true);
+    assert.equal(matched.plan[1].completionSource, 'synced_health');
+    // The longest workout that day is the one shown, with rounded stats
+    assert.deepEqual(matched.plan[1].matchedStrength, {
+      workoutId: 'hk-tue',
+      activityType: 'traditionalStrengthTraining',
+      startDate: '2026-12-08T14:00:00Z',
+      endDate: '2026-12-08T14:30:00Z',
+      timeZone: 'America/Chicago',
+      durationSeconds: 1800,
+      activeEnergyKcal: 213,
+      averageHeartrate: 119,
+      maxHeartrate: 151,
+      effortScore: 6,
+    });
+    assert.equal(isStrengthCompletionLocked(matched.plan[0]), true);
+    assert.equal(isStrengthCompletionLocked(matched.plan[1]), true);
+    assert.equal(isWorkoutScheduleSettled(matched.plan[0]), false);
+    assert.equal(isWorkoutScheduleSettled(matched.plan[1]), true);
+    assert.deepEqual(describeSyncedStrength(matched.plan[1].matchedStrength!), {
+      startTime: '8:00 AM',
+      stats: ['30 min', '213 kcal', '119 bpm avg', '151 bpm max', 'Effort 6/10'],
+    });
 
-    // Reconciling when the Health workouts are deleted clears the dismissal tombstones
-    const reconciled = matchHealthStrengthWorkoutsToPlan(plan, [], {
+    // Re-matching the same workouts changes nothing
+    const again = matchHealthStrengthWorkoutsToPlan(matched.plan, healthWorkouts, {
+      timezone: 'America/Chicago',
+    });
+    assert.equal(again.changed, false);
+
+    // Reconciling once the Health workouts are deleted clears the completions and their workouts
+    const reconciled = matchHealthStrengthWorkoutsToPlan(matched.plan, [], {
       timezone: 'America/Chicago',
       reconcileDates: new Set(['2026-12-07', '2026-12-08']),
     });
     assert.equal(reconciled.changed, true);
     assert.equal(reconciled.plan[0].strengthCompleted, false);
     assert.equal(reconciled.plan[0].strengthCompletionSource, undefined);
+    assert.equal(reconciled.plan[0].matchedStrength, undefined);
     assert.equal(reconciled.plan[1].completed, false);
     assert.equal(reconciled.plan[1].completionSource, undefined);
-
-    // A later Health strength workout on those dates now auto-completes
-    const relogged = matchHealthStrengthWorkoutsToPlan(reconciled.plan, healthWorkouts, {
-      timezone: 'America/Chicago',
-    });
-    assert.equal(relogged.changed, true);
-    assert.equal(relogged.plan[0].strengthCompleted, true);
-    assert.equal(relogged.plan[0].strengthCompletionSource, 'synced_health');
-    assert.equal(relogged.plan[1].completed, true);
-    assert.equal(relogged.plan[1].completionSource, 'synced_health');
+    assert.equal(reconciled.plan[1].matchedStrength, undefined);
   });
 });

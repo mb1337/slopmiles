@@ -2,6 +2,7 @@ import type {
   DataSourceMode,
   DefaultWorkoutTimes,
   HealthWorkoutUpload,
+  MatchedHealthStrength,
   MatchedSyncedRun,
   PlannedWorkout,
   StravaRun,
@@ -553,8 +554,8 @@ export function matchSyncedRunsToPlan(
 }
 
 /**
- * True when the athlete unchecked strength that Apple Health would otherwise complete. Stored as
- * an incomplete status with a `manual` source, so later syncs leave it unchecked.
+ * True for an old uncheck of strength that Apple Health had completed: an incomplete status with a
+ * `manual` source. Unchecks are no longer kept, so these are only cleared.
  */
 export function isHealthStrengthDismissed(
   workout: Pick<
@@ -568,14 +569,131 @@ export function isHealthStrengthDismissed(
 }
 
 /**
- * Matches uploaded Apple Health strength workouts to planned `strength` days and
- * `strengthAddon` routines by local date, without overriding manual check-offs or unchecks.
+ * The Apple Health workout that completed this workout's strength (the strength day itself or its
+ * add-on). Strength completed this way is locked: the athlete can't uncheck it.
+ */
+export function getSyncedStrength(
+  workout: Pick<
+    PlannedWorkout,
+    'workoutType' | 'strengthAddon' | 'completionSource' | 'strengthCompletionSource' | 'matchedStrength'
+  >
+): MatchedHealthStrength | undefined {
+  if (!workout.matchedStrength) return undefined;
+  if (workout.workoutType === 'strength') {
+    return workout.completionSource === 'synced_health' ? workout.matchedStrength : undefined;
+  }
+  return hasSeparateStrengthAddon(workout) && workout.strengthCompletionSource === 'synced_health'
+    ? workout.matchedStrength
+    : undefined;
+}
+
+/** True when Apple Health completed this workout's strength, so it can't be unchecked. */
+export function isStrengthCompletionLocked(
+  workout: Pick<
+    PlannedWorkout,
+    'workoutType' | 'strengthAddon' | 'completionSource' | 'strengthCompletionSource'
+  >
+): boolean {
+  return workout.workoutType === 'strength'
+    ? workout.completionSource === 'synced_health'
+    : hasSeparateStrengthAddon(workout) && workout.strengthCompletionSource === 'synced_health';
+}
+
+/**
+ * True once what was planned for the day has been recorded, so its scheduled time no longer
+ * matters: a matched run, or Health strength on a strength or rest day.
+ */
+export function isWorkoutScheduleSettled(
+  workout: Pick<
+    PlannedWorkout,
+    | 'workoutType'
+    | 'strengthAddon'
+    | 'completionSource'
+    | 'strengthCompletionSource'
+    | 'matchedStrength'
+    | 'matchedRun'
+  >
+): boolean {
+  if (workout.matchedRun) return true;
+  return (
+    (workout.workoutType === 'strength' || workout.workoutType === 'rest') &&
+    Boolean(getSyncedStrength(workout))
+  );
+}
+
+/** The local start time ("6:42 PM") and stats of a Health strength workout, for display. */
+export function describeSyncedStrength(
+  strength: MatchedHealthStrength,
+  fallbackTimezone?: string
+): { startTime: string; stats: string[] } {
+  const startTime = formatScheduledTime12h(
+    getRunLocalTimestamp(strength.startDate, strength.timeZone || fallbackTimezone).time
+  );
+  const stats = [
+    strength.durationSeconds > 0
+      ? `${Math.max(1, Math.round(strength.durationSeconds / 60))} min`
+      : null,
+    strength.activeEnergyKcal ? `${strength.activeEnergyKcal} kcal` : null,
+    strength.averageHeartrate ? `${strength.averageHeartrate} bpm avg` : null,
+    strength.maxHeartrate ? `${strength.maxHeartrate} bpm max` : null,
+    strength.effortScore ? `Effort ${strength.effortScore}/10` : null,
+  ].filter((part): part is string => Boolean(part));
+  return { startTime, stats };
+}
+
+type HealthStrengthInput = Pick<
+  HealthWorkoutUpload,
+  | 'id'
+  | 'activityType'
+  | 'startDate'
+  | 'endDate'
+  | 'durationSeconds'
+  | 'timeZone'
+  | 'activeEnergyKcal'
+  | 'effortScore'
+  | 'estimatedEffortScore'
+  | 'stats'
+>;
+
+function positive(value: number | undefined): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : undefined;
+}
+
+export function toMatchedHealthStrength(workout: HealthStrengthInput): MatchedHealthStrength {
+  const averageHeartrate = positive(workout.stats?.heartRate?.avg);
+  const maxHeartrate = positive(workout.stats?.heartRate?.max);
+  const activeEnergyKcal = positive(workout.activeEnergyKcal);
+  const effortScore = positive(workout.effortScore) ?? positive(workout.estimatedEffortScore);
+  return {
+    workoutId: workout.id,
+    activityType: workout.activityType,
+    startDate: workout.startDate,
+    endDate: workout.endDate,
+    ...(workout.timeZone ? { timeZone: workout.timeZone } : {}),
+    durationSeconds: Math.round(workout.durationSeconds),
+    ...(activeEnergyKcal !== undefined ? { activeEnergyKcal: Math.round(activeEnergyKcal) } : {}),
+    ...(averageHeartrate !== undefined ? { averageHeartrate: Math.round(averageHeartrate) } : {}),
+    ...(maxHeartrate !== undefined ? { maxHeartrate: Math.round(maxHeartrate) } : {}),
+    ...(effortScore !== undefined ? { effortScore: Math.round(effortScore) } : {}),
+  };
+}
+
+function matchedStrengthEqual(a?: MatchedHealthStrength, b?: MatchedHealthStrength): boolean {
+  if (!a || !b) return a === b;
+  const keys = new Set([...Object.keys(a), ...Object.keys(b)]) as Set<keyof MatchedHealthStrength>;
+  return [...keys].every((key) => a[key] === b[key]);
+}
+
+/**
+ * Matches uploaded Apple Health strength workouts to planned `strength` days and `strengthAddon`
+ * routines by local date. A Health workout completes the day's strength and locks it, even over a
+ * manual check-off or uncheck; the longest one that day is the one shown. Completions are only
+ * cleared on dates being reconciled, since a workout missing from the payload may just be outside
+ * the sync window.
  */
 export function matchHealthStrengthWorkoutsToPlan(
   plan: PlannedWorkout[],
-  workouts: Array<
-    Pick<HealthWorkoutUpload, 'id' | 'activityType' | 'startDate' | 'endDate' | 'durationSeconds' | 'timeZone'>
-  >,
+  workouts: HealthStrengthInput[],
   options?: {
     timezone?: string;
     reconcileMissing?: boolean;
@@ -593,39 +711,59 @@ export function matchHealthStrengthWorkoutsToPlan(
     return { plan, changed: false, newlyCompletedCount: 0 };
   }
 
-  const strengthDates = new Set<string>();
+  const strengthByDate = new Map<string, MatchedHealthStrength>();
   for (const workout of workouts) {
     if (!isEligibleHealthStrengthWorkout(workout)) continue;
     const localDate = getHealthWorkoutLocalDateIso(workout, options?.timezone);
-    if (localDate) strengthDates.add(localDate);
+    if (!localDate) continue;
+    const summary = toMatchedHealthStrength(workout);
+    const held = strengthByDate.get(localDate);
+    // The longest workout represents the day; ties go to the earlier start, then the id, so the
+    // result doesn't depend on upload order.
+    if (
+      !held ||
+      summary.durationSeconds > held.durationSeconds ||
+      (summary.durationSeconds === held.durationSeconds &&
+        (summary.startDate < held.startDate ||
+          (summary.startDate === held.startDate && summary.workoutId < held.workoutId)))
+    ) {
+      strengthByDate.set(localDate, summary);
+    }
   }
 
   let changed = false;
   let newlyCompletedCount = 0;
 
   const nextPlan = plan.map((workout) => {
-    const hasHealthStrength = strengthDates.has(workout.date);
+    const match = strengthByDate.get(workout.date);
     const shouldReconcileDate = Boolean(
       options?.reconcileMissing || options?.reconcileDates?.has(workout.date)
     );
 
     if (workout.workoutType === 'strength') {
-      if (hasHealthStrength) {
-        if (!workout.completed && !isHealthStrengthDismissed(workout)) {
-          changed = true;
-          newlyCompletedCount++;
-          const {
-            strengthCompleted: _sc,
-            strengthCompletionSource: _scs,
-            ...rest
-          } = workout;
-          return {
-            ...rest,
-            completed: true,
-            completionSource: 'synced_health' as const,
-          };
+      if (match) {
+        if (
+          workout.completed &&
+          workout.completionSource === 'synced_health' &&
+          workout.strengthCompleted === undefined &&
+          workout.strengthCompletionSource === undefined &&
+          matchedStrengthEqual(workout.matchedStrength, match)
+        ) {
+          return workout;
         }
-        return workout;
+        changed = true;
+        if (!workout.completed) newlyCompletedCount++;
+        const {
+          strengthCompleted: _sc,
+          strengthCompletionSource: _scs,
+          ...rest
+        } = workout;
+        return {
+          ...rest,
+          completed: true,
+          completionSource: 'synced_health' as const,
+          matchedStrength: match,
+        };
       }
 
       if (
@@ -637,6 +775,7 @@ export function matchHealthStrengthWorkoutsToPlan(
           completionSource: _removedSource,
           strengthCompleted: _sc,
           strengthCompletionSource: _scs,
+          matchedStrength: _ms,
           ...rest
         } = workout;
         return {
@@ -649,20 +788,28 @@ export function matchHealthStrengthWorkoutsToPlan(
     }
 
     if (!hasSeparateStrengthAddon(workout)) {
-      return workout;
+      if (!workout.matchedStrength) return workout;
+      changed = true;
+      const { matchedStrength: _ms, ...rest } = workout;
+      return rest;
     }
 
-    if (hasHealthStrength) {
-      if (!workout.strengthCompleted && !isHealthStrengthDismissed(workout)) {
-        changed = true;
-        newlyCompletedCount++;
-        return {
-          ...workout,
-          strengthCompleted: true,
-          strengthCompletionSource: 'synced_health' as const,
-        };
+    if (match) {
+      if (
+        workout.strengthCompleted &&
+        workout.strengthCompletionSource === 'synced_health' &&
+        matchedStrengthEqual(workout.matchedStrength, match)
+      ) {
+        return workout;
       }
-      return workout;
+      changed = true;
+      if (!workout.strengthCompleted) newlyCompletedCount++;
+      return {
+        ...workout,
+        strengthCompleted: true,
+        strengthCompletionSource: 'synced_health' as const,
+        matchedStrength: match,
+      };
     }
 
     if (
@@ -670,7 +817,7 @@ export function matchHealthStrengthWorkoutsToPlan(
       (workout.strengthCompletionSource === 'synced_health' || isHealthStrengthDismissed(workout))
     ) {
       changed = true;
-      const { strengthCompletionSource: _removedSource, ...rest } = workout;
+      const { strengthCompletionSource: _removedSource, matchedStrength: _ms, ...rest } = workout;
       return {
         ...rest,
         strengthCompleted: false,

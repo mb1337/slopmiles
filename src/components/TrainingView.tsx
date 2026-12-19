@@ -18,6 +18,7 @@ import type {
   AppSettings,
   AssessmentRecord,
   LiveRunsSyncState,
+  MatchedHealthStrength,
   PlannedWorkout,
   RaceEvent,
   ShoeWithStats,
@@ -33,11 +34,14 @@ import {
   type TrainingDay,
 } from '../../shared/trainingWeeks';
 import {
+  describeSyncedStrength,
   formatScheduledTime12h,
+  getSyncedStrength,
   hasSeparateStrengthAddon,
   isCompletableWorkout,
   isStrengthTrainingCompleted,
   isWorkoutCompleted,
+  isWorkoutScheduleSettled,
   isWorkoutTitleCrossedOff,
   normalizeStrengthAddon,
   resolveWorkoutScheduledTime,
@@ -107,6 +111,12 @@ interface TrainingViewProps {
   /** Opens the Shoe Rotation section in Settings. */
   onOpenShoes?: () => void;
   onOpenSettings?: (tab: 'connections') => void;
+}
+
+/** Start time then stats of the Health workout that completed a strength day. */
+function syncedStrengthSummary(strength: MatchedHealthStrength, timezone?: string): string[] {
+  const { startTime, stats } = describeSyncedStrength(strength, timezone);
+  return startTime ? [startTime, ...stats] : stats;
 }
 
 function getDayPrimaryTitle(day: TrainingDay): string {
@@ -1069,9 +1079,22 @@ export function TrainingView({
                           </>
                         )}
                       </div>
+                    ) : w && w.workoutType === 'strength' && getSyncedStrength(w) ? (
+                      <div className="font-mono-num mt-0.5 flex flex-wrap items-center gap-x-2 text-[11px] font-semibold text-emerald-700 dark:text-emerald-400">
+                        {syncedStrengthSummary(getSyncedStrength(w)!, settings.schedule.timezone).map(
+                          (part, index) => (
+                            <span key={part} className="inline-flex items-center gap-2">
+                              {index > 0 && (
+                                <span className="text-stone-300 dark:text-stone-600">·</span>
+                              )}
+                              {part}
+                            </span>
+                          )
+                        )}
+                      </div>
                     ) : w && (w.targetDurationMinutes > 0 || w.targetDistanceKm > 0) ? (
                       <div className="font-mono-num mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] font-medium text-stone-500 dark:text-stone-400">
-                        {!w.matchedRun && (() => {
+                        {!isWorkoutScheduleSettled(w) && (() => {
                           const scheduledLabel = formatScheduledTime12h(
                             resolveWorkoutScheduledTime(w, settings.defaultWorkoutTimes)
                           );
@@ -1308,7 +1331,14 @@ export function TrainingView({
                     >
                       {title}
                     </div>
-                    {!hasRuns && w && !w.matchedRun && (() => {
+                    {!hasRuns && w && w.workoutType === 'strength' && getSyncedStrength(w) && (
+                      <div className="font-mono-num mt-1 text-[10px] font-semibold text-emerald-700 dark:text-emerald-400">
+                        {syncedStrengthSummary(getSyncedStrength(w)!, settings.schedule.timezone)
+                          .slice(0, 2)
+                          .join(' · ')}
+                      </div>
+                    )}
+                    {!hasRuns && w && !isWorkoutScheduleSettled(w) && (() => {
                       const scheduledLabel = formatScheduledTime12h(
                         resolveWorkoutScheduledTime(w, settings.defaultWorkoutTimes)
                       );

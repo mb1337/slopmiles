@@ -166,8 +166,13 @@ struct DayRow: View {
             ])
             .monoFont(11, weight: .semibold)
             .foregroundStyle(Hue.emerald.strongText)
+        } else if let workout = day.workout, workout.workoutType == .strength, let strength = workout.syncedStrength {
+            dotted([strength.localStartTime(fallback: session.timeZone).map(DateFormatting.clockTime)] + strength.stats)
+                .monoFont(11, weight: .semibold)
+                .foregroundStyle(Hue.emerald.strongText)
+                .lineLimit(1)
         } else if let workout = day.workout, workout.targetDurationMinutes > 0 || workout.targetDistanceKm > 0 {
-            let time = workout.matchedRun == nil
+            let time = !workout.isScheduleSettled
                 ? workout.resolvedScheduledTime(defaults: session.settings?.defaultWorkoutTimes) : nil
             HStack(spacing: 0) {
                 if let time {
@@ -292,8 +297,8 @@ struct DayDetailContent: View {
     @ViewBuilder
     private func workoutSection(_ workout: PlannedWorkout) -> some View {
         let showsNotes = workout.athleteNotes?.nonEmpty != nil || canAddNotes
-        // Once the run is in, its own start time is what matters.
-        let showsSchedule = workout.matchedRun == nil && workout.hasScheduledActivity
+        // Once the run or strength workout is in, its own start time is what matters.
+        let showsSchedule = !workout.isScheduleSettled && workout.hasScheduledActivity
         // Rest days often have nothing above the notes, so nothing to space them from.
         let hasContentAboveNotes = hasSpecs(workout) || showsSchedule
             || workout.workoutType.isManuallyCompletable || workout.details?.nonEmpty != nil
@@ -321,6 +326,11 @@ struct DayDetailContent: View {
                 specLine(workout)
             }
 
+            if workout.workoutType == .strength, let strength = workout.syncedStrength {
+                SyncedStrengthLine(strength: strength)
+                    .padding(.top, 8)
+            }
+
             if showsSchedule, let reportID = day.workoutReportID,
                let time = workout.resolvedScheduledTime(defaults: session.settings?.defaultWorkoutTimes) {
                 ScheduledTimeRow(day: day, workout: workout, reportID: reportID, time: time, error: $error)
@@ -328,8 +338,14 @@ struct DayDetailContent: View {
             }
 
             if let reportID = day.workoutReportID, workout.workoutType.isManuallyCompletable {
-                completeButton(workout, reportID: reportID)
-                    .padding(.top, 12)
+                Group {
+                    if workout.isStrengthLocked {
+                        SyncedCompleteBadge(label: String(localized: "Strength Completed"))
+                    } else {
+                        completeButton(workout, reportID: reportID)
+                    }
+                }
+                .padding(.top, 12)
             }
 
             if let details = workout.details?.nonEmpty {
@@ -455,6 +471,7 @@ struct DayDetailContent: View {
     private func strengthCallout(_ workout: PlannedWorkout, content: String) -> some View {
         let showToggle = workout.hasSeparateStrength && day.workoutReportID != nil
         let done = showToggle && workout.strengthCompleted == true
+        let synced = showToggle ? workout.syncedStrength : nil
         let hue: Hue = done ? .emerald : .violet
         return RuledCallout(color: done ? Hue.emerald.solid.opacity(0.7) : Color(hex: Hue.violet.c500).opacity(0.75)) {
             HStack(alignment: .center, spacing: 8) {
@@ -470,7 +487,9 @@ struct DayDetailContent: View {
                     }
                 }
                 Spacer(minLength: 8)
-                if showToggle, let reportID = day.workoutReportID {
+                if showToggle, workout.isStrengthLocked {
+                    SyncedCompleteBadge(label: String(localized: "Strength Completed"), compact: true)
+                } else if showToggle, let reportID = day.workoutReportID {
                     Button {
                         Task {
                             await $error.capture("Couldn't update strength") {
@@ -490,6 +509,9 @@ struct DayDetailContent: View {
                     .disabled(day.isFuture && !done)
                     .opacity(day.isFuture && !done ? 0.45 : 1)
                 }
+            }
+            if let synced {
+                SyncedStrengthLine(strength: synced)
             }
             MarkdownView(content)
                 .bodyFont(13)
@@ -1317,5 +1339,44 @@ struct FlowLayout: Layout {
         }
         if !current.indices.isEmpty { rows.append(current) }
         return rows
+    }
+}
+
+/// The recorded start time and stats of the Apple Health workout that completed a day's strength.
+private struct SyncedStrengthLine: View {
+    @Environment(AppSession.self) private var session
+    let strength: MatchedHealthStrength
+
+    var body: some View {
+        FlowLayout(spacing: 0, lineSpacing: 4) {
+            if let time = strength.localStartTime(fallback: session.timeZone) {
+                Label(DateFormatting.clockTime(time), systemImage: "clock")
+                    .labelStyle(TightLabelStyle())
+            }
+            ForEach(Array(strength.stats.enumerated()), id: \.offset) { index, part in
+                if index > 0 || strength.localStartTime(fallback: session.timeZone) != nil { DotSeparator() }
+                Text(part)
+            }
+        }
+        .monoFont(11, weight: .semibold)
+        .foregroundStyle(Hue.emerald.strongText)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// Strength Apple Health completed: shown as done, with nothing to uncheck.
+private struct SyncedCompleteBadge: View {
+    let label: String
+    var compact = false
+
+    var body: some View {
+        Label(label, systemImage: "checkmark")
+            .labelStyle(TightLabelStyle())
+            .bodyFont(compact ? 11 : 12, weight: .bold)
+            .foregroundStyle(.white)
+            .padding(.horizontal, compact ? 10 : 16)
+            .frame(maxWidth: compact ? nil : .infinity, minHeight: compact ? 32 : 44)
+            .background(Hue.emerald.solidDark, in: .rect(cornerRadius: compact ? 8 : 12))
+            .accessibilityLabel(Text("\(label), recorded in Apple Health"))
     }
 }

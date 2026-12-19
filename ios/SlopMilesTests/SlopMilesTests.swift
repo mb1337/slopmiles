@@ -170,6 +170,35 @@ struct TrainingLogicTests {
         #expect(try workout(day: "Sunday", date: "2026-12-19").resolvedScheduledTime(defaults: nil) == "08:00")
     }
 
+    /// Mirrors `isStrengthCompletionLocked`, `isWorkoutScheduleSettled` and `describeSyncedStrength`.
+    @Test func healthStrengthLocksTheDayAndReplacesItsSchedule() throws {
+        let strength = """
+        "matchedStrength":{"workoutId":"hk","activityType":"traditionalStrengthTraining",
+          "startDate":"2026-12-08T14:00:00Z","endDate":"2026-12-08T14:30:00Z","timeZone":"America/Chicago",
+          "durationSeconds":1800,"activeEnergyKcal":213,"averageHeartrate":119,"effortScore":6}
+        """
+        func workout(_ fields: String) throws -> PlannedWorkout {
+            try JSONDecoder().decode(PlannedWorkout.self, from: Data("""
+            {"id":"w","dayOfWeek":"Tuesday","date":"2026-12-08","title":"Lift","targetDistanceKm":0,
+             "targetDurationMinutes":30,\(fields)}
+            """.utf8))
+        }
+        let day = try workout(#""workoutType":"strength","completed":true,"completionSource":"synced_health","# + strength)
+        #expect(day.isStrengthLocked)
+        #expect(day.isScheduleSettled)
+        #expect(day.syncedStrength?.localStartTime(fallback: .gmt) == "08:00")
+        #expect(day.syncedStrength?.stats == ["30 min", "213 kcal", "119 bpm avg", "Effort 6/10"])
+
+        let manual = try workout(#""workoutType":"strength","completed":true,"completionSource":"manual""#)
+        #expect(!manual.isStrengthLocked)
+        #expect(!manual.isScheduleSettled)
+
+        // A run day's add-on is locked, but the run is still to come.
+        let addon = try workout(#""workoutType":"easy","strengthAddon":"Core","strengthCompleted":true,"strengthCompletionSource":"synced_health","# + strength)
+        #expect(addon.isStrengthLocked)
+        #expect(!addon.isScheduleSettled)
+    }
+
     /// Same totals as `combineRuns` in shared/workoutSession.ts.
     @Test func combinesAWorkoutsRunsIntoOneSession() throws {
         func matched(_ id: String, meters: Double, seconds: Double, heartRate: Double?) -> MatchedSyncedRun {

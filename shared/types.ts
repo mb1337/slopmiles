@@ -373,6 +373,21 @@ export interface HealthRunSummary {
 export type WorkoutCompletionSource = 'manual' | 'synced_run' | 'synced_health';
 export type StrengthCompletionSource = 'manual' | 'synced_health';
 
+/** The Apple Health strength workout that completed a strength day or strength add-on. */
+export interface MatchedHealthStrength {
+  workoutId: string; // HKWorkout UUID
+  activityType: string;
+  startDate: string; // ISO timestamp
+  endDate: string; // ISO timestamp
+  timeZone?: string; // IANA zone the workout was recorded in
+  durationSeconds: number; // Active time (excludes pauses)
+  activeEnergyKcal?: number;
+  averageHeartrate?: number;
+  maxHeartrate?: number;
+  /** Athlete-rated effort, else Apple Watch's estimate, 1–10. */
+  effortScore?: number;
+}
+
 export interface MatchedSyncedRun {
   runId: string;
   name: string;
@@ -474,7 +489,7 @@ export interface PlannedWorkout {
   strengthStructure?: StrengthStructure;
   rationale: string;
   completed?: boolean;
-  /** `manual` on an incomplete strength day: the athlete unchecked it; Health sync must not re-complete it. */
+  /** `synced_health` on a strength day an Apple Health workout completed; it can't be unchecked. */
   completionSource?: WorkoutCompletionSource;
   /** The main (longest) run of `matchedRuns`, for clients that only know about one. */
   matchedRun?: MatchedSyncedRun;
@@ -484,8 +499,13 @@ export interface PlannedWorkout {
    */
   matchedRuns?: MatchedSyncedRun[];
   strengthCompleted?: boolean;
-  /** `manual` with `strengthCompleted: false`: the athlete unchecked it; Health sync must not re-complete it. */
+  /** `synced_health` when an Apple Health workout completed the add-on; it can't be unchecked. */
   strengthCompletionSource?: StrengthCompletionSource;
+  /**
+   * The Apple Health workout that completed this day's strength: the strength day itself, or its
+   * strength add-on. Present while that completion is `synced_health`, which can't be unchecked.
+   */
+  matchedStrength?: MatchedHealthStrength;
   athleteNotes?: string;
 }
 

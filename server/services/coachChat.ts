@@ -43,6 +43,7 @@ import { reportsForCoach } from '../../shared/dataSources.js';
 import {
   formatTimestampLocalDateTime,
   getRunLocalDateIso,
+  getSyncedStrength,
   hasSeparateStrengthAddon,
   isCompletableWorkout,
   isRunWorkoutType,
@@ -1176,6 +1177,10 @@ function stageCoachChatProposal(
       if (nextType === 'strength' || !nextStrengthAddon) {
         delete nextWorkout.strengthCompleted;
         delete nextWorkout.strengthCompletionSource;
+      }
+      // The Health workout stays only while it still completes this day's strength.
+      if (!getSyncedStrength(nextWorkout)) {
+        delete nextWorkout.matchedStrength;
       }
 
       appliedWorkoutSummaries.push({

@@ -2944,6 +2944,16 @@ ${planGuidance}
         existingWorkout?.strengthCompletionSource !== undefined
           ? { strengthCompletionSource: existingWorkout.strengthCompletionSource }
           : {}),
+        // Keep the Health workout while it still completes this day's strength.
+        ...(existingWorkout?.matchedStrength &&
+        ((preserveHealthStrength &&
+          !resetCompletion &&
+          existingWorkout.completionSource === 'synced_health') ||
+          (workoutType !== 'strength' &&
+            normalizedStrengthAddon &&
+            existingWorkout.strengthCompletionSource === 'synced_health'))
+          ? { matchedStrength: existingWorkout.matchedStrength }
+          : {}),
         ...(existingWorkout?.athleteNotes !== undefined
           ? { athleteNotes: existingWorkout.athleteNotes }
           : {}),

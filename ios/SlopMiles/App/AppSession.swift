@@ -408,8 +408,10 @@ final class AppSession {
         // Optimistic update so check-offs feel instant; wait for server confirmation before mutating Apple Watch.
         if var report = report(id: reportID),
            let index = report.analysis.plan.firstIndex(where: { $0.id == workout.id }) {
-            if let completed = patch.completed { report.analysis.plan[index].completed = completed }
-            if let strength = patch.strengthCompleted { report.analysis.plan[index].strengthCompleted = strength }
+            // The server ignores check-offs of strength Apple Health completed.
+            let locked = report.analysis.plan[index].isStrengthLocked
+            if let completed = patch.completed, !locked { report.analysis.plan[index].completed = completed }
+            if let strength = patch.strengthCompleted, !locked { report.analysis.plan[index].strengthCompleted = strength }
             if let notes = patch.athleteNotes { report.analysis.plan[index].athleteNotes = notes }
             switch patch.scheduledTime {
             case .set(let time):

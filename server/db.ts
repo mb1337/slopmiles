@@ -59,15 +59,15 @@ import {
 } from '../shared/runShoes.js';
 import { addDaysIso, mergeRunsById } from '../shared/trainingWeeks.js';
 import { applyFollowUpAnswers } from '../shared/followUpQuestions.js';
-import { historySourcesFor, isDataSourceMode, sharesHistory } from '../shared/dataSources.js';
+import { historySourcesFor, isDataSourceMode } from '../shared/dataSources.js';
 import {
   getHealthWorkoutLocalDateIso,
   getLocalDateIso,
   getRunLocalDateIso,
   getWeekdayKeyFromDateIso,
   hasScheduledWorkoutActivity,
-  isEligibleHealthStrengthWorkout,
   isHealthStrengthActivity,
+  isStrengthCompletionLocked,
   matchHealthStrengthWorkoutsToPlan,
   matchSyncedRunsToPlan,
   canManuallyCompleteWorkout,
@@ -2010,20 +2010,6 @@ export interface WorkoutCompletionPatch {
   scheduledTime?: string | null;
 }
 
-/** Whether a synced Apple Health strength workout would complete strength planned on this date. */
-function hasHealthStrengthOnDate(date: string): boolean {
-  const { timezone } = getScheduleConfig();
-  return listHealthWorkouts({
-    nonRunsOnly: true,
-    startDate: addDaysIso(date, -2),
-    endDate: addDaysIso(date, 2),
-  }).some(
-    (workout) =>
-      isEligibleHealthStrengthWorkout(workout) &&
-      getHealthWorkoutLocalDateIso(workout, timezone) === date
-  );
-}
-
 export function updateWorkoutCompletion(
   reportId: string,
   workoutId: string,
@@ -2037,31 +2023,26 @@ export function updateWorkoutCompletion(
     if (item.id !== workoutId) return item;
 
     const next = { ...item };
-    const usesHealthHistory = sharesHistory(report.dataSource, 'apple_health');
-    // Keep a `manual` source on an uncheck that Apple Health would otherwise undo at the next sync.
-    const keepsUncheck = (source?: string) =>
-      source === 'synced_health' || (usesHealthHistory && hasHealthStrengthOnDate(item.date));
+    // Strength that Apple Health completed stays complete: it shows the recorded workout.
+    const strengthLocked = isStrengthCompletionLocked(item);
 
-    if (patch.completed !== undefined && canManuallyCompleteWorkout(next)) {
+    if (patch.completed !== undefined && canManuallyCompleteWorkout(next) && !strengthLocked) {
       next.completed = patch.completed;
-      if (
-        patch.completed ||
-        (next.workoutType === 'strength' && keepsUncheck(item.completionSource))
-      ) {
+      if (patch.completed) {
         next.completionSource = 'manual';
       } else {
         delete next.completionSource;
       }
     }
 
-    if (patch.strengthCompleted !== undefined) {
+    if (patch.strengthCompleted !== undefined && !strengthLocked) {
       if (next.workoutType === 'strength') {
         // Dedicated strength days use `completed` as the single source of truth.
         delete next.strengthCompleted;
         delete next.strengthCompletionSource;
         if (patch.completed === undefined) {
           next.completed = patch.strengthCompleted;
-          if (patch.strengthCompleted || keepsUncheck(item.completionSource)) {
+          if (patch.strengthCompleted) {
             next.completionSource = 'manual';
           } else {
             delete next.completionSource;
@@ -2069,7 +2050,7 @@ export function updateWorkoutCompletion(
         }
       } else {
         next.strengthCompleted = patch.strengthCompleted;
-        if (patch.strengthCompleted || keepsUncheck(item.strengthCompletionSource)) {
+        if (patch.strengthCompleted) {
           next.strengthCompletionSource = 'manual';
         } else {
           delete next.strengthCompletionSource;

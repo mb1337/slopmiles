@@ -30,6 +30,40 @@ nonisolated struct MatchedSyncedRun: Codable, Sendable, Hashable {
     var averageHeartrate: Double?
 }
 
+/// The Apple Health workout that completed a strength day or strength add-on. Mirrors
+/// `MatchedHealthStrength` in shared/types.ts.
+nonisolated struct MatchedHealthStrength: Codable, Sendable, Hashable {
+    var workoutId: String
+    var activityType: String
+    var startDate: String
+    var endDate: String
+    /// IANA zone the workout was recorded in.
+    var timeZone: String?
+    var durationSeconds: Double
+    var activeEnergyKcal: Double?
+    var averageHeartrate: Double?
+    var maxHeartrate: Double?
+    /// Athlete-rated effort, else Apple Watch's estimate, 1–10.
+    var effortScore: Double?
+
+    /// `HH:MM` the workout started, on the clock it was recorded on (else `fallback`).
+    func localStartTime(fallback: TimeZone) -> String? {
+        guard let date = DateFormatting.parseTimestamp(startDate) else { return nil }
+        return DateFormatting.timeString(from: date, in: timeZone.flatMap(TimeZone.init(identifier:)) ?? fallback)
+    }
+
+    /// Mirrors `describeSyncedStrength`: duration, energy, heart rate and effort, as recorded.
+    var stats: [String] {
+        [
+            durationSeconds > 0 ? "\(max(1, Int((durationSeconds / 60).rounded()))) min" : nil,
+            (activeEnergyKcal ?? 0) > 0 ? "\(Int((activeEnergyKcal ?? 0).rounded())) kcal" : nil,
+            (averageHeartrate ?? 0) > 0 ? "\(Int((averageHeartrate ?? 0).rounded())) bpm avg" : nil,
+            (maxHeartrate ?? 0) > 0 ? "\(Int((maxHeartrate ?? 0).rounded())) bpm max" : nil,
+            (effortScore ?? 0) > 0 ? String(localized: "Effort \(Int((effortScore ?? 0).rounded()))/10") : nil,
+        ].compactMap(\.self)
+    }
+}
+
 /// Several runs added up as if they were one recording, ignoring the gaps between them.
 /// Mirrors `combineRuns` in shared/workoutSession.ts.
 nonisolated struct SessionTotals: Sendable, Hashable {
@@ -180,6 +214,10 @@ nonisolated struct PlannedWorkout: Codable, Sendable, Hashable, Identifiable {
     /// Every run recorded for this workout, in the order they were run. Nil from older servers; read `sessionRuns`.
     var matchedRuns: [MatchedSyncedRun]?
     var strengthCompleted: Bool?
+    /// `synced_health` when an Apple Health workout completed the strength add-on.
+    var strengthCompletionSource: String?
+    /// The Health workout that completed this day's strength (the strength day or its add-on).
+    var matchedStrength: MatchedHealthStrength?
     var athleteNotes: String?
 
     var isTreadmill: Bool { treadmill == true }

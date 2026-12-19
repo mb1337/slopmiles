@@ -323,7 +323,24 @@ nonisolated extension PlannedWorkout {
         return defaultScheduledTime(defaults: defaults)
     }
 
-    /// `isWorkoutTitleCrossedOff`
+    /// `isStrengthCompletionLocked`: Apple Health completed this day's strength, so it can't be unchecked.
+    var isStrengthLocked: Bool {
+        workoutType == .strength
+            ? completionSource == "synced_health"
+            : hasSeparateStrength && strengthCompletionSource == "synced_health"
+    }
+
+    /// `getSyncedStrength`: the Health workout behind a locked strength completion.
+    var syncedStrength: MatchedHealthStrength? {
+        isStrengthLocked ? matchedStrength : nil
+    }
+
+    /// `isWorkoutScheduleSettled`: what was planned has been recorded, so its scheduled time no longer matters.
+    var isScheduleSettled: Bool {
+        if matchedRun != nil { return true }
+        return (workoutType == .strength || workoutType == .rest) && syncedStrength != nil
+    }
+
     var isCrossedOff: Bool {
         if workoutType == .rest { return completed == true }
         if hasSeparateStrength { return completed == true && strengthCompleted == true }
