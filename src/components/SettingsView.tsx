@@ -518,6 +518,7 @@ export function SettingsView({
   };
 
   const handleSelectDataSource = (next: DataSourceMode) => {
+    if (next === dataSource) return;
     setDataSource(next);
     void persistInstant({ dataSource: next });
   };
@@ -1726,13 +1727,13 @@ export function SettingsView({
                   { id: 'demo' as const, title: 'Demo Runs', icon: Database },
                 ].map((opt) => {
                   const Icon = opt.icon;
-                  const selected = dataSource === opt.id;
                   const unavailable = opt.id === 'apple_health' && !settings.appleHealth?.hasData;
+                  const selected = dataSource === opt.id && !unavailable;
                   return (
                     <button
                       key={opt.id}
                       type="button"
-                      disabled={unavailable && !selected}
+                      disabled={unavailable}
                       title={unavailable ? 'Turn on Apple Health in the SlopMiles iOS app first' : undefined}
                       onClick={() => handleSelectDataSource(opt.id)}
                       className={`rounded-xl border p-3.5 text-left transition disabled:cursor-not-allowed disabled:opacity-50 ${
@@ -1758,7 +1759,10 @@ export function SettingsView({
               </div>
             )}
 
-            <AppleHealthSummary status={settings.appleHealth} active={dataSource === 'apple_health'} />
+            <AppleHealthSummary
+              status={settings.appleHealth}
+              active={dataSource === 'apple_health' && Boolean(settings.appleHealth?.hasData)}
+            />
           </section>
         </div>
       )}

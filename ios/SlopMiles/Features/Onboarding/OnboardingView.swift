@@ -431,7 +431,7 @@ struct OnboardingView: View {
 
     private func appleHealthCard(_ settings: AppSettings) -> some View {
         let health = session.health
-        let active = settings.dataSource == "apple_health"
+        let active = settings.dataSource == "apple_health" && (settings.appleHealth?.hasData == true || health.isEnabled)
         return sourceCard(
             title: String(localized: "Apple Health"),
             detail: health.isAvailable

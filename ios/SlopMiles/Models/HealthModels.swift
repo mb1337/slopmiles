@@ -231,7 +231,7 @@ nonisolated enum DataSources {
     /// Apple Health and demo data each have their own plan/review history.
     static func sharesHistory(_ a: String?, _ b: String?) -> Bool {
         guard let a, let b else { return true }
-        return a == b || (a == "demo") == (b == "demo")
+        return a == b
     }
 
     static func label(_ source: String?) -> String {

@@ -364,7 +364,7 @@ export function isAllowedMutationOrigin(req: express.Request): boolean {
     return true;
   }
 
-  const configuredUrls = [process.env.APP_URL, process.env.API_URL].filter(
+  const configuredUrls = [process.env.APP_URL].filter(
     (u): u is string => Boolean(u && u.trim())
   );
   for (const raw of configuredUrls) {

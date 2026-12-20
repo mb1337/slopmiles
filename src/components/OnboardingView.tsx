@@ -323,11 +323,13 @@ export function OnboardingView({
       onFinished(res.settings, { generatePlan });
     });
 
-  const selectDataSource = (next: DataSourceMode) =>
-    run(async () => {
+  const selectDataSource = (next: DataSourceMode) => {
+    if (next === settings.dataSource) return;
+    void run(async () => {
       const res = await api.updateSettings({ dataSource: next });
       onSettingsUpdated(res.settings);
     });
+  };
 
   const selectAiProvider = (next: AiProviderMode) =>
     run(async () => {
@@ -680,14 +682,14 @@ export function OnboardingView({
           <div className="grid grid-cols-1 gap-2.5">
             {options.map((opt) => {
               const Icon = opt.icon;
-              const selected = settings.dataSource === opt.id;
+              const selected = settings.dataSource === opt.id && !opt.disabled;
               return (
                 <button
                   key={opt.id}
                   type="button"
                   aria-pressed={selected}
-                  disabled={busy || (opt.disabled && !selected)}
-                  onClick={() => void selectDataSource(opt.id)}
+                  disabled={busy || opt.disabled}
+                  onClick={() => selectDataSource(opt.id)}
                   className={`flex items-center gap-3 rounded-xl border p-3.5 text-left transition disabled:cursor-not-allowed disabled:opacity-55 ${
                     selected
                       ? 'border-slop-accent bg-slop-soft-tint/65'

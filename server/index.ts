@@ -671,13 +671,13 @@ app.put('/api/settings', (req, res) => {
       if (body.dataSource === 'demo' && !isDemoDataAvailable()) {
         throw new Error(DEMO_UNAVAILABLE_IN_PRODUCTION_MESSAGE);
       }
-      if (body.dataSource === 'apple_health' && !getAppleHealthStatus().hasData) {
-        throw new Error('Sync Apple Health from the SlopMiles iOS app first.');
-      }
       if (body.dataSource !== getDataSource()) {
+        if (body.dataSource === 'apple_health' && !getAppleHealthStatus().hasData) {
+          throw new Error('Sync Apple Health from the SlopMiles iOS app first.');
+        }
         saveLiveRunsCache(null);
+        saveDataSource(body.dataSource as DataSourceMode);
       }
-      saveDataSource(body.dataSource as DataSourceMode);
     }
     if (
       typeof body.aiProvider === 'string' &&
