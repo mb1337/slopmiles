@@ -17,7 +17,7 @@ import type {
   RunCorrection,
   RunNote,
   ScheduleConfig,
-  StravaRun,
+  SyncedRun,
   WeeklyReportRecord,
 } from '../../shared/types.js';
 import {
@@ -79,7 +79,6 @@ import {
   getDemoRuns,
   isDemoDataAvailable,
 } from './demoData.js';
-import { fetchStravaRunsViaApi } from './strava.js';
 import { buildFallbackRoadmapDraft } from './testFallback.js';
 import {
   alignDateToReviewDay,
@@ -113,7 +112,7 @@ function formatLogDistance(km: number): string {
   return units === 'mi' ? `${(km * 0.621371).toFixed(1)} mi` : `${km.toFixed(1)} km`;
 }
 
-/** "from Strava with gemini-…", or a plain note that the AI CLI was unavailable. */
+/** "from Apple Health runs with gemini-…", or a plain note that the AI CLI was unavailable. */
 function describeLogGenerator(dataSource: DataSourceMode, modelUsed: string): string {
   const source = dataSource === 'demo' ? 'demo runs' : `${dataSourceLabel(dataSource)} runs`;
   if (modelUsed.startsWith('local-preview')) {
@@ -125,11 +124,7 @@ function describeLogGenerator(dataSource: DataSourceMode, modelUsed: string): st
 export async function fetchRunsForSource(
   source: DataSourceMode,
   lookbackDays: number
-): Promise<StravaRun[]> {
-  if (source === 'strava_api') {
-    const detailsCount = lookbackDays > 14 ? 10 : 5;
-    return fetchStravaRunsViaApi(lookbackDays, detailsCount);
-  }
+): Promise<SyncedRun[]> {
   if (source === 'apple_health') {
     return listAppleHealthRuns(lookbackDays);
   }
@@ -144,7 +139,7 @@ export async function fetchRunsForSource(
  * starts two days early so time-zone differences never leave a run out of a reconcile window
  * (which would delete it until the phone uploads it again).
  */
-function listAppleHealthRuns(lookbackDays: number): StravaRun[] {
+function listAppleHealthRuns(lookbackDays: number): SyncedRun[] {
   const timezone = getScheduleConfig().timezone;
   const cutoff = getRunLocalDateIso(
     new Date(Date.now() - (lookbackDays + 2) * 86400_000).toISOString(),
@@ -192,7 +187,7 @@ function listHealthWorkoutsForPlans(plans: ReadonlyArray<PlannedWorkout[]>): Hea
 
 function matchPlanWorkouts(
   plan: PlannedWorkout[],
-  runs: StravaRun[],
+  runs: SyncedRun[],
   options: {
     timezone?: string;
     dataSource: DataSourceMode;
@@ -227,7 +222,7 @@ function matchPlanWorkouts(
 
 export function syncMatchedRunsToReports(options?: {
   dataSource?: DataSourceMode;
-  runs?: StravaRun[];
+  runs?: SyncedRun[];
   healthWorkouts?: HealthWorkoutUpload[];
   timezone?: string;
   reportLimit?: number;
@@ -278,7 +273,6 @@ export function syncMatchedRunsToReports(options?: {
     const effectiveSource = runSourceForRecord(report.dataSource, dataSource);
     const { plan, changed } = matchPlanWorkouts(report.analysis.plan, runs, {
       timezone,
-      // Strava-era plans match Apple Health runs (and vice versa): they share one history.
       dataSource: effectiveSource,
       deletedRunIds,
       ...(effectiveSource === 'apple_health' ? { healthWorkouts } : {}),
@@ -299,9 +293,9 @@ export function syncMatchedRunsToReports(options?: {
 }
 
 /**
- * Returns the synced runs. Without `force`, this never calls Strava while a cache for the
- * current source and lookback exists: new data arrives through the Strava webhook, the
- * manual Sync button (force), and the fetch each review does on its own.
+ * Returns the synced runs. Without `force`, this reuses the cache for the current source and
+ * lookback: new data arrives through Apple Health uploads (which force a sync), the manual Sync
+ * button (force), and the fetch each review does on its own.
  */
 export async function syncLiveRuns(options?: {
   force?: boolean;
@@ -378,48 +372,6 @@ export async function syncLiveRuns(options?: {
   };
 }
 
-export async function backfillRunHistory(options?: {
-  days?: number;
-  source?: DataSourceMode;
-}): Promise<{
-  source: DataSourceMode;
-  days: number;
-  fetchedCount: number;
-  runs: StravaRun[];
-  updatedReports: WeeklyReportRecord[];
-}> {
-  const source = options?.source ?? getDataSource();
-  const schedule = getScheduleConfig();
-  const days = Math.max(7, Math.min(365, Math.round(options?.days ?? 90)));
-  const fetchStartedMs = Date.now();
-  const rawRuns = (await fetchRunsForSource(source, days)).map((r) =>
-    stripRunShoe(stripRunNotes(stripRunCorrection(r)))
-  );
-
-  const windowStartIso = new Date(fetchStartedMs - days * 86400_000 + 60_000).toISOString();
-  const { deletedIds } = reconcileSyncedRunsInWindow(rawRuns, {
-    source,
-    windowStartIso,
-    timezone: schedule.timezone,
-  });
-  const allRuns = listSyncedRuns({ source, applyCorrections: true });
-  const updatedReports = syncMatchedRunsToReports({
-    dataSource: source,
-    runs: allRuns,
-    timezone: schedule.timezone,
-    reportLimit: 100,
-    deletedRunIds: deletedIds.length > 0 ? new Set(deletedIds) : undefined,
-  });
-
-  return {
-    source,
-    days,
-    fetchedCount: rawRuns.length,
-    runs: allRuns,
-    updatedReports,
-  };
-}
-
 export function findInitialReviewToAmend(params: {
   triggerType: 'manual' | 'scheduled' | 'webhook';
   previousReports: WeeklyReportRecord[];
@@ -450,7 +402,7 @@ export function findInitialReviewToAmend(params: {
   return null;
 }
 
-export function hasRunMateriallyChanged(prev: StravaRun, next: StravaRun): boolean {
+export function hasRunMateriallyChanged(prev: SyncedRun, next: SyncedRun): boolean {
   if (prev.name !== next.name) return true;
   if (prev.sportType !== next.sportType) return true;
   if (Math.abs(prev.distanceMeters - next.distanceMeters) >= 1) return true;
@@ -473,7 +425,7 @@ export function hasRunMateriallyChanged(prev: StravaRun, next: StravaRun): boole
 }
 
 /** Drops the name, including one set by a correction, so a rename alone doesn't count as a change. */
-function withoutRunName(run: StravaRun): StravaRun {
+function withoutRunName(run: SyncedRun): SyncedRun {
   const unnamed = { ...run, name: '' };
   if (run.correction?.overrides.name === undefined) return unnamed;
   const { name: _name, ...overrides } = run.correction.overrides;
@@ -484,17 +436,17 @@ function withoutRunName(run: StravaRun): StravaRun {
 }
 
 export function mergeInitialRunsWithRecent(params: {
-  initialSnapshot: StravaRun[];
-  rawRecentRuns: StravaRun[];
+  initialSnapshot: SyncedRun[];
+  rawRecentRuns: SyncedRun[];
   dataSource?: DataSourceMode;
   runCorrections: RunCorrection[];
   weekStartDate: string;
   weekEndDate?: string;
   timezone?: string;
 }): {
-  mergedRuns: StravaRun[];
-  addedRuns: StravaRun[];
-  updatedRuns: StravaRun[];
+  mergedRuns: SyncedRun[];
+  addedRuns: SyncedRun[];
+  updatedRuns: SyncedRun[];
 } {
   const { initialSnapshot, rawRecentRuns, runCorrections, weekStartDate, weekEndDate, timezone } =
     params;
@@ -504,7 +456,7 @@ export function mergeInitialRunsWithRecent(params: {
   const initialById = new Map(
     initialSnapshot.filter((r) => !source || r.source === source).map((r) => [r.id, r])
   );
-  const mergedRawById = new Map<string, StravaRun>();
+  const mergedRawById = new Map<string, SyncedRun>();
 
   for (const run of initialById.values()) {
     mergedRawById.set(run.id, stripRunCorrection(run));
@@ -534,8 +486,8 @@ export function mergeInitialRunsWithRecent(params: {
     runCorrections
   );
 
-  const addedRuns: StravaRun[] = [];
-  const updatedRuns: StravaRun[] = [];
+  const addedRuns: SyncedRun[] = [];
+  const updatedRuns: SyncedRun[] = [];
   for (const run of mergedRuns) {
     const prev = initialById.get(run.id);
     if (!prev) {
@@ -550,27 +502,29 @@ export function mergeInitialRunsWithRecent(params: {
 
 export interface PreviousWeekDataChangeDetection {
   hasChanges: boolean;
-  addedRuns: StravaRun[];
-  updatedRuns: StravaRun[];
+  addedRuns: SyncedRun[];
+  updatedRuns: SyncedRun[];
   fingerprint: string;
   reason: string;
 }
 
 export function detectPreviousWeekDataChanges(params: {
   report: WeeklyReportRecord;
-  rawRecentRuns: StravaRun[];
+  rawRecentRuns: SyncedRun[];
   runCorrections: RunCorrection[];
   timezone?: string;
 }): PreviousWeekDataChangeDetection {
   const { report, rawRecentRuns, runCorrections, timezone } = params;
-  // After switching between Strava and Apple Health the same runs come back with new ids.
-  // That is not new training, so don't amend a review written from the other source.
+  // A review written from another source's runs shares no runs with this one, and a review
+  // whose runs were deleted (Strava runs, when Strava import was removed) has an empty snapshot
+  // though it counted runs. Neither is new training, so don't amend it.
   const recentSources = new Set(rawRecentRuns.map((r) => r.source));
   const snapshot = report.runsSnapshot ?? [];
   if (
-    snapshot.length > 0 &&
-    recentSources.size > 0 &&
-    !snapshot.some((r) => recentSources.has(r.source))
+    (snapshot.length > 0 &&
+      recentSources.size > 0 &&
+      !snapshot.some((r) => recentSources.has(r.source))) ||
+    (snapshot.length === 0 && report.runsCount > 0)
   ) {
     return { hasChanges: false, addedRuns: [], updatedRuns: [], fingerprint: '', reason: '' };
   }
@@ -681,11 +635,11 @@ function applyDefaultScheduledTimesToPlan(
 }
 
 function filterRunsToWindow(
-  runs: StravaRun[],
+  runs: SyncedRun[],
   startDate: string,
   endDate: string | undefined,
   timezone?: string
-): StravaRun[] {
+): SyncedRun[] {
   return runs.filter((run) => {
     const date = getRunLocalDateIso(run.startDate, timezone, run.startDateLocal);
     return date >= startDate && (!endDate || date <= endDate);
@@ -701,7 +655,7 @@ function getInclusiveSpanDays(startIso: string, endIso: string): number {
 /** Saves freshly fetched runs. Returns the IDs of runs that turned out to be deleted. */
 function updateLiveRunsCacheFromFetch(
   dataSource: DataSourceMode,
-  rawRuns: StravaRun[],
+  rawRuns: SyncedRun[],
   fetchLookbackDays: number,
   standardLookbackDays: number,
   now: Date,
@@ -790,7 +744,7 @@ export async function amendWeeklyReviewReport(options: {
   autoTriggered?: boolean;
   allowDemoFallback?: boolean;
   now?: Date;
-  fetchRunsOverride?: (source: DataSourceMode, lookbackDays: number) => Promise<StravaRun[]>;
+  fetchRunsOverride?: (source: DataSourceMode, lookbackDays: number) => Promise<SyncedRun[]>;
   inputs?: ReviewAmendmentInputs;
   commitProposal?: (result: AmendReviewResult) => void;
 }): Promise<AmendReviewResult> {
@@ -814,7 +768,6 @@ export async function amendWeeklyReviewReport(options: {
   }
   const amendTarget = options.inputs?.report ?? originalReport;
 
-  // A Strava-era review amended after switching to Apple Health reads Apple Health runs.
   const dataSource = runSourceForRecord(amendTarget.dataSource, getDataSource());
   const previousReports = listWeeklyReports(5, dataSource);
   const isInitialReview =
@@ -985,7 +938,7 @@ export async function amendWeeklyReviewReport(options: {
     );
 
     const recentCorrected = applyRunCorrections(rawRecentRuns, runCorrections);
-    const matchingRunsById = new Map<string, StravaRun>();
+    const matchingRunsById = new Map<string, SyncedRun>();
     for (const r of mergedRuns) matchingRunsById.set(r.id, r);
     for (const r of recentCorrected) matchingRunsById.set(r.id, r);
     const matchedPlan = matchPlanWorkouts(
@@ -1110,7 +1063,7 @@ function saveAssessmentRoadmap(params: {
   generatorMode: GeneratorMode;
   modelUsed: string;
   assessmentId: string;
-  runs: StravaRun[];
+  runs: SyncedRun[];
   races: RaceEvent[];
   athlete: AthleteProfile;
   schedule: ScheduleConfig;
@@ -1164,7 +1117,7 @@ export async function runAssessmentJob(options?: {
   dataSourceOverride?: DataSourceMode;
   allowDemoFallback?: boolean;
   now?: Date;
-  fetchRunsOverride?: (source: DataSourceMode, lookbackDays: number) => Promise<StravaRun[]>;
+  fetchRunsOverride?: (source: DataSourceMode, lookbackDays: number) => Promise<SyncedRun[]>;
 }): Promise<AssessmentJobResult> {
   const triggerType: AssessmentTriggerType = options?.triggerType ?? 'end_of_cycle';
   const now = options?.now ?? new Date();
@@ -1363,7 +1316,7 @@ export async function runWeeklyReviewJob(options?: {
   lookbackDaysOverride?: number;
   allowDemoFallback?: boolean;
   now?: Date;
-  fetchRunsOverride?: (source: DataSourceMode, lookbackDays: number) => Promise<StravaRun[]>;
+  fetchRunsOverride?: (source: DataSourceMode, lookbackDays: number) => Promise<SyncedRun[]>;
   onPhaseChange?: (kind: ActiveGenerationJobKind) => void;
 }): Promise<WeeklyReviewJobResult> {
   const triggerType = options?.triggerType ?? 'manual';

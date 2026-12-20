@@ -3,22 +3,22 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { after, describe, it } from 'node:test';
-import type { StravaRun } from '../shared/types.js';
+import { DatabaseSync } from 'node:sqlite';
+import type { SyncedRun } from '../shared/types.js';
 
 const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'slopmiles-runs-test-'));
 process.env.DATA_DIR = tmpDir;
 
 const db = await import('../server/db.js');
-const { backfillRunHistory } = await import('../server/services/reviewEngine.js');
 
 after(() => {
   db.closeDb();
   fs.rmSync(tmpDir, { recursive: true, force: true });
 });
 
-function makeRun(overrides: Partial<StravaRun>): StravaRun {
+function makeRun(overrides: Partial<SyncedRun>): SyncedRun {
   return {
-    id: overrides.id ?? 'strava-101',
+    id: overrides.id ?? 'run-101',
     name: overrides.name ?? 'Morning Easy Run',
     sportType: overrides.sportType ?? 'Run',
     startDate: overrides.startDate ?? '2026-11-20T13:30:00Z',
@@ -29,61 +29,105 @@ function makeRun(overrides: Partial<StravaRun>): StravaRun {
     totalElevationGainMeters: overrides.totalElevationGainMeters ?? 42,
     averageSpeedMps: overrides.averageSpeedMps ?? 8047 / 2700,
     averageHeartrate: overrides.averageHeartrate ?? 144,
-    source: overrides.source ?? 'strava_api',
+    source: overrides.source ?? 'apple_health',
     ...overrides,
   };
 }
 
 describe('synced_runs SQLite persistence', () => {
-  it('reconciles only after reaching the end of Strava activity pages', async (t) => {
-    db.saveStravaTokens({
-      accessToken: 'test-access-token',
-      refreshToken: 'test-refresh-token',
-      expiresAt: Math.floor(Date.now() / 1000) + 3600,
-      athleteName: null,
-      athleteId: null,
+  it('removes imported Strava data but keeps plans, shoe mileage and completions', () => {
+    const LEGACY = 'strava_api' as never;
+    const stravaRun = makeRun({ id: '987654', startDate: '2026-11-23T13:30:00Z', startDateLocal: '2026-11-23T07:30:00Z' });
+    const healthRun = makeRun({ id: 'HK-KEEP', source: 'apple_health', startDate: '2026-11-24T13:30:00Z' });
+    db.upsertSyncedRuns([stravaRun], { timezone: 'America/Chicago', sourceOverride: LEGACY });
+    db.upsertSyncedRuns([healthRun], { timezone: 'America/Chicago' });
+    const shoe = db.saveShoe({ name: 'Daily trainer', initialDistanceMeters: 1000 });
+    db.setRunShoe(stravaRun.id, shoe.id);
+    db.saveRunCorrection({
+      runId: stravaRun.id,
+      reason: 'GPS',
+      overrides: { distanceMeters: 8000 },
+      source: 'manual',
+      createdAt: '2026-11-24T00:00:00Z',
+      updatedAt: '2026-11-24T00:00:00Z',
     });
-    const recentDate = new Date(Date.now() - 24 * 3600_000).toISOString();
-    const olderDate = new Date(Date.now() - 100 * 24 * 3600_000).toISOString();
-    db.upsertSyncedRuns([makeRun({ id: 'after-original-page-limit', startDate: olderDate, startDateLocal: olderDate })]);
-    const pages: number[] = [];
-    let failLaterPage = true;
-    t.mock.method(globalThis, 'fetch', async (input: string) => {
-      const url = new URL(input);
-      if (url.pathname !== '/api/v3/athlete/activities') return new Response(null, { status: 404 });
-      const page = Number(url.searchParams.get('page'));
-      const perPage = Number(url.searchParams.get('per_page'));
-      pages.push(page);
-      if (failLaterPage && page === 4) return new Response('Rate limited', { status: 429 });
-      if (page > 6) return Response.json([]);
-      if (page === 6) {
-        return Response.json([{
-          id: 'after-original-page-limit',
-          name: 'Old run from Strava',
-          sport_type: 'Run',
-          start_date: olderDate,
-        }]);
-      }
-      return Response.json(
-        Array.from({ length: perPage }, (_, idx) => ({
-          id: `ride-${page}-${idx}`,
-          name: 'Bike ride',
-          sport_type: 'Ride',
-          start_date: recentDate,
-        }))
-      );
+    db.saveRunNote({
+      id: 'note-1',
+      runId: stravaRun.id,
+      content: 'Windy',
+      source: 'manual',
+      createdAt: '2026-11-24T00:00:00Z',
+      updatedAt: '2026-11-24T00:00:00Z',
     });
+    const workout = {
+      dayOfWeek: 'Monday', title: 'Easy', workoutType: 'easy' as const, targetDistanceKm: 8,
+      targetDurationMinutes: 45, targetPaceDescription: 'Easy', targetHrZone: '', details: '', rationale: '',
+    };
+    const matched = {
+      runId: stravaRun.id, name: stravaRun.name, sportType: 'Run', startDate: stravaRun.startDate,
+      distanceMeters: 8047, movingTimeSeconds: 2700, averageSpeedMps: 3,
+    };
+    db.saveWeeklyReport({
+      id: 'strava-era-review',
+      createdAt: '2026-11-22T19:00:00Z',
+      weekStartDate: '2026-11-16',
+      weekEndDate: '2026-11-22',
+      planStartDate: '2026-11-23',
+      planEndDate: '2026-11-29',
+      dataSource: LEGACY,
+      generatorMode: 'demo_fallback',
+      modelUsed: 'test',
+      triggerType: 'manual',
+      runsCount: 1,
+      totalDistanceKm: 8,
+      totalMovingSeconds: 2700,
+      totalElevationMeters: 42,
+      avgHeartrate: 144,
+      runsSnapshot: [{ ...stravaRun, source: LEGACY }],
+      analysis: {
+        reviewMarkdown: 'Good week.',
+        plan: [
+          { ...workout, id: 'mon', date: '2026-11-23', completed: true, completionSource: 'synced_run', matchedRun: matched, matchedRuns: [matched] },
+          { ...workout, id: 'tue', date: '2026-11-24' },
+        ],
+      },
+    });
+    const raw = new DatabaseSync(path.join(tmpDir, 'slopmiles.db'));
+    const setKv = raw.prepare(
+      "INSERT OR REPLACE INTO kv_store (key, value, updated_at) VALUES (?, ?, '2026-11-24T00:00:00Z')"
+    );
+    setKv.run('strava_tokens', JSON.stringify({ accessToken: 'a', refreshToken: 'r', expiresAt: 0 }));
+    setKv.run('strava_webhook', JSON.stringify({ subscriptionId: 1 }));
+    setKv.run('secrets', JSON.stringify({ stravaClientId: '1', stravaClientSecret: 's' }));
+    setKv.run('data_source', JSON.stringify('strava_api'));
 
-    await assert.rejects(backfillRunHistory({ days: 365, source: 'strava_api' }), /429/);
-    assert.deepEqual(pages, [1, 2, 3, 4]);
-    assert.equal(db.getSyncedRunById('after-original-page-limit', 'strava_api')?.name, 'Morning Easy Run');
+    db.removeStravaData();
 
-    pages.length = 0;
-    failLaterPage = false;
-    await backfillRunHistory({ days: 365, source: 'strava_api' });
-    assert.deepEqual(pages, [1, 2, 3, 4, 5, 6]);
-    assert.equal(db.getSyncedRunById('after-original-page-limit', 'strava_api')?.name, 'Old run from Strava');
-    db.reconcileSyncedRunsInWindow([], { source: 'strava_api', windowStartIso: olderDate });
+    assert.equal(db.getSyncedRunById(stravaRun.id, LEGACY), null);
+    assert.deepEqual(db.listSyncedRuns({ source: 'apple_health' }).map((r) => r.id), ['HK-KEEP']);
+    assert.equal(db.listRunCorrections().some((c) => c.runId === stravaRun.id), false);
+    assert.equal(db.listRunNotes().some((n) => n.runId === stravaRun.id), false);
+    assert.equal(db.listShoes().find((s) => s.id === shoe.id)?.initialDistanceMeters, 9000);
+    const review = db.getWeeklyReportById('strava-era-review');
+    assert.equal(review?.dataSource, 'apple_health');
+    assert.deepEqual(review?.runsSnapshot, []);
+    const [mon, tue] = review?.analysis.plan ?? [];
+    assert.equal(mon.completed, true);
+    assert.equal(mon.completionSource, 'manual');
+    assert.equal(mon.matchedRun, undefined);
+    assert.equal(mon.matchedRuns, undefined);
+    assert.equal(tue.completed, undefined);
+    assert.equal(db.getDataSource(), 'apple_health');
+    const leftover = raw
+      .prepare("SELECT key FROM kv_store WHERE key IN ('strava_tokens', 'strava_webhook', 'secrets')")
+      .all();
+    assert.deepEqual(leftover, []);
+    raw.close();
+
+    // Nothing left to find: a second pass changes nothing.
+    db.removeStravaData();
+    assert.equal(db.listShoes().find((s) => s.id === shoe.id)?.initialDistanceMeters, 9000);
+    db.deleteAllUserData();
   });
 
   it('persists synced runs and preserves enriched splits/description on summary-only updates', () => {
@@ -97,7 +141,7 @@ describe('synced_runs SQLite persistence', () => {
       ],
     });
 
-    db.upsertSyncedRuns([detailed], { timezone: 'America/Chicago', sourceOverride: 'strava_api' });
+    db.upsertSyncedRuns([detailed], { timezone: 'America/Chicago', sourceOverride: 'apple_health' });
 
     // Later summary sync omits splits and description, updates name
     const summaryUpdate = makeRun({
@@ -106,9 +150,9 @@ describe('synced_runs SQLite persistence', () => {
       description: undefined,
       splits: undefined,
     });
-    db.upsertSyncedRuns([summaryUpdate], { timezone: 'America/Chicago', sourceOverride: 'strava_api' });
+    db.upsertSyncedRuns([summaryUpdate], { timezone: 'America/Chicago', sourceOverride: 'apple_health' });
 
-    const stored = db.getSyncedRunById('run-preserve-1', 'strava_api');
+    const stored = db.getSyncedRunById('run-preserve-1', 'apple_health');
     assert.ok(stored);
     assert.equal(stored.name, 'Tempo Intervals (Renamed)');
     assert.equal(stored.description, 'Felt strong on reps 1-3');
@@ -123,14 +167,14 @@ describe('synced_runs SQLite persistence', () => {
           startDate: '2026-10-15T13:00:00Z',
           startDateLocal: '2026-10-15T08:00:00Z',
           distanceMeters: 6000,
-          source: 'strava_api',
+          source: 'apple_health',
         }),
         makeRun({
           id: 'run-nov',
           startDate: '2026-11-28T13:00:00Z',
           startDateLocal: '2026-11-28T07:00:00Z',
           distanceMeters: 10000,
-          source: 'strava_api',
+          source: 'apple_health',
         }),
         makeRun({
           id: 'run-demo',
@@ -151,15 +195,15 @@ describe('synced_runs SQLite persistence', () => {
       updatedAt: '2026-11-29T00:00:00Z',
     });
 
-    const novStrava = db.listSyncedRuns({
-      source: 'strava_api',
+    const novHealth = db.listSyncedRuns({
+      source: 'apple_health',
       startDate: '2026-11-23',
       endDate: '2026-11-29',
     });
-    assert.equal(novStrava.length, 1);
-    assert.equal(novStrava[0].id, 'run-nov');
-    assert.equal(novStrava[0].distanceMeters, 9000);
-    assert.equal(novStrava[0].correction?.original.distanceMeters, 10000);
+    assert.equal(novHealth.length, 1);
+    assert.equal(novHealth[0].id, 'run-nov');
+    assert.equal(novHealth[0].distanceMeters, 9000);
+    assert.equal(novHealth[0].correction?.original.distanceMeters, 10000);
 
     const demoRuns = db.listSyncedRuns({ source: 'demo' });
     assert.equal(demoRuns.length, 1);
@@ -173,19 +217,19 @@ describe('synced_runs SQLite persistence', () => {
           id: 'run-old-preserved',
           startDate: '2026-10-01T12:00:00Z',
           startDateLocal: '2026-10-01T07:00:00Z',
-          source: 'strava_api',
+          source: 'apple_health',
         }),
         makeRun({
           id: 'run-in-window-kept',
           startDate: '2026-12-03T12:00:00Z',
           startDateLocal: '2026-12-03T06:00:00Z',
-          source: 'strava_api',
+          source: 'apple_health',
         }),
         makeRun({
           id: 'run-in-window-deleted',
           startDate: '2026-12-04T12:00:00Z',
           startDateLocal: '2026-12-04T06:00:00Z',
-          source: 'strava_api',
+          source: 'apple_health',
         }),
       ],
       { timezone: 'America/Chicago' }
@@ -197,19 +241,19 @@ describe('synced_runs SQLite persistence', () => {
           id: 'run-in-window-kept',
           startDate: '2026-12-03T12:00:00Z',
           startDateLocal: '2026-12-03T06:00:00Z',
-          source: 'strava_api',
+          source: 'apple_health',
         }),
       ],
       {
-        source: 'strava_api',
+        source: 'apple_health',
         windowStartIso: '2026-12-01T00:00:00Z',
         timezone: 'America/Chicago',
       }
     );
 
     assert.deepEqual(result.deletedIds, ['run-in-window-deleted']);
-    assert.ok(db.getSyncedRunById('run-old-preserved', 'strava_api'));
-    assert.ok(db.getSyncedRunById('run-in-window-kept', 'strava_api'));
-    assert.equal(db.getSyncedRunById('run-in-window-deleted', 'strava_api'), null);
+    assert.ok(db.getSyncedRunById('run-old-preserved', 'apple_health'));
+    assert.ok(db.getSyncedRunById('run-in-window-kept', 'apple_health'));
+    assert.equal(db.getSyncedRunById('run-in-window-deleted', 'apple_health'), null);
   });
 });

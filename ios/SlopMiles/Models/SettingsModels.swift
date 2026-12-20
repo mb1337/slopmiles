@@ -74,8 +74,6 @@ nonisolated struct AppSettings: Codable, Sendable, Hashable {
     var themeColor: ThemeColorID
     /// "system", "light" or "dark" — the web header's light/dark toggle.
     var themeMode: String?
-    var stravaConnected: Bool
-    var stravaAthleteName: String?
     var athlete: AthleteProfile
     var schedule: ScheduleConfig
     var currentVdot: VdotRecord?
@@ -128,7 +126,7 @@ nonisolated struct SettingsPatch: Encodable, Sendable {
     var defaultWorkoutTimes: [String: String]?
     /// Provider model and effort settings, such as `codexModel` (an empty value means the CLI default).
     var providerFields: [String: String] = [:]
-    /// `strava_api`, `apple_health` or `demo`.
+    /// `apple_health` or `demo`.
     var dataSource: String?
     /// Finishes first-run setup (`true`) or asks every app to show it again (`false`).
     var onboardingCompleted: Bool?
@@ -420,34 +418,10 @@ nonisolated struct VdotResponse: Decodable, Sendable {
     var currentVdot: VdotRecord?
 }
 
-/// `POST /api/strava/test`
-nonisolated struct StravaTestResult: Decodable, Sendable {
-    struct LatestRun: Decodable, Sendable {
-        var name: String
-        var startDate: String
-        var distanceMeters: Double
-        var movingTimeSeconds: Double
-    }
-    var ok: Bool
-    var athleteName: String?
-    var recentRuns7d: Int?
-    var recentRuns30d: Int?
-    var latestRun: LatestRun?
-    var settings: AppSettings?
-}
-
-/// `POST /api/runs/backfill`
-nonisolated struct BackfillResponse: Decodable, Sendable {
-    var ok: Bool
-    var days: Int?
-    var fetchedCount: Int
-    var updatedReports: [WeeklyReport]?
-}
-
 /// `DELETE /api/run-corrections/:runId`
 nonisolated struct RunCorrectionDeleteResponse: Decodable, Sendable {
     var ok: Bool
-    var runs: [StravaRun]?
+    var runs: [SyncedRun]?
     var updatedReports: [WeeklyReport]?
     var autoAmendmentStarted: Bool?
 }

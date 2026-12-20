@@ -1,5 +1,5 @@
 import { useId, useRef, useState } from 'react';
-import type { StravaRun, UnitPreference } from '../../shared/types';
+import type { SyncedRun, UnitPreference } from '../../shared/types';
 import {
   formatDistanceInputValue,
   getBaseRunValues,
@@ -15,7 +15,7 @@ export function TreadmillDistanceEditor({
   onSave,
   onClose,
 }: {
-  run: StravaRun;
+  run: SyncedRun;
   units: UnitPreference;
   /** Rejects when the save fails, keeping the form open with the entered value. */
   onSave: (distanceMeters: number) => Promise<void>;

@@ -197,7 +197,7 @@ struct TrainingView: View {
 
     /// The week's latest run without a shoe, shown above the days even while its own day is open:
     /// today is open by default, so a run that just synced would otherwise be easy to miss.
-    private func untaggedQuickEntry(in week: TrainingWeek) -> (day: TrainingDay, run: StravaRun)? {
+    private func untaggedQuickEntry(in week: TrainingWeek) -> (day: TrainingDay, run: SyncedRun)? {
         guard session.shoes.contains(where: { !$0.retired }) else { return nil }
         for day in week.days.reversed() {
             if let run = day.runs.first(where: { $0.shoeId == nil }) {
@@ -494,7 +494,7 @@ private struct WeekSelectorBar: View {
 // MARK: - Sync status
 
 /// `● Sync failed · last 11m ago ⟳`: shown in rose after a failed sync or load (even once its alert
-/// is dismissed), with the time since the last good Strava or Apple Health sync. Tapping retries,
+/// is dismissed), with the time since the last good sync. Tapping retries,
 /// like pulling to refresh; a successful sync hides it.
 private struct SyncStatusLine: View {
     /// The tab's alert, only written here: the line follows the session's own errors.

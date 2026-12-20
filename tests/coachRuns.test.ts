@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { after, beforeEach, describe, it } from 'node:test';
-import type { AthleteProfile, StravaRun, WeeklyReportRecord } from '../shared/types.js';
+import type { AthleteProfile, SyncedRun, WeeklyReportRecord } from '../shared/types.js';
 
 const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'slopmiles-coach-runs-test-'));
 const db = await import('../server/db.js');
@@ -389,7 +389,7 @@ process.stdout.write(JSON.stringify({ status: 'SUCCESS', response: 'ok' }));`
       force: true,
       reason: 'new runs arrived',
       now: new Date('2026-12-14T18:00:00Z'),
-      fetchRunsOverride: async () => [] as StravaRun[],
+      fetchRunsOverride: async () => [] as SyncedRun[],
     });
     const seen = JSON.parse(fs.readFileSync(seenPath, 'utf8')) as {
       prompt: string;

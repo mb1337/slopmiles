@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { after, describe, it } from 'node:test';
-import type { AthleteProfile, StravaRun, VdotHistoryEntry, VdotRecord, WeeklyReportRecord } from '../shared/types.js';
+import type { AthleteProfile, SyncedRun, VdotHistoryEntry, VdotRecord, WeeklyReportRecord } from '../shared/types.js';
 import { isVdotStale, parseVdotDraft } from '../shared/vdot.js';
 import { createAssessmentWorkspace, createChatWorkspace } from '../server/services/coachWorkspace.js';
 
@@ -50,7 +50,7 @@ const ATHLETE: AthleteProfile = {
   strengthNotes: '',
 };
 
-const RACE_RUN: StravaRun = {
+const RACE_RUN: SyncedRun = {
   id: 'run-10k',
   name: 'Jingle Bell 10K',
   sportType: 'Run',
@@ -61,7 +61,7 @@ const RACE_RUN: StravaRun = {
   elapsedTimeSeconds: 2405,
   totalElevationGainMeters: 20,
   averageSpeedMps: 10000 / 2405,
-  source: 'strava_api',
+  source: 'apple_health',
 };
 
 const SAVED: VdotRecord = {
@@ -109,7 +109,7 @@ function makeReport(overrides: Partial<WeeklyReportRecord> = {}): WeeklyReportRe
     weekEndDate: '2026-11-29',
     planStartDate: '2026-11-30',
     planEndDate: '2026-12-06',
-    dataSource: 'strava_api',
+    dataSource: 'apple_health',
     generatorMode: 'demo_fallback',
     modelUsed: 'demo',
     triggerType: 'manual',
@@ -295,10 +295,10 @@ describe('saved VDOT storage and chat auto-apply', () => {
   });
 
   it('saves the coach’s VDOT from chat without a proposal', async () => {
-    db.saveDataSource('strava_api');
+    db.saveDataSource('apple_health');
     db.saveAgyCliPath(mockAgyPath);
-    db.upsertSyncedRuns([RACE_RUN], { timezone: 'America/Chicago', sourceOverride: 'strava_api' });
-    db.saveLiveRunsCache({ source: 'strava_api', lookbackDays: 7, fetchedAt: new Date().toISOString(), runs: [RACE_RUN] });
+    db.upsertSyncedRuns([RACE_RUN], { timezone: 'America/Chicago', sourceOverride: 'apple_health' });
+    db.saveLiveRunsCache({ source: 'apple_health', lookbackDays: 7, fetchedAt: new Date().toISOString(), runs: [RACE_RUN] });
 
     const turn = await coachChat.runCoachChatTurn({
       message: 'Ran the Jingle Bell 10K in 40:05 yesterday!',

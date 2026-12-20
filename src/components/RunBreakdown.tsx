@@ -1,4 +1,4 @@
-import type { StravaRun, UnitPreference } from '../../shared/types';
+import type { SyncedRun, UnitPreference } from '../../shared/types';
 import { formatClock, formatPaceClock } from '../../shared/format';
 import { runBreakdown, type BreakdownSection } from '../../shared/runBreakdown';
 
@@ -9,7 +9,7 @@ const TITLES: Record<BreakdownSection['kind'], string> = {
 };
 
 /** The watch's segments or laps, and distance splits, as vertical tables. */
-export function RunBreakdown({ run, units }: { run: StravaRun; units: UnitPreference }) {
+export function RunBreakdown({ run, units }: { run: SyncedRun; units: UnitPreference }) {
   const sections = runBreakdown(run, units);
   if (!sections.length) return null;
   const corrected =

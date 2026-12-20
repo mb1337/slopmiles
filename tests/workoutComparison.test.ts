@@ -8,7 +8,7 @@ import type {
   HealthWorkoutEvent,
   HealthWorkoutUpload,
   PlannedWorkout,
-  StravaRun,
+  SyncedRun,
   WeeklyReportRecord,
   WorkoutStructure,
 } from '../shared/types.js';
@@ -311,7 +311,7 @@ describe('piece by piece comparison', () => {
   });
 
   it('reads a warmup, race and cooldown from separate recordings without any series', () => {
-    const recording = (id: string, hour: number, distanceMeters: number, movingTimeSeconds: number): StravaRun => ({
+    const recording = (id: string, hour: number, distanceMeters: number, movingTimeSeconds: number): SyncedRun => ({
       id,
       name: id,
       sportType: 'Run',
@@ -321,7 +321,7 @@ describe('piece by piece comparison', () => {
       elapsedTimeSeconds: movingTimeSeconds,
       totalElevationGainMeters: 0,
       averageSpeedMps: distanceMeters / movingTimeSeconds,
-      source: 'strava_api',
+      source: 'apple_health',
     });
     const race: WorkoutStructure = {
       warmup: { durationSeconds: 900 },
@@ -434,7 +434,7 @@ describe('structure in the coach files', () => {
     weekEndDate: '2026-12-06',
     planStartDate: '2026-12-07',
     planEndDate: '2026-12-08',
-    dataSource: 'strava_api',
+    dataSource: 'apple_health',
     runsSnapshot: [],
     analysis: { reviewMarkdown: '# Week', plan },
   } as unknown as WeeklyReportRecord;

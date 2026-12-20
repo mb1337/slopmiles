@@ -1,8 +1,8 @@
 /**
- * Where runs come from. `apple_health` is pushed by the iOS app (HealthKit) and overrides Strava
- * while selected. Strava and Apple Health share one plan/review history; `demo` has its own.
+ * Where runs come from. `apple_health` is pushed by the iOS app (HealthKit); `demo` is synthetic
+ * runs for trying the app outside production, with a plan/review history of its own.
  */
-export type DataSourceMode = 'demo' | 'strava_api' | 'apple_health';
+export type DataSourceMode = 'demo' | 'apple_health';
 // Supported local AI CLI providers
 export type AiProviderMode = 'antigravity_cli' | 'codex_cli' | 'pi_cli' | 'claude_cli';
 export type GeneratorMode = AiProviderMode | 'demo_fallback';
@@ -36,7 +36,7 @@ export interface RunSplit {
   distanceMeters: number;
   elapsedSeconds: number;
   averageSpeedMps: number;
-  /** Net change from start to end (Strava's `elevation_difference`). */
+  /** Net change from start to end. */
   elevationDiffMeters?: number;
   /** Climbing within the split (Apple Health runs). */
   elevationGainMeters?: number;
@@ -80,7 +80,7 @@ export interface RunCorrection {
   updatedAt: string;
 }
 
-export interface StravaRunCorrectionInfo {
+export interface RunCorrectionInfo {
   reason: string;
   correctedAt: string;
   source: 'coach_chat' | 'manual';
@@ -98,12 +98,12 @@ export interface RunNote {
   updatedAt: string;
 }
 
-export interface StravaRun {
+export interface SyncedRun {
   id: string;
   name: string;
   sportType: string;
   startDate: string; // ISO string (UTC)
-  startDateLocal?: string; // Local wall-clock ISO string from Strava (date where run occurred)
+  startDateLocal?: string; // Local wall-clock ISO string (date where run occurred)
   distanceMeters: number;
   movingTimeSeconds: number;
   elapsedTimeSeconds: number;
@@ -113,18 +113,17 @@ export interface StravaRun {
   averageHeartrate?: number;
   maxHeartrate?: number;
   averageCadence?: number;
-  sufferScore?: number;
   workoutType?: string;
   description?: string;
   perceivedExertion?: number;
   /** Per-kilometer splits. */
   splits?: RunSplit[];
-  /** Per-mile splits, when known (Strava detail fetches and Apple Health runs). */
+  /** Per-mile splits, when known. */
   mileSplits?: RunSplit[];
   source: DataSourceMode;
-  correction?: StravaRunCorrectionInfo;
+  correction?: RunCorrectionInfo;
   notes?: RunNote[];
-  /** True for indoor/treadmill runs (Strava `trainer` / `VirtualRun` or Apple Health `isIndoor`). */
+  /** True for indoor/treadmill runs (Apple Health `isIndoor`). */
   isIndoor?: boolean;
   /** Assigned running shoe ID (if tagged by the athlete). */
   shoeId?: string;
@@ -297,7 +296,7 @@ export interface HealthCharacteristics {
 }
 
 export interface AppleHealthSyncRequest {
-  /** Switch the data source to Apple Health (overriding Strava). */
+  /** Switch the data source to Apple Health (from demo data). */
   enable?: boolean;
   device?: { name?: string; model?: string; systemVersion?: string; appVersion?: string };
   characteristics?: HealthCharacteristics;
@@ -342,7 +341,7 @@ export interface HealthLap {
   elevationGainMeters?: number;
 }
 
-/** Summary of an Apple Health run, attached to `StravaRun.health`. Series stay on the server. */
+/** Summary of an Apple Health run, attached to `SyncedRun.health`. Series stay on the server. */
 export interface HealthRunSummary {
   activityType: string;
   isIndoor?: boolean;
@@ -616,7 +615,7 @@ export interface WeeklyReportRecord {
   totalMovingSeconds: number;
   totalElevationMeters: number;
   avgHeartrate: number | null;
-  runsSnapshot: StravaRun[];
+  runsSnapshot: SyncedRun[];
   analysis: WeeklyReviewAnalysis;
   /** VDOT in effect when this week's plan was generated, amended, or last changed in chat. */
   planVdot?: VdotRecord | null;
@@ -651,7 +650,7 @@ export interface LiveRunsSyncState {
   source: DataSourceMode;
   lookbackDays: number;
   fetchedAt: string; // ISO timestamp
-  runs: StravaRun[];
+  runs: SyncedRun[];
   fromCache?: boolean;
 }
 
@@ -805,10 +804,6 @@ export interface AppSettings {
   claudeSummaryEffort?: string;
   claudeCliPath?: string;
   claudeCliAvailable?: boolean;
-  stravaConnected: boolean;
-  stravaAthleteName: string | null;
-  stravaClientIdConfigured: boolean;
-  stravaTokenExpiresAt: number | null;
   athlete: AthleteProfile;
   schedule: ScheduleConfig;
   defaultWorkoutTimes?: DefaultWorkoutTimes;
@@ -817,32 +812,6 @@ export interface AppSettings {
   appleHealth?: AppleHealthStatus;
   /** False until first-run setup is finished (or skipped); apps show onboarding while false. */
   onboardingCompleted: boolean;
-}
-
-/** Persisted state of the Strava push subscription (webhook via the public relay). */
-export interface StravaWebhookState {
-  callbackUrl?: string;
-  subscriptionId?: number;
-  subscribedAt?: string; // ISO timestamp
-  lastEventAt?: string; // ISO timestamp the relay delivered the latest accepted event
-  lastEventSummary?: string; // e.g. "activity create 1360128428"
-  lastSyncAt?: string; // ISO timestamp of the latest webhook-triggered sync
-  lastSyncError?: string | null;
-}
-
-export interface StravaWebhookStatus extends StravaWebhookState {
-  /** STRAVA_RELAY_SECRET is set on the SlopMiles server. */
-  relaySecretConfigured: boolean;
-  /** Strava Client ID + Secret are available (needed to manage the subscription). */
-  stravaClientConfigured: boolean;
-  /** Callback URL suggested from STRAVA_WEBHOOK_CALLBACK_URL when none is saved yet. */
-  defaultCallbackUrl?: string | null;
-  /** The subscription Strava currently reports for this API app, if any. */
-  remoteSubscription?: { id: number; callbackUrl: string } | null;
-  /** Error from asking Strava about the subscription. */
-  remoteError?: string | null;
-  /** True when SlopMiles and Strava agree a subscription is pointing at the saved callback. */
-  active: boolean;
 }
 
 export interface SchedulerLogEntry {

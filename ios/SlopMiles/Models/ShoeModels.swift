@@ -94,12 +94,12 @@ nonisolated struct ShoeMutationResponse: Codable, Sendable {
 nonisolated struct RunShoeResponse: Codable, Sendable {
     var ok: Bool
     var shoes: [Shoe]
-    var runs: [StravaRun]?
+    var runs: [SyncedRun]?
 }
 
 /// Pure mileage & sorting helper matching `shared/runShoes.ts` for instant optimistic updates.
 nonisolated enum ShoeStatsCalculator {
-    static func recompute(shoes: [Shoe], runs: [StravaRun], timeZone: TimeZone = .current) -> [Shoe] {
+    static func recompute(shoes: [Shoe], runs: [SyncedRun], timeZone: TimeZone = .current) -> [Shoe] {
         var loggedByShoe: [String: Double] = [:]
         var countByShoe: [String: Int] = [:]
         var lastUsedByShoe: [String: String] = [:]

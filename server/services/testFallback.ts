@@ -5,7 +5,7 @@ import type {
   ProposedRoadmapDraft,
   RaceEvent,
   RoadmapPhase,
-  StravaRun,
+  SyncedRun,
   WeeklyReviewAnalysis,
 } from '../../shared/types.js';
 import { addDaysIso, diffDaysIso } from '../../shared/trainingWeeks.js';
@@ -43,7 +43,7 @@ export function buildTestFallbackCoachReply(userMessage: string): {
 }
 
 export function buildTestFallbackAssessmentMarkdown(params: {
-  runs: StravaRun[];
+  runs: SyncedRun[];
   athlete: AthleteProfile;
   lookbackDays: number;
   windowStartDate: string;
@@ -64,7 +64,7 @@ export function buildTestFallbackAssessmentMarkdown(params: {
 }
 
 export function buildTestFallbackPreviewAnalysis(
-  runs: StravaRun[],
+  runs: SyncedRun[],
   athlete: AthleteProfile,
   planDates: Array<{ dayOfWeek: string; date: string }>,
   lookbackDays: number,
@@ -128,7 +128,7 @@ export function buildTestFallbackPreviewAnalysis(
  * omits `output/roadmap.json`.
  */
 export function buildFallbackRoadmapDraft(params: {
-  runs: StravaRun[];
+  runs: SyncedRun[];
   races: RaceEvent[];
   startDate: string;
   endDate: string;

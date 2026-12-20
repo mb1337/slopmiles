@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { after, describe, it } from 'node:test';
-import type { StravaRun } from '../shared/types.js';
+import type { SyncedRun } from '../shared/types.js';
 
 const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'slopmiles-delete-data-test-'));
 process.env.DATA_DIR = tmpDir;
@@ -17,7 +17,7 @@ after(() => {
   fs.rmSync(tmpDir, { recursive: true, force: true });
 });
 
-function makeRun(id: string, source: 'strava_api' | 'demo' = 'strava_api'): StravaRun {
+function makeRun(id: string, source: 'apple_health' | 'demo' = 'apple_health'): SyncedRun {
   return {
     id,
     name: `Run ${id}`,
@@ -37,19 +37,7 @@ function makeRun(id: string, source: 'strava_api' | 'demo' = 'strava_api'): Stra
 describe('deleteAllUserData', () => {
   it('deletes all training data while preserving connections, settings, and auth sessions', () => {
     // 1. Seed connections & settings that MUST be preserved
-    db.saveSecrets({
-      stravaClientId: '123456',
-      stravaClientSecret: 'secret-value',
-    });
-    db.saveStravaTokens({
-      accessToken: 'access-tok',
-      refreshToken: 'refresh-tok',
-      expiresAt: 1999999999,
-      athleteName: 'Jane Runner',
-      athleteId: 42,
-      scope: 'read,activity:read_all',
-    });
-    db.saveDataSource('strava_api');
+    db.saveDataSource('apple_health');
     db.saveAiProvider('antigravity_cli');
     db.saveAgyModel('gemini-4-neon');
     db.saveAgyChatModel('gemini-4-neon');
@@ -84,11 +72,11 @@ describe('deleteAllUserData', () => {
     assert.ok(redeemed);
 
     // 2. Seed all user training data that MUST be deleted
-    const run1 = makeRun('run-1', 'strava_api');
+    const run1 = makeRun('run-1', 'apple_health');
     const run2 = makeRun('run-2', 'demo');
     db.upsertSyncedRuns([run1, run2], { timezone: 'America/New_York' });
     db.saveLiveRunsCache({
-      source: 'strava_api',
+      source: 'apple_health',
       lookbackDays: 7,
       fetchedAt: '2026-12-06T12:00:00Z',
       runs: [run1],
@@ -116,7 +104,7 @@ describe('deleteAllUserData', () => {
       weekEndDate: '2026-11-29',
       planStartDate: '2026-11-30',
       planEndDate: '2026-12-06',
-      dataSource: 'strava_api',
+      dataSource: 'apple_health',
       generatorMode: 'antigravity_cli',
       modelUsed: 'gemini-4-neon-high',
       triggerType: 'manual',
@@ -137,7 +125,7 @@ describe('deleteAllUserData', () => {
       windowStartDate: '2026-09-07',
       windowEndDate: '2026-11-29',
       lookbackDays: 84,
-      dataSource: 'strava_api',
+      dataSource: 'apple_health',
       generatorMode: 'antigravity_cli',
       modelUsed: 'gemini-4-neon-high',
       triggerType: 'initial',
@@ -151,7 +139,7 @@ describe('deleteAllUserData', () => {
     db.saveRoadmap({
       id: 'roadmap-1',
       createdAt: '2026-11-29T19:00:00Z',
-      dataSource: 'strava_api',
+      dataSource: 'apple_health',
       generatorMode: 'antigravity_cli',
       modelUsed: 'gemini-4-neon-high',
       title: 'Spring Half Build',
@@ -247,7 +235,7 @@ describe('deleteAllUserData', () => {
       runShoes: 1,
     });
 
-    assert.equal(db.listSyncedRuns({ source: 'strava_api' }).length, 0);
+    assert.equal(db.listSyncedRuns({ source: 'apple_health' }).length, 0);
     assert.equal(db.listSyncedRuns({ source: 'demo' }).length, 0);
     assert.equal(db.getLiveRunsCache(), null);
     assert.deepEqual(db.getAppleHealthMeta(), {});
@@ -268,17 +256,8 @@ describe('deleteAllUserData', () => {
     assert.equal(scheduler.getSchedulerStatus().lastCompletedJob, null);
 
     // 5. Verify connections, settings, and auth sessions are preserved intact
-    const secrets = db.getSecrets();
-    assert.equal(secrets.stravaClientId, '123456');
-    assert.equal(secrets.stravaClientSecret, 'secret-value');
-
-    const tokens = db.getStravaTokens();
-    assert.ok(tokens);
-    assert.equal(tokens.refreshToken, 'refresh-tok');
-    assert.equal(tokens.athleteName, 'Jane Runner');
-
     const settings = db.getAppSettings();
-    assert.equal(settings.dataSource, 'strava_api');
+    assert.equal(settings.dataSource, 'apple_health');
     assert.equal(settings.aiProvider, 'antigravity_cli');
     assert.equal(settings.agyModel, 'gemini-4-neon');
     assert.equal(settings.agyChatModel, 'gemini-4-neon');
@@ -286,9 +265,6 @@ describe('deleteAllUserData', () => {
     assert.equal(settings.agyChatReasoningEffort, 'medium');
     assert.equal(settings.themeColor, 'cobalt');
     assert.equal(settings.themeMode, 'dark');
-    assert.equal(settings.stravaConnected, true);
-    assert.equal(settings.stravaAthleteName, 'Jane Runner');
-    assert.equal(settings.stravaClientIdConfigured, true);
     assert.equal(settings.athlete.name, 'Jane');
     assert.equal(settings.athlete.goalEvent, 'Sub-3:20 Marathon');
     assert.equal(settings.athlete.units, 'km');

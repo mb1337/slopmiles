@@ -10,14 +10,14 @@ final class AppSession {
 
     private(set) var settings: AppSettings?
     private(set) var reports: [WeeklyReport] = []
-    private(set) var runs: [StravaRun] = []
+    private(set) var runs: [SyncedRun] = []
     private(set) var races: [RaceEvent] = []
     private(set) var shoes: [Shoe] = []
     private(set) var roadmaps: [MacrocycleRoadmap] = []
     private(set) var roadmapAssessments: [RoadmapAssessment] = []
     private(set) var lastRunSync: String?
     private(set) var isSyncingRuns = false
-    /// Why the last Strava sync failed, until one succeeds (Apple Health keeps its own `lastError`).
+    /// Why the last run sync failed, until one succeeds (Apple Health uploads keep their own `lastError`).
     private(set) var lastSyncError: String?
     /// `refreshAll` is running.
     var isRefreshing: Bool { refreshCount > 0 }
@@ -97,7 +97,7 @@ final class AppSession {
         push.session = self
     }
 
-    /// Where runs come from on the server ("Strava", "Apple Health" or "Demo").
+    /// Where runs come from on the server ("Apple Health" or "Demo").
     var dataSourceLabel: String { DataSources.label(settings?.dataSource) }
 
     /// This phone uploads Apple Health and the server uses it.
@@ -328,9 +328,9 @@ final class AppSession {
         if let source = settings?.dataSource, source != response.source { await loadSettings() }
     }
 
-    /// Uploads new Apple Health workouts (when this phone is the source) or pulls new activities
-    /// from Strava on the server, then reloads run history and plans (a synced run can complete
-    /// a planned workout).
+    /// Uploads new Apple Health workouts (when this phone is the source) or refreshes the
+    /// server's synced runs, then reloads run history and plans (a synced run can complete a
+    /// planned workout).
     func syncRuns() async throws {
         isSyncingRuns = true
         defer { isSyncingRuns = false }
@@ -608,29 +608,6 @@ final class AppSession {
     func clearVdot() async throws {
         try await call { try await $0.clearVdot() }
         await loadSettings()
-    }
-
-    func disconnectStrava() async throws {
-        apply(try await call { try await $0.disconnectStrava() })
-        await reloadAfterSourceChange()
-    }
-
-    func testStrava() async throws -> StravaTestResult {
-        let result = try await call { try await $0.testStrava() }
-        if let settings = result.settings { apply(settings) }
-        return result
-    }
-
-    /// Imports older runs from the data source, then reloads runs, shoes and plans.
-    @discardableResult
-    func backfillRuns(days: Int) async throws -> Int {
-        isSyncingRuns = true
-        defer { isSyncingRuns = false }
-        let response = try await call { try await $0.backfillRuns(days: days) }
-        for report in response.updatedReports ?? [] { replace(report) }
-        try? await loadRuns()
-        await loadShoes()
-        return response.fetchedCount
     }
 
     /// Deletes all training data on the server (connections, profile and settings stay) and

@@ -34,7 +34,7 @@ import type {
   RunCorrectionOriginal,
   RunNote,
   RunSplit,
-  StravaRun,
+  SyncedRun,
   UnitPreference,
   WeeklyReportRecord,
   WeeklyReviewAnalysis,
@@ -298,7 +298,7 @@ function buildHealthSkill(units: UnitPreference): CoachSkill {
     description:
       'Look deeper into Apple Health data: sleep, HRV, training load, heart-rate zones, cross-training, running form, or one workout in detail.',
     body: `# Apple Health
-Runs come from Apple Health (Apple Watch), which records much more than Strava: second-by-second heart rate, running power and dynamics, watch laps, effort ratings, sleep stages, HRV, resting HR, VO2max and every cross-training workout. Run ids in \`runs.mjs\` are the same ids \`health.mjs workout --id\` takes.
+Runs come from Apple Health (Apple Watch), which records much more than a run log: second-by-second heart rate, running power and dynamics, watch laps, effort ratings, sleep stages, HRV, resting HR, VO2max and every cross-training workout. Run ids in \`runs.mjs\` are the same ids \`health.mjs workout --id\` takes.
 
 ## Commands
 ${healthToolList(units)}
@@ -438,7 +438,7 @@ interface WorkspaceRunNoteEntry {
   updatedAt?: string;
 }
 
-interface ContextRunEntry extends StravaRun {
+interface ContextRunEntry extends SyncedRun {
   inReviewWindow: boolean;
   addedSinceInitial?: boolean;
   updatedSinceInitial?: boolean;
@@ -467,7 +467,6 @@ interface WorkspaceContextRun {
   maxSpeedMps?: number;
   averageHeartrate?: number;
   maxHeartrate?: number;
-  sufferScore?: number;
   perceivedExertion?: number;
   temperatureC?: number;
   humidityPercent?: number;
@@ -545,7 +544,6 @@ function toWorkspaceContextRun(
     ...(entry.maxSpeedMps !== undefined ? { maxSpeedMps: entry.maxSpeedMps } : {}),
     ...(entry.averageHeartrate !== undefined ? { averageHeartrate: entry.averageHeartrate } : {}),
     ...(entry.maxHeartrate !== undefined ? { maxHeartrate: entry.maxHeartrate } : {}),
-    ...(entry.sufferScore !== undefined ? { sufferScore: entry.sufferScore } : {}),
     ...(entry.perceivedExertion !== undefined
       ? { perceivedExertion: entry.perceivedExertion }
       : {}),
@@ -591,8 +589,8 @@ export interface ReviewAmendmentContext {
   baseReport: WeeklyReportRecord;
   sinceIso: string;
   extendedWeekEndDate: string;
-  addedRuns: StravaRun[];
-  updatedRuns: StravaRun[];
+  addedRuns: SyncedRun[];
+  updatedRuns: SyncedRun[];
   addedOrUpdatedMemories: CoachMemory[];
   addedRaces: RaceEvent[];
   addedOrUpdatedCorrections: RunCorrection[];
@@ -631,14 +629,14 @@ export function cleanupStaleWorkspaces(): void {
 }
 
 function buildContextRuns(
-  primaryRuns: StravaRun[],
+  primaryRuns: SyncedRun[],
   reports: WeeklyReportRecord[],
   runCorrections: RunCorrection[] = [],
   runNotes: RunNote[] = [],
   amendment?: ReviewAmendmentContext,
-  recentRuns: StravaRun[] = []
+  recentRuns: SyncedRun[] = []
 ): ContextRunEntry[] {
-  const byId = new Map<string, { run: StravaRun; inReviewWindow: boolean }>();
+  const byId = new Map<string, { run: SyncedRun; inReviewWindow: boolean }>();
   for (const run of primaryRuns) {
     byId.set(run.id, { run, inReviewWindow: true });
   }
@@ -1296,7 +1294,7 @@ export function createChatWorkspace(params: {
   roadmaps?: MacrocycleRoadmap[];
   defaultAssessmentLookbackDays?: number;
   reviewDayName?: string;
-  liveRuns: StravaRun[];
+  liveRuns: SyncedRun[];
   races: RaceEvent[];
   memories: CoachMemory[];
   runCorrections?: RunCorrection[];
@@ -2237,8 +2235,8 @@ export function createWeeklyReviewWorkspace(params: {
   lookbackDays: number;
   isInitialReview: boolean;
   athlete: AthleteProfile;
-  runs: StravaRun[];
-  recentRuns?: StravaRun[];
+  runs: SyncedRun[];
+  recentRuns?: SyncedRun[];
   previousReports: WeeklyReportRecord[];
   assessments?: AssessmentRecord[];
   activeRoadmap?: MacrocycleRoadmap | null;
@@ -3009,7 +3007,7 @@ export function createAssessmentWorkspace(params: {
   defaultAssessmentLookbackDays?: number;
   reviewDayName?: string;
   athlete: AthleteProfile;
-  runs: StravaRun[];
+  runs: SyncedRun[];
   previousReports: WeeklyReportRecord[];
   previousAssessments: AssessmentRecord[];
   previousRoadmap?: MacrocycleRoadmap | null;

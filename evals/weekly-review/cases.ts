@@ -3,7 +3,7 @@ import type {
   CoachMemory,
   PlannedWorkout,
   RaceEvent,
-  StravaRun,
+  SyncedRun,
   WorkoutType,
 } from '../../shared/types.js';
 
@@ -22,7 +22,7 @@ export interface WeeklyReviewCase {
   /** Plain-language summary of what a good plan does here. */
   expectation: string;
   athlete: AthleteProfile;
-  runs: StravaRun[];
+  runs: SyncedRun[];
   previousPlan: PlannedWorkout[];
   races?: RaceEvent[];
   memories?: CoachMemory[];
@@ -73,7 +73,7 @@ const baseAthlete: AthleteProfile = {
 
 let runCounter = 0;
 /** A run on a review-week date: miles, minutes per mile, average heart rate. */
-function run(date: string, miles: number, paceMinPerMile: number, hr: number, name = 'Morning Run'): StravaRun {
+function run(date: string, miles: number, paceMinPerMile: number, hr: number, name = 'Morning Run'): SyncedRun {
   const meters = miles * 1609.344;
   const seconds = Math.round(miles * paceMinPerMile * 60);
   return {
@@ -128,7 +128,7 @@ const steadyWeekPlan = (completed = true): PlannedWorkout[] => [
   planned(6, 'long', 10, 'Long run 10', completed),
 ];
 
-const steadyWeekRuns = (): StravaRun[] => [
+const steadyWeekRuns = (): SyncedRun[] => [
   run('2026-12-08', 5.1, 9.4, 141),
   run('2026-12-09', 6.0, 8.3, 158, 'Tempo'),
   run('2026-12-10', 5.0, 9.5, 140),

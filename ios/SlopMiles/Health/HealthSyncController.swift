@@ -51,8 +51,8 @@ private final class HealthKitChangeObserver: HealthChangeObserving {
     }
 }
 
-/// Uploads Apple Health workouts and daily metrics to the paired server, which then uses them
-/// instead of Strava (`POST /api/apple-health/sync`, MOBILE_API.md).
+/// Uploads Apple Health workouts and daily metrics to the paired server, where they are the
+/// athlete's runs and recovery data (`POST /api/apple-health/sync`, MOBILE_API.md).
 ///
 /// Workouts are read with an anchored query, so after the first upload only new, changed and
 /// deleted workouts are sent. Daily metrics are re-sent for the last week on every sync, since
@@ -173,7 +173,7 @@ final class HealthSyncController {
         try await sync(reason: .enable)
     }
 
-    /// Stops uploading and switches the server back to Strava (or demo data).
+    /// Stops uploading from this phone; the server switches to demo data where it has some.
     func disable() async throws {
         try await stopUploading(deleteData: false)
     }

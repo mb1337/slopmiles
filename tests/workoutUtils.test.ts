@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import type { HealthWorkoutUpload, PlannedWorkout, StravaRun } from '../shared/types.js';
+import type { HealthWorkoutUpload, PlannedWorkout, SyncedRun } from '../shared/types.js';
 import {
   formatTimestampLocalDate,
   formatTimestampLocalDateTime,
@@ -44,7 +44,7 @@ function makeWorkout(overrides: Partial<PlannedWorkout> = {}): PlannedWorkout {
   };
 }
 
-function makeRun(overrides: Partial<StravaRun> = {}): StravaRun {
+function makeRun(overrides: Partial<SyncedRun> = {}): SyncedRun {
   const distanceMeters = overrides.distanceMeters ?? 8000;
   const movingTimeSeconds = overrides.movingTimeSeconds ?? 2700;
   return {
@@ -58,7 +58,7 @@ function makeRun(overrides: Partial<StravaRun> = {}): StravaRun {
     totalElevationGainMeters: overrides.totalElevationGainMeters ?? 40,
     averageSpeedMps: overrides.averageSpeedMps ?? distanceMeters / movingTimeSeconds,
     averageHeartrate: overrides.averageHeartrate ?? 144,
-    source: overrides.source ?? 'strava_api',
+    source: overrides.source ?? 'apple_health',
     ...overrides,
   };
 }
@@ -78,7 +78,7 @@ describe('getRunLocalDateIso', () => {
 });
 
 describe('getRunLocalTimestamp and local timestamp formatters', () => {
-  it('strips trailing Z from Strava startDateLocal and preserves wall-clock date/time', () => {
+  it('strips the trailing Z from startDateLocal and preserves wall-clock date/time', () => {
     assert.deepEqual(
       getRunLocalTimestamp('2026-12-04T03:30:00Z', 'America/Chicago', '2026-12-03T21:30:15Z'),
       {
@@ -191,7 +191,7 @@ describe('matchSyncedRunsToPlan', () => {
 
     const res = matchSyncedRunsToPlan(plan, runs, {
       timezone: 'America/Chicago',
-      dataSource: 'strava_api',
+      dataSource: 'apple_health',
     });
 
     assert.equal(res.changed, true);
@@ -343,7 +343,7 @@ describe('matchSyncedRunsToPlan', () => {
 
     const res = matchSyncedRunsToPlan(plan, demoRun, {
       timezone: 'UTC',
-      dataSource: 'strava_api',
+      dataSource: 'apple_health',
     });
     assert.equal(res.changed, false);
     assert.equal(res.plan[0].completed, false);
@@ -368,7 +368,7 @@ describe('matchSyncedRunsToPlan', () => {
 
     const res = matchSyncedRunsToPlan([matched], [], {
       timezone: 'UTC',
-      dataSource: 'strava_api',
+      dataSource: 'apple_health',
       deletedRunIds: new Set(['r-deleted']),
     });
     assert.equal(res.changed, true);

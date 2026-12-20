@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { beforeEach, describe, it } from 'node:test';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import type { HealthWorkoutUpload, PlannedWorkout, RunCorrection, StravaRun } from '../shared/types.js';
+import type { HealthWorkoutUpload, PlannedWorkout, RunCorrection, SyncedRun } from '../shared/types.js';
 import type { TrainingDay } from '../shared/trainingWeeks.js';
 import {
   applyCorrectionToRun,
@@ -15,7 +15,6 @@ import {
   parseDistanceInputToMeters,
   sessionHasCorrectedDistance,
 } from '../shared/runCorrections.js';
-import { normalizeStravaActivity } from '../server/services/strava.js';
 import { DayDetailContent } from '../src/components/DayDetailPanel.js';
 
 const db = await import('../server/db.js');
@@ -23,7 +22,7 @@ const { describeWorkoutAndRuns } = await import('../server/services/runDecisions
 const { buildHealthCoachContextFromData } = await import('../server/services/appleHealth.js');
 const { syncMatchedRunsToReports } = await import('../server/services/reviewEngine.js');
 
-const BASE_RUN: StravaRun = {
+const BASE_RUN: SyncedRun = {
   id: 'run-tm-1',
   name: 'Morning Indoor Run',
   sportType: 'Run',
@@ -70,7 +69,7 @@ const TREADMILL_WORKOUT: PlannedWorkout = {
   },
 };
 
-function makeDay(run: StravaRun, workout: PlannedWorkout | null = TREADMILL_WORKOUT): TrainingDay {
+function makeDay(run: SyncedRun, workout: PlannedWorkout | null = TREADMILL_WORKOUT): TrainingDay {
   return {
     date: '2026-12-14',
     dayOfWeek: 'Monday',
@@ -107,7 +106,7 @@ beforeEach(() => {
 
 describe('treadmill run detection and distance parsing', () => {
   it('detects treadmill runs from workout flag, indoor flags, VirtualRun, or title', () => {
-    const outdoor: StravaRun = {
+    const outdoor: SyncedRun = {
       ...BASE_RUN,
       name: 'Morning Run',
       health: { activityType: 'running', isIndoor: false },
@@ -136,50 +135,6 @@ describe('treadmill run detection and distance parsing', () => {
 
     assert.equal(formatDistanceInputValue(8046.7, 'mi'), '5.00');
     assert.equal(formatDistanceInputValue(8420, 'km'), '8.42');
-  });
-
-  it('sets isIndoor on Strava trainer and VirtualRun activities', () => {
-    const trainer = normalizeStravaActivity({
-      id: 101,
-      name: 'Morning Run',
-      type: 'Run',
-      sport_type: 'Run',
-      start_date: '2026-12-14T13:00:00Z',
-      distance: 7000,
-      moving_time: 2700,
-      elapsed_time: 2700,
-      total_elevation_gain: 0,
-      average_speed: 7000 / 2700,
-      trainer: true,
-    });
-    assert.equal(trainer.isIndoor, true);
-
-    const virtualRun = normalizeStravaActivity({
-      id: 102,
-      name: 'Zwift Run',
-      sport_type: 'VirtualRun',
-      start_date: '2026-12-14T13:00:00Z',
-      distance: 8000,
-      moving_time: 2700,
-      elapsed_time: 2700,
-      total_elevation_gain: 0,
-      average_speed: 8000 / 2700,
-    });
-    assert.equal(virtualRun.isIndoor, true);
-
-    const outdoor = normalizeStravaActivity({
-      id: 103,
-      name: 'Park Loop',
-      sport_type: 'Run',
-      start_date: '2026-12-14T13:00:00Z',
-      distance: 8000,
-      moving_time: 2700,
-      elapsed_time: 2700,
-      total_elevation_gain: 45,
-      average_speed: 8000 / 2700,
-      trainer: false,
-    });
-    assert.equal(outdoor.isIndoor, undefined);
   });
 });
 
@@ -329,7 +284,7 @@ describe('manual treadmill distance corrections', () => {
     assert.match(indoorText, /- Where: Indoors, on a treadmill/);
     assert.match(indoorText, /- Average heart rate:/);
 
-    const outdoorRun: StravaRun = { ...BASE_RUN, name: 'Morning Run', health: { activityType: 'running' } };
+    const outdoorRun: SyncedRun = { ...BASE_RUN, name: 'Morning Run', health: { activityType: 'running' } };
     const outdoorText = describeWorkoutAndRuns({ workout: outdoorWorkout, runs: [outdoorRun], units: 'mi' });
     assert.match(outdoorText, /- Distance:/);
     assert.match(outdoorText, /- Average pace:/);
@@ -450,7 +405,7 @@ describe('treadmill distance UI rendering', () => {
   });
 
   it('does not show Correct distance on ordinary outdoor runs', () => {
-    const outdoor: StravaRun = {
+    const outdoor: SyncedRun = {
       ...BASE_RUN,
       name: 'Morning Run',
       health: { activityType: 'running', isIndoor: false },

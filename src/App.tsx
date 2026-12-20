@@ -10,7 +10,7 @@ import type {
   ScheduleConfig,
   SchedulerStatus,
   ShoeWithStats,
-  StravaRun,
+  SyncedRun,
   ThemeColorId,
   WeeklyReportRecord,
 } from '../shared/types';
@@ -247,13 +247,12 @@ export default function App() {
   const [assessments, setAssessments] = useState<AssessmentRecord[]>([]);
   const [roadmaps, setRoadmaps] = useState<MacrocycleRoadmap[]>([]);
   const [selectedMacrocycleId, setSelectedMacrocycleId] = useState<string | null>(null);
-  const [persistedRuns, setPersistedRuns] = useState<StravaRun[]>([]);
+  const [persistedRuns, setPersistedRuns] = useState<SyncedRun[]>([]);
   const [races, setRaces] = useState<RaceEvent[]>([]);
   const [shoes, setShoes] = useState<ShoeWithStats[]>([]);
   const [scheduler, setScheduler] = useState<SchedulerStatus | null>(null);
   const [liveSync, setLiveSync] = useState<LiveRunsSyncState | null>(null);
   const [isSyncingRuns, setIsSyncingRuns] = useState(false);
-  const [isBackfillingRuns, setIsBackfillingRuns] = useState(false);
   const [syncError, setSyncError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [isGenerating, setIsGenerating] = useState(false);
@@ -473,28 +472,6 @@ export default function App() {
     [clearAuthenticatedState, hydrateFromOfflineSnapshot, loadAll, settings]
   );
 
-  const handleBackfillRuns = useCallback(async (days = 90) => {
-    setErrorBanner(null);
-    setIsBackfillingRuns(true);
-    try {
-      const res = await api.backfillRuns(days);
-      setPersistedRuns(res.runs);
-      void api.getShoes().then((s) => setShoes(s.shoes)).catch(() => undefined);
-      if (res.updatedReports.length > 0) {
-        const byId = new Map(res.updatedReports.map((r) => [r.id, r]));
-        setReports((prev) => prev.map((r) => byId.get(r.id) ?? r));
-      }
-      setInfoBanner(
-        `Synced ${res.fetchedCount} ${res.fetchedCount === 1 ? 'run' : 'runs'} from the last ${res.days} days (${res.runs.length} total saved).`
-      );
-    } catch (err) {
-      if (err instanceof AuthRequiredError) return;
-      setErrorBanner(err instanceof Error ? err.message : String(err));
-    } finally {
-      setIsBackfillingRuns(false);
-    }
-  }, []);
-
   useEffect(() => {
     setOnAuthRequired(() => {
       clearAuthenticatedState();
@@ -537,15 +514,7 @@ export default function App() {
         await loadAll();
         if (!active) return;
 
-        const stravaStatus = params.get('strava');
-        if (stravaStatus === 'connected') {
-          setInfoBanner('Strava connected! Importing your recent 90-day run history...');
-          window.history.replaceState({}, '', '/');
-          void handleBackfillRuns(90).then(() => syncLiveRuns(true));
-        } else if (stravaStatus === 'error') {
-          setErrorBanner(`Strava OAuth error: ${params.get('reason') || 'unknown error'}`);
-          window.history.replaceState({}, '', '/');
-        } else if (window.location.pathname.toLowerCase().replace(/^\/+|\/+$/g, '') === 'reviews') {
+        if (window.location.pathname.toLowerCase().replace(/^\/+|\/+$/g, '') === 'reviews') {
           window.history.replaceState({}, '', '/');
         } else if (params.has('date') || params.has('assessment')) {
           window.history.replaceState({}, '', window.location.pathname || '/');
@@ -569,13 +538,7 @@ export default function App() {
     return () => {
       active = false;
     };
-  }, [
-    clearAuthenticatedState,
-    handleBackfillRuns,
-    hydrateFromOfflineSnapshot,
-    loadAll,
-    syncLiveRuns,
-  ]);
+  }, [clearAuthenticatedState, hydrateFromOfflineSnapshot, loadAll]);
 
   const handleLogout = useCallback(async () => {
     try {
@@ -684,7 +647,7 @@ export default function App() {
     };
   }, [authState, loadAll]);
 
-  // Pick up runs synced in the background (Strava webhook) when opening Training or Roadmap
+  // Pick up runs synced in the background (Apple Health uploads) when opening Training or Roadmap
   useEffect(() => {
     if (
       authState === 'authenticated' &&
@@ -1268,7 +1231,7 @@ export default function App() {
   const applyRunCorrectionResult = (
     res: {
       liveSync: LiveRunsSyncState | null;
-      runs?: StravaRun[];
+      runs?: SyncedRun[];
       updatedReports?: WeeklyReportRecord[];
       autoAmendmentStarted?: boolean;
     },
@@ -1313,7 +1276,7 @@ export default function App() {
     }
   };
 
-  const applyRunNotesResult = (res: { liveSync: LiveRunsSyncState | null; runs?: StravaRun[] }) => {
+  const applyRunNotesResult = (res: { liveSync: LiveRunsSyncState | null; runs?: SyncedRun[] }) => {
     if (res.liveSync) {
       setLiveSync(res.liveSync);
     } else {
@@ -1351,7 +1314,7 @@ export default function App() {
       const prevLiveSync = liveSync;
       const prevShoes = shoes;
 
-      const patchRun = (r: StravaRun): StravaRun => {
+      const patchRun = (r: SyncedRun): SyncedRun => {
         if (r.id !== runId) return r;
         if (!shoeId) {
           const { shoeId: _removed, ...rest } = r;
@@ -1491,7 +1454,6 @@ export default function App() {
         ? 'animate-pulse bg-slop-accent'
         : 'bg-emerald-500';
 
-  const needsStravaSetup = settings?.dataSource === 'strava_api' && !settings.stravaConnected;
   const syncSourceLabel = dataSourceLabel(settings?.dataSource);
   // State-or-freshness label shared by the desktop rail and the mobile header pill.
   // The last sync time comes from the server cache on load, so "Not synced" means no sync has happened yet.
@@ -1503,11 +1465,9 @@ export default function App() {
       ? 'Syncing...'
       : syncError
         ? 'Sync error'
-        : needsStravaSetup
-          ? 'Set up Strava'
-          : liveSync
-            ? formatTimeAgo(liveSync.fetchedAt)
-            : 'Not synced';
+        : liveSync
+          ? formatTimeAgo(liveSync.fetchedAt)
+          : 'Not synced';
 
   const isCoachFullScreen = tab === 'coach' && !isOfflineMode && !loading && Boolean(settings);
   const mobileHeaderRef = useRef<HTMLElement | null>(null);
@@ -1608,7 +1568,6 @@ export default function App() {
       <Suspense fallback={viewLoadingFallback}>
         <OnboardingView
           settings={settings}
-          isBackfillingRuns={isBackfillingRuns}
           notice={
             errorBanner
               ? { type: 'err', text: errorBanner }
@@ -1714,7 +1673,7 @@ export default function App() {
             </nav>
           </div>
 
-          {/* Sidebar Footer: Next Race + Strava Sync */}
+          {/* Sidebar Footer: Next Race + Run Sync */}
           <div className="space-y-2 border-t border-black/[0.07] pt-4 dark:border-white/[0.08]">
             {nextRace && (
               <a
@@ -1750,13 +1709,13 @@ export default function App() {
                 type="button"
                 onClick={() => (isOfflineMode ? void handleReconnect() : void syncLiveRuns(true))}
                 disabled={isSyncingRuns || isReconnecting}
-                title={isOfflineMode ? 'Retry connection to SlopMiles server' : syncError || 'Sync Strava runs'}
+                title={isOfflineMode ? 'Retry connection to SlopMiles server' : syncError || `Sync ${syncSourceLabel} runs`}
                 className="flex w-full items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-xs font-semibold text-stone-700 transition hover:bg-black/[0.04] hover:text-slop-ink disabled:opacity-60 dark:text-stone-300 dark:hover:bg-white/[0.06]"
               >
                 <span className="flex min-w-0 items-center gap-2">
                   <span aria-hidden="true" className={`h-2 w-2 shrink-0 rounded-full ${syncStatusDot}`} />
                   <span className="truncate">
-                    {isOfflineMode || needsStravaSetup
+                    {isOfflineMode
                       ? syncLabel
                       : `${syncSourceLabel} · ${syncLabel}`}
                   </span>
@@ -1946,12 +1905,10 @@ export default function App() {
                   settings={settings}
                   races={races}
                   liveSync={liveSync}
-                  isBackfillingRuns={isBackfillingRuns}
                   isGenerating={effectiveIsBusy}
                   isOffline={isOfflineMode}
                   focusReviewSignal={focusReviewSignal}
                   focusDateSignal={focusDateSignal}
-                  onBackfillRuns={handleBackfillRuns}
                   onOpenAssessment={openAssessment}
                   onGenerateReview={handleGenerateReview}
                   onDeleteReport={handleDeleteReport}
@@ -2108,7 +2065,6 @@ export default function App() {
                   settings={settings}
                   scheduler={scheduler}
                   isGenerating={effectiveIsBusy}
-                  isBackfillingRuns={isBackfillingRuns}
                   authRequired={authRequired}
                   activeTab={settingsTab}
                   onTabChange={switchSettingsTab}
@@ -2133,7 +2089,6 @@ export default function App() {
                   }}
                   onSaveSchedule={handleSaveSchedule}
                   onRunNow={handleGenerateReview}
-                  onBackfillRuns={handleBackfillRuns}
                   onDeleteAllData={handleDeleteAllData}
                   onLogout={handleLogout}
                   shoes={shoes}

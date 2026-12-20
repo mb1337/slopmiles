@@ -17,7 +17,7 @@ export const WEEKLY_REVIEW_LOADING_MESSAGES: readonly string[] = [
   'Giving your foam roller a pep talk for next week...',
   'Checking the taper-tantrum forecast...',
   'Finding the exact sweet spot between PRs and nap time...',
-  'Making sure your Strava kudos-to-mile ratio stays healthy...',
+  'Making sure your watch-to-mile ratio stays healthy...',
   'Mapping out next week’s long run and mid-run snack strategy...',
   'Translating heavy legs into smarter recovery days...',
   'Crunching time on feet so your legs get all the credit...',
@@ -39,7 +39,7 @@ export const COACH_CHAT_LOADING_MESSAGES: readonly string[] = [
   'Sharpening the red pen for this week’s plan...',
   'Making sure your easy days stay actually easy...',
   'Looking for sneaky ways to keep your legs fresh...',
-  'Reading the Strava tea leaves...',
+  'Reading the heart-rate tea leaves...',
   'Checking if we can trade hills for pancakes...',
   'Tuning your paces to match how you feel...',
 ];

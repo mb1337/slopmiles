@@ -57,7 +57,7 @@ if (args.includes('--print')) {
       env: {
         OPENROUTER_API_KEY: process.env.OPENROUTER_API_KEY ?? null,
         PI_CODING_AGENT_DIR: process.env.PI_CODING_AGENT_DIR ?? null,
-        STRAVA_CLIENT_SECRET: process.env.STRAVA_CLIENT_SECRET ?? null,
+        CRON_SECRET: process.env.CRON_SECRET ?? null,
       },
     }), 'utf8');
 
@@ -195,9 +195,9 @@ describe('Pi Agent integration', () => {
   it('runs pi headless in the workspace with model, thinking level, and a stdin prompt', async () => {
     setMockMode({ replyText: 'Keep Tuesday aerobic.' });
     const prevKey = process.env.OPENROUTER_API_KEY;
-    const prevSecret = process.env.STRAVA_CLIENT_SECRET;
+    const prevSecret = process.env.CRON_SECRET;
     process.env.OPENROUTER_API_KEY = 'or-test-key';
-    process.env.STRAVA_CLIENT_SECRET = 'strava-secret';
+    process.env.CRON_SECRET = 'cron-secret';
     try {
       const wsDir = fs.mkdtempSync(path.join(tmpDir, 'ws-'));
       const out = await piCli.runPiWorkspacePrompt({
@@ -238,12 +238,12 @@ describe('Pi Agent integration', () => {
 
       assert.equal(captured.env.OPENROUTER_API_KEY, 'or-test-key');
       assert.equal(captured.env.PI_CODING_AGENT_DIR, piAgentDir);
-      assert.equal(captured.env.STRAVA_CLIENT_SECRET, null);
+      assert.equal(captured.env.CRON_SECRET, null);
     } finally {
       if (prevKey === undefined) delete process.env.OPENROUTER_API_KEY;
       else process.env.OPENROUTER_API_KEY = prevKey;
-      if (prevSecret === undefined) delete process.env.STRAVA_CLIENT_SECRET;
-      else process.env.STRAVA_CLIENT_SECRET = prevSecret;
+      if (prevSecret === undefined) delete process.env.CRON_SECRET;
+      else process.env.CRON_SECRET = prevSecret;
     }
   });
 

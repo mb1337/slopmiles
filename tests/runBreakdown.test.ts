@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import type { HealthLap, StravaRun } from '../shared/types.js';
+import type { HealthLap, SyncedRun } from '../shared/types.js';
 import { lapsForUnits, runBreakdown } from '../shared/runBreakdown.js';
 import { formatClock, formatPace, formatPaceClock } from '../shared/format.js';
 
@@ -16,7 +16,7 @@ const lap = (index: number, unit: 'mi' | 'km' | undefined, kind: HealthLap['kind
 
 const split = (n: number, meters: number) => ({ splitNumber: n, distanceMeters: meters, elapsedSeconds: 300, averageSpeedMps: 3 });
 
-function run(extra: Partial<StravaRun>): StravaRun {
+function run(extra: Partial<SyncedRun>): SyncedRun {
   return {
     id: 'r',
     name: 'Run',
@@ -34,7 +34,7 @@ function run(extra: Partial<StravaRun>): StravaRun {
   };
 }
 
-const health = (laps: HealthLap[]) => ({ activityType: 'running', hasSeries: true, laps }) as StravaRun['health'];
+const health = (laps: HealthLap[]) => ({ activityType: 'running', hasSeries: true, laps }) as SyncedRun['health'];
 
 describe('run breakdown', () => {
   it('shows the segment series in the athlete units instead of splits', () => {

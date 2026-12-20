@@ -3,7 +3,7 @@ import type {
   DataSourceMode,
   PlannedWorkout,
   RaceEvent,
-  StravaRun,
+  SyncedRun,
   WeeklyReportRecord,
 } from './types.js';
 import {
@@ -31,7 +31,7 @@ export interface TrainingDay {
   isFuture: boolean;
   workout: PlannedWorkout | null;
   workoutReportId: string | null;
-  runs: StravaRun[];
+  runs: SyncedRun[];
   races: RaceEvent[];
   loggedMovingSeconds: number;
   loggedDistanceMeters: number;
@@ -61,7 +61,7 @@ export interface TrainingWeek {
   isPastWeek: boolean;
   isFutureWeek: boolean;
   days: TrainingDay[];
-  runs: StravaRun[];
+  runs: SyncedRun[];
   planReport: WeeklyReportRecord | null;
   reviewReport: WeeklyReportRecord | null;
   reviewRelationship: 'week_review' | null;
@@ -172,8 +172,8 @@ export function getPlanTargetMinutes(report: WeeklyReportRecord | null): number 
     .reduce((acc, w) => acc + (w.targetDurationMinutes || 0), 0);
 }
 
-export function mergeRunsById(primary: StravaRun[], secondary: StravaRun[]): StravaRun[] {
-  const byId = new Map<string, StravaRun>();
+export function mergeRunsById(primary: SyncedRun[], secondary: SyncedRun[]): SyncedRun[] {
+  const byId = new Map<string, SyncedRun>();
   for (const run of primary) {
     byId.set(run.id, run);
   }
@@ -189,7 +189,7 @@ export function mergeRunsById(primary: StravaRun[], secondary: StravaRun[]): Str
 
 export interface BuildTrainingWeeksOptions {
   reports: WeeklyReportRecord[];
-  runs: StravaRun[];
+  runs: SyncedRun[];
   races?: RaceEvent[];
   todayIso: string;
   reviewDayOfWeek: number;
@@ -197,7 +197,7 @@ export interface BuildTrainingWeeksOptions {
   dataSource?: DataSourceMode;
   /**
    * When true, `runs` comes from the reconciled `synced_runs` table and is treated as authoritative
-   * (preventing deleted Strava runs from being resurrected out of historical `report.runsSnapshot`).
+   * (preventing deleted runs from being resurrected out of historical `report.runsSnapshot`).
    */
   runsAreAuthoritative?: boolean;
 }
@@ -219,11 +219,11 @@ export function buildTrainingWeeks(options: BuildTrainingWeeksOptions): Training
     ? options.runs.filter((r) => r.source === dataSource)
     : options.runs;
 
-  let sourceRuns: StravaRun[];
+  let sourceRuns: SyncedRun[];
   if (runsAreAuthoritative) {
     sourceRuns = mergeRunsById(explicitRuns, []);
   } else {
-    const snapshotRuns: StravaRun[] = [];
+    const snapshotRuns: SyncedRun[] = [];
     for (const rep of sortedReports) {
       for (const run of rep.runsSnapshot ?? []) {
         snapshotRuns.push(run);
@@ -233,7 +233,7 @@ export function buildTrainingWeeks(options: BuildTrainingWeeksOptions): Training
   }
 
   // Index runs by local calendar date
-  const runsByDate = new Map<string, StravaRun[]>();
+  const runsByDate = new Map<string, SyncedRun[]>();
   let earliestDate = todayIso;
   let latestDate = todayIso;
 
@@ -318,7 +318,7 @@ export function buildTrainingWeeks(options: BuildTrainingWeeksOptions): Training
 
     // Build 7 consecutive calendar days
     const days: TrainingDay[] = [];
-    const weekRuns: StravaRun[] = [];
+    const weekRuns: SyncedRun[] = [];
     let daysFromPrimaryPlanReport = 0;
     let totalPlannedDaysInWeek = 0;
     for (let i = 0; i < 7; i++) {

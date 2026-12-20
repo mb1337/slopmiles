@@ -37,7 +37,6 @@ struct OnboardingView: View {
 
     @Environment(AppSession.self) private var session
     @Environment(\.slop) private var theme
-    @Environment(\.openURL) private var openURL
     @SceneStorage("onboardingStep") private var storedStep = Step.about.rawValue
     @State private var draft: AthleteProfile
     @State private var isBusy = false
@@ -412,7 +411,6 @@ struct OnboardingView: View {
             )
             if let settings {
                 appleHealthCard(settings)
-                stravaCard(settings)
                 if settings.demoDataAvailable == true {
                     sourceCard(
                         title: String(localized: "Demo runs"),
@@ -465,41 +463,6 @@ struct OnboardingView: View {
                     }
                     .buttonStyle(OutlineButtonStyle())
                     .disabled(isBusy)
-                }
-            }
-        }
-    }
-
-    private func stravaCard(_ settings: AppSettings) -> some View {
-        let active = settings.dataSource == "strava_api"
-        return sourceCard(
-            title: String(localized: "Strava"),
-            detail: settings.stravaConnected
-                ? String(localized: "Connected\(settings.stravaAthleteName.map { " · \($0)" } ?? "")")
-                : String(localized: "Authorize Strava in the web app, then come back here."),
-            systemImage: "link",
-            active: active && settings.stravaConnected
-        ) {
-            if settings.stravaConnected {
-                if !active {
-                    Button("Use Strava") { setDataSource("strava_api") }
-                        .buttonStyle(OutlineButtonStyle())
-                        .disabled(isBusy)
-                }
-            } else {
-                HStack(spacing: 8) {
-                    Button {
-                        openURL(session.client.baseURL.appending(path: "settings/connection"))
-                    } label: {
-                        Label("Open Web App", systemImage: "safari").labelStyle(TightLabelStyle())
-                    }
-                    .buttonStyle(OutlineButtonStyle())
-                    Button {
-                        Task { await session.loadSettings() }
-                    } label: {
-                        Label("Check Again", systemImage: "arrow.clockwise").labelStyle(TightLabelStyle())
-                    }
-                    .buttonStyle(OutlineButtonStyle())
                 }
             }
         }
@@ -851,9 +814,8 @@ struct OnboardingView: View {
 
     private var runsSummary: String {
         switch settings?.dataSource {
-        case "apple_health": String(localized: "Apple Health")
         case "demo": String(localized: "Demo runs")
-        default: settings?.stravaConnected == true ? "Strava" : String(localized: "Strava (not connected yet)")
+        default: hasRunSource ? String(localized: "Apple Health") : String(localized: "Apple Health (not synced yet)")
         }
     }
 
@@ -861,8 +823,8 @@ struct OnboardingView: View {
         guard let settings else { return nil }
         if !hasRunSource {
             return session.needsInitialAssessment
-                ? String(localized: "Connect a source of runs first for a useful assessment.")
-                : String(localized: "Connect a source of runs so your coach can review your weeks.")
+                ? String(localized: "Turn on Apple Health first for a useful assessment.")
+                : String(localized: "Turn on Apple Health so your coach can review your weeks.")
         }
         let provider = AIProvider(settingsValue: settings.aiProvider)
         if !AIProviderSection.isAvailable(provider, settings) {
@@ -876,7 +838,6 @@ struct OnboardingView: View {
     private var hasRunSource: Bool {
         guard let settings else { return false }
         switch settings.dataSource {
-        case "strava_api": return settings.stravaConnected
         case "apple_health": return settings.appleHealth?.hasData == true || session.health.isEnabled
         case "demo": return true
         default: return false

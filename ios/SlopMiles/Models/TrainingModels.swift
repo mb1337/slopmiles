@@ -15,7 +15,7 @@ nonisolated enum WorkoutType: String, LenientStringEnum, CaseIterable {
     }
 
     /// Mirrors `canManuallyCompleteWorkout`: running workouts complete when a synced
-    /// Strava run matches them; only cross-training and strength are checked off by hand.
+    /// synced run matches them; only cross-training and strength are checked off by hand.
     var isManuallyCompletable: Bool { self == .cross || self == .strength }
 }
 

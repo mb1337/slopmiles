@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { after, before, describe, it } from 'node:test';
-import type { StravaRun } from '../shared/types.js';
+import type { SyncedRun } from '../shared/types.js';
 
 const tempDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'slopmiles-scheduler-status-test-'));
 const mockAgyPath = path.join(tempDataDir, 'mock-agy.mjs');
@@ -155,7 +155,7 @@ after(() => {
   fs.rmSync(tempDataDir, { recursive: true, force: true });
 });
 
-function makeRun(id: string, dateIso: string): StravaRun {
+function makeRun(id: string, dateIso: string): SyncedRun {
   return {
     id,
     name: 'Easy Run',
@@ -177,8 +177,8 @@ describe('scheduler active job status and end-of-macrocycle assessment lifecycle
     // 1. Initial assessment on 2026-12-06 -> coach designs first macrocycle ending 2026-12-27
     fs.writeFileSync(mockRoadmapEndDatePath, '2026-12-27', 'utf8');
 
-    let resolveFirst!: (runs: StravaRun[]) => void;
-    const firstRuns = new Promise<StravaRun[]>((resolve) => {
+    let resolveFirst!: (runs: SyncedRun[]) => void;
+    const firstRuns = new Promise<SyncedRun[]>((resolve) => {
       resolveFirst = resolve;
     });
 
@@ -224,8 +224,8 @@ describe('scheduler active job status and end-of-macrocycle assessment lifecycle
     assert.equal(firstResult.roadmap.endDate, '2026-12-27');
 
     // 2. Weekly review on 2026-12-13 (mid-cycle) -> NO assessment runs
-    let resolveSecond!: (runs: StravaRun[]) => void;
-    const secondRuns = new Promise<StravaRun[]>((resolve) => {
+    let resolveSecond!: (runs: SyncedRun[]) => void;
+    const secondRuns = new Promise<SyncedRun[]>((resolve) => {
       resolveSecond = resolve;
     });
 
@@ -344,7 +344,7 @@ describe('scheduler active job status and end-of-macrocycle assessment lifecycle
 
   it('clears activeJob and records error details when a weekly review fails', async () => {
     let rejectRuns!: (err: Error) => void;
-    const deferredRuns = new Promise<StravaRun[]>((_resolve, reject) => {
+    const deferredRuns = new Promise<SyncedRun[]>((_resolve, reject) => {
       rejectRuns = reject;
     });
 
@@ -357,22 +357,22 @@ describe('scheduler active job status and end-of-macrocycle assessment lifecycle
     assert.equal(midFlight.isRunningNow, true);
     assert.equal(midFlight.activeJob?.kind, 'weekly_review');
 
-    rejectRuns(new Error('Simulated Strava fetch failure'));
-    await assert.rejects(() => jobPromise, /Simulated Strava fetch failure/);
+    rejectRuns(new Error('Simulated run fetch failure'));
+    await assert.rejects(() => jobPromise, /Simulated run fetch failure/);
 
     const afterFail = schedulerModule.getSchedulerStatus();
     assert.equal(afterFail.isRunningNow, false);
     assert.equal(afterFail.activeJob, null);
     assert.equal(afterFail.lastCompletedJob?.id, midFlight.activeJob?.id);
     assert.equal(afterFail.lastCompletedJob?.status, 'error');
-    assert.match(afterFail.lastCompletedJob?.message ?? '', /Simulated Strava fetch failure/);
+    assert.match(afterFail.lastCompletedJob?.message ?? '', /Simulated run fetch failure/);
   });
 
   it('rejects a stale amendment and keeps the latest workout edits on retry', async () => {
     const report = dbModule.listWeeklyReports(1, 'demo')[0];
     const workout = report.analysis.plan.find((item) => item.workoutType === 'easy');
     assert.ok(workout);
-    const deferred = Promise.withResolvers<StravaRun[]>();
+    const deferred = Promise.withResolvers<SyncedRun[]>();
     const now = new Date('2026-12-28T12:00:00Z');
     const amendment = schedulerModule.runChatReviewAmendment({
       reportId: report.id,
@@ -434,7 +434,7 @@ describe('scheduler active job status and end-of-macrocycle assessment lifecycle
         },
       },
     });
-    const deferred = Promise.withResolvers<StravaRun[]>();
+    const deferred = Promise.withResolvers<SyncedRun[]>();
     const now = new Date('2026-12-29T12:00:00Z');
     const attempt = applyCoachChatProposal(message.id, { now, fetchRunsOverride: () => deferred.promise });
     assert.ok(dbModule.getRaceById(race.id));

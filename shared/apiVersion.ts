@@ -8,5 +8,5 @@
  * Raise MIN_SUPPORTED_API_VERSION only when the server drops compatibility with older
  * clients; they read it from GET /api/meta and can ask the user to update.
  */
-export const API_VERSION = 1;
-export const MIN_SUPPORTED_API_VERSION = 1;
+export const API_VERSION = 2;
+export const MIN_SUPPORTED_API_VERSION = 2;

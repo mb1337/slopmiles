@@ -9,7 +9,7 @@ import type {
   AthleteProfile,
   MacrocycleRoadmap,
   RaceEvent,
-  StravaRun,
+  SyncedRun,
 } from '../shared/types.js';
 import {
   buildMacrocycles,
@@ -66,7 +66,7 @@ function makeAssessment(overrides: Partial<AssessmentRecord> = {}): AssessmentRe
     windowStartDate: overrides.windowStartDate ?? '2026-09-14',
     windowEndDate: overrides.windowEndDate ?? '2026-12-06',
     lookbackDays: overrides.lookbackDays ?? 84,
-    dataSource: overrides.dataSource ?? 'strava_api',
+    dataSource: overrides.dataSource ?? 'apple_health',
     generatorMode: overrides.generatorMode ?? 'antigravity_cli',
     modelUsed: overrides.modelUsed ?? 'gemini-4-neon-high',
     triggerType: overrides.triggerType ?? 'initial',
@@ -88,7 +88,7 @@ function makeRoadmap(overrides: Partial<MacrocycleRoadmap> = {}): MacrocycleRoad
     id: overrides.id ?? 'rm-1',
     createdAt: overrides.createdAt ?? '2026-12-06T12:00:00Z',
     updatedAt: overrides.updatedAt,
-    dataSource: overrides.dataSource ?? 'strava_api',
+    dataSource: overrides.dataSource ?? 'apple_health',
     generatorMode: overrides.generatorMode ?? 'antigravity_cli',
     modelUsed: overrides.modelUsed ?? 'gemini-4-neon-high',
     title: overrides.title ?? 'Spring Half Marathon Build',
@@ -137,7 +137,7 @@ function makeRoadmap(overrides: Partial<MacrocycleRoadmap> = {}): MacrocycleRoad
   };
 }
 
-function makeRun(id: string, localDate: string, movingMin: number): StravaRun {
+function makeRun(id: string, localDate: string, movingMin: number): SyncedRun {
   return {
     id,
     name: `Run ${id}`,
@@ -150,7 +150,7 @@ function makeRun(id: string, localDate: string, movingMin: number): StravaRun {
     totalElevationGainMeters: 60,
     averageSpeedMps: 3.0,
     averageHeartrate: 144,
-    source: 'strava_api',
+    source: 'apple_health',
   };
 }
 
@@ -182,7 +182,7 @@ describe('buildMacrocycles pairing (assessments are to roadmaps what weekly revi
       todayIso: '2026-12-12',
       reviewDayOfWeek: 0,
       timezone: 'America/Chicago',
-      dataSource: 'strava_api',
+      dataSource: 'apple_health',
     });
 
     assert.equal(macrocycles.length, 2);
@@ -261,7 +261,7 @@ describe('buildMacrocycles pairing (assessments are to roadmaps what weekly revi
       assessments: [cycle1Assessment, initialAssessment],
       runs: [],
       todayIso: '2027-02-24',
-      dataSource: 'strava_api',
+      dataSource: 'apple_health',
     });
 
     assert.equal(macrocycles.length, 3);
@@ -288,7 +288,7 @@ describe('buildMacrocycles pairing (assessments are to roadmaps what weekly revi
 
 describe('roadmap SQLite persistence, workspaces, and Coach Chat proposals', () => {
   it('saves, lists, resolves active roadmap, and unlinks cleanly on delete', () => {
-    dbModule.saveDataSource('strava_api');
+    dbModule.saveDataSource('apple_health');
     const initAssess = makeAssessment({ id: 'assess-db-init', triggerType: 'initial' });
     dbModule.saveAssessment(initAssess);
 
@@ -296,7 +296,7 @@ describe('roadmap SQLite persistence, workspaces, and Coach Chat proposals', () 
     dbModule.saveRoadmap(rm1);
 
     assert.equal(dbModule.getRoadmapById('rm-db-1')?.title, 'Spring Half Marathon Build');
-    assert.equal(dbModule.getActiveRoadmap('strava_api')?.id, 'rm-db-1');
+    assert.equal(dbModule.getActiveRoadmap('apple_health')?.id, 'rm-db-1');
 
     // Attach an assessment reviewing rm-db-1 (before rm-db-2 exists -> no active unassessed roadmap)
     const reviewAssess = makeAssessment({
@@ -307,7 +307,7 @@ describe('roadmap SQLite persistence, workspaces, and Coach Chat proposals', () 
       windowEndDate: '2027-02-21',
     });
     dbModule.saveAssessment(reviewAssess);
-    assert.equal(dbModule.getActiveRoadmap('strava_api'), null);
+    assert.equal(dbModule.getActiveRoadmap('apple_health'), null);
 
     const rm2 = makeRoadmap({
       id: 'rm-db-2',
@@ -319,7 +319,7 @@ describe('roadmap SQLite persistence, workspaces, and Coach Chat proposals', () 
     dbModule.saveRoadmap(rm2);
 
     // Active roadmap should be the unassessed rm-db-2
-    assert.equal(dbModule.getActiveRoadmap('strava_api')?.id, 'rm-db-2');
+    assert.equal(dbModule.getActiveRoadmap('apple_health')?.id, 'rm-db-2');
 
     // Deleting rm-db-1 clears roadmapId on assess-db-2
     assert.equal(dbModule.deleteRoadmap('rm-db-1'), true);
@@ -401,7 +401,7 @@ describe('roadmap SQLite persistence, workspaces, and Coach Chat proposals', () 
   });
 
   it('diffs roadmap.json edits in Coach Chat workspace and applies staged roadmap proposals', async () => {
-    dbModule.saveDataSource('strava_api');
+    dbModule.saveDataSource('apple_health');
     const existingRm = makeRoadmap({ id: 'rm-chat-1' });
     dbModule.saveRoadmap(existingRm);
 

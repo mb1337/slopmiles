@@ -10,7 +10,7 @@ import type {
   HealthSeries,
   HealthWorkoutUpload,
   RunCorrection,
-  StravaRun,
+  SyncedRun,
   WeeklyReportRecord,
 } from '../shared/types.js';
 import { historySourcesFor, reportsForCoach, runSourceForRecord, sharesHistory } from '../shared/dataSources.js';
@@ -121,12 +121,11 @@ function dailyRange(endIso: string, days: number, last: Partial<HealthDailyMetri
 }
 
 describe('data source history', () => {
-  it('shares plan history between Strava and Apple Health only', () => {
-    assert.deepEqual(historySourcesFor('apple_health'), ['strava_api', 'apple_health']);
+  it('keeps demo history apart from Apple Health', () => {
+    assert.deepEqual(historySourcesFor('apple_health'), ['apple_health']);
     assert.deepEqual(historySourcesFor('demo'), ['demo']);
-    assert.ok(sharesHistory('strava_api', 'apple_health'));
     assert.ok(!sharesHistory('demo', 'apple_health'));
-    assert.equal(runSourceForRecord('strava_api', 'apple_health'), 'apple_health');
+    assert.equal(runSourceForRecord('apple_health', 'apple_health'), 'apple_health');
     assert.equal(runSourceForRecord('demo', 'apple_health'), 'demo');
   });
 });
@@ -311,54 +310,26 @@ describe('Apple Health ingest', () => {
     health.ingestAppleHealthSync(health.parseAppleHealthSyncRequest({ workouts: [run] }));
   });
 
-  it('keeps Strava-era plans visible after switching to Apple Health', () => {
-    db.saveWeeklyReport({
-      id: 'strava-report',
+  it('does not auto-amend a review whose Strava runs were deleted', () => {
+    const report: WeeklyReportRecord = {
+      id: 'former-strava-report',
       createdAt: '2026-12-06T19:00:00Z',
       weekStartDate: '2026-11-30',
       weekEndDate: '2026-12-06',
       planStartDate: '2026-12-07',
       planEndDate: '2026-12-13',
-      dataSource: 'strava_api',
+      dataSource: 'apple_health',
       generatorMode: 'antigravity_cli',
       modelUsed: 'test',
       triggerType: 'manual',
-      runsCount: 0,
-      totalDistanceKm: 0,
-      totalMovingSeconds: 0,
+      runsCount: 1,
+      totalDistanceKm: 5.4,
+      totalMovingSeconds: 1800,
       totalElevationMeters: 0,
       avgHeartrate: null,
+      // removeStravaData emptied the snapshot; the Apple Health copy of the run is not new.
       runsSnapshot: [],
       analysis: { reviewMarkdown: 'ok', plan: [] },
-    });
-    db.saveDataSource('apple_health');
-    assert.equal(db.getDataSource(), 'apple_health');
-    assert.deepEqual(
-      db.listWeeklyReports(10, 'apple_health').map((r) => r.id),
-      ['strava-report']
-    );
-    assert.equal(db.listWeeklyReports(10, 'demo').length, 0);
-    assert.equal(db.getAppSettings().appleHealth?.enabled, true);
-  });
-
-  it('does not auto-amend a Strava review just because Apple Health ids differ', () => {
-    const stravaRun = { ...syntheticRun('x', '2026-12-02T12:00:00Z', 30), id: '123', source: 'strava_api' as const };
-    const report = {
-      ...db.listWeeklyReports(1, 'apple_health')[0],
-      runsSnapshot: [
-        {
-          id: stravaRun.id,
-          name: 'Morning Run',
-          sportType: 'Run',
-          startDate: '2026-12-02T12:00:00.000Z',
-          distanceMeters: 5400,
-          movingTimeSeconds: 1800,
-          elapsedTimeSeconds: 1800,
-          totalElevationGainMeters: 0,
-          averageSpeedMps: 3,
-          source: 'strava_api' as const,
-        },
-      ],
     };
     const healthRun = analytics.healthWorkoutToRun(
       syntheticRun('HK-SAME', '2026-12-02T12:00:00Z', 30),
@@ -375,7 +346,7 @@ describe('Apple Health ingest', () => {
   });
 
   it('does not auto-amend for a renamed run, but does when its training data also changed', () => {
-    const run: StravaRun = {
+    const run: SyncedRun = {
       id: '123',
       name: 'Morning Run',
       sportType: 'Run',
@@ -385,15 +356,28 @@ describe('Apple Health ingest', () => {
       elapsedTimeSeconds: 1800,
       totalElevationGainMeters: 0,
       averageSpeedMps: 3,
-      source: 'strava_api',
+      source: 'apple_health',
     };
     const report: WeeklyReportRecord = {
-      ...db.listWeeklyReports(1, 'apple_health')[0],
+      id: 'renamed-run-report',
+      createdAt: '2026-12-06T19:00:00Z',
       weekStartDate: '2026-11-30',
       weekEndDate: '2026-12-06',
+      planStartDate: '2026-12-07',
+      planEndDate: '2026-12-13',
+      dataSource: 'apple_health',
+      generatorMode: 'antigravity_cli',
+      modelUsed: 'test',
+      triggerType: 'manual',
+      runsCount: 1,
+      totalDistanceKm: 5.4,
+      totalMovingSeconds: 1800,
+      totalElevationMeters: 0,
+      avgHeartrate: null,
       runsSnapshot: [run],
+      analysis: { reviewMarkdown: 'ok', plan: [] },
     };
-    const detect = (recent: StravaRun, runCorrections: RunCorrection[] = []) =>
+    const detect = (recent: SyncedRun, runCorrections: RunCorrection[] = []) =>
       detectPreviousWeekDataChanges({
         report,
         rawRecentRuns: [recent],
@@ -426,7 +410,7 @@ describe('Apple Health ingest', () => {
 describe('Apple Health lifecycle', () => {
   const workout = syntheticRun('HK-1', '2026-12-02T12:00:00Z', 30);
   const sync = (body: unknown) => health.ingestAppleHealthSync(health.parseAppleHealthSyncRequest(body));
-  function report(run: StravaRun): WeeklyReportRecord {
+  function report(run: SyncedRun): WeeklyReportRecord {
     return {
       id: 'plan', createdAt: '2026-12-06T19:00:00Z', weekStartDate: '2026-11-30',
       weekEndDate: '2026-12-06', planStartDate: '2026-12-07', planEndDate: '2026-12-13',
@@ -443,13 +427,13 @@ describe('Apple Health lifecycle', () => {
 
   beforeEach(() => {
     db.deleteAllUserData();
-    db.saveDataSource('strava_api');
+    db.saveDataSource('demo');
   });
 
   it('rejects empty activation but accepts history uploaded in earlier batches', () => {
     assert.throws(() => sync({ enable: true, workouts: [{}], device: { name: 'Phone' } }),
       health.AppleHealthValidationError);
-    assert.equal(db.getDataSource(), 'strava_api');
+    assert.equal(db.getDataSource(), 'demo');
     assert.deepEqual(db.getAppleHealthMeta(), {});
     sync({ workouts: [workout], final: false });
     assert.doesNotThrow(() => sync({ enable: true }));
@@ -460,21 +444,21 @@ describe('Apple Health lifecycle', () => {
       device: { name: 'Phone' }, characteristics: { dateOfBirth: '1990-01-01' } });
     const run = db.listSyncedRuns({ source: 'apple_health' })[0];
     db.saveWeeklyReport(report(run));
-    db.upsertSyncedRuns([{ ...run, id: '123', source: 'strava_api' }]);
+    db.upsertSyncedRuns([{ ...run, id: '123', source: 'demo' }]);
     assert.deepEqual(db.deleteAllAppleHealthData(), { workouts: 1, dailyMetrics: 2, runs: 1 });
     assert.deepEqual(db.getAppleHealthMeta(), {});
     const edited = db.updateWorkoutCompletion('plan', 'easy', { athleteNotes: 'Edited' });
     assert.equal(edited?.analysis.reviewMarkdown, 'Keep this review.');
     assert.deepEqual(edited?.runsSnapshot, []);
     assert.deepEqual(db.listSyncedRuns({ source: 'apple_health' }), []);
-    assert.equal(db.listSyncedRuns({ source: 'strava_api' }).length, 1);
+    assert.equal(db.listSyncedRuns({ source: 'demo' }).length, 1);
   });
 
-  it('clears a deleted workout match on a shared plan even with no remaining runs', () => {
+  it('clears a deleted workout match on a plan even with no remaining runs', () => {
     const monday = syntheticRun('HK-MON', '2026-12-07T12:00:00Z', 30);
     sync({ workouts: [monday] });
     const run = db.listSyncedRuns({ source: 'apple_health' })[0];
-    db.saveWeeklyReport({ ...report(run), dataSource: 'strava_api', runsSnapshot: [] });
+    db.saveWeeklyReport({ ...report(run), runsSnapshot: [] });
     const [matched] = syncMatchedRunsToReports({ dataSource: 'apple_health', runs: [run] });
     assert.equal(matched.analysis.plan[0].matchedRun?.runId, monday.id);
     const result = sync({ deletedWorkoutIds: [monday.id] });
@@ -500,17 +484,17 @@ describe('Apple Health lifecycle', () => {
     db.saveWeeklyReport(demo);
     const empty = await runCoachChatTurn({ message: 'Hello', reportId: demo.id, allowDemoFallback: true });
     assert.equal(empty.assistantMessage.reportId, undefined);
-    const original = report({ ...run, id: '123', source: 'strava_api' });
+    const original = report(run);
     db.saveWeeklyReport(original);
     const real = await runCoachChatTurn({ message: 'Hello', reportId: demo.id, allowDemoFallback: true });
     assert.equal(real.assistantMessage.reportId, original.id);
-    assert.deepEqual(reportsForCoach([original, demo], 'apple_health').map(r => r.runsSnapshot), [[]]);
+    assert.deepEqual(reportsForCoach([original, demo], 'apple_health').map(r => r.id), [original.id]);
   });
 
-  it('amends from the full active window without mixing provider IDs', async (t) => {
+  it('amends from the full active window', async (t) => {
     sync({ workouts: [workout] });
     const run = db.listSyncedRuns({ source: 'apple_health' })[0];
-    const original = report({ ...run, id: '123', source: 'strava_api' });
+    const original = report(run);
     db.saveWeeklyReport(original);
     db.saveDataSource('apple_health');
     // Force deterministic preview even when a local AI CLI is installed.

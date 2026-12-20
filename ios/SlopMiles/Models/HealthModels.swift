@@ -57,7 +57,7 @@ nonisolated struct HealthLap: Codable, Sendable, Hashable {
     var elevationGainMeters: Double?
 }
 
-/// Extra metrics on Apple Health runs (`StravaRun.health`).
+/// Extra metrics on Apple Health runs (`SyncedRun.health`).
 nonisolated struct HealthRunSummary: Codable, Sendable, Hashable {
     var activityType: String
     var isIndoor: Bool?
@@ -228,7 +228,7 @@ nonisolated struct AppleHealthSyncRequest: Encodable, Sendable {
 
 /// Mirrors shared/dataSources.ts.
 nonisolated enum DataSources {
-    /// Strava and Apple Health share one plan/review history; demo data has its own.
+    /// Apple Health and demo data each have their own plan/review history.
     static func sharesHistory(_ a: String?, _ b: String?) -> Bool {
         guard let a, let b else { return true }
         return a == b || (a == "demo") == (b == "demo")
@@ -236,10 +236,8 @@ nonisolated enum DataSources {
 
     static func label(_ source: String?) -> String {
         switch source {
-        case "strava_api": String(localized: "Strava")
-        case "apple_health": String(localized: "Apple Health")
         case "demo": String(localized: "Demo")
-        default: String(localized: "Strava")
+        default: String(localized: "Apple Health")
         }
     }
 }

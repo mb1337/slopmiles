@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { after, describe, it } from 'node:test';
-import type { StravaRun } from '../shared/types.js';
+import type { SyncedRun } from '../shared/types.js';
 import { applyRunShoes, computeShoesWithStats, shoeDisplayName, sortShoesForDisplay } from '../shared/runShoes.js';
 
 const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'slopmiles-shoes-test-'));
@@ -31,7 +31,7 @@ const SAMPLE_WEBP_BUFFER = Buffer.from([
   0x56, 0x50, 0x38, 0x4c, // VP8L
 ]);
 
-function makeRun(overrides: Partial<StravaRun> = {}): StravaRun {
+function makeRun(overrides: Partial<SyncedRun> = {}): SyncedRun {
   return {
     id: overrides.id ?? 'run-shoe-1',
     name: overrides.name ?? 'Morning Easy Run',
@@ -43,14 +43,14 @@ function makeRun(overrides: Partial<StravaRun> = {}): StravaRun {
     elapsedTimeSeconds: overrides.elapsedTimeSeconds ?? 2450,
     totalElevationGainMeters: overrides.totalElevationGainMeters ?? 42,
     averageSpeedMps: overrides.averageSpeedMps ?? 8046.72 / 2400,
-    source: overrides.source ?? 'strava_api',
+    source: overrides.source ?? 'apple_health',
     ...overrides,
   };
 }
 
 describe('shoe mileage tracking persistence & calculations', () => {
   it('creates, updates, retires, computes mileage with corrections, and survives run re-sync', () => {
-    db.saveDataSource('strava_api');
+    db.saveDataSource('apple_health');
 
     const run1 = makeRun({
       id: 'shoe-run-1',
@@ -66,7 +66,7 @@ describe('shoe mileage tracking persistence & calculations', () => {
       startDate: '2026-12-10T13:00:00Z',
       startDateLocal: '2026-12-10T07:00:00Z',
     });
-    db.upsertSyncedRuns([run1, run2], { timezone: 'America/Chicago', sourceOverride: 'strava_api' });
+    db.upsertSyncedRuns([run1, run2], { timezone: 'America/Chicago', sourceOverride: 'apple_health' });
 
     const peg = db.saveShoe({
       name: 'Pegasus 41',
@@ -91,15 +91,15 @@ describe('shoe mileage tracking persistence & calculations', () => {
     db.setRunShoe(run2.id, speed.id);
 
     // Overlaid onto synced runs
-    const fetchedRun1 = db.getSyncedRunById(run1.id, 'strava_api');
+    const fetchedRun1 = db.getSyncedRunById(run1.id, 'apple_health');
     assert.equal(fetchedRun1?.shoeId, peg.id);
 
     // Re-syncing run without shoeId preserves shoe assignment
     db.upsertSyncedRuns([{ ...run1, name: 'Easy 5 (Renamed)' }], {
       timezone: 'America/Chicago',
-      sourceOverride: 'strava_api',
+      sourceOverride: 'apple_health',
     });
-    const afterResync = db.getSyncedRunById(run1.id, 'strava_api');
+    const afterResync = db.getSyncedRunById(run1.id, 'apple_health');
     assert.equal(afterResync?.name, 'Easy 5 (Renamed)');
     assert.equal(afterResync?.shoeId, peg.id);
 
@@ -113,7 +113,7 @@ describe('shoe mileage tracking persistence & calculations', () => {
       updatedAt: '2026-12-08T15:00:00Z',
     });
 
-    const stats = db.listShoesWithStats({ source: 'strava_api' });
+    const stats = db.listShoesWithStats({ source: 'apple_health' });
     assert.equal(stats.length, 2);
     // Newest shoe first in the rotation
     assert.equal(stats[0].id, speed.id);
@@ -130,7 +130,7 @@ describe('shoe mileage tracking persistence & calculations', () => {
 
     // Retiring a shoe keeps mileage history and moves it after active shoes
     db.saveShoe({ id: speed.id, name: speed.name, retired: true });
-    const afterRetire = db.listShoesWithStats({ source: 'strava_api' });
+    const afterRetire = db.listShoesWithStats({ source: 'apple_health' });
     assert.equal(afterRetire[0].id, peg.id);
     assert.equal(afterRetire[1].id, speed.id);
     assert.equal(afterRetire[1].retired, true);
@@ -138,15 +138,15 @@ describe('shoe mileage tracking persistence & calculations', () => {
 
     // Clearing a run's shoe drops its mileage from the shoe
     db.setRunShoe(run1.id, null);
-    assert.equal(db.getSyncedRunById(run1.id, 'strava_api')?.shoeId, undefined);
-    const pegAfterClear = db.listShoesWithStats({ source: 'strava_api' }).find((s) => s.id === peg.id);
+    assert.equal(db.getSyncedRunById(run1.id, 'apple_health')?.shoeId, undefined);
+    const pegAfterClear = db.listShoesWithStats({ source: 'apple_health' }).find((s) => s.id === peg.id);
     assert.equal(pegAfterClear?.loggedDistanceMeters, 0);
     assert.equal(pegAfterClear?.totalDistanceMeters, 100_000);
     assert.equal(pegAfterClear?.runsCount, 0);
 
     // Deleting a shoe cleans up run_shoes assignments
     assert.equal(db.deleteShoe(speed.id), true);
-    assert.equal(db.getSyncedRunById(run2.id, 'strava_api')?.shoeId, undefined);
+    assert.equal(db.getSyncedRunById(run2.id, 'apple_health')?.shoeId, undefined);
     assert.equal(db.getShoeById(speed.id), null);
 
     // Assigning a nonexistent shoe throws

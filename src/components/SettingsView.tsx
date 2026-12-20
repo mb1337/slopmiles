@@ -3,20 +3,14 @@ import {
   AlertTriangle,
   ArrowUpCircle,
   Check,
-  CheckCircle2,
   Copy,
   Database,
   Download,
   Dumbbell,
-  ExternalLink,
-  Eye,
-  EyeOff,
   HeartPulse,
-  History,
   LogOut,
   Monitor,
   Moon,
-  Plug,
   QrCode,
   RefreshCw,
   ShieldCheck,
@@ -24,7 +18,6 @@ import {
   Sun,
   Terminal,
   Trash2,
-  Unlink,
 } from 'lucide-react';
 import type {
   AiProviderMode,
@@ -48,7 +41,7 @@ import {
   useHarnesses,
 } from '../lib/useHarnesses';
 import { ConfirmDialog } from './ConfirmDialog';
-import { DAYS_OF_WEEK, formatDistanceFromMeters, formatShortDate } from '../lib/format';
+import { DAYS_OF_WEEK, formatShortDate } from '../lib/format';
 import {
   applyThemeColor,
   applyThemeMode,
@@ -64,7 +57,6 @@ import {
 } from '../lib/models';
 import { DefaultWorkoutTimesEditor } from './DefaultWorkoutTimesEditor';
 import { VdotSettingsCard } from './VdotSettingsCard';
-import { StravaWebhookCard } from './StravaWebhookCard';
 import { MascotImage } from './MascotImage';
 import { MobilePairingDialog } from './MobilePairingDialog';
 import { NotificationsView } from './NotificationsView';
@@ -87,14 +79,12 @@ interface SettingsViewProps {
   settings: AppSettings;
   scheduler: SchedulerStatus | null;
   isGenerating: boolean;
-  isBackfillingRuns: boolean;
   authRequired: boolean;
   activeTab: SettingsTab;
   onTabChange: (next: SettingsTab) => void;
   onUpdated: (next: AppSettings, updatedReports?: WeeklyReportRecord[]) => void;
   onSaveSchedule: (schedule: ScheduleConfig) => Promise<void>;
   onRunNow: () => void;
-  onBackfillRuns: (days?: number) => Promise<void>;
   onDeleteAllData: () => Promise<void>;
   onLogout: () => Promise<void>;
   shoes: ShoeWithStats[];
@@ -114,14 +104,12 @@ export function SettingsView({
   settings,
   scheduler,
   isGenerating,
-  isBackfillingRuns,
   authRequired,
   activeTab,
   onTabChange,
   onUpdated,
   onSaveSchedule,
   onRunNow,
-  onBackfillRuns,
   onDeleteAllData,
   onLogout,
   shoes,
@@ -149,9 +137,6 @@ export function SettingsView({
   const codexCliPathId = useId();
   const piCliPathId = useId();
   const claudeCliPathId = useId();
-  const stravaClientIdInputId = useId();
-  const stravaSecretInputId = useId();
-  const stravaRefreshInputId = useId();
   const settingsTabListRef = useRef<HTMLUListElement | null>(null);
 
   // On narrow screens the tab strip scrolls; keep the current tab in view (e.g. Connection).
@@ -175,39 +160,17 @@ export function SettingsView({
   const [claudeModelsLive, setClaudeModelsLive] = useState<boolean | null>(null);
 
   const [dataSource, setDataSource] = useState<DataSourceMode>(settings.dataSource);
-  const [stravaClientId, setStravaClientId] = useState('');
-  const [stravaClientSecret, setStravaClientSecret] = useState('');
-  const [stravaRefreshToken, setStravaRefreshToken] = useState('');
-  const [showStravaSecret, setShowStravaSecret] = useState(false);
-  const [showStravaRefresh, setShowStravaRefresh] = useState(false);
   const [athlete, setAthlete] = useState<AthleteProfile>(settings.athlete);
 
-  const [saving, setSaving] = useState(false);
   const [profileSaveStatus, setProfileSaveStatus] = useState<ProfileSaveStatus>('idle');
   const [toast, setToast] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
-  const { copied: copiedAuthUrl, copy: copyAuthUrlText } = useCopyFeedback(3000);
   const { copied: copiedHarnessCmd, copy: copyHarnessCmd } = useCopyFeedback(2500);
   const [harnessActionBusy, setHarnessActionBusy] = useState<AiProviderMode | null>(null);
-  const [testingStrava, setTestingStrava] = useState(false);
   const [sessions, setSessions] = useState<AuthSessionSummary[]>([]);
   const [loadingSessions, setLoadingSessions] = useState(false);
   const [revokingSessionId, setRevokingSessionId] = useState<string | null>(null);
   const [revokingOthers, setRevokingOthers] = useState(false);
   const [deletingAllData, setDeletingAllData] = useState(false);
-  const [stravaTestResult, setStravaTestResult] = useState<{
-    ok: boolean;
-    athleteName?: string;
-    recentRuns7d?: number;
-    recentRuns30d?: number;
-    latestRun?: {
-      name: string;
-      startDate: string;
-      distanceMeters: number;
-      movingTimeSeconds: number;
-    } | null;
-    error?: string;
-  } | null>(null);
-
   const isMountedRef = useRef(true);
   const onUpdatedRef = useRef(onUpdated);
   onUpdatedRef.current = onUpdated;
@@ -615,91 +578,6 @@ export function SettingsView({
     settings.claudeCliPath,
   ]);
 
-  const saveTypedStravaCredentialsIfAny = async () => {
-    const secrets: {
-      stravaClientId?: string;
-      stravaClientSecret?: string;
-      stravaRefreshToken?: string;
-    } = {};
-    if (stravaClientId.trim()) secrets.stravaClientId = stravaClientId.trim();
-    if (stravaClientSecret.trim()) secrets.stravaClientSecret = stravaClientSecret.trim();
-    if (stravaRefreshToken.trim()) secrets.stravaRefreshToken = stravaRefreshToken.trim();
-
-    if (Object.keys(secrets).length > 0) {
-      const saved = await api.updateSettings({ dataSource: 'strava_api', secrets });
-      onUpdated(saved.settings);
-      setDataSource('strava_api');
-      setStravaClientId('');
-      setStravaClientSecret('');
-      setStravaRefreshToken('');
-      return true;
-    }
-    return false;
-  };
-
-  const handleSaveStravaOnly = async () => {
-    setSaving(true);
-    try {
-      const hadChanges = await saveTypedStravaCredentialsIfAny();
-      if (!hadChanges) {
-        await persistInstant({ dataSource: 'strava_api' });
-      } else {
-        showToast('ok', 'Strava credentials saved.');
-      }
-    } catch (err) {
-      showToast('err', err instanceof Error ? err.message : String(err));
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const handleConnectStrava = async () => {
-    try {
-      await saveTypedStravaCredentialsIfAny();
-      const { url } = await api.getStravaAuthUrl();
-      window.location.href = url;
-    } catch (err) {
-      showToast('err', err instanceof Error ? err.message : String(err));
-    }
-  };
-
-  const handleCopyAuthUrl = async () => {
-    try {
-      await saveTypedStravaCredentialsIfAny();
-      const { url } = await api.getStravaAuthUrl();
-      const ok = await copyAuthUrlText(url);
-      showToast(ok ? 'ok' : 'err', ok ? 'Auth URL copied.' : 'Could not copy Auth URL to clipboard.');
-    } catch (err) {
-      showToast('err', err instanceof Error ? err.message : String(err));
-    }
-  };
-
-  const handleTestStrava = async () => {
-    setTestingStrava(true);
-    setStravaTestResult(null);
-    try {
-      await saveTypedStravaCredentialsIfAny();
-      const res = await api.testStrava();
-      onUpdated(res.settings);
-      setStravaTestResult(res);
-    } catch (err) {
-      setStravaTestResult({
-        ok: false,
-        error: err instanceof Error ? err.message : String(err),
-      });
-    } finally {
-      setTestingStrava(false);
-    }
-  };
-
-  const handleDisconnectStrava = async () => {
-    const res = await api.disconnectStrava();
-    onUpdated(res.settings);
-    setDataSource(res.settings.dataSource);
-    setStravaTestResult(null);
-    showToast('ok', 'Cleared Strava token.');
-  };
-
   const openDeleteDataDialog = () => {
     if (deletingAllData || isGenerating) return;
     setDeleteDialogOpen(true);
@@ -719,8 +597,6 @@ export function SettingsView({
       }
     }
   };
-
-  const units = athlete.units;
 
   return (
     <div className="max-w-4xl space-y-7 sm:space-y-8">
@@ -1397,8 +1273,8 @@ export function SettingsView({
                 </div>
                 <p className="mt-1.5 max-w-2xl text-xs leading-relaxed text-stone-600 dark:text-stone-400 sm:text-sm">
                   Permanently remove all synced runs, training plans, weekly reviews, roadmaps, assessments,
-                  coach notes, chat history, and races. Your Strava &amp; AI connections, training
-                  profile, theme, and schedule settings will stay intact.
+                  coach notes, chat history, and races. Your AI connections, training profile, theme,
+                  and schedule settings will stay intact.
                 </p>
               </div>
               <button
@@ -1837,307 +1713,52 @@ export function SettingsView({
         </div>
       )}
 
-      {/* ==================== TAB 4: CONNECTION (STRAVA, DEVICES) ==================== */}
+      {/* ==================== TAB 4: CONNECTION (RUN DATA) ==================== */}
       {activeTab === 'connection' && (
         <div className="slop-msg-in space-y-8">
-          {/* Strava Data Source */}
           <section>
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 className="font-display text-lg font-bold text-slop-ink">Strava</h2>
-              {settings.stravaConnected && (
-                <div className="flex items-center gap-2">
-                  <span className="inline-flex items-center gap-1.5 rounded-md bg-emerald-100 px-2.5 py-1 text-xs font-bold text-emerald-900 dark:bg-emerald-500/20 dark:text-emerald-300">
-                    <CheckCircle2 className="h-3.5 w-3.5" />
-                    Connected{settings.stravaAthleteName ? ` · ${settings.stravaAthleteName}` : ''}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={handleDisconnectStrava}
-                    className="slop-btn inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-bold text-stone-600 hover:bg-rose-50 hover:text-rose-700 dark:text-stone-300 dark:hover:bg-rose-500/20 dark:hover:text-rose-300"
-                  >
-                    <Unlink className="h-3 w-3" />
-                    Clear
-                  </button>
-                </div>
-              )}
-            </div>
+            <h2 className="font-display text-lg font-bold text-slop-ink">Run Data</h2>
 
-            {(() => {
-              const showDemoOption = settings.demoDataAvailable ?? import.meta.env.DEV;
-              const dataSourceOptions = [
-                { id: 'strava_api' as const, title: 'Strava REST API v3', icon: Plug },
-                { id: 'apple_health' as const, title: 'Apple Health', icon: HeartPulse },
-                ...(showDemoOption
-                  ? [{ id: 'demo' as const, title: 'Demo Runs', icon: Database }]
-                  : []),
-              ];
-              return (
-                <div
-                  className={`mt-4 grid grid-cols-1 gap-3 ${
-                    dataSourceOptions.length === 2 ? 'sm:grid-cols-2' : 'sm:grid-cols-3'
-                  }`}
-                >
-                  {dataSourceOptions.map((opt) => {
-                    const Icon = opt.icon;
-                    const selected = dataSource === opt.id;
-                    const unavailable = opt.id === 'apple_health' && !settings.appleHealth?.hasData;
-                    return (
-                      <button
-                        key={opt.id}
-                        type="button"
-                        disabled={unavailable && !selected}
-                        title={unavailable ? 'Turn on Apple Health in the SlopMiles iOS app first' : undefined}
-                        onClick={() => handleSelectDataSource(opt.id)}
-                        className={`rounded-xl border p-3.5 text-left transition disabled:cursor-not-allowed disabled:opacity-50 ${
-                          selected
-                            ? 'border-slop-accent bg-slop-soft-tint/65'
-                            : 'border-black/[0.08] bg-slop-panel/60 hover:bg-slop-panel dark:border-white/[0.1]'
-                        }`}
-                      >
-                        <div className="flex items-center justify-between">
-                          <Icon className="h-4.5 w-4.5 text-slop-ink" />
-                          {selected && (
-                            <span className="bg-slop-accent rounded-md px-2 py-0.5 text-[10px] font-bold text-white">
-                              Active
-                            </span>
-                          )}
-                        </div>
-                        <div className="font-display mt-2 text-base font-bold text-slop-ink">
-                          {opt.title}
-                        </div>
-                      </button>
-                    );
-                  })}
-                </div>
-              );
-            })()}
-
-            {(dataSource === 'apple_health' || settings.appleHealth?.hasData) && (
-              <AppleHealthSummary status={settings.appleHealth} active={dataSource === 'apple_health'} />
-            )}
-
-            {dataSource === 'strava_api' && (
-              <div className="mt-5 space-y-4">
-                <p className="text-xs text-stone-600 dark:text-stone-400">
-                  Callback domain in{' '}
-                  <a
-                    href="https://www.strava.com/settings/api"
-                    target="_blank"
-                    rel="noreferrer"
-                    className="inline-flex items-center gap-0.5 font-bold text-slop-accent underline"
-                  >
-                    strava.com/settings/api <ExternalLink className="h-3 w-3" />
-                  </a>
-                  :{' '}
-                  <code className="rounded bg-slop-panel px-1.5 py-0.5 font-mono-num font-bold text-slop-ink">
-                    localhost
-                  </code>
-                </p>
-
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                  <div className="min-w-0">
-                    <label
-                      htmlFor={stravaClientIdInputId}
-                      className="block text-xs font-bold text-stone-700 dark:text-stone-300"
-                    >
-                      Client ID {settings.stravaClientIdConfigured && '✓'}
-                    </label>
-                    <input
-                      id={stravaClientIdInputId}
-                      name="stravaClientId"
-                      type="text"
-                      autoCorrect="off"
-                      autoCapitalize="none"
-                      spellCheck={false}
-                      value={stravaClientId}
-                      onChange={(e) => setStravaClientId(e.target.value)}
-                      placeholder={settings.stravaClientIdConfigured ? '••••••••' : '123456'}
-                      className="slop-input mt-1 w-full rounded-xl px-3 py-2 text-base text-slop-ink sm:text-sm"
-                    />
-                  </div>
-                  <div className="min-w-0">
-                    <label
-                      htmlFor={stravaSecretInputId}
-                      className="block text-xs font-bold text-stone-700 dark:text-stone-300"
-                    >
-                      Client Secret {settings.stravaClientIdConfigured && '✓'}
-                    </label>
-                    <div className="relative mt-1">
-                      <input
-                        id={stravaSecretInputId}
-                        name="stravaClientSecret"
-                        type={showStravaSecret ? 'text' : 'password'}
-                        autoComplete="off"
-                        autoCorrect="off"
-                        autoCapitalize="none"
-                        spellCheck={false}
-                        value={stravaClientSecret}
-                        onChange={(e) => setStravaClientSecret(e.target.value)}
-                        placeholder={settings.stravaClientIdConfigured ? '••••••••' : 'Secret'}
-                        className="slop-input w-full rounded-xl py-2 pl-3 pr-10 text-base text-slop-ink sm:text-sm"
-                      />
-                      <button
-                        type="button"
-                        aria-pressed={showStravaSecret}
-                        aria-label={showStravaSecret ? 'Hide Client Secret' : 'Show Client Secret'}
-                        onClick={() => setShowStravaSecret((v) => !v)}
-                        className="absolute inset-y-0 right-1.5 my-auto flex h-8 w-8 items-center justify-center rounded-lg text-stone-600 hover:text-slop-ink dark:text-stone-400"
-                      >
-                        {showStravaSecret ? (
-                          <EyeOff aria-hidden="true" className="h-4 w-4" />
-                        ) : (
-                          <Eye aria-hidden="true" className="h-4 w-4" />
-                        )}
-                      </button>
-                    </div>
-                  </div>
-                  <div className="min-w-0">
-                    <label
-                      htmlFor={stravaRefreshInputId}
-                      className="block text-xs font-bold text-stone-700 dark:text-stone-300"
-                    >
-                      Refresh Token (optional)
-                    </label>
-                    <div className="relative mt-1">
-                      <input
-                        id={stravaRefreshInputId}
-                        name="stravaRefreshToken"
-                        type={showStravaRefresh ? 'text' : 'password'}
-                        autoComplete="off"
-                        autoCorrect="off"
-                        autoCapitalize="none"
-                        spellCheck={false}
-                        value={stravaRefreshToken}
-                        onChange={(e) => setStravaRefreshToken(e.target.value)}
-                        placeholder={settings.stravaConnected ? '••••••••' : 'Via Authorize'}
-                        className="slop-input w-full rounded-xl py-2 pl-3 pr-10 text-base text-slop-ink sm:text-sm"
-                      />
-                      <button
-                        type="button"
-                        aria-pressed={showStravaRefresh}
-                        aria-label={showStravaRefresh ? 'Hide Refresh Token' : 'Show Refresh Token'}
-                        onClick={() => setShowStravaRefresh((v) => !v)}
-                        className="absolute inset-y-0 right-1.5 my-auto flex h-8 w-8 items-center justify-center rounded-lg text-stone-600 hover:text-slop-ink dark:text-stone-400"
-                      >
-                        {showStravaRefresh ? (
-                          <EyeOff aria-hidden="true" className="h-4 w-4" />
-                        ) : (
-                          <Eye aria-hidden="true" className="h-4 w-4" />
-                        )}
-                      </button>
-                    </div>
-                  </div>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-2">
-                  {(stravaClientId.trim() ||
-                    stravaClientSecret.trim() ||
-                    stravaRefreshToken.trim()) && (
+            {(settings.demoDataAvailable ?? import.meta.env.DEV) && (
+              <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
+                {[
+                  { id: 'apple_health' as const, title: 'Apple Health', icon: HeartPulse },
+                  { id: 'demo' as const, title: 'Demo Runs', icon: Database },
+                ].map((opt) => {
+                  const Icon = opt.icon;
+                  const selected = dataSource === opt.id;
+                  const unavailable = opt.id === 'apple_health' && !settings.appleHealth?.hasData;
+                  return (
                     <button
+                      key={opt.id}
                       type="button"
-                      onClick={handleSaveStravaOnly}
-                      disabled={saving}
-                      className="slop-btn inline-flex items-center gap-1.5 rounded-xl bg-[#1F1D1A] px-3.5 py-2 text-xs font-bold text-white dark:bg-stone-100 dark:text-[#171614]"
+                      disabled={unavailable && !selected}
+                      title={unavailable ? 'Turn on Apple Health in the SlopMiles iOS app first' : undefined}
+                      onClick={() => handleSelectDataSource(opt.id)}
+                      className={`rounded-xl border p-3.5 text-left transition disabled:cursor-not-allowed disabled:opacity-50 ${
+                        selected
+                          ? 'border-slop-accent bg-slop-soft-tint/65'
+                          : 'border-black/[0.08] bg-slop-panel/60 hover:bg-slop-panel dark:border-white/[0.1]'
+                      }`}
                     >
-                      <Check className="h-3.5 w-3.5" />
-                      Save Credentials
-                    </button>
-                  )}
-
-                  <button
-                    type="button"
-                    onClick={handleConnectStrava}
-                    className="slop-btn bg-slop-accent inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-bold text-white"
-                  >
-                    <ExternalLink className="h-3.5 w-3.5" />
-                    Authorize Strava
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={handleCopyAuthUrl}
-                    className="slop-btn inline-flex items-center gap-1.5 rounded-xl border border-black/[0.09] bg-slop-ground px-3.5 py-2 text-xs font-bold text-slop-ink hover:bg-slop-panel dark:border-white/[0.12]"
-                  >
-                    {copiedAuthUrl ? (
-                      <>
-                        <Check className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
-                        Copied
-                      </>
-                    ) : (
-                      <>
-                        <Copy className="h-3.5 w-3.5" />
-                        Copy Auth URL
-                      </>
-                    )}
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={handleTestStrava}
-                    disabled={testingStrava}
-                    className="slop-btn inline-flex items-center gap-1.5 rounded-xl border border-black/[0.09] bg-slop-ground px-3.5 py-2 text-xs font-bold text-slop-ink hover:bg-slop-panel disabled:opacity-60 dark:border-white/[0.12]"
-                  >
-                    <RefreshCw className={`h-3.5 w-3.5 ${testingStrava ? 'animate-spin' : ''}`} />
-                    {testingStrava ? 'Testing...' : 'Test Connection'}
-                  </button>
-
-                  {settings.stravaConnected && (
-                    <button
-                      type="button"
-                      onClick={() => void onBackfillRuns(90)}
-                      disabled={isBackfillingRuns}
-                      className="slop-btn inline-flex items-center gap-1.5 rounded-xl border border-black/[0.09] bg-slop-ground px-3.5 py-2 text-xs font-bold text-slop-ink hover:bg-slop-panel disabled:opacity-60 dark:border-white/[0.12]"
-                    >
-                      <History
-                        className={`h-3.5 w-3.5 ${isBackfillingRuns ? 'animate-spin' : ''}`}
-                      />
-                      {isBackfillingRuns ? 'Importing...' : 'Import 90d History'}
-                    </button>
-                  )}
-                </div>
-
-                {stravaTestResult && (
-                  <div
-                    className={`rounded-xl border border-l-3 p-3.5 text-xs ${
-                      stravaTestResult.ok
-                        ? 'border-emerald-200 border-l-emerald-500 bg-emerald-50/75 text-emerald-950 dark:border-emerald-500/25 dark:border-l-emerald-400 dark:bg-emerald-950/50 dark:text-emerald-200'
-                        : 'border-rose-200 border-l-rose-500 bg-rose-50/75 text-rose-950 dark:border-rose-500/25 dark:border-l-rose-400 dark:bg-rose-950/50 dark:text-rose-200'
-                    }`}
-                  >
-                    {stravaTestResult.ok ? (
-                      <div className="space-y-1">
-                        <div className="font-bold">
-                          Connected ({stravaTestResult.athleteName}) ·{' '}
-                          {stravaTestResult.recentRuns7d} runs (7d) ·{' '}
-                          {stravaTestResult.recentRuns30d} runs (30d)
-                        </div>
-                        {stravaTestResult.latestRun && (
-                          <div>
-                            Latest: <strong>{stravaTestResult.latestRun.name}</strong> (
-                            {formatShortDate(stravaTestResult.latestRun.startDate)} ·{' '}
-                            {Math.round(stravaTestResult.latestRun.movingTimeSeconds / 60)}m ·{' '}
-                            {formatDistanceFromMeters(
-                              stravaTestResult.latestRun.distanceMeters,
-                              units
-                            )}
-                            )
-                          </div>
+                      <div className="flex items-center justify-between">
+                        <Icon className="h-4.5 w-4.5 text-slop-ink" />
+                        {selected && (
+                          <span className="bg-slop-accent rounded-md px-2 py-0.5 text-[10px] font-bold text-white">
+                            Active
+                          </span>
                         )}
                       </div>
-                    ) : (
-                      <div>
-                        <strong>Failed:</strong> {stravaTestResult.error}
+                      <div className="font-display mt-2 text-base font-bold text-slop-ink">
+                        {opt.title}
                       </div>
-                    )}
-                  </div>
-                )}
-
-                <StravaWebhookCard
-                  stravaConnected={settings.stravaConnected}
-                  onMessage={showToast}
-                />
+                    </button>
+                  );
+                })}
               </div>
             )}
+
+            <AppleHealthSummary status={settings.appleHealth} active={dataSource === 'apple_health'} />
           </section>
         </div>
       )}
@@ -2175,8 +1796,8 @@ export function SettingsView({
             <li>Races &amp; review logs</li>
           </ul>
           <p className="border-l-2 border-black/[0.12] pl-3 text-xs text-stone-600 dark:border-white/[0.15] dark:text-stone-300">
-            <strong className="font-semibold text-slop-ink">Kept:</strong> Strava &amp; AI
-            connections, signed-in devices, theme, training profile, and auto-review schedule
+            <strong className="font-semibold text-slop-ink">Kept:</strong> AI connections,
+            signed-in devices, theme, training profile, and auto-review schedule
             settings.
           </p>
         </div>

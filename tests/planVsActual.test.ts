@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import type { PlannedWorkout, StravaRun } from '../shared/types.js';
+import type { PlannedWorkout, SyncedRun } from '../shared/types.js';
 import type { TrainingDay } from '../shared/trainingWeeks.js';
 import { toMatchedSyncedRun } from '../shared/workoutUtils.js';
 import type { WorkoutComparison } from '../shared/workoutComparison.js';
@@ -10,7 +10,7 @@ import { combineRuns } from '../shared/workoutSession.js';
 import { DayDetailContent } from '../src/components/DayDetailPanel.js';
 import { PlanVsActual } from '../src/components/PlanVsActual.js';
 
-const run: StravaRun = {
+const run: SyncedRun = {
   id: 'run-1',
   name: 'Morning Run',
   sportType: 'Run',
@@ -22,7 +22,7 @@ const run: StravaRun = {
   totalElevationGainMeters: 42,
   averageSpeedMps: 8200 / 2650,
   averageHeartrate: 141.6,
-  source: 'strava_api',
+  source: 'apple_health',
 };
 
 const workout: PlannedWorkout = {
@@ -42,7 +42,7 @@ const workout: PlannedWorkout = {
   matchedRun: toMatchedSyncedRun(run),
 };
 
-function render(planned: PlannedWorkout, runs: StravaRun[]): string {
+function render(planned: PlannedWorkout, runs: SyncedRun[]): string {
   const day: TrainingDay = {
     date: '2026-12-14',
     dayOfWeek: 'Monday',
@@ -124,7 +124,7 @@ describe('planned vs actual', () => {
   });
 
   it('adds up every run of the workout, marks each one, and keeps their own metrics', () => {
-    const warmup: StravaRun = {
+    const warmup: SyncedRun = {
       ...run,
       id: 'warmup',
       name: 'Warmup',

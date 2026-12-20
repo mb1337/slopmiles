@@ -11,8 +11,8 @@ Public, no auth. Use it when the user types a server URL, to confirm it is a Slo
 ```json
 {
   "app": "slopmiles",
-  "apiVersion": 1,
-  "minSupportedApiVersion": 1,
+  "apiVersion": 2,
+  "minSupportedApiVersion": 2,
   "authRequired": true,
   "authMethods": ["cookie", "bearer"],
   "serverTime": "2026-12-12T15:04:05.000Z"
@@ -24,6 +24,8 @@ Public, no auth. Use it when the user types a server URL, to confirm it is a Slo
 - `authRequired: false` means the server runs with `AUTH_DISABLED=true`; skip pairing.
 
 `API_VERSION` lives in [`shared/apiVersion.ts`](./shared/apiVersion.ts). Bump it when a response shape or endpoint the app relies on changes in a way an older app could not handle. Adding endpoints or optional fields needs no bump.
+
+**API v2** removed Strava: the `strava_api` data source, the `stravaConnected`, `stravaAthleteName`, `stravaClientIdConfigured` and `stravaTokenExpiresAt` settings, the `secrets` settings field, `sufferScore` on runs, and the `/api/strava/*` and `POST /api/runs/backfill` endpoints. `settings.dataSource` is now `apple_health` or `demo`. v1 apps required `stravaConnected`, so the server's minimum is v2.
 
 ## 2. Pair the app: QR Code or `POST /api/auth/token`
 
@@ -100,7 +102,7 @@ with status `401`. When the app sees this, clear the stored token and go back to
 
 ## 4. Types
 
-Request and response types are in [`shared/types.ts`](./shared/types.ts) (`WeeklyReportRecord`, `CoachChatMessage`, `StravaRun`, `RaceEvent`, `AuthTokenResponse`, `ServerMetaResponse`, …). The web client's wrappers in [`src/lib/api.ts`](./src/lib/api.ts) show how each endpoint is called. A TypeScript app (React Native or Expo) can import `shared/` directly. A Swift or Kotlin app should mirror the types it uses.
+Request and response types are in [`shared/types.ts`](./shared/types.ts) (`WeeklyReportRecord`, `CoachChatMessage`, `SyncedRun`, `RaceEvent`, `AuthTokenResponse`, `ServerMetaResponse`, …). The web client's wrappers in [`src/lib/api.ts`](./src/lib/api.ts) show how each endpoint is called. A TypeScript app (React Native or Expo) can import `shared/` directly. A Swift or Kotlin app should mirror the types it uses.
 
 Endpoints a companion app is most likely to use:
 
@@ -110,7 +112,7 @@ Endpoints a companion app is most likely to use:
 | Mark a workout done / adjust it | `PATCH /api/reports/:reportId/workouts/:workoutId` |
 | Effort against the plan | `GET /api/reports/:reportId/workouts/:workoutId/effort` → `{ effort: { score, confidence } \| null }`. `score` runs from 0 (much easier than planned) through 2 (as planned) to 4 (much harder) and can fall between levels; `confidence` is 0–1, and below 0.5 the answer is hard to tell. The workout's matched runs are judged together. `null` means scoring is off on the server or the workout has no matched run. `502` means the scoring service failed. |
 | Parts of a structured workout | `GET /api/reports/:reportId/workouts/:workoutId/comparison` → `{ comparison: { steps, estimated } \| null }` (see [Structured workouts](#structured-workouts)) |
-| Runs | `GET /api/runs`, `GET /api/runs/live` (fetches from Strava; with Apple Health, re-reads what the phone uploaded). `splits` are per kilometer; `mileSplits`, when present, are per mile; show the set in the athlete's units. On Apple Health runs, `health.laps` can hold both the watch's kilometer and mile segments, each tagged `unit` and numbered from 1; show the series in the athlete's units (or the other one if that is all there is). |
+| Runs | `GET /api/runs`, `GET /api/runs/live` (re-reads what the phone uploaded, or demo runs). `splits` are per kilometer; `mileSplits`, when present, are per mile; show the set in the athlete's units. On Apple Health runs, `health.laps` can hold both the watch's kilometer and mile segments, each tagged `unit` and numbered from 1; show the series in the athlete's units (or the other one if that is all there is). |
 | Apple Health | `GET /api/apple-health/status`, `POST /api/apple-health/sync`, `POST /api/apple-health/disable`, `DELETE /api/apple-health/data` (see [Apple Health](#5-apple-health)) |
 | Run notes | `GET /api/run-notes`, `POST /api/runs/:runId/notes` |
 | Run corrections | `GET /api/run-corrections`, `PUT /api/run-corrections/:runId` (`{ distanceMeters, reason? }`, non-destructively overrides distance and recomputes average pace; returns `{ ok, correction, corrections, liveSync, runs, updatedReports?, autoAmendmentStarted? }`), `DELETE /api/run-corrections/:runId` (revert a corrected run) |
@@ -124,7 +126,6 @@ Endpoints a companion app is most likely to use:
 | AI harnesses | `GET /api/harnesses` (`?checkUpdates=true` checks for newer `codex`/`pi` versions) → `{ harnesses, harnessesDir, inDocker, checkedAt }`. `POST /api/harnesses/:provider/install` (optional `{ "select": true }`, HTTP `202`) installs a managed harness into `HARNESS_DIR`; `POST /api/harnesses/:provider/update` (HTTP `202`) updates it; `DELETE /api/harnesses/:provider` removes a managed harness. Poll `GET /api/harnesses` while `job.status === "running"`, then reload `GET /api/settings`. |
 | VDOT | `GET /api/vdot`, `PUT /api/vdot` (`{ value, detail?, effortDate? }`), `DELETE /api/vdot` |
 | Coach memories | `GET/POST /api/coach/memories`, `PUT/DELETE /api/coach/memories/:id` (`{ content, category }`) |
-| Strava | `POST /api/strava/test`, `POST /api/strava/disconnect`, `POST /api/runs/backfill` (`{ days }`, 7–365) |
 | Signed-in devices | `GET /api/auth/sessions`, `DELETE /api/auth/sessions/:id`, `POST /api/auth/sessions/revoke-others` |
 | Deleting | `DELETE /api/reports/:id` (a review and its plan), `DELETE /api/roadmaps/:id`, `DELETE /api/run-corrections/:runId` (revert a corrected run), `DELETE /api/data` (all training data; `409` while a job runs) |
 | Macrocycle roadmaps | `GET /api/roadmaps` (`{ roadmaps, assessments }`) |
@@ -164,7 +165,7 @@ Standalone `strength` workouts and days with a `strengthAddon` can also carry an
 
 ## 5. Apple Health
 
-A phone can make Apple Health the server's data source. It then replaces Strava: `settings.dataSource` becomes `"apple_health"`, runs in `GET /api/runs` have `source: "apple_health"`, and the AI coach gets extra tools for the richer data (`tools/health.mjs` in its workspace: readiness against personal baselines, HR zones, training load, splits and laps, running dynamics, efficiency trends). Strava and Apple Health share one history: plans, reviews, assessments and roadmaps written from either stay visible after switching (see `historySourcesFor` in [`shared/dataSources.ts`](./shared/dataSources.ts)). Clients that filter reports by data source should compare with `sharesHistory`, not equality.
+Apple Health is where the server's runs come from. A phone uploads them, `settings.dataSource` is `"apple_health"` (the only choice in production), runs in `GET /api/runs` have `source: "apple_health"`, and the AI coach gets extra tools for the richer data (`tools/health.mjs` in its workspace: readiness against personal baselines, HR zones, training load, splits and laps, running dynamics, efficiency trends). Outside production, `demo` runs are the other source, with a plan/review history of their own (see `historySourcesFor` in [`shared/dataSources.ts`](./shared/dataSources.ts)). Clients that filter reports by data source should compare with `sharesHistory`.
 
 ### `POST /api/apple-health/sync`
 
@@ -204,8 +205,8 @@ Uploads workouts and daily metrics (`AppleHealthSyncRequest` in `shared/types.ts
 ### Status, turning it off, deleting data
 
 - `GET /api/apple-health/status` → `{ status: AppleHealthStatus }` (also in `GET /api/settings` as `appleHealth`). When `workoutsCount` and `dailyMetricsCount` are both 0 after the phone uploaded before (for example after **Delete all data**), upload the full history again.
-- `POST /api/apple-health/disable` switches back to Strava (or demo data in non-production when Strava isn't connected). Uploaded data stays.
-- `DELETE /api/apple-health/data` turns Apple Health off and deletes uploaded workouts, daily metrics, device information, health characteristics, projected runs and their matches. Plans, written reviews and their historical totals stay. Stop uploads on the phone before deleting. The response includes `{ ok, status, settings, deleted: { workouts, dailyMetrics, runs } }`.
+- `POST /api/apple-health/disable` switches to demo data where it is available (not in production, where Apple Health stays the source). Uploaded data stays; the phone should stop uploading.
+- `DELETE /api/apple-health/data` turns Apple Health off (as `disable` does) and deletes uploaded workouts, daily metrics, device information, health characteristics, projected runs and their matches. Plans, written reviews and their historical totals stay. Stop uploads on the phone before deleting. The response includes `{ ok, status, settings, deleted: { workouts, dailyMetrics, runs } }`.
 - Sync requests with `enable: true` require at least one stored workout or day of metrics after processing the batch. An empty activation returns `400` and leaves the current source unchanged.
 - `PUT /api/settings { "dataSource": "apple_health" }` works only after something was uploaded.
 - Synthetic `demo` data is disabled in production (`NODE_ENV=production`; `settings.demoDataAvailable` is `false`). Selecting or querying `demo` in production returns `400`.
@@ -259,10 +260,6 @@ The server sends the same notifications to browsers (Web Push) and native apps (
 
 - `category` is `workout`, `weekly_review`, `assessment` or `test`. `tag` is also the `apns-collapse-id`, so an updated notification replaces the earlier one.
 - `url` is the web app's route for the notification: `/?date=YYYY-MM-DD` (a day on Training), `/reviews`, `/roadmap?assessment=<id>` or `/settings/notifications`. Native clients map it to their own screens.
-
-## Not yet supported for native clients
-
-- **Strava authorization** stays in the web app. The OAuth callback lands on the server's web UI.
 
 ## Plain HTTP on the LAN
 

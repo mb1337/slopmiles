@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import type { MatchedSyncedRun, PlannedWorkout, StravaRun } from '../../shared/types';
+import type { MatchedSyncedRun, PlannedWorkout, SyncedRun } from '../../shared/types';
 import type { WorkoutComparison } from '../../shared/workoutComparison';
 import { api } from './api';
 
@@ -11,7 +11,7 @@ export function useWorkoutComparison(
   reportId: string | null,
   workout: PlannedWorkout | null,
   /** Keep the same array between renders: a new one asks the server again. */
-  runs: (StravaRun | MatchedSyncedRun)[],
+  runs: (SyncedRun | MatchedSyncedRun)[],
   isOffline: boolean
 ): WorkoutComparison | null | undefined {
   const [comparison, setComparison] = useState<WorkoutComparison | null>();

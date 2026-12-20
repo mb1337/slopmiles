@@ -1,4 +1,4 @@
-import type { HealthLap, HealthRunSummary, RunSplit, StravaRun, UnitPreference } from './types.js';
+import type { HealthLap, HealthRunSummary, RunSplit, SyncedRun, UnitPreference } from './types.js';
 
 /** One row of a run's segment, lap or split list. */
 export interface BreakdownRow {
@@ -7,7 +7,7 @@ export interface BreakdownRow {
   meters?: number;
   speedMps?: number;
   heartRate?: number;
-  /** Climbing within the row when known, otherwise the net change (Strava splits). */
+  /** Climbing within the row when known, otherwise the net change. */
   elevationMeters?: number;
 }
 
@@ -31,7 +31,7 @@ export function lapsForUnits(health: HealthRunSummary | undefined, units: UnitPr
 }
 
 /** Splits in the athlete's units: per mile when known and wanted, otherwise per kilometer. */
-export function splitsForUnits(run: StravaRun, units: UnitPreference): RunSplit[] | undefined {
+export function splitsForUnits(run: SyncedRun, units: UnitPreference): RunSplit[] | undefined {
   const splits = units === 'mi' && run.mileSplits?.length ? run.mileSplits : run.splits;
   return splits?.length ? splits : undefined;
 }
@@ -40,7 +40,7 @@ export function splitsForUnits(run: StravaRun, units: UnitPreference): RunSplit[
  * What a run card lists under the run: the watch's laps or segments, then distance splits. Splits
  * are left out when the watch's segments are shown, since those already break the run down by distance.
  */
-export function runBreakdown(run: StravaRun, units: UnitPreference): BreakdownSection[] {
+export function runBreakdown(run: SyncedRun, units: UnitPreference): BreakdownSection[] {
   const sections: BreakdownSection[] = [];
   const laps = lapsForUnits(run.health, units);
   if (laps) {

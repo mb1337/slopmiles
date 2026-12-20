@@ -7,7 +7,7 @@
   "engines": {
     "node": ">=22.15.0"
   },
-  "description": "SlopMiles — Personal weekly Strava running review and AI training plan generator",
+  "description": "SlopMiles — Personal weekly running review and AI training plan generator",
   "scripts": {
     "dev": "concurrently -n API,WEB -c orange,cyan \"npm run dev:server\" \"npm run dev:client\"",
     "dev:server": "tsx watch server/index.ts",

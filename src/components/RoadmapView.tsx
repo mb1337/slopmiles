@@ -25,7 +25,7 @@ import type {
   MacrocycleRoadmap,
   RaceEvent,
   RoadmapPhase,
-  StravaRun,
+  SyncedRun,
 } from '../../shared/types';
 import {
   buildMacrocycles,
@@ -51,7 +51,7 @@ import { RoadmapSelector } from './RoadmapSelector';
 interface RoadmapViewProps {
   roadmaps: MacrocycleRoadmap[];
   assessments: AssessmentRecord[];
-  persistedRuns: StravaRun[];
+  persistedRuns: SyncedRun[];
   races: RaceEvent[];
   liveSync: LiveRunsSyncState | null;
   todayIso: string;

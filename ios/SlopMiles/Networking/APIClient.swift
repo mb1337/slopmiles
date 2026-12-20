@@ -4,7 +4,7 @@ import Foundation
 /// Contract: MOBILE_API.md in the server repository.
 nonisolated struct APIClient: Sendable {
     /// The `/api` contract version this app was built against (`API_VERSION` in shared/apiVersion.ts).
-    static let apiVersion = 1
+    static let apiVersion = 2
 
     enum Method: String, Sendable {
         case get = "GET", post = "POST", put = "PUT", patch = "PATCH", delete = "DELETE"
@@ -241,23 +241,6 @@ nonisolated extension APIClient {
         return try await send(.post, "api/auth/sessions/revoke-others", as: Response.self).sessions
     }
 
-    // Strava
-
-    func testStrava() async throws -> StravaTestResult {
-        try await send(.post, "api/strava/test", timeout: 60)
-    }
-
-    func disconnectStrava() async throws -> AppSettings {
-        struct Response: Decodable, Sendable { let settings: AppSettings }
-        return try await send(.post, "api/strava/disconnect", as: Response.self).settings
-    }
-
-    /// Imports older runs from the data source (`POST /api/runs/backfill`, 7–365 days).
-    func backfillRuns(days: Int) async throws -> BackfillResponse {
-        struct Body: Encodable, Sendable { let days: Int }
-        return try await send(.post, "api/runs/backfill", body: Body(days: days), timeout: 300)
-    }
-
     /// Permanently deletes runs, plans, reviews, roadmaps, chat, races and notes (`DELETE /api/data`).
     /// Connections, profile and settings stay.
     func deleteAllData() async throws {
@@ -409,7 +392,7 @@ nonisolated extension APIClient {
         try await send(.get, "api/runs", query: [URLQueryItem(name: "limit", value: String(limit))], timeout: 60)
     }
 
-    /// Refreshes the server's synced runs (pulls from Strava when that is the source).
+    /// Refreshes the server's synced runs from what the data source has uploaded.
     func syncLiveRuns() async throws -> LiveRunsResponse {
         try await send(.get, "api/runs/live", query: [URLQueryItem(name: "force", value: "true")], timeout: 120)
     }

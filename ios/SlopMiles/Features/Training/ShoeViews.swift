@@ -198,7 +198,7 @@ struct CameraCaptureView: UIViewControllerRepresentable {
 // MARK: - Single-tap shoe selector on Training runs
 
 struct RunShoeQuickPicker: View {
-    let run: StravaRun
+    let run: SyncedRun
     /// In a run's details: one row naming the shoe, which opens the full picker when tapped.
     var collapsible = false
     var onAddShoe: (() -> Void)?

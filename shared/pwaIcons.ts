@@ -96,7 +96,7 @@ export function buildWebAppManifest(
     id: '/',
     name: 'SlopMiles',
     short_name: 'SlopMiles',
-    description: 'Personal weekly Strava running review and AI training plan coach',
+    description: 'Personal weekly running review and AI training plan coach',
     start_url: '/',
     scope: '/',
     display: 'standalone',

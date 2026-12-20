@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { beforeEach, describe, it } from 'node:test';
-import type { PlannedWorkout, StravaRun, WeeklyReportRecord } from '../shared/types.js';
+import type { PlannedWorkout, SyncedRun, WeeklyReportRecord } from '../shared/types.js';
 import { combineRuns, getSessionRuns } from '../shared/workoutSession.js';
 import { matchSyncedRunsToPlan } from '../shared/workoutUtils.js';
 
@@ -28,7 +28,7 @@ function workout(overrides: Partial<PlannedWorkout> = {}): PlannedWorkout {
   };
 }
 
-function run(id: string, time: string, minutes: number, km: number, hr?: number): StravaRun {
+function run(id: string, time: string, minutes: number, km: number, hr?: number): SyncedRun {
   return {
     id,
     name: id,
@@ -40,7 +40,7 @@ function run(id: string, time: string, minutes: number, km: number, hr?: number)
     totalElevationGainMeters: 0,
     averageSpeedMps: (km * 1000) / (minutes * 60),
     ...(hr ? { averageHeartrate: hr } : {}),
-    source: 'strava_api',
+    source: 'apple_health',
   };
 }
 
@@ -49,7 +49,7 @@ const race = run('race', '15:00', 20, 5, 180);
 const cooldown = run('cooldown', '15:40', 15, 2);
 const DAY = [warmup, race, cooldown];
 
-const match = (plan: PlannedWorkout[], runs: StravaRun[], deleted?: string[]) =>
+const match = (plan: PlannedWorkout[], runs: SyncedRun[], deleted?: string[]) =>
   matchSyncedRunsToPlan(plan, runs, {
     timezone: 'UTC',
     ...(deleted ? { deletedRunIds: new Set(deleted) } : {}),
@@ -182,7 +182,7 @@ describe('two run workouts on one day', () => {
 describe('saved reports', () => {
   beforeEach(() => {
     db.deleteAllUserData();
-    db.saveDataSource('strava_api');
+    db.saveDataSource('apple_health');
   });
 
   const saveReport = (plan: PlannedWorkout[]) =>
@@ -193,7 +193,7 @@ describe('saved reports', () => {
       weekEndDate: '2026-12-06',
       planStartDate: '2026-12-07',
       planEndDate: '2026-12-13',
-      dataSource: 'strava_api',
+      dataSource: 'apple_health',
       generatorMode: 'codex_cli',
       modelUsed: 'test',
       triggerType: 'manual',

@@ -4,7 +4,7 @@ import type {
   AppSettings,
   AssessmentRecord,
   RaceEvent,
-  StravaRun,
+  SyncedRun,
   WeeklyReportRecord,
 } from '../shared/types.js';
 import {
@@ -29,7 +29,7 @@ function createMemoryStorage(): StorageLike {
 
 function makeSettings(): AppSettings {
   return {
-    dataSource: 'strava_api',
+    dataSource: 'apple_health',
     aiProvider: 'antigravity_cli',
     themeColor: 'tangerine',
     themeMode: 'system',
@@ -51,10 +51,6 @@ function makeSettings(): AppSettings {
     piChatThinkingLevel: '',
     piCliPath: 'pi',
     piCliAvailable: false,
-    stravaConnected: true,
-    stravaAthleteName: 'Matt',
-    stravaClientIdConfigured: true,
-    stravaTokenExpiresAt: null,
     athlete: {
       name: 'Matt',
       runDaysPerWeek: 5,
@@ -90,7 +86,7 @@ function makeReport(
     id,
     createdAt: `${weekEndDate}T23:00:00Z`,
     triggerType: 'scheduled',
-    dataSource: 'strava_api',
+    dataSource: 'apple_health',
     generatorMode: 'antigravity_cli',
     modelUsed: 'gemini-4-neon-medium',
     weekStartDate,
@@ -138,7 +134,7 @@ function makeAssessment(
     id,
     createdAt,
     triggerType: 'scheduled',
-    dataSource: 'strava_api',
+    dataSource: 'apple_health',
     generatorMode: 'antigravity_cli',
     modelUsed: 'gemini-4-neon-medium',
     windowStartDate,
@@ -153,7 +149,7 @@ function makeAssessment(
   };
 }
 
-function makeRun(id: string, dateIso: string): StravaRun {
+function makeRun(id: string, dateIso: string): SyncedRun {
   return {
     id,
     name: `Run ${id}`,
@@ -165,7 +161,7 @@ function makeRun(id: string, dateIso: string): StravaRun {
     elapsedTimeSeconds: 2750,
     totalElevationGainMeters: 30,
     averageSpeedMps: 8047 / 2700,
-    source: 'strava_api',
+    source: 'apple_health',
   };
 }
 
@@ -224,7 +220,7 @@ describe('offlineCache', () => {
       persistedRuns: runs,
       races,
       liveSync: {
-        source: 'strava_api',
+        source: 'apple_health',
         lookbackDays: 7,
         fetchedAt: '2026-12-07T18:00:00Z',
         fromCache: false,

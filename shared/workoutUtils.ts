@@ -5,7 +5,7 @@ import type {
   MatchedHealthStrength,
   MatchedSyncedRun,
   PlannedWorkout,
-  StravaRun,
+  SyncedRun,
   WeekdayKey,
   WorkoutType,
 } from './types.js';
@@ -198,7 +198,7 @@ export function isRunningSportType(sportType?: string | null): boolean {
   return RUNNING_SPORT_TYPES.has(trimmed) || trimmed.toLowerCase().includes('run');
 }
 
-export function isEligibleSyncedRun(run: StravaRun): boolean {
+export function isEligibleSyncedRun(run: SyncedRun): boolean {
   if (!isRunningSportType(run.sportType)) return false;
   return (
     run.movingTimeSeconds >= MIN_MATCH_MOVING_SECONDS ||
@@ -314,7 +314,7 @@ export interface RunAggregateStats {
   avgSpeedMps: number;
 }
 
-export function computeRunStats(runs: StravaRun[]): RunAggregateStats {
+export function computeRunStats(runs: SyncedRun[]): RunAggregateStats {
   const totalDistanceKm =
     Math.round(runs.reduce((acc, r) => acc + r.distanceMeters / 1000, 0) * 100) / 100;
   const totalMovingSeconds = runs.reduce((acc, r) => acc + r.movingTimeSeconds, 0);
@@ -343,8 +343,8 @@ export function getRunLocalTimestamp(
   timezone?: string,
   startDateLocal?: string
 ): RunLocalTimestamp {
-  // Prefer Strava's local wall-clock timestamp when available so travel runs keep the
-  // date & time where they occurred. Strip Strava's misleading trailing 'Z'.
+  // Prefer the run's local wall-clock timestamp when available so travel runs keep the
+  // date & time where they occurred. Its trailing 'Z' is misleading: it isn't UTC.
   if (startDateLocal) {
     const match = startDateLocal
       .trim()
@@ -405,7 +405,7 @@ export function formatTimestampLocalDateTime(iso: string, timezone?: string): st
   return local.time ? `${local.date} ${local.time}` : local.date;
 }
 
-export function toMatchedSyncedRun(run: StravaRun): MatchedSyncedRun {
+export function toMatchedSyncedRun(run: SyncedRun): MatchedSyncedRun {
   return {
     runId: run.id,
     name: run.name,
@@ -441,7 +441,7 @@ function matchedRunsEqual(a?: MatchedSyncedRun, b?: MatchedSyncedRun): boolean {
  */
 export function matchSyncedRunsToPlan(
   plan: PlannedWorkout[],
-  runs: StravaRun[],
+  runs: SyncedRun[],
   options?: {
     timezone?: string;
     dataSource?: DataSourceMode;
@@ -459,14 +459,14 @@ export function matchSyncedRunsToPlan(
 
   // Note: when sourceRuns is empty (and no explicit deletedRunIds were detected in a reconciled window),
   // existing matches are intentionally preserved because we cannot distinguish a run that left
-  // the lookback window from one deleted upstream on Strava.
+  // the lookback window from one deleted upstream.
   if (plan.length === 0 || (sourceRuns.length === 0 && !deletedRunIds?.size)) {
     return { plan, changed: false, newlyCompletedCount: 0 };
   }
 
   const timezone = options?.timezone;
-  const runsById = new Map<string, StravaRun>();
-  const eligibleByDate = new Map<string, StravaRun[]>();
+  const runsById = new Map<string, SyncedRun>();
+  const eligibleByDate = new Map<string, SyncedRun[]>();
 
   for (const run of sourceRuns) {
     runsById.set(run.id, run);

@@ -3,7 +3,7 @@
  *
  * Every workout is kept with its full series in `health_workouts`. Running workouts are also
  * projected into `synced_runs` (source `apple_health`) so plans, reviews and the run list work
- * the same as with Strava, and strength workouts auto-complete matching-date planned strength
+ * the same as other runs, and strength workouts auto-complete matching-date planned strength
  * workouts and add-ons. Daily metrics (sleep, HRV, resting HR, VO2max, …) live in
  * `health_daily_metrics`. `buildHealthCoachContext` turns all of it into the coach workspace's
  * `context/health/` files.

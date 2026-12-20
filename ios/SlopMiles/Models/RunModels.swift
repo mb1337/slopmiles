@@ -5,7 +5,7 @@ nonisolated struct RunSplit: Codable, Sendable, Hashable, Identifiable {
     var distanceMeters: Double
     var elapsedSeconds: Double
     var averageSpeedMps: Double
-    /// Net change from start to end (Strava's `elevation_difference`).
+    /// Net change from start to end.
     var elevationDiffMeters: Double?
     /// Climbing within the split (Apple Health runs).
     var elevationGainMeters: Double?
@@ -61,13 +61,13 @@ nonisolated struct RunCorrectionInfo: Codable, Sendable, Hashable {
     var original: RunCorrectionOriginal?
 }
 
-nonisolated struct StravaRun: Codable, Sendable, Hashable, Identifiable {
+nonisolated struct SyncedRun: Codable, Sendable, Hashable, Identifiable {
     var id: String
     var name: String
     var sportType: String
     /// ISO timestamp (UTC).
     var startDate: String
-    /// Local wall-clock ISO string (Strava's convention, also used for Apple Health runs).
+    /// Local wall-clock ISO string, with a misleading trailing `Z` (it isn't UTC).
     var startDateLocal: String?
     var distanceMeters: Double
     var movingTimeSeconds: Double
@@ -80,7 +80,6 @@ nonisolated struct StravaRun: Codable, Sendable, Hashable, Identifiable {
     var averageCadence: Double?
     var description: String?
     var perceivedExertion: Double?
-    var sufferScore: Double?
     /// Per-kilometer splits.
     var splits: [RunSplit]?
     /// Per-mile splits, when the server has them.
@@ -88,7 +87,7 @@ nonisolated struct StravaRun: Codable, Sendable, Hashable, Identifiable {
     var source: String
     var correction: RunCorrectionInfo?
     var notes: [RunNote]?
-    /// True for indoor/treadmill runs (Strava `trainer`/`VirtualRun` or Apple Health `isIndoor`).
+    /// True for indoor/treadmill runs (Apple Health `isIndoor`).
     var isIndoor: Bool?
     /// Assigned running shoe ID, when tagged.
     var shoeId: String?
@@ -127,11 +126,10 @@ nonisolated struct StravaRun: Codable, Sendable, Hashable, Identifiable {
     }
 }
 
-nonisolated extension [StravaRun] {
-    /// Runs recorded by the active data source, as the web's `r.source === dataSource`. Unlike
-    /// plans (`DataSources.sharesHistory`), Strava and Apple Health runs are never combined: the
-    /// same run can come from both.
-    func from(source: String?) -> [StravaRun] {
+nonisolated extension [SyncedRun] {
+    /// Runs recorded by the active data source, as the web's `r.source === dataSource`: demo and
+    /// Apple Health runs are never combined.
+    func from(source: String?) -> [SyncedRun] {
         guard let source else { return self }
         return filter { $0.source == source }
     }
@@ -161,7 +159,7 @@ nonisolated struct LiveSyncState: Codable, Sendable, Hashable {
 /// `GET /api/runs`
 nonisolated struct RunsResponse: Codable, Sendable {
     var source: String
-    var runs: [StravaRun]
+    var runs: [SyncedRun]
     var totalCount: Int
     var liveSync: LiveSyncState?
 }

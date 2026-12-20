@@ -24,7 +24,7 @@ import type {
   RunNote,
   RunNoteActionSummary,
   ScheduleConfig,
-  StravaRun,
+  SyncedRun,
   WeeklyReportRecord,
   WorkoutAdjustmentSummary,
   WorkoutType,
@@ -625,7 +625,7 @@ async function executeCoachChatTurn(options: CoachChatTurnOptions): Promise<Coac
   const requested = options.reportId ? getWeeklyReportById(options.reportId) : null;
   const activeReport = (requested && reportsForCoach([requested], source)[0]) ?? allReports[0] ?? null;
   const persistedRuns = listSyncedRuns({ applyCorrections: false });
-  const liveRunsById = new Map<string, StravaRun>();
+  const liveRunsById = new Map<string, SyncedRun>();
   for (const run of cachedLive?.source === source ? cachedLive.runs : []) {
     liveRunsById.set(run.id, run);
   }

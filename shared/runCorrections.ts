@@ -10,7 +10,7 @@ import type {
   RunCorrection,
   RunCorrectionFields,
   RunCorrectionOriginal,
-  StravaRun,
+  SyncedRun,
   UnitPreference,
 } from './types.js';
 
@@ -32,7 +32,7 @@ export const RUN_CORRECTION_OVERRIDE_KEYS = [
   'description',
 ] as const;
 
-export function getBaseRunValues(run: StravaRun): RunCorrectionOriginal {
+export function getBaseRunValues(run: SyncedRun): RunCorrectionOriginal {
   if (run.correction?.original) {
     return { ...run.correction.original };
   }
@@ -51,7 +51,7 @@ export function getBaseRunValues(run: StravaRun): RunCorrectionOriginal {
   };
 }
 
-export function stripRunCorrection(run: StravaRun): StravaRun {
+export function stripRunCorrection(run: SyncedRun): SyncedRun {
   if (!run.correction) return run;
   const base = getBaseRunValues(run);
   const { correction: _removed, ...rest } = run;
@@ -179,7 +179,7 @@ export function sanitizeRunCorrectionFields(
 }
 
 export function hasCorrectedDistance(
-  run: Pick<StravaRun, 'correction'> | MatchedSyncedRun | null | undefined
+  run: Pick<SyncedRun, 'correction'> | MatchedSyncedRun | null | undefined
 ): boolean {
   return Boolean(
     run &&
@@ -190,13 +190,13 @@ export function hasCorrectedDistance(
 }
 
 export function sessionHasCorrectedDistance(
-  runs: ReadonlyArray<Pick<StravaRun, 'correction'> | MatchedSyncedRun>
+  runs: ReadonlyArray<Pick<SyncedRun, 'correction'> | MatchedSyncedRun>
 ): boolean {
   return runs.length > 0 && runs.every((run) => hasCorrectedDistance(run));
 }
 
 export function isTreadmillRun(
-  run: Pick<StravaRun, 'name' | 'sportType' | 'isIndoor' | 'health'>,
+  run: Pick<SyncedRun, 'name' | 'sportType' | 'isIndoor' | 'health'>,
   workout?: Pick<PlannedWorkout, 'treadmill'> | null
 ): boolean {
   if (workout?.treadmill) return true;
@@ -374,7 +374,7 @@ export function computeEffectiveRunValues(
   };
 }
 
-export function applyCorrectionToRun(run: StravaRun, correction: RunCorrection): StravaRun {
+export function applyCorrectionToRun(run: SyncedRun, correction: RunCorrection): SyncedRun {
   const base = getBaseRunValues(run);
   const effective = computeEffectiveRunValues(base, correction.overrides);
 
@@ -402,9 +402,9 @@ export function applyCorrectionToRun(run: StravaRun, correction: RunCorrection):
 }
 
 export function applyRunCorrections(
-  runs: StravaRun[],
+  runs: SyncedRun[],
   corrections: RunCorrection[]
-): StravaRun[] {
+): SyncedRun[] {
   const byRunId = new Map(corrections.map((c) => [c.runId, c]));
   return runs.map((run) => {
     const corr = byRunId.get(run.id);

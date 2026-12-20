@@ -32,7 +32,7 @@ struct WidgetSnapshotTests {
         let nextWeek = report(id: "next", start: "2026-12-14", end: "2026-12-20", created: "2026-12-13T00:00:00Z", plan: [
             workout("tue", "2026-12-15", .intervals, minutes: 60),
         ])
-        let run = StravaRun(
+        let run = SyncedRun(
             id: "r1", name: "Easy", sportType: "Run",
             startDate: "2026-12-07T13:00:00Z", startDateLocal: "2026-12-07T07:00:00Z",
             distanceMeters: 8000, movingTimeSeconds: 2400, elapsedTimeSeconds: 2400,

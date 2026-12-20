@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import type { MatchedSyncedRun, PlannedWorkout, StravaRun } from '../../shared/types';
+import type { MatchedSyncedRun, PlannedWorkout, SyncedRun } from '../../shared/types';
 import {
   MIN_WORKOUT_EFFORT_CONFIDENCE,
   WORKOUT_EFFORT_AS_PLANNED,
@@ -24,7 +24,7 @@ export function WorkoutEffortLine({
   reportId: string;
   workout: PlannedWorkout;
   /** Keep the same array between renders: a new one asks the server again. */
-  runs: (StravaRun | MatchedSyncedRun)[];
+  runs: (SyncedRun | MatchedSyncedRun)[];
 }) {
   const [effort, setEffort] = useState<WorkoutEffort | null>(null);
   const [failed, setFailed] = useState(false);

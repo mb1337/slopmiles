@@ -60,16 +60,16 @@ struct AppSessionTests {
 
     @Test func syncProblemsLastUntilASyncWorks() async throws {
         let (session, server) = makeSession("sync")
-        server.set("GET /api/runs/live", status: 502, #"{"error":"Strava is down"}"#)
+        server.set("GET /api/runs/live", status: 502, #"{"error":"Server is down"}"#)
         await #expect(throws: APIError.self) { try await session.syncRuns() }
-        #expect(session.lastSyncError == "Strava is down")
+        #expect(session.lastSyncError == "Server is down")
         #expect(session.hasSyncProblem)
 
         // Loading plans works, but the runs are still out of date.
         await session.loadReports()
         #expect(session.hasSyncProblem)
 
-        server.set("GET /api/runs/live", #"{"source":"strava_api","fetchedAt":"2026-12-14T00:00:00Z"}"#)
+        server.set("GET /api/runs/live", #"{"source":"demo","fetchedAt":"2026-12-14T00:00:00Z"}"#)
         try await session.syncRuns()
         #expect(!session.hasSyncProblem)
 
@@ -144,8 +144,8 @@ struct AppSessionTests {
 
 @Suite("Run sources and time zones")
 struct RunSourceTests {
-    private func run(_ id: String, source: String, start: String = "2026-12-09T13:00:00Z", local: String? = "2026-12-09T07:00:00Z") -> StravaRun {
-        StravaRun(
+    private func run(_ id: String, source: String, start: String = "2026-12-09T13:00:00Z", local: String? = "2026-12-09T07:00:00Z") -> SyncedRun {
+        SyncedRun(
             id: id, name: id, sportType: "Run", startDate: start, startDateLocal: local,
             distanceMeters: 8000, movingTimeSeconds: 2400, elapsedTimeSeconds: 2400,
             totalElevationGainMeters: 30, averageSpeedMps: 3.33, source: source
@@ -154,15 +154,15 @@ struct RunSourceTests {
 
     @Test func startTimeIsTheRunsOwnClock() throws {
         let newYork = try #require(TimeZone(identifier: "America/New_York"))
-        #expect(run("own", source: "strava_api").localTime(in: newYork) == "07:00")
+        #expect(run("own", source: "demo").localTime(in: newYork) == "07:00")
         #expect(run("zone", source: "apple_health", local: nil).localTime(in: newYork) == "08:00")
-        #expect(run("day", source: "strava_api", local: "2026-12-09").localTime(in: newYork) == nil)
+        #expect(run("day", source: "demo", local: "2026-12-09").localTime(in: newYork) == nil)
     }
 
-    /// The same run synced from Strava and Apple Health must not count twice.
-    @Test(arguments: ["strava_api", "apple_health", "demo"])
+    /// Demo runs and Apple Health runs are never mixed.
+    @Test(arguments: ["apple_health", "demo"])
     func countsOnlyRunsFromTheActiveSource(source: String) throws {
-        let runs = ["strava_api", "apple_health", "demo"].map { run($0, source: $0) }
+        let runs = ["apple_health", "demo"].map { run($0, source: $0) }
         let weeks = TrainingWeekBuilder.build(
             reports: [], runs: runs, races: [], today: "2026-12-10", reviewDayOfWeek: 0, dataSource: source
         )
@@ -179,11 +179,11 @@ struct RunSourceTests {
     @Test func runDaysFallBackToTheServersTimeZone() throws {
         let chicago = try #require(TimeZone(identifier: "America/Chicago"))
         let tokyo = try #require(TimeZone(identifier: "Asia/Tokyo"))
-        let unknown = run("r", source: "strava_api", start: "2026-12-10T03:00:00Z", local: nil)
+        let unknown = run("r", source: "demo", start: "2026-12-10T03:00:00Z", local: nil)
         #expect(unknown.localDay(in: chicago) == "2026-12-09")
         #expect(unknown.localDay(in: tokyo) == "2026-12-10")
         // A known wall clock wins, so runs while traveling keep their day.
-        #expect(run("r", source: "strava_api").localDay(in: tokyo) == "2026-12-09")
+        #expect(run("r", source: "demo").localDay(in: tokyo) == "2026-12-09")
     }
 }
 
@@ -198,10 +198,10 @@ nonisolated final class StubServer: @unchecked Sendable {
         "GET /api/reports": (200, #"{"reports":[]}"#),
         "GET /api/roadmaps": (200, #"{"roadmaps":[]}"#),
         "GET /api/shoes": (200, #"{"shoes":[]}"#),
-        "GET /api/runs": (200, #"{"source":"strava_api","runs":[],"totalCount":0}"#),
+        "GET /api/runs": (200, #"{"source":"demo","runs":[],"totalCount":0}"#),
         "GET /api/scheduler/status": (200, #"{"enabled":true,"isRunningNow":false,"recentLogs":[],"cronExpression":""}"#),
         "GET /api/settings": (200, """
-        {"dataSource":"strava_api","aiProvider":"codex_cli","themeColor":"grape","stravaConnected":true,"onboardingCompleted":true,
+        {"dataSource":"demo","aiProvider":"codex_cli","themeColor":"grape","onboardingCompleted":true,
          "athlete":{"name":"Runner","units":"km"},
          "schedule":{"enabled":true,"dayOfWeek":0,"hour":18,"minute":30,"timezone":"Pacific/Kiritimati","lookbackDays":7}}
         """),

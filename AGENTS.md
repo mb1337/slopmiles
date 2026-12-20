@@ -14,7 +14,7 @@ The most common defect is a change that works on the path you tested and is miss
 - **Clients.** Web (including the installed PWA and its offline current-week cache), the iOS app (`ios/SlopMiles`), and the iOS widget (`ios/SlopMilesWidget`). An `/api` change follows the native API rules above.
 - **Entry points.** Settings, Coach Chat, Training/Reviews, push notifications (Web Push and APNs), and the scheduler (weekly review, auto-amendments, workout reminders). Fixing one is not fixing the feature.
 - **Coach providers.** Codex, Claude Code, Pi and Antigravity each need a decision, even if it is "not supported here". Declare only what a CLI enforces: never claim a sandbox or permission limit it doesn't have.
-- **Data sources.** Strava, Apple Health and demo runs.
+- **Data sources.** Apple Health and demo runs.
 - **Reverse states.** Every way in needs a way out and a way to see it (apply/discard, check/uncheck, enable/disable). A one-way door is a bug.
 - **Docs.** README, DEPLOY.md and MOBILE_API.md stay accurate.
 

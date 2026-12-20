@@ -1,6 +1,6 @@
 import { useId, useLayoutEffect, useRef, useState } from 'react';
 import { Check, ChevronDown, Plus } from 'lucide-react';
-import type { ShoeWithStats, StravaRun, UnitPreference } from '../../shared/types';
+import type { ShoeWithStats, SyncedRun, UnitPreference } from '../../shared/types';
 import { shoeDisplayName } from '../../shared/runShoes';
 import { formatDistanceFromMeters } from '../lib/format';
 import { RunningShoeSvg, ShoeThumbnail } from './ShoeThumbnail';
@@ -12,7 +12,7 @@ function shoeChipLabel(shoe: ShoeWithStats, units: UnitPreference): string {
 }
 
 interface RunShoeQuickPickerProps {
-  run: StravaRun;
+  run: SyncedRun;
   shoes: ShoeWithStats[];
   units: UnitPreference;
   isOffline?: boolean;

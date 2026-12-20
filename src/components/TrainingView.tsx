@@ -9,7 +9,6 @@ import {
   Copy,
   Dumbbell,
   Flag,
-  History,
   RefreshCw,
   Sparkles,
   StickyNote,
@@ -22,7 +21,7 @@ import type {
   PlannedWorkout,
   RaceEvent,
   ShoeWithStats,
-  StravaRun,
+  SyncedRun,
   WeeklyReportRecord,
 } from '../../shared/types';
 import {
@@ -75,17 +74,15 @@ interface TrainingViewProps {
   todayIso: string;
   reports: WeeklyReportRecord[];
   assessments: AssessmentRecord[];
-  persistedRuns: StravaRun[];
+  persistedRuns: SyncedRun[];
   shoes: ShoeWithStats[];
   settings: AppSettings;
   races: RaceEvent[];
   liveSync: LiveRunsSyncState | null;
-  isBackfillingRuns: boolean;
   isGenerating: boolean;
   isOffline?: boolean;
   focusReviewSignal?: number;
   focusDateSignal?: { date: string; seq: number } | null;
-  onBackfillRuns: (days?: number) => Promise<void>;
   onOpenAssessment: (assessmentId: string) => void;
   onGenerateReview: () => void;
   onDeleteReport: (id: string) => void;
@@ -136,12 +133,10 @@ export function TrainingView({
   settings,
   races,
   liveSync,
-  isBackfillingRuns,
   isGenerating,
   isOffline = false,
   focusReviewSignal = 0,
   focusDateSignal = null,
-  onBackfillRuns,
   onOpenAssessment,
   onGenerateReview,
   onDeleteReport,
@@ -563,17 +558,6 @@ export function TrainingView({
             <RefreshCw className={`h-4 w-4 ${isGenerating ? 'animate-spin' : ''}`} />
             {isGenerating ? 'Generating...' : 'Run Initial Assessment & First Plan'}
           </button>
-          {settings.dataSource === 'strava_api' && settings.stravaConnected && (
-            <button
-              type="button"
-              onClick={() => void onBackfillRuns(90)}
-              disabled={isBackfillingRuns || isOffline}
-              className="slop-btn inline-flex items-center gap-2 rounded-xl border border-black/[0.1] bg-slop-ground px-4 py-2.5 text-sm font-bold text-slop-ink hover:bg-slop-panel disabled:opacity-60 dark:border-white/[0.12]"
-            >
-              <History className={`h-4 w-4 ${isBackfillingRuns ? 'animate-spin' : ''}`} />
-              {isBackfillingRuns ? 'Importing...' : 'Import 90d History'}
-            </button>
-          )}
         </div>
       </div>
     );

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, describe, it } from 'node:test';
-import type { PlannedWorkout, StravaRun, WeeklyReportRecord } from '../shared/types.js';
+import type { PlannedWorkout, SyncedRun, WeeklyReportRecord } from '../shared/types.js';
 import { workoutEffortLabel } from '../shared/workoutEffort.js';
 
 const db = await import('../server/db.js');
@@ -8,7 +8,7 @@ const { describeRunEdits, scoreWorkoutEffort } = await import('../server/service
 const { getSchedulerStatus, maybeTriggerAutoAmendmentForPreviousWeek, resetSchedulerRunState } =
   await import('../server/services/scheduler.js');
 
-const RUN: StravaRun = {
+const RUN: SyncedRun = {
   id: 'run-1',
   name: 'Morning Run',
   sportType: 'Run',
@@ -20,7 +20,7 @@ const RUN: StravaRun = {
   averageSpeedMps: 2.78,
   averageHeartrate: 162,
   description: 'Felt good',
-  source: 'strava_api',
+  source: 'apple_health',
 };
 
 const WORKOUT: PlannedWorkout = {
@@ -53,7 +53,7 @@ const REPORT: WeeklyReportRecord = {
   weekEndDate: '2026-12-06',
   planStartDate: '2026-12-07',
   planEndDate: '2026-12-13',
-  dataSource: 'strava_api',
+  dataSource: 'apple_health',
   generatorMode: 'codex_cli',
   modelUsed: 'test',
   triggerType: 'manual',
@@ -86,7 +86,7 @@ function mockAnswer(answer: unknown, status = 200): void {
 beforeEach(() => {
   db.deleteAllUserData();
   resetSchedulerRunState();
-  db.saveDataSource('strava_api');
+  db.saveDataSource('apple_health');
   db.saveAthleteProfile({ units: 'km' });
   db.upsertSyncedRuns([RUN]);
   db.saveWeeklyReport(REPORT);
@@ -104,8 +104,8 @@ async function waitForIdle(): Promise<void> {
 }
 
 describe('judging run edits', () => {
-  const edited: StravaRun = { ...RUN, description: 'Felt good!' };
-  const trigger = async (run: StravaRun) => {
+  const edited: SyncedRun = { ...RUN, description: 'Felt good!' };
+  const trigger = async (run: SyncedRun) => {
     const result = await maybeTriggerAutoAmendmentForPreviousWeek({
       rawRecentRuns: [run],
       // The rewrite itself isn't under test, so stop it at its first step.
@@ -188,7 +188,7 @@ describe('scoring effort against the plan', () => {
   it('describes each run of a session in order, under its combined totals', async () => {
     const splits = [{ splitNumber: 1, distanceMeters: 1000, movingTimeSeconds: 240, averageSpeedMps: 4.17 }];
     const warmup = { ...RUN, id: 'warmup', name: 'Warmup', distanceMeters: 2000, movingTimeSeconds: 720, averageHeartrate: 130 };
-    const race = { ...RUN, id: 'race', name: '5K Race', distanceMeters: 5000, movingTimeSeconds: 1200, averageHeartrate: 180, splits } as StravaRun;
+    const race = { ...RUN, id: 'race', name: '5K Race', distanceMeters: 5000, movingTimeSeconds: 1200, averageHeartrate: 180, splits } as SyncedRun;
     db.upsertSyncedRuns([race, warmup]);
     const session = {
       ...WORKOUT,

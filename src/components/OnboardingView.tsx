@@ -8,9 +8,7 @@ import {
   Database,
   Download,
   Dumbbell,
-  ExternalLink,
   HeartPulse,
-  Plug,
   RefreshCw,
   Sparkles,
   Terminal,
@@ -48,7 +46,7 @@ const STEPS: ReadonlyArray<{ id: StepId; label: string }> = [
   { id: 'finish', label: 'Finish' },
 ];
 
-/** Survives the Strava OAuth round trip, which reloads the app. */
+/** Survives a reload partway through setup. */
 const STEP_STORAGE_KEY = 'slopmiles:onboarding-step';
 
 const AI_PROVIDERS: AiProviderMode[] = ['antigravity_cli', 'codex_cli', 'pi_cli', 'claude_cli'];
@@ -163,9 +161,7 @@ function FieldLabel({ htmlFor, children, hint }: { htmlFor?: string; children: R
 
 export interface OnboardingViewProps {
   settings: AppSettings;
-  /** Runs being imported right after Strava authorization. */
-  isBackfillingRuns: boolean;
-  /** A notice from the app shell, such as a Strava OAuth error. */
+  /** A notice from the app shell, such as a failed request. */
   notice?: { type: 'ok' | 'err'; text: string } | null;
   onSettingsUpdated: (next: AppSettings) => void;
   /** Onboarding is done; `generatePlan` asks for the initial assessment and first plan now. */
@@ -174,7 +170,6 @@ export interface OnboardingViewProps {
 
 export function OnboardingView({
   settings,
-  isBackfillingRuns,
   notice,
   onSettingsUpdated,
   onFinished,
@@ -183,8 +178,6 @@ export function OnboardingView({
   const [draft, setDraft] = useState<AthleteProfile>(settings.athlete);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [stravaClientId, setStravaClientId] = useState('');
-  const [stravaClientSecret, setStravaClientSecret] = useState('');
   const [coachSignInState, setCoachSignInState] = useState<{
     provider: AiProviderMode;
     signedIn: boolean;
@@ -203,8 +196,6 @@ export function OnboardingView({
   const philosophyId = useId();
   const equipmentId = useId();
   const strengthNotesId = useId();
-  const clientIdId = useId();
-  const clientSecretId = useId();
 
   const stepIndex = STEPS.findIndex((s) => s.id === step);
 
@@ -349,22 +340,6 @@ export function OnboardingView({
       await harnessesState.install(provider, { select: true });
     });
 
-  const authorizeStrava = () =>
-    run(async () => {
-      await saveProfile();
-      const secrets: { stravaClientId?: string; stravaClientSecret?: string } = {};
-      if (stravaClientId.trim()) secrets.stravaClientId = stravaClientId.trim();
-      if (stravaClientSecret.trim()) secrets.stravaClientSecret = stravaClientSecret.trim();
-      const saved = await api.updateSettings({
-        dataSource: 'strava_api',
-        ...(Object.keys(secrets).length > 0 ? { secrets } : {}),
-      });
-      onSettingsUpdated(saved.settings);
-      const { url } = await api.getStravaAuthUrl();
-      storeStep('runs');
-      window.location.href = url;
-    });
-
   // The week start is stored as the review day (`schedule.dayOfWeek`), the night before.
   const [weekStartDow, setWeekStartDow] = useState(() => (settings.schedule.dayOfWeek + 1) % 7);
   useEffect(() => {
@@ -391,7 +366,6 @@ export function OnboardingView({
     });
 
   const hasRunSource =
-    (settings.dataSource === 'strava_api' && settings.stravaConnected) ||
     (settings.dataSource === 'apple_health' && Boolean(settings.appleHealth?.hasData)) ||
     settings.dataSource === 'demo';
   const providerAvailable = isProviderCliAvailable(settings, settings.aiProvider);
@@ -682,17 +656,9 @@ export function OnboardingView({
       id: DataSourceMode;
       title: string;
       detail: string;
-      icon: typeof Plug;
+      icon: typeof HeartPulse;
       disabled?: boolean;
     }> = [
-      {
-        id: 'strava_api',
-        title: 'Strava',
-        detail: settings.stravaConnected
-          ? `Connected${settings.stravaAthleteName ? ` · ${settings.stravaAthleteName}` : ''}`
-          : 'Authorize your Strava account',
-        icon: Plug,
-      },
       {
         id: 'apple_health',
         title: 'Apple Health',
@@ -743,100 +709,16 @@ export function OnboardingView({
             })}
           </div>
 
-          {settings.dataSource === 'strava_api' && settings.stravaConnected && (
-            <div
-              role="status"
-              className="flex items-center gap-2 rounded-xl border border-emerald-200 border-l-3 border-l-emerald-500 bg-emerald-50/75 px-3.5 py-2.5 text-xs font-semibold text-emerald-950 dark:border-emerald-500/25 dark:border-l-emerald-400 dark:bg-emerald-950/50 dark:text-emerald-200"
-            >
-              {isBackfillingRuns ? (
-                <RefreshCw aria-hidden="true" className="h-4 w-4 shrink-0 animate-spin" />
-              ) : (
-                <CheckCircle2 aria-hidden="true" className="h-4 w-4 shrink-0" />
-              )}
-              {isBackfillingRuns
-                ? 'Strava connected. Importing your last 90 days of runs...'
-                : 'Strava is connected and ready.'}
-            </div>
-          )}
-
-          {settings.dataSource === 'strava_api' && !settings.stravaConnected && (
-            <div className="space-y-4 rounded-xl border border-black/[0.08] bg-slop-panel/50 p-4 dark:border-white/[0.1]">
-              {!settings.stravaClientIdConfigured && (
-                <>
-                  <p className="text-xs leading-relaxed text-stone-600 dark:text-stone-400">
-                    Create an API application at{' '}
-                    <a
-                      href="https://www.strava.com/settings/api"
-                      target="_blank"
-                      rel="noreferrer"
-                      className="inline-flex items-center gap-0.5 font-bold text-slop-accent underline"
-                    >
-                      strava.com/settings/api <ExternalLink aria-hidden="true" className="h-3 w-3" />
-                    </a>{' '}
-                    with the callback domain{' '}
-                    <code className="rounded bg-slop-panel px-1.5 py-0.5 font-mono-num font-bold text-slop-ink">
-                      {window.location.hostname}
-                    </code>
-                    , then paste its Client ID and Secret.
-                  </p>
-                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                    <div>
-                      <FieldLabel htmlFor={clientIdId}>Client ID</FieldLabel>
-                      <input
-                        id={clientIdId}
-                        type="text"
-                        autoCorrect="off"
-                        autoCapitalize="none"
-                        spellCheck={false}
-                        value={stravaClientId}
-                        onChange={(e) => setStravaClientId(e.target.value)}
-                        placeholder="123456"
-                        className="slop-input w-full rounded-xl px-3 py-2 text-base sm:text-sm"
-                      />
-                    </div>
-                    <div>
-                      <FieldLabel htmlFor={clientSecretId}>Client Secret</FieldLabel>
-                      <input
-                        id={clientSecretId}
-                        type="password"
-                        autoComplete="off"
-                        autoCorrect="off"
-                        autoCapitalize="none"
-                        spellCheck={false}
-                        value={stravaClientSecret}
-                        onChange={(e) => setStravaClientSecret(e.target.value)}
-                        placeholder="Secret"
-                        className="slop-input w-full rounded-xl px-3 py-2 text-base sm:text-sm"
-                      />
-                    </div>
-                  </div>
-                </>
-              )}
-              <button
-                type="button"
-                onClick={() => void authorizeStrava()}
-                disabled={
-                  busy ||
-                  (!settings.stravaClientIdConfigured &&
-                    (!stravaClientId.trim() || !stravaClientSecret.trim()))
-                }
-                className={primaryButtonClass}
-              >
-                <ExternalLink aria-hidden="true" className="h-4 w-4" />
-                Authorize Strava
-              </button>
-            </div>
-          )}
-
-          {settings.dataSource === 'apple_health' && (
+          {settings.appleHealth?.hasData ? (
+            settings.dataSource === 'apple_health' && (
+              <p className="text-xs text-stone-600 dark:text-stone-400">
+                Your iPhone keeps uploading workouts, heart rate, sleep and recovery in the background.
+              </p>
+            )
+          ) : (
             <p className="text-xs text-stone-600 dark:text-stone-400">
-              Your iPhone keeps uploading workouts, heart rate, sleep and recovery in the background.
-            </p>
-          )}
-          {settings.dataSource !== 'apple_health' && !settings.appleHealth?.hasData && (
-            <p className="text-xs text-stone-600 dark:text-stone-400">
-              Prefer Apple Watch? Pair the SlopMiles iOS app from Settings → Profile &amp; Theme and turn on
-              Apple Health there.
+              Runs come from Apple Health through the SlopMiles iOS app. After setup, pair the app from
+              Settings → Profile &amp; Theme and turn on Apple Health there. You can finish setup first.
             </p>
           )}
         </div>
@@ -1100,13 +982,11 @@ export function OnboardingView({
       ['Coaching style', draft.coachingPhilosophy.trim() || 'Not set — your coach uses its judgment'],
       [
         'Runs',
-        settings.dataSource === 'strava_api'
-          ? settings.stravaConnected
-            ? 'Strava'
-            : 'Strava (not connected yet)'
-          : settings.dataSource === 'apple_health'
+        settings.dataSource === 'apple_health'
+          ? settings.appleHealth?.hasData
             ? 'Apple Health'
-            : 'Demo runs',
+            : 'Apple Health (not synced yet)'
+          : 'Demo runs',
       ],
       ['AI coach', getProviderDisplayName(settings.aiProvider)],
     ];
@@ -1127,7 +1007,7 @@ export function OnboardingView({
         {(!hasRunSource || !providerAvailable) && (
           <p className="mt-4 text-xs text-amber-800 dark:text-amber-300">
             {!hasRunSource
-              ? 'Connect a source of runs first for a useful assessment. '
+              ? 'Sync runs from Apple Health first for a useful assessment. '
               : ''}
             {!providerAvailable
               ? `${getProviderCliName(settings.aiProvider)} wasn't found on your server, so generating a plan will fail until it's installed.`

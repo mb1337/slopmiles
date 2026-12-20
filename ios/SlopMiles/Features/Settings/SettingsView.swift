@@ -1,8 +1,7 @@
 import SwiftUI
 
 /// Settings, laid out like the web's: a tab strip, then open sections with display headings.
-/// Everything saves to the server, so the web app follows. Strava authorization stays in the
-/// web app (MOBILE_API.md).
+/// Everything saves to the server, so the web app follows (MOBILE_API.md).
 struct SettingsView: View {
     enum Page: String, CaseIterable, Identifiable {
         case profile, coach, notifications, connection
@@ -308,10 +307,6 @@ private struct ConnectionPage: View {
             AppleHealthSection()
             AppleWatchSection()
 
-            if let settings = session.settings {
-                StravaSection(settings: settings)
-            }
-
             SettingsSection(String(localized: "This Device")) {
                 ReadOnlyField(label: String(localized: "Server"), value: session.client.baseURL.absoluteString)
                 if let authSession {
@@ -389,7 +384,7 @@ struct AppleHealthSection: View {
     var body: some View {
         SettingsSection(
             String(localized: "Apple Health"),
-            subtitle: String(localized: "Use your Apple Watch workouts, heart rate, running form, sleep and recovery instead of Strava. Your coach gets tools for all of it."),
+            subtitle: String(localized: "Your runs come from your Apple Watch workouts, along with heart rate, running form, sleep and recovery. Your coach gets tools for all of it."),
             showsRule: false
         ) {
             if !health.isAvailable {
@@ -433,8 +428,8 @@ struct AppleHealthSection: View {
             }
         } message: {
             Text(session.settings?.demoDataAvailable == true
-                ? String(localized: "SlopMiles switches back to Strava, or demo data if Strava isn't connected. Uploaded Apple Health data stays on your server.")
-                : String(localized: "SlopMiles switches back to Strava. Uploaded Apple Health data stays on your server."))
+                ? String(localized: "This phone stops uploading and SlopMiles switches to demo data. Uploaded Apple Health data stays on your server.")
+                : String(localized: "This phone stops uploading, so new runs won't reach your coach until you turn it back on. Uploaded Apple Health data stays on your server."))
         }
         .confirmationDialog("Remove uploaded Apple Health data?", isPresented: $confirmingDelete, titleVisibility: .visible) {
             Button("Remove Data", role: .destructive) {

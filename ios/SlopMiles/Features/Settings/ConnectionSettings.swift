@@ -1,154 +1,5 @@
 import SwiftUI
 
-// MARK: - Strava
-
-/// Strava status, plus testing the connection, importing older runs and disconnecting.
-/// Authorizing Strava stays in the web app: its OAuth callback needs the browser session.
-struct StravaSection: View {
-    let settings: AppSettings
-
-    @Environment(AppSession.self) private var session
-    @Environment(\.openURL) private var openURL
-    @State private var isTesting = false
-    @State private var isImporting = false
-    @State private var testResult: StravaTestResult?
-    @State private var testError: String?
-    @State private var importMessage: String?
-    @State private var confirmingDisconnect = false
-    @State private var error: ErrorMessage?
-
-    private var usesStrava: Bool { settings.dataSource == "strava_api" }
-
-    var body: some View {
-        SettingsSection(String(localized: "Strava")) {
-            HStack(spacing: 10) {
-                Circle()
-                    .fill(settings.stravaConnected ? Hue.emerald.solid : settings.dataSource == "demo" ? Hue.amber.solid : Hue.rose.solid)
-                    .frame(width: 8, height: 8)
-                Text(status)
-                    .bodyFont(14, weight: .semibold)
-            }
-
-            if settings.stravaConnected {
-                FlowLayout(spacing: 8, lineSpacing: 8) {
-                    Button {
-                        Task { await test() }
-                    } label: {
-                        Label(isTesting ? "Testing…" : "Test Connection", systemImage: "arrow.triangle.2.circlepath")
-                            .labelStyle(TightLabelStyle())
-                    }
-                    .buttonStyle(OutlineButtonStyle())
-                    .disabled(isTesting)
-
-                    if usesStrava {
-                        Button {
-                            Task { await importHistory() }
-                        } label: {
-                            Label(isImporting ? "Importing…" : "Import 90d History", systemImage: "clock.arrow.circlepath")
-                                .labelStyle(TightLabelStyle())
-                        }
-                        .buttonStyle(OutlineButtonStyle())
-                        .disabled(isImporting)
-                    }
-
-                    Button {
-                        confirmingDisconnect = true
-                    } label: {
-                        Label("Disconnect", systemImage: "link.badge.minus")
-                            .labelStyle(TightLabelStyle())
-                            .foregroundStyle(Hue.rose.strongText)
-                    }
-                    .buttonStyle(OutlineButtonStyle())
-                }
-                result
-            }
-
-            Text(settings.dataSource == "apple_health"
-                ? String(localized: "Not used while Apple Health is on. Authorize Strava in the web app.")
-                : String(localized: "Authorize Strava and manage its webhook in the web app."))
-                .bodyFont(12)
-                .foregroundStyle(SlopTheme.muted)
-            if !settings.stravaConnected {
-                Button {
-                    openURL(session.client.baseURL.appending(path: "settings/connection"))
-                } label: {
-                    Label("Open Web App", systemImage: "safari").labelStyle(TightLabelStyle())
-                }
-                .buttonStyle(OutlineButtonStyle())
-            }
-        }
-        .confirmationDialog("Disconnect Strava?", isPresented: $confirmingDisconnect, titleVisibility: .visible) {
-            Button("Disconnect", role: .destructive) {
-                Task {
-                    await $error.capture("Couldn't disconnect Strava") {
-                        try await session.disconnectStrava()
-                        testResult = nil
-                    }
-                }
-            }
-        } message: {
-            Text("SlopMiles forgets your Strava tokens. Synced runs, plans and reviews stay. You can authorize again from the web app.")
-        }
-        .errorAlert($error)
-    }
-
-    private var status: String {
-        if settings.stravaConnected {
-            let name = settings.stravaAthleteName ?? String(localized: "Connected")
-            return settings.dataSource == "apple_health" ? String(localized: "\(name) · paused") : name
-        }
-        if settings.dataSource == "demo" { return String(localized: "Using demo data") }
-        return String(localized: "Not connected")
-    }
-
-    @ViewBuilder
-    private var result: some View {
-        if let testResult {
-            RuledCallout(color: Hue.emerald.solid) {
-                Text("Connected (\(testResult.athleteName ?? "Strava")) · \(testResult.recentRuns7d ?? 0) runs in 7 days · \(testResult.recentRuns30d ?? 0) in 30 days")
-                    .bodyFont(12, weight: .semibold)
-                if let latest = testResult.latestRun {
-                    Text("Latest: \(latest.name) · \(DateFormatting.relative(latest.startDate)) · \(session.units.distance(km: latest.distanceMeters / 1000))")
-                        .bodyFont(12)
-                        .foregroundStyle(SlopTheme.body)
-                }
-            }
-        } else if let testError {
-            RuledCallout(color: Hue.rose.solid) {
-                Text("Failed: \(testError)")
-                    .bodyFont(12)
-            }
-        }
-        if let importMessage {
-            Text(importMessage)
-                .bodyFont(12, weight: .medium)
-                .foregroundStyle(SlopTheme.muted)
-        }
-    }
-
-    private func test() async {
-        isTesting = true
-        defer { isTesting = false }
-        testResult = nil
-        testError = nil
-        do {
-            testResult = try await session.testStrava()
-        } catch {
-            testError = error.localizedDescription
-        }
-    }
-
-    private func importHistory() async {
-        isImporting = true
-        defer { isImporting = false }
-        importMessage = nil
-        await $error.capture("Couldn't import history") {
-            let count = try await session.backfillRuns(days: 90)
-            importMessage = String(localized: "Imported \(count) activities from the last 90 days.")
-        }
-    }
-}
-
 // MARK: - Signed-in devices
 
 /// Browsers and phones signed in to this server; revoke any of them.
@@ -272,7 +123,7 @@ struct DeleteAllDataSection: View {
                 .labelStyle(TightLabelStyle())
                 .displayFont(18)
                 .foregroundStyle(SlopTheme.ink)
-            Text("Permanently remove all synced runs, uploaded Apple Health data, training plans, weekly reviews, roadmaps, assessments, coach notes, chat history, shoes and races. Your Strava & AI connections, training profile, theme and schedule stay.")
+            Text("Permanently remove all synced runs, uploaded Apple Health data, training plans, weekly reviews, roadmaps, assessments, coach notes, chat history, shoes and races. Your AI connections, training profile, theme and schedule stay.")
                 .bodyFont(12)
                 .foregroundStyle(SlopTheme.secondary)
             Button {
@@ -302,7 +153,7 @@ struct DeleteAllDataSection: View {
                 Task { await delete() }
             }
         } message: {
-            Text("This permanently deletes runs, uploaded Apple Health data, plans, reviews, roadmaps, assessments, chat, coach notes, shoes and races on your server. It can't be undone. Nothing is deleted from Strava or from Apple Health on your phone.")
+            Text("This permanently deletes runs, uploaded Apple Health data, plans, reviews, roadmaps, assessments, chat, coach notes, shoes and races on your server. It can't be undone. Nothing is deleted from Apple Health on your phone.")
         }
         .errorAlert($error)
     }

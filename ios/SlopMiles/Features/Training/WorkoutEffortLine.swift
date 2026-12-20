@@ -6,7 +6,7 @@ struct WorkoutEffortLine: View {
     let reportID: String
     let workout: PlannedWorkout
     /// The workout's runs that are loaded.
-    let runs: [StravaRun]
+    let runs: [SyncedRun]
 
     @Environment(AppSession.self) private var session
     @State private var effort: WorkoutEffort?
@@ -16,7 +16,7 @@ struct WorkoutEffortLine: View {
     private struct Request: Equatable {
         let reportID: String
         let workout: PlannedWorkout
-        let runs: [StravaRun]
+        let runs: [SyncedRun]
     }
 
     var body: some View {

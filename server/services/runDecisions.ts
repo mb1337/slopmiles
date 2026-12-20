@@ -1,7 +1,7 @@
 import type {
   PlannedWorkout,
   RunCorrectionFields,
-  StravaRun,
+  SyncedRun,
   UnitPreference,
   WeeklyReportRecord,
 } from '../../shared/types.js';
@@ -31,7 +31,7 @@ const MAX_SPLITS = 40;
 const clip = (text: string | undefined) => (text ?? '').trim().slice(0, MAX_TEXT_CHARS);
 const bpm = (value: number | undefined) => (value ? `${Math.round(value)} bpm` : '');
 
-function runFacts(run: StravaRun, units: UnitPreference): [label: string, value: string][] {
+function runFacts(run: SyncedRun, units: UnitPreference): [label: string, value: string][] {
   return [
     ['Activity type', run.sportType],
     ['Distance', formatDistanceFromMeters(run.distanceMeters, units, 2)],
@@ -50,8 +50,8 @@ const describeOverrides = (overrides: RunCorrectionFields | undefined) =>
 
 /** Each edited run with only the facts that changed since the review was written. */
 export function describeRunEdits(
-  snapshot: StravaRun[],
-  updatedRuns: StravaRun[],
+  snapshot: SyncedRun[],
+  updatedRuns: SyncedRun[],
   units: UnitPreference
 ): string {
   const previousById = new Map(snapshot.map((run) => [run.id, run]));
@@ -79,7 +79,7 @@ export function describeRunEdits(
 }
 
 /** How likely it is (0–1) that edits to already reviewed runs would change the coaching. */
-export function scoreRunEditImpact(snapshot: StravaRun[], updatedRuns: StravaRun[]) {
+export function scoreRunEditImpact(snapshot: SyncedRun[], updatedRuns: SyncedRun[]) {
   return askDecision(describeRunEdits(snapshot, updatedRuns, getAthleteProfile().units), {
     type: 'noul',
     instructions:
@@ -105,7 +105,7 @@ const factLines = (facts: Fact[]) =>
  * One recording's facts and splits, leaving out watch distance and pace on an uncorrected treadmill run:
  * one planned on a treadmill, or recorded indoors.
  */
-function describeRun(run: StravaRun, units: UnitPreference, workout: PlannedWorkout): string[] {
+function describeRun(run: SyncedRun, units: UnitPreference, workout: PlannedWorkout): string[] {
   const treadmill = isTreadmillRun(run, workout);
   const splits = treadmill ? [] : (splitsForUnits(run, units) ?? []).slice(0, MAX_SPLITS);
   const facts = runFacts(run, units);
@@ -138,7 +138,7 @@ function describeRun(run: StravaRun, units: UnitPreference, workout: PlannedWork
 }
 
 /** Several recordings as one session: the totals, then each run in order. */
-function describeSession(runs: StravaRun[], units: UnitPreference, workout: PlannedWorkout): string[] {
+function describeSession(runs: SyncedRun[], units: UnitPreference, workout: PlannedWorkout): string[] {
   const totals = combineRuns(runs);
   const trustDistance = runs.every((run) => !isTreadmillRun(run, workout) || hasCorrectedDistance(run));
   return [
@@ -162,7 +162,7 @@ function describeSession(runs: StravaRun[], units: UnitPreference, workout: Plan
 export function describeWorkoutAndRuns(options: {
   workout: PlannedWorkout;
   /** In the order they were run. */
-  runs: StravaRun[];
+  runs: SyncedRun[];
   units: UnitPreference;
   comparison?: WorkoutComparison | null;
   vdotSummary?: string;

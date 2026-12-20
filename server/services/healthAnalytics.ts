@@ -2,7 +2,7 @@
  * Pure analytics over Apple Health data: heart-rate profile and zones, per-workout analysis
  * (splits, laps, time in zone, TRIMP, aerobic decoupling, running dynamics), training load
  * (ATL/CTL/form/ACWR) and daily recovery baselines. Used both to project Apple Health runs
- * into `StravaRun`s and to build the coach workspace's `context/health/` files.
+ * into `SyncedRun`s and to build the coach workspace's `context/health/` files.
  */
 import type {
   HealthCharacteristics,
@@ -12,7 +12,7 @@ import type {
   HealthSeries,
   HealthWorkoutUpload,
   RunSplit,
-  StravaRun,
+  SyncedRun,
 } from '../../shared/types.js';
 import { addDaysIso } from '../../shared/trainingWeeks.js';
 import { getRunLocalTimestamp } from '../../shared/workoutUtils.js';
@@ -683,7 +683,7 @@ export function healthWorkoutToRun(
   w: HealthWorkoutUpload,
   profile: HeartRateProfile,
   fallbackTimezone?: string
-): StravaRun {
+): SyncedRun {
   const a = analyzeHealthWorkout(w, profile);
   const local = healthWorkoutLocalTimestamp(w, fallbackTimezone);
   const hour = Number(local.time.slice(0, 2));
@@ -732,7 +732,7 @@ export function healthWorkoutToRun(
     ...(a.maxSpeedMps !== undefined ? { maxSpeedMps: a.maxSpeedMps } : {}),
     ...(a.averageHeartrate !== undefined ? { averageHeartrate: a.averageHeartrate } : {}),
     ...(a.maxHeartrate !== undefined ? { maxHeartrate: a.maxHeartrate } : {}),
-    // Strava reports run cadence per foot; keep that convention so tools double it to spm.
+    // Run cadence is stored per foot (half of steps per minute); tools double it to spm.
     ...(a.averageCadenceSpm !== undefined ? { averageCadence: round(a.averageCadenceSpm / 2, 1) } : {}),
     ...(isNum(w.effortScore) ? { perceivedExertion: w.effortScore } : {}),
     ...(a.splits ? { splits: a.splits } : {}),

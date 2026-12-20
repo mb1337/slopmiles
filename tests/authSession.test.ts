@@ -215,20 +215,3 @@ describe('resolveTrustProxySetting', () => {
     ]);
   });
 });
-
-describe('Strava OAuth state validation', () => {
-  it('allows matching session or cookie-less cross-browser handoff, rejects mismatched session and replays', () => {
-    const s1 = auth.createStravaOAuthState('sess-A');
-    assert.equal(auth.consumeStravaOAuthState(s1, 'sess-A'), true);
-    assert.equal(auth.consumeStravaOAuthState(s1, 'sess-A'), false);
-
-    // Copy Auth URL / iOS Home Screen PWA -> Safari handoff (no session cookie on callback)
-    const s2 = auth.createStravaOAuthState('sess-A');
-    assert.equal(auth.consumeStravaOAuthState(s2, null), true);
-
-    // Mismatched authenticated session is rejected
-    const s3 = auth.createStravaOAuthState('sess-A');
-    assert.equal(auth.consumeStravaOAuthState(s3, 'sess-B'), false);
-    assert.equal(auth.consumeStravaOAuthState(s3, 'sess-A'), false); // already consumed
-  });
-});

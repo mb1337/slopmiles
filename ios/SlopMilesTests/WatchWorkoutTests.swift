@@ -504,7 +504,7 @@ struct WatchWorkoutTests {
         func reportJSON(completed: Bool) -> String {
             """
             {"id":"r1","createdAt":"2026-12-13T00:00:00Z","weekStartDate":"\(day)","weekEndDate":"\(day)",
-             "planStartDate":"\(day)","planEndDate":"\(day)","dataSource":"strava_api",
+             "planStartDate":"\(day)","planEndDate":"\(day)","dataSource":"demo",
              "generatorMode":"ai","modelUsed":"m","triggerType":"manual","runsCount":0,
              "totalDistanceKm":0,"totalMovingSeconds":0,"totalElevationMeters":0,
              "analysis":{"reviewMarkdown":"","plan":[{

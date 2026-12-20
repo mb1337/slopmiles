@@ -7,7 +7,7 @@ import UIKit
 struct APIContractTests {
     @Test func decodesServerMeta() throws {
         let json = """
-        {"app":"slopmiles","apiVersion":1,"minSupportedApiVersion":1,"authRequired":true,
+        {"app":"slopmiles","apiVersion":2,"minSupportedApiVersion":2,"authRequired":true,
          "authMethods":["cookie","bearer"],"serverTime":"2026-12-12T15:04:05.000Z"}
         """
         let meta = try JSONDecoder().decode(ServerMeta.self, from: Data(json.utf8))
@@ -124,13 +124,13 @@ struct TrainingLogicTests {
 
     @Test func coachUsesOnlyReportsInTheActiveHistory() {
         var real = report(id: "real", start: "2026-12-07", end: "2026-12-13", created: "2026-12-06")
-        real.dataSource = "strava_api"
+        real.dataSource = "apple_health"
         var demo = report(id: "demo", start: "2026-12-07", end: "2026-12-13", created: "2026-12-07")
         demo.dataSource = "demo"
         let today = "2026-12-10"
         #expect([real, demo].currentReport(today: today, dataSource: "apple_health")?.id == "real")
         #expect([real, demo].currentReport(today: today, dataSource: "demo")?.id == "demo")
-        #expect([demo].currentReport(today: today, dataSource: "strava_api") == nil)
+        #expect([demo].currentReport(today: today, dataSource: "apple_health") == nil)
     }
 
     @Test func followUpAnswersStayWithTheirReport() {
@@ -209,11 +209,11 @@ struct TrainingLogicTests {
                 distanceMeters: meters, movingTimeSeconds: seconds, averageSpeedMps: 4.2, averageHeartrate: heartRate
             )
         }
-        func loaded(_ id: String, meters: Double, seconds: Double) throws -> StravaRun {
-            try JSONDecoder().decode(StravaRun.self, from: Data("""
+        func loaded(_ id: String, meters: Double, seconds: Double) throws -> SyncedRun {
+            try JSONDecoder().decode(SyncedRun.self, from: Data("""
             {"id":"\(id)","name":"\(id)","sportType":"Run","startDate":"2026-12-12T15:00:00Z","distanceMeters":\(meters),
              "movingTimeSeconds":\(seconds),"elapsedTimeSeconds":\(seconds),"totalElevationGainMeters":0,
-             "averageSpeedMps":4,"averageHeartrate":180,"source":"strava_api"}
+             "averageSpeedMps":4,"averageHeartrate":180,"source":"apple_health"}
             """.utf8))
         }
         let warmup = matched("warmup", meters: 4000, seconds: 1500, heartRate: 130)
@@ -433,11 +433,11 @@ struct WebParityTests {
           {"id":"p2","name":"Build","phaseType":"build","startDate":"2026-12-16","endDate":"2026-12-29",
            "weeksCount":2,"targetWeeklyMinutesMin":200,"targetWeeklyMinutesMax":240,"details":""}]}
         """.utf8))
-        func run(_ day: String) -> StravaRun {
-            StravaRun(
+        func run(_ day: String) -> SyncedRun {
+            SyncedRun(
                 id: day, name: day, sportType: "Run", startDate: "\(day)T13:00:00Z", startDateLocal: "\(day)T07:00:00Z",
                 distanceMeters: 8000, movingTimeSeconds: 2400, elapsedTimeSeconds: 2400,
-                totalElevationGainMeters: 30, averageSpeedMps: 3.33, source: "strava_api"
+                totalElevationGainMeters: 30, averageSpeedMps: 3.33, source: "apple_health"
             )
         }
         let weeks = roadmap.weeks(runs: [run("2026-12-13"), run("2026-12-14")], reviewDayOfWeek: 0, today: "2026-12-14")
@@ -468,7 +468,7 @@ struct WebParityTests {
         {"roadmaps":[{"id":"r1","createdAt":"2026-12-12T00:00:00Z","generatorMode":"ai","modelUsed":"m",
           "title":"T","summary":"","startDate":"2026-12-14","endDate":"2027-03-07","sourceAssessmentId":"a0","phases":[]}],
          "assessments":[{"id":"a0","createdAt":"2026-12-12T00:00:00Z","windowStartDate":"2026-09-19",
-          "windowEndDate":"2026-12-11","lookbackDays":84,"dataSource":"strava","generatorMode":"ai","modelUsed":"m",
+          "windowEndDate":"2026-12-11","lookbackDays":84,"dataSource":"apple_health","generatorMode":"ai","modelUsed":"m",
           "triggerType":"initial","runsCount":40,"totalDistanceKm":320.5,"totalMovingSeconds":108000,
           "totalElevationMeters":2100,"avgHeartrate":null,"markdown":"# Baseline"}]}
         """.utf8)
@@ -537,7 +537,7 @@ struct ShoeTrackingTests {
             notes: nil, createdAt: "2026-06-01T00:00:00Z", updatedAt: "2026-06-01T00:00:00Z",
             loggedDistanceMeters: 0, totalDistanceMeters: 10_000, runsCount: 0, lastUsedDate: nil
         )
-        let run = StravaRun(
+        let run = SyncedRun(
             id: "r1", name: "Tempo", sportType: "Run",
             startDate: "2026-12-10T13:00:00Z", startDateLocal: "2026-12-10T07:00:00Z",
             distanceMeters: 8000, movingTimeSeconds: 2400, elapsedTimeSeconds: 2400,
@@ -598,8 +598,7 @@ struct ShoeTrackingTests {
 @Suite("Settings editing")
 struct SettingsEditingTests {
     private static let settingsJSON = """
-    {"dataSource":"strava_api","aiProvider":"codex_cli","themeColor":"cobalt","themeMode":"system","onboardingCompleted":true,
-     "stravaConnected":true,"stravaAthleteName":"Runner",
+    {"dataSource":"apple_health","aiProvider":"codex_cli","themeColor":"cobalt","themeMode":"system","onboardingCompleted":true,
      "athlete":{"name":"Runner","runDaysPerWeek":5,"preferredLongRunDay":"Sunday","units":"km",
        "injuriesOrConstraints":"","coachingPhilosophy":"80/20","strengthDaysPerWeek":2,
        "strengthEquipment":"Dumbbells","strengthNotes":""},
@@ -739,7 +738,7 @@ struct SettingsEditingTests {
 
     @Test func olderServersWithoutModelFieldsStillDecode() throws {
         let json = """
-        {"dataSource":"demo","aiProvider":"antigravity_cli","themeColor":"tangerine","stravaConnected":false,"onboardingCompleted":true,
+        {"dataSource":"demo","aiProvider":"antigravity_cli","themeColor":"tangerine","onboardingCompleted":true,
          "athlete":{"name":"","runDaysPerWeek":null,"units":"mi"},
          "schedule":{"enabled":false,"dayOfWeek":0,"hour":18,"minute":0,"timezone":"UTC","lookbackDays":7}}
         """
@@ -930,7 +929,7 @@ struct TreadmillDistanceTests {
            "overrides":{"distanceMeters":8046.7},
            "original":{"distanceMeters":7050,"movingTimeSeconds":2700,"averageSpeedMps":2.611}}}
         """
-        let run = try JSONDecoder().decode(StravaRun.self, from: Data(json.utf8))
+        let run = try JSONDecoder().decode(SyncedRun.self, from: Data(json.utf8))
         #expect(run.isTreadmillRun())
         #expect(run.hasCorrectedDistance)
         #expect(run.hasCorrectedDistanceOrTime)
@@ -969,7 +968,7 @@ struct TreadmillDistanceTests {
         #expect(![outdoor].distanceTrusted(for: treadmillPlan))
         #expect(![run, outdoor].distanceTrusted(for: treadmillPlan))
         #expect([run].distanceTrusted(for: treadmillPlan))
-        #expect(![StravaRun]().distanceTrusted(for: treadmillPlan))
+        #expect(![SyncedRun]().distanceTrusted(for: treadmillPlan))
     }
 }
 

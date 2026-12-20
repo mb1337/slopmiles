@@ -1,12 +1,12 @@
-import type { RunNote, StravaRun } from './types.js';
+import type { RunNote, SyncedRun } from './types.js';
 
-export function stripRunNotes(run: StravaRun): StravaRun {
+export function stripRunNotes(run: SyncedRun): SyncedRun {
   if (!run.notes) return run;
   const { notes: _removed, ...rest } = run;
   return rest;
 }
 
-export function applyRunNotes(runs: StravaRun[], runNotes: RunNote[]): StravaRun[] {
+export function applyRunNotes(runs: SyncedRun[], runNotes: RunNote[]): SyncedRun[] {
   if (runs.length === 0) return [];
   const byRunId = new Map<string, RunNote[]>();
   for (const note of runNotes) {

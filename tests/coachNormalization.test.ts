@@ -10,7 +10,7 @@ import type {
   CoachMemory,
   RunCorrection,
   RunNote,
-  StravaRun,
+  SyncedRun,
   WeeklyReportRecord,
 } from '../shared/types.js';
 import {
@@ -72,7 +72,7 @@ const ATHLETE_MI: AthleteProfile = {
   strengthNotes: '',
 };
 
-function makeRun(overrides: Partial<StravaRun> = {}): StravaRun {
+function makeRun(overrides: Partial<SyncedRun> = {}): SyncedRun {
   const distanceMeters = overrides.distanceMeters ?? 8046.72; // 5.00 mi
   const movingTimeSeconds = overrides.movingTimeSeconds ?? 2700; // 45m -> 9:00/mi
   return {
@@ -88,14 +88,14 @@ function makeRun(overrides: Partial<StravaRun> = {}): StravaRun {
     averageHeartrate: overrides.averageHeartrate ?? 145,
     maxHeartrate: overrides.maxHeartrate ?? 160,
     averageCadence: overrides.averageCadence ?? 86,
-    source: overrides.source ?? 'strava_api',
+    source: overrides.source ?? 'apple_health',
     ...overrides,
   };
 }
 
 describe('coach workspace timestamp and data normalization', () => {
   it('separates a late-night run from the next morning run in context/runs.json and tools/runs.mjs', () => {
-    // Late Thursday night (21:30 CST on 2026-12-03 = 03:30 UTC on 2026-12-04), with Strava's fake 'Z' on startDateLocal
+    // Late Thursday night (21:30 CST on 2026-12-03 = 03:30 UTC on 2026-12-04), with a fake 'Z' on startDateLocal
     const thursdayNight = makeRun({
       id: 'run-thu-night',
       name: 'Thursday Night Shakeout',
@@ -352,7 +352,7 @@ describe('coach workspace timestamp and data normalization', () => {
       weekEndDate: '2026-12-06',
       planStartDate: '2026-12-07',
       planEndDate: '2026-12-13',
-      dataSource: 'strava_api',
+      dataSource: 'apple_health',
       generatorMode: 'antigravity_cli',
       modelUsed: 'test',
       triggerType: 'manual',
@@ -389,7 +389,7 @@ describe('coach workspace timestamp and data normalization', () => {
       windowStartDate: '2026-09-14',
       windowEndDate: '2026-12-03',
       lookbackDays: 84,
-      dataSource: 'strava_api',
+      dataSource: 'apple_health',
       generatorMode: 'antigravity_cli',
       modelUsed: 'test',
       triggerType: 'initial',
@@ -494,7 +494,7 @@ describe('coach workspace timestamp and data normalization', () => {
   });
 
   it('normalizes late-night chat history timestamps into local time in Coach Chat', async () => {
-    db.saveDataSource('strava_api');
+    db.saveDataSource('apple_health');
     db.saveAgyCliPath(mockAgyPath);
     db.saveScheduleConfig({
       ...db.getScheduleConfig(),

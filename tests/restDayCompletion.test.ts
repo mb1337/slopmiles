@@ -23,7 +23,7 @@ function makeReport(): WeeklyReportRecord {
     weekEndDate: '2026-12-06',
     planStartDate: '2026-12-07',
     planEndDate: '2026-12-13',
-    dataSource: 'strava_api',
+    dataSource: 'apple_health',
     generatorMode: 'demo_fallback',
     modelUsed: 'demo',
     triggerType: 'manual',

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import type { PlannedWorkout, StravaRun, WeeklyReportRecord } from '../shared/types.js';
+import type { PlannedWorkout, SyncedRun, WeeklyReportRecord } from '../shared/types.js';
 import {
   addDaysIso,
   buildTrainingWeeks,
@@ -39,7 +39,7 @@ function makeReport(overrides: Partial<WeeklyReportRecord>): WeeklyReportRecord 
     weekEndDate: overrides.weekEndDate ?? addDaysIso(planStartDate, -1),
     planStartDate,
     planEndDate,
-    dataSource: overrides.dataSource ?? 'strava_api',
+    dataSource: overrides.dataSource ?? 'apple_health',
     generatorMode: 'antigravity_cli',
     modelUsed: 'gemini-4-neon-high',
     triggerType: 'scheduled',
@@ -59,7 +59,7 @@ function makeReport(overrides: Partial<WeeklyReportRecord>): WeeklyReportRecord 
   };
 }
 
-function makeRun(overrides: Partial<StravaRun>): StravaRun {
+function makeRun(overrides: Partial<SyncedRun>): SyncedRun {
   return {
     id: overrides.id ?? 'run-1',
     name: overrides.name ?? 'Morning Run',
@@ -72,7 +72,7 @@ function makeRun(overrides: Partial<StravaRun>): StravaRun {
     totalElevationGainMeters: overrides.totalElevationGainMeters ?? 55,
     averageSpeedMps: overrides.averageSpeedMps ?? 8047 / 2700,
     averageHeartrate: overrides.averageHeartrate ?? 145,
-    source: overrides.source ?? 'strava_api',
+    source: overrides.source ?? 'apple_health',
   };
 }
 
@@ -122,7 +122,7 @@ describe('trainingWeeks utilities', () => {
       todayIso: '2026-12-05',
       reviewDayOfWeek: 0,
       timezone: 'America/Chicago',
-      dataSource: 'strava_api',
+      dataSource: 'apple_health',
     });
 
     // Weeks span from earliest run (Nov 23) through upcoming plan (Dec 7-13) without ghost weeks
@@ -185,7 +185,7 @@ describe('trainingWeeks utilities', () => {
       todayIso: '2026-12-03',
       reviewDayOfWeek: 0,
       timezone: 'America/Chicago',
-      dataSource: 'strava_api',
+      dataSource: 'apple_health',
     });
     const partialWeekBefore = weeksMidWeek.find((w) => w.startDate === '2026-11-30')!;
     assert.equal(partialWeekBefore.planReport?.id, 'rep-partial-1');
@@ -213,7 +213,7 @@ describe('trainingWeeks utilities', () => {
       todayIso: '2026-12-08',
       reviewDayOfWeek: 0,
       timezone: 'America/Chicago',
-      dataSource: 'strava_api',
+      dataSource: 'apple_health',
     });
 
     const partialWeekAfter = weeksAfter.find((w) => w.startDate === '2026-11-30')!;
@@ -285,7 +285,7 @@ describe('trainingWeeks utilities', () => {
       todayIso: '2026-12-08',
       reviewDayOfWeek: 0,
       timezone: 'America/Chicago',
-      dataSource: 'strava_api',
+      dataSource: 'apple_health',
     });
 
     const nov30Week = weeks.find((w) => w.startDate === '2026-11-30');
@@ -330,7 +330,7 @@ describe('trainingWeeks utilities', () => {
       todayIso: '2026-12-03',
       reviewDayOfWeek: 0,
       timezone: 'America/Chicago',
-      dataSource: 'strava_api',
+      dataSource: 'apple_health',
       runsAreAuthoritative: true,
     });
 
@@ -351,7 +351,7 @@ describe('trainingWeeks utilities', () => {
   });
 
   it('does not resurrect deleted runs from report snapshots when runsAreAuthoritative is true', () => {
-    const deletedRun = makeRun({ id: 'deleted-on-strava', startDate: '2026-12-02T14:00:00Z' });
+    const deletedRun = makeRun({ id: 'deleted-upstream', startDate: '2026-12-02T14:00:00Z' });
     const rep = makeReport({
       id: 'rep-with-deleted',
       weekStartDate: '2026-11-30',
@@ -367,7 +367,7 @@ describe('trainingWeeks utilities', () => {
       todayIso: '2026-12-05',
       reviewDayOfWeek: 0,
       timezone: 'America/Chicago',
-      dataSource: 'strava_api',
+      dataSource: 'apple_health',
       runsAreAuthoritative: true,
     });
 
@@ -400,7 +400,7 @@ describe('trainingWeeks utilities', () => {
       todayIso: '2026-12-11',
       reviewDayOfWeek: 0,
       timezone: 'America/Chicago',
-      dataSource: 'strava_api',
+      dataSource: 'apple_health',
     });
     const week = weeks.find((w) => w.startDate === '2026-12-07')!;
     assert.equal(week.stats.totalMovingSeconds, 8700);
@@ -415,7 +415,7 @@ describe('trainingWeeks utilities', () => {
       todayIso: '2026-12-11',
       reviewDayOfWeek: 0,
       timezone: 'America/Chicago',
-      dataSource: 'strava_api',
+      dataSource: 'apple_health',
     });
     const week = weeks.find((w) => w.startDate === '2026-12-07')!;
     assert.equal(week.stats.targetMinutes, 0);

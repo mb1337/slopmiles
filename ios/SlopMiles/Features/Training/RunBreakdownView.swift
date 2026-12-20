@@ -7,7 +7,7 @@ struct BreakdownRow: Hashable, Identifiable {
     var meters: Double?
     var speedMps: Double?
     var heartRate: Double?
-    /// Climbing within the row when known, otherwise the net change (Strava splits).
+    /// Climbing within the row when known, otherwise the net change.
     var elevationMeters: Double?
     var id: Int { n }
 }
@@ -27,7 +27,7 @@ struct BreakdownSection: Hashable, Identifiable {
     }
 }
 
-extension StravaRun {
+extension SyncedRun {
     /// What the run card lists under the run: the watch's laps or segments, then distance splits
     /// (per mile when known and wanted). Splits are left out when the watch's segments are shown,
     /// since those already break the run down by distance. Mirrors `runBreakdown` on the web.
@@ -56,7 +56,7 @@ extension StravaRun {
 
 /// The run's segments or laps, and distance splits, as vertical tables with a relative-pace bar.
 struct RunBreakdownView: View {
-    let run: StravaRun
+    let run: SyncedRun
 
     @Environment(\.units) private var units
 

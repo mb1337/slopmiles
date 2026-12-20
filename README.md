@@ -1,16 +1,13 @@
-# SlopMiles — Weekly Strava & AI Running Coach
+# SlopMiles — Weekly AI Running Coach
 
-A personal full-stack web app that automatically reviews your weekly Strava or Apple Health runs and uses a local AI CLI (**Antigravity CLI (`agy`)**, **OpenAI Codex CLI (`codex`)**, **Claude Code (`claude`)**, or **Pi Agent (`pi`)**) to generate an interactive 7-day training plan.
+A personal full-stack web app that automatically reviews your weekly Apple Health runs and uses a local AI CLI (**Antigravity CLI (`agy`)**, **OpenAI Codex CLI (`codex`)**, **Claude Code (`claude`)**, or **Pi Agent (`pi`)**) to generate an interactive 7-day training plan.
 
 ## Features
 
-- **Strava Live Integration (REST API v3)**:
-  - OAuth 2.0 (`read,activity:read_all`) with automatic 6-hour token refresh, per-run splits & notes, an on-demand **Sync Strava** button, and a fresh fetch before every review.
-  - Optional **instant sync**: a tiny public webhook relay (`relay/`) receives Strava push events and forwards them to your LAN-only server, so new runs appear within a minute — see [DEPLOY.md](./DEPLOY.md#8-strava-instant-sync-optional-webhook-relay).
-  - Built-in demo runs mode for local development and testing without hitting Strava (disabled in production).
 - **Apple Health (via the iOS app)**:
-  - Turn on **Apple Health** in the iOS app (Settings → Connection) to use your Apple Watch workouts instead of Strava. The phone uploads every workout with heart rate, pace, power, running form and altitude series, plus sleep stages, HRV, resting HR, VO2max and other daily metrics, and new workouts sync in the background.
-  - The coach gets `tools/health.mjs`: readiness against your 28-day baselines, HR zones and intensity mix, TRIMP training load (fitness, fatigue, form, acute:chronic ratio), per-mile/km splits and watch laps, aerobic decoupling and efficiency trends, and running dynamics. Your plans and reviews carry over when you switch between Strava and Apple Health.
+  - Runs come from Apple Health. Turn on **Apple Health** in the iOS app (Settings → Connection) and the phone uploads every workout with heart rate, pace, power, running form and altitude series, plus sleep stages, HRV, resting HR, VO2max and other daily metrics, and new workouts sync in the background.
+  - The coach gets `tools/health.mjs`: readiness against your 28-day baselines, HR zones and intensity mix, TRIMP training load (fitness, fatigue, form, acute:chronic ratio), per-mile/km splits and watch laps, aerobic decoupling and efficiency trends, and running dynamics.
+  - Built-in demo runs mode for local development and testing without a phone (disabled in production).
 - **AI Weekly Coach (via `agy`, `codex`, `claude`, or `pi` CLI)**:
   - Supports the local **Antigravity CLI (`agy`)**, **OpenAI Codex CLI (`codex`)**, **Claude Code (`claude`)**, and **Pi Agent (`pi`)** — auto-detects already-installed harnesses or lets you install and update SlopMiles-managed copies right from first-run onboarding and **Settings → Coach** (leaving Homebrew, Nix, mise, and other package-manager installs to you). `agy`, `codex`, and `claude` need no API key when signed in via your account; `pi` works with any provider it's signed in to (OpenRouter, Anthropic, OpenAI, Gemini, and more).
   - Follows your free-text **Coaching Style & Philosophy**, periodizes around your **Race Calendar**, and programs **Strength & Stability** routines using only the equipment you list.
@@ -51,10 +48,7 @@ Open the printed login URL (or open `http://localhost:5173` and paste the manual
 
 - **AI Coach**: Uses your local **Antigravity CLI (`agy`)** (Google AI Pro), **OpenAI Codex CLI (`codex`)** (ChatGPT sign-in or `OPENAI_API_KEY`), **Claude Code (`claude`)** (`claude auth login` or `CLAUDE_CODE_OAUTH_TOKEN`), or **Pi Agent (`pi`)** (`pi auth login <provider>` or a provider API key such as `OPENROUTER_API_KEY`). Switch providers, configure CLI paths, and pick your review and chat models (plus reasoning effort, Claude effort, or pi thinking level) in **Settings → Coach**, or pick models directly in **Chat**. Unlike `agy`, `codex`, and `claude`, `pi` has no built-in sandbox, so its coaching turns run with the server's user permissions.
 - **Run checks (optional)**: Set `GEMINI_DECISIONS_API_KEY` in `.env` to a Gemini API key to turn on two quick checks by Google's [Decisions API](https://aistudio.google.com/docs/decisions-api). One skips rewriting last week's review when a run edit is too minor to change the coaching. The other shows how hard a finished run was compared with its plan. They send run details, including heart rate, notes, and descriptions, to Google. Google uses free-tier data to improve its products, so use a key with billing turned on. A Google AI Pro subscription doesn't include API access, but its monthly Google Cloud credits can pay for a billed key.
-- **Strava API Setup**:
-  1. Create a personal app at [strava.com/settings/api](https://www.strava.com/settings/api) with **Authorization Callback Domain** set to `localhost` (or your server's LAN IP/hostname).
-  2. Open **Settings → Connection**, enter your **Client ID** and **Client Secret**, and click **Authorize with Strava** (or **Copy Auth URL** to authorize in Chrome/Safari).
-  3. Click **Test Strava Connection** to confirm your runs load cleanly.
+- **Runs**: Install the iOS app from [`ios/`](./ios), pair it with **Pair Mobile App** in **Settings → Profile & Theme**, and turn on **Apple Health** in its Settings → Connection. Until then, development builds can use **Demo Runs** (Settings → Connection).
 - **Tests, CLI Fixtures & Evals**:
   - `npm test` runs unit tests and eval grader checks against an isolated temp `DATA_DIR` (never touching `./data`); `npm run typecheck` checks client, server, and eval TypeScript.
   - `npm run fixtures:record -- <cli>` re-records scrubbed real CLI output fixtures in `tests/fixtures/cli/` for parser regression tests.
@@ -81,9 +75,9 @@ A native SwiftUI iOS app lives in [`ios/`](./ios) — see [ios/README.md](./ios/
 
 SlopMiles is a single-user app meant to run on your own LAN or tailnet. It is not hardened for the public internet:
 
-- Keep the main server (port `3001`) off the internet. The only component meant to be publicly reachable is the optional Strava webhook relay in `relay/`.
+- Keep the server (port `3001`) off the internet.
 - Leave authentication on (`AUTH_DISABLED` unset) for anything other than local development.
-- Your Strava tokens, AI CLI sign-ins and training data live in `./data`, `./agy-home`, `./codex-home`, `./pi-home` and `./claude-home`. All are gitignored; never commit them or your `.env`.
+- Your AI CLI sign-ins and training data live in `./data`, `./agy-home`, `./codex-home`, `./pi-home` and `./claude-home`. All are gitignored; never commit them or your `.env`.
 - The AI coach runs a local agent CLI. `agy`, `codex`, and `claude` run sandboxed (Claude Code runs in auto permission mode, inside its command sandbox where that can run; see [DEPLOY.md](./DEPLOY.md#agent-sandbox-in-docker) for Docker); `pi` does not, so it runs with the server's permissions.
 
 ## License

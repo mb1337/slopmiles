@@ -581,7 +581,7 @@ private struct PlanVsActualTable: View {
     let totals: SessionTotals
     let reportID: String?
     /// The workout's runs that are loaded.
-    let runs: [StravaRun]
+    let runs: [SyncedRun]
 
     @Environment(AppSession.self) private var session
     @Environment(\.units) private var units
@@ -594,7 +594,7 @@ private struct PlanVsActualTable: View {
     private struct Request: Equatable {
         let reportID: String?
         let workout: PlannedWorkout
-        let runs: [StravaRun]
+        let runs: [SyncedRun]
     }
 
     private var rows: [PlanVsActualRow] {
@@ -843,7 +843,7 @@ private struct WatchBadge: View {
 
 /// `LoggedRunDetailCard`: one synced run with its metrics, notes and splits.
 struct LoggedRunCard: View {
-    let run: StravaRun
+    let run: SyncedRun
     let isMatched: Bool
     /// This run alone is next to the plan's targets, so its main metrics are left out here.
     var isComparedToPlan = false
@@ -1023,7 +1023,6 @@ struct LoggedRunCard: View {
             isComparedToPlan || (run.averageHeartrate ?? 0) > 0 ? "+\(units.elevation(meters: run.totalElevationGainMeters))" : nil,
             (run.maxHeartrate ?? 0) > 0 ? "Max \(Int((run.maxHeartrate ?? 0).rounded())) bpm" : nil,
             (run.averageCadence ?? 0) > 0 ? "\(Int(((run.averageCadence ?? 0) * 2).rounded())) spm" : nil,
-            (run.sufferScore ?? 0) > 0 ? "Effort \(Int(run.sufferScore ?? 0))" : nil,
             (run.perceivedExertion ?? 0) > 0 ? "RPE \(Int(run.perceivedExertion ?? 0))/10" : nil,
         ].compactMap(\.self)
         if !parts.isEmpty {
@@ -1188,7 +1187,7 @@ struct TextEditorSheet: View {
 
 /// Half sheet for entering the exact distance shown on the treadmill.
 private struct TreadmillDistanceSheet: View {
-    let run: StravaRun
+    let run: SyncedRun
     let save: (Double) async throws -> Void
 
     @Environment(\.dismiss) private var dismiss

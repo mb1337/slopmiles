@@ -25,7 +25,7 @@ struct AppleHealthTests {
         controller.session = session
         #expect(controller.isEnabled)
         try await controller.deleteUploadedData()
-        #expect(session.settings?.dataSource == "strava_api")
+        #expect(session.settings?.dataSource == "demo")
         #expect(controller.status?.hasData == false)
         #expect(!controller.isEnabled)
 
@@ -36,8 +36,7 @@ struct AppleHealthTests {
         #expect(defaults.object(forKey: prefix + "workoutAnchor") == nil)
     }
 
-    @Test func stravaAndAppleHealthShareHistory() {
-        #expect(DataSources.sharesHistory("strava_api", "apple_health"))
+    @Test func demoAndAppleHealthKeepSeparateHistories() {
         #expect(DataSources.sharesHistory("apple_health", "apple_health"))
         #expect(!DataSources.sharesHistory("demo", "apple_health"))
         #expect(DataSources.sharesHistory(nil, "demo"))
@@ -53,7 +52,7 @@ struct AppleHealthTests {
                    "averagePowerWatts":240,"laps":[{"index":1,"kind":"lap","startOffsetSeconds":0,"durationSeconds":600}],
                    "someFutureField":true}}
         """
-        let decoded = try JSONDecoder().decode(StravaRun.self, from: Data(run.utf8))
+        let decoded = try JSONDecoder().decode(SyncedRun.self, from: Data(run.utf8))
         #expect(decoded.health?.hrZoneSeconds?.count == 5)
         #expect(decoded.health?.laps?.first?.kind == "lap")
 
@@ -540,7 +539,7 @@ private actor MockHealthServer {
         case ("GET", "/api/scheduler/status"):
             return (200, #"{"cronExpression":"0 18 * * 0","enabled":true,"isRunningNow":false,"recentLogs":[]}"#)
         case ("GET", "/api/meta"):
-            return (200, #"{"app":"slopmiles","apiVersion":1,"minSupportedApiVersion":1,"authRequired":false,"authMethods":[],"serverTime":"2026-12-12T00:00:00Z"}"#)
+            return (200, #"{"app":"slopmiles","apiVersion":2,"minSupportedApiVersion":2,"authRequired":false,"authMethods":[],"serverTime":"2026-12-12T00:00:00Z"}"#)
         case ("GET", "/api/coach/chat"):
             return (200, #"{"activeSessionId":"s1","messages":[],"sessions":[],"memories":[]}"#)
         case ("GET", "/api/settings"):
@@ -569,7 +568,7 @@ private actor MockHealthServer {
             if disableStatusCode != 200 {
                 return (disableStatusCode, #"{"error":"Server unavailable"}"#)
             }
-            dataSource = "strava_api"
+            dataSource = "demo"
             return (200, #"{"status":\#(statusJSON()),"settings":\#(settingsJSON())}"#)
         case ("DELETE", "/api/data"):
             workoutsCount = 0
@@ -590,7 +589,7 @@ private actor MockHealthServer {
 
     private func settingsJSON() -> String {
         """
-        {"dataSource":"\(dataSource)","aiProvider":"codex_cli","themeColor":"grape","stravaConnected":true,"onboardingCompleted":true,
+        {"dataSource":"\(dataSource)","aiProvider":"codex_cli","themeColor":"grape","onboardingCompleted":true,
          "athlete":{"name":"Runner","units":"km"},
          "schedule":{"enabled":true,"dayOfWeek":0,"hour":18,"minute":30,"timezone":"UTC","lookbackDays":7}}
         """
@@ -649,11 +648,11 @@ private nonisolated final class HealthDeleteProtocol: URLProtocol, @unchecked Se
             json = """
             {"ok":true,"deleted":{"workouts":2,"dailyMetrics":30,"runs":1},
              "status":{"enabled":false,"hasData":false,"workoutsCount":0,"runsCount":0,"dailyMetricsCount":0},
-             "settings":{"dataSource":"strava_api","aiProvider":"codex_cli","themeColor":"grape","stravaConnected":true,"onboardingCompleted":true,
+             "settings":{"dataSource":"demo","aiProvider":"codex_cli","themeColor":"grape","onboardingCompleted":true,
                "athlete":{"name":"Runner","units":"km"},
                "schedule":{"enabled":true,"dayOfWeek":0,"hour":18,"minute":30,"timezone":"UTC","lookbackDays":7}}}
             """
-        case ("GET", "/api/runs"): json = #"{"source":"strava_api","runs":[],"totalCount":0}"#
+        case ("GET", "/api/runs"): json = #"{"source":"demo","runs":[],"totalCount":0}"#
         case ("GET", "/api/reports"): json = #"{"reports":[]}"#
         case ("GET", "/api/roadmaps"): json = #"{"roadmaps":[]}"#
         default:

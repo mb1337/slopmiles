@@ -7,7 +7,7 @@ import type {
   DataSourceMode,
   ScheduleConfig,
   SchedulerStatus,
-  StravaRun,
+  SyncedRun,
   WeeklyReportRecord,
 } from '../../shared/types.js';
 import {
@@ -544,7 +544,7 @@ const MIN_RUN_EDIT_IMPACT = 0.3;
  */
 async function areRunEditsWorthAmending(
   report: WeeklyReportRecord,
-  updatedRuns: StravaRun[]
+  updatedRuns: SyncedRun[]
 ): Promise<boolean> {
   if (!isDecisionsConfigured()) return true;
   try {
@@ -576,7 +576,7 @@ async function areRunEditsWorthAmending(
 
 export async function maybeTriggerAutoAmendmentForPreviousWeek(options?: {
   dataSource?: DataSourceMode;
-  rawRecentRuns?: StravaRun[];
+  rawRecentRuns?: SyncedRun[];
   now?: Date;
   fetchRunsOverride?: Parameters<typeof amendWeeklyReviewReport>[0]['fetchRunsOverride'];
 }): Promise<{ triggered: boolean; queued?: boolean; reportId?: string; reason?: string }> {

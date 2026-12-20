@@ -1,4 +1,4 @@
-import type { StravaRun } from '../../shared/types.js';
+import type { SyncedRun } from '../../shared/types.js';
 
 function daysAgoIso(daysAgo: number, hour: number, minute = 0): string {
   const d = new Date();
@@ -15,11 +15,11 @@ export function isDemoDataAvailable(): boolean {
   return process.env.NODE_ENV !== 'production';
 }
 
-export function getDemoRuns(lookbackDays = 7): StravaRun[] {
+export function getDemoRuns(lookbackDays = 7): SyncedRun[] {
   if (!isDemoDataAvailable()) {
     throw new Error(DEMO_UNAVAILABLE_IN_PRODUCTION_MESSAGE);
   }
-  const allDemoRuns: StravaRun[] = [
+  const allDemoRuns: SyncedRun[] = [
     {
       id: 'demo-run-1',
       name: 'Monday Aerobic Shakeout',
@@ -34,7 +34,6 @@ export function getDemoRuns(lookbackDays = 7): StravaRun[] {
       averageHeartrate: 141,
       maxHeartrate: 153,
       averageCadence: 86,
-      sufferScore: 34,
       workoutType: 'easy',
       description: 'Legs felt a bit heavy for the first mile, settled into smooth Zone 2 rhythm.',
       perceivedExertion: 4,
@@ -60,7 +59,6 @@ export function getDemoRuns(lookbackDays = 7): StravaRun[] {
       averageHeartrate: 164,
       maxHeartrate: 181,
       averageCadence: 90,
-      sufferScore: 98,
       workoutType: 'workout',
       description: '1.5 mi warmup, 4 x 1 mi @ ~7:05/mi w/ 90s jog recovery, 1.5 mi cooldown. Rep 4 drifted slightly.',
       perceivedExertion: 8,
@@ -87,7 +85,6 @@ export function getDemoRuns(lookbackDays = 7): StravaRun[] {
       averageHeartrate: 145,
       maxHeartrate: 165,
       averageCadence: 87,
-      sufferScore: 46,
       workoutType: 'easy',
       description: 'Felt snappy on the 20s strides at the end; slight tightness in left calf on the last uphill.',
       perceivedExertion: 5,
@@ -107,7 +104,6 @@ export function getDemoRuns(lookbackDays = 7): StravaRun[] {
       averageHeartrate: 156,
       maxHeartrate: 174,
       averageCadence: 88,
-      sufferScore: 79,
       workoutType: 'default',
       description: 'Started easy and closed final 2 miles at half-marathon effort over rolling trails.',
       perceivedExertion: 7,
@@ -127,7 +123,6 @@ export function getDemoRuns(lookbackDays = 7): StravaRun[] {
       averageHeartrate: 152,
       maxHeartrate: 169,
       averageCadence: 87,
-      sufferScore: 124,
       workoutType: 'long',
       description: 'Fueled with 1 gel at 45 min. Held steady aerobic effort until mile 9 where HR drifted up ~7 bpm.',
       perceivedExertion: 7,
@@ -155,7 +150,6 @@ export function getDemoRuns(lookbackDays = 7): StravaRun[] {
       averageHeartrate: 143,
       maxHeartrate: 155,
       averageCadence: 86,
-      sufferScore: 36,
       workoutType: 'easy',
       source: 'demo',
     },
@@ -172,7 +166,6 @@ export function getDemoRuns(lookbackDays = 7): StravaRun[] {
       averageHeartrate: 161,
       maxHeartrate: 177,
       averageCadence: 89,
-      sufferScore: 84,
       workoutType: 'workout',
       source: 'demo',
     },
@@ -189,7 +182,6 @@ export function getDemoRuns(lookbackDays = 7): StravaRun[] {
       averageHeartrate: 149,
       maxHeartrate: 164,
       averageCadence: 86,
-      sufferScore: 108,
       workoutType: 'long',
       source: 'demo',
     },
@@ -206,7 +198,6 @@ export function getDemoRuns(lookbackDays = 7): StravaRun[] {
       averageHeartrate: 144,
       maxHeartrate: 157,
       averageCadence: 86,
-      sufferScore: 39,
       workoutType: 'easy',
       source: 'demo',
     },
@@ -223,7 +214,6 @@ export function getDemoRuns(lookbackDays = 7): StravaRun[] {
       averageHeartrate: 158,
       maxHeartrate: 174,
       averageCadence: 88,
-      sufferScore: 76,
       workoutType: 'workout',
       source: 'demo',
     },
@@ -240,7 +230,6 @@ export function getDemoRuns(lookbackDays = 7): StravaRun[] {
       averageHeartrate: 148,
       maxHeartrate: 163,
       averageCadence: 86,
-      sufferScore: 96,
       workoutType: 'long',
       source: 'demo',
     },
@@ -297,7 +286,6 @@ export function getDemoRuns(lookbackDays = 7): StravaRun[] {
         averageHeartrate: t.hr,
         maxHeartrate: t.hr + 14,
         averageCadence: 86,
-        sufferScore: Math.round(movingSec / 55),
         workoutType: t.workoutType,
         source: 'demo',
       });

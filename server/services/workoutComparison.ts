@@ -6,7 +6,7 @@
  * A cut costs nothing where a recording ended, the watch changed step or the athlete pressed the
  * lap button, so those win whenever they make sense. Without them, the cuts fall where pace changes.
  */
-import type { DataSourceMode, HealthSeries, HealthWorkoutUpload, PlannedWorkout, StravaRun, UnitPreference } from '../../shared/types.js';
+import type { DataSourceMode, HealthSeries, HealthWorkoutUpload, PlannedWorkout, SyncedRun, UnitPreference } from '../../shared/types.js';
 import { formatDuration, formatPace } from '../../shared/format.js';
 import {
   slowestPiece,
@@ -98,7 +98,7 @@ interface Sample {
 }
 
 /** A run cut into short samples: every few seconds from Apple Health, else its splits. */
-function sampleRun(run: StravaRun, workout: HealthWorkoutUpload | undefined): { samples: Sample[]; hasLaps: boolean } {
+function sampleRun(run: SyncedRun, workout: HealthWorkoutUpload | undefined): { samples: Sample[]; hasLaps: boolean } {
   const samples: Sample[] = [];
   let hasLaps = false;
   const dist = workout ? distanceOf(workout) : [];
@@ -152,7 +152,7 @@ function sampleRun(run: StravaRun, workout: HealthWorkoutUpload | undefined): { 
   return { samples, hasLaps };
 }
 
-function cutPoints(runs: StravaRun[], workouts: ReadonlyMap<string, HealthWorkoutUpload>): CutPoint[] {
+function cutPoints(runs: SyncedRun[], workouts: ReadonlyMap<string, HealthWorkoutUpload>): CutPoint[] {
   const points: CutPoint[] = [];
   let total = { seconds: 0, meters: 0, heartbeats: 0, heartSeconds: 0, energy: 0, recordingsBefore: 0, lapsBefore: 0 };
   runs.forEach((run, runIdx) => {
@@ -350,7 +350,7 @@ function findSteps(points: CutPoint[], planned: PlannedStep[]): Placed[] | null 
 /** Exported for tests. `runs` are in the order they were run; `workouts` are their Apple Health uploads by id. */
 export function compareStructure(
   structure: NonNullable<PlannedWorkout['structure']>,
-  runs: StravaRun[],
+  runs: SyncedRun[],
   workouts: ReadonlyMap<string, HealthWorkoutUpload>,
   { treadmill = false }: { treadmill?: boolean } = {}
 ): WorkoutComparison | null {
@@ -409,7 +409,7 @@ export function compareStructure(
  * The runs matched to a workout, in the order they were run. Empty when one of them is missing,
  * since part of a session says little about the whole.
  */
-export function loadSessionRuns(workout: PlannedWorkout, dataSource: DataSourceMode): StravaRun[] {
+export function loadSessionRuns(workout: PlannedWorkout, dataSource: DataSourceMode): SyncedRun[] {
   const matched = getSessionRuns(workout);
   // After a switch of data source, an older plan can be matched to runs from the new one.
   const runs = matched

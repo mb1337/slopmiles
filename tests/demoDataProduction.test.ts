@@ -6,7 +6,7 @@ import { after, describe, it } from 'node:test';
 import type {
   AssessmentRecord,
   MacrocycleRoadmap,
-  StravaRun,
+  SyncedRun,
   WeeklyReportRecord,
 } from '../shared/types.js';
 import { dataSourceLabel } from '../shared/dataSources.js';
@@ -41,7 +41,7 @@ async function withNodeEnv<T>(env: string | undefined, fn: () => T | Promise<T>)
   }
 }
 
-function makeRun(id: string, source: 'strava_api' | 'demo'): StravaRun {
+function makeRun(id: string, source: 'apple_health' | 'demo'): SyncedRun {
   return {
     id,
     name: `Run ${id}`,
@@ -58,7 +58,7 @@ function makeRun(id: string, source: 'strava_api' | 'demo'): StravaRun {
   };
 }
 
-function makeReport(id: string, dataSource: 'strava_api' | 'demo'): WeeklyReportRecord {
+function makeReport(id: string, dataSource: 'apple_health' | 'demo'): WeeklyReportRecord {
   return {
     id,
     createdAt: '2026-12-08T14:00:00Z',
@@ -84,7 +84,7 @@ function makeReport(id: string, dataSource: 'strava_api' | 'demo'): WeeklyReport
   };
 }
 
-function makeAssessment(id: string, dataSource: 'strava_api' | 'demo'): AssessmentRecord {
+function makeAssessment(id: string, dataSource: 'apple_health' | 'demo'): AssessmentRecord {
   return {
     id,
     createdAt: '2026-12-08T14:00:00Z',
@@ -104,7 +104,7 @@ function makeAssessment(id: string, dataSource: 'strava_api' | 'demo'): Assessme
   };
 }
 
-function makeRoadmap(id: string, dataSource: 'strava_api' | 'demo'): MacrocycleRoadmap {
+function makeRoadmap(id: string, dataSource: 'apple_health' | 'demo'): MacrocycleRoadmap {
   return {
     id,
     createdAt: '2026-12-08T14:00:00Z',
@@ -120,7 +120,7 @@ function makeRoadmap(id: string, dataSource: 'strava_api' | 'demo'): MacrocycleR
 }
 
 describe('demo data availability in production', () => {
-  it('disables demo availability, defaults to strava_api, and blocks saving or fetching demo data in production', async () => {
+  it('disables demo availability, defaults to Apple Health, and blocks saving or fetching demo data in production', async () => {
     assert.equal(demoData.isDemoDataAvailable(), true);
     assert.equal(db.getAppSettings().demoDataAvailable, true);
     assert.equal(db.getDataSource(), 'demo');
@@ -128,8 +128,8 @@ describe('demo data availability in production', () => {
 
     await withNodeEnv('production', async () => {
       assert.equal(demoData.isDemoDataAvailable(), false);
-      assert.equal(db.getDataSource(), 'strava_api');
-      assert.equal(db.getAppSettings().dataSource, 'strava_api');
+      assert.equal(db.getDataSource(), 'apple_health');
+      assert.equal(db.getAppSettings().dataSource, 'apple_health');
       assert.equal(db.getAppSettings().demoDataAvailable, false);
 
       assert.throws(() => demoData.getDemoRuns(7), /not available in production/i);
@@ -142,10 +142,10 @@ describe('demo data availability in production', () => {
   });
 
   it('ignores persisted demo source, cache, runs, reports, assessments, and roadmaps in production', async () => {
-    // Seed demo and Strava records while running in test/dev mode
+    // Seed demo and Apple Health records while running in test/dev mode
     db.saveDataSource('demo');
     db.upsertSyncedRuns(
-      [makeRun('demo-run-1', 'demo'), makeRun('strava-run-1', 'strava_api')],
+      [makeRun('demo-run-1', 'demo'), makeRun('health-run-1', 'apple_health')],
       { timezone: 'America/Chicago' }
     );
     db.saveLiveRunsCache({
@@ -155,11 +155,11 @@ describe('demo data availability in production', () => {
       runs: [makeRun('demo-run-1', 'demo')],
     });
     db.saveWeeklyReport(makeReport('rep-demo', 'demo'));
-    db.saveWeeklyReport(makeReport('rep-strava', 'strava_api'));
+    db.saveWeeklyReport(makeReport('rep-health', 'apple_health'));
     db.saveAssessment(makeAssessment('assess-demo', 'demo'));
-    db.saveAssessment(makeAssessment('assess-strava', 'strava_api'));
+    db.saveAssessment(makeAssessment('assess-health', 'apple_health'));
     db.saveRoadmap(makeRoadmap('road-demo', 'demo'));
-    db.saveRoadmap(makeRoadmap('road-strava', 'strava_api'));
+    db.saveRoadmap(makeRoadmap('road-health', 'apple_health'));
 
     assert.equal(db.getDataSource(), 'demo');
     assert.equal(db.listSyncedRuns({ source: 'demo' }).length, 1);
@@ -168,46 +168,45 @@ describe('demo data availability in production', () => {
     assert.ok(db.getWeeklyReportById('rep-demo'));
 
     await withNodeEnv('production', () => {
-      // Stored data_source = 'demo' falls back to 'strava_api'
-      assert.equal(db.getDataSource(), 'strava_api');
+      // Stored data_source = 'demo' falls back to 'apple_health'
+      assert.equal(db.getDataSource(), 'apple_health');
 
       // Demo runs and cached demo sync are hidden
       assert.deepEqual(db.listSyncedRuns({ source: 'demo' }), []);
-      assert.equal(db.listSyncedRuns().map((r) => r.id).join(','), 'strava-run-1');
+      assert.equal(db.listSyncedRuns().map((r) => r.id).join(','), 'health-run-1');
       assert.equal(reviewEngine.getLiveRunsWithCorrections(), null);
 
       // Demo reports, assessments, and roadmaps are excluded from list and by-ID queries
       assert.deepEqual(
         db.listWeeklyReports(20).map((r) => r.id),
-        ['rep-strava']
+        ['rep-health']
       );
       assert.deepEqual(db.listWeeklyReports(20, 'demo'), []);
       assert.equal(db.getWeeklyReportById('rep-demo'), null);
-      assert.equal(db.getWeeklyReportById('rep-strava')?.id, 'rep-strava');
+      assert.equal(db.getWeeklyReportById('rep-health')?.id, 'rep-health');
 
       assert.deepEqual(
         db.listAssessments(20).map((a) => a.id),
-        ['assess-strava']
+        ['assess-health']
       );
       assert.deepEqual(db.listAssessments(20, 'demo'), []);
       assert.equal(db.getAssessmentById('assess-demo'), null);
-      assert.equal(db.getAssessmentById('assess-strava')?.id, 'assess-strava');
+      assert.equal(db.getAssessmentById('assess-health')?.id, 'assess-health');
 
       assert.deepEqual(
         db.listRoadmaps(20).map((r) => r.id),
-        ['road-strava']
+        ['road-health']
       );
       assert.deepEqual(db.listRoadmaps(20, 'demo'), []);
       assert.equal(db.getRoadmapById('road-demo'), null);
-      assert.equal(db.getRoadmapById('road-strava')?.id, 'road-strava');
+      assert.equal(db.getRoadmapById('road-health')?.id, 'road-health');
     });
   });
 
   it('does not label an unknown/unloaded dataSource as Demo', () => {
     assert.equal(dataSourceLabel('demo'), 'Demo');
-    assert.equal(dataSourceLabel('strava_api'), 'Strava');
     assert.equal(dataSourceLabel('apple_health'), 'Apple Health');
-    assert.equal(dataSourceLabel(undefined), 'Strava');
-    assert.equal(dataSourceLabel(null), 'Strava');
+    assert.equal(dataSourceLabel(undefined), 'Apple Health');
+    assert.equal(dataSourceLabel(null), 'Apple Health');
   });
 });

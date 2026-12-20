@@ -59,7 +59,7 @@ nonisolated struct MacrocycleRoadmap: Codable, Sendable, Hashable, Identifiable 
     /// The `weeks` of `buildMacrocycles`: the training weeks this roadmap touches, aligned to the
     /// review day like the Training tab, so the first and last can reach past the roadmap's dates.
     /// `runs` are those from the active data source.
-    func weeks(runs: [StravaRun], reviewDayOfWeek: Int, today: String, timeZone: TimeZone = .current) -> [RoadmapWeek] {
+    func weeks(runs: [SyncedRun], reviewDayOfWeek: Int, today: String, timeZone: TimeZone = .current) -> [RoadmapWeek] {
         let logged = runs.map { (day: $0.localDay(in: timeZone), seconds: $0.movingTimeSeconds) }
         let weekStartDow = TrainingWeekBuilder.weekStartDow(reviewDayOfWeek: reviewDayOfWeek)
         let last = TrainingWeekBuilder.weekStart(for: endDate, weekStartDow: weekStartDow)
@@ -159,7 +159,7 @@ nonisolated struct PeriodStats: Sendable, Hashable {
     var avgSpeedMps: Double { movingSeconds > 0 ? distanceKm * 1000 / movingSeconds : 0 }
 
     /// `computeRunStats`
-    init(runs: [StravaRun]) {
+    init(runs: [SyncedRun]) {
         let hr = runs.compactMap(\.averageHeartrate)
         runsCount = runs.count
         distanceKm = runs.reduce(0) { $0 + $1.distanceMeters } / 1000
@@ -207,7 +207,7 @@ nonisolated struct RoadmapCycle: Sendable, Identifiable {
 
     /// What was logged over the cycle: runs from its start to today (or to the assessment that
     /// closed it), else the totals the assessment recorded.
-    func stats(runs: [StravaRun], dataSource: String?, today: String, timeZone: TimeZone = .current) -> PeriodStats {
+    func stats(runs: [SyncedRun], dataSource: String?, today: String, timeZone: TimeZone = .current) -> PeriodStats {
         guard roadmap != nil else { return assessment.map(PeriodStats.init(assessment:)) ?? PeriodStats(runs: []) }
         let cutoff = assessment?.windowEndDate ?? min(today, endDate)
         let periodRuns = runs.from(source: dataSource).filter {

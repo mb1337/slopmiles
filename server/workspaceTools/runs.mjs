@@ -17,7 +17,7 @@ import {
 const runs = readJson(path.join('context', 'runs.json'), []) || [];
 const { hasFlag, getOpt } = parseCliArgs();
 
-// Strava tags runs with one of these; anything else is an untagged run.
+// Runs may be tagged with one of these (demo runs are); anything else is an untagged run.
 const RUN_TAGS = { race: 'race', long: 'long run', workout: 'workout' };
 
 function getRunDate(r) {
@@ -125,7 +125,6 @@ for (const r of slice) {
   const effort = r.perceivedExertion > 0 ? ` | RPE ${r.perceivedExertion}/10` : '';
   const weather = fmtWeather(r);
   const tag = RUN_TAGS[r.workoutType] ? `, tagged ${RUN_TAGS[r.workoutType]}` : '';
-  const suffer = r.sufferScore ? ` | Suffer ${r.sufferScore}` : '';
   const flags = [
     r.inReviewWindow ? 'window' : '',
     r.addedSinceInitial ? 'NEW' : r.updatedSinceInitial ? 'UPDATED' : '',
@@ -141,7 +140,7 @@ for (const r of slice) {
     .filter(Boolean)
     .join(' ');
   console.log(
-    `[${dateStamp}] (id=${r.id}${flags ? `, ${flags}` : ''}) "${r.name}" (${r.sportType}${tag}) ${min}m, ${fmtDist(r.distanceMeters)} @ ${fmtPace(r.averageSpeedMps)}, ${fmtElev(r.totalElevationGainMeters)}${hr}${cadence}${effort}${suffer}${weather ? ` | ${weather}` : ''}`
+    `[${dateStamp}] (id=${r.id}${flags ? `, ${flags}` : ''}) "${r.name}" (${r.sportType}${tag}) ${min}m, ${fmtDist(r.distanceMeters)} @ ${fmtPace(r.averageSpeedMps)}, ${fmtElev(r.totalElevationGainMeters)}${hr}${cadence}${effort}${weather ? ` | ${weather}` : ''}`
   );
   if (r.correction) {
     const orig = r.correction.original;

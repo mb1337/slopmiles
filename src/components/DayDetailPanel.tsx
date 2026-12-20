@@ -19,7 +19,7 @@ import type {
   MatchedHealthStrength,
   PlannedWorkout,
   ShoeWithStats,
-  StravaRun,
+  SyncedRun,
   UnitPreference,
 } from '../../shared/types';
 import type { TrainingDay } from '../../shared/trainingWeeks';
@@ -216,7 +216,7 @@ function LoggedRunDetailCard({
   onSaveRunNote,
   onDeleteRunNote,
 }: {
-  run: StravaRun;
+  run: SyncedRun;
   units: UnitPreference;
   timezone?: string;
   isMatchedToWorkout: boolean;
@@ -332,9 +332,6 @@ function LoggedRunDetailCard({
         )}
         {typeof run.averageCadence === 'number' && run.averageCadence > 0 && (
           <span>{Math.round(run.averageCadence * 2)} spm</span>
-        )}
-        {typeof run.sufferScore === 'number' && run.sufferScore > 0 && (
-          <span>Effort {run.sufferScore}</span>
         )}
         {typeof run.perceivedExertion === 'number' && run.perceivedExertion > 0 && (
           <span>RPE {run.perceivedExertion}/10</span>

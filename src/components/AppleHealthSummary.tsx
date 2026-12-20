@@ -24,15 +24,14 @@ export function AppleHealthSummary({
         <span className="font-display text-sm font-bold text-slop-ink">Apple Health</span>
         {active && (
           <span className="rounded-md bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-900 dark:bg-emerald-500/20 dark:text-emerald-300">
-            Replacing Strava
+            Active
           </span>
         )}
       </div>
       <p className="text-xs text-stone-600 dark:text-stone-400">
         The SlopMiles iOS app uploads your Apple Watch workouts, heart rate, running dynamics,
-        sleep, HRV and other daily metrics. While Apple Health is active it replaces Strava, and
-        your coach gets extra tools for the richer data. Turn it on or off in the iOS app under
-        Settings → Connection.
+        sleep, HRV and other daily metrics, and your coach gets tools to dig into all of it. Turn
+        it on or off in the iOS app under Settings → Connection.
       </p>
       {status?.hasData && (
         <>

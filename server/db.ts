@@ -39,8 +39,7 @@ import type {
   SchedulerLogEntry,
   Shoe,
   ShoeWithStats,
-  StravaWebhookState,
-  StravaRun,
+  SyncedRun,
   ThemeColorId,
   ThemeMode,
   WeeklyReportRecord,
@@ -446,18 +445,163 @@ db.exec(`
   db.exec('UPDATE shoes SET is_default = 0 WHERE is_default != 0');
 }
 
-export interface StravaTokenRecord {
-  accessToken: string;
-  refreshToken: string;
-  expiresAt: number; // unix seconds
-  athleteName: string | null;
-  athleteId: number | null;
-  scope?: string;
-}
+removeStravaData();
 
-export interface StoredSecrets {
-  stravaClientId?: string;
-  stravaClientSecret?: string;
+/**
+ * Strava import was removed, and its API terms require deleting Strava data once an app stops
+ * using it. Deletes the imported runs (with their corrections, notes and shoe tags), the run
+ * snapshots and matched runs that copied them into reviews, and the saved tokens, client
+ * secrets and webhook state. Plans, reviews, assessments and roadmaps move to the Apple Health
+ * history so the training plan carries on. A shoe keeps the mileage of its Strava runs as
+ * starting mileage, and a workout a Strava run completed stays completed. Runs once: after it,
+ * nothing is left for it to find.
+ */
+export function removeStravaData(): void {
+  const LEGACY = 'strava_api';
+  const runRows = db
+    .prepare('SELECT id, run_json FROM synced_runs WHERE source = ?')
+    .all(LEGACY) as unknown as Array<{ id: string; run_json: string }>;
+  const stravaRunIds = new Set(runRows.map((row) => row.id));
+  const reportRows = db
+    .prepare(
+      `SELECT id, data_source, runs_snapshot_json, analysis_json FROM weekly_reports
+       WHERE data_source = ? OR runs_snapshot_json LIKE '%"source":"strava_api"%'`
+    )
+    .all(LEGACY) as unknown as Array<{
+    id: string;
+    data_source: string;
+    runs_snapshot_json: string;
+    analysis_json: string;
+  }>;
+  const kvKeys = ['strava_tokens', 'strava_webhook', 'secrets'];
+  const hasLegacyKv =
+    Number(
+      (
+        db
+          .prepare(
+            `SELECT COUNT(*) AS n FROM kv_store WHERE key IN (?, ?, ?)
+             OR (key IN ('data_source', 'live_runs_cache') AND value LIKE '%strava_api%')`
+          )
+          .get(...kvKeys) as { n: number }
+      ).n
+    ) > 0;
+  const hasLegacyRecords =
+    Number(
+      (
+        db
+          .prepare(
+            `SELECT (SELECT COUNT(*) FROM assessments WHERE data_source = ?)
+                  + (SELECT COUNT(*) FROM roadmaps WHERE data_source = ?) AS n`
+          )
+          .get(LEGACY, LEGACY) as { n: number }
+      ).n
+    ) > 0;
+  if (runRows.length === 0 && reportRows.length === 0 && !hasLegacyKv && !hasLegacyRecords) return;
+
+  const parse = <T>(json: string | null | undefined): T | null => {
+    if (!json) return null;
+    try {
+      return JSON.parse(json) as T;
+    } catch {
+      return null;
+    }
+  };
+
+  // Snapshots in reviews can hold Strava runs that have since left synced_runs.
+  for (const row of reportRows) {
+    for (const run of parse<Array<{ id?: string; source?: string }>>(row.runs_snapshot_json) ?? []) {
+      if (run?.source === LEGACY && run.id) stravaRunIds.add(run.id);
+    }
+  }
+
+  db.exec('BEGIN');
+  try {
+    // Shoe mileage is the sum of its tagged runs, so fold the Strava runs' distance into the
+    // shoe's starting mileage before they go.
+    const corrections = new Map(
+      (
+        db.prepare('SELECT run_id, overrides_json FROM run_corrections').all() as unknown as Array<{
+          run_id: string;
+          overrides_json: string;
+        }>
+      ).map((row) => [row.run_id, parse<{ distanceMeters?: number }>(row.overrides_json)])
+    );
+    const shoeTags = db.prepare('SELECT shoe_id FROM run_shoes WHERE run_id = ?');
+    const addShoeDistance = db.prepare(
+      'UPDATE shoes SET initial_distance_meters = initial_distance_meters + ? WHERE id = ?'
+    );
+    for (const row of runRows) {
+      const tag = shoeTags.get(row.id) as { shoe_id: string } | undefined;
+      if (!tag) continue;
+      const run = parse<{ distanceMeters?: number }>(row.run_json);
+      const distance = corrections.get(row.id)?.distanceMeters ?? run?.distanceMeters;
+      if (typeof distance === 'number' && Number.isFinite(distance) && distance > 0) {
+        addShoeDistance.run(distance, tag.shoe_id);
+      }
+    }
+
+    const deleteForRun = [
+      db.prepare('DELETE FROM run_shoes WHERE run_id = ?'),
+      db.prepare('DELETE FROM run_corrections WHERE run_id = ?'),
+      db.prepare('DELETE FROM run_notes WHERE run_id = ?'),
+    ];
+    for (const id of stravaRunIds) {
+      for (const stmt of deleteForRun) stmt.run(id);
+    }
+    db.prepare('DELETE FROM synced_runs WHERE source = ?').run(LEGACY);
+
+    // Reviews: drop Strava runs from the snapshot and from the plan's matched runs. A workout a
+    // Strava run completed stays completed, as a manual check, until an Apple Health run matches it.
+    type LegacyWorkout = {
+      completed?: boolean;
+      completionSource?: string;
+      matchedRun?: { runId?: string; distanceMeters?: number };
+      matchedRuns?: Array<{ runId?: string; distanceMeters?: number }>;
+    };
+    const updateReport = db.prepare(
+      'UPDATE weekly_reports SET data_source = ?, runs_snapshot_json = ?, analysis_json = ? WHERE id = ?'
+    );
+    for (const row of reportRows) {
+      const snapshot = (parse<Array<{ id?: string; source?: string }>>(row.runs_snapshot_json) ?? []).filter(
+        (run) => run?.source !== LEGACY
+      );
+      const analysis = parse<{ plan?: LegacyWorkout[] }>(row.analysis_json);
+      if (analysis && Array.isArray(analysis.plan)) {
+        analysis.plan = analysis.plan.map((workout) => {
+          const runs = workout.matchedRuns ?? (workout.matchedRun ? [workout.matchedRun] : []);
+          if (!runs.some((run) => run?.runId && stravaRunIds.has(run.runId))) return workout;
+          const { matchedRun: _run, matchedRuns: _runs, ...rest } = workout;
+          const kept = runs.filter((run) => !run?.runId || !stravaRunIds.has(run.runId));
+          if (kept.length > 0) {
+            const main = kept.reduce((a, b) => ((b.distanceMeters ?? 0) > (a.distanceMeters ?? 0) ? b : a));
+            return { ...rest, matchedRuns: kept, matchedRun: main };
+          }
+          return workout.completed ? { ...rest, completed: true, completionSource: 'manual' } : rest;
+        });
+      }
+      updateReport.run(
+        row.data_source === LEGACY ? 'apple_health' : row.data_source,
+        JSON.stringify(snapshot),
+        analysis ? JSON.stringify(analysis) : row.analysis_json,
+        row.id
+      );
+    }
+    db.prepare("UPDATE assessments SET data_source = 'apple_health' WHERE data_source = ?").run(LEGACY);
+    db.prepare("UPDATE roadmaps SET data_source = 'apple_health' WHERE data_source = ?").run(LEGACY);
+
+    db.prepare('DELETE FROM kv_store WHERE key IN (?, ?, ?)').run(...kvKeys);
+    db.prepare("DELETE FROM kv_store WHERE key = 'live_runs_cache' AND value LIKE '%strava_api%'").run();
+    db.prepare(
+      `UPDATE kv_store SET value = '"apple_health"' WHERE key = 'data_source' AND value = '"strava_api"'`
+    ).run();
+    // Cached coach decisions can quote the deleted runs.
+    if (stravaRunIds.size > 0) db.prepare('DELETE FROM decision_cache').run();
+    db.exec('COMMIT');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
+  console.log(`[db] Removed Strava data: ${stravaRunIds.size} runs, ${reportRows.length} reviews updated`);
 }
 
 /** A fresh install starts blank: onboarding asks for each of these instead of assuming them. */
@@ -542,71 +686,6 @@ export function getKvUpdatedAt(key: string): string | null {
 
 function touchCoachContextUpdatedAt(): void {
   setKv('coach_context_updated_at', new Date().toISOString());
-}
-
-export function getSecrets(): StoredSecrets {
-  return getKv<StoredSecrets>('secrets') ?? {};
-}
-
-export function saveSecrets(patch: Partial<StoredSecrets>): void {
-  const current = getSecrets();
-  const next: StoredSecrets = { ...current };
-  if (patch.stravaClientId !== undefined) {
-    next.stravaClientId = patch.stravaClientId.trim() || undefined;
-  }
-  if (patch.stravaClientSecret !== undefined) {
-    next.stravaClientSecret = patch.stravaClientSecret.trim() || undefined;
-  }
-  setKv('secrets', next);
-}
-
-export function getEffectiveStravaClient(): { clientId: string | null; clientSecret: string | null } {
-  const secrets = getSecrets();
-  return {
-    clientId: secrets.stravaClientId || process.env.STRAVA_CLIENT_ID || null,
-    clientSecret: secrets.stravaClientSecret || process.env.STRAVA_CLIENT_SECRET || null,
-  };
-}
-
-export function getStravaTokens(): StravaTokenRecord | null {
-  const stored = getKv<StravaTokenRecord>('strava_tokens');
-  if (stored) return stored;
-  if (process.env.STRAVA_REFRESH_TOKEN) {
-    return {
-      accessToken: '',
-      refreshToken: process.env.STRAVA_REFRESH_TOKEN,
-      expiresAt: 0,
-      athleteName: null,
-      athleteId: null,
-    };
-  }
-  return null;
-}
-
-export function saveStravaTokens(tokens: StravaTokenRecord | null): void {
-  if (!tokens) {
-    db.prepare('DELETE FROM kv_store WHERE key = ?').run('strava_tokens');
-    return;
-  }
-  setKv('strava_tokens', tokens);
-}
-
-export function getStravaWebhookState(): StravaWebhookState {
-  return getKv<StravaWebhookState>('strava_webhook') ?? {};
-}
-
-/** Merges a patch into the stored webhook state; `null` clears it entirely. */
-export function saveStravaWebhookState(patch: Partial<StravaWebhookState> | null): StravaWebhookState {
-  if (patch === null) {
-    db.prepare('DELETE FROM kv_store WHERE key = ?').run('strava_webhook');
-    return {};
-  }
-  const next: StravaWebhookState = { ...getStravaWebhookState(), ...patch };
-  for (const key of Object.keys(next) as (keyof StravaWebhookState)[]) {
-    if (next[key] === undefined) delete next[key];
-  }
-  setKv('strava_webhook', next);
-  return next;
 }
 
 const ONBOARDING_COMPLETED_KEY = 'onboarding_completed_at';
@@ -902,7 +981,7 @@ interface SyncedRunRow {
   updated_at: string;
 }
 
-function mergePersistedRunDetails(existing: StravaRun | null, incoming: StravaRun): StravaRun {
+function mergePersistedRunDetails(existing: SyncedRun | null, incoming: SyncedRun): SyncedRun {
   const cleanIncoming = stripRunShoe(stripRunNotes(stripRunCorrection(incoming)));
   if (!existing) return cleanIncoming;
   const cleanExisting = stripRunShoe(stripRunNotes(stripRunCorrection(existing)));
@@ -918,10 +997,6 @@ function mergePersistedRunDetails(existing: StravaRun | null, incoming: StravaRu
       cleanIncoming.averageCadence !== undefined
         ? cleanIncoming.averageCadence
         : cleanExisting.averageCadence,
-    sufferScore:
-      cleanIncoming.sufferScore !== undefined
-        ? cleanIncoming.sufferScore
-        : cleanExisting.sufferScore,
     description:
       cleanIncoming.description !== undefined
         ? cleanIncoming.description
@@ -955,7 +1030,7 @@ export function withTransaction<T>(fn: () => T): T {
 }
 
 function upsertSyncedRunsInternal(
-  runs: StravaRun[],
+  runs: SyncedRun[],
   options?: { timezone?: string; sourceOverride?: DataSourceMode }
 ): number {
   if (!runs || runs.length === 0) return 0;
@@ -980,17 +1055,17 @@ function upsertSyncedRunsInternal(
   let upserted = 0;
   for (const run of runs) {
     if (!run || !run.id) continue;
-    const source: DataSourceMode = options?.sourceOverride ?? run.source ?? 'strava_api';
+    const source: DataSourceMode = options?.sourceOverride ?? run.source ?? 'apple_health';
     const existingRow = selectStmt.get(run.id, source) as { run_json: string } | undefined;
-    let existingRun: StravaRun | null = null;
+    let existingRun: SyncedRun | null = null;
     if (existingRow) {
       try {
-        existingRun = JSON.parse(existingRow.run_json) as StravaRun;
+        existingRun = JSON.parse(existingRow.run_json) as SyncedRun;
       } catch {
         existingRun = null;
       }
     }
-    const merged: StravaRun = {
+    const merged: SyncedRun = {
       ...mergePersistedRunDetails(existingRun, run),
       source,
     };
@@ -1014,7 +1089,7 @@ function upsertSyncedRunsInternal(
 }
 
 export function upsertSyncedRuns(
-  runs: StravaRun[],
+  runs: SyncedRun[],
   options?: { timezone?: string; sourceOverride?: DataSourceMode }
 ): number {
   if (!runs || runs.length === 0) return 0;
@@ -1022,7 +1097,7 @@ export function upsertSyncedRuns(
 }
 
 export function reconcileSyncedRunsInWindow(
-  runs: StravaRun[],
+  runs: SyncedRun[],
   options: {
     source: DataSourceMode;
     windowStartIso: string;
@@ -1056,7 +1131,7 @@ export function listSyncedRuns(options?: {
   endDate?: string;
   limit?: number;
   applyCorrections?: boolean;
-}): StravaRun[] {
+}): SyncedRun[] {
   const source = options?.source ?? getDataSource();
   if (source === 'demo' && !isDemoDataAvailable()) return [];
   const clauses: string[] = ['source = ?'];
@@ -1078,10 +1153,10 @@ export function listSyncedRuns(options?: {
   }
 
   const rows = db.prepare(sql).all(...params) as unknown as SyncedRunRow[];
-  const runs: StravaRun[] = [];
+  const runs: SyncedRun[] = [];
   for (const row of rows) {
     try {
-      runs.push(JSON.parse(row.run_json) as StravaRun);
+      runs.push(JSON.parse(row.run_json) as SyncedRun);
     } catch {
       // skip malformed row
     }
@@ -1100,14 +1175,14 @@ export function getSyncedRunById(
   id: string,
   source?: DataSourceMode,
   shouldApplyCorrections = true
-): StravaRun | null {
+): SyncedRun | null {
   const targetSource = source ?? getDataSource();
   const row = db
     .prepare('SELECT * FROM synced_runs WHERE id = ? AND source = ?')
     .get(id, targetSource) as unknown as SyncedRunRow | undefined;
   if (!row) return null;
   try {
-    const parsed = JSON.parse(row.run_json) as StravaRun;
+    const parsed = JSON.parse(row.run_json) as SyncedRun;
     if (!shouldApplyCorrections) return parsed;
     const withCorrection = applyRunCorrections([parsed], listRunCorrections())[0] ?? parsed;
     const withNotes = applyRunNotes([withCorrection], listRunNotes(parsed.id))[0] ?? withCorrection;
@@ -1429,8 +1504,7 @@ export function getDataSource(): DataSourceMode {
   if (isDataSourceMode(stored)) {
     if (stored !== 'demo' || isDemoDataAvailable()) return stored;
   }
-  if (!isDemoDataAvailable()) return 'strava_api';
-  return getStravaTokens() ? 'strava_api' : 'demo';
+  return isDemoDataAvailable() ? 'demo' : 'apple_health';
 }
 
 export function saveDataSource(mode: DataSourceMode): void {
@@ -1879,8 +1953,6 @@ export function saveCurrentVdot(
 }
 
 export function getAppSettings(): AppSettings {
-  const stravaClient = getEffectiveStravaClient();
-  const stravaTokens = getStravaTokens();
   const agyCliPath = getAgyCliPath();
   const codexCliPath = getCodexCliPath();
   const piCliPath = getPiCliPath();
@@ -1924,10 +1996,6 @@ export function getAppSettings(): AppSettings {
     claudeSummaryEffort: getClaudeSummaryEffort(),
     claudeCliPath,
     claudeCliAvailable: isClaudeCliInstalled(claudeCliPath),
-    stravaConnected: Boolean(stravaTokens?.refreshToken),
-    stravaAthleteName: stravaTokens?.athleteName ?? null,
-    stravaClientIdConfigured: Boolean(stravaClient.clientId && stravaClient.clientSecret),
-    stravaTokenExpiresAt: stravaTokens?.expiresAt ?? null,
     athlete: getAthleteProfile(),
     schedule: getScheduleConfig(),
     defaultWorkoutTimes: getDefaultWorkoutTimes(),
@@ -3265,7 +3333,7 @@ export function setRunShoe(runId: string, shoeId: string | null): void {
 
 export function listShoesWithStats(options?: {
   source?: DataSourceMode;
-  runs?: StravaRun[];
+  runs?: SyncedRun[];
 }): ShoeWithStats[] {
   const shoes = sortShoesForDisplay(listShoes());
   if (shoes.length === 0) return [];

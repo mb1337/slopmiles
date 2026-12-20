@@ -1,4 +1,4 @@
-import type { MatchedSyncedRun, PlannedWorkout, StravaRun } from './types.js';
+import type { MatchedSyncedRun, PlannedWorkout, SyncedRun } from './types.js';
 
 /**
  * A workout is often recorded as several runs (warmup, race, cooldown). Its session is all of
@@ -6,7 +6,7 @@ import type { MatchedSyncedRun, PlannedWorkout, StravaRun } from './types.js';
  */
 
 type RunMetrics = Pick<
-  StravaRun,
+  SyncedRun,
   'distanceMeters' | 'movingTimeSeconds' | 'averageSpeedMps' | 'averageHeartrate'
 >;
 
@@ -75,7 +75,7 @@ export function compareRunStarts(
   return Date.parse(a.startDate) - Date.parse(b.startDate) || a.runId.localeCompare(b.runId);
 }
 
-/** Two recordings that overlap in time are the same run, for example from Strava and Apple Health. */
+/** Two recordings that overlap in time are the same run, for example from two apps writing to Apple Health. */
 export function runsOverlap(a: MatchedSyncedRun, b: MatchedSyncedRun): boolean {
   const aStart = Date.parse(a.startDate);
   const bStart = Date.parse(b.startDate);

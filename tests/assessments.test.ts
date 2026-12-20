@@ -74,7 +74,7 @@ function makeAssessment(overrides: Partial<AssessmentRecord> = {}): AssessmentRe
     windowStartDate: overrides.windowStartDate ?? '2026-09-14',
     windowEndDate: overrides.windowEndDate ?? '2026-12-06',
     lookbackDays: overrides.lookbackDays ?? 84,
-    dataSource: overrides.dataSource ?? 'strava_api',
+    dataSource: overrides.dataSource ?? 'apple_health',
     generatorMode: overrides.generatorMode ?? 'antigravity_cli',
     modelUsed: overrides.modelUsed ?? 'gemini-4-neon-high',
     triggerType: overrides.triggerType ?? 'initial',
@@ -432,7 +432,7 @@ describe('assessments SQLite persistence', () => {
       weekEndDate: '2026-12-06',
       planStartDate: '2026-12-07',
       planEndDate: '2026-12-13',
-      dataSource: 'strava_api',
+      dataSource: 'apple_health',
       generatorMode: 'antigravity_cli',
       modelUsed: 'gemini-4-neon-high',
       triggerType: 'manual',
@@ -450,7 +450,7 @@ describe('assessments SQLite persistence', () => {
     dbModule.saveWeeklyReport(report);
     assert.equal(dbModule.getWeeklyReportById('rep-linked-1')?.assessmentId, 'assess-db-1');
 
-    const listed = dbModule.listAssessments(10, 'strava_api');
+    const listed = dbModule.listAssessments(10, 'apple_health');
     assert.equal(listed.length, 1);
 
     assert.equal(dbModule.deleteAssessment('assess-db-1'), true);

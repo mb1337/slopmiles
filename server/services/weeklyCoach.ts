@@ -13,7 +13,7 @@ import type {
   RunCorrection,
   RunNote,
   ScheduleConfig,
-  StravaRun,
+  SyncedRun,
   WeeklyReportRecord,
   WeeklyReviewAnalysis,
   WorkoutType,
@@ -212,7 +212,7 @@ function summarizeAmendmentChanges(
 function buildWeeklyReviewPrompt(params: {
   todayIso: string;
   timezone?: string;
-  runs: StravaRun[];
+  runs: SyncedRun[];
   athlete: AthleteProfile;
   previousReportsCount: number;
   previousAssessmentsCount: number;
@@ -347,7 +347,7 @@ export interface GenerateReviewResult {
 }
 
 export async function generateWeeklyCoachingReview(
-  runs: StravaRun[],
+  runs: SyncedRun[],
   athlete: AthleteProfile,
   previousReports: WeeklyReportRecord[],
   races: RaceEvent[] = [],
@@ -366,7 +366,7 @@ export async function generateWeeklyCoachingReview(
     isPartialFirstWeek?: boolean;
     windowStartDate?: string;
     windowEndDate?: string;
-    recentRuns?: StravaRun[];
+    recentRuns?: SyncedRun[];
     memories?: CoachMemory[];
     runCorrections?: RunCorrection[];
     runNotes?: RunNote[];
@@ -599,7 +599,7 @@ export interface GenerateAssessmentResult {
 }
 
 export async function generateMultiWeekAssessment(params: {
-  runs: StravaRun[];
+  runs: SyncedRun[];
   athlete: AthleteProfile;
   previousReports: WeeklyReportRecord[];
   previousAssessments: AssessmentRecord[];

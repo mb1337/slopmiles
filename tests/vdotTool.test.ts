@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { describe, it } from 'node:test';
 import path from 'node:path';
-import type { AthleteProfile, StravaRun } from '../shared/types.js';
+import type { AthleteProfile, SyncedRun } from '../shared/types.js';
 import { createChatWorkspace } from '../server/services/coachWorkspace.js';
 
 const athlete = (units: 'mi' | 'km'): AthleteProfile => ({
@@ -18,7 +18,7 @@ const athlete = (units: 'mi' | 'km'): AthleteProfile => ({
   strengthNotes: '',
 });
 
-const raceRun: StravaRun = {
+const raceRun: SyncedRun = {
   id: 'run-5k-race',
   name: 'Turkey Trot 5K',
   sportType: 'Run',
@@ -29,7 +29,7 @@ const raceRun: StravaRun = {
   elapsedTimeSeconds: 1197,
   totalElevationGainMeters: 10,
   averageSpeedMps: 5000 / 1190,
-  source: 'strava_api',
+  source: 'apple_health',
 };
 
 function withWorkspace(units: 'mi' | 'km', fn: (vdot: (...args: string[]) => string) => void) {

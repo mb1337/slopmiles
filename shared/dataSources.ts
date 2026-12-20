@@ -1,18 +1,17 @@
 import type { DataSourceMode, WeeklyReportRecord } from './types.js';
 
-export const DATA_SOURCES: readonly DataSourceMode[] = ['demo', 'strava_api', 'apple_health'];
+export const DATA_SOURCES: readonly DataSourceMode[] = ['demo', 'apple_health'];
 
 export function isDataSourceMode(value: unknown): value is DataSourceMode {
   return typeof value === 'string' && (DATA_SOURCES as readonly string[]).includes(value);
 }
 
 /**
- * Data sources whose plans, reviews, assessments and roadmaps form one history. Strava and
- * Apple Health are both the athlete's real training, so switching between them keeps the plan;
- * demo data has a history of its own.
+ * Data sources whose plans, reviews, assessments and roadmaps form one history. Apple Health is
+ * the athlete's real training; demo data has a history of its own.
  */
 export function historySourcesFor(source: DataSourceMode): DataSourceMode[] {
-  return source === 'demo' ? ['demo'] : ['strava_api', 'apple_health'];
+  return [source];
 }
 
 /** True when records from `a` belong to the same history as `b` (see historySourcesFor). */
@@ -27,8 +26,7 @@ export function sharesHistory(
 
 /**
  * Which source to read runs from for a record saved under `recordSource`: the active source
- * when both share a history (a Strava-era review amended after switching to Apple Health reads
- * Apple Health runs), otherwise the record's own.
+ * when both share a history, otherwise the record's own.
  */
 export function runSourceForRecord(
   recordSource: DataSourceMode,
@@ -47,13 +45,9 @@ export function reportsForCoach(reports: WeeklyReportRecord[], source: DataSourc
 
 export function dataSourceLabel(source: DataSourceMode | string | null | undefined): string {
   switch (source) {
-    case 'strava_api':
-      return 'Strava';
-    case 'apple_health':
-      return 'Apple Health';
     case 'demo':
       return 'Demo';
     default:
-      return 'Strava';
+      return 'Apple Health';
   }
 }

@@ -29,8 +29,7 @@ import type {
   ScheduleConfig,
   SchedulerStatus,
   ShoeWithStats,
-  StravaRun,
-  StravaWebhookStatus,
+  SyncedRun,
   ThemeColorId,
   ThemeMode,
   VdotHistoryEntry,
@@ -188,11 +187,6 @@ export const api = {
       defaultWorkoutTimes?: Partial<DefaultWorkoutTimes>;
       notifications?: Partial<PushNotificationConfig>;
       onboardingCompleted?: boolean;
-      secrets?: {
-        stravaClientId?: string;
-        stravaClientSecret?: string;
-        stravaRefreshToken?: string;
-      };
     },
     options?: { keepalive?: boolean }
   ) =>
@@ -242,39 +236,6 @@ export const api = {
       method: 'DELETE',
     }),
 
-  getStravaAuthUrl: () => apiRequest<{ url: string; callbackUrl: string }>('/api/strava/auth-url'),
-
-  testStrava: () =>
-    apiRequest<{
-      ok: boolean;
-      athleteName: string;
-      recentRuns7d: number;
-      recentRuns30d: number;
-      latestRun: {
-        name: string;
-        startDate: string;
-        distanceMeters: number;
-        movingTimeSeconds: number;
-      } | null;
-      settings: AppSettings;
-    }>('/api/strava/test', { method: 'POST' }),
-
-  disconnectStrava: () =>
-    apiRequest<{ settings: AppSettings }>('/api/strava/disconnect', { method: 'POST' }),
-
-  getStravaWebhook: () => apiRequest<{ webhook: StravaWebhookStatus }>('/api/strava/webhook'),
-
-  enableStravaWebhook: (callbackUrl: string, replace = false) =>
-    apiRequest<{ ok: boolean; webhook: StravaWebhookStatus }>('/api/strava/webhook', {
-      method: 'POST',
-      body: JSON.stringify({ callbackUrl, replace }),
-    }),
-
-  disableStravaWebhook: () =>
-    apiRequest<{ ok: boolean; webhook: StravaWebhookStatus }>('/api/strava/webhook', {
-      method: 'DELETE',
-    }),
-
   getLiveRuns: (force = false) =>
     apiRequest<
       LiveRunsSyncState & {
@@ -292,26 +253,13 @@ export const api = {
     const query = qs.toString();
     return apiRequest<{
       source: DataSourceMode;
-      runs: StravaRun[];
+      runs: SyncedRun[];
       totalCount: number;
       liveSync: LiveRunsSyncState | null;
     }>(
       `/api/runs${query ? `?${query}` : ''}`
     );
   },
-
-  backfillRuns: (days = 90) =>
-    apiRequest<{
-      ok: boolean;
-      source: DataSourceMode;
-      days: number;
-      fetchedCount: number;
-      runs: StravaRun[];
-      updatedReports: WeeklyReportRecord[];
-    }>('/api/runs/backfill', {
-      method: 'POST',
-      body: JSON.stringify({ days }),
-    }),
 
   saveRunCorrection: (
     runId: string,
@@ -322,7 +270,7 @@ export const api = {
       correction: RunCorrection;
       corrections: RunCorrection[];
       liveSync: LiveRunsSyncState | null;
-      runs?: StravaRun[];
+      runs?: SyncedRun[];
       updatedReports?: WeeklyReportRecord[];
       autoAmendmentStarted?: boolean;
     }>(`/api/run-corrections/${encodeURIComponent(runId)}`, {
@@ -335,7 +283,7 @@ export const api = {
       ok: boolean;
       corrections: RunCorrection[];
       liveSync: LiveRunsSyncState | null;
-      runs?: StravaRun[];
+      runs?: SyncedRun[];
       updatedReports?: WeeklyReportRecord[];
       autoAmendmentStarted?: boolean;
     }>(`/api/run-corrections/${encodeURIComponent(runId)}`, {
@@ -348,7 +296,7 @@ export const api = {
       note: RunNote;
       notes: RunNote[];
       liveSync: LiveRunsSyncState | null;
-      runs?: StravaRun[];
+      runs?: SyncedRun[];
     }>(
       noteId
         ? `/api/run-notes/${encodeURIComponent(noteId)}`
@@ -364,7 +312,7 @@ export const api = {
       ok: boolean;
       notes: RunNote[];
       liveSync: LiveRunsSyncState | null;
-      runs?: StravaRun[];
+      runs?: SyncedRun[];
     }>(`/api/run-notes/${encodeURIComponent(id)}`, {
       method: 'DELETE',
     }),
@@ -416,7 +364,7 @@ export const api = {
       ok: boolean;
       shoes: ShoeWithStats[];
       liveSync: LiveRunsSyncState | null;
-      runs?: StravaRun[];
+      runs?: SyncedRun[];
     }>(`/api/shoes/${encodeURIComponent(id)}`, {
       method: 'DELETE',
     }),
@@ -445,7 +393,7 @@ export const api = {
       shoeId: string | null;
       shoes: ShoeWithStats[];
       liveSync: LiveRunsSyncState | null;
-      runs?: StravaRun[];
+      runs?: SyncedRun[];
     }>(`/api/runs/${encodeURIComponent(runId)}/shoe`, {
       method: 'PUT',
       body: JSON.stringify({ shoeId }),

@@ -6,7 +6,7 @@ import type {
   MacrocycleRoadmap,
   RaceEvent,
   RoadmapPhase,
-  StravaRun,
+  SyncedRun,
 } from './types.js';
 import {
   addDaysIso,
@@ -72,7 +72,7 @@ export interface MacrocyclePeriod {
 export interface BuildMacrocyclesOptions {
   roadmaps: MacrocycleRoadmap[];
   assessments: AssessmentRecord[];
-  runs: StravaRun[];
+  runs: SyncedRun[];
   races?: RaceEvent[];
   todayIso: string;
   reviewDayOfWeek?: number;
@@ -80,7 +80,7 @@ export interface BuildMacrocyclesOptions {
   dataSource?: DataSourceMode;
 }
 
-function computeStatsForRuns(runs: StravaRun[]): AssessmentPeriodStats {
+function computeStatsForRuns(runs: SyncedRun[]): AssessmentPeriodStats {
   return computeRunStats(runs);
 }
 

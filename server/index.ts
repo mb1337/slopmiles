@@ -128,9 +128,7 @@ import {
   saveRunCorrection,
   saveRunNote,
   saveScheduleConfig,
-  saveSecrets,
   saveShoe,
-  saveStravaTokens,
   saveThemeColor,
   saveThemeMode,
   setRunShoe,
@@ -180,8 +178,6 @@ import {
   checkAuthRateLimit,
   clearSessionCookie,
   clearSessionRefreshTracker,
-  consumeStravaOAuthState,
-  createStravaOAuthState,
   describeUserAgent,
   getAuthenticatedSession,
   getBearerToken,
@@ -210,12 +206,6 @@ import {
 import { getLocalDateIso } from './services/weeklyCoach.js';
 import { parseVdotDraft } from '../shared/vdot.js';
 import {
-  buildStravaAuthUrl,
-  exchangeStravaCode,
-  testStravaConnection,
-} from './services/strava.js';
-import {
-  backfillRunHistory,
   getLiveRunsWithCorrections,
   syncLiveRuns,
   syncMatchedRunsToReports,
@@ -251,16 +241,6 @@ import {
   validatePushSubscriptionInput,
 } from './services/webPush.js';
 import {
-  disableStravaWebhook,
-  enableStravaWebhook,
-  getStravaRelaySecret,
-  getStravaWebhookStatus,
-  handleStravaWebhookEvent,
-  parseStravaWebhookEvent,
-  StravaWebhookConflictError,
-  stopStravaWebhookSync,
-} from './services/stravaWebhook.js';
-import {
   MAX_SHOE_IMAGE_BYTES,
   parseShoeImageDataUrl,
   resolveShoeImagePath,
@@ -269,17 +249,6 @@ import {
 
 const PORT = Number(process.env.PORT || 3001);
 const HOST = process.env.HOST || '0.0.0.0';
-const isProduction = process.env.NODE_ENV === 'production';
-const DEFAULT_APP_URL = process.env.APP_URL || (isProduction ? `http://localhost:${PORT}` : 'http://localhost:5173');
-const DEFAULT_API_URL = process.env.API_URL || `http://localhost:${PORT}`;
-
-function getRequestOrigin(req: express.Request): string {
-  const host = req.get('host');
-  if (host) {
-    return `${req.protocol}://${host}`;
-  }
-  return DEFAULT_API_URL;
-}
 
 interface AuthenticatedRequest extends express.Request {
   authSession?: AuthSessionSummary | null;
@@ -544,67 +513,6 @@ app.post('/api/cron/weekly-review', async (req, res) => {
   }
 });
 
-// Strava webhook events forwarded by the public relay (relay/strava-relay.mjs).
-// Authenticated with STRAVA_RELAY_SECRET; hidden entirely when no secret is configured.
-app.post('/api/strava/webhook/events', (req, res) => {
-  res.setHeader('Cache-Control', 'no-store');
-  const secret = getStravaRelaySecret();
-  if (!secret) {
-    res.status(404).json({ error: 'Not found' });
-    return;
-  }
-  const bearerToken = getBearerToken(req);
-  if (!bearerToken || !safeSecretEqual(bearerToken, secret)) {
-    res.status(401).json({ error: 'Unauthorized relay token' });
-    return;
-  }
-  const event = parseStravaWebhookEvent(req.body);
-  if (!event) {
-    res.status(400).json({ error: 'Invalid Strava webhook event' });
-    return;
-  }
-  const outcome = handleStravaWebhookEvent(event);
-  res.status(202).json({ ok: true, ...outcome });
-});
-
-// Strava OAuth callback (mounted before the /api session gate so Copy Auth URL in another
-// browser and iOS Home Screen PWA -> Safari handoffs work; protected by the single-use
-// cryptographic OAuth state token, which also binds to sessionId when a cookie is present).
-app.get('/api/strava/callback', async (req, res) => {
-  res.setHeader('Cache-Control', 'no-store');
-  const code = typeof req.query.code === 'string' ? req.query.code : null;
-  const state = typeof req.query.state === 'string' ? req.query.state : null;
-  const error = typeof req.query.error === 'string' ? req.query.error : null;
-  const redirectBase =
-    process.env.APP_URL ||
-    (fs.existsSync(path.resolve(process.cwd(), 'dist/client/index.html'))
-      ? getRequestOrigin(req)
-      : DEFAULT_APP_URL);
-
-  if (error || !code) {
-    res.redirect(`${redirectBase}/?strava=error&reason=${encodeURIComponent(error || 'missing_code')}`);
-    return;
-  }
-
-  const session = isAuthDisabled() ? null : getAuthenticatedSession(req);
-  if (!consumeStravaOAuthState(state, session?.id ?? null)) {
-    res.redirect(`${redirectBase}/?strava=error&reason=${encodeURIComponent('invalid_oauth_state')}`);
-    return;
-  }
-
-  try {
-    const record = await exchangeStravaCode(code);
-    saveDataSource('strava_api');
-    saveLiveRunsCache(null);
-    console.log(`[strava] OAuth connected cleanly for ${record.athleteName || 'athlete'}`);
-    res.redirect(`${redirectBase}/?strava=connected`);
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
-    console.error('[strava] OAuth callback failed:', msg);
-    res.redirect(`${redirectBase}/?strava=error&reason=${encodeURIComponent(msg)}`);
-  }
-});
-
 // Protect all remaining /api/* routes behind a session (browser cookie or native bearer token)
 app.use('/api', (req: AuthenticatedRequest, res, next) => {
   if (isAuthDisabled()) {
@@ -852,88 +760,11 @@ app.put('/api/settings', (req, res) => {
       savePushNotificationConfig(body.notifications);
       refreshWorkoutReminderScheduler();
     }
-    if (body.secrets && typeof body.secrets === 'object') {
-      saveSecrets(body.secrets);
-      if (typeof body.secrets.stravaRefreshToken === 'string' && body.secrets.stravaRefreshToken.trim()) {
-        saveStravaTokens({
-          accessToken: '',
-          refreshToken: body.secrets.stravaRefreshToken.trim(),
-          expiresAt: 0,
-          athleteName: 'Personal Strava',
-          athleteId: null,
-          scope: 'read,activity:read_all',
-        });
-      }
-    }
     res.json({
       settings: getAppSettings(),
       scheduler: getSchedulerStatus(),
       ...(updatedReports.length > 0 ? { updatedReports } : {}),
     });
-  } catch (err) {
-    res.status(400).json({ error: err instanceof Error ? err.message : String(err) });
-  }
-});
-
-// Strava OAuth
-app.get('/api/strava/auth-url', (req: AuthenticatedRequest, res) => {
-  try {
-    const callbackUrl = `${process.env.API_URL || getRequestOrigin(req)}/api/strava/callback`;
-    const state = createStravaOAuthState(req.authSession?.id ?? null);
-    const url = buildStravaAuthUrl(callbackUrl, state);
-    res.json({ url, callbackUrl });
-  } catch (err) {
-    res.status(400).json({ error: err instanceof Error ? err.message : String(err) });
-  }
-});
-
-app.post('/api/strava/test', async (_req, res) => {
-  try {
-    const result = await testStravaConnection();
-    res.json({ ok: true, ...result, settings: getAppSettings() });
-  } catch (err) {
-    res.status(400).json({
-      ok: false,
-      error: err instanceof Error ? err.message : String(err),
-    });
-  }
-});
-
-app.post('/api/strava/disconnect', (_req, res) => {
-  saveStravaTokens(null);
-  if (getDataSource() === 'strava_api' && isDemoDataAvailable()) {
-    saveDataSource('demo');
-  }
-  res.json({ settings: getAppSettings() });
-});
-
-// Strava webhook (push subscription via the public relay)
-app.get('/api/strava/webhook', async (_req, res) => {
-  res.json({ webhook: await getStravaWebhookStatus() });
-});
-
-app.post('/api/strava/webhook', async (req, res) => {
-  try {
-    const webhook = await enableStravaWebhook(req.body?.callbackUrl, {
-      replace: req.body?.replace === true,
-    });
-    res.json({ ok: true, webhook });
-  } catch (err) {
-    if (err instanceof StravaWebhookConflictError) {
-      res.status(409).json({
-        error: err.message,
-        code: 'SUBSCRIPTION_EXISTS',
-        existingCallbackUrl: err.existingCallbackUrl,
-      });
-      return;
-    }
-    res.status(400).json({ error: err instanceof Error ? err.message : String(err) });
-  }
-});
-
-app.delete('/api/strava/webhook', async (_req, res) => {
-  try {
-    res.json({ ok: true, webhook: await disableStravaWebhook() });
   } catch (err) {
     res.status(400).json({ error: err instanceof Error ? err.message : String(err) });
   }
@@ -1037,7 +868,7 @@ app.delete('/api/harnesses/:provider', async (req, res) => {
   }
 });
 
-// Synced runs from cache (Strava is only called when there's no cache yet, or with force=true)
+// Synced runs from cache (re-read from the data source only when there's no cache yet, or with force=true)
 app.get('/api/runs/live', async (req, res) => {
   try {
     const force = req.query.force === 'true' || req.query.force === '1';
@@ -1086,22 +917,10 @@ app.get('/api/runs', (req, res) => {
     limit,
     applyCorrections: true,
   });
-  // Include the cached sync state (never calls Strava) so the sync indicator is accurate on any page
+  // Include the cached sync state so the sync indicator is accurate on any page
   const cachedLiveSync = getLiveRunsWithCorrections();
   const liveSync = cachedLiveSync?.source === sourceParam ? cachedLiveSync : null;
   res.json({ source: sourceParam, runs, totalCount: runs.length, liveSync });
-});
-
-// Backfill older synced runs from Strava (or demo) into persistent history
-app.post('/api/runs/backfill', async (req, res) => {
-  try {
-    const rawDays = Number(req.body?.days ?? 90);
-    const days = Number.isFinite(rawDays) ? Math.max(7, Math.min(365, Math.round(rawDays))) : 90;
-    const result = await backfillRunHistory({ days });
-    res.json({ ok: true, ...result });
-  } catch (err) {
-    res.status(400).json({ error: err instanceof Error ? err.message : String(err) });
-  }
 });
 
 // Apple Health (pushed by the iOS app; see MOBILE_API.md)
@@ -1124,7 +943,7 @@ app.post(
       let autoAmendmentStarted = false;
       if (parsed.final && getDataSource() === 'apple_health') {
         // Rebuild the synced-runs cache from what was uploaded, match runs to plans, and amend
-        // last week's review if its runs changed (as a Strava webhook sync does).
+        // last week's review if its runs changed.
         const state = await syncLiveRuns({ force: true });
         for (const report of state.updatedReports ?? []) updatedReports.set(report.id, report);
         const autoAmend = await maybeTriggerAutoAmendmentForPreviousWeek({
@@ -1151,10 +970,13 @@ app.post(
   }
 );
 
-/** Stops using Apple Health: back to Strava when it is connected (or in production), otherwise demo data. */
+/**
+ * Stops using Apple Health by switching to demo data. Apple Health is the only real data source,
+ * so in production (no demo data) it stays selected; deleting its data is the way out there.
+ */
 function disableAppleHealthSource(): void {
-  if (getDataSource() !== 'apple_health') return;
-  saveDataSource(getAppSettings().stravaConnected || !isDemoDataAvailable() ? 'strava_api' : 'demo');
+  if (getDataSource() !== 'apple_health' || !isDemoDataAvailable()) return;
+  saveDataSource('demo');
   saveLiveRunsCache(null);
 }
 
@@ -1169,7 +991,7 @@ app.delete('/api/apple-health/data', (_req, res) => {
   res.json({ ok: true, deleted, status: getAppleHealthStatus(), settings: getAppSettings() });
 });
 
-// Synced Run Corrections (non-destructive overlays keeping original Strava/Health data)
+// Synced Run Corrections (non-destructive overlays keeping the original Health data)
 app.get('/api/run-corrections', (_req, res) => {
   res.json({ corrections: listRunCorrections() });
 });
@@ -1178,7 +1000,7 @@ function findRawRunForCorrection(runId: string) {
   const currentSource = getDataSource();
   const sources: DataSourceMode[] = [
     currentSource,
-    ...(['apple_health', 'strava_api', 'demo'] as DataSourceMode[]).filter(
+    ...(['apple_health', 'demo'] as DataSourceMode[]).filter(
       (s) => s !== currentSource
     ),
   ];
@@ -2453,7 +2275,6 @@ function gracefulShutdown(signal: string) {
   shuttingDown = true;
   console.log(`[api] Received ${signal}, shutting down cleanly...`);
   stopWeeklyScheduler();
-  stopStravaWebhookSync();
   closeApnsConnections();
   killAllCliProcesses();
   server.close(() => {

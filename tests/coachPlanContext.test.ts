@@ -8,7 +8,7 @@ import type {
   AthleteProfile,
   DefaultWorkoutTimes,
   PlannedWorkout,
-  StravaRun,
+  SyncedRun,
   WeeklyReportRecord,
 } from '../shared/types.js';
 import { addDaysIso, getDayOfWeekName } from '../shared/trainingWeeks.js';
@@ -73,7 +73,7 @@ function makeReport(plan: PlannedWorkout[]): WeeklyReportRecord {
     weekEndDate: addDaysIso(start, -1),
     planStartDate: start,
     planEndDate: plan[plan.length - 1].date,
-    dataSource: 'strava_api',
+    dataSource: 'apple_health',
     generatorMode: 'codex_cli',
     modelUsed: 'test',
     triggerType: 'manual',
@@ -212,11 +212,11 @@ process.stdout.write(JSON.stringify({ status: 'SUCCESS', response: 'ok' }));
       { mode: 0o755 }
     );
     const today = getLocalDateIso(new Date(), db.getScheduleConfig().timezone);
-    db.saveDataSource('strava_api');
+    db.saveDataSource('apple_health');
     db.saveAiProvider('antigravity_cli');
     db.saveAgyCliPath(agyPath);
     db.saveLiveRunsCache({
-      source: 'strava_api',
+      source: 'apple_health',
       lookbackDays: 7,
       fetchedAt: new Date().toISOString(),
       runs: [],
@@ -296,11 +296,11 @@ process.stdout.write(JSON.stringify({
 `,
       { mode: 0o755 }
     );
-    db.saveDataSource('strava_api');
+    db.saveDataSource('apple_health');
     db.saveAiProvider('antigravity_cli');
     db.saveAgyCliPath(agyPath);
     db.saveLiveRunsCache({
-      source: 'strava_api',
+      source: 'apple_health',
       lookbackDays: 7,
       fetchedAt: new Date().toISOString(),
       runs: [],
@@ -350,7 +350,7 @@ process.stdout.write(JSON.stringify({
 });
 
 describe('tools/runs.mjs effort, tags and weather', () => {
-  const makeRun = (id: string, overrides: Partial<StravaRun>): StravaRun => ({
+  const makeRun = (id: string, overrides: Partial<SyncedRun>): SyncedRun => ({
     id,
     name: id,
     sportType: 'Run',
@@ -360,7 +360,7 @@ describe('tools/runs.mjs effort, tags and weather', () => {
     elapsedTimeSeconds: 2700,
     totalElevationGainMeters: 10,
     averageSpeedMps: 2.96,
-    source: 'strava_api',
+    source: 'apple_health',
     ...overrides,
   });
 

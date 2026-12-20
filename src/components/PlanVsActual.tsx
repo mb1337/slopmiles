@@ -1,5 +1,5 @@
 import { hasCorrectedDistance, isTreadmillRun } from '../../shared/runCorrections';
-import type { MatchedSyncedRun, PlannedWorkout, StravaRun, UnitPreference } from '../../shared/types';
+import type { MatchedSyncedRun, PlannedWorkout, SyncedRun, UnitPreference } from '../../shared/types';
 import {
   comparisonRows,
   type ComparisonRow,
@@ -62,7 +62,7 @@ export function PlanVsActual({
   /** Null when the planned parts couldn't be found in the runs. */
   comparison?: WorkoutComparison | null;
   /** The runs in `session`, to tell which were on a treadmill and which have a corrected distance. */
-  runs?: ReadonlyArray<StravaRun | MatchedSyncedRun>;
+  runs?: ReadonlyArray<SyncedRun | MatchedSyncedRun>;
   units: UnitPreference;
 }) {
   const heartRate = session.averageHeartrate ?? 0;

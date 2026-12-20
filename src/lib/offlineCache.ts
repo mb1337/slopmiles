@@ -5,7 +5,7 @@ import type {
   LiveRunsSyncState,
   RaceEvent,
   ShoeWithStats,
-  StravaRun,
+  SyncedRun,
   WeeklyReportRecord,
 } from '../../shared/types.js';
 import {
@@ -33,13 +33,13 @@ export interface OfflineCurrentWeekSnapshot {
   settings: AppSettings;
   reports: WeeklyReportRecord[];
   assessments: AssessmentRecord[];
-  runs: StravaRun[];
+  runs: SyncedRun[];
   races: RaceEvent[];
   shoes?: ShoeWithStats[];
   liveSync: LiveRunsSyncState | null;
 }
 
-function getRunIsoDate(run: StravaRun): string {
+function getRunIsoDate(run: SyncedRun): string {
   return (run.startDateLocal || run.startDate || '').slice(0, 10);
 }
 
@@ -47,7 +47,7 @@ export function buildOfflineCurrentWeekSnapshot(params: {
   settings: AppSettings;
   reports: WeeklyReportRecord[];
   assessments: AssessmentRecord[];
-  persistedRuns: StravaRun[];
+  persistedRuns: SyncedRun[];
   races: RaceEvent[];
   shoes?: ShoeWithStats[];
   liveSync: LiveRunsSyncState | null;

@@ -341,33 +341,6 @@ export function checkAuthRateLimit(ip: string): { allowed: boolean; retryAfterSe
   return { allowed: true };
 }
 
-// Short-lived Strava OAuth state tokens to protect /api/strava/callback against login CSRF
-interface StravaStateEntry {
-  sessionId: string | null;
-  expiresAt: number;
-}
-const stravaOAuthStates = new Map<string, StravaStateEntry>();
-
-export function createStravaOAuthState(sessionId: string | null): string {
-  const now = Date.now();
-  for (const [k, v] of stravaOAuthStates.entries()) {
-    if (v.expiresAt <= now) stravaOAuthStates.delete(k);
-  }
-  const state = crypto.randomBytes(18).toString('base64url');
-  stravaOAuthStates.set(state, { sessionId, expiresAt: now + 15 * 60_000 });
-  return state;
-}
-
-export function consumeStravaOAuthState(state: string | null, sessionId: string | null): boolean {
-  if (!state) return false;
-  const entry = stravaOAuthStates.get(state);
-  if (!entry) return false;
-  stravaOAuthStates.delete(state);
-  if (entry.expiresAt <= Date.now()) return false;
-  if (entry.sessionId && sessionId && entry.sessionId !== sessionId) return false;
-  return true;
-}
-
 // Same-origin check for state-changing cookie-authenticated API calls
 export function isAllowedMutationOrigin(req: express.Request): boolean {
   const secFetchSite = req.get('sec-fetch-site')?.trim().toLowerCase();

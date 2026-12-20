@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { after, describe, it } from 'node:test';
-import type { AthleteProfile, RunNote, StravaRun } from '../shared/types.js';
+import type { AthleteProfile, RunNote, SyncedRun } from '../shared/types.js';
 import { createChatWorkspace, createWeeklyReviewWorkspace } from '../server/services/coachWorkspace.js';
 
 const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'slopmiles-run-notes-test-'));
@@ -75,7 +75,7 @@ const SAMPLE_ATHLETE: AthleteProfile = {
   strengthNotes: 'Single-leg stability',
 };
 
-function makeRun(overrides: Partial<StravaRun> = {}): StravaRun {
+function makeRun(overrides: Partial<SyncedRun> = {}): SyncedRun {
   return {
     id: overrides.id ?? 'run-100',
     name: overrides.name ?? 'Tuesday Tempo',
@@ -88,7 +88,7 @@ function makeRun(overrides: Partial<StravaRun> = {}): StravaRun {
     totalElevationGainMeters: overrides.totalElevationGainMeters ?? 55,
     averageSpeedMps: overrides.averageSpeedMps ?? 9656 / 2700,
     averageHeartrate: overrides.averageHeartrate ?? 162,
-    source: overrides.source ?? 'strava_api',
+    source: overrides.source ?? 'apple_health',
     ...overrides,
   };
 }
@@ -96,7 +96,7 @@ function makeRun(overrides: Partial<StravaRun> = {}): StravaRun {
 describe('run_notes SQLite persistence and overlays', () => {
   it('persists, overlays onto synced runs, survives re-sync, and decouples on chat session delete', () => {
     const run = makeRun({ id: 'run-db-1', name: 'Morning Easy Run' });
-    db.upsertSyncedRuns([run], { timezone: 'America/Chicago', sourceOverride: 'strava_api' });
+    db.upsertSyncedRuns([run], { timezone: 'America/Chicago', sourceOverride: 'apple_health' });
 
     const session = db.createCoachChatSession('Post-run debrief');
     const saved = db.saveRunNote({
@@ -112,17 +112,17 @@ describe('run_notes SQLite persistence and overlays', () => {
     assert.equal(saved.runId, run.id);
     assert.equal(saved.sessionId, session.id);
 
-    const fetched = db.getSyncedRunById(run.id, 'strava_api');
+    const fetched = db.getSyncedRunById(run.id, 'apple_health');
     assert.ok(fetched);
     assert.equal(fetched.notes?.length, 1);
     assert.equal(fetched.notes?.[0].id, 'rn-1');
 
-    // Re-syncing the run from Strava without notes preserves attached run_notes overlay
+    // Re-syncing the run without notes preserves attached run_notes overlay
     db.upsertSyncedRuns([{ ...run, name: 'Morning Easy Run (Updated)' }], {
       timezone: 'America/Chicago',
-      sourceOverride: 'strava_api',
+      sourceOverride: 'apple_health',
     });
-    const afterResync = db.getSyncedRunById(run.id, 'strava_api');
+    const afterResync = db.getSyncedRunById(run.id, 'apple_health');
     assert.equal(afterResync?.name, 'Morning Easy Run (Updated)');
     assert.equal(afterResync?.notes?.length, 1);
 
@@ -134,7 +134,7 @@ describe('run_notes SQLite persistence and overlays', () => {
 
     // Deleting the note removes it from run overlays
     assert.equal(db.deleteRunNote('rn-1'), true);
-    const afterNoteDelete = db.getSyncedRunById(run.id, 'strava_api');
+    const afterNoteDelete = db.getSyncedRunById(run.id, 'apple_health');
     assert.equal(afterNoteDelete?.notes, undefined);
   });
 });
@@ -303,11 +303,11 @@ describe('coachWorkspace run_notes.json diffing and validation', () => {
 describe('coachChat run note turn & staged removal proposal', () => {
   it('auto-applies attached/updated run notes during a chat session and stages removals for approval', async () => {
     const run = makeRun({ id: 'run-chat-1', name: 'Saturday Park Run', startDateLocal: '2026-12-05T08:00:00Z' });
-    db.saveDataSource('strava_api');
+    db.saveDataSource('apple_health');
     db.saveAgyCliPath(mockAgyPath);
-    db.upsertSyncedRuns([run], { timezone: 'America/Chicago', sourceOverride: 'strava_api' });
+    db.upsertSyncedRuns([run], { timezone: 'America/Chicago', sourceOverride: 'apple_health' });
     db.saveLiveRunsCache({
-      source: 'strava_api',
+      source: 'apple_health',
       lookbackDays: 7,
       fetchedAt: new Date().toISOString(),
       runs: [run],

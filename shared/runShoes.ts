@@ -1,16 +1,16 @@
-import type { RunShoeAssignment, Shoe, ShoeWithStats, StravaRun } from './types.js';
+import type { RunShoeAssignment, Shoe, ShoeWithStats, SyncedRun } from './types.js';
 import { getRunLocalDateIso } from './workoutUtils.js';
 
-export function stripRunShoe(run: StravaRun): StravaRun {
+export function stripRunShoe(run: SyncedRun): SyncedRun {
   if (run.shoeId === undefined) return run;
   const { shoeId: _removed, ...rest } = run;
   return rest;
 }
 
 export function applyRunShoes(
-  runs: StravaRun[],
+  runs: SyncedRun[],
   assignments: ReadonlyArray<Pick<RunShoeAssignment, 'runId' | 'shoeId'>>
-): StravaRun[] {
+): SyncedRun[] {
   if (runs.length === 0) return [];
   const byRunId = new Map<string, string>();
   for (const row of assignments) {
@@ -41,7 +41,7 @@ export function buildShoeImageUrl(shoe: Pick<Shoe, 'id' | 'hasImage' | 'imageUpd
 
 export function computeShoesWithStats(
   shoes: ReadonlyArray<Shoe>,
-  runs: ReadonlyArray<StravaRun>,
+  runs: ReadonlyArray<SyncedRun>,
   timezone?: string
 ): ShoeWithStats[] {
   const statsByShoeId = new Map<

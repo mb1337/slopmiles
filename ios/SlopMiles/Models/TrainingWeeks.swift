@@ -10,7 +10,7 @@ nonisolated struct TrainingDay: Sendable, Hashable, Identifiable {
     var isFuture: Bool
     var workout: PlannedWorkout?
     var workoutReportID: String?
-    var runs: [StravaRun]
+    var runs: [SyncedRun]
     var races: [RaceEvent]
 
     var id: String { date }
@@ -28,7 +28,7 @@ nonisolated struct TrainingDay: Sendable, Hashable, Identifiable {
     }
 
     /// The loaded runs recorded for the planned workout, in the order they were run.
-    var workoutRuns: [StravaRun] {
+    var workoutRuns: [SyncedRun] {
         (workout?.sessionRuns ?? []).compactMap { matched in runs.first { $0.id == matched.runId } }
     }
 
@@ -73,7 +73,7 @@ nonisolated struct TrainingWeek: Sendable, Hashable, Identifiable {
     var isCurrentWeek: Bool
     var isFutureWeek: Bool
     var days: [TrainingDay]
-    var runs: [StravaRun]
+    var runs: [SyncedRun]
     var planReport: WeeklyReport?
     var reviewReport: WeeklyReport?
     var stats: TrainingWeekStats
@@ -85,7 +85,7 @@ nonisolated struct TrainingWeek: Sendable, Hashable, Identifiable {
 nonisolated enum TrainingWeekBuilder {
     static func build(
         reports allReports: [WeeklyReport],
-        runs: [StravaRun],
+        runs: [SyncedRun],
         races: [RaceEvent],
         today: String,
         reviewDayOfWeek: Int,
@@ -97,7 +97,7 @@ nonisolated enum TrainingWeekBuilder {
             .filter { DataSources.sharesHistory($0.dataSource, dataSource) }
             .sorted { $0.createdAt > $1.createdAt }
 
-        var runsByDate: [String: [StravaRun]] = [:]
+        var runsByDate: [String: [SyncedRun]] = [:]
         var earliest = today, latest = today
         func track(_ day: String?) {
             guard let day, day.count == 10 else { return }
@@ -149,7 +149,7 @@ nonisolated enum TrainingWeekBuilder {
             }
 
             var days: [TrainingDay] = []
-            var weekRuns: [StravaRun] = []
+            var weekRuns: [SyncedRun] = []
             var fromPrimary = 0, plannedDays = 0
             for offset in 0..<7 {
                 let date = addDays(start, offset)
