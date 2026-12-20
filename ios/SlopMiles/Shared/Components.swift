@@ -495,9 +495,12 @@ struct AmendmentErrorBanner: View {
     }
 }
 
-/// "Run Initial Assessment & First Plan": starts the coach's first assessment on the server,
-/// with progress while it runs and the reason when it fails.
-struct InitialAssessmentButton: View {
+/// Starts the coach on the server: the Initial Assessment and first plan when there's no plan yet,
+/// otherwise the weekly review and next week's plan. Shows progress while it runs and the reason
+/// when it fails.
+struct RunReviewButton: View {
+    var title: LocalizedStringKey = "Run Initial Assessment & First Plan"
+    var systemImage = "sparkles"
     var fullWidth = true
     @Environment(AppSession.self) private var session
 
@@ -511,9 +514,9 @@ struct InitialAssessmentButton: View {
                     if isRunning {
                         ProgressView().tint(.white)
                     } else {
-                        Image(systemName: "sparkles")
+                        Image(systemName: systemImage)
                     }
-                    Text(isRunning ? "Generating…" : "Run Initial Assessment & First Plan")
+                    Text(isRunning ? "Generating…" : title)
                 }
             }
             .buttonStyle(AccentButtonStyle(fullWidth: fullWidth))

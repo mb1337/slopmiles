@@ -85,7 +85,7 @@ struct RoadmapView: View {
                             String(localized: "No roadmap yet"),
                             message: String(localized: "Your coach builds a multi-week macrocycle roadmap from your initial assessment, along with your first weekly plan.")
                         ) {
-                            InitialAssessmentButton(fullWidth: false)
+                            RunReviewButton(fullWidth: false)
                         }
                     } else {
                         MascotEmptyState(

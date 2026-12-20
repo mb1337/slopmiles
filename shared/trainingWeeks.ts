@@ -9,7 +9,9 @@ import type {
 import {
   computeRunStats,
   getRunLocalDateIso,
+  isCompletableWorkout,
   isRunWorkoutType,
+  isWorkoutCompleted,
   withRestDayCompletion,
 } from './workoutUtils.js';
 
@@ -436,6 +438,19 @@ export function buildTrainingWeeks(options: BuildTrainingWeeksOptions): Training
   }
 
   return weeks;
+}
+
+/**
+ * Every planned workout of the current week is done and nothing has reviewed the week yet, so
+ * Training offers to run the review and plan next week now instead of waiting for the schedule.
+ * The review it starts attaches to this week, which turns the offer off again.
+ */
+export function isWeekReadyForEarlyReview(week: TrainingWeek): boolean {
+  if (!week.isCurrentWeek || !week.planReport || week.reviewReport) return false;
+  const workouts = week.days.flatMap((d) =>
+    d.workout && isCompletableWorkout(d.workout) ? [d.workout] : []
+  );
+  return workouts.length > 0 && workouts.every(isWorkoutCompleted);
 }
 
 export function getDefaultTrainingWeekId(weeks: TrainingWeek[], todayIso: string): string | null {

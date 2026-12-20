@@ -614,11 +614,12 @@ describe('scheduler active job status and end-of-macrocycle assessment lifecycle
     assert.equal(next.report.assessmentId, undefined);
   });
 
-  it('extends a review written before its week ended, but never into the planned week', async () => {
+  // A review run on Saturday 2027-04-10 (Sunday reviews), already planning 2027-04-12..18.
+  function makeSaturdayReview(id: string) {
     const base = dbModule.listWeeklyReports(1, 'demo')[0];
-    const saturdayReview = {
+    return {
       ...base,
-      id: 'rep-mid-week',
+      id,
       createdAt: '2027-04-10T18:00:00Z',
       weekStartDate: '2027-04-05',
       weekEndDate: '2027-04-10',
@@ -638,11 +639,16 @@ describe('scheduler active job status and end-of-macrocycle assessment lifecycle
         })),
       },
     };
-    const runs = [
-      makeRun('friday', '2027-04-09'),
-      makeRun('sunday-long', '2027-04-11'),
-      makeRun('next-monday', '2027-04-12'),
-    ];
+  }
+  const saturdayReviewRuns = [
+    makeRun('friday', '2027-04-09'),
+    makeRun('sunday-long', '2027-04-11'),
+    makeRun('next-monday', '2027-04-12'),
+  ];
+
+  it('extends a review written before its week ended, but never into the planned week', async () => {
+    const saturdayReview = makeSaturdayReview('rep-mid-week');
+    const runs = saturdayReviewRuns;
     try {
       // Amended on the Sunday, and again once the planned week has started.
       for (const now of ['2027-04-11T23:00:00Z', '2027-04-13T18:00:00Z']) {
@@ -655,6 +661,25 @@ describe('scheduler active job status and end-of-macrocycle assessment lifecycle
         assert.equal(report.weekEndDate, '2027-04-11');
         assert.deepEqual(report.runsSnapshot.map((run) => run.id).sort(), ['friday', 'sunday-long']);
       }
+    } finally {
+      dbModule.deleteWeeklyReport(saturdayReview.id);
+    }
+  });
+
+  it('amends a review run early when the scheduled review comes, instead of reviewing the week twice', async () => {
+    const saturdayReview = makeSaturdayReview('rep-early');
+    dbModule.saveWeeklyReport(saturdayReview);
+    const reportCount = dbModule.listWeeklyReports(100, 'demo').length;
+    try {
+      const result = await schedulerModule.runManualOrWebhookReview('webhook', {
+        now: new Date('2027-04-11T23:00:00Z'),
+        fetchRunsOverride: async () => saturdayReviewRuns,
+      });
+      assert.equal(result.report.id, saturdayReview.id);
+      assert.equal(result.amendment?.amended, true);
+      assert.equal(result.report.weekEndDate, '2027-04-11');
+      assert.deepEqual(result.report.runsSnapshot.map((run) => run.id).sort(), ['friday', 'sunday-long']);
+      assert.equal(dbModule.listWeeklyReports(100, 'demo').length, reportCount);
     } finally {
       dbModule.deleteWeeklyReport(saturdayReview.id);
     }

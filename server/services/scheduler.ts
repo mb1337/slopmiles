@@ -133,6 +133,11 @@ async function runTrackedJob<T>(
 }
 
 function notifyReviewDone(res: WeeklyReviewJobResult, job: ActiveGenerationJob, label: string): void {
+  // A run that amended the review already planning its week only notifies when it changed it.
+  if (res.amendment) {
+    notifyAmendmentDone({ report: res.report, ...res.amendment }, label);
+    return;
+  }
   void notifyWeeklyReviewCompleted({
     report: res.report,
     assessment: res.assessment,

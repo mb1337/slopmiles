@@ -312,6 +312,10 @@ struct TrainingView: View {
                 }
             }
 
+            if week.isReadyForEarlyReview {
+                RunReviewButton(title: "Run Review & Next Plan", systemImage: "calendar.badge.checkmark")
+            }
+
             FlowLayout(spacing: 8, lineSpacing: 8) {
                 Button {
                     session.showShoeSettings = true
@@ -642,7 +646,7 @@ private struct GetStartedCallout: View {
             Text("Your coach analyzes your recent training and builds a macrocycle roadmap and your first weekly plan. This takes a few minutes.")
                 .bodyFont(12)
                 .foregroundStyle(SlopTheme.secondary)
-            InitialAssessmentButton()
+            RunReviewButton()
                 .padding(.top, 10)
         }
         .padding(16)

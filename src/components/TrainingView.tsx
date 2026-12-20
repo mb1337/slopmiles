@@ -3,6 +3,7 @@ import { shoeDisplayName } from '../../shared/runShoes';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
+  CalendarCheck,
   CalendarPlus,
   Check,
   ChevronDown,
@@ -29,6 +30,7 @@ import {
   buildTrainingWeeks,
   getDefaultDayDateForWeek,
   getDefaultTrainingWeekId,
+  isWeekReadyForEarlyReview,
   mergeRunsById,
   type TrainingDay,
 } from '../../shared/trainingWeeks';
@@ -745,6 +747,21 @@ export function TrainingView({
                   <span className="font-semibold text-stone-500 dark:text-stone-400">
                     Rest week
                   </span>
+                )}
+                {isWeekReadyForEarlyReview(selectedWeek) && (
+                  <button
+                    type="button"
+                    onClick={onGenerateReview}
+                    disabled={isGenerating || isOffline}
+                    className="slop-btn bg-slop-accent inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-bold text-white disabled:opacity-60 pointer-coarse:min-h-11"
+                  >
+                    {isGenerating ? (
+                      <RefreshCw aria-hidden="true" className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <CalendarCheck aria-hidden="true" className="h-3.5 w-3.5" />
+                    )}
+                    {isGenerating ? 'Generating...' : 'Run Review & Next Plan'}
+                  </button>
                 )}
                 {strengthProgress.total > 0 && (
                   <span

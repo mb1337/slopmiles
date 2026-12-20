@@ -372,7 +372,13 @@ export async function syncLiveRuns(options?: {
   };
 }
 
-export function findInitialReviewToAmend(params: {
+/**
+ * The review a scheduled or webhook run should amend instead of writing a new one: the newest
+ * report, when it already plans the week this run would plan. That is the Initial Assessment's
+ * first plan, or a review the athlete ran early (e.g. from Training once the week's workouts were
+ * done). Amending takes in the rest of that week without a second review of it.
+ */
+export function findReviewToAmend(params: {
   triggerType: 'manual' | 'scheduled' | 'webhook';
   previousReports: WeeklyReportRecord[];
   schedule: ScheduleConfig;
@@ -382,9 +388,9 @@ export function findInitialReviewToAmend(params: {
   const { triggerType, previousReports, schedule, lookbackDaysOverride } = params;
   if (triggerType !== 'scheduled' && triggerType !== 'webhook') return null;
   if (lookbackDaysOverride !== undefined) return null;
-  if (previousReports.length !== 1) return null;
 
-  const initialReport = previousReports[0];
+  const latestReport = previousReports[0];
+  if (!latestReport) return null;
   const now = params.now ?? new Date();
   const targetPlanDates = getAlignedPlanWeekDates(schedule.dayOfWeek, schedule.timezone, now);
   const targetPlanStartDate = targetPlanDates[0]?.date;
@@ -393,10 +399,10 @@ export function findInitialReviewToAmend(params: {
   if (
     targetPlanStartDate &&
     targetPlanEndDate &&
-    initialReport.planStartDate === targetPlanStartDate &&
-    initialReport.planEndDate === targetPlanEndDate
+    latestReport.planStartDate === targetPlanStartDate &&
+    latestReport.planEndDate === targetPlanEndDate
   ) {
-    return initialReport;
+    return latestReport;
   }
 
   return null;
@@ -1308,6 +1314,8 @@ export interface WeeklyReviewJobResult {
   report: WeeklyReportRecord;
   assessment?: AssessmentRecord;
   roadmap?: MacrocycleRoadmap;
+  /** Set when the run amended the review that already planned its week instead of writing one. */
+  amendment?: { amended: boolean; summary: string };
 }
 
 export async function runWeeklyReviewJob(options?: {
@@ -1331,7 +1339,7 @@ export async function runWeeklyReviewJob(options?: {
   const fetchRuns = options?.fetchRunsOverride ?? fetchRunsForSource;
   const todayIso = getLocalDateIso(now, schedule.timezone);
 
-  const amendTarget = findInitialReviewToAmend({
+  const amendTarget = findReviewToAmend({
     triggerType,
     previousReports,
     schedule,
@@ -1340,7 +1348,7 @@ export async function runWeeklyReviewJob(options?: {
   });
 
   if (amendTarget) {
-    const { report } = await amendWeeklyReviewReport({
+    const { report, amended, summary } = await amendWeeklyReviewReport({
       reportId: amendTarget.id,
       triggerType,
       force: false,
@@ -1348,7 +1356,7 @@ export async function runWeeklyReviewJob(options?: {
       now,
       fetchRunsOverride: options?.fetchRunsOverride,
     });
-    return { report };
+    return { report, amendment: { amended, summary } };
   }
 
   try {

@@ -20,6 +20,7 @@ A personal full-stack web app that automatically reviews your weekly Apple Healt
   - Generates an Initial Assessment and periodized multi-phase training roadmap around your goal races, with target-versus-logged volume charts and automatic reassessment as macrocycles wrap up.
 - **Review-Day Aligned Weekly Plans, Race Calendar, Shoes & VDOT**:
   - 7-day plans run from your configured **Week Starts** day (Profile), and the weekly review runs the night before (e.g., Monday start → Sunday night review → Monday–Sunday plan), calculated in your configured timezone, with coach follow-up questions that can amend the week's plan.
+  - Once every workout of the current week is done, Training offers **Run Review & Next Plan** to review the week and plan the next one early. The scheduled review then amends that review with any runs logged since, instead of reviewing the week twice.
   - Interactive monthly **Races** calendar (date, distance, optional race name, goal time, and notes) with countdown ticker, per-run **Shoe** mileage tracking with photo uploads, and **VDOT** fitness tracking & pace tables.
 - **First-Run Onboarding, Exports, Push Notifications & Themes**:
   - Guided first-run setup synced across web and iOS, workout completion checklist, Markdown copy, `.ics` calendar export, Web Push (PWA) and native iOS (APNs) notifications, offline current-week PWA support, and 6 switchable theme colors with matching mascot & favicon.

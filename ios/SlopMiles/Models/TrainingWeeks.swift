@@ -79,6 +79,14 @@ nonisolated struct TrainingWeek: Sendable, Hashable, Identifiable {
     var stats: TrainingWeekStats
 
     var id: String { startDate }
+
+    /// Port of `isWeekReadyForEarlyReview`: every planned workout of the current week is done and
+    /// nothing has reviewed the week yet, so Training offers the review and next week's plan now.
+    var isReadyForEarlyReview: Bool {
+        guard isCurrentWeek, planReport != nil, reviewReport == nil else { return false }
+        let workouts = days.compactMap(\.workout).filter { $0.workoutType != .rest }
+        return !workouts.isEmpty && workouts.allSatisfy { $0.completed == true }
+    }
 }
 
 /// Port of `buildTrainingWeeks` / `getDefaultTrainingWeekId` (shared/trainingWeeks.ts).
