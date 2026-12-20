@@ -484,9 +484,6 @@ export const api = {
       }
     ),
 
-  deleteReport: (id: string) =>
-    apiRequest<{ ok: boolean }>(`/api/reports/${id}`, { method: 'DELETE' }),
-
   getSchedulerStatus: () => apiRequest<SchedulerStatus>('/api/scheduler/status'),
 
   getPushStatus: () => apiRequest<PushStatusResponse>('/api/push/status'),

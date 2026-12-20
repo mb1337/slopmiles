@@ -1190,15 +1190,6 @@ export default function App() {
     }
   };
 
-  const handleDeleteReport = async (id: string) => {
-    try {
-      await api.deleteReport(id);
-      setReports((prev) => prev.filter((r) => r.id !== id));
-    } catch (err) {
-      setErrorBanner(err instanceof Error ? err.message : String(err));
-    }
-  };
-
   const handleSaveSchedule = async (schedule: ScheduleConfig) => {
     const res = await api.updateSettings({ schedule });
     setSettings(res.settings);
@@ -1911,7 +1902,6 @@ export default function App() {
                   focusDateSignal={focusDateSignal}
                   onOpenAssessment={openAssessment}
                   onGenerateReview={handleGenerateReview}
-                  onDeleteReport={handleDeleteReport}
                   onAnswerFollowUps={handleAnswerFollowUps}
                   onToggleWorkout={handleToggleWorkout}
                   onToggleStrength={handleToggleStrength}

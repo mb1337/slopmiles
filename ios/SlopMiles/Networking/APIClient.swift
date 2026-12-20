@@ -357,11 +357,6 @@ nonisolated extension APIClient {
         return try await send(.post, "api/reports/\(reportID)/follow-up-answers", body: body)
     }
 
-    /// Deletes a weekly review together with the plan it wrote.
-    func deleteReport(id: String) async throws {
-        _ = try await sendRaw(.delete, "api/reports/\(id)")
-    }
-
     private struct RunCorrectionBody: Encodable, Sendable {
         var distanceMeters: Double
         var reason: String?

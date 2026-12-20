@@ -87,7 +87,6 @@ interface TrainingViewProps {
   focusDateSignal?: { date: string; seq: number } | null;
   onOpenAssessment: (assessmentId: string) => void;
   onGenerateReview: () => void;
-  onDeleteReport: (id: string) => void;
   onAnswerFollowUps?: (
     reportId: string,
     answers: Array<{ questionId: string; answer: string }>
@@ -141,7 +140,6 @@ export function TrainingView({
   focusDateSignal = null,
   onOpenAssessment,
   onGenerateReview,
-  onDeleteReport,
   onAnswerFollowUps,
   onToggleWorkout,
   onToggleStrength,
@@ -1441,7 +1439,6 @@ export function TrainingView({
         settings={settings}
         isOffline={isOffline}
         isCoachBusy={isGenerating}
-        onDeleteReport={onDeleteReport}
         onAnswerFollowUps={onAnswerFollowUps}
         onOpenAssessment={onOpenAssessment}
         onSelectWeek={(weekId) => {

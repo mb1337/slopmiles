@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowRight, Check, Copy, Sparkles, Trash2 } from 'lucide-react';
+import { useMemo } from 'react';
+import { ArrowRight, Sparkles } from 'lucide-react';
 import {
   Area,
   AreaChart,
@@ -11,7 +11,6 @@ import {
 } from 'recharts';
 import type { AppSettings, AssessmentRecord, WeeklyReportRecord } from '../../shared/types';
 import type { TrainingWeek } from '../../shared/trainingWeeks';
-import { copyTextToClipboard } from '../lib/browser';
 import { formatDateTime, formatShortDate, getReportSpanDays } from '../lib/format';
 import { getThemePalette, useResolvedThemeMode } from '../lib/themes';
 import { MarkdownContent } from './MarkdownContent';
@@ -25,7 +24,6 @@ interface CoachReviewSectionProps {
   settings: AppSettings;
   isOffline?: boolean;
   isCoachBusy?: boolean;
-  onDeleteReport: (id: string) => void;
   onAnswerFollowUps?: (
     reportId: string,
     answers: Array<{ questionId: string; answer: string }>
@@ -42,14 +40,10 @@ export function CoachReviewSection({
   settings,
   isOffline = false,
   isCoachBusy = false,
-  onDeleteReport,
   onAnswerFollowUps,
   onOpenAssessment,
   onSelectWeek,
 }: CoachReviewSectionProps) {
-  const [confirmingDeleteId, setConfirmingDeleteId] = useState<string | null>(null);
-  const [copiedReview, setCopiedReview] = useState<'idle' | 'copied' | 'failed'>('idle');
-  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const activeReport = selectedWeek.reviewReport;
   const linkedAssessment = useMemo(() => {
     if (!activeReport?.assessmentId) return null;
@@ -58,17 +52,6 @@ export function CoachReviewSection({
   const resolvedMode = useResolvedThemeMode();
   const isDark = resolvedMode === 'dark';
   const theme = getThemePalette(settings.themeColor, resolvedMode);
-
-  useEffect(() => {
-    setConfirmingDeleteId(null);
-    setCopiedReview('idle');
-  }, [selectedWeek.id, activeReport?.id]);
-
-  useEffect(() => {
-    return () => {
-      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
-    };
-  }, []);
 
   // Build evenly-spaced weekly volume trend (oldest -> newest, keeping zero-run gap weeks)
   const trendData = useMemo(() => {
@@ -108,14 +91,6 @@ export function CoachReviewSection({
     return null;
   }
 
-  const handleCopyReview = async () => {
-    if (!activeReport?.analysis.reviewMarkdown) return;
-    if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
-    const ok = await copyTextToClipboard(activeReport.analysis.reviewMarkdown);
-    setCopiedReview(ok ? 'copied' : 'failed');
-    copyTimerRef.current = setTimeout(() => setCopiedReview('idle'), 2000);
-  };
-
   return (
     <div id="coach-review-section" className="scroll-mt-20 space-y-8">
       {activeReport && (
@@ -124,115 +99,40 @@ export function CoachReviewSection({
           className="slop-msg-in border-t border-black/[0.08] pt-7 dark:border-white/[0.08]"
         >
           {/* Compact Metadata Header */}
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-            <div className="min-w-0">
-              <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
-                <span className="text-[11px] font-bold uppercase tracking-wider text-slop-accent">
-                  Weekly Review
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+              <span className="text-[11px] font-bold uppercase tracking-wider text-slop-accent">
+                Weekly Review
+              </span>
+              <span className="font-mono-num text-xs font-semibold text-stone-600 dark:text-stone-400">
+                {formatShortDate(activeReport.weekStartDate)} –{' '}
+                {formatShortDate(activeReport.weekEndDate)}
+              </span>
+              <span className="inline-flex max-w-full items-center gap-1 text-[11px] font-semibold text-stone-500 dark:text-stone-400">
+                <Sparkles className="h-3 w-3 shrink-0 text-slop-accent" />
+                <span className="truncate">
+                  {activeReport.generatorMode !== 'demo_fallback'
+                    ? activeReport.modelUsed
+                    : 'Preview'}
                 </span>
-                <span className="font-mono-num text-xs font-semibold text-stone-600 dark:text-stone-400">
-                  {formatShortDate(activeReport.weekStartDate)} –{' '}
-                  {formatShortDate(activeReport.weekEndDate)}
-                </span>
-                <span className="inline-flex max-w-full items-center gap-1 text-[11px] font-semibold text-stone-500 dark:text-stone-400">
-                  <Sparkles className="h-3 w-3 shrink-0 text-slop-accent" />
-                  <span className="truncate">
-                    {activeReport.generatorMode !== 'demo_fallback'
-                      ? activeReport.modelUsed
-                      : 'Preview'}
-                  </span>
-                </span>
-                {linkedAssessment && (
-                  <button
-                    type="button"
-                    onClick={() => onOpenAssessment(linkedAssessment.id)}
-                    className="inline-flex items-center gap-1 text-[11px] font-bold text-slop-accent hover:underline"
-                  >
-                    <span>Assessment</span>
-                    <ArrowRight className="h-3 w-3" />
-                  </button>
-                )}
-              </div>
-              <p className="mt-1 text-[0.6875rem] font-medium text-stone-500 dark:text-stone-400">
-                Generated {formatDateTime(activeReport.createdAt)}
-                {activeReport.amendedAt
-                  ? ` · Amended ${formatDateTime(activeReport.amendedAt)}`
-                  : ''}
-              </p>
-            </div>
-
-            <div className="flex shrink-0 items-center gap-1.5">
-              {confirmingDeleteId === activeReport.id ? (
-                <div className="flex flex-col items-end gap-1.5 rounded-xl border border-rose-200 bg-rose-50/75 px-3 py-2 text-right dark:border-rose-500/30 dark:bg-rose-950/50">
-                  <span className="text-[11px] font-semibold text-rose-900 dark:text-rose-200">
-                    Also removes the {formatShortDate(activeReport.planStartDate)} –{' '}
-                    {formatShortDate(activeReport.planEndDate)} plan.
-                  </span>
-                  <div className="flex items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => setConfirmingDeleteId(null)}
-                      className="rounded-lg border border-black/[0.09] bg-slop-ground px-2.5 py-1 text-[11px] font-bold text-stone-600 hover:text-slop-ink dark:border-white/[0.12] dark:text-stone-300"
-                    >
-                      Cancel
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setConfirmingDeleteId(null);
-                        onDeleteReport(activeReport.id);
-                      }}
-                      className="rounded-lg bg-rose-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-rose-700"
-                    >
-                      Delete both
-                    </button>
-                  </div>
-                </div>
-              ) : (
-                <>
-                  <button
-                    type="button"
-                    onClick={() => void handleCopyReview()}
-                    aria-label="Copy review as Markdown"
-                    title="Copy review as Markdown"
-                    className="slop-btn inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[0.6875rem] font-bold text-stone-600 hover:bg-slop-panel hover:text-slop-ink dark:text-stone-400"
-                  >
-                    {copiedReview === 'copied' ? (
-                      <>
-                        <Check aria-hidden="true" className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
-                        <span>Copied</span>
-                      </>
-                    ) : copiedReview === 'failed' ? (
-                      <span>Copy failed</span>
-                    ) : (
-                      <>
-                        <Copy aria-hidden="true" className="h-3.5 w-3.5" />
-                        <span>Copy</span>
-                      </>
-                    )}
-                  </button>
-                  <span role="status" aria-live="polite" className="sr-only">
-                    {copiedReview === 'copied'
-                      ? 'Review copied to clipboard'
-                      : copiedReview === 'failed'
-                        ? 'Copy failed'
-                        : ''}
-                  </span>
-                  {!isOffline && (
-                    <button
-                      type="button"
-                      onClick={() => setConfirmingDeleteId(activeReport.id)}
-                      aria-label="Delete review and plan"
-                      title="Delete review and associated plan"
-                      className="slop-btn inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[0.6875rem] font-bold text-stone-500 hover:bg-rose-50 hover:text-rose-700 dark:text-stone-400 dark:hover:bg-rose-500/20 dark:hover:text-rose-300"
-                    >
-                      <Trash2 aria-hidden="true" className="h-3.5 w-3.5" />
-                      <span>Delete</span>
-                    </button>
-                  )}
-                </>
+              </span>
+              {linkedAssessment && (
+                <button
+                  type="button"
+                  onClick={() => onOpenAssessment(linkedAssessment.id)}
+                  className="inline-flex items-center gap-1 text-[11px] font-bold text-slop-accent hover:underline"
+                >
+                  <span>Assessment</span>
+                  <ArrowRight className="h-3 w-3" />
+                </button>
               )}
             </div>
+            <p className="mt-1 text-[0.6875rem] font-medium text-stone-500 dark:text-stone-400">
+              Generated {formatDateTime(activeReport.createdAt)}
+              {activeReport.amendedAt
+                ? ` · Amended ${formatDateTime(activeReport.amendedAt)}`
+                : ''}
+            </p>
           </div>
 
           {/* Single Markdown Weekly Review directly on open canvas */}

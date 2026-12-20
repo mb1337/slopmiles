@@ -10,8 +10,6 @@ struct CoachReviewSection: View {
     @State private var answers: [String: String] = [:]
     @State private var updatePlan = true
     @State private var isSending = false
-    @State private var copied = false
-    @State private var confirmingDelete = false
     @State private var error: ErrorMessage?
     @FocusState private var focusedQuestion: String?
 
@@ -38,31 +36,7 @@ struct CoachReviewSection: View {
                 MarkdownView(report.analysis.reviewMarkdown)
                     .bodyFont(14)
                     .foregroundStyle(SlopTheme.body)
-
-                Button {
-                    UIPasteboard.general.string = report.analysis.reviewMarkdown
-                    copied = true
-                    Task {
-                        try? await Task.sleep(for: .seconds(2))
-                        copied = false
-                    }
-                } label: {
-                    Label(copied ? "Copied" : "Copy review", systemImage: copied ? "checkmark" : "doc.on.doc")
-                        .labelStyle(TightLabelStyle())
-                }
-                .buttonStyle(GhostButtonStyle())
-                .padding(.leading, -10)
             }
-
-            Button {
-                confirmingDelete = true
-            } label: {
-                Label("Delete review & plan", systemImage: "trash")
-                    .labelStyle(TightLabelStyle())
-            }
-            .buttonStyle(GhostButtonStyle(color: Hue.rose.strongText))
-            .padding(.leading, -10)
-            .disabled(session.isGenerating)
 
             if let questions = report.analysis.followUpQuestions, !questions.isEmpty {
                 followUps(questions)
@@ -70,18 +44,6 @@ struct CoachReviewSection: View {
         }
         .padding(.top, 28)
         .overlay(alignment: .top) { Hairline() }
-        .confirmationDialog("Delete this review?", isPresented: $confirmingDelete, titleVisibility: .visible) {
-            Button("Delete Review & Plan", role: .destructive) {
-                Task {
-                    await $error.capture("Couldn't delete the review") { try await session.deleteReport(report) }
-                }
-            }
-        } message: {
-            Text("This also removes the \(DateFormatting.weekRange(report.planStartDate, report.planEndDate)) plan it wrote. It can't be undone.")
-        }
-        .onChange(of: session.isGenerating) { _, generating in
-            if generating { confirmingDelete = false }
-        }
         .errorAlert($error)
     }
 

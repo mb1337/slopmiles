@@ -628,15 +628,6 @@ final class AppSession {
         try? await coach.load()
     }
 
-    // MARK: Deleting plans
-
-    /// Deletes a weekly review together with the plan it wrote.
-    func deleteReport(_ report: WeeklyReport) async throws {
-        try await call { try await $0.deleteReport(id: report.id) }
-        reports.removeAll { $0.id == report.id }
-        rebuildTrainingWeeks()
-    }
-
     /// Saves a manual distance correction (e.g. treadmill distance) for a synced run.
     func saveRunCorrection(runID: String, distanceMeters: Double, reason: String? = nil) async throws {
         let response = try await call {
