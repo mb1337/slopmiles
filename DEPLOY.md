@@ -1,6 +1,6 @@
 # Deploying SlopMiles on Ubuntu (Docker · Local Network Only)
 
-This guide gets **SlopMiles** running inside an isolated Docker container on your Ubuntu server, accessible only on your local network, with persistent SQLite storage and your AI CLI sessions (**Antigravity `agy`**, **OpenAI `codex`**, and/or **Pi Agent `pi`**) preserved across container rebuilds.
+This guide gets **SlopMiles** running inside an isolated Docker container on your Ubuntu server, accessible only on your local network, with persistent SQLite storage and your AI CLI sessions (**Antigravity `agy`**, **OpenAI `codex`**, **Claude Code `claude`**, and/or **Pi Agent `pi`**) preserved across container rebuilds.
 
 ---
 
@@ -116,7 +116,7 @@ Verify Codex CLI authentication:
 docker compose exec slopmiles codex login status
 ```
 
-*(See **Agent sandbox in Docker** below: Codex needs `CODEX_SANDBOX=false` in a Docker deploy.)*
+*(See **Agent sandbox in Docker** below: Codex sandboxes automatically with the compose security options. Only set `CODEX_SANDBOX=false` if your host refuses `security_opt`.)*
 
 ### Option C: Pi Agent (`pi` · any provider it supports)
 Provider sign-ins and pi settings are stored in `./pi-home` (mounted to `/home/node/.pi/agent`), so they persist across restarts and image rebuilds. Save an API key for a pay-per-use provider such as OpenRouter:

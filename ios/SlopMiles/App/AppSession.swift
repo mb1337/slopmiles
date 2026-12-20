@@ -32,6 +32,8 @@ final class AppSession {
 
     /// A weekly review or plan amendment is being generated on the server.
     private(set) var generationJob: ActiveGenerationJob?
+    /// When a scheduled weekly review that hit the coach's usage limit will run again.
+    private(set) var usageLimitRetryAt: String?
     /// A review or Initial Assessment request is being sent (before the server reports it as a job).
     private(set) var isStartingReview = false
     /// Why the last review or Initial Assessment the app started failed, shown where it can be run again.
@@ -465,6 +467,7 @@ final class AppSession {
     func checkGeneration() async {
         guard let status = try? await call({ try await $0.schedulerStatus() }) else { return }
         generationJob = status.isRunningNow ? status.activeJob : nil
+        usageLimitRetryAt = status.usageLimitRetryAt
         if status.isRunningNow { watchGeneration() }
     }
 
@@ -484,6 +487,7 @@ final class AppSession {
                 guard !Task.isCancelled else { return }
                 if let status {
                     self.generationJob = status.isRunningNow ? status.activeJob : nil
+                    self.usageLimitRetryAt = status.usageLimitRetryAt
                     if status.isRunningNow, let job = status.activeJob {
                         if let watched = watchedJob, watched.id != job.id {
                             self.recordOutcome(of: status.lastCompletedJob)
@@ -590,6 +594,9 @@ final class AppSession {
     func updateSettings(_ patch: SettingsPatch) async throws {
         let response = try await call { try await $0.updateSettings(patch) }
         apply(response.settings)
+        if let scheduler = response.scheduler {
+            usageLimitRetryAt = scheduler.usageLimitRetryAt
+        }
         for report in response.updatedReports ?? [] { replace(report) }
     }
 

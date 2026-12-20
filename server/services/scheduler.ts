@@ -267,6 +267,7 @@ export function refreshWeeklyScheduler(): void {
 
   const cfg = getScheduleConfig();
   if (!cfg.enabled) {
+    clearUsageLimitRetry();
     console.log('[scheduler] Weekly automatic review is disabled.');
     refreshWorkoutReminderScheduler();
     return;
@@ -299,7 +300,10 @@ export function refreshWeeklyScheduler(): void {
  * Runs the scheduled review. `scheduledAt` is when the schedule fired; a retry passes the same time so
  * it reviews the same week and plans the same one, even after midnight.
  */
-async function runScheduledWeeklyReview(scheduledAt: Date): Promise<void> {
+async function runScheduledWeeklyReview(
+  scheduledAt: Date,
+  options?: { isUsageLimitRetry?: boolean }
+): Promise<void> {
   try {
     await runTrackedJob(
       inferWeeklyReviewJobKind(),
@@ -315,10 +319,17 @@ async function runScheduledWeeklyReview(scheduledAt: Date): Promise<void> {
           reportId: res.report.id,
           assessmentId: res.assessment?.id,
         }),
-        onSuccess: (res, job) => notifyReviewDone(res, job, 'scheduled review'),
+        onSuccess: (res, job) => {
+          clearUsageLimitRetry();
+          notifyReviewDone(res, job, 'scheduled review');
+        },
         onError: (err) => {
           console.error('[scheduler] Scheduled weekly review failed:', err);
-          if (err instanceof CoachUsageLimitError) handleScheduledReviewUsageLimit(err, scheduledAt);
+          if (err instanceof CoachUsageLimitError) {
+            handleScheduledReviewUsageLimit(err, scheduledAt, new Date(), {
+              allowRetry: !options?.isUsageLimitRetry,
+            });
+          }
         },
       }
     );
@@ -334,18 +345,24 @@ const MAX_USAGE_LIMIT_RETRY_DELAY_MS = 18 * 60 * 60 * 1000;
 /** Waits this long past the reset, which providers round to the minute. */
 const USAGE_LIMIT_RETRY_MARGIN_MS = 60 * 1000;
 const BUSY_RETRY_DELAY_MS = 10 * 60 * 1000;
+const MAX_BUSY_RETRY_DEFERRALS = 6;
 
 function clearUsageLimitRetry(): void {
   if (usageLimitRetry) clearTimeout(usageLimitRetry.timer);
   usageLimitRetry = null;
 }
 
-function scheduleUsageLimitRetry(delayMs: number, scheduledAt: Date, now = new Date()): string {
+function scheduleUsageLimitRetry(
+  delayMs: number,
+  scheduledAt: Date,
+  now = new Date(),
+  busyDeferrals = 0
+): string {
   clearUsageLimitRetry();
   const retryAt = new Date(now.getTime() + delayMs).toISOString();
   const timer = setTimeout(() => {
     usageLimitRetry = null;
-    void retryScheduledReviewAfterUsageLimit(scheduledAt);
+    void retryScheduledReviewAfterUsageLimit(scheduledAt, busyDeferrals);
   }, delayMs);
   timer.unref?.();
   usageLimitRetry = { timer, retryAt };
@@ -355,14 +372,16 @@ function scheduleUsageLimitRetry(delayMs: number, scheduledAt: Date, now = new D
 export function handleScheduledReviewUsageLimit(
   err: CoachUsageLimitError,
   scheduledAt: Date,
-  now: Date = new Date()
+  now: Date = new Date(),
+  options?: { allowRetry?: boolean }
 ): { retryAt: string | null } {
   // This failure is the latest word on the limit: a retry an earlier one set is replaced.
   clearUsageLimitRetry();
+  const allowRetry = options?.allowRetry ?? true;
   const resetMs = err.resetAt ? Date.parse(err.resetAt) : Number.NaN;
   const delayMs = resetMs - now.getTime() + USAGE_LIMIT_RETRY_MARGIN_MS;
   const retryAt =
-    Number.isFinite(delayMs) && delayMs <= MAX_USAGE_LIMIT_RETRY_DELAY_MS
+    allowRetry && Number.isFinite(delayMs) && delayMs <= MAX_USAGE_LIMIT_RETRY_DELAY_MS
       ? scheduleUsageLimitRetry(Math.max(delayMs, USAGE_LIMIT_RETRY_MARGIN_MS), scheduledAt, now)
       : null;
   const timezone = getScheduleConfig().timezone;
@@ -382,7 +401,7 @@ export function handleScheduledReviewUsageLimit(
   return { retryAt };
 }
 
-async function retryScheduledReviewAfterUsageLimit(scheduledAt: Date): Promise<void> {
+async function retryScheduledReviewAfterUsageLimit(scheduledAt: Date, busyDeferrals = 0): Promise<void> {
   // The athlete may have run it already, once the limit lifted.
   const latest = listWeeklyReports(1, getDataSource())[0];
   if (latest && Date.parse(latest.createdAt) > scheduledAt.getTime()) {
@@ -390,11 +409,15 @@ async function retryScheduledReviewAfterUsageLimit(scheduledAt: Date): Promise<v
     return;
   }
   if (activeJob) {
-    scheduleUsageLimitRetry(BUSY_RETRY_DELAY_MS, scheduledAt);
+    if (busyDeferrals < MAX_BUSY_RETRY_DEFERRALS) {
+      scheduleUsageLimitRetry(BUSY_RETRY_DELAY_MS, scheduledAt, new Date(), busyDeferrals + 1);
+    } else {
+      console.log('[scheduler] Giving up on usage-limit retry after repeated busy deferrals.');
+    }
     return;
   }
   console.log('[scheduler] Retrying the scheduled weekly review after its usage limit reset.');
-  await runScheduledWeeklyReview(scheduledAt);
+  await runScheduledWeeklyReview(scheduledAt, { isUsageLimitRetry: true });
 }
 
 export function getUsageLimitRetryAt(): string | null {
@@ -462,7 +485,10 @@ export async function runManualOrWebhookReview(
         reportId: res.report.id,
         assessmentId: res.assessment?.id,
       }),
-      onSuccess: (res, job) => notifyReviewDone(res, job, 'review completion'),
+      onSuccess: (res, job) => {
+        clearUsageLimitRetry();
+        notifyReviewDone(res, job, 'review completion');
+      },
     }
   );
 }

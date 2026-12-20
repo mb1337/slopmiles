@@ -146,26 +146,45 @@ export function buildSafeChildEnv(options?: {
 const USES_PROCESS_GROUPS = process.platform !== 'win32';
 const GROUP_KILL_GRACE_MS = 3_000;
 const liveProcessGroups = new Set<number>();
+const pendingKillTimers = new Map<number, ReturnType<typeof setTimeout>>();
 let exitHookInstalled = false;
 
-function signalProcessGroup(pgid: number, signal: NodeJS.Signals): void {
+/** Returns false when the process group is already gone (ESRCH). */
+function signalProcessGroup(pgid: number, signal: NodeJS.Signals): boolean {
   try {
     process.kill(-pgid, signal);
+    return true;
   } catch {
-    // ESRCH: the group is already gone.
+    // ESRCH: the group is already gone (or cannot be signaled).
+    return false;
+  }
+}
+
+function clearPendingKillTimer(pgid: number): void {
+  const timer = pendingKillTimers.get(pgid);
+  if (timer) {
+    clearTimeout(timer);
+    pendingKillTimers.delete(pgid);
   }
 }
 
 /** Stops a CLI and everything it started, then makes sure with SIGKILL after a grace period. */
 function stopProcessGroup(pgid: number, signal: NodeJS.Signals): void {
-  signalProcessGroup(pgid, signal);
-  if (signal === 'SIGKILL') {
+  const signaled = signalProcessGroup(pgid, signal);
+  if (signal === 'SIGKILL' || !signaled) {
+    clearPendingKillTimer(pgid);
     liveProcessGroups.delete(pgid);
     return;
   }
+  if (pendingKillTimers.has(pgid)) return;
   // Linux and macOS never reuse a pid while a group still has it as its id, so this cannot reach
-  // an unrelated process.
-  setTimeout(() => stopProcessGroup(pgid, 'SIGKILL'), GROUP_KILL_GRACE_MS).unref();
+  // an unrelated process while the group is alive.
+  const timer = setTimeout(() => {
+    pendingKillTimers.delete(pgid);
+    stopProcessGroup(pgid, 'SIGKILL');
+  }, GROUP_KILL_GRACE_MS);
+  timer.unref();
+  pendingKillTimers.set(pgid, timer);
 }
 
 /** Spawns a CLI in its own process group (POSIX) so it can be stopped with everything it started. */

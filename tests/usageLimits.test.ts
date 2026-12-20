@@ -3,6 +3,7 @@ import { describe, it } from 'node:test';
 
 const {
   CoachUsageLimitError,
+  formatResetTime,
   isUsageLimitMessage,
   parseUsageLimitResetAt,
   toUsageLimitError,
@@ -45,9 +46,12 @@ describe('usage limit detection', () => {
 describe('usage limit reset times', () => {
   const resetAt = (message: string) => parseUsageLimitResetAt(message, NOW, CHICAGO)?.toISOString() ?? null;
 
-  it("reads Codex's local time, today or with a date, one minute past it", () => {
+  it("reads Codex's local time, today, tomorrow, or with a date, one minute past it", () => {
     assert.equal(resetAt('try again at 11:30 PM.'), '2026-12-20T05:31:00.000Z');
+    // 3:04 AM has already passed at 9 PM, so a bare time rolls to tomorrow.
+    assert.equal(resetAt('try again at 3:04 AM.'), '2026-12-20T09:05:00.000Z');
     assert.equal(resetAt('Try again at Dec 22nd, 2026 3:04 PM.'), '2026-12-22T21:05:00.000Z');
+    assert.equal(resetAt('Try again at Dec 18th, 2026 3:04 PM.'), null);
   });
 
   it("reads Claude Code's reset, in the zone it names, as the next time to come", () => {
@@ -78,5 +82,10 @@ describe('usage limit reset times', () => {
     });
     assert.match(err.message, /^Codex hit its usage limit until tomorrow at 3:05 AM/);
     assert.equal(err.resetAt, '2026-12-20T09:05:00.000Z');
+    // Across a spring-forward night (23-hour day), 11:30 PM -> 3:05 AM next morning is still tomorrow.
+    assert.equal(
+      formatResetTime(new Date('2026-03-08T08:05:00Z'), CHICAGO, new Date('2026-03-08T05:30:00Z')),
+      'tomorrow at 3:05 AM'
+    );
   });
 });

@@ -58,4 +58,5 @@ nonisolated struct SchedulerStatus: Codable, Sendable {
     var isRunningNow: Bool
     var activeJob: ActiveGenerationJob?
     var lastCompletedJob: CompletedGenerationJob?
+    var usageLimitRetryAt: String?
 }

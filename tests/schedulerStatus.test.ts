@@ -498,6 +498,26 @@ describe('scheduler active job status and end-of-macrocycle assessment lifecycle
       assert.equal(schedulerModule.handleScheduledReviewUsageLimit(weekly, now, now).retryAt, null);
       assert.equal(schedulerModule.getSchedulerStatus().usageLimitRetryAt, null);
       assert.match(delayLogs().join('\n'), /once the limit resets/);
+
+      // A retry that hits a usage limit again does not schedule another retry loop.
+      assert.equal(
+        schedulerModule.handleScheduledReviewUsageLimit(limited, now, now, { allowRetry: false }).retryAt,
+        null
+      );
+      assert.equal(schedulerModule.getSchedulerStatus().usageLimitRetryAt, null);
+
+      // Pausing the weekly schedule cancels any pending usage-limit retry.
+      schedulerModule.handleScheduledReviewUsageLimit(limited, now, now);
+      assert.ok(schedulerModule.getSchedulerStatus().usageLimitRetryAt);
+      const prevSchedule = dbModule.getScheduleConfig();
+      try {
+        dbModule.saveScheduleConfig({ enabled: false });
+        schedulerModule.refreshWeeklyScheduler();
+        assert.equal(schedulerModule.getSchedulerStatus().usageLimitRetryAt, null);
+      } finally {
+        dbModule.saveScheduleConfig({ enabled: prevSchedule.enabled });
+        schedulerModule.stopWeeklyScheduler();
+      }
     } finally {
       schedulerModule.resetSchedulerRunState();
     }

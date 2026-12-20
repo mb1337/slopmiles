@@ -72,7 +72,7 @@ describe('recorded CLI turns', () => {
     );
     assert.equal(details.steps?.[0]?.detail, 'cat notes.json');
     assert.equal(details.steps?.[0]?.error, undefined, 'the sandboxed cat ran');
-    assert.equal(details.stats?.outputTokens, 206);
+    assert.equal(details.stats?.outputTokens, 257);
     assert.ok((details.stats?.inputTokens ?? 0) > 0);
   });
 

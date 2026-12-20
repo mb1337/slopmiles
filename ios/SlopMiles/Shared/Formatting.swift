@@ -87,6 +87,18 @@ nonisolated enum DateFormatting {
         return date.formatted(date: .omitted, time: .shortened)
     }
 
+    /// "Dec 20, 3:05 AM CST", an ISO-8601 timestamp in `timeZone`.
+    static func dateTime(_ timestamp: String, in timeZone: TimeZone) -> String {
+        guard let date = parseTimestamp(timestamp) else { return timestamp }
+        var style = Date.FormatStyle(date: .abbreviated, time: .shortened)
+        style.timeZone = timeZone
+        let formatted = date.formatted(style)
+        if let zone = timeZone.abbreviation(for: date) {
+            return "\(formatted) \(zone)"
+        }
+        return formatted
+    }
+
     static func relative(_ timestamp: String) -> String {
         guard let date = parseTimestamp(timestamp) else { return timestamp }
         return date.formatted(.relative(presentation: .named))

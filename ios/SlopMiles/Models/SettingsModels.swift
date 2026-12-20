@@ -156,6 +156,7 @@ nonisolated struct SettingsPatch: Encodable, Sendable {
 nonisolated struct SettingsUpdateResponse: Decodable, Sendable {
     var settings: AppSettings
     var updatedReports: [WeeklyReport]?
+    var scheduler: SchedulerStatus?
 }
 
 /// `AiModelInfo`

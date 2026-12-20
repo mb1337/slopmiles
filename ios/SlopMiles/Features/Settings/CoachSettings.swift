@@ -93,6 +93,9 @@ struct AutoReviewSection: View {
 
             runNow
         }
+        .task {
+            await session.checkGeneration()
+        }
         .sheet(isPresented: $showingTimeZones) {
             TimeZonePickerSheet(selection: schedule.timezone) { zone in
                 save { $0.timezone = zone }
@@ -125,6 +128,15 @@ struct AutoReviewSection: View {
                 Label(message, systemImage: "exclamationmark.triangle.fill")
                     .bodyFont(12, weight: .medium)
                     .foregroundStyle(Hue.rose.strongText)
+            }
+            if let retryAt = session.usageLimitRetryAt {
+                let zone = TimeZone(identifier: schedule.timezone) ?? .current
+                Label(
+                    "Retry after usage limit: \(DateFormatting.dateTime(retryAt, in: zone))",
+                    systemImage: "clock.arrow.trianglehead.counterclockwise.rotate.90"
+                )
+                .bodyFont(12, weight: .medium)
+                .foregroundStyle(SlopTheme.muted)
             }
         }
     }

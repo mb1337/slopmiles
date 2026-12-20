@@ -105,6 +105,7 @@ function protectedPaths(): string[] {
     path.join(process.cwd(), '.env'),
     process.env.CLAUDE_CONFIG_DIR?.trim() || path.join(home, '.claude'),
     process.env.CODEX_HOME?.trim() || path.join(home, '.codex'),
+    process.env.PI_CODING_AGENT_DIR?.trim(),
     path.join(home, '.claude.json'),
     path.join(home, '.gemini'),
     path.join(home, '.pi'),
@@ -112,7 +113,7 @@ function protectedPaths(): string[] {
     path.join(home, '.ssh'),
     path.join(home, '.aws'),
     path.join(home, '.gnupg'),
-  ];
+  ].filter((p): p is string => Boolean(p));
   return [...new Set(candidates.map((p) => path.resolve(p)))].filter((p) => fs.existsSync(p));
 }
 
@@ -122,8 +123,14 @@ function protectedPaths(): string[] {
  */
 export function buildClaudeProtectedPathRules(): string[] {
   return protectedPaths().flatMap((p) => {
-    const target = fs.statSync(p).isDirectory() ? `/${p}/**` : `/${p}`;
-    return [`Read(${target})`, `Edit(${target})`];
+    try {
+      const target = fs.statSync(p).isDirectory() ? `/${p}/**` : `/${p}`;
+      return [`Read(${target})`, `Edit(${target})`];
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') return [];
+      // If stat is denied (e.g. EPERM/EACCES), deny both file and directory forms rather than failing the turn.
+      return [`Read(/${p})`, `Edit(/${p})`, `Read(/${p}/**)`, `Edit(/${p}/**)`];
+    }
   });
 }
 

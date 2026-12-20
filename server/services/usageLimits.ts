@@ -173,15 +173,21 @@ export function parseUsageLimitResetAt(
     const [, month, day, year, hour, minute, meridiem] = codex;
     const today = wallTimeIn(now, zone);
     const monthIndex = month ? MONTHS.indexOf(month) : -1;
-    const wall: WallTime = {
-      year: month && monthIndex >= 0 ? Number(year) : today.year,
-      month: month && monthIndex >= 0 ? monthIndex + 1 : today.month,
-      day: month && monthIndex >= 0 ? Number(day) : today.day,
+    const hasExplicitDate = Boolean(month && monthIndex >= 0);
+    let wall: WallTime = {
+      year: hasExplicitDate ? Number(year) : today.year,
+      month: hasExplicitDate ? monthIndex + 1 : today.month,
+      day: hasExplicitDate ? Number(day) : today.day,
       hour: to24Hour(Number(hour), meridiem),
       minute: Number(minute),
     };
     // Codex drops the seconds, so the next minute is the first one past the reset.
-    const reset = new Date(instantOf(wall, zone).getTime() + 60_000);
+    let reset = new Date(instantOf(wall, zone).getTime() + 60_000);
+    if (!hasExplicitDate && reset.getTime() <= now.getTime()) {
+      // A bare time that already passed today is the next one to come (tomorrow).
+      wall = addDays(wall, 1);
+      reset = new Date(instantOf(wall, zone).getTime() + 60_000);
+    }
     return future(reset);
   }
 
@@ -240,12 +246,12 @@ export function formatResetTime(
     hour: 'numeric',
     minute: '2-digit',
   }).format(resetAt);
-  const dayKey = (date: Date) => {
-    const wall = wallTimeIn(date, zone);
-    return `${wall.year}-${wall.month}-${wall.day}`;
-  };
-  if (dayKey(resetAt) === dayKey(now)) return `${lead('at')}${time}`;
-  if (dayKey(resetAt) === dayKey(new Date(now.getTime() + 86_400_000))) return `tomorrow at ${time}`;
+  const wallKey = (wall: Pick<WallTime, 'year' | 'month' | 'day'>) =>
+    `${wall.year}-${wall.month}-${wall.day}`;
+  const nowWall = wallTimeIn(now, zone);
+  const resetKey = wallKey(wallTimeIn(resetAt, zone));
+  if (resetKey === wallKey(nowWall)) return `${lead('at')}${time}`;
+  if (resetKey === wallKey(addDays(nowWall, 1))) return `tomorrow at ${time}`;
   const date = new Intl.DateTimeFormat('en-US', {
     timeZone: zone,
     weekday: 'short',
