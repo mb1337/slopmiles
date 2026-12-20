@@ -560,7 +560,6 @@ export const api = {
   sendCoachMessage: (payload: {
     message: string;
     sessionId?: string;
-    reportId?: string;
     allowDemoFallback?: boolean;
   }) =>
     apiRequest<{

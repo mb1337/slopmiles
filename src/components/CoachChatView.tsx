@@ -408,7 +408,6 @@ export function CoachChatView({
       const res = await api.sendCoachMessage({
         message: text,
         sessionId: targetSessionId ?? undefined,
-        reportId: report?.id,
       });
       sessionFocusTimeRef.current = null;
       setActiveSessionId(res.session.id);

@@ -135,10 +135,9 @@ final class CoachStore {
         )
         pendingTurn = (sessionID, message)
         defer { pendingTurn = nil }
-        let reportID = session?.currentReport?.id
         do {
             let response = try await call {
-                try await $0.sendCoachMessage(message, sessionID: sessionID, reportID: reportID)
+                try await $0.sendCoachMessage(message, sessionID: sessionID)
             }
             sessions = response.sessions
             if activeSessionID == sessionID {

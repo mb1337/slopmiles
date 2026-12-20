@@ -475,18 +475,18 @@ describe('Apple Health lifecycle', () => {
     assert.deepEqual(db.listSyncedRuns({ source: 'apple_health' }), []);
   });
 
-  it('keeps demo plans out of chat even when the client asks for one', async (t) => {
+  it('keeps demo plans out of chat', async (t) => {
     db.saveDataSource('apple_health');
     db.saveAiProvider('antigravity_cli');
     t.mock.method(fs, 'existsSync', () => false);
     const run = analytics.healthWorkoutToRun(workout, health.getHeartRateProfile(), 'UTC');
     const demo = { ...report({ ...run, source: 'demo' }), id: 'demo' };
     db.saveWeeklyReport(demo);
-    const empty = await runCoachChatTurn({ message: 'Hello', reportId: demo.id, allowDemoFallback: true });
+    const empty = await runCoachChatTurn({ message: 'Hello', allowDemoFallback: true });
     assert.equal(empty.assistantMessage.reportId, undefined);
     const original = report(run);
     db.saveWeeklyReport(original);
-    const real = await runCoachChatTurn({ message: 'Hello', reportId: demo.id, allowDemoFallback: true });
+    const real = await runCoachChatTurn({ message: 'Hello', allowDemoFallback: true });
     assert.equal(real.assistantMessage.reportId, original.id);
     assert.deepEqual(reportsForCoach([original, demo], 'apple_health').map(r => r.id), [original.id]);
   });

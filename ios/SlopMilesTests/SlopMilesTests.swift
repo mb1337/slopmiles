@@ -109,30 +109,6 @@ struct TrainingLogicTests {
         )
     }
 
-    @Test func picksReportCoveringToday() {
-        let reports = [
-            report(id: "next", start: "2026-12-14", end: "2026-12-20", created: "2026-12-13T00:00:00Z"),
-            report(id: "this", start: "2026-12-07", end: "2026-12-13", created: "2026-12-06T00:00:00Z"),
-            report(id: "last", start: "2026-11-30", end: "2026-12-06", created: "2026-11-29T00:00:00Z"),
-        ]
-        #expect(reports.currentReport(today: "2026-12-10")?.id == "this")
-        // Between plans: newest plan that already started.
-        #expect(Array(reports.dropFirst()).currentReport(today: "2026-12-15")?.id == "this")
-        // Before any plan starts: newest report.
-        #expect(reports.currentReport(today: "2026-01-01")?.id == "next")
-    }
-
-    @Test func coachUsesOnlyReportsInTheActiveHistory() {
-        var real = report(id: "real", start: "2026-12-07", end: "2026-12-13", created: "2026-12-06")
-        real.dataSource = "apple_health"
-        var demo = report(id: "demo", start: "2026-12-07", end: "2026-12-13", created: "2026-12-07")
-        demo.dataSource = "demo"
-        let today = "2026-12-10"
-        #expect([real, demo].currentReport(today: today, dataSource: "apple_health")?.id == "real")
-        #expect([real, demo].currentReport(today: today, dataSource: "demo")?.id == "demo")
-        #expect([demo].currentReport(today: today, dataSource: "apple_health") == nil)
-    }
-
     @Test func followUpAnswersStayWithTheirReport() {
         var report = report(id: "a", start: "2026-12-07", end: "2026-12-13", created: "2026-12-06T18:00:00Z")
         report.analysis.followUpQuestions = [

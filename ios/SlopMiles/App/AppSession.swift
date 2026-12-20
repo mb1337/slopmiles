@@ -392,11 +392,6 @@ final class AppSession {
         return reports.first { $0.id == id }
     }
 
-    var currentReport: WeeklyReport? {
-        guard let source = settings?.dataSource else { return nil }
-        return reports.currentReport(today: today, dataSource: source)
-    }
-
     func replace(_ report: WeeklyReport, syncWatch: Bool = true) {
         if let index = reports.firstIndex(where: { $0.id == report.id }) {
             reports[index] = report

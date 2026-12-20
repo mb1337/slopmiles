@@ -232,6 +232,19 @@ process.stdout.write(JSON.stringify({ status: 'SUCCESS', response: 'ok' }));
     const prompt = fs.readFileSync(promptPath, 'utf8');
     assert.match(prompt, new RegExp(`\\[${today} \\w{3} 18:15 · .*Easy run .*athlete note: "Calf tight\\."`));
     assert.match(prompt, /06:30 · .*"x{200}\.\.\. \[full note in plan\/schedule\.json\]"/);
+
+    // A review run early plans next week before this one ends: chat works on that plan, the only
+    // one its proposals can apply to (older apps still ask for the plan covering today).
+    const tomorrow = addDaysIso(today, 1);
+    const early = { ...makeReport([makeWorkout(tomorrow)]), id: 'report-early' };
+    db.saveWeeklyReport(early);
+    try {
+      const turn = await runCoachChatTurn({ message: 'Move Wednesday?', allowDemoFallback: false });
+      assert.match(fs.readFileSync(promptPath, 'utf8'), new RegExp(`Plan ${tomorrow}\\.\\.${tomorrow}`));
+      assert.equal(turn.assistantMessage.reportId, early.id);
+    } finally {
+      db.deleteWeeklyReport(early.id);
+    }
   });
 
   it('tells the coach to stage concrete workout changes from advice and applies them cleanly', async () => {

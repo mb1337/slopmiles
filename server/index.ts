@@ -1815,13 +1815,11 @@ app.post('/api/coach/chat', async (req, res) => {
       typeof body.sessionId === 'string' && body.sessionId.trim()
         ? body.sessionId.trim()
         : undefined;
-    const reportId =
-      typeof body.reportId === 'string' && body.reportId.trim() ? body.reportId.trim() : undefined;
-
+    // Older apps also send `reportId`, the plan covering today. Chat always works on the newest
+    // plan instead, so it's ignored.
     const result = await runCoachChatTurn({
       message,
       sessionId,
-      reportId,
       allowDemoFallback: false,
     });
     res.json(result);

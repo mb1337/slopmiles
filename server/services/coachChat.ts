@@ -554,7 +554,6 @@ export interface CoachChatTurnResult {
 interface CoachChatTurnOptions {
   message: string;
   sessionId?: string;
-  reportId?: string;
   allowDemoFallback?: boolean;
 }
 
@@ -622,8 +621,9 @@ async function executeCoachChatTurn(options: CoachChatTurnOptions): Promise<Coac
   const reviewDayName = getReviewDayName(schedule.dayOfWeek);
   const defaultWorkoutTimes = getDefaultWorkoutTimes();
 
-  const requested = options.reportId ? getWeeklyReportById(options.reportId) : null;
-  const activeReport = (requested && reportsForCoach([requested], source)[0]) ?? allReports[0] ?? null;
+  // The newest plan, even before its week starts (a review run early, or the scheduled one the
+  // night before): proposals only apply to it.
+  const activeReport = allReports[0] ?? null;
   const persistedRuns = listSyncedRuns({ applyCorrections: false });
   const liveRunsById = new Map<string, SyncedRun>();
   for (const run of cachedLive?.source === source ? cachedLive.runs : []) {

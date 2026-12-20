@@ -519,11 +519,12 @@ nonisolated extension APIClient {
         return try await send(.get, "api/coach/chat", query: query)
     }
 
-    func sendCoachMessage(_ message: String, sessionID: String?, reportID: String?) async throws -> SendCoachMessageResponse {
-        struct Body: Encodable, Sendable { let message: String; let sessionId: String?; let reportId: String? }
+    /// The coach works on the newest plan.
+    func sendCoachMessage(_ message: String, sessionID: String?) async throws -> SendCoachMessageResponse {
+        struct Body: Encodable, Sendable { let message: String; let sessionId: String? }
         return try await send(
             .post, "api/coach/chat",
-            body: Body(message: message, sessionId: sessionID, reportId: reportID),
+            body: Body(message: message, sessionId: sessionID),
             timeout: Self.longRunningTimeout
         )
     }
