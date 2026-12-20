@@ -8,11 +8,11 @@ services:
     restart: unless-stopped
     # Let the coach CLIs build their own sandboxes inside the container (see "Agent sandbox in
     # Docker" in DEPLOY.md): Docker's default seccomp profile plus user namespaces and mounts, and an
-    # unmasked /proc for the sandbox's own. On Ubuntu, load docker/apparmor/slopmiles-coach-sandboxes
-    # and set SLOPMILES_APPARMOR=slopmiles-coach-sandboxes in .env for Claude Code and Antigravity.
+    # unmasked /proc for the sandbox's own. On Ubuntu, also load docker/apparmor/slopmiles-coach-sandboxes
+    # on the host; it attaches to the server itself, so the container stays unconfined here.
     security_opt:
       - seccomp=./docker/seccomp-coach-sandboxes.json
-      - apparmor=${SLOPMILES_APPARMOR:-unconfined}
+      - apparmor=unconfined
       - systempaths=unconfined
     ports:
       # Accessible on your local network at http://<ubuntu-server-ip>:${HOST_PORT:-3001}

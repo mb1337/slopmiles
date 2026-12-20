@@ -1,20 +1,24 @@
 # Lets the coach CLIs in the SlopMiles container (Claude Code, Codex, Antigravity) build their own
 # sandboxes. Ubuntu's kernel.apparmor_restrict_unprivileged_userns otherwise denies the user
 # namespaces they need, and Ubuntu's own bubblewrap profile strips the capabilities a sandbox needs
-# inside its namespace. Programs in the container stay in this profile ("ix"), bubblewrap included,
+# inside its namespace. Programs started under this profile stay in it ("ix"), bubblewrap included,
 # instead of moving to that one.
 #
-# The profile itself is permissive, like running the container unconfined by AppArmor: the
-# container still runs as the unprivileged node user with Docker's capability limits, and
-# docker/seccomp-coach-sandboxes.json still applies.
+# It attaches to the server's launcher (/usr/local/bin/slopmiles-server in the image) rather than
+# being the container's profile: snap-packaged Docker can only exec into and stop containers that
+# run unconfined or under Docker's own profiles, and Ubuntu doesn't let an unconfined process switch
+# profiles itself (kernel.apparmor_restrict_unprivileged_unconfined).
 #
-# Install on the Docker host:
+# The profile is permissive, like running unconfined: the container still runs as the unprivileged
+# node user with Docker's capability limits, and docker/seccomp-coach-sandboxes.json still applies.
+#
+# Install on the Docker host, then recreate the container:
 #   sudo install -m 644 docker/apparmor/slopmiles-coach-sandboxes /etc/apparmor.d/
 #   sudo apparmor_parser -r /etc/apparmor.d/slopmiles-coach-sandboxes
 abi <abi/4.0>,
 include <tunables/global>
 
-profile slopmiles-coach-sandboxes flags=(attach_disconnected,mediate_deleted) {
+profile slopmiles-coach-sandboxes /usr/local/bin/slopmiles-server flags=(attach_disconnected,mediate_deleted) {
   allow capability,
   allow file rwlkm /{**,},
   allow file ix /{**,},

@@ -1,0 +1,5 @@
+#!/bin/sh
+# Starts the SlopMiles server. The AppArmor profile docker/apparmor/slopmiles-coach-sandboxes
+# attaches to this path, so when it is loaded on the host the server and every coach CLI it runs
+# move into it, while the container's init process stays unconfined for docker exec and stop.
+exec node /app/dist/server/index.js "$@"

@@ -165,7 +165,7 @@ docker compose exec slopmiles claude auth status --text
 The coach CLIs sandbox their own commands, which takes user namespaces and mounts that Docker's defaults block. Both compose files therefore run the container with:
 
 - `seccomp=./docker/seccomp-coach-sandboxes.json`: Docker's default seccomp profile, plus the namespace and mount calls a sandbox needs
-- `apparmor=${SLOPMILES_APPARMOR:-unconfined}`: AppArmor's `docker-default` profile forbids those mounts
+- `apparmor=unconfined`: AppArmor's `docker-default` profile forbids those mounts
 - `systempaths=unconfined`: so a sandbox can mount its own `/proc`
 
 The container still runs as the unprivileged `node` user with no extra capabilities. With these options:
@@ -174,14 +174,14 @@ The container still runs as the unprivileged `node` user with no extra capabilit
 - **Claude Code** runs in auto permission mode either way. Its command sandbox also needs nested user namespaces, which Ubuntu 23.10 and later restrict (`kernel.apparmor_restrict_unprivileged_userns`). SlopMiles checks at startup and uses the sandbox when it works.
 - **Antigravity** needs user namespaces for `--mode auto` as well, and also sandboxes its commands to the workspace with no network.
 
-On Ubuntu, load SlopMiles' AppArmor profile once. It is as permissive as running the container unconfined by AppArmor, but lets its programs create user namespaces, and keeps bubblewrap from moving to Ubuntu's own bubblewrap profile, which strips the capabilities Claude Code's sandbox needs:
+On Ubuntu, load SlopMiles' AppArmor profile once. It attaches to the server's launcher inside the image, so the server and the coach CLIs run under it while the container itself stays unconfined (snap-packaged Docker can't exec into or stop a container under a custom profile). It is as permissive as running unconfined, but lets those programs create user namespaces, and keeps bubblewrap from moving to Ubuntu's own bubblewrap profile, which strips the capabilities Claude Code's sandbox needs:
 
 ```bash
 sudo install -m 644 docker/apparmor/slopmiles-coach-sandboxes /etc/apparmor.d/
 sudo apparmor_parser -r /etc/apparmor.d/slopmiles-coach-sandboxes
 ```
 
-Then add `SLOPMILES_APPARMOR=slopmiles-coach-sandboxes` to `.env` and run `docker compose up -d`. The profile stays loaded across reboots. After updating SlopMiles, run both commands again if the profile file changed.
+Then recreate the container with `docker compose up -d --force-recreate`. The profile stays loaded across reboots. After updating SlopMiles, run both commands again if the profile file changed. To check it took effect, run `cat /proc/$(pgrep -f dist/server/index.js)/attr/current` on the host: it should print `slopmiles-coach-sandboxes (enforce)`.
 
 Without that profile, Antigravity can't start its sandbox and falls back to asking for approval, which a background run can't give. Let the container be its sandbox instead:
 
