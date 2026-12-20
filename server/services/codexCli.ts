@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process';
+import type { ChildProcessWithoutNullStreams } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -11,9 +11,12 @@ import {
   type CliRunStep,
   formatCliRunStats,
   formatLevelLabel,
+  killCliProcess,
   readTokenCount,
+  redactSecrets,
   resolveCliBinaryPath,
   runCliCommand,
+  spawnCliProcess,
   stripAnsi,
   toRunStep,
 } from './cliRuntime.js';
@@ -179,20 +182,17 @@ function queryCodexAppServerModels(codexBin: string, timeoutMs = 10_000): Promis
   return new Promise((resolve) => {
     let settled = false;
     let buffer = '';
-    const child = spawn(codexBin, ['app-server', '--listen', 'stdio://'], {
+    // A status probe: plugins, apps and hooks stay off so listing models never runs anything of theirs.
+    const child = spawnCliProcess(codexBin, [...CODEX_NO_PLUGIN_ARGS, 'app-server', '--listen', 'stdio://'], {
       stdio: ['pipe', 'pipe', 'pipe'],
       env: buildSafeCodexEnv(),
-    });
+    }) as ChildProcessWithoutNullStreams;
 
     const finish = (models: AiModelInfo[]) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
-      try {
-        child.kill('SIGTERM');
-      } catch {
-        // ignore
-      }
+      killCliProcess(child, 'SIGTERM');
       resolve(models);
     };
 
@@ -296,11 +296,13 @@ export async function getCodexLoginStatus(
   }
   try {
     const { stdout, stderr, code } = await runCommandWithStdin(codexBin, ['login', 'status'], 8_000);
-    const combined = stripAnsi(`${stdout}\n${stderr}`)
-      .split(/\r?\n/)
-      .map((l) => l.trim())
-      .filter((l) => l && !l.startsWith('WARNING:'))
-      .join(' ');
+    const combined = redactSecrets(
+      stripAnsi(`${stdout}\n${stderr}`)
+        .split(/\r?\n/)
+        .map((l) => l.trim())
+        .filter((l) => l && !l.startsWith('WARNING:'))
+        .join(' ')
+    );
     if (code === 0) {
       return { signedIn: true, summary: combined || 'Signed in' };
     }

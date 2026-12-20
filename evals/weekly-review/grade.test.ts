@@ -1,0 +1,97 @@
+import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
+import type { PlannedWorkout, WeeklyReviewAnalysis, WorkoutType } from '../../shared/types.js';
+import { CASES, PLAN_DATES } from './cases.js';
+import { gradeReview, runMinutes } from './grade.js';
+
+/** The grader is plain logic, so it gets ordinary tests; the model's plans get the eval. */
+
+function workout(index: number, workoutType: WorkoutType, minutes: number, extra?: Partial<PlannedWorkout>): PlannedWorkout {
+  const { date, dayOfWeek } = PLAN_DATES[index];
+  return {
+    id: `w-${date}`,
+    date,
+    dayOfWeek,
+    title: workoutType,
+    workoutType,
+    targetDistanceKm: workoutType === 'rest' ? 0 : minutes / 6,
+    targetDurationMinutes: workoutType === 'rest' ? 0 : minutes,
+    targetPaceDescription: '',
+    targetHrZone: '',
+    details: '',
+    rationale: '',
+    ...extra,
+  };
+}
+
+const analysis = (plan: PlannedWorkout[]): WeeklyReviewAnalysis => ({
+  reviewMarkdown: 'A solid week. '.repeat(20),
+  plan,
+});
+
+const caseById = (id: string) => {
+  const found = CASES.find((c) => c.id === id);
+  if (!found) throw new Error(`no case ${id}`);
+  return found;
+};
+
+const failed = (results: ReturnType<typeof gradeReview>) => results.filter((r) => !r.passed).map((r) => r.id);
+
+describe('weekly review grader', () => {
+  it('passes a plan that does what the steady-build case asks', () => {
+    const plan = [
+      workout(0, 'rest', 0),
+      workout(1, 'easy', 48),
+      workout(2, 'tempo', 55),
+      workout(3, 'easy', 48),
+      workout(4, 'rest', 0),
+      workout(5, 'easy', 40),
+      workout(6, 'long', 100),
+    ];
+    assert.deepEqual(failed(gradeReview(analysis(plan), caseById('steady-build'))), []);
+  });
+
+  it('fails a missing day, a wrong long-run day, a big jump and a treadmill distance', () => {
+    const plan = [
+      workout(0, 'easy', 60),
+      workout(1, 'easy', 60),
+      workout(2, 'tempo', 70, { treadmill: true }),
+      workout(3, 'easy', 60),
+      workout(4, 'long', 150),
+      workout(5, 'easy', 60),
+    ];
+    assert.deepEqual(failed(gradeReview(analysis(plan), caseById('steady-build'))), [
+      'covers-plan-week',
+      'treadmill-by-time',
+      'run-days',
+      'long-run-day',
+      'volume-change',
+    ]);
+  });
+
+  it('fails speed work under a no-speed rule, and hard days right before a race', () => {
+    const plan = PLAN_DATES.map((_, i) => workout(i, i === 2 ? 'hills' : 'easy', 30));
+    assert.ok(failed(gradeReview(analysis(plan), caseById('injury-no-speed'))).includes('no-workout-types'));
+
+    const racePlan = [
+      ...PLAN_DATES.slice(0, 4).map((_, i) => workout(i, 'easy', 30)),
+      workout(4, 'tempo', 40),
+      workout(5, 'race', 115),
+      workout(6, 'rest', 0),
+    ];
+    assert.deepEqual(failed(gradeReview(analysis(racePlan), caseById('race-week-taper'))), ['taper']);
+  });
+
+  it('counts strength days and refuses equipment the athlete does not have', () => {
+    const plan = PLAN_DATES.map((_, i) =>
+      workout(i, 'easy', 30, i === 1 ? { strengthAddon: 'Goblet squats with a dumbbell' } : i === 4 ? { strengthAddon: 'Barbell deadlifts' } : {})
+    );
+    const result = gradeReview(analysis(plan), caseById('strength-with-listed-equipment')).find((r) => r.id === 'strength-days');
+    assert.equal(result?.passed, false);
+    assert.match(result?.detail ?? '', /2 strength days.*mentions barbell/);
+  });
+
+  it('measures volume in minutes, so treadmill runs count', () => {
+    assert.equal(runMinutes([workout(0, 'easy', 40, { treadmill: true, targetDistanceKm: 0 }), workout(1, 'rest', 0)]), 40);
+  });
+});

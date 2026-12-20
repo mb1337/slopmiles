@@ -50,7 +50,7 @@ if (args[0] === 'login' && args[1] === 'status') {
   process.exit(0);
 }
 
-if (args[0] === 'app-server') {
+if (args.includes('app-server')) {
   if (mode.disableAppServer) {
     process.stderr.write('unknown subcommand app-server\\n');
     process.exit(2);

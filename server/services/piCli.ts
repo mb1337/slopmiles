@@ -11,6 +11,7 @@ import {
   formatCliRunStats,
   formatLevelLabel,
   readTokenCount,
+  redactSecrets,
   resolveCliBinaryPath,
   runCliCommand,
   stripAnsi,
@@ -182,7 +183,7 @@ export async function listPiModels(configuredPath?: string | null): Promise<{
       error:
         code === 0
           ? 'No pi models available. Sign in with "pi auth login <provider>" or set a provider API key.'
-          : detail || `pi --list-models exited (${code})`,
+          : (detail && redactSecrets(detail)) || `pi --list-models exited (${code})`,
     };
   } catch (err) {
     return {

@@ -23,9 +23,10 @@ FROM node:24-bookworm-slim AS runtime
 
 WORKDIR /app
 
-# Install runtime utilities + tzdata (for accurate weekly cron timezone and runtime harness installers)
+# Install runtime utilities + tzdata (for accurate weekly cron timezone and runtime harness installers),
+# and bubblewrap + socat, which the coach CLIs' sandboxes use (see "Agent sandbox in Docker" in DEPLOY.md)
 RUN apt-get update && \
-    apt-get install -y --no-install-recommends ca-certificates curl tzdata && \
+    apt-get install -y --no-install-recommends ca-certificates curl tzdata bubblewrap socat && \
     rm -rf /var/lib/apt/lists/*
 
 ENV NODE_ENV=production \

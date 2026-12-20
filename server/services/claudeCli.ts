@@ -1,3 +1,6 @@
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import type { AiModelInfo } from '../../shared/types.js';
 import {
@@ -8,12 +11,15 @@ import {
   type CliRunStep,
   formatCliRunStats,
   formatLevelLabel,
+  isExistingFile,
   readTokenCount,
+  redactSecrets,
   resolveCliBinaryPath,
   runCliCommand,
   stripAnsi,
   toRunStep,
 } from './cliRuntime.js';
+import { CoachUsageLimitError, parseUsageLimitResetAt } from './usageLimits.js';
 
 /** Effort levels `claude --effort` accepts. Claude Code clamps them to what each model supports. */
 export const CLAUDE_EFFORT_LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
@@ -36,11 +42,103 @@ export function getKnownClaudeModels(): AiModelInfo[] {
 }
 
 /**
- * Tools the coach needs: it reads and edits workspace files and runs `node tools/*.mjs`. Bash is
- * allowed only for those tools; any other command is refused rather than asked about.
+ * Tools the coach needs: it reads and edits workspace files and runs commands, mostly
+ * `node tools/*.mjs`. Workspace edits and `node tools` run without review; Read, Grep and Glob work
+ * in the workspace without a rule. Auto mode's classifier judges anything else, and the protected
+ * paths below are refused outright.
  */
 const CLAUDE_COACH_TOOLS = ['Read', 'Edit', 'Write', 'Grep', 'Glob', 'Bash'] as const;
-const CLAUDE_COACH_ALLOWED = ['Read', 'Edit', 'Write', 'Grep', 'Glob', 'Bash(node tools/*)'] as const;
+const CLAUDE_COACH_ALLOWED = ['Read(./**)', 'Edit(./**)', 'Write(./**)', 'Bash(node tools/*)'] as const;
+
+function isOnPath(binary: string): boolean {
+  return (process.env.PATH ?? '')
+    .split(path.delimiter)
+    .some((dir) => dir.trim() && isExistingFile(path.join(dir, binary)));
+}
+
+/**
+ * Whether coaching runs put Bash in Claude Code's OS sandbox, a hard limit under auto mode: commands
+ * run without review but write only in the workspace (and temp folders) and can't read the protected
+ * paths. The network is closed unless a command asks for a domain and auto mode approves it, which
+ * no sandbox setting prevents. macOS always has the sandbox; Linux needs bubblewrap, socat and nested
+ * user namespaces, which a container gets only with SlopMiles' compose security options and, on
+ * Ubuntu, its AppArmor profile (DEPLOY.md, "Agent sandbox in Docker"). CLAUDE_SANDBOX=false turns it
+ * off; CLAUDE_SANDBOX=true asks for it even when the tools aren't found. Without it, auto mode's
+ * classifier judges each command.
+ */
+export function isClaudeSandboxEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+  const setting = (env.CLAUDE_SANDBOX ?? '').trim().toLowerCase();
+  if (['false', '0', 'off', 'no'].includes(setting)) return false;
+  if (['true', '1', 'on', 'yes'].includes(setting)) return true;
+  if (process.platform === 'darwin') return true;
+  return process.platform === 'linux' && canRunLinuxSandbox();
+}
+
+let linuxSandboxProbe: boolean | undefined;
+
+/**
+ * Whether Claude Code's Linux sandbox can start here. Having bubblewrap is not enough: in a
+ * container, or under Ubuntu's AppArmor limit on user namespaces, it fails at the start of every
+ * command, and the run would refuse all of them. Its sandbox nests a second user namespace inside
+ * bubblewrap's, so the probe does the same, once per server process.
+ */
+function canRunLinuxSandbox(): boolean {
+  if (linuxSandboxProbe !== undefined) return linuxSandboxProbe;
+  if (!isOnPath('bwrap') || !isOnPath('socat')) return (linuxSandboxProbe = false);
+  const probe = spawnSync(
+    'bwrap',
+    ['--unshare-user', '--unshare-net', '--ro-bind', '/', '/', '--dev', '/dev', '--proc', '/proc', '--', 'unshare', '-Ur', 'true'],
+    { stdio: 'ignore', timeout: 5_000 }
+  );
+  linuxSandboxProbe = probe.status === 0;
+  if (!linuxSandboxProbe) {
+    console.log('[claude] Command sandbox unavailable here; auto mode judges coaching commands on its own.');
+  }
+  return linuxSandboxProbe;
+}
+
+/** What the coach may never read: CLI sign-ins, keys, and SlopMiles' own database and secrets. */
+function protectedPaths(): string[] {
+  const home = os.homedir();
+  const candidates = [
+    path.resolve(process.env.DATA_DIR || path.join(process.cwd(), 'data')),
+    path.join(process.cwd(), '.env'),
+    process.env.CLAUDE_CONFIG_DIR?.trim() || path.join(home, '.claude'),
+    process.env.CODEX_HOME?.trim() || path.join(home, '.codex'),
+    path.join(home, '.claude.json'),
+    path.join(home, '.gemini'),
+    path.join(home, '.pi'),
+    path.join(home, '.config'),
+    path.join(home, '.ssh'),
+    path.join(home, '.aws'),
+    path.join(home, '.gnupg'),
+  ];
+  return [...new Set(candidates.map((p) => path.resolve(p)))].filter((p) => fs.existsSync(p));
+}
+
+/**
+ * Deny rules that keep the file tools (Read, Grep, Glob, Edit, Write) away from the protected
+ * paths whatever auto mode would allow. `//` starts an absolute path in a rule.
+ */
+export function buildClaudeProtectedPathRules(): string[] {
+  return protectedPaths().flatMap((p) => {
+    const target = fs.statSync(p).isDirectory() ? `/${p}/**` : `/${p}`;
+    return [`Read(${target})`, `Edit(${target})`];
+  });
+}
+
+/** Settings for a sandboxed coaching run. It fails rather than run commands outside the sandbox. */
+export function buildClaudeSandboxSettings(): object {
+  return {
+    sandbox: {
+      enabled: true,
+      autoAllowBashIfSandboxed: true,
+      allowUnsandboxedCommands: false,
+      failIfUnavailable: true,
+      filesystem: { denyRead: protectedPaths() },
+    },
+  };
+}
 
 export function resolveClaudeCliPath(configuredPath?: string | null): string | null {
   return resolveCliBinaryPath({
@@ -129,7 +227,8 @@ export async function getClaudeLoginStatus(
     return (
       parseClaudeAuthStatus(stdout) ?? {
         signedIn: false,
-        summary: stripAnsi(stderr).trim().split(/\r?\n/)[0] || 'Could not read Claude Code sign-in',
+        summary:
+          redactSecrets(stripAnsi(stderr).trim().split(/\r?\n/)[0] ?? '') || 'Could not read Claude Code sign-in',
       }
     );
   } catch (err) {
@@ -158,6 +257,8 @@ export function getClaudeModelDisplayLabel(modelId: string, effort?: string): st
 }
 
 export function buildClaudeWorkspaceArgs(options: {
+  /** Put Bash in the OS sandbox; defaults to whether this machine can. */
+  sandbox?: boolean;
   model?: string;
   effort?: string;
   sideTask?: boolean;
@@ -175,15 +276,19 @@ export function buildClaudeWorkspaceArgs(options: {
     '',
     '--strict-mcp-config',
     '--disable-slash-commands',
-    // Anything not allowed below is refused instead of waiting for an answer no one will give.
-    '--permission-mode',
-    'dontAsk',
   ];
   if (options.sideTask) {
-    args.push('--tools', '');
+    args.push('--permission-mode', 'dontAsk', '--tools', '');
   } else {
+    // Auto mode's classifier judges whatever the allow and deny rules don't settle, to catch the
+    // coach's own mistakes; with no one to answer, what it won't clear is refused, not asked about.
+    args.push('--permission-mode', 'auto', '--permission-prompts', 'none');
     args.push('--tools', CLAUDE_COACH_TOOLS.join(','));
     args.push('--allowed-tools', ...CLAUDE_COACH_ALLOWED);
+    args.push('--disallowed-tools', ...buildClaudeProtectedPathRules());
+    if (options.sandbox ?? isClaudeSandboxEnabled()) {
+      args.push('--settings', JSON.stringify(buildClaudeSandboxSettings()));
+    }
   }
   if (options.outputSchema) {
     args.push('--json-schema', JSON.stringify(options.outputSchema));
@@ -233,6 +338,8 @@ export function parseClaudeStreamJson(stdout: string): {
   structuredOutput?: unknown;
   isError: boolean;
   errorSubtype?: string;
+  /** Set when Claude Code reported its usage limit as reached: when it resets, in epoch seconds. */
+  rateLimitRejectedResetsAt?: number | null;
   lastAssistantText: string;
   parsedEventCount: number;
   stats: CliRunStats;
@@ -244,6 +351,7 @@ export function parseClaudeStreamJson(stdout: string): {
   let structuredOutput: unknown;
   let isError = false;
   let errorSubtype: string | undefined;
+  let rateLimitRejectedResetsAt: number | null | undefined;
   let lastAssistantText = '';
   let parsedEventCount = 0;
   const stats: CliRunStats = { toolCalls: 0 };
@@ -261,6 +369,18 @@ export function parseClaudeStreamJson(stdout: string): {
     }
     parsedEventCount++;
     if (typeof event.session_id === 'string') sessionId ??= event.session_id;
+
+    if (event.type === 'rate_limit_event') {
+      const info =
+        event.rate_limit_info && typeof event.rate_limit_info === 'object'
+          ? (event.rate_limit_info as Record<string, unknown>)
+          : null;
+      if (info?.status === 'rejected') {
+        rateLimitRejectedResetsAt =
+          typeof info.resetsAt === 'number' && Number.isFinite(info.resetsAt) ? info.resetsAt : null;
+      }
+      continue;
+    }
 
     if (event.type === 'system' && event.subtype === 'init') {
       if (typeof event.model === 'string') model = event.model;
@@ -322,6 +442,7 @@ export function parseClaudeStreamJson(stdout: string): {
     structuredOutput,
     isError,
     errorSubtype,
+    rateLimitRejectedResetsAt,
     lastAssistantText,
     parsedEventCount,
     stats,
@@ -367,8 +488,17 @@ export async function runClaudeWorkspacePrompt(options: {
   const durationSeconds = (Date.now() - startedAt) / 1000;
   const parsed = parseClaudeStreamJson(stdout);
 
-  if (parsed.isError || parsed.errorSubtype) {
+  if (parsed.isError || parsed.errorSubtype || (code !== 0 && parsed.rateLimitRejectedResetsAt !== undefined)) {
     const detail = parsed.result?.trim() || parsed.errorSubtype || 'Unknown error';
+    if (parsed.rateLimitRejectedResetsAt !== undefined) {
+      // The stream's rate-limit event has the exact reset, which the result text may not.
+      const resetsAt = parsed.rateLimitRejectedResetsAt;
+      throw new CoachUsageLimitError({
+        provider: 'claude_cli',
+        resetAt: resetsAt ? new Date(resetsAt * 1000) : parseUsageLimitResetAt(detail),
+        detail: `Claude Code turn failed: ${detail}`,
+      });
+    }
     throw new Error(`Claude Code turn failed: ${detail}`);
   }
   if (code !== 0) {
@@ -376,7 +506,10 @@ export async function runClaudeWorkspacePrompt(options: {
       stripAnsi(stderr).trim().split(/\r?\n/).filter(Boolean).join(' ') ||
       stdout.trim().slice(0, 300) ||
       'Unknown error';
-    throw new Error(`Claude Code exited (${code}): ${detail}`);
+    const sandboxHint = /sandbox/i.test(detail)
+      ? ' If the command sandbox cannot run here (as in Docker), set CLAUDE_SANDBOX=false: auto mode then judges each command.'
+      : '';
+    throw new Error(`Claude Code exited (${code}): ${detail}${sandboxHint}`);
   }
 
   const response =

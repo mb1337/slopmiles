@@ -158,19 +158,39 @@ Verify the sign-in:
 docker compose exec slopmiles claude auth status --text
 ```
 
-*(Claude Code needs no sandbox settings in Docker. SlopMiles turns off your Claude Code settings, hooks, MCP servers, and slash commands for coaching turns, and lets them edit only their own workspace and run only `node tools/*` commands.)*
+*(Claude Code needs no sandbox settings in Docker. SlopMiles turns off your Claude Code settings, hooks, MCP servers, and slash commands for coaching turns, and runs them in Claude Code's auto permission mode: workspace edits and `node tools/*` run without review, its safety classifier judges everything else, and CLI sign-ins and `./data` are always off-limits. Where Claude Code's command sandbox can run, shell commands also run inside it: writes stay in the workspace, and a command reaches the web only for a domain auto mode approves for it. In Docker that takes the AppArmor profile in [Agent sandbox in Docker](#agent-sandbox-in-docker); without it the classifier alone judges commands, within the container. `CLAUDE_SANDBOX=false` turns the sandbox off anywhere.)*
 
 ### Agent sandbox in Docker
 
-`agy` and `codex` sandbox their coaching turns with Linux user namespaces, which Docker's default security profiles block (on Ubuntu, AppArmor also blocks the sandbox's mounts). Without its sandbox, `agy` falls back to asking for approval, which a background run can't give, so reviews and assessments stop early. In a Docker deploy, let the container be the sandbox instead by adding this to `.env` and restarting:
+The coach CLIs sandbox their own commands, which takes user namespaces and mounts that Docker's defaults block. Both compose files therefore run the container with:
+
+- `seccomp=./docker/seccomp-coach-sandboxes.json`: Docker's default seccomp profile, plus the namespace and mount calls a sandbox needs
+- `apparmor=${SLOPMILES_APPARMOR:-unconfined}`: AppArmor's `docker-default` profile forbids those mounts
+- `systempaths=unconfined`: so a sandbox can mount its own `/proc`
+
+The container still runs as the unprivileged `node` user with no extra capabilities. With these options:
+
+- **Codex** sandboxes its commands to the workspace, with no network. Leave `CODEX_SANDBOX` unset.
+- **Claude Code** runs in auto permission mode either way. Its command sandbox also needs nested user namespaces, which Ubuntu 23.10 and later restrict (`kernel.apparmor_restrict_unprivileged_userns`). SlopMiles checks at startup and uses the sandbox when it works.
+- **Antigravity** needs user namespaces for `--mode auto` as well, and also sandboxes its commands to the workspace with no network.
+
+On Ubuntu, load SlopMiles' AppArmor profile once. It is as permissive as running the container unconfined by AppArmor, but lets its programs create user namespaces, and keeps bubblewrap from moving to Ubuntu's own bubblewrap profile, which strips the capabilities Claude Code's sandbox needs:
+
+```bash
+sudo install -m 644 docker/apparmor/slopmiles-coach-sandboxes /etc/apparmor.d/
+sudo apparmor_parser -r /etc/apparmor.d/slopmiles-coach-sandboxes
+```
+
+Then add `SLOPMILES_APPARMOR=slopmiles-coach-sandboxes` to `.env` and run `docker compose up -d`. The profile stays loaded across reboots. After updating SlopMiles, run both commands again if the profile file changed.
+
+Without that profile, Antigravity can't start its sandbox and falls back to asking for approval, which a background run can't give. Let the container be its sandbox instead:
 
 ```bash
 AGY_SANDBOX=false
 AGY_DANGEROUSLY_SKIP_PERMISSIONS=true
-CODEX_SANDBOX=false
 ```
 
-The agents can then run any command inside the container, including reading `./data`, but nothing outside it.
+Antigravity can then run any command inside the container, including reading `./data`, but nothing outside it. If your host refuses the compose security options, remove the `security_opt` block and also set `CODEX_SANDBOX=false`.
 
 ---
 

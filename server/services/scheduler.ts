@@ -12,6 +12,7 @@ import type {
 } from '../../shared/types.js';
 import {
   appendSchedulerLog,
+  getAiProvider,
   getDataSource,
   getLiveRunsCache,
   getPushNotificationConfig,
@@ -24,6 +25,7 @@ import {
 import {
   notifyWeeklyReviewAmended,
   notifyWeeklyReviewCompleted,
+  notifyWeeklyReviewDelayed,
   runScheduledWorkoutReminderCheck,
 } from './pushNotifications.js';
 import {
@@ -35,6 +37,7 @@ import {
 } from './reviewEngine.js';
 import { isDecisionsConfigured } from './decisions.js';
 import { scoreRunEditImpact } from './runDecisions.js';
+import { CoachUsageLimitError, formatResetTime, getActiveUsageLimit } from './usageLimits.js';
 
 let activeTask: ScheduledTask | null = null;
 let workoutReminderTask: ScheduledTask | null = null;
@@ -283,27 +286,7 @@ export function refreshWeeklyScheduler(): void {
         return;
       }
       console.log(`[scheduler] Triggering scheduled weekly review (${expr})`);
-      try {
-        await runTrackedJob(
-          inferWeeklyReviewJobKind(),
-          (setKind) =>
-            runWeeklyReviewJob({
-              triggerType: 'scheduled',
-              allowDemoFallback: false,
-              onPhaseChange: setKind,
-            }),
-          {
-            summarizeSuccess: (res) => ({
-              reportId: res.report.id,
-              assessmentId: res.assessment?.id,
-            }),
-            onSuccess: (res, job) => notifyReviewDone(res, job, 'scheduled review'),
-            onError: (err) => console.error('[scheduler] Scheduled weekly review failed:', err),
-          }
-        );
-      } catch {
-        // Error already logged and recorded
-      }
+      await runScheduledWeeklyReview(new Date());
     },
     options
   );
@@ -312,7 +295,114 @@ export function refreshWeeklyScheduler(): void {
   refreshWorkoutReminderScheduler();
 }
 
+/**
+ * Runs the scheduled review. `scheduledAt` is when the schedule fired; a retry passes the same time so
+ * it reviews the same week and plans the same one, even after midnight.
+ */
+async function runScheduledWeeklyReview(scheduledAt: Date): Promise<void> {
+  try {
+    await runTrackedJob(
+      inferWeeklyReviewJobKind(),
+      (setKind) =>
+        runWeeklyReviewJob({
+          triggerType: 'scheduled',
+          allowDemoFallback: false,
+          now: scheduledAt,
+          onPhaseChange: setKind,
+        }),
+      {
+        summarizeSuccess: (res) => ({
+          reportId: res.report.id,
+          assessmentId: res.assessment?.id,
+        }),
+        onSuccess: (res, job) => notifyReviewDone(res, job, 'scheduled review'),
+        onError: (err) => {
+          console.error('[scheduler] Scheduled weekly review failed:', err);
+          if (err instanceof CoachUsageLimitError) handleScheduledReviewUsageLimit(err, scheduledAt);
+        },
+      }
+    );
+  } catch {
+    // Error already logged and recorded
+  }
+}
+
+/** A scheduled review that failed on a usage limit runs once more when the limit resets. */
+let usageLimitRetry: { timer: ReturnType<typeof setTimeout>; retryAt: string } | null = null;
+/** Past this the next week's review is closer than the retry would be, so the athlete runs it. */
+const MAX_USAGE_LIMIT_RETRY_DELAY_MS = 18 * 60 * 60 * 1000;
+/** Waits this long past the reset, which providers round to the minute. */
+const USAGE_LIMIT_RETRY_MARGIN_MS = 60 * 1000;
+const BUSY_RETRY_DELAY_MS = 10 * 60 * 1000;
+
+function clearUsageLimitRetry(): void {
+  if (usageLimitRetry) clearTimeout(usageLimitRetry.timer);
+  usageLimitRetry = null;
+}
+
+function scheduleUsageLimitRetry(delayMs: number, scheduledAt: Date, now = new Date()): string {
+  clearUsageLimitRetry();
+  const retryAt = new Date(now.getTime() + delayMs).toISOString();
+  const timer = setTimeout(() => {
+    usageLimitRetry = null;
+    void retryScheduledReviewAfterUsageLimit(scheduledAt);
+  }, delayMs);
+  timer.unref?.();
+  usageLimitRetry = { timer, retryAt };
+  return retryAt;
+}
+
+export function handleScheduledReviewUsageLimit(
+  err: CoachUsageLimitError,
+  scheduledAt: Date,
+  now: Date = new Date()
+): { retryAt: string | null } {
+  // This failure is the latest word on the limit: a retry an earlier one set is replaced.
+  clearUsageLimitRetry();
+  const resetMs = err.resetAt ? Date.parse(err.resetAt) : Number.NaN;
+  const delayMs = resetMs - now.getTime() + USAGE_LIMIT_RETRY_MARGIN_MS;
+  const retryAt =
+    Number.isFinite(delayMs) && delayMs <= MAX_USAGE_LIMIT_RETRY_DELAY_MS
+      ? scheduleUsageLimitRetry(Math.max(delayMs, USAGE_LIMIT_RETRY_MARGIN_MS), scheduledAt, now)
+      : null;
+  const timezone = getScheduleConfig().timezone;
+  const nextStep = retryAt
+    ? `SlopMiles will try again ${formatResetTime(new Date(retryAt), timezone, now, { preposition: true })}.`
+    : 'Run the review from Reviews once the limit resets.';
+  appendSchedulerLog({
+    id: crypto.randomUUID(),
+    timestamp: now.toISOString(),
+    triggerType: 'scheduled',
+    status: 'error',
+    message: `Weekly review delayed: ${err.message} ${nextStep}`,
+  });
+  void notifyWeeklyReviewDelayed({ reason: err.message.split('. ')[0], nextStep }).catch((pushErr) => {
+    console.error('[push] Failed to send review delay notification:', pushErr);
+  });
+  return { retryAt };
+}
+
+async function retryScheduledReviewAfterUsageLimit(scheduledAt: Date): Promise<void> {
+  // The athlete may have run it already, once the limit lifted.
+  const latest = listWeeklyReports(1, getDataSource())[0];
+  if (latest && Date.parse(latest.createdAt) > scheduledAt.getTime()) {
+    console.log('[scheduler] Skipping the usage-limit retry: a review was made since.');
+    return;
+  }
+  if (activeJob) {
+    scheduleUsageLimitRetry(BUSY_RETRY_DELAY_MS, scheduledAt);
+    return;
+  }
+  console.log('[scheduler] Retrying the scheduled weekly review after its usage limit reset.');
+  await runScheduledWeeklyReview(scheduledAt);
+}
+
+export function getUsageLimitRetryAt(): string | null {
+  return usageLimitRetry?.retryAt ?? null;
+}
+
 export function stopWeeklyScheduler(): void {
+  clearUsageLimitRetry();
   if (activeTask) {
     activeTask.stop();
     activeTask = null;
@@ -324,6 +414,7 @@ export function stopWeeklyScheduler(): void {
 }
 
 export function resetSchedulerRunState(): void {
+  clearUsageLimitRetry();
   lastCompletedJob = null;
   pendingAutoAmend = null;
   lastAutoAmendFingerprintByReportId.clear();
@@ -338,6 +429,7 @@ export function getSchedulerStatus(): SchedulerStatus {
     isRunningNow: Boolean(activeJob),
     activeJob,
     lastCompletedJob,
+    usageLimitRetryAt: getUsageLimitRetryAt(),
     recentLogs: listSchedulerLogs(20),
   };
 }
@@ -484,6 +576,11 @@ export async function maybeTriggerAutoAmendmentForPreviousWeek(options?: {
 
   if (!detection.hasChanges) {
     return { triggered: false };
+  }
+
+  // It would fail the same way. Left unrecorded, the next sync after the reset picks these changes up.
+  if (getActiveUsageLimit(getAiProvider())) {
+    return { triggered: false, reason: 'The coach is waiting for its usage limit to reset.' };
   }
 
   if (lastAutoAmendFingerprintByReportId.get(latestReport.id) === detection.fingerprint) {

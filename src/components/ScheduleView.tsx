@@ -384,6 +384,17 @@ export function ScheduleView({
                   : 'Paused'}
               </dd>
             </div>
+            {scheduler?.usageLimitRetryAt && (
+              <div className="flex items-center justify-between gap-2 py-2.5">
+                <dt className="text-stone-500 dark:text-stone-400">Retry After Usage Limit</dt>
+                <dd className="font-bold text-slop-ink">
+                  {formatDateTime(scheduler.usageLimitRetryAt, {
+                    timeZone: form.timezone,
+                    showZone: true,
+                  })}
+                </dd>
+              </div>
+            )}
           </dl>
         </section>
       </div>

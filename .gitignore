@@ -12,3 +12,5 @@ pi-home/
 *.db-wal
 *.log
 .DS_Store
+
+evals/runs/

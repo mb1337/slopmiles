@@ -11,6 +11,9 @@ const db = await import('../server/db.js');
 const { runWorkspaceCoachPrompt } = await import('../server/services/aiProvider.js');
 const { buildSafeChildEnv } = await import('../server/services/cliRuntime.js');
 const { parsePiJsonOutput } = await import('../server/services/piCli.js');
+const { CoachUsageLimitError, getActiveUsageLimit, resetUsageLimitsForTests } = await import(
+  '../server/services/usageLimits.js'
+);
 const { readCoachWorkspaceResult } = await import('../server/services/weeklyCoach.js');
 const { amendWeeklyReviewReport } = await import('../server/services/reviewEngine.js');
 const { createChatWorkspace, createWeeklyReviewWorkspace } = await import(
@@ -78,16 +81,60 @@ describe('coach run records', () => {
     assert.match(db.listCoachRuns()[0].error ?? '', /review\.md is empty/);
   });
 
-  it('keeps the steps of a run that timed out', async () => {
+  /** A CLI that starts a long-running tool process, as a coach's shell command would. */
+  const spawnToolProcess = (pidPath: string, stdio: 'ignore' | 'inherit') =>
+    `const { spawn } = await import('node:child_process');
+const tool = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 20000)'], { stdio: ${JSON.stringify(stdio)} });
+fs.writeFileSync(${JSON.stringify(pidPath)}, String(tool.pid));`;
+
+  const isAlive = (pid: number) => {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  /** Group kills are signals, so the process can take a moment to go. */
+  async function assertStopped(pid: number): Promise<void> {
+    for (let i = 0; i < 50 && isAlive(pid); i++) await new Promise((r) => setTimeout(r, 100));
+    assert.equal(isAlive(pid), false, `tool process ${pid} outlived its coach run`);
+  }
+
+  it('keeps the steps of a run that timed out, and stops what it started', async () => {
+    const pidPath = path.join(tmpDir, 'slow-tool.pid');
     db.saveAiProvider('codex_cli');
     db.saveCodexCliPath(
-      mockCli('codex-slow.mjs', `process.stdout.write(${JSON.stringify(codexEvents)}); setTimeout(() => {}, 20000);`)
+      mockCli(
+        'codex-slow.mjs',
+        `${spawnToolProcess(pidPath, 'ignore')}
+process.stdout.write(${JSON.stringify(codexEvents)}); setTimeout(() => {}, 20000);`
+      )
     );
     await assert.rejects(run(1500), /timed out/);
     const [record] = db.listCoachRuns();
     assert.equal(record.status, 'error');
     assert.match(record.error ?? '', /timed out/);
     assert.equal(record.steps?.length, 2);
+    await assertStopped(Number(fs.readFileSync(pidPath, 'utf8')));
+  });
+
+  it('ends a run when the CLI exits, even if a tool it started still holds its output', async (t) => {
+    if (process.platform === 'win32') return t.skip('process groups are POSIX only');
+    const pidPath = path.join(tmpDir, 'leftover-tool.pid');
+    db.saveAiProvider('codex_cli');
+    db.saveCodexCliPath(
+      mockCli(
+        'codex-leftover.mjs',
+        `${spawnToolProcess(pidPath, 'inherit')}
+process.stdout.write(${JSON.stringify(codexEvents)});
+process.exit(0);`
+      )
+    );
+    const outcome = await run(15_000);
+    assert.ok(outcome.available);
+    await assertStopped(Number(fs.readFileSync(pidPath, 'utf8')));
   });
 
   it('gives reviews ten minutes', async () => {
@@ -111,6 +158,61 @@ process.stdout.write(JSON.stringify({ status: 'SUCCESS', response: 'ok', convers
     assert.deepEqual(db.markInterruptedCoachRuns().map((r) => r.id), ['lost']);
     assert.equal(db.listCoachRuns()[0].status, 'interrupted');
     assert.deepEqual(db.markInterruptedCoachRuns(), []);
+  });
+
+  it('reports a spent allowance as a usage limit, with the reset time', async () => {
+    db.saveScheduleConfig({ timezone: 'America/Chicago' });
+    db.saveAiProvider('codex_cli');
+    const failure = [
+      { type: 'thread.started', thread_id: 'thread-limit' },
+      { type: 'error', message: "You've hit your usage limit. Upgrade to Pro or try again at Dec 30th, 2099 3:04 PM." },
+      { type: 'turn.failed', error: { message: "You've hit your usage limit. Upgrade to Pro or try again at Dec 30th, 2099 3:04 PM." } },
+    ]
+      .map((event) => JSON.stringify(event))
+      .join('\n');
+    db.saveCodexCliPath(mockCli('codex-limit.mjs', `process.stdout.write(${JSON.stringify(failure)}); process.exit(1);`));
+    await assert.rejects(run(), (err: unknown) => {
+      assert.ok(err instanceof CoachUsageLimitError);
+      assert.equal(err.provider, 'codex_cli');
+      assert.match(err.message, /^Codex hit its usage limit until .*Dec 30 at \d/);
+      return true;
+    });
+    assert.match(db.listCoachRuns()[0].error ?? '', /^Codex hit its usage limit/);
+    assert.ok(getActiveUsageLimit('codex_cli'));
+    resetUsageLimitsForTests();
+  });
+
+  it('keeps secrets a CLI echoes out of the run record and the error', async () => {
+    db.saveAiProvider('pi_cli');
+    const key = 'sk-or-v1-0123456789abcdef0123456789abcdef';
+    db.savePiCliPath(
+      mockCli('pi-leaky.mjs', `process.stderr.write('401 Unauthorized: invalid api key ${key} (Authorization: Bearer ${key})\\n'); process.exit(1);`)
+    );
+    await assert.rejects(run(), (err: unknown) => {
+      assert.ok(err instanceof Error);
+      assert.doesNotMatch(err.message, /0123456789abcdef/);
+      assert.match(err.message, /sk-\[redacted\]/);
+      return true;
+    });
+    assert.doesNotMatch(db.listCoachRuns()[0].error ?? '', /0123456789abcdef/);
+  });
+
+  it("takes Claude Code's reset time from its rate-limit event", async () => {
+    db.saveAiProvider('claude_cli');
+    const events = [
+      { type: 'system', subtype: 'init', model: 'claude-test', session_id: 's-1' },
+      { type: 'rate_limit_event', rate_limit_info: { status: 'rejected', resetsAt: 4102444800, rateLimitType: 'five_hour' } },
+      { type: 'result', subtype: 'success', is_error: true, result: "You've hit your limit" },
+    ]
+      .map((event) => JSON.stringify(event))
+      .join('\n');
+    db.saveClaudeCliPath(mockCli('claude-limit.mjs', `process.stdout.write(${JSON.stringify(events)}); process.exit(1);`));
+    await assert.rejects(run(), (err: unknown) => {
+      assert.ok(err instanceof CoachUsageLimitError);
+      assert.equal(err.resetAt, new Date(4102444800 * 1000).toISOString());
+      return true;
+    });
+    resetUsageLimitsForTests();
   });
 
   it('reads failed tool calls from Pi', () => {

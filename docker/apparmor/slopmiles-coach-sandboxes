@@ -1,0 +1,32 @@
+# Lets the coach CLIs in the SlopMiles container (Claude Code, Codex, Antigravity) build their own
+# sandboxes. Ubuntu's kernel.apparmor_restrict_unprivileged_userns otherwise denies the user
+# namespaces they need, and Ubuntu's own bubblewrap profile strips the capabilities a sandbox needs
+# inside its namespace. Programs in the container stay in this profile ("ix"), bubblewrap included,
+# instead of moving to that one.
+#
+# The profile itself is permissive, like running the container unconfined by AppArmor: the
+# container still runs as the unprivileged node user with Docker's capability limits, and
+# docker/seccomp-coach-sandboxes.json still applies.
+#
+# Install on the Docker host:
+#   sudo install -m 644 docker/apparmor/slopmiles-coach-sandboxes /etc/apparmor.d/
+#   sudo apparmor_parser -r /etc/apparmor.d/slopmiles-coach-sandboxes
+abi <abi/4.0>,
+include <tunables/global>
+
+profile slopmiles-coach-sandboxes flags=(attach_disconnected,mediate_deleted) {
+  allow capability,
+  allow file rwlkm /{**,},
+  allow file ix /{**,},
+  allow network,
+  allow unix,
+  allow ptrace,
+  allow signal,
+  allow mqueue,
+  allow io_uring,
+  allow userns,
+  allow mount,
+  allow umount,
+  allow pivot_root,
+  allow dbus,
+}

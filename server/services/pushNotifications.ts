@@ -519,6 +519,35 @@ export async function notifyWeeklyReviewAmended(params: {
   });
 }
 
+/** The scheduled review could not run because the coach's usage limit was reached. */
+export async function notifyWeeklyReviewDelayed(params: {
+  reason: string;
+  nextStep: string;
+  fetchImpl?: FetchLike;
+  apnsTransport?: ApnsTransport;
+}): Promise<void> {
+  const config = getPushNotificationConfig();
+  if (!config.weeklyReviewsEnabled) return;
+  if (!hasPushTargets()) return;
+  await broadcastPushNotification(
+    {
+      title: 'Weekly Review Delayed',
+      body: `${params.reason}. ${params.nextStep}`,
+      url: '/reviews',
+      tag: 'slopmiles-review-delayed',
+      category: 'weekly_review',
+      timestamp: Date.now(),
+    },
+    {
+      ttlSeconds: 86_400,
+      urgency: 'normal',
+      topic: 'weekly-review-delayed',
+      fetchImpl: params.fetchImpl,
+      apnsTransport: params.apnsTransport,
+    }
+  );
+}
+
 export interface WorkoutReminderCheckResult {
   sent: boolean;
   sentDates: string[];

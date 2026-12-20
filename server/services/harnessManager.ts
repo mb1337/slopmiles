@@ -1,4 +1,3 @@
-import { spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -25,7 +24,10 @@ import {
   isExistingFile,
   isPathInsideDir,
   isRunningInDocker,
+  killCliProcess,
+  redactSecrets,
   runCliCommand,
+  spawnCliProcess,
   stripAnsi,
 } from './cliRuntime.js';
 import { resolveCodexCliPath } from './codexCli.js';
@@ -235,6 +237,34 @@ function isManagedPath(resolvedPath: string): boolean {
   return false;
 }
 
+/**
+ * Package managers and version managers that own an installation. A CLI's own updater would fight
+ * them (Homebrew, mise), or cannot write (Nix), so SlopMiles leaves those updates to the athlete.
+ */
+const EXTERNAL_INSTALL_MANAGERS: ReadonlyArray<{ pattern: RegExp; hint: string }> = [
+  { pattern: /\/nix\/store\//, hint: 'Installed with Nix: update it through your Nix configuration.' },
+  {
+    pattern: /\/(?:Cellar|Caskroom)\/|\/homebrew\/|\/linuxbrew\//i,
+    hint: 'Installed with Homebrew: update it with `brew upgrade`.',
+  },
+  { pattern: /\/\.local\/share\/mise\/|\/mise\/installs\//, hint: 'Installed with mise: update it with `mise upgrade`.' },
+  { pattern: /\/\.asdf\/installs\//, hint: 'Installed with asdf: update it with asdf.' },
+  { pattern: /\/\.volta\//, hint: 'Installed with Volta: update it with `volta install`.' },
+  { pattern: /\/\.proto\/tools\//, hint: 'Installed with proto: update it with `proto install`.' },
+];
+
+/** Why SlopMiles won't update an installation it doesn't own, judged from its real path. */
+export function describeExternalInstallManager(resolvedPath: string): string | null {
+  let real = resolvedPath;
+  try {
+    real = fs.realpathSync(resolvedPath);
+  } catch {
+    // judge the path as given
+  }
+  // The real path, not the link: a native install linked into /opt/homebrew/bin is still its own.
+  return EXTERNAL_INSTALL_MANAGERS.find(({ pattern }) => pattern.test(real))?.hint ?? null;
+}
+
 function isWritableFile(filePath: string): boolean {
   try {
     fs.accessSync(filePath, fs.constants.W_OK);
@@ -427,7 +457,8 @@ async function getLatestVersion(
 
 function appendOutputTail(existing: string | undefined, chunk: string): string {
   const cleaned = stripAnsi(chunk);
-  const combined = (existing ?? '') + cleaned;
+  // The tail is shown in Settings; redact the whole of it so a secret split across chunks is caught.
+  const combined = redactSecrets((existing ?? '') + cleaned);
   if (combined.length <= MAX_OUTPUT_TAIL_CHARS) return combined;
   return combined.slice(combined.length - MAX_OUTPUT_TAIL_CHARS);
 }
@@ -441,7 +472,7 @@ function runStreamingCommand(
 
   const { bin, args, env, cwd, timeoutMs, label, onOutput } = request;
   return new Promise((resolve, reject) => {
-    const child = spawn(bin, args, {
+    const child = spawnCliProcess(bin, args, {
       cwd,
       env,
       stdio: ['ignore', 'pipe', 'pipe'],
@@ -450,21 +481,15 @@ function runStreamingCommand(
     let stdout = '';
     let stderr = '';
     let settled = false;
-    let killTimer: ReturnType<typeof setTimeout> | null = null;
 
     const timer = setTimeout(() => {
       if (settled) return;
       settled = true;
-      child.kill('SIGTERM');
-      killTimer = setTimeout(() => child.kill('SIGKILL'), 3_000);
-      killTimer.unref?.();
+      killCliProcess(child, 'SIGTERM');
       reject(new Error(`${label} timed out after ${Math.round(timeoutMs / 1000)}s`));
     }, timeoutMs);
 
-    const cleanup = () => {
-      clearTimeout(timer);
-      if (killTimer) clearTimeout(killTimer);
-    };
+    const cleanup = () => clearTimeout(timer);
 
     child.stdout?.on('data', (buf: Buffer) => {
       const text = buf.toString('utf8');
@@ -865,12 +890,18 @@ export async function getHarnessInfo(
   const updateAvailable =
     installed && latestVersion !== null && isNewerVersion(latestVersion, version);
 
+  // A system copy updates in place only through the CLI's own updater, and only when no package
+  // manager owns it and the file is writable (a read-only install can't be one SlopMiles may change).
+  const externalManagerHint =
+    source === 'system' && resolvedPath ? describeExternalInstallManager(resolvedPath) : null;
   const canUpdate =
     installed &&
     (source === 'managed' ||
       ((spec.kind === 'agy_script' || spec.kind === 'claude_script') &&
         resolvedPath !== null &&
+        externalManagerHint === null &&
         isWritableFile(resolvedPath)));
+  const manualUpdateHint = installed && !canUpdate ? externalManagerHint : null;
 
   const canInstallManaged = !installed || source !== 'managed';
   const canUninstall = installed && source === 'managed';
@@ -889,6 +920,7 @@ export async function getHarnessInfo(
     canUpdate,
     canInstallManaged,
     canUninstall,
+    ...(manualUpdateHint ? { manualUpdateHint } : {}),
     job: job ? { ...job } : null,
   };
 }
@@ -923,7 +955,7 @@ export async function startHarnessJob(
   if (action === 'update' && !currentInfo.canUpdate) {
     throw new Error(
       currentInfo.installed
-        ? `${spec.displayName} is installed on the system at ${currentInfo.path} and cannot be updated in place. Install a SlopMiles-managed copy instead.`
+        ? `${spec.displayName} is installed on the system at ${currentInfo.path} and cannot be updated in place. ${currentInfo.manualUpdateHint ?? 'Install a SlopMiles-managed copy instead.'}`
         : `${spec.displayName} is not installed yet.`
     );
   }

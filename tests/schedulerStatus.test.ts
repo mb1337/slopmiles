@@ -137,6 +137,7 @@ process.env.AGY_CLI_PATH = mockAgyPath;
 
 const dbModule = await import('../server/db.js');
 const schedulerModule = await import('../server/services/scheduler.js');
+const usageLimitsModule = await import('../server/services/usageLimits.js');
 const { buildEndOfCycleTriggerReason } = await import('../server/services/reviewEngine.js');
 const { addDaysIso, buildTrainingWeeks } = await import('../shared/trainingWeeks.js');
 const { formatTimestampLocalDate } = await import('../shared/workoutUtils.js');
@@ -465,6 +466,41 @@ describe('scheduler active job status and end-of-macrocycle assessment lifecycle
     assert.equal(dbModule.getRaceById(race.id), null);
     assert.equal(dbModule.getWeeklyReportById(report.id)?.amendedAt, now.toISOString());
     assert.deepEqual(JSON.parse(fs.readFileSync(capturedRacesPath, 'utf8')), []);
+  });
+
+  it('retries a scheduled review that hit a usage limit once the limit resets, and shows when', () => {
+    const now = new Date('2026-12-20T03:00:00Z');
+    const limited = new usageLimitsModule.CoachUsageLimitError({
+      provider: 'codex_cli',
+      resetAt: new Date('2026-12-20T09:04:00Z'),
+      detail: "Codex CLI turn failed: You've hit your usage limit.",
+      displayTimeZone: 'America/Chicago',
+      now,
+    });
+    try {
+      const { retryAt } = schedulerModule.handleScheduledReviewUsageLimit(limited, now, now);
+      assert.equal(retryAt, '2026-12-20T09:05:00.000Z');
+      assert.equal(schedulerModule.getSchedulerStatus().usageLimitRetryAt, retryAt);
+      const delayLogs = () =>
+        schedulerModule
+          .getSchedulerStatus()
+          .recentLogs.filter((log) => log.message.startsWith('Weekly review delayed'))
+          .map((log) => log.message);
+      assert.match(delayLogs().join('\n'), /usage limit until tomorrow at 3:04 AM.*will try again tomorrow at 3:05 AM\./);
+
+      // A reset too far off to retry before the next week's review leaves it to the athlete.
+      const weekly = new usageLimitsModule.CoachUsageLimitError({
+        provider: 'codex_cli',
+        resetAt: new Date('2026-12-24T09:00:00Z'),
+        detail: 'weekly limit',
+        now,
+      });
+      assert.equal(schedulerModule.handleScheduledReviewUsageLimit(weekly, now, now).retryAt, null);
+      assert.equal(schedulerModule.getSchedulerStatus().usageLimitRetryAt, null);
+      assert.match(delayLogs().join('\n'), /once the limit resets/);
+    } finally {
+      schedulerModule.resetSchedulerRunState();
+    }
   });
 
   it('computes a future ISO timestamp for enabled schedules and null when disabled', () => {

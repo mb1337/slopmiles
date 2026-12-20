@@ -7,6 +7,7 @@ import {
   formatCliRunStats,
   formatLevelLabel,
   readTokenCount,
+  redactSecrets,
   resolveCliBinaryPath,
   runCliCommand,
   stripAnsi,
@@ -182,7 +183,7 @@ export async function listAgyModels(configuredPath?: string | null): Promise<{
     return {
       models: FALLBACK_AGY_MODELS,
       live: false,
-      error: cleaned.join(' ') || 'No models returned by agy',
+      error: redactSecrets(cleaned.join(' ')) || 'No models returned by agy',
     };
   } catch (err) {
     return {
@@ -313,7 +314,7 @@ export async function runAgyWorkspacePrompt(options: {
 
   // A denied tool ends the turn early but agy still reports SUCCESS, so the coach's
   // output files are missing. Usually auto mode fell back to default because its
-  // sandbox could not start (Docker blocks user namespaces), which agy warns about on stderr.
+  // sandbox could not start (no user namespaces), which agy warns about on stderr.
   const denied = (envelope.denied_actions ?? [])
     .map((d) => d.display_name || d.action)
     .filter((name): name is string => Boolean(name));
@@ -325,7 +326,7 @@ export async function runAgyWorkspacePrompt(options: {
     throw new Error(
       `Antigravity CLI stopped because it denied ${denied.join(', ')}: a background run cannot ask for approval.` +
         (sandboxWarning ? ` ${sandboxWarning}` : '') +
-        ` If its sandbox cannot start (as in Docker), set AGY_SANDBOX=false and AGY_DANGEROUSLY_SKIP_PERMISSIONS=true.`
+        ` If its sandbox cannot start, load the AppArmor profile in DEPLOY.md ("Agent sandbox in Docker"), or set AGY_SANDBOX=false and AGY_DANGEROUSLY_SKIP_PERMISSIONS=true.`
     );
   }
 

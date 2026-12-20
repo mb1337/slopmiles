@@ -427,6 +427,12 @@ struct AIProviderSection: View {
                 }
             }
 
+            if let hint = info.manualUpdateHint, info.updateAvailable {
+                Text(hint)
+                    .bodyFont(12)
+                    .foregroundStyle(.secondary)
+            }
+
             if let job = info.job {
                 let message = job.status == "error" ? (job.error ?? job.message) : job.message
                 if let message, !message.isEmpty {

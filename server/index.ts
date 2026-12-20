@@ -245,6 +245,7 @@ import {
   normalizeApnsDeviceToken,
   normalizeApnsEnvironment,
 } from './services/apns.js';
+import { killAllCliProcesses } from './services/cliRuntime.js';
 import {
   getOrCreateVapidKeys,
   validatePushSubscriptionInput,
@@ -2454,6 +2455,7 @@ function gracefulShutdown(signal: string) {
   stopWeeklyScheduler();
   stopStravaWebhookSync();
   closeApnsConnections();
+  killAllCliProcesses();
   server.close(() => {
     closeDb();
     console.log('[api] Clean shutdown complete.');

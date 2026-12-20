@@ -586,6 +586,7 @@ nonisolated struct HarnessInfo: Decodable, Sendable, Hashable, Identifiable {
     var canUpdate: Bool
     var canInstallManaged: Bool
     var canUninstall: Bool
+    var manualUpdateHint: String?
     var job: HarnessJobState?
 
     var id: String { provider }

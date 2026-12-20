@@ -22,6 +22,7 @@ import {
 import { getKnownAgyModels, getModelDisplayLabel } from './agyCli.js';
 import { getClaudeModelDisplayLabel, getKnownClaudeModels } from './claudeCli.js';
 import { runWorkspaceCoachPrompt, type WorkspaceCoachAvailability } from './aiProvider.js';
+import { CoachUsageLimitError } from './usageLimits.js';
 import { getCodexModelDisplayLabel, getKnownCodexModels } from './codexCli.js';
 import { getKnownPiModels, getPiModelDisplayLabel, readPiDefaultModel } from './piCli.js';
 
@@ -326,6 +327,7 @@ const PROVIDER_REFUSAL_RE =
 
 /** Whether a failed title is worth another try: not a refusal, and not a timeout either. */
 export function isRetryableTitleFailure(err: unknown): boolean {
+  if (err instanceof CoachUsageLimitError) return false;
   const message = err instanceof Error ? err.message : String(err);
   return !PROVIDER_REFUSAL_RE.test(message) && !/timed out/i.test(message);
 }

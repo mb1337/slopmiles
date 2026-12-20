@@ -17,9 +17,11 @@
     "build:server": "tsc -p tsconfig.server.json && rm -rf dist/server/workspaceTools && cp -R server/workspaceTools dist/server/workspaceTools",
     "start": "NODE_ENV=production node dist/server/index.js",
     "auth:link": "node scripts/auth-link.mjs",
-    "test": "node --import ./tests/setup.mjs --import tsx --test tests/*.test.ts",
-    "typecheck": "tsc --noEmit && tsc -p tsconfig.server.json --noEmit",
-    "icons:ios": "tsx scripts/generate-ios-nav-icons.ts"
+    "test": "node --import ./tests/setup.mjs --import tsx --test tests/*.test.ts evals/*/*.test.ts",
+    "typecheck": "tsc --noEmit && tsc -p tsconfig.server.json --noEmit && tsc -p evals/tsconfig.json",
+    "icons:ios": "tsx scripts/generate-ios-nav-icons.ts",
+    "fixtures:record": "tsx scripts/record-cli-fixtures.ts",
+    "eval:weekly-review": "tsx evals/weekly-review/run.ts"
   },
   "dependencies": {
     "dotenv": "^16.5.0",

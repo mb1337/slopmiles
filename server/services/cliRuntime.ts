@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process';
+import { spawn, type ChildProcess, type SpawnOptions } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -137,6 +137,75 @@ export function buildSafeChildEnv(options?: {
   return env;
 }
 
+/**
+ * Coach CLIs start their own children: shell tool calls, `node tools/*.mjs`, MCP servers. On POSIX
+ * each CLI gets a process group of its own, so a timeout or shutdown can stop all of it, and
+ * anything still running when the CLI exits is stopped too: left alone it would outlive the run and
+ * hold the output pipes open, so the run would not end until its timeout.
+ */
+const USES_PROCESS_GROUPS = process.platform !== 'win32';
+const GROUP_KILL_GRACE_MS = 3_000;
+const liveProcessGroups = new Set<number>();
+let exitHookInstalled = false;
+
+function signalProcessGroup(pgid: number, signal: NodeJS.Signals): void {
+  try {
+    process.kill(-pgid, signal);
+  } catch {
+    // ESRCH: the group is already gone.
+  }
+}
+
+/** Stops a CLI and everything it started, then makes sure with SIGKILL after a grace period. */
+function stopProcessGroup(pgid: number, signal: NodeJS.Signals): void {
+  signalProcessGroup(pgid, signal);
+  if (signal === 'SIGKILL') {
+    liveProcessGroups.delete(pgid);
+    return;
+  }
+  // Linux and macOS never reuse a pid while a group still has it as its id, so this cannot reach
+  // an unrelated process.
+  setTimeout(() => stopProcessGroup(pgid, 'SIGKILL'), GROUP_KILL_GRACE_MS).unref();
+}
+
+/** Spawns a CLI in its own process group (POSIX) so it can be stopped with everything it started. */
+export function spawnCliProcess(
+  bin: string,
+  args: readonly string[],
+  options: Omit<SpawnOptions, 'detached'>
+): ChildProcess {
+  const child = spawn(bin, args, { ...options, detached: USES_PROCESS_GROUPS });
+  const pgid = USES_PROCESS_GROUPS ? child.pid : undefined;
+  if (pgid) {
+    liveProcessGroups.add(pgid);
+    if (!exitHookInstalled) {
+      exitHookInstalled = true;
+      // A detached group no longer gets the terminal's Ctrl-C, so it goes when the server does.
+      process.once('exit', killAllCliProcesses);
+    }
+    child.once('exit', () => stopProcessGroup(pgid, 'SIGTERM'));
+  }
+  return child;
+}
+
+/** Signals a CLI started by `spawnCliProcess` and, on POSIX, everything it started. */
+export function killCliProcess(child: ChildProcess, signal: NodeJS.Signals = 'SIGTERM'): void {
+  if (USES_PROCESS_GROUPS && child.pid && liveProcessGroups.has(child.pid)) {
+    stopProcessGroup(child.pid, signal);
+    return;
+  }
+  try {
+    child.kill(signal);
+  } catch {
+    // already gone
+  }
+}
+
+/** Stops every CLI still running. Called on shutdown; safe to call from a process 'exit' handler. */
+export function killAllCliProcesses(): void {
+  for (const pgid of [...liveProcessGroups]) stopProcessGroup(pgid, 'SIGKILL');
+}
+
 export function runCliCommand(options: {
   bin: string;
   args: string[];
@@ -152,7 +221,7 @@ export function runCliCommand(options: {
   const timeoutLabel = options.label || 'Command';
   return new Promise((resolve, reject) => {
     const hasStdin = stdinText !== undefined;
-    const child = spawn(bin, args, {
+    const child = spawnCliProcess(bin, args, {
       cwd,
       stdio: [hasStdin ? 'pipe' : 'ignore', 'pipe', 'pipe'],
       env,
@@ -161,24 +230,16 @@ export function runCliCommand(options: {
     let stdout = '';
     let stderr = '';
     let settled = false;
-    let killEscalationTimer: ReturnType<typeof setTimeout> | null = null;
 
     const timer = setTimeout(() => {
       if (settled) return;
       settled = true;
-      child.kill('SIGTERM');
-      killEscalationTimer = setTimeout(() => {
-        child.kill('SIGKILL');
-      }, 3_000);
-      killEscalationTimer.unref?.();
+      killCliProcess(child, 'SIGTERM');
       onOutput?.(stdout);
       reject(new Error(`${timeoutLabel} timed out after ${Math.round(timeoutMs / 1000)}s`));
     }, timeoutMs);
 
-    const cleanup = () => {
-      clearTimeout(timer);
-      if (killEscalationTimer) clearTimeout(killEscalationTimer);
-    };
+    const cleanup = () => clearTimeout(timer);
 
     child.stdout?.on('data', (chunk: Buffer) => {
       stdout += chunk.toString('utf8');
@@ -277,6 +338,28 @@ export function formatCliRunStats(stats: CliRunStats): string {
   }
   if (stats.outputTokens !== undefined) parts.push(`${stats.outputTokens} tokens out`);
   return parts.join(', ');
+}
+
+/**
+ * Secret shapes a CLI might echo into its errors or status text: API keys (OpenAI and Anthropic
+ * `sk-…`, Google `AIza…`, GitHub, Slack), bearer tokens, JWTs and `key=value` credentials.
+ * CLI output reaches coach run records, the server log and the client, so it passes through this.
+ */
+const SECRET_PATTERNS: ReadonlyArray<[RegExp, string]> = [
+  [/\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{12,}/gi, '$1 [redacted]'],
+  [/\bsk-[A-Za-z0-9_-]{12,}/g, 'sk-[redacted]'],
+  [/\bAIza[0-9A-Za-z_-]{30,}/g, '[redacted Google key]'],
+  [/\b(?:ghp|gho|ghu|ghs|github_pat)_[A-Za-z0-9_]{20,}/g, '[redacted GitHub token]'],
+  [/\bxox[abprs]-[A-Za-z0-9-]{10,}/g, '[redacted Slack token]'],
+  [/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g, '[redacted token]'],
+  [
+    /\b((?:api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret|password|secret)["']?\s*[:=]\s*["']?)[^\s"',}]{6,}/gi,
+    '$1[redacted]',
+  ],
+];
+
+export function redactSecrets(text: string): string {
+  return SECRET_PATTERNS.reduce((out, [pattern, replacement]) => out.replace(pattern, replacement), text);
 }
 
 export function stripAnsi(text: string): string {

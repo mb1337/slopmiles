@@ -295,6 +295,37 @@ describe('harnessManager install, update, and uninstall', () => {
     assert.equal(fs.existsSync(managedBin), false);
   });
 
+  it('leaves a system copy a package manager owns to that package manager', async () => {
+    // Writable, so only the path shows Homebrew owns it.
+    const brewBin = path.join(tmpDir, 'opt', 'homebrew', 'Caskroom', 'claude-code', '2.1.350', 'claude');
+    fs.mkdirSync(path.dirname(brewBin), { recursive: true });
+    fs.writeFileSync(brewBin, '#!/bin/sh\necho "2.1.350 (Claude Code)"\n', { mode: 0o755 });
+    db.saveClaudeCliPath(brewBin);
+    const ownLauncher = path.join(tmpDir, 'own', '.local', 'bin', 'claude');
+    try {
+      harnessManager.setHarnessManagerTestHooks({
+        latestVersionFetcher: async () => '2.1.353',
+        commandRunner: async () => ({ stdout: '2.1.350 (Claude Code)\n', stderr: '', code: 0 }),
+      });
+      const info = await harnessManager.getHarnessInfo('claude_cli', { checkUpdates: true });
+      assert.equal(info.source, 'system');
+      assert.equal(info.updateAvailable, true);
+      assert.equal(info.canUpdate, false);
+      assert.match(info.manualUpdateHint ?? '', /Homebrew/);
+      await assert.rejects(harnessManager.startHarnessJob('claude_cli', 'update'), /brew upgrade/);
+
+      // The same binary under the native installer's own layout updates itself.
+      fs.mkdirSync(path.dirname(ownLauncher), { recursive: true });
+      fs.copyFileSync(brewBin, ownLauncher);
+      db.saveClaudeCliPath(ownLauncher);
+      const own = await harnessManager.getHarnessInfo('claude_cli');
+      assert.equal(own.canUpdate, true);
+      assert.equal(own.manualUpdateHint, undefined);
+    } finally {
+      db.saveClaudeCliPath('');
+    }
+  });
+
   it('installs, checks updates, updates, and uninstalls managed codex via install.sh', async () => {
     let codexVersion = '0.104.0';
     let latestCodexVersion = '0.104.0';

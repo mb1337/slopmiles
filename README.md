@@ -80,7 +80,7 @@ SlopMiles is a single-user app meant to run on your own LAN or tailnet. It is no
 - Keep the main server (port `3001`) off the internet. The only component meant to be publicly reachable is the optional Strava webhook relay in `relay/`.
 - Leave authentication on (`AUTH_DISABLED` unset) for anything other than local development.
 - Your Strava tokens, AI CLI sign-ins and training data live in `./data`, `./agy-home`, `./codex-home`, `./pi-home` and `./claude-home`. All are gitignored; never commit them or your `.env`.
-- The AI coach runs a local agent CLI. `agy` and `codex` run sandboxed; `pi` does not, so it runs with the server's permissions.
+- The AI coach runs a local agent CLI. `agy`, `codex` and `claude` run sandboxed (Claude Code runs in auto permission mode, inside its command sandbox where that can run; see DEPLOY.md for Docker); `pi` does not, so it runs with the server's permissions.
 
 ## License
 

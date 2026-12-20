@@ -885,6 +885,8 @@ export interface SchedulerStatus {
   isRunningNow: boolean;
   activeJob: ActiveGenerationJob | null;
   lastCompletedJob?: CompletedGenerationJob | null;
+  /** When the scheduled review that hit the coach's usage limit runs again, if it will. */
+  usageLimitRetryAt?: string | null;
   recentLogs: SchedulerLogEntry[];
 }
 
@@ -1221,6 +1223,8 @@ export interface HarnessInfo {
   canInstallManaged: boolean;
   /** True when the active binary is managed by SlopMiles and can be removed. */
   canUninstall: boolean;
+  /** How to update a system copy a package manager owns, which SlopMiles leaves alone. */
+  manualUpdateHint?: string;
   job: HarnessJobState | null;
 }
 

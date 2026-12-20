@@ -23,6 +23,7 @@ import {
   getPiCliPath,
   getPiModel,
   getPiThinkingLevel,
+  getScheduleConfig,
   startCoachRun,
 } from '../db.js';
 import {
@@ -40,8 +41,9 @@ import {
   isClaudeCliInstalled,
   runClaudeWorkspacePrompt,
 } from './claudeCli.js';
-import type { CliRunDetails } from './cliRuntime.js';
+import { redactSecrets, type CliRunDetails } from './cliRuntime.js';
 import { getPiModelDisplayLabel, isPiCliInstalled, runPiWorkspacePrompt } from './piCli.js';
+import { clearUsageLimit, recordUsageLimit, toUsageLimitError } from './usageLimits.js';
 
 export type CoachTaskKind = 'weekly_review' | 'coach_chat' | 'chat_summary';
 
@@ -253,6 +255,7 @@ export async function runWorkspaceCoachPrompt(
   try {
     const { response, modelUsed } = await runProviderPrompt(request, availability, details);
     finishCoachRun(runId, { status: 'success', ...details });
+    clearUsageLimit(availability.generatorMode);
     return {
       available: true,
       response,
@@ -261,13 +264,29 @@ export async function runWorkspaceCoachPrompt(
       runId,
     };
   } catch (err) {
+    // A spent allowance fails every retry until it resets, so it gets an error that says so.
+    const limited = toUsageLimitError(err, availability.generatorMode, {
+      displayTimeZone: getScheduleConfig().timezone,
+    });
+    if (limited) recordUsageLimit(limited);
+    const failure = limited ?? err;
+    if (failure instanceof Error) failure.message = redactSecrets(failure.message);
     finishCoachRun(runId, {
       status: 'error',
-      error: err instanceof Error ? err.message : String(err),
+      error: failure instanceof Error ? failure.message : String(failure),
       ...details,
     });
-    throw err;
+    throw failure;
   }
+}
+
+/**
+ * "Default" is a placeholder for the CLI's own choice, not a model id: a setting saved as "default"
+ * or "Default" goes out as no model, so the CLI picks.
+ */
+export function toCliModelId(model: string): string {
+  const trimmed = model.trim();
+  return /^default$/i.test(trimmed) ? '' : trimmed;
 }
 
 async function runProviderPrompt(
@@ -278,7 +297,7 @@ async function runProviderPrompt(
   const common = {
     cwd: request.cwd,
     prompt: request.prompt,
-    model: availability.model,
+    model: toCliModelId(availability.model),
     timeoutMs: request.timeoutMs ?? TASK_TIMEOUT_MS[request.task],
     logLabel: request.logLabel,
     details,

@@ -1,0 +1,92 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { after, describe, it } from 'node:test';
+import type { CliRunDetails } from '../server/services/cliRuntime.js';
+
+/**
+ * Replays output recorded from the real CLIs (`npm run fixtures:record`) through the real wrappers,
+ * so a CLI that changes what it prints fails here. Hand-written events only guess at the format;
+ * failure paths a CLI won't produce on demand stay in the per-CLI tests.
+ */
+const { runAgyWorkspacePrompt } = await import('../server/services/agyCli.js');
+const { runClaudeWorkspacePrompt } = await import('../server/services/claudeCli.js');
+const { runCodexWorkspacePrompt } = await import('../server/services/codexCli.js');
+
+const fixturesDir = path.join(import.meta.dirname, 'fixtures', 'cli');
+const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'slopmiles-cli-fixtures-test-'));
+after(() => fs.rmSync(tmpDir, { recursive: true, force: true }));
+
+/** A CLI that prints a recorded turn, and an empty list for Codex's `mcp list`. */
+function replayCli(fixture: string): string {
+  const file = path.join(tmpDir, `replay-${fixture}.mjs`);
+  fs.writeFileSync(
+    file,
+    `#!${process.execPath}
+import fs from 'node:fs';
+process.stdin.resume();
+process.stdin.on('end', () => {});
+if (process.argv.includes('mcp')) { process.stdout.write('[]'); process.exit(0); }
+process.stdout.write(fs.readFileSync(${JSON.stringify(path.join(fixturesDir, fixture))}, 'utf8'));
+`,
+    { mode: 0o755 }
+  );
+  return file;
+}
+
+const workspace = () => fs.mkdtempSync(path.join(tmpDir, 'ws-'));
+
+describe('recorded CLI turns', () => {
+  it('Codex: final answer, both shell commands, and token usage', async () => {
+    const details: CliRunDetails = {};
+    const { response } = await runCodexWorkspacePrompt({
+      cwd: workspace(),
+      prompt: 'replay',
+      codexCliPath: replayCli('codex-workspace-turn.jsonl'),
+      details,
+    });
+    assert.equal(response, 'DONE');
+    assert.equal(details.stats?.toolCalls, 2);
+    assert.equal(details.stats?.inputTokens, 33508);
+    assert.equal(details.stats?.cachedInputTokens, 31697);
+    assert.equal(details.stats?.outputTokens, 92);
+    assert.equal(details.steps?.[0]?.detail, 'cat notes.json');
+    assert.match(details.steps?.[1]?.detail ?? '', /output\/result\.md/);
+    assert.ok(details.externalId);
+  });
+
+  it('Claude Code: final answer, tool calls, model, and token usage', async () => {
+    const details: CliRunDetails = {};
+    const { response, modelUsed } = await runClaudeWorkspacePrompt({
+      cwd: workspace(),
+      prompt: 'replay',
+      claudeCliPath: replayCli('claude-workspace-turn.jsonl'),
+      details,
+    });
+    assert.equal(response, 'DONE');
+    assert.match(modelUsed ?? '', /Haiku/);
+    assert.deepEqual(
+      details.steps?.map((step) => step.tool),
+      ['Bash', 'Bash']
+    );
+    assert.equal(details.steps?.[0]?.detail, 'cat notes.json');
+    assert.equal(details.steps?.[0]?.error, undefined, 'the sandboxed cat ran');
+    assert.equal(details.stats?.outputTokens, 206);
+    assert.ok((details.stats?.inputTokens ?? 0) > 0);
+  });
+
+  it('Antigravity: final answer and token usage, cache included', async () => {
+    const details: CliRunDetails = {};
+    const { response } = await runAgyWorkspacePrompt({
+      cwd: workspace(),
+      prompt: 'replay',
+      agyCliPath: replayCli('agy-workspace-turn.json'),
+      details,
+    });
+    assert.equal(response.trim(), 'DONE');
+    assert.equal(details.stats?.inputTokens, 17557 + 21466);
+    assert.equal(details.stats?.outputTokens, 487);
+    assert.ok(details.externalId);
+  });
+});

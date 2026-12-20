@@ -1706,6 +1706,12 @@ export function SettingsView({
                       </div>
                     </div>
 
+                    {selectedHarness?.manualUpdateHint && selectedHarness.updateAvailable && (
+                      <p className="mt-2 text-xs text-stone-500 dark:text-stone-400">
+                        {selectedHarness.manualUpdateHint}
+                      </p>
+                    )}
+
                     {job && (
                       <div
                         role={job.status === 'error' ? 'alert' : 'status'}

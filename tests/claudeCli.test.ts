@@ -97,13 +97,21 @@ describe('Claude Code CLI', () => {
     assert.equal(args[0], '-p');
     assert.equal(args[args.indexOf('--output-format') + 1], 'stream-json');
     assert.equal(args[args.indexOf('--setting-sources') + 1], '');
-    assert.equal(args[args.indexOf('--permission-mode') + 1], 'dontAsk');
+    assert.equal(args[args.indexOf('--permission-mode') + 1], 'auto');
+    assert.equal(args[args.indexOf('--permission-prompts') + 1], 'none', 'nothing waits for an answer');
+    const dataDir = path.resolve(process.env.DATA_DIR!);
+    assert.ok(args.includes(`Read(/${dataDir}/**)`), 'the database is off-limits to the file tools');
+    assert.ok(args.includes(`Edit(/${dataDir}/**)`));
     for (const flag of ['--verbose', '--no-session-persistence', '--strict-mcp-config', '--disable-slash-commands']) {
       assert.ok(args.includes(flag), flag);
     }
     assert.equal(args[args.indexOf('--tools') + 1], 'Read,Edit,Write,Grep,Glob,Bash');
-    assert.ok(args.includes('Bash(node tools/*)'));
-    assert.equal(args.includes('Bash'), false, 'Bash is allowed only for node tools');
+    for (const rule of ['Read(./**)', 'Edit(./**)', 'Write(./**)', 'Bash(node tools/*)']) {
+      assert.ok(args.includes(rule), rule);
+    }
+    for (const unscoped of ['Read', 'Edit', 'Write', 'Grep', 'Glob', 'Bash']) {
+      assert.equal(args.includes(unscoped), false, `${unscoped} is not allowed outside the workspace`);
+    }
     assert.equal(args[args.indexOf('--model') + 1], 'claude-sonnet-5-5');
     assert.equal(args[args.indexOf('--effort') + 1], 'high');
     assert.equal(args.includes('--json-schema'), false);
@@ -123,6 +131,21 @@ describe('Claude Code CLI', () => {
     assert.equal(details.externalId, 'sess_123');
   });
 
+  it('puts Bash in the OS sandbox where it can run, and fails rather than run outside it', () => {
+    const sandboxed = claudeCli.buildClaudeWorkspaceArgs({ sandbox: true });
+    const settings = JSON.parse(sandboxed[sandboxed.indexOf('--settings') + 1]);
+    assert.equal(settings.sandbox.enabled, true);
+    assert.equal(settings.sandbox.autoAllowBashIfSandboxed, true);
+    assert.equal(settings.sandbox.allowUnsandboxedCommands, false);
+    assert.equal(settings.sandbox.failIfUnavailable, true);
+    assert.ok(settings.sandbox.filesystem.denyRead.includes(path.resolve(process.env.DATA_DIR!)), 'the database stays hidden');
+
+    assert.equal(claudeCli.buildClaudeWorkspaceArgs({ sandbox: false }).includes('--settings'), false);
+    assert.equal(claudeCli.buildClaudeWorkspaceArgs({ sideTask: true }).includes('--settings'), false);
+    assert.equal(claudeCli.isClaudeSandboxEnabled({ CLAUDE_SANDBOX: 'false' }), false);
+    assert.equal(claudeCli.isClaudeSandboxEnabled({ CLAUDE_SANDBOX: 'true' }), true);
+  });
+
   it('runs side tasks with no tools and returns the structured output', async () => {
     setMockMode({ structured: { title: 'Tempo pacing', needsRefinement: false } });
     const schema = { type: 'object', properties: { title: { type: 'string' } } };
@@ -136,6 +159,7 @@ describe('Claude Code CLI', () => {
     assert.equal(out.response, '{"title":"Tempo pacing","needsRefinement":false}');
     const { args } = readCaptured();
     assert.equal(args[args.indexOf('--tools') + 1], '');
+    assert.equal(args[args.indexOf('--permission-mode') + 1], 'dontAsk');
     assert.equal(args.includes('--allowed-tools'), false);
     assert.deepEqual(JSON.parse(args[args.indexOf('--json-schema') + 1]), schema);
     assert.equal(args.includes('--model'), false);
