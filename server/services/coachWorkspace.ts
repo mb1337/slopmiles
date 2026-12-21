@@ -136,6 +136,10 @@ const weeklyReviewGuidance = `Start with a short # headline that conveys the coa
 
 const followUpQuestionsGuidance = `Optional. A JSON array of up to ${MAX_FOLLOW_UP_QUESTIONS} short questions (strings, ${MAX_FOLLOW_UP_QUESTION_LENGTH} characters max) for the athlete, shown under the review where they can reply. Ask only when the answer would change the plan or your coaching and the data cannot tell you: an unexplained skipped or cut-short run, a mention of pain or illness, an unusually hard effort, or an unclear schedule change. Never ask what \`profile.json\`, \`notes.json\` or the runs already answer. Ask one thing per question, in plain words. Leave it as \`[]\` when nothing needs asking, which should be most weeks. Do not mention the questions in \`output/review.md\`.`;
 
+const staleNoteGuidance = `A note is outdated when its date or event has passed and nothing lasting remains, when the athlete or a newer note says it is over or changed, or when it is a brief niggle or illness followed by at least eight weeks of normal training without another mention. Age alone is never a reason: keep recurring or chronic injuries, injuries whose recovery is unconfirmed, standing schedule limits, preferences and current goals. When unsure, keep the note.`;
+
+const retiredNotesGuidance = `Optional cleanup of \`notes.json\`. A JSON array of \`{ "id", "reason" }\` for the notes that no longer help you coach, with the note's exact \`id\` and a short plain reason the athlete will see. ${staleNoteGuidance} Never list a note marked \`keep: true\`. Leave it as \`[]\` when every note still matters. Do not mention the cleanup in \`output/review.md\`.`;
+
 const assessmentGuidance = `Open with a short # headline and the most important finding for the runner. The app supplies the dates and assessment label. Use a few ## sections, short paragraphs and flat bullets. If a table clarifies a trend, keep it to three narrow columns for phones.
    - Aim for 250–400 words when there is substantial history. Compare like efforts, explain what changed and why it matters, then connect the evidence to a decision for the next block. Keep detailed prescriptions in the plan and roadmap.
    - With sparse or no history, be much shorter. State the evidence gap once, give a realistic starting point and say what to track before progressing. Omit unsupported topics, empty statistics and arbitrary reference weeks.`;
@@ -427,6 +431,42 @@ interface WorkspaceNoteEntry {
   category: CoachMemoryCategory;
   content: string;
   updatedAt?: string;
+  /** The athlete restored this note after the coach retired it. */
+  keep?: true;
+}
+
+function toWorkspaceNotes(memories: CoachMemory[], timezone?: string): WorkspaceNoteEntry[] {
+  return memories.map((m) => ({
+    id: m.id,
+    category: m.category,
+    content: m.content,
+    updatedAt: formatTimestampLocalDate(m.updatedAt, timezone),
+    ...(m.keptAt ? { keep: true as const } : {}),
+  }));
+}
+
+/** A Field Note a review found no longer useful. */
+export interface RetiredNoteDraft {
+  id: string;
+  reason: string;
+}
+
+/** Reads output/retired_notes.json. Cleanup is optional: a malformed file never fails the review. */
+function readRetiredNotes(dir: string, memories: CoachMemory[]): RetiredNoteDraft[] {
+  const retirable = new Set(memories.filter((m) => !m.keptAt).map((m) => m.id));
+  try {
+    const raw = JSON.parse(
+      fs.readFileSync(path.join(dir, 'output', 'retired_notes.json'), 'utf8')
+    ) as unknown;
+    if (!Array.isArray(raw)) return [];
+    return raw.flatMap((entry: Partial<RetiredNoteDraft> | null) => {
+      const id = typeof entry?.id === 'string' ? entry.id.trim() : '';
+      const reason = typeof entry?.reason === 'string' ? entry.reason.trim() : '';
+      return reason && retirable.delete(id) ? [{ id, reason }] : [];
+    });
+  } catch {
+    return [];
+  }
 }
 
 interface WorkspaceRunNoteEntry {
@@ -1325,12 +1365,7 @@ export function createChatWorkspace(params: {
     fs.writeFileSync(path.join(dir, 'context', 'history.md'), params.historyMarkdown, 'utf8');
   }
 
-  const initialNotes: WorkspaceNoteEntry[] = params.memories.map((m) => ({
-    id: m.id,
-    category: m.category,
-    content: m.content,
-    updatedAt: formatTimestampLocalDate(m.updatedAt, params.timezone),
-  }));
+  const initialNotes = toWorkspaceNotes(params.memories, params.timezone);
   fs.writeFileSync(path.join(dir, 'notes.json'), JSON.stringify(initialNotes, null, 2), 'utf8');
 
   const initialRaces: WorkspaceRaceEntry[] = params.races.map((r) => ({
@@ -1595,7 +1630,7 @@ Run these with Node only when you need deeper history:
 ${healthSection}${buildSkillsSection(skills)}## Workspace Files
 - \`profile.json\` (read-only): athlete settings and \`coachingPhilosophy\`.
 - \`context/history.md\` (read-only, present when prior messages exist): full transcript of this chat session.
-- \`notes.json\` (editable): Durable athlete-wide Field Notes array \`[{ id?, category, content }]\`. Categories: \`injury | schedule | preference | goal | general\`. Adding or editing notes is **auto-applied**; removing notes is **staged for user approval**. Always keep every existing note's \`id\`; omit \`id\` only for brand-new notes. Include date \`${params.todayIso}\` for injuries/niggles.
+- \`notes.json\` (editable): Durable athlete-wide Field Notes array \`[{ id?, category, content }]\`. Categories: \`injury | schedule | preference | goal | general\`. Adding, editing and removing notes is **auto-applied** (the athlete can restore a removed note). Always keep every existing note and its \`id\` unless you mean to remove it; omit \`id\` only for brand-new notes. When the conversation shows that a note is outdated, update or remove it in the same turn without being asked. ${staleNoteGuidance} Remove a note marked \`keep: true\` only when the athlete asks. Include date \`${params.todayIso}\` for injuries/niggles.
 - ${vdotFileGuidance}
 - \`run_notes.json\` (editable): Notes attached to **specific logged runs** \`[{ id?, runId, content }]\` (e.g., how the run felt, weather/terrain, shoes, fueling, workout context, or a coach debrief takeaway for that run). Adding or updating run notes is **auto-applied** (just like \`notes.json\`); removing an existing run note is **staged for user approval**.
   - First look up the exact run with \`node tools/runs.mjs --days 14\` (or \`--search\` / \`--limit\`) to verify its \`runId\`.
@@ -1618,7 +1653,7 @@ ${healthSection}${buildSkillsSection(skills)}## Workspace Files
 - Check applicable Field Notes in \`notes.json\` before prescribing training. Use the other files and lookup tools only when needed to answer accurately.
 - Answer first. For ordinary questions aim for 40–80 words. For advice, give one relevant observation and a practical next step. Use short paragraphs or consecutive dash bullets, one sentence per point. Avoid numbered lists, tables and headings in chat.
 - Keep one-off adjustments out of durable Field Notes. For an ambiguous change ask only for the missing essentials before editing.
-- Plan edits, macrocycle roadmap edits, race edits, synced run corrections/reverts, note removals (Field Notes and Run Notes), and review amendments you make in this workspace are shown to the user as a proposal to **Apply** or **Discard**; new and updated Field Notes and Run Notes are saved automatically.
+- Plan edits, macrocycle roadmap edits, race edits, synced run corrections/reverts, Run Note removals, and review amendments you make in this workspace are shown to the user as a proposal to **Apply** or **Discard**; all Field Note changes, and new and updated Run Notes, are saved automatically.
 - Use natural wording like "I’ve proposed moving your long run to Sunday" or "I saved your shoe note on Tuesday’s run." Leave the workout steps, button labels and full breakdown to the app. Never claim an edit you didn't make.
 `;
 
@@ -1884,7 +1919,7 @@ ${healthSection}${buildSkillsSection(skills)}## Workspace Files
       }
     }
 
-    // 3. Diff notes.json (additions/updates auto-applied; removals staged; reconcile dropped ids)
+    // 3. Diff notes.json (all auto-applied; reconcile dropped ids)
     const notesPath = path.join(dir, 'notes.json');
     if (fs.existsSync(notesPath)) {
       try {
@@ -2226,6 +2261,8 @@ export interface WeeklyReviewWorkspaceResult {
   roadmapDraft?: ProposedRoadmapDraft;
   /** Coach's new VDOT (auto-applied, no approval needed). */
   vdot?: VdotDraft;
+  /** Field Notes that stopped being useful (auto-applied; the athlete can restore them). */
+  retiredNotes?: RetiredNoteDraft[];
 }
 
 export function createWeeklyReviewWorkspace(params: {
@@ -2290,6 +2327,7 @@ export function createWeeklyReviewWorkspace(params: {
   const existingFollowUps =
     amendment && requireReviewMarkdown ? (amendment.baseReport.analysis.followUpQuestions ?? []) : [];
   const hasFollowUpContext = existingFollowUps.length > 0;
+  const canRetireNotes = !isInitialAssessmentMode && params.memories.length > 0;
 
   const dir = path.join(getWorkspacesRoot(), `review-${crypto.randomUUID()}`);
   fs.mkdirSync(path.join(dir, 'context'), { recursive: true, mode: 0o700 });
@@ -2314,15 +2352,7 @@ export function createWeeklyReviewWorkspace(params: {
   );
   fs.writeFileSync(
     path.join(dir, 'notes.json'),
-    JSON.stringify(
-      params.memories.map((m) => ({
-        category: m.category,
-        content: m.content,
-        updatedAt: formatTimestampLocalDate(m.updatedAt, params.timezone),
-      })),
-      null,
-      2
-    ),
+    JSON.stringify(toWorkspaceNotes(params.memories, params.timezone), null, 2),
     'utf8'
   );
 
@@ -2580,6 +2610,9 @@ export function createWeeklyReviewWorkspace(params: {
       'utf8'
     );
   }
+  if (canRetireNotes) {
+    fs.writeFileSync(path.join(dir, 'output', 'retired_notes.json'), '[]', 'utf8');
+  }
   if (hasFollowUpContext) {
     fs.writeFileSync(
       path.join(dir, 'context', 'follow_up.json'),
@@ -2693,7 +2726,9 @@ ${
    - ${workoutScheduleGuidance}
    - ${athletePlanFieldsGuidance}
    - If a race in \`races.json\` falls on one of the plan dates, set \`workoutType: "race"\` on that date.
-   - ${workoutMarkdownGuidance}
+   - ${workoutMarkdownGuidance}${canRetireNotes ? `
+${requireReviewMarkdown ? '4' : '2'}. \`output/retired_notes.json\`:
+   - ${retiredNotesGuidance}` : ''}
 
 ${weatherSection}## Requirements
 ${planGuidance}
@@ -2781,7 +2816,9 @@ ${
    - ${athletePlanFieldsGuidance}
    - If a race in \`races.json\` falls on one of the ${planDaysCount} dates, set \`workoutType: "race"\` on that date.
 3. \`output/workouts/<date>.md\`:
-   - ${workoutMarkdownGuidance}${
+   - ${workoutMarkdownGuidance}${canRetireNotes ? `
+4. \`output/retired_notes.json\`:
+   - ${retiredNotesGuidance}` : ''}${
      params.activeRoadmap
        ? `\n\n## Macrocycle Lifecycle\n- An end-of-cycle assessment runs automatically when the active macrocycle ends (\`${params.activeRoadmap.endDate}\`) — assessments always happen at the end of a cycle, never in the middle. If a major race shift or injury warrants shortening or extending the macrocycle, mention it in your review so the athlete can adjust the roadmap in Coach Chat.`
        : ''
@@ -2968,6 +3005,8 @@ ${planGuidance}
       ? parseRoadmapFile(path.join(dir, 'output', 'roadmap.json'), params.races)
       : undefined;
 
+    const retiredNotes = canRetireNotes ? readRetiredNotes(dir, params.memories) : [];
+
     return {
       analysis: {
         reviewMarkdown,
@@ -2979,6 +3018,7 @@ ${planGuidance}
       ...(assessmentMarkdown ? { assessmentMarkdown } : {}),
       ...(roadmapDraft ? { roadmapDraft } : {}),
       ...(vdot ? { vdot } : {}),
+      ...(retiredNotes.length > 0 ? { retiredNotes } : {}),
     };
   };
 

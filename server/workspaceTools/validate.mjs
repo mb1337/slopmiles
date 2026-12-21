@@ -631,6 +631,27 @@ function validateReviewWorkspace() {
     }
   }
 
+  if (fs.existsSync(path.join(root, 'output', 'retired_notes.json'))) {
+    const retired = readJsonStrict('output/retired_notes.json');
+    const notes = readJsonStrict('notes.json');
+    const notesById = new Map((Array.isArray(notes) ? notes : []).map((n) => [n?.id, n]));
+    if (retired !== null && !Array.isArray(retired)) {
+      errors.push('output/retired_notes.json: must be a JSON array ([] when every note still matters)');
+    } else {
+      for (const [i, entry] of (retired ?? []).entries()) {
+        const note = notesById.get(entry?.id);
+        if (!note) {
+          errors.push(`output/retired_notes.json[${i}]: "id" must be the exact id of a note in notes.json`);
+        } else if (note.keep) {
+          errors.push(`output/retired_notes.json[${i}]: the athlete asked to keep this note, so remove the entry`);
+        }
+        if (typeof entry?.reason !== 'string' || !entry.reason.trim()) {
+          errors.push(`output/retired_notes.json[${i}]: "reason" is required`);
+        }
+      }
+    }
+  }
+
   const schedule = readJsonStrict('output/schedule.json');
   if (schedule) {
     if (!Array.isArray(schedule) || schedule.length !== expectedPlanDays) {

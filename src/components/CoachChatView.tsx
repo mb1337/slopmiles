@@ -2035,9 +2035,12 @@ export function CoachChatView({
                                 </button>
                               )}
                               {memoriesRemoved.length > 0 && (
-                                <span className="inline-flex items-center rounded-lg bg-slop-panel px-2.5 py-1 text-[11px] font-semibold text-stone-600 dark:text-stone-400">
-                                  Retired {memoriesRemoved.length}{' '}
-                                  {memoriesRemoved.length === 1 ? 'note' : 'notes'}
+                                <span
+                                  title={memoriesRemoved.map((n) => n.content).join('\n')}
+                                  className="inline-flex items-center rounded-lg bg-slop-panel px-2.5 py-1 text-[11px] font-semibold text-stone-600 dark:text-stone-400"
+                                >
+                                  Cleaned up {memoriesRemoved.length}{' '}
+                                  {memoriesRemoved.length === 1 ? 'note' : 'notes'} · restore in Settings
                                 </span>
                               )}
                             </div>

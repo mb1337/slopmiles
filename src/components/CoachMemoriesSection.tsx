@@ -1,5 +1,6 @@
+import { ChevronRight } from 'lucide-react';
 import { useEffect, useId, useState } from 'react';
-import type { CoachMemory, CoachMemoryCategory } from '../../shared/types';
+import type { CoachMemoriesResponse, CoachMemory, CoachMemoryCategory } from '../../shared/types';
 import { api, AuthRequiredError } from '../lib/api';
 import { MEMORY_CATEGORY_META, MEMORY_CATEGORY_ORDER } from '../lib/coachMemories';
 import { formatShortDate } from '../lib/format';
@@ -43,7 +44,10 @@ function CategoryChips({
 export function CoachMemoriesSection({ className = '' }: { className?: string }) {
   const newInputId = useId();
   const editInputId = useId();
+  const retiredListId = useId();
   const [memories, setMemories] = useState<CoachMemory[]>([]);
+  const [retired, setRetired] = useState<CoachMemory[]>([]);
+  const [showRetired, setShowRetired] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [newText, setNewText] = useState('');
@@ -54,12 +58,17 @@ export function CoachMemoriesSection({ className = '' }: { className?: string })
   const [editCategory, setEditCategory] = useState<CoachMemoryCategory>('general');
   const [savingEdit, setSavingEdit] = useState(false);
 
+  const applyLists = (res: CoachMemoriesResponse) => {
+    setMemories(res.memories);
+    setRetired(res.retired);
+  };
+
   useEffect(() => {
     let cancelled = false;
     api
       .listCoachMemories()
       .then((res) => {
-        if (!cancelled) setMemories(res.memories);
+        if (!cancelled) applyLists(res);
       })
       .catch((err: unknown) => {
         if (cancelled || err instanceof AuthRequiredError) return;
@@ -90,7 +99,7 @@ export function CoachMemoriesSection({ className = '' }: { className?: string })
     setSavingNew(true);
     await attempt(async () => {
       const res = await api.createCoachMemory({ content, category: newCategory });
-      setMemories(res.memories);
+      applyLists(res);
       setNewText('');
     });
     setSavingNew(false);
@@ -109,7 +118,7 @@ export function CoachMemoriesSection({ className = '' }: { className?: string })
     setSavingEdit(true);
     await attempt(async () => {
       const res = await api.updateCoachMemory(id, { content, category: editCategory });
-      setMemories(res.memories);
+      applyLists(res);
       setEditingId(null);
     });
     setSavingEdit(false);
@@ -118,15 +127,18 @@ export function CoachMemoriesSection({ className = '' }: { className?: string })
   const handleForget = (memory: CoachMemory) =>
     attempt(async () => {
       const res = await api.deleteCoachMemory(memory.id);
-      setMemories(res.memories);
+      applyLists(res);
       if (editingId === memory.id) setEditingId(null);
     });
+
+  const handleRestore = (memory: CoachMemory) =>
+    attempt(async () => applyLists(await api.restoreCoachMemory(memory.id)));
 
   return (
     <section className={className}>
       <h2 className="font-display text-lg font-bold text-slop-ink">Coach Memories</h2>
       <p className="mt-1 text-xs text-stone-600 dark:text-stone-400">
-        Injuries, preferences and goals your coach remembers.
+        Injuries, preferences and goals your coach remembers. It cleans up ones that no longer matter.
       </p>
 
       <form onSubmit={(e) => void handleAdd(e)} className="mt-4 space-y-2">
@@ -252,6 +264,66 @@ export function CoachMemoriesSection({ className = '' }: { className?: string })
             );
           })}
         </ul>
+      )}
+
+      {retired.length > 0 && (
+        <div className="mt-4">
+          <button
+            type="button"
+            aria-expanded={showRetired}
+            aria-controls={retiredListId}
+            onClick={() => setShowRetired((v) => !v)}
+            className="slop-btn -ml-1 inline-flex items-center gap-1.5 rounded-lg px-1 py-1 text-sm font-bold text-stone-700 hover:text-slop-ink dark:text-stone-300 pointer-coarse:min-h-10"
+          >
+            <ChevronRight
+              aria-hidden="true"
+              className={`h-4 w-4 transition-transform ${showRetired ? 'rotate-90' : ''}`}
+            />
+            Cleaned up
+            <span className="font-mono-num text-xs font-semibold text-stone-500 dark:text-stone-400">
+              {retired.length}
+            </span>
+          </button>
+          {showRetired && (
+            <ul
+              id={retiredListId}
+              className="mt-2 divide-y divide-black/[0.06] rounded-xl border border-black/[0.08] dark:divide-white/[0.07] dark:border-white/[0.09]"
+            >
+              {retired.map((memory) => (
+                <li key={memory.id} className="px-4 py-3">
+                  <div className="flex items-start justify-between gap-2">
+                    <p className="min-w-0 break-words text-sm leading-relaxed text-stone-600 dark:text-stone-400">
+                      {memory.content}
+                    </p>
+                    <div className="flex shrink-0 items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => void handleRestore(memory)}
+                        aria-label={`Restore memory: ${memory.content.slice(0, 40)}`}
+                        className="rounded px-1.5 py-0.5 text-xs font-semibold text-stone-600 transition hover:bg-black/[0.05] hover:text-slop-ink dark:text-stone-400 dark:hover:bg-white/[0.08]"
+                      >
+                        Restore
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleForget(memory)}
+                        aria-label={`Delete memory: ${memory.content.slice(0, 40)}`}
+                        className="rounded px-1.5 py-0.5 text-xs font-semibold text-stone-600 transition hover:bg-rose-50 hover:text-rose-700 dark:text-stone-400 dark:hover:bg-rose-500/20 dark:hover:text-rose-300"
+                      >
+                        Delete
+                      </button>
+                    </div>
+                  </div>
+                  <p className="mt-1 text-xs text-stone-500 dark:text-stone-400">
+                    {[memory.retiredAt && formatShortDate(memory.retiredAt), memory.retiredReason]
+                      .filter(Boolean)
+                      .join(' · ')}
+                  </p>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
       )}
     </section>
   );

@@ -114,7 +114,11 @@ async function runCase(testCase: WeeklyReviewCase, sample: number): Promise<Resu
       memories: testCase.memories ?? [],
       now: REVIEW_NOW,
     });
-    const checks = gradeReview(result.analysis, testCase);
+    const checks = gradeReview(
+      result.analysis,
+      testCase,
+      (result.retiredNotes ?? []).map((note) => note.id)
+    );
     return {
       case: testCase.id,
       sample,

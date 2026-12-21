@@ -41,6 +41,7 @@ import {
 import {
   createAssessmentWorkspace,
   createWeeklyReviewWorkspace,
+  type RetiredNoteDraft,
   type ReviewAmendmentContext,
   type StepResults,
 } from './coachWorkspace.js';
@@ -292,7 +293,7 @@ Read \`INSTRUCTIONS.md\` first. ${hasExistingReview ? '`output/review.md`, ' : '
 ## Task
 1. Read \`INSTRUCTIONS.md\`, \`context/amendment.json\`${hasFollowUps ? ', `context/follow_up.json` (your follow-up questions and the athlete\'s answers)' : ''}${planContextFiles.map((file) => `, \`${file}\``).join('')}, and \`profile.json\` (plus \`races.json\` and \`notes.json\` if non-empty).
 2. ${hasRunChanges ? 'Inspect the newly added/updated runs with `node tools/runs.mjs --new --splits` and check updated window totals with `node tools/runs.mjs --window --summary`.' : 'Review updated window totals with `node tools/runs.mjs --window --summary` and `node tools/runs.mjs --window --splits`.'}
-${hasExistingReview ? `3. Amend \`output/review.md\` (keep it brief) so it accurately incorporates the extra data${hasFollowUps ? ' and the athlete\'s answers' : ''} across ${amendment.baseReport.weekStartDate}–${amendment.extendedWeekEndDate}, and update \`output/questions.json\` (follow-up questions; usually \`[]\`).\n4.` : '3.'} Amend \`output/schedule.json\` and \`output/workouts/<date>.md\` **only where the extra data or athlete request warrants adjustment** (never modify \`readOnly: true\` past/completed days; keep workouts that still fit unchanged).
+${hasExistingReview ? `3. Amend \`output/review.md\` (keep it brief) so it accurately incorporates the extra data${hasFollowUps ? ' and the athlete\'s answers' : ''} across ${amendment.baseReport.weekStartDate}–${amendment.extendedWeekEndDate}, and update \`output/questions.json\` (follow-up questions; usually \`[]\`).\n4.` : '3.'} Amend \`output/schedule.json\` and \`output/workouts/<date>.md\` **only where the extra data or athlete request warrants adjustment** (never modify \`readOnly: true\` past/completed days; keep workouts that still fit unchanged).${memoriesCount > 0 ? ' List any outdated notes in \`output/retired_notes.json\` (usually \`[]\`).' : ''}
 ${hasExistingReview ? '5.' : '4.'} Run \`node tools/validate.mjs\` and fix any errors before finishing.`;
   }
 
@@ -334,7 +335,7 @@ Read \`INSTRUCTIONS.md\` first.
 ## Task
 1. Read \`INSTRUCTIONS.md\`, \`profile.json\`${activeRoadmap ? ', `roadmap.json`' : ''}${hasPlannedPreviousWeek ? ', and `previous_plan.json`' : ''} (plus \`races.json\` and \`notes.json\` if non-empty).
 2. Inspect the runs with \`node tools/runs.mjs --window --splits\`. Check prior weeks with \`node tools/runs.mjs --summary\` to choose a sustainable load, keeping the review itself within the window.
-3. ${hasPlannedPreviousWeek ? 'Write a brief plan-vs-actual review to `output/review.md`, add any follow-up questions for the athlete to `output/questions.json` (usually `[]`), then fill' : 'Fill'} \`output/schedule.json\` and add workout instructions in \`output/workouts/<date>.md\` as needed.
+3. ${hasPlannedPreviousWeek ? 'Write a brief plan-vs-actual review to `output/review.md`, add any follow-up questions for the athlete to `output/questions.json` (usually `[]`), then fill' : 'Fill'} \`output/schedule.json\` and add workout instructions in \`output/workouts/<date>.md\` as needed.${memoriesCount > 0 ? ' List any outdated notes in \`output/retired_notes.json\` (usually \`[]\`).' : ''}
 4. Run \`node tools/validate.mjs\` and fix any errors before finishing.`;
 }
 
@@ -342,6 +343,8 @@ export interface GenerateReviewResult {
   analysis: WeeklyReviewAnalysis;
   assessmentMarkdown?: string;
   roadmapDraft?: ProposedRoadmapDraft;
+  /** Field Notes this review found outdated, for the caller to retire once it saves the review. */
+  retiredNotes?: RetiredNoteDraft[];
   generatorMode: GeneratorMode;
   modelUsed: string;
 }
@@ -536,6 +539,7 @@ export async function generateWeeklyCoachingReview(
     applyCoachVdotChange(result.vdot);
     return {
       analysis: result.analysis,
+      ...(result.retiredNotes ? { retiredNotes: result.retiredNotes } : {}),
       ...(result.assessmentMarkdown ? { assessmentMarkdown: result.assessmentMarkdown } : {}),
       ...(result.roadmapDraft ? { roadmapDraft: result.roadmapDraft } : {}),
       generatorMode: outcome.generatorMode,

@@ -32,6 +32,9 @@ nonisolated struct CoachMemory: Codable, Sendable, Hashable, Identifiable {
     var source: String
     var createdAt: String
     var updatedAt: String
+    /// Set once the coach cleaned the memory up; it can be restored.
+    var retiredAt: String?
+    var retiredReason: String?
 }
 
 nonisolated struct WorkoutAdjustmentSummary: Codable, Sendable, Hashable {
@@ -216,4 +219,6 @@ nonisolated struct CoachSessionsResponse: Codable, Sendable {
 
 nonisolated struct CoachMemoriesResponse: Codable, Sendable {
     var memories: [CoachMemory]
+    /// Memories the coach cleaned up. Missing from servers that don't do that yet.
+    var retired: [CoachMemory]?
 }

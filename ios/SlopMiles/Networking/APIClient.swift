@@ -546,21 +546,25 @@ nonisolated extension APIClient {
         try await send(.delete, "api/coach/sessions/\(id)", as: CoachSessionsResponse.self).sessions
     }
 
-    func memories() async throws -> [CoachMemory] {
-        try await send(.get, "api/coach/memories", as: CoachMemoriesResponse.self).memories
+    func memories() async throws -> CoachMemoriesResponse {
+        try await send(.get, "api/coach/memories", as: CoachMemoriesResponse.self)
     }
 
-    func createMemory(content: String, category: String) async throws -> [CoachMemory] {
+    func createMemory(content: String, category: String) async throws -> CoachMemoriesResponse {
         struct Body: Encodable, Sendable { let content: String; let category: String }
-        return try await send(.post, "api/coach/memories", body: Body(content: content, category: category), as: CoachMemoriesResponse.self).memories
+        return try await send(.post, "api/coach/memories", body: Body(content: content, category: category), as: CoachMemoriesResponse.self)
     }
 
-    func updateMemory(id: String, content: String, category: String) async throws -> [CoachMemory] {
+    func updateMemory(id: String, content: String, category: String) async throws -> CoachMemoriesResponse {
         struct Body: Encodable, Sendable { let content: String; let category: String }
-        return try await send(.put, "api/coach/memories/\(id)", body: Body(content: content, category: category), as: CoachMemoriesResponse.self).memories
+        return try await send(.put, "api/coach/memories/\(id)", body: Body(content: content, category: category), as: CoachMemoriesResponse.self)
     }
 
-    func deleteMemory(id: String) async throws -> [CoachMemory] {
-        try await send(.delete, "api/coach/memories/\(id)", as: CoachMemoriesResponse.self).memories
+    func deleteMemory(id: String) async throws -> CoachMemoriesResponse {
+        try await send(.delete, "api/coach/memories/\(id)", as: CoachMemoriesResponse.self)
+    }
+
+    func restoreMemory(id: String) async throws -> CoachMemoriesResponse {
+        try await send(.post, "api/coach/memories/\(id)/restore", as: CoachMemoriesResponse.self)
     }
 }

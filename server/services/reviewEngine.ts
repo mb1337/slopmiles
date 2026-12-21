@@ -55,7 +55,9 @@ import {
   getScheduleConfig,
   getWeeklyReportById,
   listAssessments,
+  getCoachMemoryById,
   listCoachMemories,
+  retireCoachMemory,
   listHealthWorkouts,
   listRaces,
   listRoadmaps,
@@ -73,7 +75,7 @@ import {
   getCurrentVdot,
 } from '../db.js';
 import { checkWorkspaceCoachAvailability } from './aiProvider.js';
-import type { ReviewAmendmentContext } from './coachWorkspace.js';
+import type { RetiredNoteDraft, ReviewAmendmentContext } from './coachWorkspace.js';
 import {
   DEMO_UNAVAILABLE_IN_PRODUCTION_MESSAGE,
   getDemoRuns,
@@ -119,6 +121,24 @@ function describeLogGenerator(dataSource: DataSourceMode, modelUsed: string): st
     return `from ${source} · preview only (AI CLI unavailable)`;
   }
   return `from ${source} with ${modelUsed}`;
+}
+
+/**
+ * Retires the Field Notes a review found outdated and returns a note for the log. Called when the
+ * review is saved, without marking coaching context as changed, so a review's own cleanup never
+ * looks like new data to amend with. Notes changed while the review ran are left alone.
+ */
+function retireOutdatedNotes(
+  drafts: RetiredNoteDraft[] | undefined,
+  reviewedMemories: CoachMemory[]
+): string {
+  const reviewedAt = new Map(reviewedMemories.map((m) => [m.id, m.updatedAt]));
+  const retired = (drafts ?? []).filter(
+    (draft) =>
+      getCoachMemoryById(draft.id)?.updatedAt === reviewedAt.get(draft.id) &&
+      retireCoachMemory(draft.id, draft.reason, { touchContext: false })
+  ).length;
+  return retired > 0 ? ` · cleaned up ${retired} ${retired === 1 ? 'memory' : 'memories'}` : '';
 }
 
 export async function fetchRunsForSource(
@@ -920,7 +940,7 @@ export async function amendWeeklyReviewReport(options: {
       weekStartDate,
       weekEndDate
     );
-    const { analysis, generatorMode, modelUsed } = await generateWeeklyCoachingReview(
+    const { analysis, retiredNotes, generatorMode, modelUsed } = await generateWeeklyCoachingReview(
       mergedRuns,
       athlete,
       previousReports,
@@ -1036,12 +1056,13 @@ export async function amendWeeklyReviewReport(options: {
       }).plan;
       options.commitProposal?.(result);
       saveWeeklyReport(amendedReport);
+      const cleanupLabel = retireOutdatedNotes(retiredNotes, memories);
       appendSchedulerLog({
         id: crypto.randomUUID(),
         timestamp: now.toISOString(),
         triggerType,
         status: 'success',
-        message: `${verb} ${reviewLabel} (${spanDays} days) with ${deltaLabel} · ${mergedRuns.length} runs, ${formatLogDistance(stats.totalDistanceKm)} ${describeLogGenerator(dataSource, modelUsed)}`,
+        message: `${verb} ${reviewLabel} (${spanDays} days) with ${deltaLabel} · ${mergedRuns.length} runs, ${formatLogDistance(stats.totalDistanceKm)} ${describeLogGenerator(dataSource, modelUsed)}${cleanupLabel}`,
         reportId: amendedReport.id,
       });
     });
@@ -1577,7 +1598,7 @@ export async function runWeeklyReviewJob(options?: {
     const assessmentsForReview = listAssessments(8, dataSource);
     const previousRoadmaps = listRoadmaps(8, dataSource);
 
-    const { analysis, generatorMode, modelUsed } =
+    const { analysis, retiredNotes, generatorMode, modelUsed } =
       await generateWeeklyCoachingReview(runs, athlete, previousReports, races, {
         allowDemoFallback: options?.allowDemoFallback ?? false,
         schedule,
@@ -1637,6 +1658,7 @@ export async function runWeeklyReviewJob(options?: {
     };
 
     saveWeeklyReport(report);
+    const cleanupLabel = retireOutdatedNotes(retiredNotes, memories);
 
     appendSchedulerLog({
       id: crypto.randomUUID(),
@@ -1644,8 +1666,8 @@ export async function runWeeklyReviewJob(options?: {
       triggerType,
       status: 'success',
       message: hasPlannedPreviousWeek
-        ? `Weekly review and next plan · ${runs.length} runs, ${formatLogDistance(stats.totalDistanceKm)} ${describeLogGenerator(dataSource, modelUsed)}`
-        : `Next weekly plan (no prior plan to review) · ${runs.length} runs ${describeLogGenerator(dataSource, modelUsed)}`,
+        ? `Weekly review and next plan · ${runs.length} runs, ${formatLogDistance(stats.totalDistanceKm)} ${describeLogGenerator(dataSource, modelUsed)}${cleanupLabel}`
+        : `Next weekly plan (no prior plan to review) · ${runs.length} runs ${describeLogGenerator(dataSource, modelUsed)}${cleanupLabel}`,
       reportId: report.id,
     });
 

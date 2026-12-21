@@ -55,7 +55,6 @@ import { getSessionRuns } from '../../shared/workoutSession.js';
 import {
   appendCoachChatMessage,
   createCoachChatSession,
-  deleteCoachMemory,
   deleteRace,
   deleteRunCorrection,
   deleteRunNote,
@@ -86,6 +85,7 @@ import {
   listSyncedRuns,
   listVdotHistory,
   listWeeklyReports,
+  retireCoachMemory,
   saveCoachMemory,
   saveCurrentVdot,
   saveRace,
@@ -201,6 +201,11 @@ function formatChatMessageLine(
     if (m.actions.memoriesAdded?.length) {
       tags.push(
         `[Saved note: ${m.actions.memoriesAdded.map((mem) => mem.content).join('; ')}]`
+      );
+    }
+    if (m.actions.memoriesRemoved?.length) {
+      tags.push(
+        `[Retired note: ${m.actions.memoriesRemoved.map((mem) => mem.content).join('; ')}]`
       );
     }
     if (m.actions.vdotUpdated) {
@@ -427,12 +432,23 @@ function buildCoachChatPrompt(params: {
 function applyAutoNotes(changes: ChatWorkspaceChanges): {
   memoriesAdded: CoachMemory[];
   memoriesUpdated: CoachMemory[];
+  memoriesRemoved: Array<{ id: string; content: string }>;
 } {
+  // The athlete can restore a retired note in Settings, so the coach clears stale ones by itself.
+  const memoriesRemoved: Array<{ id: string; content: string }> = [];
+  for (const note of changes.notesRemoved) {
+    // Leave a note the athlete rewrote while the coach was working.
+    if (getCoachMemoryById(note.id)?.content.trim() !== note.content.trim()) continue;
+    if (retireCoachMemory(note.id, 'Cleaned up in chat')) {
+      memoriesRemoved.push({ id: note.id, content: note.content });
+    }
+  }
+
   const memoriesUpdated: CoachMemory[] = [];
   const nowIso = new Date().toISOString();
   for (const item of changes.notesUpdated) {
     const existing = getCoachMemoryById(item.id);
-    if (!existing) continue;
+    if (!existing || existing.retiredAt) continue;
     const category: CoachMemoryCategory = VALID_MEMORY_CATEGORIES.includes(item.category)
       ? item.category
       : existing.category;
@@ -472,7 +488,7 @@ function applyAutoNotes(changes: ChatWorkspaceChanges): {
     memoriesAdded.push(mem);
   }
 
-  return { memoriesAdded, memoriesUpdated };
+  return { memoriesAdded, memoriesUpdated, memoriesRemoved };
 }
 
 function applyAutoRunNotes(
@@ -769,20 +785,19 @@ async function executeCoachChatTurn(options: CoachChatTurnOptions): Promise<Coac
   if (!session) throw new Error('Chat session not found.');
   if (workspaceId) workspaceIdBySession.set(session.id, workspaceId);
 
-  // Auto-apply non-destructive Field Notes & Run Notes additions/updates; removals are staged below
-  const { memoriesAdded, memoriesUpdated } = applyAutoNotes(changes);
+  // Auto-apply Field Notes changes and Run Notes additions/updates; Run Note removals are staged below
+  const { memoriesAdded, memoriesUpdated, memoriesRemoved } = applyAutoNotes(changes);
   const { runNotesAdded, runNotesUpdated } = applyAutoRunNotes(changes, session.id);
   const vdotUpdated = changes.vdot
     ? (saveCurrentVdot(changes.vdot, { setBy: 'coach' }) ?? undefined)
     : undefined;
 
-  // Stage plan edits, race edits, run corrections, and note removals as a pending proposal for user approval
+  // Stage plan edits, race edits, run corrections, and run note removals as a pending proposal for user approval
   const hasProposal =
     changes.workouts.length > 0 ||
     changes.racesAdded.length > 0 ||
     changes.racesUpdated.length > 0 ||
     changes.racesRemoved.length > 0 ||
-    changes.notesRemoved.length > 0 ||
     changes.runNotesRemoved.length > 0 ||
     changes.runCorrections.length > 0 ||
     changes.runCorrectionsRemoved.length > 0 ||
@@ -797,7 +812,6 @@ async function executeCoachChatTurn(options: CoachChatTurnOptions): Promise<Coac
         racesAdded: changes.racesAdded.length > 0 ? changes.racesAdded : undefined,
         racesUpdated: changes.racesUpdated.length > 0 ? changes.racesUpdated : undefined,
         racesRemoved: changes.racesRemoved.length > 0 ? changes.racesRemoved : undefined,
-        notesRemoved: changes.notesRemoved.length > 0 ? changes.notesRemoved : undefined,
         runNotesRemoved: changes.runNotesRemoved.length > 0 ? changes.runNotesRemoved : undefined,
         runCorrections: changes.runCorrections.length > 0 ? changes.runCorrections : undefined,
         runCorrectionsRemoved:
@@ -811,12 +825,14 @@ async function executeCoachChatTurn(options: CoachChatTurnOptions): Promise<Coac
     proposal ||
     memoriesAdded.length > 0 ||
     memoriesUpdated.length > 0 ||
+    memoriesRemoved.length > 0 ||
     runNotesAdded.length > 0 ||
     runNotesUpdated.length > 0 ||
     vdotUpdated
       ? {
           memoriesAdded: memoriesAdded.length > 0 ? memoriesAdded : undefined,
           memoriesUpdated: memoriesUpdated.length > 0 ? memoriesUpdated : undefined,
+          memoriesRemoved: memoriesRemoved.length > 0 ? memoriesRemoved : undefined,
           runNotesAdded: runNotesAdded.length > 0 ? runNotesAdded : undefined,
           runNotesUpdated: runNotesUpdated.length > 0 ? runNotesUpdated : undefined,
           vdotUpdated,
@@ -1055,7 +1071,7 @@ function stageCoachChatProposal(
   if (proposal.notesRemoved?.length) {
     for (const rem of proposal.notesRemoved) {
       const existing = getCoachMemoryById(rem.id);
-      if (!existing) {
+      if (!existing || existing.retiredAt) {
         throw new Error('Cannot apply: one of the Field Notes to retire was already removed.');
       }
       if (existing.content.trim() !== rem.content.trim()) {
@@ -1382,7 +1398,7 @@ function stageCoachChatProposal(
     for (const race of racesRemoved) deleteRace(race.id);
     for (const race of raceUpdates) saveRace(race);
     for (const race of racesAdded) saveRace(race);
-    for (const note of memoriesRemoved) deleteCoachMemory(note.id);
+    for (const note of memoriesRemoved) retireCoachMemory(note.id, 'Cleaned up in chat');
     for (const note of runNotesRemoved) deleteRunNote(note.id);
     for (const corr of correctionUpdates) saveRunCorrection(corr);
     for (const corr of runCorrectionsRemoved) deleteRunCorrection(corr.runId);

@@ -15,7 +15,7 @@ A personal full-stack web app that automatically reviews your weekly Apple Healt
   - Set **Where You Run** in Settings and the coach checks the week's forecast there before planning, using the web search built into `agy` and `codex` (no weather API key or MCP server needed). Leave it blank to plan without weather.
   - When the weather is bad, or when you ask in chat, the coach puts a run on the **treadmill**: planned by time, belt speed, incline and heart rate, and judged without the distance and pace a watch guesses on a treadmill.
 - **Coach Chat, Proposals & Memories**:
-  - Multi-session AI coach chat with access to your runs, plans, roadmaps, and VDOT history. Changes to workouts, races, run corrections, or roadmaps arrive as reviewable proposals you can apply or discard, alongside persistent coach memories.
+  - Multi-session AI coach chat with access to your runs, plans, roadmaps, and VDOT history. Changes to workouts, races, run corrections, or roadmaps arrive as reviewable proposals you can apply or discard, alongside persistent coach memories. The coach cleans up memories that stop being useful, in chat and in weekly reviews; you can restore them in Settings → Coach.
 - **Multi-Week Assessments & Macrocycle Roadmaps**:
   - Generates an Initial Assessment and periodized multi-phase training roadmap around your goal races, with target-versus-logged volume charts and automatic reassessment as macrocycles wrap up.
 - **Review-Day Aligned Weekly Plans, Race Calendar, Shoes & VDOT**:

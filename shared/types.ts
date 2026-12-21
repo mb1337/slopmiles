@@ -873,6 +873,17 @@ export interface CoachMemory {
   source: 'coach_chat' | 'manual';
   createdAt: string;
   updatedAt: string;
+  /** Set once the coach retired the note: it no longer reads it, but the athlete can restore it. */
+  retiredAt?: string;
+  retiredReason?: string;
+  /** Set when the athlete restored a retired note: reviews never retire it again on their own. */
+  keptAt?: string;
+}
+
+/** `retired` holds the notes the coach cleaned up, newest first. */
+export interface CoachMemoriesResponse {
+  memories: CoachMemory[];
+  retired: CoachMemory[];
 }
 
 export interface WorkoutAdjustmentSummary {

@@ -541,11 +541,13 @@ struct ProviderModelPicker: View {
 
 // MARK: - Coach memories
 
-/// Notes the coach keeps about you: add, edit and forget them.
+/// Notes the coach keeps about you: add, edit and forget them, or restore ones it cleaned up.
 struct CoachMemoriesSection: View {
     @Environment(AppSession.self) private var session
     @Environment(\.slop) private var theme
     @State private var memories: [CoachMemory] = []
+    @State private var retired: [CoachMemory] = []
+    @State private var showRetired = false
     @State private var hasLoaded = false
     @State private var editing: MemoryEditorTarget?
     @State private var deleting: CoachMemory?
@@ -556,7 +558,7 @@ struct CoachMemoriesSection: View {
     var body: some View {
         SettingsSection(
             String(localized: "Coach Memories"),
-            subtitle: String(localized: "Injuries, preferences and goals your coach remembers.")
+            subtitle: String(localized: "Injuries, preferences and goals your coach remembers. It cleans up ones that no longer matter.")
         ) {
             Button {
                 editing = .new
@@ -580,14 +582,15 @@ struct CoachMemoriesSection: View {
                 }
                 .slopOutlined()
             }
+            if !retired.isEmpty { retiredList }
         }
         .task { await load() }
         .sheet(item: $editing) { target in
             MemoryEditorSheet(memory: target.memory) { content, category in
                 if let memory = target.memory {
-                    memories = try await session.call { try await $0.updateMemory(id: memory.id, content: content, category: category) }
+                    apply(try await session.call { try await $0.updateMemory(id: memory.id, content: content, category: category) })
                 } else {
-                    memories = try await session.call { try await $0.createMemory(content: content, category: category) }
+                    apply(try await session.call { try await $0.createMemory(content: content, category: category) })
                 }
             }
         }
@@ -630,7 +633,7 @@ struct CoachMemoriesSection: View {
                 Button("Forget Memory", role: .destructive) {
                     Task {
                         await $error.capture("Couldn't delete memory") {
-                            memories = try await session.call { try await $0.deleteMemory(id: memory.id) }
+                            apply(try await session.call { try await $0.deleteMemory(id: memory.id) })
                         }
                     }
                 }
@@ -641,9 +644,74 @@ struct CoachMemoriesSection: View {
         .padding(12)
     }
 
+    private var retiredList: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Button {
+                withAnimation(.snappy) { showRetired.toggle() }
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 12, weight: .bold))
+                        .rotationEffect(.degrees(showRetired ? 90 : 0))
+                    Text("Cleaned up")
+                        .bodyFont(14, weight: .bold)
+                        .foregroundStyle(SlopTheme.ink)
+                    Text("\(retired.count)")
+                        .monoFont(12, weight: .semibold)
+                        .foregroundStyle(SlopTheme.muted)
+                }
+                .foregroundStyle(SlopTheme.secondary)
+                .frame(minHeight: 36)
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .accessibilityValue(showRetired ? "Expanded" : "Collapsed")
+
+            if showRetired {
+                VStack(spacing: 0) {
+                    ForEach(Array(retired.enumerated()), id: \.element.id) { index, memory in
+                        if index > 0 { Hairline() }
+                        retiredRow(memory)
+                    }
+                }
+                .slopOutlined()
+            }
+        }
+    }
+
+    private func retiredRow(_ memory: CoachMemory) -> some View {
+        HStack(alignment: .top, spacing: 8) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(memory.content)
+                    .bodyFont(13)
+                    .foregroundStyle(SlopTheme.secondary)
+                if let reason = memory.retiredReason {
+                    Text(reason)
+                        .bodyFont(12)
+                        .foregroundStyle(SlopTheme.muted)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            Button("Restore") {
+                Task {
+                    await $error.capture("Couldn't restore memory") {
+                        apply(try await session.call { try await $0.restoreMemory(id: memory.id) })
+                    }
+                }
+            }
+            .buttonStyle(GhostButtonStyle(color: theme.accent))
+        }
+        .padding(12)
+    }
+
+    private func apply(_ response: CoachMemoriesResponse) {
+        memories = response.memories
+        retired = response.retired ?? []
+    }
+
     private func load() async {
         await $error.capture("Couldn't load memories") {
-            memories = try await session.call { try await $0.memories() }
+            apply(try await session.call { try await $0.memories() })
         }
         hasLoaded = true
     }

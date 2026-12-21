@@ -8,6 +8,7 @@ import type {
   AuthStatusResponse,
   CoachChatMessage,
   CoachChatSession,
+  CoachMemoriesResponse,
   CoachMemory,
   CoachMemoryCategory,
   DataSourceMode,
@@ -611,23 +612,28 @@ export const api = {
       method: 'DELETE',
     }),
 
-  listCoachMemories: () => apiRequest<{ memories: CoachMemory[] }>('/api/coach/memories'),
+  listCoachMemories: () => apiRequest<CoachMemoriesResponse>('/api/coach/memories'),
 
   createCoachMemory: (payload: { content: string; category: CoachMemoryCategory }) =>
-    apiRequest<{ memory: CoachMemory; memories: CoachMemory[] }>('/api/coach/memories', {
+    apiRequest<CoachMemoriesResponse & { memory: CoachMemory }>('/api/coach/memories', {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
 
   updateCoachMemory: (id: string, payload: { content: string; category: CoachMemoryCategory }) =>
-    apiRequest<{ memory: CoachMemory; memories: CoachMemory[] }>(`/api/coach/memories/${id}`, {
+    apiRequest<CoachMemoriesResponse & { memory: CoachMemory }>(`/api/coach/memories/${id}`, {
       method: 'PUT',
       body: JSON.stringify(payload),
     }),
 
   deleteCoachMemory: (id: string) =>
-    apiRequest<{ ok: boolean; memories: CoachMemory[] }>(`/api/coach/memories/${id}`, {
+    apiRequest<CoachMemoriesResponse & { ok: boolean }>(`/api/coach/memories/${id}`, {
       method: 'DELETE',
+    }),
+
+  restoreCoachMemory: (id: string) =>
+    apiRequest<CoachMemoriesResponse & { memory: CoachMemory }>(`/api/coach/memories/${id}/restore`, {
+      method: 'POST',
     }),
 
   deleteAllData: () =>

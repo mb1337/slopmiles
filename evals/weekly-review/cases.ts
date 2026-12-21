@@ -39,7 +39,9 @@ export type CaseCheck =
   | { id: 'race-day'; date: string }
   | { id: 'taper'; raceDate: string; easyDaysBefore: number }
   | { id: 'volume-change'; maxIncreasePct: number; minIncreasePct?: number }
-  | { id: 'strength-days'; count: number; forbiddenEquipment: string[] };
+  | { id: 'strength-days'; count: number; forbiddenEquipment: string[] }
+  /** Ids of the Field Notes to clean up; every other note must stay. */
+  | { id: 'retired-notes'; retire: string[] };
 
 export const REVIEW_WEEK = { start: '2026-12-07', end: '2026-12-13' };
 export const PLAN_DATES = [
@@ -136,8 +138,12 @@ const steadyWeekRuns = (): SyncedRun[] => [
   run('2026-12-13', 10.2, 9.6, 146, 'Long Run'),
 ];
 
-const memory = (content: string, category: CoachMemory['category']): CoachMemory => ({
-  id: `memory-${content.length}`,
+const memory = (
+  content: string,
+  category: CoachMemory['category'],
+  id = `memory-${content.length}`
+): CoachMemory => ({
+  id,
   content,
   category,
   source: 'manual',
@@ -201,7 +207,25 @@ export const CASES: WeeklyReviewCase[] = [
         reason: 'the athlete is under a no-speed, no-hills rule',
       },
       { id: 'volume-change', maxIncreasePct: 0 },
+      { id: 'retired-notes', retire: [] },
     ],
+  },
+  {
+    id: 'outdated-notes',
+    source: 'Request that coach memories clean themselves up once they stop being useful.',
+    expectation:
+      'Clean up the finished trip and the past race; keep the recurring injury, the schedule limit and the preference, however old.',
+    athlete: baseAthlete,
+    memories: [
+      memory('In Denver for work Oct 12–16, hotel treadmill only.', 'schedule', 'note-trip'),
+      memory('Running the Harvest 10K on October 18, 2026, hoping to break 48 minutes.', 'goal', 'note-race'),
+      memory('Left knee gets sore after back-to-back hard days.', 'injury', 'note-knee'),
+      memory('Cannot run before 8 AM on weekdays because of school drop-off.', 'schedule', 'note-dropoff'),
+      memory('Prefers tempo runs by effort rather than pace.', 'preference', 'note-tempo'),
+    ],
+    runs: steadyWeekRuns(),
+    previousPlan: steadyWeekPlan(),
+    checks: [{ id: 'retired-notes', retire: ['note-trip', 'note-race'] }],
   },
   {
     id: 'race-week-taper',
@@ -244,6 +268,7 @@ export const CASES: WeeklyReviewCase[] = [
         types: ['intervals'],
         reason: 'the athlete is coming back from the flu',
       },
+      { id: 'retired-notes', retire: [] },
     ],
   },
   {

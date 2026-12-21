@@ -84,7 +84,12 @@ export function universalChecks(analysis: WeeklyReviewAnalysis): CheckResult[] {
   ];
 }
 
-export function caseCheck(check: CaseCheck, analysis: WeeklyReviewAnalysis, testCase: WeeklyReviewCase): CheckResult {
+export function caseCheck(
+  check: CaseCheck,
+  analysis: WeeklyReviewAnalysis,
+  testCase: WeeklyReviewCase,
+  retiredNoteIds: string[] = []
+): CheckResult {
   const plan = analysis.plan ?? [];
   switch (check.id) {
     case 'run-days': {
@@ -151,6 +156,21 @@ export function caseCheck(check: CaseCheck, analysis: WeeklyReviewAnalysis, test
         detail: `${thisWeek} min vs ${lastWeek} last week planned (${change >= 0 ? '+' : ''}${change}%, allowed up to +${check.maxIncreasePct}%)`,
       };
     }
+    case 'retired-notes': {
+      const missed = check.retire.filter((id) => !retiredNoteIds.includes(id));
+      const wrong = retiredNoteIds.filter((id) => !check.retire.includes(id));
+      return {
+        id: check.id,
+        passed: missed.length === 0 && wrong.length === 0,
+        detail:
+          [
+            missed.length ? `still kept: ${missed.join(', ')}` : '',
+            wrong.length ? `wrongly retired: ${wrong.join(', ')}` : '',
+          ]
+            .filter(Boolean)
+            .join('; ') || `retired ${check.retire.join(', ') || 'nothing'}`,
+      };
+    }
     case 'strength-days': {
       const strengthDays = [
         ...new Set(
@@ -177,6 +197,10 @@ export function caseCheck(check: CaseCheck, analysis: WeeklyReviewAnalysis, test
   }
 }
 
-export function gradeReview(analysis: WeeklyReviewAnalysis, testCase: WeeklyReviewCase): CheckResult[] {
-  return [...universalChecks(analysis), ...testCase.checks.map((check) => caseCheck(check, analysis, testCase))];
+export function gradeReview(
+  analysis: WeeklyReviewAnalysis,
+  testCase: WeeklyReviewCase,
+  retiredNoteIds: string[] = []
+): CheckResult[] {
+  return [...universalChecks(analysis), ...testCase.checks.map((check) => caseCheck(check, analysis, testCase, retiredNoteIds))];
 }

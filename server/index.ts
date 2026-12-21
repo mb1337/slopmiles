@@ -7,6 +7,7 @@ import type {
   AiProviderMode,
   AuthSessionSummary,
   AuthTokenResponse,
+  CoachMemoriesResponse,
   CoachMemory,
   CoachMemoryCategory,
   DataSourceMode,
@@ -79,6 +80,8 @@ import {
   listCoachChatMessages,
   listCoachChatSessions,
   listCoachMemories,
+  listRetiredCoachMemories,
+  restoreCoachMemory,
   listPushSubscriptionSummaries,
   listRaces,
   listRoadmaps,
@@ -1846,8 +1849,13 @@ app.post('/api/coach/chat/messages/:id/discard', (req, res) => {
   }
 });
 
+const coachMemoryLists = (): CoachMemoriesResponse => ({
+  memories: listCoachMemories(),
+  retired: listRetiredCoachMemories(),
+});
+
 app.get('/api/coach/memories', (_req, res) => {
-  res.json({ memories: listCoachMemories() });
+  res.json(coachMemoryLists());
 });
 
 app.post('/api/coach/memories', (req, res) => {
@@ -1870,7 +1878,7 @@ app.post('/api/coach/memories', (req, res) => {
     updatedAt: nowIso,
   };
   saveCoachMemory(memory);
-  res.status(201).json({ memory, memories: listCoachMemories() });
+  res.status(201).json({ memory, ...coachMemoryLists() });
 });
 
 app.put('/api/coach/memories/:id', (req, res) => {
@@ -1897,7 +1905,16 @@ app.put('/api/coach/memories/:id', (req, res) => {
     updatedAt: new Date().toISOString(),
   };
   saveCoachMemory(updated);
-  res.json({ memory: updated, memories: listCoachMemories() });
+  res.json({ memory: updated, ...coachMemoryLists() });
+});
+
+app.post('/api/coach/memories/:id/restore', (req, res) => {
+  const memory = restoreCoachMemory(req.params.id);
+  if (!memory) {
+    res.status(404).json({ error: 'Memory not found' });
+    return;
+  }
+  res.json({ memory, ...coachMemoryLists() });
 });
 
 app.delete('/api/coach/memories/:id', (req, res) => {
@@ -1906,7 +1923,7 @@ app.delete('/api/coach/memories/:id', (req, res) => {
     res.status(404).json({ error: 'Memory not found' });
     return;
   }
-  res.json({ ok: true, memories: listCoachMemories() });
+  res.json({ ok: true, ...coachMemoryLists() });
 });
 
 // Current VDOT (the coach can also set this on its own from chat, reviews, and assessments)

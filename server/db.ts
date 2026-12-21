@@ -230,7 +230,10 @@ db.exec(`
     category TEXT NOT NULL,
     source TEXT NOT NULL,
     created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL
+    updated_at TEXT NOT NULL,
+    retired_at TEXT,
+    retired_reason TEXT,
+    kept_at TEXT
   );
 
   CREATE TABLE IF NOT EXISTS coach_chat_sessions (
@@ -422,6 +425,18 @@ db.exec(`
   );
   if (!cols.has('summary')) {
     db.exec('ALTER TABLE coach_chat_messages ADD COLUMN summary TEXT');
+  }
+}
+
+// Notes the coach retired once they stopped being useful, and ones the athlete restored.
+{
+  const cols = new Set(
+    (
+      db.prepare('PRAGMA table_info(coach_memories)').all() as unknown as Array<{ name: string }>
+    ).map((c) => c.name)
+  );
+  for (const col of ['retired_at', 'retired_reason', 'kept_at']) {
+    if (!cols.has(col)) db.exec(`ALTER TABLE coach_memories ADD COLUMN ${col} TEXT`);
   }
 }
 
@@ -2788,6 +2803,9 @@ interface CoachMemoryRow {
   source: 'coach_chat' | 'manual';
   created_at: string;
   updated_at: string;
+  retired_at: string | null;
+  retired_reason: string | null;
+  kept_at: string | null;
 }
 
 function rowToCoachMemory(row: CoachMemoryRow): CoachMemory {
@@ -2798,12 +2816,27 @@ function rowToCoachMemory(row: CoachMemoryRow): CoachMemory {
     source: row.source,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
+    ...(row.retired_at ? { retiredAt: row.retired_at } : {}),
+    ...(row.retired_at && row.retired_reason ? { retiredReason: row.retired_reason } : {}),
+    ...(row.kept_at ? { keptAt: row.kept_at } : {}),
   };
 }
 
+/** The notes the coach reads. Retired ones are in listRetiredCoachMemories. */
 export function listCoachMemories(): CoachMemory[] {
   const rows = db
-    .prepare('SELECT * FROM coach_memories ORDER BY updated_at DESC, created_at DESC')
+    .prepare(
+      'SELECT * FROM coach_memories WHERE retired_at IS NULL ORDER BY updated_at DESC, created_at DESC'
+    )
+    .all() as unknown as CoachMemoryRow[];
+  return rows.map(rowToCoachMemory);
+}
+
+export function listRetiredCoachMemories(): CoachMemory[] {
+  const rows = db
+    .prepare(
+      'SELECT * FROM coach_memories WHERE retired_at IS NOT NULL ORDER BY retired_at DESC, updated_at DESC'
+    )
     .all() as unknown as CoachMemoryRow[];
   return rows.map(rowToCoachMemory);
 }
@@ -2833,6 +2866,38 @@ export function saveCoachMemory(memory: CoachMemory): CoachMemory {
   );
   touchCoachContextUpdatedAt();
   return memory;
+}
+
+/**
+ * Takes a note out of what the coach reads, keeping it so the athlete can restore it. A review
+ * passes `touchContext: false` so its own cleanup doesn't count as new information to amend with.
+ */
+export function retireCoachMemory(
+  id: string,
+  reason: string,
+  options: { touchContext?: boolean; now?: Date } = {}
+): boolean {
+  const res = db
+    .prepare(
+      'UPDATE coach_memories SET retired_at = ?, retired_reason = ? WHERE id = ? AND retired_at IS NULL'
+    )
+    .run((options.now ?? new Date()).toISOString(), reason.trim() || null, id);
+  if (res.changes > 0 && options.touchContext !== false) touchCoachContextUpdatedAt();
+  return res.changes > 0;
+}
+
+/** Puts a retired note back. It counts as updated now, and reviews won't retire it again. */
+export function restoreCoachMemory(id: string): CoachMemory | null {
+  const nowIso = new Date().toISOString();
+  const res = db
+    .prepare(
+      `UPDATE coach_memories
+       SET retired_at = NULL, retired_reason = NULL, kept_at = ?, updated_at = ?
+       WHERE id = ? AND retired_at IS NOT NULL`
+    )
+    .run(nowIso, nowIso, id);
+  if (res.changes > 0) touchCoachContextUpdatedAt();
+  return getCoachMemoryById(id);
 }
 
 export function deleteCoachMemory(id: string): boolean {

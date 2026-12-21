@@ -10,7 +10,7 @@ the workspace writes.
 
 | Eval                              | Measures                                                                                   |
 | --------------------------------- | ------------------------------------------------------------------------------------------ |
-| [weekly-review](weekly-review/)   | Whether the weekly plan follows the athlete's run days, long-run day, injuries, races, volume and equipment. |
+| [weekly-review](weekly-review/)   | Whether the weekly plan follows the athlete's run days, long-run day, injuries, races, volume and equipment, and whether outdated notes are cleaned up. |
 
 ## Run an eval
 
