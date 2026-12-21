@@ -32,7 +32,7 @@ import {
   getDefaultMacrocycleId,
   type MacrocyclePeriod,
 } from '../../shared/macrocycles';
-import { mergeRunsById } from '../../shared/trainingWeeks';
+import { diffDaysIso, mergeRunsById } from '../../shared/trainingWeeks';
 import {
   formatDateTime,
   formatDistance,
@@ -82,6 +82,48 @@ function formatDistanceRange(
   if (a && b && a !== b) return `${a}–${b} ${units}/wk`;
   if (a || b) return `~${a ?? b} ${units}/wk`;
   return null;
+}
+
+/** The cycle's progress, with each phase in its own color: solid once elapsed, tinted while ahead. */
+function CycleProgressBar({ macrocycle, label }: { macrocycle: MacrocyclePeriod; label: string }) {
+  const { progressPct, elapsedDays } = macrocycle.progress;
+  const phases = macrocycle.roadmap?.phases ?? [];
+
+  if (phases.length === 0) {
+    return (
+      <progress className="slop-progress mt-2" value={progressPct} max={100} aria-label={label} />
+    );
+  }
+
+  return (
+    <div
+      role="progressbar"
+      aria-label={label}
+      aria-valuemin={0}
+      aria-valuemax={100}
+      aria-valuenow={progressPct}
+      className="mt-2 flex h-2 w-full gap-0.5 overflow-clip rounded-full forced-color-adjust-none"
+    >
+      {phases.map((phase) => {
+        const { hex, label: phaseLabel } = PHASE_STYLES[phase.phaseType] ?? PHASE_STYLES.build;
+        const days = Math.max(1, diffDaysIso(phase.endDate, phase.startDate) + 1);
+        const daysBefore = diffDaysIso(phase.startDate, macrocycle.startDate);
+        const elapsedPct = Math.min(1, Math.max(0, (elapsedDays - daysBefore) / days)) * 100;
+        return (
+          <div
+            key={phase.id}
+            title={`${phaseLabel}: ${phase.name}`}
+            className="min-w-0"
+            style={{
+              flexGrow: days,
+              flexBasis: 0,
+              background: `linear-gradient(to right, ${hex} ${elapsedPct}%, color-mix(in srgb, ${hex} 30%, transparent) ${elapsedPct}%)`,
+            }}
+          />
+        );
+      })}
+    </div>
+  );
 }
 
 export function RoadmapView({
@@ -293,11 +335,9 @@ export function RoadmapView({
                         </span>
                       </div>
 
-                      <progress
-                        className="slop-progress mt-2"
-                        value={selectedMacrocycle.progress.progressPct}
-                        max={100}
-                        aria-label={
+                      <CycleProgressBar
+                        macrocycle={selectedMacrocycle}
+                        label={
                           selectedMacrocycle.progress.daysUntil <= 0
                             ? `Macrocycle complete (${selectedMacrocycle.progress.totalDays} days); end-of-cycle assessment runs on next weekly review`
                             : `Macrocycle progress: ${selectedMacrocycle.progress.elapsedDays} of ${selectedMacrocycle.progress.totalDays} days elapsed (${selectedMacrocycle.progress.progressPct}%), ${selectedMacrocycle.progress.daysUntil} ${selectedMacrocycle.progress.daysUntil === 1 ? 'day' : 'days'} remaining`
@@ -327,11 +367,9 @@ export function RoadmapView({
                         </span>
                       </div>
 
-                      <progress
-                        className="slop-progress mt-2"
-                        value={selectedMacrocycle.progress.progressPct}
-                        max={100}
-                        aria-label={`Macrocycle progress: ${selectedMacrocycle.progress.progressPct}%`}
+                      <CycleProgressBar
+                        macrocycle={selectedMacrocycle}
+                        label={`Macrocycle progress: ${selectedMacrocycle.progress.progressPct}%`}
                       />
                     </>
                   )}

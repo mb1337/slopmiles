@@ -518,7 +518,11 @@ private struct CycleHeader: View {
                             .foregroundStyle(Hue.emerald.strongText)
                     }
                 }
-                SlopProgressBar(fraction: Double(pct) / 100)
+                if let roadmap = cycle.roadmap, !roadmap.phases.isEmpty {
+                    PhaseProgressBar(cycle: cycle, phases: roadmap.phases)
+                } else {
+                    SlopProgressBar(fraction: Double(pct) / 100)
+                }
             }
 
             Hairline()
@@ -534,6 +538,44 @@ private struct CycleHeader: View {
                 StatStripItem(label: String(localized: "Avg HR"), value: stats.avgHeartrate.map { "\(Int($0.rounded())) bpm" } ?? "—"),
             ])
         }
+    }
+}
+
+/// The cycle's progress, with each phase in its own color: solid once elapsed, tinted while ahead
+/// (`CycleProgressBar` in src/components/RoadmapView.tsx).
+private struct PhaseProgressBar: View {
+    let cycle: RoadmapCycle
+    let phases: [RoadmapPhase]
+
+    private let gap: CGFloat = 2
+
+    var body: some View {
+        let days = phases.map { max(1, (DateFormatting.daysBetween($0.startDate, $0.endDate) ?? 0) + 1) }
+        let total = CGFloat(days.reduce(0, +))
+        GeometryReader { proxy in
+            let available = max(0, proxy.size.width - gap * CGFloat(phases.count - 1))
+            HStack(spacing: gap) {
+                ForEach(Array(phases.enumerated()), id: \.element.id) { index, phase in
+                    let width = available * CGFloat(days[index]) / total
+                    let color = phase.phaseType.color
+                    ZStack(alignment: .leading) {
+                        Rectangle().fill(color.opacity(0.3))
+                        Rectangle().fill(color)
+                            .frame(width: width * elapsedFraction(phase, days: days[index]))
+                    }
+                    .frame(width: width)
+                }
+            }
+        }
+        .frame(height: 8)
+        .clipShape(Capsule())
+        .accessibilityElement()
+        .accessibilityValue(Text(Double(cycle.progressPct) / 100, format: .percent.precision(.fractionLength(0))))
+    }
+
+    private func elapsedFraction(_ phase: RoadmapPhase, days: Int) -> CGFloat {
+        let before = DateFormatting.daysBetween(cycle.startDate, phase.startDate) ?? 0
+        return min(1, max(0, CGFloat(cycle.elapsedDays - before) / CGFloat(days)))
     }
 }
 
