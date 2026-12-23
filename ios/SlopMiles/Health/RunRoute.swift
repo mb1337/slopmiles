@@ -25,6 +25,10 @@ nonisolated struct RunRoute: Sendable {
     let pauses: [ClosedRange<TimeInterval>]
     /// Smoothed elevation along each segment, for the graph. Empty when the watch recorded none.
     let elevation: [[ElevationSample]]
+    /// `[secondsSinceStart, bpm]` pairs, in time order.
+    let heartRate: HealthSeriesPoints
+    /// The watch's running total of meters by seconds of running, so a pause takes no time.
+    private let distanceByMovingTime: [(seconds: TimeInterval, meters: Double)]
 
     /// Fixes less certain than this (meters) are left out.
     static let maxHorizontalAccuracy: CLLocationAccuracy = 50
@@ -35,8 +39,15 @@ nonisolated struct RunRoute: Sendable {
     static let gapSeconds: TimeInterval = 60
     static let gapMeters: CLLocationDistance = 200
 
-    /// Nil when there aren't enough good fixes to draw a line.
-    init?(locations: [CLLocation], workoutStart: Date, pauses: [ClosedRange<TimeInterval>] = []) {
+    /// `heartRate` and `distance` (a running total) are `[secondsSinceStart, value]` pairs in time
+    /// order. Nil when there aren't enough good fixes to draw a line.
+    init?(
+        locations: [CLLocation],
+        workoutStart: Date,
+        pauses: [ClosedRange<TimeInterval>] = [],
+        heartRate: HealthSeriesPoints = [],
+        distance watchDistance: HealthSeriesPoints = []
+    ) {
         let fixes = locations
             .filter {
                 $0.horizontalAccuracy >= 0 && $0.horizontalAccuracy <= Self.maxHorizontalAccuracy
@@ -88,6 +99,8 @@ nonisolated struct RunRoute: Sendable {
         self.segments = segments
         self.pauses = pauses
         elevation = Self.elevationProfile(of: segments)
+        self.heartRate = heartRate
+        distanceByMovingTime = watchDistance.map { (Self.movingTime(at: $0[0], pauses: pauses), $0[1]) }
     }
 
     var start: CLLocationCoordinate2D { segments[0][0].coordinate }
@@ -138,16 +151,69 @@ nonisolated struct RunRoute: Sendable {
     private static func point(at offset: TimeInterval, from a: Point, to b: Point) -> Point {
         guard offset > a.offset else { return a }
         guard offset < b.offset else { return b }
-        let fraction = (offset - a.offset) / (b.offset - a.offset)
+        return point(between: a, and: b, fraction: (offset - a.offset) / (b.offset - a.offset))
+    }
+
+    private static func point(between a: Point, and b: Point, fraction: Double) -> Point {
         func between(_ a: Double, _ b: Double) -> Double { a + (b - a) * fraction }
         return Point(
-            offset: offset,
+            offset: between(a.offset, b.offset),
             distance: between(a.distance, b.distance),
             coordinate: CLLocationCoordinate2D(
                 latitude: between(a.coordinate.latitude, b.coordinate.latitude),
                 longitude: between(a.coordinate.longitude, b.coordinate.longitude)
             )
         )
+    }
+
+    // MARK: One moment of the run
+
+    /// Pace is averaged over this many seconds of running, since single readings jump around.
+    private static let paceWindow = 30.0
+    /// A heart rate reading further away than this (seconds) says nothing about the moment.
+    private static let maxHeartRateAge = 30.0
+
+    /// Where the runner was after `distance` meters of the route.
+    func point(atDistance distance: CLLocationDistance) -> Point? {
+        guard let segment = segments.first(where: { $0[$0.count - 1].distance >= distance }) ?? segments.last,
+              let next = segment.firstIndex(where: { $0.distance >= distance }) else { return segments.last?.last }
+        guard next > 0, segment[next].distance > segment[next - 1].distance else { return segment[next] }
+        let (a, b) = (segment[next - 1], segment[next])
+        return Self.point(between: a, and: b, fraction: (distance - a.distance) / (b.distance - a.distance))
+    }
+
+    /// Beats per minute at `offset`.
+    func heartRate(at offset: TimeInterval) -> Double? {
+        guard let nearest = heartRate.min(by: { abs($0[0] - offset) < abs($1[0] - offset) }),
+              abs(nearest[0] - offset) <= Self.maxHeartRateAge else { return nil }
+        return nearest[1]
+    }
+
+    /// Meters per second around `offset`, from the watch's distance as in the splits. Pauses don't slow it down.
+    func speed(at offset: TimeInterval) -> Double? {
+        guard let end = distanceByMovingTime.last?.seconds else { return nil }
+        let moment = min(Self.movingTime(at: offset, pauses: pauses), end)
+        let from = max(0, moment - Self.paceWindow / 2)
+        let to = min(end, moment + Self.paceWindow / 2)
+        // Too little to go on.
+        guard to - from >= Self.paceWindow / 3 else { return nil }
+        let speed = (distance(afterMoving: to) - distance(afterMoving: from)) / (to - from)
+        return speed > 0 ? speed : nil
+    }
+
+    private func distance(afterMoving seconds: TimeInterval) -> Double {
+        guard let next = distanceByMovingTime.firstIndex(where: { $0.seconds >= seconds }) else {
+            return distanceByMovingTime.last?.meters ?? 0
+        }
+        let b = distanceByMovingTime[next]
+        let a = next > 0 ? distanceByMovingTime[next - 1] : (seconds: 0, meters: 0)
+        guard b.seconds > a.seconds else { return b.meters }
+        return a.meters + (b.meters - a.meters) * (seconds - a.seconds) / (b.seconds - a.seconds)
+    }
+
+    /// Seconds of running up to `offset`.
+    private static func movingTime(at offset: TimeInterval, pauses: [ClosedRange<TimeInterval>]) -> TimeInterval {
+        pauses.reduce(offset) { $0 - max(0, min($1.upperBound, offset) - $1.lowerBound) }
     }
 
     // MARK: Elevation

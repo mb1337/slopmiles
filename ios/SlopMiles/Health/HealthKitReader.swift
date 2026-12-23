@@ -343,11 +343,18 @@ nonisolated struct HealthKitReader: HealthDataReading, Sendable {
         ).result(for: store)
         guard let workout = workouts?.first else { return nil }
         let locations = await routeLocations(for: workout)
+        guard !locations.isEmpty, !Task.isCancelled else { return nil }
+        // Read here rather than from the server, which keeps the series to itself.
+        let bpm = HKUnit.count().unitDivided(by: .minute())
+        let heartRate = await bucketedSeries(.heartRate, unit: bpm, workout: workout)
+        let distance = Self.cumulative(await valuesWithSourceFallback(.distanceWalkingRunning, unit: .meter(), workout: workout))
         guard !Task.isCancelled else { return nil }
         return RunRoute(
             locations: locations,
             workoutStart: workout.startDate,
-            pauses: Self.pausedIntervals(workout.workoutEvents ?? [], start: workout.startDate, end: workout.endDate)
+            pauses: Self.pausedIntervals(workout.workoutEvents ?? [], start: workout.startDate, end: workout.endDate),
+            heartRate: heartRate ?? [],
+            distance: distance ?? []
         )
     }
 

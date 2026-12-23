@@ -103,7 +103,9 @@ struct AppleHealthTests {
             fix(12, north: 5000, accuracy: 400), fix(13, north: 5000, accuracy: -1), // unusable
             fix(20, north: 60), fix(20.5, north: 61), // too close to matter, but it ends the stretch
             fix(600, north: 2000), fix(610, north: 2030), // carried away while paused
-        ], workoutStart: start, pauses: [25...595]))
+        ], workoutStart: start, pauses: [25...595],
+           heartRate: [[0, 120], [20, 150], [600, 130]],
+           distance: [[5, 15], [10, 30], [20, 60], [25, 75], [600, 90], [610, 110]]))
         #expect(route.segments.map(\.count) == [4, 2])
         func norths(_ parts: [[RunRoute.Point]]) -> [[Double]] {
             parts.map { $0.map { (($0.coordinate.latitude - 40) * 111_000).rounded() } }
@@ -134,6 +136,15 @@ struct AppleHealthTests {
         #expect(graph.first?.first.map { ($0.distance).rounded() } == 76)
         #expect(graph.first?.last.map { ($0.distance).rounded() } == 91)
         #expect(route.elevation.joined().allSatisfy { $0.altitude == 1600 })
+
+        // Sliding along the graph: the point, its heart rate, and a pace the pause doesn't slow down.
+        let point = try #require(route.point(atDistance: 45))
+        #expect(point.offset.rounded() == 15)
+        #expect(norths([[point]]) == [[45]])
+        #expect(route.heartRate(at: 16) == 150)
+        #expect(route.heartRate(at: 300) == nil)
+        #expect(route.speed(at: 10) == 3)
+        #expect(route.speed(at: 600).map { ($0 * 100).rounded() } == 260) // 65 m in the 25 s from 0:15 to 0:40 of running
     }
 
     @Test func pausesMatchTheServers() {

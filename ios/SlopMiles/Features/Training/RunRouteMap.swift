@@ -2,6 +2,13 @@ import Charts
 import MapKit
 import SwiftUI
 
+/// The distance under the finger on the elevation graph, in the athlete's units. A class, so that
+/// sliding redraws only the graph and the dot on the map, not the whole route.
+@Observable
+private final class RouteScrub {
+    var distance: Double?
+}
+
 /// The run's GPS route on a map with its elevation, above its segments, laps and splits, which can be tapped to
 /// highlight that part of both. There's no map or graph for runs without a route on this phone:
 /// treadmill and demo runs, or with Apple Health off.
@@ -13,6 +20,7 @@ struct RunRouteSection: View {
     @State private var route: RunRoute?
     @State private var selection: BreakdownSelection?
     @State private var showingFullMap = false
+    @State private var scrub = RouteScrub()
 
     /// The selected row and its title, unless a sync or a change of units replaced it.
     private var highlight: (title: String, row: BreakdownRow)? {
@@ -31,7 +39,7 @@ struct RunRouteSection: View {
                 Button {
                     showingFullMap = true
                 } label: {
-                    RouteMap(route: route, highlight: part, isInteractive: false)
+                    RouteMap(route: route, highlight: part, isInteractive: false, scrub: scrub)
                         .frame(height: 190)
                         .allowsHitTesting(false)
                         .slopOutlined()
@@ -58,7 +66,8 @@ struct RunRouteSection: View {
             }
             if let route, !route.elevation.isEmpty {
                 ElevationGraph(
-                    elevation: route.elevation,
+                    route: route,
+                    scrub: scrub,
                     highlight: highlight.map { ($0.title, route.elevation(of: route.part(in: route.window(of: $0.row)))) }
                 )
                 .transition(.opacity)
@@ -122,10 +131,20 @@ private struct RouteMap: View {
     /// The part of the route to pick out; the rest is faded. Empty shows the whole route alike.
     let highlight: [[RunRoute.Point]]
     let isInteractive: Bool
+    /// Marks the point under the finger on the elevation graph. Only for a map that doesn't move.
+    var scrub: RouteScrub?
 
     @Environment(\.slop) private var theme
 
     var body: some View {
+        MapReader { proxy in
+            map.overlay {
+                if let scrub { ScrubDot(route: route, scrub: scrub, proxy: proxy) }
+            }
+        }
+    }
+
+    private var map: some View {
         Map(initialPosition: .rect(route.mapRect), interactionModes: isInteractive ? [.pan, .zoom, .rotate] : []) {
             // A light edge under the line keeps it readable over roads and parks.
             lines(route.segments, color: .white, width: isInteractive ? 8 : 6)
@@ -162,16 +181,40 @@ private struct RouteMap: View {
     }
 }
 
+/// The runner's place on the map while a finger is on the elevation graph.
+private struct ScrubDot: View {
+    let route: RunRoute
+    let scrub: RouteScrub
+    let proxy: MapProxy
+
+    @Environment(\.slop) private var theme
+    @Environment(\.units) private var units
+
+    var body: some View {
+        if let distance = scrub.distance,
+           let point = route.point(atDistance: distance * units.metersPerUnit),
+           let position = proxy.convert(point.coordinate, to: .local) {
+            Circle()
+                .fill(theme.accentSolid)
+                .strokeBorder(.white, lineWidth: 3)
+                .frame(width: 20, height: 20)
+                .shadow(color: .black.opacity(0.35), radius: 3, y: 1)
+                .position(position)
+        }
+    }
+}
+
 /// Elevation along the run. With a `highlight`, that part keeps the theme color and the rest is gray, as on the map.
 private struct ElevationGraph: View {
-    let elevation: [[RunRoute.ElevationSample]]
-    /// The selected row's title and its part of `elevation`.
+    let route: RunRoute
+    @Bindable var scrub: RouteScrub
+    /// The selected row's title and its part of the elevation.
     let highlight: (title: String, elevation: [[RunRoute.ElevationSample]])?
 
     @Environment(\.units) private var units
     @Environment(\.slop) private var theme
-    /// The distance under the finger, in the athlete's units.
-    @State private var touched: Double?
+
+    private var elevation: [[RunRoute.ElevationSample]] { route.elevation }
 
     /// A flat run shouldn't look like a mountain stage: the graph covers at least this much climb (meters).
     private static let minSpan = 20.0
@@ -193,6 +236,8 @@ private struct ElevationGraph: View {
                 Spacer(minLength: 0)
                 Text(readout(sample))
                     .monoFont(11, weight: .semibold)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
                     .foregroundStyle(SlopTheme.muted)
             }
             Chart {
@@ -206,8 +251,8 @@ private struct ElevationGraph: View {
                         x: .value("Distance", units.distanceValue(meters: sample.distance)),
                         y: .value("Elevation", sample.altitude * unitsPerMeter)
                     )
-                    .foregroundStyle(SlopTheme.ink)
-                    .symbolSize(50)
+                    .foregroundStyle(theme.accent)
+                    .symbolSize(70)
                 }
             }
             .chartXScale(domain: 0...max(total, 0.01))
@@ -228,7 +273,7 @@ private struct ElevationGraph: View {
                     }
                 }
             }
-            .chartXSelection(value: $touched)
+            .chartXSelection(value: $scrub.distance)
             .frame(height: 110)
         }
         .accessibilityElement(children: .ignore)
@@ -258,15 +303,21 @@ private struct ElevationGraph: View {
     }
 
     private var touchedSample: RunRoute.ElevationSample? {
-        guard let touched else { return nil }
-        let meters = touched * units.metersPerUnit
+        guard let distance = scrub.distance else { return nil }
+        let meters = distance * units.metersPerUnit
         return elevation.joined().min { abs($0.distance - meters) < abs($1.distance - meters) }
     }
 
     /// The point under the finger, else the lowest and highest points of the selected part or the run.
     private func readout(_ sample: RunRoute.ElevationSample?) -> String {
         if let sample {
-            return "\(units.distance(meters: sample.distance)) · \(units.elevation(meters: sample.altitude))"
+            let offset = route.point(atDistance: sample.distance)?.offset
+            return [
+                units.distance(meters: sample.distance),
+                units.elevation(meters: sample.altitude),
+                offset.flatMap { route.speed(at: $0) }.map { units.pace(speedMps: $0) },
+                offset.flatMap { route.heartRate(at: $0) }.map { "\(Int($0.rounded())) bpm" },
+            ].compactMap(\.self).joined(separator: " · ")
         }
         let part = highlight?.elevation ?? []
         let range = Self.range(of: part.isEmpty ? elevation : part)
