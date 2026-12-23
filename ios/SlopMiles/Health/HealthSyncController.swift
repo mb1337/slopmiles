@@ -93,6 +93,8 @@ final class HealthSyncController {
     @ObservationIgnored private var currentSync: ActiveSync?
     @ObservationIgnored private var isStopping = false
     @ObservationIgnored private var isStopped = false
+    /// Routes of the runs opened since launch, so reopening a day shows its map right away.
+    @ObservationIgnored private var routes: [UUID: RunRoute] = [:]
 
     init(
         serverURL: URL,
@@ -370,6 +372,18 @@ final class HealthSyncController {
         _ = try await session.call {
             try await $0.appleHealthSync(AppleHealthSyncRequest(workouts: workouts, final: false))
         }
+    }
+
+    // MARK: Routes
+
+    /// The route of a run this phone has in Apple Health. It is read on demand and never uploaded.
+    func route(for run: SyncedRun) async -> RunRoute? {
+        guard isEnabled, isAvailable, run.source == "apple_health", let id = UUID(uuidString: run.id) else { return nil }
+        if let cached = routes[id] { return cached }
+        let route = await reader.route(forWorkout: id)
+        // A missing route isn't remembered: Health can save it a little after the workout.
+        if let route { routes[id] = route }
+        return route
     }
 
     // MARK: Background delivery

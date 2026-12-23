@@ -1,0 +1,213 @@
+import CoreLocation
+import MapKit
+
+/// Where a run went, read from Apple Health to draw its map. It stays on this phone: route
+/// coordinates are never uploaded, so this is deliberately not `Codable`.
+nonisolated struct RunRoute: Sendable {
+    struct Point: Sendable {
+        /// Seconds since the workout started, pauses included.
+        var offset: TimeInterval
+        /// Meters along the route, leaving out the gaps between segments.
+        var distance: CLLocationDistance
+        var coordinate: CLLocationCoordinate2D
+        var altitude: CLLocationDistance?
+    }
+
+    /// A point of the elevation graph, in meters.
+    struct ElevationSample: Sendable, Hashable {
+        var distance: CLLocationDistance
+        var altitude: CLLocationDistance
+    }
+
+    /// Unbroken stretches of the run, in time order. The line isn't drawn across the gaps between them.
+    let segments: [[Point]]
+    /// When the watch was paused, in seconds since the workout started, in time order.
+    let pauses: [ClosedRange<TimeInterval>]
+    /// Smoothed elevation along each segment, for the graph. Empty when the watch recorded none.
+    let elevation: [[ElevationSample]]
+
+    /// Fixes less certain than this (meters) are left out.
+    static let maxHorizontalAccuracy: CLLocationAccuracy = 50
+    /// Fixes closer than this (meters) to the last one add nothing visible to the line.
+    static let minSpacing: CLLocationDistance = 3
+    /// A gap this long (seconds) and this far (meters) starts a new segment, such as a paused
+    /// watch carried across town. Shorter ones (a tunnel, a stop at a crossing) stay joined.
+    static let gapSeconds: TimeInterval = 60
+    static let gapMeters: CLLocationDistance = 200
+
+    /// Nil when there aren't enough good fixes to draw a line.
+    init?(locations: [CLLocation], workoutStart: Date, pauses: [ClosedRange<TimeInterval>] = []) {
+        let fixes = locations
+            .filter {
+                $0.horizontalAccuracy >= 0 && $0.horizontalAccuracy <= Self.maxHorizontalAccuracy
+                    && CLLocationCoordinate2DIsValid($0.coordinate)
+            }
+            .sorted { $0.timestamp < $1.timestamp }
+
+        var distance = 0.0
+        func point(_ fix: CLLocation) -> Point {
+            Point(
+                offset: fix.timestamp.timeIntervalSince(workoutStart),
+                distance: distance,
+                coordinate: fix.coordinate,
+                altitude: fix.verticalAccuracy >= 0 ? fix.altitude : nil
+            )
+        }
+        var segments: [[Point]] = []
+        var current: [Point] = []
+        var lastKept: CLLocation?
+        var previous: CLLocation?
+        /// Ends the segment on its last fix, even one too close to the last kept to be added before.
+        func finishSegment() {
+            if let previous, let lastKept, previous !== lastKept {
+                distance += previous.distance(from: lastKept)
+                current.append(point(previous))
+            }
+            if current.count > 1 { segments.append(current) }
+            current = []
+            lastKept = nil
+        }
+        for fix in fixes {
+            if let previous,
+               fix.timestamp.timeIntervalSince(previous.timestamp) > Self.gapSeconds,
+               fix.distance(from: previous) > Self.gapMeters {
+                finishSegment()
+            }
+            let moved = lastKept.map { fix.distance(from: $0) }
+            if moved.map({ $0 >= Self.minSpacing }) ?? true {
+                distance += moved ?? 0
+                current.append(point(fix))
+                lastKept = fix
+            }
+            previous = fix
+        }
+        finishSegment()
+        guard !segments.isEmpty else { return nil }
+        self.segments = segments
+        self.pauses = pauses
+        elevation = Self.elevationProfile(of: segments)
+    }
+
+    var start: CLLocationCoordinate2D { segments[0][0].coordinate }
+    var finish: CLLocationCoordinate2D { segments[segments.count - 1].last?.coordinate ?? start }
+
+    // MARK: Parts of the run
+
+    /// When a segment, lap or split ran, in seconds since the workout started. Their durations
+    /// leave out pauses, as the server computes them, so the pauses are added back here.
+    func window(of row: BreakdownRow) -> ClosedRange<TimeInterval> {
+        let from = switch row.start {
+        case .elapsed(let seconds): seconds
+        case .moving(let seconds): offset(afterMoving: seconds, from: 0)
+        }
+        return from...max(from, offset(afterMoving: row.seconds, from: from))
+    }
+
+    /// The offset reached after `seconds` of moving time from `start`, skipping pauses.
+    private func offset(afterMoving seconds: TimeInterval, from start: TimeInterval) -> TimeInterval {
+        var end = start + seconds
+        for pause in pauses where pause.upperBound > start {
+            guard pause.lowerBound < end else { break }
+            end += pause.upperBound - max(pause.lowerBound, start)
+        }
+        return end
+    }
+
+    /// Whether any of the route was recorded during `window`.
+    func covers(_ window: ClosedRange<TimeInterval>) -> Bool {
+        segments.contains { $0[0].offset < window.upperBound && $0[$0.count - 1].offset > window.lowerBound }
+    }
+
+    /// The part of the route run during `window`, cut to its exact ends.
+    func part(in window: ClosedRange<TimeInterval>) -> [[Point]] {
+        segments.compactMap { segment in
+            var part: [Point] = []
+            for (a, b) in zip(segment, segment.dropFirst()) where b.offset > window.lowerBound && a.offset < window.upperBound {
+                if part.isEmpty { part.append(Self.point(at: max(a.offset, window.lowerBound), from: a, to: b)) }
+                part.append(Self.point(at: min(b.offset, window.upperBound), from: a, to: b))
+            }
+            return part.count > 1 ? part : nil
+        }
+    }
+
+    /// Where the runner was between two neighboring fixes. They are close enough for a straight line.
+    private static func point(at offset: TimeInterval, from a: Point, to b: Point) -> Point {
+        guard offset > a.offset else { return a }
+        guard offset < b.offset else { return b }
+        let fraction = (offset - a.offset) / (b.offset - a.offset)
+        func between(_ a: Double, _ b: Double) -> Double { a + (b - a) * fraction }
+        return Point(
+            offset: offset,
+            distance: between(a.distance, b.distance),
+            coordinate: CLLocationCoordinate2D(
+                latitude: between(a.coordinate.latitude, b.coordinate.latitude),
+                longitude: between(a.coordinate.longitude, b.coordinate.longitude)
+            )
+        )
+    }
+
+    // MARK: Elevation
+
+    /// About this many samples across the run: smooth enough to read, still showing each hill.
+    private static let elevationSampleCount = 200.0
+    /// Samples are at least this far apart (meters), so short runs don't show GPS noise.
+    private static let minElevationSpacing = 10.0
+
+    /// Averages the altitude around evenly spaced distances along each segment.
+    private static func elevationProfile(of segments: [[Point]]) -> [[ElevationSample]] {
+        let step = max((segments.last?.last?.distance ?? 0) / elevationSampleCount, minElevationSpacing)
+        return segments.compactMap { segment in
+            let known = segment.compactMap { p in p.altitude.map { ElevationSample(distance: p.distance, altitude: $0) } }
+            guard let first = known.first, let last = known.last, last.distance > first.distance else { return nil }
+            var samples: [ElevationSample] = []
+            var lower = 0
+            for distance in Array(stride(from: first.distance, to: last.distance, by: step)) + [last.distance] {
+                while known[lower].distance < distance - step, lower < known.count - 1 { lower += 1 }
+                let near = known[lower...].prefix { $0.distance <= distance + step }
+                // No altitude around here: the line runs straight across.
+                guard !near.isEmpty else { continue }
+                samples.append(.init(distance: distance, altitude: near.reduce(0) { $0 + $1.altitude } / Double(near.count)))
+            }
+            return samples.count > 1 ? samples : nil
+        }
+    }
+
+    /// The elevation along `part` of the route.
+    func elevation(of part: [[Point]]) -> [[ElevationSample]] {
+        part.flatMap { points -> [[ElevationSample]] in
+            guard let from = points.first?.distance, let to = points.last?.distance else { return [] }
+            return elevation.compactMap { samples in
+                guard let first = samples.first, let last = samples.last,
+                      max(from, first.distance) < min(to, last.distance) else { return nil }
+                let ends = [max(from, first.distance), min(to, last.distance)]
+                let inside = samples.filter { $0.distance > ends[0] && $0.distance < ends[1] }
+                return [Self.elevation(at: ends[0], in: samples)] + inside + [Self.elevation(at: ends[1], in: samples)]
+            }
+        }
+    }
+
+    /// The sample at `distance`, between its neighbors.
+    private static func elevation(at distance: CLLocationDistance, in samples: [ElevationSample]) -> ElevationSample {
+        guard let next = samples.firstIndex(where: { $0.distance >= distance }) else { return samples[samples.count - 1] }
+        guard next > 0, samples[next].distance > distance else { return samples[next] }
+        let (a, b) = (samples[next - 1], samples[next])
+        let fraction = (distance - a.distance) / (b.distance - a.distance)
+        return ElevationSample(distance: distance, altitude: a.altitude + (b.altitude - a.altitude) * fraction)
+    }
+
+    // MARK: Map
+
+    /// The map area that shows the whole route with some room around it.
+    var mapRect: MKMapRect {
+        let bounds = segments.joined().reduce(MKMapRect.null) {
+            $0.union(MKMapRect(origin: MKMapPoint($1.coordinate), size: MKMapSize(width: 0, height: 0)))
+        }
+        // At least 300 m across, so laps of a track or a short run don't fill the map with one block.
+        let minimum = 300 * MKMapPointsPerMeterAtLatitude(start.latitude)
+        let padding = max(bounds.width, bounds.height) * 0.15
+        return bounds.insetBy(
+            dx: -max(padding, (minimum - bounds.width) / 2),
+            dy: -max(padding, (minimum - bounds.height) / 2)
+        )
+    }
+}

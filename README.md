@@ -5,7 +5,7 @@ A personal full-stack web app that automatically reviews your weekly Apple Healt
 ## Features
 
 - **Apple Health (via the iOS app)**:
-  - Runs come from Apple Health. Turn on **Apple Health** in the iOS app (Settings → Connection) and the phone uploads every workout with heart rate, pace, power, running form and altitude series, plus sleep stages, HRV, resting HR, VO2max and other daily metrics, and new workouts sync in the background.
+  - Runs come from Apple Health. Turn on **Apple Health** in the iOS app (Settings → Connection) and the phone uploads every workout with heart rate, pace, power, running form and altitude series, plus sleep stages, HRV, resting HR, VO2max and other daily metrics, and new workouts sync in the background. GPS routes stay on the phone: the iOS app draws them on a map, and the server and web app never get them.
   - The coach gets `tools/health.mjs`: readiness against your 28-day baselines, HR zones and intensity mix, TRIMP training load (fitness, fatigue, form, acute:chronic ratio), per-mile/km splits and watch laps, aerobic decoupling and efficiency trends, and running dynamics.
   - Built-in demo runs mode for local development and testing without a phone (disabled in production).
 - **AI Weekly Coach (via `agy`, `codex`, `claude`, or `pi` CLI)**:

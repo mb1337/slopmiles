@@ -1,3 +1,4 @@
+import CoreLocation
 import Foundation
 import HealthKit
 import Testing
@@ -86,6 +87,62 @@ struct AppleHealthTests {
         let cumulative = try #require(HealthKitReader.cumulative([(t: 0, span: 3, v: 10), (t: 3, span: 3, v: 10), (t: 6, span: 6, v: 20)]))
         #expect(cumulative.last == [12, 40])
         #expect(cumulative.map { $0[1] } == cumulative.map { $0[1] }.sorted())
+    }
+
+    @Test func routeSkipsBadFixesAndBreaksAtLongGaps() throws {
+        let start = Date(timeIntervalSince1970: 1_765_400_000)
+        /// `north` meters from the start, `t` seconds in.
+        func fix(_ t: Double, north: Double, accuracy: Double = 5) -> CLLocation {
+            CLLocation(
+                coordinate: .init(latitude: 40 + north / 111_000, longitude: -105), altitude: 1600,
+                horizontalAccuracy: accuracy, verticalAccuracy: 5, timestamp: start.addingTimeInterval(t)
+            )
+        }
+        let route = try #require(RunRoute(locations: [
+            fix(10, north: 30), fix(0, north: 0), // out of order
+            fix(12, north: 5000, accuracy: 400), fix(13, north: 5000, accuracy: -1), // unusable
+            fix(20, north: 60), fix(20.5, north: 61), // too close to matter, but it ends the stretch
+            fix(600, north: 2000), fix(610, north: 2030), // carried away while paused
+        ], workoutStart: start, pauses: [25...595]))
+        #expect(route.segments.map(\.count) == [4, 2])
+        func norths(_ parts: [[RunRoute.Point]]) -> [[Double]] {
+            parts.map { $0.map { (($0.coordinate.latitude - 40) * 111_000).rounded() } }
+        }
+        let whole = norths(route.segments)
+        #expect(whole == [[0, 30, 60, 61], [2000, 2030]])
+
+        #expect(RunRoute(locations: [], workoutStart: start) == nil)
+        #expect(RunRoute(locations: [fix(0, north: 0)], workoutStart: start) == nil)
+
+        // Durations leave out the pause: this split starts 5 s in and has 25 s of running, 20 before the pause.
+        let split = BreakdownRow(n: 1, start: .moving(5), seconds: 25)
+        #expect(route.window(of: split) == 5...600)
+        #expect(norths(route.part(in: 5...600)) == [[15, 30, 60, 61]])
+        // The next one, and a lap timed by the clock, start after it.
+        #expect(route.window(of: BreakdownRow(n: 2, start: .moving(35), seconds: 5)) == 605...610)
+        #expect(route.window(of: BreakdownRow(n: 2, start: .elapsed(605), seconds: 5)) == 605...610)
+        #expect(norths(route.part(in: 605...610)) == [[2015, 2030]])
+        #expect(!route.covers(100...500))
+        #expect(route.part(in: 100...500).isEmpty)
+
+        // The elevation graph covers the same part. Being carried away adds no distance.
+        let graph = route.elevation(of: route.part(in: 605...610))
+        #expect(graph.count == 1)
+        #expect(graph.first?.first.map { ($0.distance).rounded() } == 76)
+        #expect(graph.first?.last.map { ($0.distance).rounded() } == 91)
+        #expect(route.elevation.joined().allSatisfy { $0.altitude == 1600 })
+    }
+
+    @Test func pausesMatchTheServers() {
+        let start = Date(timeIntervalSince1970: 1_765_400_000)
+        func event(_ type: HKWorkoutEventType, _ t: Double) -> HKWorkoutEvent {
+            HKWorkoutEvent(type: type, dateInterval: DateInterval(start: start.addingTimeInterval(t), duration: 0), metadata: nil)
+        }
+        let pauses = HealthKitReader.pausedIntervals(
+            [event(.resume, 90), event(.pause, 60), event(.motionPaused, 70), event(.lap, 80), event(.pause, 200)],
+            start: start, end: start.addingTimeInterval(230)
+        )
+        #expect(pauses == [60...90, 200...230])
     }
 
     @Test func chunksArrays() {
@@ -453,6 +510,8 @@ private actor MockHealthReader: HealthDataReading {
             await withCheckedContinuation { authReleaseWaiters.append($0) }
         }
     }
+
+    func route(forWorkout id: UUID) async -> RunRoute? { nil }
 
     func syncWorkouts(
         since anchorData: Data?,

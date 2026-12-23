@@ -13,6 +13,7 @@ nonisolated protocol HealthDataReading: Sendable {
     ) async throws -> HealthKitReader.WorkoutSyncResult
     func dailyMetrics(from: Date, to: Date) async -> [HealthDailyUpload]
     func characteristics() async -> HealthCharacteristicsUpload?
+    func route(forWorkout id: UUID) async -> RunRoute?
 }
 
 /// Reads Apple Health and turns it into the server's upload shapes (`AppleHealthSyncRequest`).
@@ -307,22 +308,68 @@ nonisolated struct HealthKitReader: HealthDataReading, Sendable {
 
     /// Altitude from the GPS route. Coordinates are never uploaded.
     private func altitudeSeries(for workout: HKWorkout) async -> HealthSeriesPoints? {
+        let points = await routeLocations(for: workout)
+            .filter { $0.verticalAccuracy >= 0 }
+            .map { ($0.timestamp.timeIntervalSince(workout.startDate), $0.altitude) }
+        return Self.bucketed(points.sorted { $0.0 < $1.0 })
+    }
+
+    private func routeLocations(for workout: HKWorkout) async -> [CLLocation] {
         let routes = (try? await HKSampleQueryDescriptor(
             predicates: [.workoutRoute(HKQuery.predicateForObjects(from: workout))],
             sortDescriptors: []
         ).result(for: store)) ?? []
-        var points: [(Double, Double)] = []
+        var locations: [CLLocation] = []
         for route in routes {
             do {
-                for try await location in HKWorkoutRouteQueryDescriptor(route).results(for: store)
-                where location.verticalAccuracy >= 0 {
-                    points.append((location.timestamp.timeIntervalSince(workout.startDate), location.altitude))
+                for try await location in HKWorkoutRouteQueryDescriptor(route).results(for: store) {
+                    locations.append(location)
                 }
             } catch {
                 continue
             }
         }
-        return Self.bucketed(points.sorted { $0.0 < $1.0 })
+        return locations
+    }
+
+    /// The route of one workout, to draw on this phone. Nil when Health has no such workout, it
+    /// has no GPS route (treadmill), or access to routes is off, which HealthKit doesn't reveal.
+    @concurrent
+    func route(forWorkout id: UUID) async -> RunRoute? {
+        let workouts = try? await HKSampleQueryDescriptor(
+            predicates: [.workout(HKQuery.predicateForObject(with: id))],
+            sortDescriptors: [],
+            limit: 1
+        ).result(for: store)
+        guard let workout = workouts?.first else { return nil }
+        let locations = await routeLocations(for: workout)
+        guard !Task.isCancelled else { return nil }
+        return RunRoute(
+            locations: locations,
+            workoutStart: workout.startDate,
+            pauses: Self.pausedIntervals(workout.workoutEvents ?? [], start: workout.startDate, end: workout.endDate)
+        )
+    }
+
+    /// Paused stretches in seconds since the workout started. Mirrors `pausedIntervals` in
+    /// server/services/healthAnalytics.ts, which leaves them out of laps' and splits' durations.
+    static func pausedIntervals(_ events: [HKWorkoutEvent], start: Date, end: Date) -> [ClosedRange<TimeInterval>] {
+        var intervals: [ClosedRange<TimeInterval>] = []
+        var pausedAt: TimeInterval?
+        func resume(at offset: TimeInterval) {
+            if let from = pausedAt, offset > from { intervals.append(from...offset) }
+            pausedAt = nil
+        }
+        for event in events.sorted(by: { $0.dateInterval.start < $1.dateInterval.start }) {
+            let offset = event.dateInterval.start.timeIntervalSince(start)
+            switch event.type {
+            case .pause, .motionPaused: pausedAt = pausedAt ?? offset
+            case .resume, .motionResumed: resume(at: offset)
+            default: break
+            }
+        }
+        resume(at: end.timeIntervalSince(start))
+        return intervals
     }
 
     struct EffortSample: Sendable, Hashable {

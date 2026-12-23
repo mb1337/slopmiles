@@ -953,7 +953,7 @@ struct LoggedRunCard: View {
             notesSection
                 .padding(.top, 12)
 
-            RunBreakdownView(run: run)
+            RunRouteSection(run: run)
                 .padding(.top, 14)
         }
         .sheet(item: $noteDraft) { note in

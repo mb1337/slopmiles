@@ -1,8 +1,18 @@
 import SwiftUI
 
 /// One row of a run's segment, lap or split list (`BreakdownRow` in `shared/runBreakdown.ts`).
-struct BreakdownRow: Hashable, Identifiable {
+nonisolated struct BreakdownRow: Hashable, Identifiable {
+    /// When the row began, in seconds since the workout started.
+    enum Start: Hashable {
+        /// Pauses included (laps and segments).
+        case elapsed(Double)
+        /// Pauses left out (splits, which follow one another).
+        case moving(Double)
+    }
+
     var n: Int
+    var start: Start
+    /// Pauses left out.
     var seconds: Double
     var meters: Double?
     var speedMps: Double?
@@ -25,6 +35,20 @@ struct BreakdownSection: Hashable, Identifiable {
         case .splits: String(localized: "Splits")
         }
     }
+
+    func rowTitle(_ row: BreakdownRow) -> String {
+        switch kind {
+        case .segments: String(localized: "Segment \(row.n)")
+        case .laps: String(localized: "Lap \(row.n)")
+        case .splits: String(localized: "Split \(row.n)")
+        }
+    }
+}
+
+/// The row of a run's breakdown shown on its map.
+struct BreakdownSelection: Hashable {
+    var kind: BreakdownSection.Kind
+    var row: BreakdownRow
 }
 
 extension SyncedRun {
@@ -37,16 +61,18 @@ extension SyncedRun {
             sections.append(BreakdownSection(
                 kind: laps.first?.kind == "segment" ? .segments : .laps,
                 rows: laps.map {
-                    BreakdownRow(n: $0.index, seconds: $0.durationSeconds, meters: $0.distanceMeters, speedMps: $0.averageSpeedMps, heartRate: $0.averageHeartrate, elevationMeters: $0.elevationGainMeters)
+                    BreakdownRow(n: $0.index, start: .elapsed($0.startOffsetSeconds), seconds: $0.durationSeconds, meters: $0.distanceMeters, speedMps: $0.averageSpeedMps, heartRate: $0.averageHeartrate, elevationMeters: $0.elevationGainMeters)
                 }
             ))
         }
         let splits = units == .mi && mileSplits?.isEmpty == false ? mileSplits : self.splits
         if sections.first?.kind != .segments, let splits, !splits.isEmpty {
+            var elapsed = 0.0
             sections.append(BreakdownSection(
                 kind: .splits,
                 rows: splits.map {
-                    BreakdownRow(n: $0.splitNumber, seconds: $0.elapsedSeconds, meters: $0.distanceMeters, speedMps: $0.averageSpeedMps, heartRate: $0.averageHeartrate, elevationMeters: $0.elevationGainMeters ?? $0.elevationDiffMeters)
+                    defer { elapsed += $0.elapsedSeconds }
+                    return BreakdownRow(n: $0.splitNumber, start: .moving(elapsed), seconds: $0.elapsedSeconds, meters: $0.distanceMeters, speedMps: $0.averageSpeedMps, heartRate: $0.averageHeartrate, elevationMeters: $0.elevationGainMeters ?? $0.elevationDiffMeters)
                 }
             ))
         }
@@ -55,8 +81,11 @@ extension SyncedRun {
 }
 
 /// The run's segments or laps, and distance splits, as vertical tables with a relative-pace bar.
+/// With a `route`, tapping a row highlights that part of the run on the map and elevation graph; tapping it again clears it.
 struct RunBreakdownView: View {
     let run: SyncedRun
+    var route: RunRoute?
+    @Binding var selection: BreakdownSelection?
 
     @Environment(\.units) private var units
 
@@ -68,7 +97,9 @@ struct RunBreakdownView: View {
                 ForEach(sections) { section in
                     BreakdownTable(
                         title: corrected ? String(localized: "Original Watch \(section.title)") : section.title,
-                        section: section
+                        section: section,
+                        mappedRows: Set(section.rows.filter { row in route.map { $0.covers($0.window(of: row)) } ?? false }.map(\.id)),
+                        selection: $selection
                     )
                 }
             }
@@ -79,6 +110,9 @@ struct RunBreakdownView: View {
 private struct BreakdownTable: View {
     let title: String
     let section: BreakdownSection
+    /// Rows with a part of the route to show on the map.
+    let mappedRows: Set<BreakdownRow.ID>
+    @Binding var selection: BreakdownSelection?
 
     @Environment(\.units) private var units
     @Environment(\.slop) private var theme
@@ -137,6 +171,7 @@ private struct BreakdownTable: View {
                 Divider().overlay(SlopTheme.border).gridCellUnsizedAxes(.horizontal)
                 GridRow {
                     Text("\(row.n)").foregroundStyle(SlopTheme.faint)
+                        .anchorPreference(key: RowBoundsKey.self, value: .bounds) { [row.id: $0] }
                     Text(UnitFormatter.duration(seconds: row.seconds))
                     Text(row.meters.map { (units.distanceValue(meters: $0)).formatted(.number.precision(.fractionLength(2))) } ?? "—")
                         .foregroundStyle(SlopTheme.muted)
@@ -154,11 +189,58 @@ private struct BreakdownTable: View {
                             .foregroundStyle(Self.heartRed)
                     }
                 }
-                .padding(.vertical, 5)
+                .padding(.vertical, rowPadding)
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(accessibilityLabel(row))
+                // The button over the row speaks for it.
+                .accessibilityHidden(mappedRows.contains(row.id))
             }
         }
+        // Drawn over and under the whole grid, since a grid row's modifiers apply to each of its cells.
+        .backgroundPreferenceValue(RowBoundsKey.self) { bounds in
+            GeometryReader { geo in
+                if let selection, selection.kind == section.kind, let anchor = bounds[selection.row.id] {
+                    let frame = rowFrame(geo[anchor], width: geo.size.width)
+                    RoundedRectangle(cornerRadius: 6)
+                        .fill(theme.accentSoft)
+                        .frame(width: frame.width + 12, height: frame.height)
+                        .offset(x: -6, y: frame.minY)
+                }
+            }
+        }
+        .overlayPreferenceValue(RowBoundsKey.self) { bounds in
+            GeometryReader { geo in
+                ForEach(section.rows.filter { mappedRows.contains($0.id) }) { row in
+                    if let anchor = bounds[row.id] {
+                        let frame = rowFrame(geo[anchor], width: geo.size.width)
+                        rowButton(row)
+                            .frame(width: frame.width, height: frame.height)
+                            .offset(y: frame.minY)
+                    }
+                }
+            }
+        }
+    }
+
+    /// Rows that can be tapped are a little taller.
+    private var rowPadding: CGFloat { mappedRows.isEmpty ? 5 : 8 }
+
+    private func rowFrame(_ cell: CGRect, width: CGFloat) -> CGRect {
+        CGRect(x: 0, y: cell.minY - rowPadding, width: width, height: cell.height + rowPadding * 2)
+    }
+
+    private func rowButton(_ row: BreakdownRow) -> some View {
+        let value = BreakdownSelection(kind: section.kind, row: row)
+        let isSelected = selection == value
+        return Button {
+            withAnimation(.easeOut(duration: 0.15)) { selection = isSelected ? nil : value }
+        } label: {
+            Color.clear.contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(accessibilityLabel(row))
+        .accessibilityHint(isSelected ? "Shows the whole run again" : "Highlights this part on the map and elevation graph")
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
     /// Faster rows get longer bars; the slowest still shows a stub so every row reads as a bar.
@@ -201,5 +283,13 @@ private struct BreakdownTable: View {
         }
         if let hr = row.heartRate, hr > 0 { parts.append("\(Int(hr.rounded())) bpm") }
         return parts.joined(separator: ", ")
+    }
+}
+
+/// Where each row's first cell is, to place things across the whole row.
+private struct RowBoundsKey: PreferenceKey {
+    static let defaultValue: [BreakdownRow.ID: Anchor<CGRect>] = [:]
+    static func reduce(value: inout [BreakdownRow.ID: Anchor<CGRect>], nextValue: () -> [BreakdownRow.ID: Anchor<CGRect>]) {
+        value.merge(nextValue()) { $1 }
     }
 }
