@@ -64,6 +64,7 @@ struct RacesView: View {
             }
             .splitPageMargins(isSplit: isSplit)
         }
+        .swipeableRows()
         .measuresSplit($isSplit)
         .slopScreenBackground()
         .task(id: fitnessInputs) {
@@ -175,6 +176,8 @@ struct RacesView: View {
                 .disabled(busyRaceID == race.id)
             }
         }
+        // A swiped row slides to the screen's edge, but not over the list beside it.
+        .clipShape(Rectangle().inset(by: isSplit ? 0 : -16))
         .padding(.top, -10)
     }
 
@@ -258,25 +261,25 @@ private struct RaceRow: View {
                 }
                 .buttonStyle(OutlineButtonStyle(compact: true))
             }
-            HStack(spacing: 4) {
-                Button(action: onEdit) {
-                    Label("Edit", systemImage: "pencil").labelStyle(TightLabelStyle())
+            if #unavailable(iOS 27) {
+                HStack(spacing: 4) {
+                    Button("Edit", systemImage: "pencil", action: onEdit)
+                        .accessibilityLabel("Edit \(race.name)")
+                    Button("Remove", systemImage: "trash") { confirmingRemoval = true }
+                        .accessibilityLabel("Remove \(race.name)")
                 }
-                .accessibilityLabel("Edit \(race.name)")
-                Button { confirmingRemoval = true } label: {
-                    Label("Remove", systemImage: "trash").labelStyle(TightLabelStyle())
-                }
-                .accessibilityLabel("Remove \(race.name)")
-                .confirmationDialog("Remove \(race.name)?", isPresented: $confirmingRemoval, titleVisibility: .visible) {
-                    Button("Remove Race", role: .destructive, action: onRemove)
-                } message: {
-                    if race.finishTime != nil { Text("Its result will be deleted too.") }
-                }
+                .labelStyle(TightLabelStyle())
+                .buttonStyle(GhostButtonStyle())
+                .padding(.leading, -10)
             }
-            .buttonStyle(GhostButtonStyle())
-            .padding(.leading, -10)
         }
         .padding(.vertical, 12)
+        .modifier(RaceRowActions(onEdit: onEdit, onRemove: { confirmingRemoval = true }))
+        .confirmationDialog("Remove \(race.name)?", isPresented: $confirmingRemoval, titleVisibility: .visible) {
+            Button("Remove Race", role: .destructive, action: onRemove)
+        } message: {
+            if race.finishTime != nil { Text("Its result will be deleted too.") }
+        }
     }
 
     private func hasSuggestions(_ days: Int) -> Bool {
@@ -319,5 +322,53 @@ private struct RaceRow: View {
         if days <= 14 { return String(localized: "in \(days)d") }
         let weeks = days / 7, rest = days % 7
         return rest == 0 ? String(localized: "in \(weeks)w") : String(localized: "in \(weeks)w \(rest)d")
+    }
+}
+
+/// Edit and Remove as swipe actions, and on a long press. Before iOS 27 only a `List` has swipe
+/// actions, so the row shows buttons there instead.
+private struct RaceRowActions: ViewModifier {
+    let onEdit: () -> Void
+    let onRemove: () -> Void
+
+    func body(content: Content) -> some View {
+        if #available(iOS 27, *) {
+            content
+                .contentShape(.rect)
+                .swipeActions {
+                    // Not `role: .destructive`, which removes the row before the removal is confirmed.
+                    swipeButton("Remove", systemImage: "trash", action: onRemove).tint(.red)
+                    swipeButton("Edit", systemImage: "pencil", action: onEdit).tint(.indigo)
+                }
+                .contextMenu {
+                    Button("Edit", systemImage: "pencil", action: onEdit)
+                    Button("Remove", systemImage: "trash", role: .destructive, action: onRemove)
+                }
+        } else {
+            content
+        }
+    }
+
+    /// A white icon with its title below in the text color. Outside a `List`, both would otherwise
+    /// take the page's text color.
+    private func swipeButton(
+        _ title: LocalizedStringKey, systemImage: String, action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            Label { Text(title).foregroundStyle(SlopTheme.ink) } icon: { Image(systemName: systemImage) }
+        }
+        .foregroundStyle(.white)
+    }
+}
+
+private extension View {
+    /// Lets rows in this scroll view have swipe actions, where the system supports it.
+    @ViewBuilder
+    func swipeableRows() -> some View {
+        if #available(iOS 27, *) {
+            swipeActionsContainer()
+        } else {
+            self
+        }
     }
 }
