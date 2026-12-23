@@ -72,7 +72,8 @@ export function SplitList<T>({
             className={isSplit ? 'contents' : 'scroll-mt-[calc(66px+env(safe-area-inset-top))]'}
           >
             {/* Each row's grid area runs to the end of the list, which gives it room to stay in view
-                while a long item scrolls. */}
+                while a long item scrolls. The margin holds a place for the rows below, so they all
+                stop at the end together instead of piling up there. */}
             <div
               data-split-row={index}
               style={
@@ -80,6 +81,7 @@ export function SplitList<T>({
                   ? {
                       gridRow: `${index + 1} / -1`,
                       height: ROW_HEIGHT,
+                      marginBottom: `calc(${items.length - 1 - index} * ${ROW_HEIGHT})`,
                       top: `calc(var(--list-top) + ${index} * ${ROW_HEIGHT})`,
                     }
                   : undefined
