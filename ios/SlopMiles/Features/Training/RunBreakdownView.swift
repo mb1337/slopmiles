@@ -22,7 +22,7 @@ nonisolated struct BreakdownRow: Hashable, Identifiable {
     var id: Int { n }
 }
 
-struct BreakdownSection: Hashable, Identifiable {
+nonisolated struct BreakdownSection: Hashable, Identifiable {
     enum Kind: String { case segments, laps, splits }
     var kind: Kind
     var rows: [BreakdownRow]
@@ -46,7 +46,7 @@ struct BreakdownSection: Hashable, Identifiable {
 }
 
 /// The row of a run's breakdown shown on its map.
-struct BreakdownSelection: Hashable {
+nonisolated struct BreakdownSelection: Hashable {
     var kind: BreakdownSection.Kind
     var row: BreakdownRow
 }
@@ -107,6 +107,10 @@ struct RunBreakdownView: View {
     }
 }
 
+// `ViewThatFits` builds a candidate only when it first tries it, and while the page animates that is on
+// SwiftUI's async render thread. iOS 26 also calls the candidate's `ForEach` and geometry closures there,
+// where Swift's runtime check traps if they are main-actor isolated (the default in this target). So those
+// closures are `@Sendable`, and only create the `nonisolated` views below, whose bodies run on the main actor.
 private struct BreakdownTable: View {
     let title: String
     let section: BreakdownSection
@@ -116,8 +120,6 @@ private struct BreakdownTable: View {
 
     @Environment(\.units) private var units
     @Environment(\.slop) private var theme
-
-    private static let heartRed = Color(light: Hue.rose.c600, dark: Hue.rose.c400)
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -147,10 +149,17 @@ private struct BreakdownTable: View {
             .filter { ($0.meters ?? 0) >= units.metersPerUnit / 2 }
             .compactMap(\.speedMps).filter { $0 > 0 }
         let scale = fullSpeeds.count >= 2 ? fullSpeeds : speeds
-        let scaleMax = scale.max() ?? 0
-        let scaleMin = scale.min() ?? 0
-        let hasHeartRate = section.rows.contains { ($0.heartRate ?? 0) > 0 }
-        let hasElevation = section.rows.contains { $0.elevationMeters != nil }
+        let columns = BreakdownColumns(
+            units: units,
+            barWidth: showsBar ? barWidth : nil,
+            fastest: scale.max() ?? 0,
+            slowest: scale.min() ?? 0,
+            marksFastest: scale.count > 1,
+            hasElevation: section.rows.contains { $0.elevationMeters != nil },
+            hasHeartRate: section.rows.contains { ($0.heartRate ?? 0) > 0 },
+            // Rows that can be tapped are a little taller.
+            rowPadding: mappedRows.isEmpty ? 5 : 8
+        )
 
         return Grid(alignment: .leading, horizontalSpacing: spacing, verticalSpacing: 0) {
             GridRow {
@@ -159,8 +168,8 @@ private struct BreakdownTable: View {
                 Text(units.unitLabel).gridColumnAlignment(.trailing)
                 Text("/\(units.unitLabel)").gridColumnAlignment(.trailing)
                 if showsBar { Color.clear.frame(width: barWidth, height: 1) }
-                if hasElevation { Text("↗\(units.units == .mi ? "ft" : "m")").gridColumnAlignment(.trailing) }
-                if hasHeartRate { Text("HR").gridColumnAlignment(.trailing) }
+                if columns.hasElevation { Text("↗\(units.units == .mi ? "ft" : "m")").gridColumnAlignment(.trailing) }
+                if columns.hasHeartRate { Text("HR").gridColumnAlignment(.trailing) }
             }
             .bodyFont(9, weight: .semibold)
             .textCase(.uppercase)
@@ -169,53 +178,28 @@ private struct BreakdownTable: View {
             .padding(.bottom, 4)
             .accessibilityHidden(true)
 
-            ForEach(section.rows) { row in
-                Divider().overlay(SlopTheme.border).gridCellUnsizedAxes(.horizontal)
-                GridRow {
-                    Text("\(row.n)").foregroundStyle(SlopTheme.faint)
-                        .anchorPreference(key: RowBoundsKey.self, value: .bounds) { [row.id: $0] }
-                    Text(UnitFormatter.duration(seconds: row.seconds))
-                    Text(row.meters.map { (units.distanceValue(meters: $0)).formatted(.number.precision(.fractionLength(2))) } ?? "—")
-                        .foregroundStyle(SlopTheme.muted)
-                    Text(row.speedMps.map { units.paceClock(speedMps: $0) } ?? "—")
-                        .fontWeight(.bold)
-                    if showsBar {
-                        paceBar(row.speedMps, fastest: scaleMax, slowest: scaleMin, isFastest: scale.count > 1 && row.speedMps == scaleMax, width: barWidth)
-                    }
-                    if hasElevation {
-                        Text(elevationText(row.elevationMeters))
-                            .foregroundStyle(SlopTheme.muted)
-                    }
-                    if hasHeartRate {
-                        Text(row.heartRate.flatMap { $0 > 0 ? "\(Int($0.rounded()))♥" : nil } ?? "")
-                            .foregroundStyle(Self.heartRed)
-                    }
-                }
-                .padding(.vertical, rowPadding)
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel(accessibilityLabel(row))
-                // The button over the row speaks for it.
-                .accessibilityHidden(mappedRows.contains(row.id))
+            ForEach(section.rows) { @Sendable [section, columns, mappedRows] row in
+                BreakdownTableRow(section: section, row: row, columns: columns, isMapped: mappedRows.contains(row.id))
             }
         }
         // Drawn over and under the whole grid, since a grid row's modifiers apply to each of its cells.
-        .backgroundPreferenceValue(RowBoundsKey.self) { bounds in
-            GeometryReader { geo in
+        .backgroundPreferenceValue(RowBoundsKey.self) { @Sendable [section, columns, selection, color = theme.accentSoft] bounds in
+            GeometryReader { @Sendable geo in
                 if let selection, selection.kind == section.kind, let anchor = bounds[selection.row.id] {
-                    let frame = rowFrame(geo[anchor], width: geo.size.width)
+                    let frame = columns.rowFrame(geo[anchor], width: geo.size.width)
                     RoundedRectangle(cornerRadius: 6)
-                        .fill(theme.accentSoft)
+                        .fill(color)
                         .frame(width: frame.width + 12, height: frame.height)
                         .offset(x: -6, y: frame.minY)
                 }
             }
         }
-        .overlayPreferenceValue(RowBoundsKey.self) { bounds in
-            GeometryReader { geo in
-                ForEach(section.rows.filter { mappedRows.contains($0.id) }) { row in
-                    if let anchor = bounds[row.id] {
-                        let frame = rowFrame(geo[anchor], width: geo.size.width)
-                        rowButton(row)
+        .overlayPreferenceValue(RowBoundsKey.self) { @Sendable [section, columns, mappedRows, $selection] bounds in
+            GeometryReader { @Sendable geo in
+                let frames = bounds.mapValues { columns.rowFrame(geo[$0], width: geo.size.width) }
+                ForEach(section.rows.filter { mappedRows.contains($0.id) }) { @Sendable row in
+                    if let frame = frames[row.id] {
+                        BreakdownRowButton(section: section, row: row, units: columns.units, selection: $selection)
                             .frame(width: frame.width, height: frame.height)
                             .offset(y: frame.minY)
                     }
@@ -223,63 +207,133 @@ private struct BreakdownTable: View {
             }
         }
     }
+}
 
-    /// Rows that can be tapped are a little taller.
-    private var rowPadding: CGFloat { mappedRows.isEmpty ? 5 : 8 }
+/// What every row of one table shares.
+private nonisolated struct BreakdownColumns {
+    var units: UnitFormatter
+    /// Nil without room for the bar.
+    var barWidth: CGFloat?
+    var fastest: Double
+    var slowest: Double
+    /// There's more than one row to compare.
+    var marksFastest: Bool
+    var hasElevation: Bool
+    var hasHeartRate: Bool
+    var rowPadding: CGFloat
 
-    private func rowFrame(_ cell: CGRect, width: CGFloat) -> CGRect {
+    func rowFrame(_ cell: CGRect, width: CGFloat) -> CGRect {
         CGRect(x: 0, y: cell.minY - rowPadding, width: width, height: cell.height + rowPadding * 2)
     }
+}
 
-    private func rowButton(_ row: BreakdownRow) -> some View {
+private nonisolated struct BreakdownTableRow: View {
+    let section: BreakdownSection
+    let row: BreakdownRow
+    let columns: BreakdownColumns
+    let isMapped: Bool
+
+    @MainActor private static let heartRed = Color(light: Hue.rose.c600, dark: Hue.rose.c400)
+
+    var body: some View {
+        let units = columns.units
+        Divider().overlay(SlopTheme.border).gridCellUnsizedAxes(.horizontal)
+        GridRow {
+            Text("\(row.n)").foregroundStyle(SlopTheme.faint)
+                .anchorPreference(key: RowBoundsKey.self, value: .bounds) { @Sendable [id = row.id] in [id: $0] }
+            Text(UnitFormatter.duration(seconds: row.seconds))
+            Text(row.meters.map { (units.distanceValue(meters: $0)).formatted(.number.precision(.fractionLength(2))) } ?? "—")
+                .foregroundStyle(SlopTheme.muted)
+            Text(row.speedMps.map { units.paceClock(speedMps: $0) } ?? "—")
+                .fontWeight(.bold)
+            if let width = columns.barWidth {
+                BreakdownPaceBar(speed: row.speedMps, columns: columns, width: width)
+            }
+            if columns.hasElevation {
+                Text(row.elevationText(units: units))
+                    .foregroundStyle(SlopTheme.muted)
+            }
+            if columns.hasHeartRate {
+                Text(row.heartRate.flatMap { $0 > 0 ? "\(Int($0.rounded()))♥" : nil } ?? "")
+                    .foregroundStyle(Self.heartRed)
+            }
+        }
+        .padding(.vertical, columns.rowPadding)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(section.accessibilityLabel(row, units: units))
+        // The button over the row speaks for it.
+        .accessibilityHidden(isMapped)
+    }
+}
+
+/// Faster rows get longer bars; the slowest still shows a stub so every row reads as a bar.
+private struct BreakdownPaceBar: View {
+    let speed: Double?
+    let columns: BreakdownColumns
+    let width: CGFloat
+
+    @Environment(\.slop) private var theme
+
+    private var fraction: Double {
+        let (fastest, slowest) = (columns.fastest, columns.slowest)
+        guard let speed, speed > 0 else { return 0 }
+        guard fastest > slowest else { return 1 }
+        return 0.28 + 0.72 * min(1, max(0, (speed - slowest) / (fastest - slowest)))
+    }
+
+    var body: some View {
+        let isFastest = columns.marksFastest && speed == columns.fastest
+        Capsule()
+            .fill(SlopTheme.track)
+            .frame(width: width, height: 6)
+            .overlay(alignment: .leading) {
+                Capsule()
+                    .fill(theme.accent.opacity(isFastest ? 1 : 0.45))
+                    .frame(width: width * fraction)
+            }
+            .clipShape(Capsule())
+    }
+}
+
+/// Over a row: highlights its part of the run on the map, or clears it.
+private nonisolated struct BreakdownRowButton: View {
+    let section: BreakdownSection
+    let row: BreakdownRow
+    let units: UnitFormatter
+    /// Not `@Binding`, which a `nonisolated` view can't have.
+    let selection: Binding<BreakdownSelection?>
+
+    var body: some View {
         let value = BreakdownSelection(kind: section.kind, row: row)
-        let isSelected = selection == value
-        return Button {
-            withAnimation(.easeOut(duration: 0.15)) { selection = isSelected ? nil : value }
+        let isSelected = selection.wrappedValue == value
+        Button {
+            withAnimation(.easeOut(duration: 0.15)) { selection.wrappedValue = isSelected ? nil : value }
         } label: {
             Color.clear.contentShape(.rect)
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(accessibilityLabel(row))
+        .accessibilityLabel(section.accessibilityLabel(row, units: units))
         .accessibilityHint(isSelected ? "Shows the whole run again" : "Highlights this part on the map and elevation graph")
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
+}
 
-    /// Faster rows get longer bars; the slowest still shows a stub so every row reads as a bar.
-    private func paceBar(_ speed: Double?, fastest: Double, slowest: Double, isFastest: Bool, width: CGFloat) -> some View {
-        let fraction: Double = {
-            guard let speed, speed > 0 else { return 0 }
-            guard fastest > slowest else { return 1 }
-            return 0.28 + 0.72 * min(1, max(0, (speed - slowest) / (fastest - slowest)))
-        }()
-        return Capsule()
-            .fill(SlopTheme.track)
-            .frame(width: width, height: 6)
-            .overlay(alignment: .leading) {
-                GeometryReader { geo in
-                    Capsule()
-                        .fill(theme.accent.opacity(isFastest ? 1 : 0.45))
-                        .frame(width: geo.size.width * fraction)
-                }
-            }
-            .clipShape(Capsule())
-    }
-
-    private var elevationFactor: Double { units.units == .mi ? 3.28084 : 1 }
-
+private nonisolated extension BreakdownRow {
     /// "+12", "−3" or "0", in feet or meters.
-    private func elevationText(_ meters: Double?) -> String {
-        guard let meters else { return "" }
-        let value = Int((meters * elevationFactor).rounded())
+    func elevationText(units: UnitFormatter) -> String {
+        guard let elevationMeters else { return "" }
+        let value = Int((elevationMeters * (units.units == .mi ? 3.28084 : 1)).rounded())
         return value > 0 ? "+\(value)" : value < 0 ? "−\(-value)" : "0"
     }
+}
 
-    private func accessibilityLabel(_ row: BreakdownRow) -> String {
-        var parts = ["\(section.title) \(row.n)", UnitFormatter.duration(seconds: row.seconds)]
+private nonisolated extension BreakdownSection {
+    func accessibilityLabel(_ row: BreakdownRow, units: UnitFormatter) -> String {
+        var parts = ["\(title) \(row.n)", UnitFormatter.duration(seconds: row.seconds)]
         if let meters = row.meters { parts.append(units.distance(meters: meters)) }
         if let speed = row.speedMps { parts.append(units.pace(speedMps: speed)) }
-        if let elevation = row.elevationMeters {
-            parts.append(String(localized: "\(elevationText(elevation)) \(units.units == .mi ? "feet" : "meters") elevation"))
+        if row.elevationMeters != nil {
+            parts.append(String(localized: "\(row.elevationText(units: units)) \(units.units == .mi ? "feet" : "meters") elevation"))
         }
         if let hr = row.heartRate, hr > 0 { parts.append("\(Int(hr.rounded())) bpm") }
         return parts.joined(separator: ", ")
@@ -287,7 +341,7 @@ private struct BreakdownTable: View {
 }
 
 /// Where each row's first cell is, to place things across the whole row.
-private struct RowBoundsKey: PreferenceKey {
+private nonisolated struct RowBoundsKey: PreferenceKey {
     static let defaultValue: [BreakdownRow.ID: Anchor<CGRect>] = [:]
     static func reduce(value: inout [BreakdownRow.ID: Anchor<CGRect>], nextValue: () -> [BreakdownRow.ID: Anchor<CGRect>]) {
         value.merge(nextValue()) { $1 }
