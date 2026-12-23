@@ -720,7 +720,7 @@ export function OnboardingView({
           ) : (
             <p className="text-xs text-stone-600 dark:text-stone-400">
               Runs come from Apple Health through the SlopMiles iOS app. After setup, pair the app from
-              Settings → Profile &amp; Theme and turn on Apple Health there. You can finish setup first.
+              Settings → Connection and turn on Apple Health there. You can finish setup first.
             </p>
           )}
         </div>

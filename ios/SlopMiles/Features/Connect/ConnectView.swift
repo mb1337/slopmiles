@@ -106,7 +106,7 @@ struct ConnectView: View {
             .buttonStyle(AccentButtonStyle())
             .disabled(isWorking)
 
-            Text("Open Settings → General → Pair Mobile App in your browser, or run `npm run auth:link` on your server.")
+            Text("Open Settings → Connection → Pair Mobile App in your browser, or run `npm run auth:link` on your server.")
                 .bodyFont(12)
                 .foregroundStyle(SlopTheme.muted)
         }

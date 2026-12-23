@@ -83,9 +83,9 @@ To pin a release instead of tracking `main`, also set `SLOPMILES_TAG=1.2.3` in `
 
 ## 5. Install & Sign In to an AI CLI (`agy`, `codex`, `pi`, and/or `claude`)
 
-The Docker image stays lean and does **not** bake in AI agent harnesses at build time. Instead, after signing into SlopMiles (step 6 below), pick whichever harness you want during **first-run onboarding** (or anytime in **Settings → Connections**). Installed harnesses are stored in the persistent `slopmiles-harnesses` Docker volume (`/app/harnesses`, already on `PATH` inside the container), so they survive container rebuilds and can be **updated** from the UI without rebuilding the image.
+The Docker image stays lean and does **not** bake in AI agent harnesses at build time. Instead, after signing into SlopMiles (step 6 below), pick whichever harness you want during **first-run onboarding** (or anytime in **Settings → Coach**). Installed harnesses are stored in the persistent `slopmiles-harnesses` Docker volume (`/app/harnesses`, already on `PATH` inside the container), so they survive container rebuilds and can be **updated** from the UI without rebuilding the image.
 
-Once your chosen harness is installed, sign in from your server terminal (you can install/sign into several and switch anytime in **Settings → Connections**):
+Once your chosen harness is installed, sign in from your server terminal (you can install/sign into several and switch anytime in **Settings → Coach**):
 
 ### Option A: Antigravity CLI (`agy` · Google AI Pro)
 The session is stored in `./agy-home` (mounted to `/home/node/.gemini`), so it persists across restarts and image rebuilds:

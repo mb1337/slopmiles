@@ -118,7 +118,7 @@ struct QRScannerSheet: View {
                     Text("Scan Pairing QR Code")
                         .displayFont(17)
                         .foregroundStyle(.white)
-                    Text("In SlopMiles web, open Settings → General → Pair Mobile App, or run `npm run auth:link`.")
+                    Text("In SlopMiles web, open Settings → Connection → Pair Mobile App, or run `npm run auth:link`.")
                         .bodyFont(12)
                         .foregroundStyle(.white.opacity(0.82))
                         .multilineTextAlignment(.center)
@@ -225,7 +225,7 @@ struct QRScannerSheet: View {
             onScan(payload)
             dismiss()
         } else {
-            invalidMessage = String(localized: "Not a SlopMiles pairing QR code. Open Settings → General → Pair Mobile App on your server.")
+            invalidMessage = String(localized: "Not a SlopMiles pairing QR code. Open Settings → Connection → Pair Mobile App on your server.")
         }
     }
 }

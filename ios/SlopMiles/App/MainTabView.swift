@@ -23,6 +23,7 @@ struct MainTabView: View {
     @Environment(AppSession.self) private var session
     @Environment(\.scenePhase) private var scenePhase
     @SceneStorage("selectedTab") private var selection: Section = .training
+    @SceneStorage("settingsPage") private var settingsPage: SettingsView.Page = .profile
     @State private var wasBackgrounded = false
     private var registrar: PushRegistrar { .shared }
 
@@ -36,6 +37,10 @@ struct MainTabView: View {
         }
         .tabViewStyle(.sidebarAdaptable)
         .tabViewSidebarHeader { SidebarBrand() }
+        // Follows the last tab, Settings, so its pages read as that row expanding.
+        .tabViewSidebarFooter {
+            if selection == .settings { SidebarSettingsPages(page: $settingsPage) }
+        }
         .tabViewSidebarBottomBar { SidebarStatus { selection = .races } }
         .focusedSceneValue(\.section, $selection)
         .focusedSceneValue(session)
@@ -124,7 +129,7 @@ struct MainTabView: View {
         // Has a navigation stack, whose pages clear them themselves.
         case .chat: CoachView()
         case .races: RacesView().clearsWindowControls()
-        case .settings: SettingsView().clearsWindowControls()
+        case .settings: SettingsView(page: $settingsPage).clearsWindowControls()
         }
     }
 }

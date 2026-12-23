@@ -11,7 +11,7 @@ The app mirrors the web app's layout and look: the same five tabs and bottom nav
 - Training and Roadmap show the open day or phase beside its list, and the weekly review beside the coach's questions.
 - Chat shows the open conversation beside the list of conversations.
 - Races shows upcoming races beside results, and the trends in two columns.
-- Settings lists its pages beside the open one.
+- Settings lists its pages under it in the sidebar while it's open, and in tabs above the page when the sidebar is collapsed.
 
 With a keyboard, ⌘1–⌘5 switch tabs, ⌘R syncs runs, and ⌘Return sends a chat message. The app can be open in several windows. Apple Watch workouts are sent from the iPhone the watch is paired with, so that setting isn't offered on iPad.
 
@@ -64,7 +64,7 @@ The project uses folder-synchronized groups, so new files under `SlopMiles/`, `S
 
 **With a QR code (fastest):**
 
-1. In the SlopMiles web app, open **Settings → General → Pair Mobile App** (or run `npm run auth:link` on the server, which prints a QR code when a LAN/Tailscale URL is known).
+1. In the SlopMiles web app, open **Settings → Connection → Pair Mobile App** (or run `npm run auth:link` on the server, which prints a QR code when a LAN/Tailscale URL is known).
 2. Tap **Scan QR Code** in the iOS app — or point the iOS Camera app directly at the QR code and tap the **Open in SlopMiles** banner (`slopmiles://pair?...`). The app verifies `GET /api/meta`, redeems the one-time code, and stores the bearer token in the Keychain.
 
 **Manually:**
@@ -80,7 +80,7 @@ The project uses folder-synchronized groups, so new files under `SlopMiles/`, `S
 2. In the app, enter the server address (for example `192.168.1.50:3001`; `http://` is assumed) and tap **Connect**. The app checks `GET /api/meta` to confirm the server's API version.
 3. Enter the **Manual Code**, or paste the whole login link, and tap **Sign In**. The bearer token is stored in the Keychain.
 
-If the token is revoked (in the web app's **Settings → General** or with `npm run auth:link -- --revoke-all`), the app returns to the pairing screen.
+If the token is revoked (in the web app's **Settings → Connection** or with `npm run auth:link -- --revoke-all`), the app returns to the pairing screen.
 
 ### Plain HTTP
 

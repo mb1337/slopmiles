@@ -2,9 +2,7 @@ import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowUpCircle,
-  Bell,
   Check,
-  CircleUserRound,
   Copy,
   Database,
   Download,
@@ -57,6 +55,7 @@ import {
   getProviderDisplayName,
   isProviderCliAvailable,
 } from '../lib/models';
+import { SETTINGS_TABS, type SettingsTab } from '../lib/settingsTabs';
 import { DefaultWorkoutTimesEditor } from './DefaultWorkoutTimesEditor';
 import { MascotImage } from './MascotImage';
 import { MobilePairingDialog } from './MobilePairingDialog';
@@ -66,8 +65,6 @@ import { ScheduleView } from './ScheduleView';
 import { CoachMemoriesSection } from './CoachMemoriesSection';
 import { SummaryModelPicker } from './SummaryModelPicker';
 import { ShoeRotationSettings, type ShoeRotationSettingsProps } from './ShoeRotationSettings';
-
-export type SettingsTab = 'general' | 'coach' | 'notifications' | 'connection';
 
 const AI_PROVIDER_OPTIONS: readonly AiProviderMode[] = [
   'antigravity_cli',
@@ -144,7 +141,7 @@ export function SettingsView({
   const claudeCliPathId = useId();
   const settingsTabListRef = useRef<HTMLUListElement | null>(null);
 
-  // On narrow screens the tab strip scrolls; keep the current tab in view (e.g. Connection).
+  // With large text the tab strip can still scroll; keep the current tab in view (e.g. Connection).
   useEffect(() => {
     const current = settingsTabListRef.current?.querySelector<HTMLElement>('[aria-current="page"]');
     const list = settingsTabListRef.current;
@@ -286,7 +283,7 @@ export function SettingsView({
   }, [authRequired]);
 
   useEffect(() => {
-    if (!authRequired || activeTab !== 'general') return;
+    if (!authRequired || activeTab !== 'connection') return;
     let active = true;
     setLoadingSessions(true);
     api
@@ -605,30 +602,20 @@ export function SettingsView({
   };
 
   return (
-    <div className="@container">
-      <div className="space-y-7 sm:space-y-8 @4xl:flex @4xl:items-start @4xl:space-y-0">
-      {/* The pages: a list beside the open one when wide, as on iPad, and underlined tabs otherwise */}
+    <div className="space-y-7 sm:space-y-8">
+      <h1 className="sr-only">Settings</h1>
+      {/* The pages, as tabs where there's no sidebar to list them. They stay pinned below the mobile
+          header, and follow it when it hides on scroll. */}
       <nav
         aria-label="Settings"
-        className="border-b border-black/[0.08] dark:border-white/[0.1] @4xl:sticky @4xl:top-8 @4xl:w-52 @4xl:shrink-0 @4xl:border-b-0 @4xl:pr-5"
+        className="sticky top-[calc(54px+env(safe-area-inset-top))] z-20 -mx-4 -mt-3 border-b border-black/[0.08] bg-slop-ground transition-[top] duration-300 ease-out motion-reduce:transition-none sm:-mx-8 lg:hidden dark:border-white/[0.1] [header[data-scroll-hidden]:not(:focus-within)_~_main_&]:top-[env(safe-area-inset-top)]"
       >
-        <h1 className="sr-only font-display text-2xl font-bold tracking-tight text-slop-ink @4xl:not-sr-only @4xl:mb-3 @4xl:px-3">
-          Settings
-        </h1>
         <ul
           ref={settingsTabListRef}
-          className="-mb-px flex gap-6 overflow-x-auto pr-8 text-xs font-bold [mask-image:linear-gradient(to_right,black_calc(100%-2rem),transparent)] [scrollbar-width:none] sm:pr-0 sm:text-sm sm:[mask-image:none] @4xl:mb-0 @4xl:flex-col @4xl:gap-1 @4xl:overflow-visible"
+          className="-mb-px flex justify-between gap-3 overflow-x-auto px-4 text-[0.8125rem] font-bold [mask-image:linear-gradient(to_right,transparent,black_1rem,black_calc(100%-1rem),transparent)] [scrollbar-width:none] sm:justify-start sm:gap-7 sm:px-8 sm:text-sm"
         >
-          {(
-            [
-              { id: 'general', label: 'Profile & Theme', href: '/settings', icon: CircleUserRound },
-              { id: 'coach', label: 'Coach', href: '/settings/coach', icon: Sparkles },
-              { id: 'notifications', label: 'Notifications', href: '/settings/notifications', icon: Bell },
-              { id: 'connection', label: 'Connection', href: '/settings/connection', icon: HeartPulse },
-            ] as const
-          ).map((tb) => {
+          {SETTINGS_TABS.map((tb) => {
             const isCurrent = activeTab === tb.id;
-            const TabIcon = tb.icon;
             return (
               <li key={tb.id} className="shrink-0">
                 <a
@@ -640,13 +627,12 @@ export function SettingsView({
                       handleSelectTab(tb.id);
                     }
                   }}
-                  className={`flex items-center gap-2.5 whitespace-nowrap border-b-2 pb-3 pt-1 transition @4xl:rounded-xl @4xl:border-b-0 @4xl:px-3 @4xl:py-2.5 ${
+                  className={`flex min-h-11 items-center whitespace-nowrap border-b-2 transition ${
                     isCurrent
-                      ? 'border-slop-accent text-slop-ink @4xl:bg-slop-soft-tint @4xl:text-slop-accent'
-                      : 'border-transparent text-stone-500 hover:border-black/15 hover:text-slop-ink dark:text-stone-400 dark:hover:border-white/20 @4xl:text-stone-700 @4xl:hover:bg-black/[0.04] @4xl:dark:text-stone-300 @4xl:dark:hover:bg-white/[0.06]'
+                      ? 'border-slop-accent text-slop-ink'
+                      : 'border-transparent text-stone-500 hover:border-black/15 hover:text-slop-ink dark:text-stone-400 dark:hover:border-white/20'
                   }`}
                 >
-                  <TabIcon aria-hidden="true" className="hidden h-[1.125rem] w-[1.125rem] shrink-0 @4xl:block" />
                   {tb.label}
                 </a>
               </li>
@@ -655,7 +641,7 @@ export function SettingsView({
         </ul>
       </nav>
 
-      <div className="min-w-0 max-w-4xl space-y-7 sm:space-y-8 @4xl:min-h-[calc(100dvh-5rem)] @4xl:max-w-3xl @4xl:flex-1 @4xl:border-l @4xl:border-black/[0.07] @4xl:pl-8 @4xl:dark:border-white/[0.08]">
+      <div className="min-w-0 max-w-4xl space-y-7 **:scroll-mt-12 sm:space-y-8 lg:**:scroll-mt-0">
       {toast && (
         <div
           role={toast.type === 'err' ? 'alert' : 'status'}
@@ -1151,155 +1137,6 @@ export function SettingsView({
               })}
             </div>
           </section>
-
-          {authRequired ? (
-            <section className="border-t border-black/[0.08] pt-7 dark:border-white/[0.08]">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div className="flex items-center gap-2">
-                  <ShieldCheck className="h-5 w-5 text-slop-accent" />
-                  <h2 className="font-display text-lg font-bold text-slop-ink">
-                    Access &amp; Signed-In Devices
-                  </h2>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setPairDialogOpen(true)}
-                    className="slop-btn bg-slop-accent inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-bold text-white"
-                  >
-                    <QrCode aria-hidden="true" className="h-3.5 w-3.5" />
-                    Pair Mobile App
-                  </button>
-                  {sessions.filter((s) => !s.current).length > 0 && (
-                    <button
-                      type="button"
-                      onClick={() => void handleRevokeOtherSessions()}
-                      disabled={revokingOthers}
-                      className="slop-btn rounded-xl border border-black/[0.09] px-3 py-1.5 text-xs font-bold text-stone-700 transition hover:bg-slop-panel disabled:opacity-50 dark:border-white/[0.12] dark:text-stone-200"
-                    >
-                      {revokingOthers ? 'Signing out...' : 'Sign Out Other Devices'}
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => void onLogout()}
-                    className="slop-btn inline-flex items-center gap-1.5 rounded-xl bg-rose-50 px-3 py-1.5 text-xs font-bold text-rose-800 transition hover:bg-rose-100 dark:bg-rose-500/15 dark:text-rose-300 dark:hover:bg-rose-500/25"
-                  >
-                    <LogOut className="h-3.5 w-3.5" />
-                    Sign Out
-                  </button>
-                </div>
-              </div>
-
-              <p className="mt-2 text-xs text-stone-500 dark:text-stone-400">
-                Pair the SlopMiles mobile app with a QR code above, or run{' '}
-                <code className="rounded bg-slop-panel px-1.5 py-0.5 font-mono text-[11px] font-semibold text-slop-ink">
-                  npm run auth:link
-                </code>{' '}
-                on your SlopMiles host to sign in another browser or phone.
-              </p>
-
-              <div className="mt-4 divide-y divide-black/[0.06] dark:divide-white/[0.08]">
-                {loadingSessions ? (
-                  <div className="py-3 text-xs font-medium text-stone-400 dark:text-stone-500">Loading sessions...</div>
-                ) : sessions.length === 0 ? (
-                  <div className="py-3 text-xs text-stone-500 dark:text-stone-400">No active sessions found.</div>
-                ) : (
-                  sessions.map((s) => (
-                    <div
-                      key={s.id}
-                      className="flex items-center justify-between gap-3 py-3 text-xs first:pt-1"
-                    >
-                      <div className="min-w-0 flex-1">
-                        <div className="flex flex-wrap items-center gap-2 font-bold text-slop-ink">
-                          <span className="truncate">{s.label}</span>
-                          {s.current && (
-                            <span className="rounded-md bg-emerald-100 px-1.5 py-0.5 text-[10px] font-bold text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-300">
-                              This device
-                            </span>
-                          )}
-                        </div>
-                        <div className="font-mono-num mt-0.5 text-[11px] text-stone-500 dark:text-stone-400">
-                          Signed in {formatShortDate(s.createdAt)} · Last active{' '}
-                          {formatShortDate(s.lastSeenAt)} ·{' '}
-                          {s.expiresAt.startsWith('9999-')
-                            ? 'Never expires'
-                            : `Expires ${formatShortDate(s.expiresAt)}`}
-                        </div>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => void handleRevokeSession(s.id, s.current)}
-                        disabled={revokingSessionId === s.id}
-                        title={s.current ? 'Sign out this device' : 'Revoke session'}
-                        className="inline-flex shrink-0 items-center gap-1 rounded-lg px-2.5 py-1.5 text-[11px] font-bold text-stone-600 transition hover:bg-rose-50 hover:text-rose-700 disabled:opacity-50 dark:text-stone-300 dark:hover:bg-rose-500/20 dark:hover:text-rose-300"
-                      >
-                        <Trash2 className="h-3 w-3" />
-                        {s.current ? 'Sign out' : 'Revoke'}
-                      </button>
-                    </div>
-                  ))
-                )}
-              </div>
-            </section>
-          ) : (
-            <section className="border-t border-black/[0.08] pt-7 dark:border-white/[0.08]">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div className="flex items-center gap-2">
-                  <QrCode className="h-5 w-5 text-slop-accent" />
-                  <h2 className="font-display text-lg font-bold text-slop-ink">Mobile App</h2>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setPairDialogOpen(true)}
-                  className="slop-btn bg-slop-accent inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-bold text-white"
-                >
-                  <QrCode aria-hidden="true" className="h-3.5 w-3.5" />
-                  Pair Mobile App
-                </button>
-              </div>
-              <p className="mt-2 text-xs text-stone-500 dark:text-stone-400">
-                Scan a QR code from the SlopMiles iOS app to connect to this server automatically.
-              </p>
-            </section>
-          )}
-
-          {/* Reset Training Data */}
-          <section className="border-t border-rose-200/80 pt-7 dark:border-rose-500/25">
-            <div className="flex flex-col items-start gap-4 sm:flex-row sm:justify-between">
-              <div className="min-w-0 flex-1">
-                <div className="flex items-center gap-2">
-                  <AlertTriangle
-                    aria-hidden="true"
-                    className="h-4.5 w-4.5 shrink-0 text-rose-600 dark:text-rose-400"
-                  />
-                  <h2 className="font-display text-lg font-bold text-slop-ink">
-                    Delete All Data
-                  </h2>
-                </div>
-                <p className="mt-1.5 max-w-2xl text-xs leading-relaxed text-stone-600 dark:text-stone-400 sm:text-sm">
-                  Permanently remove all synced runs, training plans, weekly reviews, roadmaps, assessments,
-                  coach notes, chat history, and races. Your AI connections, training profile, theme,
-                  and schedule settings will stay intact.
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={openDeleteDataDialog}
-                disabled={deletingAllData || isGenerating}
-                title={
-                  isGenerating
-                    ? 'Wait for the active review or assessment to finish before deleting data'
-                    : undefined
-                }
-                className="slop-btn inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-rose-600 px-4 py-2 text-xs font-bold text-white transition hover:bg-rose-700 disabled:opacity-50"
-              >
-                <Trash2 aria-hidden="true" className="h-3.5 w-3.5" />
-                {deletingAllData ? 'Deleting...' : 'Delete All Data...'}
-              </button>
-            </div>
-          </section>
         </div>
       )}
 
@@ -1724,7 +1561,7 @@ export function SettingsView({
         </div>
       )}
 
-      {/* ==================== TAB 4: CONNECTION (RUN DATA) ==================== */}
+      {/* ==================== TAB 4: CONNECTION (RUN DATA, DEVICES, DELETE ALL DATA) ==================== */}
       {activeTab === 'connection' && (
         <div className="slop-msg-in space-y-8">
           <section>
@@ -1773,6 +1610,155 @@ export function SettingsView({
               status={settings.appleHealth}
               active={dataSource === 'apple_health' && Boolean(settings.appleHealth?.hasData)}
             />
+          </section>
+
+          {authRequired ? (
+            <section className="border-t border-black/[0.08] pt-7 dark:border-white/[0.08]">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-2">
+                  <ShieldCheck className="h-5 w-5 text-slop-accent" />
+                  <h2 className="font-display text-lg font-bold text-slop-ink">
+                    Access &amp; Signed-In Devices
+                  </h2>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setPairDialogOpen(true)}
+                    className="slop-btn bg-slop-accent inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-bold text-white"
+                  >
+                    <QrCode aria-hidden="true" className="h-3.5 w-3.5" />
+                    Pair Mobile App
+                  </button>
+                  {sessions.filter((s) => !s.current).length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => void handleRevokeOtherSessions()}
+                      disabled={revokingOthers}
+                      className="slop-btn rounded-xl border border-black/[0.09] px-3 py-1.5 text-xs font-bold text-stone-700 transition hover:bg-slop-panel disabled:opacity-50 dark:border-white/[0.12] dark:text-stone-200"
+                    >
+                      {revokingOthers ? 'Signing out...' : 'Sign Out Other Devices'}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => void onLogout()}
+                    className="slop-btn inline-flex items-center gap-1.5 rounded-xl bg-rose-50 px-3 py-1.5 text-xs font-bold text-rose-800 transition hover:bg-rose-100 dark:bg-rose-500/15 dark:text-rose-300 dark:hover:bg-rose-500/25"
+                  >
+                    <LogOut className="h-3.5 w-3.5" />
+                    Sign Out
+                  </button>
+                </div>
+              </div>
+
+              <p className="mt-2 text-xs text-stone-500 dark:text-stone-400">
+                Pair the SlopMiles mobile app with a QR code above, or run{' '}
+                <code className="rounded bg-slop-panel px-1.5 py-0.5 font-mono text-[11px] font-semibold text-slop-ink">
+                  npm run auth:link
+                </code>{' '}
+                on your SlopMiles host to sign in another browser or phone.
+              </p>
+
+              <div className="mt-4 divide-y divide-black/[0.06] dark:divide-white/[0.08]">
+                {loadingSessions ? (
+                  <div className="py-3 text-xs font-medium text-stone-400 dark:text-stone-500">Loading sessions...</div>
+                ) : sessions.length === 0 ? (
+                  <div className="py-3 text-xs text-stone-500 dark:text-stone-400">No active sessions found.</div>
+                ) : (
+                  sessions.map((s) => (
+                    <div
+                      key={s.id}
+                      className="flex items-center justify-between gap-3 py-3 text-xs first:pt-1"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-2 font-bold text-slop-ink">
+                          <span className="truncate">{s.label}</span>
+                          {s.current && (
+                            <span className="rounded-md bg-emerald-100 px-1.5 py-0.5 text-[10px] font-bold text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-300">
+                              This device
+                            </span>
+                          )}
+                        </div>
+                        <div className="font-mono-num mt-0.5 text-[11px] text-stone-500 dark:text-stone-400">
+                          Signed in {formatShortDate(s.createdAt)} · Last active{' '}
+                          {formatShortDate(s.lastSeenAt)} ·{' '}
+                          {s.expiresAt.startsWith('9999-')
+                            ? 'Never expires'
+                            : `Expires ${formatShortDate(s.expiresAt)}`}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => void handleRevokeSession(s.id, s.current)}
+                        disabled={revokingSessionId === s.id}
+                        title={s.current ? 'Sign out this device' : 'Revoke session'}
+                        className="inline-flex shrink-0 items-center gap-1 rounded-lg px-2.5 py-1.5 text-[11px] font-bold text-stone-600 transition hover:bg-rose-50 hover:text-rose-700 disabled:opacity-50 dark:text-stone-300 dark:hover:bg-rose-500/20 dark:hover:text-rose-300"
+                      >
+                        <Trash2 className="h-3 w-3" />
+                        {s.current ? 'Sign out' : 'Revoke'}
+                      </button>
+                    </div>
+                  ))
+                )}
+              </div>
+            </section>
+          ) : (
+            <section className="border-t border-black/[0.08] pt-7 dark:border-white/[0.08]">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-2">
+                  <QrCode className="h-5 w-5 text-slop-accent" />
+                  <h2 className="font-display text-lg font-bold text-slop-ink">Mobile App</h2>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setPairDialogOpen(true)}
+                  className="slop-btn bg-slop-accent inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-bold text-white"
+                >
+                  <QrCode aria-hidden="true" className="h-3.5 w-3.5" />
+                  Pair Mobile App
+                </button>
+              </div>
+              <p className="mt-2 text-xs text-stone-500 dark:text-stone-400">
+                Scan a QR code from the SlopMiles iOS app to connect to this server automatically.
+              </p>
+            </section>
+          )}
+
+          {/* Reset Training Data */}
+          <section className="border-t border-rose-200/80 pt-7 dark:border-rose-500/25">
+            <div className="flex flex-col items-start gap-4 sm:flex-row sm:justify-between">
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center gap-2">
+                  <AlertTriangle
+                    aria-hidden="true"
+                    className="h-4.5 w-4.5 shrink-0 text-rose-600 dark:text-rose-400"
+                  />
+                  <h2 className="font-display text-lg font-bold text-slop-ink">
+                    Delete All Data
+                  </h2>
+                </div>
+                <p className="mt-1.5 max-w-2xl text-xs leading-relaxed text-stone-600 dark:text-stone-400 sm:text-sm">
+                  Permanently remove all synced runs, training plans, weekly reviews, roadmaps, assessments,
+                  coach notes, chat history, and races. Your AI connections, training profile, theme,
+                  and schedule settings will stay intact.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={openDeleteDataDialog}
+                disabled={deletingAllData || isGenerating}
+                title={
+                  isGenerating
+                    ? 'Wait for the active review or assessment to finish before deleting data'
+                    : undefined
+                }
+                className="slop-btn inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-rose-600 px-4 py-2 text-xs font-bold text-white transition hover:bg-rose-700 disabled:opacity-50"
+              >
+                <Trash2 aria-hidden="true" className="h-3.5 w-3.5" />
+                {deletingAllData ? 'Deleting...' : 'Delete All Data...'}
+              </button>
+            </div>
           </section>
         </div>
       )}
@@ -1827,7 +1813,6 @@ export function SettingsView({
           }
         }}
       />
-      </div>
       </div>
     </div>
   );

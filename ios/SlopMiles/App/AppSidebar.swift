@@ -17,6 +17,38 @@ struct SidebarBrand: View {
     }
 }
 
+/// The settings pages, shown under Settings in the iPad sidebar while it's selected.
+struct SidebarSettingsPages: View {
+    @Binding var page: SettingsView.Page
+
+    @Environment(\.slop) private var theme
+
+    var body: some View {
+        VStack(spacing: 2) {
+            ForEach(SettingsView.Page.allCases) { item in
+                let active = page == item
+                Button {
+                    page = item
+                } label: {
+                    Text(item.title)
+                        .bodyFont(15, weight: active ? .semibold : .regular)
+                        .foregroundStyle(active ? theme.accent : SlopTheme.body)
+                        // Lines up with the tab titles above.
+                        .padding(.leading, 35)
+                        .padding(.trailing, 12)
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                        .contentShape(.rect)
+                        .pointerHighlight(cornerRadius: 12)
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(active ? .isSelected : [])
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Settings pages")
+    }
+}
+
 /// The foot of the iPad sidebar, like the web's rail: the next race, and when runs last synced.
 struct SidebarStatus: View {
     let onOpenRaces: () -> Void

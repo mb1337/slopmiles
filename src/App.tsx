@@ -54,7 +54,7 @@ import {
 import { MascotImage } from './components/MascotImage';
 import { NavIcon } from './components/NavIcons';
 import type { NavIconId } from '../shared/navIcons';
-import type { SettingsTab } from './components/SettingsView';
+import { SETTINGS_TABS, type SettingsTab } from './lib/settingsTabs';
 import type { ShoeFormSubmitPayload } from './components/ShoeFormDialog';
 import {
   WeeklyReviewLoadingBanner,
@@ -1039,6 +1039,8 @@ export default function App() {
   const switchSettingsTab = useCallback(
     (next: SettingsTab) => {
       navigate({ tab: 'settings', settingsTab: next });
+      // The pages can be switched mid-page, so each has to open at its top.
+      window.scrollTo({ top: 0, behavior: 'instant' });
     },
     [navigate]
   );
@@ -1599,7 +1601,7 @@ export default function App() {
       </a>
       <div className="flex min-h-dvh w-full flex-col lg:flex-row">
         {/* ==================== DESKTOP PERSISTENT SIDEBAR RAIL ==================== */}
-        <aside className="sticky top-0 hidden h-dvh w-60 shrink-0 flex-col justify-between border-r border-black/[0.07] bg-slop-rail px-3.5 py-6 dark:border-white/[0.08] lg:flex">
+        <aside className="sticky top-0 hidden h-dvh w-60 shrink-0 flex-col justify-between gap-4 overflow-y-auto border-r border-black/[0.07] bg-slop-rail px-3.5 py-6 dark:border-white/[0.08] lg:flex">
           <div className="space-y-6">
             {/* Brand + Quick Theme Toggle */}
             <div className="flex items-center justify-between gap-2 px-1.5">
@@ -1639,6 +1641,8 @@ export default function App() {
               <ul className="space-y-1">
                 {NAV_ITEMS.map((item) => {
                   const active = tab === item.id;
+                  // Settings lists its pages below it while it's open, and the open page is the current one.
+                  const isExpanded = active && item.id === 'settings';
                   const href = routeToPathname({
                     tab: item.id,
                     settingsTab: item.id === 'settings' ? settingsTab : 'general',
@@ -1653,9 +1657,9 @@ export default function App() {
                             switchTab(item.id);
                           }
                         }}
-                        aria-current={active ? 'page' : undefined}
+                        aria-current={active && !isExpanded ? 'page' : undefined}
                         className={`flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-semibold text-slop-ink transition ${
-                          active
+                          active && !isExpanded
                             ? 'bg-black/[0.08] dark:bg-white/[0.12]'
                             : 'hover:bg-black/[0.04] dark:hover:bg-white/[0.06]'
                         }`}
@@ -1663,6 +1667,37 @@ export default function App() {
                         <NavIcon id={item.icon} className="h-5 w-5 shrink-0 text-slop-accent" />
                         <span>{item.label}</span>
                       </a>
+                      {isExpanded && (
+                        <ul
+                          aria-label="Settings pages"
+                          className="mt-1 space-y-0.5 transition duration-200 motion-reduce:transition-none starting:-translate-y-1 starting:opacity-0"
+                        >
+                          {SETTINGS_TABS.map((page) => {
+                            const isCurrent = settingsTab === page.id;
+                            return (
+                              <li key={page.id}>
+                                <a
+                                  href={page.href}
+                                  onClick={(e) => {
+                                    if (isPlainLeftClick(e)) {
+                                      e.preventDefault();
+                                      switchSettingsTab(page.id);
+                                    }
+                                  }}
+                                  aria-current={isCurrent ? 'page' : undefined}
+                                  className={`block rounded-xl py-2 pl-11 pr-3 text-[0.8125rem] font-semibold transition ${
+                                    isCurrent
+                                      ? 'bg-black/[0.08] text-slop-ink dark:bg-white/[0.12]'
+                                      : 'text-stone-600 hover:bg-black/[0.04] hover:text-slop-ink dark:text-stone-300 dark:hover:bg-white/[0.06]'
+                                  }`}
+                                >
+                                  {page.label}
+                                </a>
+                              </li>
+                            );
+                          })}
+                        </ul>
+                      )}
                     </li>
                   );
                 })}

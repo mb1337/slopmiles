@@ -1,8 +1,7 @@
 import SwiftUI
 
-/// Settings, laid out like the web's: open sections with display headings, one page at a time. The
-/// pages are listed beside the open one where there is room (iPad), and in a tab strip otherwise.
-/// Everything saves to the server, so the web app follows (MOBILE_API.md).
+/// Settings, laid out like the web's: open sections with display headings, one page at a time, with
+/// the pages listed under Settings in iPad's sidebar, and in a tab strip where there's none. Everything saves to the server, so the web app follows (MOBILE_API.md).
 struct SettingsView: View {
     enum Page: String, CaseIterable, Identifiable {
         case profile, coach, notifications, connection
@@ -10,41 +9,26 @@ struct SettingsView: View {
 
         var title: String {
             switch self {
-            case .profile: String(localized: "Profile & Theme")
+            case .profile: String(localized: "Profile")
             case .coach: String(localized: "Coach")
             case .notifications: String(localized: "Notifications")
             case .connection: String(localized: "Connection")
-            }
-        }
-
-        var systemImage: String {
-            switch self {
-            case .profile: "person.crop.circle"
-            case .coach: "sparkles"
-            case .notifications: "bell"
-            case .connection: "heart.text.square"
             }
         }
     }
 
     @Environment(AppSession.self) private var session
     @Environment(\.slop) private var theme
-    @SceneStorage("settingsPage") private var page: Page = .profile
+    @Environment(\.tabBarPlacement) private var tabBarPlacement
+    @Binding var page: Page
     @State private var isSplit = UIDevice.current.userInterfaceIdiom == .pad
 
     static let shoeRotationAnchor = "shoe-rotation-section"
 
     var body: some View {
-        HStack(spacing: 0) {
-            if isSplit {
-                pageList
-                Hairline(vertical: true)
-                    .ignoresSafeArea(edges: .bottom)
-            }
-            VStack(spacing: 0) {
-                if !isSplit { tabStrip }
-                pageContent
-            }
+        VStack(spacing: 0) {
+            if tabBarPlacement != .sidebar { tabStrip }
+            pageContent
         }
         .measuresSplit($isSplit)
         .slopScreenBackground()
@@ -94,40 +78,6 @@ struct SettingsView: View {
         }
     }
 
-    private var pageList: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
-                Text("Settings")
-                    .displayFont(28)
-                    .foregroundStyle(SlopTheme.ink)
-                    .accessibilityAddTraits(.isHeader)
-                    .frame(minHeight: 44)
-                    .padding(.horizontal, 12)
-                    .padding(.bottom, 6)
-                ForEach(Page.allCases) { item in
-                    let active = page == item
-                    Button {
-                        page = item
-                    } label: {
-                        Label {
-                            Text(item.title).bodyFont(14, weight: .bold)
-                        } icon: {
-                            Image(systemName: item.systemImage).frame(width: 24)
-                        }
-                        .foregroundStyle(active ? theme.accent : SlopTheme.body)
-                        .frame(maxWidth: .infinity, minHeight: 24, alignment: .leading)
-                    }
-                    .buttonStyle(SplitRowButtonStyle(isSelected: active))
-                    .accessibilityAddTraits(active ? .isSelected : [])
-                }
-            }
-            .padding(.horizontal, 8)
-            .padding(.top, 8)
-        }
-        .scrollBounceBehavior(.basedOnSize)
-        .frame(width: 220)
-    }
-
     private var tabStrip: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 24) {
@@ -151,7 +101,7 @@ struct SettingsView: View {
                     .accessibilityAddTraits(active ? .isSelected : [])
                 }
             }
-            .padding(.horizontal, 16)
+            .padding(.horizontal, isSplit ? 32 : 16)
         }
         .background(theme.ground)
         .overlay(alignment: .bottom) { Hairline() }
@@ -213,7 +163,7 @@ struct ReadOnlyField: View {
     }
 }
 
-// MARK: - Profile & Theme
+// MARK: - Profile
 
 private struct ProfilePage: View {
     @Environment(AppSession.self) private var session
