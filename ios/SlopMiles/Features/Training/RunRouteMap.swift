@@ -7,6 +7,8 @@ import SwiftUI
 @Observable
 private final class RouteScrub {
     var distance: Double?
+    /// Where the full-screen map is looking, so the dot stays on the route while the map moves.
+    var camera: MapCamera?
 }
 
 /// The run's GPS route on a map with its elevation, above its segments, laps and splits, which can be tapped to
@@ -36,6 +38,7 @@ struct RunRouteSection: View {
         VStack(alignment: .leading, spacing: 14) {
             if let route {
                 let part = highlight.map { route.part(in: route.window(of: $0.row)) } ?? []
+                let elevationPart = highlight.map { ($0.title, route.elevation(of: part)) }
                 Button {
                     showingFullMap = true
                 } label: {
@@ -61,16 +64,15 @@ struct RunRouteSection: View {
                 .accessibilityHint("Opens the map full screen")
                 .transition(.opacity)
                 .fullScreenCover(isPresented: $showingFullMap) {
-                    RouteMapScreen(title: run.name, subtitle: subtitle(highlight), route: route, highlight: part)
+                    RouteMapScreen(
+                        title: run.name, subtitle: subtitle(highlight),
+                        route: route, highlight: part, elevationHighlight: elevationPart
+                    )
                 }
-            }
-            if let route, !route.elevation.isEmpty {
-                ElevationGraph(
-                    route: route,
-                    scrub: scrub,
-                    highlight: highlight.map { ($0.title, route.elevation(of: route.part(in: route.window(of: $0.row)))) }
-                )
-                .transition(.opacity)
+                if !route.elevation.isEmpty {
+                    ElevationGraph(route: route, scrub: scrub, highlight: elevationPart)
+                        .transition(.opacity)
+                }
             }
             RunBreakdownView(run: run, route: route, selection: $selection)
         }
@@ -107,13 +109,29 @@ private struct RouteMapScreen: View {
     let subtitle: String
     let route: RunRoute
     let highlight: [[RunRoute.Point]]
+    let elevationHighlight: (title: String, elevation: [[RunRoute.ElevationSample]])?
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.slop) private var theme
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
+    @State private var scrub = RouteScrub()
 
     var body: some View {
         NavigationStack {
-            RouteMap(route: route, highlight: highlight, isInteractive: true)
-                .ignoresSafeArea(edges: .bottom)
+            RouteMap(route: route, highlight: highlight, isInteractive: true, scrub: scrub)
+                .ignoresSafeArea(edges: route.elevation.isEmpty ? .bottom : [])
+                .safeAreaInset(edge: .bottom, spacing: 0) {
+                    if !route.elevation.isEmpty {
+                        // Shorter on a phone held sideways, to leave room for the map.
+                        ElevationGraph(
+                            route: route, scrub: scrub, highlight: elevationHighlight,
+                            height: verticalSizeClass == .compact ? 70 : 110
+                        )
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 12)
+                        .background(theme.ground)
+                    }
+                }
                 .navigationTitle(title)
                 .navigationSubtitle(subtitle)
                 .navigationBarTitleDisplayMode(.inline)
@@ -131,16 +149,16 @@ private struct RouteMap: View {
     /// The part of the route to pick out; the rest is faded. Empty shows the whole route alike.
     let highlight: [[RunRoute.Point]]
     let isInteractive: Bool
-    /// Marks the point under the finger on the elevation graph. Only for a map that doesn't move.
-    var scrub: RouteScrub?
+    /// Marks the point under the finger on the elevation graph.
+    let scrub: RouteScrub
 
     @Environment(\.slop) private var theme
 
     var body: some View {
         MapReader { proxy in
-            map.overlay {
-                if let scrub { ScrubDot(route: route, scrub: scrub, proxy: proxy) }
-            }
+            map
+                .onMapCameraChange(frequency: .continuous) { if isInteractive { scrub.camera = $0.camera } }
+                .overlay { ScrubDot(route: route, scrub: scrub, proxy: proxy).allowsHitTesting(false) }
         }
     }
 
@@ -191,6 +209,8 @@ private struct ScrubDot: View {
     @Environment(\.units) private var units
 
     var body: some View {
+        // Read so that the dot is placed again when the map moves.
+        let _ = scrub.camera
         if let distance = scrub.distance,
            let point = route.point(atDistance: distance * units.metersPerUnit),
            let position = proxy.convert(point.coordinate, to: .local) {
@@ -210,6 +230,7 @@ private struct ElevationGraph: View {
     @Bindable var scrub: RouteScrub
     /// The selected row's title and its part of the elevation.
     let highlight: (title: String, elevation: [[RunRoute.ElevationSample]])?
+    var height: CGFloat = 110
 
     @Environment(\.units) private var units
     @Environment(\.slop) private var theme
@@ -274,7 +295,7 @@ private struct ElevationGraph: View {
                 }
             }
             .chartXSelection(value: $scrub.distance)
-            .frame(height: 110)
+            .frame(height: height)
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Elevation")
