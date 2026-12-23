@@ -58,6 +58,9 @@ private final class HealthKitChangeObserver: HealthChangeObserving {
 /// deleted workouts are sent. Daily metrics are re-sent for the last week on every sync, since
 /// sleep, HRV and VO2max often arrive late. New workouts and sleep wake the app in the
 /// background (HealthKit background delivery).
+///
+/// Only one device uploads: two would overwrite each other's days of metrics. The server refuses the
+/// others, and a device that another one replaced turns itself off.
 @Observable
 final class HealthSyncController {
     enum SyncReason: Sendable {
@@ -90,19 +93,27 @@ final class HealthSyncController {
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private let keyPrefix: String
     @ObservationIgnored private let isAppInBackground: () -> Bool
+    /// Tells this device from the athlete's others, and isn't copied to a new one by a backup.
+    @ObservationIgnored private let deviceID: () -> String?
     @ObservationIgnored private var currentSync: ActiveSync?
     @ObservationIgnored private var isStopping = false
     @ObservationIgnored private var isStopped = false
+    /// The server accepted an upload since `enable` began.
+    @ObservationIgnored private var hasUploaded = false
     /// Routes of the runs opened since launch, so reopening a day shows its map right away.
     @ObservationIgnored private var routes: [UUID: RunRoute] = [:]
+    /// Asking for access to routes, once per launch and shared by every run on screen.
+    @ObservationIgnored private var routeAccess: Task<Void, any Error>?
 
     init(
         serverURL: URL,
         defaults: UserDefaults = .standard,
         reader: (any HealthDataReading)? = nil,
         observer: (any HealthChangeObserving)? = nil,
-        isAppInBackground: @escaping () -> Bool = { UIApplication.shared.applicationState == .background }
+        isAppInBackground: @escaping () -> Bool = { UIApplication.shared.applicationState == .background },
+        deviceID: @escaping () -> String? = { UIDevice.current.identifierForVendor?.uuidString }
     ) {
+        self.deviceID = deviceID
         self.defaults = defaults
         self.isAppInBackground = isAppInBackground
         let store = reader == nil || observer == nil ? HKHealthStore() : nil
@@ -151,13 +162,35 @@ final class HealthSyncController {
         guard let session else { return }
         if let response = try? await session.call({ try await $0.appleHealthStatus() }) {
             status = response.status
+            if isEnabled, !isSyncing, isOtherDevice(response.status.uploader) { turnOffForOtherDevice() }
         }
+    }
+
+    // MARK: Uploading from one device
+
+    /// The other device that uploads, while this one doesn't.
+    func otherUploader(in status: AppleHealthStatus?) -> AppleHealthStatus.Uploader? {
+        guard !isEnabled, let uploader = status?.uploader else { return nil }
+        return uploader.id == nil || isOtherDevice(uploader) ? uploader : nil
+    }
+
+    private func isOtherDevice(_ uploader: AppleHealthStatus.Uploader?) -> Bool {
+        guard let id = uploader?.id, let own = deviceID() else { return false }
+        return id != own
+    }
+
+    /// Another device took over. The server's data and source stay as that device left them.
+    private func turnOffForOtherDevice() {
+        setEnabled(false)
+        stopObserving()
+        lastError = nil
     }
 
     // MARK: Turning it on and off
 
     /// Asks for HealthKit access, uploads history, and makes Apple Health the server's data source.
-    func enable() async throws {
+    /// With `takeOver`, this device replaces the one that uploads now.
+    func enable(takeOver: Bool = false) async throws {
         guard isAvailable else {
             throw APIError.server(status: 0, message: String(localized: "Health data isn't available on this device."))
         }
@@ -165,7 +198,17 @@ final class HealthSyncController {
         isEnabling = true
         defer { isEnabling = false }
         try await reader.requestAuthorization()
-        try await sync(reason: .enable)
+        hasUploaded = false
+        do {
+            try await sync(reason: .enable, takeOver: takeOver)
+        } catch {
+            // The server already counts this device as the one that uploads, so stay on and try again later.
+            if hasUploaded, !isStopping, !isStopped {
+                setEnabled(true)
+                startObserving()
+            }
+            throw error
+        }
         setEnabled(true)
         startObserving()
     }
@@ -211,10 +254,11 @@ final class HealthSyncController {
         stopObserving()
         currentSync?.task.cancel()
         _ = await currentSync?.task.result
+        let ownID = deviceID()
         do {
             let response = try await session.call { client in
                 if deleteData { return try await client.deleteAppleHealthData() }
-                return try await client.disableAppleHealth()
+                return try await client.disableAppleHealth(deviceID: ownID)
             }
             setEnabled(false)
             isStopping = false
@@ -242,7 +286,7 @@ final class HealthSyncController {
         try? await sync(reason: .foreground)
     }
 
-    func sync(reason: SyncReason) async throws {
+    func sync(reason: SyncReason, takeOver: Bool = false) async throws {
         while let existing = currentSync {
             if reason == .manual || reason == .enable {
                 // Wait for the in-flight sync, but do not fail a user-triggered sync on an earlier background error.
@@ -262,13 +306,13 @@ final class HealthSyncController {
                     currentSync = nil
                 }
             }
-            try await performSync(reason: reason)
+            try await performSync(reason: reason, takeOver: takeOver)
         }
         currentSync = ActiveSync(id: syncID, task: task)
         try await task.value
     }
 
-    private func performSync(reason: SyncReason) async throws {
+    private func performSync(reason: SyncReason, takeOver: Bool) async throws {
         try Task.checkCancellation()
         guard !isStopping, !isStopped else { throw CancellationError() }
         guard let session, isEnabled || reason == .enable else { return }
@@ -284,6 +328,10 @@ final class HealthSyncController {
             // If the server lost its Apple Health data (e.g. "Delete all data"), upload everything again.
             let serverStatus = try await session.call { try await $0.appleHealthStatus() }.status
             status = serverStatus
+            if reason != .enable, isOtherDevice(serverStatus.uploader) {
+                turnOffForOtherDevice()
+                return
+            }
             if serverStatus.workoutsCount == 0, serverStatus.dailyMetricsCount == 0 {
                 anchorData = nil
                 dailySyncedThrough = nil
@@ -298,7 +346,7 @@ final class HealthSyncController {
                         self?.progress = String(localized: "Uploading workouts \(done)/\(total)…")
                     }
                 },
-                send: { [weak self] batch in try await self?.upload(batch) }
+                send: { [weak self] batch in try await self?.upload(batch, takeOver: takeOver) }
             )
 
             let calendar = Calendar.current
@@ -311,27 +359,25 @@ final class HealthSyncController {
             progress = String(localized: "Reading sleep and recovery…")
             let daily = await reader.dailyMetrics(from: dailyStart, to: today)
             try Task.checkCancellation()
-            if reason == .enable, !serverStatus.hasData, changes.uploadedCount == 0, daily.isEmpty {
+            if reason == .enable, takeOver || !serverStatus.hasData, changes.uploadedCount == 0, daily.isEmpty {
                 throw APIError.server(status: 400, message: String(localized: "No Apple Health data found. Check Health access and sync again."))
             }
             let dailyBatches = daily.chunked(into: Self.dailyBatchSize)
             for batch in dailyBatches.dropLast() {
                 try Task.checkCancellation()
-                _ = try await session.call {
-                    try await $0.appleHealthSync(AppleHealthSyncRequest(dailyMetrics: batch, final: false))
+                _ = try await session.call { [device] in
+                    try await $0.appleHealthSync(AppleHealthSyncRequest(
+                        takeOver: takeOver ? true : nil, device: device, dailyMetrics: batch, final: false
+                    ))
                 }
+                hasUploaded = true
             }
 
             progress = String(localized: "Updating your plan…")
-            let device = UIDevice.current
             let request = AppleHealthSyncRequest(
                 enable: reason == .enable ? true : nil,
-                device: .init(
-                    name: device.name,
-                    model: device.model,
-                    systemVersion: device.systemVersion,
-                    appVersion: Bundle.main.appVersion
-                ),
+                takeOver: takeOver ? true : nil,
+                device: device,
                 characteristics: await reader.characteristics(),
                 deletedWorkoutIds: changes.deletedIDs.isEmpty ? nil : changes.deletedIDs,
                 dailyMetrics: dailyBatches.last,
@@ -339,6 +385,7 @@ final class HealthSyncController {
             )
             try Task.checkCancellation()
             let response = try await session.call { try await $0.appleHealthSync(request) }
+            hasUploaded = true
             try Task.checkCancellation()
             guard !isStopping, !isStopped else { throw CancellationError() }
 
@@ -363,29 +410,62 @@ final class HealthSyncController {
             }
         } catch where error.isCancellation {
             throw CancellationError()
+        } catch let error as APIError where error.isOtherDeviceUploading {
+            // It took over since this sync began.
+            turnOffForOtherDevice()
+            await refreshStatus()
+            if reason == .enable { throw error }
         } catch {
             lastError = error.localizedDescription
             throw error
         }
     }
 
-    private func upload(_ workouts: [HealthWorkoutUpload]) async throws {
+    private func upload(_ workouts: [HealthWorkoutUpload], takeOver: Bool) async throws {
         guard let session else { throw CancellationError() }
-        _ = try await session.call {
-            try await $0.appleHealthSync(AppleHealthSyncRequest(workouts: workouts, final: false))
+        _ = try await session.call { [device] in
+            try await $0.appleHealthSync(AppleHealthSyncRequest(
+                takeOver: takeOver ? true : nil, device: device, workouts: workouts, final: false
+            ))
         }
+        hasUploaded = true
+    }
+
+    private var device: AppleHealthSyncRequest.Device {
+        let device = UIDevice.current
+        return .init(
+            id: deviceID(),
+            name: device.name,
+            model: device.model,
+            systemVersion: device.systemVersion,
+            appVersion: Bundle.main.appVersion
+        )
     }
 
     // MARK: Routes
 
-    /// The route of a run this phone has in Apple Health. It is read on demand and never uploaded.
+    /// The route of a run this device has in Apple Health. It is read on demand and never uploaded, so it
+    /// doesn't need `isEnabled`: an iPad shows maps while the iPhone uploads.
     func route(for run: SyncedRun) async -> RunRoute? {
-        guard isEnabled, isAvailable, run.source == "apple_health", let id = UUID(uuidString: run.id) else { return nil }
+        guard isAvailable, run.source == "apple_health", let id = UUID(uuidString: run.id) else { return nil }
         if let cached = routes[id] { return cached }
+        // Turning on uploads already asked for routes.
+        if !isEnabled {
+            guard !run.isTreadmillRun() else { return nil }
+            await requestRouteAccess()
+        }
         let route = await reader.route(forWorkout: id)
         // A missing route isn't remembered: Health can save it a little after the workout.
         if let route { routes[id] = route }
         return route
+    }
+
+    /// iOS shows its permission sheet only the first time.
+    private func requestRouteAccess() async {
+        let access = routeAccess ?? Task { [reader] in try await reader.requestRouteAuthorization() }
+        routeAccess = access
+        // Ask again next time if the sheet couldn't be shown.
+        if case .failure = await access.result { routeAccess = nil }
     }
 
     // MARK: Background delivery

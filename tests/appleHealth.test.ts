@@ -310,6 +310,42 @@ describe('Apple Health ingest', () => {
     health.ingestAppleHealthSync(health.parseAppleHealthSyncRequest({ workouts: [run] }));
   });
 
+  it('accepts uploads from one device until another takes over', () => {
+    const upload = (body: Record<string, unknown>, sessionId?: string) =>
+      health.ingestAppleHealthSync(health.parseAppleHealthSyncRequest(body), sessionId);
+    const day = (restingHeartRate: number) => [{ date: '2026-12-10', restingHeartRate }];
+    const stored = () => db.listHealthDailyMetrics({ startDate: '2026-12-10' })[0]?.restingHeartRate;
+    const signIn = (label: string) => db.consumeAuthLoginCode(db.createAuthLoginCode().code, label)!.session.id;
+    const phoneSession = signIn('iPhone');
+    const padSession = signIn('iPad');
+    const phone = { id: 'PHONE', name: 'iPhone' };
+    const pad = { id: 'PAD', name: 'iPad' };
+    const refused = (err: unknown) => err instanceof health.AppleHealthOtherDeviceError;
+
+    // An older app sends no ID; its sign-in holds the place, and carries over once it's updated.
+    upload({ dailyMetrics: day(50), device: { name: 'iPhone' } }, phoneSession);
+    assert.deepEqual(db.getAppleHealthStatus().uploader, { name: 'iPhone' });
+    assert.throws(() => upload({ dailyMetrics: day(99) }, padSession), refused);
+    upload({ dailyMetrics: day(51), device: phone }, phoneSession);
+    assert.deepEqual(db.getAppleHealthStatus().uploader, { id: 'PHONE', name: 'iPhone' });
+
+    // Turning it on isn't enough to replace the phone, and nothing refused is stored.
+    assert.throws(() => upload({ enable: true, dailyMetrics: day(99), device: pad }, padSession), refused);
+    assert.equal(stored(), 51);
+
+    upload({ takeOver: true, dailyMetrics: day(52), device: pad }, padSession);
+    assert.throws(() => upload({ dailyMetrics: day(99), device: phone }, phoneSession), refused);
+    assert.equal(stored(), 52);
+
+    // Signing the uploading device out frees its place.
+    db.deleteAuthSessionById(padSession);
+    assert.equal(db.getAppleHealthStatus().uploader, undefined);
+    upload({ dailyMetrics: day(53), device: phone }, phoneSession);
+    assert.equal(stored(), 53);
+    db.saveAppleHealthUploader(null);
+    db.deleteAuthSessionById(phoneSession);
+  });
+
   it('does not auto-amend a review whose Strava runs were deleted', () => {
     const report: WeeklyReportRecord = {
       id: 'former-strava-report',

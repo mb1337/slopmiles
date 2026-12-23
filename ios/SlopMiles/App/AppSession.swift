@@ -378,7 +378,8 @@ final class AppSession {
         defer { isSyncingRuns = false }
         if usesAppleHealth {
             try await health.sync(reason: .manual)
-            return
+            // It turns itself off when another device took over; then only the server's runs are left to load.
+            if health.isEnabled { return }
         }
         let live: LiveRunsResponse
         do {

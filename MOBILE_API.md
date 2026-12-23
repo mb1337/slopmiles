@@ -175,7 +175,7 @@ Uploads workouts and daily metrics (`AppleHealthSyncRequest` in `shared/types.ts
 ```json
 {
   "enable": true,
-  "device": { "name": "Runner’s iPhone", "model": "iPhone", "systemVersion": "27.0", "appVersion": "1.0 (1)" },
+  "device": { "id": "<stable device ID>", "name": "Runner’s iPhone", "model": "iPhone", "systemVersion": "27.0", "appVersion": "1.0 (1)" },
   "characteristics": { "dateOfBirth": "1990-05-01", "biologicalSex": "female", "heightCm": 168 },
   "workouts": [{
     "id": "<HKWorkout UUID>", "activityType": "running", "isIndoor": false,
@@ -201,12 +201,21 @@ Uploads workouts and daily metrics (`AppleHealthSyncRequest` in `shared/types.ts
 - Series are `[secondsSinceWorkoutStart, value]` pairs: `heartRate` (bpm), `distance` (cumulative m), `speed` (m/s), `power` (W), `cadence` (steps/min), `strideLength` (m), `verticalOscillation` (cm), `groundContactTime` (ms) and `altitude` (m). Route coordinates are never sent.
 - Workouts are keyed by `id` and replaced when sent again. Non-running workouts (cycling, strength, yoga, …) are kept for training load and the coach, and eligible strength workouts (`traditionalStrengthTraining`, `functionalStrengthTraining`, `coreTraining`, etc. with >= 180s duration) automatically mark matching-local-date planned `strengthAddon`s (`strengthCompleted: true`, `strengthCompletionSource: 'synced_health'`) and standalone `strength` workouts (`completed: true`, `completionSource: 'synced_health'`) and take over any manual check-off or uncheck on that date. The workout also gets `matchedStrength`: the day's longest such Health workout, with `workoutId`, `activityType`, `startDate`, `endDate`, `durationSeconds` and, when recorded, `timeZone`, `activeEnergyKcal`, `averageHeartrate`, `maxHeartrate` and `effortScore` (athlete-rated, else Apple's estimate, 1–10). Strength completed this way is locked: `PATCH …/workouts/:workoutId` ignores `completed`/`strengthCompleted` for it, and clients should show the recorded start time and stats instead of the scheduled time and checkbox. Deleting the Health workout clears the completion and `matchedStrength`. Older servers may have stored an uncheck as a `manual` source with the status `false`; a Health workout on that date now completes it anyway.
 - A day's `sleep`, `respiratoryRate` and `wristTemperatureC` belong to the night ending that morning.
-- The response is `AppleHealthSyncResponse`: `{ ok, status, settings, upserted: { workouts, runs, days }, deleted, updatedReports?, autoAmendmentStarted? }`. `400` means the body was invalid.
+- The response is `AppleHealthSyncResponse`: `{ ok, status, settings, upserted: { workouts, runs, days }, deleted, updatedReports?, autoAmendmentStarted? }`. `400` means the body was invalid, and `409` that another device uploads (see below).
+
+### One uploading device
+
+Only one device uploads at a time: a day's metrics are replaced as a whole, so two devices would overwrite each other's.
+
+- Send `device.id`, an ID that is unique to the device and stays the same, with **every** sync request (on iOS, `identifierForVendor`). The first device to upload becomes the uploader. A device that sends no ID is recognized by its bearer session instead; with `AUTH_DISABLED=true` and no ID it can upload only while no uploader is recorded.
+- Any other device gets `409` with `{ "error", "code": "HEALTH_OTHER_DEVICE" }` and nothing from the request is stored. Turn uploads off on that device rather than retrying.
+- To switch devices, ask the athlete, then send `"takeOver": true` with every request of that sync. The previous device gets the `409` from then on.
+- `status.uploader` (`{ id?, name? }`) is the current uploader. It is missing when there is none: before the first upload, after `disable` or deleting the data, or once that device is signed out. **Delete all data** keeps it.
 
 ### Status, turning it off, deleting data
 
 - `GET /api/apple-health/status` → `{ status: AppleHealthStatus }` (also in `GET /api/settings` as `appleHealth`). When `workoutsCount` and `dailyMetricsCount` are both 0 after the phone uploaded before (for example after **Delete all data**), upload the full history again.
-- `POST /api/apple-health/disable` switches to demo data where it is available (not in production, where Apple Health stays the source). Uploaded data stays; the phone should stop uploading.
+- `POST /api/apple-health/disable` switches to demo data where it is available (not in production, where Apple Health stays the source). Uploaded data stays; the phone should stop uploading, and another device can start. Send `{ "deviceId" }`: a request from a device that isn't the uploader changes nothing.
 - `DELETE /api/apple-health/data` turns Apple Health off (as `disable` does) and deletes uploaded workouts, daily metrics, device information, health characteristics, projected runs and their matches. Plans, written reviews and their historical totals stay. Stop uploads on the phone before deleting. The response includes `{ ok, status, settings, deleted: { workouts, dailyMetrics, runs } }`.
 - Sync requests with `enable: true` require at least one stored workout or day of metrics after processing the batch. An empty activation returns `400` and leaves the current source unchanged.
 - `PUT /api/settings { "dataSource": "apple_health" }` works only after something was uploaded.

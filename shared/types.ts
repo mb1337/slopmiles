@@ -298,7 +298,10 @@ export interface HealthCharacteristics {
 export interface AppleHealthSyncRequest {
   /** Switch the data source to Apple Health (from demo data). */
   enable?: boolean;
-  device?: { name?: string; model?: string; systemVersion?: string; appVersion?: string };
+  /** `id` tells devices apart and stays the same between syncs. Send it with every request. */
+  device?: { id?: string; name?: string; model?: string; systemVersion?: string; appVersion?: string };
+  /** Make this the uploading device when another one is, which is refused from then on. Ask the athlete first. */
+  takeOver?: boolean;
   characteristics?: HealthCharacteristics;
   workouts?: HealthWorkoutUpload[];
   deletedWorkoutIds?: string[];
@@ -314,6 +317,8 @@ export interface AppleHealthStatus {
   hasData: boolean;
   lastSyncAt?: string;
   deviceLabel?: string;
+  /** The one device whose uploads are accepted. `id` is missing for apps that don't send one. */
+  uploader?: { id?: string; name?: string };
   workoutsCount: number;
   runsCount: number;
   dailyMetricsCount: number;

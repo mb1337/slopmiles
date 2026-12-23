@@ -4,10 +4,19 @@ import Foundation
 
 /// `AppleHealthStatus` in shared/types.ts.
 nonisolated struct AppleHealthStatus: Codable, Sendable, Hashable {
+    /// The one device whose uploads the server accepts.
+    struct Uploader: Codable, Sendable, Hashable {
+        /// Missing for older apps, which don't send one.
+        var id: String?
+        var name: String?
+    }
+
     var enabled: Bool
     var hasData: Bool
     var lastSyncAt: String?
     var deviceLabel: String?
+    /// Nil when no device uploads, or the server is too old to say.
+    var uploader: Uploader?
     var workoutsCount: Int
     var runsCount: Int
     var dailyMetricsCount: Int
@@ -209,6 +218,7 @@ nonisolated struct HealthCharacteristicsUpload: Codable, Sendable, Hashable {
 
 nonisolated struct AppleHealthSyncRequest: Encodable, Sendable {
     struct Device: Encodable, Sendable {
+        var id: String?
         var name: String?
         var model: String?
         var systemVersion: String?
@@ -216,6 +226,8 @@ nonisolated struct AppleHealthSyncRequest: Encodable, Sendable {
     }
 
     var enable: Bool?
+    /// Replaces the device that uploads now, which the server refuses from then on.
+    var takeOver: Bool?
     var device: Device?
     var characteristics: HealthCharacteristicsUpload?
     var workouts: [HealthWorkoutUpload]?

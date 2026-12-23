@@ -12,8 +12,8 @@ private final class RouteScrub {
 }
 
 /// The run's GPS route on a map with its elevation, above its segments, laps and splits, which can be tapped to
-/// highlight that part of both. There's no map or graph for runs without a route on this phone:
-/// treadmill and demo runs, or with Apple Health off.
+/// highlight that part of both. There's no map or graph for runs without a route in this device's
+/// Apple Health, such as treadmill and demo runs.
 struct RunRouteSection: View {
     let run: SyncedRun
 

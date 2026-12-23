@@ -414,6 +414,42 @@ struct AppleHealthTests {
     }
 
     @MainActor
+    @Test func onlyOneDeviceUploadsAndTheReplacedOneTurnsItselfOff() async throws {
+        let server = MockHealthServer()
+        let url = URL(string: "https://one-device.test")!
+        let client = server.makeClient(url: url)
+        func device(_ id: String) throws -> (HealthSyncController, AppSession, () -> Void) {
+            let suite = UUID().uuidString
+            let defaults = try #require(UserDefaults(suiteName: suite))
+            let controller = HealthSyncController(
+                serverURL: url, defaults: defaults, reader: MockHealthReader(), observer: MockHealthObserver(), deviceID: { id }
+            )
+            return (controller, AppSession(client: client, health: controller, onAuthLost: {}), { defaults.removePersistentDomain(forName: suite) })
+        }
+        let (phone, phoneSession, cleanPhone) = try device("PHONE")
+        let (pad, padSession, cleanPad) = try device("PAD")
+        defer { cleanPhone(); cleanPad() }
+
+        try await phone.enable()
+        #expect(phone.isEnabled)
+
+        await #expect(throws: (any Error).self) { try await pad.enable() }
+        #expect(!pad.isEnabled)
+        #expect(pad.lastError == nil)
+        #expect(pad.otherUploader(in: pad.status)?.id == "PHONE")
+
+        try await pad.enable(takeOver: true)
+        #expect(pad.isEnabled)
+
+        // Not a failure to show: the athlete chose the other device.
+        try await phone.sync(reason: .background)
+        #expect(!phone.isEnabled)
+        #expect(phone.lastError == nil)
+        #expect(phone.otherUploader(in: phone.status)?.id == "PAD")
+        _ = (phoneSession, padSession)
+    }
+
+    @MainActor
     @Test func deleteAllDataResetsHealthSyncStateAndRefreshesStatus() async throws {
         let suite = UUID().uuidString
         let defaults = try #require(UserDefaults(suiteName: suite))
@@ -525,6 +561,8 @@ private actor MockHealthReader: HealthDataReading {
         }
     }
 
+    func requestRouteAuthorization() async throws {}
+
     func route(forWorkout id: UUID) async -> RunRoute? { nil }
 
     func syncWorkouts(
@@ -574,6 +612,7 @@ private actor MockHealthServer {
     var dailyMetricsCount = 0
     var roadmapsGetCount = 0
     var lastRunsQuery: String?
+    var uploaderID: String?
     var syncActiveCount = 0
     var syncActiveWhenDisableArrived = false
 
@@ -628,10 +667,13 @@ private actor MockHealthServer {
         case ("POST", "/api/apple-health/sync"):
             syncActiveCount += 1
             defer { syncActiveCount -= 1 }
-            if let body,
-               let payload = try? JSONSerialization.jsonObject(with: body) as? [String: Any],
-               payload["enable"] as? Bool == true {
-                dataSource = "apple_health"
+            if let body, let payload = try? JSONSerialization.jsonObject(with: body) as? [String: Any] {
+                let id = (payload["device"] as? [String: Any])?["id"] as? String
+                if let uploaderID, uploaderID != id, payload["takeOver"] as? Bool != true {
+                    return (409, #"{"error":"Another device uploads","code":"HEALTH_OTHER_DEVICE"}"#)
+                }
+                uploaderID = id
+                if payload["enable"] as? Bool == true { dataSource = "apple_health" }
             }
             workoutsCount = max(workoutsCount, 1)
             dailyMetricsCount = max(dailyMetricsCount, 1)
@@ -655,8 +697,9 @@ private actor MockHealthServer {
 
     private func statusJSON() -> String {
         let hasData = workoutsCount > 0 || runsCount > 0 || dailyMetricsCount > 0
+        let uploader = uploaderID.map { #""uploader":{"id":"\#($0)"},"# } ?? ""
         return """
-        {"enabled":\(dataSource == "apple_health"),"hasData":\(hasData),"workoutsCount":\(workoutsCount),"runsCount":\(runsCount),"dailyMetricsCount":\(dailyMetricsCount)}
+        {\(uploader)"enabled":\(dataSource == "apple_health"),"hasData":\(hasData),"workoutsCount":\(workoutsCount),"runsCount":\(runsCount),"dailyMetricsCount":\(dailyMetricsCount)}
         """
     }
 

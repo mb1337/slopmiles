@@ -26,16 +26,19 @@ import {
   deleteHealthWorkouts,
   getAppleHealthMeta,
   getAppleHealthStatus,
+  getAppleHealthUploader,
   getScheduleConfig,
   listHealthDailyMetrics,
   listHealthWorkouts,
   listRunCorrections,
   removeHealthRunReferences,
   saveAppleHealthMeta,
+  saveAppleHealthUploader,
   upsertHealthDailyMetrics,
   upsertHealthWorkouts,
   upsertSyncedRuns,
   withTransaction,
+  type AppleHealthUploader,
 } from '../db.js';
 import {
   analyzeHealthWorkout,
@@ -274,7 +277,9 @@ function cleanCharacteristics(value: unknown): HealthCharacteristics | undefined
 
 export interface ParsedAppleHealthSync {
   enable: boolean;
+  takeOver: boolean;
   final: boolean;
+  deviceId?: string;
   device?: NonNullable<AppleHealthSyncRequest['device']>;
   characteristics?: HealthCharacteristics;
   workouts: HealthWorkoutUpload[];
@@ -325,10 +330,13 @@ export function parseAppleHealthSyncRequest(body: unknown): ParsedAppleHealthSyn
           appVersion: str(b.device.appVersion, 40),
         })
       : undefined;
+  const deviceId = str(b.device?.id, 100);
   const characteristics = cleanCharacteristics(b.characteristics);
   return {
     enable: b.enable === true,
+    takeOver: b.takeOver === true,
     final: b.final !== false,
+    ...(deviceId ? { deviceId } : {}),
     ...(device && Object.keys(device).length ? { device } : {}),
     ...(characteristics ? { characteristics } : {}),
     workouts,
@@ -378,8 +386,57 @@ export interface AppleHealthIngestResult {
   updatedReports: WeeklyReportRecord[];
 }
 
-export function ingestAppleHealthSync(parsed: ParsedAppleHealthSync): AppleHealthIngestResult {
-  return withTransaction(() => ingestBatch(parsed));
+/** Another device uploads Apple Health, and only one may. */
+export class AppleHealthOtherDeviceError extends Error {
+  readonly code = 'HEALTH_OTHER_DEVICE';
+}
+
+/** Who sent a request: the app's own ID, and its sign-in for apps that don't send one. */
+export interface HealthDevice {
+  deviceId?: string;
+  sessionId?: string;
+}
+
+/** The uploading device, when it's known not to be `device`. */
+export function otherHealthUploader(device: HealthDevice): AppleHealthUploader | null {
+  const uploader = getAppleHealthUploader();
+  if (!uploader) return null;
+  const isSame =
+    uploader.deviceId && device.deviceId
+      ? uploader.deviceId === device.deviceId
+      : Boolean(device.sessionId) && uploader.sessionId === device.sessionId;
+  return isSame ? null : uploader;
+}
+
+/** Two devices would overwrite each other's days of metrics, so the first one to upload holds the place. */
+function claimHealthUploads(parsed: ParsedAppleHealthSync, sessionId?: string): void {
+  const { deviceId } = parsed;
+  const other = otherHealthUploader({ deviceId, sessionId });
+  if (other && !(parsed.takeOver && (deviceId || sessionId))) {
+    throw new AppleHealthOtherDeviceError(
+      `Apple Health is already uploaded from ${other.name ? `another device (${other.name})` : 'another device'}. Only one device can upload at a time, so turn it off there first.`
+    );
+  }
+  // Nothing to recognize the device by next time.
+  if (!deviceId && !sessionId) return;
+  const previous = other ? null : getAppleHealthUploader();
+  const name = parsed.device?.name ?? parsed.device?.model ?? previous?.name;
+  const id = deviceId ?? previous?.deviceId;
+  saveAppleHealthUploader({
+    ...(id ? { deviceId: id } : {}),
+    ...(sessionId ? { sessionId } : {}),
+    ...(name ? { name } : {}),
+  });
+}
+
+export function ingestAppleHealthSync(
+  parsed: ParsedAppleHealthSync,
+  sessionId?: string
+): AppleHealthIngestResult {
+  return withTransaction(() => {
+    claimHealthUploads(parsed, sessionId);
+    return ingestBatch(parsed);
+  });
 }
 
 function ingestBatch(parsed: ParsedAppleHealthSync): AppleHealthIngestResult {

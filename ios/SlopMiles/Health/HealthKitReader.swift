@@ -5,6 +5,7 @@ import HealthKit
 nonisolated protocol HealthDataReading: Sendable {
     var isAvailable: Bool { get }
     func requestAuthorization() async throws
+    func requestRouteAuthorization() async throws
     func syncWorkouts(
         since anchorData: Data?,
         batchSize: Int,
@@ -59,6 +60,16 @@ nonisolated struct HealthKitReader: HealthDataReading, Sendable {
 
     func requestAuthorization() async throws {
         try await store.requestAuthorization(toShare: [], read: Self.readTypes)
+    }
+
+    /// Only what a run's map and elevation graph show.
+    func requestRouteAuthorization() async throws {
+        try await store.requestAuthorization(toShare: [], read: [
+            HKObjectType.workoutType(),
+            HKSeriesType.workoutRoute(),
+            HKQuantityType(.heartRate),
+            HKQuantityType(.distanceWalkingRunning),
+        ])
     }
 
     // MARK: Workouts

@@ -26,6 +26,7 @@ import {
   createAuthLoginCode,
   deleteAllAppleHealthData,
   getAppleHealthStatus,
+  saveAppleHealthUploader,
   getAuthLoginCodeStatusById,
   createCoachChatSession,
   deleteAllUserData,
@@ -159,6 +160,8 @@ import {
   AppleHealthValidationError,
   ingestAppleHealthSync,
   parseAppleHealthSyncRequest,
+  AppleHealthOtherDeviceError,
+  otherHealthUploader,
 } from './services/appleHealth.js';
 import {
   buildWebAppManifest,
@@ -936,10 +939,10 @@ app.get('/api/apple-health/status', (_req, res) => {
 app.post(
   APPLE_HEALTH_SYNC_PATH,
   express.json({ limit: '25mb' }),
-  async (req, res) => {
+  async (req: AuthenticatedRequest, res) => {
     try {
       const parsed = parseAppleHealthSyncRequest(req.body);
-      const result = ingestAppleHealthSync(parsed);
+      const result = ingestAppleHealthSync(parsed, req.authSession?.id);
       if (parsed.enable && getDataSource() !== 'apple_health') {
         saveDataSource('apple_health');
         saveLiveRunsCache(null);
@@ -968,6 +971,10 @@ app.post(
         ...(autoAmendmentStarted ? { autoAmendmentStarted: true } : {}),
       });
     } catch (err) {
+      if (err instanceof AppleHealthOtherDeviceError) {
+        res.status(409).json({ error: err.message, code: err.code });
+        return;
+      }
       const status = err instanceof AppleHealthValidationError ? 400 : 500;
       if (status === 500) console.error('[apple-health] Sync failed:', err);
       res.status(status).json({ error: err instanceof Error ? err.message : String(err) });
@@ -985,8 +992,14 @@ function disableAppleHealthSource(): void {
   saveLiveRunsCache(null);
 }
 
-app.post('/api/apple-health/disable', (_req, res) => {
-  disableAppleHealthSource();
+app.post('/api/apple-health/disable', (req: AuthenticatedRequest, res) => {
+  const deviceId = typeof req.body?.deviceId === 'string' ? req.body.deviceId.trim() : undefined;
+  const sessionId = req.authSession?.id;
+  // A device that lost its place to another one has nothing to turn off.
+  if (!(deviceId || sessionId) || !otherHealthUploader({ deviceId, sessionId })) {
+    disableAppleHealthSource();
+    saveAppleHealthUploader(null);
+  }
   res.json({ ok: true, status: getAppleHealthStatus(), settings: getAppSettings() });
 });
 

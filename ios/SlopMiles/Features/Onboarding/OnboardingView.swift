@@ -438,11 +438,12 @@ struct OnboardingView: View {
     private func appleHealthCard(_ settings: AppSettings) -> some View {
         let health = session.health
         let active = settings.dataSource == "apple_health" && (settings.appleHealth?.hasData == true || health.isEnabled)
+        let other = active ? health.otherUploader(in: settings.appleHealth) : nil
         return sourceCard(
             title: String(localized: "Apple Health"),
-            detail: health.isAvailable
+            detail: other.map { String(localized: "Uploaded from \($0.label). To upload from this \(UIDevice.current.model) instead, go to Settings → Connection.") } ?? (health.isAvailable
                 ? String(localized: "Apple Watch workouts, heart rate, running form, sleep and recovery, uploaded from this \(UIDevice.current.model).")
-                : String(localized: "Health data isn't available on this device."),
+                : String(localized: "Health data isn't available on this device.")),
             systemImage: "heart.text.square",
             active: active
         ) {
@@ -454,7 +455,7 @@ struct OnboardingView: View {
                             .bodyFont(12, weight: .semibold)
                             .foregroundStyle(SlopTheme.secondary)
                     }
-                } else if !active || !health.isEnabled {
+                } else if other == nil, !active || !health.isEnabled {
                     Button {
                         run("Couldn't turn on Apple Health") {
                             if health.isEnabled { try await health.activate() } else { try await health.enable() }

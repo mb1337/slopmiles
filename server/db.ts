@@ -1242,6 +1242,32 @@ export function saveAppleHealthMeta(meta: AppleHealthMeta): void {
   setKv('apple_health_meta', meta);
 }
 
+/** The one device whose uploads are accepted. Kept apart from the meta so deleting all data doesn't free its place. */
+export interface AppleHealthUploader {
+  /** Missing for apps that don't send one; `sessionId` identifies those. */
+  deviceId?: string;
+  sessionId?: string;
+  name?: string;
+}
+
+/** Null when no device uploads, or the one that did was signed out. */
+export function getAppleHealthUploader(): AppleHealthUploader | null {
+  const uploader = getKv<AppleHealthUploader>('apple_health_uploader');
+  if (!uploader) return null;
+  if (uploader.sessionId) {
+    const session = db
+      .prepare('SELECT 1 FROM auth_sessions WHERE id = ? AND expires_at > ?')
+      .get(uploader.sessionId, new Date().toISOString());
+    if (!session) return null;
+  }
+  return uploader;
+}
+
+export function saveAppleHealthUploader(uploader: AppleHealthUploader | null): void {
+  if (uploader) setKv('apple_health_uploader', uploader);
+  else db.prepare("DELETE FROM kv_store WHERE key = 'apple_health_uploader'").run();
+}
+
 interface HealthWorkoutRow {
   id: string;
   activity_type: string;
@@ -1494,12 +1520,14 @@ export function deleteAllAppleHealthData(): { workouts: number; dailyMetrics: nu
     const runs =
       Number(db.prepare("DELETE FROM synced_runs WHERE source = 'apple_health'").run().changes) || 0;
     db.prepare("DELETE FROM kv_store WHERE key = 'apple_health_meta'").run();
+    saveAppleHealthUploader(null);
     return { workouts, dailyMetrics, runs };
   });
 }
 
 export function getAppleHealthStatus(): AppleHealthStatus {
   const meta = getAppleHealthMeta();
+  const uploader = getAppleHealthUploader();
   const workoutStats = db
     .prepare(
       'SELECT COUNT(*) AS total, SUM(is_run) AS runs, MIN(local_date) AS earliest, MAX(local_date) AS latest FROM health_workouts'
@@ -1519,6 +1547,14 @@ export function getAppleHealthStatus(): AppleHealthStatus {
     hasData: workoutsCount > 0 || dailyMetricsCount > 0,
     ...(meta.lastSyncAt ? { lastSyncAt: meta.lastSyncAt } : {}),
     ...(deviceLabel ? { deviceLabel } : {}),
+    ...(uploader
+      ? {
+          uploader: {
+            ...(uploader.deviceId ? { id: uploader.deviceId } : {}),
+            ...(uploader.name ? { name: uploader.name } : {}),
+          },
+        }
+      : {}),
     workoutsCount,
     runsCount: Number(workoutStats.runs) || 0,
     dailyMetricsCount,

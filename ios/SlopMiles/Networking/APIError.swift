@@ -43,6 +43,12 @@ nonisolated enum APIError: LocalizedError, Sendable, Equatable {
         }
     }
 
+    /// `POST /api/apple-health/sync` refused this device because another one uploads (`HEALTH_OTHER_DEVICE`).
+    var isOtherDeviceUploading: Bool {
+        if case .server(status: 409, _) = self { return true }
+        return false
+    }
+
     /// Whether retrying the same request might succeed (used to keep cached data on screen).
     var isConnectivityIssue: Bool {
         if case .transport = self { return true }

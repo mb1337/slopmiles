@@ -450,6 +450,7 @@ struct AppleHealthSection: View {
     @Environment(\.slop) private var theme
     @State private var error: ErrorMessage?
     @State private var confirmingDisable = false
+    @State private var confirmingTakeOver = false
     @State private var confirmingDelete = false
     @State private var isWorking = false
     @State private var isEnablingLocally = false
@@ -471,24 +472,20 @@ struct AppleHealthSection: View {
                     get: { Self.toggleIsOn(isEnabled: health.isEnabled, isEnabling: health.isEnabling || isEnablingLocally) },
                     set: { on in
                         if on {
-                            isEnablingLocally = true
-                            run("Couldn't turn on Apple Health") {
-                                defer { isEnablingLocally = false }
-                                try await health.enable()
-                            }
+                            enable()
                         } else {
                             confirmingDisable = true
                         }
                     }
                 )) {
-                    Text("Use Apple Health")
+                    Text("Upload from This \(UIDevice.current.model)")
                         .bodyFont(14, weight: .semibold)
                         .foregroundStyle(SlopTheme.ink)
                 }
                 .tint(theme.accent)
                 .disabled(isWorking || health.isEnabling)
-                .confirmationDialog("Stop using Apple Health?", isPresented: $confirmingDisable, titleVisibility: .visible) {
-                    Button("Stop Using Apple Health", role: .destructive) {
+                .confirmationDialog("Stop uploading from this \(UIDevice.current.model)?", isPresented: $confirmingDisable, titleVisibility: .visible) {
+                    Button("Stop Uploading", role: .destructive) {
                         run("Couldn't turn off Apple Health") { try await health.disable() }
                     }
                 } message: {
@@ -497,6 +494,16 @@ struct AppleHealthSection: View {
                         : String(localized: "This \(UIDevice.current.model) stops uploading, so new runs won't reach your coach until you turn it back on. Uploaded Apple Health data stays on your server."))
                 }
 
+                if let other = health.otherUploader(in: health.status), !health.isEnabling {
+                    Text("Your runs, sleep and recovery are uploaded from \(other.label). Only one device uploads at a time.")
+                        .bodyFont(12)
+                        .foregroundStyle(SlopTheme.muted)
+                        .confirmationDialog("Upload from this \(UIDevice.current.model) instead?", isPresented: $confirmingTakeOver, titleVisibility: .visible) {
+                            Button("Upload from This \(UIDevice.current.model)") { enable(takeOver: true) }
+                        } message: {
+                            Text("Uploads from \(other.label) stop. Your uploaded data stays on your server.")
+                        }
+                }
                 if health.isEnabled || health.isSyncing {
                     statusRow
                 }
@@ -510,6 +517,22 @@ struct AppleHealthSection: View {
     }
 
     private var isActive: Bool { session.settings?.dataSource == "apple_health" }
+
+    /// Asks first when another device uploads.
+    private func enable(takeOver: Bool = false) {
+        isEnablingLocally = true
+        run("Couldn't upload Apple Health") {
+            defer { isEnablingLocally = false }
+            if !takeOver {
+                await health.refreshStatus()
+                if health.otherUploader(in: health.status) != nil {
+                    confirmingTakeOver = true
+                    return
+                }
+            }
+            try await health.enable(takeOver: takeOver)
+        }
+    }
 
     @ViewBuilder
     private var statusRow: some View {
@@ -584,20 +607,23 @@ struct AppleHealthSection: View {
                 .disabled(health.isSyncing)
             }
 
-            Button {
-                confirmingDelete = true
-            } label: {
-                Label("Remove Uploaded Data", systemImage: "trash")
-                    .labelStyle(TightLabelStyle())
-                    .foregroundStyle(Hue.rose.strongText)
-            }
-            .buttonStyle(OutlineButtonStyle())
-            .confirmationDialog("Remove uploaded Apple Health data?", isPresented: $confirmingDelete, titleVisibility: .visible) {
-                Button("Remove Data", role: .destructive) {
-                    run("Couldn't remove Apple Health data") { try await health.deleteUploadedData() }
+            // The device that uploads would only send it all again.
+            if health.otherUploader(in: health.status) == nil {
+                Button {
+                    confirmingDelete = true
+                } label: {
+                    Label("Remove Uploaded Data", systemImage: "trash")
+                        .labelStyle(TightLabelStyle())
+                        .foregroundStyle(Hue.rose.strongText)
                 }
-            } message: {
-                Text("This removes all uploaded Apple Health data from your server and stops syncing on this \(UIDevice.current.model). Plans and written reviews stay. Nothing is deleted from Apple Health.")
+                .buttonStyle(OutlineButtonStyle())
+                .confirmationDialog("Remove uploaded Apple Health data?", isPresented: $confirmingDelete, titleVisibility: .visible) {
+                    Button("Remove Data", role: .destructive) {
+                        run("Couldn't remove Apple Health data") { try await health.deleteUploadedData() }
+                    }
+                } message: {
+                    Text("This removes all uploaded Apple Health data from your server and stops syncing on this \(UIDevice.current.model). Plans and written reviews stay. Nothing is deleted from Apple Health.")
+                }
             }
         }
         .disabled(isWorking || health.isEnabling)
@@ -608,6 +634,19 @@ struct AppleHealthSection: View {
         Task {
             defer { isWorking = false }
             await $error.capture(title) { try await action() }
+        }
+    }
+}
+
+extension AppleHealthStatus.Uploader {
+    /// iOS gives apps only "iPhone" or "iPad" as a device's name.
+    var label: String {
+        switch name {
+        case nil: String(localized: "another device")
+        case UIDevice.current.model: String(localized: "your other \(UIDevice.current.model)")
+        case "iPhone": String(localized: "your iPhone")
+        case "iPad": String(localized: "your iPad")
+        case let name?: name
         }
     }
 }
