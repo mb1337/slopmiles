@@ -2,15 +2,18 @@ import Charts
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// The Training tab, laid out like the web dashboard on a phone: week selector, weekly volume,
-/// a 7-day accordion of plans and logged runs, the coach's review and a weekly volume chart.
+/// The Training tab, laid out like the web's: the week and its totals, a list of its days, the
+/// coach's review and a weekly volume chart. The open day sits beside the list where there is room
+/// (iPad) and below its row otherwise.
 struct TrainingView: View {
     @Environment(AppSession.self) private var session
     @Environment(\.units) private var units
     @Environment(\.slop) private var theme
 
     @State private var selectedWeekID: String?
+    /// The open day. Beside the list one is always open, so nil shows the week's default.
     @State private var expandedDay: String?
+    @State private var isSplit = false
     @State private var reveal = AccordionReveal()
     @State private var scrollPosition = ScrollPosition()
     /// The day a tapped notification asked for, kept until its week's view switches over.
@@ -44,24 +47,13 @@ struct TrainingView: View {
                     // otherwise show an empty week instead of the error and a way to retry.
                     if let week, session.hasLoadedReports || session.hasLoadedRuns,
                        session.loadError == nil || !session.reports.isEmpty {
-                        VStack(alignment: .leading, spacing: 16) {
-                            WeekSelectorBar(
-                                weeks: weeks,
-                                selected: week,
-                                isDefault: week.id == defaultID,
-                                onSelect: select,
-                                onCurrent: { select(nil) }
-                            )
-                            VolumeHeader(week: week)
-                        }
-                        .padding(.bottom, 20)
-                        .overlay(alignment: .bottom) { Hairline() }
+                        weekHeader(week, in: weeks, isDefault: week.id == defaultID, proxy: proxy)
 
                         if session.needsInitialAssessment {
                             GetStartedCallout()
                         }
 
-                        weekSchedule(week, proxy: proxy)
+                        weekSchedule(week, in: weeks, proxy: proxy)
 
                         if let review = week.reviewReport {
                             VStack(spacing: 0) {
@@ -83,13 +75,12 @@ struct TrainingView: View {
                         }
                     }
                 }
-                .padding(.horizontal, 16)
-                .padding(.top, 20)
-                .padding(.bottom, 32)
+                .splitPageMargins(isSplit: isSplit)
                 .accordionContent()
             }
             .accordionScrollView(reveal, position: $scrollPosition)
             .scrollDismissesKeyboard(.interactively)
+            .measuresSplit($isSplit)
             .onChange(of: session.trainingFocus, initial: true) { _, _ in
                 applyFocus(weeks: weeks, proxy: proxy)
             }
@@ -121,6 +112,7 @@ struct TrainingView: View {
     }
 
     private static let reviewAnchor = "coach-review-section"
+    private static let daysAnchor = "week-days"
 
     private func select(_ id: String?) {
         selectedWeekID = id
@@ -148,7 +140,8 @@ struct TrainingView: View {
             selectedWeekID = target.id
             Task {
                 try? await Task.sleep(for: .milliseconds(350))
-                withAnimation { proxy.scrollTo(date, anchor: .top) }
+                // Beside the list, every day is already in view with its details.
+                withAnimation { proxy.scrollTo(isSplit ? Self.daysAnchor : date, anchor: .top) }
             }
         case .latestReview:
             guard let target = weeks.first(where: { $0.reviewReport != nil }) else {
@@ -173,6 +166,28 @@ struct TrainingView: View {
                 ?? week.days.first?.date
         }
         return week.days.last { !$0.runs.isEmpty }?.date ?? week.days.first?.date
+    }
+
+    /// Opens a day, or closes it when it's open below its row.
+    private func open(_ date: String) {
+        if isSplit {
+            expandedDay = date
+        } else {
+            reveal.toggle(date, in: $expandedDay)
+        }
+    }
+
+    /// Opens the day before or after, in the next week over if need be. Nil past the first or last week.
+    private func step(from date: String, by days: Int, in weeks: [TrainingWeek]) -> (() -> Void)? {
+        let target = TrainingWeekBuilder.addDays(date, days)
+        guard let week = weeks.first(where: { $0.startDate <= target && target <= $0.endDate }) else { return nil }
+        return {
+            if !week.days.contains(where: { $0.date == date }) {
+                focusedDay = target
+                selectedWeekID = week.id
+            }
+            expandedDay = target
+        }
     }
 
     private func refresh() async {
@@ -207,160 +222,141 @@ struct TrainingView: View {
         return nil
     }
 
-    @ViewBuilder
-    private func weekSchedule(_ week: TrainingWeek, proxy: ScrollViewProxy) -> some View {
-        VStack(alignment: .leading, spacing: 14) {
-            scheduleToolbar(week, proxy: proxy)
-
+    private func weekSchedule(_ week: TrainingWeek, in weeks: [TrainingWeek], proxy: ScrollViewProxy) -> some View {
+        let isOpenDayInWeek = week.days.contains { $0.date == expandedDay }
+        let scale = week.days.reduce(45) { max($0, $1.minutes.planned, $1.minutes.done) }
+        return VStack(alignment: .leading, spacing: 0) {
             if let quick = untaggedQuickEntry(in: week) {
                 VStack(alignment: .leading, spacing: 8) {
-                    HStack(spacing: 4) {
-                        EyebrowText(String(localized: "Pick shoe"), color: theme.accent)
-                        DotSeparator().bodyFont(11)
-                        Text(DateFormatting.weekdayAbbreviation(quick.day.date))
-                            .bodyFont(12, weight: .bold)
-                            .foregroundStyle(SlopTheme.ink)
-                        Text(quick.run.name)
-                            .bodyFont(12, weight: .semibold)
-                            .foregroundStyle(SlopTheme.body)
-                            .lineLimit(1)
-                        Text("(\(units.distance(meters: quick.run.distanceMeters)))")
-                            .monoFont(11, weight: .semibold)
-                            .foregroundStyle(SlopTheme.muted)
-                    }
+                    Text("Which shoe for \(Text("\(DateFormatting.weekdayAbbreviation(quick.day.date)), \(quick.run.name)").bold().foregroundStyle(SlopTheme.ink)) (\(units.distance(meters: quick.run.distanceMeters)))?")
+                        .bodyFont(14)
+                        .foregroundStyle(SlopTheme.secondary)
                     RunShoeQuickPicker(run: quick.run, onAddShoe: { isAddingShoe = true })
                 }
-                .padding(12)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(theme.softTint.opacity(0.45), in: .rect(cornerRadius: 12))
-                .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(theme.accent.opacity(0.25)))
+                .padding(.bottom, 20)
             }
 
-            VStack(spacing: 0) {
-                ForEach(Array(week.days.enumerated()), id: \.element.id) { index, day in
-                    if index > 0 { Hairline() }
-                    DayRow(
-                        day: day,
-                        isOpen: expandedDay == day.date,
-                        onToggle: { reveal.toggle(day.date, in: $expandedDay) },
-                        onAddShoe: { isAddingShoe = true }
-                    )
-                    .accordionRow(day.date, reveal: reveal, position: $scrollPosition)
+            SplitList(
+                items: week.days,
+                openID: isSplit && !isOpenDayInWeek ? defaultDay(in: week) : expandedDay,
+                reveal: reveal,
+                position: $scrollPosition
+            ) { day, isSelected in
+                DayRow(day: day, isSelected: isSelected, scaleMinutes: scale) { open(day.date) }
+            } detail: { day in
+                VStack(alignment: .leading, spacing: 20) {
+                    if isSplit { dayHeader(day, in: weeks) }
+                    DayDetailContent(day: day, onAddShoe: { isAddingShoe = true })
                 }
             }
-            .slopOutlined()
+            .id(Self.daysAnchor)
+
+            if !isSplit {
+                weekActions(week, proxy: proxy)
+                    .padding(.top, 12)
+            }
         }
     }
 
-    @ViewBuilder
-    private func scheduleToolbar(_ week: TrainingWeek, proxy: ScrollViewProxy) -> some View {
-        let planned = week.days.compactMap(\.workout)
-        let completable = planned.filter { $0.workoutType != .rest }
-        let done = completable.filter { $0.completed == true }.count
-        let strength = strengthProgress(planned)
-        let activeShoesCount = session.shoes.count { !$0.retired }
+    private func dayHeader(_ day: TrainingDay, in weeks: [TrainingWeek]) -> some View {
+        var caption = Text(DateFormatting.weekdayMonthDay(day.date))
+        func add(_ part: Text) { caption = Text("\(caption) · \(part)") }
+        if day.isToday { add(Text("Today").bold().foregroundStyle(theme.accent)) }
+        if let type = day.workout?.workoutType { add(Text(type.label).bold().foregroundStyle(type.hue.text)) }
+        if day.isMissed { add(Text("Missed").bold().foregroundStyle(Hue.rose.strongText)) }
+        return SplitDetailHeader(
+            caption: caption,
+            title: day.primaryTitle,
+            previousLabel: "Previous day",
+            nextLabel: "Next day",
+            onPrevious: step(from: day.date, by: -1, in: weeks),
+            onNext: step(from: day.date, by: 1, in: weeks)
+        )
+    }
 
-        VStack(alignment: .leading, spacing: 10) {
-            FlowLayout(spacing: 10, lineSpacing: 6) {
-                if week.planReport != nil {
-                    if completable.isEmpty {
-                        Text("Rest week")
-                            .bodyFont(12, weight: .semibold)
-                            .foregroundStyle(SlopTheme.muted)
-                    } else {
-                        Text("\(Text("\(done)/\(completable.count)").foregroundStyle(SlopTheme.ink)) \(Text(completable.count == 1 ? "workout done" : "workouts done").foregroundStyle(SlopTheme.muted).fontWeight(.semibold))")
-                            .monoFont(12)
+    // MARK: Week header
+
+    private func weekHeader(_ week: TrainingWeek, in weeks: [TrainingWeek], isDefault: Bool, proxy: ScrollViewProxy) -> some View {
+        let unplanned = week.days.count { $0.workout == nil && !$0.runs.isEmpty }
+        let selector = WeekSelector(weeks: weeks, selected: week, isDefault: isDefault, onSelect: select)
+        return VStack(alignment: .leading, spacing: 8) {
+            if isSplit {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 16) {
+                        selector
+                        Spacer(minLength: 0)
+                        // Its own width, so the spacer can push it to the edge.
+                        weekActions(week, proxy: proxy).fixedSize()
                     }
-                    if strength.total > 0 {
-                        HStack(spacing: 4) {
-                            Image(systemName: "dumbbell.fill").imageScale(.small)
-                            Text("\(strength.done)/\(strength.total)").monoFont(11)
-                            Text("strength")
-                        }
-                        .bodyFont(11, weight: .bold)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 3)
-                        .foregroundStyle((strength.done == strength.total ? Hue.emerald : Hue.violet).text)
-                        .background((strength.done == strength.total ? Hue.emerald : Hue.violet).pillBackground, in: .capsule)
+                    VStack(alignment: .leading, spacing: 0) {
+                        selector
+                        weekActions(week, proxy: proxy)
                     }
-                    let unplanned = week.days.count { $0.workout == nil && !$0.runs.isEmpty }
-                    if unplanned > 0 {
-                        Text(unplanned == 1 ? "+ 1 unplanned run day" : "+ \(unplanned) unplanned run days")
-                            .bodyFont(12, weight: .semibold)
-                            .foregroundStyle(SlopTheme.muted)
-                    }
-                    if let origin = originReviewWeek(for: week) {
-                        Button {
-                            select(origin.id)
-                            Task {
-                                try? await Task.sleep(for: .milliseconds(350))
-                                withAnimation { proxy.scrollTo(Self.reviewAnchor, anchor: .top) }
-                            }
-                        } label: {
-                            Label("Prior review", systemImage: "arrow.left")
-                                .labelStyle(TightLabelStyle())
-                                .bodyFont(12, weight: .bold)
-                                .foregroundStyle(theme.accent)
-                        }
-                        .buttonStyle(.plain)
-                    }
-                } else {
-                    let active = week.days.count { !$0.runs.isEmpty }
-                    Text(active == 1 ? "1 active day logged" : "\(active) active days logged")
-                        .bodyFont(12, weight: .semibold)
-                        .foregroundStyle(SlopTheme.muted)
                 }
+            } else {
+                selector
+            }
+
+            WeekTotals(week: week, strength: strengthProgress(week.days.compactMap(\.workout)))
+
+            if week.planReport != nil, unplanned > 0 {
+                Text(unplanned == 1 ? "1 run day outside this plan" : "\(unplanned) run days outside this plan")
+                    .bodyFont(12)
+                    .foregroundStyle(SlopTheme.muted)
+                    .padding(.top, 4)
             }
 
             if week.isReadyForEarlyReview {
-                RunReviewButton(title: "Run Review & Next Plan", systemImage: "calendar.badge.checkmark")
+                RunReviewButton(title: "Run Review & Next Plan", systemImage: "calendar.badge.checkmark", fullWidth: !isSplit)
+                    .padding(.top, 8)
+            }
+        }
+    }
+
+    private func weekActions(_ week: TrainingWeek, proxy: ScrollViewProxy) -> some View {
+        FlowLayout(spacing: 0, lineSpacing: 0) {
+            if let origin = originReviewWeek(for: week) {
+                Button {
+                    select(origin.id)
+                    Task {
+                        try? await Task.sleep(for: .milliseconds(350))
+                        withAnimation { proxy.scrollTo(Self.reviewAnchor, anchor: .top) }
+                    }
+                } label: {
+                    Label("Prior review", systemImage: "arrow.left")
+                }
             }
 
-            FlowLayout(spacing: 8, lineSpacing: 8) {
+            Button {
+                session.showShoeSettings = true
+            } label: {
+                Label("Shoes", systemImage: "shoe.2.fill")
+            }
+
+            if let report = week.planReport {
                 Button {
-                    session.showShoeSettings = true
+                    UIPasteboard.general.string = planMarkdown(week)
+                    copied = true
+                    Task {
+                        try? await Task.sleep(for: .seconds(2))
+                        copied = false
+                    }
                 } label: {
-                    Label {
-                        Text(activeShoesCount > 0 ? "Shoes (\(activeShoesCount))" : "Shoes")
-                    } icon: {
-                        Image(systemName: "shoe.2.fill")
-                            .foregroundStyle(theme.accent)
-                    }
-                    .labelStyle(TightLabelStyle())
+                    Label(copied ? "Copied" : "Copy plan", systemImage: copied ? "checkmark" : "doc.on.doc")
                 }
-                .buttonStyle(OutlineButtonStyle())
+                .sensoryFeedback(.success, trigger: copied) { !$0 && $1 }
 
-                if let report = week.planReport {
-                    Button {
-                        UIPasteboard.general.string = planMarkdown(week)
-                        copied = true
-                        Task {
-                            try? await Task.sleep(for: .seconds(2))
-                            copied = false
-                        }
-                    } label: {
-                        Label {
-                            Text(copied ? "Copied" : "Copy plan")
-                        } icon: {
-                            Image(systemName: copied ? "checkmark" : "doc.on.doc")
-                                .foregroundStyle(copied ? Hue.emerald.strongText : SlopTheme.body)
-                        }
-                        .labelStyle(TightLabelStyle())
-                    }
-                    .buttonStyle(OutlineButtonStyle())
-                    .sensoryFeedback(.success, trigger: copied) { !$0 && $1 }
-
-                    ShareLink(
-                        item: CalendarExport(client: session.client, reportID: report.id, planStartDate: report.planStartDate),
-                        preview: SharePreview("Training plan \(DateFormatting.weekRange(report.planStartDate, report.planEndDate))")
-                    ) {
-                        Label("Add to calendar", systemImage: "calendar.badge.plus")
-                            .labelStyle(TightLabelStyle())
-                    }
-                    .buttonStyle(OutlineButtonStyle())
+                ShareLink(
+                    item: CalendarExport(client: session.client, reportID: report.id, planStartDate: report.planStartDate),
+                    preview: SharePreview("Training plan \(DateFormatting.weekRange(report.planStartDate, report.planEndDate))")
+                ) {
+                    Label("Add to calendar", systemImage: "calendar.badge.plus")
                 }
             }
         }
+        .labelStyle(TightLabelStyle())
+        .buttonStyle(GhostButtonStyle(color: SlopTheme.body))
+        .padding(.horizontal, -10)
     }
 
     private func strengthProgress(_ workouts: [PlannedWorkout]) -> (done: Int, total: Int) {
@@ -398,76 +394,36 @@ struct TrainingView: View {
 
 // MARK: - Week selector
 
-/// `[‹ | 📅 Dec 14 – Dec 20 ⌄ | ›]  [Current]`
-private struct WeekSelectorBar: View {
+private struct WeekSelector: View {
     let weeks: [TrainingWeek]
     let selected: TrainingWeek
     let isDefault: Bool
     let onSelect: (String?) -> Void
-    let onCurrent: () -> Void
-
-    @Environment(\.slop) private var theme
-
-    private var index: Int { weeks.firstIndex { $0.id == selected.id } ?? 0 }
 
     var body: some View {
-        HStack(spacing: 8) {
-            HStack(spacing: 0) {
-                stepButton("chevron.left", label: "Previous week", enabled: index < weeks.count - 1) {
-                    onSelect(weeks[index + 1].id)
-                }
-                Hairline(vertical: true)
-                Menu {
-                    ForEach(weeks) { week in
-                        Button {
-                            onSelect(week.id)
-                        } label: {
-                            if week.id == selected.id {
-                                Label(DateFormatting.weekRange(week.startDate, week.endDate), systemImage: "checkmark")
-                            } else {
-                                Text(DateFormatting.weekRange(week.startDate, week.endDate))
-                            }
-                            Text(menuSubtitle(week))
-                        }
-                    }
+        let index = weeks.firstIndex { $0.id == selected.id } ?? 0
+        let range = DateFormatting.weekRange(selected.startDate, selected.endDate)
+        PeriodSelector(
+            title: range,
+            menuLabel: "Choose week, \(range)",
+            previousLabel: "Previous week",
+            nextLabel: "Next week",
+            onPrevious: index < weeks.count - 1 ? { onSelect(weeks[index + 1].id) } : nil,
+            onNext: index > 0 ? { onSelect(weeks[index - 1].id) } : nil,
+            onCurrent: isDefault ? nil : { onSelect(nil) }
+        ) {
+            ForEach(weeks) { week in
+                Button {
+                    onSelect(week.id)
                 } label: {
-                    HStack(spacing: 8) {
-                        Image(systemName: "calendar")
-                            .font(.system(size: 13))
-                            .foregroundStyle(SlopTheme.muted)
-                        Text(DateFormatting.weekRange(selected.startDate, selected.endDate))
-                            .bodyFont(14, weight: .bold)
-                            .foregroundStyle(SlopTheme.ink)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.8)
-                        Spacer(minLength: 4)
-                        Image(systemName: "chevron.down")
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(SlopTheme.muted)
+                    if week.id == selected.id {
+                        Label(DateFormatting.weekRange(week.startDate, week.endDate), systemImage: "checkmark")
+                    } else {
+                        Text(DateFormatting.weekRange(week.startDate, week.endDate))
                     }
-                    .padding(.horizontal, 12)
-                    .frame(maxWidth: .infinity, minHeight: 46)
-                    .contentShape(.rect)
-                }
-                .accessibilityLabel("Choose week, \(DateFormatting.weekRange(selected.startDate, selected.endDate))")
-                Hairline(vertical: true)
-                stepButton("chevron.right", label: "Next week", enabled: index > 0) {
-                    onSelect(weeks[index - 1].id)
+                    Text(menuSubtitle(week))
                 }
             }
-            .fixedSize(horizontal: false, vertical: true)
-            .background(theme.ground, in: .rect(cornerRadius: 12))
-            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(SlopTheme.borderStrong))
-
-            Button("Current", action: onCurrent)
-                .bodyFont(12, weight: .bold)
-                .foregroundStyle(isDefault ? SlopTheme.muted : SlopTheme.ink)
-                .padding(.horizontal, 14)
-                .frame(minHeight: 46)
-                .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(SlopTheme.borderStrong))
-                .opacity(isDefault ? 0.55 : 1)
-                .disabled(isDefault)
-                .buttonStyle(.plain)
         }
     }
 
@@ -478,20 +434,6 @@ private struct WeekSelectorBar: View {
         if week.planReport != nil { parts.append(String(localized: "Plan")) }
         parts.append("\(minutes) min")
         return parts.joined(separator: " · ")
-    }
-
-    private func stepButton(_ symbol: String, label: LocalizedStringKey, enabled: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: symbol)
-                .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(SlopTheme.body)
-                .frame(width: 44, height: 46)
-                .contentShape(.rect)
-        }
-        .buttonStyle(.plain)
-        .disabled(!enabled)
-        .opacity(enabled ? 1 : 0.35)
-        .accessibilityLabel(label)
     }
 }
 
@@ -559,76 +501,45 @@ private struct SyncStatusLine: View {
     private var dotColor: Color { isSyncing ? theme.accent : Hue.rose.solid }
 }
 
-// MARK: - Volume header
+// MARK: - Week totals
 
-private struct VolumeHeader: View {
+/// The week's numbers over its progress, which doubles as the rule beneath them.
+private struct WeekTotals: View {
     let week: TrainingWeek
+    let strength: (done: Int, total: Int)
     @Environment(\.units) private var units
-    @Environment(\.slop) private var theme
 
     var body: some View {
-        let logged = (week.stats.totalMovingSeconds / 60).rounded()
-        let target = week.stats.targetMinutes
-        let planWindow = (week.stats.planWindowMovingSeconds / 60).rounded()
-        let isPartial = target > 0 && planWindow != logged
+        let stats = week.stats
+        let logged = Int((stats.totalMovingSeconds / 60).rounded())
+        let target = stats.targetMinutes
+        // Only minutes inside the plan's own dates count toward it.
+        let planWindow = (stats.planWindowMovingSeconds / 60).rounded()
         let pct = target > 0 ? min(150, Int((planWindow / target * 100).rounded())) : 0
+        let workouts = week.days.compactMap(\.workout).filter { $0.workoutType != .rest }
 
-        VStack(alignment: .leading, spacing: 14) {
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    EyebrowText(week.isCurrentWeek ? String(localized: "This week") : String(localized: "Volume"))
-                    Text("\(Int(logged))")
-                        .monoFont(22)
-                        .foregroundStyle(SlopTheme.ink)
-                    Text("min")
-                        .monoFont(12, weight: .semibold)
-                        .foregroundStyle(SlopTheme.muted)
-                    if logged >= 60 {
-                        Text("(\(UnitFormatter.minutes(logged)))")
-                            .bodyFont(11, weight: .medium)
-                            .foregroundStyle(SlopTheme.muted)
-                            .lineLimit(1)
-                    }
-                    Spacer(minLength: 4)
-                    if let vdot = week.planReport?.planVdot {
-                        Text("VDOT \(vdot.value.formatted(.number.precision(.fractionLength(1))))")
-                            .monoFont(11)
-                            .foregroundStyle(SlopTheme.muted)
-                            .lineLimit(1)
-                    }
-                    if target > 0 {
-                        Text("\(pct)% of \(Int(target))m\(isPartial ? " planned" : "")")
-                            .monoFont(11)
-                            .foregroundStyle(theme.accent)
-                            .lineLimit(1)
-                    } else {
-                        Text("No plan target")
-                            .bodyFont(11, weight: .medium)
-                            .foregroundStyle(SlopTheme.muted)
-                            .lineLimit(1)
-                    }
-                }
-                SlopProgressBar(fraction: target > 0 ? Double(min(100, pct)) / 100 : 0)
-                    .accessibilityLabel(target > 0
-                        ? "Weekly volume: \(Int(planWindow)) of \(Int(target)) planned minutes"
-                        : "Weekly volume logged: \(Int(logged)) minutes")
-            }
-
-            Hairline()
-
-            StatStrip(items: [
-                StatStripItem(
-                    label: String(localized: "Distance"),
-                    value: units.distance(km: week.stats.totalDistanceKm),
-                    footnote: week.stats.runsCount == 1 ? String(localized: "1 run") : String(localized: "\(week.stats.runsCount) runs")
+        VStack(alignment: .leading, spacing: 16) {
+            Figures(items: [
+                target > 0
+                    ? Figure(String(localized: "\(pct)% of plan"), "\(logged)", quiet: " / \(Int(target)) min", span: 2)
+                    : Figure(String(localized: "No plan target"), "\(logged)", quiet: " min", span: 2),
+                workouts.isEmpty ? nil : Figure(
+                    String(localized: "Workouts"), "\(workouts.count { $0.completed == true })/\(workouts.count)"
                 ),
-                StatStripItem(label: String(localized: "Avg Pace"), value: units.pace(speedMps: week.stats.avgSpeedMps)),
-                StatStripItem(label: String(localized: "Elevation"), value: "+\(units.elevation(meters: week.stats.totalElevationMeters))"),
-                StatStripItem(
-                    label: String(localized: "Avg HR"),
-                    value: week.stats.avgHeartrate.map { "\(Int($0.rounded())) bpm" } ?? "—"
+                strength.total == 0 ? nil : Figure(String(localized: "Strength"), "\(strength.done)/\(strength.total)"),
+                Figure(
+                    stats.runsCount == 1 ? String(localized: "1 run") : String(localized: "\(stats.runsCount) runs"),
+                    units.distance(km: stats.totalDistanceKm)
                 ),
-            ])
+                Figure(String(localized: "Avg Pace"), units.pace(speedMps: stats.avgSpeedMps)),
+                Figure(String(localized: "Elevation"), "+\(units.elevation(meters: stats.totalElevationMeters))"),
+                Figure(String(localized: "Avg HR"), stats.avgHeartrate.map { "\(Int($0.rounded())) bpm" } ?? "—"),
+            ].compactMap(\.self), columns: 4)
+
+            SlopProgressBar(fraction: Double(min(100, pct)) / 100, height: 4)
+                .accessibilityLabel(target > 0
+                    ? "Weekly volume: \(Int(planWindow)) of \(Int(target)) planned minutes"
+                    : "Weekly volume logged: \(logged) minutes")
         }
     }
 }
@@ -636,23 +547,18 @@ private struct VolumeHeader: View {
 // MARK: - Get started
 
 private struct GetStartedCallout: View {
-    @Environment(\.slop) private var theme
+    @Environment(\.isSplit) private var isSplit
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            EyebrowText(String(localized: "Get Started"), color: theme.accent)
             Text("Ready for your initial assessment & first plan")
-                .displayFont(18)
+                .displayFont(20)
             Text("Your coach analyzes your recent training and builds a macrocycle roadmap and your first weekly plan. This takes a few minutes.")
-                .bodyFont(12)
+                .bodyFont(14)
                 .foregroundStyle(SlopTheme.secondary)
-            RunReviewButton()
+            RunReviewButton(fullWidth: !isSplit)
                 .padding(.top, 10)
         }
-        .padding(16)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(theme.softTint.opacity(0.6), in: .rect(cornerRadius: 16))
-        .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(theme.accent.opacity(0.25)))
     }
 }
 
@@ -790,8 +696,6 @@ private struct WeeklyVolumeSection: View {
             }
             .bodyFont(12, weight: .bold)
             .padding(.vertical, 8)
-            .padding(.horizontal, 10)
-            .background(theme.panel.opacity(0.6))
             ForEach(points.reversed()) { point in
                 Hairline()
                 Button {
@@ -811,13 +715,11 @@ private struct WeeklyVolumeSection: View {
                             .frame(width: 90, alignment: .trailing)
                     }
                     .padding(.vertical, 8)
-                    .padding(.horizontal, 10)
                     .contentShape(.rect)
                 }
                 .buttonStyle(.plain)
             }
         }
-        .slopOutlined()
     }
 }
 

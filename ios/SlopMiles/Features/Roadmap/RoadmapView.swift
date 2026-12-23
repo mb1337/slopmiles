@@ -3,13 +3,16 @@ import SwiftUI
 
 /// The Roadmap tab: the coach's macrocycles, their phases and planned vs. logged weekly volume,
 /// and the assessments behind them, the initial one included even before any roadmap exists.
+/// Laid out like Training, with phases in place of days.
 struct RoadmapView: View {
     @Environment(AppSession.self) private var session
     @Environment(\.units) private var units
     @Environment(\.slop) private var theme
 
     @State private var selectedID: String?
+    /// The open phase. Beside the list one is always open, so nil shows the current phase.
     @State private var expandedPhase: String?
+    @State private var isSplit = false
     @State private var reveal = AccordionReveal()
     @State private var scrollPosition = ScrollPosition()
 
@@ -38,31 +41,26 @@ struct RoadmapView: View {
                     }
 
                     if let cycle {
-                        VStack(alignment: .leading, spacing: 16) {
+                        VStack(alignment: .leading, spacing: 8) {
                             selector(cycles, selected: cycle, isDefault: cycle.id == defaultID)
-                            CycleHeader(cycle: cycle, stats: cycle.stats(
+                            CycleTotals(cycle: cycle, stats: cycle.stats(
                                 runs: session.runs,
                                 dataSource: session.settings?.dataSource,
                                 today: today,
                                 timeZone: session.timeZone
                             ))
                         }
-                        .padding(.bottom, 20)
-                        .overlay(alignment: .bottom) { Hairline() }
 
                         if let roadmap = cycle.roadmap {
-                            details(roadmap)
-                            phaseList(cycle, roadmap: roadmap)
-                            VolumeTrajectory(
-                                roadmap: roadmap,
-                                weeks: roadmap.weeks(
-                                    runs: session.runs.from(source: session.settings?.dataSource),
-                                    reviewDayOfWeek: session.settings?.schedule.dayOfWeek ?? 0,
-                                    today: today,
-                                    timeZone: session.timeZone
-                                ),
-                                today: today
+                            let weeks = roadmap.weeks(
+                                runs: session.runs.from(source: session.settings?.dataSource),
+                                reviewDayOfWeek: session.settings?.schedule.dayOfWeek ?? 0,
+                                today: today,
+                                timeZone: session.timeZone
                             )
+                            details(roadmap, cycle: cycle)
+                            phaseList(cycle, roadmap: roadmap, weeks: weeks)
+                            VolumeTrajectory(roadmap: roadmap, weeks: weeks, today: today)
                         }
 
                         if let assessment = cycle.assessment {
@@ -94,12 +92,11 @@ struct RoadmapView: View {
                         )
                     }
                 }
-                .padding(.horizontal, 16)
-                .padding(.top, 20)
-                .padding(.bottom, 32)
+                .splitPageMargins(isSplit: isSplit)
                 .accordionContent()
             }
             .accordionScrollView(reveal, position: $scrollPosition)
+            .measuresSplit($isSplit)
             .onChange(of: focusKey(cycles), initial: true) { _, _ in
                 applyFocus(cycles, proxy: proxy)
             }
@@ -143,62 +140,27 @@ struct RoadmapView: View {
 
     private func selector(_ cycles: [RoadmapCycle], selected: RoadmapCycle, isDefault: Bool) -> some View {
         let index = cycles.firstIndex { $0.id == selected.id } ?? 0
-        return HStack(spacing: 8) {
-            HStack(spacing: 0) {
-                step("chevron.left", label: "Older cycle", enabled: index < cycles.count - 1) {
-                    selectedID = cycles[index + 1].id
-                }
-                Hairline(vertical: true)
-                Menu {
-                    ForEach(cycles) { cycle in
-                        Button {
-                            selectedID = cycle.id
-                        } label: {
-                            if cycle.id == selected.id {
-                                Label(title(of: cycle), systemImage: "checkmark")
-                            } else {
-                                Text(title(of: cycle))
-                            }
-                            Text(rangeLabel(cycle))
-                        }
-                    }
+        return PeriodSelector(
+            title: rangeLabel(selected),
+            menuLabel: "Choose cycle, \(rangeLabel(selected))",
+            previousLabel: "Older cycle",
+            nextLabel: "Newer cycle",
+            onPrevious: index < cycles.count - 1 ? { selectedID = cycles[index + 1].id } : nil,
+            onNext: index > 0 ? { selectedID = cycles[index - 1].id } : nil,
+            onCurrent: isDefault ? nil : { selectedID = nil }
+        ) {
+            ForEach(cycles) { cycle in
+                Button {
+                    selectedID = cycle.id
                 } label: {
-                    HStack(spacing: 8) {
-                        Image(systemName: selected.roadmap == nil ? "doc.text.magnifyingglass" : "calendar")
-                            .font(.system(size: 13))
-                            .foregroundStyle(SlopTheme.muted)
-                        Text(rangeLabel(selected))
-                            .bodyFont(14, weight: .bold)
-                            .foregroundStyle(SlopTheme.ink)
-                            .lineLimit(1)
-                            .truncationMode(.tail)
-                        Spacer(minLength: 4)
-                        Image(systemName: "chevron.down")
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(SlopTheme.muted)
+                    if cycle.id == selected.id {
+                        Label(title(of: cycle), systemImage: "checkmark")
+                    } else {
+                        Text(title(of: cycle))
                     }
-                    .padding(.horizontal, 12)
-                    .frame(maxWidth: .infinity, minHeight: 46)
-                    .contentShape(.rect)
-                }
-                Hairline(vertical: true)
-                step("chevron.right", label: "Newer cycle", enabled: index > 0) {
-                    selectedID = cycles[index - 1].id
+                    Text(rangeLabel(cycle))
                 }
             }
-            .fixedSize(horizontal: false, vertical: true)
-            .background(theme.ground, in: .rect(cornerRadius: 12))
-            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(SlopTheme.borderStrong))
-
-            Button("Current") { selectedID = nil }
-                .bodyFont(12, weight: .bold)
-                .foregroundStyle(isDefault ? SlopTheme.muted : SlopTheme.ink)
-                .padding(.horizontal, 14)
-                .frame(minHeight: 46)
-                .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(SlopTheme.borderStrong))
-                .opacity(isDefault ? 0.55 : 1)
-                .disabled(isDefault)
-                .buttonStyle(.plain)
         }
     }
 
@@ -215,107 +177,99 @@ struct RoadmapView: View {
         return "\(DateFormatting.monthDay(cycle.startDate)) – \(end.formatted(.dateTime.month(.abbreviated).day().year()))"
     }
 
-    private func step(_ symbol: String, label: LocalizedStringKey, enabled: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: symbol)
-                .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(SlopTheme.body)
-                .frame(width: 44, height: 46)
-                .contentShape(.rect)
-        }
-        .buttonStyle(.plain)
-        .disabled(!enabled)
-        .opacity(enabled ? 1 : 0.35)
-        .accessibilityLabel(label)
-    }
-
     // MARK: Details
 
-    private func details(_ roadmap: MacrocycleRoadmap) -> some View {
-        let weeks = roadmap.phases.reduce(0) { $0 + max(1, $1.weeksCount) }
-        return VStack(alignment: .leading, spacing: 8) {
-            FlowLayout(spacing: 10, lineSpacing: 4) {
-                EyebrowText(String(localized: "Macrocycle Roadmap"), color: theme.accent)
-                Text("\(DateFormatting.weekRange(roadmap.startDate, roadmap.endDate)) (\(weeks)w · \(roadmap.phases.count) \(roadmap.phases.count == 1 ? "phase" : "phases"))")
-                    .monoFont(12, weight: .semibold)
-                    .foregroundStyle(SlopTheme.secondary)
-                if let race = roadmap.goalRaceName?.nonEmpty {
-                    Pill(
-                        text: roadmap.goalRaceDate.map { "\(race) · \(DateFormatting.monthDay($0))" } ?? race,
-                        hue: .fuchsia,
-                        systemImage: "flag.fill",
-                        strong: true
-                    )
-                }
-                Label(roadmap.generatorMode == "demo_fallback" ? String(localized: "Preview") : roadmap.modelUsed, systemImage: "sparkles")
-                    .labelStyle(TightLabelStyle())
-                    .bodyFont(11, weight: .semibold)
-                    .foregroundStyle(SlopTheme.muted)
-            }
-
+    private func details(_ roadmap: MacrocycleRoadmap, cycle: RoadmapCycle) -> some View {
+        let weeks = cycle.totalWeeks == 1 ? String(localized: "1 week") : String(localized: "\(cycle.totalWeeks) weeks")
+        let phases = roadmap.phases.count == 1 ? String(localized: "1 phase") : String(localized: "\(roadmap.phases.count) phases")
+        return VStack(alignment: .leading, spacing: 6) {
             Text(roadmap.title)
-                .displayFont(22)
+                .displayFont(20)
                 .foregroundStyle(SlopTheme.ink)
-                .padding(.top, 2)
+                .accessibilityAddTraits(.isHeader)
+
+            FlowLayout(spacing: 12, lineSpacing: 4) {
+                if let race = roadmap.goalRaceName?.nonEmpty {
+                    GoalRace(name: race, date: roadmap.goalRaceDate)
+                }
+                Text("\(weeks), \(phases)")
+                Text(roadmap.generatorMode == "demo_fallback" ? String(localized: "Preview") : String(localized: "By \(roadmap.modelUsed)"))
+            }
+            .bodyFont(12)
+            .foregroundStyle(SlopTheme.muted)
 
             if let summary = roadmap.summary.nonEmpty {
                 MarkdownView(summary)
                     .bodyFont(14)
                     .foregroundStyle(SlopTheme.body)
+                    .padding(.top, 6)
             }
         }
     }
 
     // MARK: Phases
 
-    private func phaseList(_ cycle: RoadmapCycle, roadmap: MacrocycleRoadmap) -> some View {
-        let spans = weekSpans(roadmap.phases)
-        let current = cycle.isCurrent && cycle.daysUntilStart == 0 ? cycle.currentPhaseID : nil
-        return VStack(spacing: 0) {
-            ForEach(Array(roadmap.phases.enumerated()), id: \.element.id) { index, phase in
-                if index > 0 { Hairline() }
-                PhaseRow(
-                    phase: phase,
-                    weekSpan: spans[phase.id] ?? "\(phase.weeksCount)w",
-                    isCurrent: current == phase.id,
-                    isOpen: expandedPhase == phase.id,
-                    distanceRange: distanceRange(phase),
-                    volumeRange: volumeRange(phase)
-                ) {
-                    reveal.toggle(phase.id, in: $expandedPhase)
+    @ViewBuilder
+    private func phaseList(_ cycle: RoadmapCycle, roadmap: MacrocycleRoadmap, weeks: [RoadmapWeek]) -> some View {
+        let entries = RoadmapPhaseEntry.build(
+            roadmap.phases,
+            weeks: weeks,
+            currentID: cycle.isCurrent && cycle.daysUntilStart == 0 ? cycle.currentPhaseID : nil,
+            today: today
+        )
+        let scale = entries.reduce(1) { max($0, $1.plannedMinutes, $1.loggedMinutes) }
+        let expanded = entries.first { $0.id == expandedPhase }
+        let fallback = entries.first { $0.id == cycle.currentPhaseID } ?? entries.first
+        if !entries.isEmpty {
+            SplitList(
+                items: entries,
+                openID: isSplit ? (expanded ?? fallback)?.id : expanded.flatMap { $0.hasDetails ? $0.id : nil },
+                reveal: reveal,
+                position: $scrollPosition
+            ) { entry, isSelected in
+                PhaseRow(entry: entry, isSelected: isSelected, scaleMinutes: scale) {
+                    if isSplit {
+                        expandedPhase = entry.id
+                    } else {
+                        reveal.toggle(entry.id, in: $expandedPhase)
+                    }
                 }
-                .accordionRow(phase.id, reveal: reveal, position: $scrollPosition)
+            } detail: { entry in
+                VStack(alignment: .leading, spacing: 20) {
+                    if isSplit { phaseHeader(entry, in: entries) }
+                    PhaseDetail(entry: entry)
+                }
             }
         }
-        .slopOutlined()
     }
 
-    private func weekSpans(_ phases: [RoadmapPhase]) -> [String: String] {
-        var map: [String: String] = [:]
-        var cursor = 1
-        for phase in phases {
-            let end = cursor + max(1, phase.weeksCount) - 1
-            map[phase.id] = cursor == end ? "W\(cursor)" : "W\(cursor)–W\(end)"
-            cursor = end + 1
-        }
-        return map
+    private func phaseHeader(_ entry: RoadmapPhaseEntry, in entries: [RoadmapPhaseEntry]) -> some View {
+        let phase = entry.phase
+        let index = entries.firstIndex { $0.id == entry.id } ?? 0
+        let weeks = phase.weeksCount > 1 ? String(localized: "Weeks \(entry.weekSpan)") : String(localized: "Week \(entry.weekSpan)")
+        var caption = Text("\(weeks), \(DateFormatting.weekRange(phase.startDate, phase.endDate))")
+        if entry.isCurrent { caption = Text("\(caption) · \(Text("Now").bold().foregroundStyle(theme.accent))") }
+        caption = Text("\(caption) · \(Text(phase.phaseType.label).bold().foregroundStyle(phase.phaseType.hue.text))")
+        return SplitDetailHeader(
+            caption: caption,
+            title: phase.name,
+            previousLabel: "Previous phase",
+            nextLabel: "Next phase",
+            onPrevious: index > 0 ? { expandedPhase = entries[index - 1].id } : nil,
+            onNext: index < entries.count - 1 ? { expandedPhase = entries[index + 1].id } : nil
+        )
     }
+}
 
-    private func volumeRange(_ phase: RoadmapPhase) -> String {
-        let a = Int(phase.targetWeeklyMinutesMin.rounded()), b = Int(phase.targetWeeklyMinutesMax.rounded())
-        return a == b ? "\(a)m/wk" : "\(a)-\(b)m/wk"
-    }
+private struct GoalRace: View {
+    let name: String
+    var date: String?
 
-    private func distanceRange(_ phase: RoadmapPhase) -> String? {
-        let factor = units.units == .mi ? 1 / 1.609344 : 1
-        let a = phase.targetWeeklyDistanceKmMin.map { Int(($0 * factor).rounded()) }
-        let b = phase.targetWeeklyDistanceKmMax.map { Int(($0 * factor).rounded()) }
-        switch (a, b) {
-        case let (a?, b?) where a != b: return "\(a)–\(b) \(units.unitLabel)/wk"
-        case let (a?, _): return "\(a) \(units.unitLabel)/wk"
-        case let (nil, b?): return "\(b) \(units.unitLabel)/wk"
-        default: return nil
-        }
+    var body: some View {
+        Label(date.map { "\(name), \(DateFormatting.monthDay($0))" } ?? name, systemImage: "flag.fill")
+            .labelStyle(TightLabelStyle())
+            .bodyFont(14, weight: .bold)
+            .foregroundStyle(Hue.fuchsia.text)
     }
 }
 
@@ -360,183 +314,188 @@ extension PhaseType {
     }
 }
 
-private struct PhaseRow: View {
-    let phase: RoadmapPhase
-    let weekSpan: String
-    let isCurrent: Bool
-    let isOpen: Bool
-    let distanceRange: String?
-    let volumeRange: String
-    let onToggle: () -> Void
+extension RoadmapPhase {
+    var volumeRange: String {
+        let low = Int(targetWeeklyMinutesMin.rounded()), high = Int(targetWeeklyMinutesMax.rounded())
+        if low <= 0, high <= 0 { return String(localized: "Flexible") }
+        return low == high || high <= 0 ? "\(low)m/wk" : "\(low)–\(high)m/wk"
+    }
 
-    @Environment(\.slop) private var theme
-
-    private var expandable: Bool { distanceRange != nil || phase.details.nonEmpty != nil }
-
-    var body: some View {
-        VStack(spacing: 0) {
-            Button(action: onToggle) {
-                HStack(spacing: 12) {
-                    Capsule()
-                        .fill(phase.phaseType.color)
-                        .frame(width: 4, height: 36)
-                    VStack(alignment: .leading, spacing: 2) {
-                        HStack(spacing: 6) {
-                            Pill(text: phase.phaseType.label, hue: phase.phaseType.hue)
-                            Text("\(weekSpan) · \(phase.weeksCount)w")
-                                .monoFont(10)
-                                .foregroundStyle(SlopTheme.muted)
-                            if isCurrent {
-                                Text("Now")
-                                    .bodyFont(10, weight: .bold)
-                                    .foregroundStyle(.white)
-                                    .padding(.horizontal, 6)
-                                    .background(theme.accentSolid, in: .rect(cornerRadius: 4))
-                            }
-                        }
-                        Text(phase.name)
-                            .bodyFont(15, weight: .bold)
-                            .foregroundStyle(SlopTheme.ink)
-                            .lineLimit(1)
-                        HStack(spacing: 0) {
-                            Text(DateFormatting.weekRange(phase.startDate, phase.endDate))
-                                .foregroundStyle(SlopTheme.muted)
-                            DotSeparator()
-                            Text(volumeRange)
-                                .fontWeight(.semibold)
-                                .foregroundStyle(SlopTheme.ink)
-                        }
-                        .monoFont(11, weight: .medium)
-                        .lineLimit(1)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    if expandable {
-                        Image(systemName: "chevron.down")
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(isOpen ? theme.accent : SlopTheme.faint)
-                            .rotationEffect(.degrees(isOpen ? 180 : 0))
-                    }
-                }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 12)
-                .contentShape(.rect)
-            }
-            .buttonStyle(.plain)
-            .disabled(!expandable)
-
-            if isOpen, expandable {
-                VStack(alignment: .leading, spacing: 0) {
-                    Hairline()
-                    VStack(alignment: .leading, spacing: 12) {
-                        if let distanceRange {
-                            Text("\(Text("Est. distance:").foregroundStyle(SlopTheme.muted)) \(Text(distanceRange).foregroundStyle(SlopTheme.ink))")
-                                .monoFont(11, weight: .semibold)
-                        }
-                        if let details = phase.details.nonEmpty {
-                            MarkdownView(details)
-                                .bodyFont(14)
-                                .foregroundStyle(SlopTheme.body)
-                        }
-                    }
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 14)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(theme.ground)
-                }
-                .transition(.opacity)
-            }
+    func distanceRange(_ units: UnitFormatter) -> String? {
+        func rounded(_ km: Double?) -> Int? {
+            km.flatMap { $0 > 0 ? Int(units.distanceValue(meters: $0 * 1000).rounded()) : nil }
         }
-        .background(isOpen && expandable ? theme.panel.opacity(0.6) : theme.ground)
-        // Keeps the detail inside the row while it grows or shrinks.
-        .clipped()
+        switch (rounded(targetWeeklyDistanceKmMin), rounded(targetWeeklyDistanceKmMax)) {
+        case let (low?, high?) where low != high: return "\(low)–\(high) \(units.unitLabel)/wk"
+        case let (low, high): return (low ?? high).map { "~\($0) \(units.unitLabel)/wk" }
+        }
     }
 }
 
-// MARK: - Cycle header
+/// One phase in the cycle's list, laid out like a day in the week's.
+private struct PhaseRow: View {
+    let entry: RoadmapPhaseEntry
+    let isSelected: Bool
+    /// Minutes a full-width bar stands for.
+    let scaleMinutes: Double
+    let onSelect: () -> Void
 
-private struct CycleHeader: View {
+    @Environment(\.slop) private var theme
+    @Environment(\.isSplit) private var isSplit
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @ScaledMetric(relativeTo: .body) private var weeksWidth: CGFloat = 46
+
+    var body: some View {
+        let phase = entry.phase
+        Button(action: onSelect) {
+            HStack(spacing: 14) {
+                weeks
+                VStack(alignment: .leading, spacing: 3) {
+                    SplitRowLine {
+                        Text(phase.name)
+                            .bodyFont(15, weight: .bold)
+                            .foregroundStyle(SlopTheme.ink)
+                            .lineLimit(isSelected && !isSplit || typeSize.isAccessibilitySize ? nil : 1)
+                            .multilineTextAlignment(.leading)
+                    } trailing: {
+                        if entry.isDone {
+                            Image(systemName: "checkmark")
+                                .font(.system(size: 12, weight: .heavy))
+                                .foregroundStyle(Color(light: Hue.emerald.c600, dark: Hue.emerald.c400))
+                                .accessibilityLabel("Finished")
+                                // The symbol reads as selected otherwise.
+                                .accessibilityRemoveTraits(.isSelected)
+                        }
+                    }
+                    SplitRowLine {
+                        HStack(spacing: 0) {
+                            Text(phase.phaseType.label)
+                                .fontWeight(.semibold)
+                                .foregroundStyle(phase.phaseType.hue.text)
+                            // Beside the list, the open phase gives its dates; the narrower rows have no room.
+                            if !isSplit {
+                                DotSeparator()
+                                Text(DateFormatting.weekRange(phase.startDate, phase.endDate))
+                            }
+                        }
+                    } trailing: {
+                        Text(phase.volumeRange)
+                            .monoFont(12)
+                            .foregroundStyle(SlopTheme.ink)
+                            .fixedSize()
+                    }
+                    .bodyFont(12)
+                    .foregroundStyle(SlopTheme.muted)
+                    PlanBar(
+                        planned: entry.plannedMinutes, done: entry.loggedMinutes,
+                        scale: scaleMinutes, color: phase.phaseType.color
+                    )
+                    .padding(.top, 3)
+                }
+                if !isSplit { RowChevron(isOpen: isSelected).opacity(entry.hasDetails ? 1 : 0) }
+            }
+        }
+        .buttonStyle(SplitRowButtonStyle(isSelected: isSelected))
+        .disabled(!isSplit && !entry.hasDetails)
+        .accessibilityAddTraits(isSplit && isSelected ? .isSelected : [])
+    }
+
+    private var weeks: some View {
+        let unit = entry.phase.weeksCount > 1 ? String(localized: "Weeks") : String(localized: "Week")
+        return VStack(spacing: 1) {
+            Text(entry.isCurrent ? String(localized: "Now") : unit)
+                .bodyFont(12, weight: .semibold)
+                .foregroundStyle(entry.isCurrent ? theme.accent : SlopTheme.muted)
+            Text(entry.weekSpan)
+                .displayFont(16)
+                .foregroundStyle(entry.isCurrent ? theme.accent : SlopTheme.ink)
+        }
+        .lineLimit(1)
+        .minimumScaleFactor(0.8)
+        .frame(width: weeksWidth)
+        .accessibilityElement()
+        .accessibilityLabel(entry.isCurrent ? String(localized: "Now, \(unit) \(entry.weekSpan)") : "\(unit) \(entry.weekSpan)")
+    }
+}
+
+private struct PhaseDetail: View {
+    let entry: RoadmapPhaseEntry
+    @Environment(\.units) private var units
+
+    private var figures: [Figure] {
+        var figures = [Figure(String(localized: "Weekly Target"), entry.phase.volumeRange)]
+        if let distance = entry.phase.distanceRange(units) {
+            figures.append(Figure(String(localized: "Est. Distance"), distance))
+        }
+        if entry.loggedMinutes > 0 {
+            figures.append(Figure(
+                String(localized: "Logged in Phase"), "\(Int(entry.loggedMinutes))",
+                quiet: entry.plannedMinutes > 0 ? " / ~\(Int(entry.plannedMinutes)) min" : " min"
+            ))
+        }
+        return figures
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Figures(items: figures)
+            if let details = entry.phase.details.nonEmpty {
+                MarkdownView(details)
+                    .bodyFont(14)
+                    .foregroundStyle(SlopTheme.body)
+            }
+        }
+    }
+}
+
+// MARK: - Cycle totals
+
+/// The cycle's numbers over its progress, which doubles as the rule beneath them.
+private struct CycleTotals: View {
     let cycle: RoadmapCycle
     let stats: PeriodStats
 
     @Environment(\.units) private var units
-    @Environment(\.slop) private var theme
+
+    /// Where the cycle stands. Only the roadmap being trained now counts its days down.
+    private var progress: Figure {
+        let weeks = Figure(
+            cycle.isInitialBaseline ? String(localized: "Initial baseline")
+                : cycle.isAssessed ? String(localized: "Assessed")
+                : cycle.isFuture ? String(localized: "Upcoming") : String(localized: "Completed"),
+            "\(cycle.totalWeeks)", quiet: cycle.totalWeeks == 1 ? " week" : " weeks", span: 2
+        )
+        if cycle.daysUntilStart > 0 {
+            return Figure(
+                String(localized: "Until it starts"),
+                "\(cycle.daysUntilStart)", quiet: cycle.daysUntilStart == 1 ? " day" : " days", span: 2
+            )
+        }
+        guard cycle.isCurrent, cycle.roadmap != nil else { return weeks }
+        let label = cycle.daysUntil <= 0 ? String(localized: "Assessment on next review")
+            : cycle.daysUntil == 1 ? String(localized: "1 day left") : String(localized: "\(cycle.daysUntil) days left")
+        return Figure(label, "\(cycle.elapsedDays)", quiet: " / \(cycle.totalDays) days", span: 2)
+    }
 
     var body: some View {
-        let total = cycle.totalDays
-        let daysLeft = cycle.daysUntil
-        let pct = cycle.progressPct
-        // Progress counts down only for the roadmap being trained now.
-        let isCurrent = cycle.isCurrent && cycle.roadmap != nil
-        let daysUntilStart = cycle.daysUntilStart
-
-        VStack(alignment: .leading, spacing: 14) {
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    if daysUntilStart > 0 {
-                        EyebrowText(String(localized: "Upcoming cycle"))
-                        Text("Starts in")
-                            .monoFont(12, weight: .semibold)
-                            .foregroundStyle(SlopTheme.muted)
-                        Text("\(daysUntilStart)")
-                            .monoFont(22)
-                        Text(daysUntilStart == 1 ? "day" : "days")
-                            .monoFont(12, weight: .semibold)
-                            .foregroundStyle(SlopTheme.muted)
-                        Spacer(minLength: 4)
-                        Text(cycle.totalWeeks == 1 ? "1 week" : "\(cycle.totalWeeks) weeks")
-                            .monoFont(11)
-                            .foregroundStyle(theme.accent)
-                    } else if isCurrent {
-                        EyebrowText(String(localized: "Current cycle"))
-                        if daysLeft <= 0 {
-                            Text("Cycle complete")
-                                .monoFont(20)
-                        } else {
-                            Text("\(daysLeft)")
-                                .monoFont(22)
-                            Text(daysLeft == 1 ? "day left" : "days left")
-                                .monoFont(12, weight: .semibold)
-                                .foregroundStyle(SlopTheme.muted)
-                        }
-                        Spacer(minLength: 4)
-                        Text(daysLeft <= 0 ? "Assessment on next review · \(total)d" : "\(pct)% · \(cycle.elapsedDays)/\(total)d")
-                            .monoFont(11)
-                            .foregroundStyle(theme.accent)
-                    } else {
-                        let weeks = cycle.totalWeeks
-                        EyebrowText(
-                            cycle.isInitialBaseline ? String(localized: "Initial baseline") : String(localized: "Completed cycle")
-                        )
-                        Text("\(weeks)")
-                            .monoFont(22)
-                        Text(weeks == 1 ? "week" : "weeks")
-                            .monoFont(12, weight: .semibold)
-                            .foregroundStyle(SlopTheme.muted)
-                        Spacer(minLength: 4)
-                        Text(cycle.isAssessed ? "Assessed" : "Completed")
-                            .monoFont(11)
-                            .foregroundStyle(Hue.emerald.strongText)
-                    }
-                }
-                if let roadmap = cycle.roadmap, !roadmap.phases.isEmpty {
-                    PhaseProgressBar(cycle: cycle, phases: roadmap.phases)
-                } else {
-                    SlopProgressBar(fraction: Double(pct) / 100)
-                }
-            }
-
-            Hairline()
-
-            StatStrip(items: [
-                StatStripItem(
-                    label: String(localized: "Distance"),
-                    value: units.distance(km: stats.distanceKm),
-                    footnote: stats.runsCount == 1 ? String(localized: "1 run") : String(localized: "\(stats.runsCount) runs")
+        VStack(alignment: .leading, spacing: 16) {
+            Figures(items: [
+                progress,
+                Figure(
+                    stats.runsCount == 1 ? String(localized: "1 run") : String(localized: "\(stats.runsCount) runs"),
+                    UnitFormatter.minutes(stats.movingSeconds / 60), span: 2
                 ),
-                StatStripItem(label: String(localized: "Avg Pace"), value: stats.movingSeconds > 0 ? units.pace(speedMps: stats.avgSpeedMps) : "—"),
-                StatStripItem(label: String(localized: "Elevation"), value: "+\(units.elevation(meters: stats.elevationMeters))"),
-                StatStripItem(label: String(localized: "Avg HR"), value: stats.avgHeartrate.map { "\(Int($0.rounded())) bpm" } ?? "—"),
-            ])
+                Figure(String(localized: "Distance"), units.distance(km: stats.distanceKm)),
+                Figure(String(localized: "Avg Pace"), units.pace(speedMps: stats.avgSpeedMps)),
+                Figure(String(localized: "Elevation"), "+\(units.elevation(meters: stats.elevationMeters))"),
+                Figure(String(localized: "Avg HR"), stats.avgHeartrate.map { "\(Int($0.rounded())) bpm" } ?? "—"),
+            ], columns: 4)
+
+            if let roadmap = cycle.roadmap, !roadmap.phases.isEmpty {
+                PhaseProgressBar(cycle: cycle, phases: roadmap.phases)
+            } else {
+                SlopProgressBar(fraction: Double(cycle.progressPct) / 100, height: 4)
+            }
         }
     }
 }
@@ -567,9 +526,10 @@ private struct PhaseProgressBar: View {
                 }
             }
         }
-        .frame(height: 8)
+        .frame(height: 4)
         .clipShape(Capsule())
         .accessibilityElement()
+        .accessibilityLabel("Cycle progress")
         .accessibilityValue(Text(Double(cycle.progressPct) / 100, format: .percent.precision(.fractionLength(0))))
     }
 
@@ -587,34 +547,24 @@ private struct AssessmentSection: View {
     let assessment: RoadmapAssessment
 
     @Environment(\.units) private var units
-    @Environment(\.slop) private var theme
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            FlowLayout(spacing: 10, lineSpacing: 4) {
-                EyebrowText(
-                    assessment.isInitial ? String(localized: "Initial Assessment") : String(localized: "Macrocycle Assessment"),
-                    color: theme.accent
-                )
+        VStack(alignment: .leading, spacing: 6) {
+            Text(assessment.isInitial ? "Initial Assessment" : "Macrocycle Assessment")
+                .displayFont(20)
+                .foregroundStyle(SlopTheme.ink)
+                .accessibilityAddTraits(.isHeader)
+
+            FlowLayout(spacing: 12, lineSpacing: 4) {
+                if let race = assessment.raceName?.nonEmpty { GoalRace(name: race) }
                 if let start = assessment.windowStartDate, let end = assessment.windowEndDate {
                     Text("\(DateFormatting.weekRange(start, end)) (\(weeks)w)")
-                        .monoFont(12)
-                        .foregroundStyle(SlopTheme.ink)
                 }
-                if let race = assessment.raceName?.nonEmpty {
-                    Pill(text: race, hue: .fuchsia, systemImage: "flag.fill", strong: true)
-                }
-                if let model = modelLabel {
-                    Label(model, systemImage: "sparkles")
-                        .labelStyle(TightLabelStyle())
-                        .bodyFont(11, weight: .semibold)
-                        .foregroundStyle(SlopTheme.muted)
-                }
+                Text(totals)
+                if let byline { Text(byline) }
             }
-
-            Text(summaryLine)
-                .monoFont(11, weight: .medium)
-                .foregroundStyle(SlopTheme.muted)
+            .bodyFont(12)
+            .foregroundStyle(SlopTheme.muted)
 
             if let reason = assessment.triggerReason?.nonEmpty {
                 Text(reason)
@@ -623,13 +573,11 @@ private struct AssessmentSection: View {
                     .foregroundStyle(SlopTheme.muted)
             }
 
-            Hairline()
-                .padding(.vertical, 12)
-
             if let markdown = assessment.markdown?.nonEmpty {
                 MarkdownView(markdown)
                     .bodyFont(14)
                     .foregroundStyle(SlopTheme.body)
+                    .padding(.top, 14)
             } else {
                 Text("This assessment has no write-up.")
                     .bodyFont(14)
@@ -645,13 +593,17 @@ private struct AssessmentSection: View {
         return max(1, Int((Double((DateFormatting.daysBetween(start, end) ?? 0) + 1) / 7).rounded()))
     }
 
-    private var modelLabel: String? {
-        if assessment.generatorMode == "demo_fallback" { return String(localized: "Preview") }
-        return assessment.modelUsed?.nonEmpty
+    /// "By claude, Dec 1, 2026 at 7:02 AM"
+    private var byline: String? {
+        let model = assessment.generatorMode == "demo_fallback"
+            ? String(localized: "Preview") : assessment.modelUsed?.nonEmpty.map { String(localized: "By \($0)") }
+        let created = assessment.createdAt.flatMap(DateFormatting.parseTimestamp)?.formatted(date: .abbreviated, time: .shortened)
+        let parts = [model, created].compactMap(\.self)
+        return parts.isEmpty ? nil : parts.joined(separator: ", ")
     }
 
-    /// "12 runs · 6h 40m · 58.2 mi · 148 bpm avg · Generated Dec 1, 2026 at 7:02 AM"
-    private var summaryLine: String {
+    /// "12 runs, 6h 40m, 58.2 mi, 148 bpm avg"
+    private var totals: String {
         let runs = assessment.runsCount ?? 0
         var parts = [
             runs == 1 ? String(localized: "1 run") : String(localized: "\(runs) runs"),
@@ -661,10 +613,7 @@ private struct AssessmentSection: View {
         if let hr = assessment.avgHeartrate, hr > 0 {
             parts.append(String(localized: "\(Int(hr.rounded())) bpm avg"))
         }
-        if let created = assessment.createdAt.flatMap(DateFormatting.parseTimestamp) {
-            parts.append(String(localized: "Generated \(created.formatted(date: .abbreviated, time: .shortened))"))
-        }
-        return parts.joined(separator: " · ")
+        return parts.joined(separator: ", ")
     }
 }
 

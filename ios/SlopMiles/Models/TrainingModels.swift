@@ -69,7 +69,7 @@ nonisolated struct MatchedHealthStrength: Codable, Sendable, Hashable {
         ].compactMap(\.self)
     }
 
-    /// `describeSyncedStrength`'s `telemetry`: the line on the Logged Activity card.
+    /// `describeSyncedStrength`'s `telemetry`: the line under the logged workout's name.
     func telemetry(fallback: TimeZone) -> [String] {
         [
             localStartTime(fallback: fallback).map { DateFormatting.clockTime($0) },

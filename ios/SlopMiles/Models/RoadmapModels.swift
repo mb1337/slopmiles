@@ -99,6 +99,7 @@ nonisolated struct RoadmapWeek: Sendable, Hashable, Identifiable {
 
     var id: Int { number }
     var label: String { "W\(number)" }
+    var targetMid: Double { ((targetMin + targetMax) / 2).rounded() }
 
     /// The target as a bar at least `minHeight` tall, so a fixed target (min == max) still shows.
     /// Nil when the week has no target.
@@ -113,6 +114,45 @@ nonisolated struct RoadmapWeek: Sendable, Hashable, Identifiable {
     static func axisLabels(_ weeks: [RoadmapWeek]) -> [String] {
         let step = weeks.count < 12 ? 1 : Int((Double(weeks.count) / 8).rounded(.up))
         return stride(from: 0, to: weeks.count, by: step).map { weeks[$0].label }
+    }
+}
+
+/// One phase of a cycle, with what its row and details need worked out (`PhaseEntry` in
+/// RoadmapPhaseViews.tsx).
+nonisolated struct RoadmapPhaseEntry: Sendable, Hashable, Identifiable {
+    var phase: RoadmapPhase
+    /// The cycle's weeks it covers, such as "1–4".
+    var weekSpan: String
+    var isCurrent: Bool
+    var isDone: Bool
+    /// Minutes the phase's weeks add up to, at the middle of the weekly target.
+    var plannedMinutes: Double
+    var loggedMinutes: Double
+
+    var id: String { phase.id }
+
+    /// Whether opening the phase shows more than its row does.
+    var hasDetails: Bool {
+        (phase.targetWeeklyDistanceKmMin ?? 0) > 0 || (phase.targetWeeklyDistanceKmMax ?? 0) > 0
+            || phase.details.nonEmpty != nil
+    }
+
+    /// `buildPhaseEntries`
+    static func build(_ phases: [RoadmapPhase], weeks: [RoadmapWeek], currentID: String?, today: String) -> [RoadmapPhaseEntry] {
+        var nextWeek = 1
+        return phases.map { phase in
+            let first = nextWeek, last = nextWeek + max(1, phase.weeksCount) - 1
+            nextWeek = last + 1
+            let phaseWeeks = weeks.filter { $0.phaseID == phase.id }
+            return RoadmapPhaseEntry(
+                phase: phase,
+                weekSpan: first == last ? "\(first)" : "\(first)–\(last)",
+                isCurrent: phase.id == currentID,
+                isDone: phase.endDate < today,
+                plannedMinutes: phaseWeeks.reduce(0) { $0 + $1.targetMid },
+                loggedMinutes: phaseWeeks.reduce(0) { $0 + ($1.loggedMinutes ?? 0) }
+            )
+        }
     }
 }
 

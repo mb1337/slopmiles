@@ -169,35 +169,13 @@ struct Pill: View {
     }
 }
 
-/// The workout type badge from the day list.
-struct TypePill: View {
-    let type: WorkoutType
-
-    var body: some View {
-        Pill(text: type.label, hue: type.hue)
-    }
-}
-
-/// Emerald check circle used for completed days and runs.
-struct CheckBadge: View {
-    var size: CGFloat = 20
-
-    var body: some View {
-        Image(systemName: "checkmark")
-            .font(.system(size: size * 0.5, weight: .heavy))
-            .foregroundStyle(.white)
-            .frame(width: size, height: size)
-            .background(Hue.emerald.solid, in: .circle)
-            .accessibilityLabel("Completed")
-    }
-}
-
 // MARK: - Progress
 
-/// `.slop-progress`: 8pt rounded track with an accent fill.
+/// `.slop-progress`: a rounded track with an accent fill.
 struct SlopProgressBar: View {
     let fraction: Double
     var fill: Color?
+    var height: CGFloat = 8
     @Environment(\.slop) private var theme
 
     var body: some View {
@@ -209,7 +187,7 @@ struct SlopProgressBar: View {
                     .frame(width: proxy.size.width * min(max(fraction, 0), 1))
             }
         }
-        .frame(height: 8)
+        .frame(height: height)
         .accessibilityElement()
         .accessibilityValue(Text(fraction, format: .percent.precision(.fractionLength(0))))
     }
@@ -279,6 +257,7 @@ struct OutlineButtonStyle: ButtonStyle {
 /// `bg-slop-accent text-white rounded-xl font-bold`: the filled primary button.
 struct AccentButtonStyle: ButtonStyle {
     var fill: Color?
+    var foreground = Color.white
     var fullWidth = true
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.slop) private var theme
@@ -286,7 +265,7 @@ struct AccentButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .bodyFont(14, weight: .bold)
-            .foregroundStyle(.white)
+            .foregroundStyle(foreground)
             .padding(.horizontal, 16)
             .frame(maxWidth: fullWidth ? .infinity : nil, minHeight: 44)
             .background(fill ?? theme.accentSolid, in: .rect(cornerRadius: 12))

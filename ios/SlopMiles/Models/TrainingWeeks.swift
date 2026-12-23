@@ -54,6 +54,17 @@ nonisolated struct TrainingDay: Sendable, Hashable, Identifiable {
         guard isPast, let workout, workout.workoutType != .rest else { return false }
         return workout.completed != true && runs.isEmpty
     }
+
+    /// `getDayMinutes`: minutes planned and minutes done, the two lengths a day's bar is drawn from.
+    var minutes: (planned: Double, done: Double) {
+        let planned = workout?.targetDurationMinutes ?? 0
+        if !runs.isEmpty { return (planned, (loggedMovingSeconds / 60).rounded()) }
+        if workout?.workoutType == .strength, let strength = workout?.syncedStrength {
+            return (planned, (strength.durationSeconds / 60).rounded())
+        }
+        // Checked off by hand: nothing was recorded, so it counts as done to plan.
+        return (planned, workout?.completed == true ? planned : 0)
+    }
 }
 
 nonisolated struct TrainingWeekStats: Sendable, Hashable {

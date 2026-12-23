@@ -1,209 +1,168 @@
 import SwiftUI
 import WorkoutKit
 
-// MARK: - Day row (mobile accordion)
+// MARK: - Day row
 
-/// One row of the week list: date tile, badges, title and metrics, with an expandable detail.
+/// One day of the week list (`WeekDayRow.tsx`). Every bar in the week shares one time scale, so the
+/// list doubles as a chart of the week: the pale bar is the plan, and the solid bar is what was done.
 struct DayRow: View {
     let day: TrainingDay
-    let isOpen: Bool
-    let onToggle: () -> Void
-    var onAddShoe: (() -> Void)?
+    /// Shown beside the list, or opened below this row.
+    let isSelected: Bool
+    /// Minutes a full-width bar stands for.
+    let scaleMinutes: Double
+    let onSelect: () -> Void
 
     @Environment(\.slop) private var theme
     @Environment(\.units) private var units
+    @Environment(\.isSplit) private var isSplit
     @Environment(AppSession.self) private var session
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @ScaledMetric(relativeTo: .body) private var dateWidth: CGFloat = 42
 
     var body: some View {
+        let minutes = day.minutes
+        Button(action: onSelect) {
+            HStack(spacing: 14) {
+                date
+                VStack(alignment: .leading, spacing: 3) {
+                    SplitRowLine { title } trailing: { amount(minutes) }
+                    SplitRowLine { meta } trailing: {
+                        if let distance {
+                            Text(distance).monoFont(12, weight: .medium)
+                        }
+                    }
+                    .bodyFont(12)
+                    .foregroundStyle(SlopTheme.muted)
+                    PlanBar(planned: minutes.planned, done: minutes.done, scale: scaleMinutes, color: barColor)
+                        .padding(.top, 3)
+                }
+                if !isSplit { RowChevron(isOpen: isSelected) }
+            }
+        }
+        .buttonStyle(SplitRowButtonStyle(isSelected: isSelected))
+        .accessibilityAddTraits(isSplit && isSelected ? .isSelected : [])
+        .accessibilityHint(isSplit ? "Shows the day beside the week" : isSelected ? "Collapses the day" : "Shows the day's details")
+    }
+
+    private var date: some View {
         VStack(spacing: 0) {
-            Button(action: onToggle) {
-                header
-                    .padding(12)
-                    .contentShape(.rect)
-            }
-            .buttonStyle(DayRowButtonStyle())
-            .accessibilityHint(isOpen ? "Collapses the day" : "Shows the day's details")
-
-            if isOpen {
-                VStack(alignment: .leading, spacing: 0) {
-                    Hairline()
-                    DayDetailContent(day: day, onAddShoe: onAddShoe)
-                        .padding(14)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(theme.ground)
-                }
-                .transition(.opacity)
-            }
-        }
-        .background(rowBackground)
-        // Keeps the detail inside the row while the row grows or shrinks, instead of drawing
-        // over the rows below.
-        .clipped()
-    }
-
-    private var rowBackground: Color {
-        if isOpen { return theme.panel.opacity(0.6) }
-        if day.isMissed { return Color(light: Hue.rose.c50, dark: 0x4C0519, lightAlpha: 0.35, darkAlpha: 0.2) }
-        return theme.ground
-    }
-
-    private var accentColor: Color {
-        if day.isMissed { return Hue.rose.solid }
-        if let workout = day.workout { return workout.workoutType.tint }
-        if !day.runs.isEmpty { return Hue.emerald.solid }
-        return Color(light: 0xD6D3CD, dark: 0x44403C)
-    }
-
-    private var header: some View {
-        HStack(spacing: 12) {
-            dateTile
-
-            VStack(alignment: .leading, spacing: 2) {
-                badges
-                Text(day.primaryTitle)
-                    .bodyFont(14, weight: day.isEmpty ? .medium : .bold)
-                    .foregroundStyle(titleColor)
-                    .strikethrough(day.workout?.isCrossedOff == true)
-                    .opacity(day.workout?.isCrossedOff == true ? 0.55 : 1)
-                    .lineLimit(1)
-                metrics
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-
-            HStack(spacing: 8) {
-                if day.workout?.completed == true || (day.workout == nil && !day.runs.isEmpty) {
-                    CheckBadge()
-                }
-                Image(systemName: "chevron.down")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(isOpen ? theme.accent : SlopTheme.faint)
-                    .rotationEffect(.degrees(isOpen ? 180 : 0))
-            }
-        }
-    }
-
-    private var titleColor: Color {
-        if day.isEmpty { return SlopTheme.faint }
-        if day.isMissed { return SlopTheme.muted }
-        return SlopTheme.ink
-    }
-
-    private var dateTile: some View {
-        let dayNumber = String(Int(day.date.suffix(2)) ?? 0)
-        let weekday = DateFormatting.weekdayAbbreviation(day.date).uppercased()
-        return VStack(spacing: 0) {
-            Text(weekday)
-                .bodyFont(10, weight: .bold)
-                .tracking(0.5)
-                .foregroundStyle(day.isToday ? .white.opacity(0.9) : isOpen ? theme.accent : SlopTheme.muted)
-            Text(dayNumber)
-                .monoFont(14)
-            Capsule()
-                .fill(accentColor)
-                .frame(width: 16, height: 2)
-                .overlay(Capsule().strokeBorder(day.isToday ? .white.opacity(0.65) : .clear, lineWidth: 0.5))
-                .padding(.top, 4)
-        }
-        .foregroundStyle(day.isToday ? .white : isOpen ? theme.accent : SlopTheme.ink)
-        .frame(width: 40)
-        .padding(.vertical, 4)
-        .background(
-            day.isToday ? theme.accentSolid : isOpen ? theme.softTint : .clear,
-            in: .rect(cornerRadius: 8)
-        )
-        .accessibilityElement()
-        .accessibilityLabel(DateFormatting.shortDay(day.date))
-    }
-
-    @ViewBuilder
-    private var badges: some View {
-        let workout = day.workout
-        let hasNote = day.runs.contains { !($0.notes ?? []).isEmpty }
-        let dayShoe = day.runs.compactMap { session.shoe(id: $0.shoeId) }.first
-        if workout != nil || day.isMissed || day.isToday || !day.races.isEmpty || hasNote || dayShoe != nil {
-            HStack(spacing: 6) {
-                if let workout { TypePill(type: workout.workoutType) }
-                if day.isMissed { Pill(text: String(localized: "Missed"), hue: .rose, strong: true) }
-                if day.isToday {
-                    Text("Today")
-                        .bodyFont(10, weight: .bold)
-                        .foregroundStyle(theme.accent)
-                }
-                if let workout, workout.hasSeparateStrength {
-                    Pill(text: "", hue: workout.strengthCompleted == true ? .emerald : .violet, systemImage: "dumbbell.fill", strong: true)
-                        .accessibilityLabel(workout.strengthCompleted == true ? "Strength done" : "Strength planned")
-                }
-                if !day.races.isEmpty {
-                    Pill(text: String(localized: "Race"), hue: .fuchsia, systemImage: "flag.fill", strong: true)
-                }
-                if hasNote {
-                    Pill(text: String(localized: "Note"), hue: .sky, systemImage: "note.text", strong: true)
-                }
-                if let dayShoe {
-                    HStack(spacing: 4) {
-                        ShoeThumbnailView(shoe: dayShoe, size: .xs)
-                        Text(dayShoe.displayName)
-                            .bodyFont(10, weight: .bold)
-                            .foregroundStyle(SlopTheme.body)
-                            .lineLimit(1)
-                    }
-                    .padding(.horizontal, 5)
-                    .padding(.vertical, 2)
-                    .background(theme.panel, in: .rect(cornerRadius: 6))
-                    .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(SlopTheme.border))
-                }
-            }
-        }
-    }
-
-    @ViewBuilder
-    private var metrics: some View {
-        if !day.runs.isEmpty {
-            dotted([
-                units.distance(meters: day.loggedDistanceMeters),
-                UnitFormatter.compactDuration(seconds: day.loggedMovingSeconds),
-                day.runs.count == 1 && day.runs[0].averageSpeedMps > 0 ? units.pace(speedMps: day.runs[0].averageSpeedMps) : nil,
-            ])
-            .monoFont(11, weight: .semibold)
-            .foregroundStyle(Hue.emerald.strongText)
-        } else if let workout = day.workout, workout.workoutType == .strength, let strength = workout.syncedStrength {
-            dotted(strength.summary(fallback: session.timeZone))
-                .monoFont(11, weight: .semibold)
-                .foregroundStyle(Hue.emerald.strongText)
-                .lineLimit(1)
-        } else if let workout = day.workout, workout.targetDurationMinutes > 0 || workout.targetDistanceKm > 0 {
-            let time = !workout.isScheduleSettled
-                ? workout.resolvedScheduledTime(defaults: session.settings?.defaultWorkoutTimes) : nil
-            HStack(spacing: 0) {
-                if let time {
-                    Text(DateFormatting.clockTime(time))
-                        .foregroundStyle(SlopTheme.secondary)
-                        .fontWeight(.semibold)
-                    if workout.targetDurationMinutes > 0 || workout.targetDistanceKm > 0 {
-                        DotSeparator()
-                    }
-                }
-                dotted([
-                    workout.targetDurationMinutes > 0 ? "\(Int(workout.targetDurationMinutes)) min" : nil,
-                    workout.targetDistanceKm > 0 ? "~\(units.distance(km: workout.targetDistanceKm))" : nil,
-                    workout.isTreadmill ? String(localized: "Treadmill") : nil,
-                ])
-                .foregroundStyle(SlopTheme.muted)
-            }
-            .monoFont(11, weight: .medium)
-            .lineLimit(1)
-        }
-    }
-
-    private func dotted(_ parts: [String?]) -> some View {
-        let values = parts.compactMap(\.self)
-        return HStack(spacing: 0) {
-            ForEach(Array(values.enumerated()), id: \.offset) { index, value in
-                if index > 0 { DotSeparator() }
-                Text(value)
-            }
+            Text(day.isToday ? String(localized: "Today") : DateFormatting.weekdayAbbreviation(day.date))
+                .bodyFont(12, weight: .semibold)
+                .foregroundStyle(day.isToday ? theme.accent : SlopTheme.muted)
+            Text(String(Int(day.date.suffix(2)) ?? 0))
+                .displayFont(20)
+                .foregroundStyle(day.isToday ? theme.accent : SlopTheme.ink)
         }
         .lineLimit(1)
+        .minimumScaleFactor(0.8)
+        .frame(width: dateWidth)
+        .accessibilityElement()
+        .accessibilityLabel(day.isToday
+            ? String(localized: "Today, \(DateFormatting.shortDay(day.date))") : DateFormatting.shortDay(day.date))
+    }
+
+    private var title: some View {
+        let isCrossedOff = day.workout?.isCrossedOff == true
+        return Text(day.primaryTitle)
+            .bodyFont(15, weight: day.isEmpty ? .regular : .bold)
+            .foregroundStyle(day.isEmpty || day.isMissed || isCrossedOff ? SlopTheme.muted : SlopTheme.ink)
+            .strikethrough(isCrossedOff)
+            .lineLimit(isSelected && !isSplit || typeSize.isAccessibilitySize ? nil : 1)
+            .multilineTextAlignment(.leading)
+    }
+
+    /// Time leads, done or planned; the distance sits under it.
+    private func amount(_ minutes: (planned: Double, done: Double)) -> some View {
+        let isDone = day.workout.map { $0.completed == true } ?? !day.runs.isEmpty
+        let shown = minutes.done > 0 ? minutes.done : minutes.planned
+        return HStack(spacing: 6) {
+            if isDone {
+                Image(systemName: "checkmark")
+                    .font(.system(size: 12, weight: .heavy))
+                    .foregroundStyle(Color(light: Hue.emerald.c600, dark: Hue.emerald.c400))
+                    .accessibilityLabel("Done")
+                    // The symbol reads as selected otherwise.
+                    .accessibilityRemoveTraits(.isSelected)
+            }
+            if shown > 0 || !day.runs.isEmpty {
+                Text("\(Int(shown)) min")
+                    .monoFont(14)
+                    .foregroundStyle(minutes.done > 0 ? SlopTheme.ink : SlopTheme.muted)
+            }
+        }
+        .fixedSize()
+    }
+
+    private var distance: String? {
+        if !day.runs.isEmpty { return units.distance(meters: day.loggedDistanceMeters) }
+        guard let workout = day.workout, workout.targetDistanceKm > 0 else { return nil }
+        return "~\(units.distance(km: workout.targetDistanceKm))"
+    }
+
+    /// A run on a rest day is extra, not rest, so it takes the color of an unplanned one.
+    private var barColor: Color {
+        guard let type = day.workout?.workoutType, type != .rest else { return Hue.emerald.solid }
+        return type.tint
+    }
+
+    private var metaParts: [Text] {
+        let workout = day.workout
+        let hasRuns = !day.runs.isEmpty
+        var parts: [Text] = []
+        if day.isMissed { parts.append(Text("Missed").bold().foregroundStyle(Hue.rose.strongText)) }
+        if let type = workout?.workoutType {
+            parts.append(Text(type.label).fontWeight(.semibold).foregroundStyle(type.hue.text))
+        }
+        if let workout, !hasRuns, !day.isMissed, !workout.isScheduleSettled,
+           let time = workout.resolvedScheduledTime(defaults: session.settings?.defaultWorkoutTimes) {
+            parts.append(Text(DateFormatting.clockTime(time)))
+        }
+        if day.runs.count == 1, day.runs[0].averageSpeedMps > 0 {
+            parts.append(Text(units.pace(speedMps: day.runs[0].averageSpeedMps)))
+        }
+        if let workout, workout.workoutType == .strength, !hasRuns,
+           let start = workout.syncedStrength?.summary(fallback: session.timeZone).first {
+            parts.append(Text(start))
+        }
+        if workout?.isTreadmill == true, !hasRuns { parts.append(Text("Treadmill")) }
+        return parts
+    }
+
+    private var meta: some View {
+        let layout = typeSize.isAccessibilitySize
+            ? AnyLayout(FlowLayout(spacing: 6, lineSpacing: 2)) : AnyLayout(HStackLayout(spacing: 6))
+        return layout {
+            HStack(spacing: 0) {
+                ForEach(Array(metaParts.enumerated()), id: \.offset) { index, part in
+                    if index > 0 { DotSeparator() }
+                    part
+                }
+            }
+            if let race = day.races.first {
+                Label(race.name, systemImage: "flag.fill")
+                    .labelStyle(TightLabelStyle())
+                    .fontWeight(.semibold)
+                    .foregroundStyle(Hue.fuchsia.text)
+            }
+            if let workout = day.workout, workout.hasSeparateStrength {
+                Image(systemName: "dumbbell.fill")
+                    .imageScale(.small)
+                    .foregroundStyle(workout.strengthCompleted == true ? Hue.emerald.strongText : Hue.violet.strongText)
+                    .accessibilityLabel(workout.strengthCompleted == true ? "Strength done" : "Strength planned")
+            }
+            if day.runs.contains(where: { !($0.notes ?? []).isEmpty }) {
+                Image(systemName: "note.text")
+                    .imageScale(.small)
+                    .foregroundStyle(Hue.sky.strongText)
+                    .accessibilityLabel("Has a note")
+            }
+            if let shoe = day.runs.compactMap({ session.shoe(id: $0.shoeId) }).first {
+                ShoeThumbnailView(shoe: shoe, size: .xs)
+                    .accessibilityHidden(false)
+                    .accessibilityLabel("Shoe: \(shoe.displayName)")
+            }
+        }
     }
 }
 
@@ -216,19 +175,10 @@ struct DotSeparator: View {
     }
 }
 
-private struct DayRowButtonStyle: ButtonStyle {
-    @Environment(\.slop) private var theme
-
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .background(configuration.isPressed ? theme.panel.opacity(0.6) : .clear)
-    }
-}
-
 // MARK: - Day detail
 
-/// The expanded day (`DayDetailContent` in DayDetailPanel.tsx): races, the planned workout,
-/// and every run logged that day.
+/// The open day (`DayDetailContent` in DayDetailPanel.tsx): races, the planned workout, and every
+/// run logged that day.
 struct DayDetailContent: View {
     let day: TrainingDay
     var onAddShoe: (() -> Void)?
@@ -240,9 +190,9 @@ struct DayDetailContent: View {
     @State private var editingNotes = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 20) {
             ForEach(day.races) { race in
-                raceBanner(race)
+                raceLine(race)
             }
 
             if let workout = day.workout {
@@ -254,10 +204,9 @@ struct DayDetailContent: View {
             }
 
             if day.workout == nil && day.runs.isEmpty && day.races.isEmpty {
-                Text("Nothing planned — no runs logged on \(DateFormatting.weekdayMonthDay(day.date)).")
-                    .bodyFont(12)
+                Text(day.isPast ? "No run was planned or logged." : "Nothing is planned for this day yet.")
+                    .bodyFont(14)
                     .foregroundStyle(SlopTheme.muted)
-                    .padding(.vertical, 8)
             }
         }
         .errorAlert($error)
@@ -265,104 +214,90 @@ struct DayDetailContent: View {
 
     // MARK: Race
 
-    private func raceBanner(_ race: RaceEvent) -> some View {
-        HStack(spacing: 8) {
-            Image(systemName: "flag.fill")
-                .font(.system(size: 12))
-                .foregroundStyle(Color(light: Hue.fuchsia.c600, dark: Hue.fuchsia.c400))
-            Text(race.name).fontWeight(.bold)
+    private func raceLine(_ race: RaceEvent) -> some View {
+        FlowLayout(spacing: 8, lineSpacing: 2) {
+            Label(race.name, systemImage: "flag.fill")
+                .labelStyle(TightLabelStyle())
+                .bodyFont(14, weight: .bold)
+                .foregroundStyle(Hue.fuchsia.text)
             if race.distance != race.name {
-                Text("· \(race.distance)")
-                    .bodyFont(11, weight: .semibold)
-                    .foregroundStyle(Color(light: Hue.fuchsia.c700, dark: Hue.fuchsia.c300))
+                Text(race.distance)
+                    .bodyFont(14)
+                    .foregroundStyle(SlopTheme.secondary)
             }
-            Spacer(minLength: 4)
             if let time = race.finishTime.map({ String(localized: "Finished: \($0)") })
                 ?? race.goalTime?.nonEmpty.map({ String(localized: "Goal: \($0)") }) {
-                Text(time)
-                    .monoFont(11)
-                    .foregroundStyle(Color(light: Hue.fuchsia.c800, dark: Hue.fuchsia.c300))
+                Text(time).monoFont(14)
             }
         }
-        .bodyFont(12)
-        .foregroundStyle(Color(light: 0x4A044E, dark: 0xF5D0FE))
-        .padding(.vertical, 8)
-        .padding(.leading, 14)
-        .padding(.trailing, 12)
-        .background(Color(light: Hue.fuchsia.c50, dark: 0x4A044E, lightAlpha: 0.55, darkAlpha: 0.3))
-        .overlay(alignment: .leading) { Rectangle().fill(Color(hex: Hue.fuchsia.c500)).frame(width: 2) }
     }
 
     // MARK: Workout
 
     @ViewBuilder
     private func workoutSection(_ workout: PlannedWorkout) -> some View {
-        let showsNotes = workout.athleteNotes?.nonEmpty != nil || canAddNotes
         // Once the run or strength workout is in, its own start time is what matters.
         let showsSchedule = !workout.isScheduleSettled && workout.hasScheduledActivity
-        // Rest days often have nothing above the notes, so nothing to space them from.
-        let hasContentAboveNotes = hasSpecs(workout) || showsSchedule
-            || (workout.workoutType.isManuallyCompletable && !workout.isStrengthLocked)
-            || workout.details?.nonEmpty != nil
+        let time = workout.resolvedScheduledTime(defaults: session.settings?.defaultWorkoutTimes)
+        // Strength Apple Health completed is shown with the day's runs, with nothing to uncheck.
+        let showsComplete = workout.workoutType.isManuallyCompletable && !workout.isStrengthLocked
 
-        VStack(alignment: .leading, spacing: 0) {
+        VStack(alignment: .leading, spacing: 20) {
             if let comparedSession {
-                PlanVsActualTable(
-                    workout: workout,
-                    pace: workout.targetPaceDescription.flatMap(meaningful),
-                    heartRate: workout.targetHrZone.flatMap(meaningful),
-                    totals: comparedSession,
-                    reportID: day.workoutReportID,
-                    runs: day.workoutRuns
-                )
-                .id(workout.id)
-                if let reportID = day.workoutReportID {
-                    WorkoutEffortLine(
-                        reportID: reportID,
+                VStack(alignment: .leading, spacing: 0) {
+                    PlanVsActualTable(
                         workout: workout,
+                        pace: workout.targetPaceDescription.flatMap(meaningful),
+                        heartRate: workout.targetHrZone.flatMap(meaningful),
+                        totals: comparedSession,
+                        reportID: day.workoutReportID,
                         runs: day.workoutRuns
                     )
                     .id(workout.id)
+                    if let reportID = day.workoutReportID {
+                        WorkoutEffortLine(
+                            reportID: reportID,
+                            workout: workout,
+                            runs: day.workoutRuns
+                        )
+                        .id(workout.id)
+                    }
                 }
             } else if hasSpecs(workout) {
-                specLine(workout)
+                Figures(items: targets(workout))
             }
 
-            if showsSchedule, let reportID = day.workoutReportID,
-               let time = workout.resolvedScheduledTime(defaults: session.settings?.defaultWorkoutTimes) {
-                ScheduledTimeRow(day: day, workout: workout, reportID: reportID, time: time, error: $error)
-                    .padding(.top, 8)
+            if let reportID = day.workoutReportID, showsComplete || (showsSchedule && time != nil) {
+                FlowLayout(spacing: 20, lineSpacing: 10) {
+                    if showsComplete {
+                        completeButton(workout, reportID: reportID)
+                    }
+                    if showsSchedule, let time {
+                        ScheduledTimeRow(day: day, workout: workout, reportID: reportID, time: time, error: $error)
+                    }
+                }
             }
 
-            // Strength Apple Health completed is shown under Logged Activity, with nothing to uncheck.
-            if let reportID = day.workoutReportID, workout.workoutType.isManuallyCompletable, !workout.isStrengthLocked {
-                completeButton(workout, reportID: reportID)
-                    .padding(.top, 12)
-            }
-
-            if let details = workout.details?.nonEmpty {
-                MarkdownView(details)
-                    .bodyFont(14)
-                    .foregroundStyle(SlopTheme.body)
-                    .padding(.top, 14)
+            if workout.details?.nonEmpty != nil || workout.rationale?.nonEmpty != nil {
+                VStack(alignment: .leading, spacing: 12) {
+                    if let details = workout.details?.nonEmpty {
+                        MarkdownView(details)
+                            .foregroundStyle(SlopTheme.body)
+                    }
+                    if let rationale = workout.rationale?.nonEmpty {
+                        Text("\(Text("Coach's Note:").bold().foregroundStyle(SlopTheme.secondary)) \(rationale)")
+                            .foregroundStyle(SlopTheme.muted)
+                    }
+                }
+                .bodyFont(14)
             }
 
             if let strength = workout.normalizedStrengthAddon {
-                strengthCallout(workout, content: strength)
-                    .padding(.top, 16)
+                strengthSection(workout, content: strength)
             }
 
-            if showsNotes {
+            if workout.athleteNotes?.nonEmpty != nil || canAddNotes {
                 notes(workout)
-                    .padding(.top, hasContentAboveNotes ? 14 : 0)
-            }
-
-            if let rationale = workout.rationale?.nonEmpty {
-                Text("\(Text("Coach's Note:").bold().italic(false).foregroundStyle(SlopTheme.secondary)) \(rationale)")
-                    .italic()
-                    .bodyFont(12)
-                    .foregroundStyle(SlopTheme.muted)
-                    .padding(.top, hasContentAboveNotes || showsNotes ? 12 : 0)
             }
         }
         .sheet(isPresented: $editingNotes) {
@@ -390,42 +325,24 @@ struct DayDetailContent: View {
         return day.sessionTotals
     }
 
-    private func specLine(_ workout: PlannedWorkout) -> some View {
-        let pace = workout.targetPaceDescription.flatMap(meaningful)
-        let hr = workout.targetHrZone.flatMap(meaningful)
-        return FlowLayout(spacing: 0, lineSpacing: 4) {
-            if workout.targetDurationMinutes > 0 {
-                Text("\(Int(workout.targetDurationMinutes)) min")
-                    .monoFont(12)
-                    .foregroundStyle(SlopTheme.ink)
-            }
-            if workout.targetDistanceKm > 0 {
-                if workout.targetDurationMinutes > 0 { DotSeparator().monoFont(12) }
-                Text("~\(units.distance(km: workout.targetDistanceKm))")
-                    .monoFont(12, weight: .semibold)
-                    .foregroundStyle(SlopTheme.body)
-            }
-            if workout.isTreadmill {
-                if workout.targetDurationMinutes > 0 { DotSeparator().monoFont(12) }
-                Text("Treadmill")
-                    .bodyFont(12, weight: .semibold)
-                    .foregroundStyle(SlopTheme.body)
-            }
-            if let pace {
-                if workout.targetDurationMinutes > 0 || workout.targetDistanceKm > 0 { DotSeparator().monoFont(12) }
-                Text(pace)
-                    .monoFont(12, weight: .semibold)
-                    .foregroundStyle(SlopTheme.body)
-            }
-            if let hr {
-                if workout.targetDurationMinutes > 0 || workout.targetDistanceKm > 0 || pace != nil {
-                    DotSeparator().monoFont(12)
-                }
-                Text(hr)
-                    .bodyFont(12, weight: .semibold)
-                    .foregroundStyle(SlopTheme.secondary)
-            }
+    private func targets(_ workout: PlannedWorkout) -> [Figure] {
+        var figures: [Figure] = []
+        if workout.targetDurationMinutes > 0 {
+            figures.append(Figure(String(localized: "Duration"), "\(Int(workout.targetDurationMinutes)) min"))
         }
+        if workout.targetDistanceKm > 0 {
+            figures.append(Figure(String(localized: "Distance"), "~\(units.distance(km: workout.targetDistanceKm))"))
+        }
+        if let pace = workout.targetPaceDescription.flatMap(meaningful) {
+            figures.append(Figure(workout.isTreadmill ? String(localized: "Treadmill pace") : String(localized: "Pace"), pace))
+        }
+        if let heartRate = workout.targetHrZone.flatMap(meaningful) {
+            figures.append(Figure(String(localized: "Heart rate"), heartRate))
+        }
+        if workout.isTreadmill {
+            figures.append(Figure(String(localized: "Where"), String(localized: "Treadmill")))
+        }
+        return figures
     }
 
     /// `isMeaningfulMetricLabel`: hides "N/A", "—" and friends.
@@ -439,7 +356,6 @@ struct DayDetailContent: View {
         let isStrength = workout.workoutType == .strength
         let done = workout.completed == true
         let futureIncomplete = day.isFuture && !done
-        let fill: Color = done ? Hue.emerald.solidDark : isStrength ? Color(hex: Hue.violet.c600) : theme.accentSolid
         return Button {
             Task {
                 await $error.capture("Couldn't update workout") {
@@ -453,31 +369,35 @@ struct DayDetailContent: View {
                 Image(systemName: isStrength && !done ? "dumbbell.fill" : "checkmark")
                     .fontWeight(.heavy)
             }
-            .bodyFont(12, weight: .bold)
         }
-        .buttonStyle(AccentButtonStyle(fill: fill))
+        .buttonStyle(Self.completionStyle(done: done, fill: isStrength ? Color(hex: Hue.violet.c600) : theme.accentSolid))
         .disabled(futureIncomplete)
         .sensoryFeedback(.success, trigger: done) { !$0 && $1 }
     }
 
-    private func strengthCallout(_ workout: PlannedWorkout, content: String) -> some View {
+    /// Filled while there is something to check off, and quiet once it's done.
+    private static func completionStyle(done: Bool, fill: Color) -> AccentButtonStyle {
+        AccentButtonStyle(
+            fill: done ? Color(light: Hue.emerald.c600, dark: Hue.emerald.c400, lightAlpha: 0.1, darkAlpha: 0.15) : fill,
+            foreground: done ? Hue.emerald.text : .white,
+            fullWidth: false
+        )
+    }
+
+    private func strengthSection(_ workout: PlannedWorkout, content: String) -> some View {
         let showToggle = workout.hasSeparateStrength && day.workoutReportID != nil
         let done = showToggle && workout.strengthCompleted == true
-        let hue: Hue = done ? .emerald : .violet
-        return RuledCallout(color: done ? Hue.emerald.solid.opacity(0.7) : Color(hex: Hue.violet.c500).opacity(0.75)) {
-            HStack(alignment: .center, spacing: 8) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Label("Strength & Stability", systemImage: "dumbbell.fill")
-                        .labelStyle(TightLabelStyle())
-                        .bodyFont(11, weight: .bold)
-                        .textCase(.uppercase)
-                        .tracking(0.5)
-                        .foregroundStyle(hue.text)
-                    if let watchPlan = session.watch.plan(for: workout.id, kind: .strengthAddon) {
-                        WatchBadge(plan: watchPlan)
-                    }
+        return VStack(alignment: .leading, spacing: 10) {
+            Hairline().padding(.bottom, 10)
+            FlowLayout(spacing: 16, lineSpacing: 8) {
+                Label {
+                    Text("Strength & Stability").foregroundStyle(SlopTheme.ink)
+                } icon: {
+                    Image(systemName: "dumbbell.fill").foregroundStyle(Hue.violet.strongText)
                 }
-                Spacer(minLength: 8)
+                .labelStyle(TightLabelStyle())
+                .displayFont(18)
+                .accessibilityAddTraits(.isHeader)
                 if showToggle, !workout.isStrengthLocked, let reportID = day.workoutReportID {
                     Button {
                         Task {
@@ -488,21 +408,17 @@ struct DayDetailContent: View {
                     } label: {
                         Label(done ? "Strength Completed" : "Mark Complete", systemImage: "checkmark")
                             .labelStyle(TightLabelStyle())
-                            .bodyFont(11, weight: .bold)
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 10)
-                            .frame(minHeight: 32)
-                            .background(done ? Hue.emerald.solidDark : Color(hex: Hue.violet.c600), in: .rect(cornerRadius: 8))
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(Self.completionStyle(done: done, fill: Color(hex: Hue.violet.c600)))
                     .disabled(day.isFuture && !done)
-                    .opacity(day.isFuture && !done ? 0.45 : 1)
+                }
+                if let watchPlan = session.watch.plan(for: workout.id, kind: .strengthAddon) {
+                    WatchBadge(plan: watchPlan)
                 }
             }
             MarkdownView(content)
-                .bodyFont(13)
-                .foregroundStyle(SlopTheme.body)
-                .opacity(done ? 0.65 : 1)
+                .bodyFont(14)
+                .foregroundStyle(done ? SlopTheme.muted : SlopTheme.body)
         }
     }
 
@@ -514,15 +430,14 @@ struct DayDetailContent: View {
     @ViewBuilder
     private func notes(_ workout: PlannedWorkout) -> some View {
         if let notes = workout.athleteNotes?.nonEmpty {
-            RuledCallout(color: Color(light: Hue.stone.c300, dark: Hue.stone.c600)) {
+            VStack(alignment: .leading, spacing: 0) {
                 Text("\(Text("Your Notes:").bold().foregroundStyle(SlopTheme.ink)) \(notes)")
-                    .bodyFont(12)
+                    .bodyFont(14)
                     .foregroundStyle(SlopTheme.body)
                 if day.workoutReportID != nil {
                     Button("Edit notes") { editingNotes = true }
-                        .buttonStyle(.plain)
-                        .bodyFont(11, weight: .bold)
-                        .foregroundStyle(theme.accent)
+                        .buttonStyle(GhostButtonStyle(color: theme.accent))
+                        .padding(.leading, -10)
                 }
             }
         } else if canAddNotes {
@@ -540,28 +455,20 @@ struct DayDetailContent: View {
     // MARK: Runs
 
     private var runsSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            if day.workout != nil { Hairline() }
-            if day.workout != nil || day.runs.count > 1 {
-                HStack {
-                    EyebrowText(day.workout != nil ? String(localized: "Logged Activity") : String(localized: "Logged Runs"),
-                                color: Hue.emerald.strongText)
-                    Spacer()
-                    if day.runs.count > 1 {
-                        Text("Total: \(units.distance(meters: day.loggedDistanceMeters)) · \(UnitFormatter.compactDuration(seconds: day.loggedMovingSeconds))")
-                            .monoFont(11, weight: .semibold)
-                            .foregroundStyle(SlopTheme.muted)
-                    }
-                }
+        let matchedIDs = Set((day.workout?.sessionRuns ?? []).map(\.runId))
+        return VStack(alignment: .leading, spacing: 28) {
+            if day.workout != nil { Hairline().padding(.bottom, -8) }
+            if day.runs.count > 1 {
+                Text("\(day.runs.count) runs, \(Text(UnitFormatter.compactDuration(seconds: day.loggedMovingSeconds)).bold().foregroundStyle(SlopTheme.ink)), \(units.distance(meters: day.loggedDistanceMeters))")
+                    .bodyFont(14)
+                    .foregroundStyle(SlopTheme.secondary)
+                    .padding(.bottom, -12)
             }
             if let strength = day.workout?.syncedStrength {
-                LoggedStrengthCard(strength: strength)
-                if !day.runs.isEmpty { Hairline() }
+                LoggedStrengthView(strength: strength)
             }
-            let matchedIDs = Set((day.workout?.sessionRuns ?? []).map(\.runId))
-            ForEach(Array(day.runs.enumerated()), id: \.element.id) { index, run in
-                if index > 0 { Hairline() }
-                LoggedRunCard(
+            ForEach(day.runs) { run in
+                LoggedRunView(
                     run: run,
                     isMatched: matchedIDs.contains(run.id),
                     isComparedToPlan: comparedSession != nil && matchedIDs == [run.id],
@@ -570,6 +477,16 @@ struct DayDetailContent: View {
                 )
             }
         }
+    }
+}
+
+/// The mark on a recorded run or workout that counts toward the day's plan.
+private struct MatchedToPlan: View {
+    var body: some View {
+        Label("Matched to Plan", systemImage: "checkmark")
+            .labelStyle(TightLabelStyle())
+            .bodyFont(12, weight: .semibold)
+            .foregroundStyle(Hue.emerald.strongText)
     }
 }
 
@@ -644,14 +561,14 @@ private struct PlanVsActualTable: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            Hairline()
             columns {
                 Color.clear.frame(height: 0)
             } planned: {
-                EyebrowText(String(localized: "Planned"))
+                Text("Planned").foregroundStyle(SlopTheme.muted)
             } actual: {
-                EyebrowText(String(localized: "Actual"), color: Hue.emerald.strongText)
+                Text("Actual").foregroundStyle(Hue.emerald.strongText)
             }
+            .bodyFont(12, weight: .semibold)
             .accessibilityHidden(true)
 
             ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
@@ -775,10 +692,8 @@ private struct ScheduledTimeRow: View {
         HStack(spacing: 8) {
             Label("Scheduled", systemImage: "clock")
                 .labelStyle(TightLabelStyle())
-                .bodyFont(11, weight: .bold)
+                .bodyFont(12, weight: .bold)
                 .foregroundStyle(SlopTheme.secondary)
-                .symbolRenderingMode(.monochrome)
-                .tint(theme.accent)
 
             RowTimePicker(label: String(localized: "Scheduled time"), time: time, discardToken: resets) {
                 await update(.set($0))
@@ -797,7 +712,6 @@ private struct ScheduledTimeRow: View {
             }
 
             if let watchPlan = session.watch.plan(for: workout.id, kind: .primary) {
-                Spacer(minLength: 0)
                 WatchBadge(plan: watchPlan)
             }
         }
@@ -842,8 +756,8 @@ private struct WatchBadge: View {
 
 // MARK: - Logged run
 
-/// `LoggedRunDetailCard`: one synced run with its metrics, notes and splits.
-struct LoggedRunCard: View {
+/// `LoggedRun`: one synced run with its metrics, notes and splits.
+struct LoggedRunView: View {
     let run: SyncedRun
     let isMatched: Bool
     /// This run alone is next to the plan's targets, so its main metrics are left out here.
@@ -865,22 +779,22 @@ struct LoggedRunCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            FlowLayout(spacing: 8, lineSpacing: 6) {
-                CheckBadge()
+            FlowLayout(spacing: 12, lineSpacing: 4) {
                 Text(run.name)
-                    .displayFont(16)
+                    .displayFont(18)
                     .foregroundStyle(SlopTheme.ink)
-                if isMatched { Pill(text: String(localized: "Matched to Plan"), hue: .emerald, strong: true) }
-                if run.sportType != "Run" { Pill(text: run.sportType, hue: .stone) }
-                if run.correction != nil { Pill(text: String(localized: "Corrected"), hue: .amber, systemImage: "pencil", strong: true) }
-                if let count = run.notes?.count, count > 0 {
-                    Pill(text: count == 1 ? String(localized: "Note") : String(localized: "\(count) Notes"), hue: .sky, systemImage: "note.text", strong: true)
+                    .accessibilityAddTraits(.isHeader)
+                if isMatched { MatchedToPlan() }
+                if run.sportType != "Run" {
+                    Text(run.sportType)
+                        .bodyFont(12, weight: .semibold)
+                        .foregroundStyle(SlopTheme.muted)
                 }
             }
 
             if !isComparedToPlan {
-                metricsGrid
-                    .padding(.top, 12)
+                Figures(items: figures)
+                    .padding(.top, 10)
             }
 
             telemetry
@@ -890,13 +804,13 @@ struct LoggedRunCard: View {
                 .padding(.top, 12)
 
             if let correction = run.correction {
-                RuledCallout(color: Hue.amber.solid.opacity(0.8)) {
+                VStack(alignment: .leading, spacing: 4) {
                     Label("Corrected Workout", systemImage: "pencil")
                         .labelStyle(TightLabelStyle())
-                        .bodyFont(11, weight: .bold)
+                        .bodyFont(14, weight: .bold)
                         .foregroundStyle(Hue.amber.text)
                     Text(correction.reason)
-                        .bodyFont(12)
+                        .bodyFont(14)
                         .foregroundStyle(SlopTheme.body)
                     if let orig = correction.original {
                         let origParts: [String] = ([
@@ -906,7 +820,7 @@ struct LoggedRunCard: View {
                             (orig.averageHeartrate ?? 0) > 0 ? "\(Int((orig.averageHeartrate ?? 0).rounded())) bpm" : nil,
                         ] as [String?]).compactMap(\.self)
                         Text("\(Text("Original:").bold()) \(origParts.joined(separator: " · "))")
-                            .monoFont(11, weight: .medium)
+                            .monoFont(12, weight: .medium)
                             .foregroundStyle(SlopTheme.muted)
                     }
                     HStack(spacing: 12) {
@@ -945,7 +859,7 @@ struct LoggedRunCard: View {
             if let description = run.description?.nonEmpty {
                 Text("“\(description)”")
                     .italic()
-                    .bodyFont(12)
+                    .bodyFont(14)
                     .foregroundStyle(SlopTheme.secondary)
                     .padding(.top, 12)
             }
@@ -980,41 +894,15 @@ struct LoggedRunCard: View {
         .errorAlert($error)
     }
 
-    private var metricsGrid: some View {
-        let hasHR = (run.averageHeartrate ?? 0) > 0
-        let cells: [(String, String)] = [
-            (String(localized: "Distance"), units.distance(meters: run.distanceMeters)),
-            (String(localized: "Moving Time"), UnitFormatter.compactDuration(seconds: run.movingTimeSeconds)),
-            (String(localized: "Avg Pace"), units.pace(speedMps: run.averageSpeedMps)),
-            hasHR
-                ? (String(localized: "Avg HR"), "\(Int((run.averageHeartrate ?? 0).rounded())) bpm")
-                : (String(localized: "Elevation"), "+\(units.elevation(meters: run.totalElevationGainMeters))"),
+    private var figures: [Figure] {
+        [
+            Figure(String(localized: "Moving Time"), UnitFormatter.compactDuration(seconds: run.movingTimeSeconds)),
+            Figure(String(localized: "Distance"), units.distance(meters: run.distanceMeters)),
+            Figure(String(localized: "Avg Pace"), units.pace(speedMps: run.averageSpeedMps)),
+            (run.averageHeartrate ?? 0) > 0
+                ? Figure(String(localized: "Avg HR"), "\(Int((run.averageHeartrate ?? 0).rounded())) bpm")
+                : Figure(String(localized: "Elevation"), "+\(units.elevation(meters: run.totalElevationGainMeters))"),
         ]
-        return VStack(spacing: 0) {
-            Hairline()
-            Grid(alignment: .leading, horizontalSpacing: 24, verticalSpacing: 10) {
-                ForEach(0..<2) { row in
-                    GridRow {
-                        ForEach(0..<2) { column in
-                            let cell = cells[row * 2 + column]
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(cell.0.uppercased())
-                                    .bodyFont(11, weight: .medium)
-                                    .tracking(0.5)
-                                    .foregroundStyle(SlopTheme.muted)
-                                Text(cell.1)
-                                    .monoFont(15)
-                                    .foregroundStyle(SlopTheme.ink)
-                            }
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .accessibilityElement(children: .combine)
-                        }
-                    }
-                }
-            }
-            .padding(.vertical, 12)
-            Hairline()
-        }
     }
 
     @ViewBuilder
@@ -1030,7 +918,7 @@ struct LoggedRunCard: View {
             FlowLayout(spacing: 14, lineSpacing: 4) {
                 ForEach(parts, id: \.self) { Text($0) }
             }
-            .monoFont(11, weight: .semibold)
+            .monoFont(12, weight: .semibold)
             .foregroundStyle(SlopTheme.muted)
         }
     }
@@ -1039,15 +927,16 @@ struct LoggedRunCard: View {
         let notes = run.notes ?? []
         return VStack(alignment: .leading, spacing: 6) {
             if !notes.isEmpty {
-                RuledCallout(color: Color(hex: Hue.sky.c500).opacity(0.75)) {
-                    Label(notes.count == 1 ? String(localized: "Run Note") : String(localized: "Run Notes (\(notes.count))"), systemImage: "note.text")
-                        .labelStyle(TightLabelStyle())
-                        .bodyFont(11, weight: .bold)
-                        .textCase(.uppercase)
-                        .tracking(0.5)
-                        .foregroundStyle(Hue.sky.text)
-                    ForEach(Array(notes.enumerated()), id: \.element.id) { index, note in
-                        if index > 0 { Hairline() }
+                VStack(alignment: .leading, spacing: 4) {
+                    Label {
+                        Text(notes.count == 1 ? String(localized: "Run Note") : String(localized: "Run Notes (\(notes.count))"))
+                            .foregroundStyle(SlopTheme.ink)
+                    } icon: {
+                        Image(systemName: "note.text").foregroundStyle(Hue.sky.strongText)
+                    }
+                    .labelStyle(TightLabelStyle())
+                    .bodyFont(14, weight: .bold)
+                    ForEach(notes) { note in
                         noteRow(note)
                     }
                 }
@@ -1079,15 +968,15 @@ struct LoggedRunCard: View {
         HStack(alignment: .top, spacing: 8) {
             VStack(alignment: .leading, spacing: 4) {
                 Text(note.content)
-                    .bodyFont(13)
-                    .foregroundStyle(SlopTheme.ink)
+                    .bodyFont(14)
+                    .foregroundStyle(SlopTheme.body)
                 HStack(spacing: 4) {
                     if note.isFromCoach {
                         Text("Coach ·").fontWeight(.bold).foregroundStyle(Hue.sky.text)
                     }
                     Text(DateFormatting.monthDay(ofTimestamp: note.updatedAt, in: session.timeZone))
                 }
-                .bodyFont(10, weight: .semibold)
+                .bodyFont(12)
                 .foregroundStyle(SlopTheme.muted)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -1331,20 +1220,20 @@ struct FlowLayout: Layout {
     }
 }
 
-/// The Apple Health strength workout that completed the day's strength, shown like `LoggedRunCard`.
-private struct LoggedStrengthCard: View {
+/// The Apple Health strength workout that completed the day's strength, shown like `LoggedRunView`.
+private struct LoggedStrengthView: View {
     let strength: MatchedHealthStrength
 
     @Environment(AppSession.self) private var session
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            FlowLayout(spacing: 8, lineSpacing: 6) {
-                CheckBadge()
+            FlowLayout(spacing: 12, lineSpacing: 4) {
                 Text(strength.activityLabel)
-                    .displayFont(16)
+                    .displayFont(18)
                     .foregroundStyle(SlopTheme.ink)
-                Pill(text: String(localized: "Matched to Plan"), hue: .emerald, strong: true)
+                    .accessibilityAddTraits(.isHeader)
+                MatchedToPlan()
             }
 
             let telemetry = strength.telemetry(fallback: session.timeZone)
@@ -1352,9 +1241,9 @@ private struct LoggedStrengthCard: View {
                 FlowLayout(spacing: 14, lineSpacing: 4) {
                     ForEach(telemetry, id: \.self) { Text($0) }
                 }
-                .monoFont(11, weight: .semibold)
+                .monoFont(12, weight: .semibold)
                 .foregroundStyle(SlopTheme.muted)
-                .padding(.top, 10)
+                .padding(.top, 8)
             }
         }
     }

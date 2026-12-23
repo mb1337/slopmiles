@@ -288,7 +288,9 @@ struct RunShoeQuickPicker: View {
             withAnimation(AccordionReveal.animation) { isExpanded.toggle() }
         } label: {
             HStack(spacing: 8) {
-                EyebrowText(String(localized: "Shoe"))
+                Text("Shoe")
+                    .bodyFont(12, weight: .medium)
+                    .foregroundStyle(SlopTheme.muted)
                 if let assignedShoe {
                     ShoeThumbnailView(shoe: assignedShoe, size: .sm)
                 }
