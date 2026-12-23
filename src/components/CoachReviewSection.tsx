@@ -135,22 +135,24 @@ export function CoachReviewSection({
             </p>
           </div>
 
-          {/* Single Markdown Weekly Review directly on open canvas */}
-          <div className="mt-5">
-            <MarkdownContent
-              content={activeReport.analysis.reviewMarkdown}
-              variant="article"
-              className="text-sm text-stone-700 dark:text-stone-300"
-            />
+          {/* The review directly on open canvas, beside its questions when wide, as on iPad */}
+          <div className="@container mt-5">
+            <div className="@4xl:flex @4xl:items-start @4xl:gap-10">
+              <MarkdownContent
+                content={activeReport.analysis.reviewMarkdown}
+                variant="article"
+                className="min-w-0 flex-1 text-sm text-stone-700 dark:text-stone-300"
+              />
+              <CoachFollowUpQuestions
+                reportId={activeReport.id}
+                questions={activeReport.analysis.followUpQuestions ?? []}
+                isOffline={isOffline}
+                isCoachBusy={isCoachBusy}
+                onSubmit={onAnswerFollowUps}
+                className="mt-6 @4xl:mt-0 @4xl:w-[22rem] @4xl:shrink-0"
+              />
+            </div>
           </div>
-
-          <CoachFollowUpQuestions
-            reportId={activeReport.id}
-            questions={activeReport.analysis.followUpQuestions ?? []}
-            isOffline={isOffline}
-            isCoachBusy={isCoachBusy}
-            onSubmit={onAnswerFollowUps}
-          />
         </section>
       )}
 

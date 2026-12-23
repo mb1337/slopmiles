@@ -185,46 +185,54 @@ export function RacesView({
         onError={setError}
       />
 
-      <section
-        aria-labelledby={racesHeadingId}
-        className="border-t border-black/[0.08] pt-7 dark:border-white/[0.08]"
-      >
-        <div className="flex items-center justify-between gap-3">
-          <h2 id={racesHeadingId} className="font-display text-lg font-bold text-slop-ink">
-            Upcoming Races
-          </h2>
-          <button
-            type="button"
-            onClick={() => setForm({ race: null })}
-            className="slop-btn bg-slop-accent inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold text-white"
+      {/* Side by side when wide, as on iPad. */}
+      <div className="@container">
+        <div className={past.length > 0 ? 'grid gap-x-10 gap-y-8 @3xl:grid-cols-2' : undefined}>
+          <section
+            aria-labelledby={racesHeadingId}
+            className="min-w-0 border-t border-black/[0.08] pt-7 dark:border-white/[0.08]"
           >
-            <Plus aria-hidden="true" className="h-3.5 w-3.5" />
-            Add Race
-          </button>
-        </div>
-        {upcoming.length === 0 ? (
-          <p className="mt-3 text-sm text-stone-500 dark:text-stone-400">
-            No upcoming races. Add one and your coach will plan around it.
-          </p>
-        ) : (
-          <div className="mt-1 divide-y divide-black/[0.07] dark:divide-white/[0.08]">
-            {upcoming.map((race) => (
-              <RaceRow key={race.id} {...rowProps(race)} />
-            ))}
-          </div>
-        )}
-      </section>
+            <div className="flex min-h-8 items-center justify-between gap-3">
+              <h2 id={racesHeadingId} className="font-display text-lg font-bold text-slop-ink">
+                Upcoming Races
+              </h2>
+              <button
+                type="button"
+                onClick={() => setForm({ race: null })}
+                className="slop-btn bg-slop-accent inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold text-white"
+              >
+                <Plus aria-hidden="true" className="h-3.5 w-3.5" />
+                Add Race
+              </button>
+            </div>
+            {upcoming.length === 0 ? (
+              <p className="mt-3 text-sm text-stone-500 dark:text-stone-400">
+                No upcoming races. Add one and your coach will plan around it.
+              </p>
+            ) : (
+              <div className="mt-1 divide-y divide-black/[0.07] dark:divide-white/[0.08]">
+                {upcoming.map((race) => (
+                  <RaceRow key={race.id} {...rowProps(race)} />
+                ))}
+              </div>
+            )}
+          </section>
 
-      {past.length > 0 && (
-        <section className="border-t border-black/[0.08] pt-7 dark:border-white/[0.08]">
-          <h2 className="font-display text-lg font-bold text-slop-ink">Results</h2>
-          <div className="mt-1 divide-y divide-black/[0.07] dark:divide-white/[0.08]">
-            {past.map((race) => (
-              <RaceRow key={race.id} {...rowProps(race)} />
-            ))}
-          </div>
-        </section>
-      )}
+          {past.length > 0 && (
+            <section className="min-w-0 border-t border-black/[0.08] pt-7 dark:border-white/[0.08]">
+              {/* As tall as the heading beside it, which has a button. */}
+              <h2 className="font-display flex items-center text-lg font-bold text-slop-ink @3xl:min-h-8">
+                Results
+              </h2>
+              <div className="mt-1 divide-y divide-black/[0.07] dark:divide-white/[0.08]">
+                {past.map((race) => (
+                  <RaceRow key={race.id} {...rowProps(race)} />
+                ))}
+              </div>
+            </section>
+          )}
+        </div>
+      </div>
 
       <section className="border-t border-black/[0.08] pt-7 dark:border-white/[0.08]">
         <h2 className="font-display text-lg font-bold text-slop-ink">Fitness Trends</h2>

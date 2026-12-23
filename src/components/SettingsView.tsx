@@ -2,7 +2,9 @@ import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowUpCircle,
+  Bell,
   Check,
+  CircleUserRound,
   Copy,
   Database,
   Download,
@@ -89,6 +91,8 @@ interface SettingsViewProps {
   shoes: ShoeWithStats[];
   focusShoesSignal?: number;
   onShoesFocused?: () => void;
+  focusMemoriesSignal?: number;
+  onMemoriesFocused?: () => void;
   onSaveShoe: ShoeRotationSettingsProps['onSaveShoe'];
   onToggleRetireShoe: ShoeRotationSettingsProps['onToggleRetireShoe'];
   onDeleteShoe: ShoeRotationSettingsProps['onDeleteShoe'];
@@ -114,6 +118,8 @@ export function SettingsView({
   shoes,
   focusShoesSignal,
   onShoesFocused,
+  focusMemoriesSignal,
+  onMemoriesFocused,
   onSaveShoe,
   onToggleRetireShoe,
   onDeleteShoe,
@@ -599,24 +605,30 @@ export function SettingsView({
   };
 
   return (
-    <div className="max-w-4xl space-y-7 sm:space-y-8">
-      <h1 className="sr-only">Settings</h1>
-
-      {/* Clean Underline Sub-Navigation inside Settings */}
-      <nav aria-label="Settings" className="border-b border-black/[0.08] dark:border-white/[0.1]">
+    <div className="@container">
+      <div className="space-y-7 sm:space-y-8 @4xl:flex @4xl:items-start @4xl:space-y-0">
+      {/* The pages: a list beside the open one when wide, as on iPad, and underlined tabs otherwise */}
+      <nav
+        aria-label="Settings"
+        className="border-b border-black/[0.08] dark:border-white/[0.1] @4xl:sticky @4xl:top-8 @4xl:w-52 @4xl:shrink-0 @4xl:border-b-0 @4xl:pr-5"
+      >
+        <h1 className="sr-only font-display text-2xl font-bold tracking-tight text-slop-ink @4xl:not-sr-only @4xl:mb-3 @4xl:px-3">
+          Settings
+        </h1>
         <ul
           ref={settingsTabListRef}
-          className="-mb-px flex gap-6 overflow-x-auto pr-8 text-xs font-bold [mask-image:linear-gradient(to_right,black_calc(100%-2rem),transparent)] [scrollbar-width:none] sm:pr-0 sm:text-sm sm:[mask-image:none]"
+          className="-mb-px flex gap-6 overflow-x-auto pr-8 text-xs font-bold [mask-image:linear-gradient(to_right,black_calc(100%-2rem),transparent)] [scrollbar-width:none] sm:pr-0 sm:text-sm sm:[mask-image:none] @4xl:mb-0 @4xl:flex-col @4xl:gap-1 @4xl:overflow-visible"
         >
           {(
             [
-              { id: 'general', label: 'Profile & Theme', href: '/settings' },
-              { id: 'coach', label: 'Coach', href: '/settings/coach' },
-              { id: 'notifications', label: 'Notifications', href: '/settings/notifications' },
-              { id: 'connection', label: 'Connection', href: '/settings/connection' },
+              { id: 'general', label: 'Profile & Theme', href: '/settings', icon: CircleUserRound },
+              { id: 'coach', label: 'Coach', href: '/settings/coach', icon: Sparkles },
+              { id: 'notifications', label: 'Notifications', href: '/settings/notifications', icon: Bell },
+              { id: 'connection', label: 'Connection', href: '/settings/connection', icon: HeartPulse },
             ] as const
           ).map((tb) => {
             const isCurrent = activeTab === tb.id;
+            const TabIcon = tb.icon;
             return (
               <li key={tb.id} className="shrink-0">
                 <a
@@ -628,12 +640,13 @@ export function SettingsView({
                       handleSelectTab(tb.id);
                     }
                   }}
-                  className={`inline-block whitespace-nowrap border-b-2 pb-3 pt-1 transition ${
+                  className={`flex items-center gap-2.5 whitespace-nowrap border-b-2 pb-3 pt-1 transition @4xl:rounded-xl @4xl:border-b-0 @4xl:px-3 @4xl:py-2.5 ${
                     isCurrent
-                      ? 'border-slop-accent text-slop-ink'
-                      : 'border-transparent text-stone-500 hover:border-black/15 hover:text-slop-ink dark:text-stone-400 dark:hover:border-white/20'
+                      ? 'border-slop-accent text-slop-ink @4xl:bg-slop-soft-tint @4xl:text-slop-accent'
+                      : 'border-transparent text-stone-500 hover:border-black/15 hover:text-slop-ink dark:text-stone-400 dark:hover:border-white/20 @4xl:text-stone-700 @4xl:hover:bg-black/[0.04] @4xl:dark:text-stone-300 @4xl:dark:hover:bg-white/[0.06]'
                   }`}
                 >
+                  <TabIcon aria-hidden="true" className="hidden h-[1.125rem] w-[1.125rem] shrink-0 @4xl:block" />
                   {tb.label}
                 </a>
               </li>
@@ -642,6 +655,7 @@ export function SettingsView({
         </ul>
       </nav>
 
+      <div className="min-w-0 max-w-4xl space-y-7 sm:space-y-8 @4xl:min-h-[calc(100dvh-5rem)] @4xl:max-w-3xl @4xl:flex-1 @4xl:border-l @4xl:border-black/[0.07] @4xl:pl-8 @4xl:dark:border-white/[0.08]">
       {toast && (
         <div
           role={toast.type === 'err' ? 'alert' : 'status'}
@@ -1690,7 +1704,11 @@ export function SettingsView({
             })()}
           </section>
 
-          <CoachMemoriesSection className="border-t border-black/[0.08] pt-7 dark:border-white/[0.08]" />
+          <CoachMemoriesSection
+            className="border-t border-black/[0.08] pt-7 dark:border-white/[0.08]"
+            focusSignal={focusMemoriesSignal}
+            onFocused={onMemoriesFocused}
+          />
         </div>
       )}
 
@@ -1809,6 +1827,8 @@ export function SettingsView({
           }
         }}
       />
+      </div>
+      </div>
     </div>
   );
 }

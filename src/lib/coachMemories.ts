@@ -1,6 +1,6 @@
 import type { CoachMemoryCategory } from '../../shared/types';
 
-/** Labels and colors for coach memory categories (Chat's Field Notes and Settings → Coach). */
+/** Labels and colors for coach memory categories (Settings → Coach). */
 export const MEMORY_CATEGORY_META: Record<
   CoachMemoryCategory,
   { label: string; spine: string; badgeClass: string }

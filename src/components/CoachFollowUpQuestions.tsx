@@ -16,6 +16,7 @@ interface CoachFollowUpQuestionsProps {
     reportId: string,
     answers: Array<{ questionId: string; answer: string }>
   ) => Promise<boolean>;
+  className?: string;
 }
 
 export function CoachFollowUpQuestions({
@@ -24,6 +25,7 @@ export function CoachFollowUpQuestions({
   isOffline = false,
   isCoachBusy = false,
   onSubmit,
+  className = '',
 }: CoachFollowUpQuestionsProps) {
   const idPrefix = useId();
   const [drafts, setDrafts] = useState<Record<string, string>>({});
@@ -62,7 +64,7 @@ export function CoachFollowUpQuestions({
   return (
     <section
       aria-labelledby={`${idPrefix}-heading`}
-      className="mt-6 rounded-2xl border border-black/[0.08] bg-slop-panel/60 p-4 dark:border-white/[0.1] sm:p-5"
+      className={`rounded-2xl border border-black/[0.08] bg-slop-panel/60 p-4 dark:border-white/[0.1] sm:p-5 ${className}`}
     >
       <div className="flex items-center gap-2">
         <MessageCircleQuestion aria-hidden="true" className="h-4 w-4 shrink-0 text-slop-accent" />

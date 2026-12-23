@@ -333,41 +333,6 @@ a.bg-slop-accent:hover {
   .slop-shoe-dialog {
     inline-size: min(calc(100dvw - 2rem), 30rem);
   }
-
-  /* Native <dialog> mobile slide-over drawer */
-  .slop-drawer-dialog {
-    inset: 0;
-    inline-size: 100%;
-    block-size: 100svh;
-    max-inline-size: none;
-    max-block-size: none;
-    margin: 0;
-    padding: 0;
-    border: 0;
-    background: transparent;
-    color: var(--slop-ink);
-    overflow: hidden;
-    overscroll-behavior: contain;
-  }
-
-  .slop-drawer-dialog::backdrop {
-    background-color: light-dark(rgba(0, 0, 0, 0.28), rgba(0, 0, 0, 0.58));
-    backdrop-filter: blur(2px);
-  }
-
-  .slop-drawer-sheet {
-    position: fixed;
-    inset-block: 0;
-    inset-inline-end: 0;
-    inline-size: min(90dvw, 22.5rem);
-    block-size: 100svh;
-    border-inline-start: 1px solid var(--slop-border);
-    background-color: var(--slop-rail);
-    padding-block-start: env(safe-area-inset-top);
-    padding-block-end: env(safe-area-inset-bottom);
-    box-shadow: -8px 0 32px rgba(0, 0, 0, 0.22);
-    overscroll-behavior: contain;
-  }
 }
 
 /* Playful tactile buttons */
@@ -405,36 +370,6 @@ a.bg-slop-accent:hover {
 
   .slop-msg-in {
     animation: slop-msg-in 200ms ease-out both;
-  }
-
-  .slop-push-sidebar {
-    transition:
-      grid-template-columns 240ms cubic-bezier(0.22, 1, 0.36, 1),
-      opacity 180ms ease;
-  }
-
-  .slop-drawer-dialog {
-    opacity: 1;
-    transition:
-      opacity 180ms ease,
-      display 180ms ease,
-      overlay 180ms ease;
-    transition-behavior: allow-discrete;
-  }
-
-  .slop-drawer-dialog .slop-drawer-sheet {
-    translate: 0 0;
-    transition: translate 220ms cubic-bezier(0.22, 1, 0.36, 1);
-  }
-
-  @starting-style {
-    .slop-drawer-dialog[open] {
-      opacity: 0;
-    }
-
-    .slop-drawer-dialog[open] .slop-drawer-sheet {
-      translate: 100% 0;
-    }
   }
 }
 

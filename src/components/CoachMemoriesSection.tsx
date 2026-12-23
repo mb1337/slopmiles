@@ -1,7 +1,8 @@
 import { ChevronRight } from 'lucide-react';
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import type { CoachMemoriesResponse, CoachMemory, CoachMemoryCategory } from '../../shared/types';
 import { api, AuthRequiredError } from '../lib/api';
+import { getScrollBehavior } from '../lib/browser';
 import { MEMORY_CATEGORY_META, MEMORY_CATEGORY_ORDER } from '../lib/coachMemories';
 import { formatShortDate } from '../lib/format';
 
@@ -41,7 +42,17 @@ function CategoryChips({
 }
 
 /** Notes the coach keeps about you (iOS CoachMemoriesSection): add, edit and forget them. */
-export function CoachMemoriesSection({ className = '' }: { className?: string }) {
+export function CoachMemoriesSection({
+  className = '',
+  focusSignal = 0,
+  onFocused,
+}: {
+  className?: string;
+  /** Non-zero when a note in Chat opened Settings: scroll the section into view. */
+  focusSignal?: number;
+  onFocused?: () => void;
+}) {
+  const sectionRef = useRef<HTMLElement | null>(null);
   const newInputId = useId();
   const editInputId = useId();
   const retiredListId = useId();
@@ -81,6 +92,16 @@ export function CoachMemoriesSection({ className = '' }: { className?: string })
       cancelled = true;
     };
   }, []);
+
+  // Waits for the list, since the section is too short to reach the top of the page without it.
+  useEffect(() => {
+    if (!focusSignal || !loaded) return;
+    const frame = window.requestAnimationFrame(() => {
+      sectionRef.current?.scrollIntoView({ behavior: getScrollBehavior(), block: 'start' });
+      onFocused?.();
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [focusSignal, loaded, onFocused]);
 
   const attempt = async (action: () => Promise<void>) => {
     setError(null);
@@ -135,7 +156,7 @@ export function CoachMemoriesSection({ className = '' }: { className?: string })
     attempt(async () => applyLists(await api.restoreCoachMemory(memory.id)));
 
   return (
-    <section className={className}>
+    <section ref={sectionRef} className={className}>
       <h2 className="font-display text-lg font-bold text-slop-ink">Coach Memories</h2>
       <p className="mt-1 text-xs text-stone-600 dark:text-stone-400">
         Injuries, preferences and goals your coach remembers. It cleans up ones that no longer matter.

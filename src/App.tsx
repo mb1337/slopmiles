@@ -1425,6 +1425,12 @@ export default function App() {
     setFocusShoesSignal((n) => n + 1);
   }, [navigate]);
 
+  const [focusMemoriesSignal, setFocusMemoriesSignal] = useState(0);
+  const openCoachMemories = useCallback(() => {
+    navigate({ tab: 'settings', settingsTab: 'coach' });
+    setFocusMemoriesSignal((n) => n + 1);
+  }, [navigate]);
+
   const resolvedThemeMode = useResolvedThemeMode();
 
   const handleToggleDarkMode = useCallback(() => {
@@ -1648,13 +1654,13 @@ export default function App() {
                           }
                         }}
                         aria-current={active ? 'page' : undefined}
-                        className={`flex w-full items-center gap-3 rounded-xl border-l-2 px-3 py-2 text-left text-[0.8125rem] font-bold transition ${
+                        className={`flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-semibold text-slop-ink transition ${
                           active
-                            ? 'border-slop-accent bg-slop-soft-tint/85 text-slop-accent'
-                            : 'border-transparent text-stone-700 hover:bg-black/[0.04] hover:text-slop-ink dark:text-stone-300 dark:hover:bg-white/[0.06]'
+                            ? 'bg-black/[0.08] dark:bg-white/[0.12]'
+                            : 'hover:bg-black/[0.04] dark:hover:bg-white/[0.06]'
                         }`}
                       >
-                        <NavIcon id={item.icon} />
+                        <NavIcon id={item.icon} className="h-5 w-5 shrink-0 text-slop-accent" />
                         <span>{item.label}</span>
                       </a>
                     </li>
@@ -1981,13 +1987,7 @@ export default function App() {
 
               {tab === 'coach' && !isOfflineMode && (
                 <CoachChatView
-                  todayIso={todayIso}
-                  report={
-                    reports.find((r) => sharesHistory(r.dataSource, settings.dataSource)) ?? null
-                  }
-                  races={races}
                   settings={settings}
-                  isGenerating={effectiveIsBusy}
                   onSettingsUpdated={(next) => {
                     const sourceChanged = settings.dataSource !== next.dataSource;
                     setSettings(next);
@@ -2025,8 +2025,6 @@ export default function App() {
                     void refreshPersistedRuns();
                   }}
                   onAutoAmendmentStarted={notifyAutoAmendmentStarted}
-                  onToggleWorkout={handleToggleWorkout}
-                  onToggleStrength={handleToggleStrength}
                   onOpenDashboard={() => switchTab('training')}
                   onOpenRunDate={(dateIso) => {
                     setFocusDateSignal((prev) => ({ date: dateIso, seq: (prev?.seq ?? 0) + 1 }));
@@ -2038,7 +2036,7 @@ export default function App() {
                   }}
                   onOpenAssessment={openAssessment}
                   onOpenRaces={() => switchTab('races')}
-                  onGenerateReview={handleGenerateReview}
+                  onOpenMemories={openCoachMemories}
                 />
               )}
 
@@ -2089,6 +2087,8 @@ export default function App() {
                   shoes={shoes}
                   focusShoesSignal={focusShoesSignal}
                   onShoesFocused={() => setFocusShoesSignal(0)}
+                  focusMemoriesSignal={focusMemoriesSignal}
+                  onMemoriesFocused={() => setFocusMemoriesSignal(0)}
                   onSaveShoe={handleSaveShoe}
                   onToggleRetireShoe={handleToggleRetireShoe}
                   onDeleteShoe={handleDeleteShoe}

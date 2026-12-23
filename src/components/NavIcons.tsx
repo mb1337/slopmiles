@@ -34,26 +34,3 @@ export function NavIcon({ id, className = 'h-5 w-5 shrink-0' }: { id: NavIconId;
     </svg>
   );
 }
-
-export function FieldNotesIcon({ className = 'h-4 w-4 shrink-0' }: { className?: string }) {
-  return (
-    <svg className={className} viewBox="0 0 24 24" fill="none" aria-hidden="true">
-      <rect
-        x="4"
-        y="3.5"
-        width="16"
-        height="17"
-        rx="3.5"
-        fill="var(--slop-accent-soft)"
-        stroke="var(--slop-accent)"
-        strokeWidth="1.8"
-      />
-      <path
-        d="M8.5 8.5H15.5M8.5 12H15.5M8.5 15.5H12.5"
-        stroke="var(--slop-accent)"
-        strokeWidth="1.8"
-        strokeLinecap="round"
-      />
-    </svg>
-  );
-}
