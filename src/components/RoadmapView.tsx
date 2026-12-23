@@ -1,13 +1,5 @@
-import { useEffect, useMemo, useState } from 'react';
-import {
-  ArrowRight,
-  ChevronDown,
-  ChevronLeft,
-  ChevronRight,
-  Flag,
-  RefreshCw,
-  Sparkles,
-} from 'lucide-react';
+import { useEffect, useId, useMemo, useState } from 'react';
+import { ArrowRight, Flag, RefreshCw } from 'lucide-react';
 import {
   Bar,
   CartesianGrid,
@@ -24,7 +16,6 @@ import type {
   LiveRunsSyncState,
   MacrocycleRoadmap,
   RaceEvent,
-  RoadmapPhase,
   SyncedRun,
 } from '../../shared/types';
 import {
@@ -43,10 +34,20 @@ import {
   PHASE_STYLES,
 } from '../lib/format';
 import { getThemePalette, useResolvedThemeMode } from '../lib/themes';
+import { useSplitLayout } from '../lib/useSplitLayout';
+import { type Figure, Figures } from './Figures';
 import { MarkdownContent } from './MarkdownContent';
 import { MascotImage } from './MascotImage';
-import { PeriodStatStrip } from './PeriodStatStrip';
+import {
+  buildPhaseEntries,
+  formatVolumeRange,
+  hasPhaseDetails,
+  PhaseDetail,
+  type PhaseEntry,
+  PhaseRow,
+} from './RoadmapPhaseViews';
 import { RoadmapSelector } from './RoadmapSelector';
+import { SplitList } from './SplitList';
 
 interface RoadmapViewProps {
   roadmaps: MacrocycleRoadmap[];
@@ -64,26 +65,6 @@ interface RoadmapViewProps {
   onOpenCoach: () => void;
 }
 
-function formatVolumeRange(minMin: number, maxMin: number): string {
-  if (minMin <= 0 && maxMin <= 0) return 'Flexible';
-  if (minMin === maxMin || maxMin <= 0) return `${minMin}m/wk`;
-  return `${minMin}–${maxMin}m/wk`;
-}
-
-function formatDistanceRange(
-  minKm: number | undefined,
-  maxKm: number | undefined,
-  units: 'mi' | 'km'
-): string | null {
-  if (!minKm && !maxKm) return null;
-  const factor = units === 'mi' ? 1 / 1.609344 : 1;
-  const a = minKm ? Math.round(minKm * factor) : null;
-  const b = maxKm ? Math.round(maxKm * factor) : null;
-  if (a && b && a !== b) return `${a}–${b} ${units}/wk`;
-  if (a || b) return `~${a ?? b} ${units}/wk`;
-  return null;
-}
-
 /** The cycle's progress, with each phase in its own color: solid once elapsed, tinted while ahead. */
 function CycleProgressBar({ macrocycle, label }: { macrocycle: MacrocyclePeriod; label: string }) {
   const { progressPct, elapsedDays } = macrocycle.progress;
@@ -91,7 +72,7 @@ function CycleProgressBar({ macrocycle, label }: { macrocycle: MacrocyclePeriod;
 
   if (phases.length === 0) {
     return (
-      <progress className="slop-progress mt-2" value={progressPct} max={100} aria-label={label} />
+      <progress className="slop-progress mt-4 !h-1" value={progressPct} max={100} aria-label={label} />
     );
   }
 
@@ -102,7 +83,7 @@ function CycleProgressBar({ macrocycle, label }: { macrocycle: MacrocyclePeriod;
       aria-valuemin={0}
       aria-valuemax={100}
       aria-valuenow={progressPct}
-      className="mt-2 flex h-2 w-full gap-0.5 overflow-clip rounded-full forced-color-adjust-none"
+      className="mt-4 flex h-1 w-full gap-0.5 overflow-clip rounded-full forced-color-adjust-none"
     >
       {phases.map((phase) => {
         const { hex, label: phaseLabel } = PHASE_STYLES[phase.phaseType] ?? PHASE_STYLES.build;
@@ -126,6 +107,16 @@ function CycleProgressBar({ macrocycle, label }: { macrocycle: MacrocyclePeriod;
   );
 }
 
+function GoalRace({ name, date }: { name: string; date?: string }) {
+  return (
+    <span className="inline-flex items-center gap-1.5 text-sm font-bold text-fuchsia-800 dark:text-fuchsia-300">
+      <Flag aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
+      {name}
+      {date ? `, ${formatShortDate(date)}` : ''}
+    </span>
+  );
+}
+
 export function RoadmapView({
   roadmaps,
   assessments,
@@ -143,6 +134,9 @@ export function RoadmapView({
 }: RoadmapViewProps) {
   const [selectedPhaseId, setSelectedPhaseId] = useState<string | null>(null);
   const [expandedMobilePhaseId, setExpandedMobilePhaseId] = useState<string | null>(null);
+
+  const [splitRef, isSplit] = useSplitLayout();
+  const phaseDetailId = useId();
 
   const units = settings.athlete.units;
   const resolvedMode = useResolvedThemeMode();
@@ -236,27 +230,32 @@ export function RoadmapView({
   const selectedAssessment = selectedMacrocycle?.assessment ?? null;
   const phases = selectedRoadmap?.phases ?? [];
 
-  const selectedPhaseIndex = useMemo(() => {
-    if (phases.length === 0) return -1;
-    const idx = selectedPhaseId ? phases.findIndex((p) => p.id === selectedPhaseId) : 0;
-    return idx >= 0 ? idx : 0;
-  }, [phases, selectedPhaseId]);
+  const phaseEntries = useMemo(
+    () =>
+      selectedMacrocycle
+        ? buildPhaseEntries({
+            phases: selectedMacrocycle.roadmap?.phases ?? [],
+            weeks: selectedMacrocycle.weeks,
+            currentPhaseId: selectedMacrocycle.isCurrent ? selectedMacrocycle.currentPhaseId : null,
+            todayIso,
+          })
+        : [],
+    [selectedMacrocycle, todayIso]
+  );
+  const phaseScaleMinutes = Math.max(
+    1,
+    ...phaseEntries.flatMap((entry) => [entry.plannedMinutes, entry.loggedMinutes])
+  );
+  const shownPhaseId = phases.some((phase) => phase.id === selectedPhaseId)
+    ? selectedPhaseId
+    : (phases[0]?.id ?? null);
 
-  const selectedPhase: RoadmapPhase | null =
-    selectedPhaseIndex >= 0 ? phases[selectedPhaseIndex] : null;
-
-  // Compute week span labels ("W1–W4") for each phase
-  const phaseWeekSpans = useMemo(() => {
-    const map = new Map<string, string>();
-    let weekCursor = 1;
-    for (const p of phases) {
-      const startW = weekCursor;
-      const endW = weekCursor + Math.max(1, p.weeksCount) - 1;
-      map.set(p.id, startW === endW ? `W${startW}` : `W${startW}–W${endW}`);
-      weekCursor = endW + 1;
-    }
-    return map;
-  }, [phases]);
+  const selectPhase = (entry: PhaseEntry) => {
+    const { id } = entry.phase;
+    const isClosing = !isSplit && (expandedMobilePhaseId === id || !hasPhaseDetails(entry));
+    setExpandedMobilePhaseId(isClosing ? null : id);
+    setSelectedPhaseId(id);
+  };
 
   const chartData = useMemo(() => {
     if (!selectedMacrocycle || selectedMacrocycle.weeks.length < 2) return [];
@@ -274,119 +273,83 @@ export function RoadmapView({
     }));
   }, [selectedMacrocycle]);
 
-  const headerStats = selectedMacrocycle?.stats ?? null;
-  const showActiveCycleProgress = Boolean(selectedMacrocycle?.isCurrent && selectedRoadmap);
+  const cycleFigures: Figure[] = [];
+  let cycleLabel = '';
+  if (selectedMacrocycle) {
+    const { progress, stats, totalWeeks, assessment } = selectedMacrocycle;
+    const muted = 'font-semibold text-stone-500 dark:text-stone-400';
+    if (selectedMacrocycle.isCurrent && selectedRoadmap) {
+      const isComplete = progress.daysUntil <= 0;
+      const daysLeft = `${progress.daysUntil} ${progress.daysUntil === 1 ? 'day' : 'days'}`;
+      cycleFigures.push({
+        label: isComplete ? 'Assessment on next review' : `${daysLeft} left`,
+        value: (
+          <>
+            {progress.elapsedDays}
+            <span className={muted}> / {progress.totalDays} days</span>
+          </>
+        ),
+        className: 'col-span-2',
+      });
+      cycleLabel = isComplete
+        ? `Macrocycle complete (${progress.totalDays} days); end-of-cycle assessment runs on next weekly review`
+        : `Macrocycle progress: ${progress.elapsedDays} of ${progress.totalDays} days elapsed (${progress.progressPct}%), ${daysLeft} remaining`;
+    } else {
+      cycleFigures.push({
+        label: selectedMacrocycle.isInitialBaseline
+          ? 'Initial baseline'
+          : assessment
+            ? 'Assessed'
+            : selectedMacrocycle.isFuture
+              ? 'Upcoming'
+              : 'Completed',
+        value: (
+          <>
+            {totalWeeks}
+            <span className={muted}> {totalWeeks === 1 ? 'week' : 'weeks'}</span>
+          </>
+        ),
+        className: 'col-span-2',
+      });
+      cycleLabel = `Macrocycle progress: ${progress.progressPct}%`;
+    }
+    cycleFigures.push(
+      {
+        label: stats.runsCount === 1 ? '1 run' : `${stats.runsCount} runs`,
+        value: formatMinutes(Math.round(stats.totalMovingSeconds / 60)),
+        className: 'col-span-2',
+      },
+      { label: 'Distance', value: formatDistance(stats.totalDistanceKm, units) },
+      { label: 'Avg Pace', value: formatPace(stats.avgSpeedMps, units) },
+      { label: 'Elevation', value: `+${formatElevation(stats.totalElevationMeters, units)}` },
+      { label: 'Avg HR', value: stats.avgHeartrate ? `${Math.round(stats.avgHeartrate)} bpm` : '—' }
+    );
+  }
 
   return (
-    <div className="space-y-7 sm:space-y-8">
+    <div ref={splitRef} className="space-y-8">
       <h1 className="sr-only">Roadmap</h1>
 
-      {/* ==================== TOP HEADER BAND: MACROCYCLE SELECTOR + PROGRESS & STATS ==================== */}
       {selectedMacrocycle && (
-        <div className="flex flex-col gap-4 border-b border-black/[0.08] pb-5 dark:border-white/[0.08] xl:flex-row xl:items-center xl:gap-8">
-          <div className="flex shrink-0 flex-col gap-2">
-            <RoadmapSelector
-              macrocycles={macrocycles}
-              selectedMacrocycle={selectedMacrocycle}
-              defaultMacrocycleId={defaultMacrocycleId}
-              units={units}
-              hasOlderMacrocycle={hasOlder}
-              hasNewerMacrocycle={hasNewer}
-              onStepMacrocycle={stepMacrocycle}
-              onSelectMacrocycle={(id) => onSelectMacrocycleId(id)}
-            />
-          </div>
-
-          {headerStats && (
-            <section
-              aria-label="Macrocycle progress and period stats"
-              className="min-w-0 flex-1"
-            >
-              <div className="flex flex-col gap-3.5 sm:flex-row sm:items-center sm:gap-6">
-                {/* Macrocycle Progress */}
-                <div className="min-w-0 flex-1">
-                  {showActiveCycleProgress ? (
-                    <>
-                      <div className="flex flex-wrap items-baseline justify-between gap-x-2.5 gap-y-0.5">
-                        <div className="flex flex-wrap items-baseline gap-1.5">
-                          <span className="text-[0.6875rem] font-bold uppercase tracking-wider text-stone-500 dark:text-stone-400">
-                            Current cycle
-                          </span>
-                          <span className="font-mono-num text-xl font-bold text-slop-ink sm:text-2xl">
-                            {selectedMacrocycle.progress.daysUntil <= 0 ? (
-                              'Cycle complete'
-                            ) : (
-                              <>
-                                {selectedMacrocycle.progress.daysUntil}{' '}
-                                <span className="text-xs font-semibold text-stone-500 dark:text-stone-400">
-                                  {selectedMacrocycle.progress.daysUntil === 1
-                                    ? 'day left'
-                                    : 'days left'}
-                                </span>
-                              </>
-                            )}
-                          </span>
-                        </div>
-
-                        <span className="font-mono-num text-[0.6875rem] font-bold text-slop-accent">
-                          {selectedMacrocycle.progress.daysUntil <= 0
-                            ? `Assessment on next review · ${selectedMacrocycle.progress.totalDays}d`
-                            : `${selectedMacrocycle.progress.progressPct}% · ${selectedMacrocycle.progress.elapsedDays}/${selectedMacrocycle.progress.totalDays}d`}
-                        </span>
-                      </div>
-
-                      <CycleProgressBar
-                        macrocycle={selectedMacrocycle}
-                        label={
-                          selectedMacrocycle.progress.daysUntil <= 0
-                            ? `Macrocycle complete (${selectedMacrocycle.progress.totalDays} days); end-of-cycle assessment runs on next weekly review`
-                            : `Macrocycle progress: ${selectedMacrocycle.progress.elapsedDays} of ${selectedMacrocycle.progress.totalDays} days elapsed (${selectedMacrocycle.progress.progressPct}%), ${selectedMacrocycle.progress.daysUntil} ${selectedMacrocycle.progress.daysUntil === 1 ? 'day' : 'days'} remaining`
-                        }
-                      />
-                    </>
-                  ) : (
-                    <>
-                      <div className="flex flex-wrap items-baseline justify-between gap-x-2.5 gap-y-0.5">
-                        <div className="flex flex-wrap items-baseline gap-1.5">
-                          <span className="text-[0.6875rem] font-bold uppercase tracking-wider text-stone-500 dark:text-stone-400">
-                            {selectedMacrocycle.isInitialBaseline
-                              ? 'Initial baseline'
-                              : selectedMacrocycle.assessment
-                                ? 'Completed cycle'
-                                : 'Macrocycle'}
-                          </span>
-                          <span className="font-mono-num text-xl font-bold text-slop-ink sm:text-2xl">
-                            {selectedMacrocycle.totalWeeks}{' '}
-                            <span className="text-xs font-semibold text-stone-500 dark:text-stone-400">
-                              {selectedMacrocycle.totalWeeks === 1 ? 'week' : 'weeks'}
-                            </span>
-                          </span>
-                        </div>
-                        <span className="font-mono-num text-[0.6875rem] font-bold text-emerald-700 dark:text-emerald-400">
-                          {selectedMacrocycle.assessment ? 'Assessed' : 'Completed'}
-                        </span>
-                      </div>
-
-                      <CycleProgressBar
-                        macrocycle={selectedMacrocycle}
-                        label={`Macrocycle progress: ${selectedMacrocycle.progress.progressPct}%`}
-                      />
-                    </>
-                  )}
-                </div>
-
-                <PeriodStatStrip
-                  runsCount={headerStats.runsCount}
-                  totalDistanceKm={headerStats.totalDistanceKm}
-                  avgSpeedMps={headerStats.avgSpeedMps}
-                  totalElevationMeters={headerStats.totalElevationMeters}
-                  avgHeartrate={headerStats.avgHeartrate}
-                  units={units}
-                />
-              </div>
-            </section>
-          )}
-        </div>
+        <section aria-label="Macrocycle progress and totals">
+          <RoadmapSelector
+            macrocycles={macrocycles}
+            selectedMacrocycle={selectedMacrocycle}
+            defaultMacrocycleId={defaultMacrocycleId}
+            units={units}
+            hasOlderMacrocycle={hasOlder}
+            hasNewerMacrocycle={hasNewer}
+            onStepMacrocycle={stepMacrocycle}
+            onSelectMacrocycle={(id) => onSelectMacrocycleId(id)}
+          />
+          <Figures
+            className={`mt-3 ${
+              isSplit ? 'flex flex-wrap gap-x-6 gap-y-3 xl:gap-x-9' : 'grid grid-cols-4 gap-x-3 gap-y-3'
+            }`}
+            items={cycleFigures}
+          />
+          <CycleProgressBar macrocycle={selectedMacrocycle} label={cycleLabel} />
+        </section>
       )}
 
       {/* ==================== EMPTY STATE (NO ROADMAPS AND NO ASSESSMENTS YET) ==================== */}
@@ -436,351 +399,67 @@ export function RoadmapView({
         </div>
       ) : (
         <div key={selectedMacrocycle.id} className="slop-msg-in space-y-8">
-          {/* ==================== MACROCYCLE ROADMAP SECTION (OMITTED FOR INITIAL ASSESSMENT) ==================== */}
           {selectedRoadmap && (
             <section className="space-y-6">
-              {/* Roadmap Header */}
               <div className="min-w-0">
-                <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
-                  <span className="text-[11px] font-bold uppercase tracking-wider text-slop-accent">
-                    Macrocycle Roadmap
-                  </span>
-                  <span className="font-mono-num text-xs font-semibold text-stone-600 dark:text-stone-400">
-                    {formatShortDate(selectedRoadmap.startDate)} –{' '}
-                    {formatShortDate(selectedRoadmap.endDate)} ({selectedMacrocycle.totalWeeks}w ·{' '}
-                    {phases.length} {phases.length === 1 ? 'phase' : 'phases'})
-                  </span>
+                <h2 className="font-display text-xl font-semibold text-slop-ink">{selectedRoadmap.title}</h2>
+                <p className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-stone-500 dark:text-stone-400">
                   {selectedRoadmap.goalRaceName && (
-                    <span className="inline-flex items-center gap-1 rounded-md bg-fuchsia-100 px-2 py-0.5 text-[10px] font-bold text-fuchsia-900 dark:bg-fuchsia-500/20 dark:text-fuchsia-300">
-                      <Flag aria-hidden="true" className="h-2.5 w-2.5" />
-                      {selectedRoadmap.goalRaceName}
-                      {selectedRoadmap.goalRaceDate
-                        ? ` · ${formatShortDate(selectedRoadmap.goalRaceDate)}`
-                        : ''}
-                    </span>
+                    <GoalRace name={selectedRoadmap.goalRaceName} date={selectedRoadmap.goalRaceDate} />
                   )}
-                  <span className="inline-flex max-w-full items-center gap-1 text-[11px] font-semibold text-stone-500 dark:text-stone-400">
-                    <Sparkles aria-hidden="true" className="h-3 w-3 shrink-0 text-slop-accent" />
-                    <span className="truncate">
-                      {selectedRoadmap.generatorMode !== 'demo_fallback'
-                        ? selectedRoadmap.modelUsed
-                        : 'Preview'}
-                    </span>
+                  <span>
+                    {selectedMacrocycle.totalWeeks} {selectedMacrocycle.totalWeeks === 1 ? 'week' : 'weeks'},{' '}
+                    {phases.length} {phases.length === 1 ? 'phase' : 'phases'}
                   </span>
-                </div>
-
-                <h2 className="font-display mt-1.5 text-xl font-bold text-slop-ink sm:text-2xl">
-                  {selectedRoadmap.title}
-                </h2>
-
+                  <span className="min-w-0 truncate">
+                    {selectedRoadmap.generatorMode !== 'demo_fallback'
+                      ? `By ${selectedRoadmap.modelUsed}`
+                      : 'Preview'}
+                  </span>
+                </p>
                 {selectedRoadmap.summary && (
-                  <div className="mt-2">
-                    <MarkdownContent
-                      content={selectedRoadmap.summary}
-                      className="text-sm text-stone-700 dark:text-stone-300"
-                    />
-                  </div>
+                  <MarkdownContent
+                    content={selectedRoadmap.summary}
+                    className="mt-3 text-sm leading-relaxed text-stone-700 dark:text-stone-300"
+                  />
                 )}
               </div>
 
-              {/* ==================== TRAINING PHASES: MOBILE ACCORDION (< lg) ==================== */}
-              {phases.length > 0 && (
-                <div className="divide-y divide-black/[0.07] overflow-hidden rounded-xl border border-black/[0.08] dark:divide-white/[0.08] dark:border-white/[0.1] lg:hidden">
-                  {phases.map((phase) => {
-                    const isOpen = expandedMobilePhaseId === phase.id;
-                    const style = PHASE_STYLES[phase.phaseType] ?? PHASE_STYLES.build;
-                    const isCurrentPhase =
-                      selectedMacrocycle.isCurrent &&
-                      selectedMacrocycle.currentPhaseId === phase.id;
-                    const weekSpan = phaseWeekSpans.get(phase.id) ?? `${phase.weeksCount}w`;
-                    const distRange = formatDistanceRange(
-                      phase.targetWeeklyDistanceKmMin,
-                      phase.targetWeeklyDistanceKmMax,
-                      units
-                    );
-                    const hasExpandableDetails = Boolean(distRange || phase.details.trim());
-
-                    return (
-                      <div
-                        key={phase.id}
-                        className={isOpen && hasExpandableDetails ? 'bg-slop-panel/60' : 'bg-slop-ground'}
-                      >
-                        <button
-                          type="button"
-                          aria-expanded={hasExpandableDetails ? isOpen : undefined}
-                          onClick={() => {
-                            const next = hasExpandableDetails && !isOpen ? phase.id : null;
-                            setExpandedMobilePhaseId(next);
-                            setSelectedPhaseId(phase.id);
-                          }}
-                          className="flex w-full items-center gap-3 px-3.5 py-3 text-left transition hover:bg-slop-panel/60"
-                        >
-                          <span
-                            aria-hidden="true"
-                            className="h-9 w-1 shrink-0 rounded-full"
-                            style={{ backgroundColor: style.hex }}
-                          />
-                          <div className="min-w-0 flex-1">
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              <span
-                                className={`rounded-md px-1.5 py-0.5 text-[10px] font-bold ${style.bg} ${style.text}`}
-                              >
-                                {style.label}
-                              </span>
-                              <span className="font-mono-num text-[10px] font-bold text-stone-500 dark:text-stone-400">
-                                {weekSpan} · {phase.weeksCount}w
-                              </span>
-                              {isCurrentPhase && (
-                                <span className="rounded bg-slop-accent px-1.5 py-0.25 text-[10px] font-bold text-white">
-                                  Now
-                                </span>
-                              )}
-                            </div>
-                            <div className="mt-0.5 truncate text-sm font-bold text-slop-ink">
-                              {phase.name}
-                            </div>
-                            <div className="font-mono-num mt-0.5 flex flex-wrap items-center gap-x-2 text-[11px] font-medium text-stone-500 dark:text-stone-400">
-                              <span>
-                                {formatShortDate(phase.startDate)} –{' '}
-                                {formatShortDate(phase.endDate)}
-                              </span>
-                              <span aria-hidden="true">·</span>
-                              <span className="font-semibold text-slop-ink">
-                                {formatVolumeRange(
-                                  phase.targetWeeklyMinutesMin,
-                                  phase.targetWeeklyMinutesMax
-                                )}
-                              </span>
-                            </div>
-                          </div>
-                          {hasExpandableDetails && (
-                            <ChevronDown
-                              aria-hidden="true"
-                              className={`h-4 w-4 shrink-0 text-stone-400 transition-transform duration-200 dark:text-stone-500 ${
-                                isOpen ? 'rotate-180 text-slop-accent' : ''
-                              }`}
-                            />
-                          )}
-                        </button>
-
-                        {isOpen && hasExpandableDetails && (
-                          <div className="slop-msg-in space-y-3 border-t border-black/[0.06] bg-slop-ground px-4 py-3.5 text-xs dark:border-white/[0.08]">
-                            {distRange && (
-                              <div className="font-mono-num text-[11px] font-semibold text-stone-500 dark:text-stone-400">
-                                Est. distance: <span className="text-slop-ink">{distRange}</span>
-                              </div>
-                            )}
-                            {phase.details && (
-                              <MarkdownContent
-                                content={phase.details}
-                                className="text-sm text-stone-700 dark:text-stone-300"
-                              />
-                            )}
-                          </div>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-
-              {/* ==================== TRAINING PHASES: DESKTOP PROPORTIONAL TIMELINE STRIP + DETAIL PANEL (lg+) ==================== */}
-              {phases.length > 0 && (
-                <div className="hidden lg:block">
-                  <div className="flex divide-x divide-black/[0.07] overflow-hidden rounded-xl border border-black/[0.09] dark:divide-white/[0.08] dark:border-white/[0.1]">
-                    {phases.map((phase) => {
-                      const active = selectedPhase?.id === phase.id;
-                      const style = PHASE_STYLES[phase.phaseType] ?? PHASE_STYLES.build;
-                      const isCurrentPhase =
-                        selectedMacrocycle.isCurrent &&
-                        selectedMacrocycle.currentPhaseId === phase.id;
-                      const isCompletedPhase =
-                        !selectedMacrocycle.isFuture && phase.endDate < todayIso;
-                      const weekSpan = phaseWeekSpans.get(phase.id) ?? `${phase.weeksCount}w`;
-
-                      return (
-                        <button
-                          key={phase.id}
-                          type="button"
-                          aria-pressed={active}
-                          onClick={() => {
-                            setSelectedPhaseId(phase.id);
-                            setExpandedMobilePhaseId(phase.id);
-                          }}
-                          style={{ flexGrow: Math.max(1, phase.weeksCount), flexBasis: 0 }}
-                          className={`group relative flex min-h-[140px] min-w-[140px] flex-col justify-between p-3.5 text-left transition ${
-                            active
-                              ? 'bg-slop-soft-tint/60'
-                              : 'bg-slop-ground hover:bg-slop-panel/80'
-                          }`}
-                        >
-                          {active && (
-                            <span
-                              aria-hidden="true"
-                              className="bg-slop-accent absolute inset-x-0 bottom-0 h-[3px]"
-                            />
-                          )}
-
-                          <div>
-                            <div
-                              className="mb-2.5 h-[3px] w-full rounded-full"
-                              style={{
-                                backgroundColor: style.hex,
-                                opacity: isCompletedPhase ? 0.55 : 0.92,
-                              }}
-                            />
-
-                            <div className="flex items-center justify-between gap-1.5">
-                              <span
-                                className={`rounded-md px-1.5 py-0.5 text-[10px] font-bold ${style.bg} ${style.text}`}
-                              >
-                                {style.label}
-                              </span>
-                              <div className="flex items-center gap-1">
-                                {isCurrentPhase && (
-                                  <span className="rounded bg-slop-accent px-1.5 py-0.25 text-[10px] font-bold text-white">
-                                    Now
-                                  </span>
-                                )}
-                                <span className="font-mono-num text-[11px] font-semibold text-stone-500 dark:text-stone-400">
-                                  {weekSpan}
-                                </span>
-                              </div>
-                            </div>
-
-                            <div className="mt-2 line-clamp-2 text-[13px] font-bold leading-snug text-slop-ink">
-                              {phase.name}
-                            </div>
-                          </div>
-
-                          <div className="mt-3 flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5 text-[11px]">
-                            <span className="font-mono-num whitespace-nowrap text-stone-500 dark:text-stone-400">
-                              {formatShortDate(phase.startDate)} – {formatShortDate(phase.endDate)}
-                            </span>
-                            <span className="font-mono-num shrink-0 font-bold text-slop-ink">
-                              {formatVolumeRange(
-                                phase.targetWeeklyMinutesMin,
-                                phase.targetWeeklyMinutesMax
-                              )}
-                            </span>
-                          </div>
-                        </button>
-                      );
-                    })}
-                  </div>
-
-                  {/* Selected Phase Detail Panel (mirrors DayDetailPanel in TrainingView) */}
-                  {selectedPhase && (
-                    <div
-                      key={selectedPhase.id}
-                      className="slop-msg-in mt-5 border-t border-black/[0.08] pt-5 dark:border-white/[0.08]"
-                    >
-                      {(() => {
-                        const style =
-                          PHASE_STYLES[selectedPhase.phaseType] ?? PHASE_STYLES.build;
-                        const weekSpan =
-                          phaseWeekSpans.get(selectedPhase.id) ?? `${selectedPhase.weeksCount}w`;
-                        const distRange = formatDistanceRange(
-                          selectedPhase.targetWeeklyDistanceKmMin,
-                          selectedPhase.targetWeeklyDistanceKmMax,
-                          units
-                        );
-
-                        return (
-                          <div className="space-y-4">
-                            <div className="flex flex-wrap items-start justify-between gap-3">
-                              <div className="min-w-0">
-                                <div className="flex flex-wrap items-center gap-2">
-                                  <span
-                                    className={`rounded-md px-2 py-0.5 text-[11px] font-bold ${style.bg} ${style.text}`}
-                                  >
-                                    {style.label}
-                                  </span>
-                                  <span className="font-mono-num text-xs font-bold text-stone-600 dark:text-stone-400">
-                                    {weekSpan} · {selectedPhase.weeksCount}{' '}
-                                    {selectedPhase.weeksCount === 1 ? 'week' : 'weeks'} ·{' '}
-                                    {formatShortDate(selectedPhase.startDate)} –{' '}
-                                    {formatShortDate(selectedPhase.endDate)}
-                                  </span>
-                                  {selectedMacrocycle.isCurrent &&
-                                    selectedMacrocycle.currentPhaseId === selectedPhase.id && (
-                                      <span className="rounded bg-slop-accent px-1.5 py-0.5 text-[10px] font-bold text-white">
-                                        Current Phase
-                                      </span>
-                                    )}
-                                </div>
-                                <h3 className="font-display mt-1 text-lg font-bold text-slop-ink">
-                                  {selectedPhase.name}
-                                </h3>
-                              </div>
-
-                              <div className="flex shrink-0 items-center gap-3">
-                                <div className="text-right">
-                                  <div className="text-[10px] font-bold uppercase tracking-wider text-stone-500 dark:text-stone-400">
-                                    Weekly Target
-                                  </div>
-                                  <div className="font-mono-num text-sm font-bold text-slop-ink">
-                                    {formatVolumeRange(
-                                      selectedPhase.targetWeeklyMinutesMin,
-                                      selectedPhase.targetWeeklyMinutesMax
-                                    )}
-                                    {distRange ? (
-                                      <span className="ml-1.5 text-xs font-medium text-stone-500 dark:text-stone-400">
-                                        ({distRange})
-                                      </span>
-                                    ) : null}
-                                  </div>
-                                </div>
-
-                                {phases.length > 1 && (
-                                  <div className="inline-flex overflow-hidden rounded-lg border border-black/[0.09] dark:border-white/[0.12]">
-                                    <button
-                                      type="button"
-                                      disabled={selectedPhaseIndex <= 0}
-                                      onClick={() => {
-                                        if (selectedPhaseIndex > 0) {
-                                          const prevId = phases[selectedPhaseIndex - 1].id;
-                                          setSelectedPhaseId(prevId);
-                                          setExpandedMobilePhaseId(prevId);
-                                        }
-                                      }}
-                                      aria-label="Previous phase"
-                                      className="flex h-8 w-8 items-center justify-center text-stone-600 transition hover:bg-slop-panel disabled:opacity-35 dark:text-stone-300"
-                                    >
-                                      <ChevronLeft aria-hidden="true" className="h-4 w-4" />
-                                    </button>
-                                    <button
-                                      type="button"
-                                      disabled={selectedPhaseIndex >= phases.length - 1}
-                                      onClick={() => {
-                                        if (selectedPhaseIndex < phases.length - 1) {
-                                          const nextId = phases[selectedPhaseIndex + 1].id;
-                                          setSelectedPhaseId(nextId);
-                                          setExpandedMobilePhaseId(nextId);
-                                        }
-                                      }}
-                                      aria-label="Next phase"
-                                      className="flex h-8 w-8 items-center justify-center border-l border-black/[0.08] text-stone-600 transition hover:bg-slop-panel disabled:opacity-35 dark:border-white/[0.1] dark:text-stone-300"
-                                    >
-                                      <ChevronRight aria-hidden="true" className="h-4 w-4" />
-                                    </button>
-                                  </div>
-                                )}
-                              </div>
-                            </div>
-
-                            {selectedPhase.details && (
-                              <MarkdownContent
-                                content={selectedPhase.details}
-                                className="text-sm text-stone-700 dark:text-stone-300"
-                              />
-                            )}
-                          </div>
-                        );
-                      })()}
-                    </div>
+              {phaseEntries.length > 0 && (
+                <SplitList
+                  items={phaseEntries}
+                  getKey={(entry) => entry.phase.id}
+                  selectedKey={isSplit ? shownPhaseId : expandedMobilePhaseId}
+                  isSplit={isSplit}
+                  detailId={phaseDetailId}
+                  onSelect={selectPhase}
+                  renderRow={(entry, isSelected) => (
+                    <PhaseRow
+                      entry={entry}
+                      scaleMinutes={phaseScaleMinutes}
+                      isSelected={isSelected}
+                      isSplit={isSplit}
+                      detailId={phaseDetailId}
+                      onSelect={() => selectPhase(entry)}
+                    />
                   )}
-                </div>
+                  renderDetail={(entry) => {
+                    const index = phaseEntries.indexOf(entry);
+                    const previous = phaseEntries[index - 1];
+                    const next = phaseEntries[index + 1];
+                    return (
+                      <PhaseDetail
+                        entry={entry}
+                        units={units}
+                        isSplit={isSplit}
+                        onStep={{
+                          previous: previous && (() => selectPhase(previous)),
+                          next: next && (() => selectPhase(next)),
+                        }}
+                      />
+                    );
+                  }}
+                />
               )}
 
               {/* ==================== MACROCYCLE VOLUME PROGRESSION CHART ==================== */}
@@ -788,10 +467,10 @@ export function RoadmapView({
                 <section className="min-w-0 overflow-hidden border-t border-black/[0.08] pt-6 dark:border-white/[0.08]">
                   <div className="flex flex-wrap items-baseline justify-between gap-2">
                     <div>
-                      <h3 className="font-display text-base font-bold text-slop-ink">
+                      <h3 className="font-display text-lg font-semibold text-slop-ink">
                         Volume Trajectory
                       </h3>
-                      <p className="text-[0.6875rem] text-stone-500 dark:text-stone-400">
+                      <p className="text-xs text-stone-500 dark:text-stone-400">
                         Planned weekly target (bars) vs. logged minutes (line)
                       </p>
                     </div>
@@ -945,44 +624,33 @@ export function RoadmapView({
                   : ''
               }
             >
-              {/* Compact Metadata Header */}
               <div className="min-w-0">
-                <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
-                  <span className="text-[11px] font-bold uppercase tracking-wider text-slop-accent">
-                    {selectedAssessment.triggerType === 'initial'
-                      ? 'Initial Assessment'
-                      : 'Macrocycle Assessment'}
-                  </span>
-                  <span className="font-mono-num text-xs font-bold text-slop-ink">
+                <h2 className="font-display text-xl font-semibold text-slop-ink">
+                  {selectedAssessment.triggerType === 'initial'
+                    ? 'Initial Assessment'
+                    : 'Macrocycle Assessment'}
+                </h2>
+                <p className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-stone-500 dark:text-stone-400">
+                  {selectedAssessment.raceName && <GoalRace name={selectedAssessment.raceName} />}
+                  <span>
                     {formatShortDate(selectedAssessment.windowStartDate)} –{' '}
                     {formatShortDate(selectedAssessment.windowEndDate)} (
                     {Math.max(1, Math.round(selectedAssessment.lookbackDays / 7))}w)
                   </span>
-                  {selectedAssessment.raceName && (
-                    <span className="inline-flex items-center gap-1 rounded-md bg-fuchsia-100 px-2 py-0.5 text-[10px] font-bold text-fuchsia-900 dark:bg-fuchsia-500/20 dark:text-fuchsia-300">
-                      <Flag aria-hidden="true" className="h-2.5 w-2.5" />
-                      {selectedAssessment.raceName}
-                    </span>
-                  )}
-                  <span className="inline-flex max-w-full items-center gap-1 text-[11px] font-semibold text-stone-500 dark:text-stone-400">
-                    <Sparkles aria-hidden="true" className="h-3 w-3 shrink-0 text-slop-accent" />
-                    <span className="truncate">
-                      {selectedAssessment.generatorMode !== 'demo_fallback'
-                        ? selectedAssessment.modelUsed
-                        : 'Preview'}
-                    </span>
+                  <span>
+                    {selectedAssessment.runsCount} {selectedAssessment.runsCount === 1 ? 'run' : 'runs'},{' '}
+                    {formatMinutes(Math.round(selectedAssessment.totalMovingSeconds / 60))},{' '}
+                    {formatDistance(selectedAssessment.totalDistanceKm, units)}
+                    {selectedAssessment.avgHeartrate
+                      ? `, ${Math.round(selectedAssessment.avgHeartrate)} bpm avg`
+                      : ''}
                   </span>
-                </div>
-
-                <p className="font-mono-num mt-1 text-[0.6875rem] font-medium text-stone-500 dark:text-stone-400">
-                  {selectedAssessment.runsCount}{' '}
-                  {selectedAssessment.runsCount === 1 ? 'run' : 'runs'} ·{' '}
-                  {formatMinutes(Math.round(selectedAssessment.totalMovingSeconds / 60))} ·{' '}
-                  {formatDistance(selectedAssessment.totalDistanceKm, units)}
-                  {selectedAssessment.avgHeartrate
-                    ? ` · ${Math.round(selectedAssessment.avgHeartrate)} bpm avg`
-                    : ''}{' '}
-                  · Generated {formatDateTime(selectedAssessment.createdAt)}
+                  <span>
+                    {selectedAssessment.generatorMode !== 'demo_fallback'
+                      ? `By ${selectedAssessment.modelUsed}`
+                      : 'Preview'}
+                    , {formatDateTime(selectedAssessment.createdAt)}
+                  </span>
                 </p>
 
                 {selectedAssessment.triggerReason && (
@@ -992,8 +660,7 @@ export function RoadmapView({
                 )}
               </div>
 
-              {/* Pure Markdown Assessment Body directly on open canvas */}
-              <div className="mt-5 border-t border-black/[0.06] pt-6 dark:border-white/[0.08]">
+              <div className="mt-5">
                 <MarkdownContent
                   content={selectedAssessment.markdown}
                   variant="article"

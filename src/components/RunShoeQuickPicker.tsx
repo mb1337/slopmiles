@@ -55,7 +55,7 @@ export function RunShoeQuickPicker({
     if (!assignedShoe) return null;
     return (
       <div className="mt-3 flex items-center gap-2">
-        <span className="text-[0.6875rem] font-bold uppercase tracking-wider text-stone-500 dark:text-stone-400">
+        <span className="text-xs font-medium text-stone-500 dark:text-stone-400">
           Shoe
         </span>
         <ShoeThumbnail shoe={assignedShoe} size="sm" />
@@ -70,7 +70,7 @@ export function RunShoeQuickPicker({
     if (!onAddShoe) return null;
     return (
       <div className="mt-3 flex flex-wrap items-center gap-2">
-        <span className="text-[0.6875rem] font-bold uppercase tracking-wider text-stone-500 dark:text-stone-400">
+        <span className="text-xs font-medium text-stone-500 dark:text-stone-400">
           Shoe
         </span>
         <button
@@ -95,7 +95,7 @@ export function RunShoeQuickPicker({
           onClick={() => setExpanded((v) => !v)}
           className="slop-btn -ml-1 flex min-h-9 max-w-full items-center gap-2 rounded-lg px-1 text-xs font-semibold pointer-coarse:min-h-11"
         >
-          <span className="text-[0.6875rem] font-bold uppercase tracking-wider text-stone-500 dark:text-stone-400">
+          <span className="text-xs font-medium text-stone-500 dark:text-stone-400">
             Shoe
           </span>
           {assignedShoe && <ShoeThumbnail shoe={assignedShoe} size="sm" />}

@@ -70,8 +70,8 @@ function BreakdownTable({
   const rowClass = 'grid w-max max-w-full items-center gap-x-2';
 
   return (
-    <div className="mt-3.5" role="table" aria-label={title}>
-      <div className="mb-1 text-[0.6875rem] font-bold uppercase tracking-wider text-stone-500 dark:text-stone-400">
+    <div className="mt-5" role="table" aria-label={title}>
+      <div className="mb-1 text-sm font-bold text-slop-ink">
         {title}
       </div>
       <div

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
-import { Calendar, Check, ChevronDown, ChevronLeft, ChevronRight } from 'lucide-react';
+import { Check, ChevronDown, ChevronLeft, ChevronRight } from 'lucide-react';
 import type { MacrocyclePeriod } from '../../shared/macrocycles';
 import type { UnitPreference } from '../../shared/types';
 import { supportsAnchorPositionArea } from '../lib/browser';
@@ -47,6 +47,7 @@ export function RoadmapSelector({
   const optionRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const currentYear = String(new Date().getFullYear());
   const isOnDefault = selectedMacrocycle.id === defaultMacrocycleId;
+  const range = formatRangeWithYear(selectedMacrocycle.startDate, selectedMacrocycle.endDate, currentYear);
 
   const positionFallbackPopover = useCallback(() => {
     const pop = popoverRef.current;
@@ -167,82 +168,66 @@ export function RoadmapSelector({
   }, [macrocycles, units]);
 
   return (
-    <div className="relative flex w-full items-center gap-2 xl:w-auto">
-      {/* Unified Segmented Date Control */}
-      <div className="inline-flex min-h-10 min-w-0 flex-1 items-stretch pointer-coarse:min-h-[46px] overflow-hidden rounded-xl border border-black/[0.1] bg-slop-ground dark:border-white/[0.12] xl:flex-initial">
-        <button
-          type="button"
-          onClick={() => onStepMacrocycle('older')}
-          disabled={!hasOlderMacrocycle}
-          aria-label="Older macrocycle"
-          title="Older macrocycle"
-          className="flex min-w-9 shrink-0 items-center justify-center pointer-coarse:min-w-11 border-r border-black/[0.08] text-stone-700 transition hover:bg-slop-panel hover:text-slop-ink active:bg-slop-canvas disabled:opacity-35 disabled:hover:bg-transparent dark:border-white/[0.1] dark:text-stone-300"
-        >
-          <ChevronLeft aria-hidden="true" className="h-4 w-4" />
-        </button>
-
-        <button
-          ref={triggerRef}
-          type="button"
-          popoverTarget={popoverId}
-          onKeyDown={(e) => {
-            if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-              e.preventDefault();
-              popoverRef.current?.showPopover?.();
-            }
-          }}
-          aria-haspopup="listbox"
-          aria-expanded={open}
-          aria-controls={popoverId}
-          aria-label="Select macrocycle"
-          className="flex min-w-0 flex-1 items-center justify-between gap-2.5 px-3 py-2 text-left transition hover:bg-slop-panel xl:min-w-[215px]"
-        >
-          <span className="flex min-w-0 items-center gap-2">
-            <Calendar
-              aria-hidden="true"
-              className="h-3.5 w-3.5 shrink-0 text-stone-500 dark:text-stone-400"
-            />
-            <span className="truncate text-[0.8125rem] font-bold tracking-tight text-slop-ink">
-              {formatRangeWithYear(
-                selectedMacrocycle.startDate,
-                selectedMacrocycle.endDate,
-                currentYear
-              )}
-            </span>
-          </span>
-          <ChevronDown
-            aria-hidden="true"
-            className={`h-3.5 w-3.5 shrink-0 text-stone-500 transition-transform duration-150 dark:text-stone-400 ${
-              open ? 'rotate-180 text-slop-ink' : ''
-            }`}
-          />
-        </button>
-
-        <button
-          type="button"
-          onClick={() => onStepMacrocycle('newer')}
-          disabled={!hasNewerMacrocycle}
-          aria-label="Newer macrocycle"
-          title="Newer macrocycle"
-          className="flex min-w-9 shrink-0 items-center justify-center pointer-coarse:min-w-11 border-l border-black/[0.08] text-stone-700 transition hover:bg-slop-panel hover:text-slop-ink active:bg-slop-canvas disabled:opacity-35 disabled:hover:bg-transparent dark:border-white/[0.1] dark:text-stone-300"
-        >
-          <ChevronRight aria-hidden="true" className="h-4 w-4" />
-        </button>
-      </div>
-
-      {/* Current button always present to prevent layout shift */}
+    <div className="relative flex min-w-0 items-center gap-1">
+      {/* The arrows come first so they stay put while the dates beside them change width */}
       <button
         type="button"
-        disabled={isOnDefault || !defaultMacrocycleId}
-        onClick={() => {
-          if (!defaultMacrocycleId || isOnDefault) return;
-          closePopover(false);
-          onSelectMacrocycle(defaultMacrocycleId);
-        }}
-        className="slop-btn inline-flex min-h-10 shrink-0 items-center pointer-coarse:min-h-11 justify-center rounded-xl border border-black/[0.1] bg-slop-ground px-3.5 py-2 text-xs font-bold text-slop-ink transition hover:border-slop-accent/40 hover:bg-slop-soft-tint hover:text-slop-accent disabled:cursor-default disabled:border-black/[0.07] disabled:bg-transparent disabled:text-stone-500 disabled:opacity-55 disabled:hover:bg-transparent disabled:hover:text-stone-500 dark:border-white/[0.12] dark:disabled:border-white/[0.08] dark:disabled:text-stone-500 dark:disabled:hover:text-stone-500"
+        onClick={() => onStepMacrocycle('older')}
+        disabled={!hasOlderMacrocycle}
+        aria-label="Older macrocycle"
+        title="Older macrocycle"
+        className="-ml-2.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-stone-600 transition-colors hover:bg-slop-panel hover:text-slop-ink disabled:opacity-30 disabled:hover:bg-transparent dark:text-stone-300 pointer-coarse:h-11 pointer-coarse:w-11"
       >
-        Current
+        <ChevronLeft aria-hidden="true" className="h-5 w-5" />
       </button>
+      <button
+        type="button"
+        onClick={() => onStepMacrocycle('newer')}
+        disabled={!hasNewerMacrocycle}
+        aria-label="Newer macrocycle"
+        title="Newer macrocycle"
+        className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-stone-600 transition-colors hover:bg-slop-panel hover:text-slop-ink disabled:opacity-30 disabled:hover:bg-transparent dark:text-stone-300 pointer-coarse:h-11 pointer-coarse:w-11"
+      >
+        <ChevronRight aria-hidden="true" className="h-5 w-5" />
+      </button>
+
+      <button
+        ref={triggerRef}
+        type="button"
+        popoverTarget={popoverId}
+        onKeyDown={(e) => {
+          if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+            e.preventDefault();
+            popoverRef.current?.showPopover?.();
+          }
+        }}
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        aria-controls={popoverId}
+        aria-label={`Select macrocycle, ${range}`}
+        className="font-display flex min-h-10 min-w-0 items-center gap-1.5 rounded-lg px-1.5 text-left text-xl font-semibold text-slop-ink transition-colors hover:bg-slop-panel sm:text-2xl pointer-coarse:min-h-11"
+      >
+        <span className="truncate">{range}</span>
+        <ChevronDown
+          aria-hidden="true"
+          className={`h-4 w-4 shrink-0 text-stone-500 transition-transform duration-150 dark:text-stone-400 ${
+            open ? 'rotate-180' : ''
+          }`}
+        />
+      </button>
+
+      {defaultMacrocycleId && !isOnDefault && (
+        <button
+          type="button"
+          onClick={() => {
+            closePopover(false);
+            onSelectMacrocycle(defaultMacrocycleId);
+          }}
+          className="min-h-10 shrink-0 rounded-lg px-2 text-sm font-bold text-slop-accent transition-colors hover:bg-slop-soft-tint pointer-coarse:min-h-11"
+        >
+          Current
+        </button>
+      )}
 
       {/* Native Popover Macrocycle Picker */}
       <div
@@ -303,12 +288,12 @@ export function RoadmapSelector({
 
               <span className="shrink-0 text-right">
                 <span
-                  className={`inline-block rounded-md px-1.5 py-0.5 text-[10px] font-bold ${
+                  className={`inline-block text-xs font-bold ${
                     item.isCurrent
-                      ? 'bg-slop-accent/15 text-slop-accent'
+                      ? 'text-slop-accent'
                       : item.assessment
-                        ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-300'
-                        : 'bg-stone-100 text-stone-600 dark:bg-white/[0.08] dark:text-stone-400'
+                        ? 'text-emerald-700 dark:text-emerald-400'
+                        : 'text-stone-500 dark:text-stone-400'
                   }`}
                 >
                   {meta.badge}

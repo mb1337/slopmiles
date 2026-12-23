@@ -1,0 +1,235 @@
+import { Check, ChevronDown, Dumbbell, Flag, StickyNote } from 'lucide-react';
+import type { ReactNode } from 'react';
+import { shoeDisplayName } from '../../shared/runShoes';
+import type { TrainingDay } from '../../shared/trainingWeeks';
+import type { DefaultWorkoutTimes, ShoeWithStats, UnitPreference } from '../../shared/types';
+import {
+  describeSyncedStrength,
+  formatScheduledTime12h,
+  getSyncedStrength,
+  hasSeparateStrengthAddon,
+  isStrengthTrainingCompleted,
+  isWorkoutCompleted,
+  isWorkoutScheduleSettled,
+  isWorkoutTitleCrossedOff,
+  resolveWorkoutScheduledTime,
+} from '../../shared/workoutUtils';
+import { formatDistance, formatDistanceFromMeters, formatPace, WORKOUT_STYLES } from '../lib/format';
+import { PlanBar } from './PlanBar';
+import { ShoeThumbnail } from './ShoeThumbnail';
+import { splitRowClass } from './SplitList';
+
+const UNPLANNED_RUN_HEX = '#10B981';
+
+export function isMissedDay(day: TrainingDay): boolean {
+  const { workout } = day;
+  return (
+    day.isPast &&
+    workout !== null &&
+    workout.workoutType !== 'rest' &&
+    !workout.completed &&
+    day.runs.length === 0
+  );
+}
+
+/** Minutes planned and minutes done, the two lengths a day's bar is drawn from. */
+export function getDayMinutes(day: TrainingDay): { planned: number; done: number } {
+  const { workout } = day;
+  const planned = workout?.targetDurationMinutes ?? 0;
+  if (day.runs.length > 0) return { planned, done: Math.round(day.loggedMovingSeconds / 60) };
+  if (!workout) return { planned, done: 0 };
+  const strength = workout.workoutType === 'strength' ? getSyncedStrength(workout) : undefined;
+  if (strength) return { planned, done: Math.round(strength.durationSeconds / 60) };
+  // Checked off by hand: nothing was recorded, so it counts as done to plan.
+  const done = workout.workoutType === 'strength' ? isStrengthTrainingCompleted(workout) : workout.completed;
+  return { planned, done: done ? planned : 0 };
+}
+
+export function getDayTitle(day: TrainingDay): string {
+  if (day.workout) return day.workout.title;
+  if (day.runs.length === 1) return day.runs[0].name;
+  if (day.runs.length > 1) return `${day.runs[0].name} +${day.runs.length - 1}`;
+  if (day.races.length > 0) return day.races[0].name;
+  // No workout means the day sits outside any plan (planned rest days carry a 'rest' workout).
+  return day.isPast ? 'No run' : 'Not planned';
+}
+
+/**
+ * One day of the week list. Every bar in the week shares one time scale, so the list doubles as a
+ * chart of the week: the pale bar is the plan, and the solid bar is what was done.
+ */
+export function WeekDayRow({
+  day,
+  units,
+  timezone,
+  defaultWorkoutTimes,
+  shoesById,
+  scaleMinutes,
+  isSelected,
+  isSplit,
+  detailId,
+  onSelect,
+}: {
+  day: TrainingDay;
+  units: UnitPreference;
+  timezone?: string;
+  defaultWorkoutTimes?: DefaultWorkoutTimes;
+  shoesById: ReadonlyMap<string, ShoeWithStats>;
+  /** Minutes a full-width bar stands for. */
+  scaleMinutes: number;
+  /** Shown beside the list, or opened below this row. */
+  isSelected: boolean;
+  /** The day opens beside the list instead of below its row. */
+  isSplit: boolean;
+  detailId: string;
+  onSelect: () => void;
+}) {
+  const { workout } = day;
+  const style = workout ? (WORKOUT_STYLES[workout.workoutType] ?? WORKOUT_STYLES.easy) : null;
+  const hasRuns = day.runs.length > 0;
+  const isMissed = isMissedDay(day);
+  const isEmpty = !workout && !hasRuns && day.races.length === 0;
+  const isDone = workout ? isWorkoutCompleted(workout) : hasRuns;
+  const { planned, done } = getDayMinutes(day);
+  // A run on a rest day is extra, not rest, so it takes the unplanned color.
+  const barHex = style && workout?.workoutType !== 'rest' ? style.hex : UNPLANNED_RUN_HEX;
+  const syncedStrength =
+    workout?.workoutType === 'strength' && !hasRuns ? getSyncedStrength(workout) : undefined;
+  const scheduledTime =
+    workout && !hasRuns && !isMissed && !isWorkoutScheduleSettled(workout)
+      ? formatScheduledTime12h(resolveWorkoutScheduledTime(workout, defaultWorkoutTimes))
+      : null;
+  const shoeId = day.runs.find((run) => run.shoeId && shoesById.has(run.shoeId))?.shoeId;
+  const shoe = shoeId ? shoesById.get(shoeId) : undefined;
+
+  const meta: ReactNode[] = [];
+  if (isMissed) meta.push(<span className="font-bold text-rose-700 dark:text-rose-400">Missed</span>);
+  if (style) meta.push(<span className={`font-semibold ${style.text}`}>{style.label}</span>);
+  if (scheduledTime) meta.push(scheduledTime);
+  if (day.runs.length === 1 && day.runs[0].averageSpeedMps > 0) {
+    meta.push(formatPace(day.runs[0].averageSpeedMps, units));
+  }
+  if (syncedStrength) meta.push(describeSyncedStrength(syncedStrength, timezone).summary[0]);
+  if (workout?.treadmill && !hasRuns) meta.push('Treadmill');
+
+  const [amount, amountNote] = hasRuns
+    ? [`${done} min`, formatDistanceFromMeters(day.loggedDistanceMeters, units)]
+    : [
+        done || planned ? `${done || planned} min` : null,
+        workout && workout.targetDistanceKm > 0 ? `~${formatDistance(workout.targetDistanceKm, units)}` : null,
+      ];
+
+  return (
+    <button
+      type="button"
+      aria-expanded={isSplit ? undefined : isSelected}
+      aria-current={isSplit && isSelected ? 'true' : undefined}
+      aria-controls={isSelected ? detailId : undefined}
+      onClick={onSelect}
+      className={splitRowClass(isSplit, isSelected)}
+    >
+      <span className={`w-9 shrink-0 text-center ${day.isToday ? 'text-slop-accent' : 'text-slop-ink'}`}>
+        <span
+          className={`block text-xs font-semibold ${day.isToday ? '' : 'text-stone-500 dark:text-stone-400'}`}
+        >
+          {day.isToday ? 'Today' : day.dayOfWeek.slice(0, 3)}
+        </span>
+        <span className="font-display block text-xl font-semibold leading-tight tabular-nums">
+          {Number(day.date.slice(8, 10))}
+        </span>
+      </span>
+
+      <span className="min-w-0 flex-1">
+        <span className="flex items-baseline justify-between gap-3">
+          <span
+            className={`text-sm ${isSelected && !isSplit ? 'min-w-0 break-words' : 'truncate'} ${
+              isEmpty
+                ? 'text-stone-500 dark:text-stone-400'
+                : isMissed || (workout && isWorkoutTitleCrossedOff(workout))
+                  ? 'font-bold text-stone-500 dark:text-stone-400'
+                  : 'font-bold text-slop-ink'
+            } ${workout && isWorkoutTitleCrossedOff(workout) ? 'line-through' : ''}`}
+          >
+            {getDayTitle(day)}
+          </span>
+          <span
+            className={`font-mono-num inline-flex shrink-0 items-center gap-1.5 text-[0.8125rem] font-bold ${
+              done > 0 ? 'text-slop-ink' : 'text-stone-500 dark:text-stone-400'
+            }`}
+          >
+            {isDone && (
+              <>
+                <Check
+                  aria-hidden="true"
+                  className="h-3.5 w-3.5 stroke-[3] text-emerald-600 dark:text-emerald-400"
+                />
+                <span className="sr-only">Done</span>
+              </>
+            )}
+            {amount}
+          </span>
+        </span>
+
+        <span className="mt-0.5 flex items-center justify-between gap-3 text-xs text-stone-500 dark:text-stone-400">
+          <span className="flex min-w-0 items-center gap-1.5">
+            <span className="truncate">
+              {meta.map((part, index) => (
+                <span key={index}>
+                  {index > 0 && ' · '}
+                  {part}
+                </span>
+              ))}
+            </span>
+            {day.races.length > 0 && (
+              <span
+                title={day.races[0].name}
+                className="inline-flex min-w-0 items-center gap-1 font-semibold text-fuchsia-800 dark:text-fuchsia-300"
+              >
+                <Flag aria-hidden="true" className="h-3 w-3 shrink-0" />
+                <span className="truncate">{day.races[0].name}</span>
+              </span>
+            )}
+            {workout && hasSeparateStrengthAddon(workout) && (
+              <span
+                className={`shrink-0 ${
+                  workout.strengthCompleted
+                    ? 'text-emerald-600 dark:text-emerald-400'
+                    : 'text-violet-600 dark:text-violet-400'
+                }`}
+              >
+                <Dumbbell aria-hidden="true" className="h-3.5 w-3.5" />
+                <span className="sr-only">
+                  {workout.strengthCompleted ? 'Strength add-on done' : 'Strength add-on to do'}
+                </span>
+              </span>
+            )}
+            {day.runs.some((run) => (run.notes?.length ?? 0) > 0) && (
+              <span className="shrink-0 text-sky-700 dark:text-sky-400">
+                <StickyNote aria-hidden="true" className="h-3.5 w-3.5" />
+                <span className="sr-only">Has a note</span>
+              </span>
+            )}
+            {shoe && (
+              <span title={shoeDisplayName(shoe)} className="inline-flex shrink-0">
+                <ShoeThumbnail shoe={shoe} size="xs" />
+                <span className="sr-only">Shoe: {shoeDisplayName(shoe)}</span>
+              </span>
+            )}
+          </span>
+          {amountNote && <span className="font-mono-num shrink-0">{amountNote}</span>}
+        </span>
+
+        <PlanBar planned={planned} done={done} scale={scaleMinutes} color={barHex} />
+      </span>
+
+      {!isSplit && (
+        <ChevronDown
+          aria-hidden="true"
+          className={`h-4 w-4 shrink-0 text-stone-400 transition-transform duration-200 motion-reduce:transition-none dark:text-stone-500 ${
+            isSelected ? 'rotate-180' : ''
+          }`}
+        />
+      )}
+    </button>
+  );
+}

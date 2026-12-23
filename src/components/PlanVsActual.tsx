@@ -111,17 +111,17 @@ export function PlanVsActual({
 
   return (
     <>
-      <table className="w-full max-w-xl table-fixed border-y border-black/[0.07] text-left text-xs dark:border-white/[0.08] sm:text-sm">
+      <table className="w-full max-w-xl table-fixed text-left text-sm">
         <caption className="sr-only">Planned targets compared with what was recorded</caption>
         <thead>
-          <tr className="text-[0.6875rem] uppercase tracking-wider">
-            <td className="w-24 sm:w-32" />
-            <th scope="col" className="py-2 pr-3 font-medium text-stone-500 dark:text-stone-400">
+          <tr className="text-xs">
+            <td className="w-24" />
+            <th scope="col" className="pb-1.5 pr-3 font-medium text-stone-500 dark:text-stone-400">
               Planned
             </th>
             <th
               scope="col"
-              className={`${workout.structure ? 'w-28' : 'w-20'} py-2 font-bold text-emerald-700 dark:text-emerald-400 sm:w-40`}
+              className={`${workout.structure ? 'w-28' : 'w-20'} pb-1.5 font-bold text-emerald-700 dark:text-emerald-400 sm:w-32`}
             >
               Actual
             </th>

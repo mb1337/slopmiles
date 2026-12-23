@@ -67,7 +67,7 @@ export function TreadmillDistanceEditor({
     <form
       onSubmit={(e) => void handleSubmit(e)}
       noValidate
-      className="mt-3 max-w-md border-l-2 border-amber-500/80 py-1.5 pl-3.5"
+      className="mt-4 max-w-md"
     >
       <label
         htmlFor={inputId}
