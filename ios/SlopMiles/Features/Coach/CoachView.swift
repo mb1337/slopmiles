@@ -482,8 +482,13 @@ private struct ChatThreadView: View {
             .scrollDismissesKeyboard(.interactively)
             // Tapping the conversation puts the keyboard away; buttons and starters keep their taps.
             .onTapGesture { inputFocused = false }
-            .onChange(of: coach.messages.count) { scrollToBottom(proxy) }
-            .onChange(of: coach.pendingMessage) { scrollToBottom(proxy) }
+            .onChange(of: ThreadContent(coach)) { old, new in
+                if new.continues(old) {
+                    withAnimation { proxy.scrollTo(bottomID, anchor: .bottom) }
+                } else {
+                    proxy.scrollTo(bottomID, anchor: .bottom)
+                }
+            }
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 ChatComposer(
                     text: draft,
@@ -528,9 +533,26 @@ private struct ChatThreadView: View {
             }
         }
     }
+}
 
-    private func scrollToBottom(_ proxy: ScrollViewProxy) {
-        withAnimation { proxy.scrollTo(bottomID, anchor: .bottom) }
+/// What the thread shows, to tell a message joining the conversation on screen (scroll to it) from
+/// another conversation loading (start at its end, without scrolling through it).
+private struct ThreadContent: Equatable {
+    var sessionID: String?
+    var messageCount: Int
+    var pendingMessage: String?
+
+    init(_ coach: CoachStore) {
+        sessionID = coach.activeSessionID
+        messageCount = coach.messages.count
+        pendingMessage = coach.pendingMessage
+    }
+
+    func continues(_ old: ThreadContent) -> Bool {
+        // A new conversation gets its ID along with the first reply.
+        if old.sessionID == nil { return sessionID == nil || (old.pendingMessage != nil && messageCount > 0) }
+        // Opening a conversation empties the thread until its messages load.
+        return sessionID == old.sessionID && old.messageCount > 0
     }
 }
 
