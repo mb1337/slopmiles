@@ -63,6 +63,7 @@ function hourTicks(maxMinutes: number): number[] {
 /** Evenly spaced whole-number gridlines around the values. */
 function evenTicks(values: Array<number | undefined>): number[] {
   const known = values.filter((value) => value !== undefined);
+  if (known.length === 0) return [];
   const min = Math.min(...known);
   const step = Math.max(1, Math.ceil((Math.max(...known) - min) / 4));
   const start = Math.floor(min / step) * step;
@@ -211,19 +212,23 @@ export function FitnessCharts({
     itemStyle: { color: isDark ? '#F4F1EA' : '#1F1D1A', padding: 0 },
     isAnimationActive: false,
   };
-  const timeAxis = (fromIso: string) => (
-    <XAxis
-      dataKey="time"
-      type="number"
-      scale="time"
-      domain={[toTime(fromIso), toTime(todayIso)]}
-      ticks={monthTicks(fromIso, todayIso)}
-      tickFormatter={formatMonth}
-      tick={tick}
-      axisLine={false}
-      tickLine={false}
-    />
-  );
+  const timeAxis = (fromIso: string) => {
+    const start = toTime(fromIso);
+    const end = Math.max(start, toTime(todayIso));
+    return (
+      <XAxis
+        dataKey="time"
+        type="number"
+        scale="time"
+        domain={[start, end]}
+        ticks={monthTicks(fromIso, toIso(end))}
+        tickFormatter={formatMonth}
+        tick={tick}
+        axisLine={false}
+        tickLine={false}
+      />
+    );
+  };
   const dayLabel = (time: number) => formatShortDate(toIso(time));
 
   // Fitness, fatigue and form

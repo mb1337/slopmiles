@@ -270,7 +270,7 @@ private struct ElevationGraph: View {
         }
         let part = highlight?.elevation ?? []
         let range = Self.range(of: part.isEmpty ? elevation : part)
-        let low = Int((range.lowerBound * unitsPerMeter).rounded())
+        let low = String(Int((range.lowerBound * unitsPerMeter).rounded()))
         let span = String(localized: "\(low) to \(units.elevation(meters: range.upperBound))")
         guard let highlight, !part.isEmpty else { return span }
         return "\(highlight.title) · \(span)"

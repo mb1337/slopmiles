@@ -1005,6 +1005,7 @@ export interface ProposedRaceRemoval {
   name: string;
   date: string;
   distance: string;
+  finishTime?: string | null;
 }
 
 export interface ProposedNoteRemoval {

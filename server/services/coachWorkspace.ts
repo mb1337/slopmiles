@@ -1949,6 +1949,7 @@ ${healthSection}${buildSkillsSection(skills)}## Workspace Files
                 name: existing.name,
                 date: existing.date,
                 distance: existing.distance,
+                finishTime: existing.finishTime ?? null,
               });
             }
           }

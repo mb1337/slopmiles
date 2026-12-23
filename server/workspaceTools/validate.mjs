@@ -414,8 +414,44 @@ function validateChatWorkspace() {
         if (!r || typeof r.distance !== 'string' || !r.distance.trim()) {
           errors.push(`races.json[${i}]: distance is required`);
         }
-        if (r?.finishTime && !/^(\d{1,3}:)?\d{1,3}:[0-5]\d$/.test(String(r.finishTime).trim())) {
-          errors.push(`races.json[${i}]: finishTime must be h:mm:ss or mm:ss`);
+        if (r?.finishTime !== undefined && r?.finishTime !== null && r?.finishTime !== '') {
+          if (typeof r.finishTime !== 'string') {
+            errors.push(`races.json[${i}]: finishTime must be a string (h:mm:ss or mm:ss)`);
+          } else {
+            const raw = r.finishTime.trim();
+            if (raw) {
+              const m = raw.match(/^(?:(\d{1,3}):)?(\d{1,3}):([0-5]\d)(?:\.\d+)?$/);
+              const hours = m ? Number(m[1] ?? 0) : 0;
+              const minutes = m ? Number(m[2]) : 0;
+              const seconds = m ? Number(m[3]) : 0;
+              const total = m && (m[1] === undefined || minutes <= 59) ? hours * 3600 + minutes * 60 + seconds : 0;
+              if (!(total > 0)) {
+                errors.push(`races.json[${i}]: finishTime must be h:mm:ss or mm:ss`);
+              } else {
+                if (TODAY_ISO && typeof r.date === 'string' && ISO_RE.test(r.date) && r.date > TODAY_ISO) {
+                  errors.push(`races.json[${i}]: finishTime cannot be set on a future race`);
+                }
+                const distNorm =
+                  typeof r.distance === 'string'
+                    ? r.distance.trim().toLowerCase().replace(/[\s_-]+/g, '')
+                    : '';
+                let meters = null;
+                if (/^(half(marathon)?|hm|13\.1(mi(les?)?)?|21\.1k(m)?)$/.test(distNorm)) meters = 21097.5;
+                else if (/^((full)?marathon|full|fm|26\.2(mi(les?)?)?|42\.2k(m)?)$/.test(distNorm)) meters = 42195;
+                else if (distNorm === 'mile') meters = MILE;
+                else {
+                  const dm = distNorm.match(/^(\d+(?:\.\d+)?)(m|meters?|km?|kilometers?|mi|miles?)$/);
+                  const val = dm ? Number(dm[1]) : 0;
+                  if (dm && val > 0) {
+                    meters = dm[2].startsWith('mi') ? val * MILE : dm[2].startsWith('k') ? val * 1000 : val;
+                  }
+                }
+                if (meters !== null && meters / total > 7.5) {
+                  errors.push(`races.json[${i}]: finishTime ${raw} is too fast for ${r.distance.trim()} (enter h:mm:ss)`);
+                }
+              }
+            }
+          }
         }
       });
     }

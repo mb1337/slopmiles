@@ -1436,6 +1436,9 @@ function applyRaceResult(race: RaceEvent, body: Record<string, unknown>): string
       race.finishRunId =
         typeof body.finishRunId === 'string' ? body.finishRunId.trim() || undefined : undefined;
     }
+  } else if (race.finishTime) {
+    const parsed = parseFinishTime(race.finishTime, race.distance);
+    if (!parsed.ok) return parsed.error;
   }
   const todayIso = getLocalDateIso(new Date(), getScheduleConfig().timezone);
   if (race.finishTime && race.date > todayIso) {

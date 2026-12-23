@@ -55,7 +55,10 @@ struct RaceEditorSheet: View {
                             timeField(String(localized: "Finish Time"), prompt: "1:39:12", text: finishTime, field: .finish)
                         }
                     }
-                    if canHaveResult, let suggestedResult, draft.finishTime != suggestedResult.finishTime {
+                    if canHaveResult, let suggestedResult, let race,
+                       day == race.date,
+                       draft.distance.trimmingCharacters(in: .whitespaces) == race.distance,
+                       draft.finishTime != suggestedResult.finishTime {
                         Button("Use \(suggestedResult.finishTime) from your run") {
                             draft.finishTime = suggestedResult.finishTime
                             draft.finishRunId = suggestedResult.runId

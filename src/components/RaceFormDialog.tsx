@@ -261,7 +261,12 @@ function RaceForm({
               />
             </div>
           )}
-          {canHaveResult && suggestedResult && finishTime !== suggestedResult.finishTime && (
+          {canHaveResult &&
+            suggestedResult &&
+            race &&
+            date === race.date &&
+            distance.trim() === race.distance &&
+            finishTime !== suggestedResult.finishTime && (
             <button
               type="button"
               onClick={() => {

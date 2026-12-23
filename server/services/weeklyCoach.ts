@@ -492,7 +492,7 @@ export async function generateWeeklyCoachingReview(
   });
 
   try {
-    const upcomingRacesCount = races.filter((r) => r.date >= todayIso).length;
+    const upcomingRacesCount = races.filter((r) => r.date >= todayIso && !r.finishTime).length;
     const prompt = buildWeeklyReviewPrompt({
       todayIso,
       timezone: schedule.timezone,

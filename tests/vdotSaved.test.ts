@@ -31,6 +31,7 @@ process.env.AGY_CLI_PATH = mockAgyPath;
 
 const db = await import('../server/db.js');
 const coachChat = await import('../server/services/coachChat.js');
+const { buildFitnessHealth, buildRaceInsight } = await import('../server/services/fitness.js');
 
 after(() => {
   db.closeDb();
@@ -313,5 +314,96 @@ describe('saved VDOT storage and chat auto-apply', () => {
     assert.equal(turn.assistantMessage.actions?.proposal, undefined);
     assert.equal(turn.currentVdot?.value, 51.2);
     assert.equal(db.listVdotHistory()[0].detail, 'Jingle Bell 10K in 40:05');
+  });
+});
+
+describe('race insights and fitness health', () => {
+  it('re-suggests VDOT when a race finish time changes on the same effort date', () => {
+    const race = {
+      id: 'race-half',
+      name: 'Lakefront Half',
+      date: '2026-11-01',
+      distance: 'Half Marathon',
+      finishTime: '1:39:00',
+      createdAt: '2026-09-01T00:00:00Z',
+    };
+    const fromWatch = buildRaceInsight({
+      race: { ...race, finishTime: '1:41:00' },
+      todayIso: '2026-11-02',
+      currentVdot: null,
+      runs: [],
+    });
+    assert.ok(fromWatch.vdotSuggestion);
+    const savedFromWatch: VdotRecord = {
+      value: fromWatch.vdotSuggestion.value,
+      source: 'race',
+      detail: fromWatch.vdotSuggestion.detail,
+      effortDate: race.date,
+      setBy: 'athlete',
+      updatedAt: '2026-11-02T12:00:00Z',
+    };
+
+    // Already applied -> hidden.
+    assert.equal(
+      buildRaceInsight({
+        race: { ...race, finishTime: '1:41:00' },
+        todayIso: '2026-11-02',
+        currentVdot: savedFromWatch,
+        runs: [],
+      }).vdotSuggestion,
+      undefined
+    );
+
+    // Official chip time yields a higher VDOT -> offered again.
+    const official = buildRaceInsight({
+      race,
+      todayIso: '2026-11-02',
+      currentVdot: savedFromWatch,
+      runs: [],
+    });
+    assert.ok(official.vdotSuggestion);
+    assert.ok(official.vdotSuggestion.value > savedFromWatch.value);
+  });
+
+  it('ignores runs with zero HR-zone time in the decoupling series', () => {
+    const health = buildFitnessHealth(
+      {
+        todayIso: '2026-11-02',
+        heartRateProfile: {
+          maxHr: 190,
+          maxHrSource: 'default',
+          restingHr: 55,
+          restingHrSource: 'default',
+          zones: [
+            { zone: 1, label: 'Recovery', minBpm: 120, maxBpm: 136 },
+            { zone: 2, label: 'Aerobic', minBpm: 136, maxBpm: 150 },
+            { zone: 3, label: 'Tempo', minBpm: 150, maxBpm: 163 },
+            { zone: 4, label: 'Threshold', minBpm: 163, maxBpm: 177 },
+            { zone: 5, label: 'VO2max', minBpm: 177, maxBpm: 190 },
+          ],
+        },
+        daily: [],
+        load: [],
+        workouts: [
+          {
+            id: 'zero-hr',
+            date: '2026-11-01',
+            dayOfWeek: 'Sunday',
+            activityType: 'running',
+            isRun: true,
+            isIndoor: false,
+            movingSeconds: 3600,
+            elapsedSeconds: 3600,
+            hrZoneSeconds: [0, 0, 0, 0, 0],
+            aerobicDecouplingPct: 3.2,
+            hasSeries: false,
+          },
+        ],
+        series: {},
+        snapshot: '',
+      },
+      { todayIso: '2026-11-02', weekStartDow: 1 }
+    );
+    assert.deepEqual(health.decoupling, []);
   });
 });

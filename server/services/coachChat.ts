@@ -319,7 +319,7 @@ function buildCoachChatPrompt(params: {
     profileLines.push('- Strength: 0/wk');
   }
 
-  const upcomingRaces = races.filter((r) => r.date >= todayIso);
+  const upcomingRaces = races.filter((r) => r.date >= todayIso && !r.finishTime);
   const nextRace = upcomingRaces[0];
   const nextRaceLine = nextRace
     ? `Next race: ${nextRace.name} (${nextRace.distance}) on ${nextRace.date}${nextRace.goalTime ? ` (goal ${nextRace.goalTime})` : ''} · ${upcomingRaces.length} upcoming total`
@@ -1060,7 +1060,8 @@ function stageCoachChatProposal(
       if (
         existing.name.trim() !== rem.name.trim() ||
         existing.date !== rem.date ||
-        existing.distance.trim() !== rem.distance.trim()
+        existing.distance.trim() !== rem.distance.trim() ||
+        ('finishTime' in rem && normalizeOpt(existing.finishTime) !== normalizeOpt(rem.finishTime))
       ) {
         throw new Error(
           `Cannot apply: race "${rem.name}" has been modified since this proposal was created.`

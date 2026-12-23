@@ -113,6 +113,7 @@ struct AppleHealthTests {
 
         #expect(RunRoute(locations: [], workoutStart: start) == nil)
         #expect(RunRoute(locations: [fix(0, north: 0)], workoutStart: start) == nil)
+        #expect(RunRoute(locations: [fix(0, north: 0), fix(10, north: 0)], workoutStart: start) == nil)
 
         // Durations leave out the pause: this split starts 5 s in and has 25 s of running, 20 before the pause.
         let split = BreakdownRow(n: 1, start: .moving(5), seconds: 25)
@@ -124,6 +125,8 @@ struct AppleHealthTests {
         #expect(norths(route.part(in: 605...610)) == [[2015, 2030]])
         #expect(!route.covers(100...500))
         #expect(route.part(in: 100...500).isEmpty)
+        #expect(!route.covers(10...10))
+        #expect(route.part(in: 10...10).isEmpty)
 
         // The elevation graph covers the same part. Being carried away adds no distance.
         let graph = route.elevation(of: route.part(in: 605...610))

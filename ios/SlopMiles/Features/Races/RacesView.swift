@@ -9,6 +9,7 @@ struct RacesView: View {
     @State private var pendingDelete: RaceEvent?
     @State private var busyRaceID: String?
     @State private var error: ErrorMessage?
+    @State private var loadedFitnessInputs: FitnessInputs?
 
     private struct Editor: Identifiable {
         var race: RaceEvent?
@@ -27,6 +28,12 @@ struct RacesView: View {
     var body: some View {
         let insights = Dictionary(
             (session.fitness?.races ?? []).map { ($0.raceId, $0) }, uniquingKeysWith: { first, _ in first }
+        )
+        let fitnessInputs = FitnessInputs(
+            races: session.races,
+            vdotUpdatedAt: session.settings?.currentVdot?.updatedAt,
+            lastRunSync: session.lastRunSync,
+            today: session.today
         )
         ScrollView {
             VStack(alignment: .leading, spacing: 28) {
@@ -58,13 +65,16 @@ struct RacesView: View {
             .padding(.bottom, 32)
         }
         .slopScreenBackground()
-        .task(id: FitnessInputs(
-            races: session.races,
-            vdotUpdatedAt: session.settings?.currentVdot?.updatedAt,
-            lastRunSync: session.lastRunSync,
-            today: session.today
-        )) {
+        .task(id: fitnessInputs) {
+            guard session.fitness == nil || loadedFitnessInputs != fitnessInputs else { return }
             await session.loadFitness()
+            guard !Task.isCancelled, let fitness = session.fitness else { return }
+            loadedFitnessInputs = FitnessInputs(
+                races: fitnessInputs.races,
+                vdotUpdatedAt: fitness.currentVdot?.updatedAt,
+                lastRunSync: fitnessInputs.lastRunSync,
+                today: fitnessInputs.today
+            )
         }
         .refreshable {
             async let races: Void = session.loadRaces()

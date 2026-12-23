@@ -236,7 +236,7 @@ export function CoachChatView({
   );
 
   const upcomingRacesCount = useMemo(
-    () => races.filter((r) => r.date >= todayIso).length,
+    () => races.filter((r) => r.date >= todayIso && !r.finishTime).length,
     [races, todayIso]
   );
 

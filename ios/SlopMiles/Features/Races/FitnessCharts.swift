@@ -222,14 +222,16 @@ struct FitnessCharts: View {
     /// The trend, carried to today at the current value.
     private var vdotSteps: [ValuePoint] {
         let steps = fitness.vdotTrend.compactMap(ValuePoint.init)
-        guard let current = fitness.currentVdot else { return steps }
-        return steps.filter { $0.id != fitness.todayIso } + [ValuePoint(id: fitness.todayIso, date: todayDate, value: current.value)]
+        guard let current = fitness.currentVdot else { return steps.sorted { $0.date < $1.date } }
+        return (steps.filter { $0.id != fitness.todayIso } + [ValuePoint(id: fitness.todayIso, date: todayDate, value: current.value)])
+            .sorted { $0.date < $1.date }
     }
 
     private func vo2Section(vdot: [ValuePoint], watch: [ValuePoint]) -> some View {
         // Dots mark real efforts, not the ends of the line.
         let efforts = Set(fitness.vdotHistory.compactMap(\.effortDate))
         let start = min(vdot.first?.date ?? todayDate, watch.first?.date ?? todayDate)
+        let end = max(todayDate, vdot.last?.date ?? todayDate, watch.last?.date ?? todayDate)
         let values = (vdot + watch).map(\.value)
         let selectedWatch = nearest(watch, to: vo2Selection, date: \.date)
         let selectedDate = selectedWatch?.date ?? vo2Selection
@@ -276,7 +278,7 @@ struct FitnessCharts: View {
                         .symbolSize(50)
                 }
             }
-            .chartXScale(domain: start...todayDate)
+            .chartXScale(domain: start...max(start, end))
             .chartYScale(domain: ((values.min() ?? 40) - 1).rounded(.down)...((values.max() ?? 50) + 1).rounded(.up))
             .chartXAxis { monthAxis }
             .chartYAxis { valueAxis { whole($0) } }

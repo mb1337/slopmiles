@@ -58,7 +58,9 @@ export function buildRaceInsight(options: {
       const usedAlready =
         currentVdot !== null &&
         (currentVdot.effortDate > race.date ||
-          (currentVdot.effortDate === race.date && currentVdot.source === 'race'));
+          (currentVdot.effortDate === race.date &&
+            currentVdot.source === 'race' &&
+            currentVdot.value === value));
       if (!usedAlready && !isVdotStale({ effortDate: race.date }, todayIso)) {
         const name = race.name.toLowerCase().includes(race.distance.toLowerCase())
           ? race.name
@@ -128,6 +130,7 @@ export function buildFitnessHealth(
       !workout.isIndoor &&
       workout.date >= since &&
       workout.movingSeconds >= DECOUPLING_MIN_SECONDS &&
+      total > 0 &&
       zones[0] + zones[1] >= total * DECOUPLING_MIN_EASY_SHARE
     ) {
       decoupling.push({ runId: workout.id, date: workout.date, pct: workout.aerobicDecouplingPct });

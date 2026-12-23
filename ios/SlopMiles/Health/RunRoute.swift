@@ -45,6 +45,7 @@ nonisolated struct RunRoute: Sendable {
             .sorted { $0.timestamp < $1.timestamp }
 
         var distance = 0.0
+        var segmentStartDistance = 0.0
         func point(_ fix: CLLocation) -> Point {
             Point(
                 offset: fix.timestamp.timeIntervalSince(workoutStart),
@@ -63,9 +64,10 @@ nonisolated struct RunRoute: Sendable {
                 distance += previous.distance(from: lastKept)
                 current.append(point(previous))
             }
-            if current.count > 1 { segments.append(current) }
+            if current.count > 1, distance > segmentStartDistance { segments.append(current) }
             current = []
             lastKept = nil
+            segmentStartDistance = distance
         }
         for fix in fixes {
             if let previous,
@@ -115,12 +117,14 @@ nonisolated struct RunRoute: Sendable {
 
     /// Whether any of the route was recorded during `window`.
     func covers(_ window: ClosedRange<TimeInterval>) -> Bool {
-        segments.contains { $0[0].offset < window.upperBound && $0[$0.count - 1].offset > window.lowerBound }
+        guard window.upperBound > window.lowerBound else { return false }
+        return segments.contains { $0[0].offset < window.upperBound && $0[$0.count - 1].offset > window.lowerBound }
     }
 
     /// The part of the route run during `window`, cut to its exact ends.
     func part(in window: ClosedRange<TimeInterval>) -> [[Point]] {
-        segments.compactMap { segment in
+        guard window.upperBound > window.lowerBound else { return [] }
+        return segments.compactMap { segment in
             var part: [Point] = []
             for (a, b) in zip(segment, segment.dropFirst()) where b.offset > window.lowerBound && a.offset < window.upperBound {
                 if part.isEmpty { part.append(Self.point(at: max(a.offset, window.lowerBound), from: a, to: b)) }

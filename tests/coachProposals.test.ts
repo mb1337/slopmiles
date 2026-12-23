@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -100,6 +101,65 @@ describe('race results from chat', () => {
       await applyCoachChatProposal('result');
       assert.equal(db.getRaceById('race-1')?.finishTime, '1:43:12');
       assert.equal(db.getRaceById('race-1')?.goalTime, '1:45:00');
+    } finally {
+      ws.cleanup();
+    }
+  });
+
+  it('validates races.json finishTime rules and blocks stale removals after a result is added', async () => {
+    const race = db.saveRace({
+      id: 'race-2',
+      name: 'Autumn Half',
+      date: '2026-11-01',
+      distance: 'Half Marathon',
+      createdAt: '2026-09-01T00:00:00Z',
+    });
+    const ws = createChatWorkspace({
+      todayIso: '2026-11-02',
+      timezone: 'America/Chicago',
+      athlete: db.getAppSettings().athlete,
+      activeReport: null,
+      allReports: [],
+      liveRuns: [],
+      races: [race],
+      memories: [],
+    });
+    try {
+      const file = path.join(ws.dir, 'races.json');
+      const [entry] = JSON.parse(fs.readFileSync(file, 'utf8'));
+      const validate = (entries: unknown[]) => {
+        fs.writeFileSync(file, JSON.stringify(entries));
+        try {
+          execFileSync(process.execPath, [path.join(ws.dir, 'tools', 'validate.mjs')], {
+            cwd: ws.dir,
+            stdio: 'pipe',
+          });
+          return null;
+        } catch (err) {
+          const e = err as { stdout?: Buffer; stderr?: Buffer };
+          return `${e.stdout?.toString() ?? ''}${e.stderr?.toString() ?? ''}`;
+        }
+      };
+
+      assert.match(validate([{ ...entry, finishTime: '1:75:00' }]) ?? '', /finishTime must be/);
+      assert.match(validate([{ ...entry, finishTime: '0:00' }]) ?? '', /finishTime must be/);
+      assert.match(validate([{ ...entry, finishTime: '1:40' }]) ?? '', /too fast for Half Marathon/);
+      assert.match(
+        validate([{ ...entry, date: '2026-11-10', finishTime: '1:43:12' }]) ?? '',
+        /future race/
+      );
+      assert.equal(validate([{ ...entry, finishTime: '1:43:12.4' }]), null);
+
+      // Removing the race stages its current finishTime (null); adding a result blocks apply.
+      fs.writeFileSync(file, JSON.stringify([]));
+      const { racesRemoved } = ws.readChanges();
+      const session = db.createCoachChatSession('Remove stale race');
+      appendProposal(session.id, 'remove-race', { status: 'pending', racesRemoved });
+      db.saveRace({ ...race, finishTime: '1:42:00' });
+      await assert.rejects(
+        () => applyCoachChatProposal('remove-race'),
+        /modified since this proposal was created/
+      );
     } finally {
       ws.cleanup();
     }

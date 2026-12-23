@@ -66,31 +66,54 @@ export function RacesView({
   const vdotVersion = currentVdot?.updatedAt ?? null;
   const onVdotChangeRef = useRef(onVdotChange);
   onVdotChangeRef.current = onVdotChange;
+  const inputsRef = useRef({ races, runsVersion, vdotVersion });
+  inputsRef.current = { races, runsVersion, vdotVersion };
+  const loadedInputsRef = useRef<{
+    races: RaceEvent[];
+    runsVersion: string | undefined;
+    vdotVersion: string | null;
+  } | null>(null);
 
   const requestRef = useRef(0);
   const loadFitness = useCallback(async () => {
     const request = ++requestRef.current;
+    const requested = inputsRef.current;
     try {
       const next = await api.getFitness();
       if (request !== requestRef.current) return;
+      const nextVdotVersion = next.currentVdot?.updatedAt ?? null;
+      loadedInputsRef.current = {
+        races: requested.races,
+        runsVersion: requested.runsVersion,
+        vdotVersion: nextVdotVersion,
+      };
       setFitness(next);
       setFitnessError(null);
       // The coach can set VDOT in the background.
-      if ((next.currentVdot?.updatedAt ?? null) !== vdotVersion) {
+      if (nextVdotVersion !== inputsRef.current.vdotVersion) {
         onVdotChangeRef.current(next.currentVdot);
       }
     } catch (err) {
       if (request !== requestRef.current) return;
       setFitnessError(err instanceof Error ? err.message : String(err));
     }
-  }, [vdotVersion]);
+  }, []);
 
   useEffect(() => {
+    const loaded = loadedInputsRef.current;
+    if (
+      loaded &&
+      loaded.races === races &&
+      loaded.runsVersion === runsVersion &&
+      loaded.vdotVersion === vdotVersion
+    ) {
+      return;
+    }
     void loadFitness();
     return () => {
       requestRef.current++;
     };
-  }, [loadFitness, races, runsVersion]);
+  }, [loadFitness, races, runsVersion, vdotVersion]);
 
   const insights = useMemo(
     () => new Map((fitness?.races ?? []).map((insight) => [insight.raceId, insight])),
