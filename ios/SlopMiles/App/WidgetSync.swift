@@ -62,7 +62,30 @@ enum WidgetSnapshotBuilder {
     }
 }
 
-/// Publishes the snapshot to the widget extension and reloads its timelines when it changes.
+/// Builds the Fitness widget's snapshot from the Races tab's data.
+enum FitnessSnapshotBuilder {
+    /// Load averages mean little before this many days; the Races tab hides its chart until then too.
+    static let minimumLoadDays = 14
+
+    static func build(fitness: FitnessResponse, theme: ThemeColorID, timeZone: TimeZone) -> FitnessSnapshot {
+        let load = fitness.health?.load ?? []
+        let colors = SlopTheme.widgetColors(theme)
+        return FitnessSnapshot(
+            accentLight: colors.accentLight,
+            accentDark: colors.accentDark,
+            backgroundLight: colors.surfaceLight,
+            backgroundDark: colors.surfaceDark,
+            load: load.count < minimumLoadDays ? [] : load.suffix(FitnessSnapshot.chartDays).map {
+                FitnessSnapshot.Day(date: $0.date, fitness: $0.fitness, fatigue: $0.fatigue, form: $0.form)
+            },
+            vdot: fitness.currentVdot?.value,
+            vo2Max: fitness.health?.vo2Max.last?.value,
+            timeZone: timeZone.identifier
+        )
+    }
+}
+
+/// Publishes the snapshots to the widget extension and reloads its timelines when they change.
 enum WidgetSync {
     static func publish(_ snapshot: WidgetSnapshot) {
         if WidgetSnapshotStore.save(snapshot) {
@@ -70,10 +93,19 @@ enum WidgetSync {
         }
     }
 
-    /// Signed out: the widget shows a sign-in prompt instead of stale training data.
+    static func publish(_ snapshot: FitnessSnapshot) {
+        if WidgetSnapshotStore.saveFitness(snapshot) {
+            WidgetCenter.shared.reloadTimelines(ofKind: WidgetSnapshotStore.fitnessWidgetKind)
+        }
+    }
+
+    /// Signed out: the widgets show a sign-in prompt instead of stale training data.
     static func clear() {
         if WidgetSnapshotStore.save(nil) {
             WidgetCenter.shared.reloadTimelines(ofKind: WidgetSnapshotStore.trainingWidgetKind)
+        }
+        if WidgetSnapshotStore.saveFitness(nil) {
+            WidgetCenter.shared.reloadTimelines(ofKind: WidgetSnapshotStore.fitnessWidgetKind)
         }
     }
 }

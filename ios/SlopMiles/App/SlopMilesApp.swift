@@ -33,7 +33,7 @@ struct RootView: View {
             .preferredColorScheme(appearance.colorScheme)
             .onOpenURL { url in
                 if let route = NotificationRoute(appURL: url) {
-                    // A widget tap: `MainTabView` opens the Training tab at that day.
+                    // A widget tap: `MainTabView` opens the tab it points at.
                     if isSignedIn { PushRegistrar.shared.pendingRoute = route }
                     return
                 }

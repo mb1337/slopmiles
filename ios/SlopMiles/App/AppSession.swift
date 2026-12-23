@@ -46,8 +46,11 @@ final class AppSession {
     private(set) var roadmapsLoadError: String?
     /// The last failure to load races, until a load or a saved change brings the current list.
     private(set) var racesLoadError: String?
-    /// VDOT history, predicted times and training trends, loaded by the Races tab.
+    /// VDOT history, predicted times and training trends, for the Races tab and the Fitness widget.
     private(set) var fitness: FitnessResponse?
+    /// Numbers fitness requests in the order they start, so a slow older one never replaces a newer one.
+    @ObservationIgnored private var fitnessRequests = 0
+    @ObservationIgnored private var loadedFitnessRequest = 0
     private(set) var fitnessLoadError: String?
     /// Set when the server's API version stopped matching this build.
     var compatibilityError: String?
@@ -170,6 +173,12 @@ final class AppSession {
         ))
     }
 
+    /// Waits for settings (the theme and time zone); whichever of the two loads last publishes.
+    private func publishFitnessSnapshot() {
+        guard let settings, let fitness else { return }
+        WidgetSync.publish(FitnessSnapshotBuilder.build(fitness: fitness, theme: settings.themeColor, timeZone: timeZone))
+    }
+
     /// Like the widget, the watch keeps what it has until settings and plans have loaded.
     private func updateWatch() {
         guard let settings, hasLoadedReports, loadError == nil else { return }
@@ -202,12 +211,13 @@ final class AppSession {
         async let shoes: Void = loadShoes()
         async let generation: Void = checkGeneration()
         async let roadmaps: Void = loadRoadmaps()
+        async let fitness: Void = loadFitness()
         if includeRunsAndReports {
             async let reports: Void = loadReports()
             async let runs: Void = loadRunsQuietly()
-            _ = await (meta, settings, reports, races, shoes, generation, runs, roadmaps)
+            _ = await (meta, settings, reports, races, shoes, generation, runs, roadmaps, fitness)
         } else {
-            _ = await (meta, settings, races, shoes, generation, roadmaps)
+            _ = await (meta, settings, races, shoes, generation, roadmaps, fitness)
         }
         rebuildTrainingWeeks()
     }
@@ -256,6 +266,7 @@ final class AppSession {
         let mode = AppearancePreference(rawValue: settings.themeMode ?? "") ?? .system
         UserDefaults.standard.set(mode.rawValue, forKey: Self.appearanceKey)
         rebuildTrainingWeeks()
+        publishFitnessSnapshot()
     }
 
     // MARK: Appearance
@@ -316,14 +327,19 @@ final class AppSession {
     }
 
     func loadFitness() async {
+        fitnessRequests += 1
+        let request = fitnessRequests
         do {
             let fitness = try await call { try await $0.fitness() }
             // An older request that finishes late is cancelled by the view that made it.
             try Task.checkCancellation()
+            guard request > loadedFitnessRequest else { return }
+            loadedFitnessRequest = request
             self.fitness = fitness
             fitnessLoadError = nil
             // The coach can set VDOT in the background.
             if settings != nil, settings?.currentVdot != fitness.currentVdot { settings?.currentVdot = fitness.currentVdot }
+            publishFitnessSnapshot()
         } catch where error.isCancellation {
             return
         } catch {
@@ -376,6 +392,7 @@ final class AppSession {
         }
         await loadShoes()
         await loadReports()
+        await loadFitness()
         if live.autoAmendmentStarted == true { watchGeneration() }
     }
 
@@ -385,10 +402,11 @@ final class AppSession {
         try? await loadRuns()
         async let shoes: Void = loadShoes()
         async let reports: Void = loadReports()
+        async let fitness: Void = loadFitness()
         if sourceChanged {
             await loadRoadmaps()
         }
-        _ = await (shoes, reports)
+        _ = await (shoes, reports, fitness)
         if autoAmendmentStarted { watchGeneration() }
     }
 
@@ -408,7 +426,8 @@ final class AppSession {
         async let reports: Void = loadReports()
         async let roadmaps: Void = loadRoadmaps()
         async let shoes: Void = loadShoes()
-        _ = await (reports, roadmaps, shoes)
+        async let fitness: Void = loadFitness()
+        _ = await (reports, roadmaps, shoes, fitness)
     }
 
     // MARK: Reports & workouts

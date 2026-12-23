@@ -350,13 +350,15 @@ final class HealthSyncController {
             let sourceChanged = session.settings?.dataSource != response.settings.dataSource
             session.applySettings(response.settings)
             // HealthKit also reports new workouts while the app is open, so show them right away.
-            // In the background the reload waits until the app is opened again.
+            // In the background the reload waits until the app is opened again; only the Fitness
+            // widget and the watch are brought up to date.
             if reason != .background || sourceChanged || !isAppInBackground() {
                 await session.reloadAfterHealthSync(
                     autoAmendmentStarted: response.autoAmendmentStarted == true,
                     sourceChanged: sourceChanged
                 )
             } else {
+                await session.loadFitness()
                 await session.refreshWatchInBackground()
             }
         } catch where error.isCancellation {

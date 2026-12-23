@@ -1,12 +1,20 @@
 import Foundation
 
+/// The server's theme accent and widget background, as `0xRRGGBB` for light and dark mode.
+nonisolated protocol WidgetThemed {
+    var accentLight: UInt32 { get }
+    var accentDark: UInt32 { get }
+    var backgroundLight: UInt32 { get }
+    var backgroundDark: UInt32 { get }
+}
+
 /// What the home and lock screen widgets show, written by the app into the shared App Group
 /// whenever its training weeks change, and read by the widget extension (which never talks to
 /// the server itself). Compiled into both targets, so it only uses Foundation.
 ///
 /// It holds the current and next training week and the upcoming workouts, so the widget can
 /// move on to the next week and the next workout at midnight without the app running.
-nonisolated struct WidgetSnapshot: Codable, Sendable, Equatable {
+nonisolated struct WidgetSnapshot: Codable, Sendable, Equatable, WidgetThemed {
     nonisolated struct Week: Codable, Sendable, Equatable {
         /// Local `YYYY-MM-DD`, inclusive.
         var startDate: String
@@ -58,7 +66,6 @@ nonisolated struct WidgetSnapshot: Codable, Sendable, Equatable {
         var isDone: Bool
     }
 
-    /// The server's theme accent and widget background, as `0xRRGGBB` for light and dark mode.
     var accentLight: UInt32
     var accentDark: UInt32
     var backgroundLight: UInt32
@@ -110,12 +117,14 @@ nonisolated struct WidgetSnapshot: Codable, Sendable, Equatable {
     }
 }
 
-/// Reads and writes the snapshot in the App Group's shared defaults.
+/// Reads and writes the widgets' snapshots in the App Group's shared defaults.
 nonisolated enum WidgetSnapshotStore {
     /// Widget kind identifiers, used to reload timelines from the app.
     static let trainingWidgetKind = "TrainingWeekWidget"
+    static let fitnessWidgetKind = "FitnessWidget"
 
     private static let key = "widgetSnapshot.v1"
+    private static let fitnessKey = "fitnessSnapshot.v1"
 
     /// `SlopMilesAppGroup` in Info.plist, set from the `SLOPMILES_APP_GROUP` build setting.
     static var appGroupID: String? {
@@ -127,20 +136,37 @@ nonisolated enum WidgetSnapshotStore {
     }
 
     static func load(from defaults: UserDefaults? = Self.defaults) -> WidgetSnapshot? {
-        guard let data = defaults?.data(forKey: key) else { return nil }
-        return try? JSONDecoder().decode(WidgetSnapshot.self, from: data)
+        read(key, from: defaults)
+    }
+
+    static func loadFitness(from defaults: UserDefaults? = Self.defaults) -> FitnessSnapshot? {
+        read(fitnessKey, from: defaults)
     }
 
     /// Saves the snapshot, or clears it when `nil` (signed out). Returns whether anything changed.
     @discardableResult
     static func save(_ snapshot: WidgetSnapshot?, to defaults: UserDefaults? = Self.defaults) -> Bool {
+        write(snapshot, key, to: defaults)
+    }
+
+    @discardableResult
+    static func saveFitness(_ snapshot: FitnessSnapshot?, to defaults: UserDefaults? = Self.defaults) -> Bool {
+        write(snapshot, fitnessKey, to: defaults)
+    }
+
+    private static func read<Value: Decodable>(_ key: String, from defaults: UserDefaults?) -> Value? {
+        guard let data = defaults?.data(forKey: key) else { return nil }
+        return try? JSONDecoder().decode(Value.self, from: data)
+    }
+
+    private static func write<Value: Codable & Equatable>(_ snapshot: Value?, _ key: String, to defaults: UserDefaults?) -> Bool {
         guard let defaults else { return false }
         guard let snapshot else {
             guard defaults.object(forKey: key) != nil else { return false }
             defaults.removeObject(forKey: key)
             return true
         }
-        if load(from: defaults) == snapshot { return false }
+        if read(key, from: defaults) == snapshot { return false }
         guard let data = try? JSONEncoder().encode(snapshot) else { return false }
         defaults.set(data, forKey: key)
         return true

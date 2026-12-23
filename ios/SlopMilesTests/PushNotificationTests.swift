@@ -26,6 +26,7 @@ struct PushNotificationTests {
     @Test func opensWidgetLinksOnTraining() {
         #expect(NotificationRoute(appURL: WidgetSnapshot.trainingURL(day: "2026-12-08")) == .training(date: "2026-12-08"))
         #expect(NotificationRoute(appURL: WidgetSnapshot.trainingURL(day: nil)) == .training(date: nil))
+        #expect(NotificationRoute(appURL: FitnessSnapshot.racesURL) == .races)
         #expect(NotificationRoute(appURL: URL(string: "slopmiles://pair?server=http://x")!) == nil)
         #expect(NotificationRoute(appURL: URL(string: "https://training/?date=2026-12-08")!) == nil)
     }

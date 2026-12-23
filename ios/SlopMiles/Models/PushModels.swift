@@ -81,13 +81,18 @@ nonisolated enum NotificationRoute: Equatable, Sendable {
     case training(date: String?)
     case reviews
     case roadmap(assessmentID: String?)
+    case races
     case notificationSettings
 
-    /// A `slopmiles://training?date=…` link, which the home and lock screen widgets open
-    /// (`WidgetSnapshot.trainingURL(day:)`).
+    /// A `slopmiles://training?date=…` or `slopmiles://races` link, which the home and lock screen
+    /// widgets open (`WidgetSnapshot.trainingURL(day:)`, `FitnessSnapshot.racesURL`).
     init?(appURL url: URL) {
-        guard url.scheme?.lowercased() == "slopmiles", url.host()?.lowercased() == "training" else { return nil }
-        self.init(webPath: "/" + (url.query().map { "?" + $0 } ?? ""))
+        guard url.scheme?.lowercased() == "slopmiles" else { return nil }
+        switch url.host()?.lowercased() {
+        case "training": self.init(webPath: "/" + (url.query().map { "?" + $0 } ?? ""))
+        case "races": self = .races
+        default: return nil
+        }
     }
 
     init?(webPath raw: String?) {
@@ -107,6 +112,8 @@ nonisolated enum NotificationRoute: Equatable, Sendable {
             self = .reviews
         case "/roadmap":
             self = .roadmap(assessmentID: value("assessment"))
+        case "/races":
+            self = .races
         case "/settings/notifications":
             self = .notificationSettings
         default:

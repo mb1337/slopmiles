@@ -5,6 +5,7 @@ import WidgetKit
 struct SlopMilesWidgetBundle: WidgetBundle {
     var body: some Widget {
         TrainingWeekWidget()
+        FitnessWidget()
     }
 }
 

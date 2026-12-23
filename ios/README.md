@@ -28,7 +28,9 @@ With a keyboard, ⌘1–⌘5 switch tabs, ⌘R syncs runs, and ⌘Return sends a
 
 - **Notifications**: Settings → Notifications turns on native iOS notifications for workout reminders, weekly reviews and assessments, sets the alert preferences and lead time (shared with the web app), sends a test, and lists and removes every device that receives notifications, browsers included. Tapping a notification opens the matching day on Training, the latest review, or the roadmap with the assessment it announced. The server needs an APNs key for this (see [DEPLOY.md](../DEPLOY.md#native-ios-app-push-notifications-apns)); until it has one, the page hides the controls for this device.
 
-- **Widget**: the **Training Week** widget shows this week's logged minutes against the plan's target and your next workout (home screen small and medium, lock screen circular, rectangular and inline). The app writes a snapshot of the current and next week to a shared App Group whenever plans, runs or settings change, including after background Apple Health syncs. The widget never calls the server itself; it moves on to the next day's workout at midnight on its own, and catches up on runs synced from the web the next time the app opens.
+- **Widgets**: the **Training Week** widget shows this week's logged minutes against the plan's target and your next workout (home screen small and medium, lock screen circular, rectangular and inline). The app writes a snapshot of the current and next week to a shared App Group whenever plans, runs or settings change, including after background Apple Health syncs. The widget never calls the server itself; it moves on to the next day's workout at midnight on its own, and catches up on runs synced from the web the next time the app opens.
+
+  The **Fitness** widget shows the Races tab's fitness, fatigue and form with a six-week chart (home screen small and medium, lock screen circular, rectangular and inline); medium adds VDOT and VO2max. Without two weeks of Apple Health runs with heart rate it shows your VDOT alone. It updates whenever the app refreshes and after background Apple Health syncs, and shows the date its numbers are from once they're no longer today's. Tapping it opens Races.
 
 AI CLI binary paths stay in the web app.
 
@@ -88,15 +90,15 @@ If the token is revoked (in the web app's **Settings → General** or with `npm 
 
 | Folder | Contents |
 | --- | --- |
-| `SlopMiles/App` | App entry and `AppDelegate` (APNs token, notification taps), `AppModel` (discovery, pairing, sign-out), `AppSession` (signed-in data), `MainTabView` and `AppSidebar` (tabs, and iPad's sidebar and menu bar commands), `CoachStore` (chat), `PushStore` (this server's notifications), `WidgetSync` (publishes the widget snapshot) |
+| `SlopMiles/App` | App entry and `AppDelegate` (APNs token, notification taps), `AppModel` (discovery, pairing, sign-out), `AppSession` (signed-in data), `MainTabView` and `AppSidebar` (tabs, and iPad's sidebar and menu bar commands), `CoachStore` (chat), `PushStore` (this server's notifications), `WidgetSync` (publishes the widget snapshots) |
 | `SlopMiles/Notifications` | `PushRegistrar` (permission, device token, tapped-notification routes) and APNs environment detection |
 | `SlopMiles/Networking` | `APIClient` (one method per endpoint), `APIError`, Keychain storage |
 | `SlopMiles/Models` | `Codable` mirrors of the types in `shared/types.ts` that the app uses |
 | `SlopMiles/Features` | SwiftUI screens per tab |
 | `SlopMiles/Health` | `HealthKitReader` (reads HealthKit into upload payloads), `RunRoute` (a run's GPS route, for its map only), `HealthSyncController` (batched uploads, anchors, background delivery), `WatchWorkoutBuilder` (planned runs and structured strength workouts to WorkoutKit workouts), `WatchWorkoutController` (keeps them scheduled on Apple Watch) |
 | `SlopMiles/Shared` | Theme tokens (`Theme.swift`, from `src/lib/themes.ts`), nav icons, formatting, Markdown rendering, shared components, and the wide layouts (`SplitList.swift`: `measuresSplit`, `SplitRow`, `readableWidth`) |
-| `SlopMilesWidget` | The WidgetKit extension: timeline provider and views for each widget size |
-| `SlopMilesShared` | Code compiled into both the app and the widget: `WidgetSnapshot` and its App Group store (Foundation only) |
+| `SlopMilesWidget` | The WidgetKit extension: each widget's timeline provider and views, and the pieces they share (`WidgetComponents`) |
+| `SlopMilesShared` | Code compiled into both the app and the widget: `WidgetSnapshot`, `FitnessSnapshot` and their App Group store (Foundation only) |
 | `SlopMilesTests` | Swift Testing unit tests (decoding, version checks, formatting, Markdown, web parity) |
 
 Conventions:
