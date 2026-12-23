@@ -325,8 +325,8 @@ private struct RaceRow: View {
     }
 }
 
-/// Edit and Remove as swipe actions, and on a long press. Before iOS 27 only a `List` has swipe
-/// actions, so the row shows buttons there instead.
+/// Edit (on the leading edge, as for shoes) and Remove as swipe actions, and on a long press. Before
+/// iOS 27 only a `List` has swipe actions, so the row shows buttons there instead.
 private struct RaceRowActions: ViewModifier {
     let onEdit: () -> Void
     let onRemove: () -> Void
@@ -335,10 +335,12 @@ private struct RaceRowActions: ViewModifier {
         if #available(iOS 27, *) {
             content
                 .contentShape(.rect)
+                .swipeActions(edge: .leading) {
+                    SwipeActionButton("Edit", systemImage: "pencil", action: onEdit).tint(.indigo)
+                }
                 .swipeActions {
                     // Not `role: .destructive`, which removes the row before the removal is confirmed.
-                    swipeButton("Remove", systemImage: "trash", action: onRemove).tint(.red)
-                    swipeButton("Edit", systemImage: "pencil", action: onEdit).tint(.indigo)
+                    SwipeActionButton("Remove", systemImage: "trash", action: onRemove).tint(.red)
                 }
                 .contextMenu {
                     Button("Edit", systemImage: "pencil", action: onEdit)
@@ -346,29 +348,6 @@ private struct RaceRowActions: ViewModifier {
                 }
         } else {
             content
-        }
-    }
-
-    /// A white icon with its title below in the text color. Outside a `List`, both would otherwise
-    /// take the page's text color.
-    private func swipeButton(
-        _ title: LocalizedStringKey, systemImage: String, action: @escaping () -> Void
-    ) -> some View {
-        Button(action: action) {
-            Label { Text(title).foregroundStyle(SlopTheme.ink) } icon: { Image(systemName: systemImage) }
-        }
-        .foregroundStyle(.white)
-    }
-}
-
-private extension View {
-    /// Lets rows in this scroll view have swipe actions, where the system supports it.
-    @ViewBuilder
-    func swipeableRows() -> some View {
-        if #available(iOS 27, *) {
-            swipeActionsContainer()
-        } else {
-            self
         }
     }
 }

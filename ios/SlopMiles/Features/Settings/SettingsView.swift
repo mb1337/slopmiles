@@ -58,6 +58,7 @@ struct SettingsView: View {
             }
             // Each page opens at its top.
             .id(page)
+            .swipeableRows()
             .refreshable {
                 async let settings: Void = session.loadSettings()
                 async let health: Void = session.health.refreshStatus()

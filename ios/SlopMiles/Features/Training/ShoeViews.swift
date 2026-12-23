@@ -364,7 +364,9 @@ struct ShoesSection: View {
 
     @State private var showRetired = false
     @State private var isReordering = false
+    @State private var isSavingOrder = false
     @State private var pendingDelete: Shoe?
+    @State private var photoOptionsShoe: Shoe?
     @State private var cameraShoe: Shoe?
     @State private var isPickingPhoto = false
     /// Kept after the picker closes: it dismisses before it delivers the picked photo.
@@ -373,8 +375,9 @@ struct ShoesSection: View {
     @State private var uploadingShoeIDs: Set<String> = []
     @State private var error: ErrorMessage?
 
-    /// One card to a line on a phone, two where they fit.
-    private static let cardColumns = [GridItem(.adaptive(minimum: 320), spacing: 12, alignment: .top)]
+    /// Cards are swiped for their actions and dragged into order. Before iOS 27 that only works in a
+    /// `List`, so there they have buttons, and a sheet to reorder them in.
+    private static let hasRowGestures = if #available(iOS 27, *) { true } else { false }
 
     private var activeShoes: [Shoe] { session.shoes.filter { !$0.retired } }
     /// Retired shoes leave the rotation: their own list, most recently retired first.
@@ -406,7 +409,7 @@ struct ShoesSection: View {
                 .buttonStyle(.plain)
             }
 
-            if activeShoes.count > 1 {
+            if activeShoes.count > 1, !Self.hasRowGestures {
                 Button {
                     isReordering = true
                 } label: {
@@ -419,11 +422,7 @@ struct ShoesSection: View {
             if activeShoes.isEmpty {
                 emptyState
             } else {
-                LazyVGrid(columns: Self.cardColumns, spacing: 12) {
-                    ForEach(activeShoes) { shoe in
-                        shoeCard(shoe)
-                    }
-                }
+                activeList
             }
 
             if !retiredShoes.isEmpty {
@@ -454,6 +453,64 @@ struct ShoesSection: View {
             ShoeReorderSheet()
         }
         .errorAlert($error)
+    }
+
+    @ViewBuilder
+    private var activeList: some View {
+        if #available(iOS 27, *) {
+            VStack(spacing: 12) {
+                ForEach(activeShoes) { shoe in
+                    shoeCard(shoe)
+                        .accessibilityActions { moveActions(shoe) }
+                }
+                .reorderable()
+            }
+            // One move at a time, so an earlier save's response can't undo a later move.
+            .reorderContainer(for: Shoe.self, isEnabled: activeShoes.count > 1 && !isSavingOrder) { move in
+                var ids = activeShoes.map(\.id).filter { !move.sources.contains($0) }
+                let index = switch move.destination.position {
+                case .before(let id): ids.firstIndex(of: id) ?? ids.endIndex
+                case .end: ids.endIndex
+                }
+                ids.insert(contentsOf: move.sources, at: index)
+                saveOrder(ids)
+            }
+        } else {
+            VStack(spacing: 12) {
+                ForEach(activeShoes) { shoeCard($0) }
+            }
+        }
+    }
+
+    /// Reordering without a drag, for VoiceOver.
+    @ViewBuilder
+    private func moveActions(_ shoe: Shoe) -> some View {
+        let ids = activeShoes.map(\.id)
+        if let index = ids.firstIndex(of: shoe.id), !isSavingOrder {
+            if index > 0 {
+                Button("Move Up") {
+                    var next = ids
+                    next.swapAt(index, index - 1)
+                    saveOrder(next)
+                }
+            }
+            if index < ids.count - 1 {
+                Button("Move Down") {
+                    var next = ids
+                    next.swapAt(index, index + 1)
+                    saveOrder(next)
+                }
+            }
+        }
+    }
+
+    private func saveOrder(_ ids: [String]) {
+        guard !isSavingOrder, ids != activeShoes.map(\.id) else { return }
+        isSavingOrder = true
+        Task {
+            defer { isSavingOrder = false }
+            await $error.capture("Couldn't reorder shoes") { try await session.reorderShoes(ids) }
+        }
     }
 
     private var retiredList: some View {
@@ -534,33 +591,9 @@ struct ShoesSection: View {
 
         return VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .top, spacing: 12) {
-                Menu {
-                    if CameraAuthorization.isCameraAvailable {
-                        Button {
-                            Task { await openQuickCamera(for: shoe) }
-                        } label: {
-                            Label("Take Photo", systemImage: "camera")
-                        }
-                    }
-                    Button {
-                        photoPickerShoe = shoe
-                        isPickingPhoto = true
-                    } label: {
-                        Label("Choose from Library", systemImage: "photo.on.rectangle")
-                    }
-                    if shoe.hasImage {
-                        Button(role: .destructive) {
-                            Task { await removeQuickPhoto(for: shoe) }
-                        } label: {
-                            Label("Remove Photo", systemImage: "trash")
-                        }
-                    }
-                    Divider()
-                    Button {
-                        onEditShoe(shoe)
-                    } label: {
-                        Label("Edit Shoe Details", systemImage: "pencil")
-                    }
+                // Not a `Menu`, which opens on a hold and would keep the photo from dragging the card.
+                Button {
+                    photoOptionsShoe = shoe
                 } label: {
                     ZStack(alignment: .bottomTrailing) {
                         ShoeThumbnailView(shoe: shoe, size: .md)
@@ -580,7 +613,28 @@ struct ShoesSection: View {
                         }
                     }
                 }
+                .buttonStyle(.plain)
                 .accessibilityLabel("Change photo for \(shoe.displayName)")
+                .confirmationDialog(
+                    shoe.displayName,
+                    isPresented: Binding(
+                        get: { photoOptionsShoe?.id == shoe.id },
+                        set: { if !$0 { photoOptionsShoe = nil } }
+                    ),
+                    titleVisibility: .visible
+                ) {
+                    if CameraAuthorization.isCameraAvailable {
+                        Button("Take Photo") { Task { await openQuickCamera(for: shoe) } }
+                    }
+                    Button("Choose from Library") {
+                        photoPickerShoe = shoe
+                        isPickingPhoto = true
+                    }
+                    if shoe.hasImage {
+                        Button("Remove Photo", role: .destructive) { Task { await removeQuickPhoto(for: shoe) } }
+                    }
+                    Button("Edit Shoe Details") { onEditShoe(shoe) }
+                }
 
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 6) {
@@ -666,59 +720,42 @@ struct ShoesSection: View {
 
                 Spacer(minLength: 4)
 
-                Button {
-                    onEditShoe(shoe)
-                } label: {
-                    Image(systemName: "pencil")
-                        .font(.system(size: 13))
-                        .foregroundStyle(SlopTheme.secondary)
-                        .frame(width: 32, height: 32)
-                        .contentShape(.rect)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Edit \(shoe.displayName)")
-
-                Button {
-                    Task {
-                        await $error.capture("Couldn't update shoe") {
-                            try await session.toggleRetireShoe(shoe)
-                        }
+                if !Self.hasRowGestures {
+                    Button {
+                        onEditShoe(shoe)
+                    } label: {
+                        Image(systemName: "pencil")
+                            .font(.system(size: 13))
+                            .foregroundStyle(SlopTheme.secondary)
+                            .frame(width: 32, height: 32)
+                            .contentShape(.rect)
                     }
-                } label: {
-                    Image(systemName: shoe.retired ? "arrow.uturn.backward" : "archivebox")
-                        .font(.system(size: 13))
-                        .foregroundStyle(SlopTheme.secondary)
-                        .frame(width: 32, height: 32)
-                        .contentShape(.rect)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(shoe.retired ? "Restore \(shoe.displayName)" : "Retire \(shoe.displayName)")
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Edit \(shoe.displayName)")
 
-                Button {
-                    pendingDelete = shoe
-                } label: {
-                    Image(systemName: "trash")
-                        .font(.system(size: 13))
-                        .foregroundStyle(SlopTheme.faint)
-                        .frame(width: 32, height: 32)
-                        .contentShape(.rect)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Delete \(shoe.displayName)")
-                .confirmationDialog(
-                    "Delete \(shoe.displayName)?",
-                    isPresented: Binding(get: { pendingDelete?.id == shoe.id }, set: { if !$0 { pendingDelete = nil } }),
-                    titleVisibility: .visible
-                ) {
-                    Button("Delete Shoe", role: .destructive) {
-                        Task {
-                            await $error.capture("Couldn't delete shoe") {
-                                try await session.deleteShoe(shoe)
-                            }
-                        }
+                    Button {
+                        toggleRetired(shoe)
+                    } label: {
+                        Image(systemName: shoe.retired ? "arrow.uturn.backward" : "archivebox")
+                            .font(.system(size: 13))
+                            .foregroundStyle(SlopTheme.secondary)
+                            .frame(width: 32, height: 32)
+                            .contentShape(.rect)
                     }
-                } message: {
-                    Text("Permanently delete \(shoe.displayName) and its photo? Runs tagged with it will remain without a shoe. Use Retire to keep mileage history.")
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(shoe.retired ? "Restore \(shoe.displayName)" : "Retire \(shoe.displayName)")
+
+                    Button {
+                        pendingDelete = shoe
+                    } label: {
+                        Image(systemName: "trash")
+                            .font(.system(size: 13))
+                            .foregroundStyle(SlopTheme.faint)
+                            .frame(width: 32, height: 32)
+                            .contentShape(.rect)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Delete \(shoe.displayName)")
                 }
             }
 
@@ -734,6 +771,33 @@ struct ShoesSection: View {
         .background(shoe.retired ? theme.panel.opacity(0.45) : theme.ground, in: .rect(cornerRadius: 14))
         .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(SlopTheme.borderStrong))
         .opacity(shoe.retired ? 0.8 : 1)
+        .modifier(ShoeCardActions(
+            isRetired: shoe.retired,
+            onEdit: { onEditShoe(shoe) },
+            onToggleRetired: { toggleRetired(shoe) },
+            onDelete: { pendingDelete = shoe }
+        ))
+        .confirmationDialog(
+            "Delete \(shoe.displayName)?",
+            isPresented: Binding(get: { pendingDelete?.id == shoe.id }, set: { if !$0 { pendingDelete = nil } }),
+            titleVisibility: .visible
+        ) {
+            Button("Delete Shoe", role: .destructive) {
+                Task {
+                    await $error.capture("Couldn't delete shoe") {
+                        try await session.deleteShoe(shoe)
+                    }
+                }
+            }
+        } message: {
+            Text("Permanently delete \(shoe.displayName) and its photo? Runs tagged with it will remain without a shoe. Use Retire to keep mileage history.")
+        }
+    }
+
+    private func toggleRetired(_ shoe: Shoe) {
+        Task {
+            await $error.capture("Couldn't update shoe") { try await session.toggleRetireShoe(shoe) }
+        }
     }
 
     private func openQuickCamera(for shoe: Shoe) async {
@@ -777,9 +841,41 @@ struct ShoesSection: View {
     }
 }
 
+/// Swipe actions: Edit on the leading edge, where a full swipe opens it, and what takes a shoe out of
+/// the rotation, Retire (or Restore) and Delete, on the trailing one. Holding a card drags it, so
+/// there's no context menu.
+private struct ShoeCardActions: ViewModifier {
+    let isRetired: Bool
+    let onEdit: () -> Void
+    let onToggleRetired: () -> Void
+    let onDelete: () -> Void
+
+    func body(content: Content) -> some View {
+        if #available(iOS 27, *) {
+            content
+                .contentShape([.interaction, .dragPreview], .rect(cornerRadius: 14))
+                .swipeActions(edge: .leading) {
+                    SwipeActionButton("Edit", systemImage: "pencil", action: onEdit).tint(.indigo)
+                }
+                .swipeActions {
+                    // Not `role: .destructive`, which removes the card before the deletion is confirmed.
+                    SwipeActionButton("Delete", systemImage: "trash", action: onDelete).tint(.red)
+                    SwipeActionButton(
+                        isRetired ? "Restore" : "Retire",
+                        systemImage: isRetired ? "arrow.uturn.backward" : "archivebox",
+                        action: onToggleRetired
+                    )
+                    .tint(.orange)
+                }
+        } else {
+            content
+        }
+    }
+}
+
 // MARK: - Reorder Shoes Sheet
 
-/// Drag active shoes into the order the run shoe picker shows them in.
+/// Drag active shoes into the order the run shoe picker shows them in, before iOS 27.
 struct ShoeReorderSheet: View {
     @Environment(AppSession.self) private var session
     @Environment(\.units) private var units
