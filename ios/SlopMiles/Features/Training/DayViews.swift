@@ -277,8 +277,9 @@ struct DayDetailContent: View {
                     .foregroundStyle(Color(light: Hue.fuchsia.c700, dark: Hue.fuchsia.c300))
             }
             Spacer(minLength: 4)
-            if let goal = race.goalTime?.nonEmpty {
-                Text("Goal: \(goal)")
+            if let time = race.finishTime.map({ String(localized: "Finished: \($0)") })
+                ?? race.goalTime?.nonEmpty.map({ String(localized: "Goal: \($0)") }) {
+                Text(time)
                     .monoFont(11)
                     .foregroundStyle(Color(light: Hue.fuchsia.c800, dark: Hue.fuchsia.c300))
             }

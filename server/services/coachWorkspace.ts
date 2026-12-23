@@ -68,6 +68,7 @@ import {
   vdotDraftsEqual,
   type VdotDraft,
 } from '../../shared/vdot.js';
+import { parseFinishTime } from '../../shared/races.js';
 import type { HealthCoachContext } from './appleHealth.js';
 import { buildSkillsSection, writeCoachSkills, type CoachSkill } from './coachSkills.js';
 import {
@@ -423,7 +424,23 @@ interface WorkspaceRaceEntry {
   date: string;
   distance: string;
   goalTime?: string;
+  finishTime?: string;
+  finishRunId?: string;
   notes?: string;
+}
+
+/** Results only appear on races that have one, so a missing `finishTime` never reads as a slow day. */
+function toWorkspaceRace(race: RaceEvent): WorkspaceRaceEntry {
+  return {
+    id: race.id,
+    name: race.name,
+    date: race.date,
+    distance: race.distance,
+    goalTime: race.goalTime ?? '',
+    ...(race.finishTime ? { finishTime: race.finishTime } : {}),
+    ...(race.finishRunId ? { finishRunId: race.finishRunId } : {}),
+    notes: race.notes ?? '',
+  };
 }
 
 interface WorkspaceNoteEntry {
@@ -1089,9 +1106,27 @@ function readVdotChange(
     return undefined;
   }
   const parsed = parseVdotDraft(raw, { todayIso });
-  // Clearing is left to the athlete (Settings); an emptied file is treated as no change.
+  // Clearing is left to the athlete (Races tab); an emptied file is treated as no change.
   if (!parsed.ok || !parsed.draft) return undefined;
   return vdotDraftsEqual(parsed.draft, vdotDraftFromRecord(currentVdot)) ? undefined : parsed.draft;
+}
+
+/**
+ * The coach's finish time for a race: `current` when it left the field alone or wrote something
+ * unusable, undefined when it cleared it with an empty string.
+ */
+function readRaceFinishTime(
+  entry: Partial<WorkspaceRaceEntry>,
+  date: string,
+  distance: string,
+  todayIso: string,
+  current?: string
+): string | undefined {
+  if (date > todayIso) return undefined;
+  if (typeof entry.finishTime !== 'string') return current;
+  if (!entry.finishTime.trim()) return undefined;
+  const parsed = parseFinishTime(entry.finishTime, distance);
+  return parsed.ok ? parsed.finishTime : current;
 }
 
 function buildRaceChangeSummary(existing: RaceEvent, updated: RaceEvent): string {
@@ -1104,6 +1139,11 @@ function buildRaceChangeSummary(existing: RaceEvent, updated: RaceEvent): string
   if (existing.goalTime !== updated.goalTime) {
     changes.push(
       updated.goalTime ? `goal time set to ${updated.goalTime}` : 'cleared goal time'
+    );
+  }
+  if (existing.finishTime !== updated.finishTime) {
+    changes.push(
+      updated.finishTime ? `finish time set to ${updated.finishTime}` : 'cleared finish time'
     );
   }
   if (existing.notes !== updated.notes) {
@@ -1368,14 +1408,7 @@ export function createChatWorkspace(params: {
   const initialNotes = toWorkspaceNotes(params.memories, params.timezone);
   fs.writeFileSync(path.join(dir, 'notes.json'), JSON.stringify(initialNotes, null, 2), 'utf8');
 
-  const initialRaces: WorkspaceRaceEntry[] = params.races.map((r) => ({
-    id: r.id,
-    name: r.name,
-    date: r.date,
-    distance: r.distance,
-    goalTime: r.goalTime ?? '',
-    notes: r.notes ?? '',
-  }));
+  const initialRaces = params.races.map(toWorkspaceRace);
   fs.writeFileSync(path.join(dir, 'races.json'), JSON.stringify(initialRaces, null, 2), 'utf8');
 
   const editableByDate = new Map<
@@ -1636,7 +1669,7 @@ ${healthSection}${buildSkillsSection(skills)}## Workspace Files
   - First look up the exact run with \`node tools/runs.mjs --days 14\` (or \`--search\` / \`--limit\`) to verify its \`runId\`.
   - Omit \`id\` for brand-new run notes; always preserve every existing entry and its \`id\` unless updating or removing it.
   - Use \`run_notes.json\` (not \`run_corrections.json\`) when attaching context/notes to a run whose watch metrics are accurate.
-- \`races.json\` (editable, **staged for user approval**): Race Calendar array \`[{ id?, name, date, distance, goalTime, notes }]\`. Add only when given a concrete \`YYYY-MM-DD\` date and distance (never invent dates); omit \`id\` for new races. Always preserve all existing races and their \`id\`s unless the athlete asked to remove one.
+- \`races.json\` (editable, **staged for user approval**): Race Calendar array \`[{ id?, name, date, distance, goalTime, finishTime?, notes }]\`. \`finishTime\` (\`h:mm:ss\`) is the official result: set it when the athlete reports one, and never copy a watch time into it yourself. \`finishRunId\` (read-only) is the run it came from. Add only when given a concrete \`YYYY-MM-DD\` date and distance (never invent dates); omit \`id\` for new races. Always preserve all existing races and their \`id\`s unless the athlete asked to remove one.
 - \`run_corrections.json\` (editable, **staged for user approval**): Corrections to a logged run's data. Edit only when the athlete asks to fix a logged run or revert a correction, after reading the \`run-corrections\` skill.
 - \`plan/review.md\` (read-only, present when a weekly review exists): the active weekly coaching review in Markdown.
 - \`plan/follow_up.json\` (read-only, present when the review asked any): follow-up questions the coach asked in the weekly review, with the athlete's answers (\`answer: null\` if not answered yet). Use the answers as athlete-confirmed context.
@@ -1816,6 +1849,7 @@ ${healthSection}${buildSkillsSection(skills)}## Workspace Files
               (nextDistance !== existing.distance ? nextDistance : existing.name);
             const nextGoalTime =
               typeof r.goalTime === 'string' ? r.goalTime.trim() || undefined : existing.goalTime;
+            const nextFinishTime = readRaceFinishTime(r, nextDate, nextDistance, params.todayIso, existing.finishTime);
             const nextNotes =
               typeof r.notes === 'string' ? r.notes.trim() || undefined : existing.notes;
 
@@ -1824,6 +1858,7 @@ ${healthSection}${buildSkillsSection(skills)}## Workspace Files
               nextDate !== existing.date ||
               nextDistance !== existing.distance ||
               nextGoalTime !== existing.goalTime ||
+              nextFinishTime !== existing.finishTime ||
               nextNotes !== existing.notes;
 
             if (changed) {
@@ -1833,6 +1868,7 @@ ${healthSection}${buildSkillsSection(skills)}## Workspace Files
                 date: nextDate,
                 distance: nextDistance,
                 goalTime: nextGoalTime,
+                finishTime: nextFinishTime,
                 notes: nextNotes,
               };
               racesUpdated.push({
@@ -1841,11 +1877,13 @@ ${healthSection}${buildSkillsSection(skills)}## Workspace Files
                 date: updated.date,
                 distance: updated.distance,
                 goalTime: updated.goalTime,
+                finishTime: updated.finishTime,
                 notes: updated.notes,
                 previousName: existing.name,
                 previousDate: existing.date,
                 previousDistance: existing.distance,
                 previousGoalTime: existing.goalTime,
+                previousFinishTime: existing.finishTime,
                 previousNotes: existing.notes,
                 changeSummary: buildRaceChangeSummary(existing, updated),
               });
@@ -1898,6 +1936,7 @@ ${healthSection}${buildSkillsSection(skills)}## Workspace Files
                 date,
                 distance,
                 goalTime,
+                finishTime: readRaceFinishTime(r, date, distance, params.todayIso),
                 notes,
               });
             }
@@ -2336,18 +2375,7 @@ export function createWeeklyReviewWorkspace(params: {
   fs.writeFileSync(path.join(dir, 'profile.json'), JSON.stringify(params.athlete, null, 2), 'utf8');
   fs.writeFileSync(
     path.join(dir, 'races.json'),
-    JSON.stringify(
-      params.races.map((r) => ({
-        id: r.id,
-        name: r.name,
-        date: r.date,
-        distance: r.distance,
-        goalTime: r.goalTime ?? '',
-        notes: r.notes ?? '',
-      })),
-      null,
-      2
-    ),
+    JSON.stringify(params.races.map(toWorkspaceRace), null, 2),
     'utf8'
   );
   fs.writeFileSync(
@@ -2705,7 +2733,7 @@ ${timestampsNote}
 
 ${healthSection}${buildSkillsSection(skills)}## Read-Only Input Files
 - \`profile.json\` — athlete config & \`coachingPhilosophy\`
-- \`races.json\` — Race Calendar
+- \`races.json\` — Race Calendar (\`finishTime\` is the official result of a race already run)
 - \`notes.json\` — Coach's Notebook (Field Notes)
 - ${vdotFileGuidance}
 ${planContextFiles}- \`context/amendment.json\` — summary of data added/updated since the prior review${hasFollowUpContext ? '\n- `context/follow_up.json` — your follow-up questions and the athlete\'s answers' : ''}
@@ -2752,7 +2780,7 @@ ${timestampsNote}
 
 ${healthSection}${buildSkillsSection(skills)}## Read-Only Input Files
 - \`profile.json\` — athlete config & \`coachingPhilosophy\`
-- \`races.json\` — Race Calendar
+- \`races.json\` — Race Calendar (\`finishTime\` is the official result of a race already run)
 - \`notes.json\` — Coach's Notebook (Field Notes)
 - ${vdotFileGuidance}
 
@@ -2796,7 +2824,7 @@ ${timestampsNote}
 
 ${healthSection}${buildSkillsSection(skills)}## Read-Only Input Files
 - \`profile.json\` — athlete config & \`coachingPhilosophy\`
-- \`races.json\` — Race Calendar
+- \`races.json\` — Race Calendar (\`finishTime\` is the official result of a race already run)
 - \`notes.json\` — Coach's Notebook (Field Notes)
 - ${vdotFileGuidance}
 ${planContextFiles}
@@ -3075,18 +3103,7 @@ export function createAssessmentWorkspace(params: {
   fs.writeFileSync(path.join(dir, 'profile.json'), JSON.stringify(params.athlete, null, 2), 'utf8');
   fs.writeFileSync(
     path.join(dir, 'races.json'),
-    JSON.stringify(
-      params.races.map((r) => ({
-        id: r.id,
-        name: r.name,
-        date: r.date,
-        distance: r.distance,
-        goalTime: r.goalTime ?? '',
-        notes: r.notes ?? '',
-      })),
-      null,
-      2
-    ),
+    JSON.stringify(params.races.map(toWorkspaceRace), null, 2),
     'utf8'
   );
   fs.writeFileSync(
@@ -3142,18 +3159,7 @@ export function createAssessmentWorkspace(params: {
   if (params.race) {
     fs.writeFileSync(
       path.join(dir, 'context', 'race.json'),
-      JSON.stringify(
-        {
-          id: params.race.id,
-          name: params.race.name,
-          date: params.race.date,
-          distance: params.race.distance,
-          goalTime: params.race.goalTime ?? '',
-          notes: params.race.notes ?? '',
-        },
-        null,
-        2
-      ),
+      JSON.stringify(toWorkspaceRace(params.race), null, 2),
       'utf8'
     );
   }
@@ -3186,7 +3192,7 @@ export function createAssessmentWorkspace(params: {
   const weeksApprox = Math.max(1, Math.round(params.lookbackDays / 7));
   const defaultNextWeeks = Math.max(2, Math.min(52, Math.round(defaultAssessmentLookbackDays / 7)));
   const focusGuidance = params.race
-    ? `This end-of-macrocycle assessment follows **${params.race.name}** (${params.race.distance} on ${params.race.date}${params.race.goalTime ? `, goal ${params.race.goalTime}` : ''}). Debrief the race execution (splits, pacing, HR, fueling), analyze how the ${weeksApprox}-week build prepared the athlete, outline immediate post-race recovery priorities, and recommend direction for the next training cycle.${params.triggerReason ? ` Stated focus: "${params.triggerReason}".` : ''}`
+    ? `This end-of-macrocycle assessment follows **${params.race.name}** (${params.race.distance} on ${params.race.date}${params.race.goalTime ? `, goal ${params.race.goalTime}` : ''}${params.race.finishTime ? `, finished in ${params.race.finishTime}` : ''}). Debrief the race execution (splits, pacing, HR, fueling), analyze how the ${weeksApprox}-week build prepared the athlete, outline immediate post-race recovery priorities, and recommend direction for the next training cycle.${params.triggerReason ? ` Stated focus: "${params.triggerReason}".` : ''}`
     : `This is an end-of-macrocycle assessment over the completed ${weeksApprox}-week cycle.${params.triggerReason ? ` Focus: "${params.triggerReason}".` : ''} Evaluate overall block progression, plan adherence, aerobic fitness & speed gains, durability/fatigue signals, and strategic priorities for the next cycle.`;
 
   const instructions = `# Multi-Week Training Assessment Workspace
@@ -3207,7 +3213,7 @@ Timestamps: All dates and times in this workspace (\`tools/runs.mjs\`, \`context
 
 ${healthSection}${buildSkillsSection(skills)}## Read-Only Input Files
 - \`profile.json\` — athlete config & \`coachingPhilosophy\`
-- \`races.json\` — Race Calendar${params.race ? ' (see `context/race.json` for the highlighted race)' : ''}
+- \`races.json\` — Race Calendar (\`finishTime\` is the official result of a race already run)${params.race ? ' (see `context/race.json` for the highlighted race)' : ''}
 - \`notes.json\` — Coach's Notebook (Field Notes)
 - ${vdotFileGuidance}${params.previousRoadmap ? '\n- `previous_roadmap.json` — the **Macrocycle Roadmap** for the block you are assessing (evaluate planned phases/targets vs actual execution)' : ''}
 

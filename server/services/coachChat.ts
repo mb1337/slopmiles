@@ -1039,6 +1039,7 @@ function stageCoachChatProposal(
         existing.date !== upd.previousDate ||
         existing.distance.trim() !== upd.previousDistance.trim() ||
         normalizeOpt(existing.goalTime) !== normalizeOpt(upd.previousGoalTime) ||
+        normalizeOpt(existing.finishTime) !== normalizeOpt(upd.previousFinishTime) ||
         normalizeOpt(existing.notes) !== normalizeOpt(upd.previousNotes)
       ) {
         throw new Error(
@@ -1329,6 +1330,9 @@ function stageCoachChatProposal(
       date: isValidIsoDate(upd.date) ? upd.date : existing.date,
       distance: upd.distance.trim() || existing.distance,
       goalTime: upd.goalTime?.trim() || undefined,
+      finishTime: upd.finishTime,
+      // A time the coach changed no longer comes from that run.
+      finishRunId: upd.finishTime === existing.finishTime ? existing.finishRunId : undefined,
       notes: upd.notes?.trim() || undefined,
     };
     racesById.set(next.id, next);
@@ -1346,6 +1350,7 @@ function stageCoachChatProposal(
       date: item.date,
       distance: item.distance.trim(),
       goalTime: item.goalTime?.trim() || undefined,
+      finishTime: item.finishTime,
       notes: item.notes?.trim() || undefined,
       createdAt: nowIso,
     };

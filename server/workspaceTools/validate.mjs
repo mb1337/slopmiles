@@ -414,6 +414,9 @@ function validateChatWorkspace() {
         if (!r || typeof r.distance !== 'string' || !r.distance.trim()) {
           errors.push(`races.json[${i}]: distance is required`);
         }
+        if (r?.finishTime && !/^(\d{1,3}:)?\d{1,3}:[0-5]\d$/.test(String(r.finishTime).trim())) {
+          errors.push(`races.json[${i}]: finishTime must be h:mm:ss or mm:ss`);
+        }
       });
     }
   }

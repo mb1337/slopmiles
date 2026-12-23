@@ -999,7 +999,7 @@ export default function App() {
   ]);
 
   const nextRace = useMemo(() => {
-    const upcoming = races.filter((r) => r.date >= todayIso);
+    const upcoming = races.filter((r) => r.date >= todayIso && !r.finishTime);
     return upcoming[0] ?? null;
   }, [races, todayIso]);
 
@@ -2045,8 +2045,13 @@ export default function App() {
               {tab === 'races' && !isOfflineMode && (
                 <RacesView
                   races={races}
-                  timezone={settings.schedule.timezone}
+                  settings={settings}
+                  todayIso={todayIso}
+                  runsVersion={liveSync?.fetchedAt}
                   onRacesChange={(next) => setRaces(next)}
+                  onVdotChange={(next) =>
+                    setSettings((prev) => (prev ? { ...prev, currentVdot: next } : prev))
+                  }
                 />
               )}
 

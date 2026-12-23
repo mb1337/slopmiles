@@ -707,7 +707,8 @@ private struct ProposalCard: View {
             lines.append(("calendar", "\(w.dayOfWeek) \(DateFormatting.monthDay(w.date)): \(w.changeSummary)"))
         }
         for race in proposal.racesAdded ?? [] {
-            lines.append(("flag", String(localized: "Add race: \(race.name) (\(race.distance)) on \(DateFormatting.monthDay(race.date))")))
+            let line = String(localized: "Add race: \(race.name) (\(race.distance)) on \(DateFormatting.monthDay(race.date))")
+            lines.append(("flag", race.finishTime.map { String(localized: "\(line), finished in \($0)") } ?? line))
         }
         for race in proposal.racesUpdated ?? [] {
             lines.append(("flag", "\(race.name): \(race.changeSummary)"))

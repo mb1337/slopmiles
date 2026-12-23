@@ -221,7 +221,9 @@ db.exec(`
     distance TEXT NOT NULL,
     goal_time TEXT,
     notes TEXT,
-    created_at TEXT NOT NULL
+    created_at TEXT NOT NULL,
+    finish_time TEXT,
+    finish_run_id TEXT
   );
 
   CREATE TABLE IF NOT EXISTS coach_memories (
@@ -437,6 +439,18 @@ db.exec(`
   );
   for (const col of ['retired_at', 'retired_reason', 'kept_at']) {
     if (!cols.has(col)) db.exec(`ALTER TABLE coach_memories ADD COLUMN ${col} TEXT`);
+  }
+}
+
+// Race results.
+{
+  const cols = new Set(
+    (db.prepare('PRAGMA table_info(races)').all() as unknown as Array<{ name: string }>).map(
+      (c) => c.name
+    )
+  );
+  for (const col of ['finish_time', 'finish_run_id']) {
+    if (!cols.has(col)) db.exec(`ALTER TABLE races ADD COLUMN ${col} TEXT`);
   }
 }
 
@@ -2736,6 +2750,8 @@ interface RaceRow {
   goal_time: string | null;
   notes: string | null;
   created_at: string;
+  finish_time: string | null;
+  finish_run_id: string | null;
 }
 
 function rowToRace(row: RaceRow): RaceEvent {
@@ -2745,6 +2761,8 @@ function rowToRace(row: RaceRow): RaceEvent {
     date: row.date,
     distance: row.distance,
     goalTime: row.goal_time || undefined,
+    finishTime: row.finish_time || undefined,
+    finishRunId: row.finish_run_id || undefined,
     notes: row.notes || undefined,
     createdAt: row.created_at,
   };
@@ -2759,14 +2777,16 @@ export function listRaces(): RaceEvent[] {
 
 export function saveRace(race: RaceEvent): RaceEvent {
   db.prepare(
-    `INSERT INTO races (id, name, date, distance, goal_time, notes, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?)
+    `INSERT INTO races (id, name, date, distance, goal_time, notes, created_at, finish_time, finish_run_id)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT(id) DO UPDATE SET
        name = excluded.name,
        date = excluded.date,
        distance = excluded.distance,
        goal_time = excluded.goal_time,
-       notes = excluded.notes`
+       notes = excluded.notes,
+       finish_time = excluded.finish_time,
+       finish_run_id = excluded.finish_run_id`
   ).run(
     race.id,
     race.name,
@@ -2774,7 +2794,10 @@ export function saveRace(race: RaceEvent): RaceEvent {
     race.distance,
     race.goalTime?.trim() || null,
     race.notes?.trim() || null,
-    race.createdAt
+    race.createdAt,
+    race.finishTime || null,
+    // The run only says where a result came from.
+    (race.finishTime && race.finishRunId) || null
   );
   touchCoachContextUpdatedAt();
   return race;

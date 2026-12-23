@@ -3,6 +3,8 @@ import { execFileSync } from 'node:child_process';
 import { describe, it } from 'node:test';
 import path from 'node:path';
 import type { AthleteProfile, SyncedRun } from '../shared/types.js';
+import { parseClockSeconds } from '../shared/races.js';
+import { predictRaceSeconds, vdotFromRace } from '../shared/vdot.js';
 import { createChatWorkspace } from '../server/services/coachWorkspace.js';
 
 const athlete = (units: 'mi' | 'km'): AthleteProfile => ({
@@ -66,6 +68,23 @@ describe('tools/vdot.mjs', () => {
     withWorkspace('mi', (vdot) => {
       assert.match(vdot('--distance', 'marathon', '--time', '3:10:49', '--predict', '5k'), /: 19:5[67] /);
       assert.match(vdot('--vdot', '50', '--predict', 'half'), /1:31:3\d/);
+    });
+  });
+
+  it('agrees with the predictions the Races tab shows', () => {
+    withWorkspace('mi', (vdot) => {
+      for (const [value, distance, meters] of [
+        [35, '5k', 5000],
+        [50, 'half', 21097.5],
+        [72.4, 'marathon', 42195],
+      ] as const) {
+        const seconds = predictRaceSeconds(value, meters);
+        const clock = vdot('--vdot', String(value), '--predict', distance).match(/: ([\d:]+) \(/)?.[1];
+        const toolSeconds = parseClockSeconds(clock ?? '') ?? 0;
+        // The tool stops within a couple of seconds of the exact time.
+        assert.ok(Math.abs(toolSeconds - seconds) <= 2, `${distance} at VDOT ${value}: ${clock}`);
+        assert.equal(vdotFromRace(meters, seconds), value);
+      }
     });
   });
 

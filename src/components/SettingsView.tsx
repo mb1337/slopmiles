@@ -56,7 +56,6 @@ import {
   isProviderCliAvailable,
 } from '../lib/models';
 import { DefaultWorkoutTimesEditor } from './DefaultWorkoutTimesEditor';
-import { VdotSettingsCard } from './VdotSettingsCard';
 import { MascotImage } from './MascotImage';
 import { MobilePairingDialog } from './MobilePairingDialog';
 import { NotificationsView } from './NotificationsView';
@@ -1020,13 +1019,6 @@ export function SettingsView({
                 </div>
               </div>
             </div>
-
-            <VdotSettingsCard
-              currentVdot={settings.currentVdot ?? null}
-              timezone={settings.schedule.timezone}
-              onChange={(next) => onUpdated({ ...settings, currentVdot: next })}
-              onError={(text) => setToast({ type: 'err', text })}
-            />
 
             {/* Default Scheduled Workout Times per Weekday */}
             <div className="mt-7 border-t border-black/[0.06] pt-6 dark:border-white/[0.08]">

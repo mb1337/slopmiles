@@ -207,7 +207,9 @@ import {
   isDemoDataAvailable,
 } from './services/demoData.js';
 import { getLocalDateIso } from './services/weeklyCoach.js';
+import { parseFinishTime } from '../shared/races.js';
 import { parseVdotDraft } from '../shared/vdot.js';
+import { buildFitness } from './services/fitness.js';
 import {
   getLiveRunsWithCorrections,
   syncLiveRuns,
@@ -1418,6 +1420,35 @@ app.delete('/api/runs/:runId/shoe', (req, res) => {
   });
 });
 
+/**
+ * Reads the result fields of a race body onto `race`. A client that leaves them out (older
+ * native apps) keeps the stored result; `null` or `""` clears it. Returns an error message.
+ */
+function applyRaceResult(race: RaceEvent, body: Record<string, unknown>): string | null {
+  if (body.finishTime !== undefined) {
+    const raw = typeof body.finishTime === 'string' ? body.finishTime.trim() : '';
+    race.finishTime = undefined;
+    race.finishRunId = undefined;
+    if (raw) {
+      const parsed = parseFinishTime(raw, race.distance);
+      if (!parsed.ok) return parsed.error;
+      race.finishTime = parsed.finishTime;
+      race.finishRunId =
+        typeof body.finishRunId === 'string' ? body.finishRunId.trim() || undefined : undefined;
+    }
+  }
+  const todayIso = getLocalDateIso(new Date(), getScheduleConfig().timezone);
+  if (race.finishTime && race.date > todayIso) {
+    return "A race that hasn't been run yet can't have a finish time.";
+  }
+  return null;
+}
+
+// Fitness trends, predicted race times, and what they say about each race
+app.get('/api/fitness', (_req, res) => {
+  res.json(buildFitness());
+});
+
 // Race Calendar CRUD
 app.get('/api/races', (_req, res) => {
   res.json({ races: listRaces() });
@@ -1445,6 +1476,11 @@ app.post('/api/races', (req, res) => {
     notes: typeof body.notes === 'string' ? body.notes.trim() || undefined : undefined,
     createdAt: new Date().toISOString(),
   };
+  const resultError = applyRaceResult(race, body);
+  if (resultError) {
+    res.status(400).json({ error: resultError });
+    return;
+  }
   saveRace(race);
   res.status(201).json({ race, races: listRaces() });
 });
@@ -1488,6 +1524,11 @@ app.put('/api/races/:id', (req, res) => {
           : String(body.notes).trim() || undefined
         : existing.notes,
   };
+  const resultError = applyRaceResult(updated, body);
+  if (resultError) {
+    res.status(400).json({ error: resultError });
+    return;
+  }
   saveRace(updated);
   res.json({ race: updated, races: listRaces() });
 });
@@ -1938,7 +1979,7 @@ app.put('/api/vdot', (req, res) => {
     {
       value: typeof body.value === 'number' ? body.value : Number(body.value),
       source: body.source ?? 'manual',
-      detail: typeof body.detail === 'string' && body.detail.trim() ? body.detail : 'Entered in Settings',
+      detail: typeof body.detail === 'string' && body.detail.trim() ? body.detail : 'Entered by hand',
       effortDate:
         typeof body.effortDate === 'string' && body.effortDate.trim() ? body.effortDate : todayIso,
       ...(typeof body.runId === 'string' ? { runId: body.runId } : {}),

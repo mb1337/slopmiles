@@ -649,9 +649,9 @@ export function DayDetailContent({
                   · {race.distance}
                 </span>
               </div>
-              {race.goalTime && (
+              {(race.finishTime || race.goalTime) && (
                 <span className="font-mono-num text-[11px] font-bold text-fuchsia-800 dark:text-fuchsia-300">
-                  Goal: {race.goalTime}
+                  {race.finishTime ? `Finished: ${race.finishTime}` : `Goal: ${race.goalTime}`}
                 </span>
               )}
             </div>

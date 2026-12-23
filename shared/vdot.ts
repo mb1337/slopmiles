@@ -109,3 +109,36 @@ export function isVdotStale(record: Pick<VdotRecord, 'effortDate'>, todayIso: st
 export function formatVdotSummary(record: VdotRecord): string {
   return `${record.value.toFixed(1)} (${VDOT_SOURCE_LABELS[record.source].toLowerCase()}: ${record.detail}, ${record.effortDate})`;
 }
+
+// ---------------------------------------------------------------------------
+// Daniels/Gilbert race model, the same one as the coach's `server/workspaceTools/vdot.mjs`
+// (which runs on its own in a workspace, so it can't import this).
+// ---------------------------------------------------------------------------
+
+const vo2CostAt = (metersPerMinute: number) =>
+  0.000104 * metersPerMinute * metersPerMinute + 0.182258 * metersPerMinute - 4.6;
+
+/** The share of VO2max a runner can hold for `minutes`. */
+const intensityFor = (minutes: number) =>
+  0.2989558 * Math.exp(-0.1932605 * minutes) + 0.1894393 * Math.exp(-0.012778 * minutes) + 0.8;
+
+/** The VDOT a race result is worth, or null outside the model's range. */
+export function vdotFromRace(distanceMeters: number, seconds: number): number | null {
+  if (!(distanceMeters > 0) || !(seconds > 0)) return null;
+  const minutes = seconds / 60;
+  const vdot = roundVdot(vo2CostAt(distanceMeters / minutes) / intensityFor(minutes));
+  return vdot >= VDOT_MIN && vdot <= VDOT_MAX ? vdot : null;
+}
+
+/** The finish time a VDOT predicts for a race distance, in seconds. */
+export function predictRaceSeconds(vdot: number, distanceMeters: number): number {
+  // Slower finishes always need a lower VDOT, so bisect between 10 and 1 m/s.
+  let fast = distanceMeters / 10 / 60;
+  let slow = distanceMeters / 60;
+  for (let i = 0; i < 60; i++) {
+    const mid = (fast + slow) / 2;
+    if (vo2CostAt(distanceMeters / mid) / intensityFor(mid) > vdot) fast = mid;
+    else slow = mid;
+  }
+  return Math.round(((fast + slow) / 2) * 60);
+}

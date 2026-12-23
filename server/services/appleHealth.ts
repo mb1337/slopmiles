@@ -508,7 +508,7 @@ export function buildHealthCoachContextFromData(options: {
 }): HealthCoachContext {
   const { todayIso, timezone } = options;
   const historyDays = options.historyDays ?? 365;
-  const seriesStart = addDaysIso(todayIso, -(options.seriesDays ?? 90));
+  const seriesStart = addDaysIso(todayIso, options.seriesDays === 0 ? 1 : -(options.seriesDays ?? 90));
   const startDate = addDaysIso(todayIso, -historyDays);
   const profile = estimateHeartRateProfile({
     workouts: options.workouts,
@@ -717,6 +717,8 @@ export function buildHealthCoachContext(options: {
   todayIso: string;
   timezone?: string;
   active: boolean;
+  /** How many days of workouts keep their time series (90 by default; 0 for none). */
+  seriesDays?: number;
 }): HealthCoachContext | null {
   if (!options.active) return null;
   const startDate = addDaysIso(options.todayIso, -(365 + 30));
@@ -734,5 +736,6 @@ export function buildHealthCoachContext(options: {
     characteristics: meta.characteristics,
     lastSyncAt: meta.lastSyncAt,
     ...(device ? { device } : {}),
+    ...(options.seriesDays !== undefined ? { seriesDays: options.seriesDays } : {}),
   });
 }

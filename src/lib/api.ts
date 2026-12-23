@@ -14,6 +14,7 @@ import type {
   DataSourceMode,
   DefaultWorkoutTimes,
   DeleteAllDataResponse,
+  FitnessResponse,
   HarnessActionResponse,
   HarnessesStatusResponse,
   LiveRunsSyncState,
@@ -35,10 +36,22 @@ import type {
   ThemeMode,
   VdotHistoryEntry,
   VdotRecord,
+  VdotSource,
   WeeklyReportRecord,
 } from '../../shared/types';
 import type { WorkoutEffortResponse } from '../../shared/workoutEffort';
 import type { WorkoutComparisonResponse } from '../../shared/workoutComparison';
+
+/** `null` clears a goal time, finish time or notes. */
+export interface RacePayload {
+  date?: string;
+  distance?: string;
+  name?: string;
+  goalTime?: string | null;
+  finishTime?: string | null;
+  finishRunId?: string;
+  notes?: string | null;
+}
 
 let onAuthRequiredCallback: (() => void) | null = null;
 
@@ -402,28 +415,14 @@ export const api = {
 
   getRaces: () => apiRequest<{ races: RaceEvent[] }>('/api/races'),
 
-  createRace: (payload: {
-    date: string;
-    distance: string;
-    name?: string;
-    goalTime?: string;
-    notes?: string;
-  }) =>
+  createRace: (payload: RacePayload & { date: string; distance: string }) =>
     apiRequest<{ race: RaceEvent; races: RaceEvent[] }>('/api/races', {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
 
-  updateRace: (
-    id: string,
-    payload: {
-      date: string;
-      distance: string;
-      name?: string;
-      goalTime?: string;
-      notes?: string;
-    }
-  ) =>
+  /** Fields left out keep their stored value. */
+  updateRace: (id: string, payload: RacePayload) =>
     apiRequest<{ race: RaceEvent; races: RaceEvent[] }>(`/api/races/${id}`, {
       method: 'PUT',
       body: JSON.stringify(payload),
@@ -598,10 +597,15 @@ export const api = {
       }
     ),
 
-  getVdot: () =>
-    apiRequest<{ currentVdot: VdotRecord | null; history: VdotHistoryEntry[] }>('/api/vdot'),
+  getFitness: () => apiRequest<FitnessResponse>('/api/fitness'),
 
-  saveVdot: (payload: { value: number; detail?: string; effortDate?: string }) =>
+  saveVdot: (payload: {
+    value: number;
+    source?: VdotSource;
+    detail?: string;
+    effortDate?: string;
+    runId?: string;
+  }) =>
     apiRequest<{ currentVdot: VdotRecord; history: VdotHistoryEntry[] }>('/api/vdot', {
       method: 'PUT',
       body: JSON.stringify(payload),

@@ -51,6 +51,7 @@ nonisolated struct ProposedRaceAddition: Codable, Sendable, Hashable {
     var date: String
     var distance: String
     var goalTime: String?
+    var finishTime: String?
 }
 
 nonisolated struct RaceUpdateSummary: Codable, Sendable, Hashable {

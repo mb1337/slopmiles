@@ -215,9 +215,8 @@ nonisolated extension APIClient {
 
     // VDOT
 
-    func saveVdot(value: Double, detail: String?, effortDate: String?) async throws -> VdotRecord? {
-        struct Body: Encodable, Sendable { let value: Double; let detail: String?; let effortDate: String? }
-        return try await send(.put, "api/vdot", body: Body(value: value, detail: detail, effortDate: effortDate), as: VdotResponse.self).currentVdot
+    func saveVdot(_ update: VdotUpdate) async throws -> VdotRecord? {
+        try await send(.put, "api/vdot", body: update, as: VdotResponse.self).currentVdot
     }
 
     func clearVdot() async throws {
@@ -487,6 +486,12 @@ nonisolated extension APIClient {
 
     func roadmaps() async throws -> RoadmapsResponse {
         try await send(.get, "api/roadmaps")
+    }
+
+    // Fitness
+
+    func fitness() async throws -> FitnessResponse {
+        try await send(.get, "api/fitness")
     }
 
     // Races

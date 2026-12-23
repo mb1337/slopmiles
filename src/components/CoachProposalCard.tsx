@@ -245,7 +245,8 @@ export function CoachProposalCard({
                     <span>{r.name}</span>
                     <span className="font-mono-num text-[11px] text-stone-500 dark:text-stone-400">
                       · {r.distance} · {formatShortDate(r.date)}
-                      {r.goalTime ? ` · ${r.goalTime}` : ''}
+                      {r.goalTime ? ` · Goal ${r.goalTime}` : ''}
+                      {r.finishTime ? ` · Finished ${r.finishTime}` : ''}
                     </span>
                   </div>
                   {r.notes && (

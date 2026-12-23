@@ -1,6 +1,7 @@
-import { useEffect, useId, useState } from 'react';
-import { AlertTriangle, Gauge, RefreshCw } from 'lucide-react';
-import type { VdotHistoryEntry, VdotRecord } from '../../shared/types';
+import { useId, useState } from 'react';
+import { AlertTriangle, RefreshCw } from 'lucide-react';
+import type { FitnessResponse, UnitPreference, VdotHistoryEntry, VdotRecord } from '../../shared/types';
+import { formatClock } from '../../shared/format';
 import {
   VDOT_MAX,
   VDOT_MIN,
@@ -9,52 +10,41 @@ import {
   isVdotStale,
 } from '../../shared/vdot';
 import { api } from '../lib/api';
-import { formatShortDate, getTodayIsoInTimezone } from '../lib/format';
+import { formatPace, formatShortDate } from '../lib/format';
 
-interface VdotSettingsCardProps {
+interface VdotCardProps {
   currentVdot: VdotRecord | null;
-  timezone?: string;
+  history: VdotHistoryEntry[];
+  predictions: FitnessResponse['predictions'];
+  todayIso: string;
+  units: UnitPreference;
   onChange: (next: VdotRecord | null) => void;
   onError: (message: string) => void;
 }
 
 /**
- * Shows and edits the athlete's current VDOT and its change history. The coach also sets this on
- * its own from chat, weekly reviews, and assessments, so the card re-reads the server's value on
- * mount and whenever the current value changes.
+ * The athlete's current VDOT, the race times it predicts, and its change history. The coach also
+ * sets it from chat, weekly reviews, and assessments.
  */
-export function VdotSettingsCard({ currentVdot, timezone, onChange, onError }: VdotSettingsCardProps) {
+export function VdotCard({
+  currentVdot,
+  history,
+  predictions,
+  todayIso,
+  units,
+  onChange,
+  onError,
+}: VdotCardProps) {
+  const headingId = useId();
   const valueId = useId();
   const detailId = useId();
   const dateId = useId();
-  const todayIso = getTodayIsoInTimezone(timezone);
 
   const [editing, setEditing] = useState(false);
   const [busy, setBusy] = useState(false);
   const [value, setValue] = useState('');
   const [detail, setDetail] = useState('');
   const [effortDate, setEffortDate] = useState(todayIso);
-  const [history, setHistory] = useState<VdotHistoryEntry[]>([]);
-
-  const currentUpdatedAt = currentVdot?.updatedAt ?? null;
-  useEffect(() => {
-    let active = true;
-    api
-      .getVdot()
-      .then((res) => {
-        if (!active) return;
-        setHistory(res.history);
-        if ((res.currentVdot?.updatedAt ?? null) !== currentUpdatedAt) {
-          onChange(res.currentVdot);
-        }
-      })
-      .catch(() => undefined);
-    return () => {
-      active = false;
-    };
-    // Re-read when the current value changes (e.g. the coach updated it in chat).
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [currentUpdatedAt]);
 
   const startEditing = () => {
     setValue(currentVdot ? currentVdot.value.toFixed(1) : '');
@@ -75,7 +65,6 @@ export function VdotSettingsCard({ currentVdot, timezone, onChange, onError }: V
         ...(detail.trim() ? { detail: detail.trim() } : {}),
         effortDate,
       });
-      setHistory(res.history);
       onChange(res.currentVdot);
       setEditing(false);
     } catch (err) {
@@ -88,8 +77,7 @@ export function VdotSettingsCard({ currentVdot, timezone, onChange, onError }: V
   const handleClear = async () => {
     setBusy(true);
     try {
-      const res = await api.clearVdot();
-      setHistory(res.history);
+      await api.clearVdot();
       onChange(null);
       setEditing(false);
     } catch (err) {
@@ -102,12 +90,11 @@ export function VdotSettingsCard({ currentVdot, timezone, onChange, onError }: V
   const stale = currentVdot ? isVdotStale(currentVdot, todayIso) : false;
 
   return (
-    <div className="mt-7 border-l-2 border-sky-500/70 pl-4 sm:pl-5">
+    <section aria-labelledby={headingId}>
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2 font-display text-base font-bold text-sky-950 dark:text-sky-200">
-          <Gauge aria-hidden="true" className="h-4 w-4 shrink-0 text-sky-700 dark:text-sky-400" />
-          Fitness (VDOT)
-        </div>
+        <h2 id={headingId} className="font-display text-lg font-bold text-slop-ink">
+          VDOT &amp; Predicted Times
+        </h2>
         {!editing && (
           <button
             type="button"
@@ -121,32 +108,54 @@ export function VdotSettingsCard({ currentVdot, timezone, onChange, onError }: V
 
       {!editing &&
         (currentVdot ? (
-          <div className="mt-3">
-            <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-              <span className="font-mono-num text-3xl font-bold text-slop-ink">
-                {currentVdot.value.toFixed(1)}
-              </span>
-              <span className="text-sm text-stone-700 dark:text-stone-300">
-                {VDOT_SOURCE_LABELS[currentVdot.source]} · {currentVdot.detail} ·{' '}
-                {formatShortDate(currentVdot.effortDate)}
-              </span>
-            </div>
-            <p className="mt-1 text-xs text-stone-500 dark:text-stone-400">
-              Set by {currentVdot.setBy === 'coach' ? 'your coach' : 'you'} on{' '}
-              {formatShortDate(currentVdot.updatedAt)}. The coach updates this on its own
-              when races or workouts show your fitness has changed.
-            </p>
-            {stale && (
-              <p className="mt-2 inline-flex items-center gap-1.5 text-xs font-bold text-amber-800 dark:text-amber-300">
-                <AlertTriangle aria-hidden="true" className="h-3.5 w-3.5" />
-                Based on an effort over {Math.round(VDOT_STALE_DAYS / 7)} weeks old.
+          <div className="mt-3 grid grid-cols-1 gap-5 md:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)] md:gap-8">
+            <div className="min-w-0">
+              <div className="flex items-baseline gap-2">
+                <span className="font-mono-num text-4xl font-bold text-slop-ink">
+                  {currentVdot.value.toFixed(1)}
+                </span>
+                <span className="text-xs font-bold text-stone-500 dark:text-stone-400">VDOT</span>
+              </div>
+              <p className="mt-1 break-words text-sm text-stone-700 dark:text-stone-300">
+                {currentVdot.detail} · {formatShortDate(currentVdot.effortDate)}
               </p>
-            )}
+              <p className="mt-0.5 text-xs text-stone-500 dark:text-stone-400">
+                {VDOT_SOURCE_LABELS[currentVdot.source]}, set by{' '}
+                {currentVdot.setBy === 'coach' ? 'your coach' : 'you'}. It anchors your training
+                paces.
+              </p>
+              {stale && (
+                <p className="mt-2 inline-flex items-center gap-1.5 text-xs font-bold text-amber-800 dark:text-amber-300">
+                  <AlertTriangle aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
+                  Based on an effort over {Math.round(VDOT_STALE_DAYS / 7)} weeks old.
+                </p>
+              )}
+            </div>
+            <div className="min-w-0">
+              <dl className="grid grid-cols-2 gap-x-4 gap-y-3 sm:grid-cols-4">
+              {predictions.map((p) => (
+                <div key={p.label} className="min-w-0">
+                  <dt className="text-xs font-medium text-stone-500 dark:text-stone-400">
+                    {p.label}
+                  </dt>
+                  <dd className="font-mono-num mt-0.5 text-lg font-bold text-slop-ink">
+                    {formatClock(p.seconds)}
+                  </dd>
+                  <dd className="font-mono-num text-xs text-stone-500 dark:text-stone-400">
+                    {formatPace(p.distanceMeters / p.seconds, units)}
+                  </dd>
+                </div>
+              ))}
+              </dl>
+              <p className="mt-2.5 text-xs text-stone-500 dark:text-stone-400">
+                What you could race now, if you&apos;ve trained for the distance.
+              </p>
+            </div>
           </div>
         ) : (
-          <p className="mt-3 text-sm text-stone-600 dark:text-stone-400">
-            No VDOT yet. The coach sets one from a race or time trial and uses it for target paces, or
-            you can enter one now.
+          <p className="mt-3 max-w-2xl text-sm text-stone-600 dark:text-stone-400">
+            No VDOT yet. Add a recent race result below, let your coach set one, or enter it now to
+            see predicted race times.
           </p>
         ))}
 
@@ -273,6 +282,6 @@ export function VdotSettingsCard({ currentVdot, timezone, onChange, onError }: V
           </div>
         </div>
       )}
-    </div>
+    </section>
   );
 }

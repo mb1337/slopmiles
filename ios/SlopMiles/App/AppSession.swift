@@ -46,6 +46,9 @@ final class AppSession {
     private(set) var roadmapsLoadError: String?
     /// The last failure to load races, until a load or a saved change brings the current list.
     private(set) var racesLoadError: String?
+    /// VDOT history, predicted times and training trends, loaded by the Races tab.
+    private(set) var fitness: FitnessResponse?
+    private(set) var fitnessLoadError: String?
     /// Set when the server's API version stopped matching this build.
     var compatibilityError: String?
 
@@ -303,6 +306,22 @@ final class AppSession {
             racesLoadError = error.localizedDescription
         }
         hasLoadedRaces = true
+    }
+
+    func loadFitness() async {
+        do {
+            let fitness = try await call { try await $0.fitness() }
+            // An older request that finishes late is cancelled by the view that made it.
+            try Task.checkCancellation()
+            self.fitness = fitness
+            fitnessLoadError = nil
+            // The coach can set VDOT in the background.
+            if settings != nil, settings?.currentVdot != fitness.currentVdot { settings?.currentVdot = fitness.currentVdot }
+        } catch where error.isCancellation {
+            return
+        } catch {
+            fitnessLoadError = error.localizedDescription
+        }
     }
 
     private func applyRaces(_ races: [RaceEvent]) {
@@ -595,8 +614,8 @@ final class AppSession {
         for report in response.updatedReports ?? [] { replace(report) }
     }
 
-    func saveVdot(value: Double, detail: String?, effortDate: String?) async throws {
-        _ = try await call { try await $0.saveVdot(value: value, detail: detail, effortDate: effortDate) }
+    func saveVdot(_ update: VdotUpdate) async throws {
+        _ = try await call { try await $0.saveVdot(update) }
         await loadSettings()
     }
 
@@ -612,6 +631,7 @@ final class AppSession {
         reports = []
         runs = []
         races = []
+        fitness = nil
         shoes = []
         roadmaps = []
         roadmapAssessments = []
@@ -658,12 +678,13 @@ final class AppSession {
 
     var upcomingRaces: [RaceEvent] {
         let today = self.today
-        return races.filter { $0.date >= today }.sorted { $0.date < $1.date }
+        return races.filter { $0.date >= today && $0.finishTime == nil }.sorted { $0.date < $1.date }
     }
 
+    /// Races that are over: in the past, or finished today.
     var pastRaces: [RaceEvent] {
         let today = self.today
-        return races.filter { $0.date < today }.sorted { $0.date > $1.date }
+        return races.filter { $0.date < today || $0.finishTime != nil }.sorted { $0.date > $1.date }
     }
 
     func saveRace(_ draft: RaceDraft, id: String?) async throws {

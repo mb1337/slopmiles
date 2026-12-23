@@ -627,8 +627,60 @@ export interface RaceEvent {
   date: string; // YYYY-MM-DD
   distance: string; // e.g. "5K", "10K", "Half Marathon", "Marathon", custom
   goalTime?: string;
+  /** Official result as "h:mm:ss" or "m:ss", once the race is run. */
+  finishTime?: string;
+  /** The synced run the finish time came from. */
+  finishRunId?: string;
   notes?: string;
   createdAt: string;
+}
+
+/** What the current VDOT and the logged runs say about one race. */
+export interface RaceInsight {
+  raceId: string;
+  /** Finish time the current VDOT predicts (upcoming races). */
+  predictedSeconds?: number;
+  goalSeconds?: number;
+  finishSeconds?: number;
+  /** The VDOT the result is worth. */
+  resultVdot?: number;
+  /** A logged run that looks like this race, offered while there is no result. */
+  suggestedResult?: { runId: string; runName: string; distanceMeters: number; finishTime: string };
+  /** Body for `PUT /api/vdot`, on the latest result when it is newer than the current VDOT's effort. */
+  vdotSuggestion?: {
+    value: number;
+    source: VdotSource;
+    detail: string;
+    effortDate: string;
+    runId?: string;
+  };
+}
+
+/** `GET /api/fitness`: everything the Races tab shows besides the race list. */
+export interface FitnessResponse {
+  todayIso: string;
+  currentVdot: VdotRecord | null;
+  vdotHistory: VdotHistoryEntry[];
+  /** VDOT by the date of the effort behind it, oldest first; each value holds until the next. */
+  vdotTrend: Array<{ date: string; value: number }>;
+  /** Predicted finish times at the current VDOT; empty when there is none. */
+  predictions: Array<{ label: string; distanceMeters: number; seconds: number }>;
+  races: RaceInsight[];
+  /** Null unless Apple Health is the run source and has data. */
+  health: FitnessHealth | null;
+}
+
+/** Training trends from Apple Health, oldest first. The coach works from the same numbers. */
+export interface FitnessHealth {
+  /** Daily training load: 42-day fitness, 7-day fatigue, and form (fitness minus fatigue) going into the day. */
+  load: Array<{ date: string; fitness: number; fatigue: number; form: number }>;
+  /** Seconds the week's runs spent in heart rate zones 1 to 5. */
+  zoneWeeks: Array<{ weekStartDate: string; zoneSeconds: number[] }>;
+  zones: Array<{ zone: number; minBpm: number; maxBpm: number }>;
+  /** Pace-to-heart-rate drift of longer easy outdoor runs, in percent. */
+  decoupling: Array<{ runId: string; date: string; pct: number }>;
+  /** Apple Watch VO2max estimates. */
+  vo2Max: Array<{ date: string; value: number }>;
 }
 
 export interface AthleteProfile {
@@ -904,11 +956,13 @@ export interface RaceUpdateSummary {
   date: string;
   distance: string;
   goalTime?: string;
+  finishTime?: string;
   notes?: string;
   previousName: string;
   previousDate: string;
   previousDistance: string;
   previousGoalTime?: string;
+  previousFinishTime?: string;
   previousNotes?: string;
   changeSummary: string;
 }
@@ -942,6 +996,7 @@ export interface ProposedRaceAddition {
   date: string;
   distance: string;
   goalTime?: string;
+  finishTime?: string;
   notes?: string;
 }
 

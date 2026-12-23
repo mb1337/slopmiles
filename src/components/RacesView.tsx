@@ -1,41 +1,35 @@
-import { useId, useMemo, useRef, useState } from 'react';
-import {
-  Check,
-  ChevronLeft,
-  ChevronRight,
-  Flag,
-  Pencil,
-  Plus,
-  Trash2,
-  X,
-} from 'lucide-react';
-import type { RaceEvent } from '../../shared/types';
-import { api } from '../lib/api';
-import { formatShortDate, getTodayIsoInTimezone } from '../lib/format';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { Pencil, Plus, Trash2, X } from 'lucide-react';
+import type {
+  AppSettings,
+  FitnessResponse,
+  RaceEvent,
+  RaceInsight,
+  VdotRecord,
+} from '../../shared/types';
+import { formatClock } from '../../shared/format';
+import { diffDaysIso } from '../../shared/trainingWeeks';
+import { api, type RacePayload } from '../lib/api';
+import { formatShortDate } from '../lib/format';
 import { ConfirmDialog } from './ConfirmDialog';
+import { FitnessCharts } from './FitnessCharts';
+import { RaceFormDialog, type RaceFormTarget } from './RaceFormDialog';
+import { VdotCard } from './VdotCard';
 
 interface RacesViewProps {
   races: RaceEvent[];
-  timezone?: string;
+  settings: AppSettings;
+  todayIso: string;
+  /** Changes when runs sync, so trends and suggested results follow. */
+  runsVersion?: string;
   onRacesChange: (races: RaceEvent[]) => void;
+  onVdotChange: (next: VdotRecord | null) => void;
 }
 
-const DISTANCE_PRESETS = ['5K', '10K', '10 Mi', 'Half Marathon', 'Marathon', '50K', 'Trail'];
-const WEEKDAY_SHORT = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-
-function toIsoDate(year: number, monthIndex: number, day: number): string {
-  return `${year}-${String(monthIndex + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
-}
-
-function getDaysUntil(dateIso: string, todayIso: string): number {
-  return Math.round(
-    (new Date(`${dateIso}T12:00:00Z`).getTime() - new Date(`${todayIso}T12:00:00Z`).getTime()) /
-      86400_000
-  );
-}
+const SECONDARY_BUTTON =
+  'slop-btn inline-flex items-center gap-1 rounded-lg border border-black/[0.09] bg-slop-ground px-2.5 py-1.5 text-xs font-bold text-stone-700 hover:bg-slop-panel disabled:opacity-50 dark:border-white/[0.12] dark:text-stone-200';
 
 function formatCountdown(days: number): string {
-  if (days < 0) return `${Math.abs(days)}d ago`;
   if (days === 0) return 'Race Day';
   if (days === 1) return 'Tomorrow';
   if (days <= 14) return `in ${days}d`;
@@ -44,657 +38,387 @@ function formatCountdown(days: number): string {
   return rem === 0 ? `in ${weeks}w` : `in ${weeks}w ${rem}d`;
 }
 
-export function RacesView({ races, timezone, onRacesChange }: RacesViewProps) {
-  const formHeadingId = useId();
-  const errorId = useId();
-  const dateInputId = useId();
-  const distanceInputId = useId();
-  const nameInputId = useId();
-  const goalTimeInputId = useId();
-  const notesInputId = useId();
+/** "2:10 under goal", "0:25 over goal" or "right on goal". */
+function describeGoalGap(seconds: number, goalSeconds: number): string {
+  const gap = seconds - goalSeconds;
+  if (gap === 0) return 'right on goal';
+  return `${formatClock(Math.abs(gap))} ${gap < 0 ? 'under' : 'over'} goal`;
+}
 
-  const dateInputRef = useRef<HTMLInputElement | null>(null);
-  const distanceInputRef = useRef<HTMLInputElement | null>(null);
-
-  const todayIso = useMemo(() => getTodayIsoInTimezone(timezone), [timezone]);
-  const [todayYear, todayMonth] = useMemo(() => {
-    const [y, m] = todayIso.split('-').map(Number);
-    return [y || new Date().getFullYear(), (m || 1) - 1] as const;
-  }, [todayIso]);
-
-  const [viewYear, setViewYear] = useState<number>(todayYear);
-  const [viewMonth, setViewMonth] = useState<number>(todayMonth);
-
-  const [editingId, setEditingId] = useState<string | null>(null);
-  const [date, setDate] = useState(todayIso);
-  const [distance, setDistance] = useState('');
-  const [name, setName] = useState('');
-  const [goalTime, setGoalTime] = useState('');
-  const [notes, setNotes] = useState('');
-
-  const [saving, setSaving] = useState(false);
-  const [deletingId, setDeletingId] = useState<string | null>(null);
-  const [pendingDeleteRace, setPendingDeleteRace] = useState<RaceEvent | null>(null);
+/** VDOT, predicted times, races with their results, and training trends. */
+export function RacesView({
+  races,
+  settings,
+  todayIso,
+  runsVersion,
+  onRacesChange,
+  onVdotChange,
+}: RacesViewProps) {
+  const racesHeadingId = useId();
+  const [fitness, setFitness] = useState<FitnessResponse | null>(null);
+  const [fitnessError, setFitnessError] = useState<string | null>(null);
+  const [form, setForm] = useState<RaceFormTarget | null>(null);
+  const [pendingDelete, setPendingDelete] = useState<RaceEvent | null>(null);
+  const [busyId, setBusyId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  // Set when the user has been warned about a duplicate and submits the same race again.
-  const [confirmedDuplicateKey, setConfirmedDuplicateKey] = useState<string | null>(null);
 
-  const racesByDate = useMemo(() => Map.groupBy(races, (r) => r.date), [races]);
+  const currentVdot = settings.currentVdot ?? null;
+  const vdotVersion = currentVdot?.updatedAt ?? null;
+  const onVdotChangeRef = useRef(onVdotChange);
+  onVdotChangeRef.current = onVdotChange;
 
-  const upcomingRaces = useMemo(
-    () => races.filter((r) => r.date >= todayIso),
-    [races, todayIso]
-  );
-  const pastRaces = useMemo(
-    () => races.filter((r) => r.date < todayIso).toReversed(),
-    [races, todayIso]
-  );
-
-  const calendarCells = useMemo(() => {
-    const firstDay = new Date(viewYear, viewMonth, 1).getDay();
-    const daysInMonth = new Date(viewYear, viewMonth + 1, 0).getDate();
-    const cells: Array<{ day: number | null; iso: string | null }> = [];
-    for (let i = 0; i < firstDay; i++) {
-      cells.push({ day: null, iso: null });
-    }
-    for (let d = 1; d <= daysInMonth; d++) {
-      cells.push({ day: d, iso: toIsoDate(viewYear, viewMonth, d) });
-    }
-    while (cells.length % 7 !== 0) {
-      cells.push({ day: null, iso: null });
-    }
-    return cells;
-  }, [viewYear, viewMonth]);
-
-  const monthLabel = new Date(viewYear, viewMonth, 1).toLocaleDateString(undefined, {
-    month: 'long',
-    year: 'numeric',
-  });
-
-  const shiftMonth = (delta: number) => {
-    const next = new Date(viewYear, viewMonth + delta, 1);
-    setViewYear(next.getFullYear());
-    setViewMonth(next.getMonth());
-  };
-
-  const resetForm = (nextDate?: string) => {
-    setEditingId(null);
-    if (nextDate) setDate(nextDate);
-    setDistance('');
-    setName('');
-    setGoalTime('');
-    setNotes('');
-    setError(null);
-  };
-
-  const startEditing = (race: RaceEvent) => {
-    setEditingId(race.id);
-    setDate(race.date);
-    setDistance(race.distance);
-    setName(race.name === race.distance ? '' : race.name);
-    setGoalTime(race.goalTime ?? '');
-    setNotes(race.notes ?? '');
-    setError(null);
-
-    const parsed = new Date(`${race.date}T12:00:00`);
-    if (!Number.isNaN(parsed.getTime())) {
-      setViewYear(parsed.getFullYear());
-      setViewMonth(parsed.getMonth());
-    }
-  };
-
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setError(null);
-    if (!date) {
-      setError('Pick a race date.');
-      dateInputRef.current?.focus();
-      return;
-    }
-    if (!distance.trim()) {
-      setError('Enter or select a race distance.');
-      distanceInputRef.current?.focus();
-      return;
-    }
-
-    const trimmedDistance = distance.trim().toLowerCase();
-    const trimmedName = (name.trim() || distance.trim()).toLowerCase();
-    const duplicateKey = `${date}|${trimmedDistance}|${trimmedName}`;
-    const duplicate = races.find(
-      (r) =>
-        r.id !== editingId &&
-        r.date === date &&
-        r.distance.trim().toLowerCase() === trimmedDistance &&
-        r.name.trim().toLowerCase() === trimmedName
-    );
-    if (duplicate && confirmedDuplicateKey !== duplicateKey) {
-      setConfirmedDuplicateKey(duplicateKey);
-      setError(
-        `${duplicate.name} is already on ${formatShortDate(duplicate.date)}. ${
-          editingId ? 'Save' : 'Add'
-        } again to keep both.`
-      );
-      return;
-    }
-
-    setSaving(true);
+  const requestRef = useRef(0);
+  const loadFitness = useCallback(async () => {
+    const request = ++requestRef.current;
     try {
-      const payload = {
-        date,
-        distance: distance.trim(),
-        name: name.trim() || undefined,
-        goalTime: goalTime.trim() || undefined,
-        notes: notes.trim() || undefined,
-      };
-      const res = editingId
-        ? await api.updateRace(editingId, payload)
-        : await api.createRace(payload);
-      onRacesChange(res.races);
-      setConfirmedDuplicateKey(null);
-      resetForm(date);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const handleDelete = async (id: string) => {
-    setDeletingId(id);
-    try {
-      const res = await api.deleteRace(id);
-      onRacesChange(res.races);
-      if (editingId === id) {
-        resetForm(todayIso);
+      const next = await api.getFitness();
+      if (request !== requestRef.current) return;
+      setFitness(next);
+      setFitnessError(null);
+      // The coach can set VDOT in the background.
+      if ((next.currentVdot?.updatedAt ?? null) !== vdotVersion) {
+        onVdotChangeRef.current(next.currentVdot);
       }
     } catch (err) {
+      if (request !== requestRef.current) return;
+      setFitnessError(err instanceof Error ? err.message : String(err));
+    }
+  }, [vdotVersion]);
+
+  useEffect(() => {
+    void loadFitness();
+    return () => {
+      requestRef.current++;
+    };
+  }, [loadFitness, races, runsVersion]);
+
+  const insights = useMemo(
+    () => new Map((fitness?.races ?? []).map((insight) => [insight.raceId, insight])),
+    [fitness]
+  );
+  const isOver = (race: RaceEvent) => race.date < todayIso || Boolean(race.finishTime);
+  const upcoming = races.filter((race) => !isOver(race));
+  const past = races.filter(isOver).toReversed();
+
+  const run = async (raceId: string, action: () => Promise<unknown>) => {
+    setBusyId(raceId);
+    setError(null);
+    try {
+      await action();
+    } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
-      setDeletingId((curr) => (curr === id ? null : curr));
+      setBusyId(null);
     }
   };
 
-  const requestDeletePastRace = (race: RaceEvent) => {
-    setPendingDeleteRace(race);
+  const updateRace = async (id: string, payload: RacePayload) => {
+    onRacesChange((await api.updateRace(id, payload)).races);
   };
 
-  const confirmDeletePastRace = () => {
-    if (!pendingDeleteRace) return;
-    const raceId = pendingDeleteRace.id;
-    setPendingDeleteRace(null);
-    void handleDelete(raceId);
-  };
+  const rowProps = (race: RaceEvent) => ({
+    race,
+    insight: insights.get(race.id),
+    todayIso,
+    currentVdot,
+    busy: busyId === race.id,
+    onEdit: () => setForm({ race }),
+    onAddResult: () => setForm({ race, focusResult: true }),
+    onRemove: () => setPendingDelete(race),
+    onUseSuggestion: (suggestion: NonNullable<RaceInsight['suggestedResult']>) =>
+      void run(race.id, () =>
+        updateRace(race.id, {
+          finishTime: suggestion.finishTime,
+          finishRunId: suggestion.runId,
+        })
+      ),
+    onUpdateVdot: (suggestion: NonNullable<RaceInsight['vdotSuggestion']>) =>
+      void run(race.id, async () => onVdotChange((await api.saveVdot(suggestion)).currentVdot)),
+  });
 
   return (
     <div className="space-y-8">
       <h1 className="sr-only">Races</h1>
 
-      <div className="grid grid-cols-1 gap-8 lg:grid-cols-12">
-        {/* Monthly Calendar */}
-        <section className="min-w-0 lg:col-span-7 xl:col-span-8">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <h2 className="font-display text-xl font-bold text-slop-ink">{monthLabel}</h2>
+      {error && (
+        <div
+          role="alert"
+          className="flex items-start justify-between gap-3 rounded-xl border border-rose-200 border-l-3 border-l-rose-500 bg-rose-50/75 px-3.5 py-2.5 text-xs font-semibold text-rose-900 dark:border-rose-500/25 dark:border-l-rose-400 dark:bg-rose-950/50 dark:text-rose-200"
+        >
+          <span className="min-w-0 break-words">{error}</span>
+          <button type="button" onClick={() => setError(null)} aria-label="Dismiss">
+            <X aria-hidden="true" className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
 
-            <div className="flex items-center gap-1.5">
-              <button
-                type="button"
-                onClick={() => shiftMonth(-1)}
-                aria-label="Previous month"
-                className="slop-btn rounded-lg border border-black/[0.09] p-1.5 text-stone-700 hover:bg-slop-panel dark:border-white/[0.1] dark:text-stone-300"
-              >
-                <ChevronLeft aria-hidden="true" className="h-4 w-4" />
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setViewYear(todayYear);
-                  setViewMonth(todayMonth);
-                }}
-                className="slop-btn rounded-lg border border-black/[0.09] px-3 py-1.5 text-xs font-bold text-slop-accent hover:bg-slop-soft-tint dark:border-white/[0.1]"
-              >
-                Today
-              </button>
-              <button
-                type="button"
-                onClick={() => shiftMonth(1)}
-                aria-label="Next month"
-                className="slop-btn rounded-lg border border-black/[0.09] p-1.5 text-stone-700 hover:bg-slop-panel dark:border-white/[0.1] dark:text-stone-300"
-              >
-                <ChevronRight aria-hidden="true" className="h-4 w-4" />
-              </button>
-            </div>
-          </div>
+      <VdotCard
+        currentVdot={currentVdot}
+        history={fitness?.vdotHistory ?? []}
+        predictions={fitness?.predictions ?? []}
+        todayIso={todayIso}
+        units={settings.athlete.units}
+        onChange={onVdotChange}
+        onError={setError}
+      />
 
-          <div className="mt-4 overflow-hidden rounded-xl border border-black/[0.09] dark:border-white/[0.1]">
-            <div className="grid grid-cols-7 border-b border-black/[0.08] bg-slop-panel/80 text-center text-[0.6875rem] font-bold uppercase tracking-wider text-stone-500 dark:border-white/[0.08] dark:text-stone-400">
-              {WEEKDAY_SHORT.map((d) => (
-                <div key={d} className="min-w-0 py-2">
-                  {d}
-                </div>
-              ))}
-            </div>
-
-            <div className="grid grid-cols-7 bg-black/[0.06] gap-px dark:bg-white/[0.08]">
-              {calendarCells.map((cell, idx) => {
-                if (!cell.day || !cell.iso) {
-                  return (
-                    <div
-                      key={`empty-${idx}`}
-                      aria-hidden="true"
-                      className="min-h-14 min-w-0 bg-slop-panel/45 sm:min-h-20"
-                    />
-                  );
-                }
-                const dayRaces = racesByDate.get(cell.iso) ?? [];
-                const isToday = cell.iso === todayIso;
-                const isSelected = cell.iso === date;
-
-                return (
-                  <button
-                    key={cell.iso}
-                    type="button"
-                    aria-pressed={isSelected}
-                    aria-label={`${formatShortDate(cell.iso)}${dayRaces.length > 0 ? `, ${dayRaces.map((r) => r.name).join(', ')}` : ''}`}
-                    onClick={() => {
-                      setDate(cell.iso!);
-                      if (dayRaces.length === 1) {
-                        startEditing(dayRaces[0]);
-                      } else if (editingId) {
-                        setEditingId(null);
-                      }
-                    }}
-                    className={`relative flex min-h-14 w-full min-w-0 flex-col items-start justify-between overflow-hidden p-1.5 text-left transition sm:min-h-20 sm:p-2 ${
-                      isSelected
-                        ? 'z-10 bg-slop-soft-tint/80 ring-2 ring-inset ring-slop-accent'
-                        : dayRaces.length > 0
-                          ? 'bg-rose-50/60 hover:bg-rose-50 dark:bg-rose-500/12 dark:hover:bg-rose-500/20'
-                          : 'bg-slop-ground hover:bg-slop-panel/80'
-                    }`}
-                  >
-                    <div className="flex w-full min-w-0 items-center justify-between gap-0.5">
-                      <span
-                        className={`font-mono-num text-[0.6875rem] font-bold sm:text-xs ${
-                          isToday
-                            ? 'bg-slop-accent rounded-md px-1.5 py-0.5 text-[0.625rem] text-white'
-                            : 'text-slop-ink'
-                        }`}
-                      >
-                        {cell.day}
-                      </span>
-                      {dayRaces.length > 0 && (
-                        <Flag aria-hidden="true" className="h-2.5 w-2.5 shrink-0 text-slop-accent sm:h-3 sm:w-3" />
-                      )}
-                    </div>
-
-                    {dayRaces.length > 0 && (
-                      <div className="flex w-full min-w-0 items-center sm:hidden">
-                        <span className="bg-slop-highlight block w-full truncate rounded px-1 text-[0.625rem] font-bold leading-tight text-slop-ink">
-                          {dayRaces[0].distance}
-                        </span>
-                      </div>
-                    )}
-
-                    <div className="hidden w-full space-y-0.5 overflow-hidden sm:block">
-                      {dayRaces.slice(0, 2).map((r) => (
-                        <div
-                          key={r.id}
-                          className="bg-slop-highlight truncate rounded px-1.5 py-0.5 text-[0.625rem] font-bold leading-tight text-slop-ink"
-                          title={`${r.name} (${r.distance})`}
-                        >
-                          {r.name || r.distance}
-                        </div>
-                      ))}
-                      {dayRaces.length > 2 && (
-                        <div className="text-[0.625rem] font-bold text-stone-600 dark:text-stone-400">
-                          +{dayRaces.length - 2}
-                        </div>
-                      )}
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        </section>
-
-        {/* Add / Edit Race Form */}
-        <section className="min-w-0 border-t border-black/[0.08] pt-6 dark:border-white/[0.08] lg:col-span-5 lg:border-l lg:border-t-0 lg:pl-8 lg:pt-0 xl:col-span-4">
-          <div className="flex items-center justify-between">
-            <h2 id={formHeadingId} className="font-display text-lg font-bold text-slop-ink">
-              {editingId ? 'Edit Race' : 'Add Race'}
-            </h2>
-            {editingId && (
-              <button
-                type="button"
-                onClick={() => resetForm(todayIso)}
-                className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-bold text-stone-600 hover:bg-slop-panel hover:text-slop-ink dark:text-stone-400"
-              >
-                <X aria-hidden="true" className="h-3 w-3" />
-                Cancel
-              </button>
-            )}
-          </div>
-
-          {error && (
-            <div
-              id={errorId}
-              role="alert"
-              className="mt-3 rounded-xl border border-rose-200 border-l-3 border-l-rose-500 bg-rose-50/75 px-3.5 py-2.5 text-xs font-semibold text-rose-900 dark:border-rose-500/25 dark:border-l-rose-400 dark:bg-rose-950/50 dark:text-rose-200"
-            >
-              {error}
-            </div>
-          )}
-
-
-          <form
-            aria-labelledby={formHeadingId}
-            onSubmit={(e) => void handleSubmit(e)}
-            noValidate
-            className="mt-4 space-y-4"
+      <section
+        aria-labelledby={racesHeadingId}
+        className="border-t border-black/[0.08] pt-7 dark:border-white/[0.08]"
+      >
+        <div className="flex items-center justify-between gap-3">
+          <h2 id={racesHeadingId} className="font-display text-lg font-bold text-slop-ink">
+            Upcoming Races
+          </h2>
+          <button
+            type="button"
+            onClick={() => setForm({ race: null })}
+            className="slop-btn bg-slop-accent inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold text-white"
           >
-            <div>
-              <label
-                htmlFor={dateInputId}
-                className="block text-xs font-bold text-stone-700 dark:text-stone-300"
-              >
-                Date
-              </label>
-              <input
-                ref={dateInputRef}
-                id={dateInputId}
-                name="date"
-                type="date"
-                required
-                aria-invalid={Boolean(error && !date)}
-                aria-describedby={error && !date ? errorId : undefined}
-                value={date}
-                onChange={(e) => {
-                  setDate(e.target.value);
-                  if (error) setError(null);
-                  const parsed = new Date(`${e.target.value}T12:00:00`);
-                  if (!Number.isNaN(parsed.getTime())) {
-                    setViewYear(parsed.getFullYear());
-                    setViewMonth(parsed.getMonth());
-                  }
-                }}
-                className="slop-input mt-1 block w-full rounded-xl px-3 py-2 font-mono-num text-base font-semibold sm:text-sm"
-              />
-            </div>
-
-            <div>
-              <label
-                htmlFor={distanceInputId}
-                className="block text-xs font-bold text-stone-700 dark:text-stone-300"
-              >
-                Distance
-              </label>
-              <input
-                ref={distanceInputRef}
-                id={distanceInputId}
-                name="distance"
-                type="text"
-                required
-                aria-invalid={Boolean(error && !distance.trim())}
-                aria-describedby={error && !distance.trim() ? errorId : undefined}
-                value={distance}
-                onChange={(e) => {
-                  setDistance(e.target.value);
-                  if (error) setError(null);
-                }}
-                placeholder="5K, Half Marathon..."
-                className="slop-input mt-1 w-full rounded-xl px-3 py-2 text-base font-medium sm:text-sm"
-              />
-              <div className="mt-2 flex flex-wrap gap-1.5">
-                {DISTANCE_PRESETS.map((preset) => (
-                  <button
-                    key={preset}
-                    type="button"
-                    aria-pressed={distance === preset}
-                    onClick={() => {
-                      setDistance(preset);
-                      if (error) setError(null);
-                    }}
-                    className={`rounded-lg px-2.5 py-1 text-[0.6875rem] font-bold transition ${
-                      distance === preset
-                        ? 'bg-slop-accent text-white'
-                        : 'border border-black/[0.08] bg-slop-panel text-stone-700 hover:bg-black/[0.05] dark:border-white/[0.09] dark:text-stone-300 dark:hover:bg-white/[0.08]'
-                    }`}
-                  >
-                    {preset}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div>
-              <label
-                htmlFor={nameInputId}
-                className="block text-xs font-bold text-stone-700 dark:text-stone-300"
-              >
-                Name
-              </label>
-              <input
-                id={nameInputId}
-                name="name"
-                type="text"
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                placeholder="Lakefront Half"
-                className="slop-input mt-1 w-full rounded-xl px-3 py-2 text-base sm:text-sm"
-              />
-            </div>
-
-            <div>
-              <label
-                htmlFor={goalTimeInputId}
-                className="block text-xs font-bold text-stone-700 dark:text-stone-300"
-              >
-                Goal Time
-              </label>
-              <input
-                id={goalTimeInputId}
-                name="goalTime"
-                type="text"
-                value={goalTime}
-                onChange={(e) => setGoalTime(e.target.value)}
-                placeholder="1:40:00"
-                className="slop-input mt-1 w-full rounded-xl px-3 py-2 font-mono-num text-base sm:text-sm"
-              />
-            </div>
-
-            <div>
-              <label
-                htmlFor={notesInputId}
-                className="block text-xs font-bold text-stone-700 dark:text-stone-300"
-              >
-                Notes
-              </label>
-              <textarea
-                id={notesInputId}
-                name="notes"
-                rows={2}
-                value={notes}
-                onChange={(e) => setNotes(e.target.value)}
-                placeholder="A-race, hilly back half..."
-                className="slop-input mt-1 w-full rounded-xl px-3 py-2 text-base sm:text-sm"
-              />
-            </div>
-
-            <button
-              type="submit"
-              disabled={saving}
-              className="slop-btn bg-slop-accent inline-flex min-h-10 w-full items-center justify-center gap-2 rounded-xl px-4 py-2 text-sm font-bold text-white disabled:opacity-60"
-            >
-              {editingId ? (
-                <Check aria-hidden="true" className="h-4 w-4" />
-              ) : (
-                <Plus aria-hidden="true" className="h-4 w-4" />
-              )}
-              {saving ? 'Saving...' : editingId ? 'Save Changes' : 'Add Race'}
-            </button>
-          </form>
-        </section>
-      </div>
-
-      {/* Upcoming Races — clean editorial rows */}
-      <section className="border-t border-black/[0.08] pt-7 dark:border-white/[0.08]">
-        <h2 className="font-display text-lg font-bold text-slop-ink">
-          Upcoming ({upcomingRaces.length})
-        </h2>
-
-        {upcomingRaces.length === 0 ? (
+            <Plus aria-hidden="true" className="h-3.5 w-3.5" />
+            Add Race
+          </button>
+        </div>
+        {upcoming.length === 0 ? (
           <p className="mt-3 text-sm text-stone-500 dark:text-stone-400">
-            No upcoming races scheduled.
+            No upcoming races. Add one and your coach will plan around it.
           </p>
         ) : (
-          <div className="mt-3 divide-y divide-black/[0.07] dark:divide-white/[0.08]">
-            {upcomingRaces.map((race) => {
-              const days = getDaysUntil(race.date, todayIso);
-              return (
-                <article
-                  key={race.id}
-                  className="flex flex-col gap-2.5 py-4 first:pt-2 sm:flex-row sm:items-start sm:justify-between sm:gap-6"
-                >
-                  <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-1">
-                      <h3 className="font-display break-words text-base font-bold text-slop-ink sm:text-lg">
-                        {race.name}
-                      </h3>
-                      <span className="rounded-md bg-slop-soft-tint px-2 py-0.5 text-[11px] font-bold text-slop-accent">
-                        {race.distance}
-                      </span>
-                      <span className="font-mono-num text-xs font-bold text-emerald-700 dark:text-emerald-400">
-                        {formatCountdown(days)}
-                      </span>
-                    </div>
-
-                    <div className="mt-1 flex flex-wrap items-center gap-x-2 text-xs text-stone-500 dark:text-stone-400">
-                      <span className="font-mono-num">
-                        {formatShortDate(race.date)}, {race.date.slice(0, 4)}
-                      </span>
-                      {race.goalTime && (
-                        <>
-                          <span aria-hidden="true">·</span>
-                          <span className="font-mono-num font-bold text-slop-ink">
-                            Goal {race.goalTime}
-                          </span>
-                        </>
-                      )}
-                    </div>
-
-                    {race.notes && (
-                      <p className="mt-2 max-w-2xl break-words border-l-2 border-black/[0.1] pl-3 text-xs leading-relaxed text-stone-600 dark:border-white/[0.12] dark:text-stone-400">
-                        {race.notes}
-                      </p>
-                    )}
-                  </div>
-
-                  <div className="flex shrink-0 items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => startEditing(race)}
-                      aria-label={`Edit ${race.name}`}
-                      className="slop-btn inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-bold text-stone-600 hover:bg-slop-panel hover:text-slop-ink dark:text-stone-400"
-                    >
-                      <Pencil aria-hidden="true" className="h-3 w-3" />
-                      Edit
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => void handleDelete(race.id)}
-                      aria-label={`Remove ${race.name}`}
-                      className="slop-btn inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-bold text-stone-500 hover:bg-rose-50 hover:text-rose-700 dark:text-stone-400 dark:hover:bg-rose-500/20 dark:hover:text-rose-300"
-                    >
-                      <Trash2 aria-hidden="true" className="h-3 w-3" />
-                      Remove
-                    </button>
-                  </div>
-                </article>
-              );
-            })}
+          <div className="mt-1 divide-y divide-black/[0.07] dark:divide-white/[0.08]">
+            {upcoming.map((race) => (
+              <RaceRow key={race.id} {...rowProps(race)} />
+            ))}
           </div>
         )}
       </section>
 
-      {/* Past Races */}
-      {pastRaces.length > 0 && (
+      {past.length > 0 && (
         <section className="border-t border-black/[0.08] pt-7 dark:border-white/[0.08]">
-          <h2 className="font-display text-lg font-bold text-slop-ink">
-            Past ({pastRaces.length})
-          </h2>
-          <div className="mt-3 divide-y divide-black/[0.07] dark:divide-white/[0.08]">
-            {pastRaces.map((race) => (
-              <div
-                key={race.id}
-                className="flex flex-wrap items-center justify-between gap-3 py-3 text-xs"
-              >
-                <div className="min-w-0 flex-1 break-words">
-                  <span className="rounded-md bg-slop-panel px-2 py-0.5 font-bold text-stone-700 dark:text-stone-300">
-                    {race.distance}
-                  </span>
-                  <strong className="ml-2 text-sm text-slop-ink">{race.name}</strong>
-                  <span className="ml-2 font-mono-num text-stone-500 dark:text-stone-400">
-                    {race.date}
-                  </span>
-                  {race.goalTime && (
-                    <span className="ml-2 text-stone-500 dark:text-stone-400">· {race.goalTime}</span>
-                  )}
-                  {race.notes && (
-                    <p className="mt-1 text-stone-500 dark:text-stone-400">{race.notes}</p>
-                  )}
-                </div>
-                <button
-                  type="button"
-                  disabled={deletingId === race.id}
-                  onClick={() => requestDeletePastRace(race)}
-                  aria-label={`Delete ${race.name}`}
-                  className="shrink-0 rounded-lg px-2.5 py-1 text-[0.6875rem] font-bold text-stone-500 hover:bg-rose-50 hover:text-rose-700 disabled:opacity-50 dark:text-stone-400 dark:hover:bg-rose-500/20 dark:hover:text-rose-300"
-                >
-                  {deletingId === race.id ? 'Deleting...' : 'Delete'}
-                </button>
-              </div>
+          <h2 className="font-display text-lg font-bold text-slop-ink">Results</h2>
+          <div className="mt-1 divide-y divide-black/[0.07] dark:divide-white/[0.08]">
+            {past.map((race) => (
+              <RaceRow key={race.id} {...rowProps(race)} />
             ))}
           </div>
         </section>
       )}
 
+      <section className="border-t border-black/[0.08] pt-7 dark:border-white/[0.08]">
+        <h2 className="font-display text-lg font-bold text-slop-ink">Fitness Trends</h2>
+        {fitness ? (
+          <FitnessCharts fitness={fitness} themeColor={settings.themeColor} />
+        ) : fitnessError ? (
+          <div className="mt-3 flex flex-wrap items-center gap-3 text-sm text-stone-600 dark:text-stone-400">
+            <span>Couldn&apos;t load your fitness data. {fitnessError}</span>
+            <button type="button" onClick={() => void loadFitness()} className={SECONDARY_BUTTON}>
+              Try Again
+            </button>
+          </div>
+        ) : (
+          <p role="status" className="mt-3 text-sm text-stone-500 dark:text-stone-400">
+            Loading your fitness data...
+          </p>
+        )}
+      </section>
+
+      <RaceFormDialog
+        target={form}
+        races={races}
+        todayIso={todayIso}
+        suggestedResult={form?.race ? insights.get(form.race.id)?.suggestedResult : undefined}
+        onClose={() => setForm(null)}
+        onSubmit={async (payload) => {
+          if (form?.race) await updateRace(form.race.id, payload);
+          else onRacesChange((await api.createRace(payload)).races);
+        }}
+      />
+
       <ConfirmDialog
-        open={Boolean(pendingDeleteRace)}
-        onClose={() => setPendingDeleteRace(null)}
-        title="Delete past race?"
+        open={Boolean(pendingDelete)}
+        onClose={() => setPendingDelete(null)}
+        title="Remove this race?"
         actions={
           <>
             <button
               type="button"
-              onClick={() => setPendingDeleteRace(null)}
+              onClick={() => setPendingDelete(null)}
               className="slop-btn rounded-xl border border-black/[0.09] bg-slop-ground px-4 py-2 text-xs font-bold text-stone-700 hover:bg-slop-panel dark:border-white/[0.12] dark:text-stone-300"
             >
               Cancel
             </button>
             <button
               type="button"
-              onClick={confirmDeletePastRace}
+              onClick={() => {
+                const race = pendingDelete;
+                setPendingDelete(null);
+                if (race) {
+                  void run(race.id, async () => onRacesChange((await api.deleteRace(race.id)).races));
+                }
+              }}
               className="slop-btn rounded-xl bg-rose-600 px-4 py-2 text-xs font-bold text-white hover:bg-rose-700"
             >
-              Delete Race
+              Remove Race
             </button>
           </>
         }
       >
         <p className="break-words text-sm leading-relaxed text-stone-600 dark:text-stone-300">
-          {pendingDeleteRace && (
+          {pendingDelete && (
             <>
-              Remove{' '}
-              <strong className="font-semibold text-slop-ink">{pendingDeleteRace.name}</strong> (
-              {pendingDeleteRace.name !== pendingDeleteRace.distance
-                ? `${pendingDeleteRace.distance}, `
-                : ''}
-              {formatShortDate(pendingDeleteRace.date)}, {pendingDeleteRace.date.slice(0, 4)}) from
-              your race history? This can&apos;t be undone.
+              <strong className="font-semibold text-slop-ink">{pendingDelete.name}</strong> (
+              {formatShortDate(pendingDelete.date)}, {pendingDelete.date.slice(0, 4)})
+              {pendingDelete.finishTime ? ' and its result' : ''} will be deleted. This can&apos;t be
+              undone.
             </>
           )}
         </p>
       </ConfirmDialog>
     </div>
+  );
+}
+
+function RaceRow({
+  race,
+  insight,
+  todayIso,
+  currentVdot,
+  busy,
+  onEdit,
+  onAddResult,
+  onRemove,
+  onUseSuggestion,
+  onUpdateVdot,
+}: {
+  race: RaceEvent;
+  insight?: RaceInsight;
+  todayIso: string;
+  currentVdot: VdotRecord | null;
+  busy: boolean;
+  onEdit: () => void;
+  onAddResult: () => void;
+  onRemove: () => void;
+  onUseSuggestion: (suggestion: NonNullable<RaceInsight['suggestedResult']>) => void;
+  onUpdateVdot: (suggestion: NonNullable<RaceInsight['vdotSuggestion']>) => void;
+}) {
+  const { goalSeconds, finishSeconds, predictedSeconds, resultVdot, suggestedResult, vdotSuggestion } =
+    insight ?? {};
+  const daysAway = diffDaysIso(race.date, todayIso);
+  const canHaveResult = daysAway <= 0;
+
+  // The headline time: the result, or what fitness predicts before the race.
+  const time = race.finishTime ?? (predictedSeconds && formatClock(predictedSeconds));
+  const comparedSeconds = finishSeconds ?? predictedSeconds;
+  const gap =
+    goalSeconds !== undefined && comparedSeconds !== undefined
+      ? describeGoalGap(comparedSeconds, goalSeconds)
+      : null;
+  const metGoal =
+    goalSeconds !== undefined && comparedSeconds !== undefined && comparedSeconds <= goalSeconds;
+
+  return (
+    <article className="py-4">
+      <div className="flex items-start justify-between gap-4">
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-1">
+            <h3 className="font-display break-words text-base font-bold text-slop-ink sm:text-lg">
+              {race.name}
+            </h3>
+            {race.distance !== race.name && (
+              <span className="rounded-md bg-slop-soft-tint px-2 py-0.5 text-[11px] font-bold text-slop-accent">
+                {race.distance}
+              </span>
+            )}
+          </div>
+          <div className="font-mono-num mt-1 flex flex-wrap items-center gap-x-4 gap-y-0.5 text-xs text-stone-500 dark:text-stone-400">
+            <span>
+              {formatShortDate(race.date)}, {race.date.slice(0, 4)}
+            </span>
+            {!race.finishTime && daysAway >= 0 && (
+              <span className="font-bold text-emerald-700 dark:text-emerald-400">
+                {formatCountdown(daysAway)}
+              </span>
+            )}
+            {race.goalTime && <span>Goal {race.goalTime}</span>}
+            {resultVdot !== undefined && <span>VDOT {resultVdot.toFixed(1)}</span>}
+          </div>
+        </div>
+
+        {time && (
+          <div className="shrink-0 text-right">
+            <div className="text-[0.6875rem] font-medium text-stone-500 dark:text-stone-400">
+              {race.finishTime ? 'Finished' : 'Predicted'}
+            </div>
+            <div className="font-mono-num text-lg font-bold leading-tight text-slop-ink">{time}</div>
+            {gap && (
+              <div
+                className={`font-mono-num text-xs font-bold ${
+                  metGoal
+                    ? 'text-emerald-700 dark:text-emerald-400'
+                    : 'text-stone-500 dark:text-stone-400'
+                }`}
+              >
+                {gap}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+
+      {race.notes && (
+        <p className="mt-2 max-w-2xl break-words border-l-2 border-black/[0.1] pl-3 text-xs leading-relaxed text-stone-600 dark:border-white/[0.12] dark:text-stone-400">
+          {race.notes}
+        </p>
+      )}
+
+      <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+        {suggestedResult && (
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => onUseSuggestion(suggestedResult)}
+            title={`Elapsed time of ${suggestedResult.runName}. You can change it to your official time.`}
+            className={SECONDARY_BUTTON}
+          >
+            Use {suggestedResult.finishTime} from your run
+          </button>
+        )}
+        {canHaveResult && !race.finishTime && (
+          <button type="button" onClick={onAddResult} className={SECONDARY_BUTTON}>
+            {suggestedResult ? 'Enter Another Time' : 'Add Result'}
+          </button>
+        )}
+        {vdotSuggestion && (
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => onUpdateVdot(vdotSuggestion)}
+            className={SECONDARY_BUTTON}
+          >
+            {currentVdot
+              ? `Update VDOT to ${vdotSuggestion.value.toFixed(1)}`
+              : `Set VDOT to ${vdotSuggestion.value.toFixed(1)}`}
+          </button>
+        )}
+        <button
+          type="button"
+          onClick={onEdit}
+          aria-label={`Edit ${race.name}`}
+          className="slop-btn inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-bold text-stone-600 first:-ml-2.5 hover:bg-slop-panel hover:text-slop-ink dark:text-stone-400"
+        >
+          <Pencil aria-hidden="true" className="h-3 w-3" />
+          Edit
+        </button>
+        <button
+          type="button"
+          disabled={busy}
+          onClick={onRemove}
+          aria-label={`Remove ${race.name}`}
+          className="slop-btn inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-bold text-stone-500 hover:bg-rose-50 hover:text-rose-700 disabled:opacity-50 dark:text-stone-400 dark:hover:bg-rose-500/20 dark:hover:text-rose-300"
+        >
+          <Trash2 aria-hidden="true" className="h-3 w-3" />
+          Remove
+        </button>
+      </div>
+    </article>
   );
 }
