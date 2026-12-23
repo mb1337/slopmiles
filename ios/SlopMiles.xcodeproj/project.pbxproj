@@ -373,7 +373,7 @@
 				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
-				IPHONEOS_DEPLOYMENT_TARGET = 27.0;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
 				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
@@ -432,7 +432,7 @@
 				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
-				IPHONEOS_DEPLOYMENT_TARGET = 27.0;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
 				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
@@ -457,7 +457,7 @@
 				INFOPLIST_KEY_CFBundleDisplayName = SlopMiles;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.healthcare-fitness";
 				INFOPLIST_KEY_NSCameraUsageDescription = "SlopMiles uses the camera to scan pairing QR codes and take photos of your running shoes.";
-				INFOPLIST_KEY_NSHealthShareUsageDescription = "SlopMiles uploads your workouts, heart rate, running metrics, sleep and recovery data to your own SlopMiles server so your coach can plan around them. Route coordinates stay on this iPhone and are only used to draw your run maps.";
+				INFOPLIST_KEY_NSHealthShareUsageDescription = "SlopMiles uploads your workouts, heart rate, running metrics, sleep and recovery data to your own SlopMiles server so your coach can plan around them. Route coordinates stay on this device and are only used to draw your run maps.";
 				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "SlopMiles connects to your self-hosted SlopMiles server on your local network.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
@@ -495,7 +495,7 @@
 				INFOPLIST_KEY_CFBundleDisplayName = SlopMiles;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.healthcare-fitness";
 				INFOPLIST_KEY_NSCameraUsageDescription = "SlopMiles uses the camera to scan pairing QR codes and take photos of your running shoes.";
-				INFOPLIST_KEY_NSHealthShareUsageDescription = "SlopMiles uploads your workouts, heart rate, running metrics, sleep and recovery data to your own SlopMiles server so your coach can plan around them. Route coordinates stay on this iPhone and are only used to draw your run maps.";
+				INFOPLIST_KEY_NSHealthShareUsageDescription = "SlopMiles uploads your workouts, heart rate, running metrics, sleep and recovery data to your own SlopMiles server so your coach can plan around them. Route coordinates stay on this device and are only used to draw your run maps.";
 				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "SlopMiles connects to your self-hosted SlopMiles server on your local network.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;

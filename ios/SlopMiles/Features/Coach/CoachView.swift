@@ -1,28 +1,55 @@
 import SwiftUI
 
-/// The Chat tab: the conversation list, with each conversation pushed on top of it.
+/// The Chat tab: the conversation list, with the open conversation beside it where there is room
+/// (iPad) and pushed on top of it otherwise. What's open and what's typed live in `CoachStore`, so
+/// both survive a change of width.
 struct CoachView: View {
     @State private var showingThread = false
+    @State private var isSplit = UIDevice.current.userInterfaceIdiom == .pad
+
+    @Environment(CoachStore.self) private var coach
 
     var body: some View {
-        NavigationStack {
-            ChatListView(showingThread: $showingThread)
-                .navigationDestination(isPresented: $showingThread) {
-                    ChatThreadView()
+        Group {
+            if isSplit {
+                HStack(spacing: 0) {
+                    ChatListView(showingThread: $showingThread)
+                        .frame(width: 300)
+                    Hairline(vertical: true)
+                        .ignoresSafeArea(edges: .bottom)
+                    if coach.hasLoaded {
+                        ChatThreadView()
+                    } else {
+                        // The list shows the loading state, or why it failed.
+                        Color.clear
+                    }
                 }
+                .slopScreenBackground()
+            } else {
+                NavigationStack {
+                    ChatListView(showingThread: $showingThread)
+                        .clearsWindowControls()
+                        .navigationDestination(isPresented: $showingThread) {
+                            ChatThreadView()
+                        }
+                }
+            }
         }
+        .measuresSplit($isSplit)
     }
 }
 
 // MARK: - Conversation list
 
-/// Every conversation, newest first, with a box at the bottom that starts a new one.
+/// Every conversation, newest first. On its own it has a box at the bottom that starts a new one;
+/// beside a conversation, a button does.
 private struct ChatListView: View {
     @Binding var showingThread: Bool
 
     @Environment(CoachStore.self) private var coach
     @Environment(AppSession.self) private var session
     @Environment(\.slop) private var theme
+    @Environment(\.isSplit) private var isSplit
 
     @State private var renaming: CoachChatSession?
     @State private var newTitle = ""
@@ -42,13 +69,15 @@ private struct ChatListView: View {
         content
             .scrollDismissesKeyboard(.interactively)
             .safeAreaInset(edge: .bottom, spacing: 0) {
-                ChatComposer(
-                    text: draft,
-                    placeholder: "Start a new chat...",
-                    canSend: !coach.isSending && coach.hasLoaded,
-                    focused: $inputFocused,
-                    send: send
-                )
+                if !isSplit {
+                    ChatComposer(
+                        text: draft,
+                        placeholder: "Start a new chat...",
+                        canSend: !coach.isSending && coach.hasLoaded,
+                        focused: $inputFocused,
+                        send: send
+                    )
+                }
             }
             .slopScreenBackground()
             // The tab already says where this is; the title names the back button.
@@ -100,7 +129,7 @@ private struct ChatListView: View {
                 }
             }
             .onTapGesture { inputFocused = false }
-        } else if coach.sessions.isEmpty, coach.pendingNewChatText == nil {
+        } else if coach.sessions.isEmpty, coach.pendingNewChatText == nil, !isSplit {
             ScrollView {
                 ChatGreeting { suggestion in
                     draft.wrappedValue = suggestion
@@ -113,11 +142,8 @@ private struct ChatListView: View {
         } else {
             // A plain list: full-width rows on the page with hairlines between, no cards.
             List {
-                Text("Chat")
-                    .displayFont(28)
-                    .foregroundStyle(SlopTheme.ink)
-                    .accessibilityAddTraits(.isHeader)
-                    .listRowInsets(EdgeInsets(top: 8, leading: 20, bottom: 6, trailing: 20))
+                title
+                    .listRowInsets(EdgeInsets(top: 8, leading: 20, bottom: 6, trailing: isSplit ? 8 : 20))
                     .listRowSeparator(.hidden)
                     .listRowBackground(theme.ground)
                 // Like the web list: Active and Archived filters, once anything is archived.
@@ -142,9 +168,7 @@ private struct ChatListView: View {
                             )
                         }
                         .buttonStyle(.plain)
-                        .listRowInsets(Self.rowInsets)
-                        .listRowSeparatorTint(SlopTheme.border)
-                        .listRowBackground(theme.ground)
+                        .modifier(ChatRowStyle(isSelected: isSplit && coach.activeSessionID == nil))
                     }
                 }
                 Section {
@@ -155,6 +179,8 @@ private struct ChatListView: View {
                     if shown.isEmpty, coach.pendingNewChatText == nil || filter == .archived {
                         Text(filter == .archived
                              ? "No archived conversations."
+                             : coach.archivedSessions.isEmpty
+                             ? "No conversations yet."
                              : "No active conversations. Check Archived for older chats.")
                             .bodyFont(12)
                             .foregroundStyle(SlopTheme.muted)
@@ -172,6 +198,32 @@ private struct ChatListView: View {
             .onChange(of: coach.archivedSessions.isEmpty) { _, empty in
                 // With nothing archived the pills go away, so show the active list again.
                 if empty { filter = .active }
+            }
+        }
+    }
+
+    private var title: some View {
+        HStack(spacing: 0) {
+            Text("Chat")
+                .displayFont(28)
+                .foregroundStyle(SlopTheme.ink)
+                .accessibilityAddTraits(.isHeader)
+            Spacer(minLength: 0)
+            if isSplit {
+                Button {
+                    coach.startNewChat()
+                } label: {
+                    Image(systemName: "square.and.pencil")
+                        .font(.system(size: 18, weight: .semibold))
+                        .foregroundStyle(theme.accent)
+                        .frame(width: 44, height: 44)
+                        .contentShape(.rect)
+                        .pointerHighlight(cornerRadius: 10)
+                }
+                .buttonStyle(.plain)
+                .disabled(coach.activeSessionID == nil)
+                .opacity(coach.activeSessionID == nil ? 0.4 : 1)
+                .accessibilityLabel("New chat")
             }
         }
     }
@@ -237,9 +289,8 @@ private struct ChatListView: View {
         }
         .buttonStyle(.plain)
         .foregroundStyle(SlopTheme.ink)
-        .listRowInsets(Self.rowInsets)
-        .listRowSeparatorTint(SlopTheme.border)
-        .listRowBackground(theme.ground)
+        .modifier(ChatRowStyle(isSelected: isSplit && chat.id == coach.activeSessionID))
+        .accessibilityAddTraits(isSplit && chat.id == coach.activeSessionID ? .isSelected : [])
         .swipeActions {
             // Not `role: .destructive`, which removes the row before the deletion is confirmed.
             Button("Delete", systemImage: "trash") { deleting = chat }
@@ -265,8 +316,6 @@ private struct ChatListView: View {
             Text("“\(chat.title)” and its messages are permanently deleted. Archive it instead to keep them.")
         }
     }
-
-    private static let rowInsets = EdgeInsets(top: 12, leading: 20, bottom: 12, trailing: 20)
 
     private func rowLabel(title: String, preview: String?, detail: String?, replying: Bool) -> some View {
         VStack(alignment: .leading, spacing: 3) {
@@ -308,17 +357,42 @@ private struct ChatListView: View {
     }
 }
 
+/// A conversation's row on the page ground, filled like the other lists' when it is open beside it.
+private struct ChatRowStyle: ViewModifier {
+    let isSelected: Bool
+    @Environment(\.slop) private var theme
+
+    func body(content: Content) -> some View {
+        content
+            .listRowInsets(EdgeInsets(top: 12, leading: 20, bottom: 12, trailing: 20))
+            .listRowSeparatorTint(SlopTheme.border)
+            .listRowSeparator(isSelected ? .hidden : .automatic)
+            .listRowBackground(
+                RoundedRectangle(cornerRadius: 10)
+                    .fill(isSelected ? theme.softTint : .clear)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 2)
+                    .background(theme.ground)
+            )
+    }
+}
+
 // MARK: - Conversation
 
-/// One conversation, pushed over the list; the back button returns to it.
+/// One conversation, beside the list or pushed over it with a back button that returns to it.
 private struct ChatThreadView: View {
     @Environment(CoachStore.self) private var coach
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.isSplit) private var isSplit
 
     @State private var error: ErrorMessage?
     @FocusState private var inputFocused: Bool
 
     private let bottomID = "bottom"
+    /// The widest a conversation gets, so replies stay readable.
+    static let maxWidth: CGFloat = 720
+
+    private var title: String { coach.activeSession?.title ?? String(localized: "New conversation") }
 
     /// A new conversation shares its draft with the list's box.
     private var draftKey: String { coach.activeSessionID ?? CoachStore.newChatDraftKey }
@@ -332,6 +406,33 @@ private struct ChatThreadView: View {
     }
 
     var body: some View {
+        VStack(spacing: 0) {
+            // Beside the list there is no navigation bar to name the conversation.
+            if isSplit { header }
+            thread
+        }
+        .slopScreenBackground()
+        .navigationTitle(title)
+        .navigationBarTitleDisplayMode(.inline)
+        .onChange(of: coach.activeSessionID) { old, new in
+            // Archived or deleted from elsewhere: there is nothing left to show here.
+            if !isSplit, old != nil, new == nil, coach.pendingMessage == nil { dismiss() }
+        }
+        .errorAlert($error)
+    }
+
+    private var header: some View {
+        Text(title)
+            .displayFont(16)
+            .foregroundStyle(SlopTheme.ink)
+            .lineLimit(1)
+            .padding(.horizontal, 24)
+            .frame(maxWidth: .infinity, minHeight: 52)
+            .overlay(alignment: .bottom) { Hairline() }
+            .accessibilityAddTraits(.isHeader)
+    }
+
+    private var thread: some View {
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 24) {
@@ -370,10 +471,14 @@ private struct ChatThreadView: View {
                     }
                     Color.clear.frame(height: 1).id(bottomID)
                 }
-                .padding(.horizontal, 16)
+                .padding(.horizontal, isSplit ? 24 : 16)
                 .padding(.vertical, 24)
+                .frame(maxWidth: Self.maxWidth)
+                .frame(maxWidth: .infinity)
             }
+            // A short conversation starts at the top beside the list, and by the box on a phone.
             .defaultScrollAnchor(.bottom)
+            .defaultScrollAnchor(isSplit ? .top : .bottom, for: .alignment)
             .scrollDismissesKeyboard(.interactively)
             // Tapping the conversation puts the keyboard away; buttons and starters keep their taps.
             .onTapGesture { inputFocused = false }
@@ -395,17 +500,9 @@ private struct ChatThreadView: View {
                 send(queued)
             }
         }
-        .slopScreenBackground()
-        .navigationTitle(coach.activeSession?.title ?? String(localized: "New conversation"))
-        .navigationBarTitleDisplayMode(.inline)
         .refreshable {
             await $error.capture("Couldn't load chat") { try await coach.refresh() }
         }
-        .onChange(of: coach.activeSessionID) { old, new in
-            // Archived or deleted from elsewhere: there is nothing left to show here.
-            if old != nil, new == nil, coach.pendingMessage == nil { dismiss() }
-        }
-        .errorAlert($error)
     }
 
     private func sendDraft() {
@@ -500,6 +597,7 @@ private struct ChatComposer: View {
 
     @Environment(AppSession.self) private var session
     @Environment(\.slop) private var theme
+    @Environment(\.isSplit) private var isSplit
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -528,6 +626,7 @@ private struct ChatComposer: View {
                 .buttonStyle(.plain)
                 .disabled(!enabled)
                 .opacity(enabled ? 1 : 0.45)
+                .keyboardShortcut(.return)
                 .accessibilityLabel("Send")
             }
         }
@@ -537,9 +636,11 @@ private struct ChatComposer: View {
             RoundedRectangle(cornerRadius: 22, style: .continuous)
                 .strokeBorder(focused.wrappedValue ? theme.accent : SlopTheme.inputBorder, lineWidth: 1)
         )
-        .padding(.horizontal, 12)
+        .padding(.horizontal, isSplit ? 20 : 12)
         .padding(.top, 8)
         .padding(.bottom, 8)
+        .frame(maxWidth: ChatThreadView.maxWidth)
+        .frame(maxWidth: .infinity)
         .background(theme.ground)
         .animation(.snappy(duration: 0.2), value: focused.wrappedValue)
     }

@@ -7,6 +7,7 @@ struct FitnessCharts: View {
     let fitness: FitnessResponse
 
     @Environment(\.slop) private var theme
+    @Environment(\.isSplit) private var isSplit
 
     /// Checked for contrast and color blindness on the app's light and dark grounds.
     private enum Palette {
@@ -41,7 +42,12 @@ struct FitnessCharts: View {
                 .bodyFont(13)
                 .foregroundStyle(SlopTheme.muted)
         } else {
-            VStack(alignment: .leading, spacing: 32) {
+            // Two to a line where there is room, each line's charts starting level at the top.
+            LazyVGrid(
+                columns: Array(repeating: GridItem(.flexible(), spacing: 40, alignment: .top), count: isSplit ? 2 : 1),
+                alignment: .leading,
+                spacing: 36
+            ) {
                 if load.count >= 14 { loadSection(load) }
                 if showWeeks { weekSection(weeks) }
                 if decoupling.count >= 3 { decouplingSection(decoupling) }

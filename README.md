@@ -72,7 +72,7 @@ For containerized deployment on a local-network Ubuntu server, see [DEPLOY.md](.
 
 Native clients pair with a one-time login code and call the same `/api` routes with a bearer token. See [MOBILE_API.md](./MOBILE_API.md) for the pairing flow, `GET /api/meta` version handshake, and API conventions.
 
-A native SwiftUI iOS app lives in [`ios/`](./ios) — see [ios/README.md](./ios/README.md) to build it and pair it with your server.
+A native SwiftUI app for iPhone and iPad (iOS 26 or later) lives in [`ios/`](./ios) — see [ios/README.md](./ios/README.md) to build it and pair it with your server.
 
 ## Security Notes
 

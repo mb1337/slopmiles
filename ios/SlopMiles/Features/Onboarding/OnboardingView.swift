@@ -51,6 +51,9 @@ struct OnboardingView: View {
     @State private var fieldReveal = FocusedFieldReveal<Field>()
     @FocusState private var focus: Field?
 
+    /// The setup is a single column, centered in a wider window.
+    private static let maxWidth: CGFloat = 640
+
     private enum Field: Hashable { case name, goal, injuries, philosophy, equipment, strengthNotes }
 
     init(athlete: AthleteProfile, onFinish: @escaping (_ generatePlan: Bool) -> Void) {
@@ -71,6 +74,7 @@ struct OnboardingView: View {
                 .padding(.horizontal, 20)
                 .padding(.top, 8)
                 .padding(.bottom, 32)
+                .readableWidth(Self.maxWidth, alignment: .center)
                 .id(step)
                 .coordinateSpace(.named(FocusedFieldReveal<Field>.space))
             }
@@ -144,6 +148,7 @@ struct OnboardingView: View {
         .padding(.horizontal, 20)
         .padding(.top, 12)
         .padding(.bottom, 16)
+        .readableWidth(Self.maxWidth, alignment: .center)
     }
 
     private var footer: some View {
@@ -200,6 +205,7 @@ struct OnboardingView: View {
         .padding(.horizontal, 20)
         .padding(.top, 12)
         .padding(.bottom, 8)
+        .readableWidth(Self.maxWidth, alignment: .center)
         .background(theme.ground)
         .overlay(alignment: .top) { Hairline() }
     }
@@ -435,7 +441,7 @@ struct OnboardingView: View {
         return sourceCard(
             title: String(localized: "Apple Health"),
             detail: health.isAvailable
-                ? String(localized: "Apple Watch workouts, heart rate, running form, sleep and recovery, uploaded from this iPhone.")
+                ? String(localized: "Apple Watch workouts, heart rate, running form, sleep and recovery, uploaded from this \(UIDevice.current.model).")
                 : String(localized: "Health data isn't available on this device."),
             systemImage: "heart.text.square",
             active: active
@@ -753,6 +759,7 @@ struct OnboardingView: View {
                 .buttonStyle(OutlineButtonStyle())
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.top, 12)
         .overlay(alignment: .top) { Hairline() }
     }

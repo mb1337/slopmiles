@@ -122,9 +122,11 @@ private struct BreakdownTable: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             EyebrowText(title)
-            // Narrow phones and larger text tighten the columns, then drop the bar (the pace is
-            // spelled out anyway), and only then scroll sideways.
+            // Beside the week on iPad the bars have room to grow. Narrow phones and larger text tighten
+            // the columns, then drop the bar (the pace is spelled out anyway), and only then scroll sideways.
             ViewThatFits(in: .horizontal) {
+                table(spacing: 18, barWidth: 180)
+                table(spacing: 14, barWidth: 90)
                 table(spacing: 10)
                 table(spacing: 6)
                 table(spacing: 6, showsBar: false)
@@ -138,7 +140,7 @@ private struct BreakdownTable: View {
         }
     }
 
-    private func table(spacing: CGFloat, showsBar: Bool = true) -> some View {
+    private func table(spacing: CGFloat, barWidth: CGFloat = 36, showsBar: Bool = true) -> some View {
         let speeds = section.rows.compactMap(\.speedMps).filter { $0 > 0 }
         // Scale bars from the full-length rows, so a short final kick doesn't flatten the rest.
         let fullSpeeds = section.rows
@@ -156,7 +158,7 @@ private struct BreakdownTable: View {
                 Text("Time").gridColumnAlignment(.trailing)
                 Text(units.unitLabel).gridColumnAlignment(.trailing)
                 Text("/\(units.unitLabel)").gridColumnAlignment(.trailing)
-                if showsBar { Color.clear.frame(width: Self.barWidth, height: 1) }
+                if showsBar { Color.clear.frame(width: barWidth, height: 1) }
                 if hasElevation { Text("↗\(units.units == .mi ? "ft" : "m")").gridColumnAlignment(.trailing) }
                 if hasHeartRate { Text("HR").gridColumnAlignment(.trailing) }
             }
@@ -178,7 +180,7 @@ private struct BreakdownTable: View {
                     Text(row.speedMps.map { units.paceClock(speedMps: $0) } ?? "—")
                         .fontWeight(.bold)
                     if showsBar {
-                        paceBar(row.speedMps, fastest: scaleMax, slowest: scaleMin, isFastest: scale.count > 1 && row.speedMps == scaleMax)
+                        paceBar(row.speedMps, fastest: scaleMax, slowest: scaleMin, isFastest: scale.count > 1 && row.speedMps == scaleMax, width: barWidth)
                     }
                     if hasElevation {
                         Text(elevationText(row.elevationMeters))
@@ -244,7 +246,7 @@ private struct BreakdownTable: View {
     }
 
     /// Faster rows get longer bars; the slowest still shows a stub so every row reads as a bar.
-    private func paceBar(_ speed: Double?, fastest: Double, slowest: Double, isFastest: Bool) -> some View {
+    private func paceBar(_ speed: Double?, fastest: Double, slowest: Double, isFastest: Bool, width: CGFloat) -> some View {
         let fraction: Double = {
             guard let speed, speed > 0 else { return 0 }
             guard fastest > slowest else { return 1 }
@@ -252,7 +254,7 @@ private struct BreakdownTable: View {
         }()
         return Capsule()
             .fill(SlopTheme.track)
-            .frame(width: Self.barWidth, height: 6)
+            .frame(width: width, height: 6)
             .overlay(alignment: .leading) {
                 GeometryReader { geo in
                     Capsule()
@@ -262,8 +264,6 @@ private struct BreakdownTable: View {
             }
             .clipShape(Capsule())
     }
-
-    private static let barWidth: CGFloat = 36
 
     private var elevationFactor: Double { units.units == .mi ? 3.28084 : 1 }
 

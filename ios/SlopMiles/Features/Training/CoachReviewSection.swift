@@ -6,6 +6,7 @@ struct CoachReviewSection: View {
 
     @Environment(AppSession.self) private var session
     @Environment(\.slop) private var theme
+    @Environment(\.isSplit) private var isSplit
 
     @State private var answers: [String: String] = [:]
     @State private var updatePlan = true
@@ -32,14 +33,18 @@ struct CoachReviewSection: View {
                     .foregroundStyle(SlopTheme.muted)
             }
 
-            if report.hasReview {
-                MarkdownView(report.analysis.reviewMarkdown)
-                    .bodyFont(14)
-                    .foregroundStyle(SlopTheme.body)
-            }
+            SplitRow(spacing: 40) {
+                if report.hasReview {
+                    MarkdownView(report.analysis.reviewMarkdown)
+                        .bodyFont(14)
+                        .foregroundStyle(SlopTheme.body)
+                        .readableWidth()
+                }
 
-            if let questions = report.analysis.followUpQuestions, !questions.isEmpty {
-                followUps(questions)
+                if let questions = report.analysis.followUpQuestions, !questions.isEmpty {
+                    followUps(questions)
+                        .frame(maxWidth: isSplit ? 340 : nil)
+                }
             }
         }
         .padding(.top, 28)

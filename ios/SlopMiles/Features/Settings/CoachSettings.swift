@@ -83,7 +83,7 @@ struct AutoReviewSection: View {
                 .accessibilityLabel("Time zone, \(schedule.timezone)")
                 let local = TimeZone.current.identifier
                 if local != schedule.timezone {
-                    Button("Use this phone's time zone (\(local.replacingOccurrences(of: "_", with: " ")))") {
+                    Button("Use this \(UIDevice.current.model)'s time zone (\(local.replacingOccurrences(of: "_", with: " ")))") {
                         save { $0.timezone = local }
                     }
                     .buttonStyle(GhostButtonStyle(color: theme.accent))

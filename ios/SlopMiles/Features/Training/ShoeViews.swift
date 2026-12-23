@@ -373,6 +373,9 @@ struct ShoesSection: View {
     @State private var uploadingShoeIDs: Set<String> = []
     @State private var error: ErrorMessage?
 
+    /// One card to a line on a phone, two where they fit.
+    private static let cardColumns = [GridItem(.adaptive(minimum: 320), spacing: 12, alignment: .top)]
+
     private var activeShoes: [Shoe] { session.shoes.filter { !$0.retired } }
     /// Retired shoes leave the rotation: their own list, most recently retired first.
     private var retiredShoes: [Shoe] {
@@ -416,7 +419,7 @@ struct ShoesSection: View {
             if activeShoes.isEmpty {
                 emptyState
             } else {
-                VStack(spacing: 12) {
+                LazyVGrid(columns: Self.cardColumns, spacing: 12) {
                     ForEach(activeShoes) { shoe in
                         shoeCard(shoe)
                     }
@@ -449,22 +452,6 @@ struct ShoesSection: View {
         }
         .sheet(isPresented: $isReordering) {
             ShoeReorderSheet()
-        }
-        .confirmationDialog(
-            "Delete \(pendingDelete?.displayName ?? "shoe")?",
-            isPresented: Binding(get: { pendingDelete != nil }, set: { if !$0 { pendingDelete = nil } }),
-            titleVisibility: .visible,
-            presenting: pendingDelete
-        ) { shoe in
-            Button("Delete Shoe", role: .destructive) {
-                Task {
-                    await $error.capture("Couldn't delete shoe") {
-                        try await session.deleteShoe(shoe)
-                    }
-                }
-            }
-        } message: { shoe in
-            Text("Permanently delete \(shoe.displayName) and its photo? Runs tagged with it will remain without a shoe. Use Retire to keep mileage history.")
         }
         .errorAlert($error)
     }
@@ -718,6 +705,21 @@ struct ShoesSection: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Delete \(shoe.displayName)")
+                .confirmationDialog(
+                    "Delete \(shoe.displayName)?",
+                    isPresented: Binding(get: { pendingDelete?.id == shoe.id }, set: { if !$0 { pendingDelete = nil } }),
+                    titleVisibility: .visible
+                ) {
+                    Button("Delete Shoe", role: .destructive) {
+                        Task {
+                            await $error.capture("Couldn't delete shoe") {
+                                try await session.deleteShoe(shoe)
+                            }
+                        }
+                    }
+                } message: {
+                    Text("Permanently delete \(shoe.displayName) and its photo? Runs tagged with it will remain without a shoe. Use Retire to keep mileage history.")
+                }
             }
 
             if let notes = shoe.notes?.nonEmpty {

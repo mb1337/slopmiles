@@ -109,6 +109,13 @@ final class AppSession {
     /// The last sync or plan load failed, or Apple Health couldn't upload: Training shows its sync warning.
     var hasSyncProblem: Bool { loadError != nil || health.lastError != nil || lastSyncError != nil }
 
+    var isSyncing: Bool { isSyncingRuns || health.isSyncing }
+
+    /// When runs last reached the server.
+    var lastSyncDate: Date? {
+        usesAppleHealth ? health.lastSyncedAt : lastRunSync.flatMap(DateFormatting.parseTimestamp)
+    }
+
     /// The schedule's time zone, which the server plans days in; this phone's until settings load.
     var timeZone: TimeZone {
         settings.flatMap { TimeZone(identifier: $0.schedule.timezone) } ?? .current

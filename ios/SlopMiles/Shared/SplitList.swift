@@ -12,13 +12,57 @@ extension View {
         modifier(SplitMeasure(isSplit: isSplit))
     }
 
-    /// The margins of a page that holds a `SplitList`.
+    /// The margins of a full-width page, such as one that holds a `SplitList`.
     func splitPageMargins(isSplit: Bool) -> some View {
         padding(.horizontal, isSplit ? 32 : 16)
             .padding(.top, 20)
             .padding(.bottom, 32)
             .frame(maxWidth: 1180)
             .frame(maxWidth: .infinity)
+    }
+
+    /// Keeps running text and forms to a comfortable width in a wide window. `alignment` places
+    /// the column in the space left over.
+    func readableWidth(_ width: CGFloat = 720, alignment: Alignment = .leading) -> some View {
+        frame(maxWidth: width, alignment: .leading)
+            .frame(maxWidth: .infinity, alignment: alignment)
+    }
+}
+
+/// Views side by side where there is room (`isSplit`), and stacked otherwise. Both are one layout of
+/// the same views, so a field keeps its focus and text through a change of width.
+struct SplitRow<Content: View>: View {
+    var spacing: CGFloat = 12
+    var stackedSpacing: CGFloat = 16
+    @ViewBuilder let content: Content
+
+    @Environment(\.isSplit) private var isSplit
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        let layout = isSplit && !typeSize.isAccessibilitySize
+            ? AnyLayout(HStackLayout(alignment: .top, spacing: spacing))
+            : AnyLayout(VStackLayout(alignment: .leading, spacing: stackedSpacing))
+        layout { content }
+    }
+}
+
+extension View {
+    /// Starts a page without a navigation bar below an iPad window's close and resize controls,
+    /// which float over its top corner once the window is too narrow for the tab bar up there.
+    func clearsWindowControls() -> some View { modifier(WindowControlsInset()) }
+}
+
+private struct WindowControlsInset: ViewModifier {
+    @State private var inset: CGFloat = 0
+
+    func body(content: Content) -> some View {
+        content
+            .safeAreaPadding(.top, inset)
+            .onGeometryChange(for: CGFloat.self) {
+                // Pages start with at least this much space of their own.
+                max(0, $0.containerCornerInsets.topLeading.height - $0.safeAreaInsets.top - 12)
+            } action: { inset = $0 }
     }
 }
 
@@ -192,6 +236,7 @@ struct SplitRowButtonStyle: ButtonStyle {
             .padding(.vertical, isSplit ? 10 : 12)
             .frame(maxHeight: isSplit ? .infinity : nil)
             .background(fill(isPressed: configuration.isPressed), in: .rect(cornerRadius: isSplit ? 10 : 0))
+            .pointerHighlight(cornerRadius: 10)
             .padding(.vertical, isSplit ? 2 : 0)
             .contentShape(.rect)
     }

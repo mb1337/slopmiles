@@ -382,6 +382,7 @@ private struct CameraPreviewView: UIViewRepresentable {
         let view = PreviewLayerView()
         view.previewLayer.session = session
         view.previewLayer.videoGravity = .resizeAspectFill
+        view.keepLevel()
         return view
     }
 
@@ -394,5 +395,23 @@ private struct CameraPreviewView: UIViewRepresentable {
     final class PreviewLayerView: UIView {
         override class var layerClass: AnyClass { AVCaptureVideoPreviewLayer.self }
         var previewLayer: AVCaptureVideoPreviewLayer { layer as! AVCaptureVideoPreviewLayer }
+        private var rotation: AVCaptureDevice.RotationCoordinator?
+        private var rotationObservation: NSKeyValueObservation?
+
+        /// Turns the picture with the device: the preview layer alone stays portrait, so it would be
+        /// sideways on an iPad (or an iPhone) held in landscape.
+        func keepLevel() {
+            guard let input = previewLayer.session?.inputs.first as? AVCaptureDeviceInput else { return }
+            let coordinator = AVCaptureDevice.RotationCoordinator(device: input.device, previewLayer: previewLayer)
+            rotation = coordinator
+            // The coordinator delivers changes on the main queue.
+            rotationObservation = coordinator.observe(\.videoRotationAngleForHorizonLevelPreview, options: [.initial, .new]) { [weak self] coordinator, _ in
+                let angle = coordinator.videoRotationAngleForHorizonLevelPreview
+                MainActor.assumeIsolated {
+                    guard let connection = self?.previewLayer.connection, connection.isVideoRotationAngleSupported(angle) else { return }
+                    connection.videoRotationAngle = angle
+                }
+            }
+        }
     }
 }

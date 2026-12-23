@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import WatchConnectivity
 import WorkoutKit
 
 /// The parts of WorkoutKit's `WorkoutScheduler` the app uses.
@@ -15,7 +16,8 @@ protocol WatchWorkoutScheduling {
 }
 
 nonisolated struct SystemWorkoutScheduler: WatchWorkoutScheduling {
-    var isSupported: Bool { WorkoutScheduler.isSupported }
+    /// Also false on iPad: an Apple Watch pairs with an iPhone, which is where it gets workouts from.
+    var isSupported: Bool { WorkoutScheduler.isSupported && WCSession.isSupported() }
     var maxCount: Int { WorkoutScheduler.maxAllowedScheduledWorkoutCount }
     // WorkoutKit's authorization state isn't `Sendable`, so it's read where WorkoutKit returns it.
     @concurrent func isAuthorized() async -> Bool { await WorkoutScheduler.shared.authorizationState == .authorized }

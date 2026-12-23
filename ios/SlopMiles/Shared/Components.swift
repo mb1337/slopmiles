@@ -233,6 +233,14 @@ struct StatStrip: View {
 
 // MARK: - Buttons
 
+extension View {
+    /// Highlights a button under an iPad's pointer.
+    func pointerHighlight(cornerRadius: CGFloat) -> some View {
+        contentShape(.hoverEffect, .rect(cornerRadius: cornerRadius))
+            .hoverEffect(.highlight)
+    }
+}
+
 /// `.slop-btn rounded-xl border px-3 py-1.5 text-xs font-bold`.
 struct OutlineButtonStyle: ButtonStyle {
     var compact = false
@@ -248,6 +256,7 @@ struct OutlineButtonStyle: ButtonStyle {
             .background(configuration.isPressed ? theme.panel : .clear, in: .rect(cornerRadius: 12))
             .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(SlopTheme.borderStrong))
             .contentShape(.rect(cornerRadius: 12))
+            .pointerHighlight(cornerRadius: 12)
             .opacity(isEnabled ? 1 : 0.55)
             .scaleEffect(configuration.isPressed ? 0.97 : 1)
             .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
@@ -270,6 +279,7 @@ struct AccentButtonStyle: ButtonStyle {
             .frame(maxWidth: fullWidth ? .infinity : nil, minHeight: 44)
             .background(fill ?? theme.accentSolid, in: .rect(cornerRadius: 12))
             .contentShape(.rect(cornerRadius: 12))
+            .pointerHighlight(cornerRadius: 12)
             .opacity(isEnabled ? (configuration.isPressed ? 0.85 : 1) : 0.5)
             .scaleEffect(configuration.isPressed ? 0.98 : 1)
             .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
@@ -290,6 +300,7 @@ struct GhostButtonStyle: ButtonStyle {
             .frame(minHeight: 36)
             .background(configuration.isPressed ? theme.panel : .clear, in: .rect(cornerRadius: 8))
             .contentShape(.rect)
+            .pointerHighlight(cornerRadius: 8)
             .opacity(isEnabled ? 1 : 0.5)
     }
 }

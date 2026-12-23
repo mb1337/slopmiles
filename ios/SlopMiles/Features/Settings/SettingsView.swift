@@ -1,6 +1,7 @@
 import SwiftUI
 
-/// Settings, laid out like the web's: a tab strip, then open sections with display headings.
+/// Settings, laid out like the web's: open sections with display headings, one page at a time. The
+/// pages are listed beside the open one where there is room (iPad), and in a tab strip otherwise.
 /// Everything saves to the server, so the web app follows (MOBILE_API.md).
 struct SettingsView: View {
     enum Page: String, CaseIterable, Identifiable {
@@ -15,57 +16,116 @@ struct SettingsView: View {
             case .connection: String(localized: "Connection")
             }
         }
+
+        var systemImage: String {
+            switch self {
+            case .profile: "person.crop.circle"
+            case .coach: "sparkles"
+            case .notifications: "bell"
+            case .connection: "heart.text.square"
+            }
+        }
     }
 
     @Environment(AppSession.self) private var session
     @Environment(\.slop) private var theme
-    @State private var page: Page = .profile
+    @SceneStorage("settingsPage") private var page: Page = .profile
+    @State private var isSplit = UIDevice.current.userInterfaceIdiom == .pad
 
     static let shoeRotationAnchor = "shoe-rotation-section"
 
     var body: some View {
-        VStack(spacing: 0) {
-            tabStrip
-            ScrollViewReader { proxy in
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 28) {
-                        switch page {
-                        case .profile: ProfilePage()
-                        case .coach: CoachPage()
-                        case .notifications:
-                            NotificationsPage(onOpenProfile: { page = .profile }, onOpenCoach: { page = .coach })
-                        case .connection: ConnectionPage()
-                        }
-                    }
-                    .padding(.horizontal, 16)
-                    .padding(.top, 24)
-                    .padding(.bottom, 32)
-                }
-                .refreshable {
-                    async let settings: Void = session.loadSettings()
-                    async let health: Void = session.health.refreshStatus()
-                    async let shoes: Void = session.loadShoes()
-                    _ = await (settings, health, shoes)
-                    if page == .notifications { try? await session.push.load() }
-                }
-                .onChange(of: session.showShoeSettings, initial: true) { _, show in
-                    guard show else { return }
-                    session.showShoeSettings = false
-                    page = .profile
-                    Task {
-                        // Let the tab switch and the Profile page lay out first.
-                        try? await Task.sleep(for: .milliseconds(350))
-                        withAnimation { proxy.scrollTo(Self.shoeRotationAnchor, anchor: .top) }
-                    }
-                }
+        HStack(spacing: 0) {
+            if isSplit {
+                pageList
+                Hairline(vertical: true)
+                    .ignoresSafeArea(edges: .bottom)
+            }
+            VStack(spacing: 0) {
+                if !isSplit { tabStrip }
+                pageContent
             }
         }
+        .measuresSplit($isSplit)
         .slopScreenBackground()
         .onChange(of: session.showNotificationSettings, initial: true) { _, show in
             guard show else { return }
             session.showNotificationSettings = false
             page = .notifications
         }
+    }
+
+    private var pageContent: some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 28) {
+                    switch page {
+                    case .profile: ProfilePage()
+                    case .coach: CoachPage()
+                    case .notifications:
+                        NotificationsPage(onOpenProfile: { page = .profile }, onOpenCoach: { page = .coach })
+                    case .connection: ConnectionPage()
+                    }
+                }
+                .readableWidth(isSplit ? 720 : .infinity)
+                .padding(.horizontal, isSplit ? 32 : 16)
+                .padding(.top, 24)
+                .padding(.bottom, 32)
+            }
+            // Each page opens at its top.
+            .id(page)
+            .refreshable {
+                async let settings: Void = session.loadSettings()
+                async let health: Void = session.health.refreshStatus()
+                async let shoes: Void = session.loadShoes()
+                _ = await (settings, health, shoes)
+                if page == .notifications { try? await session.push.load() }
+            }
+            .onChange(of: session.showShoeSettings, initial: true) { _, show in
+                guard show else { return }
+                session.showShoeSettings = false
+                page = .profile
+                Task {
+                    // Let the tab switch and the Profile page lay out first.
+                    try? await Task.sleep(for: .milliseconds(350))
+                    withAnimation { proxy.scrollTo(Self.shoeRotationAnchor, anchor: .top) }
+                }
+            }
+        }
+    }
+
+    private var pageList: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                Text("Settings")
+                    .displayFont(28)
+                    .foregroundStyle(SlopTheme.ink)
+                    .accessibilityAddTraits(.isHeader)
+                    .frame(minHeight: 44)
+                    .padding(.horizontal, 12)
+                    .padding(.bottom, 6)
+                ForEach(Page.allCases) { item in
+                    let active = page == item
+                    Button {
+                        page = item
+                    } label: {
+                        Label {
+                            Text(item.title).bodyFont(14, weight: .bold)
+                        } icon: {
+                            Image(systemName: item.systemImage).frame(width: 24)
+                        }
+                        .foregroundStyle(active ? theme.accent : SlopTheme.body)
+                        .frame(maxWidth: .infinity, minHeight: 24, alignment: .leading)
+                    }
+                    .buttonStyle(SplitRowButtonStyle(isSelected: active))
+                    .accessibilityAddTraits(active ? .isSelected : [])
+                }
+            }
+            .padding(.horizontal, 8)
+            .padding(.top, 8)
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .frame(width: 220)
     }
 
     private var tabStrip: some View {
@@ -105,15 +165,18 @@ struct SettingsSection<Content: View, Accessory: View>: View {
     let title: String
     var subtitle: String?
     var showsRule = true
+    /// Keeps the headings of sections side by side level when only one has a button.
+    var headingHeight: CGFloat = 0
     @ViewBuilder var accessory: Accessory
     @ViewBuilder var content: Content
 
-    init(_ title: String, subtitle: String? = nil, showsRule: Bool = true,
+    init(_ title: String, subtitle: String? = nil, showsRule: Bool = true, headingHeight: CGFloat = 0,
          @ViewBuilder accessory: () -> Accessory = { EmptyView() },
          @ViewBuilder content: () -> Content) {
         self.title = title
         self.subtitle = subtitle
         self.showsRule = showsRule
+        self.headingHeight = headingHeight
         self.accessory = accessory()
         self.content = content()
     }
@@ -124,6 +187,7 @@ struct SettingsSection<Content: View, Accessory: View>: View {
                 SectionHeading(title: title, subtitle: subtitle)
                 accessory
             }
+            .frame(minHeight: headingHeight)
             content
         }
         .padding(.top, showsRule ? 28 : 0)
@@ -291,7 +355,6 @@ private struct CoachPage: View {
 // MARK: - Connection
 
 private struct ConnectionPage: View {
-    @Environment(AppModel.self) private var model
     @Environment(AppSession.self) private var session
     @Environment(\.openURL) private var openURL
 
@@ -332,6 +395,7 @@ private struct ConnectionPage: View {
                             .foregroundStyle(Hue.rose.strongText)
                     }
                     .buttonStyle(OutlineButtonStyle())
+                    .modifier(SignOutDialog(isPresented: $confirmingSignOut, signInDisabled: signInDisabled))
                 }
             }
 
@@ -346,11 +410,26 @@ private struct ConnectionPage: View {
                 .foregroundStyle(SlopTheme.faint)
                 .frame(maxWidth: .infinity)
         }
-        .confirmationDialog(
+        .task {
+            authSession = try? await session.call { try await $0.authStatus() }.session
+        }
+    }
+}
+
+/// On the button that opens it: iPad shows a confirmation as a popover from its source.
+private struct SignOutDialog: ViewModifier {
+    @Binding var isPresented: Bool
+    let signInDisabled: Bool
+
+    @Environment(AppModel.self) private var model
+    @Environment(AppSession.self) private var session
+
+    func body(content: Content) -> some View {
+        content.confirmationDialog(
             signInDisabled
                 ? "Disconnect from \(session.client.baseURL.host() ?? "this server")?"
                 : "Sign out of \(session.client.baseURL.host() ?? "this server")?",
-            isPresented: $confirmingSignOut,
+            isPresented: $isPresented,
             titleVisibility: .visible
         ) {
             Button(signInDisabled ? "Disconnect" : "Sign Out", role: .destructive) {
@@ -358,11 +437,8 @@ private struct ConnectionPage: View {
             }
         } message: {
             Text(signInDisabled
-                ? "This phone forgets the server. Sign-in is off there, so you only need its address to connect again."
+                ? "This \(UIDevice.current.model) forgets the server. Sign-in is off there, so you only need its address to connect again."
                 : "This revokes the app's token on the server. You'll need a new login code to pair again.")
-        }
-        .task {
-            authSession = try? await session.call { try await $0.authStatus() }.session
         }
     }
 }
@@ -411,6 +487,15 @@ struct AppleHealthSection: View {
                 }
                 .tint(theme.accent)
                 .disabled(isWorking || health.isEnabling)
+                .confirmationDialog("Stop using Apple Health?", isPresented: $confirmingDisable, titleVisibility: .visible) {
+                    Button("Stop Using Apple Health", role: .destructive) {
+                        run("Couldn't turn off Apple Health") { try await health.disable() }
+                    }
+                } message: {
+                    Text(session.settings?.demoDataAvailable == true
+                        ? String(localized: "This \(UIDevice.current.model) stops uploading and SlopMiles switches to demo data. Uploaded Apple Health data stays on your server.")
+                        : String(localized: "This \(UIDevice.current.model) stops uploading, so new runs won't reach your coach until you turn it back on. Uploaded Apple Health data stays on your server."))
+                }
 
                 if health.isEnabled || health.isSyncing {
                     statusRow
@@ -421,22 +506,6 @@ struct AppleHealthSection: View {
             }
         }
         .task { await health.refreshStatus() }
-        .confirmationDialog("Stop using Apple Health?", isPresented: $confirmingDisable, titleVisibility: .visible) {
-            Button("Stop Using Apple Health", role: .destructive) {
-                run("Couldn't turn off Apple Health") { try await health.disable() }
-            }
-        } message: {
-            Text(session.settings?.demoDataAvailable == true
-                ? String(localized: "This phone stops uploading and SlopMiles switches to demo data. Uploaded Apple Health data stays on your server.")
-                : String(localized: "This phone stops uploading, so new runs won't reach your coach until you turn it back on. Uploaded Apple Health data stays on your server."))
-        }
-        .confirmationDialog("Remove uploaded Apple Health data?", isPresented: $confirmingDelete, titleVisibility: .visible) {
-            Button("Remove Data", role: .destructive) {
-                run("Couldn't remove Apple Health data") { try await health.deleteUploadedData() }
-            }
-        } message: {
-            Text("This removes all uploaded Apple Health data from your server and stops syncing on this phone. Plans and written reviews stay. Nothing is deleted from Apple Health.")
-        }
         .errorAlert($error)
     }
 
@@ -523,6 +592,13 @@ struct AppleHealthSection: View {
                     .foregroundStyle(Hue.rose.strongText)
             }
             .buttonStyle(OutlineButtonStyle())
+            .confirmationDialog("Remove uploaded Apple Health data?", isPresented: $confirmingDelete, titleVisibility: .visible) {
+                Button("Remove Data", role: .destructive) {
+                    run("Couldn't remove Apple Health data") { try await health.deleteUploadedData() }
+                }
+            } message: {
+                Text("This removes all uploaded Apple Health data from your server and stops syncing on this \(UIDevice.current.model). Plans and written reviews stay. Nothing is deleted from Apple Health.")
+            }
         }
         .disabled(isWorking || health.isEnabling)
     }
@@ -553,7 +629,9 @@ struct AppleWatchSection: View {
             subtitle: String(localized: "Puts your upcoming runs and structured strength workouts in the watch's Workout app, with each step and its target. They follow your plan as it changes.")
         ) {
             if !watch.isSupported {
-                Text("This device can't schedule workouts for Apple Watch.")
+                Text(UIDevice.current.userInterfaceIdiom == .pad
+                    ? "Apple Watch gets workouts from the iPhone it's paired with. Turn this on in SlopMiles there."
+                    : "This device can't schedule workouts for Apple Watch.")
                     .bodyFont(13)
                     .foregroundStyle(SlopTheme.muted)
             } else {

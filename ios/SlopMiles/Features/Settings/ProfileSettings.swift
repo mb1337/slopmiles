@@ -19,6 +19,7 @@ struct TrainingProfileSection: View {
     @State private var pendingSave: Task<Void, Never>?
     @State private var setupError: ErrorMessage?
     @State private var scheduleError: ErrorMessage?
+    @Environment(\.isSplit) private var isSplit
     @FocusState private var focus: Field?
 
     private enum Field { case name, goal, location, philosophy, injuries, equipment, strengthNotes }
@@ -54,17 +55,20 @@ struct TrainingProfileSection: View {
                 .buttonStyle(GhostButtonStyle(color: theme.accent))
             }
         } content: {
-            FieldLabel(String(localized: "Name")) {
-                TextField("Your name", text: $draft.name)
-                    .textContentType(.name)
-                    .focused($focus, equals: .name)
-                    .slopField(focused: focus == .name)
-            }
-            FieldLabel(String(localized: "General Goal")) {
-                TextField("Build aerobic base, stay un-injured…", text: text(\.goalEvent), axis: .vertical)
-                    .lineLimit(1...3)
-                    .focused($focus, equals: .goal)
-                    .slopField(focused: focus == .goal)
+            SplitRow {
+                FieldLabel(String(localized: "Name")) {
+                    TextField("Your name", text: $draft.name)
+                        .textContentType(.name)
+                        .focused($focus, equals: .name)
+                        .slopField(focused: focus == .name)
+                }
+                .frame(maxWidth: isSplit ? 200 : nil)
+                FieldLabel(String(localized: "General Goal")) {
+                    TextField("Build aerobic base, stay un-injured…", text: text(\.goalEvent), axis: .vertical)
+                        .lineLimit(1...3)
+                        .focused($focus, equals: .goal)
+                        .slopField(focused: focus == .goal)
+                }
             }
             HStack(alignment: .top, spacing: 12) {
                 FieldLabel(String(localized: "Run Days / Week")) {
@@ -86,23 +90,25 @@ struct TrainingProfileSection: View {
                     .menuPickerField()
                 }
             }
-            FieldLabel(String(localized: "Week Starts")) {
-                Picker("Week Starts", selection: weekStartBinding) {
-                    ForEach(0..<7, id: \.self) { index in
-                        Text(Calendar.current.weekdaySymbols[index]).tag(index)
+            SplitRow {
+                FieldLabel(String(localized: "Week Starts")) {
+                    Picker("Week Starts", selection: weekStartBinding) {
+                        ForEach(0..<7, id: \.self) { index in
+                            Text(Calendar.current.weekdaySymbols[index]).tag(index)
+                        }
                     }
+                    .menuPickerField()
+                    Text("Your coach reviews the week \(Calendar.current.weekdaySymbols[schedule.dayOfWeek]) night.")
+                        .bodyFont(12)
+                        .foregroundStyle(SlopTheme.muted)
                 }
-                .menuPickerField()
-                Text("Your coach reviews the week \(Calendar.current.weekdaySymbols[schedule.dayOfWeek]) night.")
-                    .bodyFont(12)
-                    .foregroundStyle(SlopTheme.muted)
-            }
-            FieldLabel(String(localized: "Units")) {
-                Picker("Units", selection: $draft.units) {
-                    Text("Miles (mi & min/mi)").tag(UnitPreference.mi)
-                    Text("Kilometers (km & min/km)").tag(UnitPreference.km)
+                FieldLabel(String(localized: "Units")) {
+                    Picker("Units", selection: $draft.units) {
+                        Text("Miles").tag(UnitPreference.mi)
+                        Text("Kilometers").tag(UnitPreference.km)
+                    }
+                    .pickerStyle(.segmented)
                 }
-                .pickerStyle(.segmented)
             }
             FieldLabel(String(localized: "Where You Run")) {
                 TextField("Denver, CO", text: text(\.location))

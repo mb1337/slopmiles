@@ -1,15 +1,15 @@
 import SwiftUI
 
-/// The Races tab, as on the web: VDOT with predicted times, races and their results, then
-/// training trends.
+/// The Races tab, as on the web: VDOT with predicted times, races and their results (side by side
+/// where there is room), then training trends.
 struct RacesView: View {
     @Environment(AppSession.self) private var session
 
     @State private var editor: Editor?
-    @State private var pendingDelete: RaceEvent?
     @State private var busyRaceID: String?
     @State private var error: ErrorMessage?
     @State private var loadedFitnessInputs: FitnessInputs?
+    @State private var isSplit = false
 
     private struct Editor: Identifiable {
         var race: RaceEvent?
@@ -39,31 +39,32 @@ struct RacesView: View {
             VStack(alignment: .leading, spacing: 28) {
                 if let loadError = session.racesLoadError { loadErrorBanner(loadError) }
                 VdotSection(vdot: session.settings?.currentVdot, fitness: session.fitness)
-                SettingsSection(String(localized: "Upcoming Races")) {
-                    Button { editor = Editor() } label: {
-                        Label("Add Race", systemImage: "plus").labelStyle(TightLabelStyle(iconColor: .white))
+                SplitRow(spacing: 40, stackedSpacing: 28) {
+                    SettingsSection(String(localized: "Upcoming Races"), headingHeight: isSplit ? 48 : 0) {
+                        Button { editor = Editor() } label: {
+                            Label("Add Race", systemImage: "plus").labelStyle(TightLabelStyle(iconColor: .white))
+                        }
+                        .buttonStyle(AccentButtonStyle(fullWidth: false))
+                    } content: {
+                        if session.upcomingRaces.isEmpty {
+                            Text(upcomingEmptyText)
+                                .bodyFont(14)
+                                .foregroundStyle(SlopTheme.muted)
+                        } else {
+                            rows(session.upcomingRaces, insights: insights)
+                        }
                     }
-                    .buttonStyle(AccentButtonStyle(fullWidth: false))
-                } content: {
-                    if session.upcomingRaces.isEmpty {
-                        Text(upcomingEmptyText)
-                            .bodyFont(14)
-                            .foregroundStyle(SlopTheme.muted)
-                    } else {
-                        rows(session.upcomingRaces, insights: insights)
-                    }
-                }
-                if !session.pastRaces.isEmpty {
-                    SettingsSection(String(localized: "Results")) {
-                        rows(session.pastRaces, insights: insights)
+                    if !session.pastRaces.isEmpty {
+                        SettingsSection(String(localized: "Results"), headingHeight: isSplit ? 48 : 0) {
+                            rows(session.pastRaces, insights: insights)
+                        }
                     }
                 }
                 SettingsSection(String(localized: "Fitness Trends")) { trends }
             }
-            .padding(.horizontal, 16)
-            .padding(.top, 20)
-            .padding(.bottom, 32)
+            .splitPageMargins(isSplit: isSplit)
         }
+        .measuresSplit($isSplit)
         .slopScreenBackground()
         .task(id: fitnessInputs) {
             guard session.fitness == nil || loadedFitnessInputs != fitnessInputs else { return }
@@ -87,18 +88,6 @@ struct RacesView: View {
                 suggestedResult: editor.race.flatMap { insights[$0.id]?.suggestedResult },
                 focusResult: editor.focusResult
             )
-        }
-        .confirmationDialog(
-            "Remove \(pendingDelete?.name ?? "race")?",
-            isPresented: Binding(get: { pendingDelete != nil }, set: { if !$0 { pendingDelete = nil } }),
-            titleVisibility: .visible,
-            presenting: pendingDelete
-        ) { race in
-            Button("Remove Race", role: .destructive) {
-                perform(race, failure: "Couldn't remove race") { try await session.deleteRace(race) }
-            }
-        } message: { race in
-            if race.finishTime != nil { Text("Its result will be deleted too.") }
         }
         .errorAlert($error)
     }
@@ -168,7 +157,9 @@ struct RacesView: View {
                     hasVdot: session.settings?.currentVdot != nil,
                     onEdit: { editor = Editor(race: race) },
                     onAddResult: { editor = Editor(race: race, focusResult: true) },
-                    onRemove: { pendingDelete = race },
+                    onRemove: {
+                        perform(race, failure: "Couldn't remove race") { try await session.deleteRace(race) }
+                    },
                     onUseResult: { result in
                         perform(race, failure: "Couldn't save the result") {
                             var draft = RaceDraft(race)
@@ -208,6 +199,7 @@ private struct RaceRow: View {
     let onUpdateVdot: (VdotUpdate) -> Void
 
     @Environment(\.slop) private var theme
+    @State private var confirmingRemoval = false
 
     var body: some View {
         let days = DateFormatting.daysBetween(today, race.date) ?? 0
@@ -271,10 +263,15 @@ private struct RaceRow: View {
                     Label("Edit", systemImage: "pencil").labelStyle(TightLabelStyle())
                 }
                 .accessibilityLabel("Edit \(race.name)")
-                Button(action: onRemove) {
+                Button { confirmingRemoval = true } label: {
                     Label("Remove", systemImage: "trash").labelStyle(TightLabelStyle())
                 }
                 .accessibilityLabel("Remove \(race.name)")
+                .confirmationDialog("Remove \(race.name)?", isPresented: $confirmingRemoval, titleVisibility: .visible) {
+                    Button("Remove Race", role: .destructive, action: onRemove)
+                } message: {
+                    if race.finishTime != nil { Text("Its result will be deleted too.") }
+                }
             }
             .buttonStyle(GhostButtonStyle())
             .padding(.leading, -10)

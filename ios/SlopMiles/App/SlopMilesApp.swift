@@ -10,6 +10,7 @@ struct SlopMilesApp: App {
             RootView()
                 .environment(model)
         }
+        .commands { AppCommands() }
     }
 }
 
@@ -76,6 +77,7 @@ struct RootView: View {
         switch model.phase {
         case .onboarding:
             ConnectView()
+                .clearsWindowControls()
                 .environment(\.slop, SlopTheme(cachedTheme))
                 .tint(cachedTheme.accent)
                 .transition(.opacity)

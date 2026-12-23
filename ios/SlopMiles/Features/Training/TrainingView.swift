@@ -448,16 +448,15 @@ private struct SyncStatusLine: View {
     @Environment(AppSession.self) private var session
     @Environment(\.slop) private var theme
 
-    private var isSyncing: Bool { session.isSyncingRuns || session.health.isSyncing }
-
     var body: some View {
+        let isSyncing = session.isSyncing
         Button {
             Task { await $error.capture("Couldn't sync with \(session.dataSourceLabel)") { try await session.syncRuns() } }
         } label: {
             TimelineView(.periodic(from: .now, by: 30)) { context in
                 HStack(spacing: 6) {
                     Circle()
-                        .fill(dotColor)
+                        .fill(isSyncing ? theme.accent : Hue.rose.solid)
                         .frame(width: 7, height: 7)
                     Text(label(now: context.date))
                         .bodyFont(12, weight: .semibold)
@@ -480,25 +479,10 @@ private struct SyncStatusLine: View {
     }
 
     private func label(now: Date) -> String {
-        if isSyncing { return String(localized: "Syncing…") }
-        let lastSync: Date? = session.usesAppleHealth
-            ? session.health.lastSyncedAt
-            : session.lastRunSync.flatMap(DateFormatting.parseTimestamp)
-        guard let date = lastSync else { return String(localized: "Sync failed") }
-        return String(localized: "Sync failed · last \(Self.ago(date, now: now))")
+        if session.isSyncing { return String(localized: "Syncing…") }
+        guard let date = session.lastSyncDate else { return String(localized: "Sync failed") }
+        return String(localized: "Sync failed · last \(DateFormatting.ago(date, now: now))")
     }
-
-    private static func ago(_ date: Date, now: Date) -> String {
-        let seconds = max(0, now.timeIntervalSince(date))
-        if seconds < 45 { return String(localized: "just now") }
-        let minutes = Int(seconds / 60)
-        if minutes < 60 { return String(localized: "\(minutes)m ago") }
-        let hours = minutes / 60
-        if hours < 24 { return String(localized: "\(hours)h ago") }
-        return date.formatted(.dateTime.month(.abbreviated).day().hour().minute())
-    }
-
-    private var dotColor: Color { isSyncing ? theme.accent : Hue.rose.solid }
 }
 
 // MARK: - Week totals

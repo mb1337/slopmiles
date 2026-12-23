@@ -2,7 +2,7 @@ import SwiftUI
 
 // MARK: - Signed-in devices
 
-/// Browsers and phones signed in to this server; revoke any of them.
+/// Browsers, phones and tablets signed in to this server; revoke any of them.
 struct SignedInDevicesSection: View {
     @Environment(AppModel.self) private var model
     @Environment(AppSession.self) private var session
@@ -17,11 +17,22 @@ struct SignedInDevicesSection: View {
     var body: some View {
         SettingsSection(
             String(localized: "Signed-In Devices"),
-            subtitle: String(localized: "Browsers and phones that can use this server.")
+            subtitle: String(localized: "Browsers, phones and tablets that can use this server.")
         ) {
             if !others.isEmpty {
                 Button("Sign Out Others") { confirmingOthers = true }
                     .buttonStyle(GhostButtonStyle(color: Hue.rose.strongText))
+                    .confirmationDialog("Sign out all other devices?", isPresented: $confirmingOthers, titleVisibility: .visible) {
+                        Button("Sign Out \(others.count) Devices", role: .destructive) {
+                            Task {
+                                await $error.capture("Couldn't sign out other devices") {
+                                    sessions = try await session.call { try await $0.revokeOtherSessions() }
+                                }
+                            }
+                        }
+                    } message: {
+                        Text("Every browser and device except this one will need a new login code.")
+                    }
             }
         } content: {
             if !hasLoaded {
@@ -41,17 +52,6 @@ struct SignedInDevicesSection: View {
             }
         }
         .task { await load() }
-        .confirmationDialog("Sign out all other devices?", isPresented: $confirmingOthers, titleVisibility: .visible) {
-            Button("Sign Out \(others.count) Devices", role: .destructive) {
-                Task {
-                    await $error.capture("Couldn't sign out other devices") {
-                        sessions = try await session.call { try await $0.revokeOtherSessions() }
-                    }
-                }
-            }
-        } message: {
-            Text("Every browser and phone except this one will need a new login code.")
-        }
         .errorAlert($error)
     }
 
@@ -136,6 +136,13 @@ struct DeleteAllDataSection: View {
             }
             .buttonStyle(AccentButtonStyle(fill: Hue.rose.solid, fullWidth: false))
             .disabled(isDeleting || session.isGenerating)
+            .confirmationDialog("Delete all training data?", isPresented: $confirming, titleVisibility: .visible) {
+                Button("Delete Everything", role: .destructive) {
+                    Task { await delete() }
+                }
+            } message: {
+                Text("This permanently deletes runs, uploaded Apple Health data, plans, reviews, roadmaps, assessments, chat, coach notes, shoes and races on your server. It can't be undone. Nothing is deleted from Apple Health on your \(UIDevice.current.model).")
+            }
             if session.isGenerating {
                 Text("Wait for the review or assessment in progress to finish first.")
                     .bodyFont(11)
@@ -146,15 +153,9 @@ struct DeleteAllDataSection: View {
                     .foregroundStyle(Hue.emerald.strongText)
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.top, 28)
         .overlay(alignment: .top) { Hairline() }
-        .confirmationDialog("Delete all training data?", isPresented: $confirming, titleVisibility: .visible) {
-            Button("Delete Everything", role: .destructive) {
-                Task { await delete() }
-            }
-        } message: {
-            Text("This permanently deletes runs, uploaded Apple Health data, plans, reviews, roadmaps, assessments, chat, coach notes, shoes and races on your server. It can't be undone. Nothing is deleted from Apple Health on your phone.")
-        }
         .errorAlert($error)
     }
 

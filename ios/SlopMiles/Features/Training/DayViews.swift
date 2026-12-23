@@ -507,6 +507,8 @@ private struct PlanVsActualTable: View {
     @State private var parts: WorkoutComparisonResponse?
     /// Fits the longest recorded value ("10:09 /mi"), which leaves the rest of the row to the targets.
     @ScaledMetric(relativeTo: .caption) private var actualWidth: CGFloat = 76
+    @ScaledMetric(relativeTo: .caption) private var labelWidth: CGFloat = 76
+    @Environment(\.horizontalSizeClass) private var sizeClass
 
     /// Asks again when the workout or its runs change.
     private struct Request: Equatable {
@@ -615,7 +617,8 @@ private struct PlanVsActualTable: View {
         @ViewBuilder actual: () -> some View
     ) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 12) {
-            label().frame(width: 76, alignment: .leading)
+            // A phone at large text needs the room for the numbers.
+            label().frame(width: sizeClass == .regular ? labelWidth : 76, alignment: .leading)
             planned().frame(maxWidth: .infinity, alignment: .leading)
             actual().frame(width: min(workout.structure == nil ? actualWidth : actualWidth * 1.45, 130), alignment: .leading)
         }

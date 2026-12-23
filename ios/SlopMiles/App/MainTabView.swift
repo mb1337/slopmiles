@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// The signed-in shell: a native five-tab `TabView`.
+/// The signed-in shell: a native five-tab `TabView`, whose tabs become a sidebar on iPad.
 struct MainTabView: View {
     enum Section: String, Hashable, CaseIterable {
         case training, roadmap, chat, races, settings
@@ -34,6 +34,11 @@ struct MainTabView: View {
                 }
             }
         }
+        .tabViewStyle(.sidebarAdaptable)
+        .tabViewSidebarHeader { SidebarBrand() }
+        .tabViewSidebarBottomBar { SidebarStatus { selection = .races } }
+        .focusedSceneValue(\.section, $selection)
+        .focusedSceneValue(session)
         .task {
             await session.refreshAll()
             await session.push.resumeIfEnabled()
@@ -75,6 +80,7 @@ struct MainTabView: View {
                     selection = .training
                     if generatePlan { Task { await session.runReview() } }
                 }
+                .clearsWindowControls()
             }
         }
         .alert(
@@ -111,11 +117,12 @@ struct MainTabView: View {
     @ViewBuilder
     private func content(for section: Section) -> some View {
         switch section {
-        case .training: TrainingView()
-        case .roadmap: RoadmapView()
+        case .training: TrainingView().clearsWindowControls()
+        case .roadmap: RoadmapView().clearsWindowControls()
+        // Has a navigation stack, whose pages clear them themselves.
         case .chat: CoachView()
-        case .races: RacesView()
-        case .settings: SettingsView()
+        case .races: RacesView().clearsWindowControls()
+        case .settings: SettingsView().clearsWindowControls()
         }
     }
 }

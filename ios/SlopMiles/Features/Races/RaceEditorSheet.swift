@@ -99,18 +99,18 @@ struct RaceEditorSheet: View {
                         }
                     }
                     .disabled(isSaving || draft.distance.nonEmpty == nil)
+                    .confirmationDialog(
+                        "\(duplicate?.name ?? "") is already on \(DateFormatting.monthDay(day)).",
+                        isPresented: Binding(get: { duplicate != nil }, set: { if !$0 { duplicate = nil } }),
+                        titleVisibility: .visible
+                    ) {
+                        Button("Keep Both") { Task { await save(allowingDuplicate: true) } }
+                    }
                 }
             }
         }
         .interactiveDismissDisabled(isSaving)
         .onAppear { hydrate() }
-        .confirmationDialog(
-            "\(duplicate?.name ?? "") is already on \(DateFormatting.monthDay(day)).",
-            isPresented: Binding(get: { duplicate != nil }, set: { if !$0 { duplicate = nil } }),
-            titleVisibility: .visible
-        ) {
-            Button("Keep Both") { Task { await save(allowingDuplicate: true) } }
-        }
         .errorAlert($error)
     }
 

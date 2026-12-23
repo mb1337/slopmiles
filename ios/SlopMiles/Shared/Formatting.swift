@@ -110,6 +110,17 @@ nonisolated enum DateFormatting {
         return formatter.localizedString(for: date, relativeTo: now)
     }
 
+    /// "just now", "11m ago", "3h ago", then the date and time.
+    static func ago(_ date: Date, now: Date) -> String {
+        let seconds = max(0, now.timeIntervalSince(date))
+        if seconds < 45 { return String(localized: "just now") }
+        let minutes = Int(seconds / 60)
+        if minutes < 60 { return String(localized: "\(minutes)m ago") }
+        let hours = minutes / 60
+        if hours < 24 { return String(localized: "\(hours)h ago") }
+        return date.formatted(.dateTime.month(.abbreviated).day().hour().minute())
+    }
+
     /// "in 23 days", "tomorrow", "today", "5 days ago"
     static func countdown(to day: String, from today: String) -> String {
         guard let days = daysBetween(today, day) else { return "" }

@@ -202,6 +202,7 @@ struct RoadmapView: View {
                 MarkdownView(summary)
                     .bodyFont(14)
                     .foregroundStyle(SlopTheme.body)
+                    .readableWidth()
                     .padding(.top, 6)
             }
         }
@@ -577,6 +578,7 @@ private struct AssessmentSection: View {
                 MarkdownView(markdown)
                     .bodyFont(14)
                     .foregroundStyle(SlopTheme.body)
+                    .readableWidth()
                     .padding(.top, 14)
             } else {
                 Text("This assessment has no write-up.")

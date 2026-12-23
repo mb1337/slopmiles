@@ -9,6 +9,7 @@ struct VdotSection: View {
     @Environment(AppSession.self) private var session
     @Environment(\.slop) private var theme
     @Environment(\.units) private var units
+    @Environment(\.isSplit) private var isSplit
     @State private var isEditing = false
     @State private var value = ""
     @State private var detail = ""
@@ -41,8 +42,14 @@ struct VdotSection: View {
             if isEditing {
                 editor
             } else if let vdot {
-                summary(vdot)
-                if let predictions = fitness?.predictions, !predictions.isEmpty { predictedTimes(predictions) }
+                SplitRow(spacing: 40) {
+                    summary(vdot)
+                        .frame(width: isSplit ? 240 : nil, alignment: .leading)
+                    if let predictions = fitness?.predictions, !predictions.isEmpty {
+                        predictedTimes(predictions)
+                            .padding(.top, isSplit ? 6 : 0)
+                    }
+                }
             } else if session.settings == nil {
                 Text("Your VDOT will show here once it loads.")
                     .bodyFont(13)
@@ -53,11 +60,6 @@ struct VdotSection: View {
                     .foregroundStyle(SlopTheme.muted)
             }
             if !isEditing, let history = fitness?.vdotHistory, !history.isEmpty { historyList(history) }
-        }
-        .confirmationDialog("Clear your VDOT?", isPresented: $confirmingClear, titleVisibility: .visible) {
-            Button("Clear VDOT", role: .destructive) { Task { await clear() } }
-        } message: {
-            Text("Your coach falls back to effort-based paces until a new VDOT is set.")
         }
         .errorAlert($error)
     }
@@ -87,7 +89,7 @@ struct VdotSection: View {
 
     private func predictedTimes(_ predictions: [RacePrediction]) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), alignment: .leading), count: 2), alignment: .leading, spacing: 12) {
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), alignment: .leading), count: isSplit ? 4 : 2), alignment: .leading, spacing: 12) {
                 ForEach(predictions) { prediction in
                     VStack(alignment: .leading, spacing: 1) {
                         Text(prediction.label)
@@ -187,9 +189,15 @@ struct VdotSection: View {
                     }
                     .buttonStyle(OutlineButtonStyle())
                     .disabled(isBusy)
+                    .confirmationDialog("Clear your VDOT?", isPresented: $confirmingClear, titleVisibility: .visible) {
+                        Button("Clear VDOT", role: .destructive) { Task { await clear() } }
+                    } message: {
+                        Text("Your coach falls back to effort-based paces until a new VDOT is set.")
+                    }
                 }
             }
         }
+        .readableWidth(560)
     }
 
     private func startEditing() {

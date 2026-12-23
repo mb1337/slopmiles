@@ -1,7 +1,7 @@
 import SwiftUI
 import UIKit
 
-/// Settings → Notifications, like the web's: turn push on for this phone (when the server has
+/// Settings → Notifications, like the web's: turn push on for this device (when the server has
 /// an APNs key), choose which notifications the server sends, and manage every device that
 /// receives them.
 struct NotificationsPage: View {
@@ -16,7 +16,7 @@ struct NotificationsPage: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 28) {
-            // Hidden until the server has an APNs key: without one this phone can't get notifications.
+            // Hidden until the server has an APNs key: without one this device can't get notifications.
             if push.offersNativePush {
                 ThisDeviceSection()
             }
@@ -108,7 +108,7 @@ private struct ThisDeviceSection: View {
     private var guidance: some View {
         if push.serverLacksNativePush {
             RuledCallout(color: Hue.amber.solid) {
-                Text("Update your SlopMiles server for iPhone notifications")
+                Text("Update your SlopMiles server for \(UIDevice.current.model) notifications")
                     .bodyFont(13, weight: .bold)
                 Text("This server only sends browser (Web Push) notifications. Update it to a version with native iOS push.")
                     .bodyFont(12)
@@ -245,7 +245,9 @@ private struct AlertPreferencesSection: View {
     var body: some View {
         SettingsSection(
             String(localized: "Alert Preferences"),
-            subtitle: String(localized: "For every device, including browsers.")
+            subtitle: String(localized: "For every device, including browsers."),
+            // First on the page when this device can't get notifications.
+            showsRule: session.push.offersNativePush
         ) {
             VStack(alignment: .leading, spacing: 0) {
                 toggleRow(
@@ -364,7 +366,7 @@ private struct PushDevicesSection: View {
     var body: some View {
         SettingsSection(
             String(localized: "Subscribed Devices"),
-            subtitle: String(localized: "Browsers and phones that receive notifications.")
+            subtitle: String(localized: "Browsers, phones and tablets that receive notifications.")
         ) {
             if push.devices.count > 1 {
                 Button {

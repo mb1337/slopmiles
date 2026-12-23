@@ -22,7 +22,7 @@ nonisolated enum APIError: LocalizedError, Sendable, Equatable {
             case .appTransportSecurityRequiresSecureConnection:
                 "iOS blocked plain HTTP to this host. Use the server's LAN IP address, a .local name, a Tailscale *.ts.net name, or an https:// URL."
             case .cannotFindHost, .cannotConnectToHost, .dnsLookupFailed:
-                "Couldn't reach the server. Check the address and that your phone is on the same network or tailnet."
+                "Couldn't reach the server. Check the address and that this device is on the same network or tailnet."
             case .notConnectedToInternet, .networkConnectionLost:
                 "You're offline. Check your connection and try again."
             case .timedOut:
