@@ -227,6 +227,21 @@ describe('vdot.json in coach workspaces', () => {
     }
   });
 
+  it('ignores a saved VDOT handed back without its run ID, but not a new value', () => {
+    const ws = chatWorkspace({ ...SAVED, runId: 'run-5k' });
+    const vdotPath = path.join(ws.dir, 'vdot.json');
+    try {
+      const { runId: _runId, ...restated } = JSON.parse(fs.readFileSync(vdotPath, 'utf8'));
+      fs.writeFileSync(vdotPath, JSON.stringify(restated));
+      assert.equal(ws.readChanges().vdot, undefined);
+
+      fs.writeFileSync(vdotPath, JSON.stringify({ ...restated, value: 50.5 }));
+      assert.deepEqual(ws.readChanges().vdot, { ...restated, value: 50.5 });
+    } finally {
+      ws.cleanup();
+    }
+  });
+
   it('returns VDOT changes from assessment workspaces', () => {
     const ws = createAssessmentWorkspace({
       todayIso: '2026-12-06',

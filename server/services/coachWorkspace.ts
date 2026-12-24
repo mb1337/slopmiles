@@ -1108,7 +1108,10 @@ function readVdotChange(
   const parsed = parseVdotDraft(raw, { todayIso });
   // Clearing is left to the athlete (Races tab); an emptied file is treated as no change.
   if (!parsed.ok || !parsed.draft) return undefined;
-  return vdotDraftsEqual(parsed.draft, vdotDraftFromRecord(currentVdot)) ? undefined : parsed.draft;
+  // The coach may drop the run ID of an older effort while keeping the rest. That isn't a new VDOT.
+  const saved = vdotDraftFromRecord(currentVdot);
+  const draft = saved?.runId && !parsed.draft.runId ? { ...parsed.draft, runId: saved.runId } : parsed.draft;
+  return vdotDraftsEqual(draft, saved) ? undefined : parsed.draft;
 }
 
 /**
