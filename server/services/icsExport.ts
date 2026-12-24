@@ -1,4 +1,5 @@
-import type { DefaultWorkoutTimes, WeeklyReportRecord } from '../../shared/types.js';
+import { formatDistance } from '../../shared/format.js';
+import type { DefaultWorkoutTimes, UnitPreference, WeeklyReportRecord } from '../../shared/types.js';
 import {
   normalizeStrengthAddon,
   parseScheduledTimeMinutes,
@@ -19,6 +20,7 @@ function formatIcsLocalDateTime(dateIso: string, totalMinutes: number): string {
 export function buildIcsForReport(
   report: WeeklyReportRecord,
   defaultTimes: DefaultWorkoutTimes,
+  units: UnitPreference,
   timezone = 'UTC'
 ): string {
   const lines = [
@@ -39,7 +41,7 @@ export function buildIcsForReport(
     const desc = [
       `Type: ${w.workoutType.toUpperCase()}${w.treadmill ? ' (treadmill)' : ''}`,
       w.targetDurationMinutes > 0
-        ? `Duration: ${w.targetDurationMinutes} min${w.targetDistanceKm > 0 ? ` (~${(w.targetDistanceKm / 1.609344).toFixed(1)} mi)` : ''}`
+        ? `Duration: ${w.targetDurationMinutes} min${w.targetDistanceKm > 0 ? ` (~${formatDistance(w.targetDistanceKm, units)})` : ''}`
         : 'Rest Day',
       w.targetPaceDescription?.trim()
         ? `Target Pace / Effort: ${w.targetPaceDescription.trim()}`

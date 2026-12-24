@@ -48,6 +48,7 @@ import {
   getAgyCliPath,
   getAppSettings,
   getAssessmentById,
+  getAthleteProfile,
   getCoachChatSessionById,
   getCoachMemoryById,
   getCodexCliPath,
@@ -1781,7 +1782,12 @@ app.get('/api/reports/:id/export.ics', (req, res) => {
     `attachment; filename="slopmiles-plan-${report.planStartDate}.ics"`
   );
   res.send(
-    buildIcsForReport(report, getDefaultWorkoutTimes(), getScheduleConfig().timezone || 'UTC')
+    buildIcsForReport(
+      report,
+      getDefaultWorkoutTimes(),
+      getAthleteProfile().units,
+      getScheduleConfig().timezone || 'UTC'
+    )
   );
 });
 
