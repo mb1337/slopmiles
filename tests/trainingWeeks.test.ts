@@ -302,6 +302,20 @@ describe('trainingWeeks utilities', () => {
     assert.equal(getDefaultDayDateForWeek(currentWeek, '2026-12-08'), '2026-12-08');
   });
 
+  it('totals a one-run week without rounding away its pace or elevation', () => {
+    const run = makeRun({ distanceMeters: 5004, movingTimeSeconds: 1500, totalElevationGainMeters: 40.6 });
+    const week = buildTrainingWeeks({
+      reports: [],
+      runs: [run],
+      todayIso: '2026-12-02',
+      reviewDayOfWeek: 0,
+      timezone: 'America/Chicago',
+      dataSource: 'apple_health',
+    }).find((w) => w.runs.length === 1)!;
+    assert.equal(week.stats.avgSpeedMps, 5004 / 1500);
+    assert.equal(week.stats.totalElevationMeters, 40.6);
+  });
+
   it('tracks per-day workoutReportId and sums partial-week target minutes accurately', () => {
     // Mid-week plan starting Thursday Dec 3 through Wednesday Dec 9 (4 days in Nov 30 week, 3 days in Dec 7 week)
     const midWeekPlan: PlannedWorkout[] = [
