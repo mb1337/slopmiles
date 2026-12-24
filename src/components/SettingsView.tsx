@@ -1739,9 +1739,9 @@ export function SettingsView({
                   </h2>
                 </div>
                 <p className="mt-1.5 max-w-2xl text-xs leading-relaxed text-stone-600 dark:text-stone-400 sm:text-sm">
-                  Permanently remove all synced runs, training plans, weekly reviews, roadmaps, assessments,
-                  coach notes, chat history, and races. Your AI connections, training profile, theme,
-                  and schedule settings will stay intact.
+                  Permanently remove all synced runs, uploaded Apple Health data, training plans, weekly
+                  reviews, roadmaps, assessments, coach notes, chat history, shoes, races, and VDOT. Your AI
+                  connections, training profile, theme, and schedule settings will stay intact.
                 </p>
               </div>
               <button
@@ -1789,11 +1789,13 @@ export function SettingsView({
         <div className="space-y-2.5 text-sm leading-relaxed text-stone-600 dark:text-stone-300">
           <p>This permanently removes your training data and can&apos;t be undone:</p>
           <ul className="list-disc space-y-1 pl-5 text-xs text-stone-700 dark:text-stone-300 sm:text-sm">
-            <li>Synced runs &amp; run corrections</li>
+            <li>Synced runs, run corrections &amp; run notes</li>
+            <li>Apple Health data uploaded to this server (nothing is deleted from your iPhone)</li>
             <li>Training plans &amp; weekly reviews</li>
             <li>Macrocycle roadmaps &amp; assessments</li>
             <li>Coach notes &amp; chat history</li>
-            <li>Races &amp; review logs</li>
+            <li>Shoes &amp; their photos</li>
+            <li>Races, VDOT history &amp; review logs</li>
           </ul>
           <p className="border-l-2 border-black/[0.12] pl-3 text-xs text-stone-600 dark:border-white/[0.15] dark:text-stone-300">
             <strong className="font-semibold text-slop-ink">Kept:</strong> AI connections,
