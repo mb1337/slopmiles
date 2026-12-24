@@ -991,7 +991,7 @@ export async function amendWeeklyReviewReport(options: {
       runsCount: mergedRuns.length,
       totalDistanceKm: stats.totalDistanceKm,
       totalMovingSeconds: stats.totalMovingSeconds,
-      totalElevationMeters: stats.totalElevationMeters,
+      totalElevationMeters: Math.round(stats.totalElevationMeters),
       avgHeartrate: stats.avgHeartrate,
       runsSnapshot: mergedRuns,
       analysis: {
@@ -1252,7 +1252,7 @@ export async function runAssessmentJob(options?: {
       runsCount: runs.length,
       totalDistanceKm: stats.totalDistanceKm,
       totalMovingSeconds: stats.totalMovingSeconds,
-      totalElevationMeters: stats.totalElevationMeters,
+      totalElevationMeters: Math.round(stats.totalElevationMeters),
       avgHeartrate: stats.avgHeartrate,
       markdown,
     };
@@ -1460,7 +1460,7 @@ export async function runWeeklyReviewJob(options?: {
         runsCount: runs.length,
         totalDistanceKm: stats.totalDistanceKm,
         totalMovingSeconds: stats.totalMovingSeconds,
-        totalElevationMeters: stats.totalElevationMeters,
+        totalElevationMeters: Math.round(stats.totalElevationMeters),
         avgHeartrate: stats.avgHeartrate,
         markdown: assessmentMarkdown?.trim() || analysis.reviewMarkdown || '# Initial Assessment',
       };
@@ -1509,7 +1509,7 @@ export async function runWeeklyReviewJob(options?: {
         runsCount: runs.length,
         totalDistanceKm: stats.totalDistanceKm,
         totalMovingSeconds: stats.totalMovingSeconds,
-        totalElevationMeters: stats.totalElevationMeters,
+        totalElevationMeters: Math.round(stats.totalElevationMeters),
         avgHeartrate: stats.avgHeartrate,
         runsSnapshot: runs,
         analysis: {
@@ -1647,7 +1647,7 @@ export async function runWeeklyReviewJob(options?: {
       runsCount: runs.length,
       totalDistanceKm: stats.totalDistanceKm,
       totalMovingSeconds: stats.totalMovingSeconds,
-      totalElevationMeters: stats.totalElevationMeters,
+      totalElevationMeters: Math.round(stats.totalElevationMeters),
       avgHeartrate: stats.avgHeartrate,
       runsSnapshot: runs,
       analysis: {

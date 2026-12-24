@@ -314,20 +314,19 @@ export interface RunAggregateStats {
   avgSpeedMps: number;
 }
 
+/** Pace and elevation use unrounded totals, so a one-run week agrees with that run's own numbers. */
 export function computeRunStats(runs: SyncedRun[]): RunAggregateStats {
-  const totalDistanceKm =
-    Math.round(runs.reduce((acc, r) => acc + r.distanceMeters / 1000, 0) * 100) / 100;
+  const totalDistanceMeters = runs.reduce((acc, r) => acc + r.distanceMeters, 0);
+  const totalDistanceKm = Math.round(totalDistanceMeters / 10) / 100;
   const totalMovingSeconds = runs.reduce((acc, r) => acc + r.movingTimeSeconds, 0);
-  const totalElevationMeters = Math.round(
-    runs.reduce((acc, r) => acc + r.totalElevationGainMeters, 0)
-  );
+  const totalElevationMeters = runs.reduce((acc, r) => acc + r.totalElevationGainMeters, 0);
   const hrRuns = runs.filter((r) => typeof r.averageHeartrate === 'number');
   const avgHeartrate = hrRuns.length
     ? Math.round(
         (hrRuns.reduce((acc, r) => acc + (r.averageHeartrate ?? 0), 0) / hrRuns.length) * 10
       ) / 10
     : null;
-  const avgSpeedMps = totalMovingSeconds > 0 ? (totalDistanceKm * 1000) / totalMovingSeconds : 0;
+  const avgSpeedMps = totalMovingSeconds > 0 ? totalDistanceMeters / totalMovingSeconds : 0;
   return {
     runsCount: runs.length,
     totalDistanceKm,
