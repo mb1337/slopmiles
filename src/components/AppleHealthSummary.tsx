@@ -1,6 +1,6 @@
 import { HeartPulse, Smartphone } from 'lucide-react';
 import type { AppleHealthStatus } from '../../shared/types';
-import { formatShortDate, formatTimeAgo } from '../lib/format';
+import { formatDateWithYear, formatTimeAgo } from '../lib/format';
 
 /** Read-only Apple Health status: the iOS app turns it on and uploads the data. */
 export function AppleHealthSummary({
@@ -49,8 +49,8 @@ export function AppleHealthSummary({
             {status.lastSyncAt && <span>Last upload {formatTimeAgo(status.lastSyncAt)}</span>}
             {status.earliestWorkoutDate && status.latestWorkoutDate && (
               <span>
-                Workouts {formatShortDate(status.earliestWorkoutDate)} –{' '}
-                {formatShortDate(status.latestWorkoutDate)}
+                Workouts {formatDateWithYear(status.earliestWorkoutDate)} –{' '}
+                {formatDateWithYear(status.latestWorkoutDate)}
               </span>
             )}
             {status.deviceLabel && (
