@@ -278,7 +278,7 @@ struct TrainingView: View {
 
     private func weekHeader(_ week: TrainingWeek, in weeks: [TrainingWeek], isDefault: Bool, proxy: ScrollViewProxy) -> some View {
         let unplanned = week.days.count { $0.workout == nil && !$0.runs.isEmpty }
-        let selector = WeekSelector(weeks: weeks, selected: week, isDefault: isDefault, onSelect: select)
+        let selector = WeekSelector(weeks: weeks, selected: week, today: today, isDefault: isDefault, onSelect: select)
         return VStack(alignment: .leading, spacing: 8) {
             if isSplit {
                 ViewThatFits(in: .horizontal) {
@@ -397,12 +397,13 @@ struct TrainingView: View {
 private struct WeekSelector: View {
     let weeks: [TrainingWeek]
     let selected: TrainingWeek
+    let today: String
     let isDefault: Bool
     let onSelect: (String?) -> Void
 
     var body: some View {
         let index = weeks.firstIndex { $0.id == selected.id } ?? 0
-        let range = DateFormatting.weekRange(selected.startDate, selected.endDate)
+        let range = label(selected)
         PeriodSelector(
             title: range,
             menuLabel: "Choose week, \(range)",
@@ -417,14 +418,18 @@ private struct WeekSelector: View {
                     onSelect(week.id)
                 } label: {
                     if week.id == selected.id {
-                        Label(DateFormatting.weekRange(week.startDate, week.endDate), systemImage: "checkmark")
+                        Label(label(week), systemImage: "checkmark")
                     } else {
-                        Text(DateFormatting.weekRange(week.startDate, week.endDate))
+                        Text(label(week))
                     }
                     Text(menuSubtitle(week))
                 }
             }
         }
+    }
+
+    private func label(_ week: TrainingWeek) -> String {
+        DateFormatting.weekRange(week.startDate, week.endDate, yearUnlessIn: today)
     }
 
     private func menuSubtitle(_ week: TrainingWeek) -> String {
@@ -561,6 +566,7 @@ private struct WeeklyVolumeSection: View {
 
     private struct Point: Identifiable {
         let id: String
+        let startDate: String
         let date: Date
         let minutes: Double
         let distanceKm: Double
@@ -573,7 +579,7 @@ private struct WeeklyVolumeSection: View {
             .reversed()
             .compactMap { week in
                 TrainingWeekBuilder.date(week.startDate).map {
-                    Point(id: week.id, date: $0, minutes: (week.stats.totalMovingSeconds / 60).rounded(), distanceKm: week.stats.totalDistanceKm)
+                    Point(id: week.id, startDate: week.startDate, date: $0, minutes: (week.stats.totalMovingSeconds / 60).rounded(), distanceKm: week.stats.totalDistanceKm)
                 }
             }
     }
@@ -686,7 +692,7 @@ private struct WeeklyVolumeSection: View {
                     onSelect(point.id)
                 } label: {
                     HStack {
-                        Text(point.date.formatted(.dateTime.month(.abbreviated).day()))
+                        Text(DateFormatting.monthDay(point.startDate, yearUnlessIn: today))
                             .bodyFont(12, weight: point.id == selectedID ? .bold : .regular)
                             .foregroundStyle(point.id == selectedID ? theme.accent : SlopTheme.ink)
                             .frame(maxWidth: .infinity, alignment: .leading)

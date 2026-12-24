@@ -11,7 +11,12 @@ import {
 } from 'recharts';
 import type { AppSettings, AssessmentRecord, WeeklyReportRecord } from '../../shared/types';
 import type { TrainingWeek } from '../../shared/trainingWeeks';
-import { formatDateTime, formatShortDate, getReportSpanDays } from '../lib/format';
+import {
+  formatDateTime,
+  formatDateWithYear,
+  formatShortDate,
+  getReportSpanDays,
+} from '../lib/format';
 import { getThemePalette, useResolvedThemeMode } from '../lib/themes';
 import { MarkdownContent } from './MarkdownContent';
 import { CoachFollowUpQuestions } from './CoachFollowUpQuestions';
@@ -75,6 +80,7 @@ export function CoachReviewSection({
         return {
           weekId: null as string | null,
           label: formatShortDate(r.weekEndDate),
+          fullLabel: formatDateWithYear(r.weekEndDate),
           minutes: weeklyMinutes,
         };
       });
@@ -83,6 +89,7 @@ export function CoachReviewSection({
     return spanWeeks.map((w) => ({
       weekId: w.id,
       label: formatShortDate(w.startDate),
+      fullLabel: formatDateWithYear(w.startDate),
       minutes: Math.round(w.stats.totalMovingSeconds / 60),
     }));
   }, [weeks, reports]);
@@ -201,6 +208,7 @@ export function CoachReviewSection({
                     tickFormatter={(v: number) => `${v}m`}
                   />
                   <Tooltip
+                    labelFormatter={(label, payload) => payload[0]?.payload.fullLabel ?? label}
                     contentStyle={{
                       borderRadius: 12,
                       backgroundColor: theme.surface,
@@ -259,10 +267,10 @@ export function CoachReviewSection({
                     <tbody>
                       {trendData.map((point, idx) => (
                         <tr
-                          key={point.weekId ?? `${point.label}-${idx}`}
+                          key={point.weekId ?? `${point.fullLabel}-${idx}`}
                           className="border-b border-black/[0.05] last:border-b-0 dark:border-white/[0.06]"
                         >
-                          <td className="py-1.5 pr-4 font-medium text-slop-ink">{point.label}</td>
+                          <td className="py-1.5 pr-4 font-medium text-slop-ink">{point.fullLabel}</td>
                           <td className="font-mono-num py-1.5 pr-4 text-stone-700 dark:text-stone-300">
                             {point.minutes} min
                           </td>
@@ -273,7 +281,7 @@ export function CoachReviewSection({
                                 onClick={() => onSelectWeek(point.weekId!)}
                                 className="font-bold text-slop-accent hover:underline pointer-coarse:py-3"
                               >
-                                Jump to {point.label}
+                                Jump to {point.fullLabel}
                               </button>
                             ) : (
                               <span className="text-stone-500 dark:text-stone-400">—</span>

@@ -25,6 +25,13 @@ export function formatShortDate(iso: string): string {
   return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
 }
 
+/** A short date that names its year unless it's this year, for lists and ranges that go back further. */
+export function formatDateWithYear(iso: string): string {
+  const d = new Date(iso.length === 10 ? `${iso}T12:00:00` : iso);
+  if (d.getFullYear() === new Date().getFullYear()) return formatShortDate(iso);
+  return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+}
+
 export function getReportSpanDays(weekStartDate: string, weekEndDate: string): number {
   const startMs = new Date(`${weekStartDate}T12:00:00Z`).getTime();
   const endMs = new Date(`${weekEndDate}T12:00:00Z`).getTime();
