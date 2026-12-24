@@ -317,7 +317,6 @@ a.bg-slop-accent:hover {
     inline-size: min(calc(100dvw - 2rem), 25rem);
     max-inline-size: calc(100dvw - 2rem);
     max-block-size: calc(100dvh - 2rem);
-    margin: auto;
     padding: 0;
     border: 1px solid var(--slop-border);
     border-radius: 1.5rem;
@@ -385,6 +384,8 @@ a.bg-slop-accent:hover {
 
 /* Native <dialog> confirmation modal top-layer transitions */
 .slop-confirm-dialog {
+  /* Unlayered, so a parent's space-y-* margins can't push the dialog off center. */
+  margin: auto;
   opacity: 0;
   transition-property: opacity, transform, display, overlay;
   transition-duration: 180ms;
