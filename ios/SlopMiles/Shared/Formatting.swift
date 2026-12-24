@@ -55,6 +55,12 @@ nonisolated enum DateFormatting {
         return date.formatted(.dateTime.month(.abbreviated).day())
     }
 
+    /// "Dec 8", or "Dec 8, 2025" when that isn't this year, for lists that go back further.
+    static func monthDay(_ day: String, yearUnlessIn today: String) -> String {
+        guard day.prefix(4) != today.prefix(4), let date = parseDay(day) else { return monthDay(day) }
+        return date.formatted(.dateTime.month(.abbreviated).day().year())
+    }
+
     /// "Dec 8", the day an ISO-8601 timestamp falls on in `timeZone`.
     static func monthDay(ofTimestamp timestamp: String, in timeZone: TimeZone) -> String {
         guard let date = parseTimestamp(timestamp) else { return monthDay(timestamp) }
@@ -76,6 +82,11 @@ nonisolated enum DateFormatting {
     /// "Dec 14 – Dec 20" (the web's week selector label).
     static func weekRange(_ start: String, _ end: String) -> String {
         "\(monthDay(start)) – \(monthDay(end))"
+    }
+
+    /// "Dec 14 – Dec 20", or "Dec 15 – Dec 21, 2025" when the week didn't end this year.
+    static func weekRange(_ start: String, _ end: String, yearUnlessIn today: String) -> String {
+        "\(monthDay(start)) – \(monthDay(end, yearUnlessIn: today))"
     }
 
     /// "07:00" -> "7:00 AM" in the user's locale.
