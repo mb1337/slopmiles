@@ -134,6 +134,8 @@ export function CoachChatView({
   const threadContainerRef = useRef<HTMLDivElement | null>(null);
   const hasInitialScrolledRef = useRef(false);
   const sessionRequestIdRef = useRef(0);
+  /** Goes up when an archive or delete changes the list, so a load from before it can't undo that. */
+  const sessionListVersionRef = useRef(0);
   const sessionFocusTimeRef = useRef<number | null>(null);
   const draftRef = useRef(draft);
   draftRef.current = draft;
@@ -442,6 +444,7 @@ export function CoachChatView({
     }
     showThreadView(sessionId);
     const requestId = ++sessionRequestIdRef.current;
+    const listVersion = sessionListVersionRef.current;
     sessionFocusTimeRef.current = Date.now();
     setError(null);
     setLoadingSession(true);
@@ -450,7 +453,7 @@ export function CoachChatView({
     try {
       const res = await api.getCoachChat(sessionId);
       if (requestId !== sessionRequestIdRef.current) return;
-      setSessions(res.sessions);
+      if (listVersion === sessionListVersionRef.current) setSessions(res.sessions);
       setActiveSessionId(res.activeSessionId);
       setMessages(res.messages);
     } catch (err) {
@@ -465,14 +468,16 @@ export function CoachChatView({
 
   const handleArchiveSession = async (sessionId: string, archived: boolean) => {
     if (sending || archivingSessionId || deletingSessionId) return;
-    const requestId = ++sessionRequestIdRef.current;
     setError(null);
     setArchivingSessionId(sessionId);
     try {
       const res = await api.updateCoachSession(sessionId, { archived });
-      if (requestId !== sessionRequestIdRef.current) return;
+      sessionListVersionRef.current += 1;
       setSessions(res.sessions);
-      if (archived && activeSessionId === sessionId) {
+      // Another conversation may be open or still loading: only closing this one stops a load.
+      if (archived && activeSessionIdRef.current === sessionId) {
+        sessionRequestIdRef.current += 1;
+        setLoadingSession(false);
         sessionFocusTimeRef.current = null;
         setActiveSessionId(null);
         setMessages([]);
@@ -482,7 +487,6 @@ export function CoachChatView({
         }
       }
     } catch (err) {
-      if (requestId !== sessionRequestIdRef.current) return;
       setError(err instanceof Error ? err.message : String(err));
     } finally {
       setArchivingSessionId(null);
@@ -491,14 +495,16 @@ export function CoachChatView({
 
   const handleDeleteSession = async (sessionId: string) => {
     if (sending || deletingSessionId || archivingSessionId) return;
-    const requestId = ++sessionRequestIdRef.current;
+    let requestId: number | null = null;
     setError(null);
     setDeletingSessionId(sessionId);
     try {
       const res = await api.deleteCoachSession(sessionId);
-      if (requestId !== sessionRequestIdRef.current) return;
+      sessionListVersionRef.current += 1;
       setSessions(res.sessions);
-      if (activeSessionId === sessionId) {
+      if (activeSessionIdRef.current === sessionId) {
+        requestId = ++sessionRequestIdRef.current;
+        setLoadingSession(false);
         sessionFocusTimeRef.current = null;
         const nextSession = resolveDefaultChatSession(res.sessions);
         if (nextSession) {
@@ -513,7 +519,7 @@ export function CoachChatView({
         }
       }
     } catch (err) {
-      if (requestId !== sessionRequestIdRef.current) return;
+      if (requestId !== null && requestId !== sessionRequestIdRef.current) return;
       setError(err instanceof Error ? err.message : String(err));
     } finally {
       setDeletingSessionId(null);
