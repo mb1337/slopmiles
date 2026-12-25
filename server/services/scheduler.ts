@@ -77,7 +77,7 @@ function finishActiveJob(
   if (activeJob?.id === job.id) {
     activeJob = null;
   }
-  drainPendingAutoAmend();
+  drainPendingJobs();
 }
 
 function inferWeeklyReviewJobKind(): 'initial_assessment' | 'weekly_review' {
@@ -96,6 +96,8 @@ interface QueuedAutoAmend {
 }
 
 let pendingAutoAmend: QueuedAutoAmend | null = null;
+/** When the schedule fired for a review that is waiting for an amendment to finish. */
+let pendingScheduledReviewAt: Date | null = null;
 const lastAutoAmendFingerprintByReportId = new Map<string, string>();
 
 async function runTrackedJob<T>(
@@ -189,8 +191,17 @@ function startBackgroundAutoAmend(job: QueuedAutoAmend): void {
   });
 }
 
-function drainPendingAutoAmend(): void {
-  if (activeJob || !pendingAutoAmend) return;
+function drainPendingJobs(): void {
+  if (activeJob) return;
+  // The review goes first. A waiting amendment starts when it finishes.
+  if (pendingScheduledReviewAt) {
+    const scheduledAt = pendingScheduledReviewAt;
+    pendingScheduledReviewAt = null;
+    console.log('[scheduler] Running the scheduled weekly review that waited for an amendment.');
+    void runScheduledWeeklyReview(scheduledAt);
+    return;
+  }
+  if (!pendingAutoAmend) return;
   const next = pendingAutoAmend;
   pendingAutoAmend = null;
   startBackgroundAutoAmend(next);
@@ -273,6 +284,7 @@ export function refreshWeeklyScheduler(): void {
   const cfg = getScheduleConfig();
   if (!cfg.enabled) {
     clearUsageLimitRetry();
+    pendingScheduledReviewAt = null;
     console.log('[scheduler] Weekly automatic review is disabled.');
     refreshWorkoutReminderScheduler();
     return;
@@ -287,18 +299,31 @@ export function refreshWeeklyScheduler(): void {
   activeTask = cron.schedule(
     expr,
     async () => {
-      if (activeJob) {
-        console.log('[scheduler] Skipping overlapping scheduled run.');
-        return;
-      }
       console.log(`[scheduler] Triggering scheduled weekly review (${expr})`);
-      await runScheduledWeeklyReview(new Date());
+      await triggerScheduledWeeklyReview(new Date());
     },
     options
   );
 
   console.log(`[scheduler] Scheduled weekly review: "${expr}" (${cfg.timezone || 'system TZ'})`);
   refreshWorkoutReminderScheduler();
+}
+
+/**
+ * Called when the schedule fires. A review already running covers this one, but an amendment only
+ * updates an earlier review, so the scheduled one waits for it instead of being skipped for a week.
+ */
+export async function triggerScheduledWeeklyReview(scheduledAt: Date): Promise<void> {
+  if (activeJob?.kind === 'amendment' || activeJob?.kind === 'auto_amendment') {
+    pendingScheduledReviewAt = scheduledAt;
+    console.log('[scheduler] An amendment is running; the scheduled weekly review runs after it.');
+    return;
+  }
+  if (activeJob) {
+    console.log('[scheduler] Skipping overlapping scheduled run.');
+    return;
+  }
+  await runScheduledWeeklyReview(scheduledAt);
 }
 
 /**
@@ -431,6 +456,7 @@ export function getUsageLimitRetryAt(): string | null {
 
 export function stopWeeklyScheduler(): void {
   clearUsageLimitRetry();
+  pendingScheduledReviewAt = null;
   if (activeTask) {
     activeTask.stop();
     activeTask = null;
@@ -445,6 +471,7 @@ export function resetSchedulerRunState(): void {
   clearUsageLimitRetry();
   lastCompletedJob = null;
   pendingAutoAmend = null;
+  pendingScheduledReviewAt = null;
   lastAutoAmendFingerprintByReportId.clear();
 }
 
