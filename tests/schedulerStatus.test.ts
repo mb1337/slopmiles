@@ -404,6 +404,34 @@ describe('scheduler active job status and end-of-macrocycle assessment lifecycle
     assert.deepEqual(retry.report.runsSnapshot.map((run) => run.id), ['run-wk-4']);
   });
 
+  it('runs a scheduled review that came due during an amendment once the amendment ends', async () => {
+    const report = dbModule.listWeeklyReports(1, 'demo')[0];
+    const deferred = Promise.withResolvers<SyncedRun[]>();
+    const amendment = schedulerModule.runChatReviewAmendment({
+      reportId: report.id,
+      now: new Date('2027-01-03T12:00:00Z'),
+      fetchRunsOverride: () => deferred.promise,
+    });
+    await schedulerModule.triggerScheduledWeeklyReview(new Date('2027-01-04T01:00:00Z'));
+    assert.equal(schedulerModule.getSchedulerStatus().activeJob?.kind, 'amendment');
+
+    deferred.resolve(report.runsSnapshot);
+    await amendment;
+    assert.equal(schedulerModule.getSchedulerStatus().activeJob?.kind, 'weekly_review');
+    while (schedulerModule.getSchedulerStatus().isRunningNow) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+
+    const review = dbModule.listWeeklyReports(1, 'demo')[0];
+    try {
+      assert.notEqual(review.id, report.id);
+      assert.equal(review.triggerType, 'scheduled');
+      assert.equal(review.planStartDate, '2027-01-04');
+    } finally {
+      if (review.id !== report.id) dbModule.deleteWeeklyReport(review.id);
+    }
+  });
+
   it('commits a combined proposal and review only after the generation and writes succeed', async () => {
     const report = dbModule.listWeeklyReports(1, 'demo')[0];
     const race = dbModule.saveRace({
