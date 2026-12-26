@@ -134,6 +134,7 @@ export function TrainingView({
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastHandledFocusSignalRef = useRef(0);
   const lastHandledFocusDateSeqRef = useRef(0);
+  const previousTodayRef = useRef(todayIso);
   const mobileDayRefs = useRef<Map<string, HTMLDivElement>>(new Map());
   const pendingMobileScrollRef = useRef<{ date: string; prevTop: number } | null>(null);
   const revealRafRef = useRef<number | null>(null);
@@ -231,6 +232,23 @@ export function TrainingView({
       prev && selectedWeek.days.some((d) => d.date === prev) ? prev : defaultDay
     );
   }, [selectedWeek, todayIso]);
+
+  // An app left open overnight moves on to the new day if today was the open one, unless that
+  // would lose a note, distance or answer to the coach that's being typed.
+  useEffect(() => {
+    const previousToday = previousTodayRef.current;
+    if (previousToday === todayIso) return;
+    previousTodayRef.current = todayIso;
+    if (selectedDate !== previousToday) return;
+    const draft = '#week-schedule-section form, main textarea:not(:placeholder-shown)';
+    if (document.querySelector(draft)) return;
+    const nextWeek = weeks.find((w) => w.id === defaultWeekId);
+    if (!nextWeek) return;
+    const nextDate = getDefaultDayDateForWeek(nextWeek, todayIso);
+    setSelectedWeekId(nextWeek.id);
+    setSelectedDate(nextDate);
+    setExpandedAccordionDate((prev) => (prev === previousToday ? nextDate : prev));
+  }, [todayIso, selectedDate, weeks, defaultWeekId]);
 
   // When triggered externally (e.g. from Chat or /reviews), jump ONCE per signal to the latest reviewed week
   useEffect(() => {
