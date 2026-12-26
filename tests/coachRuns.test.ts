@@ -144,7 +144,7 @@ process.exit(0);`
       mockCli(
         'agy.mjs',
         `fs.writeFileSync(${JSON.stringify(argsPath)}, JSON.stringify(process.argv));
-process.stdout.write(JSON.stringify({ status: 'SUCCESS', response: 'ok', conversation_id: 'conv-1' }));`
+process.stdout.write(JSON.stringify({ event: 'result', result: { status: 'SUCCESS', response: 'ok', conversation_id: 'conv-1' } }));`
       )
     );
     await run();
@@ -379,7 +379,7 @@ describe('review amendments', () => {
         `const prompt = process.argv[process.argv.indexOf('-p') + 1];
 const plan = fs.existsSync('previous_plan.json') ? JSON.parse(fs.readFileSync('previous_plan.json', 'utf8')) : null;
 fs.writeFileSync(${JSON.stringify(seenPath)}, JSON.stringify({ prompt, plan, instructions: fs.readFileSync('INSTRUCTIONS.md', 'utf8') }));
-process.stdout.write(JSON.stringify({ status: 'SUCCESS', response: 'ok' }));`
+process.stdout.write(JSON.stringify({ event: 'result', result: { status: 'SUCCESS', response: 'ok' } }));`
       )
     );
     await amendWeeklyReviewReport({

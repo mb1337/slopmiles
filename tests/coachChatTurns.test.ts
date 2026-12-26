@@ -25,19 +25,26 @@ if (process.cwd().includes('slopmiles-summary-')) {
     ? 'Tuesday tempo effort'
     : message === 'thoughts?' ? 'Thoughts' : 'Title for ' + message;
   const needsRefinement = !prompt.startsWith('Retitle') && message === 'thoughts?';
-  process.stdout.write(JSON.stringify({ status: 'SUCCESS', response: JSON.stringify({ title, needsRefinement }) }));
+  process.stdout.write(JSON.stringify({ event: 'result', result: { status: 'SUCCESS', response: JSON.stringify({ title, needsRefinement }) } }));
   process.exit(0);
 }
 const startedAt = Date.now();
 const files = fs.readdirSync('.');
 fs.writeFileSync('stray.txt', 'left over');
-setTimeout(() => {
+if (prompt.endsWith('HANG')) {
+  fs.writeFileSync(${JSON.stringify(path.join(tmpDir, 'hang.pid'))}, String(process.pid));
+  const update = { step_index: 1, state: 'ACTIVE', step_type: 'tool', tool_name: 'run_command' };
+  update.tool_info = { parameters: { CommandLine: 'node tools/runs.mjs --days 14' } };
+  process.stdout.write(JSON.stringify({ event: 'step_update', step_update: update }) + '\\n');
+  fs.writeFileSync('notes.json', '[{"category":"general","content":"Half-done change"}]');
+  setTimeout(() => {}, 20000);
+} else setTimeout(() => {
   fs.appendFileSync(${JSON.stringify(turnsPath)}, JSON.stringify({ cwd: process.cwd(), prompt, files, startedAt, endedAt: Date.now() }) + '\\n');
   if (prompt.endsWith('FAIL')) {
     process.stderr.write('mock failure');
     process.exit(1);
   }
-  process.stdout.write(JSON.stringify({ status: 'SUCCESS', response: 'Reply to: ' + prompt.split('\\n').at(-1) }));
+  process.stdout.write(JSON.stringify({ event: 'result', result: { status: 'SUCCESS', response: 'Reply to: ' + prompt.split('\\n').at(-1) } }));
 }, 100);
 `,
   { mode: 0o755 }
@@ -60,6 +67,8 @@ const readTurns = (): RecordedTurn[] =>
 
 const db = await import('../server/db.js');
 const { runCoachChatTurn } = await import('../server/services/coachChat.js');
+const { ChatTurn } = await import('../server/services/chatTurns.js');
+const { CoachRunStoppedError } = await import('../server/services/cliRuntime.js');
 
 const send = (message: string, sessionId?: string) =>
   runCoachChatTurn({ message, sessionId, allowDemoFallback: false });
@@ -122,6 +131,48 @@ describe('coach chat turns', () => {
     assert.equal(failed.cwd, one.cwd);
     assert.notEqual(retry.cwd, failed.cwd);
     assert.equal(next.cwd, retry.cwd);
+  });
+
+  it('stops a running turn and one waiting behind it, saving nothing from either', async () => {
+    const { session } = await send('Start');
+    const notesBefore = db.listCoachMemories();
+    const sendTurn = (message: string, turn: InstanceType<typeof ChatTurn>) =>
+      runCoachChatTurn({ message, sessionId: session.id, allowDemoFallback: false, turn });
+    const running = new ChatTurn('running-turn');
+    const waiting = new ChatTurn('waiting-turn');
+    const results = Promise.allSettled([sendTurn('HANG', running), sendTurn('Queued', waiting)]);
+
+    for (let i = 0; i < 100 && !running.progress.activity; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    assert.equal(running.progress.activity, 'Looking through your runs');
+    assert.equal(waiting.stop(), true);
+    assert.equal(running.stop(), true);
+    for (const result of await results) {
+      assert.ok(result.status === 'rejected' && result.reason instanceof CoachRunStoppedError);
+    }
+
+    const pid = Number(fs.readFileSync(path.join(tmpDir, 'hang.pid'), 'utf8'));
+    const isAlive = () => {
+      try {
+        return process.kill(pid, 0);
+      } catch {
+        return false;
+      }
+    };
+    for (let i = 0; i < 50 && isAlive(); i++) await new Promise((resolve) => setTimeout(resolve, 100));
+    assert.equal(isAlive(), false, 'the CLI outlived its stopped turn');
+    assert.equal(db.listCoachRuns()[0].status, 'stopped');
+    assert.deepEqual(db.listCoachMemories(), notesBefore);
+
+    // The chat takes the next message, and a turn whose reply is saved can no longer be stopped.
+    const next = new ChatTurn('next-turn');
+    await sendTurn('After', next);
+    assert.equal(next.stop(), false);
+    assert.deepEqual(
+      db.listCoachChatMessages(session.id).map((m) => m.content),
+      ['Start', 'Reply to: Start', 'After', 'Reply to: After']
+    );
   });
 
   it('runs overlapping turns in one chat in order, even after a failure', async () => {

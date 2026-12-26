@@ -202,6 +202,20 @@ nonisolated struct SendCoachMessageResponse: Codable, Sendable {
     var currentVdot: VdotRecord?
 }
 
+/// What the coach is doing in a chat turn that has no reply yet.
+nonisolated struct CoachTurnProgress: Codable, Sendable, Equatable {
+    var id: String
+    /// The latest step in words, such as "Looking through your runs".
+    var activity: String?
+    /// The coach's latest message so far. It can be a remark that the reply replaces.
+    var text: String
+}
+
+/// `GET /api/coach/chat/turns/:turnId`
+nonisolated struct CoachTurnResponse: Codable, Sendable {
+    var turn: CoachTurnProgress?
+}
+
 /// `POST /api/coach/chat/messages/:id/apply`
 nonisolated struct ApplyProposalResponse: Codable, Sendable {
     var message: CoachChatMessage

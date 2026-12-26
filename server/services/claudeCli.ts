@@ -6,12 +6,15 @@ import type { AiModelInfo } from '../../shared/types.js';
 import {
   addRunStep,
   buildSafeChildEnv,
+  type CliProgressEvent,
+  type CliRunControls,
   type CliRunDetails,
   type CliRunStats,
   type CliRunStep,
   formatCliRunStats,
   formatLevelLabel,
   isExistingFile,
+  progressLineReader,
   readTokenCount,
   redactSecrets,
   resolveCliBinaryPath,
@@ -180,17 +183,18 @@ function runCommand(
   bin: string,
   args: string[],
   timeoutMs: number,
-  options?: { cwd?: string; stdinText?: string; onOutput?: (stdout: string) => void }
+  options?: Pick<
+    Parameters<typeof runCliCommand>[0],
+    'cwd' | 'stdinText' | 'onOutput' | 'onLine' | 'signal'
+  >
 ): Promise<{ stdout: string; stderr: string; code: number | null }> {
   return runCliCommand({
+    ...options,
     bin,
     args,
     timeoutMs,
     env: buildSafeClaudeEnv(),
     label: 'Claude Code',
-    cwd: options?.cwd,
-    stdinText: options?.stdinText,
-    onOutput: options?.onOutput,
   });
 }
 
@@ -270,6 +274,8 @@ export function buildClaudeWorkspaceArgs(options: {
   effort?: string;
   sideTask?: boolean;
   outputSchema?: object;
+  /** Print the reply as it is written, not only when each message is done. */
+  partialMessages?: boolean;
 }): string[] {
   const args = [
     '-p',
@@ -284,6 +290,7 @@ export function buildClaudeWorkspaceArgs(options: {
     '--strict-mcp-config',
     '--disable-slash-commands',
   ];
+  if (options.partialMessages) args.push('--include-partial-messages');
   if (options.sideTask) {
     args.push('--permission-mode', 'dontAsk', '--tools', '');
   } else {
@@ -332,6 +339,30 @@ function resultContentText(content: unknown): string {
   return content
     .map((part) => (part && typeof part === 'object' && typeof part.text === 'string' ? part.text : ''))
     .join('\n');
+}
+
+/** Reads live progress: tool calls once complete, and reply text as `--include-partial-messages` sends it. */
+export function readClaudeProgress(event: Record<string, unknown>): CliProgressEvent[] {
+  if (event.type === 'stream_event') {
+    const part = event.event as
+      | { type?: string; content_block?: { type?: string }; delta?: { type?: string; text?: unknown } }
+      | undefined;
+    if (part?.type === 'content_block_start' && part.content_block?.type === 'text') {
+      return [{ type: 'text', text: '', start: true }];
+    }
+    if (part?.delta?.type === 'text_delta' && typeof part.delta.text === 'string') {
+      return [{ type: 'text', text: part.delta.text }];
+    }
+    return [];
+  }
+  if (event.type !== 'assistant') return [];
+  const content = (event.message as { content?: unknown } | undefined)?.content;
+  if (!Array.isArray(content)) return [];
+  return content.flatMap((block): CliProgressEvent[] => {
+    if (block?.type !== 'tool_use') return [];
+    const step = toRunStep(String(block.name ?? 'tool'), toolDetail(block.input));
+    return [{ type: 'step', tool: step.tool, detail: step.detail }];
+  });
 }
 
 /**
@@ -470,9 +501,9 @@ export async function runClaudeWorkspacePrompt(options: {
   sideTask?: boolean;
   /** JSON Schema the answer must match; Claude Code validates it. */
   outputSchema?: object;
-}): Promise<{ response: string; modelUsed?: string; sessionId?: string; durationSeconds: number }> {
+} & CliRunControls): Promise<{ response: string; modelUsed?: string; sessionId?: string; durationSeconds: number }> {
   const claudeBin = resolveClaudeCliPath(options.claudeCliPath) ?? 'claude';
-  const args = buildClaudeWorkspaceArgs(options);
+  const args = buildClaudeWorkspaceArgs({ ...options, partialMessages: Boolean(options.onProgress) });
 
   const label = options.logLabel || 'coach workspace turn';
   const modelTag = options.model?.trim() || 'default';
@@ -486,6 +517,8 @@ export async function runClaudeWorkspacePrompt(options: {
   const { stdout, stderr, code } = await runCommand(claudeBin, args, options.timeoutMs ?? 330_000, {
     cwd: options.cwd,
     stdinText: options.prompt,
+    signal: options.signal,
+    onLine: progressLineReader(readClaudeProgress, options.onProgress),
     onOutput: (stdout) => {
       if (!options.details) return;
       const { stats, steps, sessionId } = parseClaudeStreamJson(stdout);

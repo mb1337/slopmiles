@@ -28,7 +28,7 @@ if (args[0] === 'models') {
 }
 fs.writeFileSync(${JSON.stringify(capturedArgsPath)}, JSON.stringify(args), 'utf8');
 if (mode.stderr) process.stderr.write(mode.stderr);
-process.stdout.write(JSON.stringify(mode.envelope) + '\\n');
+process.stdout.write(JSON.stringify({ event: 'result', result: mode.envelope }) + '\\n');
 `,
   { mode: 0o755 }
 );
@@ -218,7 +218,7 @@ describe('runAgyWorkspacePrompt', () => {
       });
       assert.match(
         String(log.mock.calls.at(-1)?.arguments[0]),
-        /completed in 28\.1s, 43950 tokens in \(55% cached\), 3440 tokens out/
+        /completed in 28\.1s, 0 tool calls, 43950 tokens in \(55% cached\), 3440 tokens out/
       );
     } finally {
       log.mock.restore();

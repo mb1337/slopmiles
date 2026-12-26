@@ -49,6 +49,12 @@ nonisolated enum APIError: LocalizedError, Sendable, Equatable {
         return false
     }
 
+    /// `POST /api/coach/chat` ended because the user stopped the turn (`TURN_STOPPED`).
+    var isTurnStopped: Bool {
+        if case .server(status: 409, _) = self { return true }
+        return false
+    }
+
     /// Whether retrying the same request might succeed (used to keep cached data on screen).
     var isConnectivityIssue: Bool {
         if case .transport = self { return true }

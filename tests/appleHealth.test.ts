@@ -922,7 +922,7 @@ describe('Apple Health strength workout auto-completion', () => {
     const mockCliPath = path.join(tmpDir, 'mock-agy-preserve.mjs');
     fs.writeFileSync(
       mockCliPath,
-      `#!${process.execPath}\nconsole.log(JSON.stringify({ status: 'SUCCESS', response: 'Done', duration_seconds: 0.1 }));\n`,
+      `#!${process.execPath}\nconsole.log(JSON.stringify({ event: 'result', result: { status: 'SUCCESS', response: 'Done', duration_seconds: 0.1 } }));\n`,
       { mode: 0o755 }
     );
     db.saveAiProvider('antigravity_cli');

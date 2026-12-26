@@ -16,13 +16,18 @@ final class CoachStore {
     private(set) var loadError: String?
 
     /// A turn can take minutes, during which the user can open a different conversation.
-    private var pendingTurn: (sessionID: String?, text: String)?
+    private var pendingTurn: (id: String, sessionID: String?, text: String)?
+    /// What the coach is doing for the pending turn: nil until the server has it (older ones never do).
+    private var progress: CoachTurnProgress?
+    private(set) var isStopping = false
     private var loadID: UUID?
     /// Reloads the list while the server is still writing a title or reply summary.
     @ObservationIgnored private var summaryRefresh: Task<Void, Never>?
     var pendingMessage: String? {
         pendingTurn?.sessionID == activeSessionID ? pendingTurn?.text : nil
     }
+    /// Progress of the open conversation's turn. There is nothing to stop while this is nil.
+    var pendingProgress: CoachTurnProgress? { pendingMessage == nil ? nil : progress }
     /// The first message of a new conversation that the coach is still answering.
     var pendingNewChatText: String? {
         guard let pendingTurn, pendingTurn.sessionID == nil else { return nil }
@@ -133,11 +138,18 @@ final class CoachStore {
             messageCount: max(messages.count, activeSession?.messageCount ?? 0),
             knownSessionIDs: hasLoaded ? Set(sessions.map(\.id)) : nil
         )
-        pendingTurn = (sessionID, message)
-        defer { pendingTurn = nil }
+        let turnID = UUID().uuidString
+        pendingTurn = (turnID, sessionID, message)
+        let following = Task { [weak self] in await self?.followTurn(turnID) }
+        defer {
+            following.cancel()
+            pendingTurn = nil
+            progress = nil
+            isStopping = false
+        }
         do {
             let response = try await call {
-                try await $0.sendCoachMessage(message, sessionID: sessionID)
+                try await $0.sendCoachMessage(message, sessionID: sessionID, turnID: turnID)
             }
             sessions = response.sessions
             if activeSessionID == sessionID {
@@ -154,6 +166,9 @@ final class CoachStore {
             }
             if let report = response.updatedReport { session?.replace(report) }
             return response.assistantMessage.actions
+        } catch let error as APIError where error.isTurnStopped {
+            // The server saved nothing. Not a failure to report, but the message goes back in the box.
+            throw CancellationError()
         } catch {
             // The turn may have finished on the server even if the connection dropped
             // (e.g. the app was backgrounded): pick it up from there.
@@ -167,6 +182,28 @@ final class CoachStore {
                 loadError = nil
             }
             return recovered.actions
+        }
+    }
+
+    private func followTurn(_ id: String) async {
+        while !Task.isCancelled {
+            try? await Task.sleep(for: .milliseconds(700))
+            // A missed update doesn't matter: the reply comes with the message's own request.
+            guard let latest = try? await call({ try await $0.coachTurn(id: id) }),
+                  !Task.isCancelled, pendingTurn?.id == id else { continue }
+            progress = latest
+        }
+    }
+
+    /// Stops the reply on its way. When it is already being saved, it shows as usual.
+    func stopTurn() async throws {
+        guard let id = pendingTurn?.id, !isStopping else { return }
+        isStopping = true
+        do {
+            try await call { try await $0.stopCoachTurn(id: id) }
+        } catch {
+            if pendingTurn?.id == id { isStopping = false }
+            throw error
         }
     }
 

@@ -21,7 +21,7 @@ fs.writeFileSync(
   path.join(process.cwd(), 'vdot.json'),
   JSON.stringify({ value: 51.2, source: 'race', detail: 'Jingle Bell 10K in 40:05', effortDate: '2026-12-05', runId: 'run-10k' })
 );
-console.log(JSON.stringify({ status: 'SUCCESS', response: 'Nice race! Your VDOT is now 51.2.', duration_seconds: 0.1 }));
+console.log(JSON.stringify({ event: 'result', result: { status: 'SUCCESS', response: 'Nice race! Your VDOT is now 51.2.', duration_seconds: 0.1 } }));
 `,
   { mode: 0o755 }
 );

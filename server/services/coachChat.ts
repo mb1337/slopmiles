@@ -137,6 +137,7 @@ import {
   needsReplySummary,
   settleTitleWithin,
 } from './chatSummaries.js';
+import type { ChatTurn } from './chatTurns.js';
 import { getLocalDateIso, getReviewDayName } from './weeklyCoach.js';
 import { describeStepResults } from './workoutComparison.js';
 
@@ -571,6 +572,8 @@ interface CoachChatTurnOptions {
   message: string;
   sessionId?: string;
   allowDemoFallback?: boolean;
+  /** Follows the turn and lets it be stopped until its reply is saved. */
+  turn?: ChatTurn;
 }
 
 /** The last queued turn of each chat that has one running. */
@@ -582,10 +585,16 @@ const pendingTurnBySession = new Map<string, Promise<unknown>>();
  */
 const workspaceIdBySession = new Map<string, string>();
 
-/** Runs a chat's turns one at a time, so each one sees the messages and saves of the one before. */
+/** A stopped turn fails with `CoachRunStoppedError` and saves nothing, not even the message. */
 export async function runCoachChatTurn(
   options: CoachChatTurnOptions
 ): Promise<CoachChatTurnResult> {
+  const result = queueCoachChatTurn(options);
+  return options.turn ? options.turn.untilStopped(result) : result;
+}
+
+/** Runs a chat's turns one at a time, so each one sees the messages and saves of the one before. */
+async function queueCoachChatTurn(options: CoachChatTurnOptions): Promise<CoachChatTurnResult> {
   const { sessionId } = options;
   if (!sessionId) return executeCoachChatTurn(options);
 
@@ -604,6 +613,8 @@ async function executeCoachChatTurn(options: CoachChatTurnOptions): Promise<Coac
   if (!trimmedMessage) {
     throw new Error('Message cannot be empty.');
   }
+  const { turn } = options;
+  turn?.throwIfStopped();
 
   let session = options.sessionId ? getCoachChatSessionById(options.sessionId) : null;
   const history = session ? listCoachChatMessages(session.id) : [];
@@ -682,7 +693,7 @@ async function executeCoachChatTurn(options: CoachChatTurnOptions): Promise<Coac
     }
   } else {
     if (isFirstTurn) {
-      pendingTitle = generateSessionTitle(trimmedMessage, availability);
+      pendingTitle = generateSessionTitle(trimmedMessage, availability, { signal: turn?.signal });
     }
     const health = buildHealthCoachContext({
       todayIso,
@@ -757,6 +768,8 @@ async function executeCoachChatTurn(options: CoachChatTurnOptions): Promise<Coac
         prompt,
         logLabel: 'coach chat turn',
         availability,
+        signal: turn?.signal,
+        onProgress: turn?.onProgress,
       });
 
       if (!outcome.available) {
@@ -771,11 +784,14 @@ async function executeCoachChatTurn(options: CoachChatTurnOptions): Promise<Coac
     }
   }
 
+  const generatedTitle = pendingTitle
+    ? await settleTitleWithin(pendingTitle, SESSION_TITLE_GRACE_MS)
+    : null;
+  // Everything below saves, without waiting on anything: a stop comes before all of it or not at all.
+  turn?.commit();
+
   if (isFirstTurn) {
     const cutTitle = deriveSessionTitle(trimmedMessage);
-    const generatedTitle = pendingTitle
-      ? await settleTitleWithin(pendingTitle, SESSION_TITLE_GRACE_MS)
-      : null;
     const title = generatedTitle?.title || cutTitle;
     session = session
       ? (updateCoachChatSession(session.id, { title }) ?? session)

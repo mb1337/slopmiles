@@ -225,6 +225,44 @@ export function killAllCliProcesses(): void {
   for (const pgid of [...liveProcessGroups]) stopProcessGroup(pgid, 'SIGKILL');
 }
 
+/** The run was stopped by the user, not by a failure. */
+export class CoachRunStoppedError extends Error {
+  constructor() {
+    super('Stopped before the coach finished.');
+    this.name = 'CoachRunStoppedError';
+  }
+}
+
+/** Something a CLI reported while it was still working. */
+export type CliProgressEvent =
+  | { type: 'step'; tool: string; detail?: string }
+  /** `start` begins a new message; otherwise the text continues the last one. */
+  | { type: 'text'; text: string; start?: boolean };
+
+/** How a caller follows a run and stops it. */
+export interface CliRunControls {
+  signal?: AbortSignal;
+  onProgress?: (event: CliProgressEvent) => void;
+}
+
+/** Turns each JSON line a CLI prints into progress events. Lines it can't read are skipped. */
+export function progressLineReader(
+  read: (event: Record<string, unknown>) => CliProgressEvent[],
+  onProgress: CliRunControls['onProgress']
+): ((line: string) => void) | undefined {
+  if (!onProgress) return undefined;
+  return (line) => {
+    if (!line.startsWith('{')) return;
+    let event: Record<string, unknown>;
+    try {
+      event = JSON.parse(line) as Record<string, unknown>;
+    } catch {
+      return;
+    }
+    read(event).forEach(onProgress);
+  };
+}
+
 export function runCliCommand(options: {
   bin: string;
   args: string[];
@@ -235,10 +273,18 @@ export function runCliCommand(options: {
   stdinText?: string;
   /** Receives everything printed when the command ends, or so far when it times out. */
   onOutput?: (stdout: string) => void;
+  /** Receives each line of stdout as it is printed. */
+  onLine?: (line: string) => void;
+  /** Stops the command and everything it started; the promise rejects with `CoachRunStoppedError`. */
+  signal?: AbortSignal;
 }): Promise<{ stdout: string; stderr: string; code: number | null }> {
-  const { bin, args, timeoutMs, env, cwd, stdinText, onOutput } = options;
+  const { bin, args, timeoutMs, env, cwd, stdinText, onOutput, onLine, signal } = options;
   const timeoutLabel = options.label || 'Command';
   return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new CoachRunStoppedError());
+      return;
+    }
     const hasStdin = stdinText !== undefined;
     const child = spawnCliProcess(bin, args, {
       cwd,
@@ -250,18 +296,35 @@ export function runCliCommand(options: {
     let stderr = '';
     let settled = false;
 
-    const timer = setTimeout(() => {
+    const stopWith = (err: Error) => {
       if (settled) return;
       settled = true;
+      cleanup();
       killCliProcess(child, 'SIGTERM');
       onOutput?.(stdout);
-      reject(new Error(`${timeoutLabel} timed out after ${Math.round(timeoutMs / 1000)}s`));
-    }, timeoutMs);
+      reject(err);
+    };
+    const timer = setTimeout(
+      () => stopWith(new Error(`${timeoutLabel} timed out after ${Math.round(timeoutMs / 1000)}s`)),
+      timeoutMs
+    );
+    const onAbort = () => stopWith(new CoachRunStoppedError());
+    signal?.addEventListener('abort', onAbort, { once: true });
 
-    const cleanup = () => clearTimeout(timer);
+    const cleanup = () => {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', onAbort);
+    };
 
-    child.stdout?.on('data', (chunk: Buffer) => {
-      stdout += chunk.toString('utf8');
+    // Decodes across chunks, so a character split between two of them stays whole.
+    child.stdout?.setEncoding('utf8');
+    let partialLine = '';
+    child.stdout?.on('data', (chunk: string) => {
+      stdout += chunk;
+      if (!onLine || settled) return;
+      const lines = (partialLine + chunk).split('\n');
+      partialLine = lines.pop() ?? '';
+      for (const line of lines) onLine(line.trim());
     });
 
     child.stderr?.on('data', (chunk: Buffer) => {

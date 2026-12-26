@@ -1,16 +1,22 @@
 import path from 'node:path';
 import type { AiModelInfo } from '../../shared/types.js';
 import {
+  addRunStep,
   buildSafeChildEnv,
+  type CliProgressEvent,
+  type CliRunControls,
   type CliRunDetails,
   type CliRunStats,
+  type CliRunStep,
   formatCliRunStats,
   formatLevelLabel,
+  progressLineReader,
   readTokenCount,
   redactSecrets,
   resolveCliBinaryPath,
   runCliCommand,
   stripAnsi,
+  toRunStep,
 } from './cliRuntime.js';
 
 export const AGY_EFFORT_ORDER = ['none', 'low', 'medium', 'high', 'xhigh', 'max'] as const;
@@ -213,7 +219,8 @@ export function getModelDisplayLabel(modelId: string, reasoningEffort?: string):
   return effortLabel ? `${baseLabel} (${effortLabel})` : baseLabel;
 }
 
-interface AgyPrintJsonEnvelope {
+/** The `result` event that ends `agy -p --output-format stream-json`. */
+interface AgyResult {
   conversation_id?: string;
   status?: string;
   response?: string;
@@ -231,6 +238,80 @@ interface AgyPrintJsonEnvelope {
   };
 }
 
+interface AgyStepUpdate {
+  step_index?: number;
+  state?: string;
+  step_type?: string;
+  tool_name?: string;
+  tool_info?: { parameters?: Record<string, unknown> };
+  text_delta?: string;
+}
+
+function agyStepUpdate(event: Record<string, unknown>): AgyStepUpdate | null {
+  return event.event === 'step_update' && event.step_update && typeof event.step_update === 'object'
+    ? (event.step_update as AgyStepUpdate)
+    : null;
+}
+
+function toAgyRunStep(update: AgyStepUpdate): CliRunStep {
+  const params = update.tool_info?.parameters ?? {};
+  const raw = params.CommandLine ?? params.Path ?? Object.values(params).find((v) => typeof v === 'string');
+  const detail = typeof raw === 'string' && path.isAbsolute(raw) ? path.basename(raw) : raw;
+  return toRunStep(update.tool_name ?? 'tool', detail);
+}
+
+/** Reads live progress. Each step is announced when it starts; reply text arrives in pieces. */
+export function createAgyProgressReader(): (event: Record<string, unknown>) => CliProgressEvent[] {
+  let textStep: number | undefined;
+  return (event) => {
+    const update = agyStepUpdate(event);
+    if (update?.step_type === 'tool' && update.state === 'ACTIVE') {
+      const step = toAgyRunStep(update);
+      return [{ type: 'step', tool: step.tool, detail: step.detail }];
+    }
+    if (update?.step_type === 'agent_response' && update.text_delta) {
+      const start = update.step_index !== textStep;
+      textStep = update.step_index;
+      return [{ type: 'text', text: update.text_delta, start }];
+    }
+    return [];
+  };
+}
+
+/** Parses `agy -p --output-format stream-json`: one event per line, ending with a `result`. */
+export function parseAgyStreamJson(stdout: string): {
+  conversationId?: string;
+  result?: AgyResult;
+  toolCalls: number;
+  steps: CliRunStep[];
+} {
+  let conversationId: string | undefined;
+  let result: AgyResult | undefined;
+  const steps: CliRunStep[] = [];
+  const seenTools = new Set<number | undefined>();
+  for (const rawLine of stdout.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line.startsWith('{')) continue;
+    let event: Record<string, unknown>;
+    try {
+      event = JSON.parse(line) as Record<string, unknown>;
+    } catch {
+      continue;
+    }
+    if (typeof event.conversation_id === 'string') conversationId ??= event.conversation_id;
+    if (event.event === 'result' && event.result && typeof event.result === 'object') {
+      result = event.result as AgyResult;
+      conversationId ??= result.conversation_id;
+    }
+    const update = agyStepUpdate(event);
+    if (update?.step_type === 'tool' && !seenTools.has(update.step_index)) {
+      seenTools.add(update.step_index);
+      addRunStep(steps, toAgyRunStep(update));
+    }
+  }
+  return { conversationId, result, toolCalls: seenTools.size, steps };
+}
+
 export async function runAgyWorkspacePrompt(options: {
   cwd: string;
   prompt: string;
@@ -240,14 +321,14 @@ export async function runAgyWorkspacePrompt(options: {
   timeoutMs?: number;
   logLabel?: string;
   details?: CliRunDetails;
-}): Promise<{ response: string; conversationId?: string; durationSeconds?: number }> {
+} & CliRunControls): Promise<{ response: string; conversationId?: string; durationSeconds?: number }> {
   const agyBin = resolveAgyCliPath(options.agyCliPath) ?? 'agy';
   const useSandbox = !['false', '0'].includes((process.env.AGY_SANDBOX || '').trim().toLowerCase());
   const skipPermissions = ['true', '1'].includes(
     (process.env.AGY_DANGEROUSLY_SKIP_PERMISSIONS || '').trim().toLowerCase()
   );
 
-  const args = ['--output-format', 'json', '--disable-slash-commands'];
+  const args = ['--output-format', 'stream-json', '--disable-slash-commands'];
   if (useSandbox) {
     args.push('--sandbox');
   }
@@ -292,19 +373,21 @@ export async function runAgyWorkspacePrompt(options: {
     env: buildSafeChildEnv(),
     cwd: options.cwd,
     label: 'Antigravity CLI',
+    signal: options.signal,
+    onLine: progressLineReader(createAgyProgressReader(), options.onProgress),
+    onOutput: (stdout) => {
+      if (!options.details) return;
+      const { conversationId, toolCalls, steps } = parseAgyStreamJson(stdout);
+      Object.assign(options.details, { stats: { toolCalls }, steps, externalId: conversationId });
+    },
   });
 
-  const trimmed = stdout.trim();
-  const jsonStart = trimmed.indexOf('{');
-  const jsonEnd = trimmed.lastIndexOf('}');
-  if (jsonStart === -1 || jsonEnd === -1) {
+  const { result: envelope, toolCalls } = parseAgyStreamJson(stdout);
+  if (!envelope) {
     throw new Error(
-      `Antigravity CLI exited (${code}) without JSON. stderr: ${stderr.trim() || '(empty)'} stdout: ${trimmed.slice(0, 300)}`
+      `Antigravity CLI exited (${code}) without a result. stderr: ${stderr.trim() || '(empty)'} stdout: ${stdout.trim().slice(0, 300)}`
     );
   }
-
-  const envelope = JSON.parse(trimmed.slice(jsonStart, jsonEnd + 1)) as AgyPrintJsonEnvelope;
-  if (options.details) options.details.externalId = envelope.conversation_id;
 
   if (envelope.status && envelope.status !== 'SUCCESS') {
     throw new Error(
@@ -330,11 +413,12 @@ export async function runAgyWorkspacePrompt(options: {
     );
   }
 
-  // agy doesn't report tool calls, and its input_tokens leaves out the ones read from cache.
+  // agy's input_tokens leaves out the ones read from cache.
   const uncachedInputTokens = readTokenCount(envelope.usage?.input_tokens);
   const cachedInputTokens = readTokenCount(envelope.usage?.cache_read_tokens);
   const stats: CliRunStats = {
     durationSeconds: envelope.duration_seconds,
+    toolCalls,
     inputTokens:
       uncachedInputTokens === undefined ? undefined : uncachedInputTokens + (cachedInputTokens ?? 0),
     cachedInputTokens,

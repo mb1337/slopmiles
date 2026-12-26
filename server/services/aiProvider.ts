@@ -41,7 +41,12 @@ import {
   isClaudeCliInstalled,
   runClaudeWorkspacePrompt,
 } from './claudeCli.js';
-import { redactSecrets, type CliRunDetails } from './cliRuntime.js';
+import {
+  type CliRunControls,
+  type CliRunDetails,
+  CoachRunStoppedError,
+  redactSecrets,
+} from './cliRuntime.js';
 import { getPiModelDisplayLabel, isPiCliInstalled, runPiWorkspacePrompt } from './piCli.js';
 import { clearUsageLimit, recordUsageLimit, toUsageLimitError } from './usageLimits.js';
 
@@ -55,7 +60,7 @@ const TASK_TIMEOUT_MS: Record<CoachTaskKind, number> = {
   chat_summary: 90_000,
 };
 
-export interface WorkspacePromptRequest {
+export interface WorkspacePromptRequest extends CliRunControls {
   task: CoachTaskKind;
   cwd: string;
   prompt: string;
@@ -264,6 +269,10 @@ export async function runWorkspaceCoachPrompt(
       runId,
     };
   } catch (err) {
+    if (err instanceof CoachRunStoppedError) {
+      finishCoachRun(runId, { status: 'stopped', ...details });
+      throw err;
+    }
     // A spent allowance fails every retry until it resets, so it gets an error that says so.
     const limited = toUsageLimitError(err, availability.generatorMode, {
       displayTimeZone: getScheduleConfig().timezone,
@@ -301,6 +310,8 @@ async function runProviderPrompt(
     timeoutMs: request.timeoutMs ?? TASK_TIMEOUT_MS[request.task],
     logLabel: request.logLabel,
     details,
+    signal: request.signal,
+    onProgress: request.onProgress,
   };
   switch (availability.generatorMode) {
     case 'antigravity_cli': {

@@ -1208,6 +1208,21 @@ export interface CoachChatMessage {
   actions?: CoachChatActions;
 }
 
+/** What the coach is doing in a chat turn that has no reply yet. */
+export interface CoachChatTurnProgress {
+  id: string;
+  startedAt: string;
+  /** The latest step in words, such as "Looking through your runs"; null before the first one. */
+  activity: string | null;
+  /** Markdown of the coach's latest message so far. It can be a remark that the reply replaces. */
+  text: string;
+}
+
+/** `GET /api/coach/chat/turns/:turnId`: null when no such turn is running. */
+export interface CoachChatTurnResponse {
+  turn: CoachChatTurnProgress | null;
+}
+
 export interface DeletedDataCounts {
   syncedRuns: number;
   runCorrections: number;

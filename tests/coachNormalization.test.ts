@@ -34,7 +34,7 @@ const pIdx = process.argv.indexOf('-p');
 const prompt = pIdx >= 0 ? process.argv[pIdx + 1] : '';
 // Chat titles and summaries run in their own folder; this mock records only coach turns.
 if (path.basename(process.cwd()).startsWith('slopmiles-summary-')) {
-  console.log(JSON.stringify({ status: 'SUCCESS', response: '{"title":"Chat","needsRefinement":false}' }));
+  console.log(JSON.stringify({ event: 'result', result: { status: 'SUCCESS', response: '{"title":"Chat","needsRefinement":false}' } }));
   process.exit(0);
 }
 fs.writeFileSync(${JSON.stringify(capturedPromptPath)}, prompt, 'utf8');
@@ -42,7 +42,7 @@ const histPath = path.join(process.cwd(), 'context', 'history.md');
 if (fs.existsSync(histPath)) {
   fs.writeFileSync(${JSON.stringify(capturedHistoryPath)}, fs.readFileSync(histPath, 'utf8'), 'utf8');
 }
-console.log(JSON.stringify({ status: 'SUCCESS', response: 'Looks good!', duration_seconds: 0.1 }));
+console.log(JSON.stringify({ event: 'result', result: { status: 'SUCCESS', response: 'Looks good!', duration_seconds: 0.1 } }));
 `,
   { mode: 0o755 }
 );

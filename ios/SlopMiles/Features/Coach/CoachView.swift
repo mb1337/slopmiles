@@ -461,13 +461,20 @@ private struct ChatThreadView: View {
                     if let pending = coach.pendingMessage {
                         VStack(alignment: .trailing, spacing: 4) {
                             UserBubble(text: pending)
-                            Text("Sending...")
+                            Text(coach.pendingProgress == nil ? "Sending..." : "Sent")
                                 .bodyFont(10, weight: .medium)
                                 .foregroundStyle(SlopTheme.faint)
                                 .padding(.horizontal, 4)
                         }
                         .frame(maxWidth: .infinity, alignment: .trailing)
-                        ThinkingIndicator()
+                        if let text = coach.pendingProgress?.text.nonEmpty {
+                            MarkdownView(text)
+                                .equatable()
+                                .bodyFont(14)
+                                .foregroundStyle(SlopTheme.ink)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        ThinkingIndicator(activity: coach.pendingProgress?.activity, isStopping: coach.isStopping)
                     }
                     Color.clear.frame(height: 1).id(bottomID)
                 }
@@ -495,7 +502,9 @@ private struct ChatThreadView: View {
                     placeholder: "Message Coach...",
                     canSend: !coach.isSending && !coach.isLoading,
                     focused: $inputFocused,
-                    send: { sendDraft() }
+                    send: { sendDraft() },
+                    stop: coach.pendingProgress == nil ? nil : { stop() },
+                    isStopping: coach.isStopping
                 )
             }
         }
@@ -514,6 +523,10 @@ private struct ChatThreadView: View {
         guard let text = draft.wrappedValue.nonEmpty else { return }
         draft.wrappedValue = ""
         send(text)
+    }
+
+    private func stop() {
+        Task { await $error.capture("Couldn't stop the reply") { try await coach.stopTurn() } }
     }
 
     /// Sends `text`, putting it back in the box if the coach never got it.
@@ -616,6 +629,9 @@ private struct ChatComposer: View {
     let canSend: Bool
     var focused: FocusState<Bool>.Binding
     let send: () -> Void
+    /// Set while a reply is on its way: the send button becomes a stop button.
+    var stop: (() -> Void)?
+    var isStopping = false
 
     @Environment(AppSession.self) private var session
     @Environment(\.slop) private var theme
@@ -637,9 +653,9 @@ private struct ChatComposer: View {
 
                 Spacer(minLength: 0)
 
-                let enabled = canSend && text.nonEmpty != nil
-                Button(action: send) {
-                    Image(systemName: "arrow.up")
+                let enabled = stop == nil ? canSend && text.nonEmpty != nil : !isStopping
+                Button(action: stop ?? send) {
+                    Image(systemName: stop == nil ? "arrow.up" : "stop.fill")
                         .font(.system(size: 16, weight: .bold))
                         .foregroundStyle(.white)
                         .frame(width: 36, height: 36)
@@ -648,8 +664,8 @@ private struct ChatComposer: View {
                 .buttonStyle(.plain)
                 .disabled(!enabled)
                 .opacity(enabled ? 1 : 0.45)
-                .keyboardShortcut(.return)
-                .accessibilityLabel("Send")
+                .keyboardShortcut(stop == nil ? .return : .init("."))
+                .accessibilityLabel(stop == nil ? "Send" : "Stop Reply")
             }
         }
         .padding(10)
@@ -690,6 +706,8 @@ private struct UserBubble: View {
 }
 
 private struct ThinkingIndicator: View {
+    let activity: String?
+    let isStopping: Bool
     @Environment(\.slop) private var theme
 
     var body: some View {
@@ -698,12 +716,18 @@ private struct ThinkingIndicator: View {
             ProgressView()
                 .controlSize(.small)
                 .tint(theme.accent)
-            Text("Coach is lacing up a reply…")
+            label
                 .bodyFont(12, weight: .semibold)
                 .foregroundStyle(SlopTheme.secondary)
         }
         .padding(.vertical, 4)
         .accessibilityElement(children: .combine)
+    }
+
+    private var label: Text {
+        if isStopping { return Text("Stopping…") }
+        if let activity { return Text(verbatim: "\(activity)…") }
+        return Text("Coach is lacing up a reply…")
     }
 }
 

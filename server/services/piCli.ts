@@ -91,7 +91,12 @@ function runCommand(
   bin: string,
   args: string[],
   timeoutMs: number,
-  options?: { cwd?: string; stdinText?: string; onOutput?: (stdout: string) => void }
+  options?: {
+    cwd?: string;
+    stdinText?: string;
+    onOutput?: (stdout: string) => void;
+    signal?: AbortSignal;
+  }
 ): Promise<{ stdout: string; stderr: string; code: number | null }> {
   return runCliCommand({
     bin,
@@ -102,6 +107,7 @@ function runCommand(
     cwd: options?.cwd,
     stdinText: options?.stdinText,
     onOutput: options?.onOutput,
+    signal: options?.signal,
   });
 }
 
@@ -369,6 +375,7 @@ export async function runPiWorkspacePrompt(options: {
   timeoutMs?: number;
   logLabel?: string;
   details?: CliRunDetails;
+  signal?: AbortSignal;
 }): Promise<{ response: string; modelUsed?: string; sessionId?: string; durationSeconds: number }> {
   const piBin = resolvePiCliPath(options.piCliPath) ?? 'pi';
   const args = buildPiWorkspaceArgs(options);
@@ -385,6 +392,7 @@ export async function runPiWorkspacePrompt(options: {
   const { stdout, stderr, code } = await runCommand(piBin, args, options.timeoutMs ?? 330_000, {
     cwd: options.cwd,
     stdinText: options.prompt,
+    signal: options.signal,
     onOutput: (stdout) => {
       if (!options.details) return;
       const { stats, steps, sessionId } = parsePiJsonOutput(stdout);

@@ -6,12 +6,16 @@ import type { AiModelInfo } from '../../shared/types.js';
 import {
   addRunStep,
   buildSafeChildEnv,
+  type CliProgressEvent,
+  type CliRunControls,
   type CliRunDetails,
   type CliRunStats,
   type CliRunStep,
+  CoachRunStoppedError,
   formatCliRunStats,
   formatLevelLabel,
   killCliProcess,
+  progressLineReader,
   readTokenCount,
   redactSecrets,
   resolveCliBinaryPath,
@@ -89,17 +93,18 @@ function runCommandWithStdin(
   bin: string,
   args: string[],
   timeoutMs: number,
-  options?: { cwd?: string; stdinText?: string; onOutput?: (stdout: string) => void }
+  options?: Pick<
+    Parameters<typeof runCliCommand>[0],
+    'cwd' | 'stdinText' | 'onOutput' | 'onLine' | 'signal'
+  >
 ): Promise<{ stdout: string; stderr: string; code: number | null }> {
   return runCliCommand({
+    ...options,
     bin,
     args,
     timeoutMs,
     env: buildSafeCodexEnv(),
     label: 'Codex CLI',
-    cwd: options?.cwd,
-    stdinText: options?.stdinText,
-    onOutput: options?.onOutput,
   });
 }
 
@@ -444,6 +449,21 @@ function extractAgentMessageText(item: Record<string, unknown>): string {
   return '';
 }
 
+/** Reads live progress. `codex exec` prints each message whole, so text arrives a message at a time. */
+export function readCodexProgress(event: Record<string, unknown>): CliProgressEvent[] {
+  if (event.type !== 'item.started' && event.type !== 'item.completed') return [];
+  if (!event.item || typeof event.item !== 'object') return [];
+  const item = event.item as Record<string, unknown>;
+  const itemType = typeof item.type === 'string' ? item.type : '';
+  if (itemType === 'agent_message' || itemType === 'assistant_message') {
+    const text = extractAgentMessageText(item);
+    return text ? [{ type: 'text', text, start: true }] : [];
+  }
+  if (!CODEX_TOOL_ITEM_TYPES.has(itemType)) return [];
+  const step = toCodexRunStep(itemType, item);
+  return [{ type: 'step', tool: step.tool, detail: step.detail }];
+}
+
 export function parseCodexJsonlOutput(stdout: string): {
   threadId?: string;
   lastAgentMessage: string;
@@ -551,11 +571,15 @@ const CODEX_MCP_LIST_TIMEOUT_MS = 10_000;
  * The MCP servers the user's Codex config turns on, with plugins off. `mcp_servers={}` merges
  * rather than replaces, so each one has to be turned off by name.
  */
-export async function listEnabledCodexMcpServers(codexBin: string): Promise<string[]> {
+export async function listEnabledCodexMcpServers(
+  codexBin: string,
+  signal?: AbortSignal
+): Promise<string[]> {
   const { stdout, code } = await runCommandWithStdin(
     codexBin,
     [...CODEX_NO_PLUGIN_ARGS, 'mcp', 'list', '--json'],
-    CODEX_MCP_LIST_TIMEOUT_MS
+    CODEX_MCP_LIST_TIMEOUT_MS,
+    { signal }
   );
   if (code !== 0) throw new Error(`codex mcp list exited (${code})`);
   const parsed = JSON.parse(stdout) as unknown;
@@ -592,7 +616,7 @@ export async function runCodexWorkspacePrompt(options: {
   sideTask?: boolean;
   /** JSON Schema the final message must match; Codex enforces it. */
   outputSchema?: object;
-}): Promise<{ response: string; threadId?: string; durationSeconds?: number }> {
+} & CliRunControls): Promise<{ response: string; threadId?: string; durationSeconds?: number }> {
   const codexBin = resolveCodexCliPath(options.codexCliPath) ?? 'codex';
   const sandboxEnv = (process.env.CODEX_SANDBOX || '').trim().toLowerCase();
   const bypassEnv = ['true', '1'].includes(
@@ -602,8 +626,9 @@ export async function runCodexWorkspacePrompt(options: {
 
   let mcpOffArgs: string[];
   try {
-    mcpOffArgs = codexMcpServersOffArgs(await listEnabledCodexMcpServers(codexBin));
+    mcpOffArgs = codexMcpServersOffArgs(await listEnabledCodexMcpServers(codexBin, options.signal));
   } catch (err) {
+    if (err instanceof CoachRunStoppedError) throw err;
     const reason = err instanceof Error ? err.message : String(err);
     if (options.sideTask) {
       throw new Error(`Codex could not list its MCP servers to turn them off: ${reason}`);
@@ -675,6 +700,8 @@ export async function runCodexWorkspacePrompt(options: {
       {
         cwd: options.cwd,
         stdinText: options.prompt,
+        signal: options.signal,
+        onLine: progressLineReader(readCodexProgress, options.onProgress),
         onOutput: (stdout) => {
           if (!options.details) return;
           const { stats, steps, threadId } = parseCodexJsonlOutput(stdout);

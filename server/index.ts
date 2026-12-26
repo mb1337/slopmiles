@@ -7,6 +7,7 @@ import type {
   AiProviderMode,
   AuthSessionSummary,
   AuthTokenResponse,
+  CoachChatTurnResponse,
   CoachMemoriesResponse,
   CoachMemory,
   CoachMemoryCategory,
@@ -205,6 +206,13 @@ import {
   discardCoachChatProposal,
   runCoachChatTurn,
 } from './services/coachChat.js';
+import {
+  beginChatTurn,
+  type ChatTurn,
+  endChatTurn,
+  getChatTurn,
+  isValidChatTurnId,
+} from './services/chatTurns.js';
 import { cleanupStaleWorkspaces, isValidIsoDate } from './services/coachWorkspace.js';
 import {
   DEMO_UNAVAILABLE_IN_PRODUCTION_MESSAGE,
@@ -244,7 +252,7 @@ import {
   normalizeApnsDeviceToken,
   normalizeApnsEnvironment,
 } from './services/apns.js';
-import { killAllCliProcesses } from './services/cliRuntime.js';
+import { CoachRunStoppedError, killAllCliProcesses } from './services/cliRuntime.js';
 import {
   getOrCreateVapidKeys,
   validatePushSubscriptionInput,
@@ -1881,17 +1889,48 @@ app.post('/api/coach/chat', async (req, res) => {
       typeof body.sessionId === 'string' && body.sessionId.trim()
         ? body.sessionId.trim()
         : undefined;
+    // Clients that show progress and a Stop button pick the turn's id; older ones send none.
+    let turn: ChatTurn | null = null;
+    if (body.turnId !== undefined) {
+      if (!isValidChatTurnId(body.turnId)) {
+        res.status(400).json({ error: 'turnId must be 8 to 64 letters, digits or hyphens.' });
+        return;
+      }
+      turn = beginChatTurn(body.turnId);
+      if (!turn) {
+        res.status(400).json({ error: 'A turn with this turnId is already running.' });
+        return;
+      }
+    }
     // Older apps also send `reportId`, the plan covering today. Chat always works on the newest
     // plan instead, so it's ignored.
-    const result = await runCoachChatTurn({
-      message,
-      sessionId,
-      allowDemoFallback: false,
-    });
-    res.json(result);
+    try {
+      const result = await runCoachChatTurn({
+        message,
+        sessionId,
+        allowDemoFallback: false,
+        turn: turn ?? undefined,
+      });
+      res.json(result);
+    } finally {
+      if (turn) endChatTurn(turn);
+    }
   } catch (err) {
+    if (err instanceof CoachRunStoppedError) {
+      res.status(409).json({ error: err.message, code: 'TURN_STOPPED' });
+      return;
+    }
     res.status(400).json({ error: err instanceof Error ? err.message : String(err) });
   }
+});
+
+app.get('/api/coach/chat/turns/:turnId', (req, res) => {
+  const response: CoachChatTurnResponse = { turn: getChatTurn(req.params.turnId)?.progress ?? null };
+  res.set('Cache-Control', 'no-store').json(response);
+});
+
+app.post('/api/coach/chat/turns/:turnId/stop', (req, res) => {
+  res.json({ stopped: getChatTurn(req.params.turnId)?.stop() ?? false });
 });
 
 app.post('/api/coach/chat/messages/:id/apply', async (req, res) => {

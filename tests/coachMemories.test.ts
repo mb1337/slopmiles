@@ -21,7 +21,7 @@ if (fs.existsSync('output/schedule.json')) {
 } else {
   fs.writeFileSync('notes.json', JSON.stringify(notes.filter((n) => !n.content.includes('trip'))));
 }
-process.stdout.write(JSON.stringify({ status: 'SUCCESS', response: 'ok' }));
+process.stdout.write(JSON.stringify({ event: 'result', result: { status: 'SUCCESS', response: 'ok' } }));
 `,
   { mode: 0o755 }
 );

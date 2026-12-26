@@ -31,7 +31,7 @@ if (mode === 'add') {
     content: 'Felt sluggish in miles 1-2 after poor sleep; wore Pegasus 41.',
   });
   fs.writeFileSync(runNotesPath, JSON.stringify(existing, null, 2), 'utf8');
-  console.log(JSON.stringify({ status: 'SUCCESS', response: 'Attached your note to Saturday Park Run.', duration_seconds: 0.1 }));
+  console.log(JSON.stringify({ event: 'result', result: { status: 'SUCCESS', response: 'Attached your note to Saturday Park Run.', duration_seconds: 0.1 } }));
 } else if (mode === 'update') {
   const updated = existing.map((n) =>
     n.runId === 'run-chat-1'
@@ -39,13 +39,13 @@ if (mode === 'add') {
       : n
   );
   fs.writeFileSync(runNotesPath, JSON.stringify(updated, null, 2), 'utf8');
-  console.log(JSON.stringify({ status: 'SUCCESS', response: 'Updated your note on Saturday Park Run.', duration_seconds: 0.1 }));
+  console.log(JSON.stringify({ event: 'result', result: { status: 'SUCCESS', response: 'Updated your note on Saturday Park Run.', duration_seconds: 0.1 } }));
 } else if (mode === 'remove') {
   const remaining = existing.filter((n) => n.runId !== 'run-chat-1');
   fs.writeFileSync(runNotesPath, JSON.stringify(remaining, null, 2), 'utf8');
-  console.log(JSON.stringify({ status: 'SUCCESS', response: 'Staged removing the note from Saturday Park Run.', duration_seconds: 0.1 }));
+  console.log(JSON.stringify({ event: 'result', result: { status: 'SUCCESS', response: 'Staged removing the note from Saturday Park Run.', duration_seconds: 0.1 } }));
 } else {
-  console.log(JSON.stringify({ status: 'SUCCESS', response: 'No changes.', duration_seconds: 0.1 }));
+  console.log(JSON.stringify({ event: 'result', result: { status: 'SUCCESS', response: 'No changes.', duration_seconds: 0.1 } }));
 }
 `,
   { mode: 0o755 }

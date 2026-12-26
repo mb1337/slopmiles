@@ -2686,8 +2686,8 @@ export interface CoachRunRecord {
   label: string;
   provider: string;
   model: string;
-  /** `interrupted`: the server stopped while the coach was working. */
-  status: 'running' | 'success' | 'error' | 'interrupted';
+  /** `interrupted`: the server stopped while the coach was working. `stopped`: the user stopped it. */
+  status: 'running' | 'success' | 'error' | 'interrupted' | 'stopped';
   error?: string;
   /** The CLI's own id for the run, for finding its transcript. */
   externalId?: string;
@@ -2714,7 +2714,7 @@ export function startCoachRun(
 export function finishCoachRun(
   id: string,
   result: Pick<CoachRunRecord, 'error' | 'externalId' | 'stats' | 'steps'> & {
-    status: 'success' | 'error';
+    status: 'success' | 'error' | 'stopped';
   }
 ): void {
   db.prepare(

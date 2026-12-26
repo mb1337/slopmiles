@@ -23,6 +23,7 @@ import { getKnownAgyModels, getModelDisplayLabel } from './agyCli.js';
 import { getClaudeModelDisplayLabel, getKnownClaudeModels } from './claudeCli.js';
 import { runWorkspaceCoachPrompt, type WorkspaceCoachAvailability } from './aiProvider.js';
 import { CoachUsageLimitError } from './usageLimits.js';
+import { CoachRunStoppedError } from './cliRuntime.js';
 import { getCodexModelDisplayLabel, getKnownCodexModels } from './codexCli.js';
 import { getKnownPiModels, getPiModelDisplayLabel, readPiDefaultModel } from './piCli.js';
 
@@ -339,7 +340,8 @@ async function runSmallPrompt(
   availability: AvailableCoach,
   prompt: string,
   logLabel: string,
-  outputSchema: object
+  outputSchema: object,
+  signal?: AbortSignal
 ): Promise<string | null> {
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'slopmiles-summary-'));
   try {
@@ -350,6 +352,7 @@ async function runSmallPrompt(
       logLabel,
       availability: withSummaryModel(availability),
       outputSchema,
+      signal,
     });
     return outcome.available ? outcome.response : null;
   } finally {
@@ -368,13 +371,15 @@ async function runTitlePrompt(
   availability: AvailableCoach,
   prompt: string,
   logLabel: string,
-  retryDelaysMs: readonly number[]
+  retryDelaysMs: readonly number[],
+  signal?: AbortSignal
 ): Promise<GeneratedTitle | null> {
   for (let attempt = 0; ; attempt++) {
     try {
-      const response = await runSmallPrompt(availability, prompt, logLabel, TITLE_OUTPUT_SCHEMA);
+      const response = await runSmallPrompt(availability, prompt, logLabel, TITLE_OUTPUT_SCHEMA, signal);
       return response === null ? null : cleanGeneratedTitle(response);
     } catch (err) {
+      if (err instanceof CoachRunStoppedError) return null;
       const delay = retryDelaysMs[attempt];
       if (delay === undefined || !isRetryableTitleFailure(err)) {
         warnFailed(logLabel, err);
@@ -389,13 +394,14 @@ async function runTitlePrompt(
 export async function generateSessionTitle(
   firstMessage: string,
   availability: AvailableCoach,
-  options?: { retryDelaysMs?: readonly number[] }
+  options?: { retryDelaysMs?: readonly number[]; signal?: AbortSignal }
 ): Promise<GeneratedTitle | null> {
   return runTitlePrompt(
     availability,
     buildTitlePrompt(firstMessage),
     'chat title',
-    options?.retryDelaysMs ?? TITLE_RETRY_DELAYS_MS
+    options?.retryDelaysMs ?? TITLE_RETRY_DELAYS_MS,
+    options?.signal
   );
 }
 

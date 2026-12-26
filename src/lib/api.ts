@@ -8,6 +8,7 @@ import type {
   AuthStatusResponse,
   CoachChatMessage,
   CoachChatSession,
+  CoachChatTurnResponse,
   CoachMemoriesResponse,
   CoachMemory,
   CoachMemoryCategory,
@@ -68,10 +69,12 @@ export class AuthRequiredError extends Error {
 
 export class ApiError extends Error {
   status: number;
-  constructor(message: string, status: number) {
+  code?: string;
+  constructor(message: string, status: number, code?: string) {
     super(message);
     this.name = 'ApiError';
     this.status = status;
+    this.code = code;
   }
 }
 
@@ -103,7 +106,7 @@ async function apiRequest<T>(url: string, init?: RequestInit): Promise<T> {
       onAuthRequiredCallback?.();
       throw new AuthRequiredError(data.error || 'Authentication required');
     }
-    throw new ApiError(data.error || `Request failed (${res.status})`, res.status);
+    throw new ApiError(data.error || `Request failed (${res.status})`, res.status, data.code);
   }
   return data as T;
 }
@@ -557,6 +560,8 @@ export const api = {
   sendCoachMessage: (payload: {
     message: string;
     sessionId?: string;
+    /** Lets the turn be followed and stopped while it runs. */
+    turnId?: string;
     allowDemoFallback?: boolean;
   }) =>
     apiRequest<{
@@ -574,6 +579,14 @@ export const api = {
     }>('/api/coach/chat', {
       method: 'POST',
       body: JSON.stringify(payload),
+    }),
+
+  getCoachTurn: (turnId: string) =>
+    apiRequest<CoachChatTurnResponse>(`/api/coach/chat/turns/${encodeURIComponent(turnId)}`),
+
+  stopCoachTurn: (turnId: string) =>
+    apiRequest<{ stopped: boolean }>(`/api/coach/chat/turns/${encodeURIComponent(turnId)}/stop`, {
+      method: 'POST',
     }),
 
   applyCoachProposal: (messageId: string) =>

@@ -127,7 +127,7 @@ if (fs.existsSync(schedulePath)) {
     fs.writeFileSync(path.join(outputDir, entry.workoutFile), '40 min easy conversational running.', 'utf8');
   }
 }
-console.log(JSON.stringify({ status: 'SUCCESS', response: 'Done', duration_seconds: 0.1 }));
+console.log(JSON.stringify({ event: 'result', result: { status: 'SUCCESS', response: 'Done', duration_seconds: 0.1 } }));
 `,
   { mode: 0o755 }
 );

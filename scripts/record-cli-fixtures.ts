@@ -62,12 +62,14 @@ const RECORDERS: Record<string, Recorder> = {
         // Runs in Claude Code's command sandbox where this machine has one, as coaching turns do.
         prompt: `Use Bash: run \`cat notes.json\`. ${TASK}`,
         logLabel: 'fixture recording',
+        // Chat turns follow the reply as it is written, which adds events to the output.
+        onProgress: () => {},
       }),
   },
   agy: {
     name: 'Antigravity',
     isTurn: (args) => args.includes('--output-format'),
-    file: 'agy-workspace-turn.json',
+    file: 'agy-workspace-turn.jsonl',
     resolve: () => resolveAgyCliPath(),
     run: (shim, cwd) =>
       runAgyWorkspacePrompt({ cwd, agyCliPath: shim, prompt: TASK, logLabel: 'fixture recording' }),

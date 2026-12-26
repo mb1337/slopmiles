@@ -521,13 +521,23 @@ nonisolated extension APIClient {
     }
 
     /// The coach works on the newest plan.
-    func sendCoachMessage(_ message: String, sessionID: String?) async throws -> SendCoachMessageResponse {
-        struct Body: Encodable, Sendable { let message: String; let sessionId: String? }
+    func sendCoachMessage(_ message: String, sessionID: String?, turnID: String) async throws -> SendCoachMessageResponse {
+        struct Body: Encodable, Sendable { let message: String; let sessionId: String?; let turnId: String }
         return try await send(
             .post, "api/coach/chat",
-            body: Body(message: message, sessionId: sessionID),
+            body: Body(message: message, sessionId: sessionID, turnId: turnID),
             timeout: Self.longRunningTimeout
         )
+    }
+
+    /// Nil when the turn has ended, or the server hasn't received it yet.
+    func coachTurn(id: String) async throws -> CoachTurnProgress? {
+        try await send(.get, "api/coach/chat/turns/\(id)", as: CoachTurnResponse.self).turn
+    }
+
+    func stopCoachTurn(id: String) async throws {
+        struct Response: Decodable, Sendable { let stopped: Bool }
+        _ = try await send(.post, "api/coach/chat/turns/\(id)/stop", as: Response.self)
     }
 
     func applyProposal(messageID: String) async throws -> ApplyProposalResponse {

@@ -207,7 +207,7 @@ const args = process.argv.slice(2);
 if (!process.cwd().includes('slopmiles-summary-')) {
   fs.writeFileSync(${JSON.stringify(promptPath)}, args[args.indexOf('-p') + 1]);
 }
-process.stdout.write(JSON.stringify({ status: 'SUCCESS', response: 'ok' }));
+process.stdout.write(JSON.stringify({ event: 'result', result: { status: 'SUCCESS', response: 'ok' } }));
 `,
       { mode: 0o755 }
     );
@@ -302,10 +302,10 @@ Object.assign(target, {
 delete target.structure;
 fs.writeFileSync('plan/schedule.json', JSON.stringify(schedule, null, 2));
 fs.writeFileSync('plan/workouts/' + target.date + '.md', '');
-process.stdout.write(JSON.stringify({
+process.stdout.write(JSON.stringify({ event: 'result', result: {
   status: 'SUCCESS',
   response: "Skip Thursday's 4 × 4 so the Achilles can settle. I've proposed switching Thursday to rest.",
-}));
+} }));
 `,
       { mode: 0o755 }
     );

@@ -143,6 +143,17 @@ struct CoachStoreTests {
         #expect(server.count("GET /api/runs") == 1)
     }
 
+    @Test func aStoppedMessageIsNotAnErrorAndIsNotLookedUp() async throws {
+        let (session, server) = StubServer.makeSession("chat-stopped")
+        server.set("GET /api/coach/chat", conversation("A", sessions: [chat("A", count: 2)], messages: earlier))
+        try await session.coach.load()
+        server.set("POST /api/coach/chat", status: 409, #"{"error":"Stopped","code":"TURN_STOPPED"}"#)
+        await #expect(throws: CancellationError.self) { try await session.coach.send("Thanks") }
+        #expect(!session.coach.isSending)
+        #expect(session.coach.messages.map(\.id) == ["u1", "a1"])
+        #expect(server.count("GET /api/coach/chat") == 1)
+    }
+
     // MARK: Refreshing
 
     @Test func refreshingKeepsANewChatOpen() async throws {

@@ -6,6 +6,7 @@ import {
   ArrowUp,
   ChevronLeft,
   RefreshCw,
+  Square,
   SquarePen,
   StickyNote,
   Trash2,
@@ -44,6 +45,7 @@ import {
   getProviderModelSlot,
 } from '../lib/models';
 import { getThemePalette, useResolvedThemeMode } from '../lib/themes';
+import { isTurnStopped, useCoachTurn } from '../lib/useCoachTurn';
 import { useProviderModels } from '../lib/useProviderModels';
 import { CoachProposalCard } from './CoachProposalCard';
 import { MarkdownContent } from './MarkdownContent';
@@ -130,6 +132,14 @@ export function CoachChatView({
   const [archivingSessionId, setArchivingSessionId] = useState<string | null>(null);
   const [deletingSessionId, setDeletingSessionId] = useState<string | null>(null);
   const [decidingMessageId, setDecidingMessageId] = useState<string | null>(null);
+
+  const {
+    progress: turnProgress,
+    stopping,
+    begin: beginTurn,
+    end: endTurn,
+    stop: stopTurn,
+  } = useCoachTurn();
 
   const threadContainerRef = useRef<HTMLDivElement | null>(null);
   const hasInitialScrolledRef = useRef(false);
@@ -236,6 +246,14 @@ export function CoachChatView({
     el.scrollTo({ top: el.scrollHeight, behavior: getScrollBehavior() });
   }, [loading, loadingSession, messages.length, pendingUserText, sending, showMobileList]);
 
+  // Keep up with a reply as it is written, unless the reader has scrolled up.
+  const liveText = turnProgress?.text ?? '';
+  useLayoutEffect(() => {
+    const el = threadContainerRef.current;
+    if (!el || !liveText) return;
+    if (el.scrollHeight - el.scrollTop - el.clientHeight < 200) el.scrollTop = el.scrollHeight;
+  }, [liveText]);
+
   const activeSessions = useMemo(
     () => sessions.filter((s) => !s.archivedAt),
     [sessions]
@@ -315,6 +333,7 @@ export function CoachChatView({
       const res = await api.sendCoachMessage({
         message: text,
         sessionId: targetSessionId ?? undefined,
+        turnId: beginTurn(),
       });
       sessionFocusTimeRef.current = null;
       setActiveSessionId(res.session.id);
@@ -347,13 +366,19 @@ export function CoachChatView({
           ? { kind: 'session', sessionId: targetSessionId }
           : { kind: 'new' },
       });
-      setError(err instanceof Error ? err.message : String(err));
+      if (!isTurnStopped(err)) setError(err instanceof Error ? err.message : String(err));
       setDraft(text);
     } finally {
+      endTurn();
       setSending(false);
       setPendingUserText(null);
       textareaRef.current?.focus();
     }
+  };
+
+  const handleStop = () => {
+    setError(null);
+    stopTurn().catch((err) => setError(err instanceof Error ? err.message : String(err)));
   };
 
   const resetToNewSession = () => {
@@ -1270,11 +1295,16 @@ export function CoachChatView({
                         <div className="whitespace-pre-wrap break-words">{pendingUserText}</div>
                       </div>
                       <span className="mt-1 px-1 text-[10px] font-medium text-stone-400 dark:text-stone-500">
-                        Sending...
+                        {turnProgress ? 'Sent' : 'Sending...'}
                       </span>
                     </div>
 
                     <div className="flex flex-col items-start">
+                      {liveText && (
+                        <div className="mb-2 w-full max-w-full text-sm leading-relaxed text-slop-ink">
+                          <MarkdownContent content={liveText} />
+                        </div>
+                      )}
                       <div
                         role="status"
                         aria-live="polite"
@@ -1292,8 +1322,15 @@ export function CoachChatView({
                           />
                         </div>
                         <RefreshCw className="h-3.5 w-3.5 shrink-0 animate-spin text-slop-accent" />
-                        <span key={coachLoadingTick} className="slop-msg-in min-w-0 break-words">
-                          {coachLoadingMessage}
+                        <span
+                          key={stopping ? 'stopping' : (turnProgress?.activity ?? coachLoadingTick)}
+                          className="slop-msg-in min-w-0 break-words"
+                        >
+                          {stopping
+                            ? 'Stopping...'
+                            : turnProgress?.activity
+                              ? `${turnProgress.activity}...`
+                              : coachLoadingMessage}
                         </span>
                       </div>
                     </div>
@@ -1354,21 +1391,36 @@ export function CoachChatView({
 
               <span className="flex-1" />
 
-              <button
-                type="submit"
-                disabled={
-                  sending || loading || (loadingSession && !showMobileList) || !draft.trim()
-                }
-                aria-label={sending ? 'Sending message' : 'Send message'}
-                title="Send"
-                className="slop-btn bg-slop-accent inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-white transition disabled:opacity-40 pointer-coarse:h-10 pointer-coarse:w-10"
-              >
-                {sending ? (
-                  <RefreshCw aria-hidden="true" className="h-4 w-4 animate-spin" />
-                ) : (
-                  <ArrowUp aria-hidden="true" className="h-[1.125rem] w-[1.125rem] stroke-[2.5]" />
-                )}
-              </button>
+              {sending && turnProgress && !showMobileList ? (
+                <button
+                  key="stop"
+                  type="button"
+                  onClick={handleStop}
+                  disabled={stopping}
+                  aria-label="Stop reply"
+                  title="Stop"
+                  className="slop-btn bg-slop-accent inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-white transition disabled:opacity-40 pointer-coarse:h-10 pointer-coarse:w-10"
+                >
+                  <Square aria-hidden="true" className="h-3.5 w-3.5 fill-current" />
+                </button>
+              ) : (
+                <button
+                  key="send"
+                  type="submit"
+                  disabled={
+                    sending || loading || (loadingSession && !showMobileList) || !draft.trim()
+                  }
+                  aria-label={sending ? 'Sending message' : 'Send message'}
+                  title="Send"
+                  className="slop-btn bg-slop-accent inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-white transition disabled:opacity-40 pointer-coarse:h-10 pointer-coarse:w-10"
+                >
+                  {sending ? (
+                    <RefreshCw aria-hidden="true" className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <ArrowUp aria-hidden="true" className="h-[1.125rem] w-[1.125rem] stroke-[2.5]" />
+                  )}
+                </button>
+              )}
             </div>
           </div>
         </form>
