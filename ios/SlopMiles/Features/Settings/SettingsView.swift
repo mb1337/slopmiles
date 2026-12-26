@@ -319,6 +319,7 @@ private struct ConnectionPage: View {
         VStack(alignment: .leading, spacing: 28) {
             AppleHealthSection()
             AppleWatchSection()
+            GarminSection()
 
             SettingsSection(String(localized: "This Device")) {
                 ReadOnlyField(label: String(localized: "Server"), value: session.client.baseURL.absoluteString)

@@ -37,11 +37,17 @@ struct AppleHealthTests {
         #expect(defaults.object(forKey: prefix + "workoutAnchor") == nil)
     }
 
-    @Test func demoAndAppleHealthKeepSeparateHistories() {
+    @Test func demoAndWatchSourcesKeepExpectedHistories() {
         #expect(DataSources.sharesHistory("apple_health", "apple_health"))
+        #expect(DataSources.sharesHistory("apple_health", "garmin"))
+        #expect(DataSources.sharesHistory("garmin", "apple_health"))
         #expect(!DataSources.sharesHistory("demo", "apple_health"))
+        #expect(!DataSources.sharesHistory("demo", "garmin"))
         #expect(DataSources.sharesHistory(nil, "demo"))
         #expect(DataSources.label("apple_health") == "Apple Health")
+        #expect(DataSources.label("garmin") == "Garmin")
+        #expect(DataSources.watchLabel("apple_health") == "Apple Watch")
+        #expect(DataSources.watchLabel("garmin") == "Garmin")
     }
 
     @Test func decodesHealthRunAndStatus() throws {

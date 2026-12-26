@@ -1,8 +1,11 @@
 /**
- * Where runs come from. `apple_health` is pushed by the iOS app (HealthKit); `demo` is synthetic
- * runs for trying the app outside production, with a plan/review history of its own.
+ * Where runs come from. `apple_health` is pushed by the iOS app (HealthKit); `garmin` syncs
+ * directly from Garmin Connect; `demo` is synthetic runs for trying the app outside production,
+ * with a plan/review history of its own.
  */
-export type DataSourceMode = 'demo' | 'apple_health';
+export type DataSourceMode = 'demo' | 'apple_health' | 'garmin';
+/** Real watch/health data sources that carry workouts, series, and daily metrics. */
+export type HealthDataSource = 'apple_health' | 'garmin';
 // Supported local AI CLI providers
 export type AiProviderMode = 'antigravity_cli' | 'codex_cli' | 'pi_cli' | 'claude_cli';
 export type GeneratorMode = AiProviderMode | 'demo_fallback';
@@ -127,7 +130,7 @@ export interface SyncedRun {
   isIndoor?: boolean;
   /** Assigned running shoe ID (if tagged by the athlete). */
   shoeId?: string;
-  /** Extra metrics recorded by Apple Health (only on `apple_health` runs). */
+  /** Extra metrics recorded by Apple Health or Garmin Connect. */
   health?: HealthRunSummary;
 }
 
@@ -278,6 +281,8 @@ export interface HealthDailyMetrics {
   date: string; // YYYY-MM-DD
   restingHeartRate?: number;
   hrvSdnnMs?: number;
+  /** Apple Watch reports SDNN; Garmin reports overnight RMSSD. */
+  hrvMethod?: 'sdnn' | 'rmssd';
   respiratoryRate?: number;
   oxygenSaturationPct?: number;
   wristTemperatureC?: number;
@@ -290,6 +295,13 @@ export interface HealthDailyMetrics {
   daylightMinutes?: number;
   bodyMassKg?: number;
   bodyFatPct?: number;
+  /** Garmin Body Battery daily high/low (0–100). */
+  bodyBatteryHigh?: number;
+  bodyBatteryLow?: number;
+  /** Garmin daily average stress (0–100). */
+  stressAvg?: number;
+  /** Garmin Training Readiness score (0–100). */
+  trainingReadinessScore?: number;
   sleep?: HealthSleepSummary;
 }
 
@@ -312,6 +324,44 @@ export interface AppleHealthSyncRequest {
   dailyMetrics?: HealthDailyMetrics[];
   /** Last batch of this sync: match runs to plans and maybe amend last week's review. */
   final?: boolean;
+}
+
+export type GarminDomain = 'garmin.com' | 'garmin.cn';
+
+export interface GarminStatus {
+  /** Garmin is the active data source. */
+  enabled: boolean;
+  /** Signed in to Garmin Connect (OAuth tokens stored on the server). */
+  connected: boolean;
+  /** Any Garmin data has been synced. */
+  hasData: boolean;
+  /** Waiting for an MFA verification code to finish sign-in. */
+  mfaPending?: boolean;
+  /** Signed-in Garmin display name or email. */
+  accountName?: string;
+  /** Garmin Connect region domain. */
+  domain?: GarminDomain;
+  /** Automatically push & schedule upcoming planned workouts to the Garmin Connect calendar. */
+  autoPushWorkouts: boolean;
+  lastSyncAt?: string;
+  lastSyncError?: string;
+  lastWorkoutPushAt?: string;
+  lastWorkoutPushError?: string;
+  pushedWorkoutsCount: number;
+  workoutsCount: number;
+  runsCount: number;
+  dailyMetricsCount: number;
+  earliestWorkoutDate?: string;
+  latestWorkoutDate?: string;
+  latestDailyDate?: string;
+}
+
+export interface GarminWorkoutPushResult {
+  pushed: number;
+  updated: number;
+  removed: number;
+  skipped: number;
+  errors: string[];
 }
 
 export interface AppleHealthStatus {
@@ -879,6 +929,7 @@ export interface AppSettings {
   notifications?: PushNotificationConfig;
   currentVdot?: VdotRecord | null;
   appleHealth?: AppleHealthStatus;
+  garmin?: GarminStatus;
   /** False until first-run setup is finished (or skipped); apps show onboarding while false. */
   onboardingCompleted: boolean;
 }

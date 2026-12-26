@@ -403,6 +403,82 @@ nonisolated extension APIClient {
         try await send(.get, "api/runs/live", query: [URLQueryItem(name: "force", value: "true")], timeout: 120)
     }
 
+    // Garmin Connect
+
+    func garminStatus() async throws -> GarminStatus {
+        try await send(.get, "api/garmin/status", as: GarminStatusResponse.self).status
+    }
+
+    func garminLogin(
+        email: String? = nil,
+        password: String? = nil,
+        serviceTicket: String? = nil,
+        domain: String = "garmin.com",
+        enable: Bool = true
+    ) async throws -> GarminLoginResponse {
+        struct Body: Encodable, Sendable {
+            let email: String?
+            let password: String?
+            let serviceTicket: String?
+            let domain: String
+            let enable: Bool
+        }
+        return try await send(
+            .post,
+            "api/garmin/login",
+            body: Body(
+                email: email,
+                password: password,
+                serviceTicket: serviceTicket,
+                domain: domain,
+                enable: enable
+            ),
+            timeout: 60
+        )
+    }
+
+    func garminVerifyMfa(mfaSessionID: String, code: String, enable: Bool = true) async throws -> GarminLoginResponse {
+        struct Body: Encodable, Sendable {
+            let mfaSessionId: String
+            let code: String
+            let enable: Bool
+        }
+        return try await send(
+            .post,
+            "api/garmin/mfa",
+            body: Body(mfaSessionId: mfaSessionID, code: code, enable: enable),
+            timeout: 60
+        )
+    }
+
+    func garminDisconnect() async throws -> GarminStateResponse {
+        struct Body: Encodable, Sendable {}
+        return try await send(.post, "api/garmin/disconnect", body: Body(), timeout: 30)
+    }
+
+    func garminSync(fullHistory: Bool = false) async throws -> GarminSyncResponse {
+        struct Body: Encodable, Sendable { let fullHistory: Bool }
+        return try await send(.post, "api/garmin/sync", body: Body(fullHistory: fullHistory), timeout: 180)
+    }
+
+    func updateGarminSettings(autoPushWorkouts: Bool) async throws -> GarminStateResponse {
+        struct Body: Encodable, Sendable { let autoPushWorkouts: Bool }
+        return try await send(.put, "api/garmin/settings", body: Body(autoPushWorkouts: autoPushWorkouts), timeout: 30)
+    }
+
+    func pushGarminWorkouts() async throws -> GarminWorkoutPushResponse {
+        struct Body: Encodable, Sendable {}
+        return try await send(.post, "api/garmin/workouts/push", body: Body(), timeout: 90)
+    }
+
+    func clearGarminWorkouts() async throws -> GarminClearWorkoutsResponse {
+        try await send(.delete, "api/garmin/workouts", timeout: 90)
+    }
+
+    func deleteGarminData() async throws -> GarminStateResponse {
+        try await send(.delete, "api/garmin/data", timeout: 60)
+    }
+
     private struct NoteBody: Encodable, Sendable { let content: String }
 
     func addRunNote(runID: String, content: String) async throws -> [RunNote] {

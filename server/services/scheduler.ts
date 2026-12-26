@@ -14,6 +14,7 @@ import {
   appendSchedulerLog,
   getAiProvider,
   getDataSource,
+  getGarminStatus,
   getLiveRunsCache,
   getPushNotificationConfig,
   getScheduleConfig,
@@ -24,6 +25,10 @@ import {
   markUnread,
 } from '../db.js';
 import {
+  syncGarminInbound,
+  syncGarminScheduledWorkouts,
+} from './garminSync.js';
+import {
   notifyWeeklyReviewAmended,
   notifyWeeklyReviewCompleted,
   notifyWeeklyReviewDelayed,
@@ -33,6 +38,7 @@ import {
   amendWeeklyReviewReport,
   detectPreviousWeekDataChanges,
   runWeeklyReviewJob,
+  syncLiveRuns,
   type AmendReviewResult,
   type WeeklyReviewJobResult,
 } from './reviewEngine.js';
@@ -42,7 +48,9 @@ import { CoachUsageLimitError, formatResetTime, getActiveUsageLimit } from './us
 
 let activeTask: ScheduledTask | null = null;
 let workoutReminderTask: ScheduledTask | null = null;
+let garminSyncTask: ScheduledTask | null = null;
 let workoutReminderCheckInFlight = false;
+let garminBackgroundSyncInFlight = false;
 let activeJob: ActiveGenerationJob | null = null;
 let lastCompletedJob: CompletedGenerationJob | null = null;
 
@@ -280,6 +288,49 @@ export function refreshWorkoutReminderScheduler(): void {
   );
 }
 
+export function refreshGarminSyncScheduler(): void {
+  if (garminSyncTask) {
+    garminSyncTask.stop();
+    garminSyncTask = null;
+  }
+  if (getDataSource() !== 'garmin' || !getGarminStatus().connected) {
+    return;
+  }
+
+  const schedule = getScheduleConfig();
+  const options: { timezone?: string } = {};
+  if (schedule.timezone) {
+    options.timezone = schedule.timezone;
+  }
+
+  // Gentle background sync every 30 minutes while Garmin is active and connected.
+  garminSyncTask = cron.schedule(
+    '*/30 * * * *',
+    async () => {
+      if (garminBackgroundSyncInFlight) return;
+      if (getDataSource() !== 'garmin' || !getGarminStatus().connected) return;
+      garminBackgroundSyncInFlight = true;
+      try {
+        await syncGarminInbound();
+        const state = await syncLiveRuns({ force: false });
+        await maybeTriggerAutoAmendmentForPreviousWeek({
+          dataSource: 'garmin',
+          rawRecentRuns: state.runs,
+        });
+        if (getGarminStatus().autoPushWorkouts) {
+          await syncGarminScheduledWorkouts();
+        }
+      } catch (err) {
+        console.error('[garmin] Background sync failed:', err);
+      } finally {
+        garminBackgroundSyncInFlight = false;
+      }
+    },
+    options
+  );
+  console.log('[garmin] Scheduled background Garmin Connect sync (every 30 minutes).');
+}
+
 export function refreshWeeklyScheduler(): void {
   if (activeTask) {
     activeTask.stop();
@@ -292,6 +343,7 @@ export function refreshWeeklyScheduler(): void {
     pendingScheduledReviewAt = null;
     console.log('[scheduler] Weekly automatic review is disabled.');
     refreshWorkoutReminderScheduler();
+    refreshGarminSyncScheduler();
     return;
   }
 
@@ -312,6 +364,7 @@ export function refreshWeeklyScheduler(): void {
 
   console.log(`[scheduler] Scheduled weekly review: "${expr}" (${cfg.timezone || 'system TZ'})`);
   refreshWorkoutReminderScheduler();
+  refreshGarminSyncScheduler();
 }
 
 /**
@@ -469,6 +522,10 @@ export function stopWeeklyScheduler(): void {
   if (workoutReminderTask) {
     workoutReminderTask.stop();
     workoutReminderTask = null;
+  }
+  if (garminSyncTask) {
+    garminSyncTask.stop();
+    garminSyncTask = null;
   }
 }
 

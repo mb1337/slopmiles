@@ -6,8 +6,11 @@ import SwiftUI
 struct FitnessCharts: View {
     let fitness: FitnessResponse
 
+    @Environment(AppSession.self) private var session
     @Environment(\.slop) private var theme
     @Environment(\.isSplit) private var isSplit
+
+    private var watchLabel: String { DataSources.watchLabel(session.settings?.dataSource) }
 
     /// Checked for contrast and color blindness on the app's light and dark grounds.
     private enum Palette {
@@ -37,7 +40,7 @@ struct FitnessCharts: View {
 
         if load.count < 14, !showWeeks, decoupling.count < 3, !showVo2 {
             Text(fitness.health == nil
-                ? "Charts appear here once your runs come from Apple Health."
+                ? "Charts appear here once your runs come from Apple Health or Garmin."
                 : "Charts appear here after a couple of weeks of runs with heart rate.")
                 .bodyFont(13)
                 .foregroundStyle(SlopTheme.muted)
@@ -246,7 +249,7 @@ struct FitnessCharts: View {
         if let selectedDate {
             let parts = [
                 selectedVdot.map { "VDOT \(oneDecimal($0.value))" },
-                selectedWatch.map { "Apple Watch \(oneDecimal($0.value))" },
+                selectedWatch.map { "\(watchLabel) \(oneDecimal($0.value))" },
             ].compactMap(\.self)
             readout = "\(selectedDate.monthDay): \(parts.joined(separator: ", "))"
         }
@@ -254,11 +257,11 @@ struct FitnessCharts: View {
             title: watch.isEmpty ? String(localized: "VDOT") : String(localized: "VDOT & VO2max"),
             subtitle: watch.isEmpty
                 ? String(localized: "Your VDOT by the date of the effort behind it.")
-                : String(localized: "VDOT comes from your races and hard efforts. The dots are Apple Watch estimates from everyday runs."),
+                : String(localized: "VDOT comes from your races and hard efforts. The dots are \(watchLabel) estimates from everyday runs."),
             legend: watch.isEmpty ? [] : (vdot.isEmpty ? [] : [.init(label: "VDOT", color: Palette.fitness, shape: .line)])
-                + [.init(label: String(localized: "Apple Watch VO2max"), color: Palette.muted, shape: .dot)],
+                + [.init(label: String(localized: "\(watchLabel) VO2max"), color: Palette.muted, shape: .dot)],
             readout: readout,
-            headers: [String(localized: "Date"), "VDOT"] + (watch.isEmpty ? [] : [String(localized: "Apple Watch")]),
+            headers: [String(localized: "Date"), "VDOT"] + (watch.isEmpty ? [] : [watchLabel]),
             rows: Set((vdot + watch).map(\.id)).sorted(by: >).map { day in
                 [DateFormatting.monthDay(day), vdot.first { $0.id == day }.map { oneDecimal($0.value) } ?? "—"]
                     + (watch.isEmpty ? [] : [watch.first { $0.id == day }.map { oneDecimal($0.value) } ?? "—"])

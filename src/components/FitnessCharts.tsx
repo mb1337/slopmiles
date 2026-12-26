@@ -10,7 +10,8 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import type { FitnessResponse, ThemeColorId } from '../../shared/types';
+import type { DataSourceMode, FitnessResponse, ThemeColorId } from '../../shared/types';
+import { watchLabelForSource } from '../../shared/dataSources';
 import { diffDaysIso } from '../../shared/trainingWeeks';
 import { formatMinutes, formatShortDate } from '../lib/format';
 import { getThemePalette, useResolvedThemeMode } from '../lib/themes';
@@ -187,10 +188,13 @@ function Stat({ label, value, note }: { label: string; value: string; note: stri
 export function FitnessCharts({
   fitness,
   themeColor,
+  dataSource,
 }: {
   fitness: FitnessResponse;
   themeColor: ThemeColorId;
+  dataSource?: DataSourceMode;
 }) {
+  const watchLabel = watchLabelForSource(dataSource);
   const mode = useResolvedThemeMode();
   const theme = getThemePalette(themeColor, mode);
   const isDark = mode === 'dark';
@@ -284,7 +288,7 @@ export function FitnessCharts({
       <p className="mt-3 max-w-2xl text-sm text-stone-600 dark:text-stone-400">
         {health
           ? 'Charts appear here after a couple of weeks of runs with heart rate.'
-          : 'Charts appear here once your runs come from Apple Health in the iOS app.'}
+          : 'Charts appear here once your runs come from Apple Health or Garmin.'}
       </p>
     );
   }
@@ -477,7 +481,7 @@ export function FitnessCharts({
           title={hasWatch ? 'VDOT & VO2max' : 'VDOT'}
           description={
             hasWatch
-              ? 'VDOT comes from your races and hard efforts. The dots are Apple Watch estimates from everyday runs.'
+              ? `VDOT comes from your races and hard efforts. The dots are ${watchLabel} estimates from everyday runs.`
               : 'Your VDOT by the date of the effort behind it.'
           }
           legend={
@@ -486,12 +490,12 @@ export function FitnessCharts({
                   ...(vdotSteps.length
                     ? [{ label: 'VDOT', color: colors.fitness, shape: 'line' as const }]
                     : []),
-                  { label: 'Apple Watch VO2max', color: colors.muted, shape: 'dot' as const },
+                  { label: `${watchLabel} VO2max`, color: colors.muted, shape: 'dot' as const },
                 ]
               : undefined
           }
           table={{
-            headers: ['Date', 'VDOT', ...(hasWatch ? ['Apple Watch'] : [])],
+            headers: ['Date', 'VDOT', ...(hasWatch ? [watchLabel] : [])],
             rows: vo2
               .toReversed()
               .map((point) => [
@@ -518,7 +522,7 @@ export function FitnessCharts({
             />
             <Line
               dataKey="watch"
-              name="Apple Watch"
+              name={watchLabel}
               stroke="none"
               dot={{ r: 2.5, fill: colors.muted, stroke: 'none' }}
               activeDot={{ r: 4, fill: colors.muted, stroke: 'none' }}

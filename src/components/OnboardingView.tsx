@@ -12,6 +12,7 @@ import {
   RefreshCw,
   Sparkles,
   Terminal,
+  Watch,
 } from 'lucide-react';
 import type {
   AiProviderMode,
@@ -33,6 +34,7 @@ import {
   getHarnessSignInHint,
   useHarnesses,
 } from '../lib/useHarnesses';
+import { GarminSection } from './GarminSection';
 import { MascotImage } from './MascotImage';
 
 type StepId = 'about' | 'training' | 'coaching' | 'runs' | 'coach' | 'finish';
@@ -369,6 +371,8 @@ export function OnboardingView({
 
   const hasRunSource =
     (settings.dataSource === 'apple_health' && Boolean(settings.appleHealth?.hasData)) ||
+    (settings.dataSource === 'garmin' &&
+      Boolean(settings.garmin?.connected || settings.garmin?.hasData)) ||
     settings.dataSource === 'demo';
   const providerAvailable = isProviderCliAvailable(settings, settings.aiProvider);
 
@@ -670,6 +674,17 @@ export function OnboardingView({
         icon: HeartPulse,
         disabled: !settings.appleHealth?.hasData,
       },
+      {
+        id: 'garmin',
+        title: 'Garmin',
+        detail: settings.garmin?.connected
+          ? settings.garmin.accountName
+            ? `Connected as ${settings.garmin.accountName}`
+            : 'Connected to Garmin Connect'
+          : 'Sign in below to sync runs, health metrics, and watch workouts',
+        icon: Watch,
+        disabled: !settings.garmin?.connected && !settings.garmin?.hasData,
+      },
       ...(showDemo
         ? [{ id: 'demo' as const, title: 'Demo runs', detail: 'Synthetic data to try things out', icon: Database }]
         : []),
@@ -711,6 +726,16 @@ export function OnboardingView({
             })}
           </div>
 
+          <GarminSection
+            compact
+            status={settings.garmin}
+            active={
+              settings.dataSource === 'garmin' &&
+              Boolean(settings.garmin?.connected || settings.garmin?.hasData)
+            }
+            onSettingsUpdated={onSettingsUpdated}
+          />
+
           {settings.appleHealth?.hasData ? (
             settings.dataSource === 'apple_health' && (
               <p className="text-xs text-stone-600 dark:text-stone-400">
@@ -719,8 +744,8 @@ export function OnboardingView({
             )
           ) : (
             <p className="text-xs text-stone-600 dark:text-stone-400">
-              Runs come from Apple Health through the SlopMiles iOS app. After setup, pair the app from
-              Settings → Connection and turn on Apple Health there. You can finish setup first.
+              Using Apple Watch instead? Pair the SlopMiles iOS app from Settings → Connection after
+              setup and turn on Apple Health there.
             </p>
           )}
         </div>
@@ -988,7 +1013,11 @@ export function OnboardingView({
           ? settings.appleHealth?.hasData
             ? 'Apple Health'
             : 'Apple Health (not synced yet)'
-          : 'Demo runs',
+          : settings.dataSource === 'garmin'
+            ? settings.garmin?.connected
+              ? `Garmin${settings.garmin.accountName ? ` (${settings.garmin.accountName})` : ''}`
+              : 'Garmin (not connected yet)'
+            : 'Demo runs',
       ],
       ['AI coach', getProviderDisplayName(settings.aiProvider)],
     ];
@@ -1009,7 +1038,7 @@ export function OnboardingView({
         {(!hasRunSource || !providerAvailable) && (
           <p className="mt-4 text-xs text-amber-800 dark:text-amber-300">
             {!hasRunSource
-              ? 'Sync runs from Apple Health first for a useful assessment. '
+              ? 'Connect Garmin or sync runs from Apple Health first for a useful assessment. '
               : ''}
             {!providerAvailable
               ? `${getProviderCliName(settings.aiProvider)} wasn't found on your server, so generating a plan will fail until it's installed.`

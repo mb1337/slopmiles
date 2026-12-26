@@ -22,9 +22,12 @@ import {
 const healthDir = path.join(root, 'context', 'health');
 const meta = readJson(path.join(healthDir, 'profile.json'), null);
 if (!meta) {
-  console.log('No Apple Health data in this workspace.');
+  console.log('No watch health data in this workspace.');
   process.exit(0);
 }
+const isGarmin = meta.source === 'garmin';
+const sourceLabel = isGarmin ? 'Garmin' : 'Apple Health';
+const watchLabel = isGarmin ? 'Garmin' : 'Apple Watch';
 const daily = readJson(path.join(healthDir, 'daily.json'), []) || [];
 const load = readJson(path.join(healthDir, 'load.json'), []) || [];
 const workouts = readJson(path.join(healthDir, 'workouts.json'), []) || [];
@@ -57,7 +60,7 @@ const vsBaseline = (value, b, digits) => {
 function help() {
   console.log(
     [
-      `Apple Health tools (all dates local; units ${units}):`,
+      `${sourceLabel} tools (all dates local; units ${units}):`,
       '  readiness [--days 7]        Recovery vs 28-day baselines, flags, training load (default)',
       '  daily [--days 14]           Daily sleep, HRV, resting HR, VO2max, steps, energy, weight, SpO2',
       '  trends [--weeks 12]         Weekly averages: recovery, VO2max, weight, volume, load, intensity mix',
@@ -96,13 +99,28 @@ function readiness() {
   const from = since(days);
   const rows = daily.filter((d) => d.date >= from && d.date <= TODAY_ISO);
   console.log(
-    `Apple Health recovery, ${from}..${TODAY_ISO}${meta.lastSyncAt ? ` (last sync ${meta.lastSyncAt})` : ''}. Baselines in () are 28-day means.`
+    `${sourceLabel} recovery, ${from}..${TODAY_ISO}${meta.lastSyncAt ? ` (last sync ${meta.lastSyncAt})` : ''}. Baselines in () are 28-day means.`
   );
   if (rows.length === 0) {
     console.log('No daily metrics in this window.');
   } else {
+    const hasGarminRecovery = rows.some(
+      (d) => isNum(d.bodyBatteryHigh) || isNum(d.stressAvg) || isNum(d.trainingReadinessScore)
+    );
     printTable(
-      ['date', 'sleep', 'deep', 'REM', 'HRV ms', 'RHR', 'resp', 'wrist dT', 'ready', 'flags'],
+      [
+        'date',
+        'sleep',
+        'deep',
+        'REM',
+        isGarmin ? 'HRV (RMSSD)' : 'HRV ms',
+        'RHR',
+        'resp',
+        'wrist dT',
+        ...(hasGarminRecovery ? ['BB', 'stress', 'gReady'] : []),
+        'ready',
+        'flags',
+      ],
       rows.map((d) => [
         d.date,
         fmtHm(d.sleep?.asleepMinutes),
@@ -114,6 +132,15 @@ function readiness() {
         isNum(d.wristTemperatureDeltaC)
           ? `${d.wristTemperatureDeltaC >= 0 ? '+' : ''}${d.wristTemperatureDeltaC.toFixed(1)}`
           : '-',
+        ...(hasGarminRecovery
+          ? [
+              isNum(d.bodyBatteryHigh)
+                ? `${Math.round(d.bodyBatteryHigh)}${isNum(d.bodyBatteryLow) ? `-${Math.round(d.bodyBatteryLow)}` : ''}`
+                : '-',
+              r0(d.stressAvg),
+              r0(d.trainingReadinessScore),
+            ]
+          : []),
         d.readiness || '-',
         (d.flags || []).join(',') || '-',
       ])
@@ -137,7 +164,7 @@ function readiness() {
   if (vo2) {
     const older = daily.filter((d) => isNum(d.vo2Max) && d.date <= addDaysIso(vo2.date, -56)).pop();
     console.log(
-      `VO2max (Apple Watch estimate): ${vo2.vo2Max.toFixed(1)} on ${vo2.date}${older ? ` (was ${older.vo2Max.toFixed(1)} on ${older.date})` : ''}`
+      `VO2max (${watchLabel} estimate): ${vo2.vo2Max.toFixed(1)} on ${vo2.date}${older ? ` (was ${older.vo2Max.toFixed(1)} on ${older.date})` : ''}`
     );
   }
   if (!rows.some((d) => d.flags?.length)) return;
@@ -265,7 +292,7 @@ function workoutsCmd() {
       ];
     })
   );
-  console.log('effort: athlete-rated 1-10; ~ marks Apple Watch estimated effort.');
+  console.log(`effort: athlete-rated 1-10${isGarmin ? '.' : '; ~ marks Apple Watch estimated effort.'}`);
 }
 
 const seriesFor = (id) => readJson(path.join(healthDir, 'series', `${id}.json`), null);
@@ -471,7 +498,11 @@ function formCmd() {
     .slice()
     .reverse();
   if (runs.length === 0) {
-    console.log(`No running dynamics since ${from} (needs Apple Watch SE 2/Series 6 or later, or a supported pod).`);
+    console.log(
+      isGarmin
+        ? `No running dynamics since ${from} (needs a Garmin watch with wrist running dynamics or an HRM-Pro/Running Dynamics Pod).`
+        : `No running dynamics since ${from} (needs Apple Watch SE 2/Series 6 or later, or a supported pod).`
+    );
     return;
   }
   printTable(

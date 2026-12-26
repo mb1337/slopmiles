@@ -12,6 +12,7 @@ import type {
   AppleHealthSyncRequest,
   HealthCharacteristics,
   HealthDailyMetrics,
+  HealthDataSource,
   HealthLap,
   HealthSeries,
   HealthSleepSummary,
@@ -27,6 +28,7 @@ import {
   getAppleHealthMeta,
   getAppleHealthStatus,
   getAppleHealthUploader,
+  getGarminMeta,
   getScheduleConfig,
   listHealthDailyMetrics,
   listHealthWorkouts,
@@ -535,6 +537,7 @@ export interface HealthWorkoutDigest {
 }
 
 export interface HealthCoachContext {
+  source: HealthDataSource;
   todayIso: string;
   lastSyncAt?: string;
   device?: string;
@@ -552,6 +555,7 @@ export interface HealthCoachContext {
 const SERIES_BUCKET_SECONDS = 10;
 
 export function buildHealthCoachContextFromData(options: {
+  source?: HealthDataSource;
   todayIso: string;
   timezone?: string;
   workouts: HealthWorkoutUpload[];
@@ -563,6 +567,7 @@ export function buildHealthCoachContextFromData(options: {
   historyDays?: number;
   seriesDays?: number;
 }): HealthCoachContext {
+  const source: HealthDataSource = options.source ?? 'apple_health';
   const { todayIso, timezone } = options;
   const historyDays = options.historyDays ?? 365;
   const seriesStart = addDaysIso(todayIso, options.seriesDays === 0 ? 1 : -(options.seriesDays ?? 90));
@@ -685,6 +690,7 @@ export function buildHealthCoachContextFromData(options: {
     : undefined;
 
   return {
+    source,
     todayIso,
     ...(options.lastSyncAt ? { lastSyncAt: options.lastSyncAt } : {}),
     ...(options.device ? { device: options.device } : {}),
@@ -694,7 +700,7 @@ export function buildHealthCoachContextFromData(options: {
     load,
     workouts,
     series,
-    snapshot: buildHealthSnapshot({ todayIso, daily, load, workouts, profile }),
+    snapshot: buildHealthSnapshot({ source, todayIso, daily, load, workouts, profile }),
   };
 }
 
@@ -706,18 +712,26 @@ function fmtMinutes(min: number | undefined): string {
 }
 
 function buildHealthSnapshot(options: {
+  source: HealthDataSource;
   todayIso: string;
   daily: DailyRecoveryEntry[];
   load: DailyLoad[];
   workouts: HealthWorkoutDigest[];
   profile: HeartRateProfile;
 }): string {
-  const { todayIso, daily, load, workouts, profile } = options;
+  const { source, todayIso, daily, load, workouts, profile } = options;
+  const watchLabel = source === 'garmin' ? 'Garmin' : 'Apple Watch';
   const lines: string[] = [];
   const latest = daily
     .filter((d) => d.date >= addDaysIso(todayIso, -2))
     .toReversed()
-    .find((d) => d.readiness || d.sleep);
+    .find(
+      (d) =>
+        d.readiness ||
+        d.sleep ||
+        d.bodyBatteryHigh !== undefined ||
+        d.trainingReadinessScore !== undefined
+    );
   if (latest) {
     const parts: string[] = [];
     if (latest.sleep?.asleepMinutes !== undefined) {
@@ -738,6 +752,17 @@ function buildHealthSnapshot(options: {
     if (latest.wristTemperatureDeltaC !== undefined) {
       parts.push(`wrist temp ${latest.wristTemperatureDeltaC >= 0 ? '+' : ''}${latest.wristTemperatureDeltaC.toFixed(1)}°C`);
     }
+    if (latest.bodyBatteryHigh !== undefined) {
+      parts.push(
+        `Body Battery ${Math.round(latest.bodyBatteryHigh)}${latest.bodyBatteryLow !== undefined ? `–${Math.round(latest.bodyBatteryLow)}` : ''}`
+      );
+    }
+    if (latest.stressAvg !== undefined) {
+      parts.push(`stress ${Math.round(latest.stressAvg)}`);
+    }
+    if (latest.trainingReadinessScore !== undefined) {
+      parts.push(`Garmin readiness ${Math.round(latest.trainingReadinessScore)}/100`);
+    }
     const readiness = latest.readiness
       ? ` → readiness **${latest.readiness}**${latest.flags?.length ? ` (${latest.flags.join(', ')})` : ''}`
       : '';
@@ -750,7 +775,7 @@ function buildHealthSnapshot(options: {
     );
   }
   const vo2 = daily.toReversed().find((d) => d.vo2Max !== undefined);
-  if (vo2) lines.push(`- Apple Watch VO2max estimate: ${vo2.vo2Max?.toFixed(1)} (${vo2.date})`);
+  if (vo2) lines.push(`- ${watchLabel} VO2max estimate: ${vo2.vo2Max?.toFixed(1)} (${vo2.date})`);
   const cross = workouts.filter((w) => !w.isRun && w.date >= addDaysIso(todayIso, -6));
   if (cross.length) {
     const byType = new Map<string, number>();
@@ -769,8 +794,9 @@ function buildHealthSnapshot(options: {
   return lines.join('\n');
 }
 
-/** Health context for coach workspaces, or null unless Apple Health is the active source. */
+/** Health context for coach workspaces, or null unless a health watch source (Apple Health or Garmin) is active. */
 export function buildHealthCoachContext(options: {
+  source?: HealthDataSource;
   todayIso: string;
   timezone?: string;
   active: boolean;
@@ -778,13 +804,30 @@ export function buildHealthCoachContext(options: {
   seriesDays?: number;
 }): HealthCoachContext | null {
   if (!options.active) return null;
+  const source: HealthDataSource = options.source ?? 'apple_health';
   const startDate = addDaysIso(options.todayIso, -(365 + 30));
-  const workouts = listHealthWorkouts({ startDate });
-  const daily = listHealthDailyMetrics({ startDate });
+  const workouts = listHealthWorkouts({ source, startDate });
+  const daily = listHealthDailyMetrics({ source, startDate });
   if (workouts.length === 0 && daily.length === 0) return null;
+  if (source === 'garmin') {
+    const meta = getGarminMeta();
+    return buildHealthCoachContextFromData({
+      source: 'garmin',
+      todayIso: options.todayIso,
+      timezone: options.timezone,
+      workouts,
+      daily,
+      runCorrections: listRunCorrections(),
+      characteristics: meta.characteristics,
+      lastSyncAt: meta.lastSyncAt,
+      device: meta.accountName ? `Garmin Connect (${meta.accountName})` : 'Garmin Connect',
+      ...(options.seriesDays !== undefined ? { seriesDays: options.seriesDays } : {}),
+    });
+  }
   const meta = getAppleHealthMeta();
   const device = [meta.device?.name, meta.device?.model].filter(Boolean).join(' · ');
   return buildHealthCoachContextFromData({
+    source: 'apple_health',
     todayIso: options.todayIso,
     timezone: options.timezone,
     workouts,

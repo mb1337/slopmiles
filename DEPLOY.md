@@ -263,7 +263,7 @@ sudo ufw status
 
 ## 8. Upgrading From a Strava Setup
 
-SlopMiles no longer imports runs from Strava: Strava's API terms don't allow its data to be sent to AI models. Runs come from Apple Health through the iOS app.
+SlopMiles no longer imports runs from Strava: Strava's API terms don't allow its data to be sent to AI models. Runs come from Apple Health (through the iOS app) or Garmin Connect (signed in under Settings → Connection; needs no extra container packages or environment variables).
 
 The first time an updated server starts, it deletes the Strava runs it imported, with their corrections, notes and shoe tags, plus the saved Strava tokens, client secret and webhook state. Plans, reviews, assessments and roadmaps stay and move to the Apple Health history. Workouts a Strava run completed stay checked off, and each shoe keeps its Strava mileage as starting mileage. Back up `./data/slopmiles.db` first (see below) if you want a copy. Update the iOS app too: this server speaks API v2, and older app builds ask to be updated.
 
