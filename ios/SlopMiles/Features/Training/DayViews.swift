@@ -300,6 +300,7 @@ struct DayDetailContent: View {
                 notes(workout)
             }
         }
+        .holdsTrainingDay(editingNotes)
         .sheet(isPresented: $editingNotes) {
             if let reportID = day.workoutReportID {
                 TextEditorSheet(
@@ -873,6 +874,7 @@ struct LoggedRunView: View {
             RunRouteSection(run: run)
                 .padding(.top, 14)
         }
+        .holdsTrainingDay(noteDraft != nil || addingNote || editingDistance)
         .sheet(item: $noteDraft) { note in
             TextEditorSheet(title: String(localized: "Edit Note"), initialText: note.content, prompt: String(localized: "Note")) { text in
                 let notes = try await session.call { try await $0.updateRunNote(id: note.id, content: text) }
