@@ -22,6 +22,7 @@ import {
   stripAnsi,
   toRunStep,
 } from './cliRuntime.js';
+import { detectImageType } from './shoeImages.js';
 import { CoachUsageLimitError, parseUsageLimitResetAt } from './usageLimits.js';
 
 /** Effort levels `claude --effort` accepts. Claude Code clamps them to what each model supports. */
@@ -276,6 +277,8 @@ export function buildClaudeWorkspaceArgs(options: {
   outputSchema?: object;
   /** Print the reply as it is written, not only when each message is done. */
   partialMessages?: boolean;
+  /** The prompt goes in as a JSON message, which can carry photos. */
+  imagePaths?: string[];
 }): string[] {
   const args = [
     '-p',
@@ -291,6 +294,7 @@ export function buildClaudeWorkspaceArgs(options: {
     '--disable-slash-commands',
   ];
   if (options.partialMessages) args.push('--include-partial-messages');
+  if (options.imagePaths?.length) args.push('--input-format', 'stream-json');
   if (options.sideTask) {
     args.push('--permission-mode', 'dontAsk', '--tools', '');
   } else {
@@ -312,6 +316,26 @@ export function buildClaudeWorkspaceArgs(options: {
   const effort = options.effort?.trim().toLowerCase();
   if (effort) args.push('--effort', effort);
   return args;
+}
+
+/** The user message for `--input-format stream-json`, with the photos in it, so no tool has to read them. */
+function buildClaudeImageMessage(prompt: string, imagePaths: string[]): string {
+  const images = imagePaths.map((imagePath) => {
+    const data = fs.readFileSync(imagePath);
+    const mime = detectImageType(data)?.mime;
+    if (!mime) throw new Error('Unsupported image format.');
+    return {
+      type: 'image',
+      source: { type: 'base64', media_type: mime, data: data.toString('base64') },
+    };
+  });
+  return `${JSON.stringify({
+    type: 'user',
+    message: {
+      role: 'user',
+      content: [...images, { type: 'text', text: prompt }],
+    },
+  })}\n`;
 }
 
 /** Adds one assistant message's usage to the run's totals. */
@@ -501,6 +525,8 @@ export async function runClaudeWorkspacePrompt(options: {
   sideTask?: boolean;
   /** JSON Schema the answer must match; Claude Code validates it. */
   outputSchema?: object;
+  /** Photos to send with the prompt. */
+  imagePaths?: string[];
 } & CliRunControls): Promise<{ response: string; modelUsed?: string; sessionId?: string; durationSeconds: number }> {
   const claudeBin = resolveClaudeCliPath(options.claudeCliPath) ?? 'claude';
   const args = buildClaudeWorkspaceArgs({ ...options, partialMessages: Boolean(options.onProgress) });
@@ -516,7 +542,9 @@ export async function runClaudeWorkspacePrompt(options: {
   // The prompt goes over stdin to avoid OS argv length limits and prompts that start with "-".
   const { stdout, stderr, code } = await runCommand(claudeBin, args, options.timeoutMs ?? 330_000, {
     cwd: options.cwd,
-    stdinText: options.prompt,
+    stdinText: options.imagePaths?.length
+      ? buildClaudeImageMessage(options.prompt, options.imagePaths)
+      : options.prompt,
     signal: options.signal,
     onLine: progressLineReader(readClaudeProgress, options.onProgress),
     onOutput: (stdout) => {

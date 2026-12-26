@@ -1,3 +1,4 @@
+import AppIntents
 import Foundation
 import Observation
 import UIKit
@@ -12,7 +13,14 @@ final class AppSession {
     private(set) var reports: [WeeklyReport] = []
     private(set) var runs: [SyncedRun] = []
     private(set) var races: [RaceEvent] = []
-    private(set) var shoes: [Shoe] = []
+    private(set) var shoes: [Shoe] = [] {
+        didSet {
+            followPendingCuration()
+            // Siri recognizes the shoe names it was last given.
+            if shoes.map(\.spokenKey) != oldValue.map(\.spokenKey) { SlopMilesShortcuts.updateAppShortcutParameters() }
+        }
+    }
+    @ObservationIgnored private var curationRefresh: Task<Void, Never>?
     private(set) var roadmaps: [MacrocycleRoadmap] = []
     private(set) var roadmapAssessments: [RoadmapAssessment] = []
     private(set) var lastRunSync: String?
@@ -143,6 +151,7 @@ final class AppSession {
         health.stop()
         watch.stop()
         shoeImages.removeAll()
+        curationRefresh?.cancel()
     }
 
     private func rebuildTrainingWeeks(syncWatch: Bool = true) {
@@ -739,6 +748,22 @@ final class AppSession {
         return shoes.first { $0.id == id }
     }
 
+    /// The server fills in a shoe's blank details from its photo in the background: reload until it has.
+    private func followPendingCuration() {
+        guard shoes.contains(where: { $0.curationPending == true }) else {
+            curationRefresh?.cancel()
+            curationRefresh = nil
+            return
+        }
+        guard curationRefresh == nil else { return }
+        curationRefresh = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(4))
+            guard let self, !Task.isCancelled else { return }
+            curationRefresh = nil
+            await loadShoes()
+        }
+    }
+
     func setRunShoe(runID: String, shoeID: String?) async throws {
         let previousRuns = runs
         let previousShoes = shoes
@@ -785,7 +810,7 @@ final class AppSession {
     }
 
     func toggleRetireShoe(_ shoe: Shoe) async throws {
-        let draft = ShoeDraft(name: shoe.name, retired: !shoe.retired)
+        let draft = ShoeDraft(retired: !shoe.retired)
         shoes = try await call { try await $0.updateShoe(id: shoe.id, draft) }
     }
 

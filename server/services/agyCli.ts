@@ -321,6 +321,8 @@ export async function runAgyWorkspacePrompt(options: {
   timeoutMs?: number;
   logLabel?: string;
   details?: CliRunDetails;
+  /** Photos in `cwd`. agy has no flag to attach them, so the prompt has it open the files. */
+  imagePaths?: string[];
 } & CliRunControls): Promise<{ response: string; conversationId?: string; durationSeconds?: number }> {
   const agyBin = resolveAgyCliPath(options.agyCliPath) ?? 'agy';
   const useSandbox = !['false', '0'].includes((process.env.AGY_SANDBOX || '').trim().toLowerCase());
@@ -358,7 +360,10 @@ export async function runAgyWorkspacePrompt(options: {
   if (trimmedEffort) {
     args.push('--effort', trimmedEffort);
   }
-  args.push('-p', options.prompt);
+  const prompt = options.imagePaths?.length
+    ? `Open each of these image files in the current folder with your file viewing tool, once: ${options.imagePaths.map((p) => path.basename(p)).join(', ')}. Do not run commands or scripts.\n\n${options.prompt}`
+    : options.prompt;
+  args.push('-p', prompt);
 
   const label = options.logLabel || 'coach workspace turn';
   const modelTag = trimmedModel || 'default';

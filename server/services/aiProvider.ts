@@ -50,7 +50,10 @@ import {
 import { getPiModelDisplayLabel, isPiCliInstalled, runPiWorkspacePrompt } from './piCli.js';
 import { clearUsageLimit, recordUsageLimit, toUsageLimitError } from './usageLimits.js';
 
-export type CoachTaskKind = 'weekly_review' | 'coach_chat' | 'chat_summary';
+export type CoachTaskKind = 'weekly_review' | 'coach_chat' | 'chat_summary' | 'shoe_photo';
+
+/** Small jobs that need no tools: Claude Code gets none, and Codex runs read-only. */
+const SIDE_TASKS: ReadonlySet<CoachTaskKind> = new Set(['chat_summary', 'shoe_photo']);
 
 /** Reviews and assessments read weeks of data and can take several minutes. */
 const TASK_TIMEOUT_MS: Record<CoachTaskKind, number> = {
@@ -58,6 +61,8 @@ const TASK_TIMEOUT_MS: Record<CoachTaskKind, number> = {
   coach_chat: 330_000,
   /** A chat title or reply summary from a small model; the chat list keeps cut text if this runs out. */
   chat_summary: 90_000,
+  /** Shoe details from a photo, in the background. Antigravity opens the file itself, so it takes longest. */
+  shoe_photo: 180_000,
 };
 
 export interface WorkspacePromptRequest extends CliRunControls {
@@ -69,6 +74,8 @@ export interface WorkspacePromptRequest extends CliRunControls {
   availability?: Extract<WorkspaceCoachAvailability, { available: true }>;
   /** JSON Schema for the reply. Codex enforces it; other CLIs rely on the prompt asking for JSON. */
   outputSchema?: object;
+  /** Photos in `cwd` (JPEG, PNG, GIF or WebP) for the model to look at along with the prompt, in order. */
+  imagePaths?: string[];
 }
 
 export type WorkspacePromptOutcome =
@@ -312,6 +319,7 @@ async function runProviderPrompt(
     details,
     signal: request.signal,
     onProgress: request.onProgress,
+    imagePaths: request.imagePaths,
   };
   switch (availability.generatorMode) {
     case 'antigravity_cli': {
@@ -327,7 +335,7 @@ async function runProviderPrompt(
         ...common,
         reasoningEffort: availability.reasoningEffort,
         codexCliPath: availability.codexCliPath,
-        sideTask: request.task === 'chat_summary',
+        sideTask: SIDE_TASKS.has(request.task),
         outputSchema: request.outputSchema,
       });
       return { response };
@@ -343,7 +351,7 @@ async function runProviderPrompt(
         ...common,
         effort: availability.reasoningEffort,
         claudeCliPath: availability.claudeCliPath,
-        sideTask: request.task === 'chat_summary',
+        sideTask: SIDE_TASKS.has(request.task),
         outputSchema: request.outputSchema,
       });
   }

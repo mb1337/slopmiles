@@ -33,6 +33,52 @@ export function shoeDisplayName(shoe: Pick<Shoe, 'name' | 'brand'>): string {
   return shoe.name?.trim() || shoe.brand?.trim() || 'Shoe';
 }
 
+/** A `#rrggbb` color in lower case, or null for anything else. */
+export function normalizeAccentColor(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  const match = /^#?([0-9a-f]{6})$/i.exec(value.trim());
+  return match ? `#${match[1].toLowerCase()}` : null;
+}
+
+/** The least forgiving surfaces of all the themes, and WCAG's contrast for graphics. */
+const LIGHT_SURFACE = '#f5f2eb';
+const DARK_SURFACE = '#2b2026';
+const MIN_ACCENT_CONTRAST = 3;
+
+const hexChannels = (hex: string) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+
+export function colorContrast(a: string, b: string): number {
+  const [x, y] = [a, b].map((hex) => {
+    const [r, g, bl] = hexChannels(hex).map((channel) => {
+      const c = channel / 255;
+      return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+    });
+    return 0.2126 * r + 0.7152 * g + 0.0722 * bl;
+  });
+  return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
+}
+
+function shadeUntilVisible(hex: string, toward: number, surface: string): string {
+  for (let step = 0; step <= 20; step++) {
+    const mixed = `#${hexChannels(hex)
+      .map((c) => Math.round(c + ((toward - c) * step) / 20).toString(16).padStart(2, '0'))
+      .join('')}`;
+    if (colorContrast(mixed, surface) >= MIN_ACCENT_CONTRAST) return mixed;
+  }
+  return hex;
+}
+
+/**
+ * Shades of a shoe's own color that show against the app's surfaces: a black shoe's accent is lifted
+ * in dark mode and a pale one is darkened in light mode. As `ShoeAccent` in the iOS app.
+ */
+export function shoeAccentShades(hex: string): { light: string; dark: string } {
+  return {
+    light: shadeUntilVisible(hex, 0, LIGHT_SURFACE),
+    dark: shadeUntilVisible(hex, 255, DARK_SURFACE),
+  };
+}
+
 export function buildShoeImageUrl(shoe: Pick<Shoe, 'id' | 'hasImage' | 'imageUpdatedAt'>): string | null {
   if (!shoe.hasImage) return null;
   const base = `/api/shoes/${encodeURIComponent(shoe.id)}/image`;

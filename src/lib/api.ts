@@ -342,6 +342,7 @@ export const api = {
     initialDistanceMeters?: number;
     maxDistanceMeters?: number | null;
     notes?: string;
+    accentColor?: string;
     imageDataUrl?: string;
   }) =>
     apiRequest<{ shoe: ShoeWithStats; shoes: ShoeWithStats[] }>('/api/shoes', {
@@ -358,6 +359,7 @@ export const api = {
       maxDistanceMeters?: number | null;
       retired?: boolean;
       notes?: string | null;
+      accentColor?: string | null;
       imageDataUrl?: string;
       removeImage?: boolean;
     }

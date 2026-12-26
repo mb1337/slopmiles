@@ -1348,6 +1348,25 @@ export default function App() {
     [isOfflineMode, liveSync, persistedRuns, settings?.dataSource, settings?.schedule.timezone, shoes]
   );
 
+  // A small model fills in a shoe's blank details from its photo: reload until it has.
+  const shoeCurationPending = !isOfflineMode && shoes.some((s) => s.curationPending);
+  useEffect(() => {
+    if (!shoeCurationPending) return;
+    let cancelled = false;
+    const timer = window.setInterval(() => {
+      api
+        .getShoes()
+        .then((res) => {
+          if (!cancelled) setShoes(res.shoes);
+        })
+        .catch(() => undefined);
+    }, 4_000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [shoeCurationPending]);
+
   const handleSaveShoe = useCallback(
     async (payload: ShoeFormSubmitPayload, editingShoeId: string | null) => {
       setErrorBanner(null);
@@ -1358,15 +1377,17 @@ export default function App() {
             initialDistanceMeters: payload.initialDistanceMeters,
             maxDistanceMeters: payload.maxDistanceMeters,
             notes: payload.notes,
+            accentColor: payload.accentColor,
             ...(payload.imageDataUrl ? { imageDataUrl: payload.imageDataUrl } : {}),
             ...(payload.removeImage ? { removeImage: true } : {}),
           })
         : await api.createShoe({
-            name: payload.name,
+            name: payload.name ?? '',
             brand: payload.brand ?? undefined,
             initialDistanceMeters: payload.initialDistanceMeters,
             maxDistanceMeters: payload.maxDistanceMeters,
             notes: payload.notes ?? undefined,
+            accentColor: payload.accentColor ?? undefined,
             ...(payload.imageDataUrl ? { imageDataUrl: payload.imageDataUrl } : {}),
           });
       setShoes(res.shoes);

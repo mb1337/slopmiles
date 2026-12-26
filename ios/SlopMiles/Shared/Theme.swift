@@ -21,6 +21,14 @@ nonisolated extension Color {
 }
 
 nonisolated extension UIColor {
+    /// `#rrggbb` in sRGB; wider colors are clamped to it.
+    var rgbHexString: String {
+        var red: CGFloat = 0, green: CGFloat = 0, blue: CGFloat = 0
+        getRed(&red, green: &green, blue: &blue, alpha: nil)
+        let bytes = [red, green, blue].map { Int((min(1, max(0, $0)) * 255).rounded()) }
+        return String(format: "#%02x%02x%02x", bytes[0], bytes[1], bytes[2])
+    }
+
     convenience init(hex: UInt32, alpha: Double = 1) {
         self.init(
             red: CGFloat((hex >> 16) & 0xFF) / 255,

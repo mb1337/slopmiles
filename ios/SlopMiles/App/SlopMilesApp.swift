@@ -1,9 +1,17 @@
+import AppIntents
 import SwiftUI
 
 @main
 struct SlopMilesApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
-    @State private var model = AppModel()
+    @State private var model: AppModel
+
+    init() {
+        let model = AppModel()
+        _model = State(initialValue: model)
+        // Siri and Shortcuts run intents in this process, often without opening a window.
+        AppDependencyManager.shared.add(dependency: model)
+    }
 
     var body: some Scene {
         WindowGroup {

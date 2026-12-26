@@ -289,6 +289,12 @@ export function ShoesSection({
 
           {hasMax && <div className="mt-3 md:hidden">{renderWear(shoe, label)}</div>}
 
+          {shoe.curationPending && !isOffline && (
+            <p role="status" className="mt-2 text-[11px] text-stone-500 dark:text-stone-400">
+              Filling in details from the photo…
+            </p>
+          )}
+
           {shoe.notes && (
             <p className="mt-2 truncate text-[11px] italic text-stone-500 dark:text-stone-400">
               {shoe.notes}

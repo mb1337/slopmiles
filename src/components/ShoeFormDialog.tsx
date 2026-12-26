@@ -24,12 +24,14 @@ function unitValueToMeters(raw: string, units: UnitPreference): number | null {
   return Math.round(num * factor);
 }
 
+/** When editing, the text and color fields are left out unless they changed. */
 export interface ShoeFormSubmitPayload {
-  name: string;
+  name?: string;
   brand?: string | null;
   initialDistanceMeters: number;
   maxDistanceMeters: number | null;
   notes?: string | null;
+  accentColor?: string | null;
   imageDataUrl?: string;
   removeImage?: boolean;
 }
@@ -60,6 +62,7 @@ export function ShoeFormDialog({
   const initialDistId = useId();
   const maxDistId = useId();
   const notesId = useId();
+  const accentId = useId();
   const photoInputId = useId();
 
   const [name, setName] = useState('');
@@ -67,6 +70,7 @@ export function ShoeFormDialog({
   const [initialDist, setInitialDist] = useState('');
   const [maxDist, setMaxDist] = useState('');
   const [notes, setNotes] = useState('');
+  const [accentColor, setAccentColor] = useState('');
 
   const [pendingImageDataUrl, setPendingImageDataUrl] = useState<string | null>(null);
   const [removeExistingImage, setRemoveExistingImage] = useState(false);
@@ -97,6 +101,7 @@ export function ShoeFormDialog({
           : '650'
     );
     setNotes(shoe?.notes ?? '');
+    setAccentColor(shoe?.accentColor ?? '');
     setPendingImageDataUrl(null);
     setRemoveExistingImage(false);
     setProcessingImage(false);
@@ -159,15 +164,21 @@ export function ShoeFormDialog({
       return;
     }
 
+    // The coach may fill these in from the photo while the dialog is open: send only what the
+    // athlete changed, so saving doesn't blank them again.
+    const changed = (value: string, original: string | undefined) =>
+      !shoe || value !== (original ?? '');
+
     setSaving(true);
     try {
       await onSubmit(
         {
-          name: trimmedName,
-          brand: brand.trim() || null,
+          ...(changed(trimmedName, shoe?.name) ? { name: trimmedName } : {}),
+          ...(changed(brand.trim(), shoe?.brand) ? { brand: brand.trim() || null } : {}),
           initialDistanceMeters: parsedInitial,
           maxDistanceMeters: parsedMax,
-          notes: notes.trim() || null,
+          ...(changed(notes.trim(), shoe?.notes) ? { notes: notes.trim() || null } : {}),
+          ...(changed(accentColor, shoe?.accentColor) ? { accentColor: accentColor || null } : {}),
           ...(pendingImageDataUrl ? { imageDataUrl: pendingImageDataUrl } : {}),
           ...(removeExistingImage && !pendingImageDataUrl ? { removeImage: true } : {}),
         },
@@ -278,7 +289,8 @@ export function ShoeFormDialog({
 
               <div className="min-w-0 flex-1 space-y-2">
                 <p className="text-xs text-stone-600 dark:text-stone-400">
-                  Makes single-tap selection on the Training tab instant to recognize.
+                  Makes your shoes easy to spot when you tag a run. Your AI coach reads the photo to
+                  fill in the brand, model, notes and color you leave blank.
                 </p>
                 <div className="flex flex-wrap items-center gap-2">
                   <label
@@ -463,6 +475,38 @@ export function ShoeFormDialog({
               placeholder="Daily trainer, speed workouts, race day..."
               className="slop-input mt-1 w-full rounded-xl px-3 py-2 text-base sm:text-sm"
             />
+          </div>
+
+          <div>
+            <label
+              htmlFor={accentId}
+              className="block text-xs font-bold text-stone-700 dark:text-stone-300"
+            >
+              Accent Color
+            </label>
+            <div className="mt-1 flex items-center gap-3">
+              <input
+                id={accentId}
+                name="accentColor"
+                type="color"
+                value={accentColor || '#a8a29e'}
+                onChange={(e) => setAccentColor(e.target.value)}
+                className={`h-10 w-14 cursor-pointer rounded-lg border border-black/[0.12] bg-slop-ground p-1 dark:border-white/[0.14] ${
+                  accentColor ? '' : 'opacity-50'
+                }`}
+              />
+              {accentColor ? (
+                <button
+                  type="button"
+                  onClick={() => setAccentColor('')}
+                  className="slop-btn min-h-9 rounded-lg px-2 text-xs font-bold text-stone-600 hover:text-slop-ink dark:text-stone-400"
+                >
+                  Clear color
+                </button>
+              ) : (
+                <span className="text-xs text-stone-500 dark:text-stone-400">None</span>
+              )}
+            </div>
           </div>
 
           {/* Actions */}

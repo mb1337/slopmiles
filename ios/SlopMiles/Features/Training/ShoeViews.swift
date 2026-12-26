@@ -1,3 +1,4 @@
+import AppIntents
 import AVFoundation
 import PhotosUI
 import SwiftUI
@@ -47,6 +48,11 @@ struct ShoeThumbnailView: View {
     @Environment(\.slop) private var theme
     @State private var loadedImage: UIImage?
 
+    private var accent: Color? {
+        shoe?.accentHex.map(ShoeAccent.shades).map { Color(light: $0.light, dark: $0.dark) }
+    }
+    private var isSmall: Bool { size == .xs || size == .sm }
+
     private var cacheKey: String {
         guard let shoe, shoe.hasImage else { return "" }
         return shoe.imageCacheKey
@@ -92,8 +98,17 @@ struct ShoeThumbnailView: View {
             }
         }
         .frame(width: dims.width, height: dims.height)
+        .overlay(alignment: .bottom) {
+            // The shoe's own color: a stripe here, or a ring on the small sizes below. The gap keeps the
+            // stripe apart from a photo of the same color.
+            if let accent, !isSmall {
+                accent.frame(height: 6)
+                    .padding(.top, 2)
+                    .background(theme.ground)
+            }
+        }
         .clipShape(shape)
-        .overlay(shape.strokeBorder(SlopTheme.borderStrong, lineWidth: 1))
+        .overlay(shape.strokeBorder(isSmall ? accent ?? SlopTheme.borderStrong : SlopTheme.borderStrong, lineWidth: isSmall && accent != nil ? 1.5 : 1))
         .accessibilityHidden(true)
         .task(id: cacheKey) {
             guard previewOverride == nil, let shoe, shoe.hasImage else {
@@ -362,6 +377,7 @@ struct ShoesSection: View {
     @Environment(\.units) private var units
     @Environment(\.slop) private var theme
 
+    @AppStorage("showShoeSiriTip") private var showSiriTip = true
     @State private var showRetired = false
     @State private var isReordering = false
     @State private var isSavingOrder = false
@@ -407,6 +423,10 @@ struct ShoesSection: View {
                         .background(theme.accentSolid, in: .rect(cornerRadius: 10))
                 }
                 .buttonStyle(.plain)
+            }
+
+            if !activeShoes.isEmpty {
+                SiriTipView(intent: LinkShoeToRunIntent(), isVisible: $showSiriTip)
             }
 
             if activeShoes.count > 1, !Self.hasRowGestures {
@@ -759,6 +779,12 @@ struct ShoesSection: View {
                 }
             }
 
+            if shoe.curationPending == true {
+                Text("Filling in details from the photo…")
+                    .bodyFont(11)
+                    .foregroundStyle(SlopTheme.muted)
+            }
+
             if let notes = shoe.notes?.nonEmpty {
                 Text(notes)
                     .italic()
@@ -972,6 +998,8 @@ struct ShoeEditorSheet: View {
     @State private var initialDistance = ""
     @State private var maxDistance = ""
     @State private var notes = ""
+    /// `#rrggbb`, or empty for none.
+    @State private var accentColor = ""
 
     @State private var pendingImageDataURL: String?
     @State private var pendingPreview: UIImage?
@@ -1059,6 +1087,22 @@ struct ShoeEditorSheet: View {
                             .slopField(focused: focusedField == .notes)
                     }
 
+                    FieldLabel(String(localized: "Accent Color")) {
+                        HStack(spacing: 12) {
+                            ColorPicker("Accent Color", selection: accentSelection, supportsOpacity: false)
+                                .labelsHidden()
+                            if accentColor.isEmpty {
+                                Text("None")
+                                    .bodyFont(12)
+                                    .foregroundStyle(SlopTheme.muted)
+                            } else {
+                                Button("Clear color") { accentColor = "" }
+                                    .buttonStyle(GhostButtonStyle(color: SlopTheme.secondary))
+                            }
+                        }
+                        .frame(minHeight: 40)
+                    }
+
                 }
                 .padding(16)
             }
@@ -1119,7 +1163,7 @@ struct ShoeEditorSheet: View {
                 }
 
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("Recognize your shoes at a glance for single-tap selection.")
+                    Text("Your AI coach reads the photo to fill in the brand, model, notes and color you leave blank.")
                         .bodyFont(12)
                         .foregroundStyle(SlopTheme.muted)
 
@@ -1177,9 +1221,17 @@ struct ShoeEditorSheet: View {
             initialDistance = shoe.initialDistanceMeters > 0 ? formatUnitNumber(shoe.initialDistanceMeters) : ""
             maxDistance = shoe.maxDistanceMeters.map { formatUnitNumber($0) } ?? ""
             notes = shoe.notes ?? ""
+            accentColor = shoe.accentColor ?? ""
         } else {
             maxDistance = units.units == .mi ? "400" : "650"
         }
+    }
+
+    private var accentSelection: Binding<Color> {
+        Binding(
+            get: { UInt32(accentColor.dropFirst(), radix: 16).map { Color(hex: $0) } ?? Color(hex: 0xA8A29E) },
+            set: { accentColor = UIColor($0).rgbHexString }
+        )
     }
 
     private func formatUnitNumber(_ meters: Double) -> String {
@@ -1271,15 +1323,24 @@ struct ShoeEditorSheet: View {
             return
         }
 
+        // The server may fill these in from the photo while the sheet is open: send only what the
+        // athlete changed, so saving doesn't blank them again.
+        func changed(_ value: String, _ original: String?) -> Bool {
+            shoe == nil || value != (original ?? "")
+        }
+        let nameChanged = changed(name, shoe?.name), brandChanged = changed(brand, shoe?.brand)
+        let notesChanged = changed(notes, shoe?.notes), accentChanged = changed(accentColor, shoe?.accentColor)
         let draft = ShoeDraft(
-            name: name.nonEmpty ?? "",
-            brand: brand.nonEmpty,
+            name: nameChanged ? name.nonEmpty ?? "" : nil,
+            brand: brandChanged ? brand.nonEmpty : nil,
             initialDistanceMeters: parsedInitial,
             maxDistanceMeters: parsedMax,
             clearMaxDistance: shoe != nil && parsedMax == nil,
-            clearBrand: shoe != nil && brand.nonEmpty == nil,
-            clearNotes: shoe != nil && notes.nonEmpty == nil,
-            notes: notes.nonEmpty,
+            clearBrand: shoe != nil && brandChanged && brand.nonEmpty == nil,
+            clearNotes: shoe != nil && notesChanged && notes.nonEmpty == nil,
+            clearAccentColor: shoe != nil && accentChanged && accentColor.isEmpty,
+            notes: notesChanged ? notes.nonEmpty : nil,
+            accentColor: accentChanged ? accentColor.nonEmpty : nil,
             imageDataUrl: pendingImageDataURL,
             removeImage: removeExistingImage && pendingImageDataURL == nil ? true : nil
         )

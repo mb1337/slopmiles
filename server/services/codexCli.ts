@@ -616,6 +616,8 @@ export async function runCodexWorkspacePrompt(options: {
   sideTask?: boolean;
   /** JSON Schema the final message must match; Codex enforces it. */
   outputSchema?: object;
+  /** Photos to attach to the prompt. */
+  imagePaths?: string[];
 } & CliRunControls): Promise<{ response: string; threadId?: string; durationSeconds?: number }> {
   const codexBin = resolveCodexCliPath(options.codexCliPath) ?? 'codex';
   const sandboxEnv = (process.env.CODEX_SANDBOX || '').trim().toLowerCase();
@@ -648,6 +650,8 @@ export async function runCodexWorkspacePrompt(options: {
     'exec',
     ...mcpOffArgs,
     ...CODEX_NO_PLUGIN_ARGS,
+    // `--image` takes every value up to the next flag, so it can't come last, before the "-".
+    ...(options.imagePaths ?? []).flatMap((imagePath) => ['--image', imagePath]),
     ...(options.outputSchema ? ['--output-schema', schemaPath] : []),
     '--json',
     '--skip-git-repo-check',

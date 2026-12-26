@@ -336,7 +336,11 @@ export function parsePiJsonOutput(stdout: string): {
   };
 }
 
-export function buildPiWorkspaceArgs(options: { model?: string; thinkingLevel?: string }): string[] {
+export function buildPiWorkspaceArgs(options: {
+  model?: string;
+  thinkingLevel?: string;
+  imagePaths?: string[];
+}): string[] {
   const args = [
     '--print',
     '--mode',
@@ -349,8 +353,8 @@ export function buildPiWorkspaceArgs(options: { model?: string; thinkingLevel?: 
     '--no-prompt-templates',
     '--no-mcp',
     '--no-approve',
-    '--tools',
-    PI_COACH_TOOLS.join(','),
+    // Photos are attached to the message, so a prompt about them needs no tools.
+    ...(options.imagePaths?.length ? ['--no-tools'] : ['--tools', PI_COACH_TOOLS.join(',')]),
   ];
 
   const trimmedModel = options.model?.trim();
@@ -362,6 +366,8 @@ export function buildPiWorkspaceArgs(options: { model?: string; thinkingLevel?: 
   if (trimmedThinking) {
     args.push('--thinking', trimmedThinking);
   }
+
+  for (const imagePath of options.imagePaths ?? []) args.push(`@${imagePath}`);
 
   return args;
 }
@@ -376,6 +382,8 @@ export async function runPiWorkspacePrompt(options: {
   logLabel?: string;
   details?: CliRunDetails;
   signal?: AbortSignal;
+  /** Photos to attach to the prompt. */
+  imagePaths?: string[];
 }): Promise<{ response: string; modelUsed?: string; sessionId?: string; durationSeconds: number }> {
   const piBin = resolvePiCliPath(options.piCliPath) ?? 'pi';
   const args = buildPiWorkspaceArgs(options);

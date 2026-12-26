@@ -263,6 +263,7 @@ import {
   resolveShoeImagePath,
   saveShoeImageBuffer,
 } from './services/shoeImages.js';
+import { queueShoeCuration, startShoeCuration, stopShoeCuration } from './services/shoeCuration.js';
 
 const PORT = Number(process.env.PORT || 3001);
 const HOST = process.env.HOST || '0.0.0.0';
@@ -1224,12 +1225,14 @@ app.post('/api/shoes', shoeJsonParser, (req, res) => {
             : Number(body.maxDistanceMeters)
           : undefined,
       notes: typeof body.notes === 'string' ? body.notes : undefined,
+      accentColor: typeof body.accentColor === 'string' ? body.accentColor : undefined,
     });
 
     if (pendingImageBuffer) {
       try {
         const savedMeta = saveShoeImageBuffer(created.id, pendingImageBuffer);
         setShoeImageMeta(created.id, savedMeta);
+        queueShoeCuration(created.id);
       } catch (imgErr) {
         deleteShoe(created.id);
         throw imgErr;
@@ -1286,12 +1289,19 @@ app.put('/api/shoes/:id', shoeJsonParser, (req, res) => {
           : undefined,
       retired: typeof body.retired === 'boolean' ? body.retired : undefined,
       notes: body.notes !== undefined ? (body.notes === null ? null : String(body.notes)) : undefined,
+      accentColor:
+        body.accentColor !== undefined
+          ? body.accentColor === null
+            ? null
+            : String(body.accentColor)
+          : undefined,
     });
 
     if (pendingImageBuffer) {
       const prevMeta = getShoeImageMeta(existing.id);
       const savedMeta = saveShoeImageBuffer(existing.id, pendingImageBuffer, prevMeta?.filename);
       setShoeImageMeta(existing.id, savedMeta);
+      queueShoeCuration(existing.id);
     } else if (body.removeImage === true) {
       setShoeImageMeta(existing.id, null);
     }
@@ -1369,6 +1379,7 @@ app.put(
       const prevMeta = getShoeImageMeta(existing.id);
       const savedMeta = saveShoeImageBuffer(existing.id, buffer, prevMeta?.filename);
       setShoeImageMeta(existing.id, savedMeta);
+      queueShoeCuration(existing.id);
       const shoes = listShoesWithStats();
       const shoe = shoes.find((s) => s.id === existing.id) ?? getShoeById(existing.id);
       res.json({ shoe, shoes });
@@ -2384,6 +2395,7 @@ const server = app.listen(PORT, HOST, () => {
   } else {
     console.log('[auth] Website auth enabled. Generate a one-time login link with: npm run auth:link');
   }
+  startShoeCuration();
 });
 
 let shuttingDown = false;
@@ -2392,6 +2404,7 @@ function gracefulShutdown(signal: string) {
   shuttingDown = true;
   console.log(`[api] Received ${signal}, shutting down cleanly...`);
   stopWeeklyScheduler();
+  stopShoeCuration();
   closeApnsConnections();
   killAllCliProcesses();
   server.close(() => {

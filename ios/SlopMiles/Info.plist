@@ -20,6 +20,14 @@
 			</array>
 		</dict>
 	</array>
+	<!-- How Siri may hear the app's name. -->
+	<key>INAlternativeAppNames</key>
+	<array>
+		<dict>
+			<key>INAlternativeAppName</key>
+			<string>Slop Miles</string>
+		</dict>
+	</array>
 	<!-- The App Group the app writes the widget snapshot to (SLOPMILES_APP_GROUP build setting). -->
 	<key>SlopMilesAppGroup</key>
 	<string>$(SLOPMILES_APP_GROUP)</string>

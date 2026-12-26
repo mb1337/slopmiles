@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { Shoe } from '../../shared/types';
-import { buildShoeImageUrl } from '../../shared/runShoes';
+import { buildShoeImageUrl, normalizeAccentColor, shoeAccentShades } from '../../shared/runShoes';
 
 export function RunningShoeSvg({ className = 'h-5 w-5' }: { className?: string }) {
   return (
@@ -35,7 +35,7 @@ export function RunningShoeSvg({ className = 'h-5 w-5' }: { className?: string }
 }
 
 interface ShoeThumbnailProps {
-  shoe: Pick<Shoe, 'id' | 'name' | 'hasImage' | 'imageUpdatedAt'>;
+  shoe: Pick<Shoe, 'id' | 'name' | 'hasImage' | 'imageUpdatedAt' | 'accentColor'>;
   srcOverride?: string | null;
   size?: 'xs' | 'sm' | 'md' | 'lg';
   className?: string;
@@ -49,6 +49,25 @@ const SIZE_CLASSES: Record<NonNullable<ShoeThumbnailProps['size']>, { box: strin
   md: { box: 'h-20 w-24 rounded-xl', icon: 'h-8 w-8' },
   lg: { box: 'h-24 w-28 rounded-xl', icon: 'h-9 w-9' },
 };
+
+/** The shoe's own color: a stripe along the bottom of large thumbnails, a ring around small ones. */
+function ShoeAccent({ color, size }: { color?: string; size: 'xs' | 'sm' | 'md' | 'lg' }) {
+  const hex = normalizeAccentColor(color);
+  if (!hex) return null;
+  const { light, dark } = shoeAccentShades(hex);
+  const shade = `light-dark(${light}, ${dark})`;
+  const small = size === 'xs' || size === 'sm';
+  return (
+    <span
+      aria-hidden="true"
+      className={`pointer-events-none absolute ${
+        // The gap keeps the stripe apart from a photo of the same color.
+        small ? 'inset-0 rounded-[inherit] border-[1.5px]' : 'inset-x-0 bottom-0 h-2 border-t-2 border-slop-ground'
+      }`}
+      style={small ? { borderColor: shade } : { backgroundColor: shade }}
+    />
+  );
+}
 
 export function ShoeThumbnail({
   shoe,
@@ -80,6 +99,7 @@ export function ShoeThumbnail({
           onError={() => setFailed(true)}
           className="h-full w-full object-cover"
         />
+        <ShoeAccent color={shoe.accentColor} size={size} />
       </span>
     );
   }
@@ -87,21 +107,23 @@ export function ShoeThumbnail({
   if (fallbackLabel) {
     return (
       <span
-        className={`inline-flex shrink-0 flex-col items-center justify-center gap-1 bg-slop-panel p-1.5 text-center ring-1 ring-black/[0.08] dark:ring-white/[0.12] ${dims.box} ${className}`}
+        className={`relative inline-flex shrink-0 flex-col items-center justify-center gap-1 overflow-hidden bg-slop-panel p-1.5 text-center ring-1 ring-black/[0.08] dark:ring-white/[0.12] ${dims.box} ${className}`}
       >
         <RunningShoeSvg className="h-4 w-4 shrink-0 text-stone-500 dark:text-stone-400" />
         <span className="line-clamp-2 break-words text-[11px] font-bold leading-tight text-slop-ink">
           {fallbackLabel}
         </span>
+        <ShoeAccent color={shoe.accentColor} size={size} />
       </span>
     );
   }
 
   return (
     <span
-      className={`inline-flex shrink-0 items-center justify-center bg-slop-panel text-stone-500 ring-1 ring-black/[0.08] dark:text-stone-400 dark:ring-white/[0.12] ${dims.box} ${className}`}
+      className={`relative inline-flex shrink-0 items-center justify-center overflow-hidden bg-slop-panel text-stone-500 ring-1 ring-black/[0.08] dark:text-stone-400 dark:ring-white/[0.12] ${dims.box} ${className}`}
     >
       <RunningShoeSvg className={dims.icon} />
+      <ShoeAccent color={shoe.accentColor} size={size} />
     </span>
   );
 }

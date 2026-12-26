@@ -147,6 +147,10 @@ export interface Shoe {
   hasImage: boolean;
   imageUpdatedAt?: string;
   notes?: string;
+  /** The shoe's most distinctive color as `#rrggbb`, picked from its photo or by the athlete. */
+  accentColor?: string;
+  /** A small model is reading the photo to fill in blank details; reload the shoes to get them. */
+  curationPending?: boolean;
   /** Position in the athlete's rotation (ascending). Retired shoes leave the rotation. */
   sortOrder: number;
   createdAt: string;

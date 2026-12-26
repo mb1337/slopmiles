@@ -1,3 +1,4 @@
+import AppIntents
 import Foundation
 import Observation
 
@@ -118,6 +119,7 @@ final class AppModel {
         defaults.removeObject(forKey: Keys.authDisabled)
         WidgetSync.clear()
         phase = .onboarding
+        SlopMilesShortcuts.updateAppShortcutParameters()
     }
 
     private func makeSession(client: APIClient) -> AppSession {

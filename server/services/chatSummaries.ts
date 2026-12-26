@@ -265,7 +265,7 @@ export function buildReplySummaryPrompt(reply: string): string {
 }
 
 /** The JSON object in a model's reply, or null when it has none. */
-function parseJsonObject(response: string): Record<string, unknown> | null {
+export function parseJsonObject(response: string): Record<string, unknown> | null {
   const start = response.indexOf('{');
   const end = response.lastIndexOf('}');
   if (start === -1 || end <= start) return null;
@@ -327,33 +327,44 @@ export function cleanGeneratedSummary(response: string): string | null {
 const PROVIDER_REFUSAL_RE =
   /\b(?:401|403|forbidden|unauthori[sz]ed|not signed in|not logged in|quota|usage limit|rate limit)\b/i;
 
+export function isProviderRefusal(err: unknown): boolean {
+  if (err instanceof CoachUsageLimitError) return true;
+  return PROVIDER_REFUSAL_RE.test(err instanceof Error ? err.message : String(err));
+}
+
 /** Whether a failed title is worth another try: not a refusal, and not a timeout either. */
 export function isRetryableTitleFailure(err: unknown): boolean {
-  if (err instanceof CoachUsageLimitError) return false;
   const message = err instanceof Error ? err.message : String(err);
-  return !PROVIDER_REFUSAL_RE.test(message) && !/timed out/i.test(message);
+  return !isProviderRefusal(err) && !/timed out/i.test(message);
 }
 
 const TITLE_RETRY_DELAYS_MS = [2_000, 4_000];
 
-/** Runs one small-model prompt in an empty folder; throws when it fails. */
-async function runSmallPrompt(
+/** Runs one small-model prompt in a folder with nothing but its photos, if any; throws when it fails. */
+export async function runSmallPrompt(
   availability: AvailableCoach,
   prompt: string,
   logLabel: string,
   outputSchema: object,
-  signal?: AbortSignal
+  options: { task?: 'chat_summary' | 'shoe_photo'; photos?: Array<{ name: string; source: string }>; signal?: AbortSignal } = {}
 ): Promise<string | null> {
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'slopmiles-summary-'));
   try {
+    // Copies, so a CLI that opens the files itself needs nothing outside this folder.
+    const imagePaths = (options.photos ?? []).map(({ name, source }) => {
+      const target = path.join(cwd, name);
+      fs.copyFileSync(source, target);
+      return target;
+    });
     const outcome = await runWorkspaceCoachPrompt({
-      task: 'chat_summary',
+      task: options.task ?? 'chat_summary',
       cwd,
       prompt,
       logLabel,
       availability: withSummaryModel(availability),
       outputSchema,
-      signal,
+      imagePaths,
+      signal: options.signal,
     });
     return outcome.available ? outcome.response : null;
   } finally {
@@ -377,7 +388,7 @@ async function runTitlePrompt(
 ): Promise<GeneratedTitle | null> {
   for (let attempt = 0; ; attempt++) {
     try {
-      const response = await runSmallPrompt(availability, prompt, logLabel, TITLE_OUTPUT_SCHEMA, signal);
+      const response = await runSmallPrompt(availability, prompt, logLabel, TITLE_OUTPUT_SCHEMA, { signal });
       return response === null ? null : cleanGeneratedTitle(response);
     } catch (err) {
       if (err instanceof CoachRunStoppedError) return null;

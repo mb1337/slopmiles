@@ -528,6 +528,67 @@ struct ShoeTrackingTests {
         #expect(computed[0].lastUsedDate == "2026-12-10")
     }
 
+    /// Siri must not log miles to the wrong pair: a clear name finds one shoe, a vague one all it fits.
+    @Test func spokenShoeNamesMatch() {
+        func shoe(_ id: String, _ brand: String?, _ name: String) -> Shoe {
+            Shoe(
+                id: id, name: name, brand: brand, initialDistanceMeters: 0, isDefault: false, retired: false,
+                hasImage: false, createdAt: "", updatedAt: "", loggedDistanceMeters: 0, totalDistanceMeters: 0, runsCount: 0
+            )
+        }
+        let shoes = [
+            shoe("peg41", "Nike", "Pegasus 41"), shoe("peg", "Nike", "Pegasus"),
+            shoe("speed", "Saucony", "Endorphin Speed 4"), shoe("brandOnly", "Brooks", ""),
+        ]
+        func match(_ spoken: String) -> [String] { ShoeMatcher.matches(for: spoken, in: shoes).map(\.id) }
+        #expect(match("my pegasus") == ["peg"])
+        #expect(match("Nike Pegasus 41") == ["peg41"])
+        #expect(match("endorphin") == ["speed"])
+        #expect(match("Nike") == ["peg41", "peg"])
+        #expect(match("Brooks shoes") == ["brandOnly"])
+        #expect(match("Adios Pro").isEmpty)
+        #expect(match("my shoes").isEmpty)
+    }
+
+    /// Pairs of one model are told apart by main color, though every pair's notes mention black.
+    @Test func pairsOfOneModelAreNamedByColor() {
+        func shoe(_ id: String, _ name: String, _ notes: String, _ accent: String, retired: Bool = false) -> Shoe {
+            Shoe(
+                id: id, name: name, brand: "Nike", initialDistanceMeters: 0, isDefault: false, retired: retired,
+                hasImage: true, notes: notes, accentColor: accent, createdAt: "", updatedAt: "",
+                loggedDistanceMeters: 0, totalDistanceMeters: 0, runsCount: 0
+            )
+        }
+        let blue = shoe("blue", "Pegasus 41", "Gray, blue, and black, everyday daily trainer", "#1a75d2")
+        let white = shoe("white", "Pegasus 41", "Off-white and black, cushioned daily trainer", "#c9c0b1")
+        for blackName in ["Pegasus 41", ""] {
+            let shoes = [shoe("black", blackName, "All-black road running shoe", "#1c1e21"), white, blue]
+            func match(_ spoken: String) -> Set<String> { Set(ShoeMatcher.matches(for: spoken, in: shoes).map(\.id)) }
+            for spoken in ["black nikes", "my black Nike", "the black ones"] { #expect(match(spoken) == ["black"], "\(spoken)") }
+            #expect(match("blue pegasus") == ["blue"])
+            #expect(match("my white Pegasus 41") == ["white"])
+            #expect(match("nikes").count == 3)
+            #expect(match("green pegasus") == (blackName.isEmpty ? ["blue", "white"] : ["blue", "white", "black"]))
+        }
+
+        let unnamed = ShoeNaming([shoe("black", "", "All black", "#1c1e21"), white, blue]) { _ in "0 mi" }
+        #expect(unnamed.names.map(\.title) == ["Black Nike", "White Pegasus 41", "Blue Pegasus 41", "Nike", "Pegasus 41"])
+
+        let naming = ShoeNaming([shoe("black", "Pegasus 41", "All black", "#1c1e21"), white, blue]) { _ in "0 mi" }
+        #expect(naming.names.map(\.title) == ["Black Pegasus 41", "White Pegasus 41", "Blue Pegasus 41", "Pegasus 41"])
+        #expect(naming.names[0].synonyms.contains("black Nikes"))
+        // Its notes mention black too, but "black Pegasus" is another shoe.
+        #expect(!naming.names[2].synonyms.contains("black Pegasus"))
+        #expect(naming.names[2].synonyms.contains("gray Pegasus"))
+        // The plain name asks which pair; once only one is left, a saved shortcut means that one.
+        let group = naming.names[3]
+        #expect(group.shoes.count == 3)
+        #expect(group.synonyms.contains("Pegasus"))
+        let alone = ShoeNaming([blue, shoe("white", "Pegasus 41", "", "#c9c0b1", retired: true)]) { _ in "0 mi" }
+        #expect(alone.name(id: group.id)?.id == "blue")
+        #expect(alone.names.map(\.title) == ["Pegasus 41"])
+    }
+
     @Test func sortsShoesByRotationOrder() {
         func shoe(_ id: String, order: Int?, retiredAt: String? = nil, created: String) -> Shoe {
             Shoe(

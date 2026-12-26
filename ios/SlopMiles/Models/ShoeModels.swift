@@ -14,6 +14,10 @@ nonisolated struct Shoe: Codable, Sendable, Hashable, Identifiable {
     var hasImage: Bool
     var imageUpdatedAt: String?
     var notes: String?
+    /// The shoe's own color, `#rrggbb`; missing from older servers.
+    var accentColor: String?
+    /// The server is filling in blank details from the photo.
+    var curationPending: Bool?
     /// Position in the athlete's rotation; missing from servers older than `PUT /api/shoes/order`.
     var sortOrder: Int?
     var createdAt: String
@@ -31,11 +35,20 @@ nonisolated struct Shoe: Codable, Sendable, Hashable, Identifiable {
     var displayName: String {
         name.nonEmpty ?? brand?.nonEmpty ?? String(localized: "Shoe")
     }
+
+    var accentHex: UInt32? {
+        guard let accentColor, accentColor.count == 7, accentColor.hasPrefix("#") else { return nil }
+        return UInt32(accentColor.dropFirst(), radix: 16)
+    }
+
+    /// What Siri knows the shoe by, to tell when that changes.
+    var spokenKey: String { "\(id)|\(brand ?? "")|\(name)|\(allColors.joined(separator: ","))|\(retired)" }
 }
 
 /// Request payload for `POST /api/shoes` and `PUT /api/shoes/:id`.
 nonisolated struct ShoeDraft: Encodable, Sendable {
-    var name: String
+    /// Fields left `nil` keep their value when a shoe is updated.
+    var name: String?
     var brand: String?
     var initialDistanceMeters: Double?
     var maxDistanceMeters: Double?
@@ -45,18 +58,21 @@ nonisolated struct ShoeDraft: Encodable, Sendable {
     var clearBrand: Bool = false
     /// When `true`, explicitly encodes `"notes": null` to clear existing notes.
     var clearNotes: Bool = false
+    /// When `true`, explicitly encodes `"accentColor": null` to clear the color.
+    var clearAccentColor: Bool = false
     var retired: Bool?
     var notes: String?
+    var accentColor: String?
     var imageDataUrl: String?
     var removeImage: Bool?
 
     private enum CodingKeys: String, CodingKey {
-        case name, brand, initialDistanceMeters, maxDistanceMeters, retired, notes, imageDataUrl, removeImage
+        case name, brand, initialDistanceMeters, maxDistanceMeters, retired, notes, accentColor, imageDataUrl, removeImage
     }
 
     func encode(to encoder: any Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
-        try container.encode(name, forKey: .name)
+        try container.encodeIfPresent(name, forKey: .name)
         if clearBrand {
             try container.encodeNil(forKey: .brand)
         } else {
@@ -73,6 +89,11 @@ nonisolated struct ShoeDraft: Encodable, Sendable {
             try container.encodeNil(forKey: .notes)
         } else {
             try container.encodeIfPresent(notes, forKey: .notes)
+        }
+        if clearAccentColor {
+            try container.encodeNil(forKey: .accentColor)
+        } else {
+            try container.encodeIfPresent(accentColor, forKey: .accentColor)
         }
         try container.encodeIfPresent(imageDataUrl, forKey: .imageDataUrl)
         try container.encodeIfPresent(removeImage, forKey: .removeImage)

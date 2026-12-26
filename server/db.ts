@@ -53,6 +53,7 @@ import { applyRunNotes, stripRunNotes } from '../shared/runNotes.js';
 import {
   applyRunShoes,
   computeShoesWithStats,
+  normalizeAccentColor,
   sortShoesForDisplay,
   stripRunShoe,
 } from '../shared/runShoes.js';
@@ -310,6 +311,9 @@ db.exec(`
     image_mime TEXT,
     image_updated_at TEXT,
     notes TEXT,
+    accent_color TEXT,
+    curated_image_at TEXT,
+    curated_json TEXT,
     sort_order INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
@@ -472,6 +476,10 @@ db.exec(`
       .all() as unknown as Array<{ id: string }>;
     const update = db.prepare('UPDATE shoes SET sort_order = ? WHERE id = ?');
     ids.forEach((row, index) => update.run(index, row.id));
+  }
+  // The accent color, the photo a model last read (its image_updated_at), and what it wrote.
+  for (const col of ['accent_color', 'curated_image_at', 'curated_json']) {
+    if (!cols.has(col)) db.exec(`ALTER TABLE shoes ADD COLUMN ${col} TEXT`);
   }
   // "Primary" shoes were replaced by the athlete's rotation order.
   db.exec('UPDATE shoes SET is_default = 0 WHERE is_default != 0');
@@ -3155,9 +3163,20 @@ interface ShoeRow {
   image_mime: string | null;
   image_updated_at: string | null;
   notes: string | null;
+  accent_color: string | null;
+  curated_image_at: string | null;
+  curated_json: string | null;
   sort_order: number | null;
   created_at: string;
   updated_at: string;
+}
+
+/** Shoes whose photo a small model is reading. Kept in memory: a restart queues them again. */
+const pendingShoeCurations = new Set<string>();
+
+export function markShoeCurationPending(shoeId: string, pending: boolean): void {
+  if (pending) pendingShoeCurations.add(shoeId);
+  else pendingShoeCurations.delete(shoeId);
 }
 
 function rowToShoe(row: ShoeRow): Shoe {
@@ -3181,6 +3200,8 @@ function rowToShoe(row: ShoeRow): Shoe {
     hasImage,
     ...(hasImage && row.image_updated_at ? { imageUpdatedAt: row.image_updated_at } : {}),
     ...(row.notes ? { notes: row.notes } : {}),
+    ...(row.accent_color ? { accentColor: row.accent_color } : {}),
+    ...(pendingShoeCurations.has(row.id) ? { curationPending: true } : {}),
     sortOrder: typeof row.sort_order === 'number' ? row.sort_order : 0,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
@@ -3232,12 +3253,18 @@ export interface SaveShoeInput {
   maxDistanceMeters?: number | null;
   retired?: boolean;
   notes?: string | null;
+  /** `#rrggbb`; null or blank clears it. */
+  accentColor?: string | null;
 }
 
 export function saveShoe(input: SaveShoeInput): Shoe {
   const cleanName = (input.name ?? '').replace(/\s+/g, ' ').trim().slice(0, 80);
   const nowIso = new Date().toISOString();
   const id = input.id?.trim() || crypto.randomUUID();
+  const accentColor = input.accentColor?.trim() ? normalizeAccentColor(input.accentColor) : null;
+  if (input.accentColor?.trim() && !accentColor) {
+    throw new Error('Accent color must look like #1f6fd6.');
+  }
 
   return withTransaction(() => {
     const existingRow = db
@@ -3298,7 +3325,7 @@ export function saveShoe(input: SaveShoeInput): Shoe {
       db.prepare(
         `UPDATE shoes
          SET name = ?, brand = ?, initial_distance_meters = ?, max_distance_meters = ?,
-             is_default = ?, retired = ?, retired_at = ?, notes = ?,
+             is_default = ?, retired = ?, retired_at = ?, notes = ?, accent_color = ?,
              sort_order = COALESCE(?, sort_order), updated_at = ?
          WHERE id = ?`
       ).run(
@@ -3310,6 +3337,7 @@ export function saveShoe(input: SaveShoeInput): Shoe {
         retired ? 1 : 0,
         retiredAt,
         notes,
+        input.accentColor !== undefined ? accentColor : existingRow.accent_color,
         frontSortOrder,
         nowIso,
         id
@@ -3319,8 +3347,8 @@ export function saveShoe(input: SaveShoeInput): Shoe {
         `INSERT INTO shoes (
            id, name, brand, initial_distance_meters, max_distance_meters,
            is_default, retired, retired_at, image_filename, image_mime, image_updated_at,
-           notes, sort_order, created_at, updated_at
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, ?,
+           notes, accent_color, sort_order, created_at, updated_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, ?, ?,
            COALESCE(?, (SELECT COALESCE(MAX(sort_order), -1) + 1 FROM shoes)), ?, ?)`
       ).run(
         id,
@@ -3332,6 +3360,7 @@ export function saveShoe(input: SaveShoeInput): Shoe {
         retired ? 1 : 0,
         retiredAt,
         notes,
+        accentColor,
         frontSortOrder,
         nowIso,
         nowIso
@@ -3371,6 +3400,82 @@ export function setShoeImageMeta(
     ).run(meta.filename, meta.mime, meta.updatedAt, nowIso, id);
   }
   return getShoeById(id);
+}
+
+export interface CuratedShoeDetails {
+  name: string;
+  brand: string;
+  notes: string;
+  accentColor: string;
+}
+
+/** Shoes with a photo no model has read yet, active ones first. */
+export function listShoeIdsToCurate(): string[] {
+  const rows = db
+    .prepare(
+      `SELECT id FROM shoes
+       WHERE image_filename IS NOT NULL AND image_updated_at IS NOT NULL
+         AND curated_image_at IS NOT image_updated_at
+       ORDER BY retired ASC, sort_order ASC`
+    )
+    .all() as unknown as Array<{ id: string }>;
+  return rows.map((r) => r.id);
+}
+
+/** Shoes whose name the athlete typed, not a model: what other photos can safely be compared with. */
+export function listAthleteNamedShoes(): Shoe[] {
+  const rows = db
+    .prepare(
+      `SELECT * FROM shoes
+       WHERE TRIM(name) != '' AND image_filename IS NOT NULL
+         AND name IS NOT json_extract(curated_json, '$.name')
+       ORDER BY retired ASC, sort_order ASC`
+    )
+    .all() as unknown as ShoeRow[];
+  return rows.map(rowToShoe);
+}
+
+/**
+ * Saves what a model read off a shoe's photo. It only fills blanks and replaces its own earlier
+ * words, so nothing the athlete typed or picked is lost. `null` marks the photo as read with nothing
+ * to save. Does nothing if the photo was replaced or removed in the meantime.
+ */
+export function applyShoeCuration(
+  id: string,
+  imageUpdatedAt: string,
+  details: CuratedShoeDetails | null
+): void {
+  withTransaction(() => {
+    const row = db.prepare('SELECT * FROM shoes WHERE id = ?').get(id) as unknown as
+      | ShoeRow
+      | undefined;
+    if (!row || row.image_updated_at !== imageUpdatedAt) return;
+    const previous = JSON.parse(row.curated_json ?? '{}') as Partial<CuratedShoeDetails>;
+    const own: Partial<CuratedShoeDetails> = {};
+    const pick = (current: string | null, field: keyof CuratedShoeDetails): string => {
+      const value = current ?? '';
+      const isOwn = !value || value === previous[field];
+      const written = (isOwn && details?.[field]) || '';
+      // Only its own words: a value the athlete typed stays theirs even if the model agrees with it.
+      if (details) own[field] = written || (isOwn ? value : '');
+      return written || value;
+    };
+    db.prepare(
+      `UPDATE shoes
+       SET name = ?, brand = ?, notes = ?, accent_color = ?,
+           curated_image_at = ?, curated_json = COALESCE(?, curated_json), updated_at = ?
+       WHERE id = ?`
+    ).run(
+      pick(row.name, 'name'),
+      pick(row.brand, 'brand') || null,
+      pick(row.notes, 'notes') || null,
+      pick(row.accent_color, 'accentColor') || null,
+      imageUpdatedAt,
+      details ? JSON.stringify(own) : null,
+      new Date().toISOString(),
+      id
+    );
+  });
 }
 
 /**
