@@ -2,7 +2,8 @@ import path from 'node:path';
 import { normalizeAccentColor, shoeDisplayName } from '../../shared/runShoes.js';
 import {
   applyShoeCuration,
-  getShoeById,
+  clearPendingShoeCurations,
+  getAthleteShoeHints,
   getShoeImageMeta,
   listAthleteNamedShoes,
   listShoeIdsToCurate,
@@ -11,7 +12,9 @@ import {
 } from '../db.js';
 import { checkWorkspaceCoachAvailability } from './aiProvider.js';
 import { isProviderRefusal, parseJsonObject, runSmallPrompt } from './chatSummaries.js';
+import { CoachRunStoppedError } from './cliRuntime.js';
 import { resolveShoeImagePath } from './shoeImages.js';
+import { getActiveUsageLimit } from './usageLimits.js';
 
 /** Photos the coach CLIs can all send; AVIF uploads keep the details the athlete typed. */
 const CURATABLE_MIMES = new Set(['image/jpeg', 'image/png', 'image/gif', 'image/webp']);
@@ -43,11 +46,13 @@ interface ShoePhoto {
 }
 
 /** Photos of other shoes, each a different model the athlete named, the same brand first. */
-function findReferences(shoe: { id: string; name: string; brand?: string }): Array<ShoePhoto & { label: string }> {
+function findReferences(shoeId: string, brand?: string): Array<ShoePhoto & { label: string }> {
   const references = new Map<string, ShoePhoto & { label: string }>();
-  const sameBrand = (brand?: string) => (brand && shoe.brand && brand === shoe.brand ? 0 : 1);
+  const targetBrand = brand?.trim().toLowerCase();
+  const sameBrand = (other?: string) =>
+    other && targetBrand && other.trim().toLowerCase() === targetBrand ? 0 : 1;
   const others = listAthleteNamedShoes()
-    .filter((other) => other.id !== shoe.id)
+    .filter((other) => other.id !== shoeId)
     .sort((a, b) => sameBrand(a.brand) - sameBrand(b.brand));
   for (const other of others) {
     const meta = getShoeImageMeta(other.id);
@@ -108,14 +113,16 @@ export function parseShoeDetails(response: string): CuratedShoeDetails | null {
   };
 }
 
-type ReadShoePhoto = (prompt: string, photos: ShoePhoto[]) => Promise<string | null>;
+type ReadShoePhoto = (prompt: string, photos: ShoePhoto[], signal?: AbortSignal) => Promise<string | null>;
 
-const readShoePhoto: ReadShoePhoto = async (prompt, photos) => {
+const readShoePhoto: ReadShoePhoto = async (prompt, photos, signal) => {
   const availability = checkWorkspaceCoachAvailability('shoe_photo');
   if (!availability.available) return null;
+  if (getActiveUsageLimit(availability.generatorMode)) return null;
   return runSmallPrompt(availability, prompt, 'shoe details', SHOE_OUTPUT_SCHEMA, {
     task: 'shoe_photo',
     photos,
+    signal,
   });
 };
 
@@ -125,60 +132,83 @@ const readShoePhoto: ReadShoePhoto = async (prompt, photos) => {
  */
 export async function curateShoe(
   shoeId: string,
-  read: ReadShoePhoto = readShoePhoto
+  read: ReadShoePhoto = readShoePhoto,
+  signal?: AbortSignal
 ): Promise<void> {
-  const shoe = getShoeById(shoeId);
+  const hints = getAthleteShoeHints(shoeId);
   const meta = getShoeImageMeta(shoeId);
   const filePath = resolveShoeImagePath(meta?.filename);
-  if (!shoe || !meta?.updatedAt || !filePath) return;
+  if (!hints || !meta?.updatedAt || !filePath) return;
   if (!CURATABLE_MIMES.has(meta.mime)) {
     applyShoeCuration(shoeId, meta.updatedAt, null);
     return;
   }
   const photo: ShoePhoto = { name: `photo${path.extname(filePath)}`, source: filePath };
-  // A shoe the athlete named needs no help with its model.
-  const references = shoe.name.trim() ? [] : findReferences(shoe);
-  const response = await read(buildShoePrompt(shoe, photo.name, references), [photo, ...references]);
-  // No coach CLI is set up yet: the daily sweep comes back to it.
+  // A shoe the athlete named needs no help with its model; a model's own earlier guess is ignored.
+  const references = hints.name?.trim() ? [] : findReferences(shoeId, hints.brand);
+  const response = await read(buildShoePrompt(hints, photo.name, references), [photo, ...references], signal);
+  // No coach CLI is set up yet, or its usage limit hasn't reset: the daily sweep comes back to it.
   if (response === null) return;
   applyShoeCuration(shoeId, meta.updatedAt, parseShoeDetails(response));
 }
 
 const queue: string[] = [];
-let draining = false;
+let activeId: string | null = null;
+let activeController: AbortController | null = null;
 
 async function drain(): Promise<void> {
-  if (draining) return;
-  draining = true;
-  try {
-    for (let id = queue[0]; id !== undefined; id = queue[0]) {
-      let refused = false;
-      try {
-        await curateShoe(id);
-      } catch (err) {
+  if (activeId !== null) return;
+  while (queue.length > 0) {
+    const id = queue.shift()!;
+    activeId = id;
+    const controller = new AbortController();
+    activeController = controller;
+    let refused = false;
+    try {
+      await curateShoe(id, readShoePhoto, controller.signal);
+    } catch (err) {
+      if (!(err instanceof CoachRunStoppedError)) {
         console.warn(
           `[shoes] Couldn't read a shoe photo: ${err instanceof Error ? err.message : String(err)}`
         );
         refused = isProviderRefusal(err);
       }
-      // Every other photo would be refused too (sign-in, quota), so leave them for the next sweep.
-      const finished = refused ? queue.splice(0) : queue.splice(0, 1);
-      for (const doneId of finished) {
-        // A photo replaced while the old one was read is queued a second time.
-        if (!queue.includes(doneId)) markShoeCurationPending(doneId, false);
-      }
+    } finally {
+      activeId = null;
+      activeController = null;
     }
-  } finally {
-    draining = false;
+    // Every other photo would be refused too (sign-in, quota), so leave them for the next sweep.
+    if (refused) {
+      for (const queuedId of queue.splice(0)) markShoeCurationPending(queuedId, false);
+    }
+    // A photo replaced while the old one was read is queued again.
+    if (!queue.includes(id)) markShoeCurationPending(id, false);
   }
 }
 
 /** Reads a shoe's photo in the background, one shoe at a time. */
 export function queueShoeCuration(shoeId: string): void {
-  // The first entry may already be running with the photo this one replaces.
-  if (!queue.includes(shoeId, draining ? 1 : 0)) queue.push(shoeId);
+  if (!queue.includes(shoeId)) queue.push(shoeId);
   markShoeCurationPending(shoeId, true);
+  // Stop reading a replaced photo right away so the new one runs next.
+  if (activeId === shoeId) activeController?.abort();
   void drain();
+}
+
+/** Stops reading a shoe's photo and removes it from the queue (e.g. when its photo or shoe is deleted). */
+export function cancelShoeCuration(shoeId: string): void {
+  for (let i = queue.length - 1; i >= 0; i--) {
+    if (queue[i] === shoeId) queue.splice(i, 1);
+  }
+  if (activeId === shoeId) activeController?.abort();
+  markShoeCurationPending(shoeId, false);
+}
+
+/** Clears queued and in-flight shoe curations (used on data wipe and shutdown). */
+export function clearShoeCurationQueue(): void {
+  queue.length = 0;
+  activeController?.abort();
+  clearPendingShoeCurations();
 }
 
 let sweepTimer: ReturnType<typeof setInterval> | null = null;
@@ -194,5 +224,5 @@ export function startShoeCuration(): void {
 export function stopShoeCuration(): void {
   if (sweepTimer) clearInterval(sweepTimer);
   sweepTimer = null;
-  queue.length = 0;
+  clearShoeCurationQueue();
 }

@@ -3179,6 +3179,10 @@ export function markShoeCurationPending(shoeId: string, pending: boolean): void 
   else pendingShoeCurations.delete(shoeId);
 }
 
+export function clearPendingShoeCurations(): void {
+  pendingShoeCurations.clear();
+}
+
 function rowToShoe(row: ShoeRow): Shoe {
   const hasImage = Boolean(row.image_filename && resolveShoeImagePath(row.image_filename));
   return {
@@ -3201,7 +3205,7 @@ function rowToShoe(row: ShoeRow): Shoe {
     ...(hasImage && row.image_updated_at ? { imageUpdatedAt: row.image_updated_at } : {}),
     ...(row.notes ? { notes: row.notes } : {}),
     ...(row.accent_color ? { accentColor: row.accent_color } : {}),
-    ...(pendingShoeCurations.has(row.id) ? { curationPending: true } : {}),
+    ...(hasImage && pendingShoeCurations.has(row.id) ? { curationPending: true } : {}),
     sortOrder: typeof row.sort_order === 'number' ? row.sort_order : 0,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
@@ -3258,7 +3262,6 @@ export interface SaveShoeInput {
 }
 
 export function saveShoe(input: SaveShoeInput): Shoe {
-  const cleanName = (input.name ?? '').replace(/\s+/g, ' ').trim().slice(0, 80);
   const nowIso = new Date().toISOString();
   const id = input.id?.trim() || crypto.randomUUID();
   const accentColor = input.accentColor?.trim() ? normalizeAccentColor(input.accentColor) : null;
@@ -3270,6 +3273,11 @@ export function saveShoe(input: SaveShoeInput): Shoe {
     const existingRow = db
       .prepare('SELECT * FROM shoes WHERE id = ?')
       .get(id) as unknown as ShoeRow | undefined;
+
+    const cleanName =
+      input.name !== undefined
+        ? input.name.replace(/\s+/g, ' ').trim().slice(0, 80)
+        : (existingRow?.name ?? '');
 
     const brand =
       input.brand !== undefined
@@ -3435,6 +3443,18 @@ export function listAthleteNamedShoes(): Shoe[] {
   return rows.map(rowToShoe);
 }
 
+/** The name and brand the athlete entered, leaving out words a model last wrote. */
+export function getAthleteShoeHints(id: string): { name?: string; brand?: string } | null {
+  const row = db
+    .prepare('SELECT name, brand, curated_json FROM shoes WHERE id = ?')
+    .get(id) as unknown as { name: string; brand: string | null; curated_json: string | null } | undefined;
+  if (!row) return null;
+  const curated = JSON.parse(row.curated_json ?? '{}') as Partial<CuratedShoeDetails>;
+  const name = row.name && row.name !== curated.name ? row.name : undefined;
+  const brand = row.brand && row.brand !== curated.brand ? row.brand : undefined;
+  return { ...(name ? { name } : {}), ...(brand ? { brand } : {}) };
+}
+
 /**
  * Saves what a model read off a shoe's photo. It only fills blanks and replaces its own earlier
  * words, so nothing the athlete typed or picked is lost. `null` marks the photo as read with nothing
@@ -3455,10 +3475,15 @@ export function applyShoeCuration(
     const pick = (current: string | null, field: keyof CuratedShoeDetails): string => {
       const value = current ?? '';
       const isOwn = !value || value === previous[field];
-      const written = (isOwn && details?.[field]) || '';
-      // Only its own words: a value the athlete typed stays theirs even if the model agrees with it.
-      if (details) own[field] = written || (isOwn ? value : '');
-      return written || value;
+      if (!details) return value;
+      if (!isOwn) {
+        // Only its own words: a value the athlete typed stays theirs even if the model agrees with it.
+        own[field] = '';
+        return value;
+      }
+      const next = details[field] || '';
+      own[field] = next;
+      return next;
     };
     db.prepare(
       `UPDATE shoes

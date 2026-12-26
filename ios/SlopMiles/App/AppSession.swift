@@ -152,6 +152,7 @@ final class AppSession {
         watch.stop()
         shoeImages.removeAll()
         curationRefresh?.cancel()
+        curationRefresh = nil
     }
 
     private func rebuildTrainingWeeks(syncWatch: Bool = true) {
@@ -757,10 +758,14 @@ final class AppSession {
         }
         guard curationRefresh == nil else { return }
         curationRefresh = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(4))
-            guard let self, !Task.isCancelled else { return }
-            curationRefresh = nil
-            await loadShoes()
+            defer {
+                if !Task.isCancelled { self?.curationRefresh = nil }
+            }
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(4))
+                guard let self, !Task.isCancelled, shoes.contains(where: { $0.curationPending == true }) else { return }
+                await loadShoes()
+            }
         }
     }
 

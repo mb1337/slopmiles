@@ -338,4 +338,15 @@ describe('Pi Agent integration', () => {
     assert.equal(args[args.indexOf('--model') + 1], 'openrouter/~anthropic/claude-opus');
     assert.equal(args[args.indexOf('--thinking') + 1], 'low');
   });
+
+  it('attaches images with @path and disables tools when imagePaths are given', () => {
+    const args = piCli.buildPiWorkspaceArgs({
+      model: 'openrouter/google/gemini-flash',
+      imagePaths: ['/tmp/ws/photo.jpg', '/tmp/ws/other-1.png'],
+    });
+    assert.ok(args.includes('--no-tools'));
+    assert.equal(args.includes('--tools'), false);
+    assert.ok(args.includes('@/tmp/ws/photo.jpg'));
+    assert.ok(args.includes('@/tmp/ws/other-1.png'));
+  });
 });

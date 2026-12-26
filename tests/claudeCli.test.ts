@@ -165,6 +165,32 @@ describe('Claude Code CLI', () => {
     assert.equal(args.includes('--model'), false);
   });
 
+  it('sends photos as base64 stream-json messages when imagePaths are given', async () => {
+    const pngPath = path.join(tmpDir, 'shoe.png');
+    fs.writeFileSync(
+      pngPath,
+      Buffer.from(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=',
+        'base64'
+      )
+    );
+    setMockMode({ structured: { brand: 'Nike', name: 'Pegasus 41', notes: '', accentColor: '#1f6fd6' } });
+    await claudeCli.runClaudeWorkspacePrompt({
+      cwd: tmpDir,
+      prompt: 'Describe the shoe',
+      claudeCliPath: mockClaudePath,
+      sideTask: true,
+      imagePaths: [pngPath],
+    });
+    const { args, prompt } = readCaptured();
+    assert.equal(args[args.indexOf('--input-format') + 1], 'stream-json');
+    const message = JSON.parse(prompt.trim());
+    assert.equal(message.type, 'user');
+    assert.equal(message.message.content[0].type, 'image');
+    assert.equal(message.message.content[0].source.media_type, 'image/png');
+    assert.deepEqual(message.message.content[1], { type: 'text', text: 'Describe the shoe' });
+  });
+
   it('fails with Claude Code’s own message when the turn errors', async () => {
     setMockMode({ isError: true, subtype: 'success', result: 'Not logged in · Please run /login', exitCode: 1 });
     await assert.rejects(

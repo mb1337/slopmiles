@@ -86,7 +86,7 @@ nonisolated struct ShoeNaming {
         }
         let models = [name, short].compactMap(\.self)
         guard let brand = shoe.brand?.nonEmpty else { return models }
-        return models + models.map { "\(brand) \($0)" } + [brand, brand.hasSuffix("s") ? brand : "\(brand)s"]
+        return models + models.map { "\(brand) \($0)" } + [brand, brand.lowercased().hasSuffix("s") ? brand : "\(brand)s"]
     }
 
     private static func unique(_ phrases: [String], except title: String) -> [String] {

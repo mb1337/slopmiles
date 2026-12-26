@@ -263,7 +263,13 @@ import {
   resolveShoeImagePath,
   saveShoeImageBuffer,
 } from './services/shoeImages.js';
-import { queueShoeCuration, startShoeCuration, stopShoeCuration } from './services/shoeCuration.js';
+import {
+  cancelShoeCuration,
+  clearShoeCurationQueue,
+  queueShoeCuration,
+  startShoeCuration,
+  stopShoeCuration,
+} from './services/shoeCuration.js';
 
 const PORT = Number(process.env.PORT || 3001);
 const HOST = process.env.HOST || '0.0.0.0';
@@ -1268,7 +1274,7 @@ app.put('/api/shoes/:id', shoeJsonParser, (req, res) => {
 
   try {
     const body = req.body ?? {};
-    const name = typeof body.name === 'string' ? body.name.trim() : existing.name;
+    const name = typeof body.name === 'string' ? body.name.trim() : undefined;
 
     let pendingImageBuffer: Buffer | null = null;
     if (typeof body.imageDataUrl === 'string' && body.imageDataUrl.trim()) {
@@ -1303,6 +1309,7 @@ app.put('/api/shoes/:id', shoeJsonParser, (req, res) => {
       setShoeImageMeta(existing.id, savedMeta);
       queueShoeCuration(existing.id);
     } else if (body.removeImage === true) {
+      cancelShoeCuration(existing.id);
       setShoeImageMeta(existing.id, null);
     }
 
@@ -1321,6 +1328,7 @@ app.delete('/api/shoes/:id', (req, res) => {
     res.status(404).json({ error: 'Shoe not found' });
     return;
   }
+  cancelShoeCuration(id);
   const liveSync = getLiveRunsWithCorrections();
   const persistedRuns = listSyncedRuns({ applyCorrections: true });
   res.json({
@@ -1396,6 +1404,7 @@ app.delete('/api/shoes/:id/image', (req, res) => {
     res.status(404).json({ error: 'Shoe not found' });
     return;
   }
+  cancelShoeCuration(existing.id);
   setShoeImageMeta(existing.id, null);
   const shoes = listShoesWithStats();
   const shoe = shoes.find((s) => s.id === existing.id) ?? getShoeById(existing.id);
@@ -2263,6 +2272,7 @@ app.delete('/api/data', (_req, res) => {
     });
     return;
   }
+  clearShoeCurationQueue();
   const deleted = deleteAllUserData();
   resetSchedulerRunState();
   console.log('[data] Deleted all user training data (connections and settings preserved):', deleted);

@@ -385,6 +385,31 @@ describe('Codex CLI integration', () => {
     assert.equal(out.response, 'Easy day.');
   });
 
+  it('passes --image flags before stdin "-" when imagePaths are given', async () => {
+    setMockMode({ loggedIn: true, replyText: '{"brand":"Nike","name":"Pegasus 41","notes":"","accentColor":""}' });
+    const wsDir = fs.mkdtempSync(path.join(tmpDir, 'ws-img-'));
+    const imgA = path.join(wsDir, 'photo.png');
+    const imgB = path.join(wsDir, 'other-1.png');
+    fs.writeFileSync(imgA, 'x');
+    fs.writeFileSync(imgB, 'y');
+
+    await codexCli.runCodexWorkspacePrompt({
+      cwd: wsDir,
+      prompt: 'Read the shoe photo',
+      codexCliPath: mockCodexPath,
+      sideTask: true,
+      imagePaths: [imgA, imgB],
+    });
+    const args = JSON.parse(fs.readFileSync(capturedArgsPath, 'utf8')) as string[];
+    const firstImgIdx = args.indexOf('--image');
+    const stdinIdx = args.lastIndexOf('-');
+    assert.ok(firstImgIdx > 0 && firstImgIdx < stdinIdx);
+    assert.equal(args[firstImgIdx + 1], imgA);
+    assert.equal(args[firstImgIdx + 2], '--image');
+    assert.equal(args[firstImgIdx + 3], imgB);
+    assert.equal(args[args.indexOf('--sandbox') + 1], 'read-only');
+  });
+
   it('surfaces turn.failed errors from Codex CLI', async () => {
     setMockMode({ loggedIn: true, failTurn: true });
     const wsDir = fs.mkdtempSync(path.join(tmpDir, 'ws-fail-'));
