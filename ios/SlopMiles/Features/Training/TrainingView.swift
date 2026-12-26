@@ -18,6 +18,8 @@ struct TrainingView: View {
     @State private var scrollPosition = ScrollPosition()
     /// The day a tapped notification asked for, kept until its week's view switches over.
     @State private var focusedDay: String?
+    /// A note, distance or answer to the coach is being typed, which leaving its day or week would lose.
+    @State private var isDrafting = false
     @State private var isAddingShoe = false
     @State private var error: ErrorMessage?
     @State private var copied = false
@@ -81,6 +83,9 @@ struct TrainingView: View {
             .accordionScrollView(reveal, position: $scrollPosition)
             .scrollDismissesKeyboard(.interactively)
             .measuresSplit($isSplit)
+            .onPreferenceChange(HoldsTrainingDayKey.self) { [$isDrafting] in $isDrafting.wrappedValue = $0 }
+            // Before `applyFocus`, so a day opened from a notification wins.
+            .onChange(of: today) { previous, _ in followToday(from: previous, in: week) }
             .onChange(of: session.trainingFocus, initial: true) { _, _ in
                 applyFocus(weeks: weeks, proxy: proxy)
             }
@@ -100,6 +105,14 @@ struct TrainingView: View {
         .onAppear {
             if expandedDay == nil, let week { expandedDay = defaultDay(in: week) }
         }
+        .onChange(of: isDrafting) { _, _ in
+            // With no week picked, the page moves on when a new week starts: stay on this one for now.
+            if isDrafting {
+                if selectedWeekID == nil { selectedWeekID = week?.id }
+            } else if selectedWeekID == defaultID {
+                selectedWeekID = nil
+            }
+        }
         .onChange(of: week?.id) { _, _ in
             guard let week else { return }
             if let focusedDay, week.days.contains(where: { $0.date == focusedDay }) {
@@ -116,6 +129,14 @@ struct TrainingView: View {
 
     private func select(_ id: String?) {
         selectedWeekID = id
+    }
+
+    /// An app left open overnight moves on to the new day if today was the open one, unless that
+    /// would lose something being typed. A new week opens its own default day once it's selected.
+    private func followToday(from previous: String, in week: TrainingWeek?) {
+        guard expandedDay == previous, !isDrafting else { return }
+        selectedWeekID = nil
+        if let week, week.days.contains(where: { $0.date == today }) { expandedDay = today }
     }
 
     /// `originReviewWeek`: the week whose review wrote this week's plan, when this week shows no review.
@@ -389,6 +410,20 @@ struct TrainingView: View {
             lines.append("")
         }
         return lines.joined(separator: "\n")
+    }
+}
+
+// MARK: - Drafts
+
+private nonisolated struct HoldsTrainingDayKey: PreferenceKey {
+    static let defaultValue = false
+    static func reduce(value: inout Bool, nextValue: () -> Bool) { value = value || nextValue() }
+}
+
+extension View {
+    /// Keeps Training on the open day and week when the date changes, while `isDrafting`.
+    func holdsTrainingDay(_ isDrafting: Bool) -> some View {
+        transformPreference(HoldsTrainingDayKey.self) { $0 = $0 || isDrafting }
     }
 }
 

@@ -49,6 +49,7 @@ struct CoachReviewSection: View {
         }
         .padding(.top, 28)
         .overlay(alignment: .top) { Hairline() }
+        .holdsTrainingDay(!filledAnswers.isEmpty)
         .errorAlert($error)
     }
 
