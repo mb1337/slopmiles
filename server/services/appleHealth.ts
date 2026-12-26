@@ -356,13 +356,16 @@ function todayIsoFor(timezone: string): string {
   return getLocalDateIso(new Date(), timezone);
 }
 
-export function getHeartRateProfile(todayIso?: string): HeartRateProfile {
+export function getHeartRateProfile(
+  todayIso?: string,
+  source: HealthDataSource = 'apple_health'
+): HeartRateProfile {
   const timezone = getScheduleConfig().timezone;
   const today = todayIso ?? todayIsoFor(timezone);
   return estimateHeartRateProfile({
-    workouts: listHealthWorkouts({ startDate: addDaysIso(today, -366) }),
-    daily: listHealthDailyMetrics({ startDate: addDaysIso(today, -60) }),
-    characteristics: getAppleHealthMeta().characteristics,
+    workouts: listHealthWorkouts({ source, startDate: addDaysIso(today, -366) }),
+    daily: listHealthDailyMetrics({ source, startDate: addDaysIso(today, -60) }),
+    characteristics: (source === 'garmin' ? getGarminMeta() : getAppleHealthMeta()).characteristics,
     todayIso: today,
   });
 }
@@ -370,7 +373,7 @@ export function getHeartRateProfile(todayIso?: string): HeartRateProfile {
 /** Raise this when runs are read differently from the same upload, so stored ones are refreshed at the next sync. */
 const PROJECTION_VERSION = 2;
 
-const profileKey = (p: HeartRateProfile) =>
+export const profileKey = (p: HeartRateProfile) =>
   `${p.maxHr}/${p.restingHr}/${p.sex ?? ''}/v${PROJECTION_VERSION}`;
 
 /** Re-projects Apple Health running workouts into synced runs (all of them, or `ids`). */
@@ -820,7 +823,7 @@ export function buildHealthCoachContext(options: {
       runCorrections: listRunCorrections(),
       characteristics: meta.characteristics,
       lastSyncAt: meta.lastSyncAt,
-      device: meta.accountName ? `Garmin Connect (${meta.accountName})` : 'Garmin Connect',
+      device: 'Garmin Connect',
       ...(options.seriesDays !== undefined ? { seriesDays: options.seriesDays } : {}),
     });
   }

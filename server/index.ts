@@ -172,12 +172,14 @@ import {
   otherHealthUploader,
 } from './services/appleHealth.js';
 import {
+  GarminApiError,
   GarminAuthError,
   GarminRateLimitError,
   hasPendingGarminMfa,
   normalizeGarminDomain,
 } from './services/garminClient.js';
 import {
+  cancelGarminSync,
   clearAllPushedGarminWorkouts,
   deleteGarminLocalData,
   disconnectGarmin,
@@ -1043,18 +1045,41 @@ function disableAppleHealthSource(): void {
   saveLiveRunsCache(null);
 }
 
+/**
+ * Stops using Garmin by switching to demo data, or in production to Apple Health, where a new
+ * server starts. Staying on Garmin would sync deleted data straight back.
+ */
 function disableGarminSource(): void {
   if (getDataSource() !== 'garmin') return;
-  if (getAppleHealthStatus().hasData) {
-    saveDataSource('apple_health');
-    saveLiveRunsCache(null);
-    refreshGarminSyncScheduler();
-    return;
-  }
-  if (!isDemoDataAvailable()) return;
-  saveDataSource('demo');
+  saveDataSource(
+    getAppleHealthStatus().hasData || !isDemoDataAvailable() ? 'apple_health' : 'demo'
+  );
   saveLiveRunsCache(null);
   refreshGarminSyncScheduler();
+}
+
+/** Garmin's own failures keep their status (rate limit, unreachable); rejected sign-ins get `auth`. */
+function sendGarminError(
+  res: express.Response,
+  err: unknown,
+  options: { action: string; auth: 400 | 401; withStatus?: boolean }
+): void {
+  const httpStatus =
+    err instanceof GarminRateLimitError
+      ? 429
+      : err instanceof GarminAuthError
+        ? options.auth
+        : err instanceof GarminApiError
+          ? 502
+          : 500;
+  if (httpStatus >= 500) console.error(`[garmin] ${options.action} failed:`, err);
+  res.status(httpStatus).json({
+    error: err instanceof Error ? err.message : String(err),
+    ...(err instanceof GarminAuthError ? { code: err.code } : {}),
+    ...(options.withStatus
+      ? { status: getGarminStatus({ mfaPending: hasPendingGarminMfa() }) }
+      : {}),
+  });
 }
 
 app.post('/api/apple-health/disable', (req: AuthenticatedRequest, res) => {
@@ -1100,20 +1125,13 @@ app.post('/api/garmin/login', async (req, res) => {
     }
 
     refreshGarminSyncScheduler();
-    // Kick off an initial sync in the background if requested, or let the client call /api/garmin/sync.
     res.json({
       status: 'connected',
       garmin: result.garmin,
       settings: getAppSettings(),
     });
   } catch (err) {
-    const httpStatus =
-      err instanceof GarminRateLimitError ? 429 : err instanceof GarminAuthError ? 400 : 500;
-    if (httpStatus === 500) console.error('[garmin] Login failed:', err);
-    res.status(httpStatus).json({
-      error: err instanceof Error ? err.message : String(err),
-      ...(err instanceof GarminAuthError ? { code: err.code } : {}),
-    });
+    sendGarminError(res, err, { action: 'Login', auth: 400 });
   }
 });
 
@@ -1135,13 +1153,7 @@ app.post('/api/garmin/mfa', async (req, res) => {
       settings: getAppSettings(),
     });
   } catch (err) {
-    const httpStatus =
-      err instanceof GarminRateLimitError ? 429 : err instanceof GarminAuthError ? 400 : 500;
-    if (httpStatus === 500) console.error('[garmin] MFA verification failed:', err);
-    res.status(httpStatus).json({
-      error: err instanceof Error ? err.message : String(err),
-      ...(err instanceof GarminAuthError ? { code: err.code } : {}),
-    });
+    sendGarminError(res, err, { action: 'MFA verification', auth: 400 });
   }
 });
 
@@ -1163,11 +1175,14 @@ app.post('/api/garmin/sync', async (req, res) => {
   try {
     const fullHistory = req.body?.fullHistory === true || req.query.fullHistory === 'true';
     const synced = await syncGarminInbound({ fullHistory });
-    let updatedReports: WeeklyReportRecord[] = [];
+    let updatedReports = synced.updatedReports;
     let autoAmendmentStarted = false;
     if (getDataSource() === 'garmin') {
       const state = await syncLiveRuns({ force: false });
-      updatedReports = state.updatedReports ?? [];
+      // Matching starts from the reports the sync changed, so its version is the newer one.
+      const matched = state.updatedReports ?? [];
+      const matchedIds = new Set(matched.map((report) => report.id));
+      updatedReports = [...updatedReports.filter((r) => !matchedIds.has(r.id)), ...matched];
       const autoAmend = await maybeTriggerAutoAmendmentForPreviousWeek({
         dataSource: 'garmin',
         rawRecentRuns: state.runs,
@@ -1190,13 +1205,7 @@ app.post('/api/garmin/sync', async (req, res) => {
       ...(autoAmendmentStarted ? { autoAmendmentStarted: true } : {}),
     });
   } catch (err) {
-    const httpStatus =
-      err instanceof GarminRateLimitError ? 429 : err instanceof GarminAuthError ? 401 : 500;
-    if (httpStatus === 500) console.error('[garmin] Sync failed:', err);
-    res.status(httpStatus).json({
-      error: err instanceof Error ? err.message : String(err),
-      status: getGarminStatus({ mfaPending: hasPendingGarminMfa() }),
-    });
+    sendGarminError(res, err, { action: 'Sync', auth: 401, withStatus: true });
   }
 });
 
@@ -1233,12 +1242,7 @@ app.post('/api/garmin/workouts/push', async (_req, res) => {
       settings: getAppSettings(),
     });
   } catch (err) {
-    const httpStatus =
-      err instanceof GarminRateLimitError ? 429 : err instanceof GarminAuthError ? 401 : 500;
-    res.status(httpStatus).json({
-      error: err instanceof Error ? err.message : String(err),
-      status: getGarminStatus({ mfaPending: hasPendingGarminMfa() }),
-    });
+    sendGarminError(res, err, { action: 'Workout push', auth: 401, withStatus: true });
   }
 });
 
@@ -1253,7 +1257,7 @@ app.delete('/api/garmin/workouts', async (_req, res) => {
       settings: getAppSettings(),
     });
   } catch (err) {
-    res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+    sendGarminError(res, err, { action: 'Workout removal', auth: 400, withStatus: true });
   }
 });
 
@@ -2552,7 +2556,10 @@ app.delete('/api/data', (_req, res) => {
     return;
   }
   clearShoeCurationQueue();
+  cancelGarminSync();
   const deleted = deleteAllUserData();
+  // The plans are gone, so their workouts come off the Garmin calendar too.
+  triggerGarminWorkoutPushInBackground();
   resetSchedulerRunState();
   console.log('[data] Deleted all user training data (connections and settings preserved):', deleted);
   res.json({

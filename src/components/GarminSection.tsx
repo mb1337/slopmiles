@@ -9,7 +9,12 @@ import {
   Trash2,
   Watch,
 } from 'lucide-react';
-import type { AppSettings, GarminDomain, GarminStatus } from '../../shared/types';
+import type {
+  AppSettings,
+  GarminDomain,
+  GarminStatus,
+  WeeklyReportRecord,
+} from '../../shared/types';
 import { api, AuthRequiredError } from '../lib/api';
 import { formatDateWithYear, formatTimeAgo } from '../lib/format';
 import { ConfirmDialog } from './ConfirmDialog';
@@ -20,7 +25,7 @@ interface GarminSectionProps {
   active: boolean;
   /** Compact mode for first-run onboarding (hides destructive cleanup controls). */
   compact?: boolean;
-  onSettingsUpdated: (settings: AppSettings) => void;
+  onSettingsUpdated: (settings: AppSettings, updatedReports?: WeeklyReportRecord[]) => void;
   onNotice?: (kind: 'ok' | 'err', message: string) => void;
 }
 
@@ -60,6 +65,10 @@ export function GarminSection({
   const [confirmClearWorkouts, setConfirmClearWorkouts] = useState(false);
 
   const connected = Boolean(status?.connected);
+  // Entering a code answers an expired session, so its error is out of date by then.
+  const errorText =
+    inlineError ||
+    (mfaSessionId ? null : status?.lastSyncError || status?.lastWorkoutPushError);
 
   const reportOk = (message: string) => {
     setInlineError(null);
@@ -80,7 +89,7 @@ export function GarminSection({
     setInlineStatus('Connected! Syncing your Garmin runs and health metrics…');
     try {
       const syncRes = await api.garminSync();
-      onSettingsUpdated(syncRes.settings);
+      onSettingsUpdated(syncRes.settings, syncRes.updatedReports);
       reportOk(
         `Synced ${syncRes.synced.runsUpserted} runs and ${syncRes.synced.dailyMetricsUpserted} days of metrics from Garmin.`
       );
@@ -154,7 +163,7 @@ export function GarminSection({
     setBusyAction('sync');
     try {
       const res = await api.garminSync();
-      onSettingsUpdated(res.settings);
+      onSettingsUpdated(res.settings, res.updatedReports);
       reportOk(
         `Synced ${res.synced.runsUpserted} runs and ${res.synced.dailyMetricsUpserted} days of metrics from Garmin.`
       );
@@ -175,7 +184,7 @@ export function GarminSection({
       reportOk(
         checked
           ? 'Planned workouts will automatically sync to your Garmin Connect calendar.'
-          : 'Automatic Garmin workout pushing turned off.'
+          : 'Automatic pushing is off. Workouts already on your Garmin calendar stay there.'
       );
     } catch (err) {
       reportErr(err);
@@ -219,6 +228,10 @@ export function GarminSection({
     try {
       const res = await api.clearGarminWorkouts();
       onSettingsUpdated(res.settings);
+      if (res.errors.length > 0) {
+        setInlineError(`Some workouts are still on Garmin. ${res.errors[0]}`);
+        return;
+      }
       reportOk(
         res.removed > 0
           ? `Removed ${res.removed} SlopMiles ${res.removed === 1 ? 'workout' : 'workouts'} from Garmin Connect.`
@@ -612,10 +625,8 @@ export function GarminSection({
             {inlineStatus}
           </p>
         )}
-        {(inlineError || status?.lastSyncError || status?.lastWorkoutPushError) && (
-          <p className="text-xs font-medium text-rose-700 dark:text-rose-300">
-            {inlineError || status?.lastSyncError || status?.lastWorkoutPushError}
-          </p>
+        {errorText && (
+          <p className="text-xs font-medium text-rose-700 dark:text-rose-300">{errorText}</p>
         )}
       </div>
 
@@ -646,6 +657,8 @@ export function GarminSection({
         <p className="text-sm text-stone-600 dark:text-stone-300">
           SlopMiles will remove your Garmin session tokens and stop syncing runs and pushing
           workouts. Already synced Garmin history stays on your server unless you delete it.
+          {(status?.pushedWorkoutsCount ?? 0) > 0 &&
+            ' Workouts on your Garmin calendar stay there too; use Remove Pushed Workouts first to clear them.'}
         </p>
       </ConfirmDialog>
 
@@ -673,8 +686,8 @@ export function GarminSection({
         }
       >
         <p className="text-sm text-stone-600 dark:text-stone-300">
-          This unschedules and deletes all workouts SlopMiles pushed to your Garmin Connect
-          calendar. Your plans in SlopMiles stay untouched.
+          This takes every workout SlopMiles pushed off your Garmin Connect calendar and turns off
+          automatic pushing. Your plans in SlopMiles stay untouched.
         </p>
       </ConfirmDialog>
 
@@ -702,7 +715,8 @@ export function GarminSection({
         }
       >
         <p className="text-sm text-stone-600 dark:text-stone-300">
-          This deletes all Garmin workouts, runs, and daily health metrics stored in SlopMiles.
+          This deletes all Garmin workouts, runs, and daily health metrics stored in SlopMiles
+          {active && ' and stops using Garmin for your runs'}.
           Nothing is deleted from your Garmin Connect account, and any Apple Health data stays
           untouched.
         </p>

@@ -217,8 +217,11 @@ export async function scoreWorkoutEffort(
   if (runs.length === 0) return null;
   const comparison = compareWorkout(workout, report.dataSource, runs);
 
-  // Without Apple Health data the zones are only a guess, so leave them out.
-  const profile = getHeartRateProfile(workout.date);
+  // Without watch data the zones are only a guess, so leave them out.
+  const profile = getHeartRateProfile(
+    workout.date,
+    runs[0].source === 'garmin' ? 'garmin' : 'apple_health'
+  );
   const heartRateZones =
     profile.maxHrSource === 'default'
       ? undefined

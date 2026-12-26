@@ -40,6 +40,9 @@ struct GarminSection: View {
             } else {
                 signInView
             }
+            if !compact, let garmin, garmin.hasData {
+                deleteDataButton
+            }
 
             if let statusMessage {
                 Text(statusMessage)
@@ -136,6 +139,14 @@ struct GarminSection: View {
                     .disabled(isWorking)
                 }
 
+                Picker("Region", selection: $domain) {
+                    Text("Global (garmin.com)").tag("garmin.com")
+                    Text("China (garmin.cn)").tag("garmin.cn")
+                }
+                .pickerStyle(.menu)
+                .tint(theme.accent)
+                .disabled(isWorking)
+
                 Text("Your Garmin password is never stored. SlopMiles keeps only OAuth tokens on your server.")
                     .bodyFont(11)
                     .foregroundStyle(SlopTheme.muted)
@@ -164,6 +175,7 @@ struct GarminSection: View {
                 Button("Use Garmin as Active Source") {
                     run("Couldn't switch to Garmin") {
                         try await session.updateSettings(SettingsPatch(dataSource: "garmin"))
+                        await session.refreshAll()
                         statusMessage = String(localized: "Switched active run source to Garmin.")
                     }
                 }
@@ -227,6 +239,8 @@ struct GarminSection: View {
                         let res = try await session.call { try await $0.pushGarminWorkouts() }
                         await session.loadSettings()
                         let r = res.result
+                        // The section shows the server's `lastWorkoutPushError`.
+                        guard r.errors.isEmpty else { return }
                         statusMessage = String(localized: "Garmin calendar updated (\(r.pushed) added, \(r.updated) updated, \(r.removed) removed).")
                     }
                 } label: {
@@ -248,9 +262,12 @@ struct GarminSection: View {
                                     run("Couldn't remove Garmin workouts") {
                                         let res = try await session.call { try await $0.clearGarminWorkouts() }
                                         await session.loadSettings()
+                                        guard res.errors?.isEmpty != false else { return }
                                         statusMessage = String(localized: "Removed \(res.removed) workouts from Garmin Connect.")
                                     }
                                 }
+                            } message: {
+                                Text("This also turns off automatic pushing. Your plans in SlopMiles stay untouched.")
                             }
                     }
 
@@ -266,29 +283,30 @@ struct GarminSection: View {
                                 }
                             }
                         } message: {
-                            Text("SlopMiles removes your Garmin tokens. Already synced history stays on your server unless you delete it.")
+                            Text(garmin.pushedWorkoutsCount > 0
+                                ? "SlopMiles removes your Garmin tokens. Synced history stays on your server, and pushed workouts stay on your Garmin calendar unless you remove them first."
+                                : "SlopMiles removes your Garmin tokens. Already synced history stays on your server unless you delete it.")
                         }
-
-                    if garmin.hasData {
-                        Button("Delete Data") { confirmingDeleteData = true }
-                            .buttonStyle(GhostButtonStyle(color: Hue.rose.strongText))
-                            .disabled(isWorking)
-                            .confirmationDialog("Delete synced Garmin data?", isPresented: $confirmingDeleteData, titleVisibility: .visible) {
-                                Button("Delete Garmin Data", role: .destructive) {
-                                    run("Couldn't delete Garmin data") {
-                                        _ = try await session.call { try await $0.deleteGarminData() }
-                                        await session.loadSettings()
-                                        await session.refreshAll()
-                                        statusMessage = String(localized: "Deleted synced Garmin data from SlopMiles.")
-                                    }
-                                }
-                            } message: {
-                                Text("Deletes Garmin runs, workouts and daily metrics from this server. Nothing is deleted from your Garmin Connect account.")
-                            }
-                    }
                 }
             }
         }
+    }
+
+    private var deleteDataButton: some View {
+        Button("Delete Synced Garmin Data") { confirmingDeleteData = true }
+            .buttonStyle(GhostButtonStyle(color: Hue.rose.strongText))
+            .disabled(isWorking)
+            .confirmationDialog("Delete synced Garmin data?", isPresented: $confirmingDeleteData, titleVisibility: .visible) {
+                Button("Delete Garmin Data", role: .destructive) {
+                    run("Couldn't delete Garmin data") {
+                        _ = try await session.call { try await $0.deleteGarminData() }
+                        await session.refreshAll()
+                        statusMessage = String(localized: "Deleted synced Garmin data from SlopMiles.")
+                    }
+                }
+            } message: {
+                Text("Deletes Garmin runs, workouts and daily metrics from this server and stops using Garmin for your runs. Nothing is deleted from your Garmin Connect account.")
+            }
     }
 
     private func statTile(_ label: String, _ value: String) -> some View {
@@ -325,15 +343,19 @@ struct GarminSection: View {
             }
             password = ""
             serviceTicket = ""
-            await session.loadSettings()
-            let syncRes = try await session.call { try await $0.garminSync() }
-            await session.loadSettings()
-            await session.refreshAll()
-            if let counts = syncRes.synced {
-                statusMessage = String(localized: "Connected and synced \(counts.runsUpserted) runs from Garmin.")
-            } else {
-                statusMessage = String(localized: "Connected to Garmin Connect.")
-            }
+            await syncAfterSignIn()
+        }
+    }
+
+    /// Signing in worked by now, so a failed first sync shows as a sync error, not a sign-in one.
+    private func syncAfterSignIn() async {
+        await session.loadSettings()
+        let result = try? await session.call { try await $0.garminSync() }
+        await session.refreshAll()
+        if let counts = result?.synced {
+            statusMessage = String(localized: "Connected and synced \(counts.runsUpserted) runs from Garmin.")
+        } else {
+            statusMessage = String(localized: "Connected to Garmin Connect.")
         }
     }
 
@@ -349,15 +371,7 @@ struct GarminSection: View {
             mfaSessionID = nil
             mfaMessage = nil
             mfaCode = ""
-            await session.loadSettings()
-            let syncRes = try await session.call { try await $0.garminSync() }
-            await session.loadSettings()
-            await session.refreshAll()
-            if let counts = syncRes.synced {
-                statusMessage = String(localized: "Connected and synced \(counts.runsUpserted) runs from Garmin.")
-            } else {
-                statusMessage = String(localized: "Connected to Garmin Connect.")
-            }
+            await syncAfterSignIn()
         }
     }
 

@@ -192,6 +192,12 @@ export interface GarminTokenStore {
   saveTokens(tokens: GarminTokens | null): void;
 }
 
+/**
+ * Refreshes in progress, by token store. A sync and a calendar push each make their own client, but
+ * Garmin accepts a refresh token only once, so they have to share one refresh.
+ */
+const refreshesInFlight = new WeakMap<GarminTokenStore, Promise<GarminTokens>>();
+
 const defaultTokenStore: GarminTokenStore = {
   getTokens: () => getGarminTokens(),
   saveTokens: (tokens) => saveGarminTokens(tokens),
@@ -217,7 +223,6 @@ export class GarminClient {
   private readonly fetchImpl: FetchLike;
   private readonly tokenStore: GarminTokenStore;
   private readonly now: () => number;
-  private refreshPromise: Promise<GarminTokens> | null = null;
 
   constructor(options?: GarminClientOptions) {
     this.fetchImpl = options?.fetchImpl ?? ((input, init) => fetch(input, init));
@@ -225,16 +230,22 @@ export class GarminClient {
     this.now = options?.now ?? (() => Date.now());
   }
 
+  /** The timeout also covers reading the body. */
   private async fetchWithTimeout(url: string, init?: RequestInit): Promise<Response> {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
     try {
       return await this.fetchImpl(url, {
         ...init,
-        signal: init?.signal ?? controller.signal,
+        signal: init?.signal ?? AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       });
-    } finally {
-      clearTimeout(timer);
+    } catch (err) {
+      const timedOut = err instanceof Error && err.name === 'TimeoutError';
+      throw new GarminApiError(
+        503,
+        timedOut
+          ? 'Garmin Connect took too long to answer. Try again in a few minutes.'
+          : "Couldn't reach Garmin Connect. Check your server's internet connection and try again.",
+        err instanceof Error ? err.message : String(err)
+      );
     }
   }
 
@@ -567,15 +578,17 @@ export class GarminClient {
     throw new GarminAuthError(lastError);
   }
 
-  async refreshTokens(current?: GarminTokens): Promise<GarminTokens> {
-    if (this.refreshPromise) {
-      return this.refreshPromise;
-    }
+  /** Renews the sign-in. `rejected` is the token Garmin just refused, if any. */
+  async refreshTokens(rejected?: GarminTokens): Promise<GarminTokens> {
+    const running = refreshesInFlight.get(this.tokenStore);
+    if (running) return running;
     const run = async (): Promise<GarminTokens> => {
-      const tokens = current ?? this.tokenStore.getTokens();
+      const tokens = this.tokenStore.getTokens();
       if (!tokens?.refreshToken) {
         throw new GarminAuthError('Not signed in to Garmin Connect.');
       }
+      // Another request already replaced the token this one was refused with.
+      if (rejected && rejected.accessToken !== tokens.accessToken) return tokens;
       const domain = normalizeGarminDomain(tokens.domain);
       const clientId = tokens.clientId || DI_CLIENT_IDS[0];
       const tokenUrl = `https://diauth.${domain}/di-oauth2-service/oauth/token`;
@@ -594,9 +607,6 @@ export class GarminClient {
         },
         body: body.toString(),
       });
-      if (res.status === 429) {
-        throw new GarminRateLimitError('Garmin Connect rate-limited token refresh. Try again shortly.');
-      }
       const text = await res.text();
       let data: DiTokenResponse | null = null;
       try {
@@ -604,11 +614,27 @@ export class GarminClient {
       } catch {
         data = null;
       }
-      if (!res.ok || !data?.access_token) {
+      // Signed out, or signed in again, while Garmin was answering: that decision stands.
+      const latest = this.tokenStore.getTokens();
+      if (latest?.refreshToken !== tokens.refreshToken) {
+        if (latest?.accessToken) return latest;
+        throw new GarminAuthError('Not signed in to Garmin Connect.');
+      }
+      if (res.status === 429) {
+        throw new GarminRateLimitError('Garmin Connect rate-limited token refresh. Try again shortly.');
+      }
+      if (res.status === 400 || res.status === 401) {
+        // The refresh token is dead for good. Dropping it brings the sign-in form back.
+        this.tokenStore.saveTokens(null);
         throw new GarminAuthError(
-          data?.error_description ||
-            'Your Garmin Connect session expired. Sign in again in Settings → Connection.',
+          'Your Garmin Connect session expired. Sign in again in Settings → Connection.',
           'garmin_session_expired'
+        );
+      }
+      if (!res.ok || !data?.access_token) {
+        throw new GarminApiError(
+          res.status,
+          `Garmin Connect couldn't renew the sign-in (HTTP ${res.status}). Try again in a few minutes.`
         );
       }
       const nowMs = this.now();
@@ -633,10 +659,11 @@ export class GarminClient {
       return rotated;
     };
 
-    this.refreshPromise = run().finally(() => {
-      this.refreshPromise = null;
+    const refresh = run().finally(() => {
+      refreshesInFlight.delete(this.tokenStore);
     });
-    return this.refreshPromise;
+    refreshesInFlight.set(this.tokenStore, refresh);
+    return refresh;
   }
 
   private async ensureAccessToken(): Promise<GarminTokens> {
@@ -698,7 +725,7 @@ export class GarminClient {
     }
     const text = await res.text();
     if (!res.ok) {
-      if (res.status === 401 || res.status === 403) {
+      if (res.status === 401) {
         throw new GarminAuthError(
           'Garmin Connect authorization failed. Sign in again in Settings → Connection.',
           'garmin_session_expired'
@@ -711,7 +738,11 @@ export class GarminClient {
       );
     }
     if (!text.trim()) return null;
-    return JSON.parse(text) as T;
+    try {
+      return JSON.parse(text) as T;
+    } catch {
+      throw new GarminApiError(502, `Garmin Connect sent an unreadable answer on ${method} ${apiPath}`);
+    }
   }
 
   // -------------------------------------------------------------------------
@@ -734,7 +765,10 @@ export class GarminClient {
     const data = await this.requestJson<GarminActivitySummary[]>(
       `/activitylist-service/activities/search/activities?start=${Math.max(0, start)}&limit=${Math.max(1, limit)}`
     );
-    return Array.isArray(data) ? data : [];
+    if (data !== null && !Array.isArray(data)) {
+      throw new GarminApiError(502, 'Garmin Connect sent an unexpected activity list.');
+    }
+    return data ?? [];
   }
 
   async getActivityDetails(activityId: string | number): Promise<GarminActivityDetails | null> {

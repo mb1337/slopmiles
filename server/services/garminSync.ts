@@ -19,12 +19,13 @@ import type {
   SyncedRun,
   WeeklyReportRecord,
 } from '../../shared/types.js';
-import { addDaysIso } from '../../shared/trainingWeeks.js';
-import { getLocalDateIso } from '../../shared/workoutUtils.js';
+import { addDaysIso, diffDaysIso } from '../../shared/trainingWeeks.js';
+import { getLocalDateIso, getRunLocalTimestamp } from '../../shared/workoutUtils.js';
 import {
   clearGarminScheduledWorkouts,
   deleteAllGarminData,
   deleteGarminScheduledWorkout,
+  deleteHealthWorkouts,
   getAthleteProfile,
   getDataSource,
   getGarminMeta,
@@ -34,7 +35,9 @@ import {
   listGarminScheduledWorkouts,
   listHealthDailyMetrics,
   listHealthWorkouts,
+  listSyncedRuns,
   listWeeklyReports,
+  removeHealthRunReferences,
   saveDataSource,
   saveGarminMeta,
   saveGarminTokens,
@@ -44,9 +47,14 @@ import {
   upsertHealthWorkouts,
   upsertSyncedRuns,
   type GarminMeta,
+  type GarminScheduledWorkoutRecord,
 } from '../db.js';
+import { getHeartRateProfile, profileKey } from './appleHealth.js';
 import {
+  GarminApiError,
+  GarminAuthError,
   GarminClient,
+  GarminRateLimitError,
   clearPendingGarminMfa,
   hasPendingGarminMfa,
   normalizeGarminDomain,
@@ -66,22 +74,21 @@ import {
   buildGarminWorkoutsForDay,
   type BuiltGarminWorkout,
 } from './garminWorkoutBuilder.js';
-import {
-  estimateHeartRateProfile,
-  healthWorkoutLocalTimestamp,
-  healthWorkoutToRun,
-  isHealthRunActivity,
-} from './healthAnalytics.js';
+import { healthWorkoutToRun, isHealthRunActivity } from './healthAnalytics.js';
 
 const INITIAL_ACTIVITY_LOOKBACK_DAYS = 365 * 2;
 const INCREMENTAL_ACTIVITY_LOOKBACK_DAYS = 21;
 const DETAIL_FETCH_WINDOW_DAYS = 90;
 const INITIAL_DAILY_LOOKBACK_DAYS = 90;
 const INCREMENTAL_DAILY_LOOKBACK_DAYS = 10;
+const DAILY_DETAIL_DAYS = 28;
+const ACTIVITY_PAGE_SIZE = 50;
+const MAX_ACTIVITY_PAGES = 12;
 const MAX_SERIES_POINTS = 20_000;
 
 let syncInFlight: Promise<GarminInboundSyncResult> | null = null;
-let pushInFlight: Promise<GarminWorkoutPushResult> | null = null;
+/** Goes up when synced data is deleted or the account signs out, so a running sync stops writing. */
+let syncGeneration = 0;
 
 // ---------------------------------------------------------------------------
 // Normalization helpers (Garmin API -> HealthWorkoutUpload & HealthDailyMetrics)
@@ -107,12 +114,13 @@ export function mapGarminActivityType(typeKey: string | undefined): {
     case 'virtual_run':
       return { activityType: 'running', isIndoor: true };
     case 'strength_training':
-    case 'fitness_equipment':
       return { activityType: 'traditionalStrengthTraining', isIndoor: true };
     case 'hiit':
+      return { activityType: 'highIntensityIntervalTraining', isIndoor: true };
+    case 'indoor_cardio':
+      return { activityType: 'mixedCardio', isIndoor: true };
     case 'functional_strength_training':
     case 'cross_fit':
-    case 'indoor_cardio':
       return { activityType: 'functionalStrengthTraining', isIndoor: true };
     case 'core_training':
       return { activityType: 'coreTraining', isIndoor: true };
@@ -180,6 +188,27 @@ export function extractGarminLocalDate(
 }
 
 /**
+ * The time zone an activity was recorded in: the athlete's own, or a UTC offset such as `+09:00`
+ * when Garmin's local start time shows they were elsewhere. Keeps runs on the right day on trips.
+ */
+export function garminActivityTimeZone(
+  startTimeLocal: string | undefined,
+  startIso: string,
+  timezone?: string
+): string | undefined {
+  const local = parseGarminUtcTimestamp(startTimeLocal);
+  if (!local) return timezone;
+  if (timezone && getRunLocalTimestamp(startIso, timezone).dateTime === local.slice(0, 19)) {
+    return timezone;
+  }
+  const offset = Math.round((Date.parse(local) - Date.parse(startIso)) / 60_000);
+  if (offset % 15 !== 0 || Math.abs(offset) > 14 * 60) return timezone;
+  const minutes = Math.abs(offset);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${offset < 0 ? '-' : '+'}${pad(Math.floor(minutes / 60))}:${pad(minutes % 60)}`;
+}
+
+/**
  * Extracts time-series arrays from Garmin's column-oriented `activityDetailMetrics`.
  * Deliberately ignores GPS coordinates (`directLatitude`/`directLongitude`) so routes never hit
  * the server database.
@@ -205,7 +234,19 @@ export function extractGarminSeries(
   const distIdx = indexByKey.get('sumDistance');
   const speedIdx = indexByKey.get('directSpeed');
   const powerIdx = indexByKey.get('directPower');
-  const cadenceIdx = indexByKey.get('directRunCadence') ?? indexByKey.get('directDoubleCadence');
+  // Double cadence counts both feet. Run cadence counts one on some watches and both on others, so
+  // decide from the whole run: doubling single samples would turn walking breaks into sprints.
+  const doubleCadenceIdx = indexByKey.get('directDoubleCadence');
+  const cadenceIdx = doubleCadenceIdx ?? indexByKey.get('directRunCadence');
+  const cadenceSamples =
+    cadenceIdx === undefined
+      ? []
+      : details.activityDetailMetrics
+          .map((row) => row.metrics?.[cadenceIdx])
+          .filter((v): v is number => isNum(v) && v > 0)
+          .toSorted((a, b) => a - b);
+  const cadenceFactor =
+    doubleCadenceIdx === undefined && cadenceSamples[cadenceSamples.length >> 1] < 115 ? 2 : 1;
   const strideIdx = indexByKey.get('directStrideLength');
   const voIdx = indexByKey.get('directVerticalOscillation');
   const gctIdx = indexByKey.get('directGroundContactTime') ?? indexByKey.get('directStanceTime');
@@ -247,9 +288,7 @@ export function extractGarminSeries(
       power.push([offsetSec, m[powerIdx] as number]);
     }
     if (cadenceIdx !== undefined && isNum(m[cadenceIdx]) && (m[cadenceIdx] as number) > 0 && (m[cadenceIdx] as number) <= 400) {
-      // Garmin directRunCadence can be steps/min (double) or strides/min (single) depending on watch.
-      const rawCad = m[cadenceIdx] as number;
-      cadence.push([offsetSec, rawCad < 115 ? rawCad * 2 : rawCad]);
+      cadence.push([offsetSec, (m[cadenceIdx] as number) * cadenceFactor]);
     }
     if (strideIdx !== undefined && isNum(m[strideIdx]) && (m[strideIdx] as number) > 0) {
       const rawStride = m[strideIdx] as number;
@@ -321,8 +360,9 @@ export function garminActivityToHealthWorkout(options: {
       : isNum(activity.duration) && activity.duration > 0
         ? activity.duration
         : 0;
+  // Moving time means nothing without distance: a strength session barely "moves".
   const durationSeconds =
-    isNum(activity.movingDuration) && activity.movingDuration > 0
+    isNum(activity.movingDuration) && activity.movingDuration > 0 && (activity.distance ?? 0) > 0
       ? activity.movingDuration
       : isNum(activity.duration) && activity.duration > 0
         ? activity.duration
@@ -330,6 +370,7 @@ export function garminActivityToHealthWorkout(options: {
   const endDate = new Date(startMs + Math.max(elapsedSeconds, durationSeconds) * 1000).toISOString();
   const { activityType, isIndoor } = mapGarminActivityType(activity.activityType?.typeKey);
   const localDate = extractGarminLocalDate(activity.startTimeLocal, startDate, timezone);
+  const timeZone = garminActivityTimeZone(activity.startTimeLocal, startDate, timezone);
 
   const stats: NonNullable<HealthWorkoutUpload['stats']> = {};
   if (isNum(activity.averageHR) || isNum(activity.maxHR)) {
@@ -397,7 +438,7 @@ export function garminActivityToHealthWorkout(options: {
     isIndoor,
     startDate,
     endDate,
-    ...(timezone ? { timeZone: timezone } : {}),
+    ...(timeZone ? { timeZone } : {}),
     durationSeconds,
     ...(isNum(activity.distance) && activity.distance > 0 ? { distanceMeters: activity.distance } : {}),
     ...(isNum(activity.calories) && activity.calories > 0 ? { activeEnergyKcal: Math.round(activity.calories) } : {}),
@@ -470,9 +511,6 @@ export function mergeGarminDailyMetrics(options: {
       if (isNum(s.averageSpo2) && s.averageSpo2 >= 50 && s.averageSpo2 <= 100) {
         m.oxygenSaturationPct = Math.round(s.averageSpo2 * 10) / 10;
       }
-      if (isNum(s.avgWakingRespirationValue) && s.avgWakingRespirationValue >= 4 && s.avgWakingRespirationValue <= 60) {
-        m.respiratoryRate = Math.round(s.avgWakingRespirationValue * 10) / 10;
-      }
     }
 
     const sl = options.sleeps.get(date)?.dailySleepDTO;
@@ -491,6 +529,7 @@ export function mergeGarminDailyMetrics(options: {
           ? { wakeTime: new Date(sl.sleepEndTimestampGMT).toISOString() }
           : {}),
       };
+      // Only the overnight rate: the waking one runs higher and would look like an illness signal.
       if (isNum(sl.averageRespirationValue) && sl.averageRespirationValue >= 4) {
         m.respiratoryRate = Math.round(sl.averageRespirationValue * 10) / 10;
       }
@@ -545,6 +584,23 @@ export function mergeGarminDailyMetrics(options: {
 // Auth orchestration (login, MFA, service ticket, disconnect)
 // ---------------------------------------------------------------------------
 
+/** Birth date, sex and height, or undefined when the account has none of them. */
+async function fetchGarminCharacteristics(
+  client: GarminClient
+): Promise<HealthCharacteristics | undefined> {
+  const ud = (await client.getUserSettings())?.userData;
+  if (!ud) return undefined;
+  const gender = ud.gender?.toLowerCase();
+  const characteristics: HealthCharacteristics = {
+    ...(ud.birthDate && /^\d{4}-\d{2}-\d{2}/.test(ud.birthDate)
+      ? { dateOfBirth: ud.birthDate.slice(0, 10) }
+      : {}),
+    ...(gender === 'female' || gender === 'male' ? { biologicalSex: gender } : {}),
+    ...(isNum(ud.height) && ud.height > 80 && ud.height < 260 ? { heightCm: ud.height } : {}),
+  };
+  return Object.keys(characteristics).length ? characteristics : undefined;
+}
+
 async function finalizeGarminConnection(
   client: GarminClient,
   domain: GarminDomain,
@@ -564,34 +620,26 @@ async function finalizeGarminConnection(
   }
 
   try {
-    const userSettings = await client.getUserSettings();
-    const ud = userSettings?.userData;
-    if (ud) {
-      const sex =
-        ud.gender?.toLowerCase() === 'female'
-          ? 'female'
-          : ud.gender?.toLowerCase() === 'male'
-            ? 'male'
-            : undefined;
-      characteristics = {
-        ...(ud.birthDate && /^\d{4}-\d{2}-\d{2}/.test(ud.birthDate)
-          ? { dateOfBirth: ud.birthDate.slice(0, 10) }
-          : {}),
-        ...(sex ? { biologicalSex: sex } : {}),
-        ...(isNum(ud.height) && ud.height > 80 && ud.height < 260 ? { heightCm: ud.height } : {}),
-      };
-    }
+    characteristics = await fetchGarminCharacteristics(client);
   } catch {
     // Optional
   }
 
-  const prev = getGarminMeta();
+  let prev = getGarminMeta();
+  if (prev.displayName && displayName && prev.displayName !== displayName) {
+    // Another account: nothing pushed to the old calendar or synced from it applies to this one.
+    clearGarminScheduledWorkouts();
+    prev = {
+      autoPushWorkouts: prev.autoPushWorkouts,
+      accountSince: getLocalDateIso(new Date(), getScheduleConfig().timezone),
+    };
+  }
   const nextMeta: GarminMeta = {
     ...prev,
     domain,
     ...(accountName ? { accountName } : {}),
     ...(displayName ? { displayName } : {}),
-    ...(characteristics && Object.keys(characteristics).length ? { characteristics } : {}),
+    ...(characteristics ? { characteristics } : {}),
     autoPushWorkouts: prev.autoPushWorkouts ?? true,
     lastSyncError: undefined,
   };
@@ -661,7 +709,14 @@ export async function verifyGarminMfa(options: {
   return { status: 'connected', garmin };
 }
 
+/** Makes a running sync stop before it writes anything more. */
+export function cancelGarminSync(): void {
+  syncGeneration++;
+  syncInFlight = null;
+}
+
 export function disconnectGarmin(): GarminStatus {
+  cancelGarminSync();
   clearPendingGarminMfa();
   saveGarminTokens(null);
   const meta = getGarminMeta();
@@ -693,265 +748,320 @@ export interface GarminInboundSyncResult {
   workoutsUpserted: number;
   runsUpserted: number;
   dailyMetricsUpserted: number;
+  /** Reports that lost a run or strength session deleted on Garmin. */
+  updatedReports: WeeklyReportRecord[];
   status: GarminStatus;
 }
 
-export async function syncGarminInbound(options?: {
+/**
+ * Lists activities back to `cutoff`, newest first. `complete` is false when Garmin has more than
+ * the page limit, so a missing activity doesn't mean it was deleted.
+ */
+async function listGarminActivitiesSince(
+  client: GarminClient,
+  cutoff: string,
+  timezone?: string
+): Promise<{ activities: GarminActivitySummary[]; complete: boolean }> {
+  const activities: GarminActivitySummary[] = [];
+  for (let page = 0; page < MAX_ACTIVITY_PAGES; page++) {
+    const batch = await client.getActivities(page * ACTIVITY_PAGE_SIZE, ACTIVITY_PAGE_SIZE);
+    let reachedCutoff = false;
+    for (const activity of batch) {
+      const utc =
+        parseGarminUtcTimestamp(activity.startTimeGMT) ??
+        parseGarminUtcTimestamp(activity.startTimeLocal);
+      if (utc && extractGarminLocalDate(activity.startTimeLocal, utc, timezone) < cutoff) {
+        reachedCutoff = true;
+      } else {
+        activities.push(activity);
+      }
+    }
+    if (reachedCutoff || batch.length < ACTIVITY_PAGE_SIZE) return { activities, complete: true };
+  }
+  return { activities, complete: false };
+}
+
+/** Fills in what this sync didn't fetch, or couldn't, from what an earlier one stored. */
+function keepStoredDetail(
+  workout: HealthWorkoutUpload,
+  stored: HealthWorkoutUpload | undefined
+): HealthWorkoutUpload {
+  if (!stored) return workout;
+  const kept: Partial<HealthWorkoutUpload> = {};
+  if (!workout.series && stored.series) kept.series = stored.series;
+  if (!workout.events && stored.events) kept.events = stored.events;
+  if (workout.temperatureC === undefined && stored.temperatureC !== undefined) {
+    kept.temperatureC = stored.temperatureC;
+  }
+  if (workout.humidityPercent === undefined && stored.humidityPercent !== undefined) {
+    kept.humidityPercent = stored.humidityPercent;
+  }
+  return { ...workout, ...kept };
+}
+
+async function runInboundSync(options?: {
   client?: GarminClient;
   fullHistory?: boolean;
   now?: Date;
 }): Promise<GarminInboundSyncResult> {
-  if (syncInFlight && !options?.client) {
-    return syncInFlight;
+  const tokens = getGarminTokens();
+  if (!tokens?.accessToken || !tokens?.refreshToken) {
+    throw new GarminAuthError(
+      'Garmin Connect is not connected. Sign in under Settings → Connection.'
+    );
   }
-
-  const run = async (): Promise<GarminInboundSyncResult> => {
-    const tokens = getGarminTokens();
-    if (!tokens?.accessToken || !tokens?.refreshToken) {
-      throw new Error('Garmin Connect is not connected. Sign in under Settings → Connection.');
+  const generation = syncGeneration;
+  const assertCurrent = () => {
+    if (generation !== syncGeneration) {
+      throw new Error('The Garmin sync stopped because Garmin was disconnected or its data deleted.');
     }
-    const client = options?.client ?? new GarminClient();
-    const timezone = getScheduleConfig().timezone;
-    const now = options?.now ?? new Date();
-    const todayIso = getLocalDateIso(now, timezone);
-    const meta = getGarminMeta();
-    const isInitial = options?.fullHistory || !meta.lastSyncAt;
+  };
+  const client = options?.client ?? new GarminClient();
+  const timezone = getScheduleConfig().timezone;
+  const now = options?.now ?? new Date();
+  const todayIso = getLocalDateIso(now, timezone);
+  const meta = getGarminMeta();
+  const isInitial = options?.fullHistory || !meta.lastSyncAt;
+  // Look back past the last sync, so time with Garmin switched off leaves no gap.
+  const daysSinceSync = meta.lastSyncAt
+    ? Math.max(0, diffDaysIso(todayIso, getLocalDateIso(new Date(meta.lastSyncAt), timezone)))
+    : 0;
 
+  // Detail and wellness requests may fail without failing the sync. Once Garmin rate-limits us,
+  // stop asking and keep what we have: a later sync picks up the rest.
+  let rateLimit: GarminRateLimitError | null = null;
+  const optional = async <T>(request: () => Promise<T | null>): Promise<T | null> => {
+    if (rateLimit) return null;
     try {
-      let displayName = meta.displayName;
-      if (!displayName) {
-        const profile = await client.getSocialProfile().catch(() => null);
-        displayName = profile?.displayName || profile?.userName || undefined;
-        if (displayName) {
-          saveGarminMeta({
-            ...meta,
-            displayName,
-            ...(profile?.fullName && !meta.accountName ? { accountName: profile.fullName } : {}),
-          });
-        }
-      }
-
-      // 1. Fetch activities (paged until cutoff)
-      const lookbackDays = isInitial
-        ? INITIAL_ACTIVITY_LOOKBACK_DAYS
-        : INCREMENTAL_ACTIVITY_LOOKBACK_DAYS;
-      const activityCutoff = addDaysIso(todayIso, -lookbackDays);
-      const detailCutoff = addDaysIso(todayIso, -DETAIL_FETCH_WINDOW_DAYS);
-
-      const activities: GarminActivitySummary[] = [];
-      const pageSize = 50;
-      const maxPages = isInitial ? 12 : 3;
-      for (let page = 0; page < maxPages; page++) {
-        const batch = await client.getActivities(page * pageSize, pageSize);
-        if (batch.length === 0) break;
-        let hitCutoff = false;
-        for (const act of batch) {
-          const utc =
-            parseGarminUtcTimestamp(act.startTimeGMT) ??
-            parseGarminUtcTimestamp(act.startTimeLocal);
-          if (!utc) continue;
-          const localDate = extractGarminLocalDate(act.startTimeLocal, utc, timezone);
-          if (localDate < activityCutoff) {
-            hitCutoff = true;
-            continue;
-          }
-          activities.push(act);
-        }
-        if (hitCutoff || batch.length < pageSize) break;
-      }
-
-      // Fetch rich details/splits/weather for recent runs that don't already have series cached
-      const existingRecentIds = new Set(
-        listHealthWorkouts({ source: 'garmin', startDate: detailCutoff })
-          .filter((w) => w.series && Object.keys(w.series).length > 0)
-          .map((w) => w.id)
-      );
-
-      const normalizedWorkouts: Array<{
-        workout: HealthWorkoutUpload;
-        isRun: boolean;
-        localDate: string;
-        customName?: string;
-      }> = [];
-
-      for (const act of activities) {
-        const mapped = mapGarminActivityType(act.activityType?.typeKey);
-        const id = `garmin-${act.activityId}`;
-        const utc =
-          parseGarminUtcTimestamp(act.startTimeGMT) ??
-          parseGarminUtcTimestamp(act.startTimeLocal);
-        const localDate = utc ? extractGarminLocalDate(act.startTimeLocal, utc, timezone) : todayIso;
-        const shouldFetchExtras =
-          isHealthRunActivity(mapped.activityType) &&
-          localDate >= detailCutoff &&
-          (!existingRecentIds.has(id) || localDate >= addDaysIso(todayIso, -3));
-
-        let details: GarminActivityDetails | null = null;
-        let splits: GarminActivitySplits | null = null;
-        let weather: GarminActivityWeather | null = null;
-        if (shouldFetchExtras) {
-          [details, splits, weather] = await Promise.all([
-            client.getActivityDetails(act.activityId).catch(() => null),
-            client.getActivitySplits(act.activityId).catch(() => null),
-            client.getActivityWeather(act.activityId).catch(() => null),
-          ]);
-        }
-
-        const built = garminActivityToHealthWorkout({
-          activity: act,
-          details,
-          splits,
-          weather,
-          timezone,
-        });
-        if (!built) continue;
-        normalizedWorkouts.push({
-          workout: built.workout,
-          isRun: isHealthRunActivity(built.workout.activityType),
-          localDate: built.localDate,
-          customName: built.customName,
-        });
-      }
-
-      const workoutsUpserted = upsertHealthWorkouts(
-        normalizedWorkouts.map(({ workout, isRun, localDate }) => ({
-          workout,
-          isRun,
-          localDate,
-        })),
-        'garmin'
-      );
-
-      // 2. Fetch daily wellness metrics (range endpoints + per-day summary/sleep for recent days)
-      const dailyLookback = isInitial
-        ? INITIAL_DAILY_LOOKBACK_DAYS
-        : INCREMENTAL_DAILY_LOOKBACK_DAYS;
-      const dailyStart = addDaysIso(todayIso, -(dailyLookback - 1));
-
-      const [hrvRange, vo2Range, weightRange] = await Promise.all([
-        client.getDailyHrvRange(dailyStart, todayIso).catch(() => null),
-        client.getVo2MaxRange(dailyStart, todayIso).catch(() => null),
-        client.getWeightRange(dailyStart, todayIso).catch(() => null),
-      ]);
-
-      // Fetch per-day summary/sleep/readiness for the most recent days (capped to stay polite to Garmin's rate limits)
-      const perDayCount = isInitial ? 28 : Math.min(dailyLookback, 10);
-      const recentDates: string[] = [];
-      for (let i = perDayCount - 1; i >= 0; i--) {
-        recentDates.push(addDaysIso(todayIso, -i));
-      }
-
-      const summaries = new Map<string, GarminDailySummary>();
-      const sleeps = new Map<string, GarminDailySleep>();
-      const readiness = new Map<string, GarminTrainingReadinessEntry[]>();
-
-      if (displayName) {
-        // Fetch in small batches of 4 days to avoid hitting 429 rate limits
-        for (let i = 0; i < recentDates.length; i += 4) {
-          const chunk = recentDates.slice(i, i + 4);
-          await Promise.all(
-            chunk.map(async (date) => {
-              const [summary, sleep, ready] = await Promise.all([
-                client.getDailySummary(displayName as string, date).catch(() => null),
-                client.getDailySleep(displayName as string, date).catch(() => null),
-                date >= addDaysIso(todayIso, -7)
-                  ? client.getTrainingReadiness(date).catch(() => null)
-                  : Promise.resolve(null),
-              ]);
-              if (summary) summaries.set(date, summary);
-              if (sleep) sleeps.set(date, sleep);
-              if (ready) readiness.set(date, ready);
-            })
-          );
-        }
-      }
-
-      const mergedDaily = mergeGarminDailyMetrics({
-        dates: recentDates,
-        summaries,
-        sleeps,
-        hrvRange,
-        vo2Range,
-        weightRange,
-        readiness,
-      });
-      const dailyMetricsUpserted = upsertHealthDailyMetrics(mergedDaily, 'garmin');
-
-      // 3. Project Garmin running workouts into `synced_runs` (source: 'garmin')
-      const allWorkouts = listHealthWorkouts({ source: 'garmin' });
-      const allDaily = listHealthDailyMetrics({ source: 'garmin' });
-      const latestMeta = getGarminMeta();
-      const profile = estimateHeartRateProfile({
-        workouts: allWorkouts,
-        daily: allDaily,
-        characteristics: latestMeta.characteristics,
-        todayIso,
-      });
-      const hrProfileKey = `${profile.maxHr}:${profile.restingHr}`;
-      const reprojectAll = Boolean(latestMeta.hrProfileKey && latestMeta.hrProfileKey !== hrProfileKey);
-      const customNames = new Map(
-        normalizedWorkouts
-          .filter((item) => item.customName)
-          .map((item) => [item.workout.id, item.customName as string])
-      );
-
-      const runsToProject = reprojectAll
-        ? allWorkouts.filter((w) => isHealthRunActivity(w.activityType))
-        : normalizedWorkouts.filter((item) => item.isRun).map((item) => item.workout);
-
-      const projectedRuns: SyncedRun[] = runsToProject.map((w) => {
-        const local = healthWorkoutLocalTimestamp(w, timezone);
-        const run = healthWorkoutToRun(w, profile, timezone, {
-          source: 'garmin',
-          name: customNames.get(w.id),
-        });
-        return {
-          ...run,
-          ...(local.dateTime ? { startDateLocal: `${local.dateTime}Z` } : {}),
-        };
-      });
-
-      const runsUpserted = upsertSyncedRuns(projectedRuns, {
-        timezone,
-        sourceOverride: 'garmin',
-      });
-
-      saveGarminMeta({
-        ...latestMeta,
-        ...(displayName ? { displayName } : {}),
-        hrProfileKey,
-        lastSyncAt: now.toISOString(),
-        lastSyncError: undefined,
-      });
-
-      if (getDataSource() === 'garmin') {
-        saveLiveRunsCache(null);
-      }
-
-      return {
-        workoutsUpserted,
-        runsUpserted,
-        dailyMetricsUpserted,
-        status: getGarminStatus({ mfaPending: hasPendingGarminMfa() }),
-      };
+      return await request();
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      const latestMeta = getGarminMeta();
-      saveGarminMeta({
-        ...latestMeta,
-        lastSyncError: msg,
-      });
-      throw err;
+      if (err instanceof GarminRateLimitError) rateLimit = err;
+      else if (err instanceof GarminAuthError && !getGarminTokens()) throw err;
+      return null;
     }
   };
 
-  if (options?.client) {
-    return run();
+  try {
+    let displayName = meta.displayName;
+    if (!displayName) {
+      const profile = await optional(() => client.getSocialProfile());
+      displayName = profile?.displayName || profile?.userName || undefined;
+      if (displayName) {
+        assertCurrent();
+        const latest = getGarminMeta();
+        saveGarminMeta({
+          ...latest,
+          displayName,
+          ...(profile?.fullName && !latest.accountName ? { accountName: profile.fullName } : {}),
+        });
+      }
+    }
+    if (!meta.characteristics) {
+      const characteristics = await optional(async () => (await fetchGarminCharacteristics(client)) ?? null);
+      assertCurrent();
+      if (characteristics) saveGarminMeta({ ...getGarminMeta(), characteristics });
+    }
+
+    // 1. Activities, with series, laps and weather for recent runs that don't have them yet
+    const activityCutoff = addDaysIso(
+      todayIso,
+      -(isInitial
+        ? INITIAL_ACTIVITY_LOOKBACK_DAYS
+        : Math.min(
+            INITIAL_ACTIVITY_LOOKBACK_DAYS,
+            Math.max(INCREMENTAL_ACTIVITY_LOOKBACK_DAYS, daysSinceSync + 7)
+          ))
+    );
+    const detailCutoff = addDaysIso(todayIso, -DETAIL_FETCH_WINDOW_DAYS);
+    const refreshCutoff = addDaysIso(todayIso, -3);
+    const { activities, complete } = await listGarminActivitiesSince(client, activityCutoff, timezone);
+    const storedById = new Map(
+      listHealthWorkouts({ source: 'garmin', startDate: activityCutoff }).map((w) => [w.id, w])
+    );
+
+    const synced: Array<{
+      workout: HealthWorkoutUpload;
+      isRun: boolean;
+      localDate: string;
+      customName?: string;
+    }> = [];
+    for (const activity of activities) {
+      const summary = garminActivityToHealthWorkout({ activity, timezone });
+      if (!summary) continue;
+      const { localDate, workout } = summary;
+      const isRun = isHealthRunActivity(workout.activityType);
+      const stored = storedById.get(workout.id);
+      const hasDetail =
+        Boolean(stored?.series && Object.keys(stored.series).length) &&
+        // Trimmed or corrected on Garmin since
+        stored?.startDate === workout.startDate &&
+        stored?.endDate === workout.endDate;
+
+      let built = summary;
+      if (isRun && localDate >= detailCutoff && (!hasDetail || localDate >= refreshCutoff)) {
+        const [details, splits, weather] = await Promise.all([
+          optional(() => client.getActivityDetails(activity.activityId)),
+          optional(() => client.getActivitySplits(activity.activityId)),
+          workout.isIndoor
+            ? null
+            : optional(() => client.getActivityWeather(activity.activityId)),
+        ]);
+        built =
+          garminActivityToHealthWorkout({ activity, details, splits, weather, timezone }) ?? summary;
+      }
+      synced.push({
+        workout: keepStoredDetail(built.workout, stored),
+        isRun,
+        localDate,
+        customName: built.customName,
+      });
+    }
+
+    assertCurrent();
+    const workoutsUpserted = upsertHealthWorkouts(synced, 'garmin');
+
+    // Follow deletions and sport changes made on Garmin. An empty list is far more likely a Garmin
+    // hiccup than a cleared account, and older activities may belong to a previous account.
+    let updatedReports: WeeklyReportRecord[] = [];
+    if (complete && activities.length > 0) {
+      const listed = new Set(activities.map((a) => `garmin-${a.activityId}`));
+      const since =
+        meta.accountSince && meta.accountSince > activityCutoff ? meta.accountSince : activityCutoff;
+      const deletedIds = listHealthWorkouts({ source: 'garmin', startDate: since })
+        .map((w) => w.id)
+        .filter((id) => !listed.has(id));
+      const nonRunIds = synced.filter((item) => !item.isRun).map((item) => item.workout.id);
+      const { removedRunIds, affectedStrengthDates } = deleteHealthWorkouts(
+        deletedIds,
+        nonRunIds,
+        [],
+        'garmin'
+      );
+      updatedReports = removeHealthRunReferences(removedRunIds, affectedStrengthDates, 'garmin');
+    }
+
+    // 2. Daily wellness metrics: ranges, then summary, sleep and readiness day by day
+    const dailyLookback = isInitial
+      ? INITIAL_DAILY_LOOKBACK_DAYS
+      : Math.min(
+          INITIAL_DAILY_LOOKBACK_DAYS,
+          Math.max(INCREMENTAL_DAILY_LOOKBACK_DAYS, daysSinceSync + 3)
+        );
+    const dailyStart = addDaysIso(todayIso, -(dailyLookback - 1));
+    const [hrvRange, vo2Range, weightRange] = await Promise.all([
+      optional(() => client.getDailyHrvRange(dailyStart, todayIso)),
+      optional(() => client.getVo2MaxRange(dailyStart, todayIso)),
+      optional(() => client.getWeightRange(dailyStart, todayIso)),
+    ]);
+
+    const recentDates: string[] = [];
+    for (let i = Math.min(dailyLookback, DAILY_DETAIL_DAYS) - 1; i >= 0; i--) {
+      recentDates.push(addDaysIso(todayIso, -i));
+    }
+    const summaries = new Map<string, GarminDailySummary>();
+    const sleeps = new Map<string, GarminDailySleep>();
+    const readiness = new Map<string, GarminTrainingReadinessEntry[]>();
+    if (displayName) {
+      const name = displayName;
+      const readinessStart = addDaysIso(todayIso, -7);
+      // Four days at a time, to stay polite to Garmin's rate limits
+      for (let i = 0; i < recentDates.length; i += 4) {
+        await Promise.all(
+          recentDates.slice(i, i + 4).map(async (date) => {
+            const [summary, sleep, ready] = await Promise.all([
+              optional(() => client.getDailySummary(name, date)),
+              optional(() => client.getDailySleep(name, date)),
+              date >= readinessStart ? optional(() => client.getTrainingReadiness(date)) : null,
+            ]);
+            if (summary) summaries.set(date, summary);
+            if (sleep) sleeps.set(date, sleep);
+            if (ready) readiness.set(date, ready);
+          })
+        );
+      }
+    }
+
+    // A day is stored whole, so keep the metrics this sync didn't get.
+    const storedDays = new Map(
+      listHealthDailyMetrics({ source: 'garmin', startDate: dailyStart }).map((d) => [d.date, d])
+    );
+    const mergedDaily = mergeGarminDailyMetrics({
+      dates: recentDates,
+      summaries,
+      sleeps,
+      hrvRange,
+      vo2Range,
+      weightRange,
+      readiness,
+    }).map((day) => ({ ...storedDays.get(day.date), ...day }));
+    assertCurrent();
+    const dailyMetricsUpserted = upsertHealthDailyMetrics(mergedDaily, 'garmin');
+
+    // 3. Project running workouts into `synced_runs` (source: 'garmin')
+    const latestMeta = getGarminMeta();
+    const profile = getHeartRateProfile(todayIso, 'garmin');
+    const hrProfileKey = profileKey(profile);
+    const names = new Map(
+      listSyncedRuns({ source: 'garmin', applyCorrections: false }).map((run) => [run.id, run.name])
+    );
+    for (const { workout, customName } of synced) {
+      if (customName) names.set(workout.id, customName);
+    }
+    // Zones and TRIMP depend on max/resting HR: refresh every run when they move.
+    const runsToProject =
+      latestMeta.hrProfileKey !== hrProfileKey
+        ? listHealthWorkouts({ source: 'garmin', runsOnly: true })
+        : synced.filter((item) => item.isRun).map((item) => item.workout);
+    const runsUpserted = upsertSyncedRuns(
+      runsToProject.map((w) =>
+        healthWorkoutToRun(w, profile, timezone, { source: 'garmin', name: names.get(w.id) })
+      ),
+      { timezone, sourceOverride: 'garmin' }
+    );
+
+    const limited = rateLimit as GarminRateLimitError | null;
+    saveGarminMeta({
+      ...latestMeta,
+      ...(displayName ? { displayName } : {}),
+      hrProfileKey,
+      // A first sync that was cut short stays the first sync, so the next one covers it all again.
+      ...(limited && !latestMeta.lastSyncAt ? {} : { lastSyncAt: now.toISOString() }),
+      lastSyncError: limited
+        ? 'Garmin Connect rate-limited this sync, so some details are missing. The next sync fills them in.'
+        : undefined,
+    });
+    if (getDataSource() === 'garmin') saveLiveRunsCache(null);
+
+    return {
+      workoutsUpserted,
+      runsUpserted,
+      dailyMetricsUpserted,
+      updatedReports,
+      status: getGarminStatus({ mfaPending: hasPendingGarminMfa() }),
+    };
+  } catch (err) {
+    if (generation === syncGeneration) {
+      saveGarminMeta({
+        ...getGarminMeta(),
+        lastSyncError: err instanceof Error ? err.message : String(err),
+      });
+    }
+    throw err;
   }
-  syncInFlight = run().finally(() => {
-    syncInFlight = null;
+}
+
+/** Pulls activities and daily metrics from Garmin Connect. Callers share a sync already running. */
+export function syncGarminInbound(options?: {
+  client?: GarminClient;
+  fullHistory?: boolean;
+  now?: Date;
+}): Promise<GarminInboundSyncResult> {
+  if (syncInFlight) return syncInFlight;
+  const sync = runInboundSync(options).finally(() => {
+    if (syncInFlight === sync) syncInFlight = null;
   });
-  return syncInFlight;
+  syncInFlight = sync;
+  return sync;
 }
 
 // ---------------------------------------------------------------------------
@@ -959,179 +1069,189 @@ export async function syncGarminInbound(options?: {
 // ---------------------------------------------------------------------------
 
 function collectDesiredGarminWorkouts(todayIso: string): BuiltGarminWorkout[] {
-  const reports: WeeklyReportRecord[] = listWeeklyReports(6, 'garmin');
   const units = getAthleteProfile().units;
-  // Prefer the newest report when multiple reports cover the same date (e.g. amended/next week)
-  const seenSlots = new Set<string>();
+  const plannedDates = new Set<string>();
   const desired: BuiltGarminWorkout[] = [];
-
-  for (const report of reports) {
+  // Newest plan first. It decides the whole day, as on Training, even when it says to rest.
+  for (const report of listWeeklyReports(6, 'garmin')) {
     for (const workout of report.analysis.plan) {
-      const builtList = buildGarminWorkoutsForDay({
-        reportId: report.id,
-        workout,
-        units,
-        todayIso,
-      });
-      for (const built of builtList) {
-        const slot = `${built.plannedDate}:${built.kind}`;
-        if (seenSlots.has(slot)) continue;
-        seenSlots.add(slot);
-        desired.push(built);
-      }
+      if (plannedDates.has(workout.date)) continue;
+      plannedDates.add(workout.date);
+      desired.push(...buildGarminWorkoutsForDay({ reportId: report.id, workout, units, todayIso }));
     }
   }
   return desired.toSorted((a, b) => a.plannedDate.localeCompare(b.plannedDate));
 }
 
-export async function syncGarminScheduledWorkouts(options?: {
-  client?: GarminClient;
-  force?: boolean;
-  now?: Date;
-}): Promise<GarminWorkoutPushResult> {
-  if (pushInFlight && !options?.client) {
-    return pushInFlight;
-  }
-
-  const run = async (): Promise<GarminWorkoutPushResult> => {
-    const tokens = getGarminTokens();
-    const meta = getGarminMeta();
-    if (!tokens?.accessToken || !tokens?.refreshToken) {
-      return { pushed: 0, updated: 0, removed: 0, skipped: 0, errors: [] };
-    }
-    if (!options?.force && meta.autoPushWorkouts === false) {
-      return { pushed: 0, updated: 0, removed: 0, skipped: 0, errors: [] };
-    }
-
-    const client = options?.client ?? new GarminClient();
-    const timezone = getScheduleConfig().timezone;
-    const now = options?.now ?? new Date();
-    const todayIso = getLocalDateIso(now, timezone);
-
-    const desired = collectDesiredGarminWorkouts(todayIso);
-    const desiredByKey = new Map(desired.map((w) => [w.key, w]));
-    const existing = listGarminScheduledWorkouts();
-    const existingByKey = new Map(existing.map((r) => [r.key, r]));
-
-    let pushed = 0;
-    let updated = 0;
-    let removed = 0;
-    let skipped = 0;
-    const errors: string[] = [];
-
-    // 1. Remove scheduled workouts that are no longer desired (completed, deleted, past, replaced)
-    for (const rec of existing) {
-      if (desiredByKey.has(rec.key)) continue;
-      try {
-        if (rec.garminScheduleId) {
-          await client.unscheduleWorkout(rec.garminScheduleId);
-        }
-        await client.deleteWorkout(rec.garminWorkoutId);
-        deleteGarminScheduledWorkout(rec.key);
-        removed++;
-      } catch (err) {
-        errors.push(
-          `Remove ${rec.plannedDate}: ${err instanceof Error ? err.message : String(err)}`
-        );
-      }
-    }
-
-    // 2. Push new or changed workouts
-    for (const item of desired) {
-      const prev = existingByKey.get(item.key);
-      if (prev && prev.contentHash === item.contentHash && prev.plannedDate === item.plannedDate) {
-        skipped++;
-        continue;
-      }
-      try {
-        if (prev) {
-          if (prev.garminScheduleId) {
-            await client.unscheduleWorkout(prev.garminScheduleId).catch(() => undefined);
-          }
-          await client.deleteWorkout(prev.garminWorkoutId).catch(() => undefined);
-        }
-        const created = await client.createWorkout(item.payload as unknown as Record<string, unknown>);
-        const scheduled = await client.scheduleWorkout(created.workoutId, item.plannedDate);
-        upsertGarminScheduledWorkout({
-          key: item.key,
-          reportId: item.reportId,
-          workoutId: item.workoutId,
-          kind: item.kind,
-          plannedDate: item.plannedDate,
-          contentHash: item.contentHash,
-          garminWorkoutId: created.workoutId,
-          garminScheduleId: scheduled.workoutScheduleId,
-          pushedAt: now.toISOString(),
-        });
-        if (prev) updated++;
-        else pushed++;
-      } catch (err) {
-        errors.push(
-          `Push ${item.payload.workoutName} (${item.plannedDate}): ${err instanceof Error ? err.message : String(err)}`
-        );
-      }
-    }
-
-    saveGarminMeta({
-      ...getGarminMeta(),
-      lastWorkoutPushAt: now.toISOString(),
-      lastWorkoutPushError: errors.length ? errors[0] : undefined,
-    });
-
-    return { pushed, updated, removed, skipped, errors };
-  };
-
-  if (options?.client) {
-    return run();
-  }
-  pushInFlight = run().finally(() => {
-    pushInFlight = null;
-  });
-  return pushInFlight;
+// Everything that changes the Garmin calendar takes turns, so no workout is added twice.
+let calendarTail: Promise<unknown> = Promise.resolve();
+function withGarminCalendar<T>(task: () => Promise<T>): Promise<T> {
+  const result = calendarTail.then(task);
+  calendarTail = result.catch(() => undefined);
+  return result;
 }
 
-/**
- * Removes every SlopMiles-pushed workout from Garmin Connect calendar and library.
- * Provides a clean reverse state when the athlete disables workout pushing or wants a clean slate.
- */
-export async function clearAllPushedGarminWorkouts(options?: {
-  client?: GarminClient;
-}): Promise<{ removed: number; errors: string[]; status: GarminStatus }> {
-  const existing = listGarminScheduledWorkouts();
-  const tokens = getGarminTokens();
-  const errors: string[] = [];
-  let removed = 0;
+/** Takes a pushed workout off the Garmin calendar and out of the library, and stops tracking it. */
+async function removePushedWorkout(
+  client: GarminClient,
+  record: GarminScheduledWorkoutRecord
+): Promise<void> {
+  const ignoreGone = (err: unknown) => {
+    if (!(err instanceof GarminApiError && [403, 404, 410].includes(err.status))) throw err;
+  };
+  if (record.garminScheduleId) {
+    await client.unscheduleWorkout(record.garminScheduleId).catch(ignoreGone);
+  }
+  await client.deleteWorkout(record.garminWorkoutId).catch(ignoreGone);
+  deleteGarminScheduledWorkout(record.key);
+}
 
-  if (tokens?.accessToken && tokens?.refreshToken && existing.length > 0) {
-    const client = options?.client ?? new GarminClient();
-    for (const rec of existing) {
-      try {
-        if (rec.garminScheduleId) {
-          await client.unscheduleWorkout(rec.garminScheduleId);
-        }
-        await client.deleteWorkout(rec.garminWorkoutId);
-        deleteGarminScheduledWorkout(rec.key);
-        removed++;
-      } catch (err) {
-        errors.push(
-          `Remove ${rec.plannedDate}: ${err instanceof Error ? err.message : String(err)}`
-        );
-      }
+/** True when every other request would fail the same way, so there is no point going on. */
+const stopsGarminRequests = (err: unknown) =>
+  err instanceof GarminRateLimitError || err instanceof GarminAuthError;
+
+async function pushWorkouts(options: {
+  client?: GarminClient;
+  force: boolean;
+  now?: Date;
+}): Promise<GarminWorkoutPushResult> {
+  const result: GarminWorkoutPushResult = { pushed: 0, updated: 0, removed: 0, skipped: 0, errors: [] };
+  const tokens = getGarminTokens();
+  if (!tokens?.accessToken || !tokens?.refreshToken) return result;
+  if (!options.force && getGarminMeta().autoPushWorkouts === false) return result;
+
+  const client = options.client ?? new GarminClient();
+  const now = options.now ?? new Date();
+  const desired = collectDesiredGarminWorkouts(getLocalDateIso(now, getScheduleConfig().timezone));
+  const desiredKeys = new Set(desired.map((w) => w.key));
+  const existing = listGarminScheduledWorkouts();
+  const existingByKey = new Map(existing.map((r) => [r.key, r]));
+  let stopped = false;
+  const attempt = async (label: string, work: () => Promise<void>) => {
+    if (stopped) return;
+    try {
+      await work();
+    } catch (err) {
+      stopped = stopsGarminRequests(err);
+      result.errors.push(`${label}: ${err instanceof Error ? err.message : String(err)}`);
     }
-  } else {
-    removed = clearGarminScheduledWorkouts();
+  };
+
+  // 1. Remove workouts that are no longer planned (completed, deleted, past, replaced)
+  for (const record of existing) {
+    if (desiredKeys.has(record.key)) continue;
+    await attempt(`Remove ${record.plannedDate}`, async () => {
+      await removePushedWorkout(client, record);
+      result.removed++;
+    });
+  }
+
+  // 2. Push new or changed workouts
+  for (const item of desired) {
+    const previous = existingByKey.get(item.key);
+    if (previous?.contentHash === item.contentHash) {
+      result.skipped++;
+      continue;
+    }
+    await attempt(`Push ${item.payload.workoutName} (${item.plannedDate})`, async () => {
+      if (previous) await removePushedWorkout(client, previous);
+      const { workoutId } = await client.createWorkout(
+        item.payload as unknown as Record<string, unknown>
+      );
+      const record: GarminScheduledWorkoutRecord = {
+        key: item.key,
+        reportId: item.reportId,
+        workoutId: item.workoutId,
+        kind: item.kind,
+        plannedDate: item.plannedDate,
+        // No hash until it's on the calendar: if scheduling and cleanup both fail, the next push
+        // knows about this copy and replaces it instead of adding another.
+        contentHash: '',
+        garminWorkoutId: workoutId,
+        pushedAt: now.toISOString(),
+      };
+      upsertGarminScheduledWorkout(record);
+      try {
+        const { workoutScheduleId } = await client.scheduleWorkout(workoutId, item.plannedDate);
+        upsertGarminScheduledWorkout({
+          ...record,
+          contentHash: item.contentHash,
+          garminScheduleId: workoutScheduleId,
+        });
+      } catch (err) {
+        await removePushedWorkout(client, record).catch(() => undefined);
+        throw err;
+      }
+      if (previous) result.updated++;
+      else result.pushed++;
+    });
   }
 
   saveGarminMeta({
     ...getGarminMeta(),
-    lastWorkoutPushError: errors.length ? errors[0] : undefined,
+    lastWorkoutPushAt: now.toISOString(),
+    lastWorkoutPushError: result.errors[0],
   });
+  return result;
+}
 
-  return {
-    removed,
-    errors,
-    status: getGarminStatus({ mfaPending: hasPendingGarminMfa() }),
-  };
+let queuedPush: { force: boolean; promise: Promise<GarminWorkoutPushResult> } | null = null;
+
+/**
+ * Brings the Garmin calendar in line with the plan. Callers share a push that hasn't started, but
+ * not one that has: it may have read the plan before their change.
+ */
+export function syncGarminScheduledWorkouts(options?: {
+  client?: GarminClient;
+  force?: boolean;
+  now?: Date;
+}): Promise<GarminWorkoutPushResult> {
+  if (queuedPush) {
+    queuedPush.force ||= Boolean(options?.force);
+    return queuedPush.promise;
+  }
+  let force = Boolean(options?.force);
+  const promise = withGarminCalendar(() => {
+    force = queuedPush?.force ?? force;
+    queuedPush = null;
+    return pushWorkouts({ ...options, force });
+  });
+  queuedPush = { force, promise };
+  return promise;
+}
+
+/**
+ * Removes every SlopMiles-pushed workout from the Garmin Connect calendar and library, and turns
+ * automatic pushing off, since the next sync would otherwise put them all back.
+ */
+export function clearAllPushedGarminWorkouts(options?: {
+  client?: GarminClient;
+}): Promise<{ removed: number; errors: string[]; status: GarminStatus }> {
+  return withGarminCalendar(async () => {
+    const existing = listGarminScheduledWorkouts();
+    const tokens = getGarminTokens();
+    if (existing.length > 0 && !(tokens?.accessToken && tokens?.refreshToken)) {
+      throw new GarminAuthError('Sign in to Garmin Connect first to remove its workouts.');
+    }
+    saveGarminMeta({ ...getGarminMeta(), autoPushWorkouts: false });
+
+    const client = options?.client ?? new GarminClient();
+    const errors: string[] = [];
+    let removed = 0;
+    for (const record of existing) {
+      try {
+        await removePushedWorkout(client, record);
+        removed++;
+      } catch (err) {
+        errors.push(
+          `Remove ${record.plannedDate}: ${err instanceof Error ? err.message : String(err)}`
+        );
+        if (stopsGarminRequests(err)) break;
+      }
+    }
+    saveGarminMeta({ ...getGarminMeta(), lastWorkoutPushError: errors[0] });
+    return { removed, errors, status: getGarminStatus({ mfaPending: hasPendingGarminMfa() }) };
+  });
 }
 
 /**
@@ -1152,6 +1272,7 @@ export function deleteGarminLocalData(): {
   deleted: { workouts: number; dailyMetrics: number; runs: number };
   status: GarminStatus;
 } {
+  cancelGarminSync();
   const deleted = deleteAllGarminData();
   return {
     deleted,

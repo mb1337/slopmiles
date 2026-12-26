@@ -1684,11 +1684,6 @@ export interface GarminTokens {
   /** DI OAuth2 client ID used to mint/refresh tokens. */
   clientId: string;
   domain: GarminDomain;
-  /** Legacy OAuth1 fields (only present when using legacy OAuth1 exchange fallback). */
-  oauth1Token?: string;
-  oauth1TokenSecret?: string;
-  oauth1ConsumerKey?: string;
-  oauth1ConsumerSecret?: string;
   updatedAt: string;
 }
 
@@ -1703,6 +1698,8 @@ export interface GarminMeta {
   lastWorkoutPushError?: string;
   characteristics?: HealthCharacteristics;
   hrProfileKey?: string;
+  /** Local date a different Garmin account signed in. Older activities belong to the previous one. */
+  accountSince?: string;
 }
 
 export interface GarminScheduledWorkoutRecord {
@@ -1796,7 +1793,16 @@ export function clearGarminScheduledWorkouts(): number {
   return Number(db.prepare('DELETE FROM garmin_scheduled_workouts').run().changes) || 0;
 }
 
-/** Removes every synced Garmin workout, daily metric, projected run, and workout-push record. */
+/** Forgets what was synced from Garmin, keeping the account and the push setting. */
+function forgetGarminSyncState(): void {
+  const { accountName, displayName, domain, autoPushWorkouts } = getGarminMeta();
+  saveGarminMeta({ accountName, displayName, domain, autoPushWorkouts });
+}
+
+/**
+ * Removes every synced Garmin workout, daily metric and projected run. The record of what was pushed
+ * to the Garmin calendar stays, since those workouts are still there to update or remove.
+ */
 export function deleteAllGarminData(): { workouts: number; dailyMetrics: number; runs: number } {
   return withTransaction(() => {
     removeHealthRunReferences('all', undefined, 'garmin');
@@ -1806,19 +1812,7 @@ export function deleteAllGarminData(): { workouts: number; dailyMetrics: number;
       Number(db.prepare("DELETE FROM health_daily_metrics WHERE source = 'garmin'").run().changes) || 0;
     const runs =
       Number(db.prepare("DELETE FROM synced_runs WHERE source = 'garmin'").run().changes) || 0;
-    db.prepare('DELETE FROM garmin_scheduled_workouts').run();
-    const meta = getGarminMeta();
-    const preserved: GarminMeta = {
-      ...(meta.accountName ? { accountName: meta.accountName } : {}),
-      ...(meta.displayName ? { displayName: meta.displayName } : {}),
-      ...(meta.domain ? { domain: meta.domain } : {}),
-      ...(meta.autoPushWorkouts !== undefined ? { autoPushWorkouts: meta.autoPushWorkouts } : {}),
-    };
-    if (Object.keys(preserved).length > 0) {
-      saveGarminMeta(preserved);
-    } else {
-      db.prepare("DELETE FROM kv_store WHERE key = 'garmin_meta'").run();
-    }
+    forgetGarminSyncState();
     return { workouts, dailyMetrics, runs };
   });
 }
@@ -4791,26 +4785,12 @@ export function deleteAllUserData(): DeletedDataCounts {
     db.prepare('DELETE FROM vdot_history').run();
     db.prepare('DELETE FROM coach_runs').run();
     db.prepare('DELETE FROM decision_cache').run();
-    db.prepare('DELETE FROM garmin_scheduled_workouts').run();
     db.prepare('DELETE FROM kv_store WHERE key IN (?, ?, ?)').run(
       'apple_health_meta',
       'live_runs_cache',
       'coach_context_updated_at'
     );
-    const garminMeta = getGarminMeta();
-    const keptGarminMeta: GarminMeta = {
-      ...(garminMeta.accountName ? { accountName: garminMeta.accountName } : {}),
-      ...(garminMeta.displayName ? { displayName: garminMeta.displayName } : {}),
-      ...(garminMeta.domain ? { domain: garminMeta.domain } : {}),
-      ...(garminMeta.autoPushWorkouts !== undefined
-        ? { autoPushWorkouts: garminMeta.autoPushWorkouts }
-        : {}),
-    };
-    if (Object.keys(keptGarminMeta).length > 0) {
-      saveGarminMeta(keptGarminMeta);
-    } else {
-      db.prepare("DELETE FROM kv_store WHERE key = 'garmin_meta'").run();
-    }
+    forgetGarminSyncState();
     // Reset workout reminder dedup markers so fresh plans can notify again
     db.prepare("DELETE FROM kv_store WHERE key LIKE 'push_workout_sent:%'").run();
 

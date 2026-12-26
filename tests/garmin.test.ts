@@ -3,8 +3,10 @@ import test from 'node:test';
 import type { PlannedWorkout, WeeklyReportRecord } from '../shared/types.js';
 import { dataSourceLabel, historySourcesFor, sharesHistory } from '../shared/dataSources.js';
 import {
+  clearGarminScheduledWorkouts,
   deleteAllAppleHealthData,
   deleteAllGarminData,
+  deleteWeeklyReport,
   getAppleHealthStatus,
   getGarminStatus,
   getGarminTokens,
@@ -14,6 +16,7 @@ import {
   listSyncedRuns,
   listWeeklyReports,
   saveDataSource,
+  saveGarminMeta,
   saveGarminTokens,
   saveWeeklyReport,
   upsertHealthDailyMetrics,
@@ -35,6 +38,7 @@ import {
 } from '../server/services/garminWorkoutBuilder.js';
 import {
   clearAllPushedGarminWorkouts,
+  deleteGarminLocalData,
   extractGarminSeries,
   garminActivityToHealthWorkout,
   mapGarminActivityType,
@@ -42,6 +46,7 @@ import {
   syncGarminInbound,
   syncGarminScheduledWorkouts,
 } from '../server/services/garminSync.js';
+import { isHealthStrengthActivity } from '../shared/workoutUtils.js';
 import { syncMatchedRunsToReports } from '../server/services/reviewEngine.js';
 
 function makeResponse(
@@ -407,6 +412,10 @@ test('Garmin normalization strips GPS coordinates and converts Garmin units accu
     activityType: 'traditionalStrengthTraining',
     isIndoor: true,
   });
+  // Cardio classes must not check off a planned strength day.
+  for (const cardio of ['indoor_cardio', 'hiit', 'elliptical', 'fitness_equipment']) {
+    assert.equal(isHealthStrengthActivity(mapGarminActivityType(cardio).activityType), false, cardio);
+  }
 
   const startIso = '2026-10-12T12:00:00.000Z';
   const startMs = Date.parse(startIso);
@@ -794,4 +803,342 @@ test('Garmin and Apple Health share training history while keeping health tables
   assert.equal(getAppleHealthStatus().workoutsCount, 1);
   assert.equal(getAppleHealthStatus().dailyMetricsCount, 1);
   assert.ok(getGarminTokens()?.accessToken); // Tokens stay until explicitly disconnected
+});
+
+// ---------------------------------------------------------------------------
+// 4. Repeated syncs, sign-in lifetime and the Garmin calendar
+// ---------------------------------------------------------------------------
+
+const NOW = new Date('2026-10-12T15:00:00.000Z');
+const daysLater = (days: number) => new Date(NOW.getTime() + days * 86_400_000);
+
+function garminTokens(overrides?: Partial<GarminTokens>): GarminTokens {
+  return {
+    accessToken: 'access-1',
+    refreshToken: 'refresh-1',
+    tokenType: 'Bearer',
+    expiresAt: NOW.getTime() + 365 * 86_400_000,
+    clientId: 'GARMIN_CONNECT_MOBILE_ANDROID_DI_2025Q2',
+    domain: 'garmin.com',
+    updatedAt: NOW.toISOString(),
+    ...overrides,
+  };
+}
+
+function garminRun(activityId: number, date: string, overrides?: Record<string, unknown>) {
+  return {
+    activityId,
+    activityName: `Run ${activityId}`,
+    startTimeGMT: `${date} 12:00:00`,
+    startTimeLocal: `${date} 07:00:00`,
+    activityType: { typeKey: 'running' },
+    distance: 5000,
+    duration: 1500,
+    movingDuration: 1500,
+    elapsedDuration: 1500,
+    averageHR: 145,
+    maxHR: 160,
+    ...overrides,
+  };
+}
+
+/** An in-memory Garmin Connect. `override` answers a request first, when it returns a response. */
+function fakeGarmin(activities: Array<Record<string, unknown>> = []) {
+  let nextId = 100;
+  const garmin = {
+    activities,
+    requests: [] as string[],
+    /** Workouts in the Garmin library, by id, with the dates they are scheduled on. */
+    library: new Map<string, { name: string; dates: string[] }>(),
+    override: undefined as
+      | ((url: string, method: string) => Response | Promise<Response> | undefined)
+      | undefined,
+    client: undefined as unknown as GarminClient,
+  };
+  const fetchImpl: FetchLike = async (input, init) => {
+    const url = String(input);
+    const method = init?.method ?? 'GET';
+    garmin.requests.push(`${method} ${url}`);
+    const overridden = await garmin.override?.(url, method);
+    if (overridden) return overridden;
+    if (url.includes('/socialProfile')) return makeResponse({ displayName: 'runner' });
+    if (url.includes('/search/activities')) {
+      return new Response(JSON.stringify(url.includes('start=0&') ? garmin.activities : []));
+    }
+    const activity = garmin.activities.find((a) => url.includes(`/activity/${a.activityId}/`));
+    if (activity && url.includes('/details')) {
+      const start = Date.parse(`${String(activity.startTimeGMT).replace(' ', 'T')}Z`);
+      return makeResponse({
+        metricDescriptors: [
+          { metricsIndex: 0, key: 'directTimestamp' },
+          { metricsIndex: 1, key: 'directHeartRate' },
+        ],
+        activityDetailMetrics: [0, 10, 20].map((s) => ({ metrics: [start + s * 1000, 150] })),
+      });
+    }
+    if (activity && url.includes('/weather')) return makeResponse({ temp: 50, relativeHumidity: 40 });
+    if (url.includes('/usersummary/daily/')) return makeResponse({ restingHeartRate: 47 });
+    if (url.includes('/trainingreadiness/')) return new Response(JSON.stringify([{ score: 80 }]));
+    if (url.endsWith('/workout-service/workout') && method === 'POST') {
+      const id = String(++nextId);
+      const { workoutName } = JSON.parse(String(init?.body)) as { workoutName: string };
+      garmin.library.set(id, { name: workoutName, dates: [] });
+      return makeResponse({ workoutId: Number(id) });
+    }
+    if (url.includes('/workout-service/schedule/') && method === 'POST') {
+      const id = url.split('/').pop()!;
+      const { date } = JSON.parse(String(init?.body)) as { date: string };
+      garmin.library.get(id)?.dates.push(date);
+      return makeResponse({ workoutScheduleId: `s-${id}` });
+    }
+    if (url.includes('/workout-service/workout/') && method === 'DELETE') {
+      garmin.library.delete(url.split('/').pop()!);
+      return makeResponse(null, { status: 204 });
+    }
+    return makeResponse({}, { status: 404 });
+  };
+  garmin.client = new GarminClient({ fetchImpl, now: () => NOW.getTime() });
+  return garmin;
+}
+
+/** Starts from an empty Garmin account that is signed in and the active source. */
+function resetGarmin() {
+  clearGarminScheduledWorkouts();
+  deleteAllGarminData();
+  for (const report of listWeeklyReports(-1)) deleteWeeklyReport(report.id);
+  saveGarminMeta({ autoPushWorkouts: true });
+  saveGarminTokens(garminTokens());
+  saveDataSource('garmin');
+}
+
+function planReport(
+  id: string,
+  createdAt: string,
+  plan: Array<Partial<PlannedWorkout> & { date: string }>
+): WeeklyReportRecord {
+  return {
+    id,
+    createdAt,
+    weekStartDate: '2026-10-05',
+    weekEndDate: '2026-10-11',
+    planStartDate: '2026-10-12',
+    planEndDate: '2026-10-18',
+    dataSource: 'garmin',
+    generatorMode: 'demo_fallback',
+    modelUsed: 'test',
+    triggerType: 'manual',
+    runsCount: 0,
+    totalDistanceKm: 0,
+    totalMovingSeconds: 0,
+    totalElevationMeters: 0,
+    avgHeartrate: null,
+    runsSnapshot: [],
+    analysis: {
+      summary: '',
+      reviewMarkdown: '',
+      highlights: [],
+      risksOrWatchouts: [],
+      coachNotes: [],
+      plan: plan.map((day) => ({
+        id: `${id}-${day.date}`,
+        dayOfWeek: 'Tuesday',
+        title: 'Easy run',
+        workoutType: 'easy',
+        targetDistanceKm: 8,
+        targetDurationMinutes: 45,
+        targetPaceDescription: '',
+        targetHrZone: '',
+        details: '',
+        rationale: '',
+        ...day,
+      })),
+    },
+  };
+}
+
+test('a later Garmin sync keeps run detail and daily metrics it does not fetch again', async () => {
+  resetGarmin();
+  const garmin = fakeGarmin([garminRun(1, '2026-10-12')]);
+  await syncGarminInbound({ client: garmin.client, now: NOW });
+  const [first] = listHealthWorkouts({ source: 'garmin' });
+  assert.equal(first.series?.heartRate?.length, 3);
+
+  // Nine days on, the run is too old to fetch again, readiness is out of range and summaries fail.
+  garmin.requests.length = 0;
+  garmin.override = (url) =>
+    url.includes('/usersummary/') ? makeResponse('down', { status: 500 }) : undefined;
+  await syncGarminInbound({ client: garmin.client, now: daysLater(9) });
+  assert.ok(!garmin.requests.some((r) => r.includes('/details')));
+
+  const [later] = listHealthWorkouts({ source: 'garmin' });
+  assert.equal(later.series?.heartRate?.length, 3);
+  assert.equal(later.temperatureC, 10);
+  const day = listHealthDailyMetrics({ source: 'garmin' }).find((d) => d.date === '2026-10-12');
+  assert.equal(day?.restingHeartRate, 47);
+  assert.equal(day?.trainingReadinessScore, 80);
+});
+
+test('a rate-limited first Garmin sync keeps what it has and finishes on the next one', async () => {
+  resetGarmin();
+  const garmin = fakeGarmin([garminRun(2, '2026-10-12'), garminRun(1, '2026-09-01')]);
+  garmin.override = (url) =>
+    url.includes('/activity/1/') ? makeResponse('slow down', { status: 429 }) : undefined;
+  await syncGarminInbound({ client: garmin.client, now: NOW });
+  assert.equal(listHealthWorkouts({ source: 'garmin' }).length, 2);
+  assert.match(getGarminStatus().lastSyncError ?? '', /rate-limited/);
+  assert.ok(!garmin.requests.some((r) => r.includes('/usersummary/')), 'stops asking once limited');
+
+  // The September run is older than a routine sync looks, so the first sync has to be resumed.
+  garmin.override = undefined;
+  await syncGarminInbound({ client: garmin.client, now: NOW });
+  assert.ok(listHealthWorkouts({ source: 'garmin' }).every((w) => w.series?.heartRate?.length));
+  assert.equal(getGarminStatus().lastSyncError, undefined);
+});
+
+test('activities deleted or changed to another sport on Garmin leave SlopMiles', async () => {
+  resetGarmin();
+  const garmin = fakeGarmin([
+    garminRun(3, '2026-10-12'),
+    garminRun(2, '2026-10-11'),
+    garminRun(1, '2026-10-10'),
+  ]);
+  await syncGarminInbound({ client: garmin.client, now: NOW });
+  assert.equal(listSyncedRuns({ source: 'garmin' }).length, 3);
+
+  garmin.activities = [
+    garminRun(3, '2026-10-12'),
+    garminRun(1, '2026-10-10', { activityType: { typeKey: 'cycling' } }),
+  ];
+  await syncGarminInbound({ client: garmin.client, now: NOW });
+  assert.deepEqual(listSyncedRuns({ source: 'garmin' }).map((r) => r.id), ['garmin-3']);
+  assert.equal(listHealthWorkouts({ source: 'garmin' }).length, 2);
+
+  // An empty answer is far more likely a Garmin hiccup than a cleared account.
+  garmin.activities = [];
+  await syncGarminInbound({ client: garmin.client, now: NOW });
+  assert.equal(listHealthWorkouts({ source: 'garmin' }).length, 2);
+});
+
+test('disconnecting or deleting data during a Garmin sync is not undone by that sync', async () => {
+  resetGarmin();
+  const garmin = fakeGarmin([garminRun(1, '2026-10-12')]);
+  garmin.override = (url) => {
+    if (url.includes('/hrv-service/')) deleteGarminLocalData();
+    return undefined;
+  };
+  await assert.rejects(() => syncGarminInbound({ client: garmin.client, now: NOW }));
+  assert.equal(getGarminStatus().hasData, false);
+  assert.equal(getGarminStatus().lastSyncError, undefined);
+});
+
+test('Garmin token refresh is shared, survives outages and never outlives a sign-out', async () => {
+  const refreshed = { access_token: 'access-2', refresh_token: 'refresh-2', expires_in: 3600 };
+  const setup = (tokenResponse: () => Response | Promise<Response>) => {
+    const store = makeMemoryTokenStore(garminTokens());
+    const refreshTokensSent: string[] = [];
+    const fetchImpl: FetchLike = async (input, init) => {
+      if (String(input).includes('/oauth/token')) {
+        refreshTokensSent.push(new URLSearchParams(String(init?.body)).get('refresh_token') ?? '');
+        return tokenResponse();
+      }
+      const auth = new Headers(init?.headers).get('authorization');
+      if (auth !== 'Bearer access-1') return makeResponse({ displayName: 'runner' });
+      // The slow request learns its token was rejected only after the other one renewed it.
+      if (String(input).includes('/user-settings')) await new Promise((r) => setTimeout(r, 20));
+      return makeResponse('expired', { status: 401 });
+    };
+    const client = () => new GarminClient({ fetchImpl, tokenStore: store, now: () => NOW.getTime() });
+    return { store, refreshTokensSent, client };
+  };
+
+  // A sync and a calendar push each make their own client; Garmin accepts a refresh token once.
+  const shared = setup(() => makeResponse(refreshed));
+  await Promise.all([
+    shared.client().getSocialProfile(),
+    shared.client().getSocialProfile(),
+    shared.client().getUserSettings(),
+  ]);
+  assert.deepEqual(shared.refreshTokensSent, ['refresh-1']);
+  assert.equal(shared.store.getTokens()?.refreshToken, 'refresh-2');
+
+  const outage = setup(() => makeResponse('bad gateway', { status: 502 }));
+  await assert.rejects(
+    () => outage.client().getSocialProfile(),
+    (err: unknown) => !(err instanceof GarminAuthError)
+  );
+  assert.equal(outage.store.getTokens()?.refreshToken, 'refresh-1');
+
+  // A refused refresh token is dead: signing out brings back the sign-in form.
+  const revoked = setup(() => makeResponse({ error: 'invalid_grant' }, { status: 400 }));
+  await assert.rejects(() => revoked.client().getSocialProfile(), GarminAuthError);
+  assert.equal(revoked.store.getTokens(), null);
+
+  const signedOut = setup(() => {
+    signedOut.store.saveTokens(null);
+    return makeResponse(refreshed);
+  });
+  await assert.rejects(() => signedOut.client().getSocialProfile(), GarminAuthError);
+  assert.equal(signedOut.store.getTokens(), null);
+});
+
+test('the Garmin calendar follows the current plan without duplicates or leftovers', async () => {
+  resetGarmin();
+  const garmin = fakeGarmin();
+  const push = () => syncGarminScheduledWorkouts({ client: garmin.client, now: NOW });
+  const scheduled = () => [...garmin.library.values()].map((w) => `${w.name} ${w.dates.join()}`);
+
+  saveWeeklyReport(
+    planReport('old', '2026-10-11T20:00:00.000Z', [
+      { date: '2026-10-13', title: 'Old Tuesday' },
+      { date: '2026-10-14', title: 'Old Wednesday' },
+    ])
+  );
+  // The newer plan rests on Tuesday, so the older plan's run there is off.
+  saveWeeklyReport(
+    planReport('new', '2026-10-11T21:00:00.000Z', [
+      { date: '2026-10-13', title: 'Rest', workoutType: 'rest' },
+      { date: '2026-10-14', title: 'New Wednesday' },
+    ])
+  );
+
+  // Created but not scheduled: it must not stay behind in the Garmin library.
+  garmin.override = (url) =>
+    url.includes('/schedule/') ? makeResponse('down', { status: 500 }) : undefined;
+  assert.equal((await push()).errors.length, 1);
+  assert.equal(garmin.library.size, 0);
+
+  garmin.override = undefined;
+  await push();
+  assert.deepEqual(scheduled(), ['New Wednesday 2026-10-14']);
+
+  // Deleting synced data keeps track of what is on the calendar.
+  deleteGarminLocalData();
+  await push();
+  assert.deepEqual(scheduled(), ['New Wednesday 2026-10-14']);
+
+  // A plan that changes while a push is running gets a push of its own.
+  let changed = false;
+  saveWeeklyReport(
+    planReport('newer', '2026-10-11T22:00:00.000Z', [{ date: '2026-10-14', title: 'Draft' }])
+  );
+  let followUp: Promise<unknown> | undefined;
+  garmin.override = (url, method) => {
+    if (!changed && method === 'POST' && url.includes('/schedule/')) {
+      changed = true;
+      saveWeeklyReport(
+        planReport('newer', '2026-10-11T22:00:00.000Z', [{ date: '2026-10-14', title: 'Final' }])
+      );
+      followUp = push();
+    }
+    return undefined;
+  };
+  await push();
+  await followUp;
+  assert.deepEqual(scheduled(), ['Final 2026-10-14']);
+
+  // Removing pushed workouts also stops automatic pushes, or the next sync would put them back.
+  await clearAllPushedGarminWorkouts({ client: garmin.client });
+  await push();
+  assert.deepEqual(scheduled(), []);
+  assert.equal(getGarminStatus().autoPushWorkouts, false);
 });

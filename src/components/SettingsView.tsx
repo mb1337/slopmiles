@@ -1639,7 +1639,7 @@ export function SettingsView({
                 dataSource === 'garmin' &&
                 Boolean(settings.garmin?.connected || settings.garmin?.hasData)
               }
-              onSettingsUpdated={(next) => onUpdated(next)}
+              onSettingsUpdated={onUpdated}
               onNotice={(kind, msg) => showToast(kind, msg)}
             />
           </section>
@@ -1824,8 +1824,8 @@ export function SettingsView({
           <ul className="list-disc space-y-1 pl-5 text-xs text-stone-700 dark:text-stone-300 sm:text-sm">
             <li>Synced runs, run corrections &amp; run notes</li>
             <li>
-              Apple Health and Garmin data stored on this server (nothing is deleted from your
-              iPhone or Garmin Connect)
+              Apple Health and Garmin data stored on this server (nothing you recorded is deleted
+              from your iPhone or Garmin Connect)
             </li>
             <li>Training plans &amp; weekly reviews</li>
             <li>Macrocycle roadmaps &amp; assessments</li>

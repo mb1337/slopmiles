@@ -441,7 +441,9 @@ struct AppleHealthSection: View {
                         run("Couldn't turn off Apple Health") { try await health.disable() }
                     }
                 } message: {
-                    Text(session.settings?.demoDataAvailable == true
+                    Text(session.settings?.garmin?.connected == true || session.settings?.garmin?.hasData == true
+                        ? String(localized: "This \(UIDevice.current.model) stops uploading and your runs come from Garmin. Uploaded Apple Health data stays on your server.")
+                        : session.settings?.demoDataAvailable == true
                         ? String(localized: "This \(UIDevice.current.model) stops uploading and SlopMiles switches to demo data. Uploaded Apple Health data stays on your server.")
                         : String(localized: "This \(UIDevice.current.model) stops uploading, so new runs won't reach your coach until you turn it back on. Uploaded Apple Health data stays on your server."))
                 }
