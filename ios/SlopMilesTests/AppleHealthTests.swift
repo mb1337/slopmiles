@@ -92,9 +92,9 @@ struct AppleHealthTests {
     @Test func routeSkipsBadFixesAndBreaksAtLongGaps() throws {
         let start = Date(timeIntervalSince1970: 1_765_400_000)
         /// `north` meters from the start, `t` seconds in.
-        func fix(_ t: Double, north: Double, accuracy: Double = 5) -> CLLocation {
+        func fix(_ t: Double, north: Double, accuracy: Double = 5, altitude: Double = 1600) -> CLLocation {
             CLLocation(
-                coordinate: .init(latitude: 40 + north / 111_000, longitude: -105), altitude: 1600,
+                coordinate: .init(latitude: 40 + north / 111_000, longitude: -105), altitude: altitude,
                 horizontalAccuracy: accuracy, verticalAccuracy: 5, timestamp: start.addingTimeInterval(t)
             )
         }
@@ -129,6 +129,15 @@ struct AppleHealthTests {
         #expect(route.part(in: 100...500).isEmpty)
         #expect(!route.covers(10...10))
         #expect(route.part(in: 10...10).isEmpty)
+
+        // The line's colors: each stretch has its own samples, and the pause doesn't slow the pace.
+        #expect(route.efforts.map { $0.first?.heartRate } == [120, 130])
+        #expect(route.efforts.allSatisfy { $0.allSatisfy { ($0.speed ?? 0) > 1.5 } })
+        let climbed = try #require(RunRoute(locations: [
+            fix(0, north: 0), fix(10, north: 30), fix(600, north: 2000, altitude: 1700), fix(610, north: 2030, altitude: 1700),
+        ], workoutStart: start))
+        #expect(climbed.efforts.map { $0.first?.altitude } == [1600, 1700])
+        #expect(route.efforts.last?.last?.distance == route.segments.last?.last?.distance)
 
         // The elevation graph covers the same part. Being carried away adds no distance.
         let graph = route.elevation(of: route.part(in: 605...610))

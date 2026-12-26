@@ -19,12 +19,23 @@ nonisolated struct RunRoute: Sendable {
         var altitude: CLLocationDistance
     }
 
+    /// How the run was going at one place, for coloring the line.
+    struct EffortSample: Sendable, Hashable {
+        var distance: CLLocationDistance
+        /// Meters per second.
+        var speed: Double?
+        var heartRate: Double?
+        var altitude: CLLocationDistance?
+    }
+
     /// Unbroken stretches of the run, in time order. The line isn't drawn across the gaps between them.
     let segments: [[Point]]
     /// When the watch was paused, in seconds since the workout started, in time order.
     let pauses: [ClosedRange<TimeInterval>]
     /// Smoothed elevation along each segment, for the graph. Empty when the watch recorded none.
     let elevation: [[ElevationSample]]
+    /// Evenly spaced along each of `segments`, both ends included.
+    private(set) var efforts: [[EffortSample]] = []
     /// `[secondsSinceStart, bpm]` pairs, in time order.
     let heartRate: HealthSeriesPoints
     /// The watch's running total of meters by seconds of running, so a pause takes no time.
@@ -101,6 +112,7 @@ nonisolated struct RunRoute: Sendable {
         elevation = Self.elevationProfile(of: segments)
         self.heartRate = heartRate
         distanceByMovingTime = watchDistance.map { (Self.movingTime(at: $0[0], pauses: pauses), $0[1]) }
+        efforts = effortProfile()
     }
 
     var start: CLLocationCoordinate2D { segments[0][0].coordinate }
@@ -182,6 +194,22 @@ nonisolated struct RunRoute: Sendable {
         return Self.point(between: a, and: b, fraction: (distance - a.distance) / (b.distance - a.distance))
     }
 
+    /// How the run was going after `distance` meters of the route, between its samples.
+    func moment(atDistance distance: CLLocationDistance) -> EffortSample? {
+        guard let line = efforts.first(where: { $0[$0.count - 1].distance >= distance }) ?? efforts.last,
+              let next = line.firstIndex(where: { $0.distance >= distance }) else { return efforts.last?.last }
+        guard next > 0, line[next].distance > line[next - 1].distance else { return line[next] }
+        let (a, b) = (line[next - 1], line[next])
+        let fraction = (distance - a.distance) / (b.distance - a.distance)
+        func between(_ a: Double?, _ b: Double?) -> Double? {
+            if let a, let b { a + (b - a) * fraction } else { a ?? b }
+        }
+        return EffortSample(
+            distance: distance, speed: between(a.speed, b.speed),
+            heartRate: between(a.heartRate, b.heartRate), altitude: between(a.altitude, b.altitude)
+        )
+    }
+
     /// Beats per minute at `offset`.
     func heartRate(at offset: TimeInterval) -> Double? {
         guard let nearest = heartRate.min(by: { abs($0[0] - offset) < abs($1[0] - offset) }),
@@ -214,6 +242,26 @@ nonisolated struct RunRoute: Sendable {
     /// Seconds of running up to `offset`.
     private static func movingTime(at offset: TimeInterval, pauses: [ClosedRange<TimeInterval>]) -> TimeInterval {
         pauses.reduce(offset) { $0 - max(0, min($1.upperBound, offset) - $1.lowerBound) }
+    }
+
+    /// Pace, heart rate and elevation at evenly spaced distances along each segment.
+    private func effortProfile() -> [[EffortSample]] {
+        let step = max((segments.last?.last?.distance ?? 0) / Self.elevationSampleCount, Self.minElevationSpacing)
+        return segments.map { segment in
+            let from = segment[0].distance, to = segment[segment.count - 1].distance
+            let climb = elevation.first { $0[0].distance < to && $0[$0.count - 1].distance > from }
+            var next = 1
+            return (Array(stride(from: from, to: to, by: step)) + [to]).map { distance in
+                while next < segment.count - 1, segment[next].distance < distance { next += 1 }
+                let (a, b) = (segment[next - 1], segment[next])
+                let fraction = b.distance > a.distance ? min(1, max(0, (distance - a.distance) / (b.distance - a.distance))) : 0
+                let offset = Self.point(between: a, and: b, fraction: fraction).offset
+                return EffortSample(
+                    distance: distance, speed: speed(at: offset), heartRate: heartRate(at: offset),
+                    altitude: climb.map { Self.elevation(at: distance, in: $0).altitude }
+                )
+            }
+        }
     }
 
     // MARK: Elevation
@@ -267,11 +315,24 @@ nonisolated struct RunRoute: Sendable {
 
     // MARK: Map
 
-    /// The map area that shows the whole route with some room around it.
-    var mapRect: MKMapRect {
-        let bounds = segments.joined().reduce(MKMapRect.null) {
+    /// Meters from the start to the finish, in a straight line.
+    var startToFinish: CLLocationDistance { MKMapPoint(start).distance(to: MKMapPoint(finish)) }
+
+    /// How far across the route is, in meters.
+    var extent: CLLocationDistance {
+        let rect = bounds
+        return MKMapPoint(x: rect.minX, y: rect.minY).distance(to: MKMapPoint(x: rect.maxX, y: rect.maxY))
+    }
+
+    private var bounds: MKMapRect {
+        segments.joined().reduce(MKMapRect.null) {
             $0.union(MKMapRect(origin: MKMapPoint($1.coordinate), size: MKMapSize(width: 0, height: 0)))
         }
+    }
+
+    /// The map area that shows the whole route with some room around it.
+    var mapRect: MKMapRect {
+        let bounds = bounds
         // At least 300 m across, so laps of a track or a short run don't fill the map with one block.
         let minimum = 300 * MKMapPointsPerMeterAtLatitude(start.latitude)
         let padding = max(bounds.width, bounds.height) * 0.15
