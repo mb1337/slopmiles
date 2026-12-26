@@ -186,6 +186,11 @@ describe('chat titles and summaries', () => {
       cleanGeneratedSummary('{"summary": "Run easy until the calf settles."}'),
       'Run easy until the calf settles.'
     );
+    // Recorded from Claude Code: the object again, inside its own field.
+    assert.equal(
+      cleanGeneratedSummary('{"summary":"{\\"summary\\": \\"Easy runs look good, but watch the calf.\\"}"}'),
+      'Easy runs look good, but watch the calf.'
+    );
     assert.equal(cleanGeneratedSummary('word '.repeat(40))!.length, CHAT_PREVIEW_MAX_CHARS);
     assert.equal(cleanGeneratedSummary(''), null);
   });

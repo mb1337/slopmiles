@@ -428,6 +428,9 @@ db.exec(`
   if (!cols.has('summary')) {
     db.exec('ALTER TABLE coach_chat_messages ADD COLUMN summary TEXT');
   }
+  // Claude's summaries were once saved as the JSON they came in, cut short. Without one, the list
+  // shows the start of the reply.
+  db.exec(`UPDATE coach_chat_messages SET summary = NULL WHERE summary LIKE '{%"summary"%'`);
 }
 
 // Notes the coach retired once they stopped being useful, and ones the athlete restored.

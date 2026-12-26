@@ -295,13 +295,14 @@ function firstPlainLine(response: string): string | null {
 
 /**
  * The text of one JSON field, or, from a CLI that ignored the JSON request, the reply's first
- * line. A reply that is JSON without the field has nothing to use.
+ * line. A reply that is JSON without the field has nothing to use. Claude, held to a schema and
+ * asked for JSON as well, often puts the whole object inside the field, so the field is read again.
  */
 function readGeneratedField(response: string, field: string): string | null {
   const json = parseJsonObject(response);
   if (json) {
     const value = json[field];
-    return typeof value === 'string' ? firstPlainLine(value) : null;
+    return typeof value === 'string' ? readGeneratedField(value, field) : null;
   }
   return firstPlainLine(response);
 }
