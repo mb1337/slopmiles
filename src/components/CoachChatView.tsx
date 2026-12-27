@@ -45,7 +45,13 @@ import {
   getProviderModelSlot,
 } from '../lib/models';
 import { getThemePalette, useResolvedThemeMode } from '../lib/themes';
-import { isTurnStopped, useCoachTurn } from '../lib/useCoachTurn';
+import {
+  getPendingCoachTurn,
+  isTurnStopped,
+  type PendingCoachTurn,
+  sendCoachTurn,
+  useCoachTurn,
+} from '../lib/useCoachTurn';
 import { useProviderModels } from '../lib/useProviderModels';
 import { CoachProposalCard } from './CoachProposalCard';
 import { MarkdownContent } from './MarkdownContent';
@@ -107,13 +113,15 @@ export function CoachChatView({
   const conversationsHeadingId = useId();
 
   const [initialDraft] = useState<CoachDraftState>(() => loadCoachDraft());
+  /** A message sent before the athlete left the chat, still being answered. */
+  const [resumedTurn] = useState(getPendingCoachTurn);
   const [sessions, setSessions] = useState<CoachChatSession[]>([]);
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
   const [messages, setMessages] = useState<CoachChatMessage[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadingSession, setLoadingSession] = useState(false);
-  const [sending, setSending] = useState(false);
-  const [pendingUserText, setPendingUserText] = useState<string | null>(null);
+  const [sending, setSending] = useState(Boolean(resumedTurn));
+  const [pendingUserText, setPendingUserText] = useState(resumedTurn?.text ?? null);
   const [draft, setDraft] = useState(initialDraft.text);
   const [error, setError] = useState<string | null>(null);
   const [savingModel, setSavingModel] = useState(false);
@@ -121,9 +129,9 @@ export function CoachChatView({
     typeof window !== 'undefined' ? window.matchMedia('(min-width: 1024px)').matches : true
   );
   // Below `lg` the chat opens on the session list; a conversation is pushed on top of it.
-  // A draft saved against a conversation reopens that conversation instead.
+  // A draft saved against a conversation, or a reply on its way, reopens that conversation instead.
   const [mobileView, setMobileView] = useState<'list' | 'thread'>(() =>
-    resolveInitialCoachSessionRequest(initialDraft) ? 'thread' : 'list'
+    resumedTurn || resolveInitialCoachSessionRequest(initialDraft) ? 'thread' : 'list'
   );
   const showMobileList = !isDesktopViewport && mobileView === 'list';
   const showMobileThread = !isDesktopViewport && mobileView === 'thread';
@@ -174,12 +182,20 @@ export function CoachChatView({
   useEffect(() => {
     let active = true;
     setLoading(true);
-    const requestedSessionId = resolveInitialCoachSessionRequest(initialDraft);
+    const requestedSessionId = resumedTurn
+      ? (resumedTurn.sessionId ?? undefined)
+      : resolveInitialCoachSessionRequest(initialDraft);
     api
       .getCoachChat(requestedSessionId)
       .then((res) => {
         if (!active) return;
-        const resolved = applyInitialCoachChatLoad(initialDraft, draftRef.current, res);
+        const resolved = resumedTurn
+          ? {
+              activeSessionId: resumedTurn.sessionId,
+              messages: resumedTurn.sessionId === res.activeSessionId ? res.messages : [],
+              focusTimeMs: null,
+            }
+          : applyInitialCoachChatLoad(initialDraft, draftRef.current, res);
         sessionFocusTimeRef.current = resolved.focusTimeMs;
         setSessions(res.sessions);
         setActiveSessionId(resolved.activeSessionId);
@@ -193,12 +209,15 @@ export function CoachChatView({
         setError(err instanceof Error ? err.message : String(err));
       })
       .finally(() => {
-        if (active) setLoading(false);
+        if (!active) return;
+        setLoading(false);
+        // Only now, so the loaded messages can't replace the reply.
+        if (resumedTurn) void followTurn(resumedTurn);
       });
     return () => {
       active = false;
     };
-  }, [initialDraft]);
+  }, [initialDraft, resumedTurn]);
 
   // The server writes a long reply's list summary (and sometimes the title) after the reply:
   // reload the list until it has. It always finishes or gives up within a couple of minutes.
@@ -328,21 +347,25 @@ export function CoachChatView({
     setPendingUserText(text);
     setDraft('');
     clearCoachDraft();
+    await followTurn(sendCoachTurn(text, targetSessionId));
+  };
 
+  /** Shows a turn's progress, then its reply. Gives the message back if it fails or is stopped. */
+  const followTurn = async ({ id, sessionId, text, reply }: PendingCoachTurn) => {
+    beginTurn(id);
     try {
-      const res = await api.sendCoachMessage({
-        message: text,
-        sessionId: targetSessionId ?? undefined,
-        turnId: beginTurn(),
-      });
+      const res = await reply;
       sessionFocusTimeRef.current = null;
       setActiveSessionId(res.session.id);
       setSessions(res.sessions);
       const superseded = new Map((res.supersededMessages ?? []).map((m) => [m.id, m]));
+      const added = [res.userMessage, res.assistantMessage];
       setMessages((prev) => [
-        ...prev.map((m) => superseded.get(m.id) ?? m),
-        res.userMessage,
-        res.assistantMessage,
+        // A resumed turn may have loaded these already.
+        ...prev
+          .filter((m) => !added.some((a) => a.id === m.id))
+          .map((m) => superseded.get(m.id) ?? m),
+        ...added,
       ]);
       if (Array.isArray(res.races)) {
         onRacesUpdated(res.races);
@@ -362,9 +385,7 @@ export function CoachChatView({
     } catch (err) {
       saveCoachDraft({
         text,
-        sessionTarget: targetSessionId
-          ? { kind: 'session', sessionId: targetSessionId }
-          : { kind: 'new' },
+        sessionTarget: sessionId ? { kind: 'session', sessionId } : { kind: 'new' },
       });
       if (!isTurnStopped(err)) setError(err instanceof Error ? err.message : String(err));
       setDraft(text);

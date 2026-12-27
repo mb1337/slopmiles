@@ -4,8 +4,36 @@ import { api, ApiError } from './api';
 
 const POLL_MS = 700;
 
+/** A sent message whose reply is on its way. */
+export interface PendingCoachTurn {
+  id: string;
+  /** Null for the first message of a new conversation. */
+  sessionId: string | null;
+  text: string;
+  reply: ReturnType<typeof api.sendCoachMessage>;
+}
+
+/** Kept outside the chat view, which goes away while another page is open. */
+let pendingTurn: PendingCoachTurn | null = null;
+
+export function getPendingCoachTurn(): PendingCoachTurn | null {
+  return pendingTurn;
+}
+
+export function sendCoachTurn(text: string, sessionId: string | null): PendingCoachTurn {
+  const id = createTurnId();
+  const reply = api.sendCoachMessage({ message: text, sessionId: sessionId ?? undefined, turnId: id });
+  const turn: PendingCoachTurn = { id, sessionId, text, reply };
+  pendingTurn = turn;
+  const clear = () => {
+    if (pendingTurn === turn) pendingTurn = null;
+  };
+  reply.then(clear, clear);
+  return turn;
+}
+
 /** An id for a chat turn. `crypto.randomUUID` is missing on plain-HTTP LAN addresses. */
-export function createTurnId(): string {
+function createTurnId(): string {
   const bytes = crypto.getRandomValues(new Uint8Array(16));
   return Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
 }
@@ -22,7 +50,7 @@ export function isTurnStopped(err: unknown): boolean {
 export function useCoachTurn(): {
   progress: CoachChatTurnProgress | null;
   stopping: boolean;
-  begin: () => string;
+  begin: (turnId: string) => void;
   end: () => void;
   stop: () => Promise<void>;
 } {
@@ -50,12 +78,10 @@ export function useCoachTurn(): {
     };
   }, [turnId]);
 
-  const begin = useCallback(() => {
-    const id = createTurnId();
+  const begin = useCallback((id: string) => {
     setProgress(null);
     setStopping(false);
     setTurnId(id);
-    return id;
   }, []);
 
   const end = useCallback(() => {
