@@ -11,6 +11,7 @@ struct PushNotificationTests {
         ("/reviews", NotificationRoute.reviews),
         ("/roadmap?assessment=assess-1", NotificationRoute.roadmap(assessmentID: "assess-1")),
         ("/roadmap", NotificationRoute.roadmap(assessmentID: nil)),
+        ("/chat?session=chat-1", NotificationRoute.chat(sessionID: "chat-1")),
         ("/settings/notifications", NotificationRoute.notificationSettings),
     ])
     func mapsWebRoutesToTabs(path: String, expected: NotificationRoute) {

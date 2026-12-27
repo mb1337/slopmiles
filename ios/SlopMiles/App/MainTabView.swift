@@ -33,6 +33,9 @@ struct MainTabView: View {
                 Tab(section.title, image: section.image, value: section) {
                     content(for: section)
                 }
+                // A blank label draws a plain dot.
+                .badge(unreadLabel(section) == nil ? nil : Text(verbatim: " "))
+                .accessibilityValue(unreadLabel(section) ?? "", isEnabled: unreadLabel(section) != nil)
             }
         }
         .tabViewStyle(.sidebarAdaptable)
@@ -48,6 +51,7 @@ struct MainTabView: View {
             await session.refreshAll()
             await session.push.resumeIfEnabled()
         }
+        .task { await session.coach.refreshSessions() }
         .onChange(of: session.showShoeSettings) { _, show in
             if show { selection = .settings }
         }
@@ -57,9 +61,11 @@ struct MainTabView: View {
             open(route)
         }
         .onChange(of: registrar.foregroundDelivery.count) { _, _ in
-            // A new plan, review or assessment was just written: show it without a pull-to-refresh.
-            if registrar.foregroundDelivery.category != "test" {
-                Task { await session.refreshAll() }
+            // A new plan, review, assessment or reply was just written: show it without a pull-to-refresh.
+            switch registrar.foregroundDelivery.category {
+            case "test": break
+            case "chat": Task { await session.coach.refreshSessions() }
+            default: Task { await session.refreshAll() }
             }
         }
         .onChange(of: scenePhase) { _, new in
@@ -99,6 +105,16 @@ struct MainTabView: View {
         )
     }
 
+    /// What a section's dot stands for; nil without one.
+    private func unreadLabel(_ section: Section) -> String? {
+        switch section {
+        case .training where !session.unread.reportIds.isEmpty: String(localized: "New review")
+        case .roadmap where !session.unread.assessmentIds.isEmpty: String(localized: "New assessment")
+        case .chat where session.coach.hasUnread: String(localized: "New reply")
+        default: nil
+        }
+    }
+
     /// Opens what a tapped notification points at; the web route it carries maps to a tab.
     private func open(_ route: NotificationRoute) {
         switch route {
@@ -113,6 +129,9 @@ struct MainTabView: View {
             session.roadmapFocusAssessmentID = assessmentID
         case .races:
             selection = .races
+        case .chat(let sessionID):
+            selection = .chat
+            session.coach.requestedSessionID = sessionID
         case .notificationSettings:
             selection = .settings
             session.showNotificationSettings = true

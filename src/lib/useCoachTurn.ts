@@ -22,7 +22,12 @@ export function getPendingCoachTurn(): PendingCoachTurn | null {
 
 export function sendCoachTurn(text: string, sessionId: string | null): PendingCoachTurn {
   const id = createTurnId();
-  const reply = api.sendCoachMessage({ message: text, sessionId: sessionId ?? undefined, turnId: id });
+  const reply = api.sendCoachMessage({
+    message: text,
+    sessionId: sessionId ?? undefined,
+    turnId: id,
+    tracksUnread: true,
+  });
   const turn: PendingCoachTurn = { id, sessionId, text, reply };
   pendingTurn = turn;
   const clear = () => {

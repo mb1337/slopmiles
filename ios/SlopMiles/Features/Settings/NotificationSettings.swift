@@ -71,7 +71,7 @@ private struct ThisDeviceSection: View {
     var body: some View {
         SettingsSection(
             String(localized: "Push Notifications"),
-            subtitle: String(localized: "Notifications on this \(UIDevice.current.model) for scheduled workouts, weekly coaching reviews and end-of-cycle assessments."),
+            subtitle: String(localized: "Notifications on this \(UIDevice.current.model) for scheduled workouts, weekly coaching reviews, end-of-cycle assessments and coach replies."),
             showsRule: false
         ) {
             statusPill
@@ -274,6 +274,15 @@ private struct AlertPreferencesSection: View {
                     detail: String(localized: "When an initial or end-of-cycle assessment and its roadmap are ready."),
                     isOn: config.assessmentsEnabled
                 ) { save(PushConfigPatch(assessmentsEnabled: $0)) }
+
+                if let chatRepliesEnabled = config.chatRepliesEnabled {
+                    Hairline()
+                    toggleRow(
+                        String(localized: "Coach Replies"),
+                        detail: String(localized: "When your coach answers a chat message after you've left the chat."),
+                        isOn: chatRepliesEnabled
+                    ) { save(PushConfigPatch(chatRepliesEnabled: $0)) }
+                }
             }
         }
         .errorAlert($error)

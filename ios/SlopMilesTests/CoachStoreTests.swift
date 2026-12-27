@@ -91,6 +91,26 @@ struct CoachStoreTests {
         server.set("POST /api/coach/chat", status: 502, #"{"error":"Dropped"}"#)
     }
 
+    // MARK: Unread replies
+
+    @Test func aReplyIsReadOnceItsConversationIsShown() async throws {
+        let (session, server) = StubServer.makeSession("chat-unread")
+        let unread = #"{"id":"A","title":"A","createdAt":"","updatedAt":"","messageCount":2,"unread":true}"#
+        server.set("GET /api/coach/chat", conversation("A", sessions: [unread], messages: earlier))
+        try await session.coach.load()
+        #expect(session.coach.hasUnread)
+
+        let window = UUID()
+        session.coach.setThreadShown(true, in: window)
+        #expect(!session.coach.hasUnread)
+
+        // Answered from another device: not read until that reply is here too.
+        let continued = #"{"id":"A","title":"A","createdAt":"","updatedAt":"","messageCount":4,"unread":true}"#
+        server.set("GET /api/coach/chat", conversation("A", sessions: [continued], messages: earlier))
+        try await session.coach.load()
+        #expect(session.coach.hasUnread)
+    }
+
     // MARK: Dropped connections
 
     @Test func aRepeatedMessageIsNotMistakenForTheOneThatFailed() async throws {

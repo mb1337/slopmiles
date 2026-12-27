@@ -361,6 +361,12 @@ extension [WeeklyReport] {
     }
 }
 
+/// `GET /api/unread`: reviews and assessments that haven't been on screen on any device.
+nonisolated struct UnreadItems: Codable, Sendable, Hashable {
+    var reportIds: [String] = []
+    var assessmentIds: [String] = []
+}
+
 nonisolated struct ReportsResponse: Codable, Sendable {
     var reports: [WeeklyReport]
 }

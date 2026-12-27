@@ -93,7 +93,11 @@ import {
   listShoesWithStats,
   reorderShoes,
   listSyncedRuns,
+  ASSESSMENT_LIST_LIMIT,
+  REPORT_LIST_LIMIT,
+  listUnread,
   listWeeklyReports,
+  markRead,
   markInterruptedCoachRuns,
   purgeExpiredAuthRecords,
   revokeAuthLoginCodeById,
@@ -140,6 +144,7 @@ import {
   setRunShoe,
   setShoeImageMeta,
   SUPPORTED_AI_PROVIDERS,
+  setCoachChatSessionUnread,
   updateCoachChatSession,
   updateWorkoutCompletion,
   upsertApnsDevice,
@@ -1588,8 +1593,29 @@ app.delete('/api/races/:id', (req, res) => {
 });
 
 // Reports & Coaching Plans
+// What the coach wrote that hasn't been seen yet, for the clients' dots.
+app.get('/api/unread', (_req, res) => {
+  res.json(listUnread());
+});
+
+app.post('/api/reports/:id/read', (req, res) => {
+  if (!markRead('weekly_reports', req.params.id)) {
+    res.status(404).json({ error: 'Report not found' });
+    return;
+  }
+  res.json(listUnread());
+});
+
+app.post('/api/assessments/:id/read', (req, res) => {
+  if (!markRead('assessments', req.params.id)) {
+    res.status(404).json({ error: 'Assessment not found' });
+    return;
+  }
+  res.json(listUnread());
+});
+
 app.get('/api/reports', (_req, res) => {
-  res.json({ reports: listWeeklyReports(104) });
+  res.json({ reports: listWeeklyReports(REPORT_LIST_LIMIT) });
 });
 
 app.get('/api/reports/:id', (req, res) => {
@@ -1691,7 +1717,7 @@ app.post('/api/reviews/generate', async (req, res) => {
 // Multi-Week Assessments & Macrocycle Roadmaps
 const handleListAssessmentsAndRoadmaps = (_req: express.Request, res: express.Response) => {
   res.json({
-    assessments: listAssessments(100),
+    assessments: listAssessments(ASSESSMENT_LIST_LIMIT),
     roadmaps: listRoadmaps(100),
   });
 };
@@ -1847,6 +1873,20 @@ app.get('/api/coach/chat', (req, res) => {
   });
 });
 
+// The list alone, for showing whether a reply is waiting without opening a chat.
+app.get('/api/coach/sessions', (_req, res) => {
+  res.json({ sessions: listCoachChatSessions() });
+});
+
+app.post('/api/coach/sessions/:id/read', (req, res) => {
+  if (!getCoachChatSessionById(req.params.id)) {
+    res.status(404).json({ error: 'Chat session not found' });
+    return;
+  }
+  setCoachChatSessionUnread(req.params.id, false);
+  res.json({ sessions: listCoachChatSessions() });
+});
+
 app.post('/api/coach/sessions', (req, res) => {
   const title = typeof req.body?.title === 'string' ? req.body.title.trim() : undefined;
   const session = createCoachChatSession(title);
@@ -1930,6 +1970,7 @@ app.post('/api/coach/chat', async (req, res) => {
         sessionId,
         allowDemoFallback: false,
         turn: turn ?? undefined,
+        tracksUnread: body.tracksUnread === true,
       });
       res.json(result);
     } finally {
@@ -2115,6 +2156,9 @@ app.put('/api/push/config', (req, res) => {
         : {}),
       ...(typeof body.assessmentsEnabled === 'boolean'
         ? { assessmentsEnabled: body.assessmentsEnabled }
+        : {}),
+      ...(typeof body.chatRepliesEnabled === 'boolean'
+        ? { chatRepliesEnabled: body.chatRepliesEnabled }
         : {}),
     });
     refreshWorkoutReminderScheduler();

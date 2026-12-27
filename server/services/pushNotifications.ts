@@ -8,6 +8,7 @@ import type {
   UnitPreference,
   WeeklyReportRecord,
 } from '../../shared/types.js';
+import { chatNotificationTag } from '../../shared/chatSessions.js';
 import { formatDistance, formatMinutes } from '../../shared/format.js';
 import { getPwaIconPaths } from '../../shared/pwaIcons.js';
 import { addDaysIso, diffDaysIso } from '../../shared/trainingWeeks.js';
@@ -25,6 +26,8 @@ import {
   deleteApnsDeviceById,
   deletePushSubscriptionById,
   getAthleteProfile,
+  getCoachChatMessageById,
+  getCoachChatSessionById,
   getDataSource,
   getDefaultWorkoutTimes,
   getPushNotificationConfig,
@@ -38,6 +41,7 @@ import {
   markSentWorkoutPush,
   recordApnsDeliveryResult,
   recordPushDeliveryResult,
+  stripMarkdownForPreview,
   updateApnsDeviceEnvironment,
   type StoredApnsDevice,
   type StoredPushSubscription,
@@ -548,6 +552,54 @@ export async function notifyWeeklyReviewDelayed(params: {
   );
 }
 
+/** How long a client that has the chat open gets to report a reply as read before it is announced. */
+const CHAT_REPLY_READ_GRACE_MS = 5_000;
+/** About as much as a phone shows of an expanded notification. */
+const MAX_CHAT_REPLY_BODY_CHARS = 240;
+
+/** Tells the athlete about a coach reply, unless it has been read (or the chat is gone) by now. */
+export async function notifyChatReplyIfUnread(params: {
+  sessionId: string;
+  messageId: string;
+  fetchImpl?: FetchLike;
+  apnsTransport?: ApnsTransport;
+}): Promise<void> {
+  if (!getPushNotificationConfig().chatRepliesEnabled) return;
+  if (!hasPushTargets()) return;
+  const message = getCoachChatMessageById(params.messageId);
+  if (!message || !getCoachChatSessionById(params.sessionId)?.unread) return;
+
+  const text = stripMarkdownForPreview(message.content);
+  await broadcastPushNotification(
+    {
+      title: 'Your Coach Replied',
+      body:
+        text.length > MAX_CHAT_REPLY_BODY_CHARS
+          ? `${text.slice(0, MAX_CHAT_REPLY_BODY_CHARS - 1).trimEnd()}…`
+          : text || 'Tap to read the reply.',
+      url: `/chat?session=${encodeURIComponent(params.sessionId)}`,
+      tag: chatNotificationTag(params.sessionId),
+      category: 'chat',
+      timestamp: new Date(message.createdAt).getTime(),
+    },
+    {
+      ttlSeconds: 86_400,
+      urgency: 'high',
+      topic: params.sessionId,
+      fetchImpl: params.fetchImpl,
+      apnsTransport: params.apnsTransport,
+    }
+  );
+}
+
+export function scheduleChatReplyNotification(params: { sessionId: string; messageId: string }): void {
+  setTimeout(() => {
+    notifyChatReplyIfUnread(params).catch((err) => {
+      console.error('[push] Failed to send chat reply notification:', err);
+    });
+  }, CHAT_REPLY_READ_GRACE_MS).unref();
+}
+
 export interface WorkoutReminderCheckResult {
   sent: boolean;
   sentDates: string[];
@@ -688,7 +740,7 @@ export async function sendTestPushNotification(options?: {
 }): Promise<PushTestResult> {
   const payload: PushNotificationPayload = {
     title: 'SlopMiles Push Notifications',
-    body: 'Notifications are active on this device for workouts, weekly reviews, and assessments.',
+    body: 'Notifications are active on this device for workouts, weekly reviews, assessments, and coach replies.',
     url: '/settings/notifications',
     tag: 'slopmiles-test',
     category: 'test',

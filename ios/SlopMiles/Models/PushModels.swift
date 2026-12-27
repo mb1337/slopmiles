@@ -7,6 +7,8 @@ nonisolated struct PushNotificationConfig: Codable, Sendable, Hashable {
     var workoutLeadMinutes: Int
     var weeklyReviewsEnabled: Bool
     var assessmentsEnabled: Bool
+    /// Missing on servers that don't announce coach replies.
+    var chatRepliesEnabled: Bool?
 }
 
 /// A partial `PUT /api/push/config` body; only the fields that are set are sent.
@@ -15,6 +17,7 @@ nonisolated struct PushConfigPatch: Encodable, Sendable {
     var workoutLeadMinutes: Int?
     var weeklyReviewsEnabled: Bool?
     var assessmentsEnabled: Bool?
+    var chatRepliesEnabled: Bool?
 }
 
 nonisolated enum PushSubscriptionKind: String, LenientStringEnum {
@@ -76,12 +79,14 @@ nonisolated struct PushTestResult: Decodable, Sendable {
 }
 
 /// Where a tapped notification leads. Notifications carry the web app's route in `url`
-/// (`/?date=2026-12-08`, `/reviews`, `/roadmap?assessment=…`, `/settings/notifications`).
+/// (`/?date=2026-12-08`, `/reviews`, `/roadmap?assessment=…`, `/chat?session=…`,
+/// `/settings/notifications`).
 nonisolated enum NotificationRoute: Equatable, Sendable {
     case training(date: String?)
     case reviews
     case roadmap(assessmentID: String?)
     case races
+    case chat(sessionID: String?)
     case notificationSettings
 
     /// A `slopmiles://training?date=…` or `slopmiles://races` link, which the home and lock screen
@@ -114,6 +119,8 @@ nonisolated enum NotificationRoute: Equatable, Sendable {
             self = .roadmap(assessmentID: value("assessment"))
         case "/races":
             self = .races
+        case "/chat":
+            self = .chat(sessionID: value("session"))
         case "/settings/notifications":
             self = .notificationSettings
         default:

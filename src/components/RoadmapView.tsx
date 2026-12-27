@@ -37,6 +37,7 @@ import { getThemePalette, useResolvedThemeMode } from '../lib/themes';
 import { useSplitLayout } from '../lib/useSplitLayout';
 import { type Figure, Figures } from './Figures';
 import { MarkdownContent } from './MarkdownContent';
+import { MarkReadWhenSeen } from './MarkReadWhenSeen';
 import { MascotImage } from './MascotImage';
 import {
   buildPhaseEntries,
@@ -61,6 +62,8 @@ interface RoadmapViewProps {
   selectedMacrocycleId: string | null;
   isGeneratingReview: boolean;
   onSelectMacrocycleId: (id: string | null) => void;
+  unreadAssessmentIds: string[];
+  onAssessmentRead: (assessmentId: string) => void;
   onRunInitialAssessmentAndPlan: () => void;
   onOpenCoach: () => void;
 }
@@ -131,6 +134,8 @@ export function RoadmapView({
   onSelectMacrocycleId,
   onRunInitialAssessmentAndPlan,
   onOpenCoach,
+  unreadAssessmentIds,
+  onAssessmentRead,
 }: RoadmapViewProps) {
   const [selectedPhaseId, setSelectedPhaseId] = useState<string | null>(null);
   const [expandedMobilePhaseId, setExpandedMobilePhaseId] = useState<string | null>(null);
@@ -334,6 +339,7 @@ export function RoadmapView({
         <section aria-label="Macrocycle progress and totals">
           <RoadmapSelector
             macrocycles={macrocycles}
+            unreadAssessmentIds={unreadAssessmentIds}
             selectedMacrocycle={selectedMacrocycle}
             defaultMacrocycleId={defaultMacrocycleId}
             units={units}
@@ -616,8 +622,10 @@ export function RoadmapView({
 
           {/* ==================== ASSESSMENT SECTION (RETROSPECTIVE — BELOW ROADMAP WHEN PAIRED) ==================== */}
           {selectedAssessment && (
-            <section
+            <MarkReadWhenSeen
               key={selectedAssessment.id}
+              isUnread={unreadAssessmentIds.includes(selectedAssessment.id)}
+              onRead={() => onAssessmentRead(selectedAssessment.id)}
               className={
                 selectedRoadmap
                   ? 'border-t border-black/[0.08] pt-7 dark:border-white/[0.08]'
@@ -667,7 +675,7 @@ export function RoadmapView({
                   className="text-sm text-stone-700 dark:text-stone-300"
                 />
               </div>
-            </section>
+            </MarkReadWhenSeen>
           )}
         </div>
       )}

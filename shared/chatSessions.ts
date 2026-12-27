@@ -42,3 +42,8 @@ export function resolveDefaultChatSession(
   if (!latestActive) return null;
   return nowMs - latestMs < CHAT_SESSION_INACTIVITY_MS ? latestActive : null;
 }
+
+/** The tag of a chat's reply notification, which clients use to clear it once the chat is read. */
+export function chatNotificationTag(sessionId: string): string {
+  return `slopmiles-chat-${sessionId}`;
+}

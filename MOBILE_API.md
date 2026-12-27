@@ -120,6 +120,8 @@ Endpoints a companion app is most likely to use:
 | Races | `GET/POST /api/races`, `PUT/DELETE /api/races/:id`. A race that is over can have a `finishTime` (`"1:40:05"` or `"22:31"`) and the `finishRunId` of the run it came from. Leaving `finishTime` out of a `PUT` keeps the stored result; `null` or `""` clears it |
 | Fitness | `GET /api/fitness` → `{ todayIso, currentVdot, vdotHistory, vdotTrend, predictions, races, health }` (`FitnessResponse` in `shared/types.ts`): predicted race times, per-race predictions and suggested results, and 26 weeks of trends. `health` is `null` unless Apple Health is the run source and has data |
 | Coach chat | `GET /api/coach/chat`, `POST /api/coach/chat`, `POST /api/coach/chat/messages/:id/apply`. A session's `lastMessagePreview` is a short summary of the last reply once a small model has written one, else the last message cut to 90 characters. A new chat whose first message is too long for the list also gets a title from that model. While either is being written the session has `summaryPending: true`: reload `GET /api/coach/chat` every few seconds until no session has it (it clears within about two minutes) to show them. |
+| Unread reviews and assessments | `GET /api/unread` → `{ reportIds, assessmentIds }`, newest first: weekly reviews (new or amended) and assessments in the current data source that haven't been on screen on any device. A review is listed only if a training week shows it: the week's latest, and only for a week that had a plan. Call `POST /api/reports/:id/read` or `POST /api/assessments/:id/read` once one is on screen; both return the same shape, and also settle older ones. Reload it whenever you reload reports. Their notifications are sent whether or not they are read, tagged `slopmiles-review-<id>` and `slopmiles-assessment-<id>`. |
+| Unread chat replies | Send `tracksUnread: true` with `POST /api/coach/chat` if your app marks replies read. The chat then has `unread: true` once the reply is saved, on every device, until `POST /api/coach/sessions/:id/read` → `{ sessions }`. Call that as soon as the reply is on screen: a reply still unread after 5 seconds is announced with a push notification. Without `tracksUnread` a reply never becomes unread and is never announced. Archiving a chat also marks it read. `GET /api/coach/sessions` → `{ sessions }` returns the list alone, for showing a dot without loading a chat. |
 | Following and stopping a chat reply | Send your own `turnId` (8 to 64 letters, digits or hyphens, such as a UUID) with `POST /api/coach/chat`. While that request waits, poll `GET /api/coach/chat/turns/:turnId` about once a second → `{ turn: { id, startedAt, activity, text } \| null }`. `activity` is the coach's latest step in words (`null` before the first one); `text` is Markdown of its latest message so far, which can be a remark the reply replaces. How much shows depends on the AI CLI: Claude Code and Antigravity write the reply out bit by bit, Codex sends each message whole, and Pi reports nothing until it is done. `turn` is `null` before the server has the message and after the turn ends. `POST /api/coach/chat/turns/:turnId/stop` → `{ stopped }` works with every CLI: the waiting request then fails with `409` and `"code": "TURN_STOPPED"`, and nothing is saved, not even the message, so put it back in the text box. `stopped` is `false` when there is nothing to stop or the reply is already being saved. Servers without these routes ignore `turnId` and answer `404`. |
 | Review follow-up questions | `POST /api/reports/:id/follow-up-answers` |
 | Settings | `GET /api/settings`; `PUT /api/settings` takes partial updates (for example `{ "themeColor": "grape" }`, `{ "athlete": {…} }`, `{ "schedule": {…} }`, `{ "defaultWorkoutTimes": { "monday": "06:30" } }`, `{ "aiProvider": "codex_cli" }` or `{ "codexModel": "gpt-5.4" }`). The small model behind chat titles and reply summaries is `agySummaryModel`/`agySummaryReasoningEffort`, `codexSummaryModel`/`codexSummaryReasoningEffort`, `piSummaryModel`/`piSummaryThinkingLevel` and `claudeSummaryModel`/`claudeSummaryEffort`; a blank model picks a small one automatically and a blank effort uses the model's lowest. `athlete` and `schedule` are merged into the stored values, so send `"runDaysPerWeek": null` to mean "Flexible" rather than leaving the key out. `athlete.location` is optional free text (up to 200 characters, such as `"Denver, CO"`) the coach uses to look up the forecast; `""` turns that off. The response is `{ settings, scheduler, updatedReports? }` (plans whose workout times moved). |
@@ -224,14 +226,14 @@ Only one device uploads at a time: a day's metrics are replaced as a whole, so t
 
 ## 6. Push notifications
 
-The server sends the same notifications to browsers (Web Push) and native apps (APNs): workout reminders before each workout's scheduled time, weekly reviews and plan updates, and assessments. Android/FCM is not supported yet.
+The server sends the same notifications to browsers (Web Push) and native apps (APNs): workout reminders before each workout's scheduled time, weekly reviews and plan updates, assessments, and coach replies that weren't read as they arrived. Android/FCM is not supported yet.
 
 ### `GET /api/push/status`
 
 ```json
 {
   "vapidPublicKey": "B…",
-  "config": { "workoutsEnabled": true, "workoutLeadMinutes": 30, "weeklyReviewsEnabled": true, "assessmentsEnabled": true },
+  "config": { "workoutsEnabled": true, "workoutLeadMinutes": 30, "weeklyReviewsEnabled": true, "assessmentsEnabled": true, "chatRepliesEnabled": true },
   "subscriptions": [
     { "id": "…", "endpoint": "apns:…", "endpointHost": "APNs (sandbox)", "label": "iPhone app", "kind": "apns",
       "createdAt": "…", "updatedAt": "…", "lastSentAt": "…", "lastError": "…" }
@@ -269,8 +271,8 @@ The server sends the same notifications to browsers (Web Push) and native apps (
 }
 ```
 
-- `category` is `workout`, `weekly_review`, `assessment` or `test`. `tag` is also the `apns-collapse-id`, so an updated notification replaces the earlier one.
-- `url` is the web app's route for the notification: `/?date=YYYY-MM-DD` (a day on Training), `/reviews`, `/roadmap?assessment=<id>` or `/settings/notifications`. Native clients map it to their own screens.
+- `category` is `workout`, `weekly_review`, `assessment`, `chat` or `test`. `tag` is also the `apns-collapse-id`, so an updated notification replaces the earlier one. A coach reply's tag is `slopmiles-chat-<sessionId>`: remove delivered notifications with it once the chat has been read.
+- `url` is the web app's route for the notification: `/?date=YYYY-MM-DD` (a day on Training), `/reviews`, `/roadmap?assessment=<id>`, `/chat?session=<id>` (a chat) or `/settings/notifications`. Native clients map it to their own screens.
 
 ## Plain HTTP on the LAN
 

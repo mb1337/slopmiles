@@ -36,6 +36,16 @@ struct CoachView: View {
             }
         }
         .measuresSplit($isSplit)
+        .onChange(of: coach.requestedSessionID, initial: true) { _, id in
+            guard let id else { return }
+            coach.requestedSessionID = nil
+            Task {
+                // Loaded first: a thread pushed while its messages arrive ends up scrolled short of
+                // the newest one. A failure shows in the conversation, with a way to retry.
+                try? await coach.open(sessionID: id)
+                showingThread = true
+            }
+        }
     }
 }
 
@@ -272,7 +282,7 @@ private struct ChatListView: View {
     private func open(_ chat: CoachChatSession) {
         showingThread = true
         // A conversation whose reply is still coming is already open.
-        guard chat.id != coach.activeSessionID || coach.messages.isEmpty else { return }
+        guard chat.id != coach.activeSessionID || coach.messages.isEmpty || coach.isBehind(chat) else { return }
         Task { try? await coach.open(chat) }
     }
 
@@ -284,7 +294,8 @@ private struct ChatListView: View {
                 title: chat.title,
                 preview: chat.lastMessagePreview,
                 detail: DateFormatting.relative(chat.updatedAt),
-                replying: coach.replyingSessionID == chat.id
+                replying: coach.replyingSessionID == chat.id,
+                unread: chat.unread == true
             )
         }
         .buttonStyle(.plain)
@@ -317,7 +328,7 @@ private struct ChatListView: View {
         }
     }
 
-    private func rowLabel(title: String, preview: String?, detail: String?, replying: Bool) -> some View {
+    private func rowLabel(title: String, preview: String?, detail: String?, replying: Bool, unread: Bool = false) -> some View {
         VStack(alignment: .leading, spacing: 3) {
             HStack(spacing: 8) {
                 Text(title).bodyFont(15, weight: .bold).lineLimit(1)
@@ -328,6 +339,8 @@ private struct ChatListView: View {
                         Text("Replying").bodyFont(11, weight: .bold)
                     }
                     .foregroundStyle(theme.accent)
+                } else if unread {
+                    UnreadDot(label: "New reply")
                 }
             }
             if let preview {
@@ -385,7 +398,12 @@ private struct ChatThreadView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.isSplit) private var isSplit
 
+    @Environment(\.scenePhase) private var scenePhase
+
     @State private var error: ErrorMessage?
+    /// Identifies this window's thread to `CoachStore`, which marks replies read while one is shown.
+    @State private var threadID = UUID()
+    @State private var isOnScreen = false
     @FocusState private var inputFocused: Bool
 
     private let bottomID = "bottom"
@@ -417,6 +435,17 @@ private struct ChatThreadView: View {
         .onChange(of: coach.activeSessionID) { old, new in
             // Archived or deleted from elsewhere: there is nothing left to show here.
             if !isSplit, old != nil, new == nil, coach.pendingMessage == nil { dismiss() }
+        }
+        .onAppear {
+            isOnScreen = true
+            coach.setThreadShown(scenePhase == .active, in: threadID)
+        }
+        .onDisappear {
+            isOnScreen = false
+            coach.setThreadShown(false, in: threadID)
+        }
+        .onChange(of: scenePhase) { _, phase in
+            coach.setThreadShown(isOnScreen && phase == .active, in: threadID)
         }
         .errorAlert($error)
     }

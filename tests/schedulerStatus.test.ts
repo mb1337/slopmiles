@@ -222,6 +222,11 @@ describe('scheduler active job status and end-of-macrocycle assessment lifecycle
     assert.ok(firstResult.roadmap);
     assert.equal(firstResult.roadmap.sourceAssessmentId, firstResult.assessment?.id);
     assert.equal(firstResult.roadmap.endDate, '2026-12-27');
+    // The first plan has no review to read.
+    assert.deepEqual(dbModule.listUnread(), {
+      reportIds: [],
+      assessmentIds: [firstResult.assessment?.id],
+    });
 
     // 2. Weekly review on 2026-12-13 (mid-cycle) -> NO assessment runs
     let resolveSecond!: (runs: SyncedRun[]) => void;
@@ -318,6 +323,26 @@ describe('scheduler active job status and end-of-macrocycle assessment lifecycle
     assert.equal(fourthResult.roadmap.endDate, '2027-03-21');
     assert.equal(dbModule.getActiveRoadmap('demo')?.id, fourthResult.roadmap.id);
 
+    // Reading the newest settles the ones it replaced.
+    assert.equal(dbModule.listUnread().reportIds[0], fourthResult.report.id);
+    assert.ok(dbModule.listUnread().reportIds.length > 1);
+    dbModule.markRead('weekly_reports', fourthResult.report.id);
+    dbModule.markRead('assessments', fourthResult.assessment.id);
+    assert.deepEqual(dbModule.listUnread(), { reportIds: [], assessmentIds: [] });
+
+    // No week shows a review of days without a plan, so nothing could clear its dot.
+    const unplanned = {
+      ...fourthResult.report,
+      id: 'review-of-unplanned-week',
+      weekStartDate: '2026-11-16',
+      weekEndDate: '2026-11-22',
+      createdAt: '2026-11-22T12:00:00.000Z',
+    };
+    dbModule.saveWeeklyReport(unplanned);
+    dbModule.markUnread('weekly_reports', unplanned.id);
+    assert.deepEqual(dbModule.listUnread().reportIds, []);
+    dbModule.deleteWeeklyReport(unplanned.id);
+
     // End-of-cycle assessment must complete BEFORE weekly review workspace is invoked,
     // and activeJob must transition assessment -> weekly_review under the SAME job id.
     const invocations = JSON.parse(fs.readFileSync(capturedInvocationsPath, 'utf8')) as Array<{
@@ -390,11 +415,17 @@ describe('scheduler active job status and end-of-macrocycle assessment lifecycle
     deferred.resolve(runs);
     await assert.rejects(amendment, /report changed during the amendment/i);
 
+    // Reading the review meanwhile isn't an edit.
+    dbModule.markUnread('weekly_reports', report.id);
     const retry = await schedulerModule.runChatReviewAmendment({
       reportId: report.id,
       now,
-      fetchRunsOverride: async () => runs,
+      fetchRunsOverride: async () => {
+        dbModule.markRead('weekly_reports', report.id);
+        return runs;
+      },
     });
+    assert.deepEqual(dbModule.listUnread().reportIds, [report.id]);
     const savedWorkout = retry.report.analysis.plan.find((item) => item.id === workout.id);
     assert.ok(savedWorkout);
     assert.equal(savedWorkout.completed, workout.completed);

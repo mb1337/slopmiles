@@ -26,6 +26,7 @@ import type {
   PushStatusResponse,
   PushSubscriptionSummary,
   PushTestResult,
+  UnreadResponse,
   RaceEvent,
   RunCorrection,
   RunNote,
@@ -438,6 +439,16 @@ export const api = {
       method: 'DELETE',
     }),
 
+  getUnread: () => apiRequest<UnreadResponse>('/api/unread'),
+
+  markReportRead: (id: string) =>
+    apiRequest<UnreadResponse>(`/api/reports/${encodeURIComponent(id)}/read`, { method: 'POST' }),
+
+  markAssessmentRead: (id: string) =>
+    apiRequest<UnreadResponse>(`/api/assessments/${encodeURIComponent(id)}/read`, {
+      method: 'POST',
+    }),
+
   getReports: () => apiRequest<{ reports: WeeklyReportRecord[] }>('/api/reports'),
 
   generateReview: (opts?: { lookbackDays?: number }) =>
@@ -544,6 +555,14 @@ export const api = {
       races: RaceEvent[];
     }>(`/api/coach/chat${sessionId ? `?sessionId=${encodeURIComponent(sessionId)}` : ''}`),
 
+  getCoachSessions: () => apiRequest<{ sessions: CoachChatSession[] }>('/api/coach/sessions'),
+
+  markCoachSessionRead: (id: string) =>
+    apiRequest<{ sessions: CoachChatSession[] }>(
+      `/api/coach/sessions/${encodeURIComponent(id)}/read`,
+      { method: 'POST' }
+    ),
+
   updateCoachSession: (id: string, payload: { title?: string; archived?: boolean }) =>
     apiRequest<{ session: CoachChatSession; sessions: CoachChatSession[] }>(
       `/api/coach/sessions/${encodeURIComponent(id)}`,
@@ -564,6 +583,8 @@ export const api = {
     sessionId?: string;
     /** Lets the turn be followed and stopped while it runs. */
     turnId?: string;
+    /** This client marks replies read once they are on screen, so new ones can start unread. */
+    tracksUnread?: boolean;
     allowDemoFallback?: boolean;
   }) =>
     apiRequest<{

@@ -33,7 +33,7 @@ final class PushRegistrar {
     /// A tapped notification's destination, consumed by `MainTabView`.
     var pendingRoute: NotificationRoute?
     /// The category of the latest notification that arrived while the app was open
-    /// (`workout`, `weekly_review`, `assessment`, `test`), with a counter so repeats are seen.
+    /// (`workout`, `weekly_review`, `assessment`, `chat`, `test`), with a counter so repeats are seen.
     private(set) var foregroundDelivery: (category: String, count: Int) = ("", 0)
 
     @ObservationIgnored private var tokenWaiters: [UUID: CheckedContinuation<String, any Error>] = [:]
@@ -94,6 +94,15 @@ final class PushRegistrar {
 
     func didReceiveInForeground(category: String) {
         foregroundDelivery = (category, foregroundDelivery.count + 1)
+    }
+
+    /// Clears a notification from Notification Center once what it announced has been read.
+    nonisolated static func removeDelivered(tag: String) async {
+        let center = UNUserNotificationCenter.current()
+        let read = await center.deliveredNotifications()
+            .filter { $0.request.content.userInfo["tag"] as? String == tag }
+            .map(\.request.identifier)
+        if !read.isEmpty { center.removeDeliveredNotifications(withIdentifiers: read) }
     }
 
     nonisolated static func hexString(_ data: Data) -> String {

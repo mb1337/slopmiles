@@ -630,6 +630,12 @@ export interface WeeklyReportRecord {
   planVdot?: VdotRecord | null;
 }
 
+/** `GET /api/unread`: weekly reviews and assessments that haven't been on screen on any device. */
+export interface UnreadResponse {
+  reportIds: string[];
+  assessmentIds: string[];
+}
+
 export interface RaceEvent {
   id: string;
   name: string;
@@ -733,13 +739,15 @@ export interface AiModelInfo {
   isDefault?: boolean;
 }
 
-export type PushNotificationCategory = 'workout' | 'weekly_review' | 'assessment' | 'test';
+export type PushNotificationCategory = 'workout' | 'weekly_review' | 'assessment' | 'chat' | 'test';
 
 export interface PushNotificationConfig {
   workoutsEnabled: boolean;
   workoutLeadMinutes: number; // Minutes before workout's scheduledTime (0..1440)
   weeklyReviewsEnabled: boolean;
   assessmentsEnabled: boolean;
+  /** Coach replies the athlete wasn't in the chat to see. */
+  chatRepliesEnabled: boolean;
 }
 
 /** `web`: a browser/PWA Web Push subscription. `apns`: a native app's APNs device token. */
@@ -1198,6 +1206,8 @@ export interface CoachChatSession {
   lastMessagePreview?: string;
   /** A title or reply summary is still being written: reload the list shortly to show it. */
   summaryPending?: boolean;
+  /** The coach's last reply hasn't been on screen yet, on any device. */
+  unread?: boolean;
 }
 
 export interface CoachChatMessage {

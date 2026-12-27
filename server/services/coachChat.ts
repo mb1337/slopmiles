@@ -97,9 +97,11 @@ import {
   updateCoachChatSession,
   markChatSummaryPending,
   saveCoachChatMessageSummary,
+  setCoachChatSessionUnread,
   withTransaction,
 } from '../db.js';
 import { buildHealthCoachContext } from './appleHealth.js';
+import { scheduleChatReplyNotification } from './pushNotifications.js';
 import {
   checkWorkspaceCoachAvailability,
   getActiveAiProviderLabel,
@@ -574,6 +576,11 @@ interface CoachChatTurnOptions {
   allowDemoFallback?: boolean;
   /** Follows the turn and lets it be stopped until its reply is saved. */
   turn?: ChatTurn;
+  /**
+   * The client reports replies it has shown, so this one starts out unread and is announced if it
+   * stays that way. Without it (older clients) nothing would ever mark the reply read.
+   */
+  tracksUnread?: boolean;
 }
 
 /** The last queued turn of each chat that has one running. */
@@ -884,6 +891,11 @@ async function executeCoachChatTurn(options: CoachChatTurnOptions): Promise<Coac
     reportId: activeReport?.id,
     actions,
   });
+
+  if (options.tracksUnread) {
+    setCoachChatSessionUnread(session.id, true);
+    scheduleChatReplyNotification({ sessionId: session.id, messageId: assistantMessage.id });
+  }
 
   if (availability.available && pendingTitle && titleShown !== null) {
     finishSessionTitle(session.id, titleShown, pendingTitle, (shownTitle) =>

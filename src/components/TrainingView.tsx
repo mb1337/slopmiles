@@ -45,6 +45,7 @@ import {
 import { getThemePalette, useResolvedThemeMode } from '../lib/themes';
 import { useSplitLayout } from '../lib/useSplitLayout';
 import { CoachReviewSection } from './CoachReviewSection';
+import { UnreadDot } from './UnreadDot';
 import { DayDetailContent, DayDetailHeader } from './DayDetailPanel';
 import { Figures } from './Figures';
 import { MascotImage } from './MascotImage';
@@ -69,6 +70,8 @@ interface TrainingViewProps {
   focusReviewSignal?: number;
   focusDateSignal?: { date: string; seq: number } | null;
   onOpenAssessment: (assessmentId: string) => void;
+  unreadReportIds: string[];
+  onReviewRead: (reportId: string) => void;
   onGenerateReview: () => void;
   onAnswerFollowUps?: (
     reportId: string,
@@ -111,6 +114,8 @@ export function TrainingView({
   focusReviewSignal = 0,
   focusDateSignal = null,
   onOpenAssessment,
+  unreadReportIds,
+  onReviewRead,
   onGenerateReview,
   onAnswerFollowUps,
   onToggleWorkout,
@@ -588,6 +593,9 @@ export function TrainingView({
         >
           <ArrowLeft aria-hidden="true" className="h-3.5 w-3.5" />
           Prior review
+          {unreadReportIds.includes(originReviewWeek.reviewReport?.id ?? '') && (
+            <UnreadDot label="New" />
+          )}
         </button>
       )}
       {!isOffline && onOpenShoes && (
@@ -636,6 +644,7 @@ export function TrainingView({
         <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-1">
           <WeekSelector
             weeks={weeks}
+            unreadReportIds={unreadReportIds}
             selectedWeek={selectedWeek}
             defaultWeekId={defaultWeekId}
             units={units}
@@ -875,6 +884,8 @@ export function TrainingView({
         isCoachBusy={isGenerating}
         onAnswerFollowUps={onAnswerFollowUps}
         onOpenAssessment={onOpenAssessment}
+        unreadReportIds={unreadReportIds}
+        onReviewRead={onReviewRead}
         onSelectWeek={(weekId) => {
           selectWeek(weekId);
           window.scrollTo({ top: 0, behavior: getScrollBehavior() });

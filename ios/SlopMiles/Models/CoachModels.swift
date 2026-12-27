@@ -11,6 +11,8 @@ nonisolated struct CoachChatSession: Codable, Sendable, Hashable, Identifiable {
     var lastMessagePreview: String?
     /// A title or reply summary is still being written: reload the list shortly to show it.
     var summaryPending: Bool?
+    /// The last reply hasn't been on screen yet, on any device.
+    var unread: Bool?
 
     var isArchived: Bool { archivedAt != nil }
 }

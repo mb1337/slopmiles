@@ -61,6 +61,9 @@ struct TrainingView: View {
                             VStack(spacing: 0) {
                                 // Drafted answers belong to one review, so each gets its own state.
                                 CoachReviewSection(report: review)
+                                    .marksRead(isUnread: session.unread.reportIds.contains(review.id)) {
+                                        Task { await session.markReviewRead(review.id) }
+                                    }
                                     .id(review.id)
                             }
                             .id(Self.reviewAnchor)
@@ -344,7 +347,12 @@ struct TrainingView: View {
                         withAnimation { proxy.scrollTo(Self.reviewAnchor, anchor: .top) }
                     }
                 } label: {
-                    Label("Prior review", systemImage: "arrow.left")
+                    HStack(spacing: 6) {
+                        Label("Prior review", systemImage: "arrow.left")
+                        if let review = origin.reviewReport, session.unread.reportIds.contains(review.id) {
+                            UnreadDot()
+                        }
+                    }
                 }
             }
 
@@ -436,6 +444,8 @@ private struct WeekSelector: View {
     let isDefault: Bool
     let onSelect: (String?) -> Void
 
+    @Environment(AppSession.self) private var session
+
     var body: some View {
         let index = weeks.firstIndex { $0.id == selected.id } ?? 0
         let range = label(selected)
@@ -446,7 +456,8 @@ private struct WeekSelector: View {
             nextLabel: "Next week",
             onPrevious: index < weeks.count - 1 ? { onSelect(weeks[index + 1].id) } : nil,
             onNext: index > 0 ? { onSelect(weeks[index - 1].id) } : nil,
-            onCurrent: isDefault ? nil : { onSelect(nil) }
+            onCurrent: isDefault ? nil : { onSelect(nil) },
+            unreadLabel: weeks.contains(where: isUnread) ? "New review" : nil
         ) {
             ForEach(weeks) { week in
                 Button {
@@ -454,6 +465,8 @@ private struct WeekSelector: View {
                 } label: {
                     if week.id == selected.id {
                         Label(label(week), systemImage: "checkmark")
+                    } else if isUnread(week) {
+                        Label(label(week), systemImage: "circle.fill")
                     } else {
                         Text(label(week))
                     }
@@ -467,12 +480,17 @@ private struct WeekSelector: View {
         DateFormatting.weekRange(week.startDate, week.endDate, yearUnlessIn: today)
     }
 
+    private func isUnread(_ week: TrainingWeek) -> Bool {
+        week.reviewReport.map { session.unread.reportIds.contains($0.id) } ?? false
+    }
+
     private func menuSubtitle(_ week: TrainingWeek) -> String {
         let minutes = Int((week.stats.totalMovingSeconds / 60).rounded())
         var parts: [String] = []
         if week.isCurrentWeek { parts.append(String(localized: "This week")) }
         if week.planReport != nil { parts.append(String(localized: "Plan")) }
         parts.append("\(minutes) min")
+        if isUnread(week) { parts.append(String(localized: "New review")) }
         return parts.joined(separator: " · ")
     }
 }

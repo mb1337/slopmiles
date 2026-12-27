@@ -159,6 +159,7 @@ final class PushStore {
             if let value = patch.workoutLeadMinutes { optimistic.workoutLeadMinutes = value }
             if let value = patch.weeklyReviewsEnabled { optimistic.weeklyReviewsEnabled = value }
             if let value = patch.assessmentsEnabled { optimistic.assessmentsEnabled = value }
+            if let value = patch.chatRepliesEnabled { optimistic.chatRepliesEnabled = value }
             config = optimistic
         }
         do {

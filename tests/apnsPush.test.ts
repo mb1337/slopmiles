@@ -460,6 +460,49 @@ describe('Native devices in the push pipeline', () => {
     assert.match(db.listApnsDevices()[0].lastError ?? '', /APNS_KEY_ID/);
   });
 
+  it('announces a coach reply only while it is unread', async () => {
+    const token = hexToken('chat-phone');
+    db.upsertApnsDevice({
+      deviceToken: token,
+      bundleId: 'app.slopmiles.ios',
+      environment: 'production',
+      label: 'iPhone',
+    });
+    const fake = fakeApns({ [token]: 'production' });
+    const { id: sessionId } = db.createCoachChatSession('Tempo');
+    const { id: messageId } = db.appendCoachChatMessage({
+      id: 'chat-reply',
+      sessionId,
+      role: 'assistant',
+      content: '**Ease off** today.',
+      createdAt: new Date().toISOString(),
+    });
+    const notify = () =>
+      pushNotifications.notifyChatReplyIfUnread({
+        sessionId,
+        messageId,
+        apnsTransport: fake.transport,
+      });
+
+    await notify();
+    assert.equal(fake.requests.length, 0);
+
+    db.setCoachChatSessionUnread(sessionId, true);
+    db.savePushNotificationConfig({ chatRepliesEnabled: false });
+    await notify();
+    assert.equal(fake.requests.length, 0);
+
+    db.savePushNotificationConfig({ chatRepliesEnabled: true });
+    await notify();
+    assert.equal(fake.requests.length, 1);
+    const { body } = fake.requests[0];
+    assert.equal(body.category, 'chat');
+    assert.equal(body.url, `/chat?session=${sessionId}`);
+    // The iOS app clears the notification by this tag once the chat is read.
+    assert.equal(body.tag, `slopmiles-chat-${sessionId}`);
+    assert.equal((body.aps as { alert: { body: string } }).alert.body, 'Ease off today.');
+  });
+
   it('sends workout reminders to a phone when no browser is subscribed', async () => {
     db.saveDataSource('demo');
     db.saveAthleteProfile({ units: 'mi' });

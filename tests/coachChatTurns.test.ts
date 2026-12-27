@@ -199,6 +199,21 @@ describe('coach chat turns', () => {
     );
   });
 
+  it('leaves a reply unread only for clients that mark replies read', async () => {
+    const isUnread = (id: string) => db.getCoachChatSessionById(id)?.unread;
+    const older = (await send('Older app')).session;
+    assert.equal(isUnread(older.id), undefined);
+
+    const { session } = await runCoachChatTurn({
+      message: 'Newer app',
+      allowDemoFallback: false,
+      tracksUnread: true,
+    });
+    assert.equal(session.unread, true);
+    db.setCoachChatSessionUnread(session.id, false);
+    assert.equal(isUnread(session.id), undefined);
+  });
+
   it('lets different chats run at the same time', async () => {
     const a = (await send('Chat A')).session;
     const b = (await send('Chat B')).session;

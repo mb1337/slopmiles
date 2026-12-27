@@ -291,3 +291,14 @@ export function clearPwaCaches(): void {
     // ignore messaging errors
   }
 }
+
+/** Takes down this device's delivered notifications with `tag`, once what they announced was seen. */
+export function closeNotifications(tag: string): void {
+  // Absent on plain-HTTP LAN addresses, which can't have shown any.
+  if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return;
+  navigator.serviceWorker
+    .getRegistration('/')
+    .then((registration) => registration?.getNotifications({ tag }))
+    .then((notifications) => notifications?.forEach((notification) => notification.close()))
+    .catch(() => undefined);
+}

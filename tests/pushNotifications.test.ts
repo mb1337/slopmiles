@@ -251,6 +251,7 @@ describe('Default weekday workout times, per-workout overrides, and relative not
       workoutLeadMinutes: 45,
       weeklyReviewsEnabled: true,
       assessmentsEnabled: false,
+      chatRepliesEnabled: true,
     });
 
     // Save a plan with Tuesday & Wednesday workouts

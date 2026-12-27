@@ -4,9 +4,11 @@ import type { UnitPreference } from '../../shared/types';
 import type { TrainingWeek } from '../../shared/trainingWeeks';
 import { supportsAnchorPositionArea } from '../lib/browser';
 import { formatDistance, formatShortDate } from '../lib/format';
+import { UnreadDot } from './UnreadDot';
 
 interface WeekSelectorProps {
   weeks: TrainingWeek[];
+  unreadReportIds: string[];
   selectedWeek: TrainingWeek;
   defaultWeekId: string | null;
   units: UnitPreference;
@@ -27,6 +29,7 @@ function formatWeekRangeWithYear(startDate: string, endDate: string, currentYear
 
 export function WeekSelector({
   weeks,
+  unreadReportIds,
   selectedWeek,
   defaultWeekId,
   units,
@@ -42,6 +45,9 @@ export function WeekSelector({
   const popoverRef = useRef<HTMLDivElement | null>(null);
   const optionRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const currentYear = String(new Date().getFullYear());
+  const isUnread = (week: TrainingWeek) =>
+    week.reviewReport !== null && unreadReportIds.includes(week.reviewReport.id);
+  const hasUnread = weeks.some(isUnread);
   const isOnDefaultWeek = selectedWeek.id === defaultWeekId;
   const weekRange = formatWeekRangeWithYear(selectedWeek.startDate, selectedWeek.endDate, currentYear);
 
@@ -173,7 +179,7 @@ export function WeekSelector({
         aria-haspopup="listbox"
         aria-expanded={open}
         aria-controls={popoverId}
-        aria-label={`Select training week, ${weekRange}`}
+        aria-label={`Select training week, ${weekRange}${hasUnread ? ', new review' : ''}`}
         className="font-display flex min-h-10 min-w-0 items-center gap-1.5 rounded-lg px-1.5 text-left text-xl font-semibold text-slop-ink transition-colors hover:bg-slop-panel sm:text-2xl pointer-coarse:min-h-11"
       >
         <span className="truncate">{weekRange}</span>
@@ -183,6 +189,7 @@ export function WeekSelector({
             open ? 'rotate-180' : ''
           }`}
         />
+        {hasUnread && <UnreadDot label="New review" />}
       </button>
 
       {defaultWeekId && !isOnDefaultWeek && (
@@ -249,6 +256,7 @@ export function WeekSelector({
                 <span className="truncate text-xs font-bold">
                   {formatWeekRangeWithYear(week.startDate, week.endDate, currentYear)}
                 </span>
+                {isUnread(week) && <UnreadDot label="New review" />}
               </span>
 
               <span

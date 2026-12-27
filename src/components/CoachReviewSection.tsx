@@ -19,6 +19,7 @@ import {
 } from '../lib/format';
 import { getThemePalette, useResolvedThemeMode } from '../lib/themes';
 import { MarkdownContent } from './MarkdownContent';
+import { MarkReadWhenSeen } from './MarkReadWhenSeen';
 import { CoachFollowUpQuestions } from './CoachFollowUpQuestions';
 
 interface CoachReviewSectionProps {
@@ -34,6 +35,8 @@ interface CoachReviewSectionProps {
     answers: Array<{ questionId: string; answer: string }>
   ) => Promise<boolean>;
   onOpenAssessment: (assessmentId: string) => void;
+  unreadReportIds: string[];
+  onReviewRead: (reportId: string) => void;
   onSelectWeek: (weekId: string) => void;
 }
 
@@ -47,6 +50,8 @@ export function CoachReviewSection({
   isCoachBusy = false,
   onAnswerFollowUps,
   onOpenAssessment,
+  unreadReportIds,
+  onReviewRead,
   onSelectWeek,
 }: CoachReviewSectionProps) {
   const activeReport = selectedWeek.reviewReport;
@@ -101,8 +106,10 @@ export function CoachReviewSection({
   return (
     <div id="coach-review-section" className="scroll-mt-20 space-y-8">
       {activeReport && (
-        <section
+        <MarkReadWhenSeen
           key={`${selectedWeek.id}:${activeReport.id}`}
+          isUnread={unreadReportIds.includes(activeReport.id)}
+          onRead={() => onReviewRead(activeReport.id)}
           className="slop-msg-in border-t border-black/[0.08] pt-7 dark:border-white/[0.08]"
         >
           {/* Compact Metadata Header */}
@@ -160,7 +167,7 @@ export function CoachReviewSection({
               />
             </div>
           </div>
-        </section>
+        </MarkReadWhenSeen>
       )}
 
       {/* ==================== WEEKLY VOLUME TREND ==================== */}

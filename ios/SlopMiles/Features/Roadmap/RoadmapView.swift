@@ -65,6 +65,9 @@ struct RoadmapView: View {
 
                         if let assessment = cycle.assessment {
                             AssessmentSection(assessment: assessment)
+                                .marksRead(isUnread: session.unread.assessmentIds.contains(assessment.id)) {
+                                    Task { await session.markAssessmentRead(assessment.id) }
+                                }
                                 .id(assessment.id)
                                 .padding(.top, cycle.roadmap == nil ? 0 : 28)
                                 .overlay(alignment: .top) { if cycle.roadmap != nil { Hairline() } }
@@ -147,7 +150,8 @@ struct RoadmapView: View {
             nextLabel: "Newer cycle",
             onPrevious: index < cycles.count - 1 ? { selectedID = cycles[index + 1].id } : nil,
             onNext: index > 0 ? { selectedID = cycles[index - 1].id } : nil,
-            onCurrent: isDefault ? nil : { selectedID = nil }
+            onCurrent: isDefault ? nil : { selectedID = nil },
+            unreadLabel: cycles.contains(where: isUnread) ? "New assessment" : nil
         ) {
             ForEach(cycles) { cycle in
                 Button {
@@ -155,13 +159,19 @@ struct RoadmapView: View {
                 } label: {
                     if cycle.id == selected.id {
                         Label(title(of: cycle), systemImage: "checkmark")
+                    } else if isUnread(cycle) {
+                        Label(title(of: cycle), systemImage: "circle.fill")
                     } else {
                         Text(title(of: cycle))
                     }
-                    Text(rangeLabel(cycle))
+                    Text(isUnread(cycle) ? "\(rangeLabel(cycle)) · New assessment" : rangeLabel(cycle))
                 }
             }
         }
+    }
+
+    private func isUnread(_ cycle: RoadmapCycle) -> Bool {
+        cycle.assessment.map { session.unread.assessmentIds.contains($0.id) } ?? false
     }
 
     /// The selector's name for a cycle (`optionMeta` in RoadmapSelector.tsx).

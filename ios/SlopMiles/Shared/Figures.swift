@@ -119,6 +119,8 @@ struct PeriodSelector<MenuContent: View>: View {
     let onNext: (() -> Void)?
     /// Nil when the current period is already shown.
     let onCurrent: (() -> Void)?
+    /// Names something unread in one of the periods, and shows a dot for it.
+    var unreadLabel: LocalizedStringKey?
     @ViewBuilder let menu: MenuContent
 
     @Environment(\.slop) private var theme
@@ -140,12 +142,14 @@ struct PeriodSelector<MenuContent: View>: View {
                     Image(systemName: "chevron.down")
                         .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(SlopTheme.muted)
+                    if unreadLabel != nil { UnreadDot() }
                 }
                 .padding(.leading, 6)
                 .frame(minHeight: 44)
                 .contentShape(.rect)
             }
             .accessibilityLabel(menuLabel)
+            .accessibilityValue(unreadLabel ?? "", isEnabled: unreadLabel != nil)
             if let onCurrent {
                 Button("Current", action: onCurrent)
                     .buttonStyle(GhostButtonStyle(color: theme.accent))

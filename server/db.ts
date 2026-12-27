@@ -28,6 +28,7 @@ import type {
   PlannedWorkout,
   PushNotificationConfig,
   PushSubscriptionSummary,
+  UnreadResponse,
   RaceEvent,
   RoadmapPhase,
   RunCorrection,
@@ -57,7 +58,7 @@ import {
   sortShoesForDisplay,
   stripRunShoe,
 } from '../shared/runShoes.js';
-import { addDaysIso, mergeRunsById } from '../shared/trainingWeeks.js';
+import { addDaysIso, buildTrainingWeeks, mergeRunsById } from '../shared/trainingWeeks.js';
 import { applyFollowUpAnswers } from '../shared/followUpQuestions.js';
 import { cutChatPreview } from '../shared/chatSessions.js';
 import { historySourcesFor, isDataSourceMode } from '../shared/dataSources.js';
@@ -437,6 +438,14 @@ db.exec(`
   db.exec(`UPDATE coach_chat_messages SET summary = NULL WHERE summary LIKE '{%"summary"%'`);
 }
 
+// Set when the coach writes something, until a client reports that it was on screen.
+for (const table of ['coach_chat_sessions', 'weekly_reports', 'assessments']) {
+  const cols = db.prepare(`PRAGMA table_info(${table})`).all() as unknown as Array<{ name: string }>;
+  if (!cols.some((c) => c.name === 'unread')) {
+    db.exec(`ALTER TABLE ${table} ADD COLUMN unread INTEGER NOT NULL DEFAULT 0`);
+  }
+}
+
 // Notes the coach retired once they stopped being useful, and ones the athlete restored.
 {
   const cols = new Set(
@@ -674,6 +683,7 @@ const DEFAULT_PUSH_NOTIFICATION_CONFIG: PushNotificationConfig = {
   workoutLeadMinutes: 30,
   weeklyReviewsEnabled: true,
   assessmentsEnabled: true,
+  chatRepliesEnabled: true,
 };
 
 export interface StoredVapidKeys {
@@ -933,6 +943,7 @@ export function getPushNotificationConfig(): PushNotificationConfig {
     ),
     weeklyReviewsEnabled: Boolean(merged.weeklyReviewsEnabled),
     assessmentsEnabled: Boolean(merged.assessmentsEnabled),
+    chatRepliesEnabled: Boolean(merged.chatRepliesEnabled),
   };
 }
 
@@ -957,6 +968,10 @@ export function savePushNotificationConfig(
       patch.assessmentsEnabled !== undefined
         ? Boolean(patch.assessmentsEnabled)
         : current.assessmentsEnabled,
+    chatRepliesEnabled:
+      patch.chatRepliesEnabled !== undefined
+        ? Boolean(patch.chatRepliesEnabled)
+        : current.chatRepliesEnabled,
   };
   setKv('push_notification_config', next);
   return next;
@@ -2235,6 +2250,10 @@ function queryByHistorySource<T>(
   return db.prepare(`SELECT * FROM ${table} ORDER BY ${orderBy} LIMIT ?`).all(limit) as unknown as T[];
 }
 
+/** How many the API lists. */
+export const REPORT_LIST_LIMIT = 104;
+export const ASSESSMENT_LIST_LIMIT = 100;
+
 export function listWeeklyReports(
   limit = 20,
   dataSource?: DataSourceMode
@@ -2250,6 +2269,61 @@ export function getWeeklyReportById(id: string): WeeklyReportRecord | null {
     .get(id) as unknown as ReportRow | undefined;
   if (!row || (row.data_source === 'demo' && !isDemoDataAvailable())) return null;
   return rowToReport(row, getLocalTodayIso(getScheduleConfig().timezone));
+}
+
+type ReadableTable = 'weekly_reports' | 'assessments';
+
+/**
+ * Kept out of the records themselves: an amendment is dropped when its report changed meanwhile,
+ * and reading the report must not count as a change.
+ */
+export function markUnread(table: ReadableTable, id: string): void {
+  db.prepare(`UPDATE ${table} SET unread = 1 WHERE id = ?`).run(id);
+}
+
+/** Also settles older ones, which the newer one replaces. Returns false when there is no such id. */
+export function markRead(table: ReadableTable, id: string): boolean {
+  const row = db.prepare(`SELECT created_at FROM ${table} WHERE id = ?`).get(id) as
+    | { created_at: string }
+    | undefined;
+  if (!row) return false;
+  db.prepare(`UPDATE ${table} SET unread = 0 WHERE unread = 1 AND created_at <= ?`).run(row.created_at);
+  return true;
+}
+
+/** Only what the clients show for the current data source, so nothing out of sight keeps a dot on. */
+export function listUnread(): UnreadResponse {
+  const source = getDataSource();
+  const unreadIds = (table: ReadableTable) =>
+    new Set(
+      (
+        db.prepare(`SELECT id FROM ${table} WHERE unread = 1`).all() as unknown as Array<{ id: string }>
+      ).map((row) => row.id)
+    );
+  const reportIds = unreadIds('weekly_reports');
+  const assessmentIds = unreadIds('assessments');
+  return {
+    reportIds: reportIds.size > 0 ? listShownReviewIds(source).filter((id) => reportIds.has(id)) : [],
+    assessmentIds:
+      assessmentIds.size > 0
+        ? listAssessments(ASSESSMENT_LIST_LIMIT, source)
+            .map((a) => a.id)
+            .filter((id) => assessmentIds.has(id))
+        : [],
+  };
+}
+
+/** A week shows its latest review, and only if it had a plan. */
+function listShownReviewIds(source: DataSourceMode): string[] {
+  const { dayOfWeek, timezone } = getScheduleConfig();
+  return buildTrainingWeeks({
+    reports: listWeeklyReports(REPORT_LIST_LIMIT, source),
+    runs: [],
+    runsAreAuthoritative: true,
+    todayIso: getLocalTodayIso(timezone),
+    reviewDayOfWeek: dayOfWeek,
+    timezone,
+  }).flatMap((week) => (week.reviewReport ? [week.reviewReport.id] : []));
 }
 
 export interface WorkoutCompletionPatch {
@@ -3619,6 +3693,7 @@ interface CoachChatSessionRow {
   created_at: string;
   updated_at: string;
   archived_at: string | null;
+  unread: number;
   message_count: number;
   last_message: string | null;
   last_message_summary: string | null;
@@ -3667,6 +3742,7 @@ function rowToCoachChatSession(row: CoachChatSessionRow): CoachChatSession {
     messageCount: Number(row.message_count) || 0,
     lastMessagePreview: cleanedPreview ? cutChatPreview(cleanedPreview) : undefined,
     ...(pendingChatSummaries.has(row.id) ? { summaryPending: true } : {}),
+    ...(row.unread ? { unread: true } : {}),
   };
 }
 
@@ -3676,6 +3752,7 @@ const COACH_CHAT_SESSION_SELECT = `SELECT
    s.created_at,
    s.updated_at,
    s.archived_at,
+   s.unread,
    (SELECT COUNT(*) FROM coach_chat_messages m WHERE m.session_id = s.id) AS message_count,
    (SELECT m.content FROM coach_chat_messages m WHERE m.session_id = s.id ORDER BY m.created_at DESC LIMIT 1) AS last_message,
    (SELECT m.summary FROM coach_chat_messages m WHERE m.session_id = s.id ORDER BY m.created_at DESC LIMIT 1) AS last_message_summary
@@ -3728,7 +3805,14 @@ export function updateCoachChatSession(
   db.prepare(
     'UPDATE coach_chat_sessions SET title = ?, updated_at = ?, archived_at = ? WHERE id = ?'
   ).run(nextTitle, nextUpdatedAt, nextArchivedAt, id);
+  // Putting a chat away settles it: nothing would lead to its unread reply any more.
+  if (patch.archivedAt) setCoachChatSessionUnread(id, false);
   return getCoachChatSessionById(id);
+}
+
+/** Leaves `updated_at` alone: reading a chat doesn't move it in the list. */
+export function setCoachChatSessionUnread(id: string, unread: boolean): void {
+  db.prepare('UPDATE coach_chat_sessions SET unread = ? WHERE id = ?').run(unread ? 1 : 0, id);
 }
 
 export function deleteCoachChatSession(id: string): boolean {

@@ -25,7 +25,7 @@ A personal full-stack web app that automatically reviews your weekly Apple Healt
   - Below the races are your fitness trends from Apple Health: fitness and fatigue, easy versus hard running, endurance (pace drift on easy runs), and VO2max next to your VDOT.
   - Per-run **Shoe** mileage tracking with photo uploads. A small model from your AI CLI reads each photo and fills in the brand, model, notes and accent color you leave blank; what you typed stays. In the iOS app, tell Siri "Link my Pegasus to my run in SlopMiles".
 - **First-Run Onboarding, Exports, Push Notifications & Themes**:
-  - Guided first-run setup synced across web and iOS, workout completion checklist, Markdown copy, `.ics` calendar export, Web Push (PWA) and native iOS (APNs) notifications, offline current-week PWA support, and 6 switchable theme colors with matching mascot & favicon.
+  - Guided first-run setup synced across web and iOS, workout completion checklist, Markdown copy, `.ics` calendar export, Web Push (PWA) and native iOS (APNs) notifications (workouts, reviews, assessments and coach replies), dots for unread reviews, assessments and replies, offline current-week PWA support, and 6 switchable theme colors with matching mascot & favicon.
 - **Weekly Automation & Docker Deployment**:
   - Built-in `node-cron` weekly scheduler + external webhook (`POST /api/cron/weekly-review`). If a scheduled review hits the coach CLI's usage limit, SlopMiles sends a notification and retries automatically after the limit resets.
   - Zero-dependency local SQLite persistence (`node:sqlite`).

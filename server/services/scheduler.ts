@@ -21,6 +21,7 @@ import {
   listRunCorrections,
   listSchedulerLogs,
   listWeeklyReports,
+  markUnread,
 } from '../db.js';
 import {
   notifyWeeklyReviewAmended,
@@ -140,6 +141,9 @@ function notifyReviewDone(res: WeeklyReviewJobResult, job: ActiveGenerationJob, 
     notifyAmendmentDone({ report: res.report, ...res.amendment }, label);
     return;
   }
+  // A first plan comes without a review, so there is nothing to read in it.
+  if (res.report.analysis.reviewMarkdown?.trim()) markUnread('weekly_reports', res.report.id);
+  if (res.assessment) markUnread('assessments', res.assessment.id);
   void notifyWeeklyReviewCompleted({
     report: res.report,
     assessment: res.assessment,
@@ -152,6 +156,7 @@ function notifyReviewDone(res: WeeklyReviewJobResult, job: ActiveGenerationJob, 
 
 function notifyAmendmentDone(res: AmendReviewResult, label: string): void {
   if (!res.amended) return;
+  if (res.report.analysis.reviewMarkdown?.trim()) markUnread('weekly_reports', res.report.id);
   void notifyWeeklyReviewAmended({
     report: res.report,
     summary: res.summary,

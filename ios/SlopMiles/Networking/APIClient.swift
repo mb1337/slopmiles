@@ -292,6 +292,18 @@ nonisolated extension APIClient {
 
     // Reports & workouts
 
+    func unread() async throws -> UnreadItems {
+        try await send(.get, "api/unread")
+    }
+
+    func markReportRead(id: String) async throws -> UnreadItems {
+        try await send(.post, "api/reports/\(id)/read")
+    }
+
+    func markAssessmentRead(id: String) async throws -> UnreadItems {
+        try await send(.post, "api/assessments/\(id)/read")
+    }
+
     func reports() async throws -> [WeeklyReport] {
         try await send(.get, "api/reports", timeout: 60, as: ReportsResponse.self).reports
     }
@@ -520,9 +532,19 @@ nonisolated extension APIClient {
         return try await send(.get, "api/coach/chat", query: query)
     }
 
+    /// The conversation list alone.
+    func coachSessions() async throws -> [CoachChatSession] {
+        try await send(.get, "api/coach/sessions", as: CoachSessionsResponse.self).sessions
+    }
+
+    func markSessionRead(id: String) async throws {
+        _ = try await send(.post, "api/coach/sessions/\(id)/read", as: CoachSessionsResponse.self)
+    }
+
     /// The coach works on the newest plan.
     func sendCoachMessage(_ message: String, sessionID: String?, turnID: String) async throws -> SendCoachMessageResponse {
-        struct Body: Encodable, Sendable { let message: String; let sessionId: String?; let turnId: String }
+        // `tracksUnread`: replies start unread, since this app marks them read (`markSessionRead`).
+        struct Body: Encodable, Sendable { let message: String; let sessionId: String?; let turnId: String; let tracksUnread = true }
         return try await send(
             .post, "api/coach/chat",
             body: Body(message: message, sessionId: sessionID, turnId: turnID),

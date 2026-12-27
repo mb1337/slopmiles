@@ -4,9 +4,11 @@ import type { MacrocyclePeriod } from '../../shared/macrocycles';
 import type { UnitPreference } from '../../shared/types';
 import { supportsAnchorPositionArea } from '../lib/browser';
 import { formatDistance, formatShortDate } from '../lib/format';
+import { UnreadDot } from './UnreadDot';
 
 interface RoadmapSelectorProps {
   macrocycles: MacrocyclePeriod[];
+  unreadAssessmentIds: string[];
   selectedMacrocycle: MacrocyclePeriod;
   defaultMacrocycleId: string | null;
   units: UnitPreference;
@@ -31,6 +33,7 @@ function formatRangeWithYear(
 
 export function RoadmapSelector({
   macrocycles,
+  unreadAssessmentIds,
   selectedMacrocycle,
   defaultMacrocycleId,
   units,
@@ -46,6 +49,9 @@ export function RoadmapSelector({
   const popoverRef = useRef<HTMLDivElement | null>(null);
   const optionRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const currentYear = String(new Date().getFullYear());
+  const isUnread = (item: MacrocyclePeriod) =>
+    Boolean(item.assessment && unreadAssessmentIds.includes(item.assessment.id));
+  const hasUnread = macrocycles.some(isUnread);
   const isOnDefault = selectedMacrocycle.id === defaultMacrocycleId;
   const range = formatRangeWithYear(selectedMacrocycle.startDate, selectedMacrocycle.endDate, currentYear);
 
@@ -204,7 +210,7 @@ export function RoadmapSelector({
         aria-haspopup="listbox"
         aria-expanded={open}
         aria-controls={popoverId}
-        aria-label={`Select macrocycle, ${range}`}
+        aria-label={`Select macrocycle, ${range}${hasUnread ? ', new assessment' : ''}`}
         className="font-display flex min-h-10 min-w-0 items-center gap-1.5 rounded-lg px-1.5 text-left text-xl font-semibold text-slop-ink transition-colors hover:bg-slop-panel sm:text-2xl pointer-coarse:min-h-11"
       >
         <span className="truncate">{range}</span>
@@ -214,6 +220,7 @@ export function RoadmapSelector({
             open ? 'rotate-180' : ''
           }`}
         />
+        {hasUnread && <UnreadDot label="New assessment" />}
       </button>
 
       {defaultMacrocycleId && !isOnDefault && (
@@ -275,6 +282,9 @@ export function RoadmapSelector({
                 <span className="min-w-0">
                   <span className="block truncate text-xs font-bold">
                     {formatRangeWithYear(item.startDate, item.endDate, currentYear)}
+                    {isUnread(item) && (
+                      <UnreadDot label="New assessment" className="ml-2 inline-block align-middle" />
+                    )}
                   </span>
                   <span
                     className={`mt-0.5 block truncate text-[11px] font-medium ${

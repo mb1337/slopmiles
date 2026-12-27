@@ -23,6 +23,8 @@ final class AppSession {
     @ObservationIgnored private var curationRefresh: Task<Void, Never>?
     private(set) var roadmaps: [MacrocycleRoadmap] = []
     private(set) var roadmapAssessments: [RoadmapAssessment] = []
+    /// What the coach wrote that hasn't been seen, for the dots on Training and Roadmap.
+    private(set) var unread = UnreadItems()
     private(set) var lastRunSync: String?
     private(set) var isSyncingRuns = false
     /// Why the last run sync failed, until one succeeds (Apple Health uploads keep their own `lastError`).
@@ -311,7 +313,32 @@ final class AppSession {
         }
     }
 
+    /// Fails quietly: older servers don't have it.
+    private func loadUnread() async {
+        if let latest = try? await call({ try await $0.unread() }) { unread = latest }
+    }
+
+    /// Gone from the dots right away. If the request fails, the next load brings the dot back.
+    func markReviewRead(_ id: String) async {
+        unread.reportIds.removeAll { $0 == id }
+        if let latest = try? await call({ try await $0.markReportRead(id: id) }) { unread = latest }
+        await PushRegistrar.removeDelivered(tag: "slopmiles-review-\(id)")
+    }
+
+    func markAssessmentRead(_ id: String) async {
+        unread.assessmentIds.removeAll { $0 == id }
+        if let latest = try? await call({ try await $0.markAssessmentRead(id: id) }) { unread = latest }
+        await PushRegistrar.removeDelivered(tag: "slopmiles-assessment-\(id)")
+    }
+
+    /// Also learns what's unread: everything the coach writes comes with a new or changed report.
     func loadReports() async {
+        async let unread: Void = loadUnread()
+        await fetchReports()
+        await unread
+    }
+
+    private func fetchReports() async {
         do {
             reports = try await call { try await $0.reports() }
             loadError = nil
@@ -672,6 +699,7 @@ final class AppSession {
         shoes = []
         roadmaps = []
         roadmapAssessments = []
+        unread = UnreadItems()
         lastRunSync = nil
         reviewError = nil
         amendmentError = nil

@@ -42,10 +42,16 @@ final class CoachStore {
     /// A first message written on the list, sent by the new conversation once it is on screen.
     var queuedNewChatMessage: String?
     private(set) var busyMessageIDs: Set<String> = []
+    /// A conversation to open, from a tapped notification; consumed by `CoachView`.
+    var requestedSessionID: String?
+    /// The windows showing a conversation right now. A reply counts as read once it's in one.
+    @ObservationIgnored private var windowsShowingThread: Set<UUID> = []
 
     var isSending: Bool { pendingTurn != nil }
     var isLoading: Bool { loadID != nil }
     var activeSession: CoachChatSession? { sessions.first { $0.id == activeSessionID } }
+    /// A reply is waiting that hasn't been on screen, on any device.
+    var hasUnread: Bool { sessions.contains { $0.unread == true } }
     var visibleSessions: [CoachChatSession] { sessions.filter { !$0.isArchived } }
     var archivedSessions: [CoachChatSession] { sessions.filter(\.isArchived) }
 
@@ -68,6 +74,7 @@ final class CoachStore {
             messages = response.messages
             hasLoaded = true
             loadError = nil
+            markShownConversationRead()
         } catch where error.isCancellation {
             throw CancellationError()
         } catch {
@@ -85,6 +92,44 @@ final class CoachStore {
         let response = try await call { try await $0.coachChat(sessionID: nil) }
         guard loadID == id else { return }
         sessions = response.sessions
+    }
+
+    /// Reloads only the list, to learn about replies without opening the chat. Fails quietly:
+    /// older servers don't have it.
+    func refreshSessions() async {
+        guard !isSending, !isLoading,
+              let latest = try? await call({ try await $0.coachSessions() }),
+              !isSending, !isLoading else { return }
+        sessions = latest
+        if let open = activeSession, !messages.isEmpty, isBehind(open) {
+            // Continued on another device: show what was added there.
+            try? await load(sessionID: open.id)
+        } else {
+            markShownConversationRead()
+        }
+    }
+
+    /// The open conversation has messages on the server that aren't shown here yet.
+    func isBehind(_ chat: CoachChatSession) -> Bool { messages.count < chat.messageCount }
+
+    func setThreadShown(_ shown: Bool, in window: UUID) {
+        if shown { windowsShowingThread.insert(window) } else { windowsShowingThread.remove(window) }
+        markShownConversationRead()
+    }
+
+    /// Marks the open conversation read while it is on screen. Call after changing `sessions` or
+    /// `messages`, before returning to the run loop, so a reply being read never flashes a dot.
+    private func markShownConversationRead() {
+        guard !windowsShowingThread.isEmpty, !messages.isEmpty, let id = activeSessionID,
+              let index = sessions.firstIndex(where: { $0.id == id }), sessions[index].unread == true,
+              !isBehind(sessions[index])
+        else { return }
+        sessions[index].unread = nil
+        Task {
+            // If this fails the server still has it unread, and the next load shows that.
+            try? await call { try await $0.markSessionRead(id: id) }
+            await PushRegistrar.removeDelivered(tag: "slopmiles-chat-\(id)")
+        }
     }
 
     /// The server writes a long reply's list summary (and sometimes the title) after the reply,
@@ -105,13 +150,21 @@ final class CoachStore {
                   let response = try? await self.call({ try await $0.coachChat(sessionID: nil) }),
                   !Task.isCancelled, !self.isSending else { return }
             self.sessions = response.sessions
+            self.markShownConversationRead()
         }
     }
 
     func open(_ chat: CoachChatSession) async throws {
-        activeSessionID = chat.id
-        messages = []
-        try await load(sessionID: chat.id)
+        try await open(sessionID: chat.id)
+    }
+
+    /// Opens a conversation, or reloads it when it is already open.
+    func open(sessionID: String) async throws {
+        if activeSessionID != sessionID {
+            activeSessionID = sessionID
+            messages = []
+        }
+        try await load(sessionID: sessionID)
     }
 
     /// Starts a blank conversation; the server creates the session with the first message.
@@ -163,6 +216,7 @@ final class CoachStore {
                     where !messages.contains(where: { $0.id == item.id }) {
                     messages.append(item)
                 }
+                markShownConversationRead()
             }
             if let report = response.updatedReport { session?.replace(report) }
             return response.assistantMessage.actions
@@ -180,6 +234,7 @@ final class CoachStore {
                 messages = recovered.chat.messages
                 hasLoaded = true
                 loadError = nil
+                markShownConversationRead()
             }
             return recovered.actions
         }

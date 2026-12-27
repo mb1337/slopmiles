@@ -20,7 +20,11 @@ import type {
   RaceEvent,
   WeeklyReportRecord,
 } from '../../shared/types';
-import { CHAT_SESSION_INACTIVITY_MS, resolveDefaultChatSession } from '../../shared/chatSessions';
+import {
+  CHAT_SESSION_INACTIVITY_MS,
+  chatNotificationTag,
+  resolveDefaultChatSession,
+} from '../../shared/chatSessions';
 import { api } from '../lib/api';
 import { getScrollBehavior } from '../lib/browser';
 import {
@@ -44,6 +48,7 @@ import {
   getModelSelectionSettingsPatch,
   getProviderModelSlot,
 } from '../lib/models';
+import { closeNotifications } from '../lib/pwa';
 import { getThemePalette, useResolvedThemeMode } from '../lib/themes';
 import {
   getPendingCoachTurn,
@@ -52,11 +57,13 @@ import {
   sendCoachTurn,
   useCoachTurn,
 } from '../lib/useCoachTurn';
+import { usePageVisible } from '../lib/usePageVisible';
 import { useProviderModels } from '../lib/useProviderModels';
 import { CoachProposalCard } from './CoachProposalCard';
 import { MarkdownContent } from './MarkdownContent';
 import { ModelPicker } from './ModelPicker';
 import { MascotImage } from './MascotImage';
+import { UnreadDot } from './UnreadDot';
 
 interface CoachChatViewProps {
   settings: AppSettings;
@@ -73,6 +80,11 @@ interface CoachChatViewProps {
   onOpenRaces: () => void;
   /** Opens Settings → Coach at the coach's memories. */
   onOpenMemories: () => void;
+  /** Whether any chat has a reply that hasn't been on screen. Also called after leaving the chat. */
+  onUnreadChange: (hasUnread: boolean) => void;
+  /** A conversation to open, from a tapped notification. */
+  requestedSessionId: string | null;
+  onRequestedSessionOpened: () => void;
 }
 
 /** Marks the history entry of a conversation opened over the phone session list. */
@@ -108,6 +120,9 @@ export function CoachChatView({
   onOpenAssessment,
   onOpenRaces,
   onOpenMemories,
+  onUnreadChange,
+  requestedSessionId,
+  onRequestedSessionOpened,
 }: CoachChatViewProps) {
   const composerInputId = useId();
   const conversationsHeadingId = useId();
@@ -155,6 +170,7 @@ export function CoachChatView({
   /** Goes up when an archive or delete changes the list, so a load from before it can't undo that. */
   const sessionListVersionRef = useRef(0);
   const sessionFocusTimeRef = useRef<number | null>(null);
+  const sessionsLoadedRef = useRef(false);
   const draftRef = useRef(draft);
   draftRef.current = draft;
   // On phones the list's "new chat" box and an open conversation keep separate drafts.
@@ -197,6 +213,7 @@ export function CoachChatView({
             }
           : applyInitialCoachChatLoad(initialDraft, draftRef.current, res);
         sessionFocusTimeRef.current = resolved.focusTimeMs;
+        sessionsLoadedRef.current = true;
         setSessions(res.sessions);
         setActiveSessionId(resolved.activeSessionId);
         setMessages(resolved.messages);
@@ -290,6 +307,41 @@ export function CoachChatView({
     [sessions, activeSessionId]
   );
 
+  // A reply counts as read once its conversation is on screen in a visible tab.
+  const pageVisible = usePageVisible();
+  const readingSessionId =
+    pageVisible &&
+    !loading &&
+    !loadingSession &&
+    !showMobileList &&
+    activeSession &&
+    messages.some((m) => m.sessionId === activeSessionId) &&
+    // Otherwise it was continued on another device, and the newest reply isn't here yet.
+    messages.length >= activeSession.messageCount
+      ? activeSessionId
+      : null;
+  // Before paint, so a reply that arrives while being read never flashes a dot.
+  useLayoutEffect(() => {
+    // Nothing is known about unread replies until the list has loaded.
+    if (sessions.length === 0 && !sessionsLoadedRef.current) return;
+    if (readingSessionId && sessions.some((s) => s.id === readingSessionId && s.unread)) {
+      setSessions((prev) =>
+        prev.map((s) => (s.id === readingSessionId ? { ...s, unread: undefined } : s))
+      );
+      // If this fails the chat is still unread on the server, and shows as such on the next load.
+      api.markCoachSessionRead(readingSessionId).catch(() => undefined);
+      closeNotifications(chatNotificationTag(readingSessionId));
+      return;
+    }
+    onUnreadChange(sessions.some((s) => s.unread));
+  }, [sessions, readingSessionId, onUnreadChange]);
+
+  useEffect(() => {
+    if (!requestedSessionId || loading || sending) return;
+    onRequestedSessionOpened();
+    void handleSelectSession(requestedSessionId, { reload: true });
+  }, [requestedSessionId, loading, sending]);
+
   useEffect(() => {
     if (sessionTab === 'archived' && archivedSessions.length === 0) {
       setSessionTab('active');
@@ -358,6 +410,8 @@ export function CoachChatView({
       sessionFocusTimeRef.current = null;
       setActiveSessionId(res.session.id);
       setSessions(res.sessions);
+      // Has to come from here too: once the athlete has left the chat, its state goes nowhere.
+      onUnreadChange(res.sessions.some((s) => s.unread));
       const superseded = new Map((res.supersededMessages ?? []).map((m) => [m.id, m]));
       const added = [res.userMessage, res.assistantMessage];
       setMessages((prev) => [
@@ -483,8 +537,10 @@ export function CoachChatView({
     showThreadView(null, { listDraftSent: true });
   };
 
-  const handleSelectSession = async (sessionId: string) => {
-    if (sending || sessionId === activeSessionId) {
+  const handleSelectSession = async (sessionId: string, options?: { reload?: boolean }) => {
+    const isBehind =
+      (sessions.find((s) => s.id === sessionId)?.messageCount ?? 0) > messages.length;
+    if (sending || (sessionId === activeSessionId && !options?.reload && !isBehind)) {
       if (sessionId === activeSessionId) showThreadView(sessionId);
       return;
     }
@@ -824,6 +880,7 @@ export function CoachChatView({
               >
                 {sess.title}
               </span>
+              {sess.unread && <UnreadDot label="New reply" className="ml-auto" />}
               {variant === 'page' && isActive && sending && (
                 <span className="inline-flex shrink-0 items-center gap-1 text-[11px] font-bold text-slop-accent">
                   <RefreshCw aria-hidden="true" className="h-3 w-3 animate-spin" />

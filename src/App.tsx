@@ -12,6 +12,7 @@ import type {
   ShoeWithStats,
   SyncedRun,
   ThemeColorId,
+  UnreadResponse,
   WeeklyReportRecord,
 } from '../shared/types';
 import { computeShoesWithStats, sortShoesForDisplay } from '../shared/runShoes';
@@ -37,6 +38,7 @@ import {
 import {
   clearAppBadge,
   clearPwaCaches,
+  closeNotifications,
   unsubscribeCurrentDeviceFromPush,
 } from './lib/pwa';
 import {
@@ -53,6 +55,7 @@ import {
 } from './lib/themes';
 import { MascotImage } from './components/MascotImage';
 import { NavIcon } from './components/NavIcons';
+import { UnreadDot } from './components/UnreadDot';
 import type { NavIconId } from '../shared/navIcons';
 import { SETTINGS_TABS, type SettingsTab } from './lib/settingsTabs';
 import type { ShoeFormSubmitPayload } from './components/ShoeFormDialog';
@@ -206,6 +209,8 @@ function formatReviewCompletionBanner(
 // Minimum gap between automatic refreshes when the app regains focus or visibility
 const FOREGROUND_REFRESH_MIN_INTERVAL_MS = 15_000;
 
+const NOTHING_UNREAD: UnreadResponse = { reportIds: [], assessmentIds: [] };
+
 const NAV_ITEMS: ReadonlyArray<{
   id: TabKey;
   label: string;
@@ -237,6 +242,11 @@ export default function App() {
     const param = new URLSearchParams(window.location.search).get('assessment')?.trim();
     return param || null;
   });
+  const [requestedChatId, setRequestedChatId] = useState<string | null>(
+    () => new URLSearchParams(window.location.search).get('session')?.trim() || null
+  );
+  const [hasUnreadChat, setHasUnreadChat] = useState(false);
+  const [unread, setUnread] = useState<UnreadResponse>(NOTHING_UNREAD);
   const [authState, setAuthState] = useState<'checking' | 'authenticated' | 'unauthenticated'>(
     'checking'
   );
@@ -347,6 +357,34 @@ export default function App() {
     [notifyAutoAmendmentStarted]
   );
 
+  const isChatOpenRef = useRef(false);
+  isChatOpenRef.current = tab === 'coach';
+  const refreshUnreadChat = useCallback(async () => {
+    const res = await api.getCoachSessions().catch(() => null);
+    // While the chat is open it keeps track itself, and may have just marked a reply read.
+    if (res && !isChatOpenRef.current) setHasUnreadChat(res.sessions.some((s) => s.unread));
+  }, []);
+
+  const refreshUnread = useCallback(async () => {
+    const res = await api.getUnread().catch(() => null);
+    if (res) setUnread(res);
+  }, []);
+
+  // Gone from the dots right away. If a request fails, the next refresh brings the dot back.
+  const markReportRead = useCallback((id: string) => {
+    setUnread((prev) => ({ ...prev, reportIds: prev.reportIds.filter((other) => other !== id) }));
+    api.markReportRead(id).then(setUnread, () => undefined);
+    closeNotifications(`slopmiles-review-${id}`);
+  }, []);
+  const markAssessmentRead = useCallback((id: string) => {
+    setUnread((prev) => ({
+      ...prev,
+      assessmentIds: prev.assessmentIds.filter((other) => other !== id),
+    }));
+    api.markAssessmentRead(id).then(setUnread, () => undefined);
+    closeNotifications(`slopmiles-assessment-${id}`);
+  }, []);
+
   const lastLoadedAtRef = useRef(0);
   const isBackgroundRefreshingRef = useRef(false);
 
@@ -358,6 +396,8 @@ export default function App() {
     } else {
       setLoading(true);
     }
+    void refreshUnreadChat();
+    void refreshUnread();
     try {
       const [s, r, a, sched, racesRes, runsRes, shoesRes] = await Promise.all([
         api.getSettings(),
@@ -400,7 +440,7 @@ export default function App() {
         setLoading(false);
       }
     }
-  }, [hydrateFromOfflineSnapshot]);
+  }, [hydrateFromOfflineSnapshot, refreshUnread, refreshUnreadChat]);
 
   const clearAuthenticatedState = useCallback(() => {
     clearCoachDraft();
@@ -414,6 +454,9 @@ export default function App() {
     setPersistedRuns([]);
     setRaces([]);
     setShoes([]);
+    setHasUnreadChat(false);
+    setUnread(NOTHING_UNREAD);
+    setRequestedChatId(null);
     setScheduler(null);
     setLiveSync(null);
     setErrorBanner(null);
@@ -559,6 +602,30 @@ export default function App() {
     setAuthState('unauthenticated');
   }, [clearAuthenticatedState]);
 
+  // A finished review, amendment or assessment, or another data source's history, changes what's
+  // unread, whichever way it got here.
+  const writtenByCoachKey = [
+    settings?.dataSource,
+    ...reports.map((r) => `${r.id}@${r.amendedAt ?? ''}`),
+    ...assessments.map((a) => a.id),
+  ].join('|');
+  useEffect(() => {
+    if (authState === 'authenticated' && !isOfflineModeRef.current) void refreshUnread();
+  }, [authState, writtenByCoachKey, refreshUnread]);
+
+  const unreadTabs: Partial<Record<TabKey, string>> = {
+    ...(unread.reportIds.length > 0 ? { training: 'New review' } : {}),
+    ...(unread.assessmentIds.length > 0 ? { roadmap: 'New assessment' } : {}),
+    ...(hasUnreadChat ? { coach: 'New reply' } : {}),
+  };
+
+  const handleRequestedChatOpened = useCallback(() => {
+    setRequestedChatId(null);
+    if (window.location.search) {
+      window.history.replaceState(window.history.state, '', window.location.pathname);
+    }
+  }, []);
+
   useEffect(() => {
     document.title = getDocumentTitle(authState, route);
   }, [authState, route]);
@@ -632,6 +699,9 @@ export default function App() {
         }
         if (assessmentParam) {
           setPendingAssessmentId(assessmentParam);
+        }
+        if (nextRoute.tab === 'coach') {
+          setRequestedChatId(parsed.searchParams.get('session')?.trim() || null);
         }
 
         if (authState === 'authenticated' && navigator.onLine) {
@@ -1214,6 +1284,8 @@ export default function App() {
     setLiveSync(null);
     setSyncError(null);
     setIsAutoAmending(false);
+    setHasUnreadChat(false);
+    setUnread(NOTHING_UNREAD);
     setScheduler(res.scheduler);
     if (res.settings) {
       setSettings(res.settings);
@@ -1687,6 +1759,9 @@ export default function App() {
                       >
                         <NavIcon id={item.icon} className="h-5 w-5 shrink-0 text-slop-accent" />
                         <span>{item.label}</span>
+                        {unreadTabs[item.id] && (
+                          <UnreadDot label={unreadTabs[item.id]!} className="ml-auto" />
+                        )}
                       </a>
                       {isExpanded && (
                         <ul
@@ -1963,6 +2038,8 @@ export default function App() {
                   focusReviewSignal={focusReviewSignal}
                   focusDateSignal={focusDateSignal}
                   onOpenAssessment={openAssessment}
+                  unreadReportIds={unread.reportIds}
+                  onReviewRead={markReportRead}
                   onGenerateReview={handleGenerateReview}
                   onAnswerFollowUps={handleAnswerFollowUps}
                   onToggleWorkout={handleToggleWorkout}
@@ -2021,6 +2098,8 @@ export default function App() {
 
               {tab === 'roadmap' && !isOfflineMode && (
                 <RoadmapView
+                  unreadAssessmentIds={unread.assessmentIds}
+                  onAssessmentRead={markAssessmentRead}
                   roadmaps={roadmaps}
                   assessments={assessments}
                   persistedRuns={persistedRuns}
@@ -2093,6 +2172,9 @@ export default function App() {
                   onOpenAssessment={openAssessment}
                   onOpenRaces={() => switchTab('races')}
                   onOpenMemories={openCoachMemories}
+                  onUnreadChange={setHasUnreadChat}
+                  requestedSessionId={requestedChatId}
+                  onRequestedSessionOpened={handleRequestedChatOpened}
                 />
               )}
 
@@ -2190,7 +2272,15 @@ export default function App() {
                         : 'border-transparent text-stone-600 dark:text-stone-400'
                     }`}
                   >
-                    <NavIcon id={item.icon} />
+                    <span className="relative">
+                      <NavIcon id={item.icon} />
+                      {unreadTabs[item.id] && (
+                        <UnreadDot
+                          label={unreadTabs[item.id]!}
+                          className="absolute -right-1 -top-0.5 ring-2 ring-slop-ground"
+                        />
+                      )}
+                    </span>
                     <span className="max-w-full truncate text-[0.625rem] font-bold leading-normal">
                       {item.label}
                     </span>
