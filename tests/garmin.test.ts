@@ -25,6 +25,7 @@ import {
 } from '../server/db.js';
 import { buildHealthCoachContext } from '../server/services/appleHealth.js';
 import {
+  GarminApiError,
   GarminAuthError,
   GarminClient,
   GarminRateLimitError,
@@ -221,6 +222,29 @@ test('Garmin access tokens are renewed once, survive outages and never outlive a
   });
   await assert.rejects(() => disconnected.client().getProfileSettings(), GarminAuthError);
   assert.equal(disconnected.store.get(), null);
+
+  // Body read timeouts map to the same 503 GarminApiError as connect timeouts.
+  const bodyTimeout = new GarminClient({
+    store: makeMemoryStore({
+      apiKey: 'key',
+      accessToken: garminToken('ok'),
+      expiresAt: NOW.getTime() + 3_600_000,
+    }),
+    now: () => NOW.getTime(),
+    fetchImpl: async () =>
+      ({
+        status: 200,
+        ok: true,
+        headers: new Headers(),
+        arrayBuffer: async () => {
+          throw new DOMException('timed out', 'TimeoutError');
+        },
+      }) as unknown as Response,
+  });
+  await assert.rejects(
+    () => bodyTimeout.downloadActivity(1),
+    (err: unknown) => err instanceof GarminApiError && err.status === 503 && /too long/.test(err.message)
+  );
 });
 
 // ---------------------------------------------------------------------------
@@ -256,7 +280,14 @@ test('a Garmin recording becomes series and laps in our units, without GPS', asy
     startMs: startMs + 10_000,
     elapsedSeconds: 10,
   });
-  assert.deepEqual(trimmed?.series?.distance, [[0, 30], [10, 60]]);
+  assert.deepEqual(trimmed?.series?.distance, [[0, 0], [10, 30]]);
+
+  // Trimmed mid-interval: interpolate distance at t = 0 so splits stay aligned.
+  const trimmedMid = await readGarminActivityFile(fitZip(startMs, { seconds: 30 }), {
+    startMs: startMs + 15_000,
+    elapsedSeconds: 10,
+  });
+  assert.deepEqual(trimmedMid?.series?.distance, [[5, 15]]);
 
   // Watches record every second, and a year of runs is read at once.
   const long = await readGarminActivityFile(fitZip(startMs, { seconds: 60_000 }), {
@@ -620,6 +651,30 @@ test('a later Garmin sync keeps run detail and daily metrics it does not fetch a
   const day = listHealthDailyMetrics({ source: 'garmin' }).find((d) => d.date === '2026-10-12');
   assert.equal(day?.restingHeartRate, 47);
   assert.equal(day?.vo2Max, 55.1);
+
+  // If a run is trimmed and the FIT download fails, don't keep stale untrimmed series and retry next sync.
+  garmin.activities[0] = garminRun(1, '2026-10-12', {
+    startTimeGMT: '2026-10-12 12:00:10',
+    startTimeLocal: '2026-10-12 07:00:10',
+    duration: 10,
+    movingDuration: 10,
+    elapsedDuration: 10,
+  });
+  garmin.override = (url) =>
+    url.endsWith('/files/activity/1') ? new Response('down', { status: 500 }) : undefined;
+  await syncGarminInbound({ client: garmin.client, now: daysLater(1) });
+  const pendingTrim = listHealthWorkouts({ source: 'garmin' }).find((w) => w.id === 'garmin-1');
+  assert.equal(pendingTrim?.series, undefined);
+
+  garmin.requests.length = 0;
+  garmin.override = (url) =>
+    url.endsWith('/files/activity/1')
+      ? new Response(new Uint8Array(fitZip(Date.parse('2026-10-12T12:00:00.000Z'), { seconds: 30 })))
+      : undefined;
+  await syncGarminInbound({ client: garmin.client, now: daysLater(1) });
+  assert.ok(garmin.requests.some((url) => url.endsWith('/files/activity/1')));
+  const retriedTrim = listHealthWorkouts({ source: 'garmin' }).find((w) => w.id === 'garmin-1');
+  assert.deepEqual(retriedTrim?.series?.distance, [[0, 0], [10, 30]]);
 });
 
 test('a rate-limited first Garmin sync keeps what it has and finishes on the next one', async () => {

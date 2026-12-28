@@ -350,7 +350,7 @@ export function mergeGarminDailyMetrics(options: {
     if (isNum(sl.averageRespirationValue) && sl.averageRespirationValue >= 4) {
       m.respiratoryRate = round1(sl.averageRespirationValue);
     }
-    if (isNum(sl.averageSpO2Value) && sl.averageSpO2Value >= 50) {
+    if (isNum(sl.averageSpO2Value) && sl.averageSpO2Value >= 50 && sl.averageSpO2Value <= 100) {
       m.oxygenSaturationPct = round1(sl.averageSpO2Value);
     }
   }
@@ -428,6 +428,7 @@ export async function connectGarmin(options: {
 export function cancelGarminSync(): void {
   syncGeneration++;
   syncInFlight = null;
+  withoutRecording.clear();
 }
 
 export function disconnectGarmin(): GarminStatus {
@@ -485,8 +486,9 @@ function keepStoredDetail(
 ): HealthWorkoutUpload {
   if (!stored) return workout;
   const kept: Partial<HealthWorkoutUpload> = {};
-  if (!workout.series && stored.series) kept.series = stored.series;
-  if (!workout.events && stored.events) kept.events = stored.events;
+  const sameWindow = stored.startDate === workout.startDate && stored.endDate === workout.endDate;
+  if (sameWindow && !workout.series && stored.series) kept.series = stored.series;
+  if (sameWindow && !workout.events && stored.events) kept.events = stored.events;
   if (workout.temperatureC === undefined && stored.temperatureC !== undefined) {
     kept.temperatureC = stored.temperatureC;
   }
@@ -581,7 +583,12 @@ async function runInboundSync(options?: {
         stored?.endDate === workout.endDate;
 
       let built = summary;
-      if (isRun && localDate >= detailCutoff && !hasDetail && !withoutRecording.has(workout.id)) {
+      if (
+        isRun &&
+        localDate >= detailCutoff &&
+        !hasDetail &&
+        (options?.fullHistory || !withoutRecording.has(workout.id))
+      ) {
         const file = await optional(async () => {
           const bytes = await client.downloadActivity(activity.activityId);
           const startMs = Date.parse(workout.startDate);
@@ -592,7 +599,8 @@ async function runInboundSync(options?: {
               console.warn(`[garmin] Could not read the recording of ${workout.id}:`, err);
               return null;
             }));
-          if (!read?.series) withoutRecording.add(workout.id);
+          if (read?.series) withoutRecording.delete(workout.id);
+          else withoutRecording.add(workout.id);
           return read;
         });
         characteristics ??= file?.characteristics;
@@ -745,7 +753,6 @@ export function deleteGarminLocalData(): {
   status: GarminStatus;
 } {
   cancelGarminSync();
-  withoutRecording.clear();
   const deleted = deleteAllGarminData();
   return {
     deleted,

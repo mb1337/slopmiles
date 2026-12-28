@@ -85,19 +85,31 @@ export class GarminClient {
     this.now = options?.now ?? (() => Date.now());
   }
 
+  private toNetworkError(err: unknown): GarminApiError {
+    const timedOut = err instanceof Error && err.name === 'TimeoutError';
+    return new GarminApiError(
+      503,
+      timedOut
+        ? 'Garmin Connect took too long to answer. Try again in a few minutes.'
+        : "Couldn't reach Garmin Connect. Check your server's internet connection and try again.",
+      err instanceof Error ? err.message : String(err)
+    );
+  }
+
   /** The timeout also covers reading the body. */
   private async fetchWithTimeout(url: string, init: RequestInit): Promise<Response> {
     try {
       return await this.fetchImpl(url, { ...init, signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
     } catch (err) {
-      const timedOut = err instanceof Error && err.name === 'TimeoutError';
-      throw new GarminApiError(
-        503,
-        timedOut
-          ? 'Garmin Connect took too long to answer. Try again in a few minutes.'
-          : "Couldn't reach Garmin Connect. Check your server's internet connection and try again.",
-        err instanceof Error ? err.message : String(err)
-      );
+      throw this.toNetworkError(err);
+    }
+  }
+
+  private async readBody<T>(read: () => Promise<T>): Promise<T> {
+    try {
+      return await read();
+    } catch (err) {
+      throw this.toNetworkError(err);
     }
   }
 
@@ -113,7 +125,7 @@ export class GarminClient {
       method: 'POST',
       headers: { Accept: '*/*', Authorization: `ApiKey ${apiKey}` },
     });
-    const accessToken = (await res.text()).trim();
+    const accessToken = (await this.readBody(() => res.text())).trim();
     if (res.status === 401) return null;
     if (res.status === 429) throw rateLimitError(res);
     // The answer is the bare token. Anything with spaces or markup is an error page.
@@ -207,14 +219,15 @@ export class GarminClient {
       throw new GarminApiError(
         res.status,
         `Garmin Connect API error (${res.status}) on ${apiPath}`,
-        (await res.text()).slice(0, 500)
+        (await this.readBody(() => res.text()).catch(() => '')).slice(0, 500)
       );
     }
     return res;
   }
 
   private async requestJson<T>(apiPath: string): Promise<T | null> {
-    const text = await (await this.request(apiPath, 'application/json'))?.text();
+    const res = await this.request(apiPath, 'application/json');
+    const text = res ? await this.readBody(() => res.text()) : undefined;
     if (!text?.trim()) return null;
     try {
       return JSON.parse(text) as T;
@@ -251,7 +264,7 @@ export class GarminClient {
       `/download-service/files/activity/${encodeURIComponent(String(activityId))}`,
       'application/zip, application/x-zip-compressed, application/octet-stream'
     );
-    return res ? Buffer.from(await res.arrayBuffer()) : null;
+    return res ? Buffer.from(await this.readBody(() => res.arrayBuffer())) : null;
   }
 
   /** At most a year at a time. */

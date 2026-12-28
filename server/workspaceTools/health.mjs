@@ -104,9 +104,8 @@ function readiness() {
   if (rows.length === 0) {
     console.log('No daily metrics in this window.');
   } else {
-    const hasGarminRecovery = rows.some(
-      (d) => isNum(d.bodyBatteryHigh) || isNum(d.stressAvg) || isNum(d.trainingReadinessScore)
-    );
+    const hasGarminRecovery = rows.some((d) => isNum(d.bodyBatteryHigh) || isNum(d.stressAvg));
+    const hasGarminReadiness = rows.some((d) => isNum(d.trainingReadinessScore));
     printTable(
       [
         'date',
@@ -117,7 +116,8 @@ function readiness() {
         'RHR',
         'resp',
         'wrist dT',
-        ...(hasGarminRecovery ? ['BB', 'stress', 'gReady'] : []),
+        ...(hasGarminRecovery ? ['BB', 'stress'] : []),
+        ...(hasGarminReadiness ? ['gReady'] : []),
         'ready',
         'flags',
       ],
@@ -138,9 +138,9 @@ function readiness() {
                 ? `${Math.round(d.bodyBatteryHigh)}${isNum(d.bodyBatteryLow) ? `-${Math.round(d.bodyBatteryLow)}` : ''}`
                 : '-',
               r0(d.stressAvg),
-              r0(d.trainingReadinessScore),
             ]
           : []),
+        ...(hasGarminReadiness ? [r0(d.trainingReadinessScore)] : []),
         d.readiness || '-',
         (d.flags || []).join(',') || '-',
       ])

@@ -35,13 +35,17 @@ export function extractFitFile(bytes: Buffer): Buffer | null {
     const headerAt = bytes.readUInt32LE(at + 42);
     const name = bytes.toString('utf8', at + 46, at + 46 + nameLength);
     at += 46 + nameLength + bytes.readUInt16LE(at + 30) + bytes.readUInt16LE(at + 32);
-    if (!name.toLowerCase().endsWith('.fit') || headerAt + 30 > bytes.length) continue;
+    if (!name.toLowerCase().endsWith('.fit')) continue;
+    if (method !== 0 && method !== 8) continue;
+    if (headerAt + 30 > bytes.length || bytes.readUInt32LE(headerAt) !== 0x04034b50) continue;
     const dataAt =
       headerAt + 30 + bytes.readUInt16LE(headerAt + 26) + bytes.readUInt16LE(headerAt + 28);
+    if (dataAt + compressedSize > bytes.length) continue;
     const data = bytes.subarray(dataAt, dataAt + compressedSize);
+    if (method === 0 && data.length > MAX_FIT_BYTES) continue;
     const file =
       method === 0 ? data : zlib.inflateRawSync(data, { maxOutputLength: MAX_FIT_BYTES });
-    return isFit(file) ? file : null;
+    if (isFit(file)) return file;
   }
   return null;
 }
@@ -106,15 +110,39 @@ function extractFitSeries(
     altitude: [] as HealthSeries,
   };
   // An activity trimmed on Garmin Connect keeps its original file, so skip what was cut off.
-  let distanceBefore = 0;
+  let trimmedStart = false;
+  let lastBefore: { at: number; distance: number } | undefined;
   const kept: Array<{ at: number; r: (typeof records)[number] }> = [];
   for (const r of records) {
     const at = (new Date(r.timestamp as Date | string).getTime() - startMs) / 1000;
     if (!Number.isFinite(at)) continue;
     if (at < -1) {
-      if (isNum(r.distance)) distanceBefore = r.distance;
+      trimmedStart = true;
+      if (isNum(r.distance)) lastBefore = { at, distance: r.distance };
     } else if (elapsedSeconds <= 0 || at <= elapsedSeconds + 1) {
       kept.push({ at, r });
+    }
+  }
+  const firstAtZero = kept.findIndex(({ at }) => at >= 0);
+  if (trimmedStart && firstAtZero > 0) {
+    const dropped = kept[firstAtZero - 1];
+    if (isNum(dropped.r.distance)) lastBefore = { at: dropped.at, distance: dropped.r.distance };
+    kept.splice(0, firstAtZero);
+  }
+  let distanceOffset = 0;
+  if (trimmedStart) {
+    const firstDist = kept.find(({ r }) => isNum(r.distance));
+    if (firstDist && isNum(firstDist.r.distance)) {
+      if (lastBefore && firstDist.at > 0 && firstDist.at > lastBefore.at) {
+        distanceOffset =
+          lastBefore.distance +
+          ((firstDist.r.distance - lastBefore.distance) * (0 - lastBefore.at)) /
+            (firstDist.at - lastBefore.at);
+      } else {
+        distanceOffset = firstDist.r.distance;
+      }
+    } else if (lastBefore) {
+      distanceOffset = lastBefore.distance;
     }
   }
   const step = Math.ceil(kept.length / MAX_SERIES_POINTS);
@@ -125,8 +153,8 @@ function extractFitSeries(
       if (isNum(value) && value >= min && value <= max) series[name].push([t, round3(value * scale)]);
     };
     add('heartRate', r.heart_rate, 20, 260);
-    if (isNum(r.distance) && r.distance >= distanceBefore) {
-      series.distance.push([t, round3(r.distance - distanceBefore)]);
+    if (isNum(r.distance) && r.distance >= distanceOffset) {
+      series.distance.push([t, round3(r.distance - distanceOffset)]);
     }
     add('speed', r.enhanced_speed ?? r.speed, 0, 30);
     add('power', r.power, 0, 3000);

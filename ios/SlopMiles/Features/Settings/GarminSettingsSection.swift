@@ -125,10 +125,10 @@ struct GarminSection: View {
                 .disabled(isWorking)
             }
 
-            LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3), spacing: 8) {
                 statTile("Workouts", "\(garmin.workoutsCount)")
                 statTile("Runs", "\(garmin.runsCount)")
-                statTile("Days of metrics", "\(garmin.dailyMetricsCount)")
+                statTile("Days", "\(garmin.dailyMetricsCount)")
             }
 
             if let synced = garmin.lastSyncAt {
@@ -198,7 +198,7 @@ struct GarminSection: View {
                 .monoFont(16, weight: .bold)
                 .foregroundStyle(SlopTheme.ink)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .padding(10)
         .slopOutlined()
     }
