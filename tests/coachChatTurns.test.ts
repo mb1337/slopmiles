@@ -6,6 +6,7 @@ import { after, before, beforeEach, describe, it } from 'node:test';
 import { formatCliRunStats } from '../server/services/cliRuntime.js';
 import { parseCodexJsonlOutput } from '../server/services/codexCli.js';
 import { parsePiJsonOutput } from '../server/services/piCli.js';
+import { recoverCoachTurn } from '../src/lib/recoverCoachTurn.js';
 
 const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'slopmiles-chat-turns-test-'));
 const mockAgyPath = path.join(tmpDir, 'mock-agy.mjs');
@@ -237,6 +238,60 @@ describe('coach chat turns', () => {
     const vague = (await send('thoughts?')).session;
     assert.equal(vague.title, 'Thoughts');
     assert.equal(await settled(vague.id), 'Tuesday tempo effort');
+  });
+});
+
+describe('recovering a reply whose connection dropped', () => {
+  const TEXT = 'Can I swap two days?';
+  type Client = NonNullable<Parameters<typeof recoverCoachTurn>[3]>;
+  type Chat = Awaited<ReturnType<Client['getCoachChat']>>;
+
+  /** Chats by id, each a list of messages that alternate athlete and coach. */
+  function fakeClient(chats: Record<string, string[]>, turnChecks: Array<'running' | 'offline'> = []): Client {
+    const sessions = Object.keys(chats).map((id) => ({ id })) as Chat['sessions'];
+    return {
+      getCoachTurn: async (id) => {
+        const check = turnChecks.shift();
+        if (check === 'offline') throw new Error('offline');
+        const turn = { id, startedAt: '', activity: null, text: '' };
+        return { turn: check === 'running' ? turn : null };
+      },
+      getCoachChat: async (id = Object.keys(chats)[0]) => ({
+        sessions,
+        activeSessionId: id,
+        messages: chats[id].map((content, i) => ({
+          id: `${id}-${i}`,
+          sessionId: id,
+          role: i % 2 === 0 ? 'user' : 'assistant',
+          content,
+          createdAt: '',
+        })) as Chat['messages'],
+        memories: [],
+        races: [],
+      }),
+    };
+  }
+
+  it('waits for the running turn, then returns its reply', async () => {
+    const client = fakeClient({ a: [TEXT, 'Old reply', TEXT, 'New reply'] }, ['offline', 'running']);
+    const baseline = { sessionId: 'a', messageCount: 2, knownSessionIds: ['a'] };
+    const found = await recoverCoachTurn('turn', TEXT, baseline, client, 1);
+    assert.equal(found?.reply.assistantMessage.content, 'New reply');
+  });
+
+  it('does not take an earlier message with the same text for a lost one', async () => {
+    const client = fakeClient({ a: [TEXT, 'Old reply'] });
+    const inChat = { sessionId: 'a', messageCount: 2, knownSessionIds: ['a'] };
+    assert.equal(await recoverCoachTurn('turn', TEXT, inChat, client, 1), null);
+    const newChat = { sessionId: null, messageCount: 0, knownSessionIds: ['a'] };
+    assert.equal(await recoverCoachTurn('turn', TEXT, newChat, client, 1), null);
+  });
+
+  it('finds the conversation a first message created', async () => {
+    const client = fakeClient({ a: [TEXT, 'Old reply'], b: [TEXT, 'New reply'] });
+    const baseline = { sessionId: null, messageCount: 0, knownSessionIds: ['a'] };
+    const found = await recoverCoachTurn('turn', TEXT, baseline, client, 1);
+    assert.equal(found?.reply.session.id, 'b');
   });
 });
 

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { CoachChatTurnProgress } from '../../shared/types';
-import { api, ApiError } from './api';
+import { api, ApiError, isOfflineNetworkError } from './api';
+import { type CoachReply, recoverCoachTurn, type TurnBaseline } from './recoverCoachTurn';
 
 const POLL_MS = 700;
 
@@ -10,24 +11,40 @@ export interface PendingCoachTurn {
   /** Null for the first message of a new conversation. */
   sessionId: string | null;
   text: string;
-  reply: ReturnType<typeof api.sendCoachMessage>;
+  reply: Promise<CoachTurnReply>;
 }
+
+/** `recoveredMessages` is the whole conversation, when the reply had to be read back from it. */
+type CoachTurnReply = Pick<
+  CoachReply,
+  'session' | 'sessions' | 'userMessage' | 'assistantMessage' | 'races'
+> &
+  Partial<CoachReply> & { recoveredMessages?: CoachReply['userMessage'][] };
 
 /** Kept outside the chat view, which goes away while another page is open. */
 let pendingTurn: PendingCoachTurn | null = null;
+const stoppedTurnIds = new Set<string>();
 
 export function getPendingCoachTurn(): PendingCoachTurn | null {
   return pendingTurn;
 }
 
-export function sendCoachTurn(text: string, sessionId: string | null): PendingCoachTurn {
+export function sendCoachTurn(text: string, baseline: TurnBaseline): PendingCoachTurn {
   const id = createTurnId();
-  const reply = api.sendCoachMessage({
-    message: text,
-    sessionId: sessionId ?? undefined,
-    turnId: id,
-    tracksUnread: true,
-  });
+  const { sessionId } = baseline;
+  const reply = api
+    .sendCoachMessage({
+      message: text,
+      sessionId: sessionId ?? undefined,
+      turnId: id,
+      tracksUnread: true,
+    })
+    .catch(async (err): Promise<CoachTurnReply> => {
+      if (!isOfflineNetworkError(err)) throw err;
+      const recovered = await recoverCoachTurn(id, text, baseline).catch(() => null);
+      if (recovered) return { ...recovered.reply, recoveredMessages: recovered.chat.messages };
+      throw stoppedTurnIds.has(id) ? new ApiError('Stopped', 409, 'TURN_STOPPED') : err;
+    });
   const turn: PendingCoachTurn = { id, sessionId, text, reply };
   pendingTurn = turn;
   const clear = () => {
@@ -101,7 +118,8 @@ export function useCoachTurn(): {
     setStopping(true);
     try {
       // Too late to stop: the reply is being saved and is about to show.
-      await api.stopCoachTurn(id);
+      const { stopped } = await api.stopCoachTurn(id);
+      if (stopped) stoppedTurnIds.add(id);
     } catch (err) {
       if (turnIdRef.current === id) setStopping(false);
       throw err;

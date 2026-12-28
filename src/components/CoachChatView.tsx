@@ -82,6 +82,8 @@ interface CoachChatViewProps {
   onOpenMemories: () => void;
   /** Whether any chat has a reply that hasn't been on screen. Also called after leaving the chat. */
   onUnreadChange: (hasUnread: boolean) => void;
+  /** A reply was read back after its connection dropped: reload what the coach may have changed. */
+  onReplyRecovered: () => void;
   /** A conversation to open, from a tapped notification. */
   requestedSessionId: string | null;
   onRequestedSessionOpened: () => void;
@@ -121,6 +123,7 @@ export function CoachChatView({
   onOpenRaces,
   onOpenMemories,
   onUnreadChange,
+  onReplyRecovered,
   requestedSessionId,
   onRequestedSessionOpened,
 }: CoachChatViewProps) {
@@ -399,7 +402,14 @@ export function CoachChatView({
     setPendingUserText(text);
     setDraft('');
     clearCoachDraft();
-    await followTurn(sendCoachTurn(text, targetSessionId));
+    const target = sessions.find((s) => s.id === targetSessionId);
+    await followTurn(
+      sendCoachTurn(text, {
+        sessionId: targetSessionId,
+        messageCount: target ? Math.max(messages.length, target.messageCount) : 0,
+        knownSessionIds: sessionsLoadedRef.current ? sessions.map((s) => s.id) : null,
+      })
+    );
   };
 
   /** Shows a turn's progress, then its reply. Gives the message back if it fails or is stopped. */
@@ -412,6 +422,13 @@ export function CoachChatView({
       setSessions(res.sessions);
       // Has to come from here too: once the athlete has left the chat, its state goes nowhere.
       onUnreadChange(res.sessions.some((s) => s.unread));
+      if (res.recoveredMessages) {
+        setMessages(res.recoveredMessages);
+        onRacesUpdated(res.races);
+        // What else the coach changed was only in the lost response.
+        onReplyRecovered();
+        return;
+      }
       const superseded = new Map((res.supersededMessages ?? []).map((m) => [m.id, m]));
       const added = [res.userMessage, res.assistantMessage];
       setMessages((prev) => [
