@@ -63,6 +63,24 @@ xcodebuild -project SlopMiles.xcodeproj -scheme SlopMiles -destination 'platform
 
 The project uses folder-synchronized groups, so new files under `SlopMiles/`, `SlopMilesWidget/`, `SlopMilesShared/` and `SlopMilesTests/` are picked up without editing the project file.
 
+## TestFlight
+
+**Once:** in [App Store Connect](https://appstoreconnect.apple.com/apps), create an app (iOS) with your bundle ID, and sign in to Xcode (Settings → Apple Accounts) with an account that can upload builds and use cloud-managed distribution certificates (Account Holder or Admin).
+
+**Each build:**
+
+```bash
+cd ios
+xcodebuild -project SlopMiles.xcodeproj -scheme SlopMiles -destination 'generic/platform=iOS' -archivePath build/SlopMiles.xcarchive archive
+xcodebuild -exportArchive -archivePath build/SlopMiles.xcarchive -exportOptionsPlist ExportOptions.plist -exportPath build/export -allowProvisioningUpdates
+```
+
+The second command signs the archive for distribution and uploads it. `ExportOptions.plist` has App Store Connect assign the next build number, so only `MARKETING_VERSION` (app and widget alike) needs changing, for a new version. In Xcode, **Product → Archive → Distribute App** does the same.
+
+Then add the build to an internal testing group in the app's TestFlight tab. Internal testers (people on your App Store Connect team) need no review. External testers need Beta App Review, and the reviewer needs a server they can reach and a pairing code. Builds expire after 90 days.
+
+`PrivacyInfo.xcprivacy` (one each for the app and the widget) declares the APIs Apple wants a reason for, and that the developer collects no data. Update both if the app starts using another [required-reason API](https://developer.apple.com/documentation/bundleresources/describing-use-of-required-reason-api) or sends data anywhere but the user's server.
+
 ## Pairing
 
 **With a QR code (fastest):**

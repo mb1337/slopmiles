@@ -28,6 +28,9 @@
 			<string>Slop Miles</string>
 		</dict>
 	</array>
+	<!-- Only the system's HTTPS and Keychain, and SHA-256 for IDs: exempt from export documentation. -->
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<false/>
 	<!-- The App Group the app writes the widget snapshot to (SLOPMILES_APP_GROUP build setting). -->
 	<key>SlopMilesAppGroup</key>
 	<string>$(SLOPMILES_APP_GROUP)</string>
