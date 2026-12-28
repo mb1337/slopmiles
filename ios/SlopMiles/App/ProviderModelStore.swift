@@ -50,6 +50,16 @@ final class ProviderModelStore {
         await task.value
     }
 
+    /// Loads the models, then again every so often until the view goes away or the app does, so new
+    /// models, or a sign-in finished on the server, show up on their own (`useProviderModels`).
+    func keepCurrent(_ request: Request) async {
+        while !Task.isCancelled {
+            await load(request)
+            let isLive = entries[request.provider]?.isLive == true
+            try? await Task.sleep(for: isLive ? .seconds(600) : .seconds(60))
+        }
+    }
+
     private func refresh(_ request: Request) async {
         let provider = request.provider
         // A failed refresh keeps the models the CLI listed before, unless the CLI is gone.

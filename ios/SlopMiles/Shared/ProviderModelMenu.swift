@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// A chip that shows a task's model (and effort) and picks another from a menu: the model
-/// inline, the effort as a submenu, and a refresh. Used by the chat box and by Settings.
+/// inline, the effort as a submenu. The models refresh by themselves. Used by the chat box and by Settings.
 struct ProviderModelMenu: View {
     let settings: AppSettings
     let task: ProviderModelSlot.Task
@@ -10,6 +10,7 @@ struct ProviderModelMenu: View {
 
     @Environment(AppSession.self) private var session
     @Environment(\.slop) private var theme
+    @Environment(\.scenePhase) private var scenePhase
     @State private var isSaving = false
     @State private var error: ErrorMessage?
 
@@ -36,18 +37,8 @@ struct ProviderModelMenu: View {
                 }
                 .pickerStyle(.menu)
             }
-            Section {
-                Button {
-                    Task { await store.load(request) }
-                } label: {
-                    Label(store.isLoading(slot.provider) ? "Refreshing Models…" : "Refresh Models", systemImage: "arrow.clockwise")
-                }
-                .disabled(store.isLoading(slot.provider))
-                .menuActionDismissBehavior(.disabled)
-            } header: {
-                if store.entries[slot.provider]?.error != nil {
-                    Text("Couldn't list live \(slot.provider.cliName) models")
-                }
+            if store.entries[slot.provider]?.error != nil {
+                Text("Couldn't list live \(slot.provider.cliName) models")
             }
         } label: {
             HStack(spacing: 6) {
@@ -70,7 +61,10 @@ struct ProviderModelMenu: View {
         .disabled(isSaving)
         .opacity(isSaving ? 0.6 : 1)
         .accessibilityLabel("\(Self.title(task)): \(label)")
-        .task(id: request) { await store.load(request) }
+        .task(id: scenePhase == .active ? request : nil) {
+            guard scenePhase == .active else { return }
+            await store.keepCurrent(request)
+        }
         .errorAlert($error)
     }
 

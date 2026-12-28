@@ -52,7 +52,6 @@ export function ScheduleView({
     ...settings.schedule,
     assessmentLookbackDays: settings.schedule.assessmentLookbackDays ?? 84,
   });
-  const [refreshTick, setRefreshTick] = useState(0);
   const [modelError, setModelError] = useState<string | null>(null);
   const [scheduleError, setScheduleError] = useState<string | null>(null);
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -107,8 +106,7 @@ export function ScheduleView({
     models: availableModels,
     live: modelsLive,
     error: providerModelError,
-    loading: loadingModels,
-  } = useProviderModels(provider, { enabled: cliAvailable, refreshKey: refreshTick });
+  } = useProviderModels(provider, { enabled: cliAvailable });
 
   useEffect(() => {
     setModelError(null);
@@ -136,11 +134,6 @@ export function ScheduleView({
     } catch (err) {
       setModelError(err instanceof Error ? err.message : String(err));
     }
-  };
-
-  const handleRefreshModels = () => {
-    setModelError(null);
-    setRefreshTick((t) => t + 1);
   };
 
   const displayedModelError =
@@ -178,23 +171,9 @@ export function ScheduleView({
             <div className="mt-5 grid grid-cols-1 gap-4 sm:grid-cols-2">
               {/* Weekly Review Model */}
               <div className="min-w-0 sm:col-span-2">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-bold text-stone-700 dark:text-stone-300">
-                    Weekly Review Model
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => void handleRefreshModels()}
-                    disabled={loadingModels}
-                    className="inline-flex items-center gap-1 text-[0.6875rem] font-bold text-slop-accent hover:underline disabled:opacity-50"
-                  >
-                    <RefreshCw
-                      aria-hidden="true"
-                      className={`h-3 w-3 ${loadingModels ? 'animate-spin' : ''}`}
-                    />
-                    Refresh
-                  </button>
-                </div>
+                <span className="block text-xs font-bold text-stone-700 dark:text-stone-300">
+                  Weekly Review Model
+                </span>
                 <div className="mt-1.5">
                   <ModelPicker
                     slot={reviewSlot}
