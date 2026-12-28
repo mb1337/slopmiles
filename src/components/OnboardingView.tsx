@@ -681,7 +681,7 @@ export function OnboardingView({
           ? settings.garmin.accountName
             ? `Connected as ${settings.garmin.accountName}`
             : 'Connected to Garmin Connect'
-          : 'Sign in below to sync runs, health metrics, and watch workouts',
+          : 'Connect with an API key below to sync runs and health metrics',
         icon: Watch,
         disabled: !settings.garmin?.connected && !settings.garmin?.hasData,
       },

@@ -16,9 +16,7 @@ import type {
   DefaultWorkoutTimes,
   DeleteAllDataResponse,
   FitnessResponse,
-  GarminDomain,
   GarminStatus,
-  GarminWorkoutPushResult,
   HarnessActionResponse,
   HarnessesStatusResponse,
   LiveRunsSyncState,
@@ -686,24 +684,9 @@ export const api = {
 
   getGarminStatus: () => apiRequest<{ status: GarminStatus }>('/api/garmin/status'),
 
-  garminLogin: (payload: {
-    email?: string;
-    password?: string;
-    serviceTicket?: string;
-    domain?: GarminDomain;
-    enable?: boolean;
-  }) =>
-    apiRequest<
-      | { status: 'mfa_required'; mfaSessionId: string; message: string; garmin: GarminStatus }
-      | { status: 'connected'; garmin: GarminStatus; settings: AppSettings }
-    >('/api/garmin/login', {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    }),
-
-  garminVerifyMfa: (payload: { mfaSessionId: string; code: string; enable?: boolean }) =>
-    apiRequest<{ status: 'connected'; garmin: GarminStatus; settings: AppSettings }>(
-      '/api/garmin/mfa',
+  garminConnect: (payload: { apiKey: string; enable?: boolean }) =>
+    apiRequest<{ ok: boolean; status: GarminStatus; settings: AppSettings }>(
+      '/api/garmin/connect',
       {
         method: 'POST',
         body: JSON.stringify(payload),
@@ -727,36 +710,6 @@ export const api = {
     }>('/api/garmin/sync', {
       method: 'POST',
       body: JSON.stringify(options ?? {}),
-    }),
-
-  updateGarminSettings: (payload: { autoPushWorkouts?: boolean }) =>
-    apiRequest<{ ok: boolean; status: GarminStatus; settings: AppSettings }>(
-      '/api/garmin/settings',
-      {
-        method: 'PUT',
-        body: JSON.stringify(payload),
-      }
-    ),
-
-  pushGarminWorkouts: () =>
-    apiRequest<{
-      ok: boolean;
-      result: GarminWorkoutPushResult;
-      status: GarminStatus;
-      settings: AppSettings;
-    }>('/api/garmin/workouts/push', {
-      method: 'POST',
-    }),
-
-  clearGarminWorkouts: () =>
-    apiRequest<{
-      ok: boolean;
-      removed: number;
-      errors: string[];
-      status: GarminStatus;
-      settings: AppSettings;
-    }>('/api/garmin/workouts', {
-      method: 'DELETE',
     }),
 
   deleteGarminData: () =>

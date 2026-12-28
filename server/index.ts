@@ -175,20 +175,13 @@ import {
   GarminApiError,
   GarminAuthError,
   GarminRateLimitError,
-  hasPendingGarminMfa,
-  normalizeGarminDomain,
 } from './services/garminClient.js';
 import {
   cancelGarminSync,
-  clearAllPushedGarminWorkouts,
+  connectGarmin,
   deleteGarminLocalData,
   disconnectGarmin,
-  startGarminLogin,
   syncGarminInbound,
-  syncGarminScheduledWorkouts,
-  triggerGarminWorkoutPushInBackground,
-  updateGarminPreferences,
-  verifyGarminMfa,
 } from './services/garminSync.js';
 import {
   buildWebAppManifest,
@@ -732,9 +725,6 @@ app.put('/api/settings', (req, res) => {
         saveLiveRunsCache(null);
         saveDataSource(body.dataSource as DataSourceMode);
         refreshGarminSyncScheduler();
-        if (body.dataSource === 'garmin') {
-          triggerGarminWorkoutPushInBackground();
-        }
       }
     }
     if (
@@ -1058,7 +1048,7 @@ function disableGarminSource(): void {
   refreshGarminSyncScheduler();
 }
 
-/** Garmin's own failures keep their status (rate limit, unreachable); rejected sign-ins get `auth`. */
+/** Garmin's own failures keep their status (rate limit, unreachable); a rejected API key gets `auth`. */
 function sendGarminError(
   res: express.Response,
   err: unknown,
@@ -1077,7 +1067,7 @@ function sendGarminError(
     error: err instanceof Error ? err.message : String(err),
     ...(err instanceof GarminAuthError ? { code: err.code } : {}),
     ...(options.withStatus
-      ? { status: getGarminStatus({ mfaPending: hasPendingGarminMfa() }) }
+      ? { status: getGarminStatus() }
       : {}),
   });
 }
@@ -1099,61 +1089,23 @@ app.delete('/api/apple-health/data', (_req, res) => {
   res.json({ ok: true, deleted, status: getAppleHealthStatus(), settings: getAppSettings() });
 });
 
-// Garmin Connect (server-side sign-in with MFA, inbound activity/health sync, outbound workout push)
+// Garmin Connect (Personal API key, server-side activity and health sync)
 app.get('/api/garmin/status', (_req, res) => {
-  res.json({ status: getGarminStatus({ mfaPending: hasPendingGarminMfa() }) });
+  res.json({ status: getGarminStatus() });
 });
 
-app.post('/api/garmin/login', async (req, res) => {
-  try {
-    const body = (req.body ?? {}) as Record<string, unknown>;
-    const email = typeof body.email === 'string' ? body.email : undefined;
-    const password = typeof body.password === 'string' ? body.password : undefined;
-    const serviceTicket = typeof body.serviceTicket === 'string' ? body.serviceTicket : undefined;
-    const domain = normalizeGarminDomain(body.domain);
-    const enable = body.enable !== false;
-
-    const result = await startGarminLogin({ email, password, serviceTicket, domain, enable });
-    if (result.status === 'mfa_required') {
-      res.json({
-        status: 'mfa_required',
-        mfaSessionId: result.mfaSessionId,
-        message: result.message,
-        garmin: result.garmin,
-      });
-      return;
-    }
-
-    refreshGarminSyncScheduler();
-    res.json({
-      status: 'connected',
-      garmin: result.garmin,
-      settings: getAppSettings(),
-    });
-  } catch (err) {
-    sendGarminError(res, err, { action: 'Login', auth: 400 });
+app.post('/api/garmin/connect', async (req, res) => {
+  const body = (req.body ?? {}) as Record<string, unknown>;
+  if (typeof body.apiKey !== 'string' || !body.apiKey.trim()) {
+    res.status(400).json({ error: 'Paste your Garmin Connect API key.' });
+    return;
   }
-});
-
-app.post('/api/garmin/mfa', async (req, res) => {
   try {
-    const body = (req.body ?? {}) as Record<string, unknown>;
-    const mfaSessionId = typeof body.mfaSessionId === 'string' ? body.mfaSessionId.trim() : '';
-    const code = typeof body.code === 'string' ? body.code.trim() : '';
-    const enable = body.enable !== false;
-    if (!mfaSessionId || !code) {
-      res.status(400).json({ error: 'Verification session ID and code are required.' });
-      return;
-    }
-    const result = await verifyGarminMfa({ mfaSessionId, code, enable });
+    const status = await connectGarmin({ apiKey: body.apiKey, enable: body.enable !== false });
     refreshGarminSyncScheduler();
-    res.json({
-      status: 'connected',
-      garmin: result.garmin,
-      settings: getAppSettings(),
-    });
+    res.json({ ok: true, status, settings: getAppSettings() });
   } catch (err) {
-    sendGarminError(res, err, { action: 'MFA verification', auth: 400 });
+    sendGarminError(res, err, { action: 'Connecting', auth: 400 });
   }
 });
 
@@ -1166,7 +1118,7 @@ app.post('/api/garmin/disconnect', (_req, res) => {
   }
   res.json({
     ok: true,
-    status: getGarminStatus({ mfaPending: hasPendingGarminMfa() }),
+    status: getGarminStatus(),
     settings: getAppSettings(),
   });
 });
@@ -1188,9 +1140,6 @@ app.post('/api/garmin/sync', async (req, res) => {
         rawRecentRuns: state.runs,
       });
       autoAmendmentStarted = autoAmend.triggered;
-      if (synced.status.autoPushWorkouts) {
-        triggerGarminWorkoutPushInBackground();
-      }
     }
     res.json({
       ok: true,
@@ -1199,65 +1148,13 @@ app.post('/api/garmin/sync', async (req, res) => {
         runsUpserted: synced.runsUpserted,
         dailyMetricsUpserted: synced.dailyMetricsUpserted,
       },
-      status: getGarminStatus({ mfaPending: hasPendingGarminMfa() }),
+      status: getGarminStatus(),
       settings: getAppSettings(),
       ...(updatedReports.length ? { updatedReports } : {}),
       ...(autoAmendmentStarted ? { autoAmendmentStarted: true } : {}),
     });
   } catch (err) {
     sendGarminError(res, err, { action: 'Sync', auth: 401, withStatus: true });
-  }
-});
-
-app.put('/api/garmin/settings', async (req, res) => {
-  try {
-    const body = (req.body ?? {}) as Record<string, unknown>;
-    const autoPushWorkouts =
-      typeof body.autoPushWorkouts === 'boolean' ? body.autoPushWorkouts : undefined;
-    const status = updateGarminPreferences({ autoPushWorkouts });
-    if (autoPushWorkouts === true && status.connected && getDataSource() === 'garmin') {
-      triggerGarminWorkoutPushInBackground();
-    }
-    res.json({
-      ok: true,
-      status: getGarminStatus({ mfaPending: hasPendingGarminMfa() }),
-      settings: getAppSettings(),
-    });
-  } catch (err) {
-    res.status(400).json({ error: err instanceof Error ? err.message : String(err) });
-  }
-});
-
-app.post('/api/garmin/workouts/push', async (_req, res) => {
-  try {
-    if (!getGarminStatus().connected) {
-      res.status(400).json({ error: 'Connect Garmin first before pushing workouts.' });
-      return;
-    }
-    const result = await syncGarminScheduledWorkouts({ force: true });
-    res.json({
-      ok: true,
-      result,
-      status: getGarminStatus({ mfaPending: hasPendingGarminMfa() }),
-      settings: getAppSettings(),
-    });
-  } catch (err) {
-    sendGarminError(res, err, { action: 'Workout push', auth: 401, withStatus: true });
-  }
-});
-
-app.delete('/api/garmin/workouts', async (_req, res) => {
-  try {
-    const result = await clearAllPushedGarminWorkouts();
-    res.json({
-      ok: true,
-      removed: result.removed,
-      errors: result.errors,
-      status: result.status,
-      settings: getAppSettings(),
-    });
-  } catch (err) {
-    sendGarminError(res, err, { action: 'Workout removal', auth: 400, withStatus: true });
   }
 });
 
@@ -1870,7 +1767,6 @@ app.delete('/api/reports/:id', (req, res) => {
     res.status(404).json({ error: 'Report not found' });
     return;
   }
-  triggerGarminWorkoutPushInBackground();
   res.json({ ok: true });
 });
 
@@ -2026,7 +1922,6 @@ app.patch('/api/reports/:reportId/workouts/:workoutId', (req, res) => {
       res.status(404).json({ error: 'Report or workout not found' });
       return;
     }
-    triggerGarminWorkoutPushInBackground();
     res.json({ report: updated });
   } catch (err) {
     res.status(400).json({ error: err instanceof Error ? err.message : String(err) });
@@ -2558,8 +2453,6 @@ app.delete('/api/data', (_req, res) => {
   clearShoeCurationQueue();
   cancelGarminSync();
   const deleted = deleteAllUserData();
-  // The plans are gone, so their workouts come off the Garmin calendar too.
-  triggerGarminWorkoutPushInBackground();
   resetSchedulerRunState();
   console.log('[data] Deleted all user training data (connections and settings preserved):', deleted);
   res.json({

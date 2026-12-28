@@ -4,7 +4,7 @@ import Foundation
 /// Contract: MOBILE_API.md in the server repository.
 nonisolated struct APIClient: Sendable {
     /// The `/api` contract version this app was built against (`API_VERSION` in shared/apiVersion.ts).
-    static let apiVersion = 2
+    static let apiVersion = 3
 
     enum Method: String, Sendable {
         case get = "GET", post = "POST", put = "PUT", patch = "PATCH", delete = "DELETE"
@@ -409,44 +409,16 @@ nonisolated extension APIClient {
         try await send(.get, "api/garmin/status", as: GarminStatusResponse.self).status
     }
 
-    func garminLogin(
-        email: String? = nil,
-        password: String? = nil,
-        serviceTicket: String? = nil,
-        domain: String = "garmin.com",
-        enable: Bool = true
-    ) async throws -> GarminLoginResponse {
+    /// Garmin checks the key before the server stores it.
+    func garminConnect(apiKey: String, enable: Bool = true) async throws -> GarminStateResponse {
         struct Body: Encodable, Sendable {
-            let email: String?
-            let password: String?
-            let serviceTicket: String?
-            let domain: String
+            let apiKey: String
             let enable: Bool
         }
         return try await send(
             .post,
-            "api/garmin/login",
-            body: Body(
-                email: email,
-                password: password,
-                serviceTicket: serviceTicket,
-                domain: domain,
-                enable: enable
-            ),
-            timeout: 60
-        )
-    }
-
-    func garminVerifyMfa(mfaSessionID: String, code: String, enable: Bool = true) async throws -> GarminLoginResponse {
-        struct Body: Encodable, Sendable {
-            let mfaSessionId: String
-            let code: String
-            let enable: Bool
-        }
-        return try await send(
-            .post,
-            "api/garmin/mfa",
-            body: Body(mfaSessionId: mfaSessionID, code: code, enable: enable),
+            "api/garmin/connect",
+            body: Body(apiKey: apiKey, enable: enable),
             timeout: 60
         )
     }
@@ -459,20 +431,6 @@ nonisolated extension APIClient {
     func garminSync(fullHistory: Bool = false) async throws -> GarminSyncResponse {
         struct Body: Encodable, Sendable { let fullHistory: Bool }
         return try await send(.post, "api/garmin/sync", body: Body(fullHistory: fullHistory), timeout: 180)
-    }
-
-    func updateGarminSettings(autoPushWorkouts: Bool) async throws -> GarminStateResponse {
-        struct Body: Encodable, Sendable { let autoPushWorkouts: Bool }
-        return try await send(.put, "api/garmin/settings", body: Body(autoPushWorkouts: autoPushWorkouts), timeout: 30)
-    }
-
-    func pushGarminWorkouts() async throws -> GarminWorkoutPushResponse {
-        struct Body: Encodable, Sendable {}
-        return try await send(.post, "api/garmin/workouts/push", body: Body(), timeout: 90)
-    }
-
-    func clearGarminWorkouts() async throws -> GarminClearWorkoutsResponse {
-        try await send(.delete, "api/garmin/workouts", timeout: 90)
     }
 
     func deleteGarminData() async throws -> GarminStateResponse {

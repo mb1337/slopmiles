@@ -19,7 +19,6 @@ import type {
   DataSourceMode,
   DefaultWorkoutTimes,
   DeletedDataCounts,
-  GarminDomain,
   GarminStatus,
   GeneratorMode,
   HealthCharacteristics,
@@ -363,18 +362,6 @@ db.exec(`
     PRIMARY KEY (date, source)
   );
 
-  CREATE TABLE IF NOT EXISTS garmin_scheduled_workouts (
-    key TEXT PRIMARY KEY,
-    report_id TEXT NOT NULL,
-    workout_id TEXT NOT NULL,
-    kind TEXT NOT NULL,
-    planned_date TEXT NOT NULL,
-    content_hash TEXT NOT NULL,
-    garmin_workout_id TEXT NOT NULL,
-    garmin_schedule_id TEXT,
-    pushed_at TEXT NOT NULL
-  );
-
   CREATE TABLE IF NOT EXISTS vdot_history (
     seq INTEGER PRIMARY KEY AUTOINCREMENT,
     id TEXT UNIQUE NOT NULL,
@@ -423,7 +410,6 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_roadmaps_source_end ON roadmaps (data_source, end_date DESC, created_at DESC);
   CREATE INDEX IF NOT EXISTS idx_push_subscriptions_updated ON push_subscriptions (updated_at DESC);
   CREATE INDEX IF NOT EXISTS idx_health_workouts_start ON health_workouts (start_date DESC);
-  CREATE INDEX IF NOT EXISTS idx_garmin_scheduled_workouts_report ON garmin_scheduled_workouts (report_id);
 `);
 
 // Scope health_workouts and health_daily_metrics by source so Apple Health and Garmin data stay
@@ -1670,57 +1656,35 @@ export function getAppleHealthStatus(): AppleHealthStatus {
 }
 
 // ---------------------------------------------------------------------------
-// Garmin Connect (server-side OAuth tokens, metadata, and scheduled workouts)
+// Garmin Connect (Personal API key and metadata)
 // ---------------------------------------------------------------------------
 
-export interface GarminTokens {
-  accessToken: string;
-  refreshToken: string;
-  tokenType: string;
+export interface GarminCredentials {
+  /** The athlete's Garmin Connect Personal API key. Never leaves the server except to Garmin. */
+  apiKey: string;
+  accessToken?: string;
   /** Epoch milliseconds when the access token expires. */
-  expiresAt: number;
-  /** Epoch milliseconds when the refresh token expires (if reported by Garmin). */
-  refreshExpiresAt?: number;
-  /** DI OAuth2 client ID used to mint/refresh tokens. */
-  clientId: string;
-  domain: GarminDomain;
-  updatedAt: string;
+  expiresAt?: number;
 }
 
 export interface GarminMeta {
   accountName?: string;
   displayName?: string;
-  domain?: GarminDomain;
-  autoPushWorkouts?: boolean;
   lastSyncAt?: string;
   lastSyncError?: string;
-  lastWorkoutPushAt?: string;
-  lastWorkoutPushError?: string;
   characteristics?: HealthCharacteristics;
   hrProfileKey?: string;
-  /** Local date a different Garmin account signed in. Older activities belong to the previous one. */
+  /** Local date a different Garmin account was connected. Older activities belong to the previous one. */
   accountSince?: string;
 }
 
-export interface GarminScheduledWorkoutRecord {
-  key: string;
-  reportId: string;
-  workoutId: string;
-  kind: 'primary' | 'strength_addon';
-  plannedDate: string;
-  contentHash: string;
-  garminWorkoutId: string;
-  garminScheduleId?: string;
-  pushedAt: string;
+export function getGarminCredentials(): GarminCredentials | null {
+  return getKv<GarminCredentials>('garmin_api_key');
 }
 
-export function getGarminTokens(): GarminTokens | null {
-  return getKv<GarminTokens>('garmin_tokens');
-}
-
-export function saveGarminTokens(tokens: GarminTokens | null): void {
-  if (tokens) setKv('garmin_tokens', tokens);
-  else db.prepare("DELETE FROM kv_store WHERE key = 'garmin_tokens'").run();
+export function saveGarminCredentials(credentials: GarminCredentials | null): void {
+  if (credentials) setKv('garmin_api_key', credentials);
+  else db.prepare("DELETE FROM kv_store WHERE key = 'garmin_api_key'").run();
 }
 
 export function getGarminMeta(): GarminMeta {
@@ -1731,78 +1695,13 @@ export function saveGarminMeta(meta: GarminMeta): void {
   setKv('garmin_meta', meta);
 }
 
-export function listGarminScheduledWorkouts(): GarminScheduledWorkoutRecord[] {
-  const rows = db
-    .prepare('SELECT * FROM garmin_scheduled_workouts ORDER BY planned_date ASC, key ASC')
-    .all() as unknown as Array<{
-    key: string;
-    report_id: string;
-    workout_id: string;
-    kind: string;
-    planned_date: string;
-    content_hash: string;
-    garmin_workout_id: string;
-    garmin_schedule_id: string | null;
-    pushed_at: string;
-  }>;
-  return rows.map((row) => ({
-    key: row.key,
-    reportId: row.report_id,
-    workoutId: row.workout_id,
-    kind: row.kind === 'strength_addon' ? 'strength_addon' : 'primary',
-    plannedDate: row.planned_date,
-    contentHash: row.content_hash,
-    garminWorkoutId: row.garmin_workout_id,
-    ...(row.garmin_schedule_id ? { garminScheduleId: row.garmin_schedule_id } : {}),
-    pushedAt: row.pushed_at,
-  }));
-}
-
-export function upsertGarminScheduledWorkout(record: GarminScheduledWorkoutRecord): void {
-  db.prepare(
-    `INSERT INTO garmin_scheduled_workouts (
-      key, report_id, workout_id, kind, planned_date, content_hash, garmin_workout_id, garmin_schedule_id, pushed_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-    ON CONFLICT(key) DO UPDATE SET
-      report_id = excluded.report_id,
-      workout_id = excluded.workout_id,
-      kind = excluded.kind,
-      planned_date = excluded.planned_date,
-      content_hash = excluded.content_hash,
-      garmin_workout_id = excluded.garmin_workout_id,
-      garmin_schedule_id = excluded.garmin_schedule_id,
-      pushed_at = excluded.pushed_at`
-  ).run(
-    record.key,
-    record.reportId,
-    record.workoutId,
-    record.kind,
-    record.plannedDate,
-    record.contentHash,
-    record.garminWorkoutId,
-    record.garminScheduleId ?? null,
-    record.pushedAt
-  );
-}
-
-export function deleteGarminScheduledWorkout(key: string): void {
-  db.prepare('DELETE FROM garmin_scheduled_workouts WHERE key = ?').run(key);
-}
-
-export function clearGarminScheduledWorkouts(): number {
-  return Number(db.prepare('DELETE FROM garmin_scheduled_workouts').run().changes) || 0;
-}
-
-/** Forgets what was synced from Garmin, keeping the account and the push setting. */
+/** Forgets what was synced from Garmin, keeping the account. */
 function forgetGarminSyncState(): void {
-  const { accountName, displayName, domain, autoPushWorkouts } = getGarminMeta();
-  saveGarminMeta({ accountName, displayName, domain, autoPushWorkouts });
+  const { accountName, displayName } = getGarminMeta();
+  saveGarminMeta({ accountName, displayName });
 }
 
-/**
- * Removes every synced Garmin workout, daily metric and projected run. The record of what was pushed
- * to the Garmin calendar stays, since those workouts are still there to update or remove.
- */
+/** Removes every synced Garmin workout, daily metric and projected run. */
 export function deleteAllGarminData(): { workouts: number; dailyMetrics: number; runs: number } {
   return withTransaction(() => {
     removeHealthRunReferences('all', undefined, 'garmin');
@@ -1817,8 +1716,8 @@ export function deleteAllGarminData(): { workouts: number; dailyMetrics: number;
   });
 }
 
-export function getGarminStatus(options?: { mfaPending?: boolean }): GarminStatus {
-  const tokens = getGarminTokens();
+export function getGarminStatus(): GarminStatus {
+  const credentials = getGarminCredentials();
   const meta = getGarminMeta();
   const workoutStats = db
     .prepare(
@@ -1828,25 +1727,15 @@ export function getGarminStatus(options?: { mfaPending?: boolean }): GarminStatu
   const dailyStats = db
     .prepare("SELECT COUNT(*) AS total, MAX(date) AS latest FROM health_daily_metrics WHERE source = 'garmin'")
     .get() as { total: number; latest: string | null };
-  const pushedRow = db
-    .prepare('SELECT COUNT(*) AS total FROM garmin_scheduled_workouts')
-    .get() as { total: number };
   const workoutsCount = Number(workoutStats.total) || 0;
   const dailyMetricsCount = Number(dailyStats.total) || 0;
-  const connected = Boolean(tokens?.accessToken && tokens?.refreshToken);
   return {
     enabled: getDataSource() === 'garmin',
-    connected,
+    connected: Boolean(credentials?.apiKey),
     hasData: workoutsCount > 0 || dailyMetricsCount > 0,
-    ...(options?.mfaPending ? { mfaPending: true } : {}),
     ...(meta.accountName ? { accountName: meta.accountName } : {}),
-    ...(meta.domain || tokens?.domain ? { domain: meta.domain ?? tokens?.domain } : {}),
-    autoPushWorkouts: meta.autoPushWorkouts ?? true,
     ...(meta.lastSyncAt ? { lastSyncAt: meta.lastSyncAt } : {}),
     ...(meta.lastSyncError ? { lastSyncError: meta.lastSyncError } : {}),
-    ...(meta.lastWorkoutPushAt ? { lastWorkoutPushAt: meta.lastWorkoutPushAt } : {}),
-    ...(meta.lastWorkoutPushError ? { lastWorkoutPushError: meta.lastWorkoutPushError } : {}),
-    pushedWorkoutsCount: Number(pushedRow.total) || 0,
     workoutsCount,
     runsCount: Number(workoutStats.runs) || 0,
     dailyMetricsCount,

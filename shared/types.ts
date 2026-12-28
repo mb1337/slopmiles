@@ -326,42 +326,23 @@ export interface AppleHealthSyncRequest {
   final?: boolean;
 }
 
-export type GarminDomain = 'garmin.com' | 'garmin.cn';
-
 export interface GarminStatus {
   /** Garmin is the active data source. */
   enabled: boolean;
-  /** Signed in to Garmin Connect (OAuth tokens stored on the server). */
+  /** A Garmin Connect Personal API key is stored on the server. */
   connected: boolean;
   /** Any Garmin data has been synced. */
   hasData: boolean;
-  /** Waiting for an MFA verification code to finish sign-in. */
-  mfaPending?: boolean;
-  /** Signed-in Garmin display name or email. */
+  /** The athlete's name on Garmin Connect. */
   accountName?: string;
-  /** Garmin Connect region domain. */
-  domain?: GarminDomain;
-  /** Automatically push & schedule upcoming planned workouts to the Garmin Connect calendar. */
-  autoPushWorkouts: boolean;
   lastSyncAt?: string;
   lastSyncError?: string;
-  lastWorkoutPushAt?: string;
-  lastWorkoutPushError?: string;
-  pushedWorkoutsCount: number;
   workoutsCount: number;
   runsCount: number;
   dailyMetricsCount: number;
   earliestWorkoutDate?: string;
   latestWorkoutDate?: string;
   latestDailyDate?: string;
-}
-
-export interface GarminWorkoutPushResult {
-  pushed: number;
-  updated: number;
-  removed: number;
-  skipped: number;
-  errors: string[];
 }
 
 export interface AppleHealthStatus {

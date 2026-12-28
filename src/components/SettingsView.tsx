@@ -1583,7 +1583,7 @@ export function SettingsView({
                   title: 'Garmin',
                   icon: Watch,
                   unavailable: !settings.garmin?.connected && !settings.garmin?.hasData,
-                  reason: 'Sign in to Garmin Connect below first',
+                  reason: 'Add a Garmin API key below first',
                 },
                 ...((settings.demoDataAvailable ?? import.meta.env.DEV)
                   ? [

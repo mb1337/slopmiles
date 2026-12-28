@@ -102,7 +102,6 @@ import {
 } from '../db.js';
 import { buildHealthCoachContext } from './appleHealth.js';
 import { scheduleChatReplyNotification } from './pushNotifications.js';
-import { triggerGarminWorkoutPushInBackground } from './garminSync.js';
 import {
   checkWorkspaceCoachAvailability,
   getActiveAiProviderLabel,
@@ -1430,7 +1429,6 @@ function stageCoachChatProposal(
   const commit = (amendment?: AmendReviewResult) => {
     if (proposedReport && proposedReport.id !== amendment?.report.id) {
       saveWeeklyReport(proposedReport);
-      triggerGarminWorkoutPushInBackground();
     }
     for (const race of racesRemoved) deleteRace(race.id);
     for (const race of raceUpdates) saveRace(race);

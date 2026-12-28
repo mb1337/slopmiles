@@ -482,9 +482,9 @@ struct OnboardingView: View {
         return sourceCard(
             title: String(localized: "Garmin"),
             detail: garmin?.connected == true
-                ? (garmin?.accountName.map { String(localized: "Connected as \($0). Syncs runs, health metrics, and pushes planned workouts to your Garmin calendar.") }
+                ? (garmin?.accountName.map { String(localized: "Connected as \($0). Syncs runs and health metrics.") }
                     ?? String(localized: "Connected to Garmin Connect."))
-                : String(localized: "Sign in to Garmin Connect to sync runs, health metrics, and push planned workouts to your watch."),
+                : String(localized: "Connect with an API key to sync runs and health metrics."),
             systemImage: "applewatch.radiowaves.left.and.right",
             active: active
         ) {

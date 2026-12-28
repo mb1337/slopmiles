@@ -24,10 +24,7 @@ import {
   listWeeklyReports,
   markUnread,
 } from '../db.js';
-import {
-  syncGarminInbound,
-  syncGarminScheduledWorkouts,
-} from './garminSync.js';
+import { syncGarminInbound } from './garminSync.js';
 import {
   notifyWeeklyReviewAmended,
   notifyWeeklyReviewCompleted,
@@ -317,9 +314,6 @@ export function refreshGarminSyncScheduler(): void {
           dataSource: 'garmin',
           rawRecentRuns: state.runs,
         });
-        if (getGarminStatus().autoPushWorkouts) {
-          await syncGarminScheduledWorkouts();
-        }
       } catch (err) {
         console.error('[garmin] Background sync failed:', err);
       } finally {

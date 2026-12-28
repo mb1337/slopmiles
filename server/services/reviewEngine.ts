@@ -82,10 +82,7 @@ import {
   getDemoRuns,
   isDemoDataAvailable,
 } from './demoData.js';
-import {
-  syncGarminInbound,
-  triggerGarminWorkoutPushInBackground,
-} from './garminSync.js';
+import { syncGarminInbound } from './garminSync.js';
 import { buildFallbackRoadmapDraft } from './testFallback.js';
 import {
   alignDateToReviewDay,
@@ -338,10 +335,6 @@ export function syncMatchedRunsToReports(options?: {
     };
     saveWeeklyReport(updated);
     updatedReports.push(updated);
-  }
-
-  if (updatedReports.length > 0 && dataSource === 'garmin') {
-    triggerGarminWorkoutPushInBackground();
   }
 
   return updatedReports;
@@ -1105,7 +1098,6 @@ export async function amendWeeklyReviewReport(options: {
       });
     });
 
-    triggerGarminWorkoutPushInBackground();
     return result;
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
@@ -1558,7 +1550,6 @@ export async function runWeeklyReviewJob(options?: {
         },
       };
       saveWeeklyReport(report);
-      triggerGarminWorkoutPushInBackground();
 
       const weeksLabel = `${Math.max(1, Math.round(lookbackDays / 7))} weeks`;
       const planLabel = firstPlan.isPartialWeek
@@ -1698,7 +1689,6 @@ export async function runWeeklyReviewJob(options?: {
     };
 
     saveWeeklyReport(report);
-    triggerGarminWorkoutPushInBackground();
     const cleanupLabel = retireOutdatedNotes(retiredNotes, memories);
 
     appendSchedulerLog({

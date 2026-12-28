@@ -11,8 +11,8 @@ Public, no auth. Use it when the user types a server URL, to confirm it is a Slo
 ```json
 {
   "app": "slopmiles",
-  "apiVersion": 2,
-  "minSupportedApiVersion": 2,
+  "apiVersion": 3,
+  "minSupportedApiVersion": 3,
   "authRequired": true,
   "authMethods": ["cookie", "bearer"],
   "serverTime": "2026-12-12T15:04:05.000Z"
@@ -24,6 +24,8 @@ Public, no auth. Use it when the user types a server URL, to confirm it is a Slo
 - `authRequired: false` means the server runs with `AUTH_DISABLED=true`; skip pairing.
 
 `API_VERSION` lives in [`shared/apiVersion.ts`](./shared/apiVersion.ts). Bump it when a response shape or endpoint the app relies on changes in a way an older app could not handle. Adding endpoints or optional fields needs no bump.
+
+**API v3** connects Garmin with a Personal API key instead of a password. `POST /api/garmin/connect` replaces `/api/garmin/login` and `/api/garmin/mfa`. Garmin's API is read-only, so `PUT /api/garmin/settings`, `POST /api/garmin/workouts/push` and `DELETE /api/garmin/workouts` are gone, as are `mfaPending`, `autoPushWorkouts`, `lastWorkoutPushAt`, `lastWorkoutPushError`, `pushedWorkoutsCount` and `domain` in `GarminStatus`. v2 apps required two of those fields, so the server's minimum is v3.
 
 **API v2** removed Strava: the `strava_api` data source, the `stravaConnected`, `stravaAthleteName`, `stravaClientIdConfigured` and `stravaTokenExpiresAt` settings, the `secrets` settings field, `sufferScore` on runs, and the `/api/strava/*` and `POST /api/runs/backfill` endpoints. `settings.dataSource` is now `apple_health` or `demo`. v1 apps required `stravaConnected`, so the server's minimum is v2.
 
@@ -114,7 +116,7 @@ Endpoints a companion app is most likely to use:
 | Parts of a structured workout | `GET /api/reports/:reportId/workouts/:workoutId/comparison` → `{ comparison: { steps, estimated } \| null }` (see [Structured workouts](#structured-workouts)) |
 | Runs | `GET /api/runs`, `GET /api/runs/live` (re-reads what the phone uploaded, syncs Garmin Connect when `force=true` and Garmin is active, or demo runs). `splits` are per kilometer; `mileSplits`, when present, are per mile; show the set in the athlete's units. On Apple Health and Garmin runs, `health.laps` can hold watch laps or kilometer/mile segments; when tagged with `unit`, show the series in the athlete's units (or the other one if that is all there is). |
 | Apple Health | `GET /api/apple-health/status`, `POST /api/apple-health/sync`, `POST /api/apple-health/disable`, `DELETE /api/apple-health/data` (see [Apple Health & Garmin](#5-apple-health--garmin)) |
-| Garmin Connect | `GET /api/garmin/status`, `POST /api/garmin/login`, `POST /api/garmin/mfa`, `POST /api/garmin/disconnect`, `POST /api/garmin/sync`, `PUT /api/garmin/settings`, `POST /api/garmin/workouts/push`, `DELETE /api/garmin/workouts`, `DELETE /api/garmin/data` (see [Garmin Connect](#garmin-connect)) |
+| Garmin Connect | `GET /api/garmin/status`, `POST /api/garmin/connect`, `POST /api/garmin/disconnect`, `POST /api/garmin/sync`, `DELETE /api/garmin/data` (see [Garmin Connect](#garmin-connect)) |
 | Run notes | `GET /api/run-notes`, `POST /api/runs/:runId/notes` |
 | Run corrections | `GET /api/run-corrections`, `PUT /api/run-corrections/:runId` (`{ distanceMeters, reason? }`, non-destructively overrides distance and recomputes average pace; returns `{ ok, correction, corrections, liveSync, runs, updatedReports?, autoAmendmentStarted? }`), `DELETE /api/run-corrections/:runId` (revert a corrected run) |
 | Shoes & mileage | `GET/POST /api/shoes`, `PUT/DELETE /api/shoes/:id`, `GET/PUT/DELETE /api/shoes/:id/image`, `PUT/DELETE /api/runs/:runId/shoe`. Shoes come back with the active rotation first, in the athlete's order (`sortOrder`), then retired shoes, most recently retired first; show retired shoes in their own list. New shoes, and retired shoes put back into service, join the front of the rotation. `PUT /api/shoes/order` (`{ "shoeIds": [...] }`) sets the rotation: listed shoes take positions in the order given, the rest keep their place after them. The response is `{ shoes }`. "Primary" shoes are gone: `isDefault` is always `false` and is ignored on writes. `accentColor` (`"#rrggbb"`, optional) is the shoe's own color; `null` or `""` clears it. It can be nearly black or white, so adjust it to show on your background (`shoeAccentShades` in `shared/runShoes.ts`). After a photo is saved, a small model reads it in the background and fills in the `name`, `brand`, `notes` and `accentColor` the athlete left blank, comparing an unnamed shoe with up to three they named. It never replaces what they entered, only its own earlier words when the photo changes. Meanwhile the shoe has `curationPending: true`: reload `GET /api/shoes` every few seconds until no shoe has it. In a `PUT`, leave out fields the athlete didn't change, so a save doesn't blank details that arrived since. |
@@ -228,19 +230,15 @@ Only one device uploads at a time: a day's metrics are replaced as a whole, so t
 
 ### Garmin Connect
 
-Garmin Connect sync runs server-side (no companion app required), and is manageable from both the web app and the iOS app. Passwords are never stored—the server persists only OAuth2 tokens (rotating refresh tokens on refresh) in SQLite.
+Garmin Connect sync runs server-side (no companion app required), and is manageable from both the web app and the iOS app. It uses Garmin's official, read-only [Personal API](https://developer.garmin.com/gc-developer-program/personal/personal-api/). The athlete creates an API key at `https://connect.garmin.com/app/settings/personalApiToken` and enters it in the app. The server stores the key in SQLite and never returns it.
 
 - `GET /api/garmin/status` → `{ status: GarminStatus }` (also included in `GET /api/settings` as optional `garmin`).
-- `POST /api/garmin/login` takes `{ email, password, domain?, enable? }` (or `{ serviceTicket, domain?, enable? }` as a browser-acquired `ST-...` fallback; `domain` defaults to `"garmin.com"`, or `"garmin.cn"`). Returns either `{ status: "mfa_required", mfaSessionId, message, garmin }` or `{ status: "connected", garmin, settings }`.
-- `POST /api/garmin/mfa` takes `{ mfaSessionId, code, enable? }` and returns `{ status: "connected", garmin, settings }`.
-- `POST /api/garmin/sync` takes optional `{ fullHistory?: boolean }`, pulls activities (details, laps, and weather for recent runs; GPS coordinates are never stored), follows deletions made on Garmin, and daily metrics (sleep stages, overnight RMSSD HRV, resting HR, Body Battery, stress, training readiness, VO2max, weight), reconciles plan matches, and returns `{ ok, synced: { workoutsUpserted, runsUpserted, dailyMetricsUpserted }, status, settings, updatedReports?, autoAmendmentStarted? }`.
+- `POST /api/garmin/connect` takes `{ apiKey, enable? }`, checks the key with Garmin, stores it, and makes Garmin the data source unless `enable` is `false`. Returns `{ ok, status, settings }`. Follow it with a sync.
+- `POST /api/garmin/sync` takes optional `{ fullHistory?: boolean }`, pulls activities (with series and laps from the watch's recording for recent runs; GPS coordinates are never stored), follows deletions made on Garmin, and daily metrics (sleep stages, overnight RMSSD HRV, resting HR, Body Battery, stress, VO2max, weight), reconciles plan matches, and returns `{ ok, synced: { workoutsUpserted, runsUpserted, dailyMetricsUpserted }, status, settings, updatedReports?, autoAmendmentStarted? }`.
   If Garmin rate-limits a sync partway, it keeps what it got, still returns `ok`, and explains in `status.lastSyncError`; the next sync fills in the rest.
-- `PUT /api/garmin/settings` takes `{ autoPushWorkouts?: boolean }` and returns `{ ok, status, settings }`.
-- `POST /api/garmin/workouts/push` creates/updates/schedules upcoming uncompleted planned runs (structured or steady, including treadmill cues) and structured strength workouts/add-ons on the Garmin Connect calendar and cleans up completed or removed ones. Returns `{ ok, result: { pushed, updated, removed, skipped, errors }, status, settings }`.
-- `DELETE /api/garmin/workouts` unschedules and deletes all SlopMiles-pushed workouts from Garmin Connect and turns `autoPushWorkouts` off, so the next sync doesn't put them back (`{ ok, removed, errors, status, settings }`). It returns `400` while signed out with workouts still on the calendar.
-- `POST /api/garmin/disconnect` deletes stored Garmin OAuth tokens (keeping synced history, and workouts already on the Garmin calendar) and returns `{ ok, status, settings }`.
-- `DELETE /api/garmin/data` deletes all Garmin workouts, daily metrics and projected runs stored on the server without affecting Apple Health data or Garmin Connect, and switches `dataSource` away from `garmin` so they don't sync straight back. The sign-in stays, and so does the record of pushed workouts (`{ ok, deleted, status, settings }`).
-- Errors: `429` when Garmin rate-limits, `502` when Garmin is unreachable or failing, `400` for a rejected sign-in or code, and `401` with `"code": "garmin_session_expired"` when Garmin ended the session (`connected` is then `false`; show the sign-in form). That `401` has no `"AUTH_REQUIRED"` code: the SlopMiles token is still good.
+- `POST /api/garmin/disconnect` deletes the stored API key (keeping synced history) and returns `{ ok, status, settings }`.
+- `DELETE /api/garmin/data` deletes all Garmin workouts, daily metrics and projected runs stored on the server without affecting Apple Health data or Garmin Connect, and switches `dataSource` away from `garmin` so they don't sync straight back. The API key stays (`{ ok, deleted, status, settings }`).
+- Errors: `429` when Garmin rate-limits, `502` when Garmin is unreachable or failing, `400` for a rejected API key, and `401` with `"code": "garmin_session_expired"` when the key expired or was deleted (`connected` is then `false`; show the connect form). That `401` has no `"AUTH_REQUIRED"` code: the SlopMiles token is still good.
 
 ## 6. Push notifications
 

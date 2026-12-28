@@ -55,15 +55,9 @@ nonisolated struct GarminStatus: Codable, Sendable, Hashable {
     var enabled: Bool
     var connected: Bool
     var hasData: Bool
-    var mfaPending: Bool?
     var accountName: String?
-    var domain: String?
-    var autoPushWorkouts: Bool
     var lastSyncAt: String?
     var lastSyncError: String?
-    var lastWorkoutPushAt: String?
-    var lastWorkoutPushError: String?
-    var pushedWorkoutsCount: Int
     var workoutsCount: Int
     var runsCount: Int
     var dailyMetricsCount: Int
@@ -74,14 +68,6 @@ nonisolated struct GarminStatus: Codable, Sendable, Hashable {
 
 nonisolated struct GarminStatusResponse: Decodable, Sendable {
     var status: GarminStatus
-}
-
-nonisolated struct GarminLoginResponse: Decodable, Sendable {
-    var status: String
-    var mfaSessionId: String?
-    var message: String?
-    var garmin: GarminStatus
-    var settings: AppSettings?
 }
 
 nonisolated struct GarminStateResponse: Decodable, Sendable {
@@ -102,29 +88,6 @@ nonisolated struct GarminSyncResponse: Decodable, Sendable {
     var status: GarminStatus
     var settings: AppSettings
     var autoAmendmentStarted: Bool?
-}
-
-nonisolated struct GarminWorkoutPushResult: Decodable, Sendable {
-    var pushed: Int
-    var updated: Int
-    var removed: Int
-    var skipped: Int
-    var errors: [String]
-}
-
-nonisolated struct GarminWorkoutPushResponse: Decodable, Sendable {
-    var ok: Bool?
-    var result: GarminWorkoutPushResult
-    var status: GarminStatus
-    var settings: AppSettings
-}
-
-nonisolated struct GarminClearWorkoutsResponse: Decodable, Sendable {
-    var ok: Bool?
-    var removed: Int
-    var errors: [String]?
-    var status: GarminStatus
-    var settings: AppSettings
 }
 
 nonisolated struct HealthLap: Codable, Sendable, Hashable {

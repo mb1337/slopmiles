@@ -8,21 +8,12 @@ struct GarminSection: View {
     @Environment(AppSession.self) private var session
     @Environment(\.slop) private var theme
 
-    @State private var email = ""
-    @State private var password = ""
-    @State private var serviceTicket = ""
-    @State private var useTicketMode = false
-    @State private var domain = "garmin.com"
-
-    @State private var mfaSessionID: String?
-    @State private var mfaMessage: String?
-    @State private var mfaCode = ""
+    @State private var apiKey = ""
 
     @State private var isWorking = false
     @State private var statusMessage: String?
     @State private var error: ErrorMessage?
     @State private var confirmingDisconnect = false
-    @State private var confirmingClearWorkouts = false
     @State private var confirmingDeleteData = false
 
     private var garmin: GarminStatus? { session.settings?.garmin }
@@ -32,13 +23,13 @@ struct GarminSection: View {
     var body: some View {
         SettingsSection(
             String(localized: "Garmin Connect"),
-            subtitle: String(localized: "Sync runs, running dynamics, strength workouts, sleep, HRV, Body Battery and VO2max straight from Garmin Connect, and push planned workouts to your Garmin calendar."),
+            subtitle: String(localized: "Sync runs, running dynamics, strength workouts, sleep, HRV, Body Battery and VO2max with Garmin's official Personal API. It is read-only, so planned workouts can't be sent to a Garmin watch."),
             showsRule: showsRule
         ) {
             if isConnected, let garmin {
                 connectedView(garmin)
             } else {
-                signInView
+                connectView
             }
             if !compact, let garmin, garmin.hasData {
                 deleteDataButton
@@ -49,7 +40,7 @@ struct GarminSection: View {
                     .bodyFont(12, weight: .medium)
                     .foregroundStyle(Hue.emerald.strongText)
             }
-            if let syncErr = garmin?.lastSyncError ?? garmin?.lastWorkoutPushError {
+            if let syncErr = garmin?.lastSyncError {
                 Text(syncErr)
                     .bodyFont(12)
                     .foregroundStyle(Hue.rose.strongText)
@@ -58,99 +49,50 @@ struct GarminSection: View {
         .errorAlert($error)
     }
 
+    private var trimmedKey: String { apiKey.trimmingCharacters(in: .whitespacesAndNewlines) }
+
     @ViewBuilder
-    private var signInView: some View {
-        if let mfaSessionID {
-            VStack(alignment: .leading, spacing: 12) {
-                Text(mfaMessage ?? String(localized: "Enter the verification code Garmin sent you."))
-                    .bodyFont(12)
-                    .foregroundStyle(SlopTheme.secondary)
-                TextField("Verification code", text: $mfaCode)
-                    .textContentType(.oneTimeCode)
-                    .keyboardType(.numberPad)
+    private var connectView: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 6) {
+                if let url = URL(string: "https://connect.garmin.com/app/settings/personalApiToken") {
+                    HStack(alignment: .firstTextBaseline, spacing: 4) {
+                        Text("1.")
+                        Link("Open Personal API Key on Garmin Connect", destination: url)
+                            .fontWeight(.semibold)
+                            .underline()
+                            .foregroundStyle(theme.accent)
+                    }
+                }
+                Text("2. Sign in there, choose Create Key, and pick how long it should last, up to a year.")
+                Text("3. Copy the key, which Garmin shows only once, and paste it here.")
+            }
+            .bodyFont(12)
+            .foregroundStyle(SlopTheme.secondary)
+
+            FieldLabel(String(localized: "Garmin API key")) {
+                SecureField("Paste your key", text: $apiKey)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .submitLabel(.go)
+                    .onSubmit { if !isWorking, !trimmedKey.isEmpty { connect() } }
                     .slopField()
-                HStack(spacing: 8) {
-                    Button {
-                        verifyMfa(sessionID: mfaSessionID)
-                    } label: {
-                        HStack(spacing: 6) {
-                            if isWorking { ProgressView().tint(.white).controlSize(.small) }
-                            Text(isWorking ? "Verifying…" : "Verify Code")
-                        }
-                    }
-                    .buttonStyle(AccentButtonStyle(fullWidth: false))
-                    .disabled(isWorking || mfaCode.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
 
-                    Button("Cancel") {
-                        self.mfaSessionID = nil
-                        self.mfaMessage = nil
-                        self.mfaCode = ""
-                    }
-                    .buttonStyle(OutlineButtonStyle())
-                    .disabled(isWorking)
+            Button {
+                connect()
+            } label: {
+                HStack(spacing: 6) {
+                    if isWorking { ProgressView().tint(.white).controlSize(.small) }
+                    Text(isWorking ? "Connecting…" : "Connect Garmin")
                 }
             }
-        } else {
-            VStack(alignment: .leading, spacing: 12) {
-                if useTicketMode {
-                    FieldLabel(String(localized: "Garmin service ticket")) {
-                        TextField("ST-…", text: $serviceTicket)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                            .slopField()
-                    }
-                } else {
-                    FieldLabel(String(localized: "Garmin email")) {
-                        TextField("runner@example.com", text: $email)
-                            .textContentType(.username)
-                            .keyboardType(.emailAddress)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                            .slopField()
-                    }
-                    FieldLabel(String(localized: "Password")) {
-                        SecureField("Password", text: $password)
-                            .textContentType(.password)
-                            .slopField()
-                    }
-                }
+            .buttonStyle(AccentButtonStyle(fullWidth: false))
+            .disabled(isWorking || trimmedKey.isEmpty)
 
-                HStack(spacing: 10) {
-                    Button {
-                        signIn()
-                    } label: {
-                        HStack(spacing: 6) {
-                            if isWorking { ProgressView().tint(.white).controlSize(.small) }
-                            Text(isWorking ? "Connecting…" : "Sign In to Garmin")
-                        }
-                    }
-                    .buttonStyle(AccentButtonStyle(fullWidth: false))
-                    .disabled(
-                        isWorking
-                            || (useTicketMode
-                                ? serviceTicket.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                                : email.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || password.isEmpty)
-                    )
-
-                    Button(useTicketMode ? "Use Email & Password" : "Use Ticket") {
-                        useTicketMode.toggle()
-                    }
-                    .buttonStyle(GhostButtonStyle())
-                    .disabled(isWorking)
-                }
-
-                Picker("Region", selection: $domain) {
-                    Text("Global (garmin.com)").tag("garmin.com")
-                    Text("China (garmin.cn)").tag("garmin.cn")
-                }
-                .pickerStyle(.menu)
-                .tint(theme.accent)
-                .disabled(isWorking)
-
-                Text("Your Garmin password is never stored. SlopMiles keeps only OAuth tokens on your server.")
-                    .bodyFont(11)
-                    .foregroundStyle(SlopTheme.muted)
-            }
+            Text("The key stays on your server. You can delete it on Garmin Connect at any time.")
+                .bodyFont(11)
+                .foregroundStyle(SlopTheme.muted)
         }
     }
 
@@ -187,7 +129,6 @@ struct GarminSection: View {
                 statTile("Workouts", "\(garmin.workoutsCount)")
                 statTile("Runs", "\(garmin.runsCount)")
                 statTile("Days of metrics", "\(garmin.dailyMetricsCount)")
-                statTile("On calendar", "\(garmin.pushedWorkoutsCount)")
             }
 
             if let synced = garmin.lastSyncAt {
@@ -196,98 +137,37 @@ struct GarminSection: View {
                     .foregroundStyle(SlopTheme.muted)
             }
 
-            Toggle(isOn: Binding(
-                get: { garmin.autoPushWorkouts },
-                set: { enabled in
-                    run("Couldn't update Garmin workout push") {
-                        _ = try await session.call { try await $0.updateGarminSettings(autoPushWorkouts: enabled) }
-                        await session.loadSettings()
+            Button {
+                run("Couldn't sync with Garmin") {
+                    let res = try await session.call { try await $0.garminSync() }
+                    await session.loadSettings()
+                    await session.refreshAll()
+                    if let counts = res.synced {
+                        statusMessage = String(localized: "Synced \(counts.runsUpserted) runs and \(counts.dailyMetricsUpserted) days of metrics.")
                     }
                 }
-            )) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Push Planned Workouts to Watch")
-                        .bodyFont(14, weight: .semibold)
-                        .foregroundStyle(SlopTheme.ink)
-                    Text("Schedules upcoming runs and strength routines on your Garmin Connect calendar.")
-                        .bodyFont(11)
-                        .foregroundStyle(SlopTheme.muted)
-                }
+            } label: {
+                Label(isWorking ? "Working…" : "Sync Now", systemImage: "arrow.clockwise")
+                    .labelStyle(TightLabelStyle())
             }
-            .tint(theme.accent)
+            .buttonStyle(OutlineButtonStyle())
             .disabled(isWorking)
 
-            HStack(spacing: 8) {
-                Button {
-                    run("Couldn't sync with Garmin") {
-                        let res = try await session.call { try await $0.garminSync() }
-                        await session.loadSettings()
-                        await session.refreshAll()
-                        if let counts = res.synced {
-                            statusMessage = String(localized: "Synced \(counts.runsUpserted) runs and \(counts.dailyMetricsUpserted) days of metrics.")
-                        }
-                    }
-                } label: {
-                    Label(isWorking ? "Working…" : "Sync Now", systemImage: "arrow.clockwise")
-                        .labelStyle(TightLabelStyle())
-                }
-                .buttonStyle(OutlineButtonStyle())
-                .disabled(isWorking)
-
-                Button {
-                    run("Couldn't push workouts to Garmin") {
-                        let res = try await session.call { try await $0.pushGarminWorkouts() }
-                        await session.loadSettings()
-                        let r = res.result
-                        // The section shows the server's `lastWorkoutPushError`.
-                        guard r.errors.isEmpty else { return }
-                        statusMessage = String(localized: "Garmin calendar updated (\(r.pushed) added, \(r.updated) updated, \(r.removed) removed).")
-                    }
-                } label: {
-                    Label("Push Workouts", systemImage: "calendar.badge.plus")
-                        .labelStyle(TightLabelStyle())
-                }
-                .buttonStyle(OutlineButtonStyle())
-                .disabled(isWorking)
-            }
-
             if !compact {
-                HStack(spacing: 12) {
-                    if garmin.pushedWorkoutsCount > 0 {
-                        Button("Remove Pushed Workouts") { confirmingClearWorkouts = true }
-                            .buttonStyle(GhostButtonStyle(color: Hue.rose.strongText))
-                            .disabled(isWorking)
-                            .confirmationDialog("Remove pushed workouts from Garmin?", isPresented: $confirmingClearWorkouts, titleVisibility: .visible) {
-                                Button("Remove Workouts", role: .destructive) {
-                                    run("Couldn't remove Garmin workouts") {
-                                        let res = try await session.call { try await $0.clearGarminWorkouts() }
-                                        await session.loadSettings()
-                                        guard res.errors?.isEmpty != false else { return }
-                                        statusMessage = String(localized: "Removed \(res.removed) workouts from Garmin Connect.")
-                                    }
-                                }
-                            } message: {
-                                Text("This also turns off automatic pushing. Your plans in SlopMiles stay untouched.")
+                Button("Disconnect") { confirmingDisconnect = true }
+                    .buttonStyle(GhostButtonStyle(color: Hue.rose.strongText))
+                    .disabled(isWorking)
+                    .confirmationDialog("Disconnect Garmin Connect?", isPresented: $confirmingDisconnect, titleVisibility: .visible) {
+                        Button("Disconnect", role: .destructive) {
+                            run("Couldn't disconnect Garmin") {
+                                _ = try await session.call { try await $0.garminDisconnect() }
+                                await session.loadSettings()
+                                statusMessage = String(localized: "Disconnected from Garmin Connect.")
                             }
-                    }
-
-                    Button("Disconnect") { confirmingDisconnect = true }
-                        .buttonStyle(GhostButtonStyle(color: Hue.rose.strongText))
-                        .disabled(isWorking)
-                        .confirmationDialog("Disconnect Garmin Connect?", isPresented: $confirmingDisconnect, titleVisibility: .visible) {
-                            Button("Disconnect", role: .destructive) {
-                                run("Couldn't disconnect Garmin") {
-                                    _ = try await session.call { try await $0.garminDisconnect() }
-                                    await session.loadSettings()
-                                    statusMessage = String(localized: "Disconnected from Garmin Connect.")
-                                }
-                            }
-                        } message: {
-                            Text(garmin.pushedWorkoutsCount > 0
-                                ? "SlopMiles removes your Garmin tokens. Synced history stays on your server, and pushed workouts stay on your Garmin calendar unless you remove them first."
-                                : "SlopMiles removes your Garmin tokens. Already synced history stays on your server unless you delete it.")
                         }
-                }
+                    } message: {
+                        Text("SlopMiles forgets your API key. Already synced history stays on your server unless you delete it. To revoke the key itself, delete it on Garmin Connect.")
+                    }
             }
         }
     }
@@ -323,32 +203,16 @@ struct GarminSection: View {
         .slopOutlined()
     }
 
-    private func signIn() {
-        run("Couldn't sign in to Garmin") {
-            let res = try await session.call {
-                try await $0.garminLogin(
-                    email: useTicketMode ? nil : email.trimmingCharacters(in: .whitespacesAndNewlines),
-                    password: useTicketMode ? nil : password,
-                    serviceTicket: useTicketMode ? serviceTicket.trimmingCharacters(in: .whitespacesAndNewlines) : nil,
-                    domain: domain,
-                    enable: true
-                )
-            }
-            if res.status == "mfa_required", let sessionID = res.mfaSessionId {
-                mfaSessionID = sessionID
-                mfaMessage = res.message
-                mfaCode = ""
-                password = ""
-                return
-            }
-            password = ""
-            serviceTicket = ""
-            await syncAfterSignIn()
+    private func connect() {
+        run("Couldn't connect Garmin") {
+            _ = try await session.call { try await $0.garminConnect(apiKey: trimmedKey) }
+            apiKey = ""
+            await syncAfterConnecting()
         }
     }
 
-    /// Signing in worked by now, so a failed first sync shows as a sync error, not a sign-in one.
-    private func syncAfterSignIn() async {
+    /// The key works by now, so a failed first sync shows as a sync error, not a connection one.
+    private func syncAfterConnecting() async {
         await session.loadSettings()
         let result = try? await session.call { try await $0.garminSync() }
         await session.refreshAll()
@@ -356,22 +220,6 @@ struct GarminSection: View {
             statusMessage = String(localized: "Connected and synced \(counts.runsUpserted) runs from Garmin.")
         } else {
             statusMessage = String(localized: "Connected to Garmin Connect.")
-        }
-    }
-
-    private func verifyMfa(sessionID: String) {
-        run("Couldn't verify Garmin code") {
-            _ = try await session.call {
-                try await $0.garminVerifyMfa(
-                    mfaSessionID: sessionID,
-                    code: mfaCode.trimmingCharacters(in: .whitespacesAndNewlines),
-                    enable: true
-                )
-            }
-            mfaSessionID = nil
-            mfaMessage = nil
-            mfaCode = ""
-            await syncAfterSignIn()
         }
     }
 
