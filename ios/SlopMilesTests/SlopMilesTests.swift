@@ -690,23 +690,23 @@ struct SettingsEditingTests {
         #expect(review.provider == .codex)
         #expect(review.modelKey == "codexModel")
         #expect(review.model == "gpt-5.4")
-        #expect(review.effort?.key == "codexReasoningEffort")
-        // A saved effort the model doesn't list stays selectable.
-        #expect(review.effortLevels(AIProvider.codex.fallbackModels) == ["low", "medium", "high", "xhigh", "max"])
+        #expect(review.effort.key == "codexReasoningEffort")
+        // "max" isn't offered, so a saved one becomes the highest level that is.
+        let codexModels = AIProvider.codex.fallbackModels
+        #expect(review.effortLevels(of: review.model, in: codexModels) == ["low", "medium", "high", "xhigh"])
+        #expect(review.resolved(codexModels).effort.value == "xhigh")
 
         let chat = ProviderModelSlot(settings: settings, task: .chat)
         #expect(chat.modelKey == "codexChatModel")
-        #expect(chat.allowsDefaultModel)
-        #expect(chat.defaultModelLabel([]) == "Default (Codex CLI)")
+        #expect(chat.activeLabel([]) == "No codex models")
 
         var agySettings = settings
         agySettings.aiProvider = "antigravity_cli"
         let agy = ProviderModelSlot(settings: agySettings, task: .review)
-        #expect(agy.effort?.key == "agyReasoningEffort")
-        #expect(agy.effort?.value == "high")
-        #expect(agy.allowsDefaultModel)
+        #expect(agy.effort.key == "agyReasoningEffort")
+        #expect(agy.effort.value == "high")
         #expect(agy.modelOptions([]).map(\.id) == ["gemini-4-neon"])
-        #expect(agy.effortLevels(AIProvider.agy.fallbackModels) == ["low", "medium", "high", "xhigh"])
+        #expect(agy.effortLevels(of: agy.model, in: AIProvider.agy.fallbackModels) == ["low", "medium", "high", "xhigh"])
     }
 
     @Test func switchingModelsResetsAnUnsupportedEffort() throws {
@@ -716,10 +716,8 @@ struct SettingsEditingTests {
             AiModelInfo(id: "mini", label: "Mini", reasoningEfforts: ["low"]),
         ]
         let review = ProviderModelSlot(settings: settings, task: .review)
-        #expect(review.fields(selecting: "mini", from: models) == ["codexModel": "mini", "codexReasoningEffort": ""])
+        #expect(review.fields(selecting: "mini", from: models) == ["codexModel": "mini", "codexReasoningEffort": "low"])
         #expect(review.fields(selecting: "gpt-6.2-sol", from: models) == ["codexModel": "gpt-6.2-sol"])
-        // A blank model is the CLI's default one.
-        #expect(review.fields(selecting: "", from: models) == ["codexModel": ""])
 
         let chat = ProviderModelSlot(settings: settings, task: .chat)
         #expect(chat.fields(selecting: "mini", from: models) == ["codexChatModel": "mini"])
@@ -735,7 +733,9 @@ struct SettingsEditingTests {
         // Models with explicitly empty reasoningEfforts hide effort options once effort is cleared.
         settings.agyModel = "gemini-pro-orchestrator-neon"
         settings.agyReasoningEffort = ""
-        #expect(ProviderModelSlot(settings: settings, task: .review).effortLevels(agyModels) == [])
+        let orchestrator = ProviderModelSlot(settings: settings, task: .review).resolved(agyModels)
+        #expect(orchestrator.effort.value == "")
+        #expect(orchestrator.effortLevels(of: orchestrator.model, in: agyModels) == [])
     }
 
     @Test func trailingSpaceInTheNameIsNotAnEdit() throws {
@@ -752,10 +752,11 @@ struct SettingsEditingTests {
         settings.codexChatModel = ""
         settings.codexChatReasoningEffort = ""
         let models = [
-            AiModelInfo(id: "gpt-5.4", label: "GPT-5.4", isDefault: true),
+            AiModelInfo(id: "gpt-5.4", label: "GPT-5.4", defaultReasoningEffort: "low", isDefault: true),
             AiModelInfo(id: "gpt-5.4-mini", label: "GPT-5.4 Mini"),
         ]
-        #expect(ProviderModelSlot(settings: settings, task: .chat).activeLabel(models) == "Default (GPT-5.4)")
+        // Older servers send a blank model and effort: show the ones they stand for.
+        #expect(ProviderModelSlot(settings: settings, task: .chat).resolved(models).activeLabel(models) == "GPT-5.4 · Low")
 
         settings.codexChatModel = "gpt-5.4-mini"
         settings.codexChatReasoningEffort = "xhigh"
@@ -770,7 +771,6 @@ struct SettingsEditingTests {
     @Test func formatsEffortLabels() {
         #expect(ProviderModelSlot.effortLabel("xhigh") == "XHigh")
         #expect(ProviderModelSlot.effortLabel("medium") == "Medium")
-        #expect(ProviderModelSlot.effortLabel("") == "Default")
     }
 
     @Test func olderServersWithoutModelFieldsStillDecode() throws {

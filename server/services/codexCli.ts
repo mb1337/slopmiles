@@ -2,6 +2,7 @@ import type { ChildProcessWithoutNullStreams } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { FALLBACK_CODEX_MODELS, withoutHiddenEfforts } from '../../shared/aiModels.js';
 import type { AiModelInfo } from '../../shared/types.js';
 import {
   addRunStep,
@@ -24,33 +25,6 @@ import {
   stripAnsi,
   toRunStep,
 } from './cliRuntime.js';
-
-export const FALLBACK_CODEX_MODELS: AiModelInfo[] = [
-  {
-    id: 'gpt-5.4',
-    label: 'GPT-5.4',
-    reasoningEfforts: ['low', 'medium', 'high', 'xhigh'],
-    defaultReasoningEffort: 'medium',
-  },
-  {
-    id: 'gpt-5.3-codex',
-    label: 'GPT-5.3-Codex',
-    reasoningEfforts: ['low', 'medium', 'high', 'xhigh'],
-    defaultReasoningEffort: 'medium',
-  },
-  {
-    id: 'gpt-5.2-codex',
-    label: 'GPT-5.2-Codex',
-    reasoningEfforts: ['low', 'medium', 'high', 'xhigh'],
-    defaultReasoningEffort: 'medium',
-  },
-  {
-    id: 'gpt-5.1-codex-mini',
-    label: 'GPT-5.1-Codex-Mini',
-    reasoningEfforts: ['low', 'medium', 'high'],
-    defaultReasoningEffort: 'medium',
-  },
-];
 
 let cachedCodexModels: AiModelInfo[] | null = null;
 
@@ -177,7 +151,7 @@ function readCodexModelsCacheFile(): AiModelInfo[] {
         ...(defaultReasoningEffort ? { defaultReasoningEffort } : {}),
       });
     }
-    return models;
+    return withoutHiddenEfforts(models);
   } catch {
     return [];
   }
@@ -274,7 +248,7 @@ function queryCodexAppServerModels(codexBin: string, timeoutMs = 10_000): Promis
               ...(m.isDefault === true ? { isDefault: true } : {}),
             });
           }
-          finish(parsed);
+          finish(withoutHiddenEfforts(parsed));
           return;
         }
       }
@@ -354,24 +328,16 @@ export async function listCodexModels(configuredPath?: string | null): Promise<{
       cachedCodexModels = discovered;
     }
 
-    if (loginStatus.signedIn && discovered.length > 0) {
-      return { models: discovered, live: true };
-    }
-    if (loginStatus.signedIn) {
-      return { models: FALLBACK_CODEX_MODELS, live: true };
-    }
+    const models = getKnownCodexModels();
+    if (loginStatus.signedIn) return { models, live: true };
     return {
-      models: discovered.length > 0 ? discovered : FALLBACK_CODEX_MODELS,
+      models,
       live: false,
       error: loginStatus.summary || 'Not signed in to Codex CLI. Run "codex login" to authenticate.',
     };
   } catch (err) {
-    const cached = readCodexModelsCacheFile();
-    if (cached.length > 0) {
-      cachedCodexModels = cached;
-    }
     return {
-      models: cached.length > 0 ? cached : FALLBACK_CODEX_MODELS,
+      models: getKnownCodexModels(),
       live: false,
       error: err instanceof Error ? err.message : String(err),
     };

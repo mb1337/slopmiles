@@ -11,7 +11,7 @@ import type { CliProgressEvent, CliRunDetails } from '../server/services/cliRunt
  * failure paths a CLI won't produce on demand stay in the per-CLI tests.
  */
 const { runAgyWorkspacePrompt } = await import('../server/services/agyCli.js');
-const { runClaudeWorkspacePrompt } = await import('../server/services/claudeCli.js');
+const { parseClaudeModelList, runClaudeWorkspacePrompt } = await import('../server/services/claudeCli.js');
 const { runCodexWorkspacePrompt } = await import('../server/services/codexCli.js');
 
 const fixturesDir = path.join(import.meta.dirname, 'fixtures', 'cli');
@@ -94,6 +94,19 @@ describe('recorded CLI turns', () => {
     assert.equal(details.steps?.[0]?.error, undefined, 'the sandboxed cat ran');
     assert.equal(details.stats?.outputTokens, 280);
     assert.ok((details.stats?.inputTokens ?? 0) > 0);
+  });
+
+  it('Claude Code: model list, with aliases as the models they stand for', () => {
+    const models = parseClaudeModelList(
+      fs.readFileSync(path.join(fixturesDir, 'claude-models.jsonl'), 'utf8')
+    );
+    const efforts = ['low', 'medium', 'high', 'xhigh', 'max'];
+    assert.deepEqual(models.slice(0, 2), [
+      { id: 'claude-opus-5-6', label: 'Claude Opus 5.6', reasoningEfforts: efforts, isDefault: true },
+      { id: 'claude-sonnet-5-6', label: 'Claude Sonnet 5.6', reasoningEfforts: efforts },
+    ]);
+    assert.ok(models.every((m) => m.id.startsWith('claude-') && m.label.startsWith('Claude ')));
+    assert.equal(new Set(models.map((m) => m.id)).size, models.length);
   });
 
   it('Antigravity: final answer, tool calls, and token usage, cache included', async () => {

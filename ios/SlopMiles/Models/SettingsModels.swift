@@ -90,7 +90,7 @@ nonisolated struct AppSettings: Codable, Sendable, Hashable {
     var agyChatModel: String?
     var agyReasoningEffort: String?
     var agyChatReasoningEffort: String?
-    /// The small model for chat titles and reply summaries (blank picks one automatically).
+    /// The small model for chat titles and reply summaries (older servers may send it blank).
     var agySummaryModel: String?
     var agySummaryReasoningEffort: String?
     var agyCliAvailable: Bool?
@@ -225,7 +225,7 @@ nonisolated enum AIProvider: String, CaseIterable, Identifiable, Sendable {
         }
     }
 
-    /// Fallback catalogs, as in `src/lib/models.ts`, for when the CLI can't list live models.
+    /// Stand-ins, as in `shared/aiModels.ts`, until the CLI has listed its own models.
     var fallbackModels: [AiModelInfo] {
         switch self {
         case .agy:
@@ -239,19 +239,21 @@ nonisolated enum AIProvider: String, CaseIterable, Identifiable, Sendable {
             ]
         case .codex:
             [
-                .init(id: "gpt-5.4", label: "GPT-5.4", reasoningEfforts: ["low", "medium", "high", "xhigh"], defaultReasoningEffort: "medium"),
-                .init(id: "gpt-5.3-codex", label: "GPT-5.3-Codex", reasoningEfforts: ["low", "medium", "high", "xhigh"], defaultReasoningEffort: "medium"),
-                .init(id: "gpt-5.2-codex", label: "GPT-5.2-Codex", reasoningEfforts: ["low", "medium", "high", "xhigh"], defaultReasoningEffort: "medium"),
-                .init(id: "gpt-5.1-codex-mini", label: "GPT-5.1-Codex-Mini", reasoningEfforts: ["low", "medium", "high"], defaultReasoningEffort: "medium"),
+                .init(id: "gpt-6.3-astra", label: "GPT-6.3-Astra", reasoningEfforts: ["low", "medium", "high", "xhigh"], defaultReasoningEffort: "low"),
+                .init(id: "gpt-6.2-sol", label: "GPT-6.2-Sol", reasoningEfforts: ["low", "medium", "high", "xhigh"], defaultReasoningEffort: "low"),
+                .init(id: "gpt-6.1-terra", label: "GPT-6.1 Terra", reasoningEfforts: ["low", "medium", "high", "xhigh"], defaultReasoningEffort: "low"),
+                .init(id: "gpt-6-luna", label: "GPT-6-Luna", reasoningEfforts: ["low", "medium", "high", "xhigh"], defaultReasoningEffort: "medium"),
             ]
         case .pi:
             []
         case .claude:
             [
-                .init(id: "claude-opus-5-5", label: "Claude Opus 5.5", reasoningEfforts: ["low", "medium", "high", "xhigh", "max"]),
-                .init(id: "claude-sonnet-5-5", label: "Claude Sonnet 5.5", reasoningEfforts: ["low", "medium", "high", "xhigh", "max"]),
-                .init(id: "claude-haiku-5-5", label: "Claude Haiku 5.5", reasoningEfforts: ["low", "medium", "high", "xhigh", "max"]),
-                .init(id: "claude-fable-5-2", label: "Claude Fable 5.2", reasoningEfforts: ["low", "medium", "high", "xhigh", "max"]),
+                .init(id: "claude-opus-5-6", label: "Claude Opus 5.6", reasoningEfforts: ["low", "medium", "high", "xhigh"]),
+                .init(id: "claude-sonnet-5-6", label: "Claude Sonnet 5.6", reasoningEfforts: ["low", "medium", "high", "xhigh"]),
+                .init(id: "claude-fable-5-2", label: "Claude Fable 5.2", reasoningEfforts: ["low", "medium", "high", "xhigh"]),
+                .init(id: "claude-haiku-5-5", label: "Claude Haiku 5.5", reasoningEfforts: ["low", "medium", "high", "xhigh"]),
+                .init(id: "claude-opus-5-5", label: "Claude Opus 5.5", reasoningEfforts: ["low", "medium", "high", "xhigh"]),
+                .init(id: "claude-sonnet-5-5", label: "Claude Sonnet 5.5", reasoningEfforts: ["low", "medium", "high", "xhigh"]),
             ]
         }
     }
@@ -273,16 +275,13 @@ nonisolated struct ProviderModelSlot: Sendable, Hashable {
     var task: Task
     var provider: AIProvider
     var cliAvailable: Bool
-    /// A blank model means "use the CLI's own default model" (for `summary`: pick a small one).
-    var allowsDefaultModel: Bool
     var model: String
     var modelKey: String
-    var effort: Effort?
+    var effort: Effort
 
     init(settings: AppSettings, task: Task) {
         self.task = task
         provider = AIProvider(settingsValue: settings.aiProvider)
-        allowsDefaultModel = true
         // (model, model key, effort, effort key) for this task.
         let slot: (String?, String, String?, String)
         switch provider {
@@ -310,7 +309,7 @@ nonisolated struct ProviderModelSlot: Sendable, Hashable {
                 label: String(localized: "Thinking Level"),
                 value: slot.2 ?? "",
                 key: slot.3,
-                fallbackLevels: ["off", "minimal", "low", "medium", "high", "xhigh", "max"]
+                fallbackLevels: ["off", "minimal", "low", "medium", "high", "xhigh"]
             )
         case .claude:
             cliAvailable = settings.claudeCliAvailable ?? true
@@ -323,7 +322,7 @@ nonisolated struct ProviderModelSlot: Sendable, Hashable {
                 label: String(localized: "Effort"),
                 value: slot.2 ?? "",
                 key: slot.3,
-                fallbackLevels: ["low", "medium", "high", "xhigh", "max"]
+                fallbackLevels: ["low", "medium", "high", "xhigh"]
             )
         case .agy:
             cliAvailable = settings.agyCliAvailable ?? true
@@ -343,13 +342,30 @@ nonisolated struct ProviderModelSlot: Sendable, Hashable {
         modelKey = slot.1
     }
 
-    /// `getDefaultModelOptionLabel`
-    func defaultModelLabel(_ models: [AiModelInfo]) -> String {
-        if task == .summary { return String(localized: "Automatic (small model)") }
-        if let model = models.first(where: { $0.isDefault == true }) {
-            return String(localized: "Default (\(model.label))")
+    /// `resolveSlot`: the slot with a real model and effort. The server already sends both, except
+    /// for pi before its models are known.
+    func resolved(_ models: [AiModelInfo]) -> ProviderModelSlot {
+        var slot = self
+        if model.isEmpty {
+            slot.model = (models.first { $0.isDefault == true } ?? models.first)?.id ?? ""
         }
-        return String(localized: "Default (\(provider.displayName))")
+        let preferred = models.first { $0.id == slot.model }?.defaultReasoningEffort
+        slot.effort.value = Self.resolveEffort(effort.value, levels: effortLevels(of: slot.model, in: models), preferred: preferred)
+        return slot
+    }
+
+    private static let effortOrder = ["none", "off", "minimal", "low", "medium", "high", "xhigh", "max"]
+
+    /// `resolveEffort` in `shared/aiModels.ts`: a saved level the model doesn't take becomes the
+    /// highest one below it; with none saved it is the preferred one, else medium.
+    private static func resolveEffort(_ saved: String, levels: [String], preferred: String? = nil) -> String {
+        if levels.contains(saved) { return saved }
+        if !saved.isEmpty {
+            let below = effortOrder.prefix { $0 != saved }.filter(levels.contains)
+            return below.last ?? levels.first ?? ""
+        }
+        if let preferred, levels.contains(preferred) { return preferred }
+        return levels.contains("medium") ? "medium" : levels.first ?? ""
     }
 
     /// The models to offer, keeping a saved model that isn't in the list selectable.
@@ -363,37 +379,23 @@ nonisolated struct ProviderModelSlot: Sendable, Hashable {
     /// What the web chat header's model button reads (`activeChatModelLabel`):
     /// the selected model's name, then the effort when one is set.
     func activeLabel(_ models: [AiModelInfo]) -> String {
-        let base: String
-        if model.isEmpty {
-            base = allowsDefaultModel ? defaultModelLabel(models) : provider.displayName
-        } else {
-            base = models.first { $0.id == model }?.label ?? model
-        }
-        guard let effort, !effort.value.isEmpty else { return base }
-        return "\(base) · \(Self.effortLabel(effort.value))"
+        guard !model.isEmpty else { return String(localized: "No \(provider.cliName) models") }
+        let base = models.first { $0.id == model }?.label ?? model
+        return effort.value.isEmpty ? base : "\(base) · \(Self.effortLabel(effort.value))"
     }
 
-    /// `getAvailableEffortLevels`: levels for the selected model, keeping the saved one.
-    func effortLevels(_ models: [AiModelInfo]) -> [String] {
-        guard let effort else { return [] }
-        var levels = supportedEffortLevels(of: model, in: models)
-        if !effort.value.isEmpty, !levels.contains(effort.value) { levels.append(effort.value) }
-        return levels
+    /// `getEffortLevels`: the levels a model takes; none means it has no effort to choose.
+    func effortLevels(of model: String, in models: [AiModelInfo]) -> [String] {
+        models.first { $0.id == model }?.reasoningEfforts ?? effort.fallbackLevels
     }
 
-    private func supportedEffortLevels(of model: String, in models: [AiModelInfo]) -> [String] {
-        let selected = models.first { $0.id == model } ?? models.first { $0.isDefault == true }
-        if let efforts = selected?.reasoningEfforts { return efforts }
-        return effort?.fallbackLevels ?? []
-    }
-
-    /// The settings that switch to `newModel`, resetting a saved effort it doesn't support to
-    /// the CLI's default in the same save.
+    /// The settings that switch to `newModel`, moving an effort it doesn't take to one it does in
+    /// the same save.
     func fields(selecting newModel: String, from models: [AiModelInfo]) -> [String: String] {
         var fields = [modelKey: newModel]
-        if let effort, !effort.value.isEmpty,
-           !supportedEffortLevels(of: newModel, in: models).contains(effort.value) {
-            fields[effort.key] = ""
+        let levels = effortLevels(of: newModel, in: models)
+        if !effort.value.isEmpty, !levels.contains(effort.value) {
+            fields[effort.key] = Self.resolveEffort(effort.value, levels: levels)
         }
         return fields
     }
@@ -401,7 +403,6 @@ nonisolated struct ProviderModelSlot: Sendable, Hashable {
     /// `formatReasoningEffortLabel`
     static func effortLabel(_ effort: String) -> String {
         let trimmed = effort.trimmingCharacters(in: .whitespaces).lowercased()
-        if trimmed.isEmpty { return String(localized: "Default") }
         if trimmed == "xhigh" { return "XHigh" }
         return trimmed.prefix(1).uppercased() + trimmed.dropFirst()
     }

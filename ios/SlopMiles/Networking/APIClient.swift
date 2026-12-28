@@ -187,7 +187,7 @@ nonisolated extension APIClient {
         try await send(.put, "api/settings", body: patch, timeout: 60)
     }
 
-    /// Models the given AI CLI can use (`GET /api/{agy,codex,pi}/models`).
+    /// Models the given AI CLI can use (`GET /api/{agy,codex,pi,claude}/models`).
     func providerModels(_ provider: AIProvider) async throws -> ProviderModelsResponse {
         try await send(.get, provider.modelsPath, timeout: 60)
     }

@@ -25,6 +25,10 @@ if (args[0] === 'auth' && args[1] === 'status') {
 const chunks = [];
 process.stdin.on('data', (c) => chunks.push(c));
 process.stdin.on('end', () => {
+  if (Buffer.concat(chunks).includes('"subtype":"initialize"')) {
+    if (mode.models) process.stdout.write(JSON.stringify({ type: 'control_response', response: { subtype: 'success', request_id: 'models', response: { models: mode.models } } }) + '\\n');
+    process.exit(mode.models ? 0 : 1);
+  }
   fs.writeFileSync(${JSON.stringify(capturedPath)}, JSON.stringify({
     args,
     prompt: Buffer.concat(chunks).toString('utf8'),
@@ -219,5 +223,23 @@ describe('Claude Code CLI', () => {
     assert.equal(signedOut.live, false);
     assert.match(signedOut.error ?? '', /claude auth login/);
     assert.equal(claudeCli.parseClaudeAuthStatus('not json'), null);
+  });
+
+  it('keeps the last models Claude Code listed when it stops answering', async () => {
+    setMockMode({
+      models: [
+        { value: 'default', resolvedModel: 'claude-opus-9', displayName: 'Default (recommended)' },
+        { value: 'opus', resolvedModel: 'claude-opus-9', displayName: 'Opus 9', supportsEffort: true, supportedEffortLevels: ['low', 'high'] },
+        { value: 'claude-haiku-4-5', resolvedModel: 'claude-haiku-4-5', displayName: 'Haiku 4.5' },
+      ],
+    });
+    const expected = [
+      { id: 'claude-opus-9', label: 'Claude Opus 9', reasoningEfforts: ['low', 'high'], isDefault: true },
+      { id: 'claude-haiku-4-5', label: 'Claude Haiku 4.5', reasoningEfforts: [] },
+    ];
+    assert.deepEqual((await claudeCli.listClaudeModels(mockClaudePath)).models, expected);
+    setMockMode({});
+    assert.deepEqual((await claudeCli.listClaudeModels(mockClaudePath)).models, expected);
+    assert.equal(claudeCli.getClaudeModelDisplayLabel('claude-opus-9'), 'Claude Opus 9');
   });
 });

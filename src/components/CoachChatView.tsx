@@ -710,7 +710,6 @@ export function CoachChatView({
   };
 
   const handleSelectChatEffort = async (nextEffort: string) => {
-    if (!chatEffort) return;
     setSavingModel(true);
     setError(null);
     try {

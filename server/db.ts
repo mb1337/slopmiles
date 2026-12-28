@@ -48,6 +48,7 @@ import type {
   VdotHistoryEntry,
   VdotRecord,
 } from '../shared/types.js';
+import type { ModelChoice } from '../shared/aiModels.js';
 import type { VdotDraft } from '../shared/vdot.js';
 import { applyRunCorrections, stripRunCorrection } from '../shared/runCorrections.js';
 import { applyRunNotes, stripRunNotes } from '../shared/runNotes.js';
@@ -88,6 +89,7 @@ import {
   DEMO_UNAVAILABLE_IN_PRODUCTION_MESSAGE,
   isDemoDataAvailable,
 } from './services/demoData.js';
+import { getKnownModels, pickSummaryModel, resolveCoachModel } from './services/modelChoice.js';
 import { isPiCliInstalled, resolvePiCliPath } from './services/piCli.js';
 import { isClaudeCliInstalled, resolveClaudeCliPath } from './services/claudeCli.js';
 import type { CliRunStats, CliRunStep } from './services/cliRuntime.js';
@@ -1854,7 +1856,8 @@ export const getCodexCliPath = (): string =>
   resolveCliSettingPath('codex_cli_path', 'CODEX_CLI_PATH', resolveCodexCliPath, 'codex');
 export const saveCodexCliPath = (cliPath: string): void => setKv('codex_cli_path', cliPath.trim());
 
-// pi models are "provider/model" ids; blank means pi's own default model.
+// These hold what was saved; `resolveCoachModel` turns a blank into a real model and effort.
+// pi models are "provider/model" ids.
 const piModelSetting = createInheritedKvSetting({
   baseKey: 'pi_model',
   chatKey: 'pi_chat_model',
@@ -1866,7 +1869,6 @@ export const savePiModel = piModelSetting.saveBase;
 export const getPiChatModel = piModelSetting.getChat;
 export const savePiChatModel = piModelSetting.saveChat;
 
-// Blank means pi's own default thinking level.
 const piThinkingSetting = createInheritedKvSetting({
   baseKey: 'pi_thinking_level',
   chatKey: 'pi_chat_thinking_level',
@@ -1916,7 +1918,6 @@ export const getPiCliPath = (): string =>
   resolveCliSettingPath('pi_cli_path', 'PI_CLI_PATH', resolvePiCliPath, 'pi');
 export const savePiCliPath = (cliPath: string): void => setKv('pi_cli_path', cliPath.trim());
 
-// Blank model and effort use Claude Code's own defaults.
 const claudeModelSetting = createInheritedKvSetting({
   baseKey: 'claude_model',
   chatKey: 'claude_chat_model',
@@ -2043,11 +2044,49 @@ export function saveCurrentVdot(
   return vdotHistoryEntryToRecord(entry);
 }
 
+/** Each task's model and effort as they will run, so apps never have a "default" to explain. */
+function resolveTaskModels(
+  provider: AiProviderMode,
+  saved: Record<'review' | 'chat' | 'summary', ModelChoice>
+): typeof saved {
+  const chat = resolveCoachModel(provider, saved.chat);
+  return {
+    review: resolveCoachModel(provider, saved.review),
+    chat,
+    summary: pickSummaryModel(
+      { generatorMode: provider, model: chat.model },
+      saved.summary,
+      getKnownModels(provider)
+    ),
+  };
+}
+
 export function getAppSettings(): AppSettings {
   const agyCliPath = getAgyCliPath();
   const codexCliPath = getCodexCliPath();
   const piCliPath = getPiCliPath();
   const claudeCliPath = getClaudeCliPath();
+
+  const agy = resolveTaskModels('antigravity_cli', {
+    review: { model: getAgyModel(), effort: getAgyReasoningEffort() },
+    chat: { model: getAgyChatModel(), effort: getAgyChatReasoningEffort() },
+    summary: { model: getAgySummaryModel(), effort: getAgySummaryReasoningEffort() },
+  });
+  const codex = resolveTaskModels('codex_cli', {
+    review: { model: getCodexModel(), effort: getCodexReasoningEffort() },
+    chat: { model: getCodexChatModel(), effort: getCodexChatReasoningEffort() },
+    summary: { model: getCodexSummaryModel(), effort: getCodexSummaryReasoningEffort() },
+  });
+  const pi = resolveTaskModels('pi_cli', {
+    review: { model: getPiModel(), effort: getPiThinkingLevel() },
+    chat: { model: getPiChatModel(), effort: getPiChatThinkingLevel() },
+    summary: { model: getPiSummaryModel(), effort: getPiSummaryThinkingLevel() },
+  });
+  const claude = resolveTaskModels('claude_cli', {
+    review: { model: getClaudeModel(), effort: getClaudeEffort() },
+    chat: { model: getClaudeChatModel(), effort: getClaudeChatEffort() },
+    summary: { model: getClaudeSummaryModel(), effort: getClaudeSummaryEffort() },
+  });
 
   return {
     dataSource: getDataSource(),
@@ -2055,36 +2094,36 @@ export function getAppSettings(): AppSettings {
     aiProvider: getAiProvider(),
     themeColor: getThemeColor(),
     themeMode: getThemeMode(),
-    agyModel: getAgyModel(),
-    agyChatModel: getAgyChatModel(),
-    agyReasoningEffort: getAgyReasoningEffort(),
-    agyChatReasoningEffort: getAgyChatReasoningEffort(),
-    agySummaryModel: getAgySummaryModel(),
-    agySummaryReasoningEffort: getAgySummaryReasoningEffort(),
+    agyModel: agy.review.model,
+    agyChatModel: agy.chat.model,
+    agyReasoningEffort: agy.review.effort,
+    agyChatReasoningEffort: agy.chat.effort,
+    agySummaryModel: agy.summary.model,
+    agySummaryReasoningEffort: agy.summary.effort,
     agyCliPath,
     agyCliAvailable: isAgyCliInstalled(agyCliPath),
-    codexModel: getCodexModel(),
-    codexChatModel: getCodexChatModel(),
-    codexReasoningEffort: getCodexReasoningEffort(),
-    codexChatReasoningEffort: getCodexChatReasoningEffort(),
-    codexSummaryModel: getCodexSummaryModel(),
-    codexSummaryReasoningEffort: getCodexSummaryReasoningEffort(),
+    codexModel: codex.review.model,
+    codexChatModel: codex.chat.model,
+    codexReasoningEffort: codex.review.effort,
+    codexChatReasoningEffort: codex.chat.effort,
+    codexSummaryModel: codex.summary.model,
+    codexSummaryReasoningEffort: codex.summary.effort,
     codexCliPath,
     codexCliAvailable: isCodexCliInstalled(codexCliPath),
-    piModel: getPiModel(),
-    piChatModel: getPiChatModel(),
-    piThinkingLevel: getPiThinkingLevel(),
-    piChatThinkingLevel: getPiChatThinkingLevel(),
-    piSummaryModel: getPiSummaryModel(),
-    piSummaryThinkingLevel: getPiSummaryThinkingLevel(),
+    piModel: pi.review.model,
+    piChatModel: pi.chat.model,
+    piThinkingLevel: pi.review.effort,
+    piChatThinkingLevel: pi.chat.effort,
+    piSummaryModel: pi.summary.model,
+    piSummaryThinkingLevel: pi.summary.effort,
     piCliPath,
     piCliAvailable: isPiCliInstalled(piCliPath),
-    claudeModel: getClaudeModel(),
-    claudeChatModel: getClaudeChatModel(),
-    claudeEffort: getClaudeEffort(),
-    claudeChatEffort: getClaudeChatEffort(),
-    claudeSummaryModel: getClaudeSummaryModel(),
-    claudeSummaryEffort: getClaudeSummaryEffort(),
+    claudeModel: claude.review.model,
+    claudeChatModel: claude.chat.model,
+    claudeEffort: claude.review.effort,
+    claudeChatEffort: claude.chat.effort,
+    claudeSummaryModel: claude.summary.model,
+    claudeSummaryEffort: claude.summary.effort,
     claudeCliPath,
     claudeCliAvailable: isClaudeCliInstalled(claudeCliPath),
     athlete: getAthleteProfile(),

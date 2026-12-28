@@ -2,6 +2,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { FALLBACK_CLAUDE_MODELS, withoutHiddenEfforts } from '../../shared/aiModels.js';
 import type { AiModelInfo } from '../../shared/types.js';
 import {
   addRunStep,
@@ -25,24 +26,11 @@ import {
 import { detectImageType } from './shoeImages.js';
 import { CoachUsageLimitError, parseUsageLimitResetAt } from './usageLimits.js';
 
-/** Effort levels `claude --effort` accepts. Claude Code clamps them to what each model supports. */
-export const CLAUDE_EFFORT_LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
+let cachedClaudeModels: AiModelInfo[] | null = null;
 
-/**
- * Claude Code has no command that lists models, so the picker offers the current ones. Which a
- * sign-in can use depends on its plan; a model it can't use fails the run with Claude Code's own
- * message. Blank uses Claude Code's default.
- */
-export const CLAUDE_MODELS: AiModelInfo[] = [
-  { id: 'claude-opus-5-5', label: 'Claude Opus 5.5', reasoningEfforts: [...CLAUDE_EFFORT_LEVELS] },
-  { id: 'claude-sonnet-5-5', label: 'Claude Sonnet 5.5', reasoningEfforts: [...CLAUDE_EFFORT_LEVELS] },
-  { id: 'claude-haiku-5-5', label: 'Claude Haiku 5.5', reasoningEfforts: [...CLAUDE_EFFORT_LEVELS] },
-  { id: 'claude-fable-5-2', label: 'Claude Fable 5.2', reasoningEfforts: [...CLAUDE_EFFORT_LEVELS] },
-];
-
-/** Models offered for Claude Code, without spawning it. */
+/** Models Claude Code was last seen to offer, without spawning it, or the fallback list. */
 export function getKnownClaudeModels(): AiModelInfo[] {
-  return CLAUDE_MODELS;
+  return cachedClaudeModels ?? FALLBACK_CLAUDE_MODELS;
 }
 
 /**
@@ -248,21 +236,108 @@ export async function getClaudeLoginStatus(
   }
 }
 
+/**
+ * Reads the models from Claude Code's answer to an `initialize` request. Aliases such as `opus`
+ * become the model they stand for, so a saved choice doesn't change when the alias moves on.
+ */
+export function parseClaudeModelList(stdout: string): AiModelInfo[] {
+  const str = (value: unknown) => (typeof value === 'string' ? value.trim() : '');
+  let entries: Array<Record<string, unknown>> = [];
+  for (const line of stdout.split('\n')) {
+    try {
+      const models = JSON.parse(line)?.response?.response?.models;
+      if (Array.isArray(models)) entries = models.filter((m) => m && typeof m === 'object');
+    } catch {
+      // not a JSON line
+    }
+  }
+
+  // Once any model reports effort support, one that doesn't takes no effort at all.
+  const reportsEffort = entries.some((m) => m.supportsEffort === true);
+  const defaultId = str(entries.find((m) => m.value === 'default')?.resolvedModel);
+  const models = new Map<string, AiModelInfo>();
+  for (const entry of entries) {
+    const value = str(entry.value);
+    if (!value || value === 'default') continue;
+    const id = value.startsWith('claude-') ? value : str(entry.resolvedModel) || value;
+    if (models.has(id)) continue;
+    const name = str(entry.displayName) || id;
+    const levels = Array.isArray(entry.supportedEffortLevels)
+      ? entry.supportedEffortLevels.map(str).filter(Boolean)
+      : [];
+    models.set(id, {
+      id,
+      label: id.startsWith('claude-') && !/claude/i.test(name) ? `Claude ${name}` : name,
+      ...(reportsEffort ? { reasoningEfforts: levels } : {}),
+      ...(id === defaultId ? { isDefault: true } : {}),
+    });
+  }
+  return [...models.values()];
+}
+
+/**
+ * Asks Claude Code for its models the way its Agent SDK does. A status probe: input ends after the
+ * `initialize` request, so no prompt is sent and no turn runs, and the user's settings, hooks and MCP
+ * servers stay out of it. Empty when Claude Code can't say, such as a version without the request.
+ */
+async function queryClaudeModels(configuredPath?: string | null): Promise<AiModelInfo[]> {
+  const claudeBin = resolveClaudeCliPath(configuredPath);
+  if (!claudeBin) return [];
+  try {
+    const { stdout } = await runCommand(
+      claudeBin,
+      [
+        '-p',
+        '--input-format',
+        'stream-json',
+        '--output-format',
+        'stream-json',
+        '--verbose',
+        '--no-session-persistence',
+        '--setting-sources',
+        '',
+        '--settings',
+        '{"disableAllHooks":true}',
+        '--strict-mcp-config',
+        '--disable-slash-commands',
+        '--tools',
+        '',
+      ],
+      15_000,
+      {
+        cwd: os.tmpdir(),
+        stdinText: `${JSON.stringify({
+          type: 'control_request',
+          request_id: 'models',
+          request: { subtype: 'initialize' },
+        })}\n`,
+      }
+    );
+    return parseClaudeModelList(stdout);
+  } catch {
+    return [];
+  }
+}
+
 export async function listClaudeModels(configuredPath?: string | null): Promise<{
   models: AiModelInfo[];
   live: boolean;
   error?: string;
 }> {
-  const status = await getClaudeLoginStatus(configuredPath);
-  return status.signedIn
-    ? { models: CLAUDE_MODELS, live: true }
-    : { models: CLAUDE_MODELS, live: false, error: status.summary };
+  const [status, listed] = await Promise.all([
+    getClaudeLoginStatus(configuredPath),
+    queryClaudeModels(configuredPath),
+  ]);
+  if (listed.length > 0) cachedClaudeModels = withoutHiddenEfforts(listed);
+  const models = getKnownClaudeModels();
+  return status.signedIn ? { models, live: true } : { models, live: false, error: status.summary };
 }
 
 export function getClaudeModelDisplayLabel(modelId: string, effort?: string): string {
   const trimmed = modelId.trim();
   const baseLabel = trimmed
-    ? (CLAUDE_MODELS.find((m) => m.id === trimmed)?.label ?? trimmed)
+    ? ([...getKnownClaudeModels(), ...FALLBACK_CLAUDE_MODELS].find((m) => m.id === trimmed)?.label ??
+      trimmed)
     : 'Claude Code (default model)';
   const effortLabel = formatLevelLabel(effort);
   return effortLabel ? `${baseLabel} (${effortLabel})` : baseLabel;

@@ -1,10 +1,5 @@
 import type { AppSettings } from '../../shared/types';
-import {
-  SUMMARY_EFFORT_DEFAULT_LABEL,
-  SUMMARY_MODEL_DEFAULT_LABEL,
-  getModelSelectionSettingsPatch,
-  getSummaryModelSlot,
-} from '../lib/models';
+import { getModelSelectionSettingsPatch, getSummaryModelSlot } from '../lib/models';
 import { useProviderModels } from '../lib/useProviderModels';
 import { ModelPicker } from './ModelPicker';
 
@@ -29,12 +24,8 @@ export function SummaryModelPicker({
           slot={slot}
           models={models}
           label="Titles and summaries model"
-          defaultModelLabel={SUMMARY_MODEL_DEFAULT_LABEL}
-          defaultEffortLabel={SUMMARY_EFFORT_DEFAULT_LABEL}
           onSelectModel={(model) => onSave(getModelSelectionSettingsPatch(slot, model, models))}
-          onSelectEffort={(effort) => {
-            if (slot.effort) return onSave({ [slot.effort.key]: effort });
-          }}
+          onSelectEffort={(effort) => onSave({ [slot.effort.key]: effort })}
         />
       </div>
       <p className="mt-2 text-xs text-stone-500 dark:text-stone-400">

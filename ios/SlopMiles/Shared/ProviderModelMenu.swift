@@ -14,25 +14,22 @@ struct ProviderModelMenu: View {
     @State private var error: ErrorMessage?
 
     var body: some View {
-        let slot = ProviderModelSlot(settings: settings, task: task)
+        let saved = ProviderModelSlot(settings: settings, task: task)
         let store = session.providerModels
-        let models = store.models(for: slot.provider)
+        let models = store.models(for: saved.provider)
+        let slot = saved.resolved(models)
         let label = slot.activeLabel(models)
         let request = ProviderModelStore.Request(provider: slot.provider, cliAvailable: cliAvailable ?? slot.cliAvailable)
         Menu {
             Picker(Self.title(task), selection: binding(slot.model) { slot.fields(selecting: $0, from: models) }) {
-                if slot.allowsDefaultModel {
-                    Text(slot.defaultModelLabel(models)).tag("")
-                }
                 ForEach(slot.modelOptions(models)) { model in
                     Text(model.label).tag(model.id)
                 }
             }
             .pickerStyle(.inline)
-            let effortLevels = slot.effortLevels(models)
-            if let effort = slot.effort, !effortLevels.isEmpty {
-                Picker(effort.label, selection: binding(effort.value) { [effort.key: $0] }) {
-                    Text(task == .summary ? "Lowest" : "Default").tag("")
+            let effortLevels = slot.effortLevels(of: slot.model, in: models)
+            if !effortLevels.isEmpty {
+                Picker(slot.effort.label, selection: binding(slot.effort.value) { [slot.effort.key: $0] }) {
                     ForEach(effortLevels, id: \.self) { level in
                         Text(ProviderModelSlot.effortLabel(level)).tag(level)
                     }

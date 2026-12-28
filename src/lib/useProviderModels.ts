@@ -1,19 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { AiModelInfo, AiProviderMode } from '../../shared/types';
 import { api } from './api';
-import {
-  DEFAULT_AGY_MODELS,
-  DEFAULT_CLAUDE_MODELS,
-  DEFAULT_CODEX_MODELS,
-  DEFAULT_PI_MODELS,
-} from './models';
-
-function getDefaultModelsForProvider(provider: AiProviderMode): AiModelInfo[] {
-  if (provider === 'codex_cli') return DEFAULT_CODEX_MODELS;
-  if (provider === 'pi_cli') return DEFAULT_PI_MODELS;
-  if (provider === 'claude_cli') return DEFAULT_CLAUDE_MODELS;
-  return DEFAULT_AGY_MODELS;
-}
+import { getFallbackModels } from './models';
 
 export function useProviderModels(
   provider: AiProviderMode,
@@ -42,17 +30,14 @@ export function useProviderModels(
         if (!active) return;
         setModelsByProvider((prev) => ({
           ...prev,
-          [provider]: res.models.length > 0 ? res.models : getDefaultModelsForProvider(provider),
+          [provider]: res.models.length > 0 ? res.models : getFallbackModels(provider),
         }));
         setLiveByProvider((prev) => ({ ...prev, [provider]: res.live }));
         setErrorByProvider((prev) => ({ ...prev, [provider]: res.error ?? null }));
       })
       .catch((err) => {
         if (!active) return;
-        setModelsByProvider((prev) => ({
-          ...prev,
-          [provider]: getDefaultModelsForProvider(provider),
-        }));
+        // Keeps the models the server sent before, if any.
         setLiveByProvider((prev) => ({ ...prev, [provider]: false }));
         setErrorByProvider((prev) => ({
           ...prev,
@@ -68,7 +53,7 @@ export function useProviderModels(
   }, [provider, enabled, refreshKey]);
 
   return {
-    models: modelsByProvider[provider] ?? getDefaultModelsForProvider(provider),
+    models: modelsByProvider[provider] ?? getFallbackModels(provider),
     live: liveByProvider[provider] ?? null,
     error: errorByProvider[provider] ?? null,
     loading,

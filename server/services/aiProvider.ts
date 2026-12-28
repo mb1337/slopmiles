@@ -47,6 +47,7 @@ import {
   CoachRunStoppedError,
   redactSecrets,
 } from './cliRuntime.js';
+import { resolveCoachModel } from './modelChoice.js';
 import { getPiModelDisplayLabel, isPiCliInstalled, runPiWorkspacePrompt } from './piCli.js';
 import { clearUsageLimit, recordUsageLimit, toUsageLimitError } from './usageLimits.js';
 
@@ -153,9 +154,12 @@ export function checkWorkspaceCoachAvailability(
   switch (provider) {
     case 'antigravity_cli': {
       const agyCliPath = getAgyCliPath();
-      const model = task === 'weekly_review' ? getAgyModel() : getAgyChatModel();
-      const reasoningEffort =
-        task === 'weekly_review' ? getAgyReasoningEffort() : getAgyChatReasoningEffort();
+      const { model, effort: reasoningEffort } = resolveCoachModel(
+        provider,
+        task === 'weekly_review'
+          ? { model: getAgyModel(), effort: getAgyReasoningEffort() }
+          : { model: getAgyChatModel(), effort: getAgyChatReasoningEffort() }
+      );
 
       if (!isAgyCliInstalled(agyCliPath)) {
         return {
@@ -177,9 +181,12 @@ export function checkWorkspaceCoachAvailability(
 
     case 'codex_cli': {
       const codexCliPath = getCodexCliPath();
-      const model = task === 'weekly_review' ? getCodexModel() : getCodexChatModel();
-      const reasoningEffort =
-        task === 'weekly_review' ? getCodexReasoningEffort() : getCodexChatReasoningEffort();
+      const { model, effort: reasoningEffort } = resolveCoachModel(
+        provider,
+        task === 'weekly_review'
+          ? { model: getCodexModel(), effort: getCodexReasoningEffort() }
+          : { model: getCodexChatModel(), effort: getCodexChatReasoningEffort() }
+      );
 
       if (!isCodexCliInstalled(codexCliPath)) {
         return {
@@ -201,9 +208,12 @@ export function checkWorkspaceCoachAvailability(
 
     case 'pi_cli': {
       const piCliPath = getPiCliPath();
-      const model = task === 'weekly_review' ? getPiModel() : getPiChatModel();
-      const thinkingLevel =
-        task === 'weekly_review' ? getPiThinkingLevel() : getPiChatThinkingLevel();
+      const { model, effort: thinkingLevel } = resolveCoachModel(
+        provider,
+        task === 'weekly_review'
+          ? { model: getPiModel(), effort: getPiThinkingLevel() }
+          : { model: getPiChatModel(), effort: getPiChatThinkingLevel() }
+      );
 
       if (!isPiCliInstalled(piCliPath)) {
         return {
@@ -225,8 +235,12 @@ export function checkWorkspaceCoachAvailability(
 
     case 'claude_cli': {
       const claudeCliPath = getClaudeCliPath();
-      const model = task === 'weekly_review' ? getClaudeModel() : getClaudeChatModel();
-      const reasoningEffort = task === 'weekly_review' ? getClaudeEffort() : getClaudeChatEffort();
+      const { model, effort: reasoningEffort } = resolveCoachModel(
+        provider,
+        task === 'weekly_review'
+          ? { model: getClaudeModel(), effort: getClaudeEffort() }
+          : { model: getClaudeChatModel(), effort: getClaudeChatEffort() }
+      );
 
       if (!isClaudeCliInstalled(claudeCliPath)) {
         return {
@@ -296,15 +310,6 @@ export async function runWorkspaceCoachPrompt(
   }
 }
 
-/**
- * "Default" is a placeholder for the CLI's own choice, not a model id: a setting saved as "default"
- * or "Default" goes out as no model, so the CLI picks.
- */
-export function toCliModelId(model: string): string {
-  const trimmed = model.trim();
-  return /^default$/i.test(trimmed) ? '' : trimmed;
-}
-
 async function runProviderPrompt(
   request: WorkspacePromptRequest,
   availability: Extract<WorkspaceCoachAvailability, { available: true }>,
@@ -313,7 +318,7 @@ async function runProviderPrompt(
   const common = {
     cwd: request.cwd,
     prompt: request.prompt,
-    model: toCliModelId(availability.model),
+    model: availability.model,
     timeoutMs: request.timeoutMs ?? TASK_TIMEOUT_MS[request.task],
     logLabel: request.logLabel,
     details,

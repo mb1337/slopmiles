@@ -6,7 +6,7 @@ import { after, describe, it, mock } from 'node:test';
 import type { AppSettings } from '../shared/types.js';
 import {
   getActiveReviewModelLabel,
-  getAvailableEffortLevels,
+  getEffortLevels,
   getModelSelectionSettingsPatch,
   getProviderModelSlot,
 } from '../src/lib/models.js';
@@ -296,26 +296,54 @@ describe('agy settings and frontend model slot helpers', () => {
     db.saveAgyCliPath(mockAgyPath);
     db.saveAgyModel('gemini-4-neon');
     db.saveAgyChatModel('claude-opus-5-5');
-    db.saveAgyReasoningEffort('xhigh');
+    db.saveAgyReasoningEffort('high');
     db.saveAgyChatReasoningEffort('medium');
 
     const settings = db.getAppSettings();
     assert.equal(settings.agyModel, 'gemini-4-neon');
     assert.equal(settings.agyChatModel, 'claude-opus-5-5');
-    assert.equal(settings.agyReasoningEffort, 'xhigh');
+    assert.equal(settings.agyReasoningEffort, 'high');
     assert.equal(settings.agyChatReasoningEffort, 'medium');
 
     const reviewAvail = aiProvider.checkWorkspaceCoachAvailability('weekly_review');
     assert.equal(reviewAvail.available, true);
     assert.equal(reviewAvail.generatorMode, 'antigravity_cli');
     assert.equal(reviewAvail.model, 'gemini-4-neon');
-    assert.equal(reviewAvail.reasoningEffort, 'xhigh');
-    assert.equal(reviewAvail.modelUsed, 'Gemini Neon (XHigh)');
+    assert.equal(reviewAvail.reasoningEffort, 'high');
+    assert.equal(reviewAvail.modelUsed, 'Gemini Neon (High)');
 
     const chatAvail = aiProvider.checkWorkspaceCoachAvailability('coach_chat');
     assert.equal(chatAvail.available, true);
     assert.equal(chatAvail.generatorMode, 'antigravity_cli');
     assert.equal(chatAvail.modelUsed, 'Claude Opus 5.5 (Medium)');
+  });
+
+  it('turns blank, "default" and "max" settings into the model and effort a run uses', () => {
+    db.saveAiProvider('antigravity_cli');
+    db.saveAgyCliPath(mockAgyPath);
+    db.saveAgyModel('Default');
+    db.saveAgyChatModel('');
+    db.saveAgyReasoningEffort('max');
+    db.saveAgyChatReasoningEffort('');
+    db.saveClaudeModel('claude-sonnet-5-6');
+    db.saveClaudeEffort('max');
+    db.saveCodexReasoningEffort('ultra');
+    db.saveCodexChatReasoningEffort('persistent');
+
+    const settings = db.getAppSettings();
+    const review = aiProvider.checkWorkspaceCoachAvailability('weekly_review');
+    const chat = aiProvider.checkWorkspaceCoachAvailability('coach_chat');
+    assert.ok(review.available && review.generatorMode === 'antigravity_cli');
+    assert.ok(chat.available && chat.generatorMode === 'antigravity_cli');
+    assert.deepEqual([review.model, review.reasoningEffort], ['gemini-4-neon', settings.agyReasoningEffort]);
+    assert.deepEqual([chat.model, chat.reasoningEffort], ['gemini-4-neon', settings.agyChatReasoningEffort]);
+    assert.equal(settings.agyModel, 'gemini-4-neon');
+    assert.equal(settings.claudeEffort, 'xhigh');
+    assert.deepEqual([settings.codexReasoningEffort, settings.codexChatReasoningEffort], ['xhigh', 'xhigh']);
+    for (const [key, value] of Object.entries(settings)) {
+      if (!/(Model|Effort)$/.test(key) || key.startsWith('pi')) continue;
+      assert.ok(value && value !== 'max', `${key} is ${JSON.stringify(value)}`);
+    }
   });
 
   it('builds agy provider slots with effort and clears unsupported efforts on model switch', () => {
@@ -347,9 +375,8 @@ describe('agy settings and frontend model slot helpers', () => {
     ];
 
     const reviewSlot = getProviderModelSlot(settings, 'review');
-    assert.equal(reviewSlot.allowsDefaultModel, true);
     assert.equal(reviewSlot.effort?.key, 'agyReasoningEffort');
-    assert.deepEqual(getAvailableEffortLevels(reviewSlot, models), [
+    assert.deepEqual(getEffortLevels(reviewSlot, reviewSlot.model, models), [
       'low',
       'medium',
       'high',
@@ -357,7 +384,7 @@ describe('agy settings and frontend model slot helpers', () => {
     ]);
     assert.deepEqual(getModelSelectionSettingsPatch(reviewSlot, 'claude-opus-5-5', models), {
       agyModel: 'claude-opus-5-5',
-      agyReasoningEffort: '',
+      agyReasoningEffort: 'high',
     });
     assert.deepEqual(
       getModelSelectionSettingsPatch(reviewSlot, 'gemini-pro-orchestrator-neon', models),
@@ -372,7 +399,7 @@ describe('agy settings and frontend model slot helpers', () => {
       { ...settings, agyModel: 'gemini-pro-orchestrator-neon', agyReasoningEffort: '' },
       'review'
     );
-    assert.deepEqual(getAvailableEffortLevels(orchSlot, models), []);
+    assert.deepEqual(getEffortLevels(orchSlot, orchSlot.model, models), []);
 
     const chatSlot = getProviderModelSlot(settings, 'chat');
     assert.equal(chatSlot.effort?.key, 'agyChatReasoningEffort');

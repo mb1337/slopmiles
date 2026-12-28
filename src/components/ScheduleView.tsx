@@ -129,7 +129,6 @@ export function ScheduleView({
   };
 
   const handleSelectReviewEffort = async (nextEffort: string) => {
-    if (!reviewEffort) return;
     setModelError(null);
     try {
       const res = await api.updateSettings({ [reviewEffort.key]: nextEffort });

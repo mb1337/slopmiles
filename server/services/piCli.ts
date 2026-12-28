@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { EFFORT_LEVELS } from '../../shared/aiModels.js';
 import type { AiModelInfo } from '../../shared/types.js';
 import {
   addRunStep,
@@ -18,8 +19,8 @@ import {
   toRunStep,
 } from './cliRuntime.js';
 
-/** Thinking levels accepted by `pi --thinking`. pi clamps them to what each model supports. */
-export const PI_THINKING_LEVELS = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'] as const;
+/** Levels offered for `pi --thinking`. pi clamps them to what each model supports. */
+export const PI_THINKING_LEVELS = EFFORT_LEVELS.pi_cli;
 
 /**
  * Built-in tools the coach needs: it reads and edits workspace files and runs `node tools/*.mjs`.
@@ -72,19 +73,24 @@ function getPiAgentDir(): string {
   return process.env.PI_CODING_AGENT_DIR?.trim() || path.join(os.homedir(), '.pi', 'agent');
 }
 
+function readPiSetting(key: string): string {
+  try {
+    const parsed = JSON.parse(
+      fs.readFileSync(path.join(getPiAgentDir(), 'settings.json'), 'utf8')
+    ) as Record<string, unknown>;
+    const value = parsed[key];
+    return typeof value === 'string' ? value.trim() : '';
+  } catch {
+    return '';
+  }
+}
+
 /** pi's own default model (`provider/model`) from its settings.json, if one is configured. */
 export function readPiDefaultModel(): string | null {
-  try {
-    const settingsPath = path.join(getPiAgentDir(), 'settings.json');
-    if (!fs.existsSync(settingsPath)) return null;
-    const parsed = JSON.parse(fs.readFileSync(settingsPath, 'utf8')) as Record<string, unknown>;
-    const model = typeof parsed.defaultModel === 'string' ? parsed.defaultModel.trim() : '';
-    const provider = typeof parsed.defaultProvider === 'string' ? parsed.defaultProvider.trim() : '';
-    if (!model) return null;
-    return provider ? `${provider}/${model}` : model;
-  } catch {
-    return null;
-  }
+  const model = readPiSetting('defaultModel');
+  const provider = readPiSetting('defaultProvider');
+  if (!model) return null;
+  return provider ? `${provider}/${model}` : model;
 }
 
 function runCommand(
@@ -174,7 +180,10 @@ export async function listPiModels(configuredPath?: string | null): Promise<{
       ['--list-models', '--offline'],
       20_000
     );
-    const models = parsePiModelList(stdout, readPiDefaultModel());
+    const defaultReasoningEffort = readPiSetting('defaultThinkingLevel');
+    const models = parsePiModelList(stdout, readPiDefaultModel()).map((model) =>
+      defaultReasoningEffort ? { ...model, defaultReasoningEffort } : model
+    );
     if (models.length > 0) {
       cachedPiModels = models;
       return { models, live: true };
@@ -183,8 +192,10 @@ export async function listPiModels(configuredPath?: string | null): Promise<{
       .split(/\r?\n/)
       .map((l) => l.trim())
       .filter(Boolean)[0];
+    // A clean exit with no models means no provider is signed in; anything else is a failed lookup.
+    if (code === 0) cachedPiModels = [];
     return {
-      models: [],
+      models: cachedPiModels,
       live: false,
       error:
         code === 0
@@ -193,7 +204,7 @@ export async function listPiModels(configuredPath?: string | null): Promise<{
     };
   } catch (err) {
     return {
-      models: [],
+      models: cachedPiModels,
       live: false,
       error: err instanceof Error ? err.message : String(err),
     };

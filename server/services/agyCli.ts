@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { FALLBACK_AGY_MODELS, withoutHiddenEfforts } from '../../shared/aiModels.js';
 import type { AiModelInfo } from '../../shared/types.js';
 import {
   addRunStep,
@@ -23,39 +24,6 @@ export const AGY_EFFORT_ORDER = ['none', 'low', 'medium', 'high', 'xhigh', 'max'
 
 const AGY_ID_EFFORT_RE = /^(.+)-(none|low|medium|high|xhigh|max)$/i;
 const AGY_LABEL_EFFORT_RE = /^(.+?)\s*\((none|low|medium|high|xhigh|max)\)$/i;
-
-export const FALLBACK_AGY_MODELS: AiModelInfo[] = [
-  {
-    id: 'gemini-4-neon',
-    label: 'Gemini Neon',
-    reasoningEfforts: ['low', 'medium', 'high', 'xhigh'],
-  },
-  {
-    id: 'gemini-4-carbon',
-    label: 'Gemini Carbon',
-    reasoningEfforts: ['low', 'medium', 'high'],
-  },
-  {
-    id: 'gemini-helium',
-    label: 'Gemini Helium',
-    reasoningEfforts: ['low', 'medium', 'high', 'xhigh'],
-  },
-  {
-    id: 'gemini-4-hydrogen',
-    label: 'Gemini Hydrogen',
-    reasoningEfforts: ['low', 'medium', 'high', 'xhigh'],
-  },
-  {
-    id: 'claude-opus-5-5',
-    label: 'Claude Opus 5.5',
-    reasoningEfforts: ['low', 'medium', 'high'],
-  },
-  {
-    id: 'claude-sonnet-5-5',
-    label: 'Claude Sonnet 5.5',
-    reasoningEfforts: ['low', 'medium', 'high'],
-  },
-];
 
 let cachedAgyModels: AiModelInfo[] | null = null;
 
@@ -176,7 +144,7 @@ export async function listAgyModels(configuredPath?: string | null): Promise<{
       label: 'Antigravity CLI',
     });
 
-    const parsed = parseAgyModelList(stdout);
+    const parsed = withoutHiddenEfforts(parseAgyModelList(stdout));
     if (parsed.length > 0) {
       cachedAgyModels = parsed;
       return { models: parsed, live: true };
@@ -187,13 +155,13 @@ export async function listAgyModels(configuredPath?: string | null): Promise<{
       .map((line) => (line.split('\r').pop() ?? '').trim())
       .filter(Boolean);
     return {
-      models: FALLBACK_AGY_MODELS,
+      models: getKnownAgyModels(),
       live: false,
       error: redactSecrets(cleaned.join(' ')) || 'No models returned by agy',
     };
   } catch (err) {
     return {
-      models: FALLBACK_AGY_MODELS,
+      models: getKnownAgyModels(),
       live: false,
       error: err instanceof Error ? err.message : String(err),
     };

@@ -3,9 +3,10 @@
  * runs it (same wrapper, same arguments), into tests/fixtures/cli/. The parser tests replay these
  * files, so a CLI that changes its output format fails a test instead of a Sunday-night review.
  *
- *   npm run fixtures:record -- codex claude agy pi
+ *   npm run fixtures:record -- codex claude claude-models agy pi
  *
- * Each run is a real turn on your signed-in account (a few cents at most). Paths, your home folder
+ * Each run is a real turn on your signed-in account (a few cents at most), except `claude-models`,
+ * which only asks for the model list. Paths, your home folder
  * and emails are scrubbed, but read every fixture before you commit it.
  */
 import fs from 'node:fs';
@@ -13,7 +14,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { runAgyWorkspacePrompt, resolveAgyCliPath } from '../server/services/agyCli.js';
-import { runClaudeWorkspacePrompt, resolveClaudeCliPath } from '../server/services/claudeCli.js';
+import { listClaudeModels, runClaudeWorkspacePrompt, resolveClaudeCliPath } from '../server/services/claudeCli.js';
 import { runCodexWorkspacePrompt, resolveCodexCliPath } from '../server/services/codexCli.js';
 import { runPiWorkspacePrompt, resolvePiCliPath } from '../server/services/piCli.js';
 
@@ -31,6 +32,8 @@ interface Recorder {
   file: string;
   resolve: () => string | null;
   run: (shim: string, cwd: string) => Promise<unknown>;
+  /** Drops what the parser doesn't read, such as account details. */
+  trim?: (raw: string) => string;
 }
 
 const RECORDERS: Record<string, Recorder> = {
@@ -65,6 +68,18 @@ const RECORDERS: Record<string, Recorder> = {
         // Chat turns follow the reply as it is written, which adds events to the output.
         onProgress: () => {},
       }),
+  },
+  'claude-models': {
+    name: 'Claude Code model list',
+    isTurn: (args) => args.includes('-p'),
+    file: 'claude-models.jsonl',
+    resolve: () => resolveClaudeCliPath(),
+    run: (shim) => listClaudeModels(shim),
+    trim: (raw) => {
+      const event = JSON.parse(raw);
+      event.response.response = { models: event.response.response.models };
+      return JSON.stringify(event);
+    },
   },
   agy: {
     name: 'Antigravity',
@@ -174,13 +189,14 @@ async function record(key: string): Promise<void> {
   const rawPath = path.join(scratch, 'turn.out');
   const shim = writeTeeShim(scratch, realBin, rawPath, recorder);
   try {
-    console.log(`[fixtures] Recording a ${recorder.name} turn with ${realBin}...`);
+    console.log(`[fixtures] Recording ${recorder.name} with ${realBin}...`);
     await recorder.run(shim, workspace).catch((err) => {
       // A failed turn is still worth looking at, but say so.
       console.warn(`[fixtures] ${recorder.name} turn failed: ${err instanceof Error ? err.message : err}`);
     });
     if (!fs.existsSync(rawPath)) throw new Error(`${recorder.name} printed nothing to record.`);
-    const scrubbed = scrubTranscript(fs.readFileSync(rawPath, 'utf8'), [workspace, fs.realpathSync(workspace), scratch]);
+    const raw = fs.readFileSync(rawPath, 'utf8');
+    const scrubbed = scrubTranscript(recorder.trim?.(raw) ?? raw, [workspace, fs.realpathSync(workspace), scratch]);
     fs.mkdirSync(fixturesDir, { recursive: true });
     const target = path.join(fixturesDir, recorder.file);
     fs.writeFileSync(target, scrubbed.endsWith('\n') ? scrubbed : `${scrubbed}\n`);

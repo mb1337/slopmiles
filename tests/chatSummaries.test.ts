@@ -18,11 +18,10 @@ import {
   deriveSessionTitle,
   getSummaryModelSetting,
   isRetryableTitleFailure,
-  isSmallModelId,
   needsReplySummary,
-  pickSummaryModel,
   settleTitleWithin,
 } from '../server/services/chatSummaries.js';
+import { isSmallModelId, pickSummaryModel } from '../server/services/modelChoice.js';
 
 const AUTO = { model: '', effort: '' };
 

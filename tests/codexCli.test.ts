@@ -80,6 +80,9 @@ if (args.includes('app-server')) {
                   { reasoningEffort: 'medium' },
                   { reasoningEffort: 'high' },
                   { reasoningEffort: 'xhigh' },
+                  { reasoningEffort: 'max' },
+                  { reasoningEffort: 'ultra' },
+                  { reasoningEffort: 'persistent' },
                 ],
               },
               {
@@ -439,7 +442,7 @@ describe('Codex CLI integration', () => {
     db.saveCodexModel('gpt-6.2-sol');
     db.saveCodexChatModel('gpt-6.1-terra');
     db.saveCodexReasoningEffort('high');
-    db.saveCodexChatReasoningEffort('low');
+    db.saveCodexChatReasoningEffort('medium');
 
     const settings = db.getAppSettings();
     assert.equal(settings.aiProvider, 'codex_cli');
@@ -447,12 +450,12 @@ describe('Codex CLI integration', () => {
     assert.equal(settings.codexModel, 'gpt-6.2-sol');
     assert.equal(settings.codexChatModel, 'gpt-6.1-terra');
     assert.equal(settings.codexReasoningEffort, 'high');
-    assert.equal(settings.codexChatReasoningEffort, 'low');
+    assert.equal(settings.codexChatReasoningEffort, 'medium');
 
     const avail = aiProvider.checkWorkspaceCoachAvailability('coach_chat');
     assert.equal(avail.available, true);
     assert.equal(avail.generatorMode, 'codex_cli');
-    assert.equal(avail.modelUsed, 'GPT-6.1 Terra (Low)');
+    assert.equal(avail.modelUsed, 'GPT-6.1 Terra (Medium)');
 
     const result = await coachChat.runCoachChatTurn({
       message: 'Remember I prefer soft trail loops for easy runs.',
@@ -460,7 +463,7 @@ describe('Codex CLI integration', () => {
     });
 
     assert.equal(result.assistantMessage.generatorMode, 'codex_cli');
-    assert.equal(result.assistantMessage.modelUsed, 'GPT-6.1 Terra (Low)');
+    assert.equal(result.assistantMessage.modelUsed, 'GPT-6.1 Terra (Medium)');
     assert.equal(result.assistantMessage.content, 'Got it — noted your trail preference!');
     assert.ok(
       result.memories.some((m) =>

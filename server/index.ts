@@ -177,16 +177,14 @@ import {
   type PwaIconVariant,
 } from '../shared/pwaIcons.js';
 import { buildIcsForReport } from './services/icsExport.js';
-import { listAgyModels, splitLegacyAgyModelId } from './services/agyCli.js';
-import { listCodexModels } from './services/codexCli.js';
+import { splitLegacyAgyModelId } from './services/agyCli.js';
 import {
   getHarnessesStatus,
   isSupportedHarnessProvider,
   startHarnessJob,
   uninstallManagedHarness,
 } from './services/harnessManager.js';
-import { listPiModels } from './services/piCli.js';
-import { listClaudeModels } from './services/claudeCli.js';
+import { listProviderModels, startModelRefresh, stopModelRefresh } from './services/modelRefresh.js';
 import {
   checkAuthRateLimit,
   clearSessionCookie,
@@ -801,26 +799,22 @@ app.put('/api/settings', (req, res) => {
 
 // List available Antigravity CLI models from Google AI Pro account
 app.get('/api/agy/models', async (_req, res) => {
-  const result = await listAgyModels(getAgyCliPath());
-  res.json(result);
+  res.json(await listProviderModels('antigravity_cli'));
 });
 
 // List available OpenAI Codex CLI models
 app.get('/api/codex/models', async (_req, res) => {
-  const result = await listCodexModels(getCodexCliPath());
-  res.json(result);
+  res.json(await listProviderModels('codex_cli'));
 });
 
 // List models pi can use (only providers it has credentials for)
 app.get('/api/pi/models', async (_req, res) => {
-  const result = await listPiModels(getPiCliPath());
-  res.json(result);
+  res.json(await listProviderModels('pi_cli'));
 });
 
 // List Claude models and whether Claude Code is signed in
 app.get('/api/claude/models', async (_req, res) => {
-  const result = await listClaudeModels(getClaudeCliPath());
-  res.json(result);
+  res.json(await listProviderModels('claude_cli'));
 });
 
 // Detect, install, update, and remove AI agent harnesses on the server
@@ -2450,6 +2444,7 @@ const server = app.listen(PORT, HOST, () => {
     console.log('[auth] Website auth enabled. Generate a one-time login link with: npm run auth:link');
   }
   startShoeCuration();
+  startModelRefresh();
 });
 
 let shuttingDown = false;
@@ -2459,6 +2454,7 @@ function gracefulShutdown(signal: string) {
   console.log(`[api] Received ${signal}, shutting down cleanly...`);
   stopWeeklyScheduler();
   stopShoeCuration();
+  stopModelRefresh();
   closeApnsConnections();
   killAllCliProcesses();
   server.close(() => {

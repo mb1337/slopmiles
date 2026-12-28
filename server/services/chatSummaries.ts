@@ -7,7 +7,7 @@ import {
   cutChatPreview,
   cutChatTitle,
 } from '../../shared/chatSessions.js';
-import type { AiModelInfo } from '../../shared/types.js';
+import type { ModelChoice } from '../../shared/aiModels.js';
 import {
   getAgySummaryModel,
   getClaudeSummaryEffort,
@@ -19,13 +19,14 @@ import {
   getPiSummaryThinkingLevel,
   stripMarkdownForPreview,
 } from '../db.js';
-import { getKnownAgyModels, getModelDisplayLabel } from './agyCli.js';
-import { getClaudeModelDisplayLabel, getKnownClaudeModels } from './claudeCli.js';
+import { getModelDisplayLabel } from './agyCli.js';
+import { getClaudeModelDisplayLabel } from './claudeCli.js';
 import { runWorkspaceCoachPrompt, type WorkspaceCoachAvailability } from './aiProvider.js';
 import { CoachUsageLimitError } from './usageLimits.js';
 import { CoachRunStoppedError } from './cliRuntime.js';
-import { getCodexModelDisplayLabel, getKnownCodexModels } from './codexCli.js';
-import { getKnownPiModels, getPiModelDisplayLabel, readPiDefaultModel } from './piCli.js';
+import { getCodexModelDisplayLabel } from './codexCli.js';
+import { getKnownModels, pickSummaryModel } from './modelChoice.js';
+import { getPiModelDisplayLabel } from './piCli.js';
 
 /** How long a finished reply waits for its chat's title; a later title is saved when it arrives. */
 export const SESSION_TITLE_GRACE_MS = 3_000;
@@ -50,37 +51,7 @@ export function needsReplySummary(reply: string): boolean {
   return stripMarkdownForPreview(reply).length > CHAT_PREVIEW_MAX_CHARS;
 }
 
-const SMALL_MODEL_RE = /(?:^|[-_/.:\s])(mini|nano|haiku|flash|lite|small|tiny)(?=$|[-_/.:\s\d])/i;
-
-export function isSmallModelId(modelId: string): boolean {
-  return SMALL_MODEL_RE.test(modelId);
-}
-
-/** The lowest reasoning level a model takes, from the ones that mean "think little or not at all". */
-function lowestEffort(model: AiModelInfo | undefined, fallback: string): string {
-  const efforts = model?.reasoningEfforts;
-  if (!efforts || efforts.length === 0) return fallback;
-  for (const level of ['none', 'off', 'minimal', 'low']) {
-    if (efforts.includes(level)) return level;
-  }
-  return fallback;
-}
-
-/** The part of a model id two models must share to be from the same family or provider. */
-function familyOf(modelId: string, provider: Provider): string {
-  const id = modelId.trim().toLowerCase();
-  if (provider === 'pi_cli') return id.split('/')[0] ?? '';
-  return id.split(/[-_/.]/)[0] ?? '';
-}
-
-export interface SummaryModelSetting {
-  /** Blank picks a small model automatically. */
-  model: string;
-  /** Blank uses the model's lowest level. */
-  effort: string;
-}
-
-export function getSummaryModelSetting(provider: Provider): SummaryModelSetting {
+export function getSummaryModelSetting(provider: Provider): ModelChoice {
   switch (provider) {
     case 'codex_cli':
       return { model: getCodexSummaryModel(), effort: getCodexSummaryReasoningEffort() };
@@ -93,62 +64,12 @@ export function getSummaryModelSetting(provider: Provider): SummaryModelSetting 
   }
 }
 
-/**
- * The model and reasoning level for titles and summaries: the one chosen in Settings, or else a
- * small model the provider is known to offer, from the chat model's family when there is one,
- * else the chat model itself. A level left blank is the model's lowest.
- */
-export function pickSummaryModel(
-  availability: AvailableCoach,
-  setting: SummaryModelSetting,
-  knownModels: AiModelInfo[]
-): { model: string; effort: string } {
-  const provider = availability.generatorMode;
-  const fallbackEffort = provider === 'pi_cli' ? 'off' : 'low';
-  const withEffort = (model: string) => ({
-    model,
-    effort:
-      setting.effort.trim() ||
-      lowestEffort(
-        knownModels.find((m) => m.id === model),
-        fallbackEffort
-      ),
-  });
-
-  if (setting.model.trim()) return withEffort(setting.model.trim());
-
-  const chatModel =
-    availability.model.trim() || (provider === 'pi_cli' ? (readPiDefaultModel() ?? '') : '');
-  if (chatModel && isSmallModelId(chatModel)) return withEffort(chatModel);
-
-  const small = knownModels.filter((m) => isSmallModelId(m.id));
-  const family = chatModel ? familyOf(chatModel, provider) : '';
-  const sameFamily = family ? small.find((m) => familyOf(m.id, provider) === family) : undefined;
-  // pi lists only providers it can sign in to, so any of them works; other CLIs offer a fixed
-  // set, but a small model from another family still beats the full-size chat model.
-  const picked = sameFamily ?? small[0];
-  return withEffort(picked ? picked.id : availability.model);
-}
-
-function knownModelsFor(provider: Provider): AiModelInfo[] {
-  switch (provider) {
-    case 'codex_cli':
-      return getKnownCodexModels();
-    case 'antigravity_cli':
-      return getKnownAgyModels();
-    case 'pi_cli':
-      return getKnownPiModels();
-    case 'claude_cli':
-      return getKnownClaudeModels();
-  }
-}
-
 function withSummaryModel(availability: AvailableCoach): AvailableCoach {
   const provider = availability.generatorMode;
   const { model, effort } = pickSummaryModel(
     availability,
     getSummaryModelSetting(provider),
-    knownModelsFor(provider)
+    getKnownModels(provider)
   );
   switch (availability.generatorMode) {
     case 'codex_cli':

@@ -5,8 +5,8 @@ import { supportsAnchorPositionArea } from '../lib/browser';
 import {
   type ProviderModelSlot,
   formatReasoningEffortLabel,
-  getAvailableEffortLevels,
-  getDefaultModelOptionLabel,
+  getEffortLevels,
+  resolveSlot,
 } from '../lib/models';
 
 /**
@@ -14,12 +14,10 @@ import {
  * model as a list, the effort as chips under it. Used by the chat box and by Settings.
  */
 export function ModelPicker({
-  slot,
+  slot: savedSlot,
   models,
   label,
   disabled = false,
-  defaultModelLabel,
-  defaultEffortLabel,
   onSelectModel,
   onSelectEffort,
 }: {
@@ -28,10 +26,6 @@ export function ModelPicker({
   /** What the model is for, such as "Chat model". */
   label: string;
   disabled?: boolean;
-  /** The blank model's name, when it means something other than the CLI's default. */
-  defaultModelLabel?: string;
-  /** The blank effort's name, when it means something other than the CLI's default. */
-  defaultEffortLabel?: string;
   onSelectModel: (modelId: string) => void | Promise<void>;
   onSelectEffort: (effort: string) => void | Promise<void>;
 }) {
@@ -42,29 +36,24 @@ export function ModelPicker({
   const [open, setOpen] = useState(false);
   const [highlightedIdx, setHighlightedIdx] = useState(0);
 
+  const slot = resolveSlot(savedSlot, models);
   const activeModel = slot.model;
   const effort = slot.effort;
-  const activeEffort = effort?.value ?? '';
-  const efforts = getAvailableEffortLevels(slot, models);
-  const showEffort = Boolean(effort) && efforts.length > 0;
-  const blankModelLabel = defaultModelLabel ?? getDefaultModelOptionLabel(slot, models);
-  const effortLabel = (level: string) =>
-    !level && defaultEffortLabel ? defaultEffortLabel : formatReasoningEffortLabel(level);
+  const efforts = getEffortLevels(slot, activeModel, models);
+  const showEffort = efforts.length > 0;
+  const activeEffort = showEffort ? effort.value : '';
 
   const options = useMemo(() => {
     const list = models.map((m) => ({ id: m.id, label: m.label }));
-    const withCustom =
-      activeModel && !list.some((m) => m.id === activeModel)
-        ? [{ id: activeModel, label: activeModel }, ...list]
-        : list;
-    if (!slot.allowsDefaultModel) return withCustom;
-    return [{ id: '', label: blankModelLabel }, ...withCustom];
-  }, [models, activeModel, slot.allowsDefaultModel, blankModelLabel]);
+    return activeModel && !list.some((m) => m.id === activeModel)
+      ? [{ id: activeModel, label: activeModel }, ...list]
+      : list;
+  }, [models, activeModel]);
 
   const activeModelLabel =
-    options.find((m) => m.id === activeModel)?.label ?? (activeModel || slot.displayName);
+    options.find((m) => m.id === activeModel)?.label ?? `No ${slot.cliName} models`;
   const activeLabel = activeEffort
-    ? `${activeModelLabel} · ${effortLabel(activeEffort)}`
+    ? `${activeModelLabel} · ${formatReasoningEffortLabel(activeEffort)}`
     : activeModelLabel;
 
   const positionFallbackPopover = useCallback(() => {
@@ -167,7 +156,7 @@ export function ModelPicker({
         aria-haspopup={showEffort ? 'dialog' : 'listbox'}
         aria-expanded={open}
         aria-controls={popoverId}
-        disabled={disabled}
+        disabled={disabled || options.length === 0}
         onKeyDown={(e) => {
           if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
             e.preventDefault();
@@ -190,9 +179,7 @@ export function ModelPicker({
         id={popoverId}
         popover="auto"
         role={showEffort ? 'dialog' : undefined}
-        aria-label={
-          effort && showEffort ? `${label} and ${effort.label.toLowerCase()}` : undefined
-        }
+        aria-label={showEffort ? `${label} and ${effort.label.toLowerCase()}` : undefined}
         className="slop-popover slop-msg-in max-h-80 min-w-[230px] max-w-[calc(100dvw-2rem)] overflow-y-auto rounded-2xl border border-black/[0.1] bg-slop-surface p-1.5 shadow-lg dark:border-white/[0.12]"
       >
         <div role="listbox" aria-label={`Select ${label.toLowerCase()}`} onKeyDown={handleListboxKeyDown}>
@@ -200,7 +187,7 @@ export function ModelPicker({
             const selected = m.id === activeModel;
             return (
               <button
-                key={m.id || '__default__'}
+                key={m.id}
                 ref={(el) => {
                   optionRefs.current[idx] = el;
                 }}
@@ -222,17 +209,17 @@ export function ModelPicker({
           })}
         </div>
 
-        {effort && showEffort && (
+        {showEffort && (
           <div className="mt-1.5 border-t border-black/[0.08] px-2 pb-1 pt-2 dark:border-white/[0.1]">
             <div className="text-[0.625rem] font-bold uppercase tracking-wider text-stone-500 dark:text-stone-400">
               {effort.label}
             </div>
             <div role="radiogroup" aria-label={effort.label} className="mt-1.5 flex flex-wrap gap-1">
-              {['', ...efforts].map((level) => {
+              {efforts.map((level) => {
                 const selected = level === activeEffort;
                 return (
                   <button
-                    key={level || '__default__'}
+                    key={level}
                     type="button"
                     role="radio"
                     aria-checked={selected}
@@ -243,7 +230,7 @@ export function ModelPicker({
                         : 'bg-slop-panel text-stone-700 hover:bg-black/[0.08] dark:text-stone-300 dark:hover:bg-white/[0.1]'
                     }`}
                   >
-                    {effortLabel(level)}
+                    {formatReasoningEffortLabel(level)}
                   </button>
                 );
               })}
