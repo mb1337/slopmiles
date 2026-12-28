@@ -791,7 +791,7 @@ function printPlanTotals(rel, roadmapRel) {
     const mdDir = path.dirname(path.join(root, rel));
     const mdPath = path.join(mdDir, w.workoutFile || `workouts/${w.date}.md`);
     if (!w.strengthStructure && (w.workoutType === 'strength' || hasStrengthAddonMarkdown(mdPath))) {
-      console.log(`- CHECK: ${w.date} "${w.title}" has strength work without a "strengthStructure", so it can't be sent to Apple Watch`);
+      console.log(`- CHECK: ${w.date} "${w.title}" has strength work without a "strengthStructure", so it can't be sent to the watch`);
     }
   }
   for (const w of plan) {

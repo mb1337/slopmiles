@@ -50,6 +50,83 @@ nonisolated struct AppleHealthSyncResponse: Decodable, Sendable {
     var autoAmendmentStarted: Bool?
 }
 
+/// `GarminStatus` in shared/types.ts.
+nonisolated struct GarminStatus: Codable, Sendable, Hashable {
+    var enabled: Bool
+    var connected: Bool
+    var hasData: Bool
+    var mfaPending: Bool?
+    var accountName: String?
+    var domain: String?
+    var autoPushWorkouts: Bool
+    var lastSyncAt: String?
+    var lastSyncError: String?
+    var lastWorkoutPushAt: String?
+    var lastWorkoutPushError: String?
+    var pushedWorkoutsCount: Int
+    var workoutsCount: Int
+    var runsCount: Int
+    var dailyMetricsCount: Int
+    var earliestWorkoutDate: String?
+    var latestWorkoutDate: String?
+    var latestDailyDate: String?
+}
+
+nonisolated struct GarminStatusResponse: Decodable, Sendable {
+    var status: GarminStatus
+}
+
+nonisolated struct GarminLoginResponse: Decodable, Sendable {
+    var status: String
+    var mfaSessionId: String?
+    var message: String?
+    var garmin: GarminStatus
+    var settings: AppSettings?
+}
+
+nonisolated struct GarminStateResponse: Decodable, Sendable {
+    var ok: Bool?
+    var status: GarminStatus
+    var settings: AppSettings
+}
+
+nonisolated struct GarminSyncCounts: Decodable, Sendable {
+    var workoutsUpserted: Int
+    var runsUpserted: Int
+    var dailyMetricsUpserted: Int
+}
+
+nonisolated struct GarminSyncResponse: Decodable, Sendable {
+    var ok: Bool?
+    var synced: GarminSyncCounts?
+    var status: GarminStatus
+    var settings: AppSettings
+    var autoAmendmentStarted: Bool?
+}
+
+nonisolated struct GarminWorkoutPushResult: Decodable, Sendable {
+    var pushed: Int
+    var updated: Int
+    var removed: Int
+    var skipped: Int
+    var errors: [String]
+}
+
+nonisolated struct GarminWorkoutPushResponse: Decodable, Sendable {
+    var ok: Bool?
+    var result: GarminWorkoutPushResult
+    var status: GarminStatus
+    var settings: AppSettings
+}
+
+nonisolated struct GarminClearWorkoutsResponse: Decodable, Sendable {
+    var ok: Bool?
+    var removed: Int
+    var errors: [String]?
+    var status: GarminStatus
+    var settings: AppSettings
+}
+
 nonisolated struct HealthLap: Codable, Sendable, Hashable {
     var index: Int
     var kind: String
@@ -240,16 +317,26 @@ nonisolated struct AppleHealthSyncRequest: Encodable, Sendable {
 
 /// Mirrors shared/dataSources.ts.
 nonisolated enum DataSources {
-    /// Apple Health and demo data each have their own plan/review history.
+    /// Apple Health and Garmin share the athlete's real training history; demo has its own.
     static func sharesHistory(_ a: String?, _ b: String?) -> Bool {
         guard let a, let b else { return true }
-        return a == b
+        if a == b { return true }
+        return (a == "demo") == (b == "demo")
     }
 
     static func label(_ source: String?) -> String {
         switch source {
         case "demo": String(localized: "Demo")
+        case "garmin": String(localized: "Garmin")
         default: String(localized: "Apple Health")
+        }
+    }
+
+    static func watchLabel(_ source: String?) -> String {
+        switch source {
+        case "garmin": String(localized: "Garmin")
+        case "apple_health": String(localized: "Apple Watch")
+        default: String(localized: "Watch")
         }
     }
 }

@@ -237,7 +237,11 @@ export function RacesView({
       <section className="border-t border-black/[0.08] pt-7 dark:border-white/[0.08]">
         <h2 className="font-display text-lg font-bold text-slop-ink">Fitness Trends</h2>
         {fitness ? (
-          <FitnessCharts fitness={fitness} themeColor={settings.themeColor} />
+          <FitnessCharts
+            fitness={fitness}
+            themeColor={settings.themeColor}
+            dataSource={settings.dataSource}
+          />
         ) : fitnessError ? (
           <div className="mt-3 flex flex-wrap items-center gap-3 text-sm text-stone-600 dark:text-stone-400">
             <span>Couldn&apos;t load your fitness data. {fitnessError}</span>

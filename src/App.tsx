@@ -186,6 +186,13 @@ function SlopMascotLogo({
   );
 }
 
+/** True when a settings change means other runs: another source, or a Garmin sync or data deletion. */
+function haveRunsChanged(prev: AppSettings, next: AppSettings): boolean {
+  return (
+    prev.dataSource !== next.dataSource || prev.garmin?.lastSyncAt !== next.garmin?.lastSyncAt
+  );
+}
+
 function formatReviewCompletionBanner(
   report: WeeklyReportRecord,
   assessment?: AssessmentRecord,
@@ -384,6 +391,12 @@ export default function App() {
     api.markAssessmentRead(id).then(setUnread, () => undefined);
     closeNotifications(`slopmiles-assessment-${id}`);
   }, []);
+
+  /** Loads runs again after the source, or what it holds, changed. */
+  const reloadRuns = useCallback(() => {
+    setLiveSync(null);
+    void refreshPersistedRuns().then(() => syncLiveRuns(false));
+  }, [refreshPersistedRuns, syncLiveRuns]);
 
   const lastLoadedAtRef = useRef(0);
   const isBackgroundRefreshingRef = useRef(false);
@@ -1668,11 +1681,10 @@ export default function App() {
                 : null
           }
           onSettingsUpdated={(next) => {
-            const sourceChanged = settings.dataSource !== next.dataSource;
+            const runsChanged = haveRunsChanged(settings, next);
             setSettings(next);
-            if (sourceChanged) {
-              setLiveSync(null);
-              void refreshPersistedRuns();
+            if (runsChanged) {
+              reloadRuns();
             }
           }}
           onFinished={(next, { generatePlan }) => {
@@ -2124,11 +2136,10 @@ export default function App() {
                 <CoachChatView
                   settings={settings}
                   onSettingsUpdated={(next) => {
-                    const sourceChanged = settings.dataSource !== next.dataSource;
+                    const runsChanged = haveRunsChanged(settings, next);
                     setSettings(next);
-                    if (sourceChanged) {
-                      setLiveSync(null);
-                      void refreshPersistedRuns();
+                    if (runsChanged) {
+                      reloadRuns();
                       void api
                         .getAssessments()
                         .then((res) => {
@@ -2201,15 +2212,14 @@ export default function App() {
                   activeTab={settingsTab}
                   onTabChange={switchSettingsTab}
                   onUpdated={(next, updatedReports) => {
-                    const sourceChanged = settings.dataSource !== next.dataSource;
+                    const runsChanged = haveRunsChanged(settings, next);
                     setSettings(next);
                     if (updatedReports && updatedReports.length > 0) {
                       const byId = new Map(updatedReports.map((r) => [r.id, r]));
                       setReports((prev) => prev.map((r) => byId.get(r.id) ?? r));
                     }
-                    if (sourceChanged) {
-                      setLiveSync(null);
-                      void refreshPersistedRuns();
+                    if (runsChanged) {
+                      reloadRuns();
                       void api
                         .getAssessments()
                         .then((res) => {

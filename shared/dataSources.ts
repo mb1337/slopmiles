@@ -1,17 +1,21 @@
-import type { DataSourceMode, WeeklyReportRecord } from './types.js';
+import type { DataSourceMode, HealthDataSource, WeeklyReportRecord } from './types.js';
 
-export const DATA_SOURCES: readonly DataSourceMode[] = ['demo', 'apple_health'];
+export const DATA_SOURCES: readonly DataSourceMode[] = ['demo', 'apple_health', 'garmin'];
 
 export function isDataSourceMode(value: unknown): value is DataSourceMode {
   return typeof value === 'string' && (DATA_SOURCES as readonly string[]).includes(value);
 }
 
+export function isHealthDataSource(value: unknown): value is HealthDataSource {
+  return value === 'apple_health' || value === 'garmin';
+}
+
 /**
- * Data sources whose plans, reviews, assessments and roadmaps form one history. Apple Health is
- * the athlete's real training; demo data has a history of its own.
+ * Data sources whose plans, reviews, assessments and roadmaps form one history. Apple Health and
+ * Garmin are the athlete's real training; demo data has a history of its own.
  */
 export function historySourcesFor(source: DataSourceMode): DataSourceMode[] {
-  return [source];
+  return source === 'demo' ? ['demo'] : ['apple_health', 'garmin'];
 }
 
 /** True when records from `a` belong to the same history as `b` (see historySourcesFor). */
@@ -47,7 +51,20 @@ export function dataSourceLabel(source: DataSourceMode | string | null | undefin
   switch (source) {
     case 'demo':
       return 'Demo';
+    case 'garmin':
+      return 'Garmin';
     default:
       return 'Apple Health';
+  }
+}
+
+export function watchLabelForSource(source: DataSourceMode | string | null | undefined): string {
+  switch (source) {
+    case 'garmin':
+      return 'Garmin';
+    case 'apple_health':
+      return 'Apple Watch';
+    default:
+      return 'Watch';
   }
 }

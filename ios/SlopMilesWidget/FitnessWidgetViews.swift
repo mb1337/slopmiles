@@ -311,7 +311,7 @@ private struct NoLoadView: View {
                         .foregroundStyle(WidgetTokens.ink)
                 }
                 Spacer(minLength: 8)
-                Text("Fitness and fatigue need two weeks of Apple Health runs with heart rate.")
+                Text("Fitness and fatigue need two weeks of watch runs with heart rate.")
                     .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(WidgetTokens.muted)
                     .fixedSize(horizontal: false, vertical: true)

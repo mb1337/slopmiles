@@ -18,6 +18,7 @@ import {
   Sun,
   Terminal,
   Trash2,
+  Watch,
 } from 'lucide-react';
 import type {
   AiProviderMode,
@@ -61,6 +62,7 @@ import { MascotImage } from './MascotImage';
 import { MobilePairingDialog } from './MobilePairingDialog';
 import { NotificationsView } from './NotificationsView';
 import { AppleHealthSummary } from './AppleHealthSummary';
+import { GarminSection } from './GarminSection';
 import { ScheduleView } from './ScheduleView';
 import { CoachMemoriesSection } from './CoachMemoriesSection';
 import { SummaryModelPicker } from './SummaryModelPicker';
@@ -1567,48 +1569,78 @@ export function SettingsView({
           <section>
             <h2 className="font-display text-lg font-bold text-slop-ink">Run Data</h2>
 
-            {(settings.demoDataAvailable ?? import.meta.env.DEV) && (
-              <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
-                {[
-                  { id: 'apple_health' as const, title: 'Apple Health', icon: HeartPulse },
-                  { id: 'demo' as const, title: 'Demo Runs', icon: Database },
-                ].map((opt) => {
-                  const Icon = opt.icon;
-                  const unavailable = opt.id === 'apple_health' && !settings.appleHealth?.hasData;
-                  const selected = dataSource === opt.id && !unavailable;
-                  return (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      disabled={unavailable}
-                      title={unavailable ? 'Turn on Apple Health in the SlopMiles iOS app first' : undefined}
-                      onClick={() => handleSelectDataSource(opt.id)}
-                      className={`rounded-xl border p-3.5 text-left transition disabled:cursor-not-allowed disabled:opacity-50 ${
-                        selected
-                          ? 'border-slop-accent bg-slop-soft-tint/65'
-                          : 'border-black/[0.08] bg-slop-panel/60 hover:bg-slop-panel dark:border-white/[0.1]'
-                      }`}
-                    >
-                      <div className="flex items-center justify-between">
-                        <Icon className="h-4.5 w-4.5 text-slop-ink" />
-                        {selected && (
-                          <span className="bg-slop-accent rounded-md px-2 py-0.5 text-[10px] font-bold text-white">
-                            Active
-                          </span>
-                        )}
-                      </div>
-                      <div className="font-display mt-2 text-base font-bold text-slop-ink">
-                        {opt.title}
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
-            )}
+            <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-3">
+              {[
+                {
+                  id: 'apple_health' as const,
+                  title: 'Apple Health',
+                  icon: HeartPulse,
+                  unavailable: !settings.appleHealth?.hasData,
+                  reason: 'Turn on Apple Health in the SlopMiles iOS app first',
+                },
+                {
+                  id: 'garmin' as const,
+                  title: 'Garmin',
+                  icon: Watch,
+                  unavailable: !settings.garmin?.connected && !settings.garmin?.hasData,
+                  reason: 'Sign in to Garmin Connect below first',
+                },
+                ...((settings.demoDataAvailable ?? import.meta.env.DEV)
+                  ? [
+                      {
+                        id: 'demo' as const,
+                        title: 'Demo Runs',
+                        icon: Database,
+                        unavailable: false,
+                        reason: undefined,
+                      },
+                    ]
+                  : []),
+              ].map((opt) => {
+                const Icon = opt.icon;
+                const selected = dataSource === opt.id && !opt.unavailable;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    disabled={opt.unavailable}
+                    title={opt.unavailable ? opt.reason : undefined}
+                    onClick={() => handleSelectDataSource(opt.id)}
+                    className={`rounded-xl border p-3.5 text-left transition disabled:cursor-not-allowed disabled:opacity-50 ${
+                      selected
+                        ? 'border-slop-accent bg-slop-soft-tint/65'
+                        : 'border-black/[0.08] bg-slop-panel/60 hover:bg-slop-panel dark:border-white/[0.1]'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between">
+                      <Icon className="h-4.5 w-4.5 text-slop-ink" />
+                      {selected && (
+                        <span className="bg-slop-accent rounded-md px-2 py-0.5 text-[10px] font-bold text-white">
+                          Active
+                        </span>
+                      )}
+                    </div>
+                    <div className="font-display mt-2 text-base font-bold text-slop-ink">
+                      {opt.title}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
 
             <AppleHealthSummary
               status={settings.appleHealth}
               active={dataSource === 'apple_health' && Boolean(settings.appleHealth?.hasData)}
+            />
+
+            <GarminSection
+              status={settings.garmin}
+              active={
+                dataSource === 'garmin' &&
+                Boolean(settings.garmin?.connected || settings.garmin?.hasData)
+              }
+              onSettingsUpdated={onUpdated}
+              onNotice={(kind, msg) => showToast(kind, msg)}
             />
           </section>
 
@@ -1739,9 +1771,10 @@ export function SettingsView({
                   </h2>
                 </div>
                 <p className="mt-1.5 max-w-2xl text-xs leading-relaxed text-stone-600 dark:text-stone-400 sm:text-sm">
-                  Permanently remove all synced runs, uploaded Apple Health data, training plans, weekly
-                  reviews, roadmaps, assessments, coach notes, chat history, shoes, races, and VDOT. Your AI
-                  connections, training profile, theme, and schedule settings will stay intact.
+                  Permanently remove all synced runs, synced watch &amp; health data (Apple Health and
+                  Garmin), training plans, weekly reviews, roadmaps, assessments, coach notes, chat
+                  history, shoes, races, and VDOT. Your Garmin and AI connections, training profile,
+                  theme, and schedule settings will stay intact.
                 </p>
               </div>
               <button
@@ -1790,7 +1823,10 @@ export function SettingsView({
           <p>This permanently removes your training data and can&apos;t be undone:</p>
           <ul className="list-disc space-y-1 pl-5 text-xs text-stone-700 dark:text-stone-300 sm:text-sm">
             <li>Synced runs, run corrections &amp; run notes</li>
-            <li>Apple Health data uploaded to this server (nothing is deleted from your iPhone)</li>
+            <li>
+              Apple Health and Garmin data stored on this server (nothing you recorded is deleted
+              from your iPhone or Garmin Connect)
+            </li>
             <li>Training plans &amp; weekly reviews</li>
             <li>Macrocycle roadmaps &amp; assessments</li>
             <li>Coach notes &amp; chat history</li>

@@ -8,6 +8,7 @@ import type {
   VdotRecord,
 } from '../../shared/types.js';
 import { formatClock } from '../../shared/format.js';
+import { isHealthDataSource } from '../../shared/dataSources.js';
 import { isVdotRaceDistance, parseClockSeconds, parseRaceDistanceMeters } from '../../shared/races.js';
 import { addDaysIso, getWeekStartDow, getWeekStartForDate } from '../../shared/trainingWeeks.js';
 import { isVdotStale, predictRaceSeconds, vdotFromRace } from '../../shared/vdot.js';
@@ -16,6 +17,7 @@ import {
   getAppleHealthStatus,
   getCurrentVdot,
   getDataSource,
+  getGarminStatus,
   getScheduleConfig,
   listRaces,
   listRunCorrections,
@@ -171,11 +173,14 @@ function buildVdotTrend(history: VdotHistoryEntry[], todayIso: string): FitnessR
 let cachedHealth: { key: string; health: FitnessHealth | null } | null = null;
 
 function getFitnessHealth(todayIso: string): FitnessHealth | null {
-  if (getDataSource() !== 'apple_health') return null;
+  const source = getDataSource();
+  if (!isHealthDataSource(source)) return null;
   const schedule = getScheduleConfig();
   const corrections = listRunCorrections();
-  const { lastSyncAt, workoutsCount, dailyMetricsCount } = getAppleHealthStatus();
+  const { lastSyncAt, workoutsCount, dailyMetricsCount } =
+    source === 'garmin' ? getGarminStatus() : getAppleHealthStatus();
   const key = JSON.stringify([
+    source,
     todayIso,
     schedule.timezone,
     schedule.dayOfWeek,
@@ -186,6 +191,7 @@ function getFitnessHealth(todayIso: string): FitnessHealth | null {
   ]);
   if (cachedHealth?.key !== key) {
     const context = buildHealthCoachContext({
+      source,
       todayIso,
       timezone: schedule.timezone,
       active: true,

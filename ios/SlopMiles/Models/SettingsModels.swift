@@ -80,6 +80,7 @@ nonisolated struct AppSettings: Codable, Sendable, Hashable {
     /// Local 24h "HH:MM" per lowercase weekday name.
     var defaultWorkoutTimes: [String: String]?
     var appleHealth: AppleHealthStatus?
+    var garmin: GarminStatus?
     /// Push notification preferences, shared by the web app and every device.
     var notifications: PushNotificationConfig?
     /// False on a fresh server until first-run setup is finished or skipped.

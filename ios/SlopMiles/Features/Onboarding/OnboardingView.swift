@@ -417,6 +417,7 @@ struct OnboardingView: View {
             )
             if let settings {
                 appleHealthCard(settings)
+                garminCard(settings)
                 if settings.demoDataAvailable == true {
                     sourceCard(
                         title: String(localized: "Demo runs"),
@@ -472,6 +473,22 @@ struct OnboardingView: View {
                     .disabled(isBusy)
                 }
             }
+        }
+    }
+
+    private func garminCard(_ settings: AppSettings) -> some View {
+        let garmin = settings.garmin
+        let active = settings.dataSource == "garmin" && (garmin?.connected == true || garmin?.hasData == true)
+        return sourceCard(
+            title: String(localized: "Garmin"),
+            detail: garmin?.connected == true
+                ? (garmin?.accountName.map { String(localized: "Connected as \($0). Syncs runs, health metrics, and pushes planned workouts to your Garmin calendar.") }
+                    ?? String(localized: "Connected to Garmin Connect."))
+                : String(localized: "Sign in to Garmin Connect to sync runs, health metrics, and push planned workouts to your watch."),
+            systemImage: "applewatch.radiowaves.left.and.right",
+            active: active
+        ) {
+            GarminSection(showsRule: false, compact: true)
         }
     }
 
@@ -823,6 +840,7 @@ struct OnboardingView: View {
     private var runsSummary: String {
         switch settings?.dataSource {
         case "demo": String(localized: "Demo runs")
+        case "garmin": hasRunSource ? String(localized: "Garmin") : String(localized: "Garmin (not connected yet)")
         default: hasRunSource ? String(localized: "Apple Health") : String(localized: "Apple Health (not synced yet)")
         }
     }
@@ -831,8 +849,8 @@ struct OnboardingView: View {
         guard let settings else { return nil }
         if !hasRunSource {
             return session.needsInitialAssessment
-                ? String(localized: "Turn on Apple Health first for a useful assessment.")
-                : String(localized: "Turn on Apple Health so your coach can review your weeks.")
+                ? String(localized: "Turn on Apple Health or connect Garmin first for a useful assessment.")
+                : String(localized: "Turn on Apple Health or connect Garmin so your coach can review your weeks.")
         }
         let provider = AIProvider(settingsValue: settings.aiProvider)
         if !AIProviderSection.isAvailable(provider, settings) {
@@ -847,6 +865,7 @@ struct OnboardingView: View {
         guard let settings else { return false }
         switch settings.dataSource {
         case "apple_health": return settings.appleHealth?.hasData == true || session.health.isEnabled
+        case "garmin": return settings.garmin?.connected == true || settings.garmin?.hasData == true
         case "demo": return true
         default: return false
         }

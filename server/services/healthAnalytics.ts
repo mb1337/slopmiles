@@ -7,6 +7,7 @@
 import type {
   HealthCharacteristics,
   HealthDailyMetrics,
+  HealthDataSource,
   HealthLap,
   HealthRunSummary,
   HealthSeries,
@@ -678,16 +679,18 @@ export function healthWorkoutLocalTimestamp(w: HealthWorkoutUpload, fallbackTime
   return getRunLocalTimestamp(w.startDate, w.timeZone || fallbackTimezone);
 }
 
-/** Turns an Apple Health running workout into the shared run shape (plus `health` extras). */
+/** Turns a watch running workout (Apple Health or Garmin) into the shared run shape (plus `health` extras). */
 export function healthWorkoutToRun(
   w: HealthWorkoutUpload,
   profile: HeartRateProfile,
-  fallbackTimezone?: string
+  fallbackTimezone?: string,
+  options?: { source?: HealthDataSource; name?: string }
 ): SyncedRun {
   const a = analyzeHealthWorkout(w, profile);
   const local = healthWorkoutLocalTimestamp(w, fallbackTimezone);
   const hour = Number(local.time.slice(0, 2));
-  const name = `${Number.isFinite(hour) ? timeOfDayLabel(hour) : 'Morning'}${w.isIndoor ? ' Indoor' : ''} Run`;
+  const fallbackName = `${Number.isFinite(hour) ? timeOfDayLabel(hour) : 'Morning'}${w.isIndoor ? ' Indoor' : ''} Run`;
+  const name = options?.name?.trim() || fallbackName;
   const health: HealthRunSummary = {
     activityType: w.activityType,
     ...(w.isIndoor !== undefined ? { isIndoor: w.isIndoor } : {}),
@@ -737,7 +740,7 @@ export function healthWorkoutToRun(
     ...(isNum(w.effortScore) ? { perceivedExertion: w.effortScore } : {}),
     ...(a.splits ? { splits: a.splits } : {}),
     ...(a.mileSplits ? { mileSplits: a.mileSplits } : {}),
-    source: 'apple_health',
+    source: options?.source ?? 'apple_health',
     health,
   };
 }

@@ -39,7 +39,7 @@ import {
   sanitizeRunCorrectionFields,
 } from '../../shared/runCorrections.js';
 import { getDayOfWeekName, getPlanTargetMinutes } from '../../shared/trainingWeeks.js';
-import { reportsForCoach } from '../../shared/dataSources.js';
+import { isHealthDataSource, reportsForCoach } from '../../shared/dataSources.js';
 import {
   formatTimestampLocalDateTime,
   getRunLocalDateIso,
@@ -102,6 +102,7 @@ import {
 } from '../db.js';
 import { buildHealthCoachContext } from './appleHealth.js';
 import { scheduleChatReplyNotification } from './pushNotifications.js';
+import { triggerGarminWorkoutPushInBackground } from './garminSync.js';
 import {
   checkWorkspaceCoachAvailability,
   getActiveAiProviderLabel,
@@ -703,9 +704,10 @@ async function executeCoachChatTurn(options: CoachChatTurnOptions): Promise<Coac
       pendingTitle = generateSessionTitle(trimmedMessage, availability, { signal: turn?.signal });
     }
     const health = buildHealthCoachContext({
+      source: isHealthDataSource(source) ? source : undefined,
       todayIso,
       timezone: schedule.timezone,
-      active: source === 'apple_health',
+      active: isHealthDataSource(source),
     });
     workspaceId = (session && workspaceIdBySession.get(session.id)) || crypto.randomUUID();
     if (session) workspaceIdBySession.delete(session.id);
@@ -1428,6 +1430,7 @@ function stageCoachChatProposal(
   const commit = (amendment?: AmendReviewResult) => {
     if (proposedReport && proposedReport.id !== amendment?.report.id) {
       saveWeeklyReport(proposedReport);
+      triggerGarminWorkoutPushInBackground();
     }
     for (const race of racesRemoved) deleteRace(race.id);
     for (const race of raceUpdates) saveRace(race);

@@ -121,11 +121,15 @@ function dailyRange(endIso: string, days: number, last: Partial<HealthDailyMetri
 }
 
 describe('data source history', () => {
-  it('keeps demo history apart from Apple Health', () => {
-    assert.deepEqual(historySourcesFor('apple_health'), ['apple_health']);
+  it('keeps demo history apart from Apple Health and Garmin', () => {
+    assert.deepEqual(historySourcesFor('apple_health'), ['apple_health', 'garmin']);
+    assert.deepEqual(historySourcesFor('garmin'), ['apple_health', 'garmin']);
     assert.deepEqual(historySourcesFor('demo'), ['demo']);
+    assert.ok(sharesHistory('apple_health', 'garmin'));
     assert.ok(!sharesHistory('demo', 'apple_health'));
+    assert.ok(!sharesHistory('demo', 'garmin'));
     assert.equal(runSourceForRecord('apple_health', 'apple_health'), 'apple_health');
+    assert.equal(runSourceForRecord('apple_health', 'garmin'), 'garmin');
     assert.equal(runSourceForRecord('demo', 'apple_health'), 'demo');
   });
 });

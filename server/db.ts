@@ -19,9 +19,12 @@ import type {
   DataSourceMode,
   DefaultWorkoutTimes,
   DeletedDataCounts,
+  GarminDomain,
+  GarminStatus,
   GeneratorMode,
   HealthCharacteristics,
   HealthDailyMetrics,
+  HealthDataSource,
   HealthWorkoutUpload,
   LiveRunsSyncState,
   MacrocycleRoadmap,
@@ -342,6 +345,7 @@ db.exec(`
 
   CREATE TABLE IF NOT EXISTS health_workouts (
     id TEXT PRIMARY KEY,
+    source TEXT NOT NULL DEFAULT 'apple_health',
     activity_type TEXT NOT NULL,
     is_run INTEGER NOT NULL,
     start_date TEXT NOT NULL,
@@ -352,9 +356,23 @@ db.exec(`
   );
 
   CREATE TABLE IF NOT EXISTS health_daily_metrics (
-    date TEXT PRIMARY KEY,
+    date TEXT NOT NULL,
+    source TEXT NOT NULL DEFAULT 'apple_health',
     metrics_json TEXT NOT NULL,
-    updated_at TEXT NOT NULL
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (date, source)
+  );
+
+  CREATE TABLE IF NOT EXISTS garmin_scheduled_workouts (
+    key TEXT PRIMARY KEY,
+    report_id TEXT NOT NULL,
+    workout_id TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    planned_date TEXT NOT NULL,
+    content_hash TEXT NOT NULL,
+    garmin_workout_id TEXT NOT NULL,
+    garmin_schedule_id TEXT,
+    pushed_at TEXT NOT NULL
   );
 
   CREATE TABLE IF NOT EXISTS vdot_history (
@@ -405,7 +423,50 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_roadmaps_source_end ON roadmaps (data_source, end_date DESC, created_at DESC);
   CREATE INDEX IF NOT EXISTS idx_push_subscriptions_updated ON push_subscriptions (updated_at DESC);
   CREATE INDEX IF NOT EXISTS idx_health_workouts_start ON health_workouts (start_date DESC);
+  CREATE INDEX IF NOT EXISTS idx_garmin_scheduled_workouts_report ON garmin_scheduled_workouts (report_id);
 `);
+
+// Scope health_workouts and health_daily_metrics by source so Apple Health and Garmin data stay
+// isolated from each other while sharing the same analytics tables.
+{
+  const workoutCols = new Set(
+    (
+      db.prepare('PRAGMA table_info(health_workouts)').all() as unknown as Array<{ name: string }>
+    ).map((c) => c.name)
+  );
+  if (!workoutCols.has('source')) {
+    db.exec(`ALTER TABLE health_workouts ADD COLUMN source TEXT NOT NULL DEFAULT 'apple_health'`);
+  }
+  db.exec(
+    'CREATE INDEX IF NOT EXISTS idx_health_workouts_source_start ON health_workouts (source, start_date DESC);'
+  );
+  db.exec(
+    'CREATE INDEX IF NOT EXISTS idx_health_workouts_source_local ON health_workouts (source, local_date DESC);'
+  );
+
+  const dailyCols = new Set(
+    (
+      db.prepare('PRAGMA table_info(health_daily_metrics)').all() as unknown as Array<{ name: string }>
+    ).map((c) => c.name)
+  );
+  if (!dailyCols.has('source')) {
+    db.exec(`
+      BEGIN IMMEDIATE;
+      CREATE TABLE health_daily_metrics_new (
+        date TEXT NOT NULL,
+        source TEXT NOT NULL DEFAULT 'apple_health',
+        metrics_json TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (date, source)
+      );
+      INSERT INTO health_daily_metrics_new (date, source, metrics_json, updated_at)
+        SELECT date, 'apple_health', metrics_json, updated_at FROM health_daily_metrics;
+      DROP TABLE health_daily_metrics;
+      ALTER TABLE health_daily_metrics_new RENAME TO health_daily_metrics;
+      COMMIT;
+    `);
+  }
+}
 
 // Backfill columns on pre-existing auth_login_codes tables for QR pairing status tracking.
 {
@@ -1298,6 +1359,7 @@ export function saveAppleHealthUploader(uploader: AppleHealthUploader | null): v
 
 interface HealthWorkoutRow {
   id: string;
+  source: string;
   activity_type: string;
   is_run: number;
   start_date: string;
@@ -1308,15 +1370,17 @@ interface HealthWorkoutRow {
 }
 
 export function upsertHealthWorkouts(
-  workouts: Array<{ workout: HealthWorkoutUpload; isRun: boolean; localDate: string }>
+  workouts: Array<{ workout: HealthWorkoutUpload; isRun: boolean; localDate: string }>,
+  source: HealthDataSource = 'apple_health'
 ): number {
   if (workouts.length === 0) return 0;
   const nowIso = new Date().toISOString();
   const stmt = db.prepare(
     `INSERT INTO health_workouts (
-      id, activity_type, is_run, start_date, end_date, local_date, workout_json, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      id, source, activity_type, is_run, start_date, end_date, local_date, workout_json, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(id) DO UPDATE SET
+      source = excluded.source,
       activity_type = excluded.activity_type,
       is_run = excluded.is_run,
       start_date = excluded.start_date,
@@ -1329,6 +1393,7 @@ export function upsertHealthWorkouts(
     for (const { workout, isRun, localDate } of workouts) {
       stmt.run(
         workout.id,
+        source,
         workout.activityType,
         isRun ? 1 : 0,
         workout.startDate,
@@ -1346,7 +1411,8 @@ export function upsertHealthWorkouts(
 export function deleteHealthWorkouts(
   ids: string[],
   nonRunIds: string[] = [],
-  replacedIds: string[] = []
+  replacedIds: string[] = [],
+  source: HealthDataSource = 'apple_health'
 ) {
   const removedRunIds = new Set<string>();
   const affectedStrengthDates = new Set<string>();
@@ -1357,12 +1423,12 @@ export function deleteHealthWorkouts(
     let deleted = 0;
     const timezone = getScheduleConfig().timezone;
     const selectWorkoutMeta = db.prepare(
-      'SELECT activity_type, local_date, workout_json FROM health_workouts WHERE id = ?'
+      'SELECT activity_type, local_date, workout_json FROM health_workouts WHERE id = ? AND source = ?'
     );
-    const delWorkout = db.prepare('DELETE FROM health_workouts WHERE id = ?');
-    const delRun = db.prepare("DELETE FROM synced_runs WHERE id = ? AND source = 'apple_health'");
+    const delWorkout = db.prepare('DELETE FROM health_workouts WHERE id = ? AND source = ?');
+    const delRun = db.prepare('DELETE FROM synced_runs WHERE id = ? AND source = ?');
     const recordStrengthDate = (id: string) => {
-      const existing = selectWorkoutMeta.get(id) as
+      const existing = selectWorkoutMeta.get(id, source) as
         | { activity_type: string; local_date: string; workout_json?: string | null }
         | undefined;
       if (!existing || !isHealthStrengthActivity(existing.activity_type)) return;
@@ -1379,13 +1445,13 @@ export function deleteHealthWorkouts(
     };
     for (const id of ids) {
       recordStrengthDate(id);
-      const a = Number(delWorkout.run(id).changes) || 0;
-      const b = Number(delRun.run(id).changes) || 0;
+      const a = Number(delWorkout.run(id, source).changes) || 0;
+      const b = Number(delRun.run(id, source).changes) || 0;
       if (a || b) deleted++;
       if (b) removedRunIds.add(id);
     }
     for (const id of nonRunIds) {
-      if (delRun.run(id).changes) removedRunIds.add(id);
+      if (delRun.run(id, source).changes) removedRunIds.add(id);
     }
     for (const id of replacedIds) {
       recordStrengthDate(id);
@@ -1397,20 +1463,21 @@ export function deleteHealthWorkouts(
 /** Remove copies of deleted runs and orphaned Health strength completions without discarding plans or reviews. */
 export function removeHealthRunReferences(
   ids: ReadonlySet<string> | 'all',
-  affectedStrengthDates?: ReadonlySet<string>
+  affectedStrengthDates?: ReadonlySet<string>,
+  source: HealthDataSource = 'apple_health'
 ): WeeklyReportRecord[] {
   const isClearAll = ids === 'all';
   const hasStrengthDates = Boolean(affectedStrengthDates?.size);
   if (!isClearAll && !ids.size && !hasStrengthDates) return [];
-  if (getLiveRunsCache()?.source === 'apple_health') saveLiveRunsCache(null);
-  const reports = listWeeklyReports(-1, 'apple_health');
+  if (getLiveRunsCache()?.source === source) saveLiveRunsCache(null);
+  const reports = listWeeklyReports(-1, source);
   let deletedRunIds: ReadonlySet<string>;
   if (isClearAll) {
     // Include snapshots left by older versions even if the projection was already removed.
-    const rows = db.prepare("SELECT id FROM synced_runs WHERE source = 'apple_health'").all();
+    const rows = db.prepare('SELECT id FROM synced_runs WHERE source = ?').all(source);
     const all = new Set(rows.map((row) => String(row.id)));
     for (const report of reports) {
-      for (const run of report.runsSnapshot) if (run.source === 'apple_health') all.add(run.id);
+      for (const run of report.runsSnapshot) if (run.source === source) all.add(run.id);
     }
     deletedRunIds = all;
   } else {
@@ -1422,6 +1489,7 @@ export function removeHealthRunReferences(
   if (!isClearAll && affectedStrengthDates && affectedStrengthDates.size > 0) {
     const sortedDates = Array.from(affectedStrengthDates).sort();
     remainingStrengthWorkouts = listHealthWorkouts({
+      source,
       nonRunsOnly: true,
       startDate: addDaysIso(sortedDates[0], -2),
       endDate: addDaysIso(sortedDates[sortedDates.length - 1], 2),
@@ -1431,7 +1499,7 @@ export function removeHealthRunReferences(
   const updated: WeeklyReportRecord[] = [];
   for (const report of reports) {
     const runs = deletedRunIds.size
-      ? report.runsSnapshot.filter((run) => run.source !== 'apple_health' || !deletedRunIds.has(run.id))
+      ? report.runsSnapshot.filter((run) => run.source !== source || !deletedRunIds.has(run.id))
       : report.runsSnapshot;
     const runMatch = deletedRunIds.size
       ? matchSyncedRunsToPlan(report.analysis.plan, [], { deletedRunIds })
@@ -1455,6 +1523,7 @@ export function removeHealthRunReferences(
 }
 
 export function listHealthWorkouts(options?: {
+  source?: HealthDataSource;
   startDate?: string; // local YYYY-MM-DD
   endDate?: string;
   runsOnly?: boolean;
@@ -1462,8 +1531,9 @@ export function listHealthWorkouts(options?: {
   ids?: string[];
   limit?: number;
 }): HealthWorkoutUpload[] {
-  const clauses: string[] = [];
-  const params: Array<string | number> = [];
+  const source: HealthDataSource = options?.source ?? 'apple_health';
+  const clauses: string[] = ['source = ?'];
+  const params: Array<string | number> = [source];
   if (options?.startDate) {
     clauses.push('local_date >= ?');
     params.push(options.startDate);
@@ -1479,7 +1549,7 @@ export function listHealthWorkouts(options?: {
     clauses.push(`id IN (${options.ids.map(() => '?').join(', ')})`);
     params.push(...options.ids);
   }
-  let sql = `SELECT * FROM health_workouts${clauses.length ? ` WHERE ${clauses.join(' AND ')}` : ''} ORDER BY start_date DESC`;
+  let sql = `SELECT * FROM health_workouts WHERE ${clauses.join(' AND ')} ORDER BY start_date DESC`;
   if (typeof options?.limit === 'number' && options.limit > 0) {
     sql += ' LIMIT ?';
     params.push(Math.floor(options.limit));
@@ -1496,25 +1566,30 @@ export function listHealthWorkouts(options?: {
   return out;
 }
 
-export function upsertHealthDailyMetrics(days: HealthDailyMetrics[]): number {
+export function upsertHealthDailyMetrics(
+  days: HealthDailyMetrics[],
+  source: HealthDataSource = 'apple_health'
+): number {
   if (days.length === 0) return 0;
   const nowIso = new Date().toISOString();
   const stmt = db.prepare(
-    `INSERT INTO health_daily_metrics (date, metrics_json, updated_at) VALUES (?, ?, ?)
-     ON CONFLICT(date) DO UPDATE SET metrics_json = excluded.metrics_json, updated_at = excluded.updated_at`
+    `INSERT INTO health_daily_metrics (date, source, metrics_json, updated_at) VALUES (?, ?, ?, ?)
+     ON CONFLICT(date, source) DO UPDATE SET metrics_json = excluded.metrics_json, updated_at = excluded.updated_at`
   );
   return withTransaction(() => {
-    for (const day of days) stmt.run(day.date, JSON.stringify(day), nowIso);
+    for (const day of days) stmt.run(day.date, source, JSON.stringify(day), nowIso);
     return days.length;
   });
 }
 
 export function listHealthDailyMetrics(options?: {
+  source?: HealthDataSource;
   startDate?: string;
   endDate?: string;
 }): HealthDailyMetrics[] {
-  const clauses: string[] = [];
-  const params: string[] = [];
+  const source: HealthDataSource = options?.source ?? 'apple_health';
+  const clauses: string[] = ['source = ?'];
+  const params: string[] = [source];
   if (options?.startDate) {
     clauses.push('date >= ?');
     params.push(options.startDate);
@@ -1525,7 +1600,7 @@ export function listHealthDailyMetrics(options?: {
   }
   const rows = db
     .prepare(
-      `SELECT metrics_json FROM health_daily_metrics${clauses.length ? ` WHERE ${clauses.join(' AND ')}` : ''} ORDER BY date ASC`
+      `SELECT metrics_json FROM health_daily_metrics WHERE ${clauses.join(' AND ')} ORDER BY date ASC`
     )
     .all(...params) as unknown as Array<{ metrics_json: string }>;
   const out: HealthDailyMetrics[] = [];
@@ -1542,9 +1617,11 @@ export function listHealthDailyMetrics(options?: {
 /** Removes every uploaded Apple Health workout, daily metric and projected run. */
 export function deleteAllAppleHealthData(): { workouts: number; dailyMetrics: number; runs: number } {
   return withTransaction(() => {
-    removeHealthRunReferences('all');
-    const workouts = Number(db.prepare('DELETE FROM health_workouts').run().changes) || 0;
-    const dailyMetrics = Number(db.prepare('DELETE FROM health_daily_metrics').run().changes) || 0;
+    removeHealthRunReferences('all', undefined, 'apple_health');
+    const workouts =
+      Number(db.prepare("DELETE FROM health_workouts WHERE source = 'apple_health'").run().changes) || 0;
+    const dailyMetrics =
+      Number(db.prepare("DELETE FROM health_daily_metrics WHERE source = 'apple_health'").run().changes) || 0;
     const runs =
       Number(db.prepare("DELETE FROM synced_runs WHERE source = 'apple_health'").run().changes) || 0;
     db.prepare("DELETE FROM kv_store WHERE key = 'apple_health_meta'").run();
@@ -1558,11 +1635,11 @@ export function getAppleHealthStatus(): AppleHealthStatus {
   const uploader = getAppleHealthUploader();
   const workoutStats = db
     .prepare(
-      'SELECT COUNT(*) AS total, SUM(is_run) AS runs, MIN(local_date) AS earliest, MAX(local_date) AS latest FROM health_workouts'
+      "SELECT COUNT(*) AS total, SUM(is_run) AS runs, MIN(local_date) AS earliest, MAX(local_date) AS latest FROM health_workouts WHERE source = 'apple_health'"
     )
     .get() as { total: number; runs: number | null; earliest: string | null; latest: string | null };
   const dailyStats = db
-    .prepare('SELECT COUNT(*) AS total, MAX(date) AS latest FROM health_daily_metrics')
+    .prepare("SELECT COUNT(*) AS total, MAX(date) AS latest FROM health_daily_metrics WHERE source = 'apple_health'")
     .get() as { total: number; latest: string | null };
   const workoutsCount = Number(workoutStats.total) || 0;
   const dailyMetricsCount = Number(dailyStats.total) || 0;
@@ -1583,6 +1660,193 @@ export function getAppleHealthStatus(): AppleHealthStatus {
           },
         }
       : {}),
+    workoutsCount,
+    runsCount: Number(workoutStats.runs) || 0,
+    dailyMetricsCount,
+    ...(workoutStats.earliest ? { earliestWorkoutDate: workoutStats.earliest } : {}),
+    ...(workoutStats.latest ? { latestWorkoutDate: workoutStats.latest } : {}),
+    ...(dailyStats.latest ? { latestDailyDate: dailyStats.latest } : {}),
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Garmin Connect (server-side OAuth tokens, metadata, and scheduled workouts)
+// ---------------------------------------------------------------------------
+
+export interface GarminTokens {
+  accessToken: string;
+  refreshToken: string;
+  tokenType: string;
+  /** Epoch milliseconds when the access token expires. */
+  expiresAt: number;
+  /** Epoch milliseconds when the refresh token expires (if reported by Garmin). */
+  refreshExpiresAt?: number;
+  /** DI OAuth2 client ID used to mint/refresh tokens. */
+  clientId: string;
+  domain: GarminDomain;
+  updatedAt: string;
+}
+
+export interface GarminMeta {
+  accountName?: string;
+  displayName?: string;
+  domain?: GarminDomain;
+  autoPushWorkouts?: boolean;
+  lastSyncAt?: string;
+  lastSyncError?: string;
+  lastWorkoutPushAt?: string;
+  lastWorkoutPushError?: string;
+  characteristics?: HealthCharacteristics;
+  hrProfileKey?: string;
+  /** Local date a different Garmin account signed in. Older activities belong to the previous one. */
+  accountSince?: string;
+}
+
+export interface GarminScheduledWorkoutRecord {
+  key: string;
+  reportId: string;
+  workoutId: string;
+  kind: 'primary' | 'strength_addon';
+  plannedDate: string;
+  contentHash: string;
+  garminWorkoutId: string;
+  garminScheduleId?: string;
+  pushedAt: string;
+}
+
+export function getGarminTokens(): GarminTokens | null {
+  return getKv<GarminTokens>('garmin_tokens');
+}
+
+export function saveGarminTokens(tokens: GarminTokens | null): void {
+  if (tokens) setKv('garmin_tokens', tokens);
+  else db.prepare("DELETE FROM kv_store WHERE key = 'garmin_tokens'").run();
+}
+
+export function getGarminMeta(): GarminMeta {
+  return getKv<GarminMeta>('garmin_meta') ?? {};
+}
+
+export function saveGarminMeta(meta: GarminMeta): void {
+  setKv('garmin_meta', meta);
+}
+
+export function listGarminScheduledWorkouts(): GarminScheduledWorkoutRecord[] {
+  const rows = db
+    .prepare('SELECT * FROM garmin_scheduled_workouts ORDER BY planned_date ASC, key ASC')
+    .all() as unknown as Array<{
+    key: string;
+    report_id: string;
+    workout_id: string;
+    kind: string;
+    planned_date: string;
+    content_hash: string;
+    garmin_workout_id: string;
+    garmin_schedule_id: string | null;
+    pushed_at: string;
+  }>;
+  return rows.map((row) => ({
+    key: row.key,
+    reportId: row.report_id,
+    workoutId: row.workout_id,
+    kind: row.kind === 'strength_addon' ? 'strength_addon' : 'primary',
+    plannedDate: row.planned_date,
+    contentHash: row.content_hash,
+    garminWorkoutId: row.garmin_workout_id,
+    ...(row.garmin_schedule_id ? { garminScheduleId: row.garmin_schedule_id } : {}),
+    pushedAt: row.pushed_at,
+  }));
+}
+
+export function upsertGarminScheduledWorkout(record: GarminScheduledWorkoutRecord): void {
+  db.prepare(
+    `INSERT INTO garmin_scheduled_workouts (
+      key, report_id, workout_id, kind, planned_date, content_hash, garmin_workout_id, garmin_schedule_id, pushed_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(key) DO UPDATE SET
+      report_id = excluded.report_id,
+      workout_id = excluded.workout_id,
+      kind = excluded.kind,
+      planned_date = excluded.planned_date,
+      content_hash = excluded.content_hash,
+      garmin_workout_id = excluded.garmin_workout_id,
+      garmin_schedule_id = excluded.garmin_schedule_id,
+      pushed_at = excluded.pushed_at`
+  ).run(
+    record.key,
+    record.reportId,
+    record.workoutId,
+    record.kind,
+    record.plannedDate,
+    record.contentHash,
+    record.garminWorkoutId,
+    record.garminScheduleId ?? null,
+    record.pushedAt
+  );
+}
+
+export function deleteGarminScheduledWorkout(key: string): void {
+  db.prepare('DELETE FROM garmin_scheduled_workouts WHERE key = ?').run(key);
+}
+
+export function clearGarminScheduledWorkouts(): number {
+  return Number(db.prepare('DELETE FROM garmin_scheduled_workouts').run().changes) || 0;
+}
+
+/** Forgets what was synced from Garmin, keeping the account and the push setting. */
+function forgetGarminSyncState(): void {
+  const { accountName, displayName, domain, autoPushWorkouts } = getGarminMeta();
+  saveGarminMeta({ accountName, displayName, domain, autoPushWorkouts });
+}
+
+/**
+ * Removes every synced Garmin workout, daily metric and projected run. The record of what was pushed
+ * to the Garmin calendar stays, since those workouts are still there to update or remove.
+ */
+export function deleteAllGarminData(): { workouts: number; dailyMetrics: number; runs: number } {
+  return withTransaction(() => {
+    removeHealthRunReferences('all', undefined, 'garmin');
+    const workouts =
+      Number(db.prepare("DELETE FROM health_workouts WHERE source = 'garmin'").run().changes) || 0;
+    const dailyMetrics =
+      Number(db.prepare("DELETE FROM health_daily_metrics WHERE source = 'garmin'").run().changes) || 0;
+    const runs =
+      Number(db.prepare("DELETE FROM synced_runs WHERE source = 'garmin'").run().changes) || 0;
+    forgetGarminSyncState();
+    return { workouts, dailyMetrics, runs };
+  });
+}
+
+export function getGarminStatus(options?: { mfaPending?: boolean }): GarminStatus {
+  const tokens = getGarminTokens();
+  const meta = getGarminMeta();
+  const workoutStats = db
+    .prepare(
+      "SELECT COUNT(*) AS total, SUM(is_run) AS runs, MIN(local_date) AS earliest, MAX(local_date) AS latest FROM health_workouts WHERE source = 'garmin'"
+    )
+    .get() as { total: number; runs: number | null; earliest: string | null; latest: string | null };
+  const dailyStats = db
+    .prepare("SELECT COUNT(*) AS total, MAX(date) AS latest FROM health_daily_metrics WHERE source = 'garmin'")
+    .get() as { total: number; latest: string | null };
+  const pushedRow = db
+    .prepare('SELECT COUNT(*) AS total FROM garmin_scheduled_workouts')
+    .get() as { total: number };
+  const workoutsCount = Number(workoutStats.total) || 0;
+  const dailyMetricsCount = Number(dailyStats.total) || 0;
+  const connected = Boolean(tokens?.accessToken && tokens?.refreshToken);
+  return {
+    enabled: getDataSource() === 'garmin',
+    connected,
+    hasData: workoutsCount > 0 || dailyMetricsCount > 0,
+    ...(options?.mfaPending ? { mfaPending: true } : {}),
+    ...(meta.accountName ? { accountName: meta.accountName } : {}),
+    ...(meta.domain || tokens?.domain ? { domain: meta.domain ?? tokens?.domain } : {}),
+    autoPushWorkouts: meta.autoPushWorkouts ?? true,
+    ...(meta.lastSyncAt ? { lastSyncAt: meta.lastSyncAt } : {}),
+    ...(meta.lastSyncError ? { lastSyncError: meta.lastSyncError } : {}),
+    ...(meta.lastWorkoutPushAt ? { lastWorkoutPushAt: meta.lastWorkoutPushAt } : {}),
+    ...(meta.lastWorkoutPushError ? { lastWorkoutPushError: meta.lastWorkoutPushError } : {}),
+    pushedWorkoutsCount: Number(pushedRow.total) || 0,
     workoutsCount,
     runsCount: Number(workoutStats.runs) || 0,
     dailyMetricsCount,
@@ -2132,6 +2396,7 @@ export function getAppSettings(): AppSettings {
     notifications: getPushNotificationConfig(),
     currentVdot: getCurrentVdot(),
     appleHealth: getAppleHealthStatus(),
+    garmin: getGarminStatus(),
     onboardingCompleted: isOnboardingCompleted(),
   };
 }
@@ -4525,6 +4790,7 @@ export function deleteAllUserData(): DeletedDataCounts {
       'live_runs_cache',
       'coach_context_updated_at'
     );
+    forgetGarminSyncState();
     // Reset workout reminder dedup markers so fresh plans can notify again
     db.prepare("DELETE FROM kv_store WHERE key LIKE 'push_workout_sent:%'").run();
 

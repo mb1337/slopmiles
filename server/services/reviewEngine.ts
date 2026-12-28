@@ -28,7 +28,7 @@ import {
 } from '../../shared/runCorrections.js';
 import { applyRunNotes, stripRunNotes } from '../../shared/runNotes.js';
 import { applyRunShoes, stripRunShoe } from '../../shared/runShoes.js';
-import { dataSourceLabel, runSourceForRecord } from '../../shared/dataSources.js';
+import { dataSourceLabel, isHealthDataSource, runSourceForRecord } from '../../shared/dataSources.js';
 import {
   addDaysIso,
   diffDaysIso,
@@ -50,6 +50,7 @@ import {
   getAthleteProfile,
   getDataSource,
   getDefaultWorkoutTimes,
+  getGarminStatus,
   getKvUpdatedAt,
   getLiveRunsCache,
   getScheduleConfig,
@@ -81,6 +82,10 @@ import {
   getDemoRuns,
   isDemoDataAvailable,
 } from './demoData.js';
+import {
+  syncGarminInbound,
+  triggerGarminWorkoutPushInBackground,
+} from './garminSync.js';
 import { buildFallbackRoadmapDraft } from './testFallback.js';
 import {
   alignDateToReviewDay,
@@ -143,10 +148,28 @@ function retireOutdatedNotes(
 
 export async function fetchRunsForSource(
   source: DataSourceMode,
-  lookbackDays: number
+  lookbackDays: number,
+  options?: { syncGarmin?: boolean | 'best_effort' }
 ): Promise<SyncedRun[]> {
   if (source === 'apple_health') {
-    return listAppleHealthRuns(lookbackDays);
+    return listHealthSourceRuns('apple_health', lookbackDays);
+  }
+  if (source === 'garmin') {
+    if (options?.syncGarmin && getGarminStatus().connected) {
+      if (options.syncGarmin === 'best_effort') {
+        try {
+          await syncGarminInbound();
+        } catch (err) {
+          console.warn(
+            '[garmin] Best-effort sync before review failed, using persisted runs:',
+            err instanceof Error ? err.message : err
+          );
+        }
+      } else {
+        await syncGarminInbound();
+      }
+    }
+    return listHealthSourceRuns('garmin', lookbackDays);
   }
   if (!isDemoDataAvailable()) {
     throw new Error(DEMO_UNAVAILABLE_IN_PRODUCTION_MESSAGE);
@@ -155,17 +178,16 @@ export async function fetchRunsForSource(
 }
 
 /**
- * Apple Health runs are pushed by the iOS app, so "fetching" reads what it uploaded. The window
- * starts two days early so time-zone differences never leave a run out of a reconcile window
- * (which would delete it until the phone uploads it again).
+ * Reads persisted watch runs (Apple Health or Garmin). The window starts two days early so
+ * time-zone differences never leave a run out of a reconcile window.
  */
-function listAppleHealthRuns(lookbackDays: number): SyncedRun[] {
+function listHealthSourceRuns(source: 'apple_health' | 'garmin', lookbackDays: number): SyncedRun[] {
   const timezone = getScheduleConfig().timezone;
   const cutoff = getRunLocalDateIso(
     new Date(Date.now() - (lookbackDays + 2) * 86400_000).toISOString(),
     timezone
   );
-  return listSyncedRuns({ source: 'apple_health', startDate: cutoff, applyCorrections: false });
+  return listSyncedRuns({ source, startDate: cutoff, applyCorrections: false });
 }
 
 export function getLiveRunsWithCorrections(): LiveRunsSyncState | null {
@@ -187,7 +209,10 @@ export interface LiveRunsSyncResult extends LiveRunsSyncState {
   deletedRunIds?: string[];
 }
 
-function listHealthWorkoutsForPlans(plans: ReadonlyArray<PlannedWorkout[]>): HealthWorkoutUpload[] {
+function listHealthWorkoutsForPlans(
+  plans: ReadonlyArray<PlannedWorkout[]>,
+  source: 'apple_health' | 'garmin' = 'apple_health'
+): HealthWorkoutUpload[] {
   let minDate: string | undefined;
   let maxDate: string | undefined;
   for (const plan of plans) {
@@ -199,6 +224,7 @@ function listHealthWorkoutsForPlans(plans: ReadonlyArray<PlannedWorkout[]>): Hea
   }
   if (!minDate || !maxDate) return [];
   return listHealthWorkouts({
+    source,
     nonRunsOnly: true,
     startDate: addDaysIso(minDate, -2),
     endDate: addDaysIso(maxDate, 2),
@@ -225,10 +251,11 @@ function matchPlanWorkouts(
     dataSource: options.dataSource,
     deletedRunIds: options.deletedRunIds,
   });
-  if (options.dataSource !== 'apple_health') {
+  if (!isHealthDataSource(options.dataSource)) {
     return runMatch;
   }
-  const healthWorkouts = options.healthWorkouts ?? listHealthWorkoutsForPlans([runMatch.plan]);
+  const healthWorkouts =
+    options.healthWorkouts ?? listHealthWorkoutsForPlans([runMatch.plan], options.dataSource);
   const strengthMatch = matchHealthStrengthWorkoutsToPlan(runMatch.plan, healthWorkouts, {
     timezone: options.timezone,
     reconcileMissing: options.reconcileHealthStrength ?? true,
@@ -258,7 +285,7 @@ export function syncMatchedRunsToReports(options?: {
       const live = getLiveRunsWithCorrections();
       if (live && live.source === dataSource) {
         runs = live.runs;
-      } else if (dataSource === 'apple_health' || options?.healthWorkouts !== undefined) {
+      } else if (isHealthDataSource(dataSource) || options?.healthWorkouts !== undefined) {
         runs = [];
       } else {
         return [];
@@ -268,11 +295,11 @@ export function syncMatchedRunsToReports(options?: {
   const deletedRunIds = options?.deletedRunIds;
   // Intentional: when no runs are in the sync window (and none were explicitly deleted),
   // skip matching so older matched runs outside the lookback window are preserved.
-  // For Apple Health we still match/reconcile persisted Health strength workouts.
+  // For Apple Health and Garmin we still match/reconcile persisted strength workouts.
   if (
     runs.length === 0 &&
     !deletedRunIds?.size &&
-    dataSource !== 'apple_health' &&
+    !isHealthDataSource(dataSource) &&
     options?.healthWorkouts === undefined
   ) {
     return [];
@@ -283,8 +310,12 @@ export function syncMatchedRunsToReports(options?: {
   if (reports.length === 0) return [];
 
   const healthWorkouts =
-    dataSource === 'apple_health' || options?.healthWorkouts !== undefined
-      ? (options?.healthWorkouts ?? listHealthWorkoutsForPlans(reports.map((r) => r.analysis.plan)))
+    isHealthDataSource(dataSource) || options?.healthWorkouts !== undefined
+      ? (options?.healthWorkouts ??
+        listHealthWorkoutsForPlans(
+          reports.map((r) => r.analysis.plan),
+          isHealthDataSource(dataSource) ? dataSource : 'apple_health'
+        ))
       : undefined;
 
   const updatedReports: WeeklyReportRecord[] = [];
@@ -295,7 +326,7 @@ export function syncMatchedRunsToReports(options?: {
       timezone,
       dataSource: effectiveSource,
       deletedRunIds,
-      ...(effectiveSource === 'apple_health' ? { healthWorkouts } : {}),
+      ...(isHealthDataSource(effectiveSource) ? { healthWorkouts } : {}),
     });
     if (!changed) continue;
     const updated: WeeklyReportRecord = {
@@ -307,6 +338,10 @@ export function syncMatchedRunsToReports(options?: {
     };
     saveWeeklyReport(updated);
     updatedReports.push(updated);
+  }
+
+  if (updatedReports.length > 0 && dataSource === 'garmin') {
+    triggerGarminWorkoutPushInBackground();
   }
 
   return updatedReports;
@@ -354,9 +389,9 @@ export async function syncLiveRuns(options?: {
   }
 
   const fetchStartedMs = Date.now();
-  const rawRuns = (await fetchRunsForSource(source, lookbackDays)).map((r) =>
-    stripRunShoe(stripRunNotes(stripRunCorrection(r)))
-  );
+  const rawRuns = (
+    await fetchRunsForSource(source, lookbackDays, { syncGarmin: Boolean(options?.force) })
+  ).map((r) => stripRunShoe(stripRunNotes(stripRunCorrection(r))));
   // 60s safety margin inside the fetched lookback boundary so boundary runs aren't pruned
   const windowStartIso = new Date(
     fetchStartedMs - lookbackDays * 86400_000 + 60_000
@@ -690,8 +725,8 @@ function updateLiveRunsCacheFromFetch(
   const windowStartIso = new Date(
     now.getTime() - fetchLookbackDays * 86400_000 + 60_000
   ).toISOString();
-  // Apple Health is push-only. Uploads or deletions may have arrived while the coach ran.
-  if (dataSource === 'apple_health') return [];
+  // Apple Health and Garmin manage their own full workout stores; avoid pruning from a short window.
+  if (isHealthDataSource(dataSource)) return [];
   const { deletedIds } = reconcileSyncedRunsInWindow(rawRuns, {
     source: dataSource,
     windowStartIso,
@@ -785,7 +820,10 @@ export async function amendWeeklyReviewReport(options: {
   const now = options.now ?? new Date();
   const schedule = getScheduleConfig();
   const athlete = getAthleteProfile();
-  const fetchRuns = options.fetchRunsOverride ?? fetchRunsForSource;
+  const fetchRuns =
+    options.fetchRunsOverride ??
+    ((source: DataSourceMode, days: number) =>
+      fetchRunsForSource(source, days, { syncGarmin: 'best_effort' }));
   const todayIso = getLocalDateIso(now, schedule.timezone);
 
   const originalReport = getWeeklyReportById(reportId);
@@ -1067,6 +1105,7 @@ export async function amendWeeklyReviewReport(options: {
       });
     });
 
+    triggerGarminWorkoutPushInBackground();
     return result;
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
@@ -1519,6 +1558,7 @@ export async function runWeeklyReviewJob(options?: {
         },
       };
       saveWeeklyReport(report);
+      triggerGarminWorkoutPushInBackground();
 
       const weeksLabel = `${Math.max(1, Math.round(lookbackDays / 7))} weeks`;
       const planLabel = firstPlan.isPartialWeek
@@ -1658,6 +1698,7 @@ export async function runWeeklyReviewJob(options?: {
     };
 
     saveWeeklyReport(report);
+    triggerGarminWorkoutPushInBackground();
     const cleanupLabel = retireOutdatedNotes(retiredNotes, memories);
 
     appendSchedulerLog({

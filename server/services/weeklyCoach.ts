@@ -32,7 +32,7 @@ import {
   saveCurrentVdot,
 } from '../db.js';
 import { buildHealthCoachContext } from './appleHealth.js';
-import { reportsForCoach } from '../../shared/dataSources.js';
+import { isHealthDataSource, reportsForCoach } from '../../shared/dataSources.js';
 import {
   checkWorkspaceCoachAvailability,
   getActiveAiProviderLabel,
@@ -456,11 +456,13 @@ export async function generateWeeklyCoachingReview(
     throw new Error(availability.unavailableError);
   }
 
+  const activeSource = getDataSource();
   const workspace = createWeeklyReviewWorkspace({
     health: buildHealthCoachContext({
+      source: isHealthDataSource(activeSource) ? activeSource : undefined,
       todayIso,
       timezone: schedule.timezone,
-      active: getDataSource() === 'apple_health',
+      active: isHealthDataSource(activeSource),
     }),
     todayIso,
     timezone: schedule.timezone,
@@ -681,11 +683,13 @@ export async function generateMultiWeekAssessment(params: {
     throw new Error(availability.unavailableError);
   }
 
+  const activeSource = getDataSource();
   const workspace = createAssessmentWorkspace({
     health: buildHealthCoachContext({
+      source: isHealthDataSource(activeSource) ? activeSource : undefined,
       todayIso,
       timezone: schedule.timezone,
-      active: getDataSource() === 'apple_health',
+      active: isHealthDataSource(activeSource),
     }),
     todayIso,
     timezone: schedule.timezone,

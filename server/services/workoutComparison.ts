@@ -22,6 +22,7 @@ import {
   formatStepTarget,
   type PlannedStep,
 } from '../../shared/workoutStructure.js';
+import { isHealthDataSource } from '../../shared/dataSources.js';
 import { getSyncedRunById, listHealthWorkouts } from '../db.js';
 import {
   distanceSeries,
@@ -425,7 +426,12 @@ export function compareWorkout(
   runs = workout.structure ? loadSessionRuns(workout, dataSource) : []
 ): WorkoutComparison | null {
   if (!workout.structure || runs.length === 0) return null;
-  const uploads = listHealthWorkouts({ ids: runs.map((run) => run.id) });
+  const healthSource = isHealthDataSource(runs[0]?.source)
+    ? runs[0].source
+    : isHealthDataSource(dataSource)
+      ? dataSource
+      : 'apple_health';
+  const uploads = listHealthWorkouts({ source: healthSource, ids: runs.map((run) => run.id) });
   // Planned on a treadmill, or any of the runs recorded indoors, even on a day planned outside.
   const treadmill = runs.some((run) => isTreadmillRun(run, workout));
   return compareStructure(workout.structure, runs, new Map(uploads.map((upload) => [upload.id, upload])), { treadmill });
