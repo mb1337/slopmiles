@@ -2173,6 +2173,7 @@ export default function App() {
                   onOpenRaces={() => switchTab('races')}
                   onOpenMemories={openCoachMemories}
                   onUnreadChange={setHasUnreadChat}
+                  onReplyRecovered={() => void loadAll({ background: true })}
                   requestedSessionId={requestedChatId}
                   onRequestedSessionOpened={handleRequestedChatOpened}
                 />
