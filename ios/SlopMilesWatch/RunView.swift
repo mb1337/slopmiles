@@ -84,7 +84,8 @@ struct EasyView: View {
     }
 }
 
-/// A rep by distance: what's left, the last split against its target, and the rep so far.
+/// A rep by distance: the time of the rep and of the split being run, each with its target, and
+/// the last split. What's left is only a detail: the athlete can see the line.
 struct RepView: View {
     @Environment(RunSession.self) private var run
 
@@ -94,8 +95,18 @@ struct RepView: View {
         let isLong = (engine.step.splitEnds.first ?? 0) > 1000
         let shown = RunFormat.distance(left, units: engine.units, long: isLong)
         VStack(alignment: .leading, spacing: 2) {
-            BigNumber(value: shown.value, unit: String(localized: "\(shown.unit) left"), size: 48)
+            RepClock(
+                label: isLong ? String(localized: "So far") : String(localized: "Rep"),
+                seconds: engine.stepSeconds, target: engine.step.target.targetTotal, color: .yellow,
+                size: engine.step.splitEnds.count > 1 ? 50 : 72
+            )
             if engine.step.splitEnds.count > 1 {
+                if let meters = engine.splitMeters {
+                    RepClock(
+                        label: String(localized: "This \(RunFormat.splitName(meters, units: engine.units))"),
+                        seconds: engine.splitSeconds, target: engine.splitTarget
+                    )
+                }
                 if let last = engine.splits.last {
                     let verdict = RunFormat.verdict((last.seconds, last.target))
                     ResultRow(
@@ -105,22 +116,47 @@ struct RepView: View {
                         noteColor: verdict?.verdict.color ?? .secondary
                     )
                 }
-                if let meters = engine.splitMeters {
-                    ResultRow(
-                        label: String(localized: "This \(RunFormat.splitName(meters, units: engine.units))"),
-                        value: RunFormat.elapsed(engine.splitSeconds),
-                        note: engine.splitTarget.map(RunFormat.range)
-                    )
+            }
+            Spacer(minLength: 0)
+            HStack(alignment: .firstTextBaseline) {
+                HeartRate(value: engine.heartRate, size: 28)
+                Spacer(minLength: 4)
+                Text("\(shown.value) \(shown.unit) left")
+                    .font(.system(.body, design: .rounded, weight: .medium)).monospacedDigit()
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1).minimumScaleFactor(0.7)
+            }
+        }
+    }
+}
+
+/// A running time, big, with what it is and its target beside it.
+private struct RepClock: View {
+    var label: String
+    var seconds: Double
+    var target: ClosedRange<Double>?
+    var color: Color = .primary
+    var size: CGFloat = 50
+    @ScaledMetric(relativeTo: .footnote) private var labelSize = 14
+    @ScaledMetric(relativeTo: .body) private var targetSize = 18
+
+    var body: some View {
+        HStack(alignment: .lastTextBaseline, spacing: 4) {
+            BigNumber(value: RunFormat.elapsed(seconds), size: size, color: color)
+            Spacer(minLength: 0)
+            VStack(alignment: .trailing, spacing: 0) {
+                Text(label).font(.system(size: labelSize * WatchSize.scale)).foregroundStyle(.secondary)
+                if let target {
+                    Text(RunFormat.range(target))
+                        .font(.system(size: targetSize * WatchSize.scale, weight: .medium, design: .rounded))
+                        .monospacedDigit()
                 }
             }
-            ResultRow(
-                label: isLong ? String(localized: "So far") : String(localized: "Rep"),
-                value: RunFormat.elapsed(engine.stepSeconds),
-                note: engine.step.target.targetTotal.map(RunFormat.range)
-            )
-            Spacer(minLength: 0)
-            HeartRate(value: engine.heartRate, size: 28)
+            .lineLimit(1)
+            // The time shrinks before the target does.
+            .fixedSize()
         }
+        .accessibilityElement(children: .combine)
     }
 }
 
