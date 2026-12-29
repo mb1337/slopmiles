@@ -243,7 +243,7 @@ struct TimedRepView: View {
             }
             HeartRate(value: engine.heartRate, size: 46)
             VStack(alignment: .leading, spacing: 2) {
-                if let cue = engine.step.target.cue ?? engine.plan?.paceCue {
+                if let cue = engine.cue {
                     Text(cue).font(.system(.body, design: .rounded, weight: .semibold))
                         .lineLimit(2).minimumScaleFactor(0.7).fixedSize(horizontal: false, vertical: true)
                 }

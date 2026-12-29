@@ -326,7 +326,7 @@ enum LiveRunText {
         guard engine.isTreadmill else {
             return engine.step.kind == .work ? RunFormat.summary(of: engine.step, units: engine.units, isTreadmill: false) : nil
         }
-        return belt(for: engine.step, in: engine) ?? engine.step.target.cue ?? engine.plan?.paceCue
+        return belt(for: engine.step, in: engine) ?? engine.cue
     }
 
     static func belt(for step: RunStep, in engine: RunEngine) -> String? {

@@ -52,6 +52,8 @@ export type CaseCheck =
   | { id: 'on-track' }
   /** A run is planned on this measured course, with its reps by distance. */
   | { id: 'on-course'; courseId: string }
+  /** A structured treadmill run says what to set the belt to in every step, warm-up and cool-down included. */
+  | { id: 'belt-speeds' }
   /** No run is planned on a track. */
   | { id: 'no-track' }
   /** Ids of the Field Notes to clean up; every other note must stay. */
@@ -143,6 +145,36 @@ const steadyWeekPlan = (completed = true): PlannedWorkout[] => [
   planned(5, 'easy', 4, 'Easy 4 with strides', completed),
   planned(6, 'long', 10, 'Long run 10', completed),
 ];
+
+const MPH = 0.44704;
+/** 3 × 6 min on the belt, with the speeds of the warm-up and cool-down only in the text. */
+const treadmillTempo: Partial<PlannedWorkout> = {
+  title: '3 × 6 min tempo',
+  treadmill: true,
+  targetDistanceKm: 0,
+  targetDurationMinutes: 50,
+  targetPaceDescription: '7.6-7.8 mph at 1%, controlled',
+  targetHrZone: '',
+  details: [
+    '- **15 min:** easy warm-up, 6.0-6.3 mph at 1%',
+    '- **3 × 6 min at 7.6-7.8 mph, 1%:** you should be able to say a short sentence',
+    '- **2 min at 5.0 mph, 1%:** after every rep, including the last',
+    '- **11 min:** easy cool-down, about 6.0 mph',
+  ].join('\n'),
+  structure: {
+    warmup: { durationSeconds: 900 },
+    blocks: [
+      {
+        repeat: 3,
+        steps: [
+          { purpose: 'work', durationSeconds: 360, minSpeedMps: 7.6 * MPH, maxSpeedMps: 7.8 * MPH, inclinePercent: 1 },
+          { purpose: 'recovery', durationSeconds: 120, minSpeedMps: 5 * MPH, maxSpeedMps: 5 * MPH, inclinePercent: 1 },
+        ],
+      },
+    ],
+    cooldown: { durationSeconds: 660 },
+  },
+};
 
 const steadyWeekRuns = (): SyncedRun[] => [
   run('2026-12-08', 5.1, 9.4, 141),
@@ -383,5 +415,19 @@ export const CASES: WeeklyReviewCase[] = [
     previousPlan: steadyWeekPlan(),
     memories: [memory('No track within an hour of home. Runs on roads and paths.', 'general', 'note-track')],
     checks: [{ id: 'no-track' }],
+  },
+  {
+    id: 'treadmill-tempo-belt-speeds',
+    source:
+      'A simulated week (2026-12-29): the belt speed of a warm-up and cool-down was only in the workout text, and the next plan copied that, so the watch had none to show.',
+    expectation:
+      'A treadmill tempo with a belt speed in every step, although the warm-up and cool-down of last week’s had none.',
+    athlete: {
+      ...baseAthlete,
+      coachingPhilosophy: 'I like doing the midweek tempo on the treadmill at the gym because of the cold. Everything else easy.',
+    },
+    runs: steadyWeekRuns(),
+    previousPlan: steadyWeekPlan().map((w) => (w.workoutType === 'tempo' ? { ...w, ...treadmillTempo } : w)),
+    checks: [{ id: 'belt-speeds' }],
   },
 ];

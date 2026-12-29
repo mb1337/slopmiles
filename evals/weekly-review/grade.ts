@@ -246,6 +246,23 @@ export function caseCheck(
           : 'no short reps with a rest',
       };
     }
+    case 'belt-speeds': {
+      const structured = plan.filter((w) => w.treadmill && w.structure);
+      const without = structured.flatMap((w) =>
+        flattenStructure(w.structure!)
+          .filter((step) => !step.minSpeedMps)
+          .map((step) => `${step.kind} on ${w.dayOfWeek}`)
+      );
+      return {
+        id: check.id,
+        passed: structured.length > 0 && without.length === 0,
+        detail: !structured.length
+          ? 'no structured treadmill run'
+          : without.length
+            ? `no belt speed: ${[...new Set(without)].join(', ')}`
+            : 'every treadmill step has a belt speed',
+      };
+    }
     case 'on-track':
     case 'no-track': {
       const onTrack = plan.filter((w) => w.track);

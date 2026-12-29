@@ -14,7 +14,7 @@ struct TreadmillView: View {
         let distance = RunFormat.distance(engine.now.meters, units: engine.units, long: true)
         RunColumn {
             BeltSettings(step: step, speed: engine.beltSpeed, units: engine.units)
-            if step.targetSpeed == nil, step.target.inclinePercent == nil, let cue = step.target.cue ?? engine.plan?.paceCue {
+            if step.targetSpeed == nil, step.target.inclinePercent == nil, let cue = engine.cue {
                 Text(cue).font(.system(.title3, design: .rounded, weight: .semibold)).lineLimit(2).minimumScaleFactor(0.6)
             }
             if engine.goesByBelt, let planned = step.targetSpeed, let belt = engine.beltSpeed, abs(belt - planned) > 0.02 {

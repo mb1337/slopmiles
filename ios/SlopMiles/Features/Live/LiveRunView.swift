@@ -64,7 +64,7 @@ struct LiveRunView: View {
             if engine.goesByBelt, let planned = engine.step.targetSpeed, let speed = beltSpeed, abs(speed - planned) > 0.02 {
                 Text("Plan \(RunFormat.speed(planned, units: engine.units))").bodyFont(17, weight: .medium).foregroundStyle(Hue.orange.strongText)
             }
-        } else if let cue = engine.isTreadmill || engine.step.kind == .work ? engine.step.target.cue ?? engine.plan?.paceCue : nil {
+        } else if let cue = engine.isTreadmill || engine.step.kind == .work ? engine.cue : nil {
             Text(cue).displayFont(28).lineLimit(3).minimumScaleFactor(0.6).foregroundStyle(SlopTheme.ink)
         }
         LiveNumber(value: RunFormat.clock(engine.mainClock), size: height == .compact ? 104 : 132, color: isOvertime ? Hue.orange.strongText : slop.accent)

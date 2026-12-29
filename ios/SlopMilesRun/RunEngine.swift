@@ -237,10 +237,14 @@ nonisolated struct RunEngine: Codable, Sendable {
     var beltSpeed: Double? { beltSpeed(for: step) }
     func beltSpeed(for step: RunStep) -> Double? { beltSpeeds[step.row] ?? step.targetSpeed }
 
-    /// There's something to set the belt to, or at least how the step should feel.
-    var hasBeltTarget: Bool {
-        beltSpeed != nil || step.target.inclinePercent != nil || (step.target.cue ?? plan?.paceCue) != nil
+    /// How the step should feel. The plan's own wording is about the hard part (or the whole of a steady
+    /// run), so it's never shown for a warm-up, rest or cooldown, where it would give the wrong speed.
+    var cue: String? {
+        step.target.cue ?? (step.kind == .work || step.kind == .steady ? plan?.paceCue : nil)
     }
+
+    /// There's something to set the belt to, or at least how the step should feel.
+    var hasBeltTarget: Bool { beltSpeed != nil || step.target.inclinePercent != nil || cue != nil }
 
     var canUndoSkip: Bool { !beforeSkip.isEmpty }
 

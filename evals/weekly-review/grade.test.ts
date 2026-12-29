@@ -147,4 +147,24 @@ describe('weekly review grader', () => {
     assert.deepEqual(graded({ durationSeconds: 90 }), ['distance-rest']);
     assert.deepEqual(graded(jog, { minSpeedMps: undefined, maxSpeedMps: undefined }), ['distance-rest']);
   });
+
+  it('wants a belt speed in every step of a treadmill run', () => {
+    const belt = { minSpeedMps: 2.7, maxSpeedMps: 2.8 };
+    const graded = (warmup: object, treadmill?: true) => {
+      const plan = PLAN_DATES.map((_, i) => workout(i, 'easy', 40));
+      plan[2] = workout(2, 'tempo', 50, {
+        ...(treadmill && { treadmill }),
+        targetDistanceKm: 0,
+        structure: {
+          warmup: { durationSeconds: 900, ...warmup },
+          blocks: [{ repeat: 3, steps: [{ purpose: 'work', durationSeconds: 360, ...belt }] }],
+          cooldown: { durationSeconds: 600, ...belt },
+        },
+      });
+      return failed(gradeReview(analysis(plan), caseById('treadmill-tempo-belt-speeds')));
+    };
+    assert.deepEqual(graded(belt, true), []);
+    assert.deepEqual(graded({}, true), ['belt-speeds']);
+    assert.deepEqual(graded(belt), ['belt-speeds']);
+  });
 });

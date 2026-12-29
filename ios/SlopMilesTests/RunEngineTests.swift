@@ -564,6 +564,20 @@ struct RunEngineTests {
         #expect(steady.engine.isPlanDone)
         #expect(abs(steady.engine.now.meters - 90 * 6 * 1609.344 / 3600) < 0.1)
 
+        // The plan's words are about the hard part, so they're not what to warm up or cool down at.
+        let tempo = WorkoutStructure(
+            warmup: WorkoutStep(durationSeconds: 60),
+            blocks: [.init(repeat: 1, steps: [WorkoutStep(durationSeconds: 60, purpose: "work")])],
+            cooldown: WorkoutStep(durationSeconds: 60)
+        )
+        var worded = Runner(plan(tempo, treadmill: true, minutes: 3, cue: "8.1-8.2 mph at 1%, controlled"))
+        var cues: [RunStep.Kind: String?] = [:]
+        for _ in 0..<200 {
+            worded.run(1, at: 3)
+            cues[worded.engine.step.kind] = .some(worded.engine.cue)
+        }
+        #expect(cues == [.warmup: nil, .work: "8.1-8.2 mph at 1%, controlled", .cooldown: nil, .extra: nil])
+
         // Jumping across a treadmill step boundary (e.g. after crash recovery) uses each step's own speed.
         var jumped = RunEngine(plan: plan(structure, treadmill: true), units: .mi)
         _ = jumped.tick(at: 90)
