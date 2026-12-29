@@ -15,6 +15,16 @@ struct RunView: View {
         }
         // The dots are the only sign that there are controls to swipe to.
         .tabViewStyle(.page(indexDisplayMode: .always))
+        #if DEBUG
+        // `-page controls` or `-page reps`, for screenshots.
+        .onAppear {
+            switch UserDefaults.standard.string(forKey: "page") {
+            case "controls": page = .controls
+            case "reps": page = .reps
+            default: break
+            }
+        }
+        #endif
         // Not from the controls, where a button could change under a finger.
         .onChange(of: run.engine.index) { if page == .reps { page = .step } }
         .alert("Recording Stopped", isPresented: Bindable(run).asksToSave) {
@@ -45,9 +55,8 @@ struct StepView: View {
                     }
                 }
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .padding(.horizontal, 6)
         }
+        .runPage()
         .toolbar { StepTitle(run: run) }
         }
     }
@@ -60,11 +69,10 @@ struct EasyView: View {
     var body: some View {
         let engine = run.engine
         let distance = RunFormat.distance(engine.now.meters, units: engine.units, long: true)
-        VStack(alignment: .leading, spacing: 2) {
-            BigNumber(value: RunFormat.elapsed(engine.now.seconds), size: 56, color: .yellow)
-            BigNumber(value: distance.value, unit: distance.unit, size: 46)
-            HeartRate(value: engine.heartRate, size: 42)
-            Spacer(minLength: 0)
+        RunColumn {
+            BigNumber(value: RunFormat.elapsed(engine.now.seconds), size: 62, color: .yellow)
+            BigNumber(value: distance.value, unit: distance.unit, size: 52)
+            HeartRate(value: engine.heartRate, size: 46)
             footer(engine)
         }
     }
@@ -94,17 +102,17 @@ struct RepView: View {
         let left = engine.metersLeft ?? 0
         let isLong = (engine.step.splitEnds.first ?? 0) > 1000
         let shown = RunFormat.distance(left, units: engine.units, long: isLong)
-        VStack(alignment: .leading, spacing: 2) {
+        RunColumn {
             RepClock(
                 label: isLong ? String(localized: "So far") : String(localized: "Rep"),
                 seconds: engine.stepSeconds, target: engine.step.target.targetTotal, color: .yellow,
-                size: engine.step.splitEnds.count > 1 ? 50 : 72
+                size: engine.step.splitEnds.count > 1 ? 54 : 84
             )
             if engine.step.splitEnds.count > 1 {
                 if let meters = engine.splitMeters {
                     RepClock(
                         label: String(localized: "This \(RunFormat.splitName(meters, units: engine.units))"),
-                        seconds: engine.splitSeconds, target: engine.splitTarget
+                        seconds: engine.splitSeconds, target: engine.splitTarget, size: 54
                     )
                 }
                 if let last = engine.splits.last {
@@ -116,10 +124,11 @@ struct RepView: View {
                         noteColor: verdict?.verdict.color ?? .secondary
                     )
                 }
+            } else if let last = engine.lastRep {
+                RepTime(label: String(localized: "Last rep"), result: last)
             }
-            Spacer(minLength: 0)
             HStack(alignment: .firstTextBaseline) {
-                HeartRate(value: engine.heartRate, size: 28)
+                HeartRate(value: engine.heartRate, size: engine.step.splitEnds.count > 1 ? 28 : 36)
                 Spacer(minLength: 4)
                 Text("\(shown.value) \(shown.unit) left")
                     .font(.system(.body, design: .rounded, weight: .medium)).monospacedDigit()
@@ -136,7 +145,7 @@ private struct RepClock: View {
     var seconds: Double
     var target: ClosedRange<Double>?
     var color: Color = .primary
-    var size: CGFloat = 50
+    var size: CGFloat
     @ScaledMetric(relativeTo: .footnote) private var labelSize = 14
     @ScaledMetric(relativeTo: .body) private var targetSize = 18
 
@@ -166,66 +175,76 @@ struct TimedRepView: View {
 
     var body: some View {
         let engine = run.engine
-        VStack(alignment: .leading, spacing: 3) {
+        RunColumn {
             if let left = engine.secondsLeft {
-                BigNumber(value: RunFormat.left(left), size: 60, color: .yellow)
+                BigNumber(value: RunFormat.left(left), size: 72, color: .yellow)
             } else {
-                BigNumber(value: RunFormat.elapsed(engine.stepSeconds), size: 60, color: .yellow)
+                BigNumber(value: RunFormat.elapsed(engine.stepSeconds), size: 72, color: .yellow)
             }
-            HeartRate(value: engine.heartRate, size: 40)
-            if let cue = engine.step.target.cue ?? engine.plan?.paceCue {
-                Text(cue).font(.system(.body, design: .rounded, weight: .semibold))
-                    .lineLimit(2).minimumScaleFactor(0.7).fixedSize(horizontal: false, vertical: true)
-            }
-            if let guide = UnitFormatter(units: engine.units).target(of: engine.step.target) {
-                Text("About \(guide)").font(.footnote).foregroundStyle(.secondary)
-            }
-            Spacer(minLength: 0)
-            if engine.step.goal == .open, engine.nextStep != nil {
-                Text("Action or side buttons when done").font(.footnote).lineLimit(1).minimumScaleFactor(0.7).foregroundStyle(.secondary)
+            HeartRate(value: engine.heartRate, size: 46)
+            VStack(alignment: .leading, spacing: 2) {
+                if let cue = engine.step.target.cue ?? engine.plan?.paceCue {
+                    Text(cue).font(.system(.body, design: .rounded, weight: .semibold))
+                        .lineLimit(2).minimumScaleFactor(0.7).fixedSize(horizontal: false, vertical: true)
+                }
+                if let guide = UnitFormatter(units: engine.units).target(of: engine.step.target) {
+                    Text("About \(guide)").font(.footnote).foregroundStyle(.secondary)
+                }
+                if engine.step.goal == .open, engine.nextStep != nil {
+                    Text("Action or side buttons when done").font(.footnote).foregroundStyle(.secondary)
+                        .lineLimit(1).minimumScaleFactor(0.7)
+                }
             }
         }
     }
 }
 
-/// The last rep stays up for the whole rest. Earlier ones are below it.
+/// The last rep stays up for the whole rest, with as many earlier ones as there's room for. The
+/// rest of them are on the page to the right.
 struct RestView: View {
     @Environment(RunSession.self) private var run
 
     var body: some View {
+        ViewThatFits(in: .vertical) {
+            column(earlier: 3)
+            column(earlier: 2)
+            column(earlier: 1)
+            column(earlier: 0)
+            column(earlier: 0, isShort: true)
+        }
+    }
+
+    private func column(earlier: Int, isShort: Bool = false) -> some View {
         let engine = run.engine
         let offer = engine.offer.flatMap { engine.isOfferOpen || $0.isAdded ? $0 : nil }
-        // The offer has to fit below without scrolling.
-        let restSize: CGFloat = offer == nil ? 54 : 44
-        ScrollView {
-            VStack(alignment: .leading, spacing: 4) {
-                if let left = engine.secondsLeft {
-                    BigNumber(value: RunFormat.left(left), size: restSize, color: .yellow)
-                } else if let left = engine.metersLeft {
-                    BigNumber(value: "\(Int(left.rounded()))", unit: String(localized: "m left"), size: restSize, color: .yellow)
-                    ResultRow(
-                        label: String(localized: "Rest"),
-                        value: RunFormat.elapsed(engine.stepSeconds),
-                        note: engine.step.target.targetTotal.map(RunFormat.range)
-                    )
+        return RunColumn {
+            HStack(alignment: .firstTextBaseline, spacing: 4) {
+                if let left = engine.restLeft {
+                    BigNumber(value: RunFormat.rest(left), size: 56, color: left > -1 ? .yellow : .orange)
                 } else {
-                    BigNumber(value: RunFormat.elapsed(engine.stepSeconds), size: restSize, color: .yellow)
-                    if engine.nextStep != nil {
-                        Text("Action or side buttons for next").font(.footnote).foregroundStyle(.secondary)
-                    }
+                    BigNumber(value: RunFormat.elapsed(engine.stepSeconds), size: 56, color: .yellow)
                 }
-                if let offer { OfferView(offer: offer) }
-                if let last = engine.lastRep { RepResultView(result: last, units: engine.units) }
-                if let next = engine.nextStep {
-                    Text("Next: \(RunFormat.summary(of: next, units: engine.units, isTreadmill: engine.isTreadmill))")
-                        .font(.footnote).foregroundStyle(.secondary)
-                }
-                ForEach(Array(engine.reps.dropLast().reversed().enumerated()), id: \.offset) { _, result in
-                    Divider()
-                    RepResultView(result: result, units: engine.units)
-                }
+                Spacer(minLength: 0)
+                HeartRate(value: engine.heartRate, size: 36)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            if let left = engine.metersLeft {
+                Text("\(Int(left.rounded())) m left").font(.footnote).monospacedDigit().foregroundStyle(.secondary)
+            } else if engine.step.goal == .open, engine.nextStep != nil {
+                Text("Action or side buttons for next").font(.footnote).foregroundStyle(.secondary)
+                    .lineLimit(1).minimumScaleFactor(0.7)
+            }
+            if let offer { OfferView(offer: offer) }
+            if let last = engine.lastRep {
+                if isShort { RepTime(result: last) } else { RepResultView(result: last) }
+            }
+            ForEach(Array(engine.reps.dropLast().reversed().prefix(earlier).enumerated()), id: \.offset) { _, result in
+                RepTime(result: result)
+            }
+            if let next = engine.nextStep, !isShort {
+                Text("Next: \(RunFormat.summary(of: next, units: engine.units, isTreadmill: engine.isTreadmill))")
+                    .font(.footnote).foregroundStyle(.secondary)
+                    .lineLimit(1).minimumScaleFactor(0.7).fixedSize(horizontal: false, vertical: true)
+            }
         }
     }
 }
@@ -249,35 +268,38 @@ struct OfferView: View {
     }
 }
 
-/// How a rep went: its time against the target, pace and heart rate.
-struct RepResultView: View {
+/// How a rep went: its time against the target.
+struct RepTime: View {
+    var label: String?
     var result: RunStepResult
-    var units: UnitPreference
-    var isTreadmill = false
 
     var body: some View {
-        let formatter = UnitFormatter(units: units)
         let total: ClosedRange<Double>? = if case .distance(let goal) = result.step.goal, !result.isCutShort {
             result.step.targetSeconds(for: goal)
         } else { nil }
         let verdict = RunFormat.verdict((result.seconds, total))
+        ResultRow(
+            label: label ?? RunFormat.name(of: result.step),
+            value: RunFormat.result(result.seconds, of: result.step),
+            note: result.isCutShort ? String(localized: "Cut short") : verdict?.text,
+            noteColor: verdict?.verdict.color ?? .secondary
+        )
+    }
+}
+
+/// A rep's time with its heart rate.
+struct RepResultView: View {
+    var result: RunStepResult
+
+    var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            ResultRow(
-                label: RunFormat.name(of: result.step),
-                value: RunFormat.result(result.seconds, of: result.step),
-                note: result.isCutShort ? String(localized: "Cut short") : verdict?.text,
-                noteColor: verdict?.verdict.color ?? .secondary
-            )
-            Text([
-                isTreadmill ? nil : formatter.pace(speedMps: result.speed),
-                result.averageHeartRate.map { average in
-                    let average = Int(average.rounded())
-                    guard let highest = result.maxHeartRate else { return String(localized: "\(average) bpm") }
-                    return String(localized: "\(average) avg, \(Int(highest.rounded())) max")
-                },
-            ].compactMap(\.self).joined(separator: " · "))
-                .font(.footnote).foregroundStyle(.secondary)
-                .lineLimit(1).minimumScaleFactor(0.7)
+            RepTime(result: result)
+            if let average = result.averageHeartRate {
+                let average = Int(average.rounded())
+                Text(result.maxHeartRate.map { "\(average) avg, \(Int($0.rounded())) max bpm" } ?? "\(average) bpm")
+                    .font(.footnote).foregroundStyle(.secondary)
+                    .lineLimit(1).minimumScaleFactor(0.7).fixedSize(horizontal: false, vertical: true)
+            }
         }
     }
 }
@@ -287,19 +309,31 @@ struct RepsView: View {
     @Environment(RunSession.self) private var run
 
     var body: some View {
-        let engine = run.engine
-        ScrollView {
-            VStack(alignment: .leading, spacing: 6) {
-                ForEach(Array(engine.reps.reversed().enumerated()), id: \.offset) { _, result in
-                    RepResultView(result: result, units: engine.units, isTreadmill: engine.isTreadmill)
-                    if result.splits.count > 1 {
-                        Text(result.splits.map { RunFormat.split($0, of: result.step) }.joined(separator: "  "))
-                            .font(.footnote).monospacedDigit()
+        let reps = Array(run.engine.reps.reversed().enumerated())
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 6) {
+                    ForEach(reps, id: \.offset) { index, result in
+                        if index > 0 { Divider() }
+                        RepResultView(result: result)
+                        if result.splits.count > 1 {
+                            Text(result.splits.map { RunFormat.split($0, of: result.step) }.joined(separator: "  "))
+                                .font(.footnote).monospacedDigit()
+                        }
                     }
-                    Divider()
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, WatchSize.side)
+                .padding(.bottom, WatchSize.bottom)
+            }
+            .contentMargins(.top, 0, for: .scrollContent)
+            .fadesAtBottom()
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Text("Reps").font(.system(.footnote, design: .rounded, weight: .bold)).foregroundStyle(Color.slop)
+                        .frame(minWidth: 60, alignment: .leading)
                 }
             }
-            .padding(.horizontal, 6)
         }
     }
 }

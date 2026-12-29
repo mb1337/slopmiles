@@ -185,7 +185,7 @@ struct RunEngineTests {
             repeat: 2,
             steps: [
                 WorkoutStep(distanceMeters: 200, minSpeedMps: 5, maxSpeedMps: 5.3, purpose: "work"),
-                WorkoutStep(distanceMeters: 200, purpose: "recovery"),
+                WorkoutStep(distanceMeters: 200, minSpeedMps: 4, maxSpeedMps: 4, purpose: "recovery"),
             ],
             optional: .init(repeat: 1, condition: "you feel good")
         )], cooldown: WorkoutStep(durationSeconds: 600))
@@ -194,9 +194,13 @@ struct RunEngineTests {
         #expect(runner.engine.step.kind == .recovery)
         #expect(runner.engine.secondsLeft == nil)
 
-        // By distance, with a countdown before the next rep.
+        // By distance, with a countdown before the next rep. The planned 50 s only count on past zero.
         var jogged = runner
-        jogged.run(70, at: 2.5)
+        #expect(abs(try #require(jogged.engine.restLeft) - 45) < 1.5)
+        jogged.run(60, at: 2.5)
+        #expect(jogged.engine.step.kind == .recovery)
+        #expect(abs(try #require(jogged.engine.restLeft) + 15) < 1.5)
+        jogged.run(10, at: 2.5)
         #expect(jogged.engine.step.rep == 2)
         #expect(jogged.count(.countdown) == 3)
 

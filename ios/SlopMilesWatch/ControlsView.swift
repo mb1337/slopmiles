@@ -8,51 +8,84 @@ struct ControlsView: View {
     @State private var isEnding = false
 
     var body: some View {
-        let engine = run.engine
-        ScrollView {
-            LazyVGrid(columns: [GridItem(), GridItem()], spacing: 8) {
-                if !run.hasStopped {
-                    control(run.isPaused ? "Resume" : "Pause", run.isPaused ? "play.fill" : "pause.fill", .yellow) { run.togglePause() }
+        let items = items
+        // At most six, so all of them fit without scrolling under the page dots.
+        VStack(spacing: 5) {
+            ForEach(Array(stride(from: 0, to: items.count, by: 2)), id: \.self) { row in
+                HStack(spacing: 5) {
+                    ForEach(items[row..<min(row + 2, items.count)]) { button($0) }
                 }
-                control("End", "xmark", .red) { isEnding = true }
-                if engine.step.goal == .open, engine.nextStep != nil, !run.isPaused {
-                    control("Next Step", "forward.fill", .slop) { run.pressSplit() }
-                } else if engine.takesSplits, !run.isPaused {
-                    control("Split", "flag.fill", .slop) { run.pressSplit() }
-                }
-                if let offer = engine.offer {
-                    control(
-                        offer.isAdded ? "Leave Out" : "Add Rep",
-                        offer.isAdded ? "minus.circle" : "plus.circle",
-                        offer.isAdded ? .secondary : .green
-                    ) { run.setOptionalRep(!offer.isAdded) }
-                }
-                if engine.canUndoSkip {
-                    control("Undo Skip", "arrow.uturn.backward", .slop) { run.undoSkip() }
-                } else if engine.nextStep != nil {
-                    control("Skip Step", "forward.end.fill", .slop) { run.skipStep() }
-                }
-                if engine.step.kind == .recovery, engine.secondsLeft != nil {
-                    control("Rest +30", "plus", .green) { run.addRest() }
-                }
-                control("Lock", "drop.fill", .cyan) { WKInterfaceDevice.current().enableWaterLock() }
+                .padding(.horizontal, row + 2 >= items.count ? 6 * WatchSize.scale : 0)
             }
         }
+        .runPage(top: 45 * WatchSize.scale, bottom: 18 * WatchSize.scale, side: 6 * WatchSize.scale)
         .sheet(isPresented: $isEnding) { EndView() }
     }
 
-    private func control(_ title: LocalizedStringKey, _ image: String, _ color: Color, action: @escaping () -> Void) -> some View {
+    private struct Item: Identifiable {
+        var title: String
+        var image: String
+        var color: Color
+        var action: () -> Void
+        var id: String { image }
+    }
+
+    private var items: [Item] {
+        let engine = run.engine
+        var items: [Item] = []
+        if !run.hasStopped {
+            items.append(run.isPaused
+                ? Item(title: String(localized: "Resume"), image: "play.fill", color: .yellow) { run.togglePause() }
+                : Item(title: String(localized: "Pause"), image: "pause.fill", color: .yellow) { run.togglePause() })
+        }
+        items.append(Item(title: String(localized: "End"), image: "xmark", color: .red) { isEnding = true })
+        if engine.step.goal == .open, engine.nextStep != nil, !run.isPaused {
+            items.append(Item(title: String(localized: "Next Step"), image: "forward.fill", color: .slop) { run.pressSplit() })
+        } else if engine.takesSplits, !run.isPaused {
+            items.append(Item(title: String(localized: "Split"), image: "flag.fill", color: .slop) { run.pressSplit() })
+        }
+        if let offer = engine.offer {
+            items.append(offer.isAdded
+                ? Item(title: String(localized: "Leave Out"), image: "minus.circle", color: .secondary) { run.setOptionalRep(false) }
+                : Item(title: String(localized: "Add Rep"), image: "plus.circle", color: .green) { run.setOptionalRep(true) })
+        }
+        if engine.canUndoSkip {
+            items.append(Item(title: String(localized: "Undo Skip"), image: "arrow.uturn.backward", color: .slop) { run.undoSkip() })
+        } else if engine.nextStep != nil {
+            items.append(Item(title: String(localized: "Skip Step"), image: "forward.end.fill", color: .slop) { run.skipStep() })
+        }
+        if engine.step.kind == .recovery, engine.secondsLeft != nil {
+            items.append(Item(title: String(localized: "Rest +30"), image: "plus", color: .green) { run.addRest() })
+        }
+        items.append(Item(title: String(localized: "Lock"), image: "drop.fill", color: .cyan) {
+            WKInterfaceDevice.current().enableWaterLock()
+        })
+        return items
+    }
+
+    private func button(_ item: Item) -> some View {
         Button {
-            action()
+            item.action()
             if !isEnding { close() }
         } label: {
-            VStack(spacing: 3) {
-                Image(systemName: image).font(.title3.weight(.semibold)).foregroundStyle(color).frame(height: 24)
-                Text(title).font(.caption2).lineLimit(1).minimumScaleFactor(0.7)
+            VStack(spacing: 2) {
+                Image(systemName: item.image).font(.title3.weight(.semibold)).foregroundStyle(item.color)
+                    .frame(height: 22 * WatchSize.scale)
+                Text(item.title).font(.caption2).lineLimit(1).minimumScaleFactor(0.7)
             }
-            .frame(maxWidth: .infinity, minHeight: 48)
+            .padding(.horizontal, 4)
+            .frame(maxWidth: .infinity, maxHeight: 78 * WatchSize.scale)
         }
-        .buttonBorderShape(.roundedRectangle(radius: 14))
+        .buttonStyle(ControlStyle())
+    }
+}
+
+/// Fills the room it's given, unlike the watch's own button.
+private struct ControlStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .background(.quaternary.opacity(configuration.isPressed ? 1.6 : 1), in: .rect(cornerRadius: 18 * WatchSize.scale))
+            .contentShape(.rect)
     }
 }
 

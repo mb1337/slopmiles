@@ -116,8 +116,10 @@ describe('weekly review grader', () => {
       });
       return failed(gradeReview(analysis(plan), caseById('track-reps-with-distance-rest')));
     };
-    assert.deepEqual(graded({ distanceMeters: 200 }), []);
+    const jog = { distanceMeters: 200, minSpeedMps: 2.5, maxSpeedMps: 2.5 };
+    assert.deepEqual(graded(jog), []);
+    assert.deepEqual(graded({ distanceMeters: 200 }), ['distance-rest']);
     assert.deepEqual(graded({ durationSeconds: 90 }), ['distance-rest']);
-    assert.deepEqual(graded({ distanceMeters: 200 }, { minSpeedMps: undefined, maxSpeedMps: undefined }), ['distance-rest']);
+    assert.deepEqual(graded(jog, { minSpeedMps: undefined, maxSpeedMps: undefined }), ['distance-rest']);
   });
 });

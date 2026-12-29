@@ -246,6 +246,13 @@ nonisolated struct RunEngine: Codable, Sendable {
         return true
     }
 
+    /// What's left of the time planned for this rest. Below zero once a rest by distance takes
+    /// longer, since that one ends at its line. Nil when no time was planned.
+    var restLeft: Double? {
+        guard step.kind == .recovery else { return nil }
+        return secondsLeft ?? step.target.targetTotal.map { $0.upperBound - stepSeconds }
+    }
+
     /// The rep was called done a moment ago, and the button can still say when it really was. Once,
     /// and for less of a short rest.
     private var canMoveFinish: Bool {

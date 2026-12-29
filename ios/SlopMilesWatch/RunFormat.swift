@@ -40,6 +40,8 @@ enum RunFormat {
     static func elapsed(_ seconds: Double) -> String { clock(seconds.rounded(.down)) }
     /// A countdown reaches 0:00 when it's over, not a second before.
     static func left(_ seconds: Double) -> String { clock(seconds.rounded(.up)) }
+    /// A rest counts down to zero, then up: "35", "0", "+12".
+    static func rest(_ seconds: Double) -> String { seconds > -1 ? left(max(0, seconds)) : "+\(elapsed(-seconds))" }
 
     static func range(_ range: ClosedRange<Double>) -> String {
         let (from, to) = (clock(range.lowerBound), clock(range.upperBound))
@@ -123,6 +125,60 @@ enum WatchSize {
         let screen = WKInterfaceDevice.current().screenBounds
         return min(1, screen.width / 211, screen.height / 257)
     }()
+    /// Where a page starts, below its title.
+    static let top = 55 * scale
+    /// Kept free at the bottom of a page, for the dots.
+    static let bottom = 26 * scale
+    /// Kept free on each side, so the screen's corners don't cut into the last row.
+    static let side = 10 * scale
+}
+
+extension View {
+    /// Fills the screen between the title and the page dots. Measured from the whole screen, since
+    /// the top edge a page is given moves with its content.
+    func runPage(top: CGFloat = WatchSize.top, bottom: CGFloat = WatchSize.bottom, side: CGFloat = WatchSize.side) -> some View {
+        GeometryReader { screen in
+            self
+                .padding(EdgeInsets(top: top, leading: side, bottom: bottom, trailing: side))
+                .frame(width: screen.size.width, height: screen.size.height)
+        }
+        .ignoresSafeArea(edges: .vertical)
+    }
+
+    /// Scrolling content fades out above the page dots and the corners.
+    func fadesAtBottom() -> some View {
+        mask {
+            VStack(spacing: 0) {
+                Color.black
+                LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: 14 * WatchSize.scale)
+                Color.clear.frame(height: 14 * WatchSize.scale)
+            }
+        }
+        .ignoresSafeArea(edges: .bottom)
+    }
+}
+
+/// The rows of a run page, spread evenly from the title down to the page dots.
+struct RunColumn<Content: View>: View {
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        Group(subviews: content) { rows in
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
+                    if index > 0 { Spacer(minLength: 5 * WatchSize.scale) }
+                    row
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+}
+
+private extension View {
+    /// Takes off most of the empty space a font keeps above and below its digits, so rows are
+    /// spaced by what's seen.
+    func trimmed(_ size: CGFloat) -> some View { padding(.vertical, -0.2 * size) }
 }
 
 /// The number that matters most, as big as the watch allows.
@@ -149,6 +205,7 @@ struct BigNumber: View {
         .minimumScaleFactor(0.5)
         // Shrinks to fit the width only. Otherwise it gives up height that nothing else needs.
         .fixedSize(horizontal: false, vertical: true)
+        .trimmed(size)
     }
 }
 
@@ -158,14 +215,17 @@ struct HeartRate: View {
 
     var body: some View {
         let size = size * WatchSize.scale
-        HStack(spacing: 4) {
+        HStack(alignment: .firstTextBaseline, spacing: 4) {
             Image(systemName: "heart.fill").font(.system(size: size * 0.6)).foregroundStyle(.red)
+                // Halfway up the digits, which share a baseline with whatever is beside them.
+                .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + size * 0.35 }
             Text(value.map { "\(Int($0.rounded()))" } ?? "--")
                 .font(.system(size: size, weight: .semibold, design: .rounded))
                 .monospacedDigit()
         }
         .lineLimit(1)
         .fixedSize()
+        .trimmed(size)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(value.map { Text("Heart rate \(Int($0.rounded()))") } ?? Text("No heart rate yet"))
     }
@@ -188,6 +248,8 @@ struct StepTitle: ToolbarContent {
                 .font(.system(.footnote, design: .rounded, weight: .bold))
                 .foregroundStyle(run.hasStopped ? .red : run.isPaused ? .yellow : .slop)
                 .lineLimit(1)
+                // A short title would be centered in the smallest width a toolbar gives.
+                .frame(minWidth: 60, alignment: .leading)
         }
     }
 }

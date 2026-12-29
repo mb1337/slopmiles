@@ -44,7 +44,7 @@ export type CaseCheck =
   | { id: 'rep-targets' }
   /** An extra rep the athlete may add, kept out of the required ones. */
   | { id: 'optional-rep' }
-  /** Reps by distance, with a total time, and the rest by distance too: 200 m on, 200 m off. */
+  /** Reps by distance and the rest by distance too, both with a total time: 200 m on, 200 m off. */
   | { id: 'distance-rest' }
   /** Ids of the Field Notes to clean up; every other note must stay. */
   | { id: 'retired-notes'; retire: string[] };
@@ -313,7 +313,7 @@ export const CASES: WeeklyReviewCase[] = [
   {
     id: 'track-reps-with-distance-rest',
     source: 'The Apple Watch app: 200 on, 200 off, where the rest ends at a line on the track and not after a time.',
-    expectation: 'Short reps by distance with a total time, each followed by a recovery by distance.',
+    expectation: 'Short reps by distance, each followed by a recovery by distance, both with a total time.',
     athlete: {
       ...baseAthlete,
       coachingPhilosophy:

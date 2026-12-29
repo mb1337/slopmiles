@@ -26,7 +26,7 @@ struct SummaryView: View {
                 }
                 ForEach(Array(engine.reps.enumerated()), id: \.offset) { _, result in
                     Divider()
-                    RepResultView(result: result, units: engine.units, isTreadmill: engine.isTreadmill)
+                    RepResultView(result: result)
                 }
                 if engine.leftOutOptionalRep {
                     Text("Optional rep not added").font(.footnote).foregroundStyle(.secondary)
@@ -36,8 +36,11 @@ struct SummaryView: View {
                 }
                 .handGestureShortcut(.primaryAction, isEnabled: run.isSaved)
             }
-            .padding(.horizontal, 6)
+            .padding(.horizontal, WatchSize.side)
+            .padding(.bottom, WatchSize.bottom)
         }
+        .contentMargins(.top, 0, for: .scrollContent)
+        .fadesAtBottom()
         .alert("Lose this run?", isPresented: $isDiscarding) {
             Button("Close Without Saving", role: .destructive) { run.closeSummary() }
             Button("Keep It", role: .cancel) {}

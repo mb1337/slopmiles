@@ -37,6 +37,7 @@ enum Demo {
         case "rest": run.show(at(intervals, [(900, 2.9), (290, 4.1), (180, 1.5), (300, 4.05), (60, 1.5)], heart: 138))
         case "short": run.show(at(shorts, [(600, 2.9), (38, 5.27), (70, 2.9), (30, 5.2)], heart: 171))
         case "jog": run.show(at(shorts, [(600, 2.9), (38, 5.27), (70, 2.9), (39, 5.15), (45, 2.4)], heart: 152))
+        case "late": run.show(at(shorts, [(600, 2.9), (38, 5.27), (70, 2.9), (39, 5.15), (94, 1.8)], heart: 139))
         case "offer": run.show(at(intervals, [(900, 2.9), (290, 4.1), (180, 1.5), (297, 4.1), (180, 1.5), (298, 4.1), (60, 1)], heart: 129))
         case "marathon": run.show(at(marathon, [(1200, 2.9), (1250, 3.5)], heart: 158))
         case "fartlek": run.show(at(fartlek, [(600, 2.9), (20, 4.5)], heart: 166))
@@ -127,7 +128,7 @@ enum Demo {
         warmup: WorkoutStep(durationSeconds: 600),
         blocks: [.init(repeat: 8, steps: [
             WorkoutStep(distanceMeters: 200, minSpeedMps: 200.0 / 40, maxSpeedMps: 200.0 / 38, purpose: "work"),
-            WorkoutStep(distanceMeters: 200, purpose: "recovery"),
+            WorkoutStep(distanceMeters: 200, minSpeedMps: 200.0 / 80, maxSpeedMps: 200.0 / 80, purpose: "recovery"),
         ])],
         cooldown: WorkoutStep(durationSeconds: 600)
     ))

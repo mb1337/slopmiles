@@ -205,14 +205,14 @@ export function caseCheck(
         block.steps.some((step) => step.purpose === 'work' && step.distanceMeters && step.distanceMeters <= 400)
       );
       const rests = reps.flatMap((block) => block.steps.filter((step) => step.purpose === 'recovery'));
-      const untimed = reps.some((block) => block.steps.some((step) => step.purpose === 'work' && !step.minSpeedMps));
+      const untimed = reps.some((block) => block.steps.some((step) => step.distanceMeters && !step.minSpeedMps));
       return {
         id: check.id,
         passed: rests.length > 0 && rests.every((step) => step.distanceMeters) && !untimed,
         detail: rests.length
           ? `rest: ${rests
               .map((step) => (step.distanceMeters ? `${step.distanceMeters} m` : `${step.durationSeconds ?? '?'} s`))
-              .join(', ')}${untimed ? '; reps without a target time' : ''}`
+              .join(', ')}${untimed ? '; reps or rests without a target time' : ''}`
           : 'no short reps with a rest',
       };
     }

@@ -12,7 +12,7 @@ struct TreadmillView: View {
         let step = engine.step
         let formatter = UnitFormatter(units: engine.units)
         let distance = RunFormat.distance(engine.now.meters, units: engine.units, long: true)
-        VStack(alignment: .leading, spacing: 2) {
+        RunColumn {
             BeltSettings(step: step, speed: engine.beltSpeed, units: engine.units)
             if step.targetSpeed == nil, step.target.inclinePercent == nil, let cue = step.target.cue ?? engine.plan?.paceCue {
                 Text(cue).font(.system(.title3, design: .rounded, weight: .semibold)).lineLimit(2).minimumScaleFactor(0.6)
@@ -41,12 +41,11 @@ struct TreadmillView: View {
                 }
             }
             if let offer = engine.offer { OfferView(offer: offer) }
-            Spacer(minLength: 0)
             if engine.step.goal == .open, engine.nextStep != nil {
                 Text("Action or side buttons for next").font(.footnote).foregroundStyle(.secondary)
             } else if let next = engine.nextStep {
                 Text("Next: \(RunFormat.summary(of: next, units: engine.units, isTreadmill: true))")
-                    .font(.footnote).foregroundStyle(.secondary).lineLimit(2).minimumScaleFactor(0.8)
+                    .font(.footnote).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.7)
             }
         }
         .focusable(engine.goesByBelt)
@@ -82,15 +81,16 @@ private struct BeltSettings: View {
     var step: RunStep
     var speed: Double?
     var units: UnitPreference
-    var size: CGFloat = 58
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
             if let speed {
-                BigNumber(value: RunFormat.speed(speed, units: units), unit: units == .mi ? "mph" : "km/h", size: size)
+                BigNumber(value: RunFormat.speed(speed, units: units), unit: units == .mi ? "mph" : "km/h", size: 54)
+                // Both shrink only once neither has room, so they stay the same size.
+                .layoutPriority(1)
             }
             if let incline = step.target.inclinePercent {
-                BigNumber(value: RunFormat.incline(incline), unit: "%", size: size)
+                BigNumber(value: RunFormat.incline(incline), unit: "%", size: 54)
                     .accessibilityLabel("Incline \(RunFormat.incline(incline)) percent")
             }
         }
@@ -104,15 +104,16 @@ struct BeltChangeView: View {
 
     var body: some View {
         let engine = run.engine
-        VStack(alignment: .leading, spacing: 2) {
+        RunColumn {
             Text("Change belt in \(RunFormat.left(engine.secondsLeft ?? 0)) s")
                 .font(.system(.headline, design: .rounded)).monospacedDigit().foregroundStyle(.yellow)
-            BeltSettings(step: next, speed: engine.beltSpeed(for: next), units: engine.units, size: 50)
-            Text(RunFormat.name(of: next)).font(.system(.body, design: .rounded, weight: .semibold))
-            if let goal = UnitFormatter(units: engine.units).goal(of: next.target) {
-                Text("for \(goal)").font(.footnote).foregroundStyle(.secondary)
+            BeltSettings(step: next, speed: engine.beltSpeed(for: next), units: engine.units)
+            VStack(alignment: .leading, spacing: 0) {
+                Text(RunFormat.name(of: next)).font(.system(.body, design: .rounded, weight: .semibold))
+                if let goal = UnitFormatter(units: engine.units).goal(of: next.target) {
+                    Text("for \(goal)").font(.footnote).foregroundStyle(.secondary)
+                }
             }
-            Spacer(minLength: 0)
             HeartRate(value: engine.heartRate, size: 30)
         }
     }
