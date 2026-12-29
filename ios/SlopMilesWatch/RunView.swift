@@ -79,7 +79,7 @@ struct EasyView: View {
             let left = RunFormat.distance(left, units: engine.units, long: left > 1000)
             Text("\(left.value) \(left.unit) left").font(.footnote).foregroundStyle(.secondary)
         } else if engine.step.kind == .steady, let minutes = engine.plan?.minutes, minutes > 0 {
-            Text("of \(UnitFormatter.minutes(minutes))").font(.footnote).foregroundStyle(.secondary)
+            Text("of \(RunFormat.minutes(minutes))").font(.footnote).foregroundStyle(.secondary)
         }
     }
 }
@@ -100,7 +100,7 @@ struct RepView: View {
                     let verdict = RunFormat.verdict((last.seconds, last.target))
                     ResultRow(
                         label: String(localized: "Last \(RunFormat.splitName(last.meters, units: engine.units))"),
-                        value: RunFormat.clock(last.seconds),
+                        value: RunFormat.split(last, of: engine.step),
                         note: verdict?.text,
                         noteColor: verdict?.verdict.color ?? .secondary
                     )
@@ -132,13 +132,14 @@ struct TimedRepView: View {
         let engine = run.engine
         VStack(alignment: .leading, spacing: 3) {
             if let left = engine.secondsLeft {
-                BigNumber(value: RunFormat.left(left), size: 68, color: .yellow)
+                BigNumber(value: RunFormat.left(left), size: 60, color: .yellow)
             } else {
-                BigNumber(value: RunFormat.elapsed(engine.stepSeconds), size: 68, color: .yellow)
+                BigNumber(value: RunFormat.elapsed(engine.stepSeconds), size: 60, color: .yellow)
             }
             HeartRate(value: engine.heartRate, size: 40)
             if let cue = engine.step.target.cue ?? engine.plan?.paceCue {
-                Text(cue).font(.system(.body, design: .rounded, weight: .semibold)).lineLimit(2).minimumScaleFactor(0.7)
+                Text(cue).font(.system(.body, design: .rounded, weight: .semibold))
+                    .lineLimit(2).minimumScaleFactor(0.7).fixedSize(horizontal: false, vertical: true)
             }
             if let guide = UnitFormatter(units: engine.units).target(of: engine.step.target) {
                 Text("About \(guide)").font(.footnote).foregroundStyle(.secondary)
@@ -166,6 +167,11 @@ struct RestView: View {
                     BigNumber(value: RunFormat.left(left), size: restSize, color: .yellow)
                 } else if let left = engine.metersLeft {
                     BigNumber(value: "\(Int(left.rounded()))", unit: String(localized: "m left"), size: restSize, color: .yellow)
+                    ResultRow(
+                        label: String(localized: "Rest"),
+                        value: RunFormat.elapsed(engine.stepSeconds),
+                        note: engine.step.target.targetTotal.map(RunFormat.range)
+                    )
                 } else {
                     BigNumber(value: RunFormat.elapsed(engine.stepSeconds), size: restSize, color: .yellow)
                     if engine.nextStep != nil {
@@ -222,7 +228,7 @@ struct RepResultView: View {
         VStack(alignment: .leading, spacing: 0) {
             ResultRow(
                 label: RunFormat.name(of: result.step),
-                value: RunFormat.clock(result.seconds),
+                value: RunFormat.result(result.seconds, of: result.step),
                 note: result.isCutShort ? String(localized: "Cut short") : verdict?.text,
                 noteColor: verdict?.verdict.color ?? .secondary
             )
@@ -251,7 +257,7 @@ struct RepsView: View {
                 ForEach(Array(engine.reps.reversed().enumerated()), id: \.offset) { _, result in
                     RepResultView(result: result, units: engine.units, isTreadmill: engine.isTreadmill)
                     if result.splits.count > 1 {
-                        Text(result.splits.map { RunFormat.clock($0.seconds) }.joined(separator: "  "))
+                        Text(result.splits.map { RunFormat.split($0, of: result.step) }.joined(separator: "  "))
                             .font(.footnote).monospacedDigit()
                     }
                     Divider()

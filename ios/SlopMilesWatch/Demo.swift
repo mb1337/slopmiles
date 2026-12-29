@@ -31,9 +31,12 @@ enum Demo {
         let run = RunSession.shared
         switch name {
         case "easy": run.show(at(nil, [(1934, 2.9)], heart: 141))
+        case "long": run.show(at(nil, [(6125, 2.9)], heart: 146))
         case "warmup": run.show(at(intervals, [(500, 2.9)], heart: 141))
         case "rep": run.show(at(intervals, [(900, 2.9), (290, 4.1), (180, 1.5), (250, 4.08)], heart: 171))
         case "rest": run.show(at(intervals, [(900, 2.9), (290, 4.1), (180, 1.5), (300, 4.05), (60, 1.5)], heart: 138))
+        case "short": run.show(at(shorts, [(600, 2.9), (38, 5.27), (70, 2.9), (30, 5.2)], heart: 171))
+        case "jog": run.show(at(shorts, [(600, 2.9), (38, 5.27), (70, 2.9), (39, 5.15), (45, 2.4)], heart: 152))
         case "offer": run.show(at(intervals, [(900, 2.9), (290, 4.1), (180, 1.5), (297, 4.1), (180, 1.5), (298, 4.1), (60, 1)], heart: 129))
         case "marathon": run.show(at(marathon, [(1200, 2.9), (1250, 3.5)], heart: 158))
         case "fartlek": run.show(at(fartlek, [(600, 2.9), (20, 4.5)], heart: 166))
@@ -117,6 +120,15 @@ enum Demo {
             WorkoutStep(distanceMeters: 1200, minSpeedMps: 1200.0 / 294, maxSpeedMps: 1200.0 / 288, splitMeters: 400, purpose: "work"),
             WorkoutStep(durationSeconds: 180, purpose: "recovery"),
         ], optional: .init(repeat: 1, condition: "you feel good and rep 3 was on time"))],
+        cooldown: WorkoutStep(durationSeconds: 600)
+    ))
+
+    private static let shorts = plan("6", "8 × 200 m", 40, WorkoutStructure(
+        warmup: WorkoutStep(durationSeconds: 600),
+        blocks: [.init(repeat: 8, steps: [
+            WorkoutStep(distanceMeters: 200, minSpeedMps: 200.0 / 40, maxSpeedMps: 200.0 / 38, purpose: "work"),
+            WorkoutStep(distanceMeters: 200, purpose: "recovery"),
+        ])],
         cooldown: WorkoutStep(durationSeconds: 600)
     ))
 

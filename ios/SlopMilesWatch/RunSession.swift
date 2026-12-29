@@ -257,7 +257,10 @@ final class RunSession: NSObject {
         for location in locations where location.timestamp >= clock.start && location.horizontalAccuracy >= 0 {
             if location.horizontalAccuracy <= 50 { newLocations.append(location) }
             guard watcher != nil, location.horizontalAccuracy <= 20 else { continue }
-            let crossing = watcher?.add(location.point, at: clock.seconds(at: location.timestamp))
+            let crossing = watcher?.add(
+                location.point, at: clock.seconds(at: location.timestamp),
+                slowest: engine.restsByDistance ? LineWatcher.walking : LineWatcher.running
+            )
             engine.isNearLine = watcher?.isNearLine ?? false
             if let crossing { perform { engine, _ in engine.passLine(at: crossing) } }
         }

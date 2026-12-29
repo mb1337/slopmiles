@@ -71,6 +71,10 @@ nonisolated struct LineWatcher: Codable, Sendable {
     /// Room for the outer lanes and for GPS being off to the side.
     static let sideways = 20.0
     static let near = 15.0
+    /// Someone walking about at the line isn't running over it.
+    static let running = 1.8
+    /// On a rest that ends at a line, walking up to it counts.
+    static let walking = 0.7
 
     init(track: Track) { self.track = track }
 
@@ -80,15 +84,14 @@ nonisolated struct LineWatcher: Codable, Sendable {
 
     /// The running time a line was passed at, if one was since the last fix. The line runs across
     /// the track, so it's passed when it changes from being ahead to being behind.
-    mutating func add(_ point: Coordinate, at seconds: Double) -> Double? {
+    mutating func add(_ point: Coordinate, at seconds: Double, slowest: Double = running) -> Double? {
         isNearLine = track.distance(from: point) <= Self.near
         defer { last = Fix(seconds: seconds, point: point) }
         guard let last, seconds > last.seconds, seconds - last.seconds <= 5,
               lastCrossing.map({ seconds - $0 > 12 }) ?? true else { return nil }
         let step = point.offset(from: last.point)
         let length = (step.x * step.x + step.y * step.y).squareRoot()
-        // Someone walking about at the line isn't running over it.
-        guard length / (seconds - last.seconds) > 1.8 else { return nil }
+        guard length / (seconds - last.seconds) > slowest else { return nil }
         for line in [track.start, track.half] {
             let toLine = line.offset(from: last.point)
             let along = (toLine.x * step.x + toLine.y * step.y) / length

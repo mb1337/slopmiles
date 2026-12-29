@@ -106,4 +106,18 @@ describe('weekly review grader', () => {
     assert.deepEqual(graded({ optional: { repeat: 1, condition: 'you feel good' } }), []);
     assert.deepEqual(graded({ steps: [{ ...rep, splitMeters: undefined }, rest] }), ['rep-targets', 'optional-rep']);
   });
+
+  it('wants the rest by distance when the athlete runs 200 on, 200 off', () => {
+    const rep = { purpose: 'work' as const, distanceMeters: 200, minSpeedMps: 5, maxSpeedMps: 5.3 };
+    const graded = (rest: object, target: object = {}) => {
+      const plan = PLAN_DATES.map((_, i) => workout(i, 'easy', 40));
+      plan[2] = workout(2, 'intervals', 50, {
+        structure: { blocks: [{ repeat: 8, steps: [{ ...rep, ...target }, { purpose: 'recovery' as const, ...rest }] }] },
+      });
+      return failed(gradeReview(analysis(plan), caseById('track-reps-with-distance-rest')));
+    };
+    assert.deepEqual(graded({ distanceMeters: 200 }), []);
+    assert.deepEqual(graded({ durationSeconds: 90 }), ['distance-rest']);
+    assert.deepEqual(graded({ distanceMeters: 200 }, { minSpeedMps: undefined, maxSpeedMps: undefined }), ['distance-rest']);
+  });
 });

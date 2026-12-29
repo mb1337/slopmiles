@@ -82,14 +82,15 @@ private struct BeltSettings: View {
     var step: RunStep
     var speed: Double?
     var units: UnitPreference
+    var size: CGFloat = 58
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
             if let speed {
-                BigNumber(value: RunFormat.speed(speed, units: units), unit: units == .mi ? "mph" : "km/h", size: 58)
+                BigNumber(value: RunFormat.speed(speed, units: units), unit: units == .mi ? "mph" : "km/h", size: size)
             }
             if let incline = step.target.inclinePercent {
-                BigNumber(value: RunFormat.incline(incline), unit: "%", size: 58)
+                BigNumber(value: RunFormat.incline(incline), unit: "%", size: size)
                     .accessibilityLabel("Incline \(RunFormat.incline(incline)) percent")
             }
         }
@@ -103,10 +104,10 @@ struct BeltChangeView: View {
 
     var body: some View {
         let engine = run.engine
-        VStack(alignment: .leading, spacing: 4) {
-            Text("Change belt in \(RunFormat.left(engine.secondsLeft ?? 0))")
+        VStack(alignment: .leading, spacing: 2) {
+            Text("Change belt in \(RunFormat.left(engine.secondsLeft ?? 0)) s")
                 .font(.system(.headline, design: .rounded)).monospacedDigit().foregroundStyle(.yellow)
-            BeltSettings(step: next, speed: engine.beltSpeed(for: next), units: engine.units)
+            BeltSettings(step: next, speed: engine.beltSpeed(for: next), units: engine.units, size: 50)
             Text(RunFormat.name(of: next)).font(.system(.body, design: .rounded, weight: .semibold))
             if let goal = UnitFormatter(units: engine.units).goal(of: next.target) {
                 Text("for \(goal)").font(.footnote).foregroundStyle(.secondary)

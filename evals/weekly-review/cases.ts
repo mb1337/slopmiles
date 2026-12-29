@@ -44,6 +44,8 @@ export type CaseCheck =
   | { id: 'rep-targets' }
   /** An extra rep the athlete may add, kept out of the required ones. */
   | { id: 'optional-rep' }
+  /** Reps by distance, with a total time, and the rest by distance too: 200 m on, 200 m off. */
+  | { id: 'distance-rest' }
   /** Ids of the Field Notes to clean up; every other note must stay. */
   | { id: 'retired-notes'; retire: string[] };
 
@@ -307,5 +309,18 @@ export const CASES: WeeklyReviewCase[] = [
     runs: steadyWeekRuns(),
     previousPlan: steadyWeekPlan(),
     checks: [{ id: 'rep-targets' }, { id: 'optional-rep' }],
+  },
+  {
+    id: 'track-reps-with-distance-rest',
+    source: 'The Apple Watch app: 200 on, 200 off, where the rest ends at a line on the track and not after a time.',
+    expectation: 'Short reps by distance with a total time, each followed by a recovery by distance.',
+    athlete: {
+      ...baseAthlete,
+      coachingPhilosophy:
+        'Jack Daniels style. This week I want my track session to be fast 200s, 200 on, 200 off: I jog the next 200 m back round to the line and go again from there.',
+    },
+    runs: steadyWeekRuns(),
+    previousPlan: steadyWeekPlan(),
+    checks: [{ id: 'distance-rest' }],
   },
 ];

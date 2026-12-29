@@ -16,8 +16,26 @@ extension PaceVerdict {
 }
 
 enum RunFormat {
-    /// "3:12", "1:02:05"
-    static func clock(_ seconds: Double) -> String { UnitFormatter.duration(seconds: seconds) }
+    /// Like a stopwatch at the track: "46", "99", then "1:40", and "102:05" instead of hours.
+    static func clock(_ seconds: Double) -> String {
+        let total = Int(seconds.rounded())
+        return total < 100 ? "\(total)" : String(format: "%d:%02d", total / 60, total % 60)
+    }
+    /// How long a run is planned to be: "95 min", to go with its clock.
+    static func minutes(_ minutes: Double) -> String { String(localized: "\(Int(minutes.rounded())) min") }
+    /// "38.4", "99.6" or "1:40.2", for track splits and short reps.
+    static func tenths(_ seconds: Double) -> String {
+        let total = Int((seconds * 10).rounded())
+        return "\(clock(Double(total / 10))).\(total % 10)"
+    }
+    /// How long a step took: to the tenth when it's a short rep.
+    static func result(_ seconds: Double, of step: RunStep) -> String {
+        step.isShortRep ? tenths(seconds) : clock(seconds)
+    }
+    /// How long a split took: to the tenth on the track, but not every mile or km.
+    static func split(_ split: RepSplit, of step: RunStep) -> String {
+        step.isRepByDistance ? tenths(split.seconds) : clock(split.seconds)
+    }
     /// A running clock counts whole seconds that have passed.
     static func elapsed(_ seconds: Double) -> String { clock(seconds.rounded(.down)) }
     /// A countdown reaches 0:00 when it's over, not a second before.
@@ -66,11 +84,13 @@ enum RunFormat {
         percent.formatted(.number.precision(.fractionLength(0...1)))
     }
 
-    /// One line on what a step asks for: "800 m in 3:12–3:17", "2 min easy".
+    /// One line on what a step asks for: "800 m in 3:12–3:17", "200 m in 38–40 s", "2 min easy".
     static func summary(of step: RunStep, units: UnitPreference, isTreadmill: Bool) -> String {
         let formatter = UnitFormatter(units: units)
         let goal = formatter.goal(of: step.target)
-        let target = formatter.target(of: step.target, treadmill: isTreadmill) ?? step.target.cue
+        // On its own in a sentence, "38–40" needs its unit.
+        let total = isTreadmill ? nil : step.target.targetTotal.map { $0.upperBound < 99.5 ? "\(range($0)) s" : range($0) }
+        let target = total ?? formatter.target(of: step.target, treadmill: isTreadmill) ?? step.target.cue
         switch step.kind {
         case .warmup: return [String(localized: "Warm up"), goal, target].compactMap(\.self).joined(separator: " · ")
         case .cooldown: return [String(localized: "Cool down"), goal, target].compactMap(\.self).joined(separator: " · ")

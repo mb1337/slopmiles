@@ -240,6 +240,12 @@ nonisolated struct RunEngine: Codable, Sendable {
     var takesSplits: Bool { takesSplits(step) }
     private func takesSplits(_ step: RunStep) -> Bool { !isTreadmill && step.isRepByDistance }
 
+    /// A rest that ends at a line, like the second half of 200 on, 200 off, and not after a time.
+    var restsByDistance: Bool {
+        guard !isTreadmill, step.kind == .recovery, case .distance = step.goal else { return false }
+        return true
+    }
+
     /// The rep was called done a moment ago, and the button can still say when it really was. Once,
     /// and for less of a short rest.
     private var canMoveFinish: Bool {
@@ -431,17 +437,20 @@ nonisolated struct RunEngine: Codable, Sendable {
             hasOffered = true
             cues.append(.optionalOffer)
         }
+        if restsByDistance, let left = metersLeft, recentSpeed > 0 { cues += countdown(left / recentSpeed) }
         guard let left = secondsLeft, case .time(let goal) = step.goal, step.kind != .steady || isTreadmill else { return cues }
         if !hasWarnedOfBelt, goal >= 20, beltChange != nil {
             hasWarnedOfBelt = true
             cues.append(.beltChange)
         }
+        return cues + countdown(left)
+    }
+
+    private mutating func countdown(_ left: Double) -> [RunCue] {
         let whole = Int(left.rounded(.up))
-        if (1...3).contains(whole), whole < lastCountdown {
-            lastCountdown = whole
-            cues.append(.countdown)
-        }
-        return cues
+        guard (1...3).contains(whole), whole < lastCountdown else { return [] }
+        lastCountdown = whole
+        return [.countdown]
     }
 
     private func changesBelt(to next: RunStep) -> Bool {
@@ -463,6 +472,8 @@ nonisolated struct RunEngine: Codable, Sendable {
         }
         let halves = ((here - anchor.meters) / halfLap).rounded()
         let shouldBe = anchor.meters + halves * halfLap
+        // Still about at the line that the rep ended on.
+        if restsByDistance, halves < 1 { return [] }
         // Too far off to be the same lap: the runner left the track and came back.
         guard halves >= 1, abs(shouldBe - here) <= min(45, max(12, 0.12 * halves * halfLap)) else {
             self.anchor = Anchor(meters: here, halfLap: halfLap)
@@ -495,6 +506,13 @@ nonisolated struct RunEngine: Codable, Sendable {
             startStep(at: RunMark(seconds: now.seconds, meters: stepStart.meters))
             setMeters(stepStart.meters, at: now.seconds)
             return [.repDone(results[last].verdict)]
+        }
+        // At the line where the next rep starts. An offer still open comes first.
+        if restsByDistance, offer?.isAdded != false, case .distance(let goal) = step.goal,
+           goal - stepMeters <= Self.splitReach(goal) {
+            let end = stepStart.meters + goal
+            setMeters(end, at: now.seconds)
+            return endStep(at: RunMark(seconds: now.seconds, meters: end))
         }
         if let offer {
             let wanted = !offer.isAdded

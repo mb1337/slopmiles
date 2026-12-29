@@ -117,7 +117,7 @@ private struct PlanRow: View {
     private var facts: String {
         [
             showsDay ? PhoneLink.dayName(plan.date) : nil,
-            plan.minutes > 0 ? UnitFormatter.minutes(plan.minutes) : nil,
+            plan.minutes > 0 ? RunFormat.minutes(plan.minutes) : nil,
             plan.isTreadmill ? String(localized: "Treadmill") : nil,
             plan.optionalRepeats > 0 ? String(localized: "+\(plan.optionalRepeats) optional") : nil,
         ].compactMap(\.self).joined(separator: " · ")

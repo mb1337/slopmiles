@@ -179,6 +179,65 @@ struct RunEngineTests {
         #expect(runner.engine.secondsLeft == 120)
     }
 
+    /// 200 on, 200 off: the rest ends at a line, by the distance, the button or the track.
+    @Test func restCanGoByDistance() throws {
+        let shorts = WorkoutStructure(blocks: [.init(
+            repeat: 2,
+            steps: [
+                WorkoutStep(distanceMeters: 200, minSpeedMps: 5, maxSpeedMps: 5.3, purpose: "work"),
+                WorkoutStep(distanceMeters: 200, purpose: "recovery"),
+            ],
+            optional: .init(repeat: 1, condition: "you feel good")
+        )], cooldown: WorkoutStep(durationSeconds: 600))
+        var runner = Runner(plan(shorts))
+        runner.run(45, at: 5)
+        #expect(runner.engine.step.kind == .recovery)
+        #expect(runner.engine.secondsLeft == nil)
+
+        // By distance, with a countdown before the next rep.
+        var jogged = runner
+        jogged.run(70, at: 2.5)
+        #expect(jogged.engine.step.rep == 2)
+        #expect(jogged.count(.countdown) == 3)
+
+        // The button starts the rep at the line when the watch measures short, but not halfway round.
+        var pressed = runner
+        pressed.run(30, at: 2.5)
+        #expect(pressed.engine.pressSplit(at: pressed.seconds).isEmpty)
+        pressed.run(33, at: 2.5)
+        #expect(pressed.engine.step.kind == .recovery)
+        pressed.press()
+        #expect(pressed.engine.step.rep == 2)
+        #expect(pressed.engine.results.last?.end.seconds == pressed.seconds)
+
+        // In the last rest the button answers the offer, and once a rep is added, starts it.
+        pressed.run(45, at: 5)
+        pressed.run(15, at: 2.5)
+        pressed.press()
+        #expect(pressed.engine.offer?.isAdded == true)
+        while (pressed.engine.metersLeft ?? 0) > 15 { pressed.run(1, at: 2.5) }
+        pressed.press()
+        #expect(pressed.engine.step.isOptional)
+
+        // On a track, walking over the line ends it there, though the watch measures 5% short.
+        let track = Track(name: "Home", start: Coordinate(latitude: 40, longitude: -88), half: Coordinate(latitude: 40.001, longitude: -88))
+        var walked = RunEngine(plan: plan(shorts), units: .mi, track: (track, 1), isNearLine: true)
+        for second in 1...184 {
+            let meters = Double(min(second, 40)) * 5 + Double(max(0, second - 40)) * 1.4
+            walked.addDistance(total: meters * 0.95, at: Double(second))
+            _ = walked.tick(at: Double(second))
+            if second == 40 { _ = walked.passLine(at: 40) }
+            if second == 183 {
+                #expect(walked.step.kind == .recovery)
+                walked.isNearLine = true
+                _ = walked.passLine(at: 182.9)
+            }
+        }
+        #expect(walked.step.rep == 2)
+        #expect(abs(walked.stepStart.seconds - 182.9) < 0.2)
+        #expect(abs(try #require(walked.lastRep).seconds - 40) < 0.2)
+    }
+
     /// The side buttons pause when the split button has nothing to do, so it must leave these alone.
     @Test func theSplitButtonLeavesMarathonPaceAlone() {
         let marathon = WorkoutStructure(blocks: [.init(repeat: 1, steps: [

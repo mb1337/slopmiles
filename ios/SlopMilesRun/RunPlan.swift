@@ -75,6 +75,12 @@ nonisolated struct RunStep: Codable, Sendable, Hashable {
         return target.isRepLength
     }
 
+    /// Short enough, up to 1 km, for its time to matter to the tenth.
+    var isShortRep: Bool {
+        guard isRepByDistance, case .distance(let meters) = goal else { return false }
+        return meters <= 1000
+    }
+
     /// The speed in the middle of the target range.
     var targetSpeed: Double? {
         guard let slow = target.minSpeedMps, let fast = target.maxSpeedMps, slow > 0 else { return nil }
