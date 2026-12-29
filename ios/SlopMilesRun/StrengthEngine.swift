@@ -72,6 +72,8 @@ nonisolated struct StrengthEngine: Codable, Sendable {
 
     /// Nothing moves on until the athlete says so, unlike a rest, which they can only cut short.
     var waitsForAthlete: Bool { endsByButton && (part.kind != .recovery || part.seconds == nil) }
+    /// In a rest, or after the warm-up, when the next set matters more than this step.
+    var isBetweenSets: Bool { part.kind == .recovery || isWarmupOver }
     var isRestJustStarted: Bool { canAddRest && stepSeconds < Self.restGuard }
 
     var canGoBack: Bool { !before.isEmpty }

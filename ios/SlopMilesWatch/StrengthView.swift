@@ -24,8 +24,6 @@ private struct StrengthColumn: View {
     private var part: StrengthPart { engine.part }
     /// A set by reps: how many matters more than how long it takes.
     private var reps: String? { part.kind == .work && part.seconds == nil ? part.target.reps?.nonEmpty : nil }
-    /// Between sets, the next one is what matters.
-    private var isBetween: Bool { part.kind == .recovery || engine.isWarmupOver }
 
     var body: some View {
         ViewThatFits(in: .vertical) {
@@ -36,7 +34,7 @@ private struct StrengthColumn: View {
 
     private func column(isShort: Bool = false) -> some View {
         RunColumn {
-            if isBetween {
+            if engine.isBetweenSets {
                 HStack(alignment: .firstTextBaseline, spacing: 4) {
                     clock(size: 58)
                     Spacer(minLength: 0)
@@ -62,7 +60,7 @@ private struct StrengthColumn: View {
                 }
             }
             if engine.waitsForAthlete {
-                footnote(isBetween ? "Action or side buttons to start" : "Action or side buttons when done", color: .green)
+                footnote(engine.isBetweenSets ? "Action or side buttons to start" : "Action or side buttons when done", color: .green)
             }
             if engine.isPlanDone { EndButton { Task { await run.end() } } }
         }

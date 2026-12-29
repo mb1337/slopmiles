@@ -35,16 +35,34 @@ struct LiveStrengthView: View {
     /// A set by reps: how many matters more than how long it takes.
     private var reps: String? { part.kind == .work && part.seconds == nil ? part.target.reps?.nonEmpty : nil }
 
+    /// Between sets it's the next one, big enough to get into position from across the room.
     @ViewBuilder
     private var main: some View {
-        if part.target.name?.nonEmpty != nil {
-            Text(StrengthFormat.name(of: part)).displayFont(34).lineLimit(3).minimumScaleFactor(0.6).foregroundStyle(SlopTheme.ink)
+        let isCompact = height == .compact
+        if engine.isBetweenSets, let next = engine.nextExercise {
+            number(RunFormat.clock(engine.mainClock), size: isCompact ? 80 : 120)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(next.set == nil ? "Next" : "Next · \(StrengthFormat.title(of: next))").bodyFont(17, weight: .semibold).foregroundStyle(SlopTheme.muted)
+                name(of: next, lines: isCompact ? 2 : 3)
+            }
+            if let amount = StrengthFormat.amount(of: next) { LiveNumber(value: amount, size: Self.size(of: amount, 56)) }
+        } else {
+            if part.target.name?.nonEmpty != nil { name(of: part, lines: 3) }
+            if let reps { number(reps, size: Self.size(of: reps, isCompact ? 96 : 120)) }
+            else { number(RunFormat.clock(engine.mainClock), size: isCompact ? 96 : 120) }
         }
-        LiveNumber(
-            value: reps ?? RunFormat.clock(engine.mainClock), size: height == .compact ? 96 : 120,
-            color: (engine.timeLeft ?? 0) <= -1 ? Hue.orange.strongText : slop.accent
-        )
-        .opacity(workout.isCounting ? 1 : 0.5)
+    }
+
+    /// "8-10 per side, slow" has to fit too.
+    private static func size(of amount: String, _ size: CGFloat) -> CGFloat { amount.count > 9 ? min(48, size) : size }
+
+    private func name(of part: StrengthPart, lines: Int) -> some View {
+        Text(StrengthFormat.name(of: part)).displayFont(34).lineLimit(lines).minimumScaleFactor(0.6).foregroundStyle(SlopTheme.ink)
+    }
+
+    private func number(_ value: String, size: CGFloat) -> some View {
+        LiveNumber(value: value, size: size, color: (engine.timeLeft ?? 0) <= -1 ? Hue.orange.strongText : slop.accent)
+            .opacity(workout.isCounting ? 1 : 0.5)
     }
 
     @ViewBuilder
@@ -58,10 +76,11 @@ struct LiveStrengthView: View {
                 LiveNumber(value: RunFormat.elapsed(engine.seconds), size: 36)
             }
         }
-        if let next = engine.nextExercise {
+        // Between sets it's on the other side already.
+        if !engine.isBetweenSets, let next = engine.nextExercise {
             VStack(alignment: .leading, spacing: 4) {
                 Text("Next").bodyFont(15, weight: .semibold).foregroundStyle(SlopTheme.muted)
-                Text(StrengthFormat.summary(of: next)).displayFont(22)
+                Text(StrengthFormat.summary(of: next)).displayFont(22).lineLimit(2)
                 if next.set != nil { Text(StrengthFormat.title(of: next)).bodyFont(15).foregroundStyle(SlopTheme.muted) }
             }
             .foregroundStyle(SlopTheme.ink)
