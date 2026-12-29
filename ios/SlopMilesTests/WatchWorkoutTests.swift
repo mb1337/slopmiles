@@ -111,8 +111,10 @@ struct WatchWorkoutTests {
             generatorMode: "", modelUsed: "", triggerType: "", runsCount: 0, totalDistanceKm: 0,
             totalMovingSeconds: 0, totalElevationMeters: 0,
             analysis: WeeklyReviewAnalysis(reviewMarkdown: "", plan: [
-                run("2026-12-15"), run("2026-12-16"), run("2026-12-17", type: .intervals, structure: structure),
-                run("2026-12-18", type: .strength), run("2026-12-19", type: .rest),
+                run("2026-12-15"), run("2026-12-16", strengthAddon: "Core", strengthStructure: sampleStrength(title: nil)),
+                run("2026-12-17", type: .intervals, structure: structure),
+                run("2026-12-18", type: .strength, strengthStructure: sampleStrength()), run("2026-12-19", type: .rest),
+                run("2026-12-20", type: .strength),
             ])
         )
         let weeks = TrainingWeekBuilder.build(
@@ -136,13 +138,21 @@ struct WatchWorkoutTests {
         // The saved track goes along; the watch gets a course with the run that's planned on it.
         #expect(book.tracks?.map(\.id) == [UUID(uuidString: trackID)!])
         #expect(book.tracks?.first?.half == Coordinate(latitude: 40.001, longitude: -88))
-        // Not yesterday's run, strength or rest.
+        // Not yesterday's run or rest.
         #expect(book.plans.map(\.date) == ["2026-12-16", "2026-12-17"])
         let sent = try JSONDecoder().decode(RunPlanBook.self, from: JSONEncoder().encode(book))
         #expect(sent == book)
         #expect(sent.plans[1].structure == structure)
         #expect(sent.plans[1].optionalRepeats == 1)
         #expect(sent.plans[0].time == "06:30")
+        // Strength with steps goes along, after the run of its day and apart from it.
+        #expect(sent.workouts.map(\.id) == ["w-2026-12-16", "w-2026-12-16.strength", "w-2026-12-17", "w-2026-12-18.strength"])
+        #expect(sent.strength?.map(\.title) == ["Strength", "Runner Strength"])
+        #expect(sent.strength?.map(\.minutes) == [nil, 45])
+        #expect(sent.strength?[1].structure == sampleStrength())
+        // What a watch kept from before there was strength still opens.
+        let old = try JSONDecoder().decode(RunPlanBook.self, from: Data(#"{"units":"mi","plans":[]}"#.utf8))
+        #expect(old.workouts.isEmpty)
     }
 
     @Test func intervalsBecomeACustomWorkout() throws {

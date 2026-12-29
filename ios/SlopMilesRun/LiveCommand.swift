@@ -7,7 +7,8 @@ nonisolated struct LiveCommand: Codable, Sendable {
     enum Action: Codable, Sendable, Hashable {
         case pause, resume
         case skipStep, undoSkip
-        /// Starts what waits for the athlete: the first rep after the warm-up, or the step after an open one.
+        /// Starts what waits for the athlete: the first rep after the warm-up, or the step after an open
+        /// one, such as a set by reps. In a strength workout also the next set, before the rest is up.
         case startNext
         case addRest
         case setOptionalRep(Bool)

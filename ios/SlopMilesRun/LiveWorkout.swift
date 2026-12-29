@@ -14,6 +14,7 @@ nonisolated struct LiveWorkout: Codable, Sendable {
     /// What kind of workout it is, with what to show for it.
     enum Activity: Codable, Sendable {
         case run(RunEngine)
+        case strength(StrengthEngine)
     }
 
     /// The key it has in a dictionary sent between the devices.
@@ -39,6 +40,9 @@ nonisolated struct LiveWorkout: Codable, Sendable {
         case .run(var engine):
             _ = engine.tick(at: clock.seconds(at: date))
             return .run(engine)
+        case .strength(var engine):
+            _ = engine.tick(at: clock.seconds(at: date))
+            return .strength(engine)
         }
     }
 

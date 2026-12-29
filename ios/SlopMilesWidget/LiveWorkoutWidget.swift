@@ -36,12 +36,12 @@ struct LiveWorkoutWidget: Widget {
                     .padding(.horizontal, 4)
                 }
             } compactLeading: {
-                Image(systemName: "figure.run").foregroundStyle(accent)
+                Image(systemName: state.symbol ?? "figure.run").foregroundStyle(accent)
             } compactTrailing: {
                 // A running clock takes all the width it can get.
                 ClockText(clock: state.clock).foregroundStyle(accent).frame(maxWidth: 52)
             } minimal: {
-                Image(systemName: "figure.run").foregroundStyle(accent)
+                Image(systemName: state.symbol ?? "figure.run").foregroundStyle(accent)
             }
             .widgetURL(LiveWorkoutAttributes.url)
         }

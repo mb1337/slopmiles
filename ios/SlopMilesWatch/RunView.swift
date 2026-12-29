@@ -1,6 +1,7 @@
 import SwiftUI
 
-/// The run while it goes on: controls to the left, the step in the middle, the reps to the right.
+/// The workout while it goes on: controls to the left, the step in the middle, the reps or exercises to
+/// the right.
 struct RunView: View {
     enum Page { case controls, step, reps }
 
@@ -10,8 +11,13 @@ struct RunView: View {
     var body: some View {
         TabView(selection: $page) {
             ControlsView { page = .step }.tag(Page.controls)
-            StepView().tag(Page.step)
-            if !run.engine.reps.isEmpty { RepsView().tag(Page.reps) }
+            if let strength = run.strength {
+                StrengthStepView().tag(Page.step)
+                if strength.setCount > 0 { ExercisesView().tag(Page.reps) }
+            } else {
+                StepView().tag(Page.step)
+                if !run.engine.reps.isEmpty { RepsView().tag(Page.reps) }
+            }
         }
         // The dots are the only sign that there are controls to swipe to.
         .tabViewStyle(.page(indexDisplayMode: .always))
@@ -26,7 +32,7 @@ struct RunView: View {
         }
         #endif
         // Not from the controls, where a button could change under a finger.
-        .onChange(of: run.engine.index) { if page == .reps { page = .step } }
+        .onChange(of: run.strength?.index ?? run.engine.index) { if page == .reps { page = .step } }
         .alert("Recording Stopped", isPresented: Bindable(run).asksToSave) {
             Button("End and Save") { Task { await run.end() } }
             Button("Not Now", role: .cancel) {}

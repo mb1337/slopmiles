@@ -24,5 +24,7 @@ nonisolated struct LiveWorkoutAttributes: ActivityAttributes {
         var distance: String?
         var next: String?
         var isOver = false
+        /// The kind of workout as an SF Symbol. Nil means a run.
+        var symbol: String?
     }
 }

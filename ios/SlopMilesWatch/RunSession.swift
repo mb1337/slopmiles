@@ -5,7 +5,7 @@ import Observation
 import OSLog
 import WatchKit
 
-/// Records a run with HealthKit and drives the engine with what the watch measures.
+/// Records a run or strength workout with HealthKit and drives its engine with what the watch measures.
 @Observable
 final class RunSession: NSObject {
     static let shared = RunSession()
@@ -31,9 +31,11 @@ final class RunSession: NSObject {
         }
     }
 
-    /// The run that's ready to start.
+    /// The workout that's ready to start.
     struct Upcoming {
         var plan: RunPlan?
+        /// A strength workout instead of a run.
+        var strength: StrengthPlan?
         var units: UnitPreference
         /// Where the athlete said they'd run it. Nil leaves it to where they are.
         var chosen: Surface?
@@ -48,6 +50,8 @@ final class RunSession: NSObject {
     /// What the sensor reads while the run is ready. Nil until it has found a pulse.
     private(set) var readyHeartRate: Double?
     private(set) var engine = RunEngine(plan: nil, units: .mi)
+    /// The strength workout going on. Nil during a run, which is in `engine`.
+    private(set) var strength: StrengthEngine?
     private(set) var isPaused = false
     /// The run was saved to Health. False on the summary when that failed.
     private(set) var isSaved = false
@@ -86,22 +90,30 @@ final class RunSession: NSObject {
 
     /// Gets GPS and heart rate going, and waits for the athlete to start the run.
     func prepare(plan: RunPlan?, units: UnitPreference, on chosen: Surface? = nil) async {
+        await prepare(Upcoming(plan: plan, units: units, chosen: chosen))
+    }
+
+    /// The same for a strength workout, which needs no GPS.
+    func prepare(strength plan: StrengthPlan) async {
+        await prepare(Upcoming(strength: plan, units: PhoneLink.shared.units))
+    }
+
+    private func prepare(_ upcoming: Upcoming) async {
         guard phase == .idle, !isRecovering else { return }
         phase = .starting
         error = nil
         do {
             try await requestAuthorization()
-            let upcoming = Upcoming(plan: plan, units: units, chosen: chosen)
-            let isTreadmill = upcoming.surface == .treadmill
+            let isIndoor = upcoming.strength != nil || upcoming.surface == .treadmill
             let configuration = HKWorkoutConfiguration()
-            configuration.activityType = .running
-            configuration.locationType = isTreadmill ? .indoor : .outdoor
+            configuration.activityType = upcoming.strength.map { ($0.structure.activity ?? .traditional).healthActivity } ?? .running
+            configuration.locationType = isIndoor ? .indoor : .outdoor
             let session = try HKWorkoutSession(healthStore: store, configuration: configuration)
             session.delegate = self
             self.session = session
             self.upcoming = upcoming
             session.prepare()
-            if isTreadmill { LocationFeed.shared.stop() } else { LocationFeed.shared.start(inBackground: true) }
+            if isIndoor { LocationFeed.shared.stop() } else { LocationFeed.shared.start(inBackground: true) }
             readyTasks = [Task { [weak self] in await self?.followReadyHeartRate() }, Task { [weak self] in
                 // Forgotten, or a press by accident: the sensors would drain the battery.
                 try? await Task.sleep(for: .seconds(15 * 60))
@@ -160,7 +172,7 @@ final class RunSession: NSObject {
         guard phase == .ready, let session, let upcoming else { return }
         let start = Date.now
         let (plan, units, surface) = (upcoming.plan, upcoming.units, upcoming.surface)
-        looksForTrack = upcoming.looksForTrack
+        looksForTrack = upcoming.strength == nil && upcoming.looksForTrack
         phase = .starting
         endReady()
         do {
@@ -176,6 +188,7 @@ final class RunSession: NSObject {
             let nearLine = LocationFeed.shared.recent.flatMap { watcher?.line(at: $0.point) }
             engine = RunEngine(plan: plan, units: units, isTreadmill: isTreadmill, track: track, course: course, nearLine: nearLine)
             self.watcher = watcher
+            strength = upcoming.strength.map { StrengthEngine(plan: $0) }
 
             attach(session)
             RunJournal.delete()
@@ -193,7 +206,7 @@ final class RunSession: NSObject {
             session.startActivity(with: start)
             try await builder?.beginCollection(at: start)
             begin()
-            Haptics.play([.begin(engine.step.kind)])
+            Haptics.play([.begin(strength?.part.kind ?? engine.step.kind)])
         } catch {
             failToStart(error)
         }
@@ -232,7 +245,7 @@ final class RunSession: NSObject {
     private func begin() {
         phase = .running
         mirror.reset()
-        if !engine.isTreadmill {
+        if strength == nil, !engine.isTreadmill {
             LocationFeed.shared.onFixes = { [weak self] in self?.add($0) }
             LocationFeed.shared.start(inBackground: true)
         } else {
@@ -262,7 +275,10 @@ final class RunSession: NSObject {
         defer { isRecovering = false }
         guard let session = try? await store.recoverActiveWorkoutSession() else {
             // The watch already ended it, so there's nothing left to carry on with.
-            if let engine = RunJournal.load()?.engine {
+            if let journal = RunJournal.load(), let strength = journal.strength {
+                errorTitle = String(localized: "Workout Interrupted")
+                error = String(localized: "SlopMiles stopped during your last strength workout (\(RunFormat.clock(strength.seconds))). Check the Fitness app to see if it was saved.")
+            } else if let engine = RunJournal.load()?.engine {
                 let distance = RunFormat.distance(engine.now.meters, units: engine.units, long: true)
                 errorTitle = String(localized: "Run Interrupted")
                 error = String(localized: "SlopMiles stopped during your last run (\(RunFormat.clock(engine.now.seconds)), \(distance.value) \(distance.unit)). Check the Fitness app to see if it was saved.")
@@ -274,6 +290,7 @@ final class RunSession: NSObject {
         if session.state == .prepared || session.state == .notStarted { return session.end() }
         if let journal = RunJournal.load() {
             engine = journal.engine
+            strength = journal.strength
             clock = journal.clock
             watcher = journal.watcher
             savedBelt = journal.savedBelt
@@ -281,6 +298,7 @@ final class RunSession: NSObject {
             looksForTrack = journal.looksForTrack ?? false
         } else {
             engine = RunEngine(plan: nil, units: PhoneLink.shared.units, isTreadmill: session.workoutConfiguration.locationType == .indoor)
+            strength = session.workoutConfiguration.activityType == .running ? nil : StrengthEngine(plan: nil)
             clock = RunClock(start: session.startDate ?? .now)
         }
         if session.state == .stopped || session.state == .ended {
@@ -288,7 +306,7 @@ final class RunSession: NSObject {
             self.session = session
             builder = session.associatedWorkoutBuilder()
             if !hasAddedDetails {
-                engine.finish(at: clock.seconds(at: session.endDate ?? .now))
+                finishEngine(at: session.endDate ?? .now)
             }
             await saveToHealth()
             return
@@ -301,18 +319,30 @@ final class RunSession: NSObject {
     // MARK: Following the run
 
     private var seconds: Double { clock.seconds(at: .now) }
+    /// The workout's time as of the last tick.
+    private var engineSeconds: Double { strength?.seconds ?? engine.now.seconds }
 
     private func tick() {
         guard phase == .running, !clock.isPaused else { return }
-        perform { $0.tick(at: $1) }
-        if engine.now.seconds - lastSave >= 10 { save() }
+        perform { $0.tick(at: $1) } strength: { $0.tick(at: $1) }
+        if engineSeconds - lastSave >= 10 { save() }
     }
 
-    /// Changes the engine and lets the athlete feel what came of it. False when nothing did.
+    /// Changes the engine of the workout going on and lets the athlete feel what came of it. False when
+    /// nothing did.
     @discardableResult
-    private func perform(_ change: (inout RunEngine, Double) -> [RunCue]) -> Bool {
+    private func perform(
+        _ change: (inout RunEngine, Double) -> [RunCue],
+        strength changeStrength: (inout StrengthEngine, Double) -> [RunCue] = { _, _ in [] }
+    ) -> Bool {
         guard phase == .running else { return false }
-        let cues = change(&engine, seconds)
+        let cues: [RunCue]
+        if var strength {
+            cues = changeStrength(&strength, seconds)
+            self.strength = strength
+        } else {
+            cues = change(&engine, seconds)
+        }
         guard !cues.isEmpty else { return false }
         Haptics.play(cues)
         if cues != [.countdown] { save() }
@@ -320,7 +350,7 @@ final class RunSession: NSObject {
     }
 
     private func save(flushBeltNow: Bool = true) {
-        lastSave = engine.now.seconds
+        lastSave = engineSeconds
         showOnPhone(hasChanged: true)
         RouteLog.append(newLocations)
         newLocations = []
@@ -341,12 +371,12 @@ final class RunSession: NSObject {
     }
 
     private func liveWorkout(_ state: LiveWorkout.State) -> LiveWorkout {
-        LiveWorkout(sentAt: .now, clock: clock, state: state, activity: .run(engine))
+        LiveWorkout(sentAt: .now, clock: clock, state: state, activity: strength.map { .strength($0) } ?? .run(engine))
     }
 
     private func writeJournal() {
         RunJournal(
-            engine: engine, clock: clock, watcher: watcher, savedBelt: savedBelt,
+            engine: engine, strength: strength, clock: clock, watcher: watcher, savedBelt: savedBelt,
             hasAddedDetails: hasAddedDetails, looksForTrack: looksForTrack
         ).save()
     }
@@ -402,34 +432,37 @@ final class RunSession: NSObject {
 
     private func collect(distance: (meters: Double, date: Date)?, heartRate: Double?) {
         guard phase == .running else { return }
-        if let distance { engine.addDistance(total: distance.meters, at: clock.seconds(at: distance.date)) }
-        if let heartRate { engine.addHeartRate(heartRate) }
+        if let distance, strength == nil { engine.addDistance(total: distance.meters, at: clock.seconds(at: distance.date)) }
+        if let heartRate { if strength != nil { strength?.addHeartRate(heartRate) } else { engine.addHeartRate(heartRate) } }
     }
 
     // MARK: The athlete
 
-    /// The Action button starts a run that's ready, and then marks its splits.
+    /// The Action button starts a workout that's ready, and then marks its splits or ends its sets.
     func pressActionButton() async {
         if phase == .ready { await start() } else { pressSplit() }
     }
 
-    /// The Action button, or the split button in Controls. A press never goes unanswered: with
+    /// The Action button, or the split or next button in Controls. A press never goes unanswered: with
     /// nothing to mark it only buzzes, since pausing by accident would cost more.
     func pressSplit() {
         guard phase == .running else { return }
         if clock.isPaused {
             togglePause()
-        } else if !perform({ $0.pressSplit(at: $1) }) {
+        } else if !press() {
             Haptics.playNothingToDo()
         }
     }
 
-    func skipStep() { perform { $0.skipStep(at: $1) } }
-    func undoSkip() { perform { $0.undoSkip(at: $1) } }
+    private func press() -> Bool { perform { $0.pressSplit(at: $1) } strength: { $0.pressNext(at: $1) } }
+
+    func skipStep() { perform { $0.skipStep(at: $1) } strength: { $0.skipStep(at: $1) } }
+    /// In a strength workout this also takes back a set that was called done.
+    func undoSkip() { perform { $0.undoSkip(at: $1) } strength: { $0.goBack(at: $1) } }
 
     func addRest() {
         guard phase == .running else { return }
-        engine.addRest(30)
+        if strength != nil { strength?.addRest(30) } else { engine.addRest(30) }
         save(flushBeltNow: false)
     }
 
@@ -447,10 +480,14 @@ final class RunSession: NSObject {
     }
 
     /// Digital Crown + Side Button (or Action + Side on Ultra): marks a split that's close by,
-    /// advances an open step or a finished warm-up, or answers an offered optional rep; otherwise pauses or resumes.
+    /// advances an open step or a finished warm-up, ends a set or a rest between sets, or answers an
+    /// offered optional rep; otherwise pauses or resumes.
     func handleSideButtons() {
         guard phase == .running else { return }
-        if clock.isPaused || !perform({ $0.pressSplit(at: $1) }) { togglePause() }
+        if clock.isPaused { return togglePause() }
+        guard !press() else { return }
+        // A double press at the end of a set shouldn't pause the rest.
+        if strength?.isRestJustStarted == true { Haptics.playNothingToDo() } else { togglePause() }
     }
 
     /// A button on the iPhone. Answers with the run as it is after it, or nil when it isn't going on.
@@ -458,16 +495,16 @@ final class RunSession: NSObject {
         guard phase == .running, command.workout == clock.start else { return nil }
         tick()
         // The run may just have moved on to a step the athlete didn't mean.
-        if !hasStopped, !command.action.isAboutStep || command.step == engine.index {
+        if !hasStopped, !command.action.isAboutStep || command.step == strength?.index ?? engine.index {
             switch command.action {
             case .pause: await setPausedAndWait(true)
             case .resume: await setPausedAndWait(false)
             case .skipStep: skipStep()
             case .undoSkip: undoSkip()
-            case .startNext: if engine.endsByButton, !clock.isPaused { pressSplit() }
+            case .startNext: if strength?.endsByButton ?? engine.endsByButton, !clock.isPaused { pressSplit() }
             case .addRest: addRest()
             case .setOptionalRep(let isWanted): if engine.offer != nil { setOptionalRep(isWanted) }
-            case .setBeltSpeed(let speed): setBeltSpeed(speed)
+            case .setBeltSpeed(let speed): if strength == nil { setBeltSpeed(speed) }
             }
         }
         return phase == .running ? liveWorkout(hasStopped ? .stopped : .active) : nil
@@ -516,10 +553,15 @@ final class RunSession: NSObject {
 
     // MARK: Ending
 
+    private func finishEngine(at date: Date) {
+        let seconds = clock.seconds(at: date)
+        if strength != nil { strength?.finish(at: seconds) } else { engine.finish(at: seconds) }
+    }
+
     func end() async {
         guard phase == .running else { return }
         let end = Date.now
-        engine.finish(at: clock.seconds(at: end))
+        finishEngine(at: end)
         save(flushBeltNow: false)
         ticker?.cancel()
         LocationFeed.shared.stop()
@@ -534,10 +576,14 @@ final class RunSession: NSObject {
         phase = .saving
         error = nil
         do {
-            let end = session?.endDate ?? max(clock.date(at: engine.now.seconds), .now)
+            let end = session?.endDate ?? max(clock.date(at: engineSeconds), .now)
             try await writeWorkout(end: end)
             isSaved = true
-            if engine.countsAsDone, let plan = engine.plan { PhoneLink.shared.markDone(plan) }
+            if let strength {
+                if strength.countsAsDone, let plan = strength.plan { PhoneLink.shared.markDone(plan.id) }
+            } else if engine.countsAsDone, let plan = engine.plan {
+                PhoneLink.shared.markDone(plan.id)
+            }
             close()
             RunJournal.delete()
         } catch {
@@ -610,15 +656,17 @@ final class RunSession: NSObject {
         await beltWrite?.value
         await flushBelt(final: true)
 
-        var metadata: [String: Any] = [HKMetadataKeyIndoorWorkout: engine.isTreadmill]
-        if let title = engine.plan?.title { metadata[HKMetadataKeyWorkoutBrandName] = title }
+        var metadata: [String: Any] = [HKMetadataKeyIndoorWorkout: strength != nil || engine.isTreadmill]
+        if let title = strength.map({ $0.plan?.title }) ?? engine.plan?.title { metadata[HKMetadataKeyWorkoutBrandName] = title }
         try? await builder.addMetadata(metadata)
 
         // Each step on its own, so the coach can compare it with the plan. They're added now, when
         // the athlete's corrections are all in.
-        if engine.plan?.structure != nil {
-            for result in engine.results {
-                let (from, to) = (clock.date(at: result.start.seconds), min(end, clock.date(at: result.end.seconds)))
+        if strength?.plan != nil || engine.plan?.structure != nil {
+            let steps = strength.map { $0.results.map { ($0.start, $0.end) } }
+                ?? engine.results.map { ($0.start.seconds, $0.end.seconds) }
+            for step in steps {
+                let (from, to) = (clock.date(at: step.0), min(end, clock.date(at: step.1)))
                 guard to > from else { continue }
                 do {
                     try await builder.addWorkoutActivity(HKWorkoutActivity(
@@ -639,11 +687,17 @@ final class RunSession: NSObject {
     }
 
     #if DEBUG
-    /// Shows a run that's ready to start, for screenshots.
-    func showReady(_ plan: RunPlan?, heartRate: Double?) {
-        upcoming = Upcoming(plan: plan, units: .mi)
+    /// Shows a workout that's ready to start, for screenshots.
+    func showReady(_ plan: RunPlan?, strength: StrengthPlan? = nil, heartRate: Double?) {
+        upcoming = Upcoming(plan: plan, strength: strength, units: .mi)
         readyHeartRate = heartRate
         phase = .ready
+    }
+
+    /// Shows a strength workout without recording one, for screenshots.
+    func show(_ strength: StrengthEngine, phase: Phase = .running) {
+        self.strength = strength
+        show(engine, phase: phase)
     }
 
     /// Shows a run without recording one, for screenshots.
@@ -651,7 +705,7 @@ final class RunSession: NSObject {
         self.engine = engine
         self.phase = phase
         self.isSaved = isSaved
-        clock = RunClock(start: Date.now.addingTimeInterval(-engine.now.seconds))
+        clock = RunClock(start: Date.now.addingTimeInterval(-engineSeconds))
         if hasStopped { recordingStopped(at: .now) }
         // On the iPhone too, once the two are connected.
         Task {
@@ -666,7 +720,7 @@ enum RunError: LocalizedError {
     case notAllowed
 
     var errorDescription: String? {
-        String(localized: "SlopMiles can't save runs. On this watch, open Settings → Health → Apps → SlopMiles and turn everything on.")
+        String(localized: "SlopMiles can't save workouts. On this watch, open Settings → Health → Apps → SlopMiles and turn everything on.")
     }
 }
 

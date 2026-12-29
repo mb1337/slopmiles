@@ -29,6 +29,13 @@ nonisolated enum RunFormat {
     /// A rest or warm-up counts down to zero, then up: "35", "0", "+12".
     static func countdown(_ seconds: Double) -> String { seconds > -1 ? left(max(0, seconds)) : "+\(elapsed(-seconds))" }
 
+    static func clock(_ clock: RunEngine.MainClock) -> String {
+        switch clock {
+        case .left(let left): countdown(left)
+        case .step(let seconds), .run(let seconds): elapsed(seconds)
+        }
+    }
+
     static func range(_ range: ClosedRange<Double>) -> String {
         let (from, to) = (clock(range.lowerBound), clock(range.upperBound))
         return from == to ? from : "\(from)–\(to)"

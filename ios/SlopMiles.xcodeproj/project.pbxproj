@@ -558,7 +558,7 @@
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.healthcare-fitness";
 				INFOPLIST_KEY_NSCameraUsageDescription = "SlopMiles uses the camera to scan pairing QR codes and take photos of your running shoes.";
 				INFOPLIST_KEY_NSHealthShareUsageDescription = "If you turn on uploads, SlopMiles sends your workouts, heart rate, running metrics, sleep and recovery data to your own SlopMiles server so your coach can plan around them. Route coordinates stay on this device and are only used to draw your run maps.";
-				INFOPLIST_KEY_NSHealthUpdateUsageDescription = "The SlopMiles app on Apple Watch saves the runs you record with it to Apple Health. Nothing else is added or changed.";
+				INFOPLIST_KEY_NSHealthUpdateUsageDescription = "The SlopMiles app on Apple Watch saves the runs and strength workouts you record with it to Apple Health. Nothing else is added or changed.";
 				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "SlopMiles connects to your self-hosted SlopMiles server on your local network.";
 				INFOPLIST_KEY_NSLocationWhenInUseUsageDescription = "SlopMiles uses your location when you tap to save a point of a track or measured course. The point is stored on your own SlopMiles server.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
@@ -598,7 +598,7 @@
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.healthcare-fitness";
 				INFOPLIST_KEY_NSCameraUsageDescription = "SlopMiles uses the camera to scan pairing QR codes and take photos of your running shoes.";
 				INFOPLIST_KEY_NSHealthShareUsageDescription = "If you turn on uploads, SlopMiles sends your workouts, heart rate, running metrics, sleep and recovery data to your own SlopMiles server so your coach can plan around them. Route coordinates stay on this device and are only used to draw your run maps.";
-				INFOPLIST_KEY_NSHealthUpdateUsageDescription = "The SlopMiles app on Apple Watch saves the runs you record with it to Apple Health. Nothing else is added or changed.";
+				INFOPLIST_KEY_NSHealthUpdateUsageDescription = "The SlopMiles app on Apple Watch saves the runs and strength workouts you record with it to Apple Health. Nothing else is added or changed.";
 				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "SlopMiles connects to your self-hosted SlopMiles server on your local network.";
 				INFOPLIST_KEY_NSLocationWhenInUseUsageDescription = "SlopMiles uses your location when you tap to save a point of a track or measured course. The point is stored on your own SlopMiles server.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
@@ -731,8 +731,8 @@
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = SlopMilesWatch/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = SlopMiles;
-				INFOPLIST_KEY_NSHealthShareUsageDescription = "SlopMiles shows your heart rate and distance while you run.";
-				INFOPLIST_KEY_NSHealthUpdateUsageDescription = "SlopMiles saves your runs, with their route, to Apple Health.";
+				INFOPLIST_KEY_NSHealthShareUsageDescription = "SlopMiles shows your heart rate and distance during runs and strength workouts.";
+				INFOPLIST_KEY_NSHealthUpdateUsageDescription = "SlopMiles saves your runs, with their route, and your strength workouts to Apple Health.";
 				INFOPLIST_KEY_NSLocationWhenInUseUsageDescription = "SlopMiles records the route of your runs, and uses the lines of your saved track to get distances right.";
 				INFOPLIST_KEY_UISupportedInterfaceOrientations = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown";
 				INFOPLIST_KEY_WKCompanionAppBundleIdentifier = "$(SLOPMILES_BUNDLE_ID)";
@@ -769,8 +769,8 @@
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = SlopMilesWatch/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = SlopMiles;
-				INFOPLIST_KEY_NSHealthShareUsageDescription = "SlopMiles shows your heart rate and distance while you run.";
-				INFOPLIST_KEY_NSHealthUpdateUsageDescription = "SlopMiles saves your runs, with their route, to Apple Health.";
+				INFOPLIST_KEY_NSHealthShareUsageDescription = "SlopMiles shows your heart rate and distance during runs and strength workouts.";
+				INFOPLIST_KEY_NSHealthUpdateUsageDescription = "SlopMiles saves your runs, with their route, and your strength workouts to Apple Health.";
 				INFOPLIST_KEY_NSLocationWhenInUseUsageDescription = "SlopMiles records the route of your runs, and uses the lines of your saved track to get distances right.";
 				INFOPLIST_KEY_UISupportedInterfaceOrientations = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown";
 				INFOPLIST_KEY_WKCompanionAppBundleIdentifier = "$(SLOPMILES_BUNDLE_ID)";

@@ -1,9 +1,11 @@
 import CoreLocation
 import Foundation
 
-/// Everything needed to carry on with a run after the app was stopped in the middle of it.
+/// Everything needed to carry on with a workout after the app was stopped in the middle of it.
 struct RunJournal: Codable {
     var engine: RunEngine
+    /// A strength workout instead of a run.
+    var strength: StrengthEngine?
     var clock: RunClock
     var watcher: LineWatcher?
     /// Belt distance written to Health so far.

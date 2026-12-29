@@ -2,7 +2,7 @@ import Foundation
 import Observation
 import WatchConnectivity
 
-/// The runs and tracks the iPhone sent, kept on the watch.
+/// The workouts and tracks the iPhone sent, kept on the watch.
 @Observable
 final class PhoneLink: NSObject {
     static let shared = PhoneLink()
@@ -12,7 +12,7 @@ final class PhoneLink: NSObject {
         book?.units ?? (Locale.current.measurementSystem == .metric ? .km : .mi)
     }
 
-    /// Runs saved on this watch, which the iPhone only hears of later.
+    /// Workouts saved on this watch, which the iPhone only hears of later.
     private var done = Set(UserDefaults.standard.stringArray(forKey: "done") ?? []) {
         didSet { UserDefaults.standard.set(Array(done), forKey: "done") }
     }
@@ -30,20 +30,20 @@ final class PhoneLink: NSObject {
         WCSession.default.activate()
     }
 
-    func isDone(_ plan: RunPlan) -> Bool { plan.isDone || done.contains(plan.id) }
-    func markDone(_ plan: RunPlan) { done.insert(plan.id) }
+    func isDone(_ plan: WatchPlan) -> Bool { plan.isDone || done.contains(plan.id) }
+    func markDone(_ id: String) { done.insert(id) }
 
-    /// Today's runs, those still to do first.
-    func todaysPlans(now: Date = .now) -> [RunPlan] {
+    /// Today's workouts, those still to do first.
+    func todaysPlans(now: Date = .now) -> [WatchPlan] {
         let today = Self.day(of: now)
-        let plans = book?.plans.filter { $0.date == today } ?? []
+        let plans = book?.workouts.filter { $0.date == today } ?? []
         return plans.filter { !isDone($0) } + plans.filter(isDone)
     }
 
-    /// The runs after today.
-    func laterPlans(now: Date = .now) -> [RunPlan] {
+    /// The workouts after today.
+    func laterPlans(now: Date = .now) -> [WatchPlan] {
         let today = Self.day(of: now)
-        return book?.plans.filter { $0.date > today } ?? []
+        return book?.workouts.filter { $0.date > today } ?? []
     }
 
     /// "Today", "Tomorrow" or "Sat, Jan 2" for a plan's date.
@@ -69,7 +69,7 @@ final class PhoneLink: NSObject {
         // The iPhone sends its plans before it knows the tracks.
         book.tracks = book.tracks ?? self.book?.tracks
         self.book = book
-        done.formIntersection(book.plans.map(\.id))
+        done.formIntersection(book.workouts.map(\.id))
         try? JSONEncoder().encode(book).write(to: file, options: .atomic)
     }
 

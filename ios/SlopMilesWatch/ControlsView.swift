@@ -2,7 +2,7 @@ import SwiftUI
 import WatchKit
 
 struct ControlsView: View {
-    /// Goes back to the run after something was tapped.
+    /// Goes back to the workout after something was tapped.
     var close: () -> Void
     @Environment(RunSession.self) private var run
     @State private var isEnding = false
@@ -39,11 +39,14 @@ struct ControlsView: View {
                 : Item(title: String(localized: "Pause"), image: "pause.fill", color: .yellow) { run.togglePause() })
         }
         items.append(Item(title: String(localized: "End"), image: "xmark", color: .red) { isEnding = true })
-        if engine.endsByButton, !run.isPaused {
+        if let strength = run.strength {
+            items += strengthItems(strength)
+        } else if engine.endsByButton, !run.isPaused {
             items.append(Item(title: String(localized: "Next Step"), image: "forward.fill", color: .slop) { run.pressSplit() })
         } else if (engine.takesSplits || engine.restsByDistance), !run.isPaused {
             items.append(Item(title: String(localized: "Split"), image: "flag.fill", color: .slop) { run.pressSplit() })
         }
+        // During a strength workout `engine` is an empty run, which has none of these.
         if let offer = engine.offer {
             items.append(offer.isAdded
                 ? Item(title: String(localized: "Leave Out"), image: "minus.circle", color: .secondary) { run.setOptionalRep(false) }
@@ -60,6 +63,24 @@ struct ControlsView: View {
         items.append(Item(title: String(localized: "Lock"), image: "drop.fill", color: .cyan) {
             WKInterfaceDevice.current().enableWaterLock()
         })
+        return items
+    }
+
+    /// Only a set that waits has Next Step, and only a rest has Rest +30, so there are never too many.
+    private func strengthItems(_ engine: StrengthEngine) -> [Item] {
+        var items: [Item] = []
+        if engine.waitsForAthlete, !run.isPaused {
+            items.append(Item(title: String(localized: "Next Step"), image: "forward.fill", color: .slop) { run.pressSplit() })
+        }
+        if engine.canGoBack {
+            items.append(Item(title: String(localized: "Go Back"), image: "arrow.uturn.backward", color: .slop) { run.undoSkip() })
+        }
+        if engine.nextPart != nil {
+            items.append(Item(title: String(localized: "Skip Step"), image: "forward.end.fill", color: .slop) { run.skipStep() })
+        }
+        if engine.canAddRest {
+            items.append(Item(title: String(localized: "Rest +30"), image: "plus", color: .green) { run.addRest() })
+        }
         return items
     }
 
@@ -89,7 +110,7 @@ private struct ControlStyle: ButtonStyle {
     }
 }
 
-/// Ends the run. Deleting it takes a second tap, and a double tap lands on Keep Run instead.
+/// Ends the workout. Deleting it takes a second tap, and a double tap lands on Keep instead.
 /// It's one sheet, since watchOS drops an alert that comes up while a dialog is still closing.
 private struct EndView: View {
     @Environment(RunSession.self) private var run
@@ -100,23 +121,23 @@ private struct EndView: View {
         ScrollView {
             VStack(spacing: 8) {
                 if isDeleting {
-                    Text("Delete this run?").font(.headline)
+                    Text("Delete this workout?").font(.headline)
                     Text("It can't be brought back.").font(.footnote).foregroundStyle(.secondary)
-                    Button("Delete Run", role: .destructive) {
+                    Button("Delete Workout", role: .destructive) {
                         dismiss()
                         Task { await run.discard() }
                     }
                     .tint(.red)
-                    Button("Keep Run") { isDeleting = false }
+                    Button("Keep Workout") { isDeleting = false }
                 } else {
-                    Text("End this run?").font(.headline)
+                    Text("End this workout?").font(.headline)
                     Button("End and Save") {
                         dismiss()
                         Task { await run.end() }
                     }
                     .buttonStyle(.borderedProminent)
                     .tint(.slop)
-                    Button("Delete Run…") { isDeleting = true }
+                    Button("Delete Workout…") { isDeleting = true }
                 }
             }
         }

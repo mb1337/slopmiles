@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Waits for GPS and heart rate, and for the athlete to start the run. Neither has to be found first.
+/// Waits for GPS and heart rate, and for the athlete to start the workout. Neither has to be found first.
 struct ReadyView: View {
     @Environment(RunSession.self) private var run
     @Environment(TrackStore.self) private var tracks
@@ -13,7 +13,7 @@ struct ReadyView: View {
                 RunColumn {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(title(on: surface)).font(.system(.headline, design: .rounded)).lineLimit(2)
-                        if let place = place(surface) {
+                        if run.upcoming?.strength == nil, let place = place(surface) {
                             Text(place).font(.footnote).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.7)
                         }
                     }
@@ -22,7 +22,7 @@ struct ReadyView: View {
                         if run.readyHeartRate == nil {
                             Text("Finding heart rate…").font(.footnote).foregroundStyle(.secondary)
                         }
-                        if surface != .treadmill { GPSStatus() }
+                        if run.upcoming?.strength == nil, surface != .treadmill { GPSStatus() }
                     }
                     Button { Task { await run.start() } } label: {
                         Label("Start", systemImage: "play.fill").frame(maxWidth: .infinity)
@@ -42,7 +42,7 @@ struct ReadyView: View {
     }
 
     private func title(on surface: RunSession.Surface) -> String {
-        run.upcoming?.plan?.title ?? (surface == .treadmill ? String(localized: "Easy Treadmill") : String(localized: "Easy Run"))
+        run.upcoming?.strength?.title ?? run.upcoming?.plan?.title ?? (surface == .treadmill ? String(localized: "Easy Treadmill") : String(localized: "Easy Run"))
     }
 
     private func place(_ surface: RunSession.Surface) -> String? {

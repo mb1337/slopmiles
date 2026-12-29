@@ -32,13 +32,14 @@ private struct LiveWorkoutBar: View {
     var body: some View {
         Button { live.open() } label: {
             TimelineView(.periodic(from: .now, by: 1)) { context in
-                if let workout = live.workout, case .run(let engine) = workout.activity(at: context.date) {
+                if let workout = live.workout {
+                    let activity = workout.activity(at: context.date)
                     HStack(spacing: 10) {
-                        Image(systemName: "figure.run").foregroundStyle(.tint)
-                        Text(LiveRunText.title(of: engine, in: workout)).bodyFont(15, weight: .semibold).lineLimit(1)
+                        Image(systemName: activity.symbol).foregroundStyle(.tint)
+                        Text(activity.title(in: workout)).bodyFont(15, weight: .semibold).lineLimit(1)
                         Spacer(minLength: 8)
-                        Text(LiveRunText.clock(of: engine)).monoFont(15)
-                        if !workout.isLost(at: context.date), let heartRate = engine.heartRate {
+                        Text(activity.clock).monoFont(15)
+                        if !workout.isLost(at: context.date), let heartRate = activity.heartRate {
                             Label("\(Int(heartRate.rounded()))", systemImage: "heart.fill").monoFont(15)
                                 .labelStyle(HeartLabelStyle())
                         }
@@ -82,6 +83,10 @@ struct LiveWorkoutScreen: View {
                         if workout.isOver { LiveRunSummary(engine: engine) } else {
                             LiveRunView(engine: engine, workout: workout, isLost: isLost)
                         }
+                    case .strength(let engine):
+                        if workout.isOver { LiveStrengthSummary(engine: engine) } else {
+                            LiveStrengthView(engine: engine, workout: workout, isLost: isLost)
+                        }
                     }
                 }
             }
@@ -101,22 +106,21 @@ struct LiveWorkoutScreen: View {
 
     private func header(_ workout: LiveWorkout, isLost: Bool, at date: Date) -> some View {
         HStack(alignment: .center, spacing: 12) {
-            if case .run(let engine) = workout.activity(at: date) {
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(workout.isOver ? String(localized: "Run finished") : LiveRunText.title(of: engine, in: workout))
-                        .displayFont(22)
-                        .foregroundStyle(workout.state == .stopped ? .red : workout.isCounting || workout.isOver ? SlopTheme.ink : slop.accent)
-                    if isLost {
-                        Label("Watch not connected", systemImage: "applewatch.slash")
-                            .bodyFont(13, weight: .medium).foregroundStyle(.orange)
-                    } else if workout.state == .stopped {
-                        Text("Save the run on your watch").bodyFont(13).foregroundStyle(SlopTheme.muted)
-                    } else if let title = engine.plan?.title, title != LiveRunText.title(of: engine, in: workout) {
-                        Text(title).bodyFont(13).foregroundStyle(SlopTheme.muted)
-                    }
+            let title = workout.activity(at: date).title(in: workout)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title)
+                    .displayFont(22)
+                    .foregroundStyle(workout.state == .stopped ? .red : workout.isCounting || workout.isOver ? SlopTheme.ink : slop.accent)
+                if isLost {
+                    Label("Watch not connected", systemImage: "applewatch.slash")
+                        .bodyFont(13, weight: .medium).foregroundStyle(.orange)
+                } else if workout.state == .stopped {
+                    Text("Save the workout on your watch").bodyFont(13).foregroundStyle(SlopTheme.muted)
+                } else if let plan = workout.activity.planTitle, plan != title {
+                    Text(plan).bodyFont(13).foregroundStyle(SlopTheme.muted)
                 }
-                .lineLimit(1)
             }
+            .lineLimit(1)
             Spacer(minLength: 0)
             if workout.isOver || isLost {
                 Button(workout.isOver ? "Done" : "Stop Showing") { live.close() }.buttonStyle(OutlineButtonStyle())

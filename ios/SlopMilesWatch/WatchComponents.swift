@@ -133,6 +133,7 @@ struct StepTitle: ToolbarContent {
 
     /// A plan with one hard part says what that is better than "Hard part" does.
     private var title: String {
+        if let strength = run.strength { return StrengthFormat.title(of: strength.part) }
         let step = run.engine.step
         if step.kind == .work, step.repCount == 1, let title = run.engine.plan?.title { return title }
         return RunFormat.name(of: step)

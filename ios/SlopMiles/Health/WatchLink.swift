@@ -2,8 +2,8 @@ import Foundation
 import Observation
 import WatchConnectivity
 
-/// Hands the plan's upcoming runs to the SlopMiles app on Apple Watch, which keeps them, so a run
-/// needs neither the phone nor the server.
+/// Hands the plan's upcoming runs and strength workouts to the SlopMiles app on Apple Watch, which
+/// keeps them, so a workout needs neither the phone nor the server.
 @Observable
 final class WatchLink: NSObject {
     /// What the athlete's watch has of the plan, for Settings.
@@ -11,7 +11,7 @@ final class WatchLink: NSObject {
         case noWatch, notInstalled
         /// Installed, and the latest plan hasn't been handed over.
         case waiting
-        case sent(runs: Int)
+        case sent(workouts: Int)
     }
 
     static let shared = WatchLink()
@@ -70,19 +70,21 @@ final class WatchLink: NSObject {
         let session = WCSession.default
         status = if session.activationState != .activated || !session.isPaired { .noWatch }
             else if !session.isWatchAppInstalled { .notInstalled }
-            else if let sent, sent == latest { .sent(runs: sent.plans.count { !$0.isDone }) }
+            else if let sent, sent == latest { .sent(workouts: sent.workouts.count { !$0.isDone }) }
             else { .waiting }
     }
 
-    /// The runs from today on, with today's even when it's done, and the saved tracks.
+    /// The runs and structured strength workouts from today on, with today's even when they're done, and
+    /// the saved tracks.
     nonisolated static func book(
         weeks: [TrainingWeek], today: String, units: UnitPreference, defaultTimes: [String: String]?, courses: [MeasuredCourse]?
     ) -> RunPlanBook {
         let last = TrainingWeekBuilder.addDays(today, daysAhead)
-        let plans = weeks.flatMap(\.days)
+        let workouts = weeks.flatMap(\.days)
             .filter { $0.date >= today && $0.date <= last }
             .sorted { $0.date < $1.date }
             .compactMap(\.workout)
+        let plans = workouts
             .filter(\.workoutType.isRun)
             .map { workout in
                 RunPlan(
@@ -101,7 +103,23 @@ final class WatchLink: NSObject {
                     isDone: workout.completed == true
                 )
             }
-        return RunPlanBook(units: units, plans: plans, tracks: courses?.compactMap(\.savedTrack))
+        return RunPlanBook(
+            units: units, plans: plans, strength: workouts.compactMap(strengthPlan), tracks: courses?.compactMap(\.savedTrack)
+        )
+    }
+
+    /// The strength day, or the strength added to a run or rest day. Nil without steps to follow.
+    private nonisolated static func strengthPlan(for workout: PlannedWorkout) -> StrengthPlan? {
+        let isWholeDay = workout.workoutType == .strength
+        guard isWholeDay || workout.hasSeparateStrength, let structure = workout.strengthStructure else { return nil }
+        return StrengthPlan(
+            id: StrengthPlan.id(for: workout.id),
+            date: workout.date,
+            title: structure.title?.nonEmpty ?? (isWholeDay ? workout.title : String(localized: "Strength")),
+            minutes: isWholeDay && workout.targetDurationMinutes > 0 ? workout.targetDurationMinutes : nil,
+            structure: structure,
+            isDone: (isWholeDay ? workout.completed : workout.strengthCompleted) == true
+        )
     }
 }
 

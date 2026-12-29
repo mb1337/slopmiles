@@ -93,7 +93,9 @@ final class LiveWorkoutStore: NSObject {
         // Only now may the app start a Live Activity from the background. The first message can come
         // before or after this.
         let state: LiveWorkoutCard.State = workout.map { .init($0, at: .now) }
-            ?? .init(title: String(localized: "Run"), clock: .up(from: session.startDate ?? .now))
+            ?? (session.workoutConfiguration.activityType == .running
+                ? .init(title: String(localized: "Run"), clock: .up(from: session.startDate ?? .now))
+                : .init(title: String(localized: "Strength"), clock: .up(from: session.startDate ?? .now), symbol: LiveStrengthText.symbol))
         card.show(state, onlyFirst: true)
     }
 }
@@ -189,6 +191,39 @@ extension LiveWorkoutAttributes.ContentState {
     init(_ workout: LiveWorkout, at date: Date) {
         switch workout.activity(at: date) {
         case .run(let engine): self.init(engine, of: workout, at: date)
+        case .strength(let engine): self.init(engine, of: workout, at: date)
+        }
+    }
+
+    private init(_ engine: StrengthEngine, of workout: LiveWorkout, at date: Date) {
+        guard !workout.isOver else {
+            self.init(
+                title: String(localized: "Strength finished"), clock: .still(UnitFormatter.duration(seconds: engine.seconds)),
+                isOver: true, symbol: LiveStrengthText.symbol
+            )
+            return
+        }
+        self.init(
+            title: LiveStrengthText.title(of: engine, in: workout),
+            clock: Self.clock(engine.mainClock, stepSeconds: engine.stepSeconds, of: workout, at: date),
+            target: LiveStrengthText.target(of: engine),
+            heartRate: engine.heartRate.map { Int($0.rounded()) },
+            next: engine.nextExercise.map(StrengthFormat.summary),
+            symbol: LiveStrengthText.symbol
+        )
+    }
+
+    private static func clock(_ main: RunEngine.MainClock, stepSeconds: Double, of workout: LiveWorkout, at date: Date) -> Clock {
+        // Whole seconds, so that the same moment is always the same state.
+        func moment(_ seconds: Double) -> Date {
+            Date(timeIntervalSinceReferenceDate: date.addingTimeInterval(seconds).timeIntervalSinceReferenceDate.rounded())
+        }
+        return switch main {
+        case .left(let left) where !workout.isCounting: .still(RunFormat.countdown(left))
+        case .step(let seconds) where !workout.isCounting, .run(let seconds) where !workout.isCounting: .still(RunFormat.elapsed(seconds))
+        case .left(let left) where left > 0: .down(from: moment(-stepSeconds), to: moment(left))
+        case .left(let left): .up(from: moment(left))
+        case .step(let seconds), .run(let seconds): .up(from: moment(-seconds))
         }
     }
 
@@ -199,20 +234,9 @@ extension LiveWorkoutAttributes.ContentState {
             self.init(title: String(localized: "Run finished"), clock: .still(UnitFormatter.duration(seconds: engine.now.seconds)), distance: total, isOver: true)
             return
         }
-        // Whole seconds, so that the same moment is always the same state.
-        func moment(_ seconds: Double) -> Date {
-            Date(timeIntervalSinceReferenceDate: date.addingTimeInterval(seconds).timeIntervalSinceReferenceDate.rounded())
-        }
-        let clock: Clock = switch engine.mainClock {
-        case .left(let left) where !workout.isCounting: .still(RunFormat.countdown(left))
-        case .step(let seconds) where !workout.isCounting, .run(let seconds) where !workout.isCounting: .still(RunFormat.elapsed(seconds))
-        case .left(let left) where left > 0: .down(from: moment(-engine.stepSeconds), to: moment(left))
-        case .left(let left): .up(from: moment(left))
-        case .step(let seconds), .run(let seconds): .up(from: moment(-seconds))
-        }
         self.init(
             title: LiveRunText.title(of: engine, in: workout),
-            clock: clock,
+            clock: Self.clock(engine.mainClock, stepSeconds: engine.stepSeconds, of: workout, at: date),
             target: LiveRunText.target(of: engine),
             heartRate: engine.heartRate.map { Int($0.rounded()) },
             distance: total,
@@ -254,5 +278,59 @@ enum LiveRunText {
         }
         let step = [RunFormat.name(of: next), UnitFormatter(units: engine.units).goal(of: next.target)]
         return (step.compactMap(\.self).joined(separator: " · "), belt)
+    }
+}
+
+/// The same for a strength workout.
+enum LiveStrengthText {
+    static let symbol = "dumbbell.fill"
+
+    static func title(of engine: StrengthEngine, in workout: LiveWorkout) -> String {
+        if workout.state == .stopped { return String(localized: "Not recording") }
+        if workout.clock.isPaused { return String(localized: "Paused") }
+        return StrengthFormat.title(of: engine.part)
+    }
+
+    /// "Split squat · 10/leg". Nil in a rest, which has nothing to do.
+    static func target(of engine: StrengthEngine) -> String? {
+        engine.part.target.name?.nonEmpty == nil ? nil : StrengthFormat.summary(of: engine.part)
+    }
+}
+
+/// What the live screen shows around any kind of workout.
+extension LiveWorkout.Activity {
+    var symbol: String {
+        switch self {
+        case .run: "figure.run"
+        case .strength: LiveStrengthText.symbol
+        }
+    }
+
+    var planTitle: String? {
+        switch self {
+        case .run(let engine): engine.plan?.title
+        case .strength(let engine): engine.plan?.title
+        }
+    }
+
+    var heartRate: Double? {
+        switch self {
+        case .run(let engine): engine.heartRate
+        case .strength(let engine): engine.heartRate
+        }
+    }
+
+    var clock: String {
+        switch self {
+        case .run(let engine): RunFormat.clock(engine.mainClock)
+        case .strength(let engine): RunFormat.clock(engine.mainClock)
+        }
+    }
+
+    func title(in workout: LiveWorkout) -> String {
+        switch self {
+        case .run(let engine): workout.isOver ? String(localized: "Run finished") : LiveRunText.title(of: engine, in: workout)
+        case .strength(let engine): workout.isOver ? String(localized: "Strength finished") : LiveStrengthText.title(of: engine, in: workout)
+        }
     }
 }

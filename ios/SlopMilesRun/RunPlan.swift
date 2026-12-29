@@ -32,12 +32,54 @@ nonisolated struct RunPlan: Codable, Sendable, Hashable, Identifiable {
     var suitsTrack: Bool { !isTreadmill && course == nil && (isTrack || usesTrackDistances) }
 }
 
-/// Every run the watch knows about. A new one replaces the last.
+/// Every workout the watch knows about. A new one replaces the last.
 nonisolated struct RunPlanBook: Codable, Sendable, Equatable {
     var units: UnitPreference
     var plans: [RunPlan]
+    /// Nil from an iPhone app that didn't send strength workouts yet.
+    var strength: [StrengthPlan]?
     /// The athlete's saved tracks. Nil when the iPhone doesn't know them yet.
     var tracks: [Track]?
+}
+
+/// A planned workout of either kind.
+nonisolated enum WatchPlan: Sendable, Hashable, Identifiable {
+    case run(RunPlan)
+    case strength(StrengthPlan)
+
+    var id: String {
+        switch self {
+        case .run(let plan): plan.id
+        case .strength(let plan): plan.id
+        }
+    }
+    var date: String {
+        switch self {
+        case .run(let plan): plan.date
+        case .strength(let plan): plan.date
+        }
+    }
+    var title: String {
+        switch self {
+        case .run(let plan): plan.title
+        case .strength(let plan): plan.title
+        }
+    }
+    /// As the iPhone last knew.
+    var isDone: Bool {
+        switch self {
+        case .run(let plan): plan.isDone
+        case .strength(let plan): plan.isDone
+        }
+    }
+}
+
+extension RunPlanBook {
+    /// All of them by day, with a day's strength after its run.
+    nonisolated var workouts: [WatchPlan] {
+        let all = plans.map(WatchPlan.run) + (strength ?? []).map(WatchPlan.strength)
+        return all.enumerated().sorted { ($0.element.date, $0.offset) < ($1.element.date, $1.offset) }.map(\.element)
+    }
 }
 
 /// One step of a run, with repeats written out.

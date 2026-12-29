@@ -165,7 +165,7 @@ nonisolated enum WatchWorkoutBuilder {
         title: String
     ) -> CustomWorkout {
         CustomWorkout(
-            activity: hkActivity(for: structure.activity),
+            activity: (structure.activity ?? .traditional).healthActivity,
             location: .indoor,
             displayName: title,
             warmup: structure.warmup.map(strengthStep),
@@ -179,14 +179,6 @@ nonisolated enum WatchWorkoutBuilder {
             },
             cooldown: structure.cooldown.map(strengthStep)
         )
-    }
-
-    private static func hkActivity(for activity: StrengthActivityType?) -> HKWorkoutActivityType {
-        switch activity {
-        case .functional: .functionalStrengthTraining
-        case .core: .coreTraining
-        case .traditional, .other, nil: .traditionalStrengthTraining
-        }
     }
 
     private static func strengthStep(_ step: StrengthStep) -> WorkoutKit.WorkoutStep {

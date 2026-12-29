@@ -621,7 +621,7 @@ struct AppleWatchSection: View {
     var body: some View {
         SettingsSection(
             String(localized: "Apple Watch"),
-            subtitle: String(localized: "Puts your upcoming runs and structured strength workouts in Apple's Workout app on the watch, with each step and its target. They follow your plan as it changes. The SlopMiles app on the watch gets your runs without this.")
+            subtitle: String(localized: "Puts your upcoming runs and structured strength workouts in Apple's Workout app on the watch, with each step and its target. They follow your plan as it changes. The SlopMiles app on the watch gets them without this.")
         ) {
             if !watch.isSupported {
                 Text(UIDevice.current.userInterfaceIdiom == .pad
@@ -668,11 +668,11 @@ struct AppleWatchSection: View {
                 .bodyFont(12)
                 .foregroundStyle(SlopTheme.muted)
         case .waiting:
-            statusRow(Hue.amber.solid, String(localized: "SlopMiles on your watch is waiting for your runs"))
-        case .sent(let runs):
-            statusRow(Hue.emerald.solid, runs == 0 ? String(localized: "SlopMiles on your watch: no upcoming runs")
-                : runs == 1 ? String(localized: "SlopMiles on your watch: 1 upcoming run sent")
-                : String(localized: "SlopMiles on your watch: \(runs) upcoming runs sent"))
+            statusRow(Hue.amber.solid, String(localized: "SlopMiles on your watch is waiting for your plan"))
+        case .sent(let workouts):
+            statusRow(Hue.emerald.solid, workouts == 0 ? String(localized: "SlopMiles on your watch: no upcoming workouts")
+                : workouts == 1 ? String(localized: "SlopMiles on your watch: 1 upcoming workout sent")
+                : String(localized: "SlopMiles on your watch: \(workouts) upcoming workouts sent"))
         }
     }
 

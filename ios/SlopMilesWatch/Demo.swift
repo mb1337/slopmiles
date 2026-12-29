@@ -26,7 +26,9 @@ enum Demo {
             start: Coordinate(latitude: 39.9996694, longitude: -87.9995052),
             half: Coordinate(latitude: 40.0003306, longitude: -88.0004948)
         )
-        PhoneLink.shared.use(RunPlanBook(units: .mi, plans: plans, tracks: usesTrack ? [track] : []))
+        var strengthPlan = strength
+        strengthPlan.date = today
+        PhoneLink.shared.use(RunPlanBook(units: .mi, plans: plans, strength: [strengthPlan], tracks: usesTrack ? [track] : []))
         let run = RunSession.shared
         switch name {
         case "start": run.showReady(intervals, heartRate: 92)
@@ -57,6 +59,33 @@ enum Demo {
             run.show(engine, phase: .summary, isSaved: false)
         case "stopped": run.show(at(nil, [(1934, 2.9)], heart: 141), hasStopped: true)
         case "belteasy": run.show(at(nil, [(1934, 2.9)], heart: 141, isTreadmill: true))
+        case "strengthstart": run.showReady(nil, strength: strength, heartRate: 78)
+        case "strengthwarmup": run.show(at(strength, 200))
+        case "strengthready": run.show(at(strength, 312))
+        case "set": run.show(at(strength, 324, presses: [302]))
+        case "setrest": run.show(at(strength, 365, presses: [302, 340]))
+        case "hold": run.show(at(strength, 625, presses: [302, 340, 440, 540]))
+        case "longset": run.show(at(longNames, 40))
+        case "strengthdone": run.show(at(strength, 1160, presses: [302, 340, 440, 540]))
+        case "strengthsummary":
+            var engine = at(strength, 1160, presses: [302, 340, 440, 540])
+            engine.finish(at: engine.seconds)
+            run.show(engine, phase: .summary)
+        case "autostrength":
+            // A whole recording without a finger on the watch.
+            Task {
+                await run.prepare(strength: quickStrength)
+                try? await Task.sleep(for: .seconds(5))
+                await run.pressActionButton()
+                for _ in 0..<60 where run.strength?.isPlanDone == false {
+                    try? await Task.sleep(for: .seconds(1))
+                    if run.strength?.part.kind != .recovery, run.strength?.endsByButton == true, (run.strength?.stepSeconds ?? 0) > 5 { run.pressSplit() }
+                }
+                for result in run.strength?.results ?? [] { print("SAVED engine", result.part.kind, result.part.target.name ?? "-", result.start, result.end) }
+                await run.end()
+                print("SAVED ok", run.isSaved, run.error ?? "", PhoneLink.shared.isDone(.strength(quickStrength)))
+                await printSavedRun(.functionalStrengthTraining)
+            }
         case "saved": Task { await printSavedRun() }
         case "auto":
             // A whole recording without a finger on the watch: `-demo auto -seconds 40`, on the
@@ -86,10 +115,10 @@ enum Demo {
     }
 
     /// Prints the last run in Health, to check what was saved: launch with `-demo saved`.
-    private static func printSavedRun() async {
+    private static func printSavedRun(_ activity: HKWorkoutActivityType = .running) async {
         let store = HKHealthStore()
         let runs = HKSampleQueryDescriptor(
-            predicates: [.workout(HKQuery.predicateForWorkouts(with: .running))], sortDescriptors: [SortDescriptor(\.endDate, order: .reverse)], limit: 1
+            predicates: [.workout(HKQuery.predicateForWorkouts(with: activity))], sortDescriptors: [SortDescriptor(\.endDate, order: .reverse)], limit: 1
         )
         guard let run = try? await runs.result(for: store).first else { return print("SAVED none") }
         print("SAVED", run.duration, run.statistics(for: HKQuantityType(.distanceWalkingRunning))?.sumQuantity()?.description ?? "-", run.metadata ?? [:])
@@ -119,6 +148,49 @@ enum Demo {
         }
         return engine
     }
+
+    /// A strength workout as it is at `seconds`, with "Done" pressed at the given ones.
+    private static func at(_ plan: StrengthPlan, _ seconds: Int, presses: Set<Int> = []) -> StrengthEngine {
+        var engine = StrengthEngine(plan: plan)
+        for second in 1...seconds {
+            engine.addHeartRate(108 + 14 * sin(Double(second) / 40))
+            _ = engine.tick(at: Double(second))
+            if presses.contains(second) { _ = engine.pressNext(at: Double(second)) }
+        }
+        return engine
+    }
+
+    private static let strength = StrengthPlan(id: "s1", date: "", title: "Runner Strength", structure: StrengthStructure(
+        activity: .functional,
+        warmup: StrengthStep(name: "Hip mobility", durationSeconds: 300),
+        blocks: [
+            .init(repeat: 3, steps: [
+                StrengthStep(name: "Bulgarian split squat", reps: "10/leg", purpose: "work"),
+                StrengthStep(durationSeconds: 60, purpose: "recovery"),
+            ]),
+            .init(repeat: 3, steps: [
+                StrengthStep(name: "Side plank L", durationSeconds: 45, purpose: "work"),
+                StrengthStep(name: "Side plank R", durationSeconds: 45, purpose: "work"),
+                StrengthStep(durationSeconds: 30, purpose: "recovery"),
+            ]),
+        ],
+        cooldown: StrengthStep(name: "Stretch", durationSeconds: 180)
+    ), isDone: false)
+
+    private static let longNames = StrengthPlan(id: "s3", date: "", title: "Long Names", structure: StrengthStructure(
+        blocks: [.init(repeat: 3, steps: [
+            StrengthStep(name: "Single-leg Romanian deadlift with a slow three-count lower", reps: "8-10 per side, slow", purpose: "work"),
+            StrengthStep(durationSeconds: 60, purpose: "recovery"),
+        ])]
+    ), isDone: false)
+
+    private static let quickStrength = StrengthPlan(id: "s2", date: "", title: "Quick Strength", structure: StrengthStructure(
+        activity: .functional,
+        blocks: [.init(repeat: 2, steps: [
+            StrengthStep(name: "Squat", reps: "8", purpose: "work"),
+            StrengthStep(durationSeconds: 8, purpose: "recovery"),
+        ]), .init(repeat: 1, steps: [StrengthStep(name: "Plank", durationSeconds: 10, purpose: "work")])]
+    ), isDone: false)
 
     private static func plan(_ id: String, _ title: String, _ minutes: Double, treadmill: Bool = false, _ structure: WorkoutStructure) -> RunPlan {
         RunPlan(id: id, date: "", title: title, isTreadmill: treadmill, minutes: minutes, meters: 0, structure: structure, isDone: false)

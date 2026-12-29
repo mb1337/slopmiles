@@ -75,7 +75,7 @@ For containerized deployment on a local-network Ubuntu server, see [DEPLOY.md](.
 
 Native clients pair with a one-time login code and call the same `/api` routes with a bearer token. See [MOBILE_API.md](./MOBILE_API.md) for the pairing flow, `GET /api/meta` version handshake, and API conventions.
 
-A native SwiftUI app for iPhone and iPad (iOS 26 or later) lives in [`ios/`](./ios) — see [ios/README.md](./ios/README.md) to build it and pair it with your server. It comes with an Apple Watch app (watchOS 26 or later) that runs you through the plan by splits, effort and belt settings, with no live pace, and shows the run live on the iPhone, for a phone on the treadmill.
+A native SwiftUI app for iPhone and iPad (iOS 26 or later) lives in [`ios/`](./ios) — see [ios/README.md](./ios/README.md) to build it and pair it with your server. It comes with an Apple Watch app (watchOS 26 or later) that runs you through the plan by splits, effort and belt settings, with no live pace, leads you through strength workouts set by set, and shows either live on the iPhone, for a phone on the treadmill.
 
 ## Security Notes
 

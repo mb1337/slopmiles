@@ -1,0 +1,81 @@
+import Foundation
+
+nonisolated enum StrengthActivityType: String, LenientStringEnum {
+    case traditional, functional, core
+    case other
+
+    static let unknownCase = StrengthActivityType.other
+}
+
+/// One step of a structured strength workout: timed holds/rests use `durationSeconds`;
+/// rep-based sets omit it (advance on the watch when done) and carry `reps`.
+/// Mirrors `StrengthStep` in shared/types.ts.
+nonisolated struct StrengthStep: Codable, Sendable, Hashable {
+    var name: String?
+    var durationSeconds: Double?
+    var reps: String?
+    /// `work` or `recovery` on the steps of a block.
+    var purpose: String?
+}
+
+nonisolated struct StrengthStructure: Codable, Sendable, Hashable {
+    struct Block: Codable, Sendable, Hashable {
+        var `repeat`: Int
+        var steps: [StrengthStep]
+    }
+
+    var title: String?
+    var activity: StrengthActivityType?
+    var warmup: StrengthStep?
+    var blocks: [Block]
+    var cooldown: StrengthStep?
+}
+
+/// A planned strength workout, on a day of its own or added to a run or rest day, as the iPhone
+/// hands it to the watch app.
+nonisolated struct StrengthPlan: Codable, Sendable, Hashable, Identifiable {
+    /// Made from the `PlannedWorkout` it came from, whose own ID belongs to the day's run.
+    var id: String
+    /// Local `YYYY-MM-DD`.
+    var date: String
+    var title: String
+    /// Nil when it's added to a day, whose minutes are the run's.
+    var minutes: Double?
+    var structure: StrengthStructure
+    var isDone: Bool
+
+    static func id(for workoutID: String) -> String { "\(workoutID).strength" }
+}
+
+/// One step of a strength workout, with repeats written out.
+nonisolated struct StrengthPart: Codable, Sendable, Hashable {
+    var kind: RunStep.Kind
+    var target: StrengthStep
+    /// The same for every repeat of a step: `0.1` is the second step of the first block.
+    var row: String
+    /// Which time through its block this is, when there's more than one.
+    var set: Int?
+    var setCount: Int?
+
+    /// Nil when the athlete ends it.
+    var seconds: Double? { target.durationSeconds.flatMap { $0 > 0 ? $0 : nil } }
+
+    /// A plan's steps in the order they're done. Without a plan it's one step.
+    static func parts(of structure: StrengthStructure?) -> [StrengthPart] {
+        var parts: [StrengthPart] = []
+        if let warmup = structure?.warmup { parts.append(StrengthPart(kind: .warmup, target: warmup, row: "warmup")) }
+        for (index, block) in (structure?.blocks ?? []).enumerated() {
+            let count = max(1, block.repeat)
+            for set in 1...count {
+                parts += block.steps.enumerated().map { position, step in
+                    StrengthPart(
+                        kind: step.purpose == "recovery" ? .recovery : .work, target: step, row: "\(index).\(position)",
+                        set: count > 1 ? set : nil, setCount: count > 1 ? count : nil
+                    )
+                }
+            }
+        }
+        if let cooldown = structure?.cooldown { parts.append(StrengthPart(kind: .cooldown, target: cooldown, row: "cooldown")) }
+        return parts.isEmpty ? [StrengthPart(kind: .steady, target: StrengthStep(), row: "steady")] : parts
+    }
+}

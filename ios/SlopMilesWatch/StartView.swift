@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Today's run, where to run it, and the button that starts it.
+/// Today's workouts, where to run them, and the button that starts one.
 struct StartView: View {
     @Environment(RunSession.self) private var run
     @Environment(PhoneLink.self) private var phone
@@ -19,7 +19,7 @@ struct StartView: View {
                 }
                 if today.isEmpty {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("No run planned today").font(.headline)
+                        Text("Nothing planned today").font(.headline)
                         if later.isEmpty {
                             Text("Open SlopMiles on your iPhone to send your plan.").font(.footnote).foregroundStyle(.secondary)
                         }
@@ -47,7 +47,7 @@ struct StartView: View {
                 }
             }
             .navigationTitle("SlopMiles")
-            .navigationDestination(for: RunPlan.self) { PlanView(plan: $0) }
+            .navigationDestination(for: WatchPlan.self) { WatchPlanView(plan: $0) }
         }
         // So GPS is ready by the time the run starts. Don't stop on `.inactive` (wrist down), or
         // the pre-run GPS lock gets interrupted.
@@ -64,13 +64,13 @@ struct StartView: View {
     }
 }
 
-/// The runs after today, for when the athlete wants to do one early.
+/// The workouts after today, for when the athlete wants to do one early.
 private struct LaterView: View {
     @Environment(PhoneLink.self) private var phone
 
     var body: some View {
         List(phone.laterPlans()) { plan in
-            NavigationLink { PlanView(plan: plan) } label: { PlanRow(plan: plan, showsDay: true) }
+            NavigationLink { WatchPlanView(plan: plan) } label: { PlanRow(plan: plan, showsDay: true) }
         }
         .navigationTitle("Coming Up")
     }
@@ -88,8 +88,19 @@ struct GPSStatus: View {
     }
 }
 
+private struct WatchPlanView: View {
+    var plan: WatchPlan
+
+    var body: some View {
+        switch plan {
+        case .run(let plan): PlanView(plan: plan)
+        case .strength(let plan): StrengthPlanView(plan: plan)
+        }
+    }
+}
+
 private struct PlanRow: View {
-    var plan: RunPlan
+    var plan: WatchPlan
     var showsDay = false
     @Environment(PhoneLink.self) private var phone
 
@@ -107,12 +118,65 @@ private struct PlanRow: View {
     }
 
     private var facts: String {
-        [
-            showsDay ? PhoneLink.dayName(plan.date) : nil,
+        let facts: [String?] = switch plan {
+        case .run(let plan): [
             plan.minutes > 0 ? RunFormat.minutes(plan.minutes) : nil,
             plan.isTreadmill ? String(localized: "Treadmill") : plan.isTrack ? String(localized: "Track") : plan.course?.name,
             plan.optionalRepeats > 0 ? String(localized: "+\(plan.optionalRepeats) optional") : nil,
-        ].compactMap(\.self).joined(separator: " · ")
+        ]
+        case .strength(let plan): [
+            plan.minutes.map(RunFormat.minutes),
+            setCount(of: plan),
+        ]
+        }
+        return ([showsDay ? PhoneLink.dayName(plan.date) : nil] + facts).compactMap(\.self).joined(separator: " · ")
+    }
+
+    private func setCount(of plan: StrengthPlan) -> String {
+        let count = StrengthEngine(plan: plan).setCount
+        return count == 1 ? String(localized: "1 set") : String(localized: "\(count) sets")
+    }
+}
+
+/// Why this may not be the workout to start now.
+private struct PlanNote: View {
+    var plan: WatchPlan
+    @Environment(PhoneLink.self) private var phone
+
+    var body: some View {
+        if let note { Text(note).font(.footnote).foregroundStyle(.secondary).listRowBackground(Color.clear) }
+    }
+
+    private var note: String? {
+        if phone.isDone(plan) {
+            if case .run = plan { return String(localized: "You've already done this run") }
+            return String(localized: "You've already done this workout")
+        }
+        guard plan.date > PhoneLink.day(of: .now) else { return nil }
+        return String(localized: "Planned: \(PhoneLink.dayName(plan.date))")
+    }
+}
+
+/// One planned strength workout and its steps.
+struct StrengthPlanView: View {
+    var plan: StrengthPlan
+    @Environment(RunSession.self) private var run
+
+    var body: some View {
+        List {
+            Button { Task { await run.prepare(strength: plan) } } label: {
+                Label("Get Ready", systemImage: "dumbbell.fill").frame(maxWidth: .infinity)
+            }
+            .listItemTint(.slop)
+            .handGestureShortcut(.primaryAction)
+            PlanNote(plan: .strength(plan))
+            Section("Steps") {
+                ForEach(Array(StrengthFormat.lines(of: plan.structure).enumerated()), id: \.offset) { _, line in
+                    Text(line).font(.footnote)
+                }
+            }
+        }
+        .navigationTitle(plan.title)
     }
 }
 
@@ -148,9 +212,7 @@ struct PlanView: View {
             .listItemTint(.slop)
             .handGestureShortcut(.primaryAction)
 
-            if let note {
-                Text(note).font(.footnote).foregroundStyle(.secondary).listRowBackground(Color.clear)
-            }
+            PlanNote(plan: .run(plan))
             if place != .treadmill { GPSStatus().listRowBackground(Color.clear) }
 
             if plan.isTrack, track == nil {
@@ -180,13 +242,6 @@ struct PlanView: View {
             }
         }
         .navigationTitle(plan.title)
-    }
-
-    /// Why this may not be the run to start now.
-    private var note: String? {
-        if phone.isDone(plan) { return String(localized: "You've already done this run") }
-        guard plan.date > PhoneLink.day(of: .now) else { return nil }
-        return String(localized: "Planned: \(PhoneLink.dayName(plan.date))")
     }
 
     private var surface: RunSession.Surface {
