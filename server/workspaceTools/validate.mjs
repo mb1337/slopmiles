@@ -249,9 +249,9 @@ function validateStructure(w, label) {
     steps.reduce((total, step) => {
       if (step.seconds) return total + step.seconds;
       if (!step.meters) return total;
-      const times = step.time?.match(/\d{1,2}(?::\d{2}){1,2}/g)?.map(clock);
+      const times = typeof step.time === 'string' ? step.time.match(/\d{1,2}(?::\d{2}){1,2}/g)?.map(clock) : undefined;
       if (times) return total + (times[0] + times[times.length - 1]) / 2;
-      const paces = step.pace?.match(/\d{1,2}:\d{2}/g)?.map(clock);
+      const paces = typeof step.pace === 'string' ? step.pace.match(/\d{1,2}:\d{2}/g)?.map(clock) : undefined;
       const perMeter = paces ? (paces[0] + paces[1]) / 2 / (units === 'mi' ? MILE : 1000) : secondsPerMeter;
       return total + step.meters * perMeter;
     }, 0) / 60;

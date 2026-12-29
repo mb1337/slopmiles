@@ -74,6 +74,10 @@ nonisolated struct LineWatcher: Codable, Sendable {
 
     init(track: Track) { self.track = track }
 
+    /// Drops the previous fix after a pause so walking around while paused can't look like a run
+    /// over a line when the run resumes.
+    mutating func reset() { last = nil }
+
     /// The running time a line was passed at, if one was since the last fix. The line runs across
     /// the track, so it's passed when it changes from being ahead to being behind.
     mutating func add(_ point: Coordinate, at seconds: Double) -> Double? {

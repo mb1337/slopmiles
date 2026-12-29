@@ -607,6 +607,11 @@ describe('structure in the coach files', () => {
       assert.match(errors, /give the "time" the whole step should take/);
       assert.match(errors, /"split" must be 200 or 400/);
       assert.match(errors, /optional "if" must say when/);
+      // Numeric "time" fails cleanly instead of throwing.
+      schedule[1].structure = toCoachStructure(structure, 'mi');
+      Object.assign(schedule[1].structure.blocks[0].steps[0], { meters: 1200, seconds: undefined, pace: undefined, time: 290 });
+      save();
+      assert.match(validate(), /"time" must be the whole step's time/);
       schedule[1].structure = toCoachStructure(structure, 'mi');
       schedule[1].structure.blocks[0].repeat = 10;
       save();

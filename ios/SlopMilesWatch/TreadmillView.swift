@@ -23,7 +23,8 @@ struct TreadmillView: View {
                 if let left = engine.secondsLeft {
                     BigNumber(value: RunFormat.left(left), size: 40, color: .yellow)
                 } else {
-                    BigNumber(value: RunFormat.elapsed(engine.now.seconds), size: 40, color: .yellow)
+                    let elapsed = engine.step.goal == .open && engine.nextStep != nil ? engine.stepSeconds : engine.now.seconds
+                    BigNumber(value: RunFormat.elapsed(elapsed), size: 40, color: .yellow)
                 }
                 Spacer()
                 HeartRate(value: engine.heartRate, size: 32)
@@ -31,13 +32,11 @@ struct TreadmillView: View {
             if let low = step.target.minHeartrate, let high = step.target.maxHeartrate {
                 Text("Aim for \(Int(low))–\(Int(high)) bpm").font(.footnote).foregroundStyle(.secondary)
             }
-            if let offer = engine.offer {
-                Button(offer.isAdded ? "Leave Rep Out" : "Add Rep if \(offer.condition)") { run.setOptionalRep(!offer.isAdded) }
-                    .font(.footnote).controlSize(.small).lineLimit(2)
-                    .handGestureShortcut(.primaryAction, isEnabled: !offer.isAdded)
-            }
+            if let offer = engine.offer { OfferView(offer: offer) }
             Spacer(minLength: 0)
-            if let next = engine.nextStep {
+            if engine.step.goal == .open, engine.nextStep != nil {
+                Text("Action or side buttons for next").font(.footnote).foregroundStyle(.secondary)
+            } else if let next = engine.nextStep {
                 Text("Next: \(RunFormat.summary(of: next, units: engine.units, isTreadmill: true))")
                     .font(.footnote).foregroundStyle(.secondary).lineLimit(2).minimumScaleFactor(0.8)
             }
@@ -45,7 +44,13 @@ struct TreadmillView: View {
         .focusable(engine.goesByBelt)
         .focused($isFocused)
         .digitalCrownRotation(
-            $speed, from: 0.5, through: 20, by: 0.1, sensitivity: .low, isContinuous: false, isHapticFeedbackEnabled: true
+            $speed,
+            from: 0.5,
+            through: engine.units == .mi ? 20 : 32,
+            by: 0.1,
+            sensitivity: .low,
+            isContinuous: false,
+            isHapticFeedbackEnabled: true
         )
         .onAppear {
             showBelt()

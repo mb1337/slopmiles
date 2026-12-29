@@ -28,8 +28,15 @@ struct StartRunIntent: StartWorkoutIntent {
         } else {
             let plan = PhoneLink.shared.todaysPlans().first
             LocationFeed.shared.start()
+            // Give GPS a brief moment on cold launch so a saved track can be recognized.
+            if plan?.usesTrackDistances == true, !TrackStore.shared.tracks.isEmpty, LocationFeed.shared.last == nil {
+                for _ in 0..<15 where LocationFeed.shared.last == nil {
+                    try? await Task.sleep(for: .milliseconds(100))
+                }
+            }
             await run.start(plan: plan, units: PhoneLink.shared.units, surface: StartView.surface(for: plan))
         }
+        guard run.phase == .running else { return .result() }
         return .result(actionButtonIntent: MarkSplitIntent())
     }
 }
@@ -40,7 +47,9 @@ struct MarkSplitIntent: AppIntent {
 
     @MainActor
     func perform() async throws -> some IntentResult {
-        RunSession.shared.pressSplit()
+        let run = RunSession.shared
+        guard run.phase == .running else { return .result() }
+        run.pressSplit()
         return .result(actionButtonIntent: MarkSplitIntent())
     }
 }

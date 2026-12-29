@@ -11,6 +11,8 @@ final class LocationFeed: NSObject {
     private(set) var isDenied = false
     /// Called with every new batch while a run records.
     @ObservationIgnored var onFixes: (([CLLocation]) -> Void)?
+    /// True while measuring a track line, so lowering the wrist doesn't cut off GPS.
+    @ObservationIgnored var isMeasuring = false
     @ObservationIgnored private let manager = CLLocationManager()
     @ObservationIgnored private var isOn = false
 

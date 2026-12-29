@@ -41,10 +41,20 @@ export interface WorkoutComparisonResponse {
 }
 
 /** The slowest repeat, when there are several to choose from. */
-export function slowestPiece(step: StepComparison): SessionPiece | undefined {
-  return step.pieces.length > 1
-    ? step.pieces.reduce((slow, piece) => (piece.averageSpeedMps < slow.averageSpeedMps ? piece : slow))
-    : undefined;
+export function slowestPiece(
+  step: StepComparison,
+  { byDuration = false }: { byDuration?: boolean } = {}
+): SessionPiece | undefined {
+  if (step.pieces.length <= 1) return undefined;
+  return step.pieces.reduce((slow, piece) =>
+    byDuration
+      ? piece.durationSeconds > slow.durationSeconds
+        ? piece
+        : slow
+      : piece.averageSpeedMps < slow.averageSpeedMps
+        ? piece
+        : slow
+  );
 }
 
 export interface ComparisonRow {
@@ -80,9 +90,9 @@ export function comparisonRows(
       };
     }
     const byHeartRate = Boolean(comparison.treadmill || (planned.minHeartrate && average?.averageHeartrate));
-    const slowest = byHeartRate ? undefined : slowestPiece(step);
     // A rep is judged by its total time, like its target, with the pace beside it.
     const byTotalTime = !byHeartRate && isTimedRep(planned);
+    const slowest = byHeartRate ? undefined : slowestPiece(step, { byDuration: byTotalTime });
     const extra = step.optionalCompleted ? `+${step.optionalCompleted} optional` : undefined;
     const note =
       planned.repeat > 1 || extra

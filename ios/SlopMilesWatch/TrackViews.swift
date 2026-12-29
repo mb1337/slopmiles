@@ -85,7 +85,12 @@ struct TrackSetupView: View {
     private func measure(_ line: Line) async {
         measuring = line
         problem = nil
-        defer { measuring = nil }
+        location.isMeasuring = true
+        location.start()
+        defer {
+            measuring = nil
+            location.isMeasuring = false
+        }
         var fixes: [Coordinate] = []
         var seen: Date?
         for _ in 0..<20 {

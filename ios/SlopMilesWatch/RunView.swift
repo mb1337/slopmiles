@@ -66,8 +66,7 @@ struct EasyView: View {
     @ViewBuilder
     private func footer(_ engine: RunEngine) -> some View {
         if engine.step.goal == .open, engine.nextStep != nil {
-            Button("Next") { run.pressSplit() }
-                .handGestureShortcut(.primaryAction)
+            Text("Action or side buttons for next").font(.footnote).foregroundStyle(.secondary)
         } else if engine.step.kind != .steady, let left = engine.secondsLeft {
             Text("\(RunFormat.left(left)) left").font(.footnote).foregroundStyle(.secondary)
         } else if engine.step.kind != .steady, let left = engine.metersLeft {
@@ -114,13 +113,7 @@ struct RepView: View {
                 note: engine.step.target.targetTotal.map(RunFormat.range)
             )
             Spacer(minLength: 0)
-            HStack {
-                HeartRate(value: engine.heartRate, size: 22)
-                Spacer()
-                Button("Split") { run.pressSplit() }
-                    .buttonStyle(PillStyle())
-                    .handGestureShortcut(.primaryAction)
-            }
+            HeartRate(value: engine.heartRate, size: 22)
         }
     }
 }
@@ -145,8 +138,8 @@ struct TimedRepView: View {
                 Text("About \(guide)").font(.footnote).foregroundStyle(.secondary)
             }
             Spacer(minLength: 0)
-            if engine.step.goal == .open {
-                Button("Done") { run.pressSplit() }.handGestureShortcut(.primaryAction)
+            if engine.step.goal == .open, engine.nextStep != nil {
+                Text("Action or side buttons when done").font(.footnote).foregroundStyle(.secondary)
             }
         }
     }
@@ -160,16 +153,15 @@ struct RestView: View {
         let engine = run.engine
         ScrollView {
             VStack(alignment: .leading, spacing: 4) {
-                HStack(alignment: .firstTextBaseline) {
-                            Spacer()
-                }
                 if let left = engine.secondsLeft {
                     BigNumber(value: RunFormat.left(left), size: 46, color: .yellow)
                 } else if let left = engine.metersLeft {
                     BigNumber(value: "\(Int(left.rounded()))", unit: String(localized: "m left"), size: 46, color: .yellow)
                 } else {
                     BigNumber(value: RunFormat.elapsed(engine.stepSeconds), size: 46, color: .yellow)
-                    Button("Next") { run.pressSplit() }.handGestureShortcut(.primaryAction)
+                    if engine.nextStep != nil {
+                        Text("Action or side buttons for next").font(.footnote).foregroundStyle(.secondary)
+                    }
                 }
                 if let last = engine.lastRep { RepResultView(result: last, units: engine.units) }
                 if let offer = engine.offer { OfferView(offer: offer) }
@@ -187,19 +179,20 @@ struct RestView: View {
     }
 }
 
-/// The coach's optional rep. Doing nothing leaves it out.
-private struct OfferView: View {
+/// The coach's optional rep. Doing nothing leaves it out; hardware buttons or Controls add it.
+struct OfferView: View {
     var offer: RunEngine.Offer
-    @Environment(RunSession.self) private var run
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 3) {
+        VStack(alignment: .leading, spacing: 2) {
             Text(offer.isAdded ? "Extra rep added" : "Add a rep if \(offer.condition)")
                 .font(.footnote.weight(.semibold))
+                .foregroundStyle(offer.isAdded ? .green : .primary)
                 .lineLimit(3)
-            Button(offer.isAdded ? "Leave It Out" : "Add Rep") { run.setOptionalRep(!offer.isAdded) }
-                .buttonStyle(PillStyle(isWide: true, opacity: offer.isAdded ? 0.3 : 0.85))
-                .handGestureShortcut(.primaryAction, isEnabled: !offer.isAdded)
+            Text(offer.isAdded ? "Press again or swipe right to leave out" : "Action / side buttons or swipe right")
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .lineLimit(2)
         }
     }
 }

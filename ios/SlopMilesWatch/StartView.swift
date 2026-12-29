@@ -37,9 +37,14 @@ struct StartView: View {
             .navigationTitle("SlopMiles")
             .navigationDestination(for: RunPlan.self) { PlanView(plan: $0) }
         }
-        // So GPS is ready by the time the run starts.
+        // So GPS is ready by the time the run starts. Don't stop on `.inactive` (wrist down), or
+        // calibration and pre-run GPS lock get interrupted.
         .onChange(of: scenePhase, initial: true) { _, scene in
-            if scene == .active { location.start() } else if run.phase == .idle { location.stop() }
+            if scene == .active {
+                location.start()
+            } else if scene == .background, run.phase == .idle, !location.isMeasuring {
+                location.stop()
+            }
         }
         .alert("Couldn't Start", isPresented: Binding(get: { run.error != nil }, set: { if !$0 { run.error = nil } })) {
         } message: { Text(run.error ?? "") }

@@ -18,6 +18,7 @@ enum Haptics {
             case .tooSlow: buzz(.directionUp, times: 3)
             }
         case .beltChange, .optionalOffer: buzz(.notification)
+        case .optionalChoice(let added): buzz(added ? .success : .stop)
         case .planDone: buzz(.success, times: 2)
         }
     }
@@ -28,7 +29,7 @@ enum Haptics {
         case .begin: 1
         case .optionalOffer: 2
         case .beltChange: 3
-        case .split: 4
+        case .split, .optionalChoice: 4
         case .planDone: 5
         case .repDone: 6
         }

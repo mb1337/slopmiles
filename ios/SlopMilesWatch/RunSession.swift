@@ -34,6 +34,7 @@ final class RunSession: NSObject {
     @ObservationIgnored private var ticker: Task<Void, Never>?
     @ObservationIgnored private var newLocations: [CLLocation] = []
     @ObservationIgnored private var savedBelt = RunMark()
+    @ObservationIgnored private var beltWrite: Task<Void, Never>?
     @ObservationIgnored private var lastSave = 0.0
     @ObservationIgnored private var stopped: CheckedContinuation<Void, Never>?
     @ObservationIgnored private var isRecovering = false
@@ -55,7 +56,10 @@ final class RunSession: NSObject {
             var track: (track: Track, lane: Int)?
             if case .track(let saved, let lane) = surface { track = (saved, lane) }
             let isTreadmill = surface == .treadmill
-            engine = RunEngine(plan: plan, units: units, isTreadmill: isTreadmill, track: track)
+            let isNearLine = track.flatMap { saved in
+                LocationFeed.shared.last.map { saved.track.distance(from: $0.point) <= LineWatcher.near }
+            } ?? false
+            engine = RunEngine(plan: plan, units: units, isTreadmill: isTreadmill, track: track, isNearLine: isNearLine)
             watcher = track.map { LineWatcher(track: $0.track) }
 
             let configuration = HKWorkoutConfiguration()
@@ -66,6 +70,8 @@ final class RunSession: NSObject {
             RunJournal.delete()
             newLocations = []
             savedBelt = RunMark()
+            beltWrite?.cancel()
+            beltWrite = nil
             lastSave = 0
             isPaused = false
             isSaved = false
@@ -126,6 +132,10 @@ final class RunSession: NSObject {
         ticker = Task { [weak self] in
             while !Task.isCancelled {
                 guard let self else { return }
+                if self.clock.isPaused {
+                    try? await Task.sleep(for: .seconds(1))
+                    continue
+                }
                 self.tick()
                 // Just after the running time turns over, so the numbers move on time.
                 let seconds = self.clock.seconds(at: .now)
@@ -178,30 +188,52 @@ final class RunSession: NSObject {
 
     /// Changes the engine and lets the athlete feel what came of it.
     private func perform(_ change: (inout RunEngine, Double) -> [RunCue]) {
+        guard phase == .running else { return }
         let cues = change(&engine, seconds)
         guard !cues.isEmpty else { return }
         Haptics.play(cues)
         if cues != [.countdown] { save() }
     }
 
-    private func save() {
+    private func save(flushBeltNow: Bool = true) {
         lastSave = engine.now.seconds
-        writeBelt()
         RouteLog.append(newLocations)
         newLocations = []
+        writeJournal()
+        if flushBeltNow, engine.goesByBelt {
+            let previous = beltWrite
+            beltWrite = Task { [weak self] in
+                await previous?.value
+                await self?.flushBelt()
+            }
+        }
+    }
+
+    private func writeJournal() {
         RunJournal(engine: engine, clock: clock, watcher: watcher, savedBelt: savedBelt, hasAddedDetails: hasAddedDetails).save()
     }
 
-    private func writeBelt() {
+    private func flushBelt(final: Bool = false) async {
         let now = engine.now
-        guard engine.goesByBelt, now.meters - savedBelt.meters > 1, now.seconds - savedBelt.seconds > 1 else { return }
+        let minimum = final ? 0.1 : 1.0
+        guard engine.goesByBelt, let builder,
+              now.meters - savedBelt.meters > minimum,
+              now.seconds - savedBelt.seconds > minimum else { return }
+        let start = clock.date(at: savedBelt.seconds)
+        let end = clock.date(at: now.seconds)
+        guard end > start else { return }
         let sample = HKQuantitySample(
             type: Self.distance,
             quantity: HKQuantity(unit: .meter(), doubleValue: now.meters - savedBelt.meters),
-            start: clock.date(at: savedBelt.seconds), end: clock.date(at: now.seconds)
+            start: start, end: end
         )
-        savedBelt = now
-        builder?.add([sample]) { _, _ in }
+        do {
+            try await builder.addSamples([sample])
+            savedBelt = now
+            writeJournal()
+        } catch {
+            Self.log.error("Couldn't save belt distance: \(error)")
+        }
     }
 
     private func add(_ locations: [CLLocation]) {
@@ -226,11 +258,39 @@ final class RunSession: NSObject {
     func pressSplit() { perform { $0.pressSplit(at: $1) } }
     func skipStep() { perform { $0.skipStep(at: $1) } }
     func undoSkip() { perform { $0.undoSkip(at: $1) } }
-    func addRest() { engine.addRest(30) }
-    func setOptionalRep(_ isWanted: Bool) { engine.setOptionalRep(isWanted) }
-    func setBeltSpeed(_ speed: Double) { engine.setBeltSpeed(speed) }
+
+    func addRest() {
+        guard phase == .running else { return }
+        engine.addRest(30)
+        save(flushBeltNow: false)
+    }
+
+    func setOptionalRep(_ isWanted: Bool) {
+        guard phase == .running else { return }
+        engine.setOptionalRep(isWanted)
+        Haptics.play([.optionalChoice(added: isWanted)])
+        save(flushBeltNow: false)
+    }
+
+    func setBeltSpeed(_ speed: Double) {
+        guard phase == .running else { return }
+        engine.setBeltSpeed(speed)
+        save(flushBeltNow: false)
+    }
+
+    /// Digital Crown + Side Button (or Action + Side on Ultra): splits, advances an open step, or
+    /// toggles an offered optional rep when one applies; otherwise pauses or resumes.
+    func handleSideButtons() {
+        guard phase == .running else { return }
+        if !clock.isPaused && engine.handlesSplitAction {
+            pressSplit()
+        } else {
+            togglePause()
+        }
+    }
 
     func togglePause() {
+        guard phase == .running else { return }
         if clock.isPaused { session?.resume() } else { session?.pause() }
         #if DEBUG
         if session == nil { setPaused(!clock.isPaused, at: .now) }
@@ -244,6 +304,7 @@ final class RunSession: NSObject {
         } else {
             clock.resume(at: date)
         }
+        watcher?.reset()
         isPaused = clock.isPaused
         if phase == .running { save() }
     }
@@ -254,7 +315,7 @@ final class RunSession: NSObject {
         guard phase == .running else { return }
         let end = Date.now
         engine.finish(at: clock.seconds(at: end))
-        save()
+        save(flushBeltNow: false)
         ticker?.cancel()
         LocationFeed.shared.stop()
         phase = .saving
@@ -267,7 +328,8 @@ final class RunSession: NSObject {
         phase = .saving
         error = nil
         do {
-            try await writeWorkout(end: clock.date(at: engine.now.seconds))
+            let end = session?.endDate ?? max(clock.date(at: engine.now.seconds), .now)
+            try await writeWorkout(end: end)
             isSaved = true
             close()
             RunJournal.delete()
@@ -325,7 +387,7 @@ final class RunSession: NSObject {
         if !hasAddedDetails {
             await addDetails(to: builder, configuration: session.workoutConfiguration, end: end)
             hasAddedDetails = true
-            save()
+            save(flushBeltNow: false)
         }
         if builder.endDate == nil { try await builder.endCollection(at: end) }
         // The builder finishes the route together with the workout.
@@ -333,6 +395,9 @@ final class RunSession: NSObject {
     }
 
     private func addDetails(to builder: HKLiveWorkoutBuilder, configuration: HKWorkoutConfiguration, end: Date) async {
+        await beltWrite?.value
+        await flushBelt(final: true)
+
         var metadata: [String: Any] = [HKMetadataKeyIndoorWorkout: engine.isTreadmill]
         if let title = engine.plan?.title { metadata[HKMetadataKeyWorkoutBrandName] = title }
         try? await builder.addMetadata(metadata)
@@ -402,7 +467,7 @@ extension RunSession: HKWorkoutSessionDelegate {
     nonisolated func workoutSession(_: HKWorkoutSession, didGenerate event: HKWorkoutEvent) {
         // The side button and crown pressed together.
         guard event.type == .pauseOrResumeRequest else { return }
-        Task { @MainActor in self.togglePause() }
+        Task { @MainActor in self.handleSideButtons() }
     }
 }
 

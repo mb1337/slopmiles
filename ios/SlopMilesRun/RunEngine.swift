@@ -67,6 +67,7 @@ nonisolated enum RunCue: Sendable, Hashable {
     /// Ten seconds until the belt has to change.
     case beltChange
     case optionalOffer
+    case optionalChoice(added: Bool)
     case planDone
 }
 
@@ -133,7 +134,13 @@ nonisolated struct RunEngine: Codable, Sendable {
     /// The run as it was before the last skip, for as long as the skip can be taken back.
     private var beforeSkip: [RunEngine] = []
 
-    init(plan: RunPlan?, units: UnitPreference, isTreadmill: Bool? = nil, track: (track: Track, lane: Int)? = nil) {
+    init(
+        plan: RunPlan?,
+        units: UnitPreference,
+        isTreadmill: Bool? = nil,
+        track: (track: Track, lane: Int)? = nil,
+        isNearLine: Bool = false
+    ) {
         self.plan = plan
         self.units = units
         self.isTreadmill = isTreadmill ?? plan?.isTreadmill ?? false
@@ -141,6 +148,10 @@ nonisolated struct RunEngine: Codable, Sendable {
         self.steps = steps
         goesByBelt = self.isTreadmill && steps.allSatisfy { $0.targetSpeed != nil }
         halfLap = self.isTreadmill ? nil : track.map { Track.halfLap(lane: $0.lane) }
+        self.isNearLine = isNearLine
+        if isNearLine, steps[0].kind == .work, let halfLap {
+            anchor = Anchor(meters: 0, halfLap: halfLap)
+        }
     }
 
     // MARK: What to show
@@ -213,6 +224,20 @@ nonisolated struct RunEngine: Codable, Sendable {
         return Offer(condition: optional.condition, isAdded: isAdded)
     }
 
+    /// Whether the Action button or side buttons do a split/step/offer action here (instead of pause).
+    var handlesSplitAction: Bool {
+        if case .open = step.goal, nextStep != nil { return true }
+        if canAdjustFinishedRep { return true }
+        if !isTreadmill, step.kind == .work, case .distance = step.goal { return true }
+        return offer != nil
+    }
+
+    private var canAdjustFinishedRep: Bool {
+        guard stepSeconds < 10, step.kind != .work, let last = results.last,
+              last.step.kind == .work, !last.isCutShort, case .distance = last.step.goal else { return false }
+        return true
+    }
+
     /// The target time for the split being run.
     var splitTarget: ClosedRange<Double>? { splitMeters.flatMap { step.targetSeconds(for: $0) } }
 
@@ -235,10 +260,17 @@ nonisolated struct RunEngine: Codable, Sendable {
 
     /// Moves the run on to `seconds`, through as many splits and steps as that takes.
     mutating func tick(at seconds: Double) -> [RunCue] {
-        advance(to: seconds)
         var cues: [RunCue] = []
         // A step can't end more than once a pass, and a plan has at most a few hundred steps.
         for _ in 0..<500 {
+            if goesByBelt, case .time(let goal) = step.goal {
+                let end = stepStart.seconds + goal + addedSeconds
+                if seconds >= end {
+                    advance(to: end)
+                    if let moved = passNextBoundary() { cues += moved; continue }
+                }
+            }
+            advance(to: seconds)
             guard let moved = passNextBoundary() else { break }
             cues += moved
         }
@@ -435,11 +467,15 @@ nonisolated struct RunEngine: Codable, Sendable {
             return nextStep == nil ? [] : endStep(at: now)
         }
         // The rep was called done a little early or late.
-        if stepSeconds < 10, let last = results.indices.last, results[last].step.kind == .work, !results[last].isCutShort,
-           case .distance = results[last].step.goal, step.kind != .work {
+        if canAdjustFinishedRep, let last = results.indices.last {
             startStep(at: RunMark(seconds: now.seconds, meters: stepStart.meters))
             setMeters(stepStart.meters, at: now.seconds)
             return [.repDone(results[last].verdict)]
+        }
+        if let offer {
+            let wanted = !offer.isAdded
+            setOptionalRep(wanted)
+            return [.optionalChoice(added: wanted)]
         }
         guard !isTreadmill, step.kind == .work, case .distance = step.goal else { return [] }
         if restartStep(at: now.seconds, within: 15) { return [.begin(.work)] }

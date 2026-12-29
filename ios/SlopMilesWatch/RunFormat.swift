@@ -157,21 +157,6 @@ struct StepTitle: ToolbarContent {
     }
 }
 
-/// A small pill, for a button that shares its row.
-struct PillStyle: ButtonStyle {
-    var isWide = false
-    var opacity = 0.3
-
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.system(.body, design: .rounded, weight: .semibold))
-            .padding(.horizontal, 16)
-            .frame(maxWidth: isWide ? .infinity : nil, minHeight: 34)
-            .background(Color.slop.opacity(configuration.isPressed ? 0.6 : opacity), in: .capsule)
-            .contentShape(.capsule)
-    }
-}
-
 /// "Last 400   1:36   On target"
 struct ResultRow: View {
     var label: String

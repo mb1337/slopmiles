@@ -73,9 +73,11 @@ extension WatchLink: WCSessionDelegate {
     nonisolated func sessionDidBecomeInactive(_: WCSession) {}
 
     /// The athlete switched to another watch, which has nothing yet.
-    nonisolated func sessionDidDeactivate(_ session: WCSession) {
-        session.activate()
-        Task { @MainActor in self.sent = nil }
+    nonisolated func sessionDidDeactivate(_: WCSession) {
+        Task { @MainActor in
+            self.sent = nil
+            WCSession.default.activate()
+        }
     }
 
     /// The watch app was installed or removed.

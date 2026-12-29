@@ -264,8 +264,9 @@ function placeSteps(points: CutPoint[], steps: PlannedStep[]): Placed[] {
   };
   best[0][0] = 0;
   steps.forEach((step, s) => {
-    // A last recovery is often left out or run into the cooldown.
-    const isLastRecovery = step.kind === 'recovery' && !steps.slice(s).some((other) => other.kind === 'work');
+    // A last recovery is often left out or run into the cooldown (including before optional reps).
+    const isLastRecovery =
+      step.kind === 'recovery' && !steps.slice(s).some((other) => other.kind === 'work' && !other.optional);
     const skip = isLastRecovery ? 1 : SKIP_COST[step.kind];
     const goal = step.durationSeconds ?? step.distanceMeters;
     for (let i = 0; i <= end; i++) {

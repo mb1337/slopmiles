@@ -37,14 +37,17 @@ extension WorkoutComparison {
             // A rep is judged by its total time, like its target, with the pace beside it.
             let byTotalTime = !onTreadmill && heartRate == nil && step.planned.targetTotal != nil
             let pace = step.average.map { units.pace(speedMps: $0.averageSpeedMps) }
+            let extra = step.optionalCompleted.flatMap { $0 > 0 ? String(localized: "+\($0) optional") : nil }
             var note: String?
-            if times > 1 || step.optionalCompleted != nil {
+            if times > 1 || extra != nil {
                 let slowest = heartRate == nil && !onTreadmill && step.pieces.count > 1
-                    ? step.pieces.min { $0.averageSpeedMps < $1.averageSpeedMps }
+                    ? (byTotalTime
+                        ? step.pieces.max { $0.durationSeconds < $1.durationSeconds }
+                        : step.pieces.min { $0.averageSpeedMps < $1.averageSpeedMps })
                     : nil
                 note = [
                     String(localized: "\(step.completed) of \(times)"),
-                    step.optionalCompleted.map { String(localized: "+\($0) optional") },
+                    extra,
                     byTotalTime ? pace : nil,
                     slowest.map {
                         let value = byTotalTime

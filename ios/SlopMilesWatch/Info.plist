@@ -5,10 +5,9 @@
 	<!-- No encryption of its own: exempt from export documentation. -->
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
-	<!-- Location for the route and track lines; audio so vibrations still come with the wrist down. -->
+	<!-- Location for the route and track lines. -->
 	<key>UIBackgroundModes</key>
 	<array>
-		<string>audio</string>
 		<string>location</string>
 	</array>
 	<key>WKBackgroundModes</key>
