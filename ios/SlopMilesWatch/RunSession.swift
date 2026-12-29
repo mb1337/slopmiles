@@ -301,9 +301,16 @@ final class RunSession: NSObject {
             HKQuantityType(.runningSpeed), HKQuantityType(.runningPower), HKQuantityType(.runningStrideLength),
             HKQuantityType(.runningVerticalOscillation), HKQuantityType(.runningGroundContactTime),
         ]
+        let isFirstTime = store.authorizationStatus(for: .workoutType()) == .notDetermined
         try await store.requestAuthorization(
             toShare: [HKObjectType.workoutType(), HKSeriesType.workoutRoute(), Self.distance], read: read
         )
+        // Right after the athlete allows it, Health can still say for a moment that it isn't.
+        if isFirstTime {
+            for _ in 0..<30 where store.authorizationStatus(for: .workoutType()) != .sharingAuthorized {
+                try await Task.sleep(for: .milliseconds(100))
+            }
+        }
         guard store.authorizationStatus(for: .workoutType()) == .sharingAuthorized else {
             throw RunError.notAllowed
         }
