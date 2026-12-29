@@ -357,6 +357,8 @@ export default function App() {
           return;
         }
         setSyncError(err instanceof Error ? err.message : String(err));
+        // The server drops a Garmin key that no longer works, which Settings has to show.
+        if (force) void api.getSettings().then(setSettings, () => undefined);
       } finally {
         setIsSyncingRuns(false);
       }
@@ -1551,9 +1553,16 @@ export default function App() {
       .catch(() => undefined);
   }, [resolvedThemeMode]);
 
+  // Disconnecting clears the error, so one that is left means Garmin stopped accepting the key.
+  // Reading the runs already on the server still works, but no new ones arrive.
+  const shownSyncError =
+    syncError ||
+    (settings?.dataSource === 'garmin' && !settings.garmin?.connected
+      ? settings.garmin?.lastSyncError
+      : undefined);
   const syncStatusDot = isOfflineMode
     ? 'bg-amber-500'
-    : syncError
+    : shownSyncError
       ? 'bg-rose-500'
       : isSyncingRuns
         ? 'animate-pulse bg-slop-accent'
@@ -1568,7 +1577,7 @@ export default function App() {
       : 'Offline'
     : isSyncingRuns
       ? 'Syncing...'
-      : syncError
+      : shownSyncError
         ? 'Sync error'
         : liveSync
           ? formatTimeAgo(liveSync.fetchedAt)
@@ -1849,7 +1858,7 @@ export default function App() {
                 type="button"
                 onClick={() => (isOfflineMode ? void handleReconnect() : void syncLiveRuns(true))}
                 disabled={isSyncingRuns || isReconnecting}
-                title={isOfflineMode ? 'Retry connection to SlopMiles server' : syncError || `Sync ${syncSourceLabel} runs`}
+                title={isOfflineMode ? 'Retry connection to SlopMiles server' : shownSyncError || `Sync ${syncSourceLabel} runs`}
                 className="flex w-full items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-xs font-semibold text-stone-700 transition hover:bg-black/[0.04] hover:text-slop-ink disabled:opacity-60 dark:text-stone-300 dark:hover:bg-white/[0.06]"
               >
                 <span className="flex min-w-0 items-center gap-2">
