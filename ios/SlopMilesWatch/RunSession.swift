@@ -75,6 +75,7 @@ final class RunSession: NSObject {
     /// The athlete is ending or deleting the run.
     @ObservationIgnored private var isEnding = false
     @ObservationIgnored private var hasAddedDetails = false
+    @ObservationIgnored private let mirror = PhoneMirror()
 
     private nonisolated static let log = Logger(subsystem: "app.slopmiles.watch", category: "run")
     private static let distance = HKQuantityType(.distanceWalkingRunning)
@@ -230,6 +231,7 @@ final class RunSession: NSObject {
 
     private func begin() {
         phase = .running
+        mirror.reset()
         if !engine.isTreadmill {
             LocationFeed.shared.onFixes = { [weak self] in self?.add($0) }
             LocationFeed.shared.start(inBackground: true)
@@ -240,6 +242,7 @@ final class RunSession: NSObject {
         ticker = Task { [weak self] in
             while !Task.isCancelled {
                 guard let self else { return }
+                self.showOnPhone()
                 if self.clock.isPaused {
                     try? await Task.sleep(for: .seconds(1))
                     continue
@@ -318,6 +321,7 @@ final class RunSession: NSObject {
 
     private func save(flushBeltNow: Bool = true) {
         lastSave = engine.now.seconds
+        showOnPhone(hasChanged: true)
         RouteLog.append(newLocations)
         newLocations = []
         writeJournal()
@@ -328,6 +332,16 @@ final class RunSession: NSObject {
                 await self?.flushBelt()
             }
         }
+    }
+
+    /// Every few seconds, and right away when something changed.
+    private func showOnPhone(hasChanged: Bool = false) {
+        guard phase == .running else { return }
+        mirror.update(liveWorkout(hasStopped ? .stopped : .active), session: session, hasChanged: hasChanged)
+    }
+
+    private func liveWorkout(_ state: LiveWorkout.State) -> LiveWorkout {
+        LiveWorkout(sentAt: .now, clock: clock, state: state, activity: .run(engine))
     }
 
     private func writeJournal() {
@@ -439,6 +453,33 @@ final class RunSession: NSObject {
         if clock.isPaused || !perform({ $0.pressSplit(at: $1) }) { togglePause() }
     }
 
+    /// A button on the iPhone. Answers with the run as it is after it, or nil when it isn't going on.
+    func handle(_ command: LiveCommand) async -> LiveWorkout? {
+        guard phase == .running, command.workout == clock.start else { return nil }
+        tick()
+        // The run may just have moved on to a step the athlete didn't mean.
+        if !hasStopped, !command.action.isAboutStep || command.step == engine.index {
+            switch command.action {
+            case .pause: await setPausedAndWait(true)
+            case .resume: await setPausedAndWait(false)
+            case .skipStep: skipStep()
+            case .undoSkip: undoSkip()
+            case .startNext: if engine.endsByButton, !clock.isPaused { pressSplit() }
+            case .addRest: addRest()
+            case .setOptionalRep(let isWanted): if engine.offer != nil { setOptionalRep(isWanted) }
+            case .setBeltSpeed(let speed): setBeltSpeed(speed)
+            }
+        }
+        return phase == .running ? liveWorkout(hasStopped ? .stopped : .active) : nil
+    }
+
+    /// HealthKit says a moment later that it did.
+    private func setPausedAndWait(_ paused: Bool) async {
+        guard clock.isPaused != paused else { return }
+        togglePause()
+        for _ in 0..<20 where clock.isPaused != paused { try? await Task.sleep(for: .milliseconds(100)) }
+    }
+
     func togglePause() {
         guard phase == .running else { return }
         guard !hasStopped else { return asksToSave = true }
@@ -457,6 +498,7 @@ final class RunSession: NSObject {
         LocationFeed.shared.stop()
         hasStopped = true
         asksToSave = true
+        showOnPhone(hasChanged: true)
         Haptics.playProblem()
     }
 
@@ -482,6 +524,7 @@ final class RunSession: NSObject {
         ticker?.cancel()
         LocationFeed.shared.stop()
         phase = .saving
+        mirror.finish(liveWorkout(.finished))
         await stopSession(at: end)
         await saveToHealth()
     }
@@ -507,6 +550,7 @@ final class RunSession: NSObject {
         guard phase == .running else { return }
         ticker?.cancel()
         LocationFeed.shared.stop()
+        mirror.finish(liveWorkout(.discarded))
         await stopSession(at: .now)
         builder?.discardWorkout()
         close()
@@ -609,6 +653,11 @@ final class RunSession: NSObject {
         self.isSaved = isSaved
         clock = RunClock(start: Date.now.addingTimeInterval(-engine.now.seconds))
         if hasStopped { recordingStopped(at: .now) }
+        // On the iPhone too, once the two are connected.
+        Task {
+            try? await Task.sleep(for: .seconds(2))
+            if phase == .running { showOnPhone(hasChanged: true) } else { mirror.finish(liveWorkout(.finished)) }
+        }
     }
     #endif
 }

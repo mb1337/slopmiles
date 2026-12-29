@@ -1,0 +1,119 @@
+import ActivityKit
+import SwiftUI
+import WidgetKit
+
+/// The workout on Apple Watch, on the Lock Screen and in the Dynamic Island.
+struct LiveWorkoutWidget: Widget {
+    var body: some WidgetConfiguration {
+        ActivityConfiguration(for: LiveWorkoutAttributes.self) { context in
+            LiveWorkoutCardView(state: context.state, isLost: context.isStale)
+                .widgetURL(LiveWorkoutAttributes.url)
+        } dynamicIsland: { context in
+            let state = context.state
+            return DynamicIsland {
+                DynamicIslandExpandedRegion(.leading) {
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text(state.title).font(.system(.subheadline, design: .rounded, weight: .semibold))
+                        ClockText(clock: state.clock).font(.system(size: 34, weight: .bold, design: .rounded)).foregroundStyle(accent)
+                    }
+                    .lineLimit(1).minimumScaleFactor(0.6)
+                    .padding(.leading, 4)
+                }
+                DynamicIslandExpandedRegion(.trailing) {
+                    VStack(alignment: .trailing, spacing: 2) {
+                        HeartText(value: context.isStale ? nil : state.heartRate).font(.system(.title3, design: .rounded, weight: .semibold))
+                        if let distance = state.distance { Text(distance).font(.subheadline).foregroundStyle(.secondary) }
+                    }
+                    .padding(.trailing, 4)
+                }
+                DynamicIslandExpandedRegion(.bottom) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        if let target = state.target { Text(target).font(.system(.title3, design: .rounded, weight: .bold)) }
+                        FooterText(state: state, isLost: context.isStale)
+                    }
+                    .lineLimit(1).minimumScaleFactor(0.7)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 4)
+                }
+            } compactLeading: {
+                Image(systemName: "figure.run").foregroundStyle(accent)
+            } compactTrailing: {
+                // A running clock takes all the width it can get.
+                ClockText(clock: state.clock).foregroundStyle(accent).frame(maxWidth: 52)
+            } minimal: {
+                Image(systemName: "figure.run").foregroundStyle(accent)
+            }
+            .widgetURL(LiveWorkoutAttributes.url)
+        }
+    }
+
+    private var accent: Color { liveAccent }
+}
+
+/// The athlete's theme color, which the app leaves with the widgets' data.
+private var liveAccent: Color { WidgetSnapshotStore.load()?.accent ?? WidgetTokens.fallbackAccent }
+
+private struct LiveWorkoutCardView: View {
+    var state: LiveWorkoutAttributes.ContentState
+    var isLost: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(state.title).font(.system(.headline, design: .rounded))
+                Spacer(minLength: 8)
+                if let target = state.target { Text(target).font(.system(.headline, design: .rounded)) }
+            }
+            HStack(alignment: .firstTextBaseline, spacing: 12) {
+                ClockText(clock: state.clock).font(.system(size: 44, weight: .bold, design: .rounded)).foregroundStyle(liveAccent)
+                Spacer(minLength: 0)
+                if !state.isOver { HeartText(value: isLost ? nil : state.heartRate).font(.system(.title2, design: .rounded, weight: .semibold)) }
+                if let distance = state.distance { Text(distance).font(.system(.title3, design: .rounded, weight: .semibold)) }
+            }
+            FooterText(state: state, isLost: isLost)
+        }
+        .lineLimit(1).minimumScaleFactor(0.6)
+        .foregroundStyle(WidgetTokens.ink)
+        .padding(16)
+    }
+}
+
+private struct FooterText: View {
+    var state: LiveWorkoutAttributes.ContentState
+    var isLost: Bool
+
+    var body: some View {
+        if isLost, !state.isOver {
+            Text("Watch not connected").font(.subheadline).foregroundStyle(.orange)
+        } else if let next = state.next {
+            Text("Next: \(next)").font(.subheadline).foregroundStyle(.secondary)
+        }
+    }
+}
+
+private struct HeartText: View {
+    var value: Int?
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Image(systemName: "heart.fill").imageScale(.small).foregroundStyle(.red)
+            Text(value.map(String.init) ?? "--").monospacedDigit()
+        }
+        .fixedSize()
+    }
+}
+
+private struct ClockText: View {
+    var clock: LiveWorkoutAttributes.ContentState.Clock
+
+    var body: some View {
+        Group {
+            switch clock {
+            case .down(let from, let to): Text(timerInterval: min(from, to)...to, countsDown: true)
+            case .up(let from): Text(timerInterval: from...from.addingTimeInterval(24 * 3600), countsDown: false)
+            case .still(let text): Text(text)
+            }
+        }
+        .monospacedDigit()
+    }
+}

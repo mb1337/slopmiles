@@ -241,6 +241,23 @@ nonisolated struct RunEngine: Codable, Sendable {
 
     var canUndoSkip: Bool { !beforeSkip.isEmpty }
 
+    /// The time that matters most in this step.
+    enum MainClock: Sendable, Hashable {
+        /// Counts down, and up again below zero once the step takes longer than planned.
+        case left(Double)
+        case step(Double)
+        case run(Double)
+    }
+
+    var mainClock: MainClock {
+        if !isTreadmill {
+            if step.kind == .steady || isPlanDone { return .run(now.seconds) }
+            if step.kind == .work, metersLeft != nil { return .step(stepSeconds) }
+        }
+        if let timeLeft { return .left(timeLeft) }
+        return isTreadmill && !endsByButton ? .run(now.seconds) : .step(stepSeconds)
+    }
+
     var offer: Offer? {
         guard step.kind == .recovery, let block = step.block, let iteration = step.iteration,
               let planned = plan?.structure?.blocks[block], let optional = planned.optional,

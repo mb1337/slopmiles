@@ -10,6 +10,10 @@
 	<array>
 		<string>location</string>
 	</array>
+	<!-- The iPhone's Live Activity of a workout also shows on the watch. Tapping it there opens this
+	app, not a picture of the iPhone's. Empty means every Live Activity. -->
+	<key>WKSupportsLiveActivityLaunchAttributeTypes</key>
+	<array/>
 	<key>WKBackgroundModes</key>
 	<array>
 		<string>workout-processing</string>

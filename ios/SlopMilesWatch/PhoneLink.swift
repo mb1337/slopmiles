@@ -84,8 +84,23 @@ extension PhoneLink: WCSessionDelegate {
         Task { @MainActor in self.receive(data) }
     }
 
+    /// A button on the iPhone's live screen. It waits for the answer.
+    nonisolated func session(_: WCSession, didReceiveMessageData data: Data, replyHandler: @escaping (Data) -> Void) {
+        let reply = Reply(send: replyHandler)
+        Task { @MainActor in
+            var workout: LiveWorkout?
+            if let command = LiveCommand(encoded: data) { workout = await RunSession.shared.handle(command) }
+            reply.send((try? workout?.encoded()) ?? Data())
+        }
+    }
+
     nonisolated func session(_: WCSession, didReceiveApplicationContext context: [String: Any]) {
         let data = context["runs"] as? Data
         Task { @MainActor in self.receive(data) }
     }
+}
+
+/// WatchConnectivity takes the answer on any queue, once.
+private nonisolated struct Reply: @unchecked Sendable {
+    let send: (Data) -> Void
 }

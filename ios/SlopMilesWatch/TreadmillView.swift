@@ -59,6 +59,10 @@ struct TreadmillView: View {
             isFocused = true
         }
         .onChange(of: step) { showBelt() }
+        // Set on the iPhone. The crown has to go on from there, but isn't corrected while it turns.
+        .onChange(of: engine.beltSpeed) { _, belt in
+            if let belt, abs(speed - belt / formatter.speedUnitMps) > 0.06 { showBelt() }
+        }
         .onChange(of: speed) { _, shown in
             guard let belt = engine.beltSpeed, abs(shown - belt / formatter.speedUnitMps) > 0.05 else { return }
             run.setBeltSpeed((shown * 10).rounded() / 10 * formatter.speedUnitMps)

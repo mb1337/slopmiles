@@ -34,6 +34,9 @@
 	<!-- The App Group the app writes the widget snapshot to (SLOPMILES_APP_GROUP build setting). -->
 	<key>SlopMilesAppGroup</key>
 	<string>$(SLOPMILES_APP_GROUP)</string>
+	<!-- The workout on Apple Watch, on the Lock Screen and in the Dynamic Island. -->
+	<key>NSSupportsLiveActivities</key>
+	<true/>
 	<key>NSAppTransportSecurity</key>
 	<dict>
 		<key>NSAllowsLocalNetworking</key>

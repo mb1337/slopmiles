@@ -45,6 +45,7 @@ struct MainTabView: View {
             if selection == .settings { SidebarSettingsPages(page: $settingsPage) }
         }
         .tabViewSidebarBottomBar { SidebarStatus { selection = .races } }
+        .showsLiveWorkout()
         .focusedSceneValue(\.section, $selection)
         .focusedSceneValue(session)
         .task {

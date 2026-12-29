@@ -28,11 +28,28 @@ final class WatchLink: NSObject {
     func send(_ book: RunPlanBook) {
         latest = book
         guard WCSession.isSupported() else { return }
-        if WCSession.default.delegate == nil {
-            WCSession.default.delegate = self
-            WCSession.default.activate()
-        }
+        activate()
         deliver()
+    }
+
+    /// At every launch, since the watch may have started the app to show a workout.
+    func activate() {
+        guard WCSession.isSupported(), WCSession.default.delegate == nil else { return }
+        WCSession.default.delegate = self
+        WCSession.default.activate()
+    }
+
+    /// Asks the watch to do something with the workout going on. Returns the workout after it.
+    func send(_ command: LiveCommand) async throws -> LiveWorkout? {
+        let data = try command.encoded()
+        // `@Sendable`, since these are called on a background queue.
+        let answer: Data = try await withCheckedThrowingContinuation { continuation in
+            WCSession.default.sendMessageData(
+                data, replyHandler: { @Sendable in continuation.resume(returning: $0) },
+                errorHandler: { @Sendable in continuation.resume(throwing: $0) }
+            )
+        }
+        return LiveWorkout(encoded: answer)
     }
 
     private func deliver() {
@@ -91,6 +108,19 @@ final class WatchLink: NSObject {
 extension WatchLink: WCSessionDelegate {
     nonisolated func session(_: WCSession, activationDidCompleteWith _: WCSessionActivationState, error _: (any Error)?) {
         Task { @MainActor in self.deliver() }
+    }
+
+    /// The workout going on, every few seconds.
+    nonisolated func session(_: WCSession, didReceiveMessageData data: Data) { receive(data) }
+
+    /// Its end, when the watch couldn't reach the iPhone at the time.
+    nonisolated func session(_: WCSession, didReceiveUserInfo info: [String: Any] = [:]) {
+        if let data = info[LiveWorkout.key] as? Data { receive(data) }
+    }
+
+    private nonisolated func receive(_ data: Data) {
+        guard let workout = LiveWorkout(encoded: data) else { return }
+        Task { @MainActor in LiveWorkoutStore.shared.receive(workout) }
     }
 
     nonisolated func sessionDidBecomeInactive(_: WCSession) {}
