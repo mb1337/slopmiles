@@ -11,6 +11,7 @@ struct TreadmillView: View {
         let engine = run.engine
         let step = engine.step
         let formatter = UnitFormatter(units: engine.units)
+        let distance = RunFormat.distance(engine.now.meters, units: engine.units, long: true)
         VStack(alignment: .leading, spacing: 2) {
             BeltSettings(step: step, speed: engine.beltSpeed, units: engine.units)
             if step.targetSpeed == nil, step.target.inclinePercent == nil, let cue = step.target.cue ?? engine.plan?.paceCue {
@@ -21,16 +22,23 @@ struct TreadmillView: View {
             }
             HStack(alignment: .firstTextBaseline) {
                 if let left = engine.secondsLeft {
-                    BigNumber(value: RunFormat.left(left), size: 40, color: .yellow)
+                    BigNumber(value: RunFormat.left(left), size: 44, color: .yellow)
                 } else {
                     let elapsed = engine.step.goal == .open && engine.nextStep != nil ? engine.stepSeconds : engine.now.seconds
-                    BigNumber(value: RunFormat.elapsed(elapsed), size: 40, color: .yellow)
+                    BigNumber(value: RunFormat.elapsed(elapsed), size: 44, color: .yellow)
                 }
-                Spacer()
-                HeartRate(value: engine.heartRate, size: 32)
+                Spacer(minLength: 4)
+                HeartRate(value: engine.heartRate, size: 36)
             }
-            if let low = step.target.minHeartrate, let high = step.target.maxHeartrate {
-                Text("Aim for \(Int(low))–\(Int(high)) bpm").font(.footnote).foregroundStyle(.secondary)
+            HStack(alignment: .firstTextBaseline) {
+                BigNumber(value: distance.value, unit: distance.unit, size: 24)
+                Spacer(minLength: 4)
+                if let low = step.target.minHeartrate, let high = step.target.maxHeartrate {
+                    Text("\(Int(low))–\(Int(high)) bpm")
+                        .font(.system(.body, design: .rounded, weight: .medium))
+                        .lineLimit(1).minimumScaleFactor(0.7)
+                        .accessibilityLabel("Aim for \(Int(low)) to \(Int(high)) beats per minute")
+                }
             }
             if let offer = engine.offer { OfferView(offer: offer) }
             Spacer(minLength: 0)
@@ -78,10 +86,10 @@ private struct BeltSettings: View {
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
             if let speed {
-                BigNumber(value: RunFormat.speed(speed, units: units), unit: units == .mi ? "mph" : "km/h", size: 56)
+                BigNumber(value: RunFormat.speed(speed, units: units), unit: units == .mi ? "mph" : "km/h", size: 58)
             }
             if let incline = step.target.inclinePercent {
-                BigNumber(value: RunFormat.incline(incline), unit: "%", size: 56)
+                BigNumber(value: RunFormat.incline(incline), unit: "%", size: 58)
                     .accessibilityLabel("Incline \(RunFormat.incline(incline)) percent")
             }
         }
@@ -104,7 +112,7 @@ struct BeltChangeView: View {
                 Text("for \(goal)").font(.footnote).foregroundStyle(.secondary)
             }
             Spacer(minLength: 0)
-            HeartRate(value: engine.heartRate, size: 24)
+            HeartRate(value: engine.heartRate, size: 30)
         }
     }
 }

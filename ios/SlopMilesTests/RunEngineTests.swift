@@ -102,16 +102,29 @@ struct RunEngineTests {
         runner.run(60 + 195 + 120 + 200, at: 4.1)
         #expect(runner.engine.step.kind == .recovery)
         #expect(runner.engine.offer == .init(condition: "you feel good", isAdded: false))
-        #expect(runner.count(.optionalOffer) == 1)
+        // Just after the rep the button still moves its end, so the offer waits.
+        #expect(!runner.engine.isOfferOpen)
+        #expect(runner.count(.optionalOffer) == 0)
 
+        // Moving it works once, and then the button answers the offer.
+        var moved = runner
+        moved.press()
+        let end = moved.engine.lastRep?.end
+        #expect(moved.engine.isOfferOpen)
+        moved.run(2, at: 1)
+        #expect(moved.count(.optionalOffer) == 1)
+        moved.press()
+        #expect(moved.engine.offer?.isAdded == true)
+        #expect(moved.engine.lastRep?.end == end)
+
+        runner.run(10, at: 1)
+        #expect(runner.engine.isOfferOpen)
+        #expect(runner.count(.optionalOffer) == 1)
         var added = runner
-        // Hardware button (pressSplit) toggles the offered optional rep once past the 10s rep-end window.
-        added.run(10, at: 1)
-        #expect(added.engine.handlesSplitAction)
-        added.note(added.engine.pressSplit(at: added.seconds))
+        added.press()
         #expect(added.engine.offer?.isAdded == true)
         #expect(added.count(.optionalChoice(added: true)) == 1)
-        added.note(added.engine.pressSplit(at: added.seconds))
+        added.press()
         #expect(added.engine.offer?.isAdded == false)
         #expect(added.count(.optionalChoice(added: false)) == 1)
         added.engine.setOptionalRep(true)
@@ -153,7 +166,7 @@ struct RunEngineTests {
         #expect(abs(runner.engine.stepMeters - 400) < 0.01)
         // A press in the middle of nowhere does nothing.
         runner.run(15, at: 4)
-        runner.press()
+        #expect(runner.engine.pressSplit(at: runner.seconds).isEmpty)
         #expect(runner.engine.splits.count == 2)
         while runner.engine.step.kind == .work { runner.run(1, at: 4) }
         // Just after the rep was called done, it moves the end of it, and the rest starts again.
@@ -164,6 +177,24 @@ struct RunEngineTests {
         #expect(rep.end.seconds == end)
         #expect(abs(rep.splits.reduce(0) { $0 + $1.seconds } - rep.seconds) < 0.001)
         #expect(runner.engine.secondsLeft == 120)
+    }
+
+    /// The side buttons pause when the split button has nothing to do, so it must leave these alone.
+    @Test func theSplitButtonLeavesMarathonPaceAlone() {
+        let marathon = WorkoutStructure(blocks: [.init(repeat: 1, steps: [
+            WorkoutStep(distanceMeters: 4 * 1609.344, minSpeedMps: 3.4, maxSpeedMps: 3.6, purpose: "work"),
+        ])], cooldown: WorkoutStep(durationSeconds: 600))
+        var runner = Runner(plan(marathon))
+        // Just after the start, past halfway, at a mile, and just after the end.
+        for seconds in [5.0, 250, 205, 1383] {
+            runner.run(seconds, at: 3.5)
+            let (left, splits) = (runner.engine.metersLeft, runner.engine.splits)
+            #expect(runner.engine.pressSplit(at: runner.seconds).isEmpty)
+            #expect(runner.engine.metersLeft == left)
+            #expect(runner.engine.splits == splits)
+        }
+        #expect(runner.engine.step.kind == .cooldown)
+        #expect(runner.engine.lastRep?.splits.count == 4)
     }
 
     @Test func trackLinesOverrideTheMeasuredDistance() throws {
@@ -229,7 +260,6 @@ struct RunEngineTests {
             WorkoutStep(distanceMeters: 400, minSpeedMps: 4, maxSpeedMps: 4.2, splitMeters: 200, purpose: "work"),
         ])])
         var engine = RunEngine(plan: plan(noWarmup), units: .mi, track: (track, 1), isNearLine: true)
-        #expect(engine.handlesSplitAction)
         // Watch measures 5% short: at 50 s (200 real m) measured is 190 m, and crossing the 200 m line corrects split 1.
         for second in 1...50 {
             engine.addDistance(total: Double(second) * 4 * 0.95, at: Double(second))
@@ -263,7 +293,7 @@ struct RunEngineTests {
 
         // A steady run only has its settings in words, and keeps them once the time is up.
         var steady = Runner(plan(nil, treadmill: true, minutes: 1, cue: "6.0 mph at 1.5%, conversational"))
-        #expect(!steady.engine.handlesSplitAction)
+        #expect(steady.engine.pressSplit(at: 0).isEmpty)
         #expect(steady.engine.step.target.inclinePercent == 1.5)
         steady.run(90, at: 0)
         #expect(steady.engine.isPlanDone)

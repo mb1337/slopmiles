@@ -1,4 +1,5 @@
 import SwiftUI
+import WatchKit
 
 extension Color {
     static let slop = Color("AccentColor")
@@ -96,6 +97,14 @@ enum RunFormat {
     }
 }
 
+/// Sizes are given for Apple Watch Ultra, and get smaller with the screen.
+enum WatchSize {
+    static let scale: CGFloat = {
+        let screen = WKInterfaceDevice.current().screenBounds
+        return min(1, screen.width / 211, screen.height / 257)
+    }()
+}
+
 /// The number that matters most, as big as the watch allows.
 struct BigNumber: View {
     var value: String
@@ -104,6 +113,7 @@ struct BigNumber: View {
     var color: Color = .primary
 
     var body: some View {
+        let size = size * WatchSize.scale
         HStack(alignment: .firstTextBaseline, spacing: 3) {
             Text(value)
                 .font(.system(size: size, weight: .semibold, design: .rounded))
@@ -117,6 +127,8 @@ struct BigNumber: View {
         }
         .lineLimit(1)
         .minimumScaleFactor(0.5)
+        // Shrinks to fit the width only. Otherwise it gives up height that nothing else needs.
+        .fixedSize(horizontal: false, vertical: true)
     }
 }
 
@@ -125,12 +137,15 @@ struct HeartRate: View {
     var size: CGFloat = 26
 
     var body: some View {
+        let size = size * WatchSize.scale
         HStack(spacing: 4) {
             Image(systemName: "heart.fill").font(.system(size: size * 0.6)).foregroundStyle(.red)
             Text(value.map { "\(Int($0.rounded()))" } ?? "--")
                 .font(.system(size: size, weight: .semibold, design: .rounded))
                 .monospacedDigit()
         }
+        .lineLimit(1)
+        .fixedSize()
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(value.map { Text("Heart rate \(Int($0.rounded()))") } ?? Text("No heart rate yet"))
     }
@@ -149,29 +164,36 @@ struct StepTitle: ToolbarContent {
 
     var body: some ToolbarContent {
         ToolbarItem(placement: .topBarLeading) {
-            Text(run.isPaused ? String(localized: "Paused") : title)
+            Text(run.hasStopped ? String(localized: "Not recording") : run.isPaused ? String(localized: "Paused") : title)
                 .font(.system(.footnote, design: .rounded, weight: .bold))
-                .foregroundStyle(run.isPaused ? .yellow : .slop)
+                .foregroundStyle(run.hasStopped ? .red : run.isPaused ? .yellow : .slop)
                 .lineLimit(1)
         }
     }
 }
 
-/// "Last 400   1:36   On target"
+/// "Last 400   1:36   On target", or with the target to run: "This 400   0:46   1:36–1:38"
 struct ResultRow: View {
     var label: String
     var value: String
     var note: String?
-    var noteColor: Color = .secondary
+    var noteColor: Color = .primary
+    @ScaledMetric(relativeTo: .footnote) private var labelSize = 14
+    @ScaledMetric(relativeTo: .title3) private var valueSize = 22
+    @ScaledMetric(relativeTo: .body) private var noteSize = 17
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 4) {
-            Text(label).font(.footnote).foregroundStyle(.secondary)
+            Text(label).font(.system(size: labelSize * WatchSize.scale)).foregroundStyle(.secondary)
             Spacer(minLength: 2)
-            Text(value).font(.system(.title3, design: .rounded, weight: .semibold)).monospacedDigit()
-            if let note { Text(note).font(.footnote).foregroundStyle(noteColor) }
+            Text(value).font(.system(size: valueSize * WatchSize.scale, weight: .semibold, design: .rounded)).monospacedDigit()
+            if let note {
+                Text(note).font(.system(size: noteSize * WatchSize.scale, weight: .medium, design: .rounded))
+                    .monospacedDigit().foregroundStyle(noteColor)
+            }
         }
         .lineLimit(1)
         .minimumScaleFactor(0.6)
+        .fixedSize(horizontal: false, vertical: true)
     }
 }

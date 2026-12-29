@@ -26,7 +26,7 @@ struct StartRunIntent: StartWorkoutIntent {
         if run.phase == .running {
             run.pressSplit()
         } else {
-            let plan = PhoneLink.shared.todaysPlans().first
+            let plan = PhoneLink.shared.todaysPlans().first { !PhoneLink.shared.isDone($0) }
             LocationFeed.shared.start()
             // Give GPS a brief moment on cold launch so a saved track can be recognized.
             if plan?.usesTrackDistances == true, !TrackStore.shared.tracks.isEmpty, LocationFeed.shared.last == nil {

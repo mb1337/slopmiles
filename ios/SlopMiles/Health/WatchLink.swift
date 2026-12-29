@@ -1,16 +1,28 @@
 import Foundation
+import Observation
 import WatchConnectivity
 
 /// Hands the plan's upcoming runs to the SlopMiles app on Apple Watch, which keeps them, so a run
 /// needs neither the phone nor the server.
+@Observable
 final class WatchLink: NSObject {
+    /// What the athlete's watch has of the plan, for Settings.
+    enum Status: Equatable {
+        case noWatch, notInstalled
+        /// Installed, and the latest plan hasn't been handed over.
+        case waiting
+        case sent(runs: Int)
+    }
+
     static let shared = WatchLink()
     nonisolated static let contextKey = "runs"
     /// How far ahead the watch knows about.
     nonisolated static let daysAhead = 13
 
-    private var latest: RunPlanBook?
-    private var sent: RunPlanBook?
+    private(set) var status = Status.noWatch
+
+    @ObservationIgnored private var latest: RunPlanBook?
+    @ObservationIgnored private var sent: RunPlanBook?
 
     /// Replaces what the watch has. It gets there when the two next talk, even with neither app open.
     func send(_ book: RunPlanBook) {
@@ -25,6 +37,7 @@ final class WatchLink: NSObject {
 
     private func deliver() {
         let session = WCSession.default
+        defer { updateStatus() }
         guard let latest, latest != sent, session.activationState == .activated,
               session.isPaired, session.isWatchAppInstalled,
               let data = try? JSONEncoder().encode(latest) else { return }
@@ -34,6 +47,14 @@ final class WatchLink: NSObject {
         } catch {
             // Tried again with the next change, or when the watch comes back.
         }
+    }
+
+    private func updateStatus() {
+        let session = WCSession.default
+        status = if session.activationState != .activated || !session.isPaired { .noWatch }
+            else if !session.isWatchAppInstalled { .notInstalled }
+            else if let sent, sent == latest { .sent(runs: sent.plans.count { !$0.isDone }) }
+            else { .waiting }
     }
 
     /// The runs from today on, with today's even when it's done.

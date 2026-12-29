@@ -3,6 +3,7 @@ import SwiftUI
 /// The run once it's over: totals, each rep against its target, and whether it was saved.
 struct SummaryView: View {
     @Environment(RunSession.self) private var run
+    @State private var isDiscarding = false
 
     var body: some View {
         let engine = run.engine
@@ -30,10 +31,16 @@ struct SummaryView: View {
                 if engine.leftOutOptionalRep {
                     Text("Optional rep not added").font(.footnote).foregroundStyle(.secondary)
                 }
-                Button(run.isSaved ? "Done" : "Close Without Saving") { run.closeSummary() }
-                    .handGestureShortcut(.primaryAction, isEnabled: run.isSaved)
+                Button(run.isSaved ? "Done" : "Close Without Saving", role: run.isSaved ? nil : .destructive) {
+                    if run.isSaved { run.closeSummary() } else { isDiscarding = true }
+                }
+                .handGestureShortcut(.primaryAction, isEnabled: run.isSaved)
             }
             .padding(.horizontal, 6)
         }
+        .alert("Lose this run?", isPresented: $isDiscarding) {
+            Button("Close Without Saving", role: .destructive) { run.closeSummary() }
+            Button("Keep It", role: .cancel) {}
+        } message: { Text("It isn't in Health yet, and closing deletes it.") }
     }
 }

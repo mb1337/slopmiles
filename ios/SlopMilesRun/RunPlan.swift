@@ -69,6 +69,12 @@ nonisolated struct RunStep: Codable, Sendable, Hashable {
         return .open
     }
 
+    /// A hard part by distance with splits every 200 or 400 m, not every mile or km.
+    var isRepByDistance: Bool {
+        guard kind == .work, case .distance = goal else { return false }
+        return target.isRepLength
+    }
+
     /// The speed in the middle of the target range.
     var targetSpeed: Double? {
         guard let slow = target.minSpeedMps, let fast = target.maxSpeedMps, slow > 0 else { return nil }

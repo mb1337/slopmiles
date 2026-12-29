@@ -118,6 +118,9 @@ nonisolated struct RunEngine: Codable, Sendable {
     private var heartMax = 0.0
     private var lastCountdown = 4
     private var hasWarnedOfBelt = false
+    private var hasOffered = false
+    /// The athlete already moved the end of the rep before this recovery.
+    private var hasMovedFinish = false
 
     private var readings: [Reading] = [Reading(seconds: 0, meters: 0)]
     /// Corrected meters are the measured ones plus this.
@@ -211,6 +214,11 @@ nonisolated struct RunEngine: Codable, Sendable {
     var beltSpeed: Double? { beltSpeed(for: step) }
     func beltSpeed(for step: RunStep) -> Double? { beltSpeeds[step.row] ?? step.targetSpeed }
 
+    /// There's something to set the belt to, or at least how the step should feel.
+    var hasBeltTarget: Bool {
+        beltSpeed != nil || step.target.inclinePercent != nil || (step.target.cue ?? plan?.paceCue) != nil
+    }
+
     var canUndoSkip: Bool { !beforeSkip.isEmpty }
 
     var offer: Offer? {
@@ -224,18 +232,28 @@ nonisolated struct RunEngine: Codable, Sendable {
         return Offer(condition: optional.condition, isAdded: isAdded)
     }
 
-    /// Whether the Action button or side buttons do a split/step/offer action here (instead of pause).
-    var handlesSplitAction: Bool {
-        if case .open = step.goal, nextStep != nil { return true }
-        if canAdjustFinishedRep { return true }
-        if !isTreadmill, step.kind == .work, case .distance = step.goal { return true }
-        return offer != nil
+    /// The buttons answer the offer now. Just after a rep they still move its end, so it waits.
+    var isOfferOpen: Bool { offer != nil && !canMoveFinish }
+
+    /// The split button can set the distance right here. Long steps with mile or km splits go by
+    /// the watch alone: nobody stands at those lines.
+    var takesSplits: Bool { takesSplits(step) }
+    private func takesSplits(_ step: RunStep) -> Bool { !isTreadmill && step.isRepByDistance }
+
+    /// The rep was called done a moment ago, and the button can still say when it really was. Once,
+    /// and for less of a short rest.
+    private var canMoveFinish: Bool {
+        guard !hasMovedFinish, step.kind != .work, let last = results.last,
+              !last.isCutShort, takesSplits(last.step) else { return false }
+        if case .time(let goal) = step.goal { return stepSeconds < min(10, goal / 3) }
+        return stepSeconds < 10
     }
 
-    private var canAdjustFinishedRep: Bool {
-        guard stepSeconds < 10, step.kind != .work, let last = results.last,
-              last.step.kind == .work, !last.isCutShort, case .distance = last.step.goal else { return false }
-        return true
+    /// Enough of the plan was run to call it done.
+    var countsAsDone: Bool {
+        guard let plan else { return false }
+        if plan.minutes > 0 { return now.seconds >= plan.minutes * 60 / 2 }
+        return now.meters >= plan.meters / 2
     }
 
     /// The target time for the split being run.
@@ -375,6 +393,7 @@ nonisolated struct RunEngine: Codable, Sendable {
         (heartTotal, heartCount, heartMax) = (0, 0, 0)
         lastCountdown = 4
         hasWarnedOfBelt = false
+        (hasOffered, hasMovedFinish) = (false, false)
         if !cutShort { beforeSkip = [] }
 
         var cues: [RunCue] = []
@@ -391,7 +410,6 @@ nonisolated struct RunEngine: Codable, Sendable {
         // Reps on a track start at a line, whatever the distance said on the way there.
         if step.kind == .work { anchor = isNearLine ? halfLap.map { Anchor(meters: mark.meters, halfLap: $0) } : nil }
         cues.append(.begin(step.kind))
-        if let offer, !offer.isAdded { cues.append(.optionalOffer) }
         return cues
     }
 
@@ -408,8 +426,12 @@ nonisolated struct RunEngine: Codable, Sendable {
     }
 
     private mutating func warnings() -> [RunCue] {
-        guard let left = secondsLeft, case .time(let goal) = step.goal, step.kind != .steady || isTreadmill else { return [] }
         var cues: [RunCue] = []
+        if !hasOffered, isOfferOpen, offer?.isAdded == false {
+            hasOffered = true
+            cues.append(.optionalOffer)
+        }
+        guard let left = secondsLeft, case .time(let goal) = step.goal, step.kind != .steady || isTreadmill else { return cues }
         if !hasWarnedOfBelt, goal >= 20, beltChange != nil {
             hasWarnedOfBelt = true
             cues.append(.beltChange)
@@ -459,15 +481,17 @@ nonisolated struct RunEngine: Codable, Sendable {
 
     // MARK: The athlete
 
-    /// The split button: "I'm at the line now." It puts the nearest split there, even one that was
-    /// called a moment ago. On a step without an end, it ends it.
+    /// The split button: "I'm at the line now." It puts a split that's close by there, even one that
+    /// was called a moment ago. On a step without an end, it ends it. No cues means that there was
+    /// nothing for it to do, and nothing changed.
     mutating func pressSplit(at seconds: Double) -> [RunCue] {
         advance(to: seconds)
         if case .open = step.goal {
             return nextStep == nil ? [] : endStep(at: now)
         }
         // The rep was called done a little early or late.
-        if canAdjustFinishedRep, let last = results.indices.last {
+        if canMoveFinish, let last = results.indices.last {
+            hasMovedFinish = true
             startStep(at: RunMark(seconds: now.seconds, meters: stepStart.meters))
             setMeters(stepStart.meters, at: now.seconds)
             return [.repDone(results[last].verdict)]
@@ -477,11 +501,14 @@ nonisolated struct RunEngine: Codable, Sendable {
             setOptionalRep(wanted)
             return [.optionalChoice(added: wanted)]
         }
-        guard !isTreadmill, step.kind == .work, case .distance = step.goal else { return [] }
+        guard takesSplits else { return [] }
         if restartStep(at: now.seconds, within: 15) { return [.begin(.work)] }
 
         let ends = step.splitEnds
-        guard let nearest = ends.indices.min(by: { abs(ends[$0] - stepMeters) < abs(ends[$1] - stepMeters) }) else { return [] }
+        // Further from a line than the watch could be wrong, it isn't about a split.
+        guard let nearest = ends.indices.min(by: { abs(ends[$0] - stepMeters) < abs(ends[$1] - stepMeters) }),
+              abs(ends[nearest] - stepMeters) <= Self.splitReach(ends[nearest] - (nearest == 0 ? 0 : ends[nearest - 1]))
+        else { return [] }
         if nearest < splits.count {
             // Called already. Only the last one can still be moved.
             guard nearest == splits.count - 1 else { return [] }
@@ -490,11 +517,13 @@ nonisolated struct RunEngine: Codable, Sendable {
             setMeters(stepStart.meters + ends[nearest], at: now.seconds)
             return [.split(splits[nearest].verdict)]
         }
-        // Not yet halfway to the first one: too far off to mean it.
-        guard nearest == splits.count, stepMeters - (nearest == 0 ? 0 : ends[nearest - 1]) >= (splitMeters ?? 0) / 2 else { return [] }
+        guard nearest == splits.count else { return [] }
         setMeters(stepStart.meters + ends[nearest], at: now.seconds)
         return endSplit(at: RunMark(seconds: now.seconds, meters: stepStart.meters + ends[nearest]))
     }
+
+    /// How far from its line a split of this length can be marked.
+    private static func splitReach(_ meters: Double) -> Double { min(50, max(20, meters * 0.15)) }
 
     /// Starts a rep again from a line passed just after its clock started. False when it's too late.
     private mutating func restartStep(at seconds: Double, within limit: Double) -> Bool {

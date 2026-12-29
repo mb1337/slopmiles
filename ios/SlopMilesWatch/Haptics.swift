@@ -23,6 +23,11 @@ enum Haptics {
         }
     }
 
+    /// A button was pressed with nothing for it to do.
+    static func playNothingToDo() { buzz(.retry) }
+    /// The run stopped recording.
+    static func playProblem() { buzz(.failure, times: 3) }
+
     private static func priority(_ cue: RunCue) -> Int {
         switch cue {
         case .countdown: 0

@@ -11,11 +11,13 @@ struct ControlsView: View {
         let engine = run.engine
         ScrollView {
             LazyVGrid(columns: [GridItem(), GridItem()], spacing: 8) {
-                control(run.isPaused ? "Resume" : "Pause", run.isPaused ? "play.fill" : "pause.fill", .yellow) { run.togglePause() }
+                if !run.hasStopped {
+                    control(run.isPaused ? "Resume" : "Pause", run.isPaused ? "play.fill" : "pause.fill", .yellow) { run.togglePause() }
+                }
                 control("End", "xmark", .red) { isEnding = true }
-                if engine.step.goal == .open, engine.nextStep != nil {
+                if engine.step.goal == .open, engine.nextStep != nil, !run.isPaused {
                     control("Next Step", "forward.fill", .slop) { run.pressSplit() }
-                } else if !engine.isTreadmill, engine.step.kind == .work, engine.metersLeft != nil {
+                } else if engine.takesSplits, !run.isPaused {
                     control("Split", "flag.fill", .slop) { run.pressSplit() }
                 }
                 if let offer = engine.offer {
@@ -36,11 +38,7 @@ struct ControlsView: View {
                 control("Lock", "drop.fill", .cyan) { WKInterfaceDevice.current().enableWaterLock() }
             }
         }
-        .confirmationDialog("End this run?", isPresented: $isEnding) {
-            Button("End and Save") { Task { await run.end() } }
-            Button("Delete Run", role: .destructive) { Task { await run.discard() } }
-            Button("Keep Running", role: .cancel) {}
-        }
+        .sheet(isPresented: $isEnding) { EndView() }
     }
 
     private func control(_ title: LocalizedStringKey, _ image: String, _ color: Color, action: @escaping () -> Void) -> some View {
@@ -55,5 +53,39 @@ struct ControlsView: View {
             .frame(maxWidth: .infinity, minHeight: 48)
         }
         .buttonBorderShape(.roundedRectangle(radius: 14))
+    }
+}
+
+/// Ends the run. Deleting it takes a second tap, and a double tap lands on Keep Run instead.
+/// It's one sheet, since watchOS drops an alert that comes up while a dialog is still closing.
+private struct EndView: View {
+    @Environment(RunSession.self) private var run
+    @Environment(\.dismiss) private var dismiss
+    @State private var isDeleting = false
+
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 8) {
+                if isDeleting {
+                    Text("Delete this run?").font(.headline)
+                    Text("It can't be brought back.").font(.footnote).foregroundStyle(.secondary)
+                    Button("Delete Run", role: .destructive) {
+                        dismiss()
+                        Task { await run.discard() }
+                    }
+                    .tint(.red)
+                    Button("Keep Run") { isDeleting = false }
+                } else {
+                    Text("End this run?").font(.headline)
+                    Button("End and Save") {
+                        dismiss()
+                        Task { await run.end() }
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(.slop)
+                    Button("Delete Run…") { isDeleting = true }
+                }
+            }
+        }
     }
 }

@@ -13,9 +13,14 @@ struct RunView: View {
             StepView().tag(Page.step)
             if !run.engine.reps.isEmpty { RepsView().tag(Page.reps) }
         }
-        .tabViewStyle(.page(indexDisplayMode: .never))
+        // The dots are the only sign that there are controls to swipe to.
+        .tabViewStyle(.page(indexDisplayMode: .always))
         // Not from the controls, where a button could change under a finger.
         .onChange(of: run.engine.index) { if page == .reps { page = .step } }
+        .alert("Recording Stopped", isPresented: Bindable(run).asksToSave) {
+            Button("End and Save") { Task { await run.end() } }
+            Button("Not Now", role: .cancel) {}
+        } message: { Text("Another app may have started a workout. Save what you have so far.") }
     }
 }
 
@@ -29,7 +34,8 @@ struct StepView: View {
         TimelineView(.periodic(from: .now, by: 1)) { _ in
             Group {
                 if engine.isTreadmill {
-                    if let next = engine.beltChange { BeltChangeView(next: next) } else { TreadmillView() }
+                    if let next = engine.beltChange { BeltChangeView(next: next) }
+                    else if engine.hasBeltTarget { TreadmillView() } else { EasyView() }
                 } else {
                     switch engine.step.kind {
                     case .recovery: RestView()
@@ -55,7 +61,7 @@ struct EasyView: View {
         let engine = run.engine
         let distance = RunFormat.distance(engine.now.meters, units: engine.units, long: true)
         VStack(alignment: .leading, spacing: 2) {
-            BigNumber(value: RunFormat.elapsed(engine.now.seconds), size: 58, color: .yellow)
+            BigNumber(value: RunFormat.elapsed(engine.now.seconds), size: 56, color: .yellow)
             BigNumber(value: distance.value, unit: distance.unit, size: 46)
             HeartRate(value: engine.heartRate, size: 42)
             Spacer(minLength: 0)
@@ -87,8 +93,8 @@ struct RepView: View {
         let left = engine.metersLeft ?? 0
         let isLong = (engine.step.splitEnds.first ?? 0) > 1000
         let shown = RunFormat.distance(left, units: engine.units, long: isLong)
-        VStack(alignment: .leading, spacing: 1) {
-            BigNumber(value: shown.value, unit: String(localized: "\(shown.unit) left"), size: 56)
+        VStack(alignment: .leading, spacing: 2) {
+            BigNumber(value: shown.value, unit: String(localized: "\(shown.unit) left"), size: 48)
             if engine.step.splitEnds.count > 1 {
                 if let last = engine.splits.last {
                     let verdict = RunFormat.verdict((last.seconds, last.target))
@@ -113,7 +119,7 @@ struct RepView: View {
                 note: engine.step.target.targetTotal.map(RunFormat.range)
             )
             Spacer(minLength: 0)
-            HeartRate(value: engine.heartRate, size: 22)
+            HeartRate(value: engine.heartRate, size: 28)
         }
     }
 }
@@ -130,7 +136,7 @@ struct TimedRepView: View {
             } else {
                 BigNumber(value: RunFormat.elapsed(engine.stepSeconds), size: 68, color: .yellow)
             }
-            HeartRate(value: engine.heartRate, size: 36)
+            HeartRate(value: engine.heartRate, size: 40)
             if let cue = engine.step.target.cue ?? engine.plan?.paceCue {
                 Text(cue).font(.system(.body, design: .rounded, weight: .semibold)).lineLimit(2).minimumScaleFactor(0.7)
             }
@@ -139,7 +145,7 @@ struct TimedRepView: View {
             }
             Spacer(minLength: 0)
             if engine.step.goal == .open, engine.nextStep != nil {
-                Text("Action or side buttons when done").font(.footnote).foregroundStyle(.secondary)
+                Text("Action or side buttons when done").font(.footnote).lineLimit(1).minimumScaleFactor(0.7).foregroundStyle(.secondary)
             }
         }
     }
@@ -151,20 +157,23 @@ struct RestView: View {
 
     var body: some View {
         let engine = run.engine
+        let offer = engine.offer.flatMap { engine.isOfferOpen || $0.isAdded ? $0 : nil }
+        // The offer has to fit below without scrolling.
+        let restSize: CGFloat = offer == nil ? 54 : 44
         ScrollView {
             VStack(alignment: .leading, spacing: 4) {
                 if let left = engine.secondsLeft {
-                    BigNumber(value: RunFormat.left(left), size: 46, color: .yellow)
+                    BigNumber(value: RunFormat.left(left), size: restSize, color: .yellow)
                 } else if let left = engine.metersLeft {
-                    BigNumber(value: "\(Int(left.rounded()))", unit: String(localized: "m left"), size: 46, color: .yellow)
+                    BigNumber(value: "\(Int(left.rounded()))", unit: String(localized: "m left"), size: restSize, color: .yellow)
                 } else {
-                    BigNumber(value: RunFormat.elapsed(engine.stepSeconds), size: 46, color: .yellow)
+                    BigNumber(value: RunFormat.elapsed(engine.stepSeconds), size: restSize, color: .yellow)
                     if engine.nextStep != nil {
                         Text("Action or side buttons for next").font(.footnote).foregroundStyle(.secondary)
                     }
                 }
+                if let offer { OfferView(offer: offer) }
                 if let last = engine.lastRep { RepResultView(result: last, units: engine.units) }
-                if let offer = engine.offer { OfferView(offer: offer) }
                 if let next = engine.nextStep {
                     Text("Next: \(RunFormat.summary(of: next, units: engine.units, isTreadmill: engine.isTreadmill))")
                         .font(.footnote).foregroundStyle(.secondary)
@@ -189,10 +198,11 @@ struct OfferView: View {
                 .font(.footnote.weight(.semibold))
                 .foregroundStyle(offer.isAdded ? .green : .primary)
                 .lineLimit(3)
-            Text(offer.isAdded ? "Press again or swipe right to leave out" : "Action / side buttons or swipe right")
-                .font(.caption2)
-                .foregroundStyle(.secondary)
-                .lineLimit(2)
+            Text(offer.isAdded ? "Press again to leave it out" : "Press Action or side buttons")
+                .font(.footnote)
+                .foregroundStyle(offer.isAdded ? Color.secondary : .green)
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
         }
     }
 }

@@ -12,6 +12,11 @@ final class PhoneLink: NSObject {
         book?.units ?? (Locale.current.measurementSystem == .metric ? .km : .mi)
     }
 
+    /// Runs saved on this watch, which the iPhone only hears of later.
+    private var done = Set(UserDefaults.standard.stringArray(forKey: "done") ?? []) {
+        didSet { UserDefaults.standard.set(Array(done), forKey: "done") }
+    }
+
     @ObservationIgnored private let file = URL.documentsDirectory.appending(path: "plans.json")
 
     override init() {
@@ -25,16 +30,33 @@ final class PhoneLink: NSObject {
         WCSession.default.activate()
     }
 
-    /// Today's runs still to do.
+    func isDone(_ plan: RunPlan) -> Bool { plan.isDone || done.contains(plan.id) }
+    func markDone(_ plan: RunPlan) { done.insert(plan.id) }
+
+    /// Today's runs, those still to do first.
     func todaysPlans(now: Date = .now) -> [RunPlan] {
         let today = Self.day(of: now)
-        return book?.plans.filter { $0.date == today && !$0.isDone } ?? []
+        let plans = book?.plans.filter { $0.date == today } ?? []
+        return plans.filter { !isDone($0) } + plans.filter(isDone)
     }
 
-    /// The next run after today.
-    func nextPlan(now: Date = .now) -> RunPlan? {
+    /// The runs after today.
+    func laterPlans(now: Date = .now) -> [RunPlan] {
         let today = Self.day(of: now)
-        return book?.plans.first { $0.date > today }
+        return book?.plans.filter { $0.date > today } ?? []
+    }
+
+    /// "Today", "Tomorrow" or "Sat, Jan 2" for a plan's date.
+    static func dayName(_ day: String, now: Date = .now) -> String {
+        let parts = day.split(separator: "-").compactMap { Int($0) }
+        let calendar = Calendar(identifier: .gregorian)
+        guard parts.count == 3,
+              let date = calendar.date(from: DateComponents(year: parts[0], month: parts[1], day: parts[2])) else { return day }
+        if calendar.isDate(date, inSameDayAs: now) { return String(localized: "Today") }
+        if let tomorrow = calendar.date(byAdding: .day, value: 1, to: now), calendar.isDate(date, inSameDayAs: tomorrow) {
+            return String(localized: "Tomorrow")
+        }
+        return date.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day())
     }
 
     static func day(of date: Date) -> String {
@@ -45,6 +67,7 @@ final class PhoneLink: NSObject {
     private func receive(_ data: Data?) {
         guard let data, let book = try? JSONDecoder().decode(RunPlanBook.self, from: data) else { return }
         self.book = book
+        done.formIntersection(book.plans.map(\.id))
         try? data.write(to: file, options: .atomic)
     }
 

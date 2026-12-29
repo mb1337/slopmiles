@@ -49,11 +49,14 @@ extension WorkoutStep {
     /// From here on a distance step is checked every mile or km, by pace, instead of by its total time.
     nonisolated static let longStepMeters = 3000.0
 
+    /// Short enough, or split finely enough, to be a rep and not a marathon-pace section or a race.
+    nonisolated var isRepLength: Bool { distanceMeters.map { splitMeters != nil || $0 <= Self.longStepMeters } ?? false }
+
     /// The seconds a rep should take in all, when it's short enough to go by that. Mirrors
     /// `isTimedRep` in shared/workoutStructure.ts.
     nonisolated var targetTotal: ClosedRange<Double>? {
         guard let meters = distanceMeters, let slow = minSpeedMps, let fast = maxSpeedMps,
-              slow > 0, fast >= slow, splitMeters != nil || meters <= Self.longStepMeters else { return nil }
+              slow > 0, fast >= slow, isRepLength else { return nil }
         return meters / fast...meters / slow
     }
 }

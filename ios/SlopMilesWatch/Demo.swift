@@ -16,15 +16,22 @@ enum Demo {
                 half: Coordinate(latitude: 40.0003306, longitude: -88.0004948)
             ))
         }
-        let plans = (name == "live" ? [live, treadmill] : [intervals, treadmill]).map { plan in
+        var plans = (name == "live" ? [live, treadmill] : [intervals, treadmill]).map { plan in
             var plan = plan
             plan.date = today
+            plan.isDone = name == "done"
             return plan
+        }
+        for (days, plan) in [(1, marathon), (3, fartlek)] {
+            var plan = plan
+            plan.date = PhoneLink.day(of: .now.addingTimeInterval(Double(days) * 86400))
+            plans.append(plan)
         }
         PhoneLink.shared.use(RunPlanBook(units: .mi, plans: plans))
         let run = RunSession.shared
         switch name {
         case "easy": run.show(at(nil, [(1934, 2.9)], heart: 141))
+        case "warmup": run.show(at(intervals, [(500, 2.9)], heart: 141))
         case "rep": run.show(at(intervals, [(900, 2.9), (290, 4.1), (180, 1.5), (250, 4.08)], heart: 171))
         case "rest": run.show(at(intervals, [(900, 2.9), (290, 4.1), (180, 1.5), (300, 4.05), (60, 1.5)], heart: 138))
         case "offer": run.show(at(intervals, [(900, 2.9), (290, 4.1), (180, 1.5), (297, 4.1), (180, 1.5), (298, 4.1), (60, 1)], heart: 129))
@@ -36,6 +43,12 @@ enum Demo {
             var engine = at(intervals, [(900, 2.9), (290, 4.1), (180, 1.5), (300, 4.05), (180, 1.5), (296, 4.1), (200, 1.5), (600, 2.8)], heart: 150)
             engine.finish(at: engine.now.seconds)
             run.show(engine, phase: .summary)
+        case "unsaved":
+            var engine = at(intervals, [(900, 2.9), (290, 4.1), (60, 1.5)], heart: 150)
+            engine.finish(at: engine.now.seconds)
+            run.show(engine, phase: .summary, isSaved: false)
+        case "stopped": run.show(at(nil, [(1934, 2.9)], heart: 141), hasStopped: true)
+        case "belteasy": run.show(at(nil, [(1934, 2.9)], heart: 141, isTreadmill: true))
         case "saved": Task { await printSavedRun() }
         case "auto":
             // A whole recording without a finger on the watch: `-demo auto -seconds 40`, on the
@@ -79,8 +92,8 @@ enum Demo {
         }
     }
 
-    private static func at(_ plan: RunPlan?, _ parts: [(seconds: Int, speed: Double)], heart: Double) -> RunEngine {
-        var engine = RunEngine(plan: plan, units: .mi)
+    private static func at(_ plan: RunPlan?, _ parts: [(seconds: Int, speed: Double)], heart: Double, isTreadmill: Bool? = nil) -> RunEngine {
+        var engine = RunEngine(plan: plan, units: .mi, isTreadmill: isTreadmill)
         var (seconds, meters) = (0.0, 0.0)
         for part in parts {
             for _ in 0..<part.seconds {

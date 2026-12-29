@@ -12,22 +12,34 @@ struct StartView: View {
         NavigationStack {
             List {
                 let today = phone.todaysPlans()
+                let later = phone.laterPlans()
                 ForEach(today) { plan in
-                    NavigationLink(value: plan) { PlanRow(plan: plan, units: phone.units) }
+                    NavigationLink(value: plan) { PlanRow(plan: plan) }
                 }
                 if today.isEmpty {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("No run planned today").font(.headline)
-                        if phone.book == nil {
+                        if later.isEmpty {
                             Text("Open SlopMiles on your iPhone to send your plan.").font(.footnote).foregroundStyle(.secondary)
-                        } else if let next = phone.nextPlan() {
-                            Text("Next: \(next.title)").font(.footnote).foregroundStyle(.secondary)
                         }
                     }
                     .listRowBackground(Color.clear)
                 }
+                if let next = later.first {
+                    NavigationLink { LaterView() } label: {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Coming Up").font(.headline)
+                            Text("\(PhoneLink.dayName(next.date)): \(next.title)").font(.footnote).foregroundStyle(.secondary)
+                        }
+                    }
+                }
                 Button { Task { await run.start(plan: nil, units: phone.units, surface: Self.surface(for: nil)) } } label: {
-                    Label("Easy Run", systemImage: "figure.run")
+                    Label {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Easy Run")
+                            GPSStatus()
+                        }
+                    } icon: { Image(systemName: "figure.run") }
                 }
                 Button { Task { await run.start(plan: nil, units: phone.units, surface: .treadmill) } } label: {
                     Label("Easy Treadmill", systemImage: "figure.run.treadmill")
@@ -46,7 +58,7 @@ struct StartView: View {
                 location.stop()
             }
         }
-        .alert("Couldn't Start", isPresented: Binding(get: { run.error != nil }, set: { if !$0 { run.error = nil } })) {
+        .alert(run.errorTitle, isPresented: Binding(get: { run.error != nil }, set: { if !$0 { run.error = nil } })) {
         } message: { Text(run.error ?? "") }
     }
 
@@ -60,19 +72,51 @@ struct StartView: View {
     }
 }
 
-private struct PlanRow: View {
-    var plan: RunPlan
-    var units: UnitPreference
+/// The runs after today, for when the athlete wants to do one early.
+private struct LaterView: View {
+    @Environment(PhoneLink.self) private var phone
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(plan.title).font(.headline)
-            Text(facts).font(.footnote).foregroundStyle(.secondary)
+        List(phone.laterPlans()) { plan in
+            NavigationLink { PlanView(plan: plan) } label: { PlanRow(plan: plan, showsDay: true) }
+        }
+        .navigationTitle("Coming Up")
+    }
+}
+
+/// Whether GPS is ready, and what to do when it's off.
+private struct GPSStatus: View {
+    @Environment(LocationFeed.self) private var location
+
+    var body: some View {
+        Text(location.isDenied ? "Location is off, so there's no route. Turn it on for SlopMiles in the watch's Settings."
+            : location.isReady ? "GPS ready" : "Finding GPS…")
+            .font(.footnote)
+            .foregroundStyle(location.isDenied ? .orange : location.isReady ? .green : .secondary)
+    }
+}
+
+private struct PlanRow: View {
+    var plan: RunPlan
+    var showsDay = false
+    @Environment(PhoneLink.self) private var phone
+
+    var body: some View {
+        HStack {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(plan.title).font(.headline)
+                Text(facts).font(.footnote).foregroundStyle(.secondary)
+            }
+            if phone.isDone(plan) {
+                Spacer()
+                Image(systemName: "checkmark.circle.fill").foregroundStyle(.green).accessibilityLabel("Done")
+            }
         }
     }
 
     private var facts: String {
         [
+            showsDay ? PhoneLink.dayName(plan.date) : nil,
             plan.minutes > 0 ? UnitFormatter.minutes(plan.minutes) : nil,
             plan.isTreadmill ? String(localized: "Treadmill") : nil,
             plan.optionalRepeats > 0 ? String(localized: "+\(plan.optionalRepeats) optional") : nil,
@@ -111,15 +155,10 @@ struct PlanView: View {
             .listItemTint(.slop)
             .handGestureShortcut(.primaryAction)
 
-            if place != .treadmill {
-                Label(
-                    location.isDenied ? "Location is off" : location.isReady ? "GPS ready" : "Finding GPS…",
-                    systemImage: location.isReady ? "location.fill" : "location"
-                )
-                .font(.footnote)
-                .foregroundStyle(location.isReady ? .green : .secondary)
-                .listRowBackground(Color.clear)
+            if let note {
+                Text(note).font(.footnote).foregroundStyle(.secondary).listRowBackground(Color.clear)
             }
+            if place != .treadmill { GPSStatus().listRowBackground(Color.clear) }
 
             if !plan.isTreadmill {
                 Picker("Where", selection: Binding(get: { place }, set: { chosen = $0 })) {
@@ -137,6 +176,13 @@ struct PlanView: View {
             }
         }
         .navigationTitle(plan.title)
+    }
+
+    /// Why this may not be the run to start now.
+    private var note: String? {
+        if phone.isDone(plan) { return String(localized: "You've already done this run") }
+        guard plan.date > PhoneLink.day(of: .now) else { return nil }
+        return String(localized: "Planned: \(PhoneLink.dayName(plan.date))")
     }
 
     private var surface: RunSession.Surface {

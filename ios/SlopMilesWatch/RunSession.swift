@@ -25,6 +25,11 @@ final class RunSession: NSObject {
     /// The run was saved to Health. False on the summary when that failed.
     private(set) var isSaved = false
     var error: String?
+    private(set) var errorTitle = ""
+    /// The watch ended the recording by itself, so all that's left is to save it.
+    private(set) var hasStopped = false
+    /// Asks what to do about that.
+    var asksToSave = false
 
     @ObservationIgnored private var clock = RunClock(start: .now)
     @ObservationIgnored private let store = HKHealthStore()
@@ -38,9 +43,11 @@ final class RunSession: NSObject {
     @ObservationIgnored private var lastSave = 0.0
     @ObservationIgnored private var stopped: CheckedContinuation<Void, Never>?
     @ObservationIgnored private var isRecovering = false
+    /// The athlete is ending or deleting the run.
+    @ObservationIgnored private var isEnding = false
     @ObservationIgnored private var hasAddedDetails = false
 
-    private static let log = Logger(subsystem: "app.slopmiles.watch", category: "run")
+    private nonisolated static let log = Logger(subsystem: "app.slopmiles.watch", category: "run")
     private static let distance = HKQuantityType(.distanceWalkingRunning)
     private static let heartRate = HKQuantityType(.heartRate)
     private static let perMinute = HKUnit.count().unitDivided(by: .minute())
@@ -76,6 +83,7 @@ final class RunSession: NSObject {
             isPaused = false
             isSaved = false
             hasAddedDetails = false
+            (hasStopped, asksToSave, isEnding) = (false, false, false)
 
             let start = Date.now
             clock = RunClock(start: start)
@@ -87,6 +95,7 @@ final class RunSession: NSObject {
             session?.end()
             session = nil
             builder = nil
+            errorTitle = String(localized: "Couldn't Start")
             self.error = error.localizedDescription
             phase = .idle
         }
@@ -151,6 +160,11 @@ final class RunSession: NSObject {
         defer { isRecovering = false }
         guard let session = try? await store.recoverActiveWorkoutSession() else {
             // The watch already ended it, so there's nothing left to carry on with.
+            if let engine = RunJournal.load()?.engine {
+                let distance = RunFormat.distance(engine.now.meters, units: engine.units, long: true)
+                errorTitle = String(localized: "Run Interrupted")
+                error = String(localized: "SlopMiles stopped during your last run (\(RunFormat.clock(engine.now.seconds)), \(distance.value) \(distance.unit)). Check the Fitness app to see if it was saved.")
+            }
             RunJournal.delete()
             return
         }
@@ -186,13 +200,15 @@ final class RunSession: NSObject {
         if engine.now.seconds - lastSave >= 10 { save() }
     }
 
-    /// Changes the engine and lets the athlete feel what came of it.
-    private func perform(_ change: (inout RunEngine, Double) -> [RunCue]) {
-        guard phase == .running else { return }
+    /// Changes the engine and lets the athlete feel what came of it. False when nothing did.
+    @discardableResult
+    private func perform(_ change: (inout RunEngine, Double) -> [RunCue]) -> Bool {
+        guard phase == .running else { return false }
         let cues = change(&engine, seconds)
-        guard !cues.isEmpty else { return }
+        guard !cues.isEmpty else { return false }
         Haptics.play(cues)
         if cues != [.countdown] { save() }
+        return true
     }
 
     private func save(flushBeltNow: Bool = true) {
@@ -255,7 +271,17 @@ final class RunSession: NSObject {
 
     // MARK: The athlete
 
-    func pressSplit() { perform { $0.pressSplit(at: $1) } }
+    /// The Action button, or the split button in Controls. A press never goes unanswered: with
+    /// nothing to mark it only buzzes, since pausing by accident would cost more.
+    func pressSplit() {
+        guard phase == .running else { return }
+        if clock.isPaused {
+            togglePause()
+        } else if !perform({ $0.pressSplit(at: $1) }) {
+            Haptics.playNothingToDo()
+        }
+    }
+
     func skipStep() { perform { $0.skipStep(at: $1) } }
     func undoSkip() { perform { $0.undoSkip(at: $1) } }
 
@@ -278,23 +304,31 @@ final class RunSession: NSObject {
         save(flushBeltNow: false)
     }
 
-    /// Digital Crown + Side Button (or Action + Side on Ultra): splits, advances an open step, or
-    /// toggles an offered optional rep when one applies; otherwise pauses or resumes.
+    /// Digital Crown + Side Button (or Action + Side on Ultra): marks a split that's close by,
+    /// advances an open step, or answers an offered optional rep; otherwise pauses or resumes.
     func handleSideButtons() {
         guard phase == .running else { return }
-        if !clock.isPaused && engine.handlesSplitAction {
-            pressSplit()
-        } else {
-            togglePause()
-        }
+        if clock.isPaused || !perform({ $0.pressSplit(at: $1) }) { togglePause() }
     }
 
     func togglePause() {
         guard phase == .running else { return }
+        guard !hasStopped else { return asksToSave = true }
         if clock.isPaused { session?.resume() } else { session?.pause() }
         #if DEBUG
         if session == nil { setPaused(!clock.isPaused, at: .now) }
         #endif
+    }
+
+    /// The recording ended without the athlete asking, as when another app starts a workout. The
+    /// clock stops too, so the run doesn't seem to go on.
+    private func recordingStopped(at date: Date) {
+        guard phase == .running, !isEnding, !hasStopped else { return }
+        setPaused(true, at: date)
+        LocationFeed.shared.stop()
+        hasStopped = true
+        asksToSave = true
+        Haptics.playProblem()
     }
 
     private func setPaused(_ paused: Bool, at date: Date) {
@@ -331,6 +365,7 @@ final class RunSession: NSObject {
             let end = session?.endDate ?? max(clock.date(at: engine.now.seconds), .now)
             try await writeWorkout(end: end)
             isSaved = true
+            if engine.countsAsDone, let plan = engine.plan { PhoneLink.shared.markDone(plan) }
             close()
             RunJournal.delete()
         } catch {
@@ -351,12 +386,14 @@ final class RunSession: NSObject {
     }
 
     func closeSummary() {
+        error = nil
         close()
         RunJournal.delete()
         phase = .idle
     }
 
     private func stopSession(at date: Date) async {
+        isEnding = true
         guard let session, session.state == .running || session.state == .paused else { return }
         await withCheckedContinuation { continuation in
             stopped = continuation
@@ -428,11 +465,12 @@ final class RunSession: NSObject {
 
     #if DEBUG
     /// Shows a run without recording one, for screenshots.
-    func show(_ engine: RunEngine, phase: Phase = .running) {
+    func show(_ engine: RunEngine, phase: Phase = .running, isSaved: Bool = true, hasStopped: Bool = false) {
         self.engine = engine
         self.phase = phase
-        isSaved = true
+        self.isSaved = isSaved
         clock = RunClock(start: Date.now.addingTimeInterval(-engine.now.seconds))
+        if hasStopped { recordingStopped(at: .now) }
     }
     #endif
 }
@@ -453,15 +491,17 @@ extension RunSession: HKWorkoutSessionDelegate {
             switch state {
             case .paused: self.setPaused(true, at: date)
             case .running: self.setPaused(false, at: date)
-            case .stopped, .ended: self.finishStopping()
+            case .stopped, .ended:
+                self.finishStopping()
+                self.recordingStopped(at: date)
             default: break
             }
         }
     }
 
     nonisolated func workoutSession(_: HKWorkoutSession, didFailWithError error: any Error) {
-        let message = error.localizedDescription
-        Task { @MainActor in self.error = message }
+        Self.log.error("The recording failed: \(error)")
+        Task { @MainActor in self.recordingStopped(at: .now) }
     }
 
     nonisolated func workoutSession(_: HKWorkoutSession, didGenerate event: HKWorkoutEvent) {
