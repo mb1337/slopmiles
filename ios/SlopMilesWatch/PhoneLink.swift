@@ -84,13 +84,17 @@ extension PhoneLink: WCSessionDelegate {
         Task { @MainActor in self.receive(data) }
     }
 
-    /// A button on the iPhone's live screen. It waits for the answer.
+    /// A button on the iPhone's live screen, or a workout to start from there. It waits for the answer.
     nonisolated func session(_: WCSession, didReceiveMessageData data: Data, replyHandler: @escaping (Data) -> Void) {
         let reply = Reply(send: replyHandler)
         Task { @MainActor in
-            var workout: LiveWorkout?
-            if let command = LiveCommand(encoded: data) { workout = await RunSession.shared.handle(command) }
-            reply.send((try? workout?.encoded()) ?? Data())
+            var answer: Data?
+            if let command = LiveCommand(encoded: data) {
+                answer = try? await RunSession.shared.handle(command)?.encoded()
+            } else if let command = StartCommand(encoded: data) {
+                answer = try? await RunSession.shared.handle(command).encoded()
+            }
+            reply.send(answer ?? Data())
         }
     }
 

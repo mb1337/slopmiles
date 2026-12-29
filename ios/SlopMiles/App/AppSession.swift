@@ -154,6 +154,7 @@ final class AppSession {
         stopWatchingGeneration()
         health.stop()
         watch.stop()
+        WatchStarter.shared.cancel()
         // This server's runs and tracks shouldn't stay in the watch app either.
         WatchLink.shared.send(RunPlanBook(units: units.units, plans: [], tracks: []))
         shoeImages.removeAll()

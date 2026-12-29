@@ -267,6 +267,11 @@ struct DayDetailContent: View {
                 Figures(items: targets(workout))
             }
 
+            // With nothing recorded yet. The strength added to a day has its own button, further down.
+            if day.date == session.today, !workout.isScheduleSettled {
+                WatchStartButton(workout: workout, isStrength: workout.workoutType == .strength)
+            }
+
             if let reportID = day.workoutReportID, showsComplete || (showsSchedule && time != nil) {
                 FlowLayout(spacing: 20, lineSpacing: 10) {
                     if showsComplete {
@@ -418,6 +423,9 @@ struct DayDetailContent: View {
                 if let watchPlan = session.watch.plan(for: workout.id, kind: .strengthAddon) {
                     WatchBadge(plan: watchPlan)
                 }
+            }
+            if showToggle, !done, day.date == session.today {
+                WatchStartButton(workout: workout, isStrength: true)
             }
             MarkdownView(content)
                 .bodyFont(14)

@@ -43,6 +43,20 @@ final class RunSession: NSObject {
         var surface: Surface { chosen ?? .automatic(for: plan) }
         /// It starts on the road, and moves to a saved track once the runner gets there.
         var looksForTrack: Bool { chosen == nil && plan?.suitsTrack == true && surface == .road }
+
+        var planID: String? { strength?.id ?? plan?.id }
+        /// Where it is, in words. Nil indoors.
+        var place: String? {
+            guard strength == nil else { return nil }
+            return switch surface {
+            case .treadmill: nil
+            case .track(let track, let lane): String(localized: "\(track.name), lane \(lane)")
+            case .course(let course): course.name
+            case .road:
+                looksForTrack && !TrackStore.shared.tracks.isEmpty
+                    ? String(localized: "Road, then track in lane \(TrackStore.shared.lane)") : String(localized: "Road")
+            }
+        }
     }
 
     private(set) var phase = Phase.idle
@@ -79,6 +93,8 @@ final class RunSession: NSObject {
     /// The athlete is ending or deleting the run.
     @ObservationIgnored private var isEnding = false
     @ObservationIgnored private var hasAddedDetails = false
+    /// What's ready is only what the iPhone most likely means. It hasn't said yet.
+    @ObservationIgnored private var isGuess = false
     @ObservationIgnored private let mirror = PhoneMirror()
 
     private nonisolated static let log = Logger(subsystem: "app.slopmiles.watch", category: "run")
@@ -96,6 +112,66 @@ final class RunSession: NSObject {
     /// The same for a strength workout, which needs no GPS.
     func prepare(strength plan: StrengthPlan) async {
         await prepare(Upcoming(strength: plan, units: PhoneLink.shared.units))
+    }
+
+    private func prepare(_ plan: WatchPlan) async {
+        switch plan {
+        case .run(let plan): await prepare(plan: plan, units: PhoneLink.shared.units)
+        case .strength(let plan): await prepare(strength: plan)
+        }
+    }
+
+    /// The iPhone opened the app, and says in a moment which workout it's for. Without one getting ready
+    /// the watch could put the app back to sleep before that, so this begins with today's of that kind.
+    func prepareForPhone(_ configuration: HKWorkoutConfiguration) async {
+        guard phase == .idle, let plan = PhoneLink.shared.todaysPlans().first(where: {
+            let own = $0.healthConfiguration
+            return !PhoneLink.shared.isDone($0) && own.activityType == configuration.activityType
+                && own.locationType == configuration.locationType
+        }) else { return }
+        await prepare(plan)
+        if phase == .ready, upcoming?.planID == plan.id { isGuess = true }
+    }
+
+    /// The iPhone's start screen. Asking twice changes nothing, and a workout going on is left alone.
+    func handle(_ command: StartCommand) async -> StartAnswer {
+        guard !isRecovering else { return .starting }
+        switch command.action {
+        case .prepare(let plan):
+            if phase == .summary, isSaved { closeSummary() }
+            if phase == .ready, upcoming?.planID != plan.id { cancel() }
+            isGuess = false
+            if phase == .idle {
+                await prepare(plan)
+                if phase == .idle, let error { return .failed(error) }
+            }
+        case .start where phase == .ready && upcoming?.planID == command.plan:
+            await start()
+            if phase == .idle, let error { return .failed(error) }
+        case .cancel where phase == .ready && (isGuess || upcoming?.planID == command.plan): cancel()
+        case .start, .cancel, .check: break
+        }
+        return answer(for: command.plan)
+    }
+
+    private func answer(for plan: String) -> StartAnswer {
+        switch phase {
+        case .idle: .gone
+        case .starting: .starting
+        case .ready: upcoming?.planID == plan ? .ready(readiness) : .gone
+        case .running: (strength?.plan?.id ?? engine.plan?.id) == plan ? .running(liveWorkout(hasStopped ? .stopped : .active)) : .busy
+        case .saving, .summary: .busy
+        }
+    }
+
+    private var readiness: StartAnswer.Readiness {
+        let needsGPS = upcoming?.strength == nil && upcoming?.surface != .treadmill
+        let location = LocationFeed.shared
+        return .init(
+            heartRate: readyHeartRate,
+            gps: needsGPS ? location.isDenied ? .denied : location.isReady ? .ready : .finding : nil,
+            place: upcoming?.place
+        )
     }
 
     private func prepare(_ upcoming: Upcoming) async {
@@ -139,6 +215,7 @@ final class RunSession: NSObject {
         readyTasks = []
         readyHeartRate = nil
         upcoming = nil
+        isGuess = false
     }
 
     private func failToStart(_ error: any Error) {

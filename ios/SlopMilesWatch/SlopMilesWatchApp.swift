@@ -1,3 +1,4 @@
+import HealthKit
 import SwiftUI
 import WatchKit
 
@@ -24,6 +25,11 @@ final class WatchAppDelegate: NSObject, WKApplicationDelegate {
         #endif
         // Also covers opening the app by hand after a crash.
         if RunJournal.exists { Task { await RunSession.shared.recover() } }
+    }
+
+    /// The iPhone opened the app to start a workout.
+    func handle(_ workoutConfiguration: HKWorkoutConfiguration) {
+        Task { await RunSession.shared.prepareForPhone(workoutConfiguration) }
     }
 
     /// The app crashed in the middle of a run and the watch started it again.

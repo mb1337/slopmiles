@@ -46,15 +46,11 @@ nonisolated struct LiveWorkout: Codable, Sendable {
         }
     }
 
-    /// Compressed: repeats of a step are nearly the same text.
-    func encoded() throws -> Data {
-        try (JSONEncoder().encode(self) as NSData).compressed(using: .zlib) as Data
-    }
+    func encoded() throws -> Data { try DeviceMessage.encode(self) }
 
     /// Nil when it's from a version of the watch app that this one doesn't understand.
     init?(encoded data: Data) {
-        guard let json = try? (data as NSData).decompressed(using: .zlib) as Data,
-              let workout = try? JSONDecoder().decode(LiveWorkout.self, from: json) else { return nil }
+        guard let workout = DeviceMessage.decode(LiveWorkout.self, from: data) else { return nil }
         self = workout
     }
 

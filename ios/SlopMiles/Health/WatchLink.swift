@@ -21,7 +21,7 @@ final class WatchLink: NSObject {
 
     private(set) var status = Status.noWatch
 
-    @ObservationIgnored private var latest: RunPlanBook?
+    private var latest: RunPlanBook?
     @ObservationIgnored private var sent: RunPlanBook?
 
     /// Replaces what the watch has. It gets there when the two next talk, even with neither app open.
@@ -39,17 +39,38 @@ final class WatchLink: NSObject {
         WCSession.default.activate()
     }
 
+    /// The day's workout or its strength, as the watch app would run it. Nil when there's no watch with the
+    /// app, or no steps to follow.
+    func plan(for workoutID: String, isStrength: Bool) -> WatchPlan? {
+        switch status {
+        case .noWatch, .notInstalled: return nil
+        case .waiting, .sent: break
+        }
+        if isStrength {
+            let id = StrengthPlan.id(for: workoutID)
+            return latest?.strength?.first { $0.id == id }.map(WatchPlan.strength)
+        }
+        return latest?.plans.first { $0.id == workoutID }.map(WatchPlan.run)
+    }
+
     /// Asks the watch to do something with the workout going on. Returns the workout after it.
     func send(_ command: LiveCommand) async throws -> LiveWorkout? {
-        let data = try command.encoded()
+        LiveWorkout(encoded: try await ask(command.encoded()))
+    }
+
+    /// Asks about a workout that's yet to start. Nil when the watch app is too old to know how.
+    func send(_ command: StartCommand) async throws -> StartAnswer? {
+        StartAnswer(encoded: try await ask(command.encoded()))
+    }
+
+    private func ask(_ data: Data) async throws -> Data {
         // `@Sendable`, since these are called on a background queue.
-        let answer: Data = try await withCheckedThrowingContinuation { continuation in
+        try await withCheckedThrowingContinuation { continuation in
             WCSession.default.sendMessageData(
                 data, replyHandler: { @Sendable in continuation.resume(returning: $0) },
                 errorHandler: { @Sendable in continuation.resume(throwing: $0) }
             )
         }
-        return LiveWorkout(encoded: answer)
     }
 
     private func deliver() {

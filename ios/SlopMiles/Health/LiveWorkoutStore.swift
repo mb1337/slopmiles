@@ -55,6 +55,8 @@ final class LiveWorkoutStore: NSObject {
         if isNew {
             card.end()
             (isShown, hasFailed) = (true, false)
+            // Started on the watch while the iPhone was still getting one ready.
+            WatchStarter.shared.close()
         }
         isSynthesizedOver = false
         workout = new

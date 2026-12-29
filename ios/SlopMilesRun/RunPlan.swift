@@ -66,7 +66,7 @@ nonisolated struct RunPlanBook: Codable, Sendable, Equatable {
 }
 
 /// A planned workout of either kind.
-nonisolated enum WatchPlan: Sendable, Hashable, Identifiable {
+nonisolated enum WatchPlan: Codable, Sendable, Hashable, Identifiable {
     case run(RunPlan)
     case strength(StrengthPlan)
 

@@ -618,3 +618,72 @@ struct WatchWorkoutTests {
         #expect(watch.scheduledWorkoutIDs == ["w1"])
     }
 }
+
+@Suite("Starting on the watch from the iPhone")
+struct WatchStarterTests {
+    private let plan = WatchPlan.run(RunPlan(
+        id: "w1", date: "2026-12-16", title: "Easy", isTreadmill: true, minutes: 40, meters: 8000, isDone: false
+    ))
+
+    /// Stands in for the watch, and keeps what it was asked. Everything passes through the wire format.
+    private final class Watch {
+        var answers: [StartAnswer?]
+        var asked: [String] = []
+        var shown: LiveWorkout?
+
+        init(_ answers: [StartAnswer?]) { self.answers = answers }
+
+        func starter() -> WatchStarter {
+            WatchStarter(openWatchApp: { _ in }, send: { command in
+                let command = try #require(StartCommand(encoded: command.encoded()))
+                // An older watch app takes everything for a button on the live screen.
+                #expect(try LiveCommand(encoded: command.encoded()) == nil)
+                self.asked.append(String(describing: command.action).prefix { $0 != "(" }.description)
+                let answer = self.answers.count > 1 ? self.answers.removeFirst() : self.answers[0]
+                return try answer.flatMap { StartAnswer(encoded: try $0.encoded()) }
+            }, showLive: { self.shown = $0 }, interval: .milliseconds(5), patience: .seconds(5))
+        }
+    }
+
+    private func wait(for condition: () -> Bool) async throws {
+        for _ in 0..<400 where !condition() { try await Task.sleep(for: .milliseconds(5)) }
+        try #require(condition())
+    }
+
+    @Test func itGetsReadyThenGoesLive() async throws {
+        let watch = Watch([.starting, .ready(.init(heartRate: 80))])
+        let starter = watch.starter()
+        starter.open(plan)
+        try await wait { starter.phase == .ready && watch.asked.last == "check" }
+        #expect(starter.readiness.heartRate == 80)
+        // Asking to get ready again would undo a cancel on the watch.
+        #expect(watch.asked.filter { $0 == "prepare" }.count == 2)
+        let clock = RunClock(start: .now)
+        watch.answers = [.running(LiveWorkout(sentAt: .now, clock: clock, state: .active, activity: .run(RunEngine(plan: nil, units: .mi))))]
+        await starter.start()
+        try await wait { starter.plan == nil }
+        #expect(watch.shown != nil)
+    }
+
+    /// Otherwise the watch would be left with its sensors on, for a workout nobody wants.
+    @Test func cancellingWhileTheWatchOpensStillCallsItOffThere() async throws {
+        let watch = Watch([.starting, .starting, .starting, .gone])
+        let starter = watch.starter()
+        starter.open(plan)
+        starter.cancel()
+        #expect(starter.plan == nil)
+        try await wait { watch.asked.filter { $0 == "cancel" }.count >= 3 && watch.answers.count == 1 }
+        #expect(watch.asked.last == "cancel")
+    }
+
+    @Test func aCancelOnTheWatchAndAnOldWatchAppEndIt() async throws {
+        let watch = Watch([.ready(.init()), .gone])
+        let starter = watch.starter()
+        starter.open(plan)
+        try await wait { !watch.asked.isEmpty && starter.plan == nil }
+
+        let old = Watch([nil]).starter()
+        old.open(plan)
+        try await wait { old.phase == .failed(.outdated) }
+    }
+}

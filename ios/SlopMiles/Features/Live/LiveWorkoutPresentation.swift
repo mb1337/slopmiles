@@ -1,7 +1,8 @@
 import SwiftUI
 
 extension View {
-    /// Opens the workout going on on Apple Watch, with a bar to come back to it once it's closed.
+    /// Opens the workout going on on Apple Watch, with a bar to come back to it once it's closed, and
+    /// before that the one being started there.
     func showsLiveWorkout() -> some View { modifier(LiveWorkoutPresentation()) }
 }
 
@@ -11,7 +12,10 @@ private struct LiveWorkoutPresentation: ViewModifier {
 
     func body(content: Content) -> some View {
         bar(content)
-            .fullScreenCover(isPresented: Bindable(live).isShown) { LiveWorkoutScreen() }
+            .fullScreenCover(isPresented: Binding(
+                get: { live.isShown || WatchStarter.shared.plan != nil },
+                set: { if !$0 { live.isShown = false } }
+            )) { WatchCover() }
             .onChange(of: scenePhase) { if scenePhase == .active { live.cleanupStaleActivity() } }
     }
 
@@ -32,6 +36,29 @@ private struct LiveWorkoutPresentation: ViewModifier {
                 }
             }
         }
+    }
+}
+
+/// The start screen and the live one share a cover, so that one turns into the other.
+private struct WatchCover: View {
+    @Environment(\.scenePhase) private var scenePhase
+    private var live: LiveWorkoutStore { .shared }
+
+    /// Someone is about to look at it from a treadmill.
+    private var staysAwake: Bool {
+        guard scenePhase == .active else { return false }
+        if live.isShown { return live.workout?.isOver == false }
+        if case .failed = WatchStarter.shared.phase { return false }
+        return WatchStarter.shared.plan != nil
+    }
+
+    var body: some View {
+        Group {
+            // Goes by the workout, which is still there while the cover slides away.
+            if live.workout != nil { LiveWorkoutScreen() } else { WatchStartScreen() }
+        }
+        .onChange(of: staysAwake, initial: true) { UIApplication.shared.isIdleTimerDisabled = staysAwake }
+        .onDisappear { UIApplication.shared.isIdleTimerDisabled = false }
     }
 }
 
@@ -78,7 +105,6 @@ private struct HeartLabelStyle: LabelStyle {
 /// own middle.
 struct LiveWorkoutScreen: View {
     @Environment(\.slop) private var slop
-    @Environment(\.scenePhase) private var scenePhase
     private var live: LiveWorkoutStore { .shared }
 
     var body: some View {
@@ -104,14 +130,6 @@ struct LiveWorkoutScreen: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(slop.ground.ignoresSafeArea())
         .persistentSystemOverlays(.hidden)
-        .onAppear { keepAwake() }
-        .onChange(of: live.workout?.isOver) { keepAwake() }
-        .onChange(of: scenePhase) { keepAwake() }
-        .onDisappear { UIApplication.shared.isIdleTimerDisabled = false }
-    }
-
-    private func keepAwake() {
-        UIApplication.shared.isIdleTimerDisabled = live.workout?.isOver == false && scenePhase == .active
     }
 
     private func header(_ workout: LiveWorkout, activity: LiveWorkout.Activity, isLost: Bool) -> some View {
