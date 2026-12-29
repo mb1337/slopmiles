@@ -79,13 +79,15 @@ interface StructureOptions {
   treadmill?: boolean;
   /** Whether a step can go by this distance where the run is. By default any can. */
   allowsMeters?: (meters: number, kind: WorkoutStepKind) => boolean;
+  /** Whether a step can ask for 200 m or 400 m track splits. By default true. */
+  allowsSplit?: boolean;
 }
 
 function parseStep(
   raw: unknown,
   units: UnitPreference,
   kind: WorkoutStepKind,
-  { treadmill = false, allowsMeters }: StructureOptions
+  { treadmill = false, allowsMeters, allowsSplit = true }: StructureOptions
 ): WorkoutStep | null {
   if (!isRecord(raw)) return null;
   if (treadmill && (raw.seconds === undefined || raw.meters !== undefined || raw.pace)) return null;
@@ -134,7 +136,7 @@ function parseStep(
     step.maxHeartrate = Math.max(...range);
   }
   if (raw.split !== undefined) {
-    if (!step.distanceMeters || (raw.split !== 200 && raw.split !== 400)) return null;
+    if (!allowsSplit || !step.distanceMeters || (raw.split !== 200 && raw.split !== 400)) return null;
     // One split as long as the step would only repeat its total.
     if (raw.split < step.distanceMeters) step.splitMeters = raw.split;
   }

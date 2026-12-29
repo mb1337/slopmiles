@@ -120,10 +120,19 @@ struct CourseEditorSheet: View {
     @State private var splits: [SplitDraft] = []
     @State private var notes = ""
     @State private var measuring: Spot?
+    @State private var measureTask: Task<Void, Never>?
     @State private var finder = PointFinder()
+    @State private var initialSnapshot = ""
     @State private var isReady = false
     @State private var isSaving = false
     @State private var error: ErrorMessage?
+
+    private var formSnapshot: String {
+        let splitText = splits.map { "\($0.distance)|\($0.point)" }.joined(separator: ";")
+        return "\(isTrack)|\(name)|\(unit.rawValue)|\(distance)|\(isLoop)|\(start)|\(half)|\(end)|\(splitText)|\(notes)"
+    }
+
+    private var hasUnsavedChanges: Bool { isReady && formSnapshot != initialSnapshot }
 
     var body: some View {
         NavigationStack {
@@ -170,9 +179,13 @@ struct CourseEditorSheet: View {
             }
         }
         // Points already saved took a walk to get.
-        .interactiveDismissDisabled(isSaving || !start.isEmpty)
+        .interactiveDismissDisabled(isSaving || measuring != nil || hasUnsavedChanges)
         .onAppear(perform: hydrate)
-        .onDisappear { finder.stop() }
+        .onDisappear {
+            measureTask?.cancel()
+            measureTask = nil
+            finder.stop()
+        }
         .errorAlert($error)
     }
 
@@ -241,7 +254,15 @@ struct CourseEditorSheet: View {
                 .autocorrectionDisabled()
                 .slopField()
             Button {
-                Task { await measure(spot, into: text) }
+                if measuring == spot {
+                    measureTask?.cancel()
+                    measureTask = nil
+                    finder.stop()
+                    measuring = nil
+                } else {
+                    measureTask?.cancel()
+                    measureTask = Task { await measure(spot, into: text) }
+                }
             } label: {
                 Group {
                     if measuring == spot { ProgressView() } else { Image(systemName: "location.fill") }
@@ -250,25 +271,48 @@ struct CourseEditorSheet: View {
                 .contentShape(.rect)
             }
             .foregroundStyle(theme.accent)
-            .disabled(measuring != nil)
-            .accessibilityLabel("Use my location for the \(name)")
+            .disabled(measuring != nil && measuring != spot)
+            .accessibilityLabel(measuring == spot ? "Cancel locating \(name)" : "Use my location for the \(name)")
         }
     }
 
     private func measure(_ spot: Spot, into text: Binding<String>) async {
         measuring = spot
-        defer { measuring = nil }
-        await $error.capture("Couldn't save this point") { text.wrappedValue = try await finder.find().text }
+        defer {
+            if measuring == spot { measuring = nil }
+            measureTask = nil
+        }
+        do {
+            text.wrappedValue = try await finder.find().text
+        } catch is CancellationError {
+            return
+        } catch {
+            self.error = ErrorMessage("Couldn't save this point", error)
+        }
     }
 
     private func meters(_ text: String) -> Double? {
-        Double(text.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: ",", with: ".")).map { $0 * unit.meters }
+        let trimmed = text.trimmingCharacters(in: .whitespaces)
+        guard !trimmed.isEmpty else { return nil }
+        let normalized: String
+        if trimmed.firstMatch(of: /^\d{1,3}(,\d{3})+(\.\d+)?$/) != nil {
+            normalized = trimmed.replacingOccurrences(of: ",", with: "")
+        } else if trimmed.contains(".") {
+            normalized = trimmed
+        } else {
+            normalized = trimmed.replacingOccurrences(of: ",", with: ".")
+        }
+        guard let value = Double(normalized), value.isFinite, value > 0 else { return nil }
+        let meters = value * unit.meters
+        return meters.isFinite && meters > 0 ? meters : nil
     }
 
     private static func text(_ meters: Double, in unit: LengthUnit) -> String {
         let scale = unit == .m ? 10.0 : 1000
         let value = (meters / unit.meters * scale).rounded() / scale
-        return value == value.rounded() ? String(Int(value)) : String(value)
+        guard value.isFinite else { return "" }
+        if value == value.rounded(), value >= 0, value < Double(Int.max) { return String(Int(value)) }
+        return String(value)
     }
 
     private func changeUnit(_ next: LengthUnit) {
@@ -282,6 +326,7 @@ struct CourseEditorSheet: View {
     private func hydrate() {
         guard !isReady else { return }
         isReady = true
+        defer { initialSnapshot = formSnapshot }
         unit = units.units == .mi ? .mi : .km
         guard let course else { return }
         isTrack = course.isTrack

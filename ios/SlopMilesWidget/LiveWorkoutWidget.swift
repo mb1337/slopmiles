@@ -39,7 +39,7 @@ struct LiveWorkoutWidget: Widget {
                 Image(systemName: state.symbol ?? "figure.run").foregroundStyle(accent)
             } compactTrailing: {
                 // A running clock takes all the width it can get.
-                ClockText(clock: state.clock).foregroundStyle(accent).frame(maxWidth: 52)
+                ClockText(clock: state.clock).foregroundStyle(accent).lineLimit(1).minimumScaleFactor(0.6).frame(maxWidth: 52)
             } minimal: {
                 Image(systemName: state.symbol ?? "figure.run").foregroundStyle(accent)
             }
@@ -111,6 +111,12 @@ private struct ClockText: View {
             switch clock {
             case .down(let from, let to): Text(timerInterval: min(from, to)...to, countsDown: true)
             case .up(let from): Text(timerInterval: from...from.addingTimeInterval(24 * 3600), countsDown: false)
+            case .overtime(let from):
+                HStack(spacing: 0) {
+                    Text("+")
+                    Text(timerInterval: from...from.addingTimeInterval(24 * 3600), countsDown: false)
+                }
+                .foregroundStyle(.orange)
             case .still(let text): Text(text)
             }
         }

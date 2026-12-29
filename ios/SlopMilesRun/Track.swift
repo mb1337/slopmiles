@@ -69,9 +69,14 @@ nonisolated struct LineWatcher: Codable, Sendable {
         var line: Int
     }
 
+    private struct LastCrossing: Codable, Sendable {
+        var seconds: Double
+        var line: Int
+    }
+
     let lines: [Coordinate]
     private var last: Fix?
-    private var lastCrossing: Double?
+    private var lastCrossing: LastCrossing?
     /// The line the runner is at, or a few steps from.
     private(set) var nearLine: Int?
 
@@ -99,20 +104,21 @@ nonisolated struct LineWatcher: Codable, Sendable {
     /// The line that was passed since the last fix, if one was, and when. The line runs across
     /// the way the runner is going, so it's passed when it changes from being ahead to being behind.
     mutating func add(_ point: Coordinate, at seconds: Double, slowest: Double = running) -> Crossing? {
+        if let last, seconds <= last.seconds { return nil }
         nearLine = line(at: point)
         defer { last = Fix(seconds: seconds, point: point) }
-        guard let last, seconds > last.seconds, seconds - last.seconds <= 5,
-              lastCrossing.map({ seconds - $0 > 12 }) ?? true else { return nil }
+        guard let last, seconds - last.seconds <= 5 else { return nil }
         let step = point.offset(from: last.point)
         let length = (step.x * step.x + step.y * step.y).squareRoot()
         guard length / (seconds - last.seconds) > slowest else { return nil }
         for (index, line) in lines.enumerated() {
+            if let previous = lastCrossing, seconds - previous.seconds <= (previous.line == index ? 12 : 2) { continue }
             let toLine = line.offset(from: last.point)
             let along = (toLine.x * step.x + toLine.y * step.y) / length
             let across = abs(toLine.x * step.y - toLine.y * step.x) / length
             guard along >= 0, along < length, across <= Self.sideways else { continue }
             let crossing = last.seconds + (seconds - last.seconds) * along / length
-            lastCrossing = crossing
+            lastCrossing = LastCrossing(seconds: crossing, line: index)
             return Crossing(seconds: crossing, line: index)
         }
         return nil

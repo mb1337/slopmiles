@@ -144,6 +144,9 @@ final class RunSession: NSObject {
     private func failToStart(_ error: any Error) {
         endReady()
         close()
+        strength = nil
+        watcher = nil
+        looksForTrack = false
         LocationFeed.shared.stop()
         errorTitle = String(localized: "Couldn't Start")
         self.error = error.localizedDescription
@@ -205,6 +208,8 @@ final class RunSession: NSObject {
             clock = RunClock(start: start)
             session.startActivity(with: start)
             try await builder?.beginCollection(at: start)
+            guard phase == .starting, self.session === session,
+                  session.state != .stopped, session.state != .ended else { return }
             begin()
             Haptics.play([.begin(strength?.part.kind ?? engine.step.kind)])
         } catch {
@@ -245,6 +250,7 @@ final class RunSession: NSObject {
     private func begin() {
         phase = .running
         mirror.reset()
+        writeJournal()
         if strength == nil, !engine.isTreadmill {
             LocationFeed.shared.onFixes = { [weak self] in self?.add($0) }
             LocationFeed.shared.start(inBackground: true)
@@ -255,12 +261,13 @@ final class RunSession: NSObject {
         ticker = Task { [weak self] in
             while !Task.isCancelled {
                 guard let self else { return }
-                self.showOnPhone()
                 if self.clock.isPaused {
+                    self.showOnPhone()
                     try? await Task.sleep(for: .seconds(1))
                     continue
                 }
                 self.tick()
+                self.showOnPhone()
                 // Just after the running time turns over, so the numbers move on time.
                 let seconds = self.clock.seconds(at: .now)
                 try? await Task.sleep(for: .seconds(seconds.rounded(.down) + 1.01 - seconds))
@@ -275,13 +282,15 @@ final class RunSession: NSObject {
         defer { isRecovering = false }
         guard let session = try? await store.recoverActiveWorkoutSession() else {
             // The watch already ended it, so there's nothing left to carry on with.
-            if let journal = RunJournal.load(), let strength = journal.strength {
-                errorTitle = String(localized: "Workout Interrupted")
-                error = String(localized: "SlopMiles stopped during your last strength workout (\(RunFormat.clock(strength.seconds))). Check the Fitness app to see if it was saved.")
-            } else if let engine = RunJournal.load()?.engine {
-                let distance = RunFormat.distance(engine.now.meters, units: engine.units, long: true)
-                errorTitle = String(localized: "Run Interrupted")
-                error = String(localized: "SlopMiles stopped during your last run (\(RunFormat.clock(engine.now.seconds)), \(distance.value) \(distance.unit)). Check the Fitness app to see if it was saved.")
+            if let journal = RunJournal.load() {
+                if let strength = journal.strength {
+                    errorTitle = String(localized: "Workout Interrupted")
+                    error = String(localized: "SlopMiles stopped during your last strength workout (\(RunFormat.clock(strength.seconds))). Check the Fitness app to see if it was saved.")
+                } else {
+                    let distance = RunFormat.distance(journal.engine.now.meters, units: journal.engine.units, long: true)
+                    errorTitle = String(localized: "Run Interrupted")
+                    error = String(localized: "SlopMiles stopped during your last run (\(RunFormat.clock(journal.engine.now.seconds)), \(distance.value) \(distance.unit)). Check the Fitness app to see if it was saved.")
+                }
             }
             RunJournal.delete()
             return
@@ -308,6 +317,7 @@ final class RunSession: NSObject {
             if !hasAddedDetails {
                 finishEngine(at: session.endDate ?? .now)
             }
+            mirror.finish(liveWorkout(.finished))
             await saveToHealth()
             return
         }
@@ -446,7 +456,7 @@ final class RunSession: NSObject {
     /// The Action button, or the split or next button in Controls. A press never goes unanswered: with
     /// nothing to mark it only buzzes, since pausing by accident would cost more.
     func pressSplit() {
-        guard phase == .running else { return }
+        guard phase == .running, !hasStopped else { return }
         if clock.isPaused {
             togglePause()
         } else if !press() {
@@ -456,25 +466,31 @@ final class RunSession: NSObject {
 
     private func press() -> Bool { perform { $0.pressSplit(at: $1) } strength: { $0.pressNext(at: $1) } }
 
-    func skipStep() { perform { $0.skipStep(at: $1) } strength: { $0.skipStep(at: $1) } }
+    func skipStep() {
+        guard !hasStopped else { return }
+        perform { $0.skipStep(at: $1) } strength: { $0.skipStep(at: $1) }
+    }
     /// In a strength workout this also takes back a set that was called done.
-    func undoSkip() { perform { $0.undoSkip(at: $1) } strength: { $0.goBack(at: $1) } }
+    func undoSkip() {
+        guard !hasStopped else { return }
+        perform { $0.undoSkip(at: $1) } strength: { $0.goBack(at: $1) }
+    }
 
     func addRest() {
-        guard phase == .running else { return }
+        guard phase == .running, !hasStopped else { return }
         if strength != nil { strength?.addRest(30) } else { engine.addRest(30) }
         save(flushBeltNow: false)
     }
 
     func setOptionalRep(_ isWanted: Bool) {
-        guard phase == .running else { return }
+        guard phase == .running, !hasStopped else { return }
         engine.setOptionalRep(isWanted)
         Haptics.play([.optionalChoice(added: isWanted)])
         save(flushBeltNow: false)
     }
 
     func setBeltSpeed(_ speed: Double) {
-        guard phase == .running else { return }
+        guard phase == .running, !hasStopped else { return }
         engine.setBeltSpeed(speed)
         save(flushBeltNow: false)
     }
@@ -484,6 +500,7 @@ final class RunSession: NSObject {
     /// offered optional rep; otherwise pauses or resumes.
     func handleSideButtons() {
         guard phase == .running else { return }
+        guard !hasStopped else { return asksToSave = true }
         if clock.isPaused { return togglePause() }
         guard !press() else { return }
         // A double press at the end of a set shouldn't pause the rest.
@@ -512,8 +529,11 @@ final class RunSession: NSObject {
 
     /// HealthKit says a moment later that it did.
     private func setPausedAndWait(_ paused: Bool) async {
-        guard clock.isPaused != paused else { return }
-        togglePause()
+        guard phase == .running, !hasStopped else { return }
+        if paused { session?.pause() } else { session?.resume() }
+        #if DEBUG
+        if session == nil { setPaused(paused, at: .now) }
+        #endif
         for _ in 0..<20 where clock.isPaused != paused { try? await Task.sleep(for: .milliseconds(100)) }
     }
 
@@ -530,6 +550,16 @@ final class RunSession: NSObject {
     /// clock stops too, so the run doesn't seem to go on.
     private func recordingStopped(at date: Date) {
         if phase == .ready { return cancel() }
+        if phase == .starting {
+            endReady()
+            close()
+            strength = nil
+            watcher = nil
+            looksForTrack = false
+            LocationFeed.shared.stop()
+            phase = .idle
+            return
+        }
         guard phase == .running, !isEnding, !hasStopped else { return }
         setPaused(true, at: date)
         LocationFeed.shared.stop()
@@ -606,6 +636,7 @@ final class RunSession: NSObject {
 
     func closeSummary() {
         error = nil
+        if !isSaved { builder?.discardWorkout() }
         close()
         RunJournal.delete()
         phase = .idle
@@ -657,7 +688,8 @@ final class RunSession: NSObject {
         await flushBelt(final: true)
 
         var metadata: [String: Any] = [HKMetadataKeyIndoorWorkout: strength != nil || engine.isTreadmill]
-        if let title = strength.map({ $0.plan?.title }) ?? engine.plan?.title { metadata[HKMetadataKeyWorkoutBrandName] = title }
+        let title = if let strength { strength.plan?.title } else { engine.plan?.title }
+        if let title { metadata[HKMetadataKeyWorkoutBrandName] = title }
         try? await builder.addMetadata(metadata)
 
         // Each step on its own, so the coach can compare it with the plan. They're added now, when
@@ -748,7 +780,7 @@ extension RunSession: HKWorkoutSessionDelegate {
         let id = ObjectIdentifier(session)
         Task { @MainActor in
             guard self.isCurrent(id) else { return }
-            if self.phase == .ready { self.failToStart(error) } else { self.recordingStopped(at: .now) }
+            if self.phase == .ready || self.phase == .starting { self.failToStart(error) } else { self.recordingStopped(at: .now) }
         }
     }
 
@@ -761,6 +793,7 @@ extension RunSession: HKWorkoutSessionDelegate {
 
 extension RunSession: HKLiveWorkoutBuilderDelegate {
     nonisolated func workoutBuilder(_ builder: HKLiveWorkoutBuilder, didCollectDataOf types: Set<HKSampleType>) {
+        let id = ObjectIdentifier(builder)
         var distance: (meters: Double, date: Date)?
         var heartRate: Double?
         if types.contains(HKQuantityType(.distanceWalkingRunning)),
@@ -772,7 +805,10 @@ extension RunSession: HKLiveWorkoutBuilderDelegate {
             heartRate = builder.statistics(for: HKQuantityType(.heartRate))?
                 .mostRecentQuantity()?.doubleValue(for: HKUnit.count().unitDivided(by: .minute()))
         }
-        Task { @MainActor [distance, heartRate] in self.collect(distance: distance, heartRate: heartRate) }
+        Task { @MainActor [distance, heartRate] in
+            guard self.builder.map({ ObjectIdentifier($0) == id }) == true else { return }
+            self.collect(distance: distance, heartRate: heartRate)
+        }
     }
 
     nonisolated func workoutBuilderDidCollectEvent(_: HKLiveWorkoutBuilder) {}

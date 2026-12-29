@@ -150,9 +150,15 @@ struct WatchWorkoutTests {
         #expect(sent.strength?.map(\.title) == ["Strength", "Runner Strength"])
         #expect(sent.strength?.map(\.minutes) == [nil, 45])
         #expect(sent.strength?[1].structure == sampleStrength())
-        // What a watch kept from before there was strength still opens.
-        let old = try JSONDecoder().decode(RunPlanBook.self, from: Data(#"{"units":"mi","plans":[]}"#.utf8))
-        #expect(old.workouts.isEmpty)
+        // What a watch kept from before there was strength or isTrack still opens.
+        let legacyJSON = #"{"units":"mi","plans":[{"id":"w1","date":"2026-12-16","title":"Easy","isTreadmill":false,"minutes":40,"meters":8000,"isDone":false}]}"#
+        let old = try JSONDecoder().decode(RunPlanBook.self, from: Data(legacyJSON.utf8))
+        #expect(old.plans.count == 1 && !old.plans[0].isTrack)
+        // Coordinate parsing handles signed decimals and N/S/E/W suffixes without flipping hemispheres.
+        #expect(Coordinate(text: "41.88032° N, 87.62345° W") == Coordinate(latitude: 41.88032, longitude: -87.62345))
+        #expect(Coordinate(text: "33.8688° S, 151.2093° E") == Coordinate(latitude: -33.8688, longitude: 151.2093))
+        #expect(Coordinate(text: "-41.88° N, 87.62° W") == nil)
+        #expect(Coordinate(text: "41.88, -87.62, extra") == nil)
     }
 
     @Test func intervalsBecomeACustomWorkout() throws {

@@ -122,6 +122,13 @@ describe('weekly review grader', () => {
     assert.deepEqual(graded({ ...byDistance, track: true }), ['no-track']);
     const [course] = caseById('tempo-on-a-measured-course').courses!;
     assert.deepEqual(graded({ ...byDistance, course }), []);
+    const offMark = { structure: { blocks: [{ repeat: 4, steps: [{ purpose: 'work' as const, distanceMeters: 500 }] }] } };
+    assert.deepEqual(graded({ ...offMark, course }), ['distance-only-where-measured']);
+    const raceBadWarmup = {
+      workoutType: 'race' as const,
+      structure: { warmup: { distanceMeters: 2000 }, blocks: [{ repeat: 1, steps: [{ purpose: 'work' as const, distanceMeters: 5000 }] }] },
+    };
+    assert.deepEqual(graded(raceBadWarmup), ['distance-only-where-measured']);
   });
 
   it('wants the rest by distance when the athlete runs 200 on, 200 off', () => {

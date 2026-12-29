@@ -129,6 +129,8 @@ nonisolated struct RunEngine: Codable, Sendable {
     private var correction = 0.0
     private var anchor: Anchor?
     private var lines: MeasuredLines?
+    /// On an asymmetric loop course, whether the runner is going in the order its splits were saved.
+    private var courseForward: Bool?
     /// The line of the track or course that the runner is standing at or passing.
     var nearLine: Int?
 
@@ -162,9 +164,10 @@ nonisolated struct RunEngine: Codable, Sendable {
     }
 
     /// On a course, a rep's splits are at the marks it passes, not every so many meters.
-    private static func withSplits(_ step: RunStep, at course: Course?, from mark: Int?) -> RunStep {
+    private static func withSplits(_ step: RunStep, at course: Course?, from mark: Int?, forward: Bool? = nil) -> RunStep {
         guard let course, step.kind == .work, case .distance(let meters) = step.goal,
-              let ends = course.splitEnds(of: meters, from: mark),
+              let ends = course.splitEnds(of: meters, from: mark, forward: forward)
+                ?? (forward == nil ? nil : course.splitEnds(of: meters, from: mark)),
               // A long one without marks on the way still has its miles or kilometers.
               ends.count > 1 || meters <= WorkoutStep.longStepMeters else { return step }
         var step = step
@@ -422,6 +425,16 @@ nonisolated struct RunEngine: Codable, Sendable {
             guard splits.count < ends.count else { return nil }
             let boundary = stepStart.meters + ends[splits.count]
             guard now.meters >= boundary + waitForLine(at: boundary) else { return nil }
+            // On an asymmetric loop run in reverse, no forward mark appears at the forward split.
+            // Switch to reverse splits before firing a phantom forward split.
+            if splits.isEmpty, step.kind == .work, courseForward == nil,
+               let course = lines?.course, course.isLoop, let anchor,
+               let reverseEnds = course.splitEnds(of: goal, from: anchor.line, forward: false),
+               reverseEnds != ends, let reverseFirst = reverseEnds.first, reverseFirst > ends[0] + Course.tolerance {
+                courseForward = false
+                steps[index].splitEnds = reverseEnds
+                return nil
+            }
             let earliest = stepStart.seconds + splits.reduce(0) { $0 + $1.seconds }
             let seconds = min(max(time(atMeters: boundary), earliest), now.seconds)
             return endSplit(at: RunMark(seconds: seconds, meters: boundary))
@@ -487,7 +500,7 @@ nonisolated struct RunEngine: Codable, Sendable {
             } else {
                 anchor = lines == nil ? nil : nearLine.map { Anchor(meters: mark.meters, line: $0) }
             }
-            steps[index] = Self.withSplits(step, at: lines?.course, from: nearLine)
+            steps[index] = Self.withSplits(step, at: lines?.course, from: anchor?.line ?? nearLine, forward: courseForward)
         }
         cues.append(.begin(step.kind))
         return cues
@@ -573,6 +586,18 @@ nonisolated struct RunEngine: Codable, Sendable {
             self.anchor = Anchor(meters: here, line: line)
             return []
         }
+        if let course = lines.course, course.isLoop, anchor.line != line,
+           let fwd = course.distance(from: anchor.line, to: line, near: here - anchor.meters, forward: true),
+           let rev = course.distance(from: anchor.line, to: line, near: here - anchor.meters, forward: false),
+           abs(fwd - rev) > 2 {
+            let forward = abs(fwd - (here - anchor.meters)) < abs(rev - (here - anchor.meters))
+            if courseForward != forward {
+                courseForward = forward
+                if splits.isEmpty, step.kind == .work {
+                    steps[index] = Self.withSplits(step, at: course, from: anchor.line, forward: forward)
+                }
+            }
+        }
         setMeters(anchor.meters + gap, at: seconds, line: line)
         return tick(at: now.seconds)
     }
@@ -585,11 +610,11 @@ nonisolated struct RunEngine: Codable, Sendable {
     }
 
     /// The runner is at a line: the one given, the one they're next to, or the one that's as far from
-    /// the last as they've gone. Without knowing which, the course waits for the next.
+    /// the last as they've gone. Without knowing which, don't fabricate a line anchor.
     private mutating func setAnchor(at meters: Double, line: Int?) {
         guard let lines else { return }
         let known = line ?? nearLine ?? anchor.flatMap { lines.line(from: $0.line, after: meters - $0.meters) }
-        anchor = (known ?? (lines.course == nil ? 0 : nil)).map { Anchor(meters: meters, line: $0) }
+        anchor = known.map { Anchor(meters: meters, line: $0) }
     }
 
     // MARK: The athlete
@@ -649,9 +674,10 @@ nonisolated struct RunEngine: Codable, Sendable {
         let meters = max(stepStart.meters, measured(at: seconds) + correction)
         guard case .distance = step.goal, splits.isEmpty, seconds >= stepStart.seconds,
               seconds - stepStart.seconds < limit, meters - stepStart.meters < 40 else { return false }
+        if let line, let anchor, anchor.line != line { return false }
         startStep(at: RunMark(seconds: seconds, meters: meters))
         setAnchor(at: meters, line: line)
-        steps[index] = Self.withSplits(step, at: lines?.course, from: line ?? nearLine)
+        steps[index] = Self.withSplits(step, at: lines?.course, from: anchor?.line ?? line ?? nearLine, forward: courseForward)
         return true
     }
 

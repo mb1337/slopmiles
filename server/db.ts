@@ -3216,23 +3216,25 @@ export function saveCourse(course: MeasuredCourse): MeasuredCourse {
       course.createdAt,
       course.updatedAt
     );
-    const todayIso = getLocalDateIso(new Date(), getScheduleConfig().timezone);
-    const rows = db
-      .prepare('SELECT id, analysis_json FROM weekly_reports WHERE plan_end_date >= ?')
-      .all(todayIso) as unknown as Array<{ id: string; analysis_json: string }>;
-    for (const row of rows) {
-      const analysis = JSON.parse(row.analysis_json) as WeeklyReportRecord['analysis'];
-      let changed = false;
-      for (const workout of analysis.plan) {
-        if (workout.course?.id !== course.id || workout.date < todayIso || workout.completed) continue;
-        workout.course = toWorkoutCourse(course);
-        changed = true;
-      }
-      if (changed) {
-        db.prepare('UPDATE weekly_reports SET analysis_json = ? WHERE id = ?').run(
-          JSON.stringify(analysis),
-          row.id
-        );
+    if (!course.track) {
+      const todayIso = getLocalDateIso(new Date(), getScheduleConfig().timezone);
+      const rows = db
+        .prepare('SELECT id, analysis_json FROM weekly_reports WHERE plan_end_date >= ?')
+        .all(todayIso) as unknown as Array<{ id: string; analysis_json: string }>;
+      for (const row of rows) {
+        const analysis = JSON.parse(row.analysis_json) as WeeklyReportRecord['analysis'];
+        let changed = false;
+        for (const workout of analysis.plan) {
+          if (workout.course?.id !== course.id || workout.date < todayIso || workout.completed) continue;
+          workout.course = toWorkoutCourse(course);
+          changed = true;
+        }
+        if (changed) {
+          db.prepare('UPDATE weekly_reports SET analysis_json = ? WHERE id = ?').run(
+            JSON.stringify(analysis),
+            row.id
+          );
+        }
       }
     }
     touchCoachContextUpdatedAt();

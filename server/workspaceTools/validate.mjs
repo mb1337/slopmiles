@@ -149,8 +149,15 @@ const findCourse = (w) =>
       courses.find((c) => c.name.toLowerCase() === w.course.trim().toLowerCase()))
     : undefined;
 
-/** Days planned before runs off a track or course went by time only. They keep their steps. */
-const unmeasuredDates = new Set(config.unmeasuredDates || []);
+/** Days planned before runs off a track or course went by time only. They keep their unchanged steps. */
+const preservedUnmeasured = config.preservedUnmeasured && typeof config.preservedUnmeasured === 'object' ? config.preservedUnmeasured : {};
+/** Days that already had a deleted course keep it only if untouched on that same date. */
+const preservedCourses = config.preservedCourses && typeof config.preservedCourses === 'object' ? config.preservedCourses : {};
+const placeKey = (w) => `${Boolean(w?.treadmill)}|${Boolean(w?.track)}|${findCourse(w)?.id ?? ''}`;
+const isPreservedUnmeasured = (w) => {
+  const kept = w?.date ? preservedUnmeasured[w.date] : undefined;
+  return Boolean(kept && kept.place === placeKey(w) && JSON.stringify(w.structure ?? null) === JSON.stringify(kept.structure ?? null));
+};
 
 /** Mirrors `isCourseDistance` in shared/courses.ts. */
 function isCourseDistance({ distanceMeters: length, layout, splitsAtMeters }, meters) {
@@ -178,15 +185,21 @@ function validatePlace(w, label) {
     }
     return;
   }
-  if (w?.course && !findCourse(w)) {
-    const isTrack = tracks.some((t) => t.name.toLowerCase() === String(w.course).trim().toLowerCase());
-    errors.push(
-      isTrack
-        ? `${label}: "${w.course}" is a track; set "track": true instead of "course"`
-        : courses.length
-        ? `${label}: "course" must be the id of a course in courses.json: ${courses.map((c) => `${c.id} (${c.name})`).join(', ')}`
-        : `${label}: the athlete has no measured courses; remove "course" and plan by time or on a track`
-    );
+  if (w?.course) {
+    const course = findCourse(w);
+    const activeCourses = courses.filter((c) => !c.removed);
+    if (!course) {
+      const isTrack = tracks.some((t) => t.name.toLowerCase() === String(w.course).trim().toLowerCase());
+      errors.push(
+        isTrack
+          ? `${label}: "${w.course}" is a track; set "track": true instead of "course"`
+          : activeCourses.length
+          ? `${label}: "course" must be the id of a course in courses.json: ${activeCourses.map((c) => `${c.id} (${c.name})`).join(', ')}`
+          : `${label}: the athlete has no measured courses; remove "course" and plan by time or on a track`
+      );
+    } else if (course.removed && preservedCourses[w.date] !== course.id) {
+      errors.push(`${label}: "${course.name}" was removed; never pick a course marked removed`);
+    }
   }
   if (w && !w.track && !w.course && w.workoutType !== 'race' && w.targetDistanceKm > 0 && w.targetDurationMinutes === 0) {
     errors.push(`${label}: runs that aren't on a track or measured course go by time, so set targetDurationMinutes`);
@@ -195,7 +208,7 @@ function validatePlace(w, label) {
 
 /** Mirrors `allowsStepMeters` in shared/courses.ts: what's wrong with a step by distance, if anything. */
 function metersProblem(w, meters, isWork) {
-  if (w.track || w.treadmill || unmeasuredDates.has(w.date) || !isNum(meters)) return '';
+  if (w.track || w.treadmill || isPreservedUnmeasured(w) || !isNum(meters)) return '';
   const course = findCourse(w);
   if (course && isCourseDistance(course, meters)) return '';
   if (w.workoutType === 'race' && isWork) return '';
@@ -262,6 +275,7 @@ function validateStructure(w, label) {
       if (step.meters === undefined) fail(where, '"split" is only for steps with "meters"');
       else if (step.split !== 200 && step.split !== 400) fail(where, '"split" must be 200 or 400');
       else if (findCourse(w)) fail(where, '"split" is only for a track; a course gives splits at its own marks');
+      else if (!w.track && !isPreservedUnmeasured(w)) fail(where, '"split" is only for a track; leave it out here');
     }
     if (step.cue !== undefined && !(typeof step.cue === 'string' && step.cue.trim() && step.cue.trim().length <= 40)) {
       fail(where, '"cue" must be a few words, 40 characters at most');
@@ -906,7 +920,7 @@ function printPlanTotals(rel, roadmapRel) {
     }
   }
   for (const w of runs) {
-    if (w.readOnly || w.treadmill || w.track || w.course || w.workoutType === 'race' || unmeasuredDates.has(w.date)) continue;
+    if (w.readOnly || w.treadmill || w.track || w.course || w.workoutType === 'race' || isPreservedUnmeasured(w)) continue;
     const file = path.join(path.dirname(path.join(root, rel)), w.workoutFile || `workouts/${w.date}.md`);
     const text = `${w.title}\n${fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : ''}`;
     // "10K effort" and "8:30 per mile" are fine: they say how fast to run, not how far.

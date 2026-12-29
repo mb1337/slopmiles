@@ -60,14 +60,12 @@ nonisolated enum RunFormat {
         return (String(format: "%.2f", formatter.distanceValue(meters: meters)), formatter.unitLabel)
     }
 
-    /// "Last 400", "Last mile"
+    /// "Last 400", "Last 1000", "Last mile"
     static func splitName(_ meters: Double, units: UnitPreference) -> String {
-        if meters >= 1000 {
-            let whole = abs(meters - UnitFormatter(units: units).metersPerUnit) < 10
-            if whole { return units == .mi ? String(localized: "mile") : String(localized: "km") }
-            return String(format: "%.2f %@", meters / UnitFormatter(units: units).metersPerUnit, units.rawValue)
-        }
-        return "\(Int(meters.rounded()))"
+        let unit = UnitFormatter(units: units).metersPerUnit
+        if abs(meters - unit) < 10 { return units == .mi ? String(localized: "mile") : String(localized: "km") }
+        if meters <= 1000 { return "\(Int(meters.rounded()))" }
+        return String(format: "%.2f %@", meters / unit, units.rawValue)
     }
 
     /// Belt speed on its own: "9.2".

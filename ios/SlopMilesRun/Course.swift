@@ -61,24 +61,27 @@ nonisolated struct Course: Codable, Sendable, Hashable, Identifiable {
     }
 
     /// How far it is from one mark to another, by the way that's closest to what was measured.
-    func distance(from: Int, to: Int, near meters: Double) -> Double? {
+    func distance(from: Int, to: Int, near meters: Double, forward: Bool? = nil) -> Double? {
         let limit = max(0, meters) + 2 * distanceMeters
-        let ways = [true, false].flatMap { passes(from: from, forward: $0, upTo: limit) }.filter { $0.mark == to }.map(\.meters)
+        let directions = forward.map { [$0] } ?? [true, false]
+        let ways = directions.flatMap { passes(from: from, forward: $0, upTo: limit) }.filter { $0.mark == to }.map(\.meters)
         return (ways + (from == to ? [0] : [])).min { abs($0 - meters) < abs($1 - meters) }
     }
 
     /// The marks that can be this far from another.
-    func marks(from mark: Int, after meters: Double) -> Set<Int> {
-        Set([true, false].flatMap { passes(from: mark, forward: $0, upTo: meters + Self.tolerance) }
+    func marks(from mark: Int, after meters: Double, forward: Bool? = nil) -> Set<Int> {
+        let directions = forward.map { [$0] } ?? [true, false]
+        return Set(directions.flatMap { passes(from: mark, forward: $0, upTo: meters + Self.tolerance) }
             .filter { abs($0.meters - meters) <= Self.tolerance }.map(\.mark))
     }
 
     /// Where a rep of this length passes a mark, with its end last. It starts at the mark the runner
     /// is at, or else the first it fits from. Nil when it fits nowhere.
-    func splitEnds(of meters: Double, from mark: Int? = nil) -> [Double]? {
+    func splitEnds(of meters: Double, from mark: Int? = nil, forward: Bool? = nil) -> [Double]? {
+        let directions = forward.map { [$0] } ?? [true, false]
         for start in [mark].compactMap(\.self) + Array(marks.indices) {
-            for forward in [true, false] {
-                let passes = passes(from: start, forward: forward, upTo: meters + Self.tolerance)
+            for direction in directions {
+                let passes = passes(from: start, forward: direction, upTo: meters + Self.tolerance)
                 guard passes.contains(where: { abs($0.meters - meters) <= Self.tolerance }) else { continue }
                 return passes.map(\.meters).filter { $0 < meters - Self.tolerance } + [meters]
             }

@@ -65,6 +65,9 @@ describe('measured courses', () => {
     assert.match(error({ splits: [{ meters: 1000, ...at(990) }] }), /at least 50 m apart/);
     assert.match(error({ splits: [{ meters: 400, ...at(700) }] }), /start and 400 m split are 700 m apart/);
     assert.deepEqual(parseCoordinates('41.88032, -87.62345'), { latitude: 41.88032, longitude: -87.62345 });
+    assert.deepEqual(parseCoordinates('41.88032° N, 87.62345° W'), { latitude: 41.88032, longitude: -87.62345 });
+    assert.deepEqual(parseCoordinates('33.8688° S, 151.2093° E'), { latitude: -33.8688, longitude: 151.2093 });
+    assert.equal(parseCoordinates('-41.88° N, 87.62° W'), null);
     assert.equal(parseCoordinates('41.88'), null);
   });
 
@@ -108,13 +111,13 @@ describe('measured courses', () => {
     db.saveCourse(path1k);
     const { id, name, distanceMeters, start, end, splits } = path1k;
     const course = { id, name, distanceMeters, start, end, splits };
-    db.saveWeeklyReport(report([run(-1, { course }), run(0, { course }), run(1)]));
+    db.saveWeeklyReport(report([run(-1, { course }), run(0, { course, completed: true }), run(1, { course }), run(2)]));
     db.saveCourse({ ...path1k, distanceMeters: 1005 });
     const lengths = () => db.getWeeklyReportById('r1')!.analysis.plan.map((w) => w.course?.distanceMeters);
-    assert.deepEqual(lengths(), [1000, 1005, undefined]);
+    assert.deepEqual(lengths(), [1000, 1000, 1005, undefined]);
     assert.equal(db.deleteCourse('path'), true);
     assert.deepEqual(db.listCourses(), []);
-    assert.deepEqual(lengths(), [1000, 1005, undefined]);
+    assert.deepEqual(lengths(), [1000, 1000, 1005, undefined]);
   });
 
   function withWorkspace(
@@ -196,6 +199,10 @@ describe('measured courses', () => {
   it('runs a race by its distance anywhere, with the rest of the session by time', () => {
     withWorkspace([run(0)], ({ day, validate, changes }) => {
       day.workoutType = 'race';
+      day.structure = { warmup: { seconds: 900 }, blocks: [{ repeat: 1, steps: [{ purpose: 'work', meters: 5000, time: '20:30-21:00', split: 400 }] }] };
+      assert.match(validate(), /"split" is only for a track/);
+      assert.equal(changes()[0]?.patch.structure, undefined);
+
       day.structure = { warmup: { seconds: 900 }, blocks: [{ repeat: 1, steps: [{ purpose: 'work', meters: 5000, time: '20:30-21:00' }] }], cooldown: { seconds: 300 } };
       assert.match(validate(), /VALIDATION OK/);
       assert.equal(changes()[0].patch.structure?.blocks[0].steps[0].distanceMeters, 5000);
@@ -204,9 +211,9 @@ describe('measured courses', () => {
     });
   });
 
-  it('leaves days planned before the rule alone, and never shows the coach where a course is', () => {
+  it('leaves days planned before the rule alone, but validates them if replanned, and blocks removed courses', () => {
     const structure = { blocks: [{ repeat: 6, steps: [{ purpose: 'work' as const, distanceMeters: 800, minSpeedMps: 4, maxSpeedMps: 4.1 }] }] };
-    withWorkspace([run(0, { structure })], ({ dir, validate, changes }) => {
+    withWorkspace([run(0, { structure })], ({ dir, day, validate, changes }) => {
       assert.deepEqual(changes(), []);
       assert.doesNotMatch(validate(), /isn't on a track/);
       const text = fs.readFileSync(path.join(dir, 'courses.json'), 'utf8');
@@ -215,6 +222,40 @@ describe('measured courses', () => {
       assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir, 'tracks.json'), 'utf8')), [
         { name: 'High School', notes: 'Closed on game nights' },
       ]);
+
+      // Replanning the legacy day with new off-mark steps is validated normally.
+      day.course = 'path';
+      day.structure = reps(500, '2:00-2:05');
+      assert.match(validate(), /of 500 m doesn't start and end at marks/);
+      assert.equal(changes()[0]?.patch.structure, undefined);
     });
+
+    // A removed course stays on its untouched day, but can't be assigned to a different day.
+    const removedCourse = { id: 'old', name: 'Old Stretch', distanceMeters: 1000, start: at(0), end: at(990), splits: [] };
+    const active = report([run(0, { course: removedCourse }), run(1)]);
+    const ws = createChatWorkspace({
+      todayIso: today,
+      athlete: { name: 'Test', units: 'mi', coachingPhilosophy: '' } as unknown as AthleteProfile,
+      activeReport: active, allReports: [active], liveRuns: [], races: [], memories: [], courses: [],
+    });
+    try {
+      const file = path.join(ws.dir, 'plan', 'schedule.json');
+      const schedule = JSON.parse(fs.readFileSync(file, 'utf8'));
+      const runValidate = () => {
+        fs.writeFileSync(file, JSON.stringify(schedule));
+        try {
+          return execFileSync(process.execPath, ['tools/validate.mjs'], { cwd: ws.dir, encoding: 'utf8' });
+        } catch (err) {
+          const { stdout, stderr } = err as { stdout: string; stderr: string };
+          return `${stdout}${stderr}`;
+        }
+      };
+      assert.match(runValidate(), /VALIDATION OK/);
+      schedule[1].course = 'old';
+      assert.match(runValidate(), /was removed/);
+      assert.equal(ws.readChanges().workouts.find((w) => w.date === schedule[1].date)?.patch.course, undefined);
+    } finally {
+      ws.cleanup();
+    }
   });
 });

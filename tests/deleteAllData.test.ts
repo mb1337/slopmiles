@@ -261,6 +261,7 @@ describe('deleteAllUserData', () => {
     assert.equal(db.listRaces().length, 0);
     assert.equal(db.listShoes().length, 0);
     assert.equal(db.listRunShoeAssignments().length, 0);
+    assert.equal(db.listCourses().length, 0);
     assert.equal(db.listSchedulerLogs(50).length, 0);
     assert.equal(db.getKvUpdatedAt('coach_context_updated_at'), null);
     assert.equal(scheduler.getSchedulerStatus().recentLogs.length, 0);

@@ -133,10 +133,18 @@ function parsePoint(raw: unknown): GeoPoint | null {
   return { latitude: round(raw.latitude), longitude: round(raw.longitude) };
 }
 
-/** Reads coordinates pasted from a map: "41.88032, -87.62345". */
+/** Reads coordinates pasted from a map: "41.88032, -87.62345" or "41.88032° N, 87.62345° W". */
 export function parseCoordinates(text: string): GeoPoint | null {
-  const match = /^\s*\(?\s*(-?\d{1,2}(?:\.\d+)?)\s*°?\s*[,\s]\s*(-?\d{1,3}(?:\.\d+)?)\s*°?\s*\)?\s*$/.exec(text);
-  return match && parsePoint({ latitude: Number(match[1]), longitude: Number(match[2]) });
+  const match =
+    /^\s*\(?\s*([+-]?\d{1,2}(?:\.\d+)?)\s*°?\s*([NS])?\s*[,\s]\s*([+-]?\d{1,3}(?:\.\d+)?)\s*°?\s*([EW])?\s*\)?\s*$/i.exec(
+      text
+    );
+  if (!match) return null;
+  const [, latRaw, latHem, lonRaw, lonHem] = match;
+  if ((latHem && /^[+-]/.test(latRaw)) || (lonHem && /^[+-]/.test(lonRaw))) return null;
+  const latitude = Number(latRaw) * (latHem?.toUpperCase() === 'S' ? -1 : 1);
+  const longitude = Number(lonRaw) * (lonHem?.toUpperCase() === 'W' ? -1 : 1);
+  return parsePoint({ latitude, longitude });
 }
 
 export const formatCoordinates = ({ latitude, longitude }: GeoPoint): string =>

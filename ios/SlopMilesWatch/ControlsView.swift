@@ -39,26 +39,28 @@ struct ControlsView: View {
                 : Item(title: String(localized: "Pause"), image: "pause.fill", color: .yellow) { run.togglePause() })
         }
         items.append(Item(title: String(localized: "End"), image: "xmark", color: .red) { isEnding = true })
-        if let strength = run.strength {
-            items += strengthItems(strength)
-        } else if engine.endsByButton, !run.isPaused {
-            items.append(Item(title: String(localized: "Next Step"), image: "forward.fill", color: .slop) { run.pressSplit() })
-        } else if (engine.takesSplits || engine.restsByDistance), !run.isPaused {
-            items.append(Item(title: String(localized: "Split"), image: "flag.fill", color: .slop) { run.pressSplit() })
-        }
-        // During a strength workout `engine` is an empty run, which has none of these.
-        if let offer = engine.offer {
-            items.append(offer.isAdded
-                ? Item(title: String(localized: "Leave Out"), image: "minus.circle", color: .secondary) { run.setOptionalRep(false) }
-                : Item(title: String(localized: "Add Rep"), image: "plus.circle", color: .green) { run.setOptionalRep(true) })
-        }
-        if engine.canUndoSkip {
-            items.append(Item(title: String(localized: "Undo Skip"), image: "arrow.uturn.backward", color: .slop) { run.undoSkip() })
-        } else if engine.nextStep != nil, !engine.endsByButton || run.isPaused {
-            items.append(Item(title: String(localized: "Skip Step"), image: "forward.end.fill", color: .slop) { run.skipStep() })
-        }
-        if engine.step.kind == .recovery, engine.secondsLeft != nil {
-            items.append(Item(title: String(localized: "Rest +30"), image: "plus", color: .green) { run.addRest() })
+        if !run.hasStopped {
+            if let strength = run.strength {
+                items += strengthItems(strength)
+            } else if engine.endsByButton, !run.isPaused {
+                items.append(Item(title: String(localized: "Next Step"), image: "forward.fill", color: .slop) { run.pressSplit() })
+            } else if (engine.takesSplits || engine.restsByDistance), !run.isPaused {
+                items.append(Item(title: String(localized: "Split"), image: "flag.fill", color: .slop) { run.pressSplit() })
+            }
+            // During a strength workout `engine` is an empty run, which has none of these.
+            if let offer = engine.offer {
+                items.append(offer.isAdded
+                    ? Item(title: String(localized: "Leave Out"), image: "minus.circle", color: .secondary) { run.setOptionalRep(false) }
+                    : Item(title: String(localized: "Add Rep"), image: "plus.circle", color: .green) { run.setOptionalRep(true) })
+            }
+            if engine.canUndoSkip {
+                items.append(Item(title: String(localized: "Undo Skip"), image: "arrow.uturn.backward", color: .slop) { run.undoSkip() })
+            } else if engine.nextStep != nil, !engine.endsByButton || run.isPaused {
+                items.append(Item(title: String(localized: "Skip Step"), image: "forward.end.fill", color: .slop) { run.skipStep() })
+            }
+            if engine.step.kind == .recovery, engine.secondsLeft != nil {
+                items.append(Item(title: String(localized: "Rest +30"), image: "plus", color: .green) { run.addRest() })
+            }
         }
         items.append(Item(title: String(localized: "Lock"), image: "drop.fill", color: .cyan) {
             WKInterfaceDevice.current().enableWaterLock()

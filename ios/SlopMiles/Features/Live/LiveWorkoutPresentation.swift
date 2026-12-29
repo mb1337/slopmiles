@@ -6,11 +6,13 @@ extension View {
 }
 
 private struct LiveWorkoutPresentation: ViewModifier {
+    @Environment(\.scenePhase) private var scenePhase
     private var live: LiveWorkoutStore { .shared }
 
     func body(content: Content) -> some View {
         bar(content)
             .fullScreenCover(isPresented: Bindable(live).isShown) { LiveWorkoutScreen() }
+            .onChange(of: scenePhase) { if scenePhase == .active { live.cleanupStaleActivity() } }
     }
 
     private var hasBar: Bool { live.workout != nil && !live.isShown }
@@ -21,7 +23,14 @@ private struct LiveWorkoutPresentation: ViewModifier {
             content.tabViewBottomAccessory(isEnabled: hasBar) { LiveWorkoutBar() }
         } else {
             // Without `isEnabled` the accessory would leave an empty bar.
-            content.safeAreaInset(edge: .top, spacing: 0) { if hasBar { LiveWorkoutBar().frame(height: 44) } }
+            content.safeAreaInset(edge: .top, spacing: 0) {
+                if hasBar {
+                    LiveWorkoutBar()
+                        .frame(height: 44)
+                        .background(.bar)
+                        .overlay(alignment: .bottom) { Divider() }
+                }
+            }
         }
     }
 }
@@ -76,9 +85,10 @@ struct LiveWorkoutScreen: View {
         TimelineView(.periodic(from: .now, by: 1)) { context in
             if let workout = live.workout {
                 let isLost = workout.isLost(at: context.date)
+                let activity = workout.activity(at: context.date)
                 VStack(spacing: 0) {
-                    header(workout, isLost: isLost, at: context.date)
-                    switch workout.activity(at: context.date) {
+                    header(workout, activity: activity, isLost: isLost)
+                    switch activity {
                     case .run(let engine):
                         if workout.isOver { LiveRunSummary(engine: engine) } else {
                             LiveRunView(engine: engine, workout: workout, isLost: isLost)
@@ -104,9 +114,9 @@ struct LiveWorkoutScreen: View {
         UIApplication.shared.isIdleTimerDisabled = live.workout?.isOver == false && scenePhase == .active
     }
 
-    private func header(_ workout: LiveWorkout, isLost: Bool, at date: Date) -> some View {
+    private func header(_ workout: LiveWorkout, activity: LiveWorkout.Activity, isLost: Bool) -> some View {
         HStack(alignment: .center, spacing: 12) {
-            let title = workout.activity(at: date).title(in: workout)
+            let title = activity.title(in: workout)
             VStack(alignment: .leading, spacing: 1) {
                 Text(title)
                     .displayFont(22)

@@ -318,6 +318,7 @@ struct DayDetailContent: View {
         workout.targetDurationMinutes > 0 || workout.targetDistanceKm > 0
             || workout.targetPaceDescription.flatMap(meaningful) != nil
             || workout.targetHrZone.flatMap(meaningful) != nil
+            || workout.placeLabel != nil
     }
 
     /// What the workout's runs add up to, to show next to its targets.

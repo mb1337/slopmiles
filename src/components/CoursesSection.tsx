@@ -24,8 +24,16 @@ const UNIT_METERS = { m: 1, km: 1000, mi: 1609.344 };
 type LengthUnit = keyof typeof UNIT_METERS;
 
 const toUnit = (meters: number, unit: LengthUnit) => String(Number((meters / UNIT_METERS[unit]).toFixed(unit === 'm' ? 1 : 3)));
-const toMeters = (text: string, unit: LengthUnit) =>
-  text.trim() ? Number(text.trim().replace(',', '.')) * UNIT_METERS[unit] : Number.NaN;
+const toMeters = (text: string, unit: LengthUnit) => {
+  const trimmed = text.trim();
+  if (!trimmed) return Number.NaN;
+  const normalized = /^\d{1,3}(,\d{3})+(\.\d+)?$/.test(trimmed)
+    ? trimmed.replace(/,/g, '')
+    : trimmed.includes('.')
+      ? trimmed
+      : trimmed.replace(',', '.');
+  return Number(normalized) * UNIT_METERS[unit];
+};
 
 /** Browsers only share the position over HTTPS or on localhost, not over plain HTTP on the LAN. */
 const canLocate = () => window.isSecureContext && 'geolocation' in navigator;
@@ -81,7 +89,9 @@ export function CoursesSection({
     const payload = { ...fields, notes: fields.notes ?? '' };
     const res = editing ? await api.updateCourse(editing.id, payload) : await api.createCourse(payload);
     setCourses(res.courses);
-    if (editing) onPlanChanged();
+    setLoaded(true);
+    setError(null);
+    if (editing && !editing.track) onPlanChanged();
   };
 
   const confirmDelete = async () => {
@@ -200,6 +210,7 @@ function CourseFormDialog({
   ...props
 }: Omit<CourseFormProps, 'course'> & { course: MeasuredCourse | null | undefined }) {
   const dialogRef = useRef<HTMLDialogElement | null>(null);
+  const pointerDownOnBackdrop = useRef(false);
   const titleId = useId();
   const open = course !== undefined;
 
@@ -217,6 +228,13 @@ function CourseFormDialog({
       // The event can arrive late, after the dialog has opened again.
       onClose={(e) => {
         if (!e.currentTarget.open) onClose();
+      }}
+      onPointerDown={(e) => {
+        pointerDownOnBackdrop.current = e.target === dialogRef.current;
+      }}
+      onClick={(e) => {
+        if (pointerDownOnBackdrop.current && e.target === dialogRef.current) onClose();
+        pointerDownOnBackdrop.current = false;
       }}
       className="slop-confirm-dialog slop-shoe-dialog rounded-2xl border border-black/[0.08] bg-slop-surface p-0 text-slop-ink shadow-2xl dark:border-white/[0.1]"
     >
@@ -250,7 +268,7 @@ function CourseForm({ course, units, titleId, onClose, onSubmit }: CourseFormPro
     }))
   );
   /** The 200 m line of a track. */
-  const [half, setHalf] = useState(course?.track ? formatCoordinates(course.splits[0]) : '');
+  const [half, setHalf] = useState(course?.track && course.splits[0] ? formatCoordinates(course.splits[0]) : '');
   const [notes, setNotes] = useState(course?.notes ?? '');
   const [locating, setLocating] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -333,7 +351,9 @@ function CourseForm({ course, units, titleId, onClose, onSubmit }: CourseFormPro
       await onSubmit(parsed.course);
       onClose();
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      if (!(err instanceof AuthRequiredError)) {
+        setError(err instanceof Error ? err.message : String(err));
+      }
       setSaving(false);
     }
   };

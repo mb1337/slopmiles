@@ -314,10 +314,11 @@ struct LiveControl: View {
     }
 
     var body: some View {
+        let isPending = live.pending.contains(action)
         Button { Task { await live.send(action, step: step) } } label: {
             VStack(spacing: 4) {
                 Group {
-                    if live.pending == action { ProgressView().tint(isMain ? .white : SlopTheme.ink) } else { Image(systemName: image).font(.title3.weight(.semibold)) }
+                    if isPending { ProgressView().tint(isMain ? .white : SlopTheme.ink) } else { Image(systemName: image).font(.title3.weight(.semibold)) }
                 }
                 .frame(height: 22)
                 Text(title).bodyFont(13, weight: .semibold).lineLimit(1).minimumScaleFactor(0.7)
@@ -325,6 +326,7 @@ struct LiveControl: View {
             .frame(maxWidth: .infinity, minHeight: 60)
         }
         .buttonStyle(LiveControlStyle(isMain: isMain))
+        .disabled(isPending)
     }
 }
 

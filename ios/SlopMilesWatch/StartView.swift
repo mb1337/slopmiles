@@ -196,16 +196,18 @@ struct PlanView: View {
         if let chosen { return chosen }
         if plan.isTreadmill { return .treadmill }
         if plan.course != nil { return .course }
-        return plan.suitsTrack && track != nil ? .track : .road
+        return plan.suitsTrack && (track != nil || !tracks.tracks.isEmpty) ? .track : .road
     }
 
     private var track: Track? { tracks.track(for: plan, near: location.recent?.point) }
+    private var canAutoTrack: Bool { !plan.isTreadmill && track == nil && plan.suitsTrack && !tracks.tracks.isEmpty }
 
     var body: some View {
         @Bindable var tracks = tracks
         List {
             Button {
-                Task { await run.prepare(plan: plan, units: phone.units, on: chosen == nil ? nil : surface) }
+                let selected: RunSession.Surface? = if chosen == nil || (chosen == .track && track == nil) { nil } else { surface }
+                Task { await run.prepare(plan: plan, units: phone.units, on: selected) }
             } label: {
                 Label("Get Ready", systemImage: "figure.run").frame(maxWidth: .infinity)
             }
@@ -215,21 +217,22 @@ struct PlanView: View {
             PlanNote(plan: .run(plan))
             if place != .treadmill { GPSStatus().listRowBackground(Color.clear) }
 
-            if plan.isTrack, track == nil {
+            if plan.isTrack, track == nil, place != .road {
                 Text(tracks.tracks.isEmpty
                     ? "Planned on a track. Save yours in SlopMiles on your iPhone, under Settings, and its lines set your distance right."
                     : "Planned on a track. Your watch switches to a saved track when you get there.")
                     .font(.footnote).foregroundStyle(.secondary).listRowBackground(Color.clear)
             }
-            if !plan.isTreadmill, track != nil || plan.course != nil {
+            if !plan.isTreadmill, track != nil || plan.course != nil || canAutoTrack {
                 Picker("Where", selection: Binding(get: { place }, set: { chosen = $0 })) {
                     Text("Road").tag(Place.road)
                     if let track { Text(track.name).tag(Place.track) }
+                    else if canAutoTrack { Text("Track when there").tag(Place.track) }
                     if let course = plan.course { Text(course.name).tag(Place.course) }
                 }
             }
             // Also for a track the warm-up goes to, since there's no picking a lane during the run.
-            if place == .track || (chosen == nil && plan.suitsTrack && !tracks.tracks.isEmpty) {
+            if place == .track {
                 Stepper(value: $tracks.lane, in: 1...8) {
                     // A stepper's own text size is too big for this.
                     Text("Lane \(tracks.lane)").font(.headline).lineLimit(1).fixedSize()

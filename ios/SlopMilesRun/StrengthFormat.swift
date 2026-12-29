@@ -24,7 +24,7 @@ nonisolated enum StrengthFormat {
         part.target.reps?.nonEmpty ?? part.seconds.flatMap { UnitFormatter(units: .mi).goal(of: WorkoutStep(durationSeconds: $0)) }
     }
 
-    /// "Split squat · 10/leg", "Rest · 60 sec", "Hip mobility · 5 min".
+    /// "Split squat · 10/leg", "Rest · 1 min", "Hip mobility · 5 min".
     static func summary(of part: StrengthPart) -> String {
         [name(of: part), amount(of: part)].compactMap(\.self).joined(separator: " · ")
     }

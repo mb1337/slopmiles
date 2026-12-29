@@ -65,7 +65,7 @@ nonisolated struct StrengthEngine: Codable, Sendable {
     var endsByButton: Bool {
         switch part.kind {
         case .steady, .extra: false
-        case .recovery where part.seconds != nil: !isRestJustStarted
+        case .recovery: !isRestJustStarted
         default: part.seconds == nil || isWarmupOver
         }
     }
@@ -74,7 +74,7 @@ nonisolated struct StrengthEngine: Codable, Sendable {
     var waitsForAthlete: Bool { endsByButton && (part.kind != .recovery || part.seconds == nil) }
     /// In a rest, or after the warm-up, when the next set matters more than this step.
     var isBetweenSets: Bool { part.kind == .recovery || isWarmupOver }
-    var isRestJustStarted: Bool { canAddRest && stepSeconds < Self.restGuard }
+    var isRestJustStarted: Bool { part.kind == .recovery && stepSeconds < Self.restGuard }
 
     var canGoBack: Bool { !before.isEmpty }
     var canAddRest: Bool { part.kind == .recovery && part.seconds != nil }
@@ -159,17 +159,29 @@ nonisolated struct StrengthEngine: Codable, Sendable {
     /// "I'm done with this": ends a set by reps, starts the first set once the warm-up is over, or the
     /// next one before the rest is up. No cues means that there was nothing for it to do.
     mutating func pressNext(at seconds: Double) -> [RunCue] {
-        let cues = tick(at: seconds)
+        var next = self
+        let cues = next.tick(at: seconds)
         // A step that just ended by itself is what the athlete meant.
-        guard cues.allSatisfy({ $0 == .countdown || $0 == .warmupOver }) else { return cues }
-        return endsByButton ? endByAthlete(cutShort: false) : []
+        guard cues.allSatisfy({ $0 == .countdown || $0 == .warmupOver }) else {
+            self = next
+            return cues
+        }
+        guard next.endsByButton else { return [] }
+        self = next
+        return endByAthlete(cutShort: false)
     }
 
     /// Goes on to the next step without having done this one.
     mutating func skipStep(at seconds: Double) -> [RunCue] {
-        let cues = tick(at: seconds)
-        guard cues.allSatisfy({ $0 == .countdown || $0 == .warmupOver }) else { return cues }
-        return nextPart == nil ? [] : endByAthlete(cutShort: true)
+        var next = self
+        let cues = next.tick(at: seconds)
+        guard cues.allSatisfy({ $0 == .countdown || $0 == .warmupOver }) else {
+            self = next
+            return cues
+        }
+        guard next.nextPart != nil else { return [] }
+        self = next
+        return endByAthlete(cutShort: true)
     }
 
     private mutating func endByAthlete(cutShort: Bool) -> [RunCue] {

@@ -30,6 +30,29 @@ nonisolated struct RunPlan: Codable, Sendable, Hashable, Identifiable {
     }
     /// A saved track's lines would help: it's planned on one, or has reps to split.
     var suitsTrack: Bool { !isTreadmill && course == nil && (isTrack || usesTrackDistances) }
+
+    enum CodingKeys: String, CodingKey {
+        case id, date, time, title, isTreadmill, isTrack, course, minutes, meters, paceCue, heartRateCue, structure, isDone
+    }
+}
+
+extension RunPlan {
+    nonisolated init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        date = try c.decode(String.self, forKey: .date)
+        time = try c.decodeIfPresent(String.self, forKey: .time)
+        title = try c.decode(String.self, forKey: .title)
+        isTreadmill = try c.decode(Bool.self, forKey: .isTreadmill)
+        isTrack = try c.decodeIfPresent(Bool.self, forKey: .isTrack) ?? false
+        course = try c.decodeIfPresent(Course.self, forKey: .course)
+        minutes = try c.decode(Double.self, forKey: .minutes)
+        meters = try c.decode(Double.self, forKey: .meters)
+        paceCue = try c.decodeIfPresent(String.self, forKey: .paceCue)
+        heartRateCue = try c.decodeIfPresent(String.self, forKey: .heartRateCue)
+        structure = try c.decodeIfPresent(WorkoutStructure.self, forKey: .structure)
+        isDone = try c.decode(Bool.self, forKey: .isDone)
+    }
 }
 
 /// Every workout the watch knows about. A new one replaces the last.

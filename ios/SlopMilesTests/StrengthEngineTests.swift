@@ -78,5 +78,39 @@ struct StrengthEngineTests {
         #expect(resting.part.kind == .recovery && resting.timeLeft == 5)
         guard case .strength(let next) = received.activity(at: start + 161) else { Issue.record("Not strength"); return }
         #expect(next.part.set == 2 && next.stepSeconds == 1)
+
+        // A paused live workout does not advance.
+        var pausedClock = RunClock(start: start)
+        pausedClock.pause(at: start + 100)
+        let pausedLive = LiveWorkout(sentAt: start + 100, clock: pausedClock, state: .active, activity: .strength(engine))
+        guard case .strength(let frozen) = pausedLive.activity(at: start + 200) else { Issue.record("Not strength"); return }
+        #expect(frozen.seconds == engine.seconds && frozen.part.kind == .recovery)
+    }
+
+    @Test func untimedRestsKeepTheDoublePressGuardAndNoOpPressKeepsCountdown() {
+        let untimedRest = StrengthPlan(
+            id: "u", date: "2026-12-16", title: "Strength",
+            structure: StrengthStructure(blocks: [
+                .init(repeat: 2, steps: [
+                    StrengthStep(name: "Squat", reps: "8", purpose: "work"),
+                    StrengthStep(purpose: "recovery"),
+                ]),
+                .init(repeat: 1, steps: [StrengthStep(name: "Plank", durationSeconds: 10, purpose: "work")]),
+            ]),
+            isDone: false
+        )
+        var engine = StrengthEngine(plan: untimedRest)
+        #expect(engine.pressNext(at: 20) == [.begin(.recovery)])
+        #expect(engine.isRestJustStarted && !engine.endsByButton)
+        #expect(engine.pressNext(at: 21) == [])
+        _ = engine.tick(at: 24)
+        #expect(!engine.isRestJustStarted && engine.endsByButton && engine.waitsForAthlete)
+        #expect(engine.pressNext(at: 25) == [.begin(.work)])
+        #expect(engine.pressNext(at: 40) == [.begin(.recovery)])
+        _ = engine.tick(at: 44)
+        #expect(engine.pressNext(at: 45) == [.begin(.work)])
+        // Pressing during a timed hold must not swallow the 3-second countdown cue.
+        #expect(engine.pressNext(at: 52.5) == [])
+        #expect(engine.tick(at: 52.5) == [.countdown])
     }
 }

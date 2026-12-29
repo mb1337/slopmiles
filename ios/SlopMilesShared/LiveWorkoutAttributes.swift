@@ -12,6 +12,7 @@ nonisolated struct LiveWorkoutAttributes: ActivityAttributes {
         enum Clock: Codable, Hashable, Sendable {
             case down(from: Date, to: Date)
             case up(from: Date)
+            case overtime(from: Date)
             case still(String)
         }
 

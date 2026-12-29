@@ -12,8 +12,8 @@ final class LiveWorkoutStore: NSObject {
     private(set) var workout: LiveWorkout?
     /// The live screen is open. Closing it leaves a bar above the tabs to open it again.
     var isShown = false
-    /// The last button pressed, until the watch answers. Others still work: pausing can't wait.
-    private(set) var pending: LiveCommand.Action?
+    /// The buttons currently waiting on the watch. Others still work: pausing can't wait.
+    private(set) var pending: Set<LiveCommand.Action> = []
     /// The watch didn't answer the last one.
     private(set) var hasFailed = false
 
@@ -21,54 +21,86 @@ final class LiveWorkoutStore: NSObject {
     /// Kept for as long as the workout lasts, or the watch would stop mirroring it.
     @ObservationIgnored private var session: HKWorkoutSession?
     @ObservationIgnored private let card = LiveWorkoutCard()
+    /// True when the current `.finished` state was inferred from HealthKit mirroring rather than sent by the watch.
+    @ObservationIgnored private var isSynthesizedOver = false
+    @ObservationIgnored private var pendingMirrorEnd: Task<Void, Never>?
+    @ObservationIgnored private var failClearTask: Task<Void, Never>?
 
     /// Watches for a workout starting on the watch, which opens the app in the background.
     func listen() {
         card.adopt()
         guard HKHealthStore.isHealthDataAvailable() else { return }
         health.workoutSessionMirroringStartHandler = { @Sendable session in
+            session.delegate = self
             Task { @MainActor in self.follow(session) }
         }
     }
 
     /// The watch sent where the workout is now.
     func receive(_ new: LiveWorkout) {
+        pendingMirrorEnd?.cancel()
+        pendingMirrorEnd = nil
         if let workout {
-            // Messages can overtake each other.
-            guard new.id == workout.id ? new.sentAt > workout.sentAt && !workout.isOver : new.id > workout.id else { return }
+            if new.id == workout.id {
+                // Messages can overtake each other, unless an authoritative update supersedes a synthesized end.
+                let supersedesSynthesis = isSynthesizedOver
+                guard supersedesSynthesis || (new.sentAt > workout.sentAt && !workout.isOver) else { return }
+            } else {
+                guard new.id > workout.id else { return }
+            }
         }
         let isNew = new.id != workout?.id
         // Only the end of a workout that was never shown, or was closed already.
         if isNew, new.isOver { return card.end() }
-        if isNew { (isShown, hasFailed) = (true, false) }
+        if isNew {
+            card.end()
+            (isShown, hasFailed) = (true, false)
+        }
+        isSynthesizedOver = false
         workout = new
         if new.isOver { finish(new) } else { card.show(.init(new, at: .now)) }
     }
 
     /// Asks the watch, which has the run, and shows what came of it. Nothing changes here by itself.
     func send(_ action: LiveCommand.Action, step: Int) async {
-        guard let workout, !workout.isOver else { return }
-        pending = action
+        guard let workout, !workout.isOver, !pending.contains(action) else { return }
+        pending.insert(action)
+        failClearTask?.cancel()
         hasFailed = false
-        defer { if pending == action { pending = nil } }
+        defer { pending.remove(action) }
         do {
             if let answer = try await WatchLink.shared.send(LiveCommand(workout: workout.id, step: step, action: action)) {
                 receive(answer)
+            } else {
+                markFailed()
             }
         } catch {
-            hasFailed = true
-            Task {
-                try? await Task.sleep(for: .seconds(6))
-                hasFailed = false
-            }
+            markFailed()
+        }
+    }
+
+    private func markFailed() {
+        hasFailed = true
+        failClearTask?.cancel()
+        failClearTask = Task {
+            try? await Task.sleep(for: .seconds(6))
+            if !Task.isCancelled { hasFailed = false }
         }
     }
 
     /// From the bar above the tabs, or the Live Activity.
     func open() { if workout != nil { isShown = true } }
 
+    /// Clears an adopted Live Activity that went stale while no live workout is tracked.
+    func cleanupStaleActivity() {
+        if workout == nil { card.cleanupOrphaned() }
+    }
+
     /// Done with it, or the watch is gone and won't say how it ended.
     func close() {
+        pendingMirrorEnd?.cancel()
+        pendingMirrorEnd = nil
+        isSynthesizedOver = false
         isShown = false
         workout = nil
         session = nil
@@ -88,7 +120,10 @@ final class LiveWorkoutStore: NSObject {
     }
 
     private func follow(_ session: HKWorkoutSession) {
+        pendingMirrorEnd?.cancel()
+        pendingMirrorEnd = nil
         session.delegate = self
+        if self.session !== session, workout == nil { card.end() }
         self.session = session
         // Only now may the app start a Live Activity from the background. The first message can come
         // before or after this.
@@ -97,6 +132,23 @@ final class LiveWorkoutStore: NSObject {
                 ? .init(title: String(localized: "Run"), clock: .up(from: session.startDate ?? .now))
                 : .init(title: String(localized: "Strength"), clock: .up(from: session.startDate ?? .now), symbol: LiveStrengthText.symbol))
         card.show(state, onlyFirst: true)
+    }
+
+    private func handleMirroredSessionEnded(_ id: ObjectIdentifier) {
+        guard let current = self.session, ObjectIdentifier(current) == id else { return }
+        guard let last = self.workout, !last.isOver else { return self.close() }
+        // Give WatchConnectivity a moment to deliver `.discarded` or the final `.finished` snapshot first.
+        pendingMirrorEnd?.cancel()
+        pendingMirrorEnd = Task {
+            try? await Task.sleep(for: .milliseconds(1500))
+            guard !Task.isCancelled, let current = self.session, ObjectIdentifier(current) == id else { return }
+            guard var latest = self.workout, !latest.isOver else { return self.close() }
+            latest.state = .finished
+            latest.sentAt = .now
+            self.isSynthesizedOver = true
+            self.workout = latest
+            self.finish(latest)
+        }
     }
 }
 
@@ -107,12 +159,7 @@ extension LiveWorkoutStore: HKWorkoutSessionDelegate {
         guard state == .ended else { return }
         let id = ObjectIdentifier(session)
         Task { @MainActor in
-            // It ended without a message, as when the watch app crashed.
-            guard let current = self.session, ObjectIdentifier(current) == id else { return }
-            guard var last = self.workout, !last.isOver else { return self.close() }
-            last.state = .finished
-            last.sentAt = .now
-            self.receive(last)
+            self.handleMirroredSessionEnded(id)
         }
     }
 
@@ -128,18 +175,37 @@ final class LiveWorkoutCard {
     /// It was shown for this workout. When the athlete swipes it away, it stays away.
     private var wasShown = false
     private var last: (state: State, date: Date)?
+    /// Serializes ActivityKit updates and ends so they never overtake each other.
+    private var lastTask: Task<Void, Never>?
 
     private static let log = Logger(subsystem: "app.slopmiles.ios", category: "live")
 
-    /// Picks up the one from before the app was stopped, and clears any whose workout is long over.
+    private func enqueue(_ work: @escaping @Sendable () async -> Void) {
+        let previous = lastTask
+        lastTask = Task {
+            await previous?.value
+            await work()
+        }
+    }
+
+    /// Picks up the one from before the app was stopped, and clears any extras or stale ones.
     func adopt() {
         for old in Activity<LiveWorkoutAttributes>.activities {
             if current == nil, old.activityState == .active {
                 (current, wasShown) = (old.id, true)
-            } else if old.activityState == .stale {
+            } else if old.activityState == .active || old.activityState == .stale {
                 let id = old.id
-                Task { await Self.end(id, with: nil, dismissal: .immediate) }
+                enqueue { await Self.end(id, with: nil, dismissal: .immediate) }
             }
+        }
+    }
+
+    /// Ends an adopted Live Activity once it's stale or gone and no workout is active.
+    func cleanupOrphaned() {
+        for old in Activity<LiveWorkoutAttributes>.activities where old.activityState == .stale {
+            if old.id == current { (current, wasShown, last) = (nil, false, nil) }
+            let id = old.id
+            enqueue { await Self.end(id, with: nil, dismissal: .immediate) }
         }
     }
 
@@ -160,7 +226,7 @@ final class LiveWorkoutCard {
         guard !onlyFirst, let current else { return }
         if let last, last.state == state, -last.date.timeIntervalSinceNow < 30 { return }
         last = (state, .now)
-        Task { await Self.update(current, with: content) }
+        enqueue { await Self.update(current, with: content) }
     }
 
     @concurrent
@@ -178,7 +244,7 @@ final class LiveWorkoutCard {
         let ending = current
         (current, wasShown, last) = (nil, false, nil)
         guard let ending else { return }
-        Task {
+        enqueue {
             await Self.end(
                 ending, with: state.map { ActivityContent(state: $0, staleDate: nil) },
                 dismissal: state == nil ? .immediate : .after(.now.addingTimeInterval(15 * 60))
@@ -222,7 +288,7 @@ extension LiveWorkoutAttributes.ContentState {
         case .left(let left) where !workout.isCounting: .still(RunFormat.countdown(left))
         case .step(let seconds) where !workout.isCounting, .run(let seconds) where !workout.isCounting: .still(RunFormat.elapsed(seconds))
         case .left(let left) where left > 0: .down(from: moment(-stepSeconds), to: moment(left))
-        case .left(let left): .up(from: moment(left))
+        case .left(let left): .overtime(from: moment(left))
         case .step(let seconds), .run(let seconds): .up(from: moment(-seconds))
         }
     }

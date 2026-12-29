@@ -1062,8 +1062,10 @@ function writeCommonTools(
   options?: {
     initialCorrectionRunIds?: string[];
     initialRunNoteRunIds?: string[];
-    /** Days that can keep steps by distance away from a track or course: see `hasUnmeasuredSteps`. */
-    unmeasuredDates?: string[];
+    /** Days that can keep unchanged steps by distance away from a track or course: see `hasUnmeasuredSteps`. */
+    preservedUnmeasured?: Record<string, { place: string; structure: CoachStructure }>;
+    /** Days that already had a removed course and may keep it untouched. */
+    preservedCourses?: Record<string, string>;
     expectedPlanDays?: number;
     requireReviewMarkdown?: boolean;
     todayIso?: string;
@@ -1097,7 +1099,8 @@ function writeCommonTools(
         requireReviewMarkdown,
         initialCorrectionRunIds,
         initialRunNoteRunIds,
-        unmeasuredDates: options?.unmeasuredDates ?? [],
+        preservedUnmeasured: options?.preservedUnmeasured ?? {},
+        preservedCourses: options?.preservedCourses ?? {},
         maxFollowUpQuestions: MAX_FOLLOW_UP_QUESTIONS,
         maxFollowUpQuestionLength: MAX_FOLLOW_UP_QUESTION_LENGTH,
         vdotMin: VDOT_MIN,
@@ -1271,6 +1274,34 @@ export function workoutPatchesDiffer(a: ProposedWorkoutPatch, b: ProposedWorkout
 /** A course the coach can plan on, or one it can't any more but that a workout is still on. */
 type KnownCourse = MeasuredCourse | (WorkoutCourse & { notes?: undefined; removed: true });
 
+const hasActiveCourses = (courses: KnownCourse[]): boolean =>
+  courses.some((course) => !('removed' in course));
+
+function buildPreservedValidation(
+  workouts: Iterable<PlannedWorkout>,
+  units: UnitPreference,
+  courses: KnownCourse[]
+): {
+  preservedUnmeasured: Record<string, { place: string; structure: CoachStructure }>;
+  preservedCourses: Record<string, string>;
+} {
+  const removedIds = new Set(courses.filter((c) => 'removed' in c).map((c) => c.id));
+  const preservedUnmeasured: Record<string, { place: string; structure: CoachStructure }> = {};
+  const preservedCourses: Record<string, string> = {};
+  for (const workout of workouts) {
+    if (workout.course && removedIds.has(workout.course.id)) {
+      preservedCourses[workout.date] = workout.course.id;
+    }
+    if (workout.structure && hasUnmeasuredSteps(workout)) {
+      preservedUnmeasured[workout.date] = {
+        place: `${Boolean(workout.treadmill)}|${Boolean(workout.track)}|${workout.course?.id ?? ''}`,
+        structure: toCoachStructure(workout.structure, units, workout),
+      };
+    }
+  }
+  return { preservedUnmeasured, preservedCourses };
+}
+
 function collectCourses(
   courses: MeasuredCourse[] | undefined,
   workouts: Iterable<PlannedWorkout>
@@ -1390,13 +1421,35 @@ function parseRunFields(
     ? (courses.find((course) => course.id === wanted) ??
       courses.find((course) => course.name.toLowerCase() === wanted.toLowerCase()))
     : undefined;
-  const course = known && toWorkoutCourse(known);
-  const keepsMeters = Boolean(existing && hasUnmeasuredSteps(existing));
-  const structure = parseCoachStructure(entry.structure, units, {
-    treadmill,
-    allowsMeters: (meters, kind) =>
-      keepsMeters || allowsStepMeters({ workoutType, ...(track && { track }), course }, meters, kind),
-  });
+  const usable = known && (!('removed' in known) || existing?.course?.id === known.id) ? known : undefined;
+  const course = usable && toWorkoutCourse(usable);
+  const nextPlace = {
+    ...(treadmill ? { treadmill: true as const } : {}),
+    ...(track ? { track: true as const } : {}),
+    ...(course ? { course } : {}),
+  };
+  let structure: ReturnType<typeof parseCoachStructure> = null;
+  if (
+    existing &&
+    hasUnmeasuredSteps(existing) &&
+    existing.workoutType === workoutType &&
+    samePlace(nextPlace, existing)
+  ) {
+    const candidate = parseCoachStructure(entry.structure, units, {
+      treadmill,
+      allowsMeters: () => true,
+      allowsSplit: true,
+    });
+    if (candidate && structuresEqual(candidate, existing.structure)) structure = candidate;
+  }
+  if (!structure) {
+    structure = parseCoachStructure(entry.structure, units, {
+      treadmill,
+      allowsMeters: (meters, kind) =>
+        allowsStepMeters({ workoutType, ...(track && { track }), course }, meters, kind),
+      allowsSplit: track,
+    });
+  }
   return {
     ...(treadmill ? { treadmill } : {}),
     ...(track ? { track } : {}),
@@ -1472,7 +1525,7 @@ The athlete approves each change before it applies.
 
 ## \`plan/schedule.json\` & \`plan/workouts/<date>.md\`
    - Edit only the days the athlete asked to change or that your advice recommends changing, and never touch \`readOnly: true\` days. To move a workout, change the entries for both dates and both workout files; keep every \`date\` in place. When replacing a structured workout with rest or a steady run, remove \`structure\` (and \`treadmill\`, \`track\`, \`course\` or \`strengthStructure\` if they no longer apply).
-   - ${buildWorkoutScheduleGuidance(knownCourses.length > 0)}
+   - ${buildWorkoutScheduleGuidance(hasActiveCourses(knownCourses))}
    - ${workoutMarkdownGuidance}
 
 ## \`amend_review.json\`
@@ -1771,9 +1824,11 @@ export function createChatWorkspace(params: {
   writeCommonTools(dir, 'chat', {
     initialCorrectionRunIds: existingRunCorrections.map((c) => c.runId),
     initialRunNoteRunIds: existingRunNotes.map((n) => n.runId),
-    unmeasuredDates: [...editableByDate.values()]
-      .filter(({ original }) => hasUnmeasuredSteps(original))
-      .map(({ original }) => original.date),
+    ...buildPreservedValidation(
+      [...editableByDate.values()].map(({ original }) => original),
+      params.athlete.units,
+      knownCourses
+    ),
     todayIso: params.todayIso,
     weekStartDow,
     currentVdot: params.currentVdot,
@@ -2821,7 +2876,7 @@ export function createWeeklyReviewWorkspace(params: {
   writeCommonTools(dir, isInitialAssessmentMode ? 'initial_assessment' : 'weekly_review', {
     expectedPlanDays: planDates.length,
     requireReviewMarkdown,
-    unmeasuredDates: [...existingPlanByDate.values()].filter(hasUnmeasuredSteps).map((w) => w.date),
+    ...buildPreservedValidation(existingPlanByDate.values(), params.athlete.units, knownCourses),
     todayIso: params.todayIso,
     weekStartDow,
     currentVdot: params.currentVdot,
@@ -2907,7 +2962,7 @@ ${
 ` : ''}${requireReviewMarkdown ? '3' : '1'}. \`output/schedule.json\` & \`output/workouts/<date>.md\`:
    - Keep the exact ${planDaysCount} dates & \`dayOfWeek\` entries in order.
    - ${lockedDates.size > 0 ? 'Never modify days marked `readOnly: true` (already completed or in the past). ' : ''}**Amend in place rather than rewriting from scratch**: preserve existing workouts and structure that still fit well, and adjust only the upcoming days/targets that warrant changes based on the newly added runs, notes, races, corrections, or athlete request.
-   - ${buildWorkoutScheduleGuidance(knownCourses.length > 0)}
+   - ${buildWorkoutScheduleGuidance(hasActiveCourses(knownCourses))}
    - ${athletePlanFieldsGuidance}
    - If a race in \`races.json\` falls on one of the plan dates, set \`workoutType: "race"\` on that date.
    - ${workoutMarkdownGuidance}${canRetireNotes ? `
@@ -2950,7 +3005,7 @@ ${knownCourses.length > 0 ? coursesFileGuidance : ''}${tracksFileGuidance}- ${vd
    - ${roadmapFieldsGuidance}
 3. \`output/schedule.json\`:
    - Keep the exact ${planDaysCount} dates & \`dayOfWeek\` entries in order, aligned with Phase 1 of \`output/roadmap.json\`.${isPartialFirstWeek ? `\n   - Because this is a **${planDaysCount}-day partial first week**, scale volume and key sessions proportionally to ${planDaysCount}/7 of a normal week (do not cram 7 days of mileage into ${planDaysCount} days).` : ''}
-   - ${buildWorkoutScheduleGuidance(knownCourses.length > 0)}
+   - ${buildWorkoutScheduleGuidance(hasActiveCourses(knownCourses))}
    - ${athletePlanFieldsGuidance}
    - If a race in \`races.json\` falls on one of the plan dates, set \`workoutType: "race"\` on that date.
 4. \`output/workouts/<date>.md\`:
@@ -2996,7 +3051,7 @@ ${
 `
 }2. \`output/schedule.json\`:
    - Keep the exact ${planDaysCount} dates & \`dayOfWeek\` entries in order.${params.activeRoadmap ? ' Match volume and workouts to the phase covering the plan dates in `roadmap.json` (which can differ from today’s phase). Adjust for fatigue, injury or schedule constraints.' : ''}
-   - ${buildWorkoutScheduleGuidance(knownCourses.length > 0)}
+   - ${buildWorkoutScheduleGuidance(hasActiveCourses(knownCourses))}
    - ${athletePlanFieldsGuidance}
    - If a race in \`races.json\` falls on one of the ${planDaysCount} dates, set \`workoutType: "race"\` on that date.
 3. \`output/workouts/<date>.md\`:

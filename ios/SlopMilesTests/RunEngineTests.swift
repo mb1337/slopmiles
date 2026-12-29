@@ -467,6 +467,56 @@ struct RunEngineTests {
         #expect(paused.add(point(x: -10, y: 0), at: 100) == nil)
         paused.reset()
         #expect(paused.add(point(x: 10, y: 0), at: 101) == nil)
+
+        // Closely spaced course marks (50 m apart) are both detected, and out-of-order fixes are ignored.
+        let shortCourse = Course(
+            id: "s", name: "Short", distanceMeters: 200, start: point(x: 0, y: 0), end: point(x: 200, y: 0),
+            splits: [.init(meters: 50, latitude: point(x: 50, y: 0).latitude, longitude: point(x: 50, y: 0).longitude)]
+        )
+        var courseWatcher = LineWatcher(course: shortCourse)
+        var foundLines: [Int] = []
+        for second in 0...15 {
+            if let hit = courseWatcher.add(point(x: Double(second) * 5 - 10, y: 0), at: Double(second)) {
+                foundLines.append(hit.line)
+            }
+        }
+        #expect(foundLines == [0, 1])
+        // An out-of-order fix doesn't overwrite nearLine or last.
+        let savedNear = courseWatcher.nearLine
+        #expect(courseWatcher.add(point(x: 0, y: 0), at: 5) == nil)
+        #expect(courseWatcher.nearLine == savedNear)
+    }
+
+    @Test func reverseLoopAndCourseAnchorPreservation() throws {
+        func point(_ meters: Double) -> Coordinate { Coordinate(latitude: 40 + meters / 111_320, longitude: -88) }
+        let mark = point(400)
+        let loop = Course(id: "l", name: "Loop", distanceMeters: 1000, start: point(0), end: point(0),
+                          splits: [.init(meters: 400, latitude: mark.latitude, longitude: mark.longitude)])
+        let work = WorkoutStructure(blocks: [.init(repeat: 2, steps: [
+            WorkoutStep(distanceMeters: 1000, minSpeedMps: 3.9, maxSpeedMps: 4.1, purpose: "work"),
+            WorkoutStep(durationSeconds: 60, purpose: "recovery"),
+        ])])
+        // Running the asymmetric loop in reverse switches to [600, 1000] instead of firing a phantom 400 m split.
+        var runner = Runner(plan(work), course: loop, nearLine: 0)
+        runner.run(115, at: 4)
+        #expect(runner.engine.splits.isEmpty)
+        #expect(runner.engine.step.splitEnds == [600, 1000])
+        runner.run(35, at: 4)
+        runner.note(runner.engine.passLine(at: runner.seconds, line: 1))
+        #expect(runner.engine.splits.map(\.meters) == [600])
+        runner.run(100, at: 4)
+        runner.note(runner.engine.passLine(at: runner.seconds, line: 0))
+        #expect(try #require(runner.engine.lastRep).splits.map(\.meters) == [600, 400])
+
+        // Pressing split while away from a track doesn't create a fake anchor that delays later splits.
+        let track = Track(name: "Home", start: point(0), half: point(112))
+        var away = Runner(plan(intervals), track: (track, 1), nearLine: nil)
+        away.run(60, at: 0)
+        away.run(49, at: 4)
+        away.press()
+        #expect(away.engine.splits.count == 1)
+        away.run(52, at: 4)
+        #expect(away.engine.splits.count == 2)
     }
 
     @Test func aWarmupLessTrackWorkoutAnchorsAtStartLine() throws {

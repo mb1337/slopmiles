@@ -63,20 +63,21 @@ export function universalChecks(analysis: WeeklyReviewAnalysis): CheckResult[] {
     .filter((w) => w.treadmill && w.targetDistanceKm > 0)
     .map((w) => w.date);
   // The app drops steps that break the rule, so a structured session without them shows it too.
-  const unmeasured = plan.filter(
-    (w) =>
-      isRun(w) &&
-      !w.treadmill &&
+  const unmeasured = plan.filter((w) => {
+    if (!isRun(w) || w.treadmill) return false;
+    const hasBadStep =
+      Boolean(w.structure) &&
+      flattenStructure(w.structure!, { withOptional: true }).some(
+        (step) => step.distanceMeters && !allowsStepMeters(w, step.distanceMeters, step.kind)
+      );
+    if (hasBadStep) return true;
+    return (
       !w.track &&
       !w.course &&
       w.workoutType !== 'race' &&
-      (DISTANCE_REPS_RE.test(`${w.title}\n${w.details}`) ||
-        DISTANCE_TITLE_RE.test(w.title) ||
-        (w.structure &&
-          flattenStructure(w.structure, { withOptional: true }).some(
-            (step) => step.distanceMeters && !allowsStepMeters(w, step.distanceMeters, step.kind)
-          )))
-  );
+      (DISTANCE_REPS_RE.test(`${w.title}\n${w.details}`) || DISTANCE_TITLE_RE.test(w.title))
+    );
+  });
   const review = analysis.reviewMarkdown?.trim() ?? '';
   return [
     {

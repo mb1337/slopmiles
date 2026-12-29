@@ -38,26 +38,52 @@ struct LiveStrengthView: View {
     /// Between sets it's the next one, big enough to get into position from across the room.
     @ViewBuilder
     private var main: some View {
-        let isCompact = height == .compact
-        if engine.isBetweenSets, let next = engine.nextExercise {
-            number(RunFormat.clock(engine.mainClock), size: isCompact ? 80 : 120)
-            VStack(alignment: .leading, spacing: 4) {
-                Text(next.set == nil ? "Next" : "Next · \(StrengthFormat.title(of: next))").bodyFont(17, weight: .semibold).foregroundStyle(SlopTheme.muted)
-                name(of: next, lines: isCompact ? 2 : 3)
+        if height == .compact {
+            ViewThatFits(in: .vertical) {
+                VStack(alignment: .leading, spacing: 8) { mainContent(compact: false) }
+                VStack(alignment: .leading, spacing: 6) { mainContent(compact: true) }
             }
-            if let amount = StrengthFormat.amount(of: next) { LiveNumber(value: amount, size: Self.size(of: amount, 56)) }
         } else {
-            if part.target.name?.nonEmpty != nil { name(of: part, lines: 3) }
-            if let reps { number(reps, size: Self.size(of: reps, isCompact ? 96 : 120)) }
-            else { number(RunFormat.clock(engine.mainClock), size: isCompact ? 96 : 120) }
+            mainContent(compact: false)
         }
     }
 
-    /// "8-10 per side, slow" has to fit too.
-    private static func size(of amount: String, _ size: CGFloat) -> CGFloat { amount.count > 9 ? min(48, size) : size }
+    @ViewBuilder
+    private func mainContent(compact: Bool) -> some View {
+        let isCompact = height == .compact
+        if engine.isBetweenSets, let next = engine.nextExercise {
+            number(RunFormat.clock(engine.mainClock), size: compact ? 58 : isCompact ? 80 : 120)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(next.set == nil ? "Next" : "Next · \(StrengthFormat.title(of: next))").bodyFont(compact ? 15 : 17, weight: .semibold).foregroundStyle(SlopTheme.muted)
+                name(of: next, size: compact ? 26 : 34, lines: isCompact ? 2 : 3)
+            }
+            if let amount = StrengthFormat.amount(of: next) {
+                amountView(amount, size: compact ? 40 : 56, color: SlopTheme.ink)
+            }
+        } else {
+            if part.target.name?.nonEmpty != nil { name(of: part, size: compact ? 26 : 34, lines: 3) }
+            if let reps {
+                amountView(reps, size: compact ? 64 : isCompact ? 96 : 120, color: (engine.timeLeft ?? 0) <= -1 ? Hue.orange.strongText : slop.accent)
+                    .opacity(workout.isCounting ? 1 : 0.5)
+            } else {
+                number(RunFormat.clock(engine.mainClock), size: compact ? 68 : isCompact ? 96 : 120)
+            }
+        }
+    }
 
-    private func name(of part: StrengthPart, lines: Int) -> some View {
-        Text(StrengthFormat.name(of: part)).displayFont(34).lineLimit(lines).minimumScaleFactor(0.6).foregroundStyle(SlopTheme.ink)
+    /// "8-10 per side, slow" has to fit too, wrapping instead of truncating on narrow landscape columns.
+    private func amountView(_ value: String, size: CGFloat, color: Color) -> some View {
+        let fontSize: CGFloat = value.count >= 9 ? min(44, size) : size
+        return Text(value)
+            .font(.system(size: fontSize, weight: .bold, design: .rounded))
+            .monospacedDigit()
+            .foregroundStyle(color)
+            .lineLimit(value.count >= 9 ? 2 : 1)
+            .minimumScaleFactor(0.45)
+    }
+
+    private func name(of part: StrengthPart, size: CGFloat = 34, lines: Int) -> some View {
+        Text(StrengthFormat.name(of: part)).displayFont(size).lineLimit(lines).minimumScaleFactor(0.6).foregroundStyle(SlopTheme.ink)
     }
 
     private func number(_ value: String, size: CGFloat) -> some View {
@@ -96,22 +122,52 @@ struct LiveStrengthView: View {
     }
 
     /// The same as on the watch, except for ending the workout.
+    @ViewBuilder
     private var controls: some View {
         let isPaused = workout.clock.isPaused
-        return HStack(spacing: 10) {
-            LiveControl(
-                title: isPaused ? "Resume" : "Pause", image: isPaused ? "play.fill" : "pause.fill", isMain: isPaused,
-                action: isPaused ? .resume : .pause, step: engine.index
-            )
-            if engine.waitsForAthlete, !isPaused {
-                LiveControl(
-                    title: "\(StrengthFormat.button(after: engine))", image: part.kind == .work ? "checkmark" : "forward.fill",
-                    isMain: true, action: .startNext, step: engine.index
-                )
+        let showsStart = engine.waitsForAthlete && !isPaused
+        let showsSkip = engine.nextPart != nil && !(engine.isWarmupOver && showsStart)
+        let showsBack = engine.canGoBack
+        let showsRest = engine.canAddRest
+        let count = 1 + (showsStart ? 1 : 0) + (showsBack ? 1 : 0) + (showsSkip ? 1 : 0) + (showsRest ? 1 : 0)
+        if height == .compact, count >= 4 {
+            VStack(spacing: 8) {
+                HStack(spacing: 8) {
+                    LiveControl(
+                        title: isPaused ? "Resume" : "Pause", image: isPaused ? "play.fill" : "pause.fill", isMain: isPaused,
+                        action: isPaused ? .resume : .pause, step: engine.index
+                    )
+                    if showsStart {
+                        LiveControl(
+                            title: "\(StrengthFormat.button(after: engine))", image: part.kind == .work ? "checkmark" : "forward.fill",
+                            isMain: true, action: .startNext, step: engine.index
+                        )
+                    } else if showsRest {
+                        LiveControl(title: "Rest +30", image: "plus", action: .addRest, step: engine.index)
+                    }
+                }
+                HStack(spacing: 8) {
+                    if showsBack { LiveControl(title: "Go Back", image: "arrow.uturn.backward", action: .undoSkip, step: engine.index) }
+                    if showsSkip { LiveControl(title: "Skip Step", image: "forward.end.fill", action: .skipStep, step: engine.index) }
+                    if showsStart, showsRest { LiveControl(title: "Rest +30", image: "plus", action: .addRest, step: engine.index) }
+                }
             }
-            if engine.canGoBack { LiveControl(title: "Go Back", image: "arrow.uturn.backward", action: .undoSkip, step: engine.index) }
-            if engine.nextPart != nil { LiveControl(title: "Skip Step", image: "forward.end.fill", action: .skipStep, step: engine.index) }
-            if engine.canAddRest { LiveControl(title: "Rest +30", image: "plus", action: .addRest, step: engine.index) }
+        } else {
+            HStack(spacing: 10) {
+                LiveControl(
+                    title: isPaused ? "Resume" : "Pause", image: isPaused ? "play.fill" : "pause.fill", isMain: isPaused,
+                    action: isPaused ? .resume : .pause, step: engine.index
+                )
+                if showsStart {
+                    LiveControl(
+                        title: "\(StrengthFormat.button(after: engine))", image: part.kind == .work ? "checkmark" : "forward.fill",
+                        isMain: true, action: .startNext, step: engine.index
+                    )
+                }
+                if showsBack { LiveControl(title: "Go Back", image: "arrow.uturn.backward", action: .undoSkip, step: engine.index) }
+                if showsSkip { LiveControl(title: "Skip Step", image: "forward.end.fill", action: .skipStep, step: engine.index) }
+                if showsRest { LiveControl(title: "Rest +30", image: "plus", action: .addRest, step: engine.index) }
+            }
         }
     }
 }

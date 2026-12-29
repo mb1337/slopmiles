@@ -1758,6 +1758,14 @@ app.put('/api/courses/:id', (req, res) => {
     res.status(404).json({ error: 'Course not found' });
     return;
   }
+  if (typeof req.body?.track === 'boolean' && req.body.track !== Boolean(existing.track)) {
+    res.status(400).json({
+      error: existing.track
+        ? 'A track cannot be changed into a course.'
+        : 'A course cannot be changed into a track.',
+    });
+    return;
+  }
   // Fields left out keep their value. A course doesn't turn into a track, or a track into a course.
   const parsed = parseCourseFields({ ...existing, ...(req.body ?? {}), track: existing.track });
   if (!parsed.ok) {

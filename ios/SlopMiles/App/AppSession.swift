@@ -483,10 +483,11 @@ final class AppSession {
     /// Brings the watch up to date while the app stays in the background, such as a plan the coach
     /// wrote overnight.
     func refreshWatchInBackground() async {
-        guard watch.isEnabled else { return }
-        await loadReports()
+        async let reports: Void = loadReports()
+        async let courses: Void = loadCourses()
+        _ = await (reports, courses)
         updateWatch()
-        await watch.finishUpdates()
+        if watch.isEnabled { await watch.finishUpdates() }
     }
 
     /// After the data source changes, runs and roadmaps come from a different place.

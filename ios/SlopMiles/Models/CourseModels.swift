@@ -71,11 +71,18 @@ nonisolated extension Course {
 }
 
 nonisolated extension Coordinate {
-    /// Reads "41.88032, -87.62345", as copied from a map.
+    /// Reads "41.88032, -87.62345" or "41.88032° N, 87.62345° W", as copied from a map.
     init?(text: String) {
-        let parts = text.split(whereSeparator: { ", ()°".contains($0) }).compactMap { Double($0) }
-        guard parts.count == 2, abs(parts[0]) <= 90, abs(parts[1]) <= 180 else { return nil }
-        self.init(latitude: parts[0], longitude: parts[1])
+        let pattern = /^\s*\(?\s*([+-]?\d{1,2}(?:\.\d+)?)\s*°?\s*([NnSs])?\s*[,\s]\s*([+-]?\d{1,3}(?:\.\d+)?)\s*°?\s*([EeWw])?\s*\)?\s*$/
+        guard let match = text.firstMatch(of: pattern) else { return nil }
+        let (latRaw, latHem, lonRaw, lonHem) = (match.1, match.2, match.3, match.4)
+        if (latHem != nil && (latRaw.hasPrefix("+") || latRaw.hasPrefix("-")))
+            || (lonHem != nil && (lonRaw.hasPrefix("+") || lonRaw.hasPrefix("-"))) { return nil }
+        guard var lat = Double(latRaw), var lon = Double(lonRaw) else { return nil }
+        if latHem?.uppercased() == "S" { lat = -lat }
+        if lonHem?.uppercased() == "W" { lon = -lon }
+        guard abs(lat) <= 90, abs(lon) <= 180 else { return nil }
+        self.init(latitude: lat, longitude: lon)
     }
 
     var text: String { String(format: "%.6f, %.6f", locale: Locale(identifier: "en_US_POSIX"), latitude, longitude) }

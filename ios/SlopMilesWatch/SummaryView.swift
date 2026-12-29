@@ -18,8 +18,10 @@ struct SummaryView: View {
                     Button("Try Again") { Task { await run.saveToHealth() } }
                 }
                 if let strength = run.strength {
-                    Divider()
-                    ForEach(strength.exercises, id: \.part.row) { ExerciseRow(exercise: $0) }
+                    if !strength.exercises.isEmpty {
+                        Divider()
+                        ForEach(strength.exercises, id: \.part.row) { ExerciseRow(exercise: $0) }
+                    }
                 } else {
                     ForEach(Array(engine.reps.enumerated()), id: \.offset) { _, result in
                         Divider()
