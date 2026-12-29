@@ -41,7 +41,7 @@ struct ControlsView: View {
         items.append(Item(title: String(localized: "End"), image: "xmark", color: .red) { isEnding = true })
         if engine.endsByButton, !run.isPaused {
             items.append(Item(title: String(localized: "Next Step"), image: "forward.fill", color: .slop) { run.pressSplit() })
-        } else if engine.takesSplits, !run.isPaused {
+        } else if (engine.takesSplits || engine.restsByDistance), !run.isPaused {
             items.append(Item(title: String(localized: "Split"), image: "flag.fill", color: .slop) { run.pressSplit() })
         }
         if let offer = engine.offer {

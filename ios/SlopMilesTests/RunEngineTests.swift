@@ -233,7 +233,7 @@ struct RunEngineTests {
         #expect(runner.engine.pressSplit(at: runner.seconds).isEmpty)
         #expect(runner.engine.splits.count == 2)
         while runner.engine.step.kind == .work { runner.run(1, at: 4) }
-        // Just after the rep was called done, it moves the end of it, and the rest starts again.
+        // Just after the rep was called done automatically, the button moves its end, and the rest starts again.
         runner.run(3, at: 4)
         let end = runner.seconds
         runner.press()
@@ -241,6 +241,20 @@ struct RunEngineTests {
         #expect(rep.end.seconds == end)
         #expect(abs(rep.splits.reduce(0) { $0 + $1.seconds } - rep.seconds) < 0.001)
         #expect(runner.engine.secondsLeft == 120)
+
+        // Finishing the last required rep by hand locks its end and opens the optional rep offer right away.
+        runner.run(120, at: 0)
+        runner.run(195, at: 4)
+        #expect(runner.engine.step.kind == .work)
+        let manualEnd = runner.seconds
+        runner.press()
+        #expect(runner.engine.step.kind == .recovery)
+        #expect(runner.engine.lastRep?.end.seconds == manualEnd)
+        #expect(runner.engine.isOfferOpen)
+        runner.run(2, at: 1)
+        runner.press()
+        #expect(runner.engine.offer?.isAdded == true)
+        #expect(runner.engine.lastRep?.end.seconds == manualEnd)
     }
 
     /// 200 on, 200 off: the rest ends at a line, by the distance, the button or the track.
@@ -287,7 +301,8 @@ struct RunEngineTests {
         pressed.press()
         #expect(pressed.engine.step.isOptional)
 
-        // On a track, walking over the line ends it there, though the watch measures 5% short.
+        // On a track, walking over the line ends it there, though the watch measures 5% short,
+        // and keeps the track anchor for the next rep even when the post-crossing fix is >15 m out.
         let track = Track(name: "Home", start: Coordinate(latitude: 40, longitude: -88), half: Coordinate(latitude: 40.001, longitude: -88))
         var walked = RunEngine(plan: plan(shorts), units: .mi, track: (track, 1), isNearLine: true)
         for second in 1...184 {
@@ -297,12 +312,22 @@ struct RunEngineTests {
             if second == 40 { _ = walked.passLine(at: 40) }
             if second == 183 {
                 #expect(walked.step.kind == .recovery)
-                walked.isNearLine = true
+                walked.isNearLine = false
                 _ = walked.passLine(at: 182.9)
             }
         }
         #expect(walked.step.rep == 2)
         #expect(abs(walked.stepStart.seconds - 182.9) < 0.2)
+        #expect(abs(try #require(walked.lastRep).seconds - 40) < 0.2)
+        // Crossing the 200 m line at the end of rep 2 still snaps distance instead of re-anchoring.
+        let baseMeters = 40 * 5.0 + 144 * 1.4
+        for offset in 1...40 {
+            let second = 184 + offset
+            walked.addDistance(total: (baseMeters + Double(offset) * 5) * 0.95, at: Double(second))
+            _ = walked.tick(at: Double(second))
+        }
+        _ = walked.passLine(at: 222.9)
+        #expect(walked.reps.count == 2)
         #expect(abs(try #require(walked.lastRep).seconds - 40) < 0.2)
     }
 

@@ -411,7 +411,7 @@ nonisolated struct RunEngine: Codable, Sendable {
         return 20
     }
 
-    private mutating func endSplit(at mark: RunMark) -> [RunCue] {
+    private mutating func endSplit(at mark: RunMark, byButton: Bool = false) -> [RunCue] {
         let earlier = splits.reduce(0) { $0 + $1.seconds }
         if !step.splitEnds.isEmpty, let meters = splitMeters {
             splits.append(RepSplit(
@@ -421,10 +421,10 @@ nonisolated struct RunEngine: Codable, Sendable {
             ))
             if splits.count < step.splitEnds.count { return [.split(splits.last?.verdict)] }
         }
-        return endStep(at: mark)
+        return endStep(at: mark, byButton: byButton)
     }
 
-    private mutating func endStep(at mark: RunMark, cutShort: Bool = false) -> [RunCue] {
+    private mutating func endStep(at mark: RunMark, cutShort: Bool = false, byButton: Bool = false) -> [RunCue] {
         let result = finishedStep(at: mark, cutShort: cutShort)
         results.append(result)
         stepStart = mark
@@ -433,7 +433,7 @@ nonisolated struct RunEngine: Codable, Sendable {
         (heartTotal, heartCount, heartMax) = (0, 0, 0)
         lastCountdown = 4
         hasWarnedOfBelt = false
-        (hasOffered, hasMovedFinish) = (false, false)
+        (hasOffered, hasMovedFinish) = (false, byButton)
         if !cutShort { beforeSkip = [] }
 
         var cues: [RunCue] = []
@@ -449,7 +449,15 @@ nonisolated struct RunEngine: Codable, Sendable {
         index += 1
         steps[index] = fillingTheDay(step, from: mark.seconds)
         // Reps on a track start at a line, whatever the distance said on the way there.
-        if step.kind == .work { anchor = isNearLine ? halfLap.map { Anchor(meters: mark.meters, halfLap: $0) } : nil }
+        // After a rest by distance the runner stayed on the track and may have just crossed or
+        // marked the line, so keep an existing anchor even if the post-crossing fix is >15 m out.
+        if step.kind == .work {
+            if case .distance = result.step.goal, result.step.kind == .recovery {
+                if anchor == nil, isNearLine { anchor = halfLap.map { Anchor(meters: mark.meters, halfLap: $0) } }
+            } else {
+                anchor = isNearLine ? halfLap.map { Anchor(meters: mark.meters, halfLap: $0) } : nil
+            }
+        }
         cues.append(.begin(step.kind))
         return cues
     }
@@ -587,7 +595,7 @@ nonisolated struct RunEngine: Codable, Sendable {
         }
         guard nearest == splits.count else { return [] }
         setMeters(stepStart.meters + ends[nearest], at: now.seconds)
-        return endSplit(at: RunMark(seconds: now.seconds, meters: stepStart.meters + ends[nearest]))
+        return endSplit(at: RunMark(seconds: now.seconds, meters: stepStart.meters + ends[nearest]), byButton: true)
     }
 
     /// How far from its line a split of this length can be marked.

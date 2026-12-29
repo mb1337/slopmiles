@@ -47,7 +47,7 @@ struct TreadmillView: View {
         .focused($isFocused)
         .digitalCrownRotation(
             $speed,
-            from: 0.5,
+            from: engine.units == .mi ? 1.0 : 1.5,
             through: engine.units == .mi ? 20 : 32,
             by: 0.1,
             sensitivity: .low,

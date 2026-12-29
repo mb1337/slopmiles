@@ -16,6 +16,12 @@ final class LocationFeed: NSObject {
     @ObservationIgnored private let manager = CLLocationManager()
     @ObservationIgnored private var isOn = false
 
+    /// The latest valid fix if it's still fresh, so yesterday's track isn't picked up after waking.
+    var recent: CLLocation? {
+        guard let last, last.horizontalAccuracy >= 0, last.timestamp.timeIntervalSinceNow > -60 else { return nil }
+        return last
+    }
+
     /// Good enough to start a run or save a line with.
     var isReady: Bool {
         guard let last else { return false }

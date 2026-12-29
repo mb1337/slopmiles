@@ -123,7 +123,7 @@ nonisolated extension RunStep {
             steps[index].rep = rep
             steps[index].repCount = count
         }
-        return steps
+        return steps.isEmpty ? [RunStep(kind: .steady, target: WorkoutStep(), row: "steady")] : steps
     }
 
     /// One time through a block.

@@ -7,12 +7,13 @@ struct StartView: View {
     @Environment(TrackStore.self) private var tracks
     @Environment(LocationFeed.self) private var location
     @Environment(\.scenePhase) private var scenePhase
+    @State private var now = Date.now
 
     var body: some View {
         NavigationStack {
             List {
-                let today = phone.todaysPlans()
-                let later = phone.laterPlans()
+                let today = phone.todaysPlans(now: now)
+                let later = phone.laterPlans(now: now)
                 ForEach(today) { plan in
                     NavigationLink(value: plan) { PlanRow(plan: plan) }
                 }
@@ -29,7 +30,7 @@ struct StartView: View {
                     NavigationLink { LaterView() } label: {
                         VStack(alignment: .leading, spacing: 2) {
                             Text("Coming Up").font(.headline)
-                            Text("\(PhoneLink.dayName(next.date)): \(next.title)").font(.footnote).foregroundStyle(.secondary)
+                            Text("\(PhoneLink.dayName(next.date, now: now)): \(next.title)").font(.footnote).foregroundStyle(.secondary)
                         }
                     }
                 }
@@ -53,6 +54,7 @@ struct StartView: View {
         // calibration and pre-run GPS lock get interrupted.
         .onChange(of: scenePhase, initial: true) { _, scene in
             if scene == .active {
+                now = .now
                 location.start()
             } else if scene == .background, run.phase == .idle, !location.isMeasuring {
                 location.stop()
@@ -66,7 +68,7 @@ struct StartView: View {
     /// plan has reps to split, else on the road.
     static func surface(for plan: RunPlan?) -> RunSession.Surface {
         if plan?.isTreadmill == true { return .treadmill }
-        guard plan?.usesTrackDistances == true, let here = LocationFeed.shared.last,
+        guard plan?.usesTrackDistances == true, let here = LocationFeed.shared.recent,
               let track = TrackStore.shared.track(near: here.point) else { return .road }
         return .track(track, lane: TrackStore.shared.lane)
     }
@@ -142,7 +144,7 @@ struct PlanView: View {
         return plan.usesTrackDistances && nearbyTrack != nil ? .track : .road
     }
 
-    private var nearbyTrack: Track? { location.last.flatMap { tracks.track(near: $0.point) } }
+    private var nearbyTrack: Track? { location.recent.flatMap { tracks.track(near: $0.point) } }
 
     var body: some View {
         @Bindable var tracks = tracks
@@ -160,12 +162,12 @@ struct PlanView: View {
             }
             if place != .treadmill { GPSStatus().listRowBackground(Color.clear) }
 
-            if !plan.isTreadmill {
+            if !plan.isTreadmill, let track = nearbyTrack {
                 Picker("Where", selection: Binding(get: { place }, set: { chosen = $0 })) {
                     Text("Road").tag(Place.road)
-                    if nearbyTrack != nil { Text("Track").tag(Place.track) }
+                    Text("Track").tag(Place.track)
                 }
-                if place == .track, let track = nearbyTrack {
+                if place == .track {
                     Stepper("Lane \(tracks.lane)", value: $tracks.lane, in: 1...8)
                         .accessibilityHint(track.name)
                 }

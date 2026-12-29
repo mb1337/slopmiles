@@ -201,9 +201,11 @@ function validateStructure(w, label) {
     return undefined;
   };
   const steps = [];
+  let totalSteps = 0;
   if (s.warmup) {
     checkStep(s.warmup, 'warmup');
     steps.push(s.warmup);
+    totalSteps += 1;
   }
   let hasWork = false;
   s.blocks.forEach((block, b) => {
@@ -233,14 +235,17 @@ function validateStructure(w, label) {
         fail(`blocks[${b}].optional`, 'needs the block to end with a recovery, which is when the athlete decides');
       }
     }
+    const optionalRepeat = Number.isInteger(block.optional?.repeat) && block.optional.repeat > 0 ? block.optional.repeat : 0;
+    totalSteps += (repeat + optionalRepeat) * block.steps.length;
     for (let i = 0; i < repeat; i++) steps.push(...block.steps);
   });
   if (s.cooldown) {
     checkStep(s.cooldown, 'cooldown');
     steps.push(s.cooldown);
+    totalSteps += 1;
   }
   if (!hasWork) fail('blocks', 'need at least one step with "purpose": "work"');
-  if (steps.length > 120) fail('blocks', 'add up to more than 120 steps');
+  if (totalSteps > 120) fail('blocks', 'add up to more than 120 steps');
   if (errors.length > before || !(w.targetDurationMinutes > 0)) return;
 
   // Steps given as a distance without a pace are timed at the session's average pace, so allow for error.

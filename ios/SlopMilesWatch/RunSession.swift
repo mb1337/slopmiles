@@ -55,7 +55,7 @@ final class RunSession: NSObject {
     // MARK: Starting
 
     func start(plan: RunPlan?, units: UnitPreference, surface: Surface) async {
-        guard phase == .idle || phase == .summary else { return }
+        guard phase == .idle else { return }
         phase = .starting
         error = nil
         do {
@@ -64,7 +64,7 @@ final class RunSession: NSObject {
             if case .track(let saved, let lane) = surface { track = (saved, lane) }
             let isTreadmill = surface == .treadmill
             let isNearLine = track.flatMap { saved in
-                LocationFeed.shared.last.map { saved.track.distance(from: $0.point) <= LineWatcher.near }
+                LocationFeed.shared.recent.map { saved.track.distance(from: $0.point) <= LineWatcher.near }
             } ?? false
             engine = RunEngine(plan: plan, units: units, isTreadmill: isTreadmill, track: track, isNearLine: isNearLine)
             watcher = track.map { LineWatcher(track: $0.track) }
@@ -120,8 +120,10 @@ final class RunSession: NSObject {
         let builder = session.associatedWorkoutBuilder()
         let configuration = session.workoutConfiguration
         let source = HKLiveWorkoutDataSource(healthStore: store, workoutConfiguration: configuration)
-        // The belt's distance is written instead of the watch's guess.
-        if engine.goesByBelt { source.disableCollection(for: Self.distance) }
+        // The belt's distance is written instead of the watch's guess when Health allows it.
+        if engine.goesByBelt, store.authorizationStatus(for: Self.distance) == .sharingAuthorized {
+            source.disableCollection(for: Self.distance)
+        }
         builder.dataSource = source
         session.delegate = self
         builder.delegate = self
@@ -179,9 +181,12 @@ final class RunSession: NSObject {
             clock = RunClock(start: session.startDate ?? .now)
         }
         if session.state == .stopped || session.state == .ended {
-            // The athlete had ended it, and only the saving was cut off.
+            // The athlete had ended it, or another app stopped it, and saving was cut off.
             self.session = session
             builder = session.associatedWorkoutBuilder()
+            if !hasAddedDetails {
+                engine.finish(at: clock.seconds(at: session.endDate ?? .now))
+            }
             await saveToHealth()
             return
         }
@@ -232,7 +237,7 @@ final class RunSession: NSObject {
     private func flushBelt(final: Bool = false) async {
         let now = engine.now
         let minimum = final ? 0.1 : 1.0
-        guard engine.goesByBelt, let builder,
+        guard engine.goesByBelt, store.authorizationStatus(for: Self.distance) == .sharingAuthorized, let builder,
               now.meters - savedBelt.meters > minimum,
               now.seconds - savedBelt.seconds > minimum else { return }
         let start = clock.date(at: savedBelt.seconds)
