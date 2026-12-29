@@ -39,7 +39,7 @@ struct ControlsView: View {
                 : Item(title: String(localized: "Pause"), image: "pause.fill", color: .yellow) { run.togglePause() })
         }
         items.append(Item(title: String(localized: "End"), image: "xmark", color: .red) { isEnding = true })
-        if engine.step.goal == .open, engine.nextStep != nil, !run.isPaused {
+        if engine.endsByButton, !run.isPaused {
             items.append(Item(title: String(localized: "Next Step"), image: "forward.fill", color: .slop) { run.pressSplit() })
         } else if engine.takesSplits, !run.isPaused {
             items.append(Item(title: String(localized: "Split"), image: "flag.fill", color: .slop) { run.pressSplit() })
@@ -51,7 +51,7 @@ struct ControlsView: View {
         }
         if engine.canUndoSkip {
             items.append(Item(title: String(localized: "Undo Skip"), image: "arrow.uturn.backward", color: .slop) { run.undoSkip() })
-        } else if engine.nextStep != nil {
+        } else if engine.nextStep != nil, !engine.endsByButton || run.isPaused {
             items.append(Item(title: String(localized: "Skip Step"), image: "forward.end.fill", color: .slop) { run.skipStep() })
         }
         if engine.step.kind == .recovery, engine.secondsLeft != nil {

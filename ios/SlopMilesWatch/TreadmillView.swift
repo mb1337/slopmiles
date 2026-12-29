@@ -21,10 +21,10 @@ struct TreadmillView: View {
                 Text("Plan \(RunFormat.speed(planned, units: engine.units))").font(.footnote).foregroundStyle(.orange)
             }
             HStack(alignment: .firstTextBaseline) {
-                if let left = engine.secondsLeft {
-                    BigNumber(value: RunFormat.left(left), size: 44, color: .yellow)
+                if let left = engine.timeLeft {
+                    BigNumber(value: RunFormat.countdown(left), size: 44, color: left > -1 ? .yellow : .orange)
                 } else {
-                    let elapsed = engine.step.goal == .open && engine.nextStep != nil ? engine.stepSeconds : engine.now.seconds
+                    let elapsed = engine.endsByButton ? engine.stepSeconds : engine.now.seconds
                     BigNumber(value: RunFormat.elapsed(elapsed), size: 44, color: .yellow)
                 }
                 Spacer(minLength: 4)
@@ -41,12 +41,7 @@ struct TreadmillView: View {
                 }
             }
             if let offer = engine.offer { OfferView(offer: offer) }
-            if engine.step.goal == .open, engine.nextStep != nil {
-                Text("Action or side buttons for next").font(.footnote).foregroundStyle(.secondary)
-            } else if let next = engine.nextStep {
-                Text("Next: \(RunFormat.summary(of: next, units: engine.units, isTreadmill: true))")
-                    .font(.footnote).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.7)
-            }
+            if engine.nextStep != nil { NextStepView(engine: engine) }
         }
         .focusable(engine.goesByBelt)
         .focused($isFocused)

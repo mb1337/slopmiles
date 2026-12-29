@@ -11,6 +11,8 @@ private struct Runner {
     var distanceError = 1.0
     private var pending: [(arrives: Double, at: Double, meters: Double)] = []
     var cues: [(seconds: Double, cue: RunCue)] = []
+    /// Presses the button as soon as the warm-up is over.
+    var startsReps = true
 
     init(_ plan: RunPlan?, units: UnitPreference = .mi, track: (track: Track, lane: Int)? = nil) {
         engine = RunEngine(plan: plan, units: units, track: track)
@@ -28,6 +30,7 @@ private struct Runner {
             }
             if let part = crossing?(before, trueMeters) { note(engine.passLine(at: seconds - 1 + part)) }
             note(engine.tick(at: seconds))
+            if startsReps, engine.isWarmupOver { press() }
         }
     }
 
@@ -78,6 +81,35 @@ struct RunEngineTests {
         #expect(abs(buzz - rep.end.seconds) <= 1.5)
     }
 
+    /// It counts on past its end, on the road or the treadmill, until the athlete starts the rep.
+    @Test func aWarmupWaitsForTheAthlete() throws {
+        let belt = WorkoutStructure(
+            warmup: WorkoutStep(durationSeconds: 60, minSpeedMps: 3, maxSpeedMps: 3),
+            blocks: [.init(repeat: 1, steps: [WorkoutStep(durationSeconds: 60, minSpeedMps: 4, maxSpeedMps: 4, purpose: "work")])]
+        )
+        let distance = WorkoutStructure(warmup: WorkoutStep(distanceMeters: 180), blocks: intervals.blocks)
+        for (structure, isTreadmill) in [(intervals, false), (belt, true), (distance, false)] {
+            var runner = Runner(plan(structure, treadmill: isTreadmill))
+            runner.startsReps = false
+            runner.run(50, at: 3)
+            // Too early for the button, which leaves the side buttons free to pause.
+            #expect(runner.engine.pressSplit(at: runner.seconds).isEmpty)
+            runner.run(40, at: 3)
+            #expect(runner.engine.step.kind == .warmup)
+            #expect(runner.engine.beltChange == nil)
+            #expect(runner.count(.warmupOver) == 1)
+            #expect(runner.count(.countdown) == 0)
+            if structure.warmup?.durationSeconds != nil { #expect(runner.engine.timeLeft == -30) }
+            runner.press()
+            #expect(runner.engine.step.kind == .work)
+            #expect(runner.engine.stepSeconds == 0)
+            let warmup = try #require(runner.engine.results.first)
+            #expect(warmup.seconds == 90)
+            #expect(!warmup.isCutShort)
+            #expect(abs(warmup.meters - 270) < 5)
+        }
+    }
+
     @Test func restKeepsTheLastRepAndCountsDown() {
         var runner = Runner(plan(intervals))
         runner.run(60, at: 3)
@@ -94,7 +126,7 @@ struct RunEngineTests {
         #expect(runner.engine.lastRep != nil)
         runner.run(5, at: 1)
         #expect(runner.engine.step.rep == 2)
-        #expect(runner.count(.countdown) == 6)
+        #expect(runner.count(.countdown) == 3)
     }
 
     @Test func anOptionalRepIsOnlyRunWhenItsAdded() {
@@ -138,10 +170,42 @@ struct RunEngineTests {
 
         runner.run(125, at: 2)
         #expect(runner.engine.step.kind == .cooldown)
-        runner.run(60, at: 2)
+        // The cooldown goes on until the day's 45 minutes are up.
+        runner.run(45 * 60 - runner.seconds - 5, at: 2)
+        #expect(runner.engine.step.kind == .cooldown)
+        runner.run(5, at: 2)
         #expect(runner.engine.isPlanDone)
         #expect(runner.count(.planDone) == 1)
         #expect(runner.engine.reps.count == 2)
+        // The way home still counts, in the run and in what's saved.
+        runner.run(90, at: 2)
+        #expect(runner.engine.now.seconds == 45 * 60 + 90)
+        #expect(runner.count(.planDone) == 1)
+        runner.engine.finish(at: runner.seconds)
+        #expect(runner.engine.results.last?.step.kind == .extra)
+        #expect(runner.engine.results.last?.seconds == 90)
+    }
+
+    @Test func aCooldownIsWhatIsLeftOfTheDay() throws {
+        // A minute's warm-up that took 200 s, and a rest still to come.
+        var runner = Runner(plan(intervals, minutes: 15))
+        runner.startsReps = false
+        runner.run(200, at: 2)
+        runner.press()
+        while runner.engine.reps.count < 2 { runner.run(1, at: 4.1) }
+        #expect(runner.engine.step.kind == .recovery)
+        let next = try #require(runner.engine.nextStep?.target.durationSeconds)
+        while runner.engine.step.kind == .recovery { runner.run(1, at: 2) }
+        guard case .time(let cooldown) = runner.engine.step.goal else { return #expect(Bool(false)) }
+        #expect(abs(cooldown - (15 * 60 - runner.engine.stepStart.seconds)) < 0.01)
+        #expect(abs(cooldown - next) < 2)
+
+        // With nothing left it's open, and never cut off.
+        var late = Runner(plan(intervals, minutes: 10))
+        late.run(1200, at: 4.1)
+        #expect(late.engine.step.kind == .cooldown)
+        #expect(late.engine.step.goal == .open)
+        #expect(!late.engine.endsByButton)
     }
 
     @Test func theSplitButtonSetsDistanceRight() throws {
@@ -196,10 +260,10 @@ struct RunEngineTests {
 
         // By distance, with a countdown before the next rep. The planned 50 s only count on past zero.
         var jogged = runner
-        #expect(abs(try #require(jogged.engine.restLeft) - 45) < 1.5)
+        #expect(abs(try #require(jogged.engine.timeLeft) - 45) < 1.5)
         jogged.run(60, at: 2.5)
         #expect(jogged.engine.step.kind == .recovery)
-        #expect(abs(try #require(jogged.engine.restLeft) + 15) < 1.5)
+        #expect(abs(try #require(jogged.engine.timeLeft) + 15) < 1.5)
         jogged.run(10, at: 2.5)
         #expect(jogged.engine.step.rep == 2)
         #expect(jogged.count(.countdown) == 3)

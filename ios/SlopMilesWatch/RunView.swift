@@ -45,13 +45,15 @@ struct StepView: View {
             Group {
                 if engine.isTreadmill {
                     if let next = engine.beltChange { BeltChangeView(next: next) }
-                    else if engine.hasBeltTarget { TreadmillView() } else { EasyView() }
+                    else if engine.hasBeltTarget { TreadmillView() }
+                    else if engine.step.kind == .warmup { WarmupView() } else { EasyView() }
                 } else {
                     switch engine.step.kind {
                     case .recovery: RestView()
                     case .work:
                         if engine.metersLeft != nil { RepView() } else { TimedRepView() }
-                    case .steady, .warmup, .cooldown, .extra: EasyView()
+                    case .warmup: WarmupView()
+                    case .steady, .cooldown, .extra: EasyView()
                     }
                 }
             }
@@ -79,15 +81,67 @@ struct EasyView: View {
 
     @ViewBuilder
     private func footer(_ engine: RunEngine) -> some View {
-        if engine.step.goal == .open, engine.nextStep != nil {
-            Text("Action or side buttons for next").font(.footnote).foregroundStyle(.secondary)
-        } else if engine.step.kind != .steady, let left = engine.secondsLeft {
+        if engine.step.kind != .steady, let left = engine.secondsLeft {
             Text("\(RunFormat.left(left)) left").font(.footnote).foregroundStyle(.secondary)
         } else if engine.step.kind != .steady, let left = engine.metersLeft {
             let left = RunFormat.distance(left, units: engine.units, long: left > 1000)
             Text("\(left.value) \(left.unit) left").font(.footnote).foregroundStyle(.secondary)
         } else if engine.step.kind == .steady, let minutes = engine.plan?.minutes, minutes > 0 {
             Text("of \(RunFormat.minutes(minutes))").font(.footnote).foregroundStyle(.secondary)
+        }
+    }
+}
+
+/// Counts the warm-up down, and then up until the athlete starts the first rep.
+struct WarmupView: View {
+    @Environment(RunSession.self) private var run
+
+    var body: some View {
+        let engine = run.engine
+        let distance = RunFormat.distance(engine.now.meters, units: engine.units, long: true)
+        RunColumn {
+            if case .distance(let goal) = engine.step.goal {
+                let left = goal - engine.stepMeters
+                let shown = RunFormat.distance(abs(left), units: engine.units, long: true)
+                BigNumber(value: (left < 0 ? "+" : "") + shown.value, unit: shown.unit, size: 60, color: left < 0 ? .orange : .yellow)
+                BigNumber(value: RunFormat.elapsed(engine.stepSeconds), size: 48)
+            } else {
+                if let left = engine.timeLeft {
+                    BigNumber(value: RunFormat.countdown(left), size: 60, color: left > -1 ? .yellow : .orange)
+                } else {
+                    BigNumber(value: RunFormat.elapsed(engine.stepSeconds), size: 60, color: .yellow)
+                }
+                BigNumber(value: distance.value, unit: distance.unit, size: 48)
+            }
+            HeartRate(value: engine.heartRate, size: 42)
+            NextStepView(engine: engine)
+        }
+    }
+}
+
+/// What's next, and how to start it when it waits for the athlete.
+struct NextStepView: View {
+    var engine: RunEngine
+
+    /// On the treadmill only what to set the belt to, or it wouldn't fit on a line.
+    private var next: RunStep? {
+        guard var next = engine.nextStep else { return nil }
+        if engine.isTreadmill, next.targetSpeed != nil {
+            next.target.minHeartrate = nil
+            next.target.maxHeartrate = nil
+        }
+        return next
+    }
+
+    var body: some View {
+        if let next {
+            VStack(alignment: .leading, spacing: 0) {
+                if engine.endsByButton { Text("Action or side buttons to start").foregroundStyle(.green) }
+                Text("Next: \(RunFormat.summary(of: next, units: engine.units, isTreadmill: engine.isTreadmill))")
+                    .foregroundStyle(.secondary)
+            }
+            .font(.footnote)
+            .lineLimit(1).minimumScaleFactor(0.7).fixedSize(horizontal: false, vertical: true)
         }
     }
 }
@@ -190,7 +244,7 @@ struct TimedRepView: View {
                 if let guide = UnitFormatter(units: engine.units).target(of: engine.step.target) {
                     Text("About \(guide)").font(.footnote).foregroundStyle(.secondary)
                 }
-                if engine.step.goal == .open, engine.nextStep != nil {
+                if engine.endsByButton {
                     Text("Action or side buttons when done").font(.footnote).foregroundStyle(.secondary)
                         .lineLimit(1).minimumScaleFactor(0.7)
                 }
@@ -219,8 +273,8 @@ struct RestView: View {
         let offer = engine.offer.flatMap { engine.isOfferOpen || $0.isAdded ? $0 : nil }
         return RunColumn {
             HStack(alignment: .firstTextBaseline, spacing: 4) {
-                if let left = engine.restLeft {
-                    BigNumber(value: RunFormat.rest(left), size: 56, color: left > -1 ? .yellow : .orange)
+                if let left = engine.timeLeft {
+                    BigNumber(value: RunFormat.countdown(left), size: 56, color: left > -1 ? .yellow : .orange)
                 } else {
                     BigNumber(value: RunFormat.elapsed(engine.stepSeconds), size: 56, color: .yellow)
                 }
@@ -229,7 +283,7 @@ struct RestView: View {
             }
             if let left = engine.metersLeft {
                 Text("\(Int(left.rounded())) m left").font(.footnote).monospacedDigit().foregroundStyle(.secondary)
-            } else if engine.step.goal == .open, engine.nextStep != nil {
+            } else if engine.endsByButton {
                 Text("Action or side buttons for next").font(.footnote).foregroundStyle(.secondary)
                     .lineLimit(1).minimumScaleFactor(0.7)
             }

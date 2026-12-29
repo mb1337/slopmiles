@@ -308,7 +308,7 @@ final class RunSession: NSObject {
     }
 
     /// Digital Crown + Side Button (or Action + Side on Ultra): marks a split that's close by,
-    /// advances an open step, or answers an offered optional rep; otherwise pauses or resumes.
+    /// advances an open step or a finished warm-up, or answers an offered optional rep; otherwise pauses or resumes.
     func handleSideButtons() {
         guard phase == .running else { return }
         if clock.isPaused || !perform({ $0.pressSplit(at: $1) }) { togglePause() }

@@ -33,6 +33,8 @@ enum Demo {
         case "easy": run.show(at(nil, [(1934, 2.9)], heart: 141))
         case "long": run.show(at(nil, [(6125, 2.9)], heart: 146))
         case "warmup": run.show(at(intervals, [(500, 2.9)], heart: 141))
+        case "ready": run.show(at(intervals, [(925, 2.9)], heart: 141, startsReps: false))
+        case "beltready": run.show(at(treadmill, [(625, 2.9)], heart: 141, startsReps: false))
         case "rep": run.show(at(intervals, [(900, 2.9), (290, 4.1), (180, 1.5), (250, 4.08)], heart: 171))
         case "rest": run.show(at(intervals, [(900, 2.9), (290, 4.1), (180, 1.5), (300, 4.05), (60, 1.5)], heart: 138))
         case "short": run.show(at(shorts, [(600, 2.9), (38, 5.27), (70, 2.9), (30, 5.2)], heart: 171))
@@ -43,6 +45,7 @@ enum Demo {
         case "fartlek": run.show(at(fartlek, [(600, 2.9), (20, 4.5)], heart: 166))
         case "treadmill": run.show(at(treadmill, [(700, 3)], heart: 162))
         case "belt": run.show(at(treadmill, [(832, 3)], heart: 169))
+        case "cooldown": run.show(at(intervals, [(1100, 2.9), (290, 4.1), (180, 1.5), (297, 4.1), (180, 1.5), (298, 4.1), (300, 2.4)], heart: 136))
         case "summary":
             var engine = at(intervals, [(900, 2.9), (290, 4.1), (180, 1.5), (300, 4.05), (180, 1.5), (296, 4.1), (200, 1.5), (600, 2.8)], heart: 150)
             engine.finish(at: engine.now.seconds)
@@ -65,7 +68,10 @@ enum Demo {
                 await run.start(
                     plan: plan, units: .mi, surface: isTreadmill ? .treadmill : track.map { .track($0, lane: 1) } ?? .road
                 )
-                try? await Task.sleep(for: .seconds(max(10, UserDefaults.standard.integer(forKey: "seconds"))))
+                for _ in 0..<max(10, UserDefaults.standard.integer(forKey: "seconds")) {
+                    try? await Task.sleep(for: .seconds(1))
+                    if run.engine.isWarmupOver { run.pressSplit() }
+                }
                 for result in run.engine.results {
                     print("SAVED engine", result.step.kind, result.start.seconds, result.end.seconds, result.meters, result.splits.map(\.seconds))
                 }
@@ -96,7 +102,7 @@ enum Demo {
         }
     }
 
-    private static func at(_ plan: RunPlan?, _ parts: [(seconds: Int, speed: Double)], heart: Double, isTreadmill: Bool? = nil) -> RunEngine {
+    private static func at(_ plan: RunPlan?, _ parts: [(seconds: Int, speed: Double)], heart: Double, isTreadmill: Bool? = nil, startsReps: Bool = true) -> RunEngine {
         var engine = RunEngine(plan: plan, units: .mi, isTreadmill: isTreadmill)
         var (seconds, meters) = (0.0, 0.0)
         for part in parts {
@@ -106,6 +112,7 @@ enum Demo {
                 engine.addDistance(total: meters, at: seconds)
                 engine.addHeartRate(heart + (part.speed > 3.4 ? 4 : -6) * sin(seconds / 40))
                 _ = engine.tick(at: seconds)
+                if startsReps, engine.isWarmupOver { _ = engine.pressSplit(at: seconds) }
             }
         }
         return engine

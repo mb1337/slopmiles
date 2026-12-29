@@ -60,6 +60,8 @@ nonisolated struct RunStepResult: Codable, Sendable, Hashable {
 nonisolated enum RunCue: Sendable, Hashable {
     /// 3, 2, 1 before a timed step ends.
     case countdown
+    /// The planned warm-up is over, and the athlete says when the first rep starts.
+    case warmupOver
     case begin(RunStep.Kind)
     case split(PaceVerdict?)
     /// The last split of a rep, with how the whole rep went.
@@ -160,7 +162,12 @@ nonisolated struct RunEngine: Codable, Sendable {
     // MARK: What to show
 
     var step: RunStep { steps[index] }
-    var nextStep: RunStep? { steps.indices.contains(index + 1) ? steps[index + 1] : nil }
+    /// A cooldown is as long as it would be if this step ended on time.
+    var nextStep: RunStep? {
+        guard steps.indices.contains(index + 1) else { return nil }
+        return fillingTheDay(steps[index + 1], from: now.seconds + max(0, timeLeft ?? 0))
+    }
+    private var hasNextStep: Bool { steps.indices.contains(index + 1) }
     var isPlanDone: Bool { step.kind == .extra }
     var isOnTrack: Bool { halfLap != nil }
 
@@ -206,7 +213,7 @@ nonisolated struct RunEngine: Codable, Sendable {
 
     /// The belt's settings change in the next ten seconds.
     var beltChange: RunStep? {
-        guard isTreadmill, let left = secondsLeft, left <= 10, let next = nextStep, changesBelt(to: next) else { return nil }
+        guard isTreadmill, !waitsAtEnd, let left = secondsLeft, left <= 10, let next = nextStep, changesBelt(to: next) else { return nil }
         return next
     }
 
@@ -246,12 +253,31 @@ nonisolated struct RunEngine: Codable, Sendable {
         return true
     }
 
-    /// What's left of the time planned for this rest. Below zero once a rest by distance takes
-    /// longer, since that one ends at its line. Nil when no time was planned.
-    var restLeft: Double? {
-        guard step.kind == .recovery else { return nil }
-        return secondsLeft ?? step.target.targetTotal.map { $0.upperBound - stepSeconds }
+    /// What's left of the time planned for this step. Below zero once a warm-up, which ends when
+    /// the athlete says so, or a rest by distance, which ends at its line, takes longer. Nil when no
+    /// time was planned.
+    var timeLeft: Double? {
+        if waitsAtEnd, case .time(let goal) = step.goal { return goal - stepSeconds }
+        if step.kind == .recovery, secondsLeft == nil { return step.target.targetTotal.map { $0.upperBound - stepSeconds } }
+        return secondsLeft
     }
+
+    /// A warm-up never starts the first rep by itself: the athlete may still be stretching, or on
+    /// the way to the line.
+    private var waitsAtEnd: Bool { step.kind == .warmup && hasNextStep }
+
+    /// The warm-up went as long as planned, and waits for the athlete.
+    var isWarmupOver: Bool {
+        guard waitsAtEnd else { return false }
+        return switch step.goal {
+        case .time(let goal): stepSeconds >= goal
+        case .distance(let goal): stepMeters >= goal
+        case .open: false
+        }
+    }
+
+    /// The split button goes on to the next step now.
+    var endsByButton: Bool { hasNextStep && (step.goal == .open || isWarmupOver) }
 
     /// The rep was called done a moment ago, and the button can still say when it really was. Once,
     /// and for less of a short rest.
@@ -353,6 +379,7 @@ nonisolated struct RunEngine: Codable, Sendable {
 
     /// Ends the next split or step if the run is past it. Nil when it isn't.
     private mutating func passNextBoundary() -> [RunCue]? {
+        if waitsAtEnd { return nil }
         switch step.goal {
         case .open:
             return nil
@@ -420,10 +447,22 @@ nonisolated struct RunEngine: Codable, Sendable {
             return cues + [.planDone]
         }
         index += 1
+        steps[index] = fillingTheDay(step, from: mark.seconds)
         // Reps on a track start at a line, whatever the distance said on the way there.
         if step.kind == .work { anchor = isNearLine ? halfLap.map { Anchor(meters: mark.meters, halfLap: $0) } : nil }
         cues.append(.begin(step.kind))
         return cues
+    }
+
+    /// A cooldown lasts for what's left of the day's planned minutes, however long the rest of the
+    /// run took. With less than a minute left it has no end, and is the athlete's to stop.
+    private func fillingTheDay(_ step: RunStep, from seconds: Double) -> RunStep {
+        guard step.kind == .cooldown, let minutes = plan?.minutes, minutes > 0 else { return step }
+        let left = minutes * 60 - seconds
+        var step = step
+        step.target.distanceMeters = nil
+        step.target.durationSeconds = left >= 60 ? left : nil
+        return step
     }
 
     private func finishedStep(at mark: RunMark, cutShort: Bool) -> RunStepResult {
@@ -443,6 +482,11 @@ nonisolated struct RunEngine: Codable, Sendable {
         if !hasOffered, isOfferOpen, offer?.isAdded == false {
             hasOffered = true
             cues.append(.optionalOffer)
+        }
+        if waitsAtEnd {
+            guard isWarmupOver, lastCountdown > 0 else { return cues }
+            lastCountdown = 0
+            return cues + [.warmupOver]
         }
         if restsByDistance, let left = metersLeft, recentSpeed > 0 { cues += countdown(left / recentSpeed) }
         guard let left = secondsLeft, case .time(let goal) = step.goal, step.kind != .steady || isTreadmill else { return cues }
@@ -500,13 +544,12 @@ nonisolated struct RunEngine: Codable, Sendable {
     // MARK: The athlete
 
     /// The split button: "I'm at the line now." It puts a split that's close by there, even one that
-    /// was called a moment ago. On a step without an end, it ends it. No cues means that there was
+    /// was called a moment ago. On a step without an end, or a warm-up that's over, it ends it. No cues means that there was
     /// nothing for it to do, and nothing changed.
     mutating func pressSplit(at seconds: Double) -> [RunCue] {
         advance(to: seconds)
-        if case .open = step.goal {
-            return nextStep == nil ? [] : endStep(at: now)
-        }
+        if endsByButton { return endStep(at: now) }
+        if case .open = step.goal { return [] }
         // The rep was called done a little early or late.
         if canMoveFinish, let last = results.indices.last {
             hasMovedFinish = true
@@ -574,7 +617,7 @@ nonisolated struct RunEngine: Codable, Sendable {
     /// Goes on to the next step now.
     mutating func skipStep(at seconds: Double) -> [RunCue] {
         advance(to: seconds)
-        guard nextStep != nil else { return [] }
+        guard hasNextStep else { return [] }
         var before = self
         before.beforeSkip = []
         let cues = endStep(at: now, cutShort: true)

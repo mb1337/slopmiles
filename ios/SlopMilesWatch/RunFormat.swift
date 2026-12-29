@@ -40,8 +40,8 @@ enum RunFormat {
     static func elapsed(_ seconds: Double) -> String { clock(seconds.rounded(.down)) }
     /// A countdown reaches 0:00 when it's over, not a second before.
     static func left(_ seconds: Double) -> String { clock(seconds.rounded(.up)) }
-    /// A rest counts down to zero, then up: "35", "0", "+12".
-    static func rest(_ seconds: Double) -> String { seconds > -1 ? left(max(0, seconds)) : "+\(elapsed(-seconds))" }
+    /// A rest or warm-up counts down to zero, then up: "35", "0", "+12".
+    static func countdown(_ seconds: Double) -> String { seconds > -1 ? left(max(0, seconds)) : "+\(elapsed(-seconds))" }
 
     static func range(_ range: ClosedRange<Double>) -> String {
         let (from, to) = (clock(range.lowerBound), clock(range.upperBound))
@@ -95,7 +95,10 @@ enum RunFormat {
         let target = total ?? formatter.target(of: step.target, treadmill: isTreadmill) ?? step.target.cue
         switch step.kind {
         case .warmup: return [String(localized: "Warm up"), goal, target].compactMap(\.self).joined(separator: " · ")
-        case .cooldown: return [String(localized: "Cool down"), goal, target].compactMap(\.self).joined(separator: " · ")
+        case .cooldown:
+            // What's left of the day is rarely a round number.
+            let goal = step.target.durationSeconds.flatMap { $0 >= 120 ? minutes($0 / 60) : nil } ?? goal
+            return [String(localized: "Cool down"), goal, target].compactMap(\.self).joined(separator: " · ")
         case .recovery: return [goal ?? String(localized: "Rest"), target ?? String(localized: "easy")].joined(separator: " · ")
         case .work, .steady, .extra:
             guard let goal else { return target ?? String(localized: "Run") }
