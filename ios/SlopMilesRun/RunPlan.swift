@@ -11,6 +11,10 @@ nonisolated struct RunPlan: Codable, Sendable, Hashable, Identifiable {
     var time: String?
     var title: String
     var isTreadmill: Bool
+    /// The coach wants it run on a 400 m track.
+    var isTrack = false
+    /// The measured course it's planned on.
+    var course: Course?
     var minutes: Double
     var meters: Double
     /// The plan's own wording: "Conversational", or "6.4 mph at 1%" on a treadmill.
@@ -30,6 +34,8 @@ nonisolated struct RunPlan: Codable, Sendable, Hashable, Identifiable {
 nonisolated struct RunPlanBook: Codable, Sendable, Equatable {
     var units: UnitPreference
     var plans: [RunPlan]
+    /// The athlete's saved tracks. Nil when the iPhone doesn't know them yet.
+    var tracks: [Track]?
 }
 
 /// One step of a run, with repeats written out.

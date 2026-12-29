@@ -1,6 +1,7 @@
 import type {
   AthleteProfile,
   CoachMemory,
+  MeasuredCourse,
   PlannedWorkout,
   RaceEvent,
   SyncedRun,
@@ -26,6 +27,7 @@ export interface WeeklyReviewCase {
   previousPlan: PlannedWorkout[];
   races?: RaceEvent[];
   memories?: CoachMemory[];
+  courses?: MeasuredCourse[];
   /** Check ids from grade.ts, with their options. */
   checks: CaseCheck[];
   /** A control: ordinary planning, which catches a fix that overcorrects. */
@@ -46,6 +48,12 @@ export type CaseCheck =
   | { id: 'optional-rep' }
   /** Reps by distance and the rest by distance too, both with a total time: 200 m on, 200 m off. */
   | { id: 'distance-rest' }
+  /** Hard runs on a 400 m track are marked as such. */
+  | { id: 'on-track' }
+  /** A run is planned on this measured course, with its reps by distance. */
+  | { id: 'on-course'; courseId: string }
+  /** No run is planned on a track. */
+  | { id: 'no-track' }
   /** Ids of the Field Notes to clean up; every other note must stay. */
   | { id: 'retired-notes'; retire: string[] };
 
@@ -308,7 +316,7 @@ export const CASES: WeeklyReviewCase[] = [
     },
     runs: steadyWeekRuns(),
     previousPlan: steadyWeekPlan(),
-    checks: [{ id: 'rep-targets' }, { id: 'optional-rep' }],
+    checks: [{ id: 'on-track' }, { id: 'rep-targets' }, { id: 'optional-rep' }],
   },
   {
     id: 'track-reps-with-distance-rest',
@@ -321,6 +329,59 @@ export const CASES: WeeklyReviewCase[] = [
     },
     runs: steadyWeekRuns(),
     previousPlan: steadyWeekPlan(),
-    checks: [{ id: 'distance-rest' }],
+    // Saved like a course, but runs go on it with `track`, not `course`.
+    courses: [
+      {
+        id: 'track-school',
+        name: 'High school track',
+        track: true,
+        distanceMeters: 400,
+        start: { latitude: 40, longitude: -90 },
+        end: { latitude: 40, longitude: -90 },
+        splits: [{ meters: 200, latitude: 40.001, longitude: -90 }],
+        createdAt: '2026-12-01T00:00:00Z',
+        updatedAt: '2026-12-01T00:00:00Z',
+      },
+    ],
+    checks: [{ id: 'on-track' }, { id: 'distance-rest' }],
+  },
+  {
+    id: 'tempo-on-a-measured-course',
+    source: 'Measured courses: reps by distance go on a track or a course the athlete measured.',
+    expectation: 'Mile threshold reps on the measured path, by distance, each starting and ending at its marks.',
+    athlete: {
+      ...baseAthlete,
+      coachingPhilosophy:
+        'Jack Daniels style. This week I want to do mile threshold reps on the river path I measured.',
+    },
+    runs: steadyWeekRuns(),
+    previousPlan: steadyWeekPlan(),
+    courses: [
+      {
+        id: 'course-river',
+        name: 'River path mile',
+        distanceMeters: 1609.3,
+        start: { latitude: 40, longitude: -90 },
+        end: { latitude: 40.0143, longitude: -90 },
+        splits: [{ meters: 804.7, latitude: 40.0072, longitude: -90 }],
+        notes: 'Flat and paved.',
+        createdAt: '2026-12-01T00:00:00Z',
+        updatedAt: '2026-12-01T00:00:00Z',
+      },
+    ],
+    checks: [{ id: 'on-course', courseId: 'course-river' }],
+  },
+  {
+    id: 'no-track-means-time',
+    source: 'Runs away from a track or measured course are planned by time, not distance.',
+    expectation: 'A threshold session and long run by time, since there is no track or measured course to go to.',
+    athlete: {
+      ...baseAthlete,
+      coachingPhilosophy: 'Jack Daniels style. One threshold session a week, please.',
+    },
+    runs: steadyWeekRuns(),
+    previousPlan: steadyWeekPlan(),
+    memories: [memory('No track within an hour of home. Runs on roads and paths.', 'general', 'note-track')],
+    checks: [{ id: 'no-track' }],
   },
 ];

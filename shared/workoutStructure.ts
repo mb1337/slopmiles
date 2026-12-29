@@ -31,7 +31,7 @@ interface CoachStep {
   pace?: string;
   /** "3:12-3:17", for the whole step. Only on steps by distance. */
   time?: string;
-  /** 200 or 400: how far apart the watch gives splits. Only on steps by distance. */
+  /** 200 or 400: how far apart the watch gives splits. Only on steps by distance on a track. */
   split?: number;
   /** "Hard but controlled". */
   cue?: string;
@@ -75,7 +75,18 @@ const cleanShortText = (value: unknown, maxLength: number): string | undefined =
   return trimmed;
 };
 
-function parseStep(raw: unknown, units: UnitPreference, treadmill: boolean): WorkoutStep | null {
+interface StructureOptions {
+  treadmill?: boolean;
+  /** Whether a step can go by this distance where the run is. By default any can. */
+  allowsMeters?: (meters: number, kind: WorkoutStepKind) => boolean;
+}
+
+function parseStep(
+  raw: unknown,
+  units: UnitPreference,
+  kind: WorkoutStepKind,
+  { treadmill = false, allowsMeters }: StructureOptions
+): WorkoutStep | null {
   if (!isRecord(raw)) return null;
   if (treadmill && (raw.seconds === undefined || raw.meters !== undefined || raw.pace)) return null;
   const step: WorkoutStep = {};
@@ -83,7 +94,7 @@ function parseStep(raw: unknown, units: UnitPreference, treadmill: boolean): Wor
     if (raw.meters !== undefined || !inRange(raw.seconds, 5, 6 * 3600)) return null;
     step.durationSeconds = Math.round(raw.seconds);
   } else if (raw.meters !== undefined) {
-    if (!inRange(raw.meters, 20, 200_000)) return null;
+    if (!inRange(raw.meters, 20, 200_000) || allowsMeters?.(raw.meters, kind) === false) return null;
     step.distanceMeters = Math.round(raw.meters);
   }
   if (raw.speed !== undefined && raw.speed !== '') {
@@ -135,11 +146,12 @@ function parseStep(raw: unknown, units: UnitPreference, treadmill: boolean): Wor
 /**
  * Reads the coach's version. Null when there is none, or any part of it doesn't make sense. On a
  * treadmill every step needs a time, none can have a distance, and belt speed takes the place of pace.
+ * Elsewhere `allowsMeters` says which distances make sense.
  */
 export function parseCoachStructure(
   raw: unknown,
   units: UnitPreference,
-  { treadmill = false }: { treadmill?: boolean } = {}
+  options: StructureOptions = {}
 ): WorkoutStructure | null {
   if (!isRecord(raw) || !Array.isArray(raw.blocks) || raw.blocks.length === 0) return null;
   const blocks: WorkoutBlock[] = [];
@@ -149,9 +161,10 @@ export function parseCoachStructure(
     if (!inRange(repeat, 1, MAX_STEPS) || !Number.isInteger(repeat)) return null;
     const steps: WorkoutIntervalStep[] = [];
     for (const rawStep of block.steps as unknown[]) {
-      const step = parseStep(rawStep, units, treadmill);
       const purpose = isRecord(rawStep) ? rawStep.purpose : undefined;
-      if (!step || (purpose !== 'work' && purpose !== 'recovery')) return null;
+      if (purpose !== 'work' && purpose !== 'recovery') return null;
+      const step = parseStep(rawStep, units, purpose, options);
+      if (!step) return null;
       steps.push({ purpose, ...step });
     }
     let optional: WorkoutBlock['optional'];
@@ -171,8 +184,8 @@ export function parseCoachStructure(
     }
     blocks.push({ repeat, steps, ...(optional && { optional }) });
   }
-  const warmup = raw.warmup ? parseStep(raw.warmup, units, treadmill) : undefined;
-  const cooldown = raw.cooldown ? parseStep(raw.cooldown, units, treadmill) : undefined;
+  const warmup = raw.warmup ? parseStep(raw.warmup, units, 'warmup', options) : undefined;
+  const cooldown = raw.cooldown ? parseStep(raw.cooldown, units, 'cooldown', options) : undefined;
   if (warmup === null || cooldown === null) return null;
   const structure = { ...(warmup && { warmup }), blocks, ...(cooldown && { cooldown }) };
   const steps = flattenStructure(structure, { withOptional: true });

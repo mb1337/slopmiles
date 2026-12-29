@@ -118,7 +118,24 @@ struct WatchWorkoutTests {
         let weeks = TrainingWeekBuilder.build(
             reports: [report], runs: [], races: [], today: today, reviewDayOfWeek: 0, dataSource: "apple_health", timeZone: .gmt
         )
-        let book = WatchLink.book(weeks: weeks, today: today, units: .km, defaultTimes: nil)
+        let track = CourseDraft(track: Track(
+            name: "School", start: Coordinate(latitude: 40, longitude: -88), half: Coordinate(latitude: 40.001, longitude: -88)
+        ))
+        let trackID = "3f0c8a52-6a0e-4b0f-9a58-1f2f6f1f2a11"
+        let courses = [
+            MeasuredCourse(
+                id: trackID, name: track.name, track: true, distanceMeters: track.distanceMeters, start: track.start,
+                end: track.end, splits: track.splits, createdAt: "", updatedAt: ""
+            ),
+            MeasuredCourse(
+                id: "c", name: "Path", distanceMeters: 1000, start: track.start, end: Coordinate(latitude: 40.0089, longitude: -88),
+                splits: [], createdAt: "", updatedAt: ""
+            ),
+        ]
+        let book = WatchLink.book(weeks: weeks, today: today, units: .km, defaultTimes: nil, courses: courses)
+        // The saved track goes along; the watch gets a course with the run that's planned on it.
+        #expect(book.tracks?.map(\.id) == [UUID(uuidString: trackID)!])
+        #expect(book.tracks?.first?.half == Coordinate(latitude: 40.001, longitude: -88))
         // Not yesterday's run, strength or rest.
         #expect(book.plans.map(\.date) == ["2026-12-16", "2026-12-17"])
         let sent = try JSONDecoder().decode(RunPlanBook.self, from: JSONEncoder().encode(book))

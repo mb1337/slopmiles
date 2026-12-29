@@ -1,3 +1,4 @@
+import { workoutPlaceLabel } from '../../shared/courses';
 import { sharesHistory } from '../../shared/dataSources';
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, CalendarCheck, CalendarPlus, Check, Copy, RefreshCw } from 'lucide-react';
@@ -499,7 +500,7 @@ export function TrainingView({
         );
         const sections = [
           `## ${w.dayOfWeek} (${w.date}${scheduledTime ? ` · ${scheduledTime}` : ''}) — ${w.title}`,
-          `*${w.workoutType.toUpperCase()}${w.treadmill ? ' · Treadmill' : ''} · ${dur}${dist}${w.targetPaceDescription ? ` · ${w.targetPaceDescription}` : ''}*`,
+          `*${w.workoutType.toUpperCase()}${workoutPlaceLabel(w) ? ` · ${workoutPlaceLabel(w)}` : ''} · ${dur}${dist}${w.targetPaceDescription ? ` · ${w.targetPaceDescription}` : ''}*`,
           w.details ? `\n${w.details}` : '',
           strengthAddon ? `\n**Strength & Stability**\n${strengthAddon}` : '',
         ].filter(Boolean);

@@ -1,32 +1,19 @@
 import Foundation
 import Observation
 
-/// The athlete's saved tracks. They stay on the watch.
+/// The athlete's saved tracks, which the iPhone sends.
 @Observable
 final class TrackStore {
     static let shared = TrackStore()
 
-    private(set) var tracks: [Track]
+    var tracks: [Track] { PhoneLink.shared.book?.tracks ?? [] }
     /// The lane last run in.
     var lane: Int {
         didSet { UserDefaults.standard.set(lane, forKey: "lane") }
     }
 
     private init() {
-        tracks = UserDefaults.standard.data(forKey: "tracks")
-            .flatMap { try? JSONDecoder().decode([Track].self, from: $0) } ?? []
         lane = max(1, UserDefaults.standard.integer(forKey: "lane"))
-    }
-
-    func save(_ track: Track) {
-        tracks.removeAll { $0.id == track.id }
-        tracks.append(track)
-        store()
-    }
-
-    func delete(_ track: Track) {
-        tracks.removeAll { $0.id == track.id }
-        store()
     }
 
     /// The saved track the runner is at, if any.
@@ -34,7 +21,10 @@ final class TrackStore {
         tracks.filter { $0.distance(from: point) < 250 }.min { $0.distance(from: point) < $1.distance(from: point) }
     }
 
-    private func store() {
-        UserDefaults.standard.set(try? JSONEncoder().encode(tracks), forKey: "tracks")
+    /// The track to run a plan on. A warm-up often starts at home, so for one that's planned on a
+    /// track the only one saved will do.
+    func track(for plan: RunPlan?, near point: Coordinate?) -> Track? {
+        if let near = point.flatMap(track(near:)) { return near }
+        return plan?.isTrack == true && tracks.count == 1 ? tracks.first : nil
     }
 }

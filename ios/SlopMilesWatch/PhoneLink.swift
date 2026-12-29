@@ -2,7 +2,7 @@ import Foundation
 import Observation
 import WatchConnectivity
 
-/// The runs the iPhone sent, kept on the watch.
+/// The runs and tracks the iPhone sent, kept on the watch.
 @Observable
 final class PhoneLink: NSObject {
     static let shared = PhoneLink()
@@ -65,10 +65,12 @@ final class PhoneLink: NSObject {
     }
 
     private func receive(_ data: Data?) {
-        guard let data, let book = try? JSONDecoder().decode(RunPlanBook.self, from: data) else { return }
+        guard let data, var book = try? JSONDecoder().decode(RunPlanBook.self, from: data) else { return }
+        // The iPhone sends its plans before it knows the tracks.
+        book.tracks = book.tracks ?? self.book?.tracks
         self.book = book
         done.formIntersection(book.plans.map(\.id))
-        try? data.write(to: file, options: .atomic)
+        try? JSONEncoder().encode(book).write(to: file, options: .atomic)
     }
 
     #if DEBUG

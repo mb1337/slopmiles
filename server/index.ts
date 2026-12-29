@@ -136,6 +136,10 @@ import {
   savePiThinkingLevel,
   savePushNotificationConfig,
   saveRace,
+  listCourses,
+  getCourseById,
+  saveCourse,
+  deleteCourse,
   saveRunCorrection,
   saveRunNote,
   saveScheduleConfig,
@@ -236,6 +240,7 @@ import {
 } from './services/demoData.js';
 import { getLocalDateIso } from './services/weeklyCoach.js';
 import { parseFinishTime } from '../shared/races.js';
+import { parseCourseFields } from '../shared/courses.js';
 import { parseVdotDraft } from '../shared/vdot.js';
 import { buildFitness } from './services/fitness.js';
 import {
@@ -1724,6 +1729,56 @@ app.delete('/api/races/:id', (req, res) => {
     return;
   }
   res.json({ ok: true, races: listRaces() });
+});
+
+// Measured courses the coach can plan workouts on
+app.get('/api/courses', (_req, res) => {
+  res.json({ courses: listCourses() });
+});
+
+app.post('/api/courses', (req, res) => {
+  const parsed = parseCourseFields(req.body ?? {});
+  if (!parsed.ok) {
+    res.status(400).json({ error: parsed.error });
+    return;
+  }
+  const nowIso = new Date().toISOString();
+  const course = saveCourse({
+    id: crypto.randomUUID(),
+    ...parsed.course,
+    createdAt: nowIso,
+    updatedAt: nowIso,
+  });
+  res.status(201).json({ course, courses: listCourses() });
+});
+
+app.put('/api/courses/:id', (req, res) => {
+  const existing = getCourseById(req.params.id);
+  if (!existing) {
+    res.status(404).json({ error: 'Course not found' });
+    return;
+  }
+  // Fields left out keep their value. A course doesn't turn into a track, or a track into a course.
+  const parsed = parseCourseFields({ ...existing, ...(req.body ?? {}), track: existing.track });
+  if (!parsed.ok) {
+    res.status(400).json({ error: parsed.error });
+    return;
+  }
+  const course = saveCourse({
+    id: existing.id,
+    ...parsed.course,
+    createdAt: existing.createdAt,
+    updatedAt: new Date().toISOString(),
+  });
+  res.json({ course, courses: listCourses() });
+});
+
+app.delete('/api/courses/:id', (req, res) => {
+  if (!deleteCourse(req.params.id)) {
+    res.status(404).json({ error: 'Course not found' });
+    return;
+  }
+  res.json({ ok: true, courses: listCourses() });
 });
 
 // Reports & Coaching Plans

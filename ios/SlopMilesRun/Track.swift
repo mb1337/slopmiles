@@ -31,7 +31,7 @@ nonisolated struct Coordinate: Codable, Sendable, Hashable {
     }
 }
 
-/// A 400 m track the athlete saved by standing on two of its lines.
+/// A 400 m track the athlete saved by two of its lines.
 nonisolated struct Track: Codable, Sendable, Hashable, Identifiable {
     var id = UUID()
     var name: String
@@ -55,18 +55,25 @@ nonisolated struct Track: Codable, Sendable, Hashable, Identifiable {
     }
 }
 
-/// Watches GPS fixes for the moment the runner passes one of the track's lines.
+/// Watches GPS fixes for the moment the runner passes a line of the track, or a mark of the course.
 nonisolated struct LineWatcher: Codable, Sendable {
     struct Fix: Codable, Sendable {
         var seconds: Double
         var point: Coordinate
     }
 
-    let track: Track
+    struct Crossing: Sendable, Hashable {
+        /// Running time.
+        var seconds: Double
+        /// Which of the lines.
+        var line: Int
+    }
+
+    let lines: [Coordinate]
     private var last: Fix?
     private var lastCrossing: Double?
-    /// The runner is at one of the lines, or a few steps from it.
-    private(set) var isNearLine = false
+    /// The line the runner is at, or a few steps from.
+    private(set) var nearLine: Int?
 
     /// Room for the outer lanes and for GPS being off to the side.
     static let sideways = 20.0
@@ -76,30 +83,37 @@ nonisolated struct LineWatcher: Codable, Sendable {
     /// On a rest that ends at a line, walking up to it counts.
     static let walking = 0.7
 
-    init(track: Track) { self.track = track }
+    init(track: Track) { lines = [track.start, track.half] }
+    init(course: Course) { lines = course.marks.map(\.point) }
+
+    /// The closest line, when it's close enough to be standing at it.
+    func line(at point: Coordinate) -> Int? {
+        lines.indices.map { (line: $0, meters: lines[$0].distance(to: point)) }
+            .filter { $0.meters <= Self.near }.min { $0.meters < $1.meters }?.line
+    }
 
     /// Drops the previous fix after a pause so walking around while paused can't look like a run
     /// over a line when the run resumes.
     mutating func reset() { last = nil }
 
-    /// The running time a line was passed at, if one was since the last fix. The line runs across
-    /// the track, so it's passed when it changes from being ahead to being behind.
-    mutating func add(_ point: Coordinate, at seconds: Double, slowest: Double = running) -> Double? {
-        isNearLine = track.distance(from: point) <= Self.near
+    /// The line that was passed since the last fix, if one was, and when. The line runs across
+    /// the way the runner is going, so it's passed when it changes from being ahead to being behind.
+    mutating func add(_ point: Coordinate, at seconds: Double, slowest: Double = running) -> Crossing? {
+        nearLine = line(at: point)
         defer { last = Fix(seconds: seconds, point: point) }
         guard let last, seconds > last.seconds, seconds - last.seconds <= 5,
               lastCrossing.map({ seconds - $0 > 12 }) ?? true else { return nil }
         let step = point.offset(from: last.point)
         let length = (step.x * step.x + step.y * step.y).squareRoot()
         guard length / (seconds - last.seconds) > slowest else { return nil }
-        for line in [track.start, track.half] {
+        for (index, line) in lines.enumerated() {
             let toLine = line.offset(from: last.point)
             let along = (toLine.x * step.x + toLine.y * step.y) / length
             let across = abs(toLine.x * step.y - toLine.y * step.x) / length
             guard along >= 0, along < length, across <= Self.sideways else { continue }
             let crossing = last.seconds + (seconds - last.seconds) * along / length
             lastCrossing = crossing
-            return crossing
+            return Crossing(seconds: crossing, line: index)
         }
         return nil
     }

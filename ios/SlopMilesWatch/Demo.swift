@@ -8,14 +8,6 @@ enum Demo {
     static func showIfAsked() {
         guard let name = UserDefaults.standard.string(forKey: "demo") else { return }
         let today = PhoneLink.day(of: .now)
-        if name == "live" {
-            // A real recording of a short session, on the track `simctl location` runs around.
-            TrackStore.shared.save(Track(
-                id: UUID(uuidString: "00000000-0000-0000-0000-000000000001")!, name: "Demo Track",
-                start: Coordinate(latitude: 39.9996694, longitude: -87.9995052),
-                half: Coordinate(latitude: 40.0003306, longitude: -88.0004948)
-            ))
-        }
         var plans = (name == "live" ? [live, treadmill] : [intervals, treadmill]).map { plan in
             var plan = plan
             plan.date = today
@@ -27,7 +19,14 @@ enum Demo {
             plan.date = PhoneLink.day(of: .now.addingTimeInterval(Double(days) * 86400))
             plans.append(plan)
         }
-        PhoneLink.shared.use(RunPlanBook(units: .mi, plans: plans))
+        // The track `simctl location` runs around, for a real recording of a short session on it.
+        let usesTrack = name == "live" || UserDefaults.standard.bool(forKey: "track")
+        let track = Track(
+            name: "Demo Track",
+            start: Coordinate(latitude: 39.9996694, longitude: -87.9995052),
+            half: Coordinate(latitude: 40.0003306, longitude: -88.0004948)
+        )
+        PhoneLink.shared.use(RunPlanBook(units: .mi, plans: plans, tracks: usesTrack ? [track] : []))
         let run = RunSession.shared
         switch name {
         case "easy": run.show(at(nil, [(1934, 2.9)], heart: 141))
@@ -59,7 +58,7 @@ enum Demo {
         case "saved": Task { await printSavedRun() }
         case "auto":
             // A whole recording without a finger on the watch: `-demo auto -seconds 40`, on the
-            // road or with `-treadmill YES`.
+            // road, or with `-treadmill YES` or `-track YES`.
             Task {
                 let isTreadmill = UserDefaults.standard.bool(forKey: "treadmill")
                 var plan = isTreadmill ? treadmill : live

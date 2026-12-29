@@ -52,6 +52,7 @@ import {
   resolveWorkoutScheduledTime,
 } from '../../shared/workoutUtils.js';
 import { getSessionRuns } from '../../shared/workoutSession.js';
+import { toWorkoutCourse } from '../../shared/courses.js';
 import {
   appendCoachChatMessage,
   createCoachChatSession,
@@ -84,6 +85,8 @@ import {
   listRunNotes,
   listSyncedRuns,
   listVdotHistory,
+  listCourses,
+  getCourseById,
   listWeeklyReports,
   retireCoachMemory,
   saveCoachMemory,
@@ -736,6 +739,7 @@ async function executeCoachChatTurn(options: CoachChatTurnOptions): Promise<Coac
       currentVdot,
       vdotHistory: listVdotHistory(),
       health,
+      courses: listCourses(),
     });
 
     try {
@@ -1278,6 +1282,17 @@ function stageCoachChatProposal(
         nextWorkout.treadmill = true;
       } else {
         delete nextWorkout.treadmill;
+      }
+      delete nextWorkout.track;
+      delete nextWorkout.course;
+      if (isRunWorkoutType(nextType) && !treadmill) {
+        if (p.track) {
+          nextWorkout.track = true;
+        } else if (p.course) {
+          // The athlete may have moved a mark since the coach proposed it.
+          const saved = getCourseById(p.course.id);
+          nextWorkout.course = saved ? toWorkoutCourse(saved) : p.course;
+        }
       }
       if (!isRunWorkoutType(nextType)) {
         delete nextWorkout.matchedRun;

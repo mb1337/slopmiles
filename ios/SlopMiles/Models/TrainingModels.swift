@@ -203,6 +203,10 @@ nonisolated struct PlannedWorkout: Codable, Sendable, Hashable, Identifiable {
     var structure: WorkoutStructure?
     /// Planned by time, belt speed, incline and heart rate: recorded treadmill distance and pace are unreliable.
     var treadmill: Bool?
+    /// To run on a 400 m track.
+    var track: Bool?
+    /// The measured course to run it on.
+    var course: Course?
     var strengthAddon: String?
     /// Structured strength steps for Apple Watch, on standalone strength days or strength add-ons.
     var strengthStructure: StrengthStructure?
@@ -221,6 +225,12 @@ nonisolated struct PlannedWorkout: Codable, Sendable, Hashable, Identifiable {
     var athleteNotes: String?
 
     var isTreadmill: Bool { treadmill == true }
+
+    /// "Treadmill", "Track" or the course's name. Nil for a run anywhere else. Mirrors
+    /// `workoutPlaceLabel` in shared/courses.ts.
+    var placeLabel: String? {
+        isTreadmill ? String(localized: "Treadmill") : track == true ? String(localized: "Track") : course?.name
+    }
 
     /// Mirrors `getSessionRuns` in shared/workoutSession.ts.
     var sessionRuns: [MatchedSyncedRun] {

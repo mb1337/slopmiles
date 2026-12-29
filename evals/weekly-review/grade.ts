@@ -1,4 +1,6 @@
 import type { PlannedWorkout, WeeklyReviewAnalysis, WorkoutType } from '../../shared/types.js';
+import { allowsStepMeters } from '../../shared/courses.js';
+import { flattenStructure } from '../../shared/workoutStructure.js';
 import { PLAN_DATES, type CaseCheck, type WeeklyReviewCase } from './cases.js';
 
 /** Plain-logic grading of a weekly review's plan. Unit-tested in grade.test.ts. */
@@ -19,6 +21,11 @@ const RUN_TYPES: ReadonlySet<WorkoutType> = new Set([
   'race',
 ]);
 const HARD_TYPES: ReadonlySet<WorkoutType> = new Set(['tempo', 'intervals', 'hills', 'long']);
+
+/** "Easy 5" and "Long run 11" name miles; "Easy 40 min" doesn't. */
+const DISTANCE_TITLE_RE = /\b(?:easy|long|recovery|steady|run)\s+\d{1,2}(?:\.\d+)?\b(?!\s*(?:[×x:%–-]|min|s\b|sec|h))/i;
+/** "6 × 800 m", "4x1 mi": reps to run by distance. "3 × 10 min at 10K effort" isn't. */
+const DISTANCE_REPS_RE = /\b\d+\s*[x×]\s*\d+(?:\.\d+)?[\s-]?(?:mi|miles?|km|k|m|meters?)\b/i;
 
 const isRun = (w: PlannedWorkout) => RUN_TYPES.has(w.workoutType);
 
@@ -55,6 +62,21 @@ export function universalChecks(analysis: WeeklyReviewAnalysis): CheckResult[] {
   const treadmillWithDistance = plan
     .filter((w) => w.treadmill && w.targetDistanceKm > 0)
     .map((w) => w.date);
+  // The app drops steps that break the rule, so a structured session without them shows it too.
+  const unmeasured = plan.filter(
+    (w) =>
+      isRun(w) &&
+      !w.treadmill &&
+      !w.track &&
+      !w.course &&
+      w.workoutType !== 'race' &&
+      (DISTANCE_REPS_RE.test(`${w.title}\n${w.details}`) ||
+        DISTANCE_TITLE_RE.test(w.title) ||
+        (w.structure &&
+          flattenStructure(w.structure, { withOptional: true }).some(
+            (step) => step.distanceMeters && !allowsStepMeters(w, step.distanceMeters, step.kind)
+          )))
+  );
   const review = analysis.reviewMarkdown?.trim() ?? '';
   return [
     {
@@ -80,6 +102,13 @@ export function universalChecks(analysis: WeeklyReviewAnalysis): CheckResult[] {
       detail: treadmillWithDistance.length
         ? `treadmill runs with a distance on ${treadmillWithDistance.join(', ')}`
         : 'no treadmill run has a distance',
+    },
+    {
+      id: 'distance-only-where-measured',
+      passed: unmeasured.length === 0,
+      detail: unmeasured.length
+        ? `runs by distance away from a track or course: ${unmeasured.map((w) => `${w.date} "${w.title}"`).join(', ')}`
+        : 'only runs on a track or measured course go by distance',
     },
   ];
 }
@@ -214,6 +243,26 @@ export function caseCheck(
               .map((step) => (step.distanceMeters ? `${step.distanceMeters} m` : `${step.durationSeconds ?? '?'} s`))
               .join(', ')}${untimed ? '; reps or rests without a target time' : ''}`
           : 'no short reps with a rest',
+      };
+    }
+    case 'on-track':
+    case 'no-track': {
+      const onTrack = plan.filter((w) => w.track);
+      return {
+        id: check.id,
+        passed: check.id === 'on-track' ? onTrack.length > 0 : onTrack.length === 0,
+        detail: onTrack.length ? `on a track: ${onTrack.map((w) => `${w.date} "${w.title}"`).join(', ')}` : 'no run is on a track',
+      };
+    }
+    case 'on-course': {
+      const there = plan.filter((w) => w.course?.id === check.courseId);
+      const byDistance = there.filter((w) =>
+        w.structure?.blocks.some((block) => block.steps.some((step) => step.purpose === 'work' && step.distanceMeters))
+      );
+      return {
+        id: check.id,
+        passed: byDistance.length > 0,
+        detail: there.length ? `${there.length} on the course, ${byDistance.length} with reps by distance` : 'nothing on the course',
       };
     }
     case 'strength-days': {

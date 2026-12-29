@@ -100,11 +100,28 @@ describe('weekly review grader', () => {
     const rest = { purpose: 'recovery' as const, durationSeconds: 180 };
     const graded = (block: object) => {
       const plan = PLAN_DATES.map((_, i) => workout(i, 'easy', 40));
-      plan[2] = workout(2, 'intervals', 50, { structure: { blocks: [{ repeat: 4, steps: [rep, rest], ...block }] } });
+      plan[2] = workout(2, 'intervals', 50, { track: true, structure: { blocks: [{ repeat: 4, steps: [rep, rest], ...block }] } });
       return failed(gradeReview(analysis(plan), caseById('track-reps-with-an-optional-one')));
     };
     assert.deepEqual(graded({ optional: { repeat: 1, condition: 'you feel good' } }), []);
     assert.deepEqual(graded({ steps: [{ ...rep, splitMeters: undefined }, rest] }), ['rep-targets', 'optional-rep']);
+  });
+
+  it('allows reps by distance only on a track or a measured course', () => {
+    const graded = (extra: Partial<PlannedWorkout>) => {
+      const plan = PLAN_DATES.map((_, i) => workout(i, 'easy', 40));
+      plan[2] = workout(2, 'tempo', 50, extra);
+      return failed(gradeReview(analysis(plan), caseById('no-track-means-time')));
+    };
+    const byDistance = { structure: { blocks: [{ repeat: 4, steps: [{ purpose: 'work' as const, distanceMeters: 1609 }] }] } };
+    assert.deepEqual(graded({ title: '3 × 10 min at 10K effort' }), []);
+    assert.deepEqual(graded({ title: 'Easy 50 min' }), []);
+    assert.deepEqual(graded({ title: 'Easy 5' }), ['distance-only-where-measured']);
+    assert.deepEqual(graded({ details: '- 4 x 1 mi at threshold' }), ['distance-only-where-measured']);
+    assert.deepEqual(graded(byDistance), ['distance-only-where-measured']);
+    assert.deepEqual(graded({ ...byDistance, track: true }), ['no-track']);
+    const [course] = caseById('tempo-on-a-measured-course').courses!;
+    assert.deepEqual(graded({ ...byDistance, course }), []);
   });
 
   it('wants the rest by distance when the athlete runs 200 on, 200 off', () => {
@@ -112,6 +129,7 @@ describe('weekly review grader', () => {
     const graded = (rest: object, target: object = {}) => {
       const plan = PLAN_DATES.map((_, i) => workout(i, 'easy', 40));
       plan[2] = workout(2, 'intervals', 50, {
+        track: true,
         structure: { blocks: [{ repeat: 8, steps: [{ ...rep, ...target }, { purpose: 'recovery' as const, ...rest }] }] },
       });
       return failed(gradeReview(analysis(plan), caseById('track-reps-with-distance-rest')));

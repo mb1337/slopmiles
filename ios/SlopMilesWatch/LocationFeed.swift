@@ -11,8 +11,6 @@ final class LocationFeed: NSObject {
     private(set) var isDenied = false
     /// Called with every new batch while a run records.
     @ObservationIgnored var onFixes: (([CLLocation]) -> Void)?
-    /// True while measuring a track line, so lowering the wrist doesn't cut off GPS.
-    @ObservationIgnored var isMeasuring = false
     @ObservationIgnored private let manager = CLLocationManager()
     @ObservationIgnored private var isOn = false
 
@@ -22,7 +20,7 @@ final class LocationFeed: NSObject {
         return last
     }
 
-    /// Good enough to start a run or save a line with.
+    /// Good enough to start a run with.
     var isReady: Bool {
         guard let last else { return false }
         return last.horizontalAccuracy > 0 && last.horizontalAccuracy <= 15 && last.timestamp.timeIntervalSinceNow > -10

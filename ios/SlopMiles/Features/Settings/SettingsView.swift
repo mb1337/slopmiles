@@ -63,7 +63,8 @@ struct SettingsView: View {
                 async let settings: Void = session.loadSettings()
                 async let health: Void = session.health.refreshStatus()
                 async let shoes: Void = session.loadShoes()
-                _ = await (settings, health, shoes)
+                async let courses: Void = session.loadCourses()
+                _ = await (settings, health, shoes, courses)
                 if page == .notifications { try? await session.push.load() }
             }
             .onChange(of: session.showShoeSettings, initial: true) { _, show in
@@ -200,6 +201,7 @@ private struct ProfilePage: View {
                     onEditShoe: { shoe in shoeSheet = .edit(shoe) }
                 )
                 .id(SettingsView.shoeRotationAnchor)
+                if let courses = session.courses { CoursesSection(courses: courses) }
                 themeSection(settings)
             }
             .sheet(item: $shoeSheet) { target in

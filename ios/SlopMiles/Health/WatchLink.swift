@@ -57,9 +57,9 @@ final class WatchLink: NSObject {
             else { .waiting }
     }
 
-    /// The runs from today on, with today's even when it's done.
+    /// The runs from today on, with today's even when it's done, and the saved tracks.
     nonisolated static func book(
-        weeks: [TrainingWeek], today: String, units: UnitPreference, defaultTimes: [String: String]?
+        weeks: [TrainingWeek], today: String, units: UnitPreference, defaultTimes: [String: String]?, courses: [MeasuredCourse]?
     ) -> RunPlanBook {
         let last = TrainingWeekBuilder.addDays(today, daysAhead)
         let plans = weeks.flatMap(\.days)
@@ -74,6 +74,8 @@ final class WatchLink: NSObject {
                     time: workout.resolvedScheduledTime(defaults: defaultTimes),
                     title: workout.title,
                     isTreadmill: workout.isTreadmill,
+                    isTrack: workout.track == true,
+                    course: workout.course,
                     minutes: workout.targetDurationMinutes,
                     meters: workout.targetDistanceKm * 1000,
                     paceCue: workout.targetPaceDescription?.nonEmpty,
@@ -82,7 +84,7 @@ final class WatchLink: NSObject {
                     isDone: workout.completed == true
                 )
             }
-        return RunPlanBook(units: units, plans: plans)
+        return RunPlanBook(units: units, plans: plans, tracks: courses?.compactMap(\.savedTrack))
     }
 }
 

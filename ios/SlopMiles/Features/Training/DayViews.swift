@@ -125,7 +125,7 @@ struct DayRow: View {
            let start = workout.syncedStrength?.summary(fallback: session.timeZone).first {
             parts.append(Text(start))
         }
-        if workout?.isTreadmill == true, !hasRuns { parts.append(Text("Treadmill")) }
+        if let place = workout?.placeLabel, !hasRuns { parts.append(Text(place)) }
         return parts
     }
 
@@ -340,8 +340,9 @@ struct DayDetailContent: View {
         if let heartRate = workout.targetHrZone.flatMap(meaningful) {
             figures.append(Figure(String(localized: "Heart rate"), heartRate))
         }
-        if workout.isTreadmill {
-            figures.append(Figure(String(localized: "Where"), String(localized: "Treadmill")))
+        if let place = workout.placeLabel {
+            let course = workout.course.map { " (\($0.summary(units: units.units)))" } ?? ""
+            figures.append(Figure(String(localized: "Where"), place + course))
         }
         return figures
     }

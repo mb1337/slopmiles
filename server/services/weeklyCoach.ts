@@ -29,6 +29,7 @@ import {
   getDefaultWorkoutTimes,
   getScheduleConfig,
   listVdotHistory,
+  listCourses,
   saveCurrentVdot,
 } from '../db.js';
 import { buildHealthCoachContext } from './appleHealth.js';
@@ -205,7 +206,7 @@ function summarizeAmendmentChanges(
     parts.push('updated athlete profile');
   }
   if (amendment.otherContextUpdated && amendment.addedRaces.length === 0 && amendment.addedOrUpdatedMemories.length === 0) {
-    parts.push('updated races/notes');
+    parts.push('updated races, notes or courses');
   }
   return parts.length > 0 ? parts.join(', ') : 'updated coaching context';
 }
@@ -491,6 +492,7 @@ export async function generateWeeklyCoachingReview(
     amendment,
     currentVdot: getCurrentVdot(),
     vdotHistory: listVdotHistory(),
+    courses: listCourses(),
   });
 
   try {

@@ -14,8 +14,8 @@ private struct Runner {
     /// Presses the button as soon as the warm-up is over.
     var startsReps = true
 
-    init(_ plan: RunPlan?, units: UnitPreference = .mi, track: (track: Track, lane: Int)? = nil) {
-        engine = RunEngine(plan: plan, units: units, track: track)
+    init(_ plan: RunPlan?, units: UnitPreference = .mi, track: (track: Track, lane: Int)? = nil, course: Course? = nil, nearLine: Int? = nil) {
+        engine = RunEngine(plan: plan, units: units, track: track, course: course, nearLine: nearLine)
     }
 
     mutating func run(_ duration: Double, at speed: Double, crossing: ((Double, Double) -> Double?)? = nil) {
@@ -304,7 +304,7 @@ struct RunEngineTests {
         // On a track, walking over the line ends it there, though the watch measures 5% short,
         // and keeps the track anchor for the next rep even when the post-crossing fix is >15 m out.
         let track = Track(name: "Home", start: Coordinate(latitude: 40, longitude: -88), half: Coordinate(latitude: 40.001, longitude: -88))
-        var walked = RunEngine(plan: plan(shorts), units: .mi, track: (track, 1), isNearLine: true)
+        var walked = RunEngine(plan: plan(shorts), units: .mi, track: (track, 1), nearLine: 0)
         for second in 1...184 {
             let meters = Double(min(second, 40)) * 5 + Double(max(0, second - 40)) * 1.4
             walked.addDistance(total: meters * 0.95, at: Double(second))
@@ -312,7 +312,7 @@ struct RunEngineTests {
             if second == 40 { _ = walked.passLine(at: 40) }
             if second == 183 {
                 #expect(walked.step.kind == .recovery)
-                walked.isNearLine = false
+                walked.nearLine = nil
                 _ = walked.passLine(at: 182.9)
             }
         }
@@ -354,10 +354,10 @@ struct RunEngineTests {
         for error in [0.95, 1.05] {
             var runner = Runner(plan(intervals), track: (track, 1))
             runner.distanceError = error
-            runner.engine.isNearLine = true
+            runner.engine.nearLine = 0
             runner.run(60, at: 0)
             #expect(runner.engine.step.kind == .work)
-            runner.engine.isNearLine = false
+            runner.engine.nearLine = nil
             // A line every 200 real meters, seen as it's passed.
             runner.run(205, at: 4) { before, after in
                 let line = (after / 200).rounded(.down) * 200
@@ -370,11 +370,57 @@ struct RunEngineTests {
         }
         // A missed line doesn't hold the split up for long.
         var runner = Runner(plan(intervals), track: (track, 1))
-        runner.engine.isNearLine = true
+        runner.engine.nearLine = 0
         runner.run(60, at: 0)
         runner.run(56, at: 4)
         #expect(runner.engine.splits.count == 1)
         #expect(abs(runner.engine.splits[0].seconds - 50) < 1.5)
+    }
+
+    /// A 1000 m path marked at 400 m: reps there and back, each split at the mark it passes.
+    @Test func courseMarksSetDistanceAndSplits() throws {
+        func point(_ meters: Double) -> Coordinate { Coordinate(latitude: 40 + meters / 111_320, longitude: -88) }
+        let mark = point(400)
+        let path = Course(id: "c", name: "Path", distanceMeters: 1000, start: point(0), end: point(1000),
+                          splits: [.init(meters: 400, latitude: mark.latitude, longitude: mark.longitude)])
+        #expect(!path.isLoop)
+        #expect(path.splitEnds(of: 1000) == [400, 1000])
+        #expect(path.splitEnds(of: 1000, from: 2) == [600, 1000])
+        #expect(path.splitEnds(of: 2000) == [400, 1000, 1600, 2000])
+        #expect(path.splitEnds(of: 600) == [600])
+        #expect(path.splitEnds(of: 700) == nil)
+        var loop = path
+        loop.end = loop.start
+        #expect(loop.splitEnds(of: 2000) == [400, 1000, 1400, 2000])
+
+        let there = WorkoutStructure(blocks: [.init(repeat: 2, steps: [
+            WorkoutStep(distanceMeters: 1000, minSpeedMps: 3.9, maxSpeedMps: 4.1, purpose: "work"),
+            WorkoutStep(durationSeconds: 60, purpose: "recovery"),
+        ])])
+        for error in [0.95, 1.05] {
+            var runner = Runner(plan(there), course: path, nearLine: 0)
+            runner.distanceError = error
+            // Up the path, a rest at its end, and back. Only the marks' order differs.
+            for (lines, ends) in [([400.0: 1, 1000: 2], [400.0, 600]), ([600: 1, 1000: 0], [600, 400])] {
+                let from = runner.trueMeters
+                var passed: Int?
+                for _ in 0..<250 {
+                    let next = lines.first { $0.key > runner.trueMeters - from && $0.key <= runner.trueMeters - from + 4 }
+                    runner.run(1, at: 4)
+                    if let next {
+                        passed = next.value
+                        runner.engine.nearLine = passed
+                        runner.note(runner.engine.passLine(at: runner.seconds, line: next.value))
+                    } else { runner.engine.nearLine = nil }
+                }
+                let rep = try #require(runner.engine.lastRep)
+                #expect(rep.splits.map(\.meters) == ends, "\(error)")
+                for (split, meters) in zip(rep.splits, ends) { #expect(abs(split.seconds - meters / 4) < 1.1, "\(error): \(split.seconds)") }
+                runner.engine.nearLine = passed
+                runner.run(60, at: 0)
+            }
+            #expect(runner.engine.reps.count == 2)
+        }
     }
 
     @Test func findsTheMomentALineIsPassed() throws {
@@ -390,8 +436,8 @@ struct RunEngineTests {
         }
         for second in 0..<20 {
             // Heading east past the start line at 4 m/s, 6 m to its side, reaching it at 10.5 s.
-            if let at = watcher.add(point(x: Double(second) * 4 - 42, y: 6), at: Double(second)) { crossings.append(at) }
-            if second == 10 { #expect(watcher.isNearLine) }
+            if let at = watcher.add(point(x: Double(second) * 4 - 42, y: 6), at: Double(second)) { crossings.append(at.seconds) }
+            if second == 10 { #expect(watcher.nearLine == 0) }
         }
         #expect(crossings.count == 1)
         #expect(abs(try #require(crossings.first) - 10.5) < 0.05)
@@ -411,7 +457,7 @@ struct RunEngineTests {
         let noWarmup = WorkoutStructure(blocks: [.init(repeat: 1, steps: [
             WorkoutStep(distanceMeters: 400, minSpeedMps: 4, maxSpeedMps: 4.2, splitMeters: 200, purpose: "work"),
         ])])
-        var engine = RunEngine(plan: plan(noWarmup), units: .mi, track: (track, 1), isNearLine: true)
+        var engine = RunEngine(plan: plan(noWarmup), units: .mi, track: (track, 1), nearLine: 0)
         // Watch measures 5% short: at 50 s (200 real m) measured is 190 m, and crossing the 200 m line corrects split 1.
         for second in 1...50 {
             engine.addDistance(total: Double(second) * 4 * 0.95, at: Double(second))

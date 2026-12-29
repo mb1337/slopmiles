@@ -92,10 +92,10 @@ nonisolated struct RunEngine: Codable, Sendable {
         var meters: Double
     }
 
-    /// Where the track says the runner is: a line passed at this many corrected meters.
+    /// Where the track or course says the runner is: a line passed at this many corrected meters.
     private struct Anchor: Codable, Sendable {
         var meters: Double
-        var halfLap: Double
+        var line: Int
     }
 
     let plan: RunPlan?
@@ -128,9 +128,9 @@ nonisolated struct RunEngine: Codable, Sendable {
     /// Corrected meters are the measured ones plus this.
     private var correction = 0.0
     private var anchor: Anchor?
-    private var halfLap: Double?
-    /// The runner is standing or passing at one of the track's lines.
-    var isNearLine = false
+    private var lines: MeasuredLines?
+    /// The line of the track or course that the runner is standing at or passing.
+    var nearLine: Int?
 
     /// Belt speeds the athlete set by hand, by step row.
     private var beltSpeeds: [String: Double] = [:]
@@ -144,19 +144,32 @@ nonisolated struct RunEngine: Codable, Sendable {
         units: UnitPreference,
         isTreadmill: Bool? = nil,
         track: (track: Track, lane: Int)? = nil,
-        isNearLine: Bool = false
+        course: Course? = nil,
+        nearLine: Int? = nil
     ) {
         self.plan = plan
         self.units = units
         self.isTreadmill = isTreadmill ?? plan?.isTreadmill ?? false
-        let steps = RunStep.steps(for: plan, units: units)
+        let lines: MeasuredLines? = self.isTreadmill ? nil
+            : track.map { .track(halfLap: Track.halfLap(lane: $0.lane)) } ?? course.map { .course($0) }
+        var steps = RunStep.steps(for: plan, units: units).map { Self.withSplits($0, at: lines?.course, from: nil) }
+        steps[0] = Self.withSplits(steps[0], at: lines?.course, from: nearLine)
         self.steps = steps
+        self.lines = lines
         goesByBelt = self.isTreadmill && steps.allSatisfy { $0.targetSpeed != nil }
-        halfLap = self.isTreadmill ? nil : track.map { Track.halfLap(lane: $0.lane) }
-        self.isNearLine = isNearLine
-        if isNearLine, steps[0].kind == .work, let halfLap {
-            anchor = Anchor(meters: 0, halfLap: halfLap)
-        }
+        self.nearLine = nearLine
+        if let nearLine, steps[0].kind == .work, lines != nil { anchor = Anchor(meters: 0, line: nearLine) }
+    }
+
+    /// On a course, a rep's splits are at the marks it passes, not every so many meters.
+    private static func withSplits(_ step: RunStep, at course: Course?, from mark: Int?) -> RunStep {
+        guard let course, step.kind == .work, case .distance(let meters) = step.goal,
+              let ends = course.splitEnds(of: meters, from: mark),
+              // A long one without marks on the way still has its miles or kilometers.
+              ends.count > 1 || meters <= WorkoutStep.longStepMeters else { return step }
+        var step = step
+        step.splitEnds = ends
+        return step
     }
 
     // MARK: What to show
@@ -169,7 +182,7 @@ nonisolated struct RunEngine: Codable, Sendable {
     }
     private var hasNextStep: Bool { steps.indices.contains(index + 1) }
     var isPlanDone: Bool { step.kind == .extra }
-    var isOnTrack: Bool { halfLap != nil }
+    var isOnTrack: Bool { lines != nil }
 
     var stepSeconds: Double { max(0, now.seconds - stepStart.seconds) }
     var stepMeters: Double { max(0, now.meters - stepStart.meters) }
@@ -402,13 +415,13 @@ nonisolated struct RunEngine: Codable, Sendable {
         min(now.meters, max(stepStart.meters, measured(at: seconds) + correction))
     }
 
-    /// On the track, a split that ends at a line waits a little for the runner to get there, since
+    /// On a track or course, a split that ends at a line waits a little for the runner to get there, since
     /// the line is right and the distance only close.
     private func waitForLine(at boundary: Double) -> Double {
-        guard let anchor else { return 0 }
-        let laps = (boundary - anchor.meters) / anchor.halfLap
-        guard laps.rounded() >= 1, abs(laps - laps.rounded()) * anchor.halfLap < 4 else { return 0 }
-        return 20
+        guard let anchor, let lines else { return 0 }
+        let gap = boundary - anchor.meters
+        // The further the last line, the more the watch can be ahead of the runner by now.
+        return lines.hasLine(from: anchor.line, after: gap) ? min(45, max(20, 0.06 * gap)) : 0
     }
 
     private mutating func endSplit(at mark: RunMark, byButton: Bool = false) -> [RunCue] {
@@ -448,15 +461,16 @@ nonisolated struct RunEngine: Codable, Sendable {
         }
         index += 1
         steps[index] = fillingTheDay(step, from: mark.seconds)
-        // Reps on a track start at a line, whatever the distance said on the way there.
+        // Reps on a track or course start at a line, whatever the distance said on the way there.
         // After a rest by distance the runner stayed on the track and may have just crossed or
         // marked the line, so keep an existing anchor even if the post-crossing fix is >15 m out.
         if step.kind == .work {
             if case .distance = result.step.goal, result.step.kind == .recovery {
-                if anchor == nil, isNearLine { anchor = halfLap.map { Anchor(meters: mark.meters, halfLap: $0) } }
+                if anchor == nil, let nearLine, lines != nil { anchor = Anchor(meters: mark.meters, line: nearLine) }
             } else {
-                anchor = isNearLine ? halfLap.map { Anchor(meters: mark.meters, halfLap: $0) } : nil
+                anchor = lines == nil ? nil : nearLine.map { Anchor(meters: mark.meters, line: $0) }
             }
+            steps[index] = Self.withSplits(step, at: lines?.course, from: nearLine)
         }
         cues.append(.begin(step.kind))
         return cues
@@ -516,37 +530,43 @@ nonisolated struct RunEngine: Codable, Sendable {
         beltSpeed(for: next) != beltSpeed || next.target.inclinePercent != step.target.inclinePercent
     }
 
-    // MARK: The track
+    // MARK: The track or course
 
-    /// A line of the saved track was passed at this time. Distance is set right by it: lines are
-    /// half a lap apart, so the runner has gone a whole number of half laps since the last one.
-    mutating func passLine(at seconds: Double) -> [RunCue] {
-        guard let halfLap else { return [] }
+    /// A line of the saved track or course was passed at this time. Distance is set right by it: how
+    /// far it is from the last one is known. On a track that's a whole number of half laps.
+    mutating func passLine(at seconds: Double, line: Int = 0) -> [RunCue] {
+        guard let lines else { return [] }
         advance(to: seconds)
         let here = measured(at: seconds) + correction
-        if step.kind == .work, restartStep(at: seconds, within: 15) { return [] }
-        guard let anchor else {
-            anchor = Anchor(meters: here, halfLap: halfLap)
+        if step.kind == .work, restartStep(at: seconds, within: 15, line: line) { return [] }
+        guard let anchor, let gap = lines.distance(from: anchor.line, to: line, near: here - anchor.meters) else {
+            anchor = Anchor(meters: here, line: line)
             return []
         }
-        let halves = ((here - anchor.meters) / halfLap).rounded()
-        let shouldBe = anchor.meters + halves * halfLap
         // Still about at the line that the rep ended on.
-        if restsByDistance, halves < 1 { return [] }
+        if restsByDistance, gap == 0 { return [] }
         // Too far off to be the same lap: the runner left the track and came back.
-        guard halves >= 1, abs(shouldBe - here) <= min(45, max(12, 0.12 * halves * halfLap)) else {
-            self.anchor = Anchor(meters: here, halfLap: halfLap)
+        guard gap > 0, abs(anchor.meters + gap - here) <= min(45, max(12, 0.12 * gap)) else {
+            self.anchor = Anchor(meters: here, line: line)
             return []
         }
-        setMeters(shouldBe, at: seconds)
+        setMeters(anchor.meters + gap, at: seconds, line: line)
         return tick(at: now.seconds)
     }
 
     /// Makes the corrected distance at `seconds` be `meters`.
-    private mutating func setMeters(_ meters: Double, at seconds: Double) {
+    private mutating func setMeters(_ meters: Double, at seconds: Double, line: Int? = nil) {
         correction = meters - measured(at: seconds)
         now.meters = max(meters, measured(at: now.seconds) + correction)
-        if let halfLap { anchor = Anchor(meters: meters, halfLap: halfLap) }
+        setAnchor(at: meters, line: line)
+    }
+
+    /// The runner is at a line: the one given, the one they're next to, or the one that's as far from
+    /// the last as they've gone. Without knowing which, the course waits for the next.
+    private mutating func setAnchor(at meters: Double, line: Int?) {
+        guard let lines else { return }
+        let known = line ?? nearLine ?? anchor.flatMap { lines.line(from: $0.line, after: meters - $0.meters) }
+        anchor = (known ?? (lines.course == nil ? 0 : nil)).map { Anchor(meters: meters, line: $0) }
     }
 
     // MARK: The athlete
@@ -602,12 +622,13 @@ nonisolated struct RunEngine: Codable, Sendable {
     private static func splitReach(_ meters: Double) -> Double { min(50, max(20, meters * 0.15)) }
 
     /// Starts a rep again from a line passed just after its clock started. False when it's too late.
-    private mutating func restartStep(at seconds: Double, within limit: Double) -> Bool {
+    private mutating func restartStep(at seconds: Double, within limit: Double, line: Int? = nil) -> Bool {
         let meters = max(stepStart.meters, measured(at: seconds) + correction)
         guard case .distance = step.goal, splits.isEmpty, seconds >= stepStart.seconds,
               seconds - stepStart.seconds < limit, meters - stepStart.meters < 40 else { return false }
         startStep(at: RunMark(seconds: seconds, meters: meters))
-        if let halfLap { anchor = Anchor(meters: meters, halfLap: halfLap) }
+        setAnchor(at: meters, line: line)
+        steps[index] = Self.withSplits(step, at: lines?.course, from: line ?? nearLine)
         return true
     }
 
@@ -645,7 +666,7 @@ nonisolated struct RunEngine: Codable, Sendable {
         before.heartTotal += heartTotal
         before.heartCount += heartCount
         before.heartMax = max(before.heartMax, heartMax)
-        before.isNearLine = isNearLine
+        before.nearLine = nearLine
         before.beltMeters = beltMeters
         self = before
         return tick(at: seconds)
@@ -665,7 +686,8 @@ nonisolated struct RunEngine: Codable, Sendable {
         let added = addedRepeats[block] ?? 0
         if isWanted {
             steps.insert(
-                contentsOf: RunStep.steps(of: planned, index: block, iteration: planned.repeat + added, units: units),
+                contentsOf: RunStep.steps(of: planned, index: block, iteration: planned.repeat + added, units: units)
+                    .map { Self.withSplits($0, at: lines?.course, from: nil) },
                 at: index + 1
             )
             addedRepeats[block] = added + 1

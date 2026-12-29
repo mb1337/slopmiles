@@ -45,18 +45,17 @@ struct StartView: View {
                 Button { Task { await run.start(plan: nil, units: phone.units, surface: .treadmill) } } label: {
                     Label("Easy Treadmill", systemImage: "figure.run.treadmill")
                 }
-                NavigationLink { TracksView() } label: { Label("My Tracks", systemImage: "oval.portrait") }
             }
             .navigationTitle("SlopMiles")
             .navigationDestination(for: RunPlan.self) { PlanView(plan: $0) }
         }
         // So GPS is ready by the time the run starts. Don't stop on `.inactive` (wrist down), or
-        // calibration and pre-run GPS lock get interrupted.
+        // the pre-run GPS lock gets interrupted.
         .onChange(of: scenePhase, initial: true) { _, scene in
             if scene == .active {
                 now = .now
                 location.start()
-            } else if scene == .background, run.phase == .idle, !location.isMeasuring {
+            } else if scene == .background, run.phase == .idle {
                 location.stop()
             }
         }
@@ -64,12 +63,13 @@ struct StartView: View {
         } message: { Text(run.error ?? "") }
     }
 
-    /// On the treadmill when the plan is, on the saved track the runner is standing at when the
-    /// plan has reps to split, else on the road.
+    /// On the treadmill or course when the plan is, on a saved track when it's planned there or has
+    /// reps to split and the runner is standing at one, else on the road.
     static func surface(for plan: RunPlan?) -> RunSession.Surface {
         if plan?.isTreadmill == true { return .treadmill }
-        guard plan?.usesTrackDistances == true, let here = LocationFeed.shared.recent,
-              let track = TrackStore.shared.track(near: here.point) else { return .road }
+        if let course = plan?.course { return .course(course) }
+        guard let plan, plan.isTrack || plan.usesTrackDistances,
+              let track = TrackStore.shared.track(for: plan, near: LocationFeed.shared.recent?.point) else { return .road }
         return .track(track, lane: TrackStore.shared.lane)
     }
 }
@@ -120,15 +120,15 @@ private struct PlanRow: View {
         [
             showsDay ? PhoneLink.dayName(plan.date) : nil,
             plan.minutes > 0 ? RunFormat.minutes(plan.minutes) : nil,
-            plan.isTreadmill ? String(localized: "Treadmill") : nil,
+            plan.isTreadmill ? String(localized: "Treadmill") : plan.isTrack ? String(localized: "Track") : plan.course?.name,
             plan.optionalRepeats > 0 ? String(localized: "+\(plan.optionalRepeats) optional") : nil,
         ].compactMap(\.self).joined(separator: " · ")
     }
 }
 
-/// One planned run: its steps, and road, track or treadmill.
+/// One planned run: its steps, and road, track, course or treadmill.
 struct PlanView: View {
-    enum Place: Hashable { case road, track, treadmill }
+    enum Place: Hashable { case road, track, course, treadmill }
 
     var plan: RunPlan
     @Environment(RunSession.self) private var run
@@ -141,10 +141,11 @@ struct PlanView: View {
     private var place: Place {
         if let chosen { return chosen }
         if plan.isTreadmill { return .treadmill }
-        return plan.usesTrackDistances && nearbyTrack != nil ? .track : .road
+        if plan.course != nil { return .course }
+        return (plan.isTrack || plan.usesTrackDistances) && track != nil ? .track : .road
     }
 
-    private var nearbyTrack: Track? { location.recent.flatMap { tracks.track(near: $0.point) } }
+    private var track: Track? { tracks.track(for: plan, near: location.recent?.point) }
 
     var body: some View {
         @Bindable var tracks = tracks
@@ -162,14 +163,24 @@ struct PlanView: View {
             }
             if place != .treadmill { GPSStatus().listRowBackground(Color.clear) }
 
-            if !plan.isTreadmill, let track = nearbyTrack {
+            if plan.isTrack, track == nil {
+                Text(tracks.tracks.isEmpty
+                    ? "Planned on a track. Save yours in SlopMiles on your iPhone, under Settings, and its lines set your distance right."
+                    : "Planned on a track. None of your saved tracks is nearby yet.")
+                    .font(.footnote).foregroundStyle(.secondary).listRowBackground(Color.clear)
+            }
+            if !plan.isTreadmill, track != nil || plan.course != nil {
                 Picker("Where", selection: Binding(get: { place }, set: { chosen = $0 })) {
                     Text("Road").tag(Place.road)
-                    Text("Track").tag(Place.track)
+                    if let track { Text(track.name).tag(Place.track) }
+                    if let course = plan.course { Text(course.name).tag(Place.course) }
                 }
-                if place == .track {
-                    Stepper("Lane \(tracks.lane)", value: $tracks.lane, in: 1...8)
-                        .accessibilityHint(track.name)
+                if place == .track, let track {
+                    Stepper(value: $tracks.lane, in: 1...8) {
+                        // A stepper's own text size is too big for this.
+                        Text("Lane \(tracks.lane)").font(.headline).lineLimit(1).fixedSize()
+                    }
+                    .accessibilityHint(track.name)
                 }
             }
 
@@ -190,7 +201,8 @@ struct PlanView: View {
     private var surface: RunSession.Surface {
         switch place {
         case .treadmill: .treadmill
-        case .track: nearbyTrack.map { .track($0, lane: tracks.lane) } ?? .road
+        case .track: track.map { .track($0, lane: tracks.lane) } ?? .road
+        case .course: plan.course.map { .course($0) } ?? .road
         case .road: .road
         }
     }

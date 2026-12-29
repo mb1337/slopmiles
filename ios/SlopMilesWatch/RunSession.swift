@@ -16,6 +16,7 @@ final class RunSession: NSObject {
     enum Surface: Hashable {
         case road
         case track(Track, lane: Int)
+        case course(Course)
         case treadmill
     }
 
@@ -61,13 +62,17 @@ final class RunSession: NSObject {
         do {
             try await requestAuthorization()
             var track: (track: Track, lane: Int)?
-            if case .track(let saved, let lane) = surface { track = (saved, lane) }
+            var course: Course?
+            switch surface {
+            case .track(let saved, let lane): track = (saved, lane)
+            case .course(let planned): course = planned
+            case .road, .treadmill: break
+            }
             let isTreadmill = surface == .treadmill
-            let isNearLine = track.flatMap { saved in
-                LocationFeed.shared.recent.map { saved.track.distance(from: $0.point) <= LineWatcher.near }
-            } ?? false
-            engine = RunEngine(plan: plan, units: units, isTreadmill: isTreadmill, track: track, isNearLine: isNearLine)
-            watcher = track.map { LineWatcher(track: $0.track) }
+            let watcher = track.map { LineWatcher(track: $0.track) } ?? course.map { LineWatcher(course: $0) }
+            let nearLine = LocationFeed.shared.recent.flatMap { watcher?.line(at: $0.point) }
+            engine = RunEngine(plan: plan, units: units, isTreadmill: isTreadmill, track: track, course: course, nearLine: nearLine)
+            self.watcher = watcher
 
             let configuration = HKWorkoutConfiguration()
             configuration.activityType = .running
@@ -266,8 +271,8 @@ final class RunSession: NSObject {
                 location.point, at: clock.seconds(at: location.timestamp),
                 slowest: engine.restsByDistance ? LineWatcher.walking : LineWatcher.running
             )
-            engine.isNearLine = watcher?.isNearLine ?? false
-            if let crossing { perform { engine, _ in engine.passLine(at: crossing) } }
+            engine.nearLine = watcher?.nearLine
+            if let crossing { perform { engine, _ in engine.passLine(at: crossing.seconds, line: crossing.line) } }
         }
     }
 
