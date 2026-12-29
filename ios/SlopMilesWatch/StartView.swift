@@ -34,7 +34,7 @@ struct StartView: View {
                         }
                     }
                 }
-                Button { Task { await run.start(plan: nil, units: phone.units, surface: Self.surface(for: nil)) } } label: {
+                Button { Task { await run.prepare(plan: nil, units: phone.units) } } label: {
                     Label {
                         VStack(alignment: .leading, spacing: 2) {
                             Text("Easy Run")
@@ -42,7 +42,7 @@ struct StartView: View {
                         }
                     } icon: { Image(systemName: "figure.run") }
                 }
-                Button { Task { await run.start(plan: nil, units: phone.units, surface: .treadmill) } } label: {
+                Button { Task { await run.prepare(plan: nil, units: phone.units, on: .treadmill) } } label: {
                     Label("Easy Treadmill", systemImage: "figure.run.treadmill")
                 }
             }
@@ -62,16 +62,6 @@ struct StartView: View {
         .alert(run.errorTitle, isPresented: Binding(get: { run.error != nil }, set: { if !$0 { run.error = nil } })) {
         } message: { Text(run.error ?? "") }
     }
-
-    /// On the treadmill or course when the plan is, on a saved track when it's planned there or has
-    /// reps to split and the runner is standing at one, else on the road.
-    static func surface(for plan: RunPlan?) -> RunSession.Surface {
-        if plan?.isTreadmill == true { return .treadmill }
-        if let course = plan?.course { return .course(course) }
-        guard let plan, plan.isTrack || plan.usesTrackDistances,
-              let track = TrackStore.shared.track(for: plan, near: LocationFeed.shared.recent?.point) else { return .road }
-        return .track(track, lane: TrackStore.shared.lane)
-    }
 }
 
 /// The runs after today, for when the athlete wants to do one early.
@@ -87,7 +77,7 @@ private struct LaterView: View {
 }
 
 /// Whether GPS is ready, and what to do when it's off.
-private struct GPSStatus: View {
+struct GPSStatus: View {
     @Environment(LocationFeed.self) private var location
 
     var body: some View {
@@ -142,7 +132,7 @@ struct PlanView: View {
         if let chosen { return chosen }
         if plan.isTreadmill { return .treadmill }
         if plan.course != nil { return .course }
-        return (plan.isTrack || plan.usesTrackDistances) && track != nil ? .track : .road
+        return plan.suitsTrack && track != nil ? .track : .road
     }
 
     private var track: Track? { tracks.track(for: plan, near: location.recent?.point) }
@@ -151,9 +141,9 @@ struct PlanView: View {
         @Bindable var tracks = tracks
         List {
             Button {
-                Task { await run.start(plan: plan, units: phone.units, surface: surface) }
+                Task { await run.prepare(plan: plan, units: phone.units, on: chosen == nil ? nil : surface) }
             } label: {
-                Label("Start", systemImage: "play.fill").frame(maxWidth: .infinity)
+                Label("Get Ready", systemImage: "figure.run").frame(maxWidth: .infinity)
             }
             .listItemTint(.slop)
             .handGestureShortcut(.primaryAction)
@@ -166,7 +156,7 @@ struct PlanView: View {
             if plan.isTrack, track == nil {
                 Text(tracks.tracks.isEmpty
                     ? "Planned on a track. Save yours in SlopMiles on your iPhone, under Settings, and its lines set your distance right."
-                    : "Planned on a track. None of your saved tracks is nearby yet.")
+                    : "Planned on a track. Your watch switches to a saved track when you get there.")
                     .font(.footnote).foregroundStyle(.secondary).listRowBackground(Color.clear)
             }
             if !plan.isTreadmill, track != nil || plan.course != nil {
@@ -175,13 +165,14 @@ struct PlanView: View {
                     if let track { Text(track.name).tag(Place.track) }
                     if let course = plan.course { Text(course.name).tag(Place.course) }
                 }
-                if place == .track, let track {
-                    Stepper(value: $tracks.lane, in: 1...8) {
-                        // A stepper's own text size is too big for this.
-                        Text("Lane \(tracks.lane)").font(.headline).lineLimit(1).fixedSize()
-                    }
-                    .accessibilityHint(track.name)
+            }
+            // Also for a track the warm-up goes to, since there's no picking a lane during the run.
+            if place == .track || (chosen == nil && plan.suitsTrack && !tracks.tracks.isEmpty) {
+                Stepper(value: $tracks.lane, in: 1...8) {
+                    // A stepper's own text size is too big for this.
+                    Text("Lane \(tracks.lane)").font(.headline).lineLimit(1).fixedSize()
                 }
+                .accessibilityHint(track?.name ?? "")
             }
 
             Section("Steps") {

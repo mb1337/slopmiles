@@ -532,6 +532,12 @@ nonisolated struct RunEngine: Codable, Sendable {
 
     // MARK: The track or course
 
+    /// The runner got to a track after starting somewhere else. Its lines count from here on.
+    mutating func joinTrack(lane: Int) {
+        guard !isTreadmill, lines == nil else { return }
+        lines = .track(halfLap: Track.halfLap(lane: lane))
+    }
+
     /// A line of the saved track or course was passed at this time. Distance is set right by it: how
     /// far it is from the last one is known. On a track that's a whole number of half laps.
     mutating func passLine(at seconds: Double, line: Int = 0) -> [RunCue] {
@@ -662,6 +668,7 @@ nonisolated struct RunEngine: Codable, Sendable {
         before.readings = readings
         before.correction = correction
         before.anchor = anchor
+        before.lines = lines
         before.heartRate = heartRate
         before.heartTotal += heartTotal
         before.heartCount += heartCount

@@ -29,6 +29,8 @@ enum Demo {
         PhoneLink.shared.use(RunPlanBook(units: .mi, plans: plans, tracks: usesTrack ? [track] : []))
         let run = RunSession.shared
         switch name {
+        case "start": run.showReady(intervals, heartRate: 92)
+        case "searching": run.showReady(nil, heartRate: nil)
         case "easy": run.show(at(nil, [(1934, 2.9)], heart: 141))
         case "long": run.show(at(nil, [(6125, 2.9)], heart: 146))
         case "warmup": run.show(at(intervals, [(500, 2.9)], heart: 141))
@@ -63,10 +65,10 @@ enum Demo {
                 let isTreadmill = UserDefaults.standard.bool(forKey: "treadmill")
                 var plan = isTreadmill ? treadmill : live
                 plan.date = today
-                let track = TrackStore.shared.tracks.first
-                await run.start(
-                    plan: plan, units: .mi, surface: isTreadmill ? .treadmill : track.map { .track($0, lane: 1) } ?? .road
-                )
+                await run.prepare(plan: plan, units: .mi)
+                try? await Task.sleep(for: .seconds(10))
+                print("SAVED ready", run.phase, run.readyHeartRate ?? 0, LocationFeed.shared.isReady, run.upcoming?.surface as Any)
+                await run.pressActionButton()
                 for _ in 0..<max(10, UserDefaults.standard.integer(forKey: "seconds")) {
                     try? await Task.sleep(for: .seconds(1))
                     if run.engine.isWarmupOver { run.pressSplit() }
@@ -75,6 +77,7 @@ enum Demo {
                     print("SAVED engine", result.step.kind, result.start.seconds, result.end.seconds, result.meters, result.splits.map(\.seconds))
                 }
                 await run.end()
+                print("SAVED on track", run.engine.isOnTrack)
                 print("SAVED ok", run.isSaved, run.error ?? "")
                 await printSavedRun()
             }

@@ -28,6 +28,8 @@ nonisolated struct RunPlan: Codable, Sendable, Hashable, Identifiable {
     var usesTrackDistances: Bool {
         structure?.blocks.contains { $0.steps.contains { ($0.splitMeters ?? 0) > 0 } } ?? false
     }
+    /// A saved track's lines would help: it's planned on one, or has reps to split.
+    var suitsTrack: Bool { !isTreadmill && course == nil && (isTrack || usesTrackDistances) }
 }
 
 /// Every run the watch knows about. A new one replaces the last.

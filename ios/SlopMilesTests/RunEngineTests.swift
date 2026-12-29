@@ -368,6 +368,23 @@ struct RunEngineTests {
             for split in rep.splits { #expect(abs(split.seconds - 50) < 0.6, "\(error): \(split.seconds)") }
             #expect(abs(rep.seconds - 200) < 0.6)
         }
+        // The warm-up starts at home, and the track only counts once the runner gets there.
+        var arriving = Runner(plan(intervals))
+        arriving.distanceError = 0.95
+        arriving.run(40, at: 3)
+        arriving.engine.joinTrack(lane: 1)
+        arriving.engine.nearLine = 0
+        arriving.run(20, at: 0)
+        arriving.engine.nearLine = nil
+        let start = arriving.trueMeters
+        arriving.run(205, at: 4) { before, after in
+            let line = start + ((after - start) / 200).rounded(.down) * 200
+            return line > before && line > start ? (line - before) / (after - before) : nil
+        }
+        let rep = try #require(arriving.engine.lastRep)
+        #expect(rep.splits.count == 4)
+        for split in rep.splits { #expect(abs(split.seconds - 50) < 0.6, "arriving: \(split.seconds)") }
+
         // A missed line doesn't hold the split up for long.
         var runner = Runner(plan(intervals), track: (track, 1))
         runner.engine.nearLine = 0

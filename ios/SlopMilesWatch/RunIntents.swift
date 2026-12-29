@@ -1,6 +1,7 @@
 import AppIntents
 
-/// The Action button on Apple Watch Ultra, and Siri: starts today's run, then marks splits.
+/// The Action button on Apple Watch Ultra, and Siri: gets today's run ready. The next press starts
+/// it, and the ones after that mark splits.
 struct StartRunIntent: StartWorkoutIntent {
     enum Style: String, AppEnum {
         case today
@@ -10,7 +11,7 @@ struct StartRunIntent: StartWorkoutIntent {
     }
 
     static let title: LocalizedStringResource = "Start Run"
-    static let description = IntentDescription("Starts today's run. Press again during it to mark a split.")
+    static let description = IntentDescription("Gets today's run ready while GPS and heart rate lock on. Press again to start it, and during it to mark a split.")
     static var suggestedWorkouts: [StartRunIntent] { [StartRunIntent(style: .today)] }
 
     @Parameter(title: "Run") var workoutStyle: Style
@@ -23,36 +24,28 @@ struct StartRunIntent: StartWorkoutIntent {
     @MainActor
     func perform() async throws -> some IntentResult {
         let run = RunSession.shared
-        switch run.phase {
-        case .running:
-            run.pressSplit()
-        case .idle:
+        if run.phase == .idle {
             let plan = PhoneLink.shared.todaysPlans().first { !PhoneLink.shared.isDone($0) }
-            LocationFeed.shared.start()
-            // Give GPS a brief moment on cold launch so a saved track can be recognized.
-            if plan?.usesTrackDistances == true, !TrackStore.shared.tracks.isEmpty, LocationFeed.shared.recent == nil {
-                for _ in 0..<15 where LocationFeed.shared.recent == nil {
-                    try? await Task.sleep(for: .milliseconds(100))
-                }
-            }
-            await run.start(plan: plan, units: PhoneLink.shared.units, surface: StartView.surface(for: plan))
-        case .starting, .saving, .summary:
-            return .result()
+            await run.prepare(plan: plan, units: PhoneLink.shared.units)
+        } else {
+            // Until the run has started, the watch may send the second press here too.
+            await run.pressActionButton()
         }
-        guard run.phase == .running else { return .result() }
-        return .result(actionButtonIntent: MarkSplitIntent())
+        guard run.phase == .ready || run.phase == .running else { return .result() }
+        return .result(actionButtonIntent: RunButtonIntent())
     }
 }
 
-struct MarkSplitIntent: AppIntent {
-    static let title: LocalizedStringResource = "Mark Split"
+/// Every press after the first.
+struct RunButtonIntent: AppIntent {
+    static let title: LocalizedStringResource = "Start or Mark Split"
     static let isDiscoverable = false
 
     @MainActor
     func perform() async throws -> some IntentResult {
         let run = RunSession.shared
-        guard run.phase == .running else { return .result() }
-        run.pressSplit()
-        return .result(actionButtonIntent: MarkSplitIntent())
+        await run.pressActionButton()
+        guard run.phase == .ready || run.phase == .running else { return .result() }
+        return .result(actionButtonIntent: RunButtonIntent())
     }
 }

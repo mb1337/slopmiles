@@ -10,6 +10,8 @@ struct RunJournal: Codable {
     var savedBelt = RunMark()
     /// Its steps and route are in Health already, and only the workout itself is left to finish.
     var hasAddedDetails = false
+    /// The runner hasn't got to the track yet.
+    var looksForTrack: Bool?
 
     private static let file = URL.documentsDirectory.appending(path: "run.json")
     static var exists: Bool { FileManager.default.fileExists(atPath: file.path) }

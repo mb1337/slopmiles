@@ -39,6 +39,7 @@ struct RootView: View {
         switch run.phase {
         case .idle: StartView()
         case .starting: ProgressView("Starting…")
+        case .ready: ReadyView()
         case .running: RunView()
         case .saving: ProgressView("Saving…")
         case .summary: SummaryView()
