@@ -1,4 +1,4 @@
-import { formatDistanceFromMeters, formatPaceClock } from './format.js';
+import { formatClock, formatDistanceFromMeters, formatPaceClock } from './format.js';
 import type {
   StrengthActivityType,
   StrengthBlock,
@@ -14,6 +14,11 @@ import type {
 
 const METERS_PER_MILE = 1609.344;
 const MAX_STEPS = 120;
+const MAX_CUE_LENGTH = 40;
+const MAX_CONDITION_LENGTH = 80;
+const MAX_OPTIONAL_REPEATS = 5;
+/** From here on a distance step is checked every mile or km, by pace, instead of by its total time. */
+const LONG_STEP_METERS = 3000;
 
 export type WorkoutStepKind = 'warmup' | 'work' | 'recovery' | 'cooldown';
 
@@ -22,8 +27,14 @@ interface CoachStep {
   purpose?: 'work' | 'recovery';
   seconds?: number;
   meters?: number;
-  /** "6:25-6:35", per mile or kilometer. */
+  /** "6:25-6:35", per mile or kilometer. Only a guide, on steps by time. */
   pace?: string;
+  /** "3:12-3:17", for the whole step. Only on steps by distance. */
+  time?: string;
+  /** 200 or 400: how far apart the watch gives splits. Only on steps by distance. */
+  split?: number;
+  /** "Hard but controlled". */
+  cue?: string;
   /** What to set a treadmill to: "9.2" or "9.0-9.4", in mph or km/h. Only on treadmill runs. */
   speed?: string | number;
   /** Treadmill incline in percent. Only on treadmill runs. */
@@ -34,7 +45,7 @@ interface CoachStep {
 
 export interface CoachStructure {
   warmup?: CoachStep;
-  blocks: Array<{ repeat: number; steps: CoachStep[] }>;
+  blocks: Array<{ repeat: number; steps: CoachStep[]; optional?: { repeat: number; if: string } }>;
   cooldown?: CoachStep;
 }
 
@@ -54,9 +65,14 @@ function parseRange(text: unknown, pattern: RegExp): [string, string] | null {
   return match && [match[1], match[2]];
 }
 
-const clockSeconds = (clock: string) => {
-  const [minutes, seconds] = clock.split(':').map(Number);
-  return minutes * 60 + seconds;
+const clockSeconds = (clock: string) =>
+  clock.split(':').reduce((total, part) => total * 60 + Number(part), 0);
+
+const cleanShortText = (value: unknown, maxLength: number): string | undefined => {
+  if (typeof value !== 'string') return undefined;
+  const trimmed = value.replace(/\s+/g, ' ').trim();
+  if (!trimmed || trimmed.length > maxLength) return undefined;
+  return trimmed;
 };
 
 function parseStep(raw: unknown, units: UnitPreference, treadmill: boolean): WorkoutStep | null {
@@ -91,12 +107,28 @@ function parseStep(raw: unknown, units: UnitPreference, treadmill: boolean): Wor
     if (!speeds.every((speed) => inRange(speed, 0.8, 9))) return null;
     step.minSpeedMps = Math.min(...speeds);
     step.maxSpeedMps = Math.max(...speeds);
+  } else if (raw.time) {
+    const clock = '\\d{1,2}(?::[0-5]\\d){1,2}';
+    const [, fast, slow = fast] = new RegExp(`^(${clock})(?:\\s*[-–]\\s*(${clock}))?$`).exec(String(raw.time).trim()) ?? [];
+    if (!fast || !step.distanceMeters || raw.hr) return null;
+    // Kept as a speed like a pace is, so the total is the distance over it.
+    const speeds = [fast, slow].map((time) => step.distanceMeters! / clockSeconds(time));
+    if (!speeds.every((speed) => inRange(speed, 0.8, 9))) return null;
+    step.minSpeedMps = Math.min(...speeds);
+    step.maxSpeedMps = Math.max(...speeds);
   } else if (raw.hr) {
     const range = parseRange(raw.hr, /^(\d{2,3})\s*[-–]\s*(\d{2,3})(?:\s*bpm)?$/)?.map(Number);
     if (!range?.every((bpm) => inRange(bpm, 60, 230))) return null;
     step.minHeartrate = Math.min(...range);
     step.maxHeartrate = Math.max(...range);
   }
+  if (raw.split !== undefined) {
+    if (!step.distanceMeters || (raw.split !== 200 && raw.split !== 400)) return null;
+    // One split as long as the step would only repeat its total.
+    if (raw.split < step.distanceMeters) step.splitMeters = raw.split;
+  }
+  const cue = cleanShortText(raw.cue, MAX_CUE_LENGTH);
+  if (cue) step.cue = cue;
   return step;
 }
 
@@ -122,13 +154,28 @@ export function parseCoachStructure(
       if (!step || (purpose !== 'work' && purpose !== 'recovery')) return null;
       steps.push({ purpose, ...step });
     }
-    blocks.push({ repeat, steps });
+    let optional: WorkoutBlock['optional'];
+    if (block.optional !== undefined && block.optional !== null) {
+      const extra = isRecord(block.optional) ? block.optional : {};
+      const condition = cleanShortText(extra.if, MAX_CONDITION_LENGTH);
+      // The athlete decides during the rest before it, so there has to be one.
+      if (
+        !inRange(extra.repeat, 1, MAX_OPTIONAL_REPEATS) ||
+        !Number.isInteger(extra.repeat) ||
+        !condition ||
+        steps.at(-1)?.purpose !== 'recovery'
+      ) {
+        return null;
+      }
+      optional = { repeat: extra.repeat, condition };
+    }
+    blocks.push({ repeat, steps, ...(optional && { optional }) });
   }
   const warmup = raw.warmup ? parseStep(raw.warmup, units, treadmill) : undefined;
   const cooldown = raw.cooldown ? parseStep(raw.cooldown, units, treadmill) : undefined;
   if (warmup === null || cooldown === null) return null;
   const structure = { ...(warmup && { warmup }), blocks, ...(cooldown && { cooldown }) };
-  const steps = flattenStructure(structure);
+  const steps = flattenStructure(structure, { withOptional: true });
   return steps.length <= MAX_STEPS && steps.some((step) => step.kind === 'work') ? structure : null;
 }
 
@@ -136,6 +183,21 @@ function formatSpeedRange(step: WorkoutStep, units: UnitPreference, dash: string
   const [slow, fast] = [step.minSpeedMps, step.maxSpeedMps].map((mps) => ((mps ?? 0) / speedUnitMps(units)).toFixed(1));
   return slow === fast ? slow : `${slow}${dash}${fast}`;
 }
+
+/** What a distance step should take in all: "3:12–3:17". */
+function formatTotalTime(step: WorkoutStep, dash: string): string {
+  const [fast, slow] = [step.maxSpeedMps, step.minSpeedMps].map((mps) => formatClock((step.distanceMeters ?? 0) / (mps ?? 1)));
+  return fast === slow ? fast : `${fast}${dash}${slow}`;
+}
+
+/** A rep with a target, short enough to go by its total time instead of its pace. */
+export const isTimedRep = (step: WorkoutStep): boolean =>
+  Boolean(
+    step.distanceMeters &&
+      step.minSpeedMps &&
+      step.maxSpeedMps &&
+      (step.splitMeters || step.distanceMeters <= LONG_STEP_METERS)
+  );
 
 function toCoachStep(
   step: WorkoutStep & { purpose?: 'work' | 'recovery' },
@@ -149,10 +211,14 @@ function toCoachStep(
     ...(step.minSpeedMps && step.maxSpeedMps
       ? treadmill
         ? { speed: formatSpeedRange(step, units, '-') }
-        : { pace: `${formatPaceClock(step.maxSpeedMps, units)}-${formatPaceClock(step.minSpeedMps, units)}` }
+        : step.distanceMeters
+          ? { time: formatTotalTime(step, '-') }
+          : { pace: `${formatPaceClock(step.maxSpeedMps, units)}-${formatPaceClock(step.minSpeedMps, units)}` }
       : {}),
     ...(step.inclinePercent !== undefined && { incline: step.inclinePercent }),
     ...(step.minHeartrate && step.maxHeartrate ? { hr: `${step.minHeartrate}-${step.maxHeartrate}` } : {}),
+    ...(step.splitMeters && { split: step.splitMeters }),
+    ...(step.cue && { cue: step.cue }),
   };
 }
 
@@ -163,9 +229,10 @@ export function toCoachStructure(
 ): CoachStructure {
   return {
     ...(structure.warmup && { warmup: toCoachStep(structure.warmup, units, treadmill) }),
-    blocks: structure.blocks.map(({ repeat, steps }) => ({
+    blocks: structure.blocks.map(({ repeat, steps, optional }) => ({
       repeat,
       steps: steps.map((step) => toCoachStep(step, units, treadmill)),
+      ...(optional && { optional: { repeat: optional.repeat, if: optional.condition } }),
     })),
     ...(structure.cooldown && { cooldown: toCoachStep(structure.cooldown, units, treadmill) }),
   };
@@ -180,19 +247,25 @@ export interface PlannedStep extends WorkoutStep {
   row: string;
   /** Which time through which block this is: `0.2` is the third time through block 0. */
   repeat?: string;
+  /** Part of a repeat the athlete may add on the day. */
+  optional?: true;
 }
 
-/** Every step in the order it is run, with repeats written out. */
-export function flattenStructure(structure: WorkoutStructure): PlannedStep[] {
+/** Every step in the order it is run, with repeats written out. Optional repeats are left out unless asked for. */
+export function flattenStructure(
+  structure: WorkoutStructure,
+  { withOptional = false }: { withOptional?: boolean } = {}
+): PlannedStep[] {
   return [
     ...(structure.warmup ? [{ ...structure.warmup, kind: 'warmup' as const, row: 'warmup' }] : []),
     ...structure.blocks.flatMap((block, blockIdx) =>
-      Array.from({ length: block.repeat }, (_, repeatIdx) =>
+      Array.from({ length: block.repeat + (withOptional ? (block.optional?.repeat ?? 0) : 0) }, (_, repeatIdx) =>
         block.steps.map(({ purpose, ...step }, stepIdx) => ({
           ...step,
           kind: purpose,
           row: `${blockIdx}.${stepIdx}`,
           repeat: `${blockIdx}.${repeatIdx}`,
+          ...(repeatIdx >= block.repeat && { optional: true as const }),
         }))
       ).flat()
     ),
@@ -221,8 +294,9 @@ export function formatStepGoal(step: WorkoutStep, units: UnitPreference): string
 }
 
 /**
- * A step's pace or heart rate range: "6:25–6:35 /mi" or "150–160 bpm". On a treadmill, its belt
- * speed, incline and heart rate: "9.2 mph at 1% · 150–160 bpm". Empty when it has none.
+ * What to aim for in a step: a rep's total time ("3:12–3:17"), a pace range ("6:25–6:35 /mi") for
+ * longer or timed steps, or a heart rate range ("150–160 bpm"). On a treadmill, its belt speed,
+ * incline and heart rate: "9.2 mph at 1% · 150–160 bpm". Empty when it has none.
  */
 export function formatStepTarget(
   step: WorkoutStep,
@@ -238,6 +312,7 @@ export function formatStepTarget(
     const belt = incline === undefined ? speed : speed ? `${speed} at ${incline}%` : `${incline}% incline`;
     return [belt, heartRate].filter(Boolean).join(' · ');
   }
+  if (isTimedRep(step)) return formatTotalTime(step, '–');
   if (step.minSpeedMps && step.maxSpeedMps) {
     const fast = formatPaceClock(step.maxSpeedMps, units);
     const slow = formatPaceClock(step.minSpeedMps, units);
@@ -274,13 +349,6 @@ export interface CoachStrengthStructure {
   blocks: Array<{ repeat: number; steps: CoachStrengthStep[] }>;
   cooldown?: CoachStrengthStep;
 }
-
-const cleanShortText = (value: unknown, maxLength: number): string | undefined => {
-  if (typeof value !== 'string') return undefined;
-  const trimmed = value.replace(/\s+/g, ' ').trim();
-  if (!trimmed || trimmed.length > maxLength) return undefined;
-  return trimmed;
-};
 
 function parseStrengthReps(value: unknown): string | null | undefined {
   if (value === undefined || value === '') return undefined;

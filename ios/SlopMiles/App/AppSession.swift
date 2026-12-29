@@ -152,6 +152,8 @@ final class AppSession {
         stopWatchingGeneration()
         health.stop()
         watch.stop()
+        // This server's runs shouldn't stay in the watch app either.
+        WatchLink.shared.send(RunPlanBook(units: units.units, plans: []))
         shoeImages.removeAll()
         curationRefresh?.cancel()
         curationRefresh = nil
@@ -195,6 +197,12 @@ final class AppSession {
     private func updateWatch() {
         guard let settings, hasLoadedReports, loadError == nil else { return }
         watch.update(WatchWorkoutBuilder.schedule(
+            weeks: trainingWeeks,
+            today: today,
+            units: settings.athlete.units,
+            defaultTimes: settings.defaultWorkoutTimes
+        ))
+        WatchLink.shared.send(WatchLink.book(
             weeks: trainingWeeks,
             today: today,
             units: settings.athlete.units,

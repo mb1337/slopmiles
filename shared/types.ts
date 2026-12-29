@@ -453,7 +453,13 @@ export interface WorkoutStep {
   maxHeartrate?: number;
   /** What to set a treadmill's incline to. Only on treadmill runs. */
   inclinePercent?: number;
+  /** How far apart the watch app gives splits on a distance step. Missing means every mile or km. */
+  splitMeters?: SplitMeters;
+  /** How the step should feel, in a few words, for steps run by feel. */
+  cue?: string;
 }
+
+export type SplitMeters = 200 | 400;
 
 export interface WorkoutIntervalStep extends WorkoutStep {
   purpose: 'work' | 'recovery';
@@ -463,6 +469,11 @@ export interface WorkoutIntervalStep extends WorkoutStep {
 export interface WorkoutBlock {
   repeat: number;
   steps: WorkoutIntervalStep[];
+  /**
+   * More repeats the athlete may add on the day. They aren't part of `repeat` or of the workout's
+   * planned time and distance, and leaving them out never counts as missed.
+   */
+  optional?: { repeat: number; /** When to add them: "you feel good". */ condition: string };
 }
 
 export interface WorkoutStructure {

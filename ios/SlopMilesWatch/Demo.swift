@@ -1,0 +1,144 @@
+#if DEBUG
+import CoreLocation
+import HealthKit
+import SwiftUI
+
+/// Runs frozen at the moments worth looking at: launch with `-demo rep`, `-demo rest` and so on.
+enum Demo {
+    static func showIfAsked() {
+        guard let name = UserDefaults.standard.string(forKey: "demo") else { return }
+        let today = PhoneLink.day(of: .now)
+        if name == "live" {
+            // A real recording of a short session, on the track `simctl location` runs around.
+            TrackStore.shared.save(Track(
+                id: UUID(uuidString: "00000000-0000-0000-0000-000000000001")!, name: "Demo Track",
+                start: Coordinate(latitude: 39.9996694, longitude: -87.9995052),
+                half: Coordinate(latitude: 40.0003306, longitude: -88.0004948)
+            ))
+        }
+        let plans = (name == "live" ? [live, treadmill] : [intervals, treadmill]).map { plan in
+            var plan = plan
+            plan.date = today
+            return plan
+        }
+        PhoneLink.shared.use(RunPlanBook(units: .mi, plans: plans))
+        let run = RunSession.shared
+        switch name {
+        case "easy": run.show(at(nil, [(1934, 2.9)], heart: 141))
+        case "rep": run.show(at(intervals, [(900, 2.9), (290, 4.1), (180, 1.5), (250, 4.08)], heart: 171))
+        case "rest": run.show(at(intervals, [(900, 2.9), (290, 4.1), (180, 1.5), (300, 4.05), (60, 1.5)], heart: 138))
+        case "offer": run.show(at(intervals, [(900, 2.9), (290, 4.1), (180, 1.5), (297, 4.1), (180, 1.5), (298, 4.1), (60, 1)], heart: 129))
+        case "marathon": run.show(at(marathon, [(1200, 2.9), (1250, 3.5)], heart: 158))
+        case "fartlek": run.show(at(fartlek, [(600, 2.9), (20, 4.5)], heart: 166))
+        case "treadmill": run.show(at(treadmill, [(700, 3)], heart: 162))
+        case "belt": run.show(at(treadmill, [(832, 3)], heart: 169))
+        case "summary":
+            var engine = at(intervals, [(900, 2.9), (290, 4.1), (180, 1.5), (300, 4.05), (180, 1.5), (296, 4.1), (200, 1.5), (600, 2.8)], heart: 150)
+            engine.finish(at: engine.now.seconds)
+            run.show(engine, phase: .summary)
+        case "saved": Task { await printSavedRun() }
+        case "auto":
+            // A whole recording without a finger on the watch: `-demo auto -seconds 40`, on the
+            // road or with `-treadmill YES`.
+            Task {
+                let isTreadmill = UserDefaults.standard.bool(forKey: "treadmill")
+                var plan = isTreadmill ? treadmill : live
+                plan.date = today
+                let track = TrackStore.shared.tracks.first
+                await run.start(
+                    plan: plan, units: .mi, surface: isTreadmill ? .treadmill : track.map { .track($0, lane: 1) } ?? .road
+                )
+                try? await Task.sleep(for: .seconds(max(10, UserDefaults.standard.integer(forKey: "seconds"))))
+                for result in run.engine.results {
+                    print("SAVED engine", result.step.kind, result.start.seconds, result.end.seconds, result.meters, result.splits.map(\.seconds))
+                }
+                await run.end()
+                print("SAVED ok", run.isSaved, run.error ?? "")
+                await printSavedRun()
+            }
+        default: break
+        }
+    }
+
+    /// Prints the last run in Health, to check what was saved: launch with `-demo saved`.
+    private static func printSavedRun() async {
+        let store = HKHealthStore()
+        let runs = HKSampleQueryDescriptor(
+            predicates: [.workout(HKQuery.predicateForWorkouts(with: .running))], sortDescriptors: [SortDescriptor(\.endDate, order: .reverse)], limit: 1
+        )
+        guard let run = try? await runs.result(for: store).first else { return print("SAVED none") }
+        print("SAVED", run.duration, run.statistics(for: HKQuantityType(.distanceWalkingRunning))?.sumQuantity()?.description ?? "-", run.metadata ?? [:])
+        for part in run.workoutActivities {
+            print("SAVED part", part.startDate.timeIntervalSince(run.startDate), (part.endDate ?? run.endDate).timeIntervalSince(run.startDate))
+        }
+        let routes = HKSampleQueryDescriptor(predicates: [.workoutRoute(HKQuery.predicateForObjects(from: run))], sortDescriptors: [])
+        for route in (try? await routes.result(for: store)) ?? [] {
+            var points = 0
+            do { for try await _ in HKWorkoutRouteQueryDescriptor(route).results(for: store) { points += 1 } } catch { print("SAVED route", error) }
+            print("SAVED route points", points)
+        }
+    }
+
+    private static func at(_ plan: RunPlan?, _ parts: [(seconds: Int, speed: Double)], heart: Double) -> RunEngine {
+        var engine = RunEngine(plan: plan, units: .mi)
+        var (seconds, meters) = (0.0, 0.0)
+        for part in parts {
+            for _ in 0..<part.seconds {
+                seconds += 1
+                meters += part.speed
+                engine.addDistance(total: meters, at: seconds)
+                engine.addHeartRate(heart + (part.speed > 3.4 ? 4 : -6) * sin(seconds / 40))
+                _ = engine.tick(at: seconds)
+            }
+        }
+        return engine
+    }
+
+    private static func plan(_ id: String, _ title: String, _ minutes: Double, treadmill: Bool = false, _ structure: WorkoutStructure) -> RunPlan {
+        RunPlan(id: id, date: "", title: title, isTreadmill: treadmill, minutes: minutes, meters: 0, structure: structure, isDone: false)
+    }
+
+    private static let intervals = plan("1", "3 × 1200 m", 53, WorkoutStructure(
+        warmup: WorkoutStep(durationSeconds: 900),
+        blocks: [.init(repeat: 3, steps: [
+            WorkoutStep(distanceMeters: 1200, minSpeedMps: 1200.0 / 294, maxSpeedMps: 1200.0 / 288, splitMeters: 400, purpose: "work"),
+            WorkoutStep(durationSeconds: 180, purpose: "recovery"),
+        ], optional: .init(repeat: 1, condition: "you feel good and rep 3 was on time"))],
+        cooldown: WorkoutStep(durationSeconds: 600)
+    ))
+
+    private static let live = plan("5", "2 × 400 m", 6, WorkoutStructure(
+        warmup: WorkoutStep(durationSeconds: 20),
+        blocks: [.init(repeat: 2, steps: [
+            WorkoutStep(distanceMeters: 400, minSpeedMps: 4.9, maxSpeedMps: 5.2, splitMeters: 200, purpose: "work"),
+            WorkoutStep(durationSeconds: 20, purpose: "recovery"),
+        ], optional: .init(repeat: 1, condition: "you feel good"))],
+        cooldown: WorkoutStep(durationSeconds: 20)
+    ))
+
+    private static let marathon = plan("2", "8 mi at MP", 95, WorkoutStructure(
+        warmup: WorkoutStep(durationSeconds: 1200),
+        blocks: [.init(repeat: 1, steps: [
+            WorkoutStep(distanceMeters: 8 * 1609.344, minSpeedMps: 1609.344 / 465, maxSpeedMps: 1609.344 / 455, purpose: "work"),
+        ])],
+        cooldown: WorkoutStep(durationSeconds: 600)
+    ))
+
+    private static let fartlek = plan("3", "8 × 1 min on", 45, WorkoutStructure(
+        warmup: WorkoutStep(durationSeconds: 600),
+        blocks: [.init(repeat: 8, steps: [
+            WorkoutStep(durationSeconds: 60, minSpeedMps: 1609.344 / 375, maxSpeedMps: 1609.344 / 360, cue: "Hard but controlled", purpose: "work"),
+            WorkoutStep(durationSeconds: 60, purpose: "recovery"),
+        ])]
+    ))
+
+    private static let treadmill = plan("4", "4 × 4 min tempo", 48, treadmill: true, WorkoutStructure(
+        warmup: WorkoutStep(durationSeconds: 600, minSpeedMps: 2.7, maxSpeedMps: 2.7, inclinePercent: 1),
+        blocks: [.init(repeat: 4, steps: [
+            WorkoutStep(durationSeconds: 240, minSpeedMps: 9.2 * 0.44704, maxSpeedMps: 9.2 * 0.44704, minHeartrate: 165, maxHeartrate: 175, inclinePercent: 1, purpose: "work"),
+            WorkoutStep(durationSeconds: 120, minSpeedMps: 5.5 * 0.44704, maxSpeedMps: 5.5 * 0.44704, inclinePercent: 0, purpose: "recovery"),
+        ])],
+        cooldown: WorkoutStep(durationSeconds: 600, minSpeedMps: 2.6, maxSpeedMps: 2.6, inclinePercent: 1)
+    ))
+}
+#endif

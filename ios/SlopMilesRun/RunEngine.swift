@@ -1,0 +1,551 @@
+import Foundation
+
+/// How a rep or split compares with its target time.
+nonisolated enum PaceVerdict: String, Codable, Sendable {
+    case tooFast, onTarget, tooSlow
+
+    /// How many whole seconds outside the target it was: below zero is too fast. It goes by the
+    /// seconds the watch shows, so 1:38 is never called slow for 1:36–1:38. A 200 m split's range
+    /// is often under a second wide, so it always gets a second either side of the middle.
+    static func secondsOff(_ seconds: Double, target: ClosedRange<Double>) -> Int {
+        let middle = (target.lowerBound + target.upperBound) / 2
+        let fast = Int(min(target.lowerBound, middle - 1).rounded())
+        let slow = Int(max(target.upperBound, middle + 1).rounded())
+        let shown = Int(seconds.rounded())
+        return shown < fast ? shown - fast : max(0, shown - slow)
+    }
+
+    init(seconds: Double, target: ClosedRange<Double>) {
+        let off = Self.secondsOff(seconds, target: target)
+        self = off < 0 ? .tooFast : off > 0 ? .tooSlow : .onTarget
+    }
+}
+
+nonisolated struct RepSplit: Codable, Sendable, Hashable {
+    var meters: Double
+    var seconds: Double
+    var target: ClosedRange<Double>?
+    var verdict: PaceVerdict? { target.map { PaceVerdict(seconds: seconds, target: $0) } }
+}
+
+/// A point in the run: seconds of running, without pauses, and corrected meters.
+nonisolated struct RunMark: Codable, Sendable, Hashable {
+    var seconds = 0.0
+    var meters = 0.0
+}
+
+/// What was run for one step.
+nonisolated struct RunStepResult: Codable, Sendable, Hashable {
+    var step: RunStep
+    var start: RunMark
+    var end: RunMark
+    var splits: [RepSplit]
+    var averageHeartRate: Double?
+    var maxHeartRate: Double?
+    /// Ended early by the athlete.
+    var isCutShort = false
+
+    var seconds: Double { end.seconds - start.seconds }
+    var meters: Double { end.meters - start.meters }
+    var speed: Double { seconds > 0 ? meters / seconds : 0 }
+
+    /// Against the total time, for a whole rep.
+    var verdict: PaceVerdict? {
+        guard !isCutShort, case .distance(let goal) = step.goal else { return nil }
+        return step.targetSeconds(for: goal).map { PaceVerdict(seconds: seconds, target: $0) }
+    }
+}
+
+/// Something the athlete should feel or see.
+nonisolated enum RunCue: Sendable, Hashable {
+    /// 3, 2, 1 before a timed step ends.
+    case countdown
+    case begin(RunStep.Kind)
+    case split(PaceVerdict?)
+    /// The last split of a rep, with how the whole rep went.
+    case repDone(PaceVerdict?)
+    /// Ten seconds until the belt has to change.
+    case beltChange
+    case optionalOffer
+    case planDone
+}
+
+/// Follows a run through its plan. It has no clock, sensors or screen of its own: it's told the
+/// running time, distance and heart rate, and says what to show and when to buzz. All of it can be
+/// saved, so a run carries on after a crash.
+///
+/// Distance arrives every few seconds and a bit late, so between readings it's carried forward at
+/// the recent speed, and splits are timed from where the readings put them, not from when the
+/// watch noticed.
+nonisolated struct RunEngine: Codable, Sendable {
+    /// An offer to add a rep, open during the last recovery before it.
+    struct Offer: Sendable, Hashable {
+        var condition: String
+        var isAdded: Bool
+    }
+
+    private struct Reading: Codable, Sendable {
+        var seconds: Double
+        var meters: Double
+    }
+
+    /// Where the track says the runner is: a line passed at this many corrected meters.
+    private struct Anchor: Codable, Sendable {
+        var meters: Double
+        var halfLap: Double
+    }
+
+    let plan: RunPlan?
+    let units: UnitPreference
+    let isTreadmill: Bool
+    /// Distance comes from the belt's speed, which every step has, instead of the watch's guess.
+    let goesByBelt: Bool
+
+    private(set) var steps: [RunStep]
+    private(set) var index = 0
+    private(set) var now = RunMark()
+    private(set) var stepStart = RunMark()
+    private(set) var splits: [RepSplit] = []
+    private(set) var results: [RunStepResult] = []
+    private(set) var heartRate: Double?
+
+    /// Seconds the athlete added to this recovery.
+    private var addedSeconds = 0.0
+    private var addedRepeats: [Int: Int] = [:]
+    private var heartTotal = 0.0
+    private var heartCount = 0
+    private var heartMax = 0.0
+    private var lastCountdown = 4
+    private var hasWarnedOfBelt = false
+
+    private var readings: [Reading] = [Reading(seconds: 0, meters: 0)]
+    /// Corrected meters are the measured ones plus this.
+    private var correction = 0.0
+    private var anchor: Anchor?
+    private var halfLap: Double?
+    /// The runner is standing or passing at one of the track's lines.
+    var isNearLine = false
+
+    /// Belt speeds the athlete set by hand, by step row.
+    private var beltSpeeds: [String: Double] = [:]
+    private var beltMeters = 0.0
+
+    /// The run as it was before the last skip, for as long as the skip can be taken back.
+    private var beforeSkip: [RunEngine] = []
+
+    init(plan: RunPlan?, units: UnitPreference, isTreadmill: Bool? = nil, track: (track: Track, lane: Int)? = nil) {
+        self.plan = plan
+        self.units = units
+        self.isTreadmill = isTreadmill ?? plan?.isTreadmill ?? false
+        let steps = RunStep.steps(for: plan, units: units)
+        self.steps = steps
+        goesByBelt = self.isTreadmill && steps.allSatisfy { $0.targetSpeed != nil }
+        halfLap = self.isTreadmill ? nil : track.map { Track.halfLap(lane: $0.lane) }
+    }
+
+    // MARK: What to show
+
+    var step: RunStep { steps[index] }
+    var nextStep: RunStep? { steps.indices.contains(index + 1) ? steps[index + 1] : nil }
+    var isPlanDone: Bool { step.kind == .extra }
+    var isOnTrack: Bool { halfLap != nil }
+
+    var stepSeconds: Double { max(0, now.seconds - stepStart.seconds) }
+    var stepMeters: Double { max(0, now.meters - stepStart.meters) }
+
+    /// What's left of a timed step.
+    var secondsLeft: Double? {
+        guard case .time(let goal) = step.goal else { return nil }
+        return max(0, goal + addedSeconds - stepSeconds)
+    }
+
+    /// What's left of a distance step.
+    var metersLeft: Double? {
+        guard case .distance(let goal) = step.goal else { return nil }
+        return max(0, goal - stepMeters)
+    }
+
+    /// Seconds into the split being run, and how long it is.
+    var splitSeconds: Double { max(0, stepSeconds - splits.reduce(0) { $0 + $1.seconds }) }
+    var splitMeters: Double? {
+        guard splits.count < step.splitEnds.count else { return nil }
+        return step.splitEnds[splits.count] - (splits.isEmpty ? 0 : step.splitEnds[splits.count - 1])
+    }
+
+    var reps: [RunStepResult] { results.filter { $0.step.kind == .work } }
+
+    /// The rep before this recovery, which stays up for all of it.
+    var lastRep: RunStepResult? { reps.last }
+
+    /// Over the whole run, weighted by how long each step was.
+    var averageHeartRate: Double? {
+        let known = results.filter { $0.averageHeartRate != nil && $0.seconds > 0 }
+        let seconds = known.reduce(0) { $0 + $1.seconds }
+        return seconds > 0 ? known.reduce(0) { $0 + ($1.averageHeartRate ?? 0) * $1.seconds } / seconds : nil
+    }
+
+    /// Every required rep was run, and the plan offered more than the athlete added.
+    var leftOutOptionalRep: Bool {
+        !steps[index...].contains { $0.kind == .work && !$0.isOptional }
+            && (plan?.optionalRepeats ?? 0) > addedRepeats.values.reduce(0, +)
+    }
+
+    /// The belt's settings change in the next ten seconds.
+    var beltChange: RunStep? {
+        guard isTreadmill, let left = secondsLeft, left <= 10, let next = nextStep, changesBelt(to: next) else { return nil }
+        return next
+    }
+
+    /// What the belt is set to now, by the plan or by hand.
+    var beltSpeed: Double? { beltSpeed(for: step) }
+    func beltSpeed(for step: RunStep) -> Double? { beltSpeeds[step.row] ?? step.targetSpeed }
+
+    var canUndoSkip: Bool { !beforeSkip.isEmpty }
+
+    var offer: Offer? {
+        guard step.kind == .recovery, let block = step.block, let iteration = step.iteration,
+              let planned = plan?.structure?.blocks[block], let optional = planned.optional,
+              // The last step of its time through the block.
+              step.row == "\(block).\(planned.steps.count - 1)" else { return nil }
+        let added = addedRepeats[block] ?? 0
+        let isAdded = nextStep?.block == block && nextStep?.isOptional == true
+        guard isAdded || (iteration == planned.repeat + added - 1 && added < optional.repeat) else { return nil }
+        return Offer(condition: optional.condition, isAdded: isAdded)
+    }
+
+    /// The target time for the split being run.
+    var splitTarget: ClosedRange<Double>? { splitMeters.flatMap { step.targetSeconds(for: $0) } }
+
+    // MARK: Readings
+
+    /// The whole run's measured distance, as of `seconds`.
+    mutating func addDistance(total meters: Double, at seconds: Double) {
+        guard let last = readings.last, seconds > last.seconds, meters >= last.meters else { return }
+        readings.append(Reading(seconds: seconds, meters: meters))
+        // Keep one reading from before the window, to time a split that falls between.
+        while readings.count > 2, readings[1].seconds < seconds - 30 { readings.removeFirst() }
+    }
+
+    mutating func addHeartRate(_ beatsPerMinute: Double) {
+        heartRate = beatsPerMinute
+        heartTotal += beatsPerMinute
+        heartCount += 1
+        heartMax = max(heartMax, beatsPerMinute)
+    }
+
+    /// Moves the run on to `seconds`, through as many splits and steps as that takes.
+    mutating func tick(at seconds: Double) -> [RunCue] {
+        advance(to: seconds)
+        var cues: [RunCue] = []
+        // A step can't end more than once a pass, and a plan has at most a few hundred steps.
+        for _ in 0..<500 {
+            guard let moved = passNextBoundary() else { break }
+            cues += moved
+        }
+        return cues + warnings()
+    }
+
+    private mutating func advance(to seconds: Double) {
+        let previous = now
+        now.seconds = max(now.seconds, seconds)
+        if goesByBelt, let speed = beltSpeed {
+            beltMeters += speed * (now.seconds - previous.seconds)
+            now.meters = beltMeters
+        } else {
+            now.meters = max(previous.meters, measured(at: now.seconds) + correction)
+        }
+    }
+
+    /// Recent speed, over the last ten seconds or so of readings.
+    private var recentSpeed: Double {
+        guard let last = readings.last, last.meters > 0 else { return 0 }
+        let first = readings.last { $0.seconds <= last.seconds - 8 } ?? readings[0]
+        let seconds = last.seconds - first.seconds
+        return seconds > 0 ? (last.meters - first.meters) / seconds : 0
+    }
+
+    /// Measured meters at a time: between readings, or carried on from the last for a few seconds.
+    private func measured(at seconds: Double) -> Double {
+        guard let last = readings.last else { return 0 }
+        if seconds >= last.seconds { return last.meters + recentSpeed * min(seconds - last.seconds, 5) }
+        guard let after = readings.firstIndex(where: { $0.seconds > seconds }), after > 0 else { return readings[0].meters }
+        let (a, b) = (readings[after - 1], readings[after])
+        return a.meters + (b.meters - a.meters) * (seconds - a.seconds) / (b.seconds - a.seconds)
+    }
+
+    /// When the run reached a corrected distance, the other way around.
+    private func time(atMeters meters: Double) -> Double {
+        let target = meters - correction
+        guard let last = readings.last else { return now.seconds }
+        if target > last.meters {
+            let speed = recentSpeed
+            return speed > 0 ? last.seconds + (target - last.meters) / speed : now.seconds
+        }
+        guard let after = readings.firstIndex(where: { $0.meters >= target }), after > 0 else { return readings[0].seconds }
+        let (a, b) = (readings[after - 1], readings[after])
+        return b.meters > a.meters ? a.seconds + (b.seconds - a.seconds) * (target - a.meters) / (b.meters - a.meters) : b.seconds
+    }
+
+    // MARK: Moving through the plan
+
+    /// Ends the next split or step if the run is past it. Nil when it isn't.
+    private mutating func passNextBoundary() -> [RunCue]? {
+        switch step.goal {
+        case .open:
+            return nil
+        case .time(let goal):
+            let end = stepStart.seconds + goal + addedSeconds
+            guard now.seconds >= end else { return nil }
+            return endStep(at: RunMark(seconds: end, meters: goesByBelt ? now.meters : meters(at: end)))
+        case .distance(let goal):
+            let ends = step.splitEnds.isEmpty ? [goal] : step.splitEnds
+            guard splits.count < ends.count else { return nil }
+            let boundary = stepStart.meters + ends[splits.count]
+            guard now.meters >= boundary + waitForLine(at: boundary) else { return nil }
+            let earliest = stepStart.seconds + splits.reduce(0) { $0 + $1.seconds }
+            let seconds = min(max(time(atMeters: boundary), earliest), now.seconds)
+            return endSplit(at: RunMark(seconds: seconds, meters: boundary))
+        }
+    }
+
+    private func meters(at seconds: Double) -> Double {
+        min(now.meters, max(stepStart.meters, measured(at: seconds) + correction))
+    }
+
+    /// On the track, a split that ends at a line waits a little for the runner to get there, since
+    /// the line is right and the distance only close.
+    private func waitForLine(at boundary: Double) -> Double {
+        guard let anchor else { return 0 }
+        let laps = (boundary - anchor.meters) / anchor.halfLap
+        guard laps.rounded() >= 1, abs(laps - laps.rounded()) * anchor.halfLap < 4 else { return 0 }
+        return 20
+    }
+
+    private mutating func endSplit(at mark: RunMark) -> [RunCue] {
+        let earlier = splits.reduce(0) { $0 + $1.seconds }
+        if !step.splitEnds.isEmpty, let meters = splitMeters {
+            splits.append(RepSplit(
+                meters: meters,
+                seconds: mark.seconds - stepStart.seconds - earlier,
+                target: step.targetSeconds(for: meters)
+            ))
+            if splits.count < step.splitEnds.count { return [.split(splits.last?.verdict)] }
+        }
+        return endStep(at: mark)
+    }
+
+    private mutating func endStep(at mark: RunMark, cutShort: Bool = false) -> [RunCue] {
+        let result = finishedStep(at: mark, cutShort: cutShort)
+        results.append(result)
+        stepStart = mark
+        splits = []
+        addedSeconds = 0
+        (heartTotal, heartCount, heartMax) = (0, 0, 0)
+        lastCountdown = 4
+        hasWarnedOfBelt = false
+        if !cutShort { beforeSkip = [] }
+
+        var cues: [RunCue] = []
+        if result.step.kind == .work, case .distance = result.step.goal { cues.append(.repDone(result.verdict)) }
+        guard index + 1 < steps.count else {
+            // Keep the belt where it was.
+            var target = step.target
+            (target.durationSeconds, target.distanceMeters) = (nil, nil)
+            steps.append(RunStep(kind: .extra, target: target, row: step.row))
+            index = steps.count - 1
+            return cues + [.planDone]
+        }
+        index += 1
+        // Reps on a track start at a line, whatever the distance said on the way there.
+        if step.kind == .work { anchor = isNearLine ? halfLap.map { Anchor(meters: mark.meters, halfLap: $0) } : nil }
+        cues.append(.begin(step.kind))
+        if let offer, !offer.isAdded { cues.append(.optionalOffer) }
+        return cues
+    }
+
+    private func finishedStep(at mark: RunMark, cutShort: Bool) -> RunStepResult {
+        RunStepResult(
+            step: step,
+            start: stepStart,
+            end: mark,
+            splits: splits,
+            averageHeartRate: heartCount > 0 ? heartTotal / Double(heartCount) : nil,
+            maxHeartRate: heartCount > 0 ? heartMax : nil,
+            isCutShort: cutShort
+        )
+    }
+
+    private mutating func warnings() -> [RunCue] {
+        guard let left = secondsLeft, case .time(let goal) = step.goal, step.kind != .steady || isTreadmill else { return [] }
+        var cues: [RunCue] = []
+        if !hasWarnedOfBelt, goal >= 20, beltChange != nil {
+            hasWarnedOfBelt = true
+            cues.append(.beltChange)
+        }
+        let whole = Int(left.rounded(.up))
+        if (1...3).contains(whole), whole < lastCountdown {
+            lastCountdown = whole
+            cues.append(.countdown)
+        }
+        return cues
+    }
+
+    private func changesBelt(to next: RunStep) -> Bool {
+        beltSpeed(for: next) != beltSpeed || next.target.inclinePercent != step.target.inclinePercent
+    }
+
+    // MARK: The track
+
+    /// A line of the saved track was passed at this time. Distance is set right by it: lines are
+    /// half a lap apart, so the runner has gone a whole number of half laps since the last one.
+    mutating func passLine(at seconds: Double) -> [RunCue] {
+        guard let halfLap else { return [] }
+        advance(to: seconds)
+        let here = measured(at: seconds) + correction
+        if step.kind == .work, restartStep(at: seconds, within: 15) { return [] }
+        guard let anchor else {
+            anchor = Anchor(meters: here, halfLap: halfLap)
+            return []
+        }
+        let halves = ((here - anchor.meters) / halfLap).rounded()
+        let shouldBe = anchor.meters + halves * halfLap
+        // Too far off to be the same lap: the runner left the track and came back.
+        guard halves >= 1, abs(shouldBe - here) <= min(45, max(12, 0.12 * halves * halfLap)) else {
+            self.anchor = Anchor(meters: here, halfLap: halfLap)
+            return []
+        }
+        setMeters(shouldBe, at: seconds)
+        return tick(at: now.seconds)
+    }
+
+    /// Makes the corrected distance at `seconds` be `meters`.
+    private mutating func setMeters(_ meters: Double, at seconds: Double) {
+        correction = meters - measured(at: seconds)
+        now.meters = max(meters, measured(at: now.seconds) + correction)
+        if let halfLap { anchor = Anchor(meters: meters, halfLap: halfLap) }
+    }
+
+    // MARK: The athlete
+
+    /// The split button: "I'm at the line now." It puts the nearest split there, even one that was
+    /// called a moment ago. On a step without an end, it ends it.
+    mutating func pressSplit(at seconds: Double) -> [RunCue] {
+        advance(to: seconds)
+        if case .open = step.goal {
+            return nextStep == nil ? [] : endStep(at: now)
+        }
+        // The rep was called done a little early or late.
+        if stepSeconds < 10, let last = results.indices.last, results[last].step.kind == .work, !results[last].isCutShort,
+           case .distance = results[last].step.goal, step.kind != .work {
+            startStep(at: RunMark(seconds: now.seconds, meters: stepStart.meters))
+            setMeters(stepStart.meters, at: now.seconds)
+            return [.repDone(results[last].verdict)]
+        }
+        guard !isTreadmill, step.kind == .work, case .distance = step.goal else { return [] }
+        if restartStep(at: now.seconds, within: 15) { return [.begin(.work)] }
+
+        let ends = step.splitEnds
+        guard let nearest = ends.indices.min(by: { abs(ends[$0] - stepMeters) < abs(ends[$1] - stepMeters) }) else { return [] }
+        if nearest < splits.count {
+            // Called already. Only the last one can still be moved.
+            guard nearest == splits.count - 1 else { return [] }
+            let earlier = splits.dropLast().reduce(0) { $0 + $1.seconds }
+            splits[nearest].seconds = stepSeconds - earlier
+            setMeters(stepStart.meters + ends[nearest], at: now.seconds)
+            return [.split(splits[nearest].verdict)]
+        }
+        // Not yet halfway to the first one: too far off to mean it.
+        guard nearest == splits.count, stepMeters - (nearest == 0 ? 0 : ends[nearest - 1]) >= (splitMeters ?? 0) / 2 else { return [] }
+        setMeters(stepStart.meters + ends[nearest], at: now.seconds)
+        return endSplit(at: RunMark(seconds: now.seconds, meters: stepStart.meters + ends[nearest]))
+    }
+
+    /// Starts a rep again from a line passed just after its clock started. False when it's too late.
+    private mutating func restartStep(at seconds: Double, within limit: Double) -> Bool {
+        let meters = max(stepStart.meters, measured(at: seconds) + correction)
+        guard case .distance = step.goal, splits.isEmpty, seconds >= stepStart.seconds,
+              seconds - stepStart.seconds < limit, meters - stepStart.meters < 40 else { return false }
+        startStep(at: RunMark(seconds: seconds, meters: meters))
+        if let halfLap { anchor = Anchor(meters: meters, halfLap: halfLap) }
+        return true
+    }
+
+    /// Moves the start of this step, and with it the end of the one before.
+    private mutating func startStep(at mark: RunMark) {
+        if let last = results.indices.last {
+            if let split = results[last].splits.indices.last {
+                results[last].splits[split].seconds += mark.seconds - stepStart.seconds
+            }
+            results[last].end = mark
+        }
+        stepStart = mark
+    }
+
+    /// Goes on to the next step now.
+    mutating func skipStep(at seconds: Double) -> [RunCue] {
+        advance(to: seconds)
+        guard nextStep != nil else { return [] }
+        var before = self
+        before.beforeSkip = []
+        let cues = endStep(at: now, cutShort: true)
+        beforeSkip = [before]
+        return cues
+    }
+
+    /// Takes the last skip back, as if the step had gone on all along.
+    mutating func undoSkip(at seconds: Double) -> [RunCue] {
+        guard var before = beforeSkip.first else { return [] }
+        advance(to: seconds)
+        before.now = now
+        before.readings = readings
+        before.correction = correction
+        before.anchor = anchor
+        before.heartRate = heartRate
+        before.heartTotal += heartTotal
+        before.heartCount += heartCount
+        before.heartMax = max(before.heartMax, heartMax)
+        before.isNearLine = isNearLine
+        before.beltMeters = beltMeters
+        self = before
+        return tick(at: seconds)
+    }
+
+    mutating func addRest(_ seconds: Double) {
+        guard step.kind == .recovery, case .time = step.goal else { return }
+        addedSeconds += seconds
+        lastCountdown = 4
+        hasWarnedOfBelt = false
+    }
+
+    /// Adds the optional rep on offer, or takes it out again, until the recovery ends.
+    mutating func setOptionalRep(_ isWanted: Bool) {
+        guard let offer, offer.isAdded != isWanted, let block = step.block,
+              let planned = plan?.structure?.blocks[block] else { return }
+        let added = addedRepeats[block] ?? 0
+        if isWanted {
+            steps.insert(
+                contentsOf: RunStep.steps(of: planned, index: block, iteration: planned.repeat + added, units: units),
+                at: index + 1
+            )
+            addedRepeats[block] = added + 1
+        } else {
+            steps.removeSubrange(index + 1...index + planned.steps.count)
+            addedRepeats[block] = added - 1
+        }
+    }
+
+    /// Sets the belt by hand, for this step and its repeats, when it isn't at the planned speed.
+    mutating func setBeltSpeed(_ speed: Double) {
+        guard goesByBelt, (0.3...9).contains(speed) else { return }
+        beltSpeeds[step.row] = speed
+    }
+
+    /// Closes the step being run, for the summary.
+    mutating func finish(at seconds: Double) {
+        _ = tick(at: seconds)
+        guard stepSeconds >= 5 else { return }
+        results.append(finishedStep(at: now, cutShort: step.goal != .open))
+        stepStart = now
+        splits = []
+    }
+}

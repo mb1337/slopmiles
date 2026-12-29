@@ -117,34 +117,6 @@ nonisolated struct SessionTotals: Sendable, Hashable {
     }
 }
 
-/// One step of a structured workout: a time or a distance, or neither when the athlete ends it.
-/// Mirrors `WorkoutStep` in shared/types.ts.
-nonisolated struct WorkoutStep: Codable, Sendable, Hashable {
-    var durationSeconds: Double?
-    var distanceMeters: Double?
-    var minSpeedMps: Double?
-    var maxSpeedMps: Double?
-    var minHeartrate: Double?
-    var maxHeartrate: Double?
-    /// What to set a treadmill's incline to.
-    var inclinePercent: Double?
-    /// `work` or `recovery` on the steps of a block.
-    var purpose: String?
-    /// How many times the step is done. Only in comparisons.
-    var `repeat`: Int?
-}
-
-nonisolated struct WorkoutStructure: Codable, Sendable, Hashable {
-    struct Block: Codable, Sendable, Hashable {
-        var `repeat`: Int
-        var steps: [WorkoutStep]
-    }
-
-    var warmup: WorkoutStep?
-    var blocks: [Block]
-    var cooldown: WorkoutStep?
-}
-
 nonisolated enum StrengthActivityType: String, LenientStringEnum {
     case traditional, functional, core
     case other
@@ -194,7 +166,9 @@ nonisolated struct WorkoutComparison: Codable, Sendable, Hashable {
         var kind: Kind
         var planned: WorkoutStep
         var pieces: [Piece]
+        /// Required repeats that were done; optional ones are counted on their own.
         var completed: Int
+        var optionalCompleted: Int?
         var average: Piece?
     }
 

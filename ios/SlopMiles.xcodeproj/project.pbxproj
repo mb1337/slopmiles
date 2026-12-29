@@ -8,6 +8,7 @@
 
 /* Begin PBXBuildFile section */
 		5A0000000000000000000501 /* SlopMilesWidgetExtension.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 5A0000000000000000000013 /* SlopMilesWidgetExtension.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		5A0000000000000000000502 /* SlopMilesWatch.app in Embed Watch Content */ = {isa = PBXBuildFile; fileRef = 5A0000000000000000000015 /* SlopMilesWatch.app */; platformFilter = ios; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -25,6 +26,13 @@
 			remoteGlobalIDString = 5A0000000000000000000400;
 			remoteInfo = SlopMilesWidgetExtension;
 		};
+		5A0000000000000000000305 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 5A0000000000000000000001 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 5A0000000000000000000600;
+			remoteInfo = SlopMilesWatch;
+		};
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXCopyFilesBuildPhase section */
@@ -39,6 +47,17 @@
 			name = "Embed Foundation Extensions";
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		5A0000000000000000000105 /* Embed Watch Content */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "$(CONTENTS_FOLDER_PATH)/Watch";
+			dstSubfolderSpec = 16;
+			files = (
+				5A0000000000000000000502 /* SlopMilesWatch.app in Embed Watch Content */,
+			);
+			name = "Embed Watch Content";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
@@ -46,6 +65,7 @@
 		5A0000000000000000000012 /* SlopMilesTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = SlopMilesTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		5A0000000000000000000013 /* SlopMilesWidgetExtension.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = SlopMilesWidgetExtension.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		5A0000000000000000000014 /* Signing.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Signing.xcconfig; sourceTree = "<group>"; };
+		5A0000000000000000000015 /* SlopMilesWatch.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = SlopMilesWatch.app; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
@@ -62,6 +82,13 @@
 				Info.plist,
 			);
 			target = 5A0000000000000000000400 /* SlopMilesWidgetExtension */;
+		};
+		5A0000000000000000000033 /* Exceptions for "SlopMilesWatch" folder in "SlopMilesWatch" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				Info.plist,
+			);
+			target = 5A0000000000000000000600 /* SlopMilesWatch */;
 		};
 /* End PBXFileSystemSynchronizedBuildFileExceptionSet section */
 
@@ -92,6 +119,19 @@
 			path = SlopMilesShared;
 			sourceTree = "<group>";
 		};
+		5A0000000000000000000025 /* SlopMilesRun */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = SlopMilesRun;
+			sourceTree = "<group>";
+		};
+		5A0000000000000000000026 /* SlopMilesWatch */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			exceptions = (
+				5A0000000000000000000033 /* Exceptions for "SlopMilesWatch" folder in "SlopMilesWatch" target */,
+			);
+			path = SlopMilesWatch;
+			sourceTree = "<group>";
+		};
 /* End PBXFileSystemSynchronizedRootGroup section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -116,6 +156,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		5A0000000000000000000602 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -126,6 +173,8 @@
 				5A0000000000000000000022 /* SlopMilesTests */,
 				5A0000000000000000000023 /* SlopMilesWidget */,
 				5A0000000000000000000024 /* SlopMilesShared */,
+				5A0000000000000000000025 /* SlopMilesRun */,
+				5A0000000000000000000026 /* SlopMilesWatch */,
 				5A0000000000000000000014 /* Signing.xcconfig */,
 				5A0000000000000000000003 /* Products */,
 			);
@@ -137,6 +186,7 @@
 				5A0000000000000000000011 /* SlopMiles.app */,
 				5A0000000000000000000012 /* SlopMilesTests.xctest */,
 				5A0000000000000000000013 /* SlopMilesWidgetExtension.appex */,
+				5A0000000000000000000015 /* SlopMilesWatch.app */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -152,15 +202,18 @@
 				5A0000000000000000000102 /* Frameworks */,
 				5A0000000000000000000103 /* Resources */,
 				5A0000000000000000000104 /* Embed Foundation Extensions */,
+				5A0000000000000000000105 /* Embed Watch Content */,
 			);
 			buildRules = (
 			);
 			dependencies = (
 				5A0000000000000000000304 /* PBXTargetDependency */,
+				5A0000000000000000000306 /* PBXTargetDependency */,
 			);
 			fileSystemSynchronizedGroups = (
 				5A0000000000000000000021 /* SlopMiles */,
 				5A0000000000000000000024 /* SlopMilesShared */,
+				5A0000000000000000000025 /* SlopMilesRun */,
 			);
 			name = SlopMiles;
 			packageProductDependencies = (
@@ -215,6 +268,29 @@
 			productReference = 5A0000000000000000000013 /* SlopMilesWidgetExtension.appex */;
 			productType = "com.apple.product-type.app-extension";
 		};
+		5A0000000000000000000600 /* SlopMilesWatch */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 5A0000000000000000000610 /* Build configuration list for PBXNativeTarget "SlopMilesWatch" */;
+			buildPhases = (
+				5A0000000000000000000601 /* Sources */,
+				5A0000000000000000000602 /* Frameworks */,
+				5A0000000000000000000603 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				5A0000000000000000000025 /* SlopMilesRun */,
+				5A0000000000000000000026 /* SlopMilesWatch */,
+			);
+			name = SlopMilesWatch;
+			packageProductDependencies = (
+			);
+			productName = SlopMilesWatch;
+			productReference = 5A0000000000000000000015 /* SlopMilesWatch.app */;
+			productType = "com.apple.product-type.application";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -235,6 +311,9 @@
 					5A0000000000000000000400 = {
 						CreatedOnToolsVersion = 27.2;
 					};
+					5A0000000000000000000600 = {
+						CreatedOnToolsVersion = 27.3;
+					};
 				};
 			};
 			buildConfigurationList = 5A0000000000000000000010 /* Build configuration list for PBXProject "SlopMiles" */;
@@ -254,6 +333,7 @@
 				5A0000000000000000000100 /* SlopMiles */,
 				5A0000000000000000000200 /* SlopMilesTests */,
 				5A0000000000000000000400 /* SlopMilesWidgetExtension */,
+				5A0000000000000000000600 /* SlopMilesWatch */,
 			);
 		};
 /* End PBXProject section */
@@ -274,6 +354,13 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		5A0000000000000000000403 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		5A0000000000000000000603 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -304,6 +391,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		5A0000000000000000000601 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
@@ -316,6 +410,12 @@
 			isa = PBXTargetDependency;
 			target = 5A0000000000000000000400 /* SlopMilesWidgetExtension */;
 			targetProxy = 5A0000000000000000000303 /* PBXContainerItemProxy */;
+		};
+		5A0000000000000000000306 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			platformFilter = ios;
+			target = 5A0000000000000000000600 /* SlopMilesWatch */;
+			targetProxy = 5A0000000000000000000305 /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -458,7 +558,7 @@
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.healthcare-fitness";
 				INFOPLIST_KEY_NSCameraUsageDescription = "SlopMiles uses the camera to scan pairing QR codes and take photos of your running shoes.";
 				INFOPLIST_KEY_NSHealthShareUsageDescription = "If you turn on uploads, SlopMiles sends your workouts, heart rate, running metrics, sleep and recovery data to your own SlopMiles server so your coach can plan around them. Route coordinates stay on this device and are only used to draw your run maps.";
-				INFOPLIST_KEY_NSHealthUpdateUsageDescription = "SlopMiles only reads from Apple Health. It never adds or changes your health data.";
+				INFOPLIST_KEY_NSHealthUpdateUsageDescription = "The SlopMiles app on Apple Watch saves the runs you record with it to Apple Health. Nothing else is added or changed.";
 				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "SlopMiles connects to your self-hosted SlopMiles server on your local network.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
@@ -497,7 +597,7 @@
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.healthcare-fitness";
 				INFOPLIST_KEY_NSCameraUsageDescription = "SlopMiles uses the camera to scan pairing QR codes and take photos of your running shoes.";
 				INFOPLIST_KEY_NSHealthShareUsageDescription = "If you turn on uploads, SlopMiles sends your workouts, heart rate, running metrics, sleep and recovery data to your own SlopMiles server so your coach can plan around them. Route coordinates stay on this device and are only used to draw your run maps.";
-				INFOPLIST_KEY_NSHealthUpdateUsageDescription = "SlopMiles only reads from Apple Health. It never adds or changes your health data.";
+				INFOPLIST_KEY_NSHealthUpdateUsageDescription = "The SlopMiles app on Apple Watch saves the runs you record with it to Apple Health. Nothing else is added or changed.";
 				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "SlopMiles connects to your self-hosted SlopMiles server on your local network.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
@@ -617,6 +717,82 @@
 			};
 			name = Release;
 		};
+		5A0000000000000000000611 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_ENTITLEMENTS = SlopMilesWatch/SlopMilesWatch.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				ENABLE_PREVIEWS = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = SlopMilesWatch/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = SlopMiles;
+				INFOPLIST_KEY_NSHealthShareUsageDescription = "SlopMiles shows your heart rate and distance while you run.";
+				INFOPLIST_KEY_NSHealthUpdateUsageDescription = "SlopMiles saves your runs, with their route, to Apple Health.";
+				INFOPLIST_KEY_NSLocationWhenInUseUsageDescription = "SlopMiles records the route of your runs, and uses the lines of your saved track to get distances right.";
+				INFOPLIST_KEY_UISupportedInterfaceOrientations = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown";
+				INFOPLIST_KEY_WKCompanionAppBundleIdentifier = "$(SLOPMILES_BUNDLE_ID)";
+				INFOPLIST_KEY_WKRunsIndependentlyOfCompanionApp = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(SLOPMILES_BUNDLE_ID).watchkitapp";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = watchos;
+				SKIP_INSTALL = YES;
+				STRING_CATALOG_GENERATE_SYMBOLS = YES;
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = 4;
+				WATCHOS_DEPLOYMENT_TARGET = 26.0;
+			};
+			name = Debug;
+		};
+		5A0000000000000000000612 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_ENTITLEMENTS = SlopMilesWatch/SlopMilesWatch.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				ENABLE_PREVIEWS = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = SlopMilesWatch/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = SlopMiles;
+				INFOPLIST_KEY_NSHealthShareUsageDescription = "SlopMiles shows your heart rate and distance while you run.";
+				INFOPLIST_KEY_NSHealthUpdateUsageDescription = "SlopMiles saves your runs, with their route, to Apple Health.";
+				INFOPLIST_KEY_NSLocationWhenInUseUsageDescription = "SlopMiles records the route of your runs, and uses the lines of your saved track to get distances right.";
+				INFOPLIST_KEY_UISupportedInterfaceOrientations = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown";
+				INFOPLIST_KEY_WKCompanionAppBundleIdentifier = "$(SLOPMILES_BUNDLE_ID)";
+				INFOPLIST_KEY_WKRunsIndependentlyOfCompanionApp = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(SLOPMILES_BUNDLE_ID).watchkitapp";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = watchos;
+				SKIP_INSTALL = YES;
+				STRING_CATALOG_GENERATE_SYMBOLS = YES;
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = 4;
+				WATCHOS_DEPLOYMENT_TARGET = 26.0;
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -652,6 +828,15 @@
 			buildConfigurations = (
 				5A0000000000000000000411 /* Debug */,
 				5A0000000000000000000412 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		5A0000000000000000000610 /* Build configuration list for PBXNativeTarget "SlopMilesWatch" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				5A0000000000000000000611 /* Debug */,
+				5A0000000000000000000612 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

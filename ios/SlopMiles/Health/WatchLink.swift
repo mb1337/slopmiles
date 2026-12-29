@@ -1,0 +1,88 @@
+import Foundation
+import WatchConnectivity
+
+/// Hands the plan's upcoming runs to the SlopMiles app on Apple Watch, which keeps them, so a run
+/// needs neither the phone nor the server.
+final class WatchLink: NSObject {
+    static let shared = WatchLink()
+    nonisolated static let contextKey = "runs"
+    /// How far ahead the watch knows about.
+    nonisolated static let daysAhead = 13
+
+    private var latest: RunPlanBook?
+    private var sent: RunPlanBook?
+
+    /// Replaces what the watch has. It gets there when the two next talk, even with neither app open.
+    func send(_ book: RunPlanBook) {
+        latest = book
+        guard WCSession.isSupported() else { return }
+        if WCSession.default.delegate == nil {
+            WCSession.default.delegate = self
+            WCSession.default.activate()
+        }
+        deliver()
+    }
+
+    private func deliver() {
+        let session = WCSession.default
+        guard let latest, latest != sent, session.activationState == .activated,
+              session.isPaired, session.isWatchAppInstalled,
+              let data = try? JSONEncoder().encode(latest) else { return }
+        do {
+            try session.updateApplicationContext([Self.contextKey: data])
+            sent = latest
+        } catch {
+            // Tried again with the next change, or when the watch comes back.
+        }
+    }
+
+    /// The runs from today on, with today's even when it's done.
+    nonisolated static func book(
+        weeks: [TrainingWeek], today: String, units: UnitPreference, defaultTimes: [String: String]?
+    ) -> RunPlanBook {
+        let last = TrainingWeekBuilder.addDays(today, daysAhead)
+        let plans = weeks.flatMap(\.days)
+            .filter { $0.date >= today && $0.date <= last }
+            .sorted { $0.date < $1.date }
+            .compactMap(\.workout)
+            .filter(\.workoutType.isRun)
+            .map { workout in
+                RunPlan(
+                    id: workout.id,
+                    date: workout.date,
+                    time: workout.resolvedScheduledTime(defaults: defaultTimes),
+                    title: workout.title,
+                    isTreadmill: workout.isTreadmill,
+                    minutes: workout.targetDurationMinutes,
+                    meters: workout.targetDistanceKm * 1000,
+                    paceCue: workout.targetPaceDescription?.nonEmpty,
+                    heartRateCue: workout.targetHrZone?.nonEmpty,
+                    structure: workout.structure,
+                    isDone: workout.completed == true
+                )
+            }
+        return RunPlanBook(units: units, plans: plans)
+    }
+}
+
+extension WatchLink: WCSessionDelegate {
+    nonisolated func session(_: WCSession, activationDidCompleteWith _: WCSessionActivationState, error _: (any Error)?) {
+        Task { @MainActor in self.deliver() }
+    }
+
+    nonisolated func sessionDidBecomeInactive(_: WCSession) {}
+
+    /// The athlete switched to another watch, which has nothing yet.
+    nonisolated func sessionDidDeactivate(_ session: WCSession) {
+        session.activate()
+        Task { @MainActor in self.sent = nil }
+    }
+
+    /// The watch app was installed or removed.
+    nonisolated func sessionWatchStateDidChange(_: WCSession) {
+        Task { @MainActor in
+            self.sent = nil
+            self.deliver()
+        }
+    }
+}

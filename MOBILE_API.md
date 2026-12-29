@@ -159,9 +159,17 @@ The runs in `GET /api/runs` stay separate. If a plan has two run workouts on one
 
 A run with distinct parts (intervals, tempo, a race with a warmup) has a `structure` in `analysis.plan[]`: an optional `warmup`, `blocks` (each a list of `steps` done `repeat` times) and an optional `cooldown`. A step lasts `durationSeconds` or `distanceMeters`, or until the athlete ends it when it has neither. It can have a pace range (`minSpeedMps`, `maxSpeedMps`) or a heart rate range (`minHeartrate`, `maxHeartrate`). Steps in blocks have a `purpose`, `work` or `recovery`. Steady runs, and plans from older servers, have no `structure`.
 
+Optional fields, missing from older plans:
+
+- `splitMeters` (`200` or `400`) on a distance step: how far apart to give splits. Without it, give them every mile or km.
+- `cue`: how the step should feel, in a few words ("Hard but controlled").
+- `optional` on a block, `{ repeat, condition }`: more repeats the athlete may add on the day when `condition` holds ("you feel good"). They are on top of the block's `repeat` and not in `targetDurationMinutes` or `targetDistanceKm`, and leaving them out is never a miss.
+
+A distance step's total target time is its `distanceMeters` divided by `maxSpeedMps` (fastest) and `minSpeedMps` (slowest). Show that instead of a pace when the step has `splitMeters` or is 3 km or shorter (`isTimedRep` in [`shared/workoutStructure.ts`](./shared/workoutStructure.ts)).
+
 `GET /api/reports/:reportId/workouts/:workoutId/comparison` finds each part in the matched runs, from separate recordings, watch steps, lap button marks or changes in pace:
 
-- `steps` has one entry per planned step, in order, with repeats together: `kind` (`warmup`, `work`, `recovery`, `cooldown`), `planned` (the step plus `repeat`), `pieces` (one per repeat that was run, each with `durationSeconds`, `distanceMeters`, `averageSpeedMps` and sometimes `averageHeartrate`), `completed` (repeats that covered at least 80% of the goal) and `average` (missing when none were run).
+- `steps` has one entry per planned step, in order, with repeats together: `kind` (`warmup`, `work`, `recovery`, `cooldown`), `planned` (the step plus `repeat`), `pieces` (one per repeat that was run, each with `durationSeconds`, `distanceMeters`, `averageSpeedMps` and sometimes `averageHeartrate`), `completed` (required repeats that covered at least 80% of the goal), `optionalCompleted` (optional repeats that did; missing when none were added, and `pieces` can then be longer than `repeat`) and `average` (missing when none were run).
 - `estimated` is true when some hard parts were found from pace alone.
 - `treadmill` is `true` for a treadmill run, whether it was planned on one or any matched run was recorded indoors: don't show its pieces' distances or paces, and show planned speeds as belt speeds.
 - `comparison` is `null` when the workout has no `structure` or no runs, or when its parts can't be told apart in them.

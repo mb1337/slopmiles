@@ -34,8 +34,8 @@ nonisolated struct SystemWorkoutScheduler: WatchWorkoutScheduling {
     }
 }
 
-/// Keeps the plan's upcoming runs and structured strength workouts in Apple Watch's Workout app.
-/// iOS delivers them to the watch; there is no SlopMiles watch app.
+/// Keeps the plan's upcoming runs and structured strength workouts in Apple's Workout app on the
+/// watch. iOS delivers them; the SlopMiles watch app gets its runs from `WatchLink`.
 @Observable
 final class WatchWorkoutController {
     /// The Workout app shows a week back and a week ahead.

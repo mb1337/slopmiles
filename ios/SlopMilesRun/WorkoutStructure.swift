@@ -1,0 +1,59 @@
+import Foundation
+
+nonisolated enum UnitPreference: String, LenientStringEnum, CaseIterable {
+    case mi, km
+    static let unknownCase = UnitPreference.mi
+}
+
+/// One step of a structured workout: a time or a distance, or neither when the athlete ends it.
+/// Mirrors `WorkoutStep` in shared/types.ts.
+nonisolated struct WorkoutStep: Codable, Sendable, Hashable {
+    var durationSeconds: Double?
+    var distanceMeters: Double?
+    var minSpeedMps: Double?
+    var maxSpeedMps: Double?
+    var minHeartrate: Double?
+    var maxHeartrate: Double?
+    /// What to set a treadmill's incline to.
+    var inclinePercent: Double?
+    /// How far apart to give splits on a distance step: 200 or 400. Nil means every mile or km.
+    var splitMeters: Double?
+    /// How the step should feel: "Hard but controlled".
+    var cue: String?
+    /// `work` or `recovery` on the steps of a block.
+    var purpose: String?
+    /// How many times the step is done. Only in comparisons.
+    var `repeat`: Int?
+}
+
+nonisolated struct WorkoutStructure: Codable, Sendable, Hashable {
+    struct Block: Codable, Sendable, Hashable {
+        /// More repeats the athlete may add on the day, on top of `repeat`.
+        struct Extra: Codable, Sendable, Hashable {
+            var `repeat`: Int
+            /// When to add them: "you feel good".
+            var condition: String
+        }
+
+        var `repeat`: Int
+        var steps: [WorkoutStep]
+        var optional: Extra?
+    }
+
+    var warmup: WorkoutStep?
+    var blocks: [Block]
+    var cooldown: WorkoutStep?
+}
+
+extension WorkoutStep {
+    /// From here on a distance step is checked every mile or km, by pace, instead of by its total time.
+    nonisolated static let longStepMeters = 3000.0
+
+    /// The seconds a rep should take in all, when it's short enough to go by that. Mirrors
+    /// `isTimedRep` in shared/workoutStructure.ts.
+    nonisolated var targetTotal: ClosedRange<Double>? {
+        guard let meters = distanceMeters, let slow = minSpeedMps, let fast = maxSpeedMps,
+              slow > 0, fast >= slow, splitMeters != nil || meters <= Self.longStepMeters else { return nil }
+        return meters / fast...meters / slow
+    }
+}

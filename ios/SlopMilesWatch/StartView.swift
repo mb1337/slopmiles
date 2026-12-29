@@ -1,0 +1,166 @@
+import SwiftUI
+
+/// Today's run, where to run it, and the button that starts it.
+struct StartView: View {
+    @Environment(RunSession.self) private var run
+    @Environment(PhoneLink.self) private var phone
+    @Environment(TrackStore.self) private var tracks
+    @Environment(LocationFeed.self) private var location
+    @Environment(\.scenePhase) private var scenePhase
+
+    var body: some View {
+        NavigationStack {
+            List {
+                let today = phone.todaysPlans()
+                ForEach(today) { plan in
+                    NavigationLink(value: plan) { PlanRow(plan: plan, units: phone.units) }
+                }
+                if today.isEmpty {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("No run planned today").font(.headline)
+                        if phone.book == nil {
+                            Text("Open SlopMiles on your iPhone to send your plan.").font(.footnote).foregroundStyle(.secondary)
+                        } else if let next = phone.nextPlan() {
+                            Text("Next: \(next.title)").font(.footnote).foregroundStyle(.secondary)
+                        }
+                    }
+                    .listRowBackground(Color.clear)
+                }
+                Button { Task { await run.start(plan: nil, units: phone.units, surface: Self.surface(for: nil)) } } label: {
+                    Label("Easy Run", systemImage: "figure.run")
+                }
+                Button { Task { await run.start(plan: nil, units: phone.units, surface: .treadmill) } } label: {
+                    Label("Easy Treadmill", systemImage: "figure.run.treadmill")
+                }
+                NavigationLink { TracksView() } label: { Label("My Tracks", systemImage: "oval.portrait") }
+            }
+            .navigationTitle("SlopMiles")
+            .navigationDestination(for: RunPlan.self) { PlanView(plan: $0) }
+        }
+        // So GPS is ready by the time the run starts.
+        .onChange(of: scenePhase, initial: true) { _, scene in
+            if scene == .active { location.start() } else if run.phase == .idle { location.stop() }
+        }
+        .alert("Couldn't Start", isPresented: Binding(get: { run.error != nil }, set: { if !$0 { run.error = nil } })) {
+        } message: { Text(run.error ?? "") }
+    }
+
+    /// On the treadmill when the plan is, on the saved track the runner is standing at when the
+    /// plan has reps to split, else on the road.
+    static func surface(for plan: RunPlan?) -> RunSession.Surface {
+        if plan?.isTreadmill == true { return .treadmill }
+        guard plan?.usesTrackDistances == true, let here = LocationFeed.shared.last,
+              let track = TrackStore.shared.track(near: here.point) else { return .road }
+        return .track(track, lane: TrackStore.shared.lane)
+    }
+}
+
+private struct PlanRow: View {
+    var plan: RunPlan
+    var units: UnitPreference
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(plan.title).font(.headline)
+            Text(facts).font(.footnote).foregroundStyle(.secondary)
+        }
+    }
+
+    private var facts: String {
+        [
+            plan.minutes > 0 ? UnitFormatter.minutes(plan.minutes) : nil,
+            plan.isTreadmill ? String(localized: "Treadmill") : nil,
+            plan.optionalRepeats > 0 ? String(localized: "+\(plan.optionalRepeats) optional") : nil,
+        ].compactMap(\.self).joined(separator: " · ")
+    }
+}
+
+/// One planned run: its steps, and road, track or treadmill.
+struct PlanView: View {
+    enum Place: Hashable { case road, track, treadmill }
+
+    var plan: RunPlan
+    @Environment(RunSession.self) private var run
+    @Environment(PhoneLink.self) private var phone
+    @Environment(TrackStore.self) private var tracks
+    @Environment(LocationFeed.self) private var location
+    @State private var chosen: Place?
+
+    /// Where the runner is, until they say otherwise.
+    private var place: Place {
+        if let chosen { return chosen }
+        if plan.isTreadmill { return .treadmill }
+        return plan.usesTrackDistances && nearbyTrack != nil ? .track : .road
+    }
+
+    private var nearbyTrack: Track? { location.last.flatMap { tracks.track(near: $0.point) } }
+
+    var body: some View {
+        @Bindable var tracks = tracks
+        List {
+            Button {
+                Task { await run.start(plan: plan, units: phone.units, surface: surface) }
+            } label: {
+                Label("Start", systemImage: "play.fill").frame(maxWidth: .infinity)
+            }
+            .listItemTint(.slop)
+            .handGestureShortcut(.primaryAction)
+
+            if place != .treadmill {
+                Label(
+                    location.isDenied ? "Location is off" : location.isReady ? "GPS ready" : "Finding GPS…",
+                    systemImage: location.isReady ? "location.fill" : "location"
+                )
+                .font(.footnote)
+                .foregroundStyle(location.isReady ? .green : .secondary)
+                .listRowBackground(Color.clear)
+            }
+
+            if !plan.isTreadmill {
+                Picker("Where", selection: Binding(get: { place }, set: { chosen = $0 })) {
+                    Text("Road").tag(Place.road)
+                    if nearbyTrack != nil { Text("Track").tag(Place.track) }
+                }
+                if place == .track, let track = nearbyTrack {
+                    Stepper("Lane \(tracks.lane)", value: $tracks.lane, in: 1...8)
+                        .accessibilityHint(track.name)
+                }
+            }
+
+            Section("Steps") {
+                ForEach(Array(lines.enumerated()), id: \.offset) { _, line in Text(line).font(.footnote) }
+            }
+        }
+        .navigationTitle(plan.title)
+    }
+
+    private var surface: RunSession.Surface {
+        switch place {
+        case .treadmill: .treadmill
+        case .track: nearbyTrack.map { .track($0, lane: tracks.lane) } ?? .road
+        case .road: .road
+        }
+    }
+
+    /// The plan with repeats together: "4 × 1200 m in 4:48–4:54".
+    private var lines: [String] {
+        let units = phone.units
+        func text(_ step: RunStep) -> String { RunFormat.summary(of: step, units: units, isTreadmill: plan.isTreadmill) }
+        guard let structure = plan.structure else {
+            return [text(RunStep.steps(for: plan, units: units)[0]), plan.heartRateCue].compactMap(\.self)
+        }
+        var lines: [String] = []
+        if let warmup = structure.warmup { lines.append(text(RunStep(kind: .warmup, target: warmup, row: ""))) }
+        for (index, block) in structure.blocks.enumerated() {
+            for step in RunStep.steps(of: block, index: index, iteration: 0, units: units) {
+                let times = block.repeat > 1 && step.kind == .work ? "\(block.repeat) × " : ""
+                lines.append(times + text(step))
+            }
+            if let optional = block.optional {
+                lines.append(String(localized: "+\(optional.repeat) if \(optional.condition)"))
+            }
+        }
+        if let cooldown = structure.cooldown { lines.append(text(RunStep(kind: .cooldown, target: cooldown, row: ""))) }
+        return lines
+    }
+}

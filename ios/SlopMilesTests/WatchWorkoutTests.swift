@@ -96,6 +96,38 @@ struct WatchWorkoutTests {
         )
     }
 
+    @Test func theWatchAppGetsTheComingRuns() throws {
+        let structure = WorkoutStructure(blocks: [.init(
+            repeat: 3,
+            steps: [
+                WorkoutStep(distanceMeters: 1200, minSpeedMps: 4, maxSpeedMps: 4.2, splitMeters: 400, purpose: "work"),
+                WorkoutStep(durationSeconds: 180, purpose: "recovery"),
+            ],
+            optional: .init(repeat: 1, condition: "you feel good")
+        )])
+        let report = WeeklyReport(
+            id: "r", createdAt: "2026-12-13T00:00:00Z", weekStartDate: "2026-12-07", weekEndDate: "2026-12-13",
+            planStartDate: "2026-12-14", planEndDate: "2026-12-20", dataSource: "apple_health",
+            generatorMode: "", modelUsed: "", triggerType: "", runsCount: 0, totalDistanceKm: 0,
+            totalMovingSeconds: 0, totalElevationMeters: 0,
+            analysis: WeeklyReviewAnalysis(reviewMarkdown: "", plan: [
+                run("2026-12-15"), run("2026-12-16"), run("2026-12-17", type: .intervals, structure: structure),
+                run("2026-12-18", type: .strength), run("2026-12-19", type: .rest),
+            ])
+        )
+        let weeks = TrainingWeekBuilder.build(
+            reports: [report], runs: [], races: [], today: today, reviewDayOfWeek: 0, dataSource: "apple_health", timeZone: .gmt
+        )
+        let book = WatchLink.book(weeks: weeks, today: today, units: .km, defaultTimes: nil)
+        // Not yesterday's run, strength or rest.
+        #expect(book.plans.map(\.date) == ["2026-12-16", "2026-12-17"])
+        let sent = try JSONDecoder().decode(RunPlanBook.self, from: JSONEncoder().encode(book))
+        #expect(sent == book)
+        #expect(sent.plans[1].structure == structure)
+        #expect(sent.plans[1].optionalRepeats == 1)
+        #expect(sent.plans[0].time == "06:30")
+    }
+
     @Test func intervalsBecomeACustomWorkout() throws {
         let structure = WorkoutStructure(
             warmup: WorkoutStep(durationSeconds: 900),
@@ -122,9 +154,9 @@ struct WatchWorkoutTests {
         #expect(custom.blocks[0].steps.map(\.purpose) == [.work, .recovery])
         #expect(custom.blocks[0].steps[0].step.goal == .distance(800, .meters))
         #expect(custom.location == .outdoor)
-        // A pace is only shown, as the step's name.
+        // The target is only shown, as the step's name.
         #expect(custom.blocks[0].steps[0].step.alert == nil)
-        #expect(custom.blocks[0].steps[0].step.displayName == "6:23–6:42 /mi")
+        #expect(custom.blocks[0].steps[0].step.displayName == "3:10–3:20")
         #expect(custom.blocks[0].steps[1].step.displayName == nil)
         #expect(custom.blocks[1].steps[0].step.goal == .distance(1, .miles))
         #expect(custom.blocks[1].steps[0].step.alert is HeartRateRangeAlert)

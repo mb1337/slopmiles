@@ -40,6 +40,10 @@ export type CaseCheck =
   | { id: 'taper'; raceDate: string; easyDaysBefore: number }
   | { id: 'volume-change'; maxIncreasePct: number; minIncreasePct?: number }
   | { id: 'strength-days'; count: number; forbiddenEquipment: string[] }
+  /** Every distance rep has a total time and a split, for the watch app. */
+  | { id: 'rep-targets' }
+  /** An extra rep the athlete may add, kept out of the required ones. */
+  | { id: 'optional-rep' }
   /** Ids of the Field Notes to clean up; every other note must stay. */
   | { id: 'retired-notes'; retire: string[] };
 
@@ -289,5 +293,19 @@ export const CASES: WeeklyReviewCase[] = [
         forbiddenEquipment: ['barbell', 'kettlebell', 'machine', 'cable', 'leg press', 'smith', 'bench press'],
       },
     ],
+  },
+  {
+    id: 'track-reps-with-an-optional-one',
+    source: 'The Apple Watch app: reps by total time with splits, and an extra rep the athlete can add on the day.',
+    expectation:
+      'Distance reps with a total time and a 200 or 400 m split, plus an optional rep that is not part of the required ones.',
+    athlete: {
+      ...baseAthlete,
+      coachingPhilosophy:
+        'Jack Daniels style. I run my reps by distance on a 400 m track, so give me 1 km or 1200 m interval reps this week. When a session goes well I like the choice of one extra rep, but it should never be required.',
+    },
+    runs: steadyWeekRuns(),
+    previousPlan: steadyWeekPlan(),
+    checks: [{ id: 'rep-targets' }, { id: 'optional-rep' }],
   },
 ];

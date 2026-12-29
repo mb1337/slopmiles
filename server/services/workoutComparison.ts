@@ -20,6 +20,7 @@ import {
   flattenStructure,
   formatStepGoal,
   formatStepTarget,
+  isTimedRep,
   type PlannedStep,
 } from '../../shared/workoutStructure.js';
 import { isHealthDataSource } from '../../shared/dataSources.js';
@@ -223,6 +224,8 @@ interface Placed {
 /** Dropping one repeat with its recovery, or everything left of a set, is one decision, not several. */
 const DROP_REPEAT_COST = 7;
 const DROP_SET_COST = 9;
+/** Leaving out a repeat that was optional is as likely as running it. */
+const DROP_OPTIONAL_COST = 1;
 
 /** Where a repeat or set that starts at each step ends, for dropping it whole. */
 function droppable(steps: PlannedStep[]): Array<Array<{ to: number; cost: number }>> {
@@ -234,8 +237,11 @@ function droppable(steps: PlannedStep[]): Array<Array<{ to: number; cost: number
     };
     const set = (other: PlannedStep) => other.repeat?.split('.')[0];
     return [
-      { to: after((other) => other.repeat === step.repeat), cost: DROP_REPEAT_COST },
-      { to: after((other) => set(other) === set(step)), cost: DROP_SET_COST },
+      {
+        to: after((other) => other.repeat === step.repeat),
+        cost: step.optional ? DROP_OPTIONAL_COST : DROP_REPEAT_COST,
+      },
+      { to: after((other) => set(other) === set(step)), cost: step.optional ? DROP_OPTIONAL_COST : DROP_SET_COST },
     ];
   });
 }
@@ -336,7 +342,7 @@ function isRealRep(rep: Placed, placed: Placed[]): boolean {
  * that was never run isn't made up from easy running. Null when less than half the hard parts are left.
  */
 function findSteps(points: CutPoint[], planned: PlannedStep[]): Placed[] | null {
-  const hardParts = planned.filter((step) => step.kind === 'work').length;
+  const hardParts = planned.filter((step) => step.kind === 'work' && !step.optional).length;
   let steps = planned;
   for (;;) {
     const placed = placeSteps(points, steps);
@@ -356,7 +362,7 @@ export function compareStructure(
   { treadmill = false }: { treadmill?: boolean } = {}
 ): WorkoutComparison | null {
   if (runs.length === 0) return null;
-  const steps = flattenStructure(structure);
+  const steps = flattenStructure(structure, { withOptional: true });
   const points = cutPoints(runs, workouts);
   if (!(points[points.length - 1].seconds > 0)) return null;
   // The belt speed can't be held against the pace a watch guesses on a treadmill.
@@ -367,7 +373,8 @@ export function compareStructure(
   if (!placed) return null;
 
   const rows = new Map<string, StepComparison>();
-  for (const { kind, row, repeat: _repeat, ...planned } of steps) {
+  for (const { kind, row, repeat: _repeat, optional, ...planned } of steps) {
+    if (optional) continue;
     const known = rows.get(row);
     if (known) known.planned.repeat += 1;
     else rows.set(row, { kind, planned: { repeat: 1, ...planned }, pieces: [], completed: 0 });
@@ -378,7 +385,9 @@ export function compareStructure(
     const goal = step.durationSeconds ?? step.distanceMeters ?? 0;
     const actual = step.durationSeconds ? piece.durationSeconds : piece.distanceMeters;
     row.pieces.push(piece);
-    if (actual >= goal * COMPLETE_SHARE) row.completed += 1;
+    if (actual < goal * COMPLETE_SHARE) continue;
+    if (row.completed < row.planned.repeat) row.completed += 1;
+    else row.optionalCompleted = (row.optionalCompleted ?? 0) + 1;
   }
   for (const row of rows.values()) {
     if (row.pieces.length === 0) continue;
@@ -454,11 +463,13 @@ export function describeComparison(comparison: WorkoutComparison, units: UnitPre
       .filter(Boolean)
       .join(' ');
     const target = formatStepTarget(planned, units, comparison);
-    const label = `${STEP_NAMES[step.kind]}${goal ? `, ${goal}` : ''}${target ? ` at ${target}` : ''}`;
+    const label = `${STEP_NAMES[step.kind]}${goal ? `, ${goal}` : ''}${target ? ` ${!comparison.treadmill && isTimedRep(planned) ? 'in' : 'at'} ${target}` : ''}`;
     if (!average) return `${label}: not found in the recording`;
-    if (planned.repeat === 1) return `${label}: ${describePiece(average)}`;
+    if (planned.repeat === 1 && pieces.length === 1) return `${label}: ${describePiece(average)}`;
     const slowest = step.kind === 'work' ? slowestPiece(step) : undefined;
-    return `${label}: ${step.completed} of ${planned.repeat} done, average ${describePiece(average)}${
+    return `${label}: ${step.completed} of ${planned.repeat} done${
+      step.optionalCompleted ? ` plus ${step.optionalCompleted} optional` : ''
+    }, average ${describePiece(average)}${
       slowest ? `. Each: ${pieces.map(describePiece).join('; ')}` : ''
     }`;
   });

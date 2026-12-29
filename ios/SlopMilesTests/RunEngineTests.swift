@@ -1,0 +1,299 @@
+import Foundation
+import Testing
+@testable import SlopMiles
+
+/// Runs a plan at given speeds, with distance arriving every few seconds and late, like on a watch.
+private struct Runner {
+    var engine: RunEngine
+    var seconds = 0.0
+    var trueMeters = 0.0
+    /// What the watch measures for each real meter.
+    var distanceError = 1.0
+    private var pending: [(arrives: Double, at: Double, meters: Double)] = []
+    var cues: [(seconds: Double, cue: RunCue)] = []
+
+    init(_ plan: RunPlan?, units: UnitPreference = .mi, track: (track: Track, lane: Int)? = nil) {
+        engine = RunEngine(plan: plan, units: units, track: track)
+    }
+
+    mutating func run(_ duration: Double, at speed: Double, crossing: ((Double, Double) -> Double?)? = nil) {
+        for _ in 0..<Int(duration) {
+            let before = trueMeters
+            seconds += 1
+            trueMeters += speed
+            if Int(seconds) % 3 == 0 { pending.append((seconds + 1, seconds, trueMeters * distanceError)) }
+            while let next = pending.first, next.arrives <= seconds {
+                engine.addDistance(total: next.meters, at: next.at)
+                pending.removeFirst()
+            }
+            if let part = crossing?(before, trueMeters) { note(engine.passLine(at: seconds - 1 + part)) }
+            note(engine.tick(at: seconds))
+        }
+    }
+
+    mutating func note(_ new: [RunCue]) { cues += new.map { (seconds, $0) } }
+    mutating func press() { note(engine.pressSplit(at: seconds)) }
+    func count(_ cue: RunCue) -> Int { cues.count { $0.cue == cue } }
+}
+
+@Suite("Watch run")
+struct RunEngineTests {
+    private func plan(_ structure: WorkoutStructure?, treadmill: Bool = false, minutes: Double = 45, cue: String? = nil) -> RunPlan {
+        RunPlan(id: "w", date: "2026-12-17", title: "Run", isTreadmill: treadmill, minutes: minutes, meters: 0,
+                paceCue: cue, structure: structure, isDone: false)
+    }
+
+    /// 800 m in 3:10–3:20 with 200 m splits, two minutes easy, twice, and one more if it feels good.
+    private var intervals: WorkoutStructure {
+        WorkoutStructure(
+            warmup: WorkoutStep(durationSeconds: 60),
+            blocks: [.init(
+                repeat: 2,
+                steps: [
+                    WorkoutStep(distanceMeters: 800, minSpeedMps: 4, maxSpeedMps: 800.0 / 190, splitMeters: 200, purpose: "work"),
+                    WorkoutStep(durationSeconds: 120, purpose: "recovery"),
+                ],
+                optional: .init(repeat: 1, condition: "you feel good")
+            )],
+            cooldown: WorkoutStep(durationSeconds: 60)
+        )
+    }
+
+    @Test func splitsAreTimedFromTheDistanceNotFromWhenItArrives() throws {
+        var runner = Runner(plan(intervals))
+        runner.run(60, at: 3)
+        #expect(runner.engine.step.kind == .work)
+        #expect(runner.engine.step.rep == 1)
+        runner.run(110, at: 4.1)
+        #expect(runner.engine.splits.count == 2)
+        runner.run(110, at: 4.1)
+        let rep = try #require(runner.engine.lastRep)
+        #expect(rep.splits.map(\.meters) == [200, 200, 200, 200])
+        for split in rep.splits.dropFirst() { #expect(abs(split.seconds - 200 / 4.1) < 0.5) }
+        #expect(abs(rep.seconds - 800 / 4.1) < 2.5)
+        #expect(rep.verdict == .onTarget)
+        #expect(runner.count(.repDone(.onTarget)) == 1)
+        // The buzz comes about when the runner gets there.
+        let buzz = try #require(runner.cues.first { $0.cue == .repDone(.onTarget) }).seconds
+        #expect(abs(buzz - rep.end.seconds) <= 1.5)
+    }
+
+    @Test func restKeepsTheLastRepAndCountsDown() {
+        var runner = Runner(plan(intervals))
+        runner.run(60, at: 3)
+        runner.engine.addHeartRate(160)
+        runner.engine.addHeartRate(170)
+        runner.run(200, at: 4.1)
+        #expect(runner.engine.step.kind == .recovery)
+        #expect(runner.engine.lastRep?.averageHeartRate == 165)
+        #expect(runner.engine.lastRep?.maxHeartRate == 170)
+        #expect(runner.engine.offer == nil)
+        runner.engine.addRest(30)
+        #expect(abs((runner.engine.secondsLeft ?? 0) - 145) < 3)
+        runner.run(143, at: 1)
+        #expect(runner.engine.lastRep != nil)
+        runner.run(5, at: 1)
+        #expect(runner.engine.step.rep == 2)
+        #expect(runner.count(.countdown) == 6)
+    }
+
+    @Test func anOptionalRepIsOnlyRunWhenItsAdded() {
+        var runner = Runner(plan(intervals))
+        runner.run(60 + 195 + 120 + 200, at: 4.1)
+        #expect(runner.engine.step.kind == .recovery)
+        #expect(runner.engine.offer == .init(condition: "you feel good", isAdded: false))
+        #expect(runner.count(.optionalOffer) == 1)
+
+        var added = runner
+        added.engine.setOptionalRep(true)
+        #expect(added.engine.offer?.isAdded == true)
+        added.engine.setOptionalRep(false)
+        #expect(added.engine.offer?.isAdded == false)
+        added.engine.setOptionalRep(true)
+        added.run(125, at: 4.1)
+        #expect(added.engine.step.kind == .work)
+        #expect(added.engine.step.isOptional)
+        added.run(200, at: 4.1)
+        // There was only one to add.
+        #expect(added.engine.step.kind == .recovery)
+        #expect(added.engine.offer == nil)
+
+        runner.run(125, at: 2)
+        #expect(runner.engine.step.kind == .cooldown)
+        runner.run(60, at: 2)
+        #expect(runner.engine.isPlanDone)
+        #expect(runner.count(.planDone) == 1)
+        #expect(runner.engine.reps.count == 2)
+    }
+
+    @Test func theSplitButtonSetsDistanceRight() throws {
+        // The watch measures 5% long, so its splits come early.
+        var runner = Runner(plan(intervals))
+        runner.distanceError = 1.05
+        runner.run(60, at: 0)
+        let start = runner.trueMeters
+        while runner.trueMeters < start + 200 { runner.run(1, at: 4) }
+        // Called a moment ago; the button moves it to now.
+        #expect(runner.engine.splits.count == 1)
+        runner.press()
+        #expect(runner.engine.splits.count == 1)
+        #expect(runner.engine.splits[0].seconds == 50)
+        #expect(abs(runner.engine.stepMeters - 200) < 0.01)
+        // Pressed before the watch gets there, it calls the split.
+        runner.distanceError = 1
+        runner.run(48, at: 4)
+        #expect(runner.engine.splits.count == 1)
+        runner.press()
+        #expect(runner.engine.splits.count == 2)
+        #expect(abs(runner.engine.stepMeters - 400) < 0.01)
+        // A press in the middle of nowhere does nothing.
+        runner.run(15, at: 4)
+        runner.press()
+        #expect(runner.engine.splits.count == 2)
+        while runner.engine.step.kind == .work { runner.run(1, at: 4) }
+        // Just after the rep was called done, it moves the end of it, and the rest starts again.
+        runner.run(3, at: 4)
+        let end = runner.seconds
+        runner.press()
+        let rep = try #require(runner.engine.lastRep)
+        #expect(rep.end.seconds == end)
+        #expect(abs(rep.splits.reduce(0) { $0 + $1.seconds } - rep.seconds) < 0.001)
+        #expect(runner.engine.secondsLeft == 120)
+    }
+
+    @Test func trackLinesOverrideTheMeasuredDistance() throws {
+        let track = Track(name: "Home", start: Coordinate(latitude: 40, longitude: -88), half: Coordinate(latitude: 40.001, longitude: -88))
+        for error in [0.95, 1.05] {
+            var runner = Runner(plan(intervals), track: (track, 1))
+            runner.distanceError = error
+            runner.engine.isNearLine = true
+            runner.run(60, at: 0)
+            #expect(runner.engine.step.kind == .work)
+            runner.engine.isNearLine = false
+            // A line every 200 real meters, seen as it's passed.
+            runner.run(205, at: 4) { before, after in
+                let line = (after / 200).rounded(.down) * 200
+                return line > before && line > 0 ? (line - before) / (after - before) : nil
+            }
+            let rep = try #require(runner.engine.lastRep)
+            #expect(rep.splits.count == 4)
+            for split in rep.splits { #expect(abs(split.seconds - 50) < 0.6, "\(error): \(split.seconds)") }
+            #expect(abs(rep.seconds - 200) < 0.6)
+        }
+        // A missed line doesn't hold the split up for long.
+        var runner = Runner(plan(intervals), track: (track, 1))
+        runner.engine.isNearLine = true
+        runner.run(60, at: 0)
+        runner.run(56, at: 4)
+        #expect(runner.engine.splits.count == 1)
+        #expect(abs(runner.engine.splits[0].seconds - 50) < 1.5)
+    }
+
+    @Test func findsTheMomentALineIsPassed() throws {
+        let start = Coordinate(latitude: 40, longitude: -88)
+        // 112 m north, and lanes and GPS a few meters to the side.
+        let track = Track(name: "Home", start: start, half: Coordinate(latitude: 40 + 112 / 111_320.0, longitude: -88))
+        #expect(track.looksStandard)
+        #expect(abs(Track.halfLap(lane: 2) * 2 - 407) < 0.1)
+        var watcher = LineWatcher(track: track)
+        var crossings: [Double] = []
+        func point(x: Double, y: Double) -> Coordinate {
+            Coordinate(latitude: 40 + y / 111_320, longitude: -88 + x / (111_320 * cos(40 * .pi / 180)))
+        }
+        for second in 0..<20 {
+            // Heading east past the start line at 4 m/s, 6 m to its side, reaching it at 10.5 s.
+            if let at = watcher.add(point(x: Double(second) * 4 - 42, y: 6), at: Double(second)) { crossings.append(at) }
+            if second == 10 { #expect(watcher.isNearLine) }
+        }
+        #expect(crossings.count == 1)
+        #expect(abs(try #require(crossings.first) - 10.5) < 0.05)
+        // Walking up to the line isn't running over it.
+        var walker = LineWatcher(track: track)
+        #expect((0..<20).allSatisfy { walker.add(point(x: Double($0) - 10, y: 0), at: Double($0)) == nil })
+    }
+
+    @Test func aTreadmillGoesByItsBelt() throws {
+        let structure = WorkoutStructure(blocks: [.init(repeat: 2, steps: [
+            WorkoutStep(durationSeconds: 60, minSpeedMps: 4, maxSpeedMps: 4, inclinePercent: 1, purpose: "work"),
+            WorkoutStep(durationSeconds: 60, minSpeedMps: 2, maxSpeedMps: 2, inclinePercent: 0, purpose: "recovery"),
+        ])])
+        var runner = Runner(plan(structure, treadmill: true))
+        runner.run(49, at: 3)
+        #expect(runner.engine.beltChange == nil)
+        runner.run(2, at: 3)
+        #expect(runner.engine.beltChange?.target.inclinePercent == 0)
+        #expect(runner.count(.beltChange) == 1)
+        runner.run(9, at: 3)
+        #expect(runner.engine.step.kind == .recovery)
+        #expect(abs(runner.engine.now.meters - 240) < 0.01)
+        runner.run(60, at: 3)
+        #expect(abs(runner.engine.now.meters - 360) < 0.01)
+        // The belt is set faster than planned, for this step and its repeats.
+        runner.engine.setBeltSpeed(5)
+        runner.run(10, at: 3)
+        #expect(abs(runner.engine.now.meters - 410) < 0.01)
+
+        // A steady run only has its settings in words, and keeps them once the time is up.
+        var steady = Runner(plan(nil, treadmill: true, minutes: 1, cue: "6.0 mph at 1.5%, conversational"))
+        #expect(steady.engine.step.target.inclinePercent == 1.5)
+        steady.run(90, at: 0)
+        #expect(steady.engine.isPlanDone)
+        #expect(abs(steady.engine.now.meters - 90 * 6 * 1609.344 / 3600) < 0.1)
+    }
+
+    @Test func aSkipCanBeTakenBack() {
+        var runner = Runner(plan(intervals))
+        runner.run(60 + 100, at: 4)
+        let splits = runner.engine.splits
+        runner.note(runner.engine.skipStep(at: runner.seconds))
+        #expect(runner.engine.step.kind == .recovery)
+        #expect(runner.engine.lastRep?.isCutShort == true)
+        #expect(runner.engine.canUndoSkip)
+        runner.run(10, at: 4)
+        runner.note(runner.engine.undoSkip(at: runner.seconds))
+        #expect(runner.engine.step.kind == .work)
+        #expect(runner.engine.splits == splits)
+        #expect(!runner.engine.canUndoSkip)
+        runner.run(95, at: 4)
+        #expect(abs((runner.engine.lastRep?.seconds ?? 0) - 200) < 2.5)
+    }
+
+    @Test func aRunCarriesOnFromWhatWasSaved() throws {
+        var runner = Runner(plan(intervals))
+        runner.run(60 + 100, at: 4)
+        let saved = try JSONEncoder().encode(runner.engine)
+        runner.engine = try JSONDecoder().decode(RunEngine.self, from: saved)
+        runner.run(105, at: 4)
+        #expect(runner.engine.lastRep?.splits.count == 4)
+
+        // What's saved with it has to be something JSON can hold.
+        let line = Coordinate(latitude: 40, longitude: -88)
+        #expect(throws: Never.self) { try JSONEncoder().encode(LineWatcher(track: Track(name: "", start: line, half: line))) }
+
+        var clock = RunClock(start: Date(timeIntervalSince1970: 1000))
+        clock.pause(at: Date(timeIntervalSince1970: 1060))
+        #expect(clock.seconds(at: Date(timeIntervalSince1970: 1090)) == 60)
+        clock.resume(at: Date(timeIntervalSince1970: 1100))
+        #expect(clock.seconds(at: Date(timeIntervalSince1970: 1110)) == 70)
+        #expect(clock.date(at: 70) == Date(timeIntervalSince1970: 1110))
+        #expect(clock.date(at: 50) == Date(timeIntervalSince1970: 1050))
+    }
+
+    @Test func splitsFitTheDistance() {
+        func ends(_ meters: Double, split: Double? = nil, units: UnitPreference = .mi) -> [Double] {
+            RunStep.makeSplitEnds(of: WorkoutStep(distanceMeters: meters, splitMeters: split), units: units)
+        }
+        #expect(ends(1200, split: 400) == [400, 800, 1200])
+        #expect(ends(1000, split: 400) == [400, 800, 1000])
+        #expect(ends(1609, split: 400) == [400, 800, 1200, 1609])
+        #expect(ends(200) == [200])
+        #expect(ends(5000, units: .km) == [1000, 2000, 3000, 4000, 5000])
+        #expect(ends(3 * 1609.344) == [1609.344, 1609.344 * 2, 1609.344 * 3])
+        #expect(PaceVerdict(seconds: 47.1, target: 48...48.2) == .onTarget)
+        #expect(PaceVerdict(seconds: 46.4, target: 48...48.2) == .tooFast)
+        // Shown as 1:38 with a target of 1:36–1:38.
+        #expect(PaceVerdict(seconds: 98.4, target: 96...98) == .onTarget)
+        #expect(PaceVerdict.secondsOff(101, target: 96...98) == 3)
+        #expect(PaceVerdict(seconds: 50, target: 48...48.2) == .tooSlow)
+    }
+}

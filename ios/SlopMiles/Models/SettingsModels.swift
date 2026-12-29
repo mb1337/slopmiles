@@ -1,10 +1,5 @@
 import Foundation
 
-nonisolated enum UnitPreference: String, LenientStringEnum, CaseIterable {
-    case mi, km
-    static let unknownCase = UnitPreference.mi
-}
-
 nonisolated enum ThemeColorID: String, LenientStringEnum, CaseIterable {
     case tangerine, cobalt, matcha, berry, grape, slate
     static let unknownCase = ThemeColorID.tangerine

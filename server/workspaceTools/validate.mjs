@@ -116,6 +116,8 @@ function validateRoadmapObj(obj, label, requirePopulated, requireFutureEndDate =
   }
 }
 
+const TIME_RANGE_RE = /^(\d{1,2}(?::[0-5]\d){1,2})(?:\s*[-–]\s*(\d{1,2}(?::[0-5]\d){1,2}))?$/;
+const clock = (text) => text.split(':').reduce((total, part) => total * 60 + Number(part), 0);
 const isRange = (v, re) => typeof v === 'string' && re.test(v.trim());
 
 function validateTreadmill(w, label) {
@@ -171,7 +173,25 @@ function validateStructure(w, label) {
     if (step.meters !== undefined && !(isNum(step.meters) && step.meters >= 20 && step.meters <= 200000)) {
       fail(where, '"meters" must be a number from 20 to 200000');
     }
-    if (step.pace && step.hr) fail(where, 'takes "pace" or "hr", not both');
+    if ((step.pace || step.time) && step.hr) fail(where, 'takes "pace" or "time", or "hr", not both');
+    if (step.pace && step.meters !== undefined) {
+      fail(where, 'is by distance, so give the "time" the whole step should take instead of "pace", e.g. "3:12-3:17"');
+    }
+    if (step.time) {
+      const [, fast, slow = fast] = TIME_RANGE_RE.exec(String(step.time).trim()) ?? [];
+      if (step.meters === undefined) fail(where, '"time" goes with "meters"; on a step with "seconds" use "pace"');
+      else if (!fast) fail(where, '"time" must be the whole step\'s time, e.g. "3:12-3:17"');
+      else if (![fast, slow].every((t) => step.meters / clock(t) >= 0.8 && step.meters / clock(t) <= 9)) {
+        fail(where, `"time" of ${step.time} doesn't fit ${step.meters} m`);
+      }
+    }
+    if (step.split !== undefined) {
+      if (step.meters === undefined) fail(where, '"split" is only for steps with "meters"');
+      else if (step.split !== 200 && step.split !== 400) fail(where, '"split" must be 200 or 400');
+    }
+    if (step.cue !== undefined && !(typeof step.cue === 'string' && step.cue.trim() && step.cue.trim().length <= 40)) {
+      fail(where, '"cue" must be a few words, 40 characters at most');
+    }
     if (step.pace && !isRange(step.pace, new RegExp(`^\\d{1,2}:[0-5]\\d\\s*[-–]\\s*\\d{1,2}:[0-5]\\d(\\s*/\\s*${units})?$`))) {
       fail(where, `"pace" must be a range per ${units}, e.g. "6:25-6:35"`);
     }
@@ -201,6 +221,18 @@ function validateStructure(w, label) {
       if (step?.purpose === 'work') hasWork = true;
       else if (step?.purpose !== 'recovery') fail(`blocks[${b}].steps[${i}]`, '"purpose" must be "work" or "recovery"');
     });
+    if (block.optional !== undefined && block.optional !== null) {
+      const extra = block.optional;
+      if (!Number.isInteger(extra?.repeat) || extra.repeat < 1 || extra.repeat > 5) {
+        fail(`blocks[${b}].optional`, '"repeat" must be a whole number from 1 to 5');
+      }
+      if (typeof extra?.if !== 'string' || !extra.if.trim() || extra.if.trim().length > 80) {
+        fail(`blocks[${b}].optional`, '"if" must say when to add it, in 80 characters at most, e.g. "you feel good"');
+      }
+      if (block.steps[block.steps.length - 1]?.purpose !== 'recovery') {
+        fail(`blocks[${b}].optional`, 'needs the block to end with a recovery, which is when the athlete decides');
+      }
+    }
     for (let i = 0; i < repeat; i++) steps.push(...block.steps);
   });
   if (s.cooldown) {
@@ -213,11 +245,12 @@ function validateStructure(w, label) {
 
   // Steps given as a distance without a pace are timed at the session's average pace, so allow for error.
   const secondsPerMeter = w.targetDistanceKm > 0 ? (w.targetDurationMinutes * 60) / (w.targetDistanceKm * 1000) : 0.37;
-  const clock = (text) => text.split(':').reduce((total, part) => total * 60 + Number(part), 0);
   const minutes =
     steps.reduce((total, step) => {
       if (step.seconds) return total + step.seconds;
       if (!step.meters) return total;
+      const times = step.time?.match(/\d{1,2}(?::\d{2}){1,2}/g)?.map(clock);
+      if (times) return total + (times[0] + times[times.length - 1]) / 2;
       const paces = step.pace?.match(/\d{1,2}:\d{2}/g)?.map(clock);
       const perMeter = paces ? (paces[0] + paces[1]) / 2 / (units === 'mi' ? MILE : 1000) : secondsPerMeter;
       return total + step.meters * perMeter;
@@ -780,6 +813,16 @@ function printPlanTotals(rel, roadmapRel) {
     const { targetWeeklyMinutesMin: min, targetWeeklyMinutesMax: max } = phase;
     const verdict = runMinutes < min ? 'below' : runMinutes > max ? 'above' : 'within';
     console.log(`- Roadmap phase "${phase.name}": ${min}-${max} min/wk, so this plan is ${verdict} target`);
+  }
+  for (const w of runs) {
+    if (w.readOnly || w.treadmill) continue;
+    for (const step of (Array.isArray(w.structure?.blocks) ? w.structure.blocks : []).flatMap((b) => b?.steps ?? [])) {
+      const [, fast, slow = fast] = TIME_RANGE_RE.exec(String(step?.time ?? '').trim()) ?? [];
+      if (!fast || !step.meters) continue;
+      const perUnit = (units === 'mi' ? MILE : 1000) / step.meters;
+      const pace = [fast, slow].map((t) => Math.round(clock(t) * perUnit)).map((t) => `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`);
+      console.log(`- ${w.date} ${step.meters} m in ${step.time} is ${pace.join('-')} per ${units}`);
+    }
   }
   for (const w of hard) {
     if (!w.structure && !w.readOnly) {

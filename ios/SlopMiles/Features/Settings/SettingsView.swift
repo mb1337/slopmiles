@@ -619,7 +619,7 @@ struct AppleWatchSection: View {
     var body: some View {
         SettingsSection(
             String(localized: "Apple Watch"),
-            subtitle: String(localized: "Puts your upcoming runs and structured strength workouts in the watch's Workout app, with each step and its target. They follow your plan as it changes.")
+            subtitle: String(localized: "Puts your upcoming runs and structured strength workouts in Apple's Workout app on the watch, with each step and its target. They follow your plan as it changes. The SlopMiles app on the watch gets your runs without this.")
         ) {
             if !watch.isSupported {
                 Text(UIDevice.current.userInterfaceIdiom == .pad

@@ -94,4 +94,16 @@ describe('weekly review grader', () => {
   it('measures volume in minutes, so treadmill runs count', () => {
     assert.equal(runMinutes([workout(0, 'easy', 40, { treadmill: true, targetDistanceKm: 0 }), workout(1, 'rest', 0)]), 40);
   });
+
+  it('wants targets and splits on distance reps, and an optional rep apart from them', () => {
+    const rep = { purpose: 'work' as const, distanceMeters: 1200, minSpeedMps: 4, maxSpeedMps: 4.1, splitMeters: 400 as const };
+    const rest = { purpose: 'recovery' as const, durationSeconds: 180 };
+    const graded = (block: object) => {
+      const plan = PLAN_DATES.map((_, i) => workout(i, 'easy', 40));
+      plan[2] = workout(2, 'intervals', 50, { structure: { blocks: [{ repeat: 4, steps: [rep, rest], ...block }] } });
+      return failed(gradeReview(analysis(plan), caseById('track-reps-with-an-optional-one')));
+    };
+    assert.deepEqual(graded({ optional: { repeat: 1, condition: 'you feel good' } }), []);
+    assert.deepEqual(graded({ steps: [{ ...rep, splitMeters: undefined }, rest] }), ['rep-targets', 'optional-rep']);
+  });
 });

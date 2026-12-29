@@ -27,7 +27,19 @@ With a keyboard, ⌘1–⌘5 switch tabs, ⌘R syncs runs, and ⌘Return sends a
 - **Siri and Shortcuts**: say "Hey Siri, link my Pegasus to my run in SlopMiles" (or "Link a shoe to my run in SlopMiles", and Siri asks which). Pairs of the same model go by color, like "my black Nikes" or "blue Pegasus", taken from each shoe's accent color and notes; a name that fits several pairs makes it ask which. It uploads new Apple Health workouts first when this phone does that, then links your latest run and says which one it was. It asks before replacing another shoe, or when the latest synced run isn't from today, as happens when the phone is locked and Health can't be read. The **Link Shoe to Run** action in Shortcuts can also take an earlier run. Remove a shoe from a run in Training.
 
 - **Garmin Connect**: connect Garmin with a Personal API key right from Onboarding or Settings → Connection, sync runs and daily health metrics, or switch between Garmin and Apple Health while keeping the same training history.
-- **Apple Watch**: turn on **Send Workouts to Apple Watch** in Settings → Connection to put the plan's upcoming runs and structured strength workouts (including post-run or rest-day strength add-ons) in the watch's Workout app (there is no SlopMiles watch app; iOS delivers them through WorkoutKit). Runs with steps become custom workouts with their warmup, repeats, recoveries and cooldown, each step named after its pace or heart rate target. Only heart rate targets set off alerts, on steps of at least 3 minutes or 800 m: pace alerts get in the way of what's left of a rep. Structured treadmill runs are indoor custom workouts by time, each step named after its belt speed, incline and heart rate target (with an alert for heart rate on longer steps). Steady runs become ordinary goal workouts—an indoor time-goal run on the treadmill, or an outdoor time- or distance-goal run outside so it keeps its mile or kilometer splits. Structured strength workouts become indoor custom workouts (`traditional`, `functional`, or `core`) with timed holds/rests and open-ended rep sets named after the exercise and reps; tapping an **On Watch** badge on Training opens WorkoutKit's native preview. Changed, moved and missed workouts are replaced or removed, and workouts recorded another way are marked complete. The watch is updated whenever the app loads the plan, returns to the foreground, and, with Apple Health on, when a new workout or sleep wakes the app in the background. The permission is in the iPhone's Watch app, under Workout. The iOS Simulator can't show the permission prompt and always refuses, so try scheduling on a real iPhone.
+- **Apple Watch**: turn on **Send Workouts to Apple Watch** in Settings → Connection to put the plan's upcoming runs and structured strength workouts (including post-run or rest-day strength add-ons) in Apple's Workout app on the watch (iOS delivers them through WorkoutKit). This is apart from the SlopMiles watch app below, which gets its runs without it; Apple's app is the one for strength workouts, and a fallback for runs. Runs with steps become custom workouts with their warmup, repeats, recoveries and cooldown, each step named after its target: a rep's total time, a pace or a heart rate, or else how it should feel. Optional reps are left out, since Apple's app can't offer them. Only heart rate targets set off alerts, on steps of at least 3 minutes or 800 m: pace alerts get in the way of what's left of a rep. Structured treadmill runs are indoor custom workouts by time, each step named after its belt speed, incline and heart rate target (with an alert for heart rate on longer steps). Steady runs become ordinary goal workouts—an indoor time-goal run on the treadmill, or an outdoor time- or distance-goal run outside so it keeps its mile or kilometer splits. Structured strength workouts become indoor custom workouts (`traditional`, `functional`, or `core`) with timed holds/rests and open-ended rep sets named after the exercise and reps; tapping an **On Watch** badge on Training opens WorkoutKit's native preview. Changed, moved and missed workouts are replaced or removed, and workouts recorded another way are marked complete. The watch is updated whenever the app loads the plan, returns to the foreground, and, with Apple Health on, when a new workout or sleep wakes the app in the background. The permission is in the iPhone's Watch app, under Workout. The iOS Simulator can't show the permission prompt and always refuses, so try scheduling on a real iPhone.
+
+- **SlopMiles on Apple Watch**: a watch app that records runs and leads you through the plan. The iPhone app sends it the next two weeks of runs whenever plans change, so a run needs neither the phone nor the server. It never shows live pace.
+  - **Easy and long runs** show time, distance and heart rate.
+  - **Reps and threshold by distance** show what's left, the last 200 or 400 m split against its target, the split being run and the rep so far. Splits and targets come from the coach's total time for the rep. Marathon-pace sections and races get a split every mile or km.
+  - **Timed reps** (fartlek) show time left, heart rate and the coach's cue, with pace as a guide only.
+  - **Rest** keeps the last rep's time, pace and average and highest heart rate up until it ends; turn the crown for earlier reps, or swipe left at any time to see them all with their splits. When the coach planned an optional rep, the last rest offers it, and doing nothing leaves it out.
+  - **Treadmill** runs show the belt's speed and incline, and ten seconds before they change, the next ones. Turn the crown when the belt isn't at the planned speed. When every step has a speed, distance comes from the belt instead of the watch's guess.
+  - **Vibrations**: once for a split on target, twice for too fast, three times for too slow.
+  - **Tracks**: under **My Tracks**, stand on the start line and then on the 200 m line of your 400 m track to save it. When a plan has splits and you start at a saved track, each line you run over sets the distance right. Pick your lane, since outer lanes are longer.
+  - **Split** (also double tap, or the Action button on Apple Watch Ultra) says you're at the line now, and overrides the watch, even for a split it called a moment ago.
+  - **Controls** (swipe right): pause, end, skip a step and take that back, 30 seconds more rest, and lock the screen.
+  - Runs are saved to Health with their route and each step, and reach the server like any other watch run. If the app stops during a run, it carries on where it was.
 
 - **Notifications**: Settings → Notifications turns on native iOS notifications for workout reminders, weekly reviews, assessments and coach replies that arrive after you leave the chat, sets the alert preferences and lead time (shared with the web app), sends a test, and lists and removes every device that receives notifications, browsers included. Tapping a notification opens the matching day on Training, the latest review, the roadmap with the assessment it announced, or the chat with the reply. The Training, Roadmap and Chat tabs show a dot while a review, assessment or reply is unread. The server needs an APNs key for this (see [DEPLOY.md](../DEPLOY.md#native-ios-app-push-notifications-apns)); until it has one, the page hides the controls for this device.
 
@@ -44,12 +56,12 @@ The web app uses Fredoka, Plus Jakarta Sans, and JetBrains Mono. The app uses th
 ## Requirements
 
 - Xcode 27.2 or later (Swift 6.4, iOS 27 SDK)
-- iOS or iPadOS 26.0 or later
+- iOS or iPadOS 26.0 or later, and watchOS 26.0 or later for the watch app
 - A SlopMiles server with `API_VERSION` 3
 
 ## Build and run
 
-For device builds, copy `ios/Local.xcconfig.example` to `ios/Local.xcconfig` (gitignored) and set your Apple Developer Team ID (`DEVELOPMENT_TEAM`). If `app.slopmiles.ios` is unavailable for your team, also set `SLOPMILES_BUNDLE_ID` there—that updates the app, widget (`$(SLOPMILES_BUNDLE_ID).widget`), tests, and App Group (`group.$(SLOPMILES_BUNDLE_ID)`) automatically without modifying the tracked project file.
+For device builds, copy `ios/Local.xcconfig.example` to `ios/Local.xcconfig` (gitignored) and set your Apple Developer Team ID (`DEVELOPMENT_TEAM`). If `app.slopmiles.ios` is unavailable for your team, also set `SLOPMILES_BUNDLE_ID` there—that updates the app, widget (`$(SLOPMILES_BUNDLE_ID).widget`), watch app (`$(SLOPMILES_BUNDLE_ID).watchkitapp`), tests, and App Group (`group.$(SLOPMILES_BUNDLE_ID)`) automatically without modifying the tracked project file.
 
 Open `ios/SlopMiles.xcodeproj` in Xcode, pick a simulator or your device, and run. The app uses the HealthKit capability with background delivery (`SlopMiles/SlopMiles.entitlements`), so your team's provisioning profile needs HealthKit. It also uses Push Notifications (`aps-environment`), which needs a paid developer account. With automatic signing, Xcode adds both capabilities to your App ID. `aps-environment` is `development` in the entitlements file, and Xcode switches it to `production` when you archive for TestFlight or the App Store.
 
@@ -61,7 +73,9 @@ xcodebuild -project SlopMiles.xcodeproj -scheme SlopMiles -destination 'platform
 xcodebuild -project SlopMiles.xcodeproj -scheme SlopMiles -destination 'platform=iOS Simulator,name=iPhone 17 Pro' test
 ```
 
-The project uses folder-synchronized groups, so new files under `SlopMiles/`, `SlopMilesWidget/`, `SlopMilesShared/` and `SlopMilesTests/` are picked up without editing the project file.
+The `SlopMiles` scheme builds the watch app into the iPhone app, so the Watch app on a paired iPhone can install it. To run the watch app by itself, pick the `SlopMilesWatch` scheme and a watch. In debug builds, launching it with `-demo rep` (or `rest`, `offer`, `marathon`, `fartlek`, `treadmill`, `belt`, `summary`) shows that screen, and `-demo auto -seconds 60` records a short run without a tap (allow Health access first). The simulator makes up heart rate and distance, and has no vibrations, so check GPS, splits and vibrations on a real watch.
+
+The project uses folder-synchronized groups, so new files under `SlopMiles/`, `SlopMilesWidget/`, `SlopMilesWatch/`, `SlopMilesRun/`, `SlopMilesShared/` and `SlopMilesTests/` are picked up without editing the project file.
 
 ## TestFlight
 
@@ -75,11 +89,11 @@ xcodebuild -project SlopMiles.xcodeproj -scheme SlopMiles -destination 'generic/
 xcodebuild -exportArchive -archivePath build/SlopMiles.xcarchive -exportOptionsPlist ExportOptions.plist -exportPath build/export -allowProvisioningUpdates
 ```
 
-The second command signs the archive for distribution and uploads it. `ExportOptions.plist` has App Store Connect assign the next build number, so only `MARKETING_VERSION` (app and widget alike) needs changing, for a new version. In Xcode, **Product → Archive → Distribute App** does the same.
+The second command signs the archive for distribution and uploads it. `ExportOptions.plist` has App Store Connect assign the next build number, so only `MARKETING_VERSION` (app, widget and watch app alike) needs changing, for a new version. In Xcode, **Product → Archive → Distribute App** does the same.
 
 Then add the build to an internal testing group in the app's TestFlight tab. Internal testers (people on your App Store Connect team) need no review. External testers need Beta App Review, and the reviewer needs a server they can reach and a pairing code. Builds expire after 90 days.
 
-`PrivacyInfo.xcprivacy` (one each for the app and the widget) declares the APIs Apple wants a reason for, and that the developer collects no data. Update both if the app starts using another [required-reason API](https://developer.apple.com/documentation/bundleresources/describing-use-of-required-reason-api) or sends data anywhere but the user's server.
+`PrivacyInfo.xcprivacy` (one each for the app, the widget and the watch app) declares the APIs Apple wants a reason for, and that the developer collects no data. Update them if the app starts using another [required-reason API](https://developer.apple.com/documentation/bundleresources/describing-use-of-required-reason-api) or sends data anywhere but the user's server.
 
 ## Pairing
 
@@ -116,10 +130,12 @@ If the token is revoked (in the web app's **Settings → Connection** or with `n
 | `SlopMiles/Networking` | `APIClient` (one method per endpoint), `APIError`, Keychain storage |
 | `SlopMiles/Models` | `Codable` mirrors of the types in `shared/types.ts` that the app uses |
 | `SlopMiles/Features` | SwiftUI screens per tab |
-| `SlopMiles/Health` | `HealthKitReader` (reads HealthKit into upload payloads), `RunRoute` (a run's GPS route, for its map only), `HealthSyncController` (batched uploads, anchors, background delivery), `WatchWorkoutBuilder` (planned runs and structured strength workouts to WorkoutKit workouts), `WatchWorkoutController` (keeps them scheduled on Apple Watch) |
+| `SlopMiles/Health` | `HealthKitReader` (reads HealthKit into upload payloads), `RunRoute` (a run's GPS route, for its map only), `HealthSyncController` (batched uploads, anchors, background delivery), `WatchWorkoutBuilder` (planned runs and structured strength workouts to WorkoutKit workouts), `WatchWorkoutController` (keeps them scheduled on Apple Watch), `WatchLink` (hands runs to the watch app) |
 | `SlopMiles/Shared` | Theme tokens (`Theme.swift`, from `src/lib/themes.ts`), nav icons, formatting, Markdown rendering, shared components, and the wide layouts (`SplitList.swift`: `measuresSplit`, `SplitRow`, `readableWidth`) |
 | `SlopMilesWidget` | The WidgetKit extension: each widget's timeline provider and views, and the pieces they share (`WidgetComponents`) |
 | `SlopMilesShared` | Code compiled into both the app and the widget: `WidgetSnapshot`, `FitnessSnapshot` and their App Group store (Foundation only) |
+| `SlopMilesRun` | Code compiled into both the iPhone and the watch app (Foundation only): a run's steps and targets, unit formatting, `RunPlan` (what the iPhone sends the watch), `RunEngine` (follows a run through its plan: splits, steps, optional reps, belt, cues), `RunClock` and `Track` (saved lines and when they're passed) |
+| `SlopMilesWatch` | The watch app: `RunSession` (HealthKit recording, saving and crash recovery), `RunJournal` (what recovery needs), `LocationFeed`, `PhoneLink`, `TrackStore`, `Haptics`, the Action button intents and the screens |
 | `SlopMilesTests` | Swift Testing unit tests (decoding, version checks, formatting, Markdown, web parity) |
 
 Conventions:

@@ -101,10 +101,13 @@ describe('workout structure', () => {
       {
         repeat: 6,
         steps: [
-          { purpose: 'work' as const, meters: 800, pace: '6:25-6:35' },
+          { purpose: 'work' as const, meters: 800, time: '3:12-3:17', split: 200 },
           { purpose: 'recovery' as const, seconds: 120 },
         ],
+        optional: { repeat: 1, if: 'you feel good' },
       },
+      { repeat: 1, steps: [{ purpose: 'work' as const, meters: 8047, time: '37:30-38:20' }] },
+      { repeat: 4, steps: [{ purpose: 'work' as const, seconds: 60, pace: '6:00-6:10', cue: 'Hard but controlled' }] },
     ],
     cooldown: { seconds: 600 },
   };
@@ -115,7 +118,13 @@ describe('workout structure', () => {
     assert.deepEqual(toCoachStructure(structure, 'mi'), coach);
     const [work] = structure.blocks[0].steps;
     assert.equal(formatStepGoal(work, 'mi'), '800 m');
-    assert.equal(formatStepTarget(work, 'mi'), '6:25–6:35 /mi');
+    assert.equal(formatStepTarget(work, 'mi'), '3:12–3:17');
+    // Long steps are checked every mile, so their pace says more than the total.
+    assert.equal(formatStepTarget(structure.blocks[1].steps[0], 'mi'), '7:30–7:40 /mi');
+    assert.equal(formatStepTarget(structure.blocks[2].steps[0], 'mi'), '6:00–6:10 /mi');
+    // Plans saved with a pace for a rep still read the same.
+    const older = parseCoachStructure({ blocks: [{ repeat: 1, steps: [{ purpose: 'work', meters: 800, pace: '6:25-6:35' }] }] }, 'mi');
+    assert.equal(formatStepTarget(older!.blocks[0].steps[0], 'mi'), '3:11–3:16');
   });
 
   it('rejects steps that do not make sense', () => {
@@ -128,6 +137,9 @@ describe('workout structure', () => {
       { ...work, pace: 'hard' },
       { ...work, pace: '4:00-4:10 /km' },
       { ...work, pace: '6:00-6:10', hr: '150-160' },
+      { ...work, seconds: 60, time: '0:58-1:02' },
+      { ...work, meters: 800, time: '30:00' },
+      { ...work, meters: 800, split: 100 },
       { purpose: 'recovery', seconds: 60 },
       { seconds: 60 },
     ]) {
@@ -148,6 +160,11 @@ describe('workout structure', () => {
     }
     assert.equal(parseCoachStructure(withStep({ ...work, seconds: 240, speed: '9.2' }), 'mi'), null, 'only on a treadmill');
     assert.equal(parseCoachStructure(withStep({ ...work, seconds: 240, incline: 1 }), 'mi'), null, 'only on a treadmill');
+    const rest = { purpose: 'recovery', seconds: 60 };
+    const withExtra = (steps: object[], optional: object) => ({ blocks: [{ repeat: 2, steps, optional }] });
+    assert.ok(parseCoachStructure(withExtra([work, rest], { repeat: 1, if: 'you feel good' }), 'mi'));
+    assert.equal(parseCoachStructure(withExtra([work], { repeat: 1, if: 'you feel good' }), 'mi'), null, 'no rest to decide in');
+    assert.equal(parseCoachStructure(withExtra([work, rest], { repeat: 1 }), 'mi'), null, 'no condition');
     assert.equal(parseCoachStructure({ blocks: [] }, 'mi'), null);
     assert.equal(parseCoachStructure('6 x 800', 'mi'), null);
   });
@@ -346,11 +363,38 @@ describe('piece by piece comparison', () => {
     const result = compare(intervals, [makeUpload(asPlanned())])!;
     const rows = comparisonRows(result, 'km', null);
     assert.deepEqual(rows.map((row) => row.label), ['Warmup', '4 × 800 m', 'Cooldown']);
-    assert.equal(rows[1].planned, '3:53–4:10 /km');
-    assert.match(rows[1].note!, /^4 of 4 · slowest \d:\d\d$/);
+    assert.equal(rows[1].planned, '3:06–3:20');
+    assert.match(rows[1].actual!, /^3:\d\d$/);
+    assert.match(rows[1].note!, /^4 of 4 · 3:5\d \/km · slowest \d:\d\d$/);
     const lines = describeComparison(result, 'km');
-    assert.match(lines[1], /^Hard part, 4 x 800 m at 3:53–4:10 \/km: 4 of 4 done, average .* Each: /);
+    assert.match(lines[1], /^Hard part, 4 x 800 m in 3:06–3:20: 4 of 4 done, average .* Each: /);
     assert.match(lines[2], /^Recovery, 4 x 2 min: 4 of 4 done/);
+  });
+
+  it('counts an optional rep only when it was run', () => {
+    const [set] = intervals.blocks;
+    const planned = { ...intervals, blocks: [{ ...set, optional: { repeat: 1, condition: 'you feel good' } }] };
+    const stretches = (reps: number) => {
+      const run = asPlanned(reps);
+      const activities = boundsOf(run).map(([from, to]) => ({ activityType: 'running', start: iso(from), end: iso(to) }));
+      // With the watch's own steps, and without them.
+      return [makeUpload(run, { activities }), makeUpload(run)];
+    };
+    for (const upload of stretches(4)) {
+      const result = compare(planned, [upload])!;
+      assert.deepEqual([result.steps[1].completed, result.steps[1].optionalCompleted], [4, undefined]);
+      assert.equal(result.steps[1].planned.repeat, 4);
+      assert.match(comparisonRows(result, 'km', null)[1].note!, /^4 of 4 · 3/);
+    }
+    for (const upload of stretches(5)) {
+      const result = compare(planned, [upload])!;
+      assert.deepEqual([result.steps[1].completed, result.steps[1].optionalCompleted], [4, 1]);
+      assert.equal(result.steps[1].pieces.length, 5);
+      assert.match(comparisonRows(result, 'km', null)[1].note!, /^4 of 4 · \+1 optional · /);
+      assert.match(describeComparison(result, 'km')[1], /4 of 4 done plus 1 optional/);
+    }
+    // Skipping required reps still shows.
+    assert.equal(compare(planned, [stretches(3)[0]])!.steps[1].completed, 3);
   });
 
   it('finds the parts of a treadmill run whatever the belt speed was', () => {
@@ -554,6 +598,15 @@ describe('structure in the coach files', () => {
       schedule[1].structure.blocks[0].steps[0].pace = 'hard';
       save();
       assert.match(validate(), /steps\[0\] "pace" must be a range per mi/);
+      schedule[1].structure = toCoachStructure(structure, 'mi');
+      const [block] = schedule[1].structure.blocks;
+      Object.assign(block.steps[0], { meters: 1200, seconds: undefined, pace: '6:30-6:40', split: 300 });
+      block.optional = { repeat: 1 };
+      save();
+      const errors = validate();
+      assert.match(errors, /give the "time" the whole step should take/);
+      assert.match(errors, /"split" must be 200 or 400/);
+      assert.match(errors, /optional "if" must say when/);
       schedule[1].structure = toCoachStructure(structure, 'mi');
       schedule[1].structure.blocks[0].repeat = 10;
       save();

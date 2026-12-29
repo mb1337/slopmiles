@@ -171,6 +171,34 @@ export function caseCheck(
             .join('; ') || `retired ${check.retire.join(', ') || 'nothing'}`,
       };
     }
+    case 'rep-targets': {
+      const reps = plan.flatMap((w) =>
+        (w.structure?.blocks ?? []).flatMap((block) =>
+          block.steps.filter((step) => step.purpose === 'work' && (step.distanceMeters ?? 0) >= 600)
+        )
+      );
+      const bad = reps.filter(
+        (step) =>
+          !step.minSpeedMps || !step.maxSpeedMps || (step.distanceMeters! <= 3000 && !step.splitMeters)
+      );
+      return {
+        id: check.id,
+        passed: reps.length > 0 && bad.length === 0,
+        detail: reps.length
+          ? `${reps.length - bad.length} of ${reps.length} distance reps have a target and a split`
+          : 'no distance reps',
+      };
+    }
+    case 'optional-rep': {
+      const offers = plan.flatMap((w) => (w.structure?.blocks ?? []).flatMap((block) => block.optional ?? []));
+      return {
+        id: check.id,
+        passed: offers.length > 0,
+        detail: offers.length
+          ? offers.map((offer) => `${offer.repeat} more if ${offer.condition}`).join('; ')
+          : 'no optional reps',
+      };
+    }
     case 'strength-days': {
       const strengthDays = [
         ...new Set(
