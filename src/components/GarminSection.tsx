@@ -60,6 +60,9 @@ export function GarminSection({
     onNotice?.('err', msg);
   };
 
+  /** The server drops a key Garmin no longer accepts, so a failed sync can bring the form back. */
+  const refreshStatus = () => api.getSettings().then(onSettingsUpdated, () => undefined);
+
   const runInitialSyncAfterConnect = async (fallbackMsg: string) => {
     setBusyAction('sync');
     setInlineStatus('Connected! Syncing your Garmin runs and health metrics…');
@@ -75,6 +78,7 @@ export function GarminSection({
       setInlineError(
         `Connected, but initial sync hit an error: ${err instanceof Error ? err.message : String(err)}`
       );
+      await refreshStatus();
     } finally {
       setBusyAction(null);
     }
@@ -109,6 +113,7 @@ export function GarminSection({
       );
     } catch (err) {
       reportErr(err);
+      await refreshStatus();
     } finally {
       setBusyAction(null);
     }
