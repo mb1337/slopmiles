@@ -102,7 +102,7 @@ struct SlopTheme: Equatable {
 
     var mascot: ImageResource { id.mascot }
 
-    /// Raw accent and surface hex values, for the widget snapshot.
+    /// Raw accent and surface hex values, for the widget snapshot and the watch app.
     static func widgetColors(_ id: ThemeColorID) -> (accentLight: UInt32, accentDark: UInt32, surfaceLight: UInt32, surfaceDark: UInt32) {
         let p = palette(id)
         return (p.light.accent, p.dark.accent, p.light.surface, p.dark.surface)

@@ -28,7 +28,9 @@ enum Demo {
         )
         var strengthPlan = strength
         strengthPlan.date = today
-        PhoneLink.shared.use(RunPlanBook(units: .mi, plans: plans, strength: [strengthPlan], tracks: usesTrack ? [track] : []))
+        PhoneLink.shared.use(RunPlanBook(
+            units: .mi, plans: plans, strength: [strengthPlan], tracks: usesTrack ? [track] : [], accent: PhoneLink.shared.book?.accent
+        ))
         let run = RunSession.shared
         switch name {
         case "start": run.showReady(intervals, heartRate: 92)

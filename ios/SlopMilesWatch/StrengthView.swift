@@ -107,8 +107,7 @@ private struct EndButton: View {
 
     var body: some View {
         Button("End and Save", action: action)
-            .buttonStyle(.borderedProminent)
-            .tint(.slop)
+            .mainButton()
             .handGestureShortcut(.primaryAction)
     }
 }

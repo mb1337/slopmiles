@@ -156,7 +156,9 @@ final class AppSession {
         watch.stop()
         WatchStarter.shared.cancel()
         // This server's runs and tracks shouldn't stay in the watch app either.
-        WatchLink.shared.send(RunPlanBook(units: units.units, plans: [], tracks: []))
+        WatchLink.shared.send(RunPlanBook(
+            units: units.units, plans: [], tracks: [], accent: SlopTheme.widgetColors(theme).accentDark
+        ))
         shoeImages.removeAll()
         curationRefresh?.cancel()
         curationRefresh = nil
@@ -210,7 +212,8 @@ final class AppSession {
             today: today,
             units: settings.athlete.units,
             defaultTimes: settings.defaultWorkoutTimes,
-            courses: courses
+            courses: courses,
+            accent: SlopTheme.widgetColors(settings.themeColor).accentDark
         ))
     }
 

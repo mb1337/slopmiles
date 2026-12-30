@@ -63,6 +63,9 @@ nonisolated struct RunPlanBook: Codable, Sendable, Equatable {
     var strength: [StrengthPlan]?
     /// The athlete's saved tracks. Nil when the iPhone doesn't know them yet.
     var tracks: [Track]?
+    /// The theme color's accent for dark mode as `0xRRGGBB`, which the watch app takes on. Nil from an
+    /// iPhone app that didn't send it yet.
+    var accent: UInt32?
 }
 
 /// A planned workout of either kind.

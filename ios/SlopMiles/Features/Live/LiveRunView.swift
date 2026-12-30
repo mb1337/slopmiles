@@ -1,7 +1,7 @@
 import SwiftUI
 
 // The live screens look like the watch app rather than the rest of this one: always dark, on black, with
-// yellow clocks and the system's colors. `WatchComponents.swift` has the watch's side of it.
+// yellow clocks, the theme's accent and the system's colors. `WatchComponents.swift` has the watch's side of it.
 
 extension PaceVerdict {
     var tint: Color {
@@ -427,13 +427,13 @@ struct LiveControlStyle: ButtonStyle {
     }
 }
 
-/// The one button a screen is about, like Start.
+/// The one button a screen is about, like Start. Every theme's dark-mode accent is too light for white text.
 struct LiveMainButtonStyle: ButtonStyle {
     @Environment(\.slop) private var slop
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .foregroundStyle(.white)
+            .foregroundStyle(.black)
             .background(slop.accent, in: .capsule)
             .contentShape(.capsule)
             .opacity(configuration.isPressed ? 0.7 : 1)

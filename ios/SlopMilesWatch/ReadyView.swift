@@ -26,8 +26,7 @@ struct ReadyView: View {
                     Button { Task { await run.start() } } label: {
                         Label("Start", systemImage: "play.fill").frame(maxWidth: .infinity)
                     }
-                    .buttonStyle(.borderedProminent)
-                    .tint(.slop)
+                    .mainButton()
                     .handGestureShortcut(.primaryAction)
                 }
             }

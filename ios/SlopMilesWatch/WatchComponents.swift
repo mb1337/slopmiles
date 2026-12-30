@@ -2,7 +2,12 @@ import SwiftUI
 import WatchKit
 
 extension Color {
-    static let slop = Color("AccentColor")
+    /// The athlete's theme color, which the iPhone sends with the plans. Tangerine until then.
+    static var slop: Color { PhoneLink.shared.book?.accent.map(Color.init(hex:)) ?? Color("AccentColor") }
+
+    private init(hex: UInt32) {
+        self.init(red: Double(hex >> 16 & 0xFF) / 255, green: Double(hex >> 8 & 0xFF) / 255, blue: Double(hex & 0xFF) / 255)
+    }
 }
 
 extension PaceVerdict {
@@ -39,6 +44,11 @@ extension View {
                 .frame(width: screen.size.width, height: screen.size.height)
         }
         .ignoresSafeArea(edges: .vertical)
+    }
+
+    /// For the one button a screen is about. Every theme's dark-mode accent is too light for white text.
+    func mainButton() -> some View {
+        foregroundStyle(.black).buttonStyle(.borderedProminent).tint(.slop)
     }
 
     /// Scrolling content fades out above the page dots and the corners.

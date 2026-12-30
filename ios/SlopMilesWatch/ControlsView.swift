@@ -137,8 +137,7 @@ private struct EndView: View {
                         dismiss()
                         Task { await run.end() }
                     }
-                    .buttonStyle(.borderedProminent)
-                    .tint(.slop)
+                    .mainButton()
                     Button("Delete Workout…") { isDeleting = true }
                 }
             }

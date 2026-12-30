@@ -134,7 +134,7 @@ struct WatchWorkoutTests {
                 splits: [], createdAt: "", updatedAt: ""
             ),
         ]
-        let book = WatchLink.book(weeks: weeks, today: today, units: .km, defaultTimes: nil, courses: courses)
+        let book = WatchLink.book(weeks: weeks, today: today, units: .km, defaultTimes: nil, courses: courses, accent: 0x60A5FA)
         // The saved track goes along; the watch gets a course with the run that's planned on it.
         #expect(book.tracks?.map(\.id) == [UUID(uuidString: trackID)!])
         #expect(book.tracks?.first?.half == Coordinate(latitude: 40.001, longitude: -88))
@@ -142,6 +142,7 @@ struct WatchWorkoutTests {
         #expect(book.plans.map(\.date) == ["2026-12-16", "2026-12-17"])
         let sent = try JSONDecoder().decode(RunPlanBook.self, from: JSONEncoder().encode(book))
         #expect(sent == book)
+        #expect(sent.accent == 0x60A5FA)
         #expect(sent.plans[1].structure == structure)
         #expect(sent.plans[1].optionalRepeats == 1)
         #expect(sent.plans[0].time == "06:30")
@@ -150,7 +151,7 @@ struct WatchWorkoutTests {
         #expect(sent.strength?.map(\.title) == ["Strength", "Runner Strength"])
         #expect(sent.strength?.map(\.minutes) == [nil, 45])
         #expect(sent.strength?[1].structure == sampleStrength())
-        // What a watch kept from before there was strength or isTrack still opens.
+        // What a watch kept from before there was strength, isTrack or a theme color still opens.
         let legacyJSON = #"{"units":"mi","plans":[{"id":"w1","date":"2026-12-16","title":"Easy","isTreadmill":false,"minutes":40,"meters":8000,"isDone":false}]}"#
         let old = try JSONDecoder().decode(RunPlanBook.self, from: Data(legacyJSON.utf8))
         #expect(old.plans.count == 1 && !old.plans[0].isTrack)
