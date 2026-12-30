@@ -74,7 +74,7 @@ private struct LiveWorkoutBar: View {
                         Image(systemName: activity.symbol).foregroundStyle(.tint)
                         Text(activity.title(in: workout)).bodyFont(15, weight: .semibold).lineLimit(1)
                         Spacer(minLength: 8)
-                        Text(activity.clock).monoFont(15)
+                        LiveTicking(workout: workout) { Text(activity.clock(at: $0)).monoFont(15) }
                         if !workout.isLost(at: context.date), let heartRate = activity.heartRate {
                             Label("\(Int(heartRate.rounded()))", systemImage: "heart.fill").monoFont(15)
                                 .labelStyle(HeartLabelStyle())

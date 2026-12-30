@@ -50,7 +50,19 @@ nonisolated struct StrengthEngine: Codable, Sendable {
 
     /// What's left of a hold, rest, warm-up or cooldown. Below zero once a warm-up, which ends when
     /// the athlete says so, takes longer. Nil when no time was planned.
-    var timeLeft: Double? { part.seconds.map { $0 + addedSeconds - stepSeconds } }
+    var timeLeft: Double? {
+        part.seconds.map {
+            let left = $0 + addedSeconds - stepSeconds
+            return waitsAtEnd ? left : max(0, left)
+        }
+    }
+
+    /// The workout for a clock that shows tenths, between two ticks. Only its time has moved on.
+    func shown(at seconds: Double) -> StrengthEngine {
+        var shown = self
+        shown.seconds = max(self.seconds, seconds)
+        return shown
+    }
 
     var mainClock: RunEngine.MainClock {
         if let timeLeft { return .left(timeLeft) }

@@ -186,6 +186,14 @@ nonisolated struct RunEngine: Codable, Sendable {
     private var hasNextStep: Bool { steps.indices.contains(index + 1) }
     var isPlanDone: Bool { step.kind == .extra }
     var isOnTrack: Bool { lines != nil }
+    /// Once around the track, in the lane picked on a saved one. Nil when the run isn't on a track.
+    var lapMeters: Double? {
+        switch lines {
+        case .track(let halfLap): halfLap * 2
+        case .course: nil
+        case nil: plan?.isTrack == true && !isTreadmill ? 400 : nil
+        }
+    }
 
     var stepSeconds: Double { max(0, now.seconds - stepStart.seconds) }
     var stepMeters: Double { max(0, now.meters - stepStart.meters) }
@@ -202,11 +210,17 @@ nonisolated struct RunEngine: Codable, Sendable {
         return max(0, goal - stepMeters)
     }
 
-    /// Seconds into the split being run, and how long it is.
-    var splitSeconds: Double { max(0, stepSeconds - splits.reduce(0) { $0 + $1.seconds }) }
+    /// How long the split being run is.
     var splitMeters: Double? {
         guard splits.count < step.splitEnds.count else { return nil }
         return step.splitEnds[splits.count] - (splits.isEmpty ? 0 : step.splitEnds[splits.count - 1])
+    }
+
+    /// The rep as it was at its last split. Nil at the first one, where it's the same as that split.
+    var splitTotal: RepSplit? {
+        guard splits.count > 1 else { return nil }
+        let meters = splits.reduce(0) { $0 + $1.meters }
+        return RepSplit(meters: meters, seconds: splits.reduce(0) { $0 + $1.seconds }, target: step.targetSeconds(for: meters))
     }
 
     var reps: [RunStepResult] { results.filter { $0.step.kind == .work } }
@@ -254,7 +268,20 @@ nonisolated struct RunEngine: Codable, Sendable {
         case left(Double)
         case step(Double)
         case run(Double)
+
+        /// It counted down to zero, and up again since.
+        var isOvertime: Bool { if case .left(let left) = self { left <= -0.1 } else { false } }
     }
+
+    /// The run for a clock that shows tenths, between two ticks. Only its time has moved on.
+    func shown(at seconds: Double) -> RunEngine {
+        var shown = self
+        shown.now.seconds = max(now.seconds, seconds)
+        return shown
+    }
+
+    /// What's left of this step, or how long it has taken when no time was planned.
+    var stepClock: MainClock { timeLeft.map { .left($0) } ?? .step(stepSeconds) }
 
     var mainClock: MainClock {
         if !isTreadmill {
@@ -332,8 +359,12 @@ nonisolated struct RunEngine: Codable, Sendable {
         return now.meters >= plan.meters / 2
     }
 
-    /// The target time for the split being run.
-    var splitTarget: ClosedRange<Double>? { splitMeters.flatMap { step.targetSeconds(for: $0) } }
+    /// Where in the rep the next split is, and when the rep should be there.
+    var nextSplit: (meters: Double, target: ClosedRange<Double>)? {
+        guard splits.count < step.splitEnds.count else { return nil }
+        let meters = step.splitEnds[splits.count]
+        return step.targetSeconds(for: meters).map { (meters, $0) }
+    }
 
     // MARK: Readings
 

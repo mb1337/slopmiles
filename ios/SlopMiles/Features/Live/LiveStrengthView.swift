@@ -52,7 +52,7 @@ struct LiveStrengthView: View {
     private func mainContent(compact: Bool) -> some View {
         let isCompact = height == .compact
         if engine.isBetweenSets, let next = engine.nextExercise {
-            number(RunFormat.clock(engine.mainClock), size: compact ? 58 : isCompact ? 80 : 120)
+            clock(size: compact ? 58 : isCompact ? 80 : 120)
             VStack(alignment: .leading, spacing: 4) {
                 Text(next.set == nil ? "Next" : "Next · \(StrengthFormat.title(of: next))").bodyFont(compact ? 15 : 17, weight: .semibold).foregroundStyle(SlopTheme.muted)
                 name(of: next, size: compact ? 26 : 34, lines: isCompact ? 2 : 3)
@@ -66,7 +66,7 @@ struct LiveStrengthView: View {
                 amountView(reps, size: compact ? 64 : isCompact ? 96 : 120, color: (engine.timeLeft ?? 0) <= -1 ? Hue.orange.strongText : slop.accent)
                     .opacity(workout.isCounting ? 1 : 0.5)
             } else {
-                number(RunFormat.clock(engine.mainClock), size: compact ? 68 : isCompact ? 96 : 120)
+                clock(size: compact ? 68 : isCompact ? 96 : 120)
             }
         }
     }
@@ -86,8 +86,8 @@ struct LiveStrengthView: View {
         Text(StrengthFormat.name(of: part)).displayFont(size).lineLimit(lines).minimumScaleFactor(0.6).foregroundStyle(SlopTheme.ink)
     }
 
-    private func number(_ value: String, size: CGFloat) -> some View {
-        LiveNumber(value: value, size: size, color: (engine.timeLeft ?? 0) <= -1 ? Hue.orange.strongText : slop.accent)
+    private func clock(size: CGFloat) -> some View {
+        LiveClock(workout: workout, size: size) { engine.shown(at: $0).mainClock }
             .opacity(workout.isCounting ? 1 : 0.5)
     }
 
@@ -99,7 +99,7 @@ struct LiveStrengthView: View {
             }
             LiveTile(label: "Sets", note: String(localized: "of \(engine.setCount)")) { LiveNumber(value: "\(engine.setsDone)", size: 36) }
             LiveTile(label: "Time", note: engine.plan?.minutes.map { String(localized: "of \(RunFormat.minutes($0))") }) {
-                LiveNumber(value: RunFormat.elapsed(engine.seconds), size: 36)
+                LiveClock(workout: workout, size: 36, color: SlopTheme.ink) { .run($0) }
             }
         }
         // Between sets it's on the other side already.

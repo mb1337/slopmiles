@@ -416,6 +416,9 @@ final class RunSession: NSObject {
     /// The workout's time as of the last tick.
     private var engineSeconds: Double { strength?.seconds ?? engine.now.seconds }
 
+    /// The workout's time at a date, for clocks that run between ticks.
+    func seconds(at date: Date) -> Double { clock.seconds(at: date) }
+
     private func tick() {
         guard phase == .running, !clock.isPaused else { return }
         perform { $0.tick(at: $1) } strength: { $0.tick(at: $1) }

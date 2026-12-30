@@ -105,6 +105,34 @@ struct BigNumber: View {
     }
 }
 
+/// Updates ten times a second with the workout's time, for a clock with tenths. With the wrist down
+/// the screen only updates every second, so tenths are left out.
+struct Ticking<Content: View>: View {
+    @ViewBuilder var content: (_ seconds: Double, _ tenths: Bool) -> Content
+    @Environment(RunSession.self) private var run
+    @Environment(\.isLuminanceReduced) private var isDimmed
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: isDimmed ? 1 : 0.1)) { context in
+            content(run.seconds(at: context.date), !isDimmed)
+        }
+    }
+}
+
+/// A running clock, big. It's told the workout's time, and says what to show then.
+struct ClockNumber: View {
+    var size: CGFloat
+    var color: Color = .yellow
+    var clock: (_ seconds: Double) -> RunEngine.MainClock
+
+    var body: some View {
+        Ticking { seconds, tenths in
+            let clock = clock(seconds)
+            BigNumber(value: RunFormat.clock(clock, tenths: tenths), size: size, color: clock.isOvertime ? .orange : color)
+        }
+    }
+}
+
 struct HeartRate: View {
     var value: Double?
     var size: CGFloat = 26

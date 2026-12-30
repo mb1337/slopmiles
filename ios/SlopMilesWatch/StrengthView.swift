@@ -38,7 +38,7 @@ private struct StrengthColumn: View {
                 HStack(alignment: .firstTextBaseline, spacing: 4) {
                     clock(size: 58)
                     Spacer(minLength: 0)
-                    HeartRate(value: engine.heartRate, size: 36)
+                    HeartRate(value: engine.heartRate, size: 26)
                 }
                 if let next = engine.nextExercise { upNext(next, isShort: isShort) }
             } else {
@@ -48,7 +48,9 @@ private struct StrengthColumn: View {
                     HeartRate(value: engine.heartRate, size: 36)
                     Spacer(minLength: 0)
                     if reps != nil {
-                        Text(RunFormat.elapsed(engine.stepSeconds))
+                        Ticking { seconds, tenths in
+                            Text(RunFormat.elapsed(engine.shown(at: seconds).stepSeconds, tenths: tenths))
+                        }
                             .font(.system(.body, design: .rounded, weight: .medium)).monospacedDigit().foregroundStyle(.secondary)
                     } else if engine.isPlanDone {
                         Text("\(engine.setsDone) of \(engine.setCount) sets").font(.footnote).foregroundStyle(.secondary)
@@ -67,7 +69,7 @@ private struct StrengthColumn: View {
     }
 
     private func clock(size: CGFloat) -> some View {
-        BigNumber(value: RunFormat.clock(engine.mainClock), size: size, color: (engine.timeLeft ?? 0) <= -1 ? .orange : .yellow)
+        ClockNumber(size: size) { engine.shown(at: $0).mainClock }
     }
 
     private func name(of part: StrengthPart, isShort: Bool) -> some View {

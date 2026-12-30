@@ -22,17 +22,24 @@ nonisolated enum RunFormat {
     static func split(_ split: RepSplit, of step: RunStep) -> String {
         step.isRepByDistance ? tenths(split.seconds) : clock(split.seconds)
     }
-    /// A running clock counts whole seconds that have passed.
-    static func elapsed(_ seconds: Double) -> String { clock(seconds.rounded(.down)) }
+    /// A running clock counts the seconds that have passed. On screen it shows tenths, so that it's
+    /// clear at a glance that it's running, wherever the screen can keep up.
+    static func elapsed(_ seconds: Double, tenths: Bool = false) -> String {
+        tenths ? self.tenths((seconds * 10).rounded(.down) / 10) : clock(seconds.rounded(.down))
+    }
     /// A countdown reaches 0:00 when it's over, not a second before.
-    static func left(_ seconds: Double) -> String { clock(seconds.rounded(.up)) }
+    static func left(_ seconds: Double, tenths: Bool = false) -> String {
+        tenths ? self.tenths((seconds * 10).rounded(.up) / 10) : clock(seconds.rounded(.up))
+    }
     /// A rest or warm-up counts down to zero, then up: "35", "0", "+12".
-    static func countdown(_ seconds: Double) -> String { seconds > -1 ? left(max(0, seconds)) : "+\(elapsed(-seconds))" }
+    static func countdown(_ seconds: Double, tenths: Bool = false) -> String {
+        seconds > (tenths ? -0.1 : -1) ? left(max(0, seconds), tenths: tenths) : "+\(elapsed(-seconds, tenths: tenths))"
+    }
 
-    static func clock(_ clock: RunEngine.MainClock) -> String {
+    static func clock(_ clock: RunEngine.MainClock, tenths: Bool = false) -> String {
         switch clock {
-        case .left(let left): countdown(left)
-        case .step(let seconds), .run(let seconds): elapsed(seconds)
+        case .left(let left): countdown(left, tenths: tenths)
+        case .step(let seconds), .run(let seconds): elapsed(seconds, tenths: tenths)
         }
     }
 
@@ -66,6 +73,23 @@ nonisolated enum RunFormat {
         if abs(meters - unit) < 10 { return units == .mi ? String(localized: "mile") : String(localized: "km") }
         if meters <= 1000 { return "\(Int(meters.rounded()))" }
         return String(format: "%.2f %@", meters / unit, units.rawValue)
+    }
+
+    /// What's left of a step: "1.5 laps left" on a track, else "640 m left" or "2.35 mi left".
+    static func left(_ meters: Double, of engine: RunEngine, long: Bool) -> String {
+        if let lap = engine.lapMeters, !long || engine.step.isRepByDistance {
+            return String(localized: "\(String(format: "%.1f", meters / lap)) laps left")
+        }
+        let shown = distance(meters, units: engine.units, long: long)
+        return String(localized: "\(shown.value) \(shown.unit) left")
+    }
+
+    /// How far into a rep a split is: "800", or "3 mi" on a long one.
+    static func splitMark(_ meters: Double, of step: RunStep, units: UnitPreference) -> String {
+        if step.isRepByDistance { return "\(Int(meters.rounded()))" }
+        let formatter = UnitFormatter(units: units)
+        let distance = formatter.distanceValue(meters: meters).formatted(.number.precision(.fractionLength(0...2)))
+        return "\(distance) \(formatter.unitLabel)"
     }
 
     /// Belt speed on its own: "9.2".

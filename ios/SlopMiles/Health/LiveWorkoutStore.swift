@@ -388,10 +388,11 @@ extension LiveWorkout.Activity {
         }
     }
 
-    var clock: String {
+    /// The time that matters most, to the tenth, once the workout has lasted this many seconds.
+    func clock(at seconds: Double) -> String {
         switch self {
-        case .run(let engine): RunFormat.clock(engine.mainClock)
-        case .strength(let engine): RunFormat.clock(engine.mainClock)
+        case .run(let engine): RunFormat.clock(engine.shown(at: seconds).mainClock, tenths: true)
+        case .strength(let engine): RunFormat.clock(engine.shown(at: seconds).mainClock, tenths: true)
         }
     }
 

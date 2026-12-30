@@ -38,6 +38,8 @@ enum Demo {
         case "warmup": run.show(at(intervals, [(500, 2.9)], heart: 141))
         case "ready": run.show(at(intervals, [(925, 2.9)], heart: 141, startsReps: false))
         case "beltready": run.show(at(treadmill, [(625, 2.9)], heart: 141, startsReps: false))
+        case "repstart": run.show(at(intervals, [(900, 2.9), (290, 4.1), (180, 1.5), (46, 4.08)], heart: 166))
+        case "firstsplit": run.show(at(intervals, [(900, 2.9), (290, 4.1), (180, 1.5), (120, 4.08)], heart: 169))
         case "rep": run.show(at(intervals, [(900, 2.9), (290, 4.1), (180, 1.5), (250, 4.08)], heart: 171))
         case "rest": run.show(at(intervals, [(900, 2.9), (290, 4.1), (180, 1.5), (300, 4.05), (60, 1.5)], heart: 138))
         case "short": run.show(at(shorts, [(600, 2.9), (38, 5.27), (70, 2.9), (30, 5.2)], heart: 171))
@@ -192,11 +194,11 @@ enum Demo {
         ]), .init(repeat: 1, steps: [StrengthStep(name: "Plank", durationSeconds: 10, purpose: "work")])]
     ), isDone: false)
 
-    private static func plan(_ id: String, _ title: String, _ minutes: Double, treadmill: Bool = false, _ structure: WorkoutStructure) -> RunPlan {
-        RunPlan(id: id, date: "", title: title, isTreadmill: treadmill, minutes: minutes, meters: 0, structure: structure, isDone: false)
+    private static func plan(_ id: String, _ title: String, _ minutes: Double, treadmill: Bool = false, track: Bool = false, _ structure: WorkoutStructure) -> RunPlan {
+        RunPlan(id: id, date: "", title: title, isTreadmill: treadmill, isTrack: track, minutes: minutes, meters: 0, structure: structure, isDone: false)
     }
 
-    private static let intervals = plan("1", "3 × 1200 m", 53, WorkoutStructure(
+    private static let intervals = plan("1", "3 × 1200 m", 53, track: true, WorkoutStructure(
         warmup: WorkoutStep(durationSeconds: 900),
         blocks: [.init(repeat: 3, steps: [
             WorkoutStep(distanceMeters: 1200, minSpeedMps: 1200.0 / 294, maxSpeedMps: 1200.0 / 288, splitMeters: 400, purpose: "work"),
@@ -205,7 +207,7 @@ enum Demo {
         cooldown: WorkoutStep(durationSeconds: 600)
     ))
 
-    private static let shorts = plan("6", "8 × 200 m", 40, WorkoutStructure(
+    private static let shorts = plan("6", "8 × 200 m", 40, track: true, WorkoutStructure(
         warmup: WorkoutStep(durationSeconds: 600),
         blocks: [.init(repeat: 8, steps: [
             WorkoutStep(distanceMeters: 200, minSpeedMps: 200.0 / 40, maxSpeedMps: 200.0 / 38, purpose: "work"),

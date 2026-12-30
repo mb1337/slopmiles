@@ -67,13 +67,9 @@ struct LiveRunView: View {
         } else if let cue = engine.isTreadmill || engine.step.kind == .work ? engine.cue : nil {
             Text(cue).displayFont(28).lineLimit(3).minimumScaleFactor(0.6).foregroundStyle(SlopTheme.ink)
         }
-        LiveNumber(value: RunFormat.clock(engine.mainClock), size: height == .compact ? 104 : 132, color: isOvertime ? Hue.orange.strongText : slop.accent)
+        LiveClock(workout: workout, size: height == .compact ? 104 : 132) { engine.shown(at: $0).mainClock }
             .opacity(workout.isCounting ? 1 : 0.5)
         if !engine.isTreadmill { rep }
-    }
-
-    private var isOvertime: Bool {
-        if case .left(let left) = engine.mainClock { left <= -1 } else { false }
     }
 
     private var beltParts: [(value: String, unit: String)]? {
@@ -88,11 +84,14 @@ struct LiveRunView: View {
     private var rep: some View {
         VStack(alignment: .leading, spacing: 6) {
             if engine.step.kind == .work, let left = engine.metersLeft {
-                let isLong = left > 1000
-                let shown = RunFormat.distance(left, units: engine.units, long: isLong)
-                row("\(shown.value) \(shown.unit) left", nil, note: engine.step.target.targetTotal.map { String(localized: "Aim for \(RunFormat.range($0))") })
-                if engine.step.splitEnds.count > 1, let meters = engine.splitMeters {
-                    row(String(localized: "This \(RunFormat.splitName(meters, units: engine.units))"), RunFormat.elapsed(engine.splitSeconds), note: engine.splitTarget.map(RunFormat.range))
+                row(RunFormat.left(left, of: engine, long: left > 1000), nil, note: engine.nextSplit.map { next in
+                    let target = RunFormat.range(next.target)
+                    return engine.step.splitEnds.count > 1
+                        ? String(localized: "Aim for \(target) at \(RunFormat.splitMark(next.meters, of: engine.step, units: engine.units))")
+                        : String(localized: "Aim for \(target)")
+                })
+                if let total = engine.splitTotal {
+                    result(String(localized: "At \(RunFormat.splitMark(total.meters, of: engine.step, units: engine.units))"), RunFormat.split(total, of: engine.step), (total.seconds, total.target))
                 }
                 if let last = engine.splits.last {
                     result(String(localized: "Last \(RunFormat.splitName(last.meters, units: engine.units))"), RunFormat.split(last, of: engine.step), (last.seconds, last.target))
@@ -129,7 +128,7 @@ struct LiveRunView: View {
             }
             LiveTile(label: "Distance") { LiveNumber(value: distance.value, unit: distance.unit, size: 36) }
             LiveTile(label: "Time", note: engine.plan.flatMap { $0.minutes > 0 ? String(localized: "of \(RunFormat.minutes($0.minutes))") : nil }) {
-                LiveNumber(value: RunFormat.elapsed(engine.now.seconds), size: 36)
+                LiveClock(workout: workout, size: 36, color: SlopTheme.ink) { .run($0) }
             }
         }
         if let offer = engine.offer {
@@ -228,15 +227,19 @@ struct LiveRunView: View {
     @ViewBuilder
     private var next: some View {
         if let next = LiveRunText.next(after: engine) {
-            let change = engine.beltChange == nil ? nil : engine.secondsLeft
+            let change = engine.beltChange != nil
             VStack(alignment: .leading, spacing: 4) {
                 Group {
-                    if let change { Text("Change belt in \(RunFormat.left(change)) s") }
+                    if change {
+                        LiveTicking(workout: workout) { seconds in
+                            Text("Change belt in \(RunFormat.left(engine.shown(at: seconds).secondsLeft ?? 0, tenths: true)) s").monospacedDigit()
+                        }
+                    }
                     else if engine.endsByButton { Text("Start when you're ready") }
                     else { Text("Next") }
                 }
                 .bodyFont(15, weight: .semibold)
-                .foregroundStyle(change == nil && !engine.endsByButton ? SlopTheme.muted : slop.accent)
+                .foregroundStyle(!change && !engine.endsByButton ? SlopTheme.muted : slop.accent)
                 if let belt = next.belt {
                     HStack(alignment: .firstTextBaseline) {
                         Text(belt).displayFont(28)
@@ -251,7 +254,7 @@ struct LiveRunView: View {
             .lineLimit(1).minimumScaleFactor(0.6)
             .padding(16)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(change == nil ? AnyShapeStyle(slop.panel) : AnyShapeStyle(slop.accentSoft), in: .rect(cornerRadius: 16))
+            .background(change ? AnyShapeStyle(slop.accentSoft) : AnyShapeStyle(slop.panel), in: .rect(cornerRadius: 16))
         }
     }
 }
@@ -365,6 +368,37 @@ struct LiveNumber: View {
         }
         .lineLimit(1)
         .minimumScaleFactor(0.4)
+    }
+}
+
+/// Updates ten times a second with the workout's time, for a clock with tenths. The rest of the
+/// screen only updates every second.
+struct LiveTicking<Content: View>: View {
+    var workout: LiveWorkout
+    @ViewBuilder var content: (_ seconds: Double) -> Content
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 0.1)) { context in content(workout.clock.seconds(at: context.date)) }
+    }
+}
+
+/// A running clock. It's told the workout's time, and says what to show then.
+struct LiveClock: View {
+    var workout: LiveWorkout
+    var size: CGFloat
+    /// The accent color when there's none.
+    var color: Color?
+    var clock: (_ seconds: Double) -> RunEngine.MainClock
+    @Environment(\.slop) private var slop
+
+    var body: some View {
+        LiveTicking(workout: workout) { seconds in
+            let clock = clock(seconds)
+            LiveNumber(
+                value: RunFormat.clock(clock, tenths: true), size: size,
+                color: clock.isOvertime ? Hue.orange.strongText : color ?? slop.accent
+            )
+        }
     }
 }
 

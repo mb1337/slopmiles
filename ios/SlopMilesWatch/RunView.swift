@@ -78,7 +78,7 @@ struct EasyView: View {
         let engine = run.engine
         let distance = RunFormat.distance(engine.now.meters, units: engine.units, long: true)
         RunColumn {
-            BigNumber(value: RunFormat.elapsed(engine.now.seconds), size: 62, color: .yellow)
+            ClockNumber(size: 62) { .run($0) }
             BigNumber(value: distance.value, unit: distance.unit, size: 52)
             HeartRate(value: engine.heartRate, size: 46)
             footer(engine)
@@ -88,10 +88,12 @@ struct EasyView: View {
     @ViewBuilder
     private func footer(_ engine: RunEngine) -> some View {
         if engine.step.kind != .steady, let left = engine.secondsLeft {
-            Text("\(RunFormat.left(left)) left").font(.footnote).foregroundStyle(.secondary)
+            Ticking { seconds, tenths in
+                Text("\(RunFormat.left(engine.shown(at: seconds).secondsLeft ?? left, tenths: tenths)) left")
+            }
+            .font(.footnote).monospacedDigit().foregroundStyle(.secondary)
         } else if engine.step.kind != .steady, let left = engine.metersLeft {
-            let left = RunFormat.distance(left, units: engine.units, long: left > 1000)
-            Text("\(left.value) \(left.unit) left").font(.footnote).foregroundStyle(.secondary)
+            Text(RunFormat.left(left, of: engine, long: left > 1000)).font(.footnote).foregroundStyle(.secondary)
         } else if engine.step.kind == .steady, let minutes = engine.plan?.minutes, minutes > 0 {
             Text("of \(RunFormat.minutes(minutes))").font(.footnote).foregroundStyle(.secondary)
         }
@@ -110,13 +112,9 @@ struct WarmupView: View {
                 let left = goal - engine.stepMeters
                 let shown = RunFormat.distance(abs(left), units: engine.units, long: true)
                 BigNumber(value: (left < 0 ? "+" : "") + shown.value, unit: shown.unit, size: 60, color: left < 0 ? .orange : .yellow)
-                BigNumber(value: RunFormat.elapsed(engine.stepSeconds), size: 48)
+                ClockNumber(size: 48, color: .primary) { .step(engine.shown(at: $0).stepSeconds) }
             } else {
-                if let left = engine.timeLeft {
-                    BigNumber(value: RunFormat.countdown(left), size: 60, color: left > -1 ? .yellow : .orange)
-                } else {
-                    BigNumber(value: RunFormat.elapsed(engine.stepSeconds), size: 60, color: .yellow)
-                }
+                ClockNumber(size: 60) { engine.shown(at: $0).stepClock }
                 BigNumber(value: distance.value, unit: distance.unit, size: 48)
             }
             HeartRate(value: engine.heartRate, size: 42)
@@ -152,8 +150,8 @@ struct NextStepView: View {
     }
 }
 
-/// A rep by distance: the time of the rep and of the split being run, each with its target, and
-/// the last split. What's left is only a detail: the athlete can see the line.
+/// A rep by distance: its time and when it should be at the next split, then how it stood at the
+/// last one and how long that took. What's left is only a detail: the athlete can see the line.
 struct RepView: View {
     @Environment(RunSession.self) private var run
 
@@ -161,28 +159,23 @@ struct RepView: View {
         let engine = run.engine
         let left = engine.metersLeft ?? 0
         let isLong = (engine.step.splitEnds.first ?? 0) > 1000
-        let shown = RunFormat.distance(left, units: engine.units, long: isLong)
         RunColumn {
-            RepClock(
-                label: isLong ? String(localized: "So far") : String(localized: "Rep"),
-                seconds: engine.stepSeconds, target: engine.step.target.targetTotal, color: .yellow,
-                size: engine.step.splitEnds.count > 1 ? 54 : 84
-            )
+            ClockNumber(size: 84) { .step(engine.shown(at: $0).stepSeconds) }
+            if let next = engine.nextSplit {
+                let mark = RunFormat.splitMark(next.meters, of: engine.step, units: engine.units)
+                ResultRow(
+                    label: engine.step.splitEnds.count > 1 ? String(localized: "Target \(mark)") : String(localized: "Target"),
+                    value: RunFormat.range(next.target)
+                )
+            } else if let pace = UnitFormatter(units: engine.units).target(of: engine.step.target) {
+                ResultRow(label: String(localized: "Target"), value: pace)
+            }
             if engine.step.splitEnds.count > 1 {
-                if let meters = engine.splitMeters {
-                    RepClock(
-                        label: String(localized: "This \(RunFormat.splitName(meters, units: engine.units))"),
-                        seconds: engine.splitSeconds, target: engine.splitTarget, size: 54
-                    )
+                if let total = engine.splitTotal {
+                    SplitRow(label: String(localized: "At \(RunFormat.splitMark(total.meters, of: engine.step, units: engine.units))"), split: total)
                 }
                 if let last = engine.splits.last {
-                    let verdict = RunFormat.verdict((last.seconds, last.target))
-                    ResultRow(
-                        label: String(localized: "Last \(RunFormat.splitName(last.meters, units: engine.units))"),
-                        value: RunFormat.split(last, of: engine.step),
-                        note: verdict?.text,
-                        noteColor: verdict?.verdict.color ?? .secondary
-                    )
+                    SplitRow(label: String(localized: "Last \(RunFormat.splitName(last.meters, units: engine.units))"), split: last)
                 }
             } else if let last = engine.lastRep {
                 RepTime(label: String(localized: "Last rep"), result: last)
@@ -190,7 +183,7 @@ struct RepView: View {
             HStack(alignment: .firstTextBaseline) {
                 HeartRate(value: engine.heartRate, size: engine.step.splitEnds.count > 1 ? 28 : 36)
                 Spacer(minLength: 4)
-                Text("\(shown.value) \(shown.unit) left")
+                Text(RunFormat.left(left, of: engine, long: isLong))
                     .font(.system(.body, design: .rounded, weight: .medium)).monospacedDigit()
                     .foregroundStyle(.secondary)
                     .lineLimit(1).minimumScaleFactor(0.7)
@@ -199,33 +192,20 @@ struct RepView: View {
     }
 }
 
-/// A running time, big, with what it is and its target beside it.
-private struct RepClock: View {
+/// A split's time and how far off its target it was.
+private struct SplitRow: View {
+    @Environment(RunSession.self) private var run
     var label: String
-    var seconds: Double
-    var target: ClosedRange<Double>?
-    var color: Color = .primary
-    var size: CGFloat
-    @ScaledMetric(relativeTo: .footnote) private var labelSize = 14
-    @ScaledMetric(relativeTo: .body) private var targetSize = 18
+    var split: RepSplit
 
     var body: some View {
-        HStack(alignment: .lastTextBaseline, spacing: 4) {
-            BigNumber(value: RunFormat.elapsed(seconds), size: size, color: color)
-            Spacer(minLength: 0)
-            VStack(alignment: .trailing, spacing: 0) {
-                Text(label).font(.system(size: labelSize * WatchSize.scale)).foregroundStyle(.secondary)
-                if let target {
-                    Text(RunFormat.range(target))
-                        .font(.system(size: targetSize * WatchSize.scale, weight: .medium, design: .rounded))
-                        .monospacedDigit()
-                }
-            }
-            .lineLimit(1)
-            // The time shrinks before the target does.
-            .fixedSize()
-        }
-        .accessibilityElement(children: .combine)
+        let verdict = RunFormat.verdict((split.seconds, split.target))
+        ResultRow(
+            label: label,
+            value: RunFormat.split(split, of: run.engine.step),
+            note: verdict?.text,
+            noteColor: verdict?.verdict.color ?? .secondary
+        )
     }
 }
 
@@ -236,11 +216,7 @@ struct TimedRepView: View {
     var body: some View {
         let engine = run.engine
         RunColumn {
-            if let left = engine.secondsLeft {
-                BigNumber(value: RunFormat.left(left), size: 72, color: .yellow)
-            } else {
-                BigNumber(value: RunFormat.elapsed(engine.stepSeconds), size: 72, color: .yellow)
-            }
+            ClockNumber(size: 72) { engine.shown(at: $0).stepClock }
             HeartRate(value: engine.heartRate, size: 46)
             VStack(alignment: .leading, spacing: 2) {
                 if let cue = engine.cue {
@@ -279,16 +255,12 @@ struct RestView: View {
         let offer = engine.offer.flatMap { engine.isOfferOpen || $0.isAdded ? $0 : nil }
         return RunColumn {
             HStack(alignment: .firstTextBaseline, spacing: 4) {
-                if let left = engine.timeLeft {
-                    BigNumber(value: RunFormat.countdown(left), size: 56, color: left > -1 ? .yellow : .orange)
-                } else {
-                    BigNumber(value: RunFormat.elapsed(engine.stepSeconds), size: 56, color: .yellow)
-                }
+                ClockNumber(size: 56) { engine.shown(at: $0).stepClock }
                 Spacer(minLength: 0)
-                HeartRate(value: engine.heartRate, size: 36)
+                HeartRate(value: engine.heartRate, size: 26)
             }
             if let left = engine.metersLeft {
-                Text("\(Int(left.rounded())) m left").font(.footnote).monospacedDigit().foregroundStyle(.secondary)
+                Text(RunFormat.left(left, of: engine, long: false)).font(.footnote).monospacedDigit().foregroundStyle(.secondary)
             } else if engine.endsByButton {
                 Text("Action or side buttons for next").font(.footnote).foregroundStyle(.secondary)
                     .lineLimit(1).minimumScaleFactor(0.7)

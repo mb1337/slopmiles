@@ -21,12 +21,7 @@ struct TreadmillView: View {
                 Text("Plan \(RunFormat.speed(planned, units: engine.units))").font(.footnote).foregroundStyle(.orange)
             }
             HStack(alignment: .firstTextBaseline) {
-                if let left = engine.timeLeft {
-                    BigNumber(value: RunFormat.countdown(left), size: 44, color: left > -1 ? .yellow : .orange)
-                } else {
-                    let elapsed = engine.endsByButton ? engine.stepSeconds : engine.now.seconds
-                    BigNumber(value: RunFormat.elapsed(elapsed), size: 44, color: .yellow)
-                }
+                ClockNumber(size: 44) { engine.shown(at: $0).mainClock }
                 Spacer(minLength: 4)
                 HeartRate(value: engine.heartRate, size: 36)
             }
@@ -104,7 +99,9 @@ struct BeltChangeView: View {
     var body: some View {
         let engine = run.engine
         RunColumn {
-            Text("Change belt in \(RunFormat.left(engine.secondsLeft ?? 0)) s")
+            Ticking { seconds, tenths in
+                Text("Change belt in \(RunFormat.left(engine.shown(at: seconds).secondsLeft ?? 0, tenths: tenths)) s")
+            }
                 .font(.system(.headline, design: .rounded)).monospacedDigit().foregroundStyle(.yellow)
             BeltSettings(step: next, speed: engine.beltSpeed(for: next), units: engine.units)
             VStack(alignment: .leading, spacing: 0) {
