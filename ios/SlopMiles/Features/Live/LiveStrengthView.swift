@@ -54,16 +54,16 @@ struct LiveStrengthView: View {
         if engine.isBetweenSets, let next = engine.nextExercise {
             clock(size: compact ? 58 : isCompact ? 80 : 120)
             VStack(alignment: .leading, spacing: 4) {
-                Text(next.set == nil ? "Next" : "Next · \(StrengthFormat.title(of: next))").bodyFont(compact ? 15 : 17, weight: .semibold).foregroundStyle(SlopTheme.muted)
+                Text(next.set == nil ? "Next" : "Next · \(StrengthFormat.title(of: next))").bodyFont(compact ? 15 : 17, weight: .semibold).foregroundStyle(.secondary)
                 name(of: next, size: compact ? 26 : 34, lines: isCompact ? 2 : 3)
             }
             if let amount = StrengthFormat.amount(of: next) {
-                amountView(amount, size: compact ? 40 : 56, color: SlopTheme.ink)
+                amountView(amount, size: compact ? 40 : 56, color: .primary)
             }
         } else {
             if part.target.name?.nonEmpty != nil { name(of: part, size: compact ? 26 : 34, lines: 3) }
             if let reps {
-                amountView(reps, size: compact ? 64 : isCompact ? 96 : 120, color: (engine.timeLeft ?? 0) <= -1 ? Hue.orange.strongText : slop.accent)
+                amountView(reps, size: compact ? 64 : isCompact ? 96 : 120, color: (engine.timeLeft ?? 0) <= -1 ? .orange : .yellow)
                     .opacity(workout.isCounting ? 1 : 0.5)
             } else {
                 clock(size: compact ? 68 : isCompact ? 96 : 120)
@@ -75,7 +75,7 @@ struct LiveStrengthView: View {
     private func amountView(_ value: String, size: CGFloat, color: Color) -> some View {
         let fontSize: CGFloat = value.count >= 9 ? min(44, size) : size
         return Text(value)
-            .font(.system(size: fontSize, weight: .bold, design: .rounded))
+            .font(.system(size: fontSize, weight: .semibold, design: .rounded))
             .monospacedDigit()
             .foregroundStyle(color)
             .lineLimit(value.count >= 9 ? 2 : 1)
@@ -83,7 +83,7 @@ struct LiveStrengthView: View {
     }
 
     private func name(of part: StrengthPart, size: CGFloat = 34, lines: Int) -> some View {
-        Text(StrengthFormat.name(of: part)).displayFont(size).lineLimit(lines).minimumScaleFactor(0.6).foregroundStyle(SlopTheme.ink)
+        Text(StrengthFormat.name(of: part)).displayFont(size, weight: .semibold).lineLimit(lines).minimumScaleFactor(0.6)
     }
 
     private func clock(size: CGFloat) -> some View {
@@ -95,28 +95,25 @@ struct LiveStrengthView: View {
     private var details: some View {
         HStack(alignment: .top, spacing: 12) {
             LiveTile(label: "Heart rate") {
-                LiveNumber(value: isLost ? "--" : engine.heartRate.map { "\(Int($0.rounded()))" } ?? "--", size: 36)
+                LiveHeartRate(value: isLost ? nil : engine.heartRate, size: 36)
             }
             LiveTile(label: "Sets", note: String(localized: "of \(engine.setCount)")) { LiveNumber(value: "\(engine.setsDone)", size: 36) }
             LiveTile(label: "Time", note: engine.plan?.minutes.map { String(localized: "of \(RunFormat.minutes($0))") }) {
-                LiveClock(workout: workout, size: 36, color: SlopTheme.ink) { .run($0) }
+                LiveClock(workout: workout, size: 36, color: .primary) { .run($0) }
             }
         }
         // Between sets it's on the other side already.
         if !engine.isBetweenSets, let next = engine.nextExercise {
             VStack(alignment: .leading, spacing: 4) {
-                Text("Next").bodyFont(15, weight: .semibold).foregroundStyle(SlopTheme.muted)
-                Text(StrengthFormat.summary(of: next)).displayFont(22).lineLimit(2)
-                if next.set != nil { Text(StrengthFormat.title(of: next)).bodyFont(15).foregroundStyle(SlopTheme.muted) }
+                Text("Next").bodyFont(15, weight: .semibold).foregroundStyle(.secondary)
+                Text(StrengthFormat.summary(of: next)).displayFont(22, weight: .semibold).lineLimit(2)
+                if next.set != nil { Text(StrengthFormat.title(of: next)).bodyFont(15).foregroundStyle(.secondary) }
             }
-            .foregroundStyle(SlopTheme.ink)
             .lineLimit(1).minimumScaleFactor(0.6)
-            .padding(16)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(slop.panel, in: .rect(cornerRadius: 16))
         }
         if live.hasFailed, !isLost {
-            Text("Your watch didn't answer. Try again.").bodyFont(15, weight: .medium).foregroundStyle(Hue.orange.strongText)
+            Text("Your watch didn't answer. Try again.").bodyFont(15, weight: .medium).foregroundStyle(.orange)
         }
         if workout.state == .active, !isLost { controls }
     }
@@ -134,39 +131,39 @@ struct LiveStrengthView: View {
             VStack(spacing: 8) {
                 HStack(spacing: 8) {
                     LiveControl(
-                        title: isPaused ? "Resume" : "Pause", image: isPaused ? "play.fill" : "pause.fill", isMain: isPaused,
+                        title: isPaused ? "Resume" : "Pause", image: isPaused ? "play.fill" : "pause.fill", color: .yellow,
                         action: isPaused ? .resume : .pause, step: engine.index
                     )
                     if showsStart {
                         LiveControl(
                             title: "\(StrengthFormat.button(after: engine))", image: part.kind == .work ? "checkmark" : "forward.fill",
-                            isMain: true, action: .startNext, step: engine.index
+                            color: slop.accent, action: .startNext, step: engine.index
                         )
                     } else if showsRest {
-                        LiveControl(title: "Rest +30", image: "plus", action: .addRest, step: engine.index)
+                        LiveControl(title: "Rest +30", image: "plus", color: .green, action: .addRest, step: engine.index)
                     }
                 }
                 HStack(spacing: 8) {
-                    if showsBack { LiveControl(title: "Go Back", image: "arrow.uturn.backward", action: .undoSkip, step: engine.index) }
-                    if showsSkip { LiveControl(title: "Skip Step", image: "forward.end.fill", action: .skipStep, step: engine.index) }
-                    if showsStart, showsRest { LiveControl(title: "Rest +30", image: "plus", action: .addRest, step: engine.index) }
+                    if showsBack { LiveControl(title: "Go Back", image: "arrow.uturn.backward", color: slop.accent, action: .undoSkip, step: engine.index) }
+                    if showsSkip { LiveControl(title: "Skip Step", image: "forward.end.fill", color: slop.accent, action: .skipStep, step: engine.index) }
+                    if showsStart, showsRest { LiveControl(title: "Rest +30", image: "plus", color: .green, action: .addRest, step: engine.index) }
                 }
             }
         } else {
             HStack(spacing: 10) {
                 LiveControl(
-                    title: isPaused ? "Resume" : "Pause", image: isPaused ? "play.fill" : "pause.fill", isMain: isPaused,
+                    title: isPaused ? "Resume" : "Pause", image: isPaused ? "play.fill" : "pause.fill", color: .yellow,
                     action: isPaused ? .resume : .pause, step: engine.index
                 )
                 if showsStart {
                     LiveControl(
                         title: "\(StrengthFormat.button(after: engine))", image: part.kind == .work ? "checkmark" : "forward.fill",
-                        isMain: true, action: .startNext, step: engine.index
+                        color: slop.accent, action: .startNext, step: engine.index
                     )
                 }
-                if showsBack { LiveControl(title: "Go Back", image: "arrow.uturn.backward", action: .undoSkip, step: engine.index) }
-                if showsSkip { LiveControl(title: "Skip Step", image: "forward.end.fill", action: .skipStep, step: engine.index) }
-                if showsRest { LiveControl(title: "Rest +30", image: "plus", action: .addRest, step: engine.index) }
+                if showsBack { LiveControl(title: "Go Back", image: "arrow.uturn.backward", color: slop.accent, action: .undoSkip, step: engine.index) }
+                if showsSkip { LiveControl(title: "Skip Step", image: "forward.end.fill", color: slop.accent, action: .skipStep, step: engine.index) }
+                if showsRest { LiveControl(title: "Rest +30", image: "plus", color: .green, action: .addRest, step: engine.index) }
             }
         }
     }
@@ -179,24 +176,24 @@ struct LiveStrengthSummary: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
-                LiveNumber(value: RunFormat.clock(engine.seconds), size: 60)
+                LiveNumber(value: RunFormat.clock(engine.seconds), size: 60, color: .yellow)
                 if let average = engine.averageHeartRate {
-                    Text("\(Int(average.rounded())) bpm average").bodyFont(17).foregroundStyle(SlopTheme.muted)
+                    Text("\(Int(average.rounded())) bpm average").bodyFont(17).foregroundStyle(.secondary)
                 }
-                Text("Your watch saves it to Health.").bodyFont(15).foregroundStyle(SlopTheme.muted)
+                Text("Your watch saves it to Health.").bodyFont(15).foregroundStyle(.secondary)
                 VStack(spacing: 12) {
                     ForEach(engine.exercises, id: \.part.row) { exercise in
+                        Divider()
                         HStack(alignment: .firstTextBaseline, spacing: 10) {
                             Text(StrengthFormat.summary(of: exercise.part)).bodyFont(17)
                             Spacer(minLength: 8)
-                            Text("\(exercise.done)/\(exercise.count)").displayFont(20)
-                                .foregroundStyle(exercise.done == exercise.count ? Hue.emerald.strongText : SlopTheme.muted)
+                            Text("\(exercise.done)/\(exercise.count)").displayFont(22, weight: .semibold)
+                                .foregroundStyle(exercise.done == exercise.count ? .green : .secondary)
                                 .accessibilityLabel("\(exercise.done) of \(exercise.count) sets done")
                         }
                     }
                 }
             }
-            .foregroundStyle(SlopTheme.ink)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(20)
         }

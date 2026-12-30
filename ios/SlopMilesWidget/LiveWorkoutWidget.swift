@@ -8,13 +8,17 @@ struct LiveWorkoutWidget: Widget {
         ActivityConfiguration(for: LiveWorkoutAttributes.self) { context in
             LiveWorkoutCardView(state: context.state, isLost: context.isStale)
                 .widgetURL(LiveWorkoutAttributes.url)
+                // Always dark, like the watch app and the live screen it opens.
+                .environment(\.colorScheme, .dark)
+                .activityBackgroundTint(.black)
+                .activitySystemActionForegroundColor(.white)
         } dynamicIsland: { context in
             let state = context.state
             return DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {
                     VStack(alignment: .leading, spacing: 0) {
-                        Text(state.title).font(.system(.subheadline, design: .rounded, weight: .semibold))
-                        ClockText(clock: state.clock).font(.system(size: 34, weight: .bold, design: .rounded)).foregroundStyle(accent)
+                        Text(state.title).font(.system(.subheadline, design: .rounded, weight: .bold)).foregroundStyle(accent)
+                        ClockText(clock: state.clock).font(.system(size: 34, weight: .semibold, design: .rounded)).foregroundStyle(.yellow)
                     }
                     .lineLimit(1).minimumScaleFactor(0.6)
                     .padding(.leading, 4)
@@ -28,7 +32,7 @@ struct LiveWorkoutWidget: Widget {
                 }
                 DynamicIslandExpandedRegion(.bottom) {
                     VStack(alignment: .leading, spacing: 2) {
-                        if let target = state.target { Text(target).font(.system(.title3, design: .rounded, weight: .bold)) }
+                        if let target = state.target { Text(target).font(.system(.title3, design: .rounded, weight: .semibold)) }
                         FooterText(state: state, isLost: context.isStale)
                     }
                     .lineLimit(1).minimumScaleFactor(0.7)
@@ -39,7 +43,7 @@ struct LiveWorkoutWidget: Widget {
                 Image(systemName: state.symbol ?? "figure.run").foregroundStyle(accent)
             } compactTrailing: {
                 // A running clock takes all the width it can get.
-                ClockText(clock: state.clock).foregroundStyle(accent).lineLimit(1).minimumScaleFactor(0.6).frame(maxWidth: 52)
+                ClockText(clock: state.clock).foregroundStyle(.yellow).lineLimit(1).minimumScaleFactor(0.6).frame(maxWidth: 52)
             } minimal: {
                 Image(systemName: state.symbol ?? "figure.run").foregroundStyle(accent)
             }
@@ -60,12 +64,12 @@ private struct LiveWorkoutCardView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .firstTextBaseline) {
-                Text(state.title).font(.system(.headline, design: .rounded))
+                Text(state.title).font(.system(.headline, design: .rounded, weight: .bold)).foregroundStyle(liveAccent)
                 Spacer(minLength: 8)
                 if let target = state.target { Text(target).font(.system(.headline, design: .rounded)) }
             }
             HStack(alignment: .firstTextBaseline, spacing: 12) {
-                ClockText(clock: state.clock).font(.system(size: 44, weight: .bold, design: .rounded)).foregroundStyle(liveAccent)
+                ClockText(clock: state.clock).font(.system(size: 44, weight: .semibold, design: .rounded)).foregroundStyle(.yellow)
                 Spacer(minLength: 0)
                 if !state.isOver { HeartText(value: isLost ? nil : state.heartRate).font(.system(.title2, design: .rounded, weight: .semibold)) }
                 if let distance = state.distance { Text(distance).font(.system(.title3, design: .rounded, weight: .semibold)) }
@@ -73,7 +77,7 @@ private struct LiveWorkoutCardView: View {
             FooterText(state: state, isLost: isLost)
         }
         .lineLimit(1).minimumScaleFactor(0.6)
-        .foregroundStyle(WidgetTokens.ink)
+        .foregroundStyle(.primary)
         .padding(16)
     }
 }

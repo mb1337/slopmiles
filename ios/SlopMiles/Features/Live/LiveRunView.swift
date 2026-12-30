@@ -1,11 +1,14 @@
 import SwiftUI
 
+// The live screens look like the watch app rather than the rest of this one: always dark, on black, with
+// yellow clocks and the system's colors. `WatchComponents.swift` has the watch's side of it.
+
 extension PaceVerdict {
     var tint: Color {
         switch self {
-        case .onTarget: Hue.emerald.strongText
-        case .tooFast: Hue.sky.strongText
-        case .tooSlow: Hue.orange.strongText
+        case .onTarget: .green
+        case .tooFast: .cyan
+        case .tooSlow: .orange
         }
     }
 }
@@ -62,10 +65,10 @@ struct LiveRunView: View {
             }
             if engine.goesByBelt, hasControls { beltButtons }
             if engine.goesByBelt, let planned = engine.step.targetSpeed, let speed = beltSpeed, abs(speed - planned) > 0.02 {
-                Text("Plan \(RunFormat.speed(planned, units: engine.units))").bodyFont(17, weight: .medium).foregroundStyle(Hue.orange.strongText)
+                Text("Plan \(RunFormat.speed(planned, units: engine.units))").bodyFont(17, weight: .medium).foregroundStyle(.orange)
             }
         } else if let cue = engine.isTreadmill || engine.step.kind == .work ? engine.cue : nil {
-            Text(cue).displayFont(28).lineLimit(3).minimumScaleFactor(0.6).foregroundStyle(SlopTheme.ink)
+            Text(cue).displayFont(28, weight: .semibold).lineLimit(3).minimumScaleFactor(0.6)
         }
         LiveClock(workout: workout, size: height == .compact ? 104 : 132) { engine.shown(at: $0).mainClock }
             .opacity(workout.isCounting ? 1 : 0.5)
@@ -89,7 +92,7 @@ struct LiveRunView: View {
                     return engine.step.splitEnds.count > 1
                         ? String(localized: "Aim for \(target) at \(RunFormat.splitMark(next.meters, of: engine.step, units: engine.units))")
                         : String(localized: "Aim for \(target)")
-                })
+                }, tint: .primary)
                 if let total = engine.splitTotal {
                     result(String(localized: "At \(RunFormat.splitMark(total.meters, of: engine.step, units: engine.units))"), RunFormat.split(total, of: engine.step), (total.seconds, total.target))
                 }
@@ -109,10 +112,10 @@ struct LiveRunView: View {
 
     private func row(_ label: String, _ value: String?, note: String? = nil, tint: Color? = nil) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
-            Text(label).bodyFont(17).foregroundStyle(SlopTheme.muted)
+            Text(label).bodyFont(17).foregroundStyle(.secondary)
             Spacer(minLength: 8)
-            if let value { Text(value).displayFont(24).foregroundStyle(SlopTheme.ink) }
-            if let note { Text(note).displayFont(18, weight: .semibold).foregroundStyle(tint ?? SlopTheme.muted) }
+            if let value { Text(value).displayFont(24, weight: .semibold) }
+            if let note { Text(note).displayFont(18, weight: .medium).foregroundStyle(tint ?? .secondary) }
         }
         .lineLimit(1).minimumScaleFactor(0.6)
     }
@@ -124,17 +127,17 @@ struct LiveRunView: View {
         let distance = RunFormat.distance(engine.now.meters, units: engine.units, long: true)
         HStack(alignment: .top, spacing: 12) {
             LiveTile(label: "Heart rate", note: heartTarget) {
-                LiveNumber(value: isLost ? "--" : engine.heartRate.map { "\(Int($0.rounded()))" } ?? "--", size: 36, color: heartColor)
+                LiveHeartRate(value: isLost ? nil : engine.heartRate, size: 36, color: heartColor)
             }
             LiveTile(label: "Distance") { LiveNumber(value: distance.value, unit: distance.unit, size: 36) }
             LiveTile(label: "Time", note: engine.plan.flatMap { $0.minutes > 0 ? String(localized: "of \(RunFormat.minutes($0.minutes))") : nil }) {
-                LiveClock(workout: workout, size: 36, color: SlopTheme.ink) { .run($0) }
+                LiveClock(workout: workout, size: 36, color: .primary) { .run($0) }
             }
         }
         if let offer = engine.offer {
             HStack(spacing: 12) {
                 Text(offer.isAdded ? String(localized: "Extra rep added") : String(localized: "Add a rep if \(offer.condition)"))
-                    .bodyFont(16, weight: .semibold).foregroundStyle(Hue.emerald.strongText)
+                    .bodyFont(16, weight: .semibold).foregroundStyle(offer.isAdded ? .green : .primary)
                     .lineLimit(3).minimumScaleFactor(0.8)
                 Spacer(minLength: 0)
                 if hasControls {
@@ -142,13 +145,13 @@ struct LiveRunView: View {
                         let step = engine.index
                         Task { await live.send(.setOptionalRep(!offer.isAdded), step: step) }
                     }
-                        .buttonStyle(OutlineButtonStyle()).fixedSize()
+                        .buttonStyle(LivePillStyle(color: offer.isAdded ? .primary : .green)).fixedSize()
                 }
             }
         }
         next
         if live.hasFailed, !isLost {
-            Text("Your watch didn't answer. Try again.").bodyFont(15, weight: .medium).foregroundStyle(Hue.orange.strongText)
+            Text("Your watch didn't answer. Try again.").bodyFont(15, weight: .medium).foregroundStyle(.orange)
         }
         if hasControls { controls }
     }
@@ -159,23 +162,23 @@ struct LiveRunView: View {
     private var controls: some View {
         let isPaused = workout.clock.isPaused
         return HStack(spacing: 10) {
-            control(isPaused ? "Resume" : "Pause", image: isPaused ? "play.fill" : "pause.fill", isMain: isPaused, isPaused ? .resume : .pause)
+            control(isPaused ? "Resume" : "Pause", image: isPaused ? "play.fill" : "pause.fill", color: .yellow, isPaused ? .resume : .pause)
             if engine.endsByButton, !isPaused {
-                control("Start", image: "forward.fill", isMain: true, .startNext)
+                control("Start", image: "forward.fill", color: slop.accent, .startNext)
             }
             if engine.canUndoSkip {
-                control("Undo Skip", image: "arrow.uturn.backward", .undoSkip)
+                control("Undo Skip", image: "arrow.uturn.backward", color: slop.accent, .undoSkip)
             } else if engine.nextStep != nil, !engine.endsByButton || isPaused {
-                control("Skip Step", image: "forward.end.fill", .skipStep)
+                control("Skip Step", image: "forward.end.fill", color: slop.accent, .skipStep)
             }
             if engine.step.kind == .recovery, engine.secondsLeft != nil {
-                control("Rest +30", image: "plus", .addRest)
+                control("Rest +30", image: "plus", color: .green, .addRest)
             }
         }
     }
 
-    private func control(_ title: LocalizedStringKey, image: String, isMain: Bool = false, _ action: LiveCommand.Action) -> some View {
-        LiveControl(title: title, image: image, isMain: isMain, action: action, step: engine.index)
+    private func control(_ title: LocalizedStringKey, image: String, color: Color, _ action: LiveCommand.Action) -> some View {
+        LiveControl(title: title, image: image, color: color, action: action, step: engine.index)
     }
 
     /// For when the belt isn't at the planned speed, so distance still adds up. Holding one repeats it.
@@ -220,8 +223,8 @@ struct LiveRunView: View {
 
     private var heartColor: Color {
         guard !isLost, let heartRate = engine.heartRate, let low = engine.step.target.minHeartrate, let high = engine.step.target.maxHeartrate
-        else { return SlopTheme.ink }
-        return heartRate.rounded() > high ? Hue.orange.strongText : heartRate.rounded() < low ? Hue.sky.strongText : Hue.emerald.strongText
+        else { return .primary }
+        return heartRate.rounded() > high ? .orange : heartRate.rounded() < low ? .cyan : .green
     }
 
     @ViewBuilder
@@ -239,22 +242,19 @@ struct LiveRunView: View {
                     else { Text("Next") }
                 }
                 .bodyFont(15, weight: .semibold)
-                .foregroundStyle(!change && !engine.endsByButton ? SlopTheme.muted : slop.accent)
+                .foregroundStyle(change ? .yellow : engine.endsByButton ? .green : .secondary)
                 if let belt = next.belt {
                     HStack(alignment: .firstTextBaseline) {
-                        Text(belt).displayFont(28)
+                        Text(belt).displayFont(change ? 44 : 28, weight: .semibold)
                         Spacer(minLength: 8)
                         Text(next.step).bodyFont(16, weight: .medium)
                     }
                 } else {
-                    Text(next.step).displayFont(22)
+                    Text(next.step).displayFont(22, weight: .semibold)
                 }
             }
-            .foregroundStyle(SlopTheme.ink)
             .lineLimit(1).minimumScaleFactor(0.6)
-            .padding(16)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(change ? AnyShapeStyle(slop.accentSoft) : AnyShapeStyle(slop.panel), in: .rect(cornerRadius: 16))
         }
     }
 }
@@ -276,26 +276,26 @@ struct LiveRunSummary: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 HStack(alignment: .firstTextBaseline, spacing: 24) {
-                    LiveNumber(value: RunFormat.clock(engine.now.seconds), size: 60)
+                    LiveNumber(value: RunFormat.clock(engine.now.seconds), size: 60, color: .yellow)
                     LiveNumber(value: distance.value, unit: distance.unit, size: 60)
                 }
                 if let average = engine.averageHeartRate {
-                    Text("\(Int(average.rounded())) bpm average").bodyFont(17).foregroundStyle(SlopTheme.muted)
+                    Text("\(Int(average.rounded())) bpm average").bodyFont(17).foregroundStyle(.secondary)
                 }
-                Text("Your watch saves it to Health.").bodyFont(15).foregroundStyle(SlopTheme.muted)
+                Text("Your watch saves it to Health.").bodyFont(15).foregroundStyle(.secondary)
                 VStack(spacing: 12) {
                     ForEach(Array(engine.reps.enumerated()), id: \.offset) { _, rep in
                         let verdict = engine.isTreadmill ? nil : RunFormat.verdict(rep.versusTarget)
+                        Divider()
                         HStack(alignment: .firstTextBaseline, spacing: 10) {
-                            Text(RunFormat.name(of: rep.step)).bodyFont(17)
+                            Text(RunFormat.name(of: rep.step)).bodyFont(17).foregroundStyle(.secondary)
                             Spacer(minLength: 8)
-                            Text(RunFormat.result(rep.seconds, of: rep.step)).displayFont(20)
-                            if let verdict { Text(verdict.text).bodyFont(15, weight: .medium).foregroundStyle(verdict.verdict.tint) }
+                            Text(RunFormat.result(rep.seconds, of: rep.step)).displayFont(22, weight: .semibold)
+                            if let verdict { Text(verdict.text).displayFont(17, weight: .medium).foregroundStyle(verdict.verdict.tint) }
                         }
                     }
                 }
             }
-            .foregroundStyle(SlopTheme.ink)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(20)
         }
@@ -306,14 +306,14 @@ struct LiveRunSummary: View {
 struct LiveControl: View {
     var title: LocalizedStringKey
     var image: String
-    var isMain = false
+    var color: Color
     var action: LiveCommand.Action
     /// The step it's pressed in.
     var step: Int
     private var live: LiveWorkoutStore { .shared }
 
-    init(title: LocalizedStringKey, image: String, isMain: Bool = false, action: LiveCommand.Action, step: Int) {
-        (self.title, self.image, self.isMain, self.action, self.step) = (title, image, isMain, action, step)
+    init(title: LocalizedStringKey, image: String, color: Color, action: LiveCommand.Action, step: Int) {
+        (self.title, self.image, self.color, self.action, self.step) = (title, image, color, action, step)
     }
 
     var body: some View {
@@ -321,14 +321,14 @@ struct LiveControl: View {
         Button { Task { await live.send(action, step: step) } } label: {
             VStack(spacing: 4) {
                 Group {
-                    if isPending { ProgressView().tint(isMain ? .white : SlopTheme.ink) } else { Image(systemName: image).font(.title3.weight(.semibold)) }
+                    if isPending { ProgressView().tint(color) } else { Image(systemName: image).font(.title2.weight(.semibold)).foregroundStyle(color) }
                 }
-                .frame(height: 22)
-                Text(title).bodyFont(13, weight: .semibold).lineLimit(1).minimumScaleFactor(0.7)
+                .frame(height: 26)
+                Text(title).bodyFont(14).lineLimit(1).minimumScaleFactor(0.7)
             }
-            .frame(maxWidth: .infinity, minHeight: 60)
+            .frame(maxWidth: .infinity, minHeight: 68)
         }
-        .buttonStyle(LiveControlStyle(isMain: isMain))
+        .buttonStyle(LiveControlStyle())
         .disabled(isPending)
     }
 }
@@ -341,10 +341,10 @@ struct LiveTile<Value: View>: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(label).bodyFont(14).foregroundStyle(SlopTheme.muted)
+            Text(label).bodyFont(14).foregroundStyle(.secondary)
             // Keeps the numbers and notes on one line across, even when one has to shrink.
             value.frame(height: 42, alignment: .bottomLeading)
-            Text(note ?? " ").bodyFont(14, weight: .medium).foregroundStyle(SlopTheme.secondary)
+            Text(note ?? " ").bodyFont(14, weight: .medium).foregroundStyle(.secondary)
         }
         .lineLimit(1).minimumScaleFactor(0.6)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -357,17 +357,34 @@ struct LiveNumber: View {
     var value: String
     var unit: String?
     var size: CGFloat
-    var color: Color = SlopTheme.ink
+    var color: Color = .primary
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 4) {
-            Text(value).font(.system(size: size, weight: .bold, design: .rounded)).monospacedDigit().foregroundStyle(color)
+            Text(value).font(.system(size: size, weight: .semibold, design: .rounded)).monospacedDigit().foregroundStyle(color)
             if let unit {
-                Text(unit).font(.system(size: max(15, size * 0.36), weight: .semibold, design: .rounded)).foregroundStyle(SlopTheme.muted)
+                Text(unit).font(.system(size: max(15, size * 0.4), weight: .semibold, design: .rounded)).foregroundStyle(.secondary)
             }
         }
         .lineLimit(1)
         .minimumScaleFactor(0.4)
+    }
+}
+
+/// Beside a red heart, as on the watch.
+struct LiveHeartRate: View {
+    var value: Double?
+    var size: CGFloat
+    var color: Color = .primary
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: size * 0.12) {
+            Image(systemName: "heart.fill").font(.system(size: size * 0.6)).foregroundStyle(.red)
+                // Halfway up the digits.
+                .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + size * 0.35 }
+                .accessibilityHidden(true)
+            LiveNumber(value: value.map { "\(Int($0.rounded()))" } ?? "--", size: size, color: color)
+        }
     }
 }
 
@@ -386,33 +403,55 @@ struct LiveTicking<Content: View>: View {
 struct LiveClock: View {
     var workout: LiveWorkout
     var size: CGFloat
-    /// The accent color when there's none.
-    var color: Color?
+    var color: Color = .yellow
     var clock: (_ seconds: Double) -> RunEngine.MainClock
-    @Environment(\.slop) private var slop
 
     var body: some View {
         LiveTicking(workout: workout) { seconds in
             let clock = clock(seconds)
             LiveNumber(
                 value: RunFormat.clock(clock, tenths: true), size: size,
-                color: clock.isOvertime ? Hue.orange.strongText : color ?? slop.accent
+                color: clock.isOvertime ? .orange : color
             )
         }
     }
 }
 
-/// Big enough to hit while running.
+/// Big enough to hit while running, and gray like the watch's controls: only their icons have a color.
 struct LiveControlStyle: ButtonStyle {
-    var isMain = false
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .foregroundStyle(.primary)
+            .background(.quaternary.opacity(configuration.isPressed ? 1.6 : 1), in: .rect(cornerRadius: 20))
+            .contentShape(.rect)
+    }
+}
+
+/// The one button a screen is about, like Start.
+struct LiveMainButtonStyle: ButtonStyle {
     @Environment(\.slop) private var slop
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .foregroundStyle(isMain ? .white : SlopTheme.ink)
-            .background(isMain ? slop.accentSolid : slop.panel, in: .rect(cornerRadius: 16))
-            .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(SlopTheme.border))
-            .contentShape(.rect)
+            .foregroundStyle(.white)
+            .background(slop.accent, in: .capsule)
+            .contentShape(.capsule)
             .opacity(configuration.isPressed ? 0.7 : 1)
+    }
+}
+
+/// A small button beside something else. Round when it's only an icon.
+struct LivePillStyle: ButtonStyle {
+    var color: Color = .primary
+    var isRound = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .bodyFont(15, weight: .semibold)
+            .foregroundStyle(color)
+            .padding(.horizontal, isRound ? 0 : 16)
+            .frame(minWidth: 44, minHeight: 44)
+            .background(.quaternary.opacity(configuration.isPressed ? 1.6 : 1), in: .capsule)
+            .contentShape(.capsule)
     }
 }

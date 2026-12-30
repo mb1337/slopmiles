@@ -57,6 +57,12 @@ private struct WatchCover: View {
             // Goes by the workout, which is still there while the cover slides away.
             if live.workout != nil { LiveWorkoutScreen() } else { WatchStartScreen() }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Color.black.ignoresSafeArea())
+        // Dark whatever the app's own appearance is, like the watch. The first is for the status bar,
+        // and the second has it right from the first frame.
+        .preferredColorScheme(.dark)
+        .environment(\.colorScheme, .dark)
         .onChange(of: staysAwake, initial: true) { UIApplication.shared.isIdleTimerDisabled = staysAwake }
         .onDisappear { UIApplication.shared.isIdleTimerDisabled = false }
     }
@@ -127,8 +133,6 @@ struct LiveWorkoutScreen: View {
                 }
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(slop.ground.ignoresSafeArea())
         .persistentSystemOverlays(.hidden)
     }
 
@@ -138,28 +142,25 @@ struct LiveWorkoutScreen: View {
             VStack(alignment: .leading, spacing: 1) {
                 Text(title)
                     .displayFont(22)
-                    .foregroundStyle(workout.state == .stopped ? .red : workout.isCounting || workout.isOver ? SlopTheme.ink : slop.accent)
+                    .foregroundStyle(workout.isOver ? .primary : workout.state == .stopped ? .red : workout.clock.isPaused ? .yellow : slop.accent)
                 if isLost {
                     Label("Watch not connected", systemImage: "applewatch.slash")
                         .bodyFont(13, weight: .medium).foregroundStyle(.orange)
                 } else if workout.state == .stopped {
-                    Text("Save the workout on your watch").bodyFont(13).foregroundStyle(SlopTheme.muted)
+                    Text("Save the workout on your watch").bodyFont(13).foregroundStyle(.secondary)
                 } else if let plan = workout.activity.planTitle, plan != title {
-                    Text(plan).bodyFont(13).foregroundStyle(SlopTheme.muted)
+                    Text(plan).bodyFont(13).foregroundStyle(.secondary)
                 }
             }
-            .lineLimit(1)
+            .lineLimit(1).minimumScaleFactor(0.7)
             Spacer(minLength: 0)
             if workout.isOver || isLost {
-                Button(workout.isOver ? "Done" : "Stop Showing") { live.close() }.buttonStyle(OutlineButtonStyle())
+                Button(workout.isOver ? "Done" : "Stop Showing") { live.close() }.buttonStyle(LivePillStyle())
             }
             if !workout.isOver {
                 Button("Minimize", systemImage: "chevron.down") { live.isShown = false }
                     .labelStyle(.iconOnly)
-                    .font(.headline)
-                    .frame(width: 44, height: 44)
-                    .contentShape(.rect)
-                    .foregroundStyle(SlopTheme.secondary)
+                    .buttonStyle(LivePillStyle(isRound: true))
             }
         }
         .padding(.horizontal, 20)

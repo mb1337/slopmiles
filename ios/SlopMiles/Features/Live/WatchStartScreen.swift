@@ -28,7 +28,6 @@ struct WatchStartButton: View {
 /// The watch getting a workout ready, and the button that starts it. Nothing is recorded before that,
 /// and neither heart rate nor GPS has to be found first.
 struct WatchStartScreen: View {
-    @Environment(\.slop) private var slop
     @Environment(\.verticalSizeClass) private var height
     private var starter: WatchStarter { .shared }
 
@@ -47,23 +46,23 @@ struct WatchStartScreen: View {
                 .padding(.bottom, 16)
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(slop.ground.ignoresSafeArea())
     }
 
     private func header(_ plan: WatchPlan, isLost: Bool) -> some View {
         HStack(alignment: .top, spacing: 12) {
             VStack(alignment: .leading, spacing: 1) {
-                Text(plan.title).displayFont(22).foregroundStyle(SlopTheme.ink).lineLimit(2)
+                Text(plan.title).displayFont(22).lineLimit(2)
                 if isLost {
                     Label("Watch not connected", systemImage: "applewatch.slash")
                         .bodyFont(13, weight: .medium).foregroundStyle(.orange)
                 } else if starter.phase == .ready, let place = starter.readiness.place {
-                    Text(place).bodyFont(13).foregroundStyle(SlopTheme.muted).lineLimit(1)
+                    Text(place).bodyFont(13).foregroundStyle(.secondary).lineLimit(1)
                 }
             }
             Spacer(minLength: 0)
-            Button("Cancel") { starter.cancel() }.buttonStyle(OutlineButtonStyle())
+            Button("Cancel", systemImage: "xmark") { starter.cancel() }
+                .labelStyle(.iconOnly)
+                .buttonStyle(LivePillStyle(isRound: true))
         }
         .padding(.top, 8)
     }
@@ -80,8 +79,8 @@ struct WatchStartScreen: View {
         case .ready: ready.opacity(isLost ? 0.4 : 1)
         case .failed(let failure):
             VStack(alignment: .leading, spacing: 8) {
-                Text("Couldn't Start").displayFont(28).foregroundStyle(SlopTheme.ink)
-                Text(explain(failure)).bodyFont(17).foregroundStyle(SlopTheme.secondary)
+                Text("Couldn't Start").displayFont(28)
+                Text(explain(failure)).bodyFont(17).foregroundStyle(.secondary)
             }
         }
     }
@@ -89,34 +88,30 @@ struct WatchStartScreen: View {
     private func waiting(_ title: String, note: String? = nil) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             ProgressView().controlSize(.large)
-            Text(title).displayFont(24).foregroundStyle(SlopTheme.ink)
-            if let note { Text(note).bodyFont(15).foregroundStyle(SlopTheme.muted) }
+            Text(title).displayFont(24, weight: .semibold)
+            if let note { Text(note).bodyFont(15).foregroundStyle(.secondary) }
         }
     }
 
     private var ready: some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .firstTextBaseline, spacing: 12) {
-                Image(systemName: "heart.fill").font(.system(size: 36)).foregroundStyle(.red)
-                LiveNumber(
-                    value: starter.readiness.heartRate.map { "\(Int($0.rounded()))" } ?? "--",
-                    size: height == .compact ? 88 : 120,
-                    color: starter.readiness.heartRate == nil ? SlopTheme.muted.opacity(0.4) : SlopTheme.ink
-                )
-            }
+            LiveHeartRate(
+                value: starter.readiness.heartRate, size: height == .compact ? 88 : 120,
+                color: starter.readiness.heartRate == nil ? .secondary : .primary
+            )
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("Heart rate")
             .accessibilityValue(starter.readiness.heartRate.map { "\(Int($0.rounded()))" } ?? String(localized: "Not found yet"))
             if starter.readiness.heartRate == nil {
-                Text("Finding heart rate…").bodyFont(17).foregroundStyle(SlopTheme.muted)
+                Text("Finding heart rate…").bodyFont(17).foregroundStyle(.secondary)
             }
             switch starter.readiness.gps {
             case nil: EmptyView()
-            case .finding: Text("Finding GPS…").bodyFont(17).foregroundStyle(SlopTheme.muted)
-            case .ready: Text("GPS ready").bodyFont(17, weight: .medium).foregroundStyle(Hue.emerald.strongText)
+            case .finding: Text("Finding GPS…").bodyFont(17).foregroundStyle(.secondary)
+            case .ready: Text("GPS ready").bodyFont(17, weight: .medium).foregroundStyle(.green)
             case .denied:
                 Text("Location is off, so there's no route. Turn it on for SlopMiles in the watch's Settings.")
-                    .bodyFont(17).foregroundStyle(Hue.orange.strongText)
+                    .bodyFont(17).foregroundStyle(.orange)
             }
         }
     }
@@ -129,7 +124,7 @@ struct WatchStartScreen: View {
             VStack(alignment: .leading, spacing: 10) {
                 if starter.hasMissedStart {
                     Text("Your watch didn't answer. Try again, or start on the watch.")
-                        .bodyFont(15).foregroundStyle(Hue.orange.strongText)
+                        .bodyFont(15).foregroundStyle(.orange)
                 }
                 mainButton(starter.isStarting ? "Starting…" : "Start", image: "play.fill") { Task { await starter.start() } }
                     .disabled(starter.isStarting || isLost)
@@ -141,9 +136,9 @@ struct WatchStartScreen: View {
 
     private func mainButton(_ title: LocalizedStringKey, image: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Label(title, systemImage: image).bodyFont(20, weight: .bold).frame(maxWidth: .infinity, minHeight: 64)
+            Label(title, systemImage: image).bodyFont(20, weight: .semibold).frame(maxWidth: .infinity, minHeight: 64)
         }
-        .buttonStyle(LiveControlStyle(isMain: true))
+        .buttonStyle(LiveMainButtonStyle())
     }
 
     private func explain(_ failure: WatchStarter.Failure) -> String {
