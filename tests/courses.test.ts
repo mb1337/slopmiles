@@ -223,6 +223,10 @@ describe('measured courses', () => {
         { name: 'High School', notes: 'Closed on game nights' },
       ]);
 
+      // Changing something else about the day keeps its steps, though their pace was rounded to a time.
+      day.title = 'Six reps';
+      assert.deepEqual(changes()[0]?.patch.structure, structure);
+
       // Replanning the legacy day with new off-mark steps is validated normally.
       day.course = 'path';
       day.structure = reps(500, '2:00-2:05');

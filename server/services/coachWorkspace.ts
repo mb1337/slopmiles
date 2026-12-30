@@ -1435,12 +1435,11 @@ function parseRunFields(
     existing.workoutType === workoutType &&
     samePlace(nextPlace, existing)
   ) {
-    const candidate = parseCoachStructure(entry.structure, units, {
-      treadmill,
-      allowsMeters: () => true,
-      allowsSplit: true,
-    });
-    if (candidate && structuresEqual(candidate, existing.structure)) structure = candidate;
+    // Compared as the coach was given them: a pace written as a rounded time doesn't read back exactly.
+    const read = (steps: unknown) => parseCoachStructure(steps, units, { treadmill });
+    const candidate = read(entry.structure);
+    const given = read(runFields(existing, units).structure);
+    if (candidate && given && structuresEqual(candidate, given)) structure = existing.structure ?? null;
   }
   if (!structure) {
     structure = parseCoachStructure(entry.structure, units, {
