@@ -125,7 +125,7 @@ struct DayRow: View {
            let start = workout.syncedStrength?.summary(fallback: session.timeZone).first {
             parts.append(Text(start))
         }
-        if workout?.isTreadmill == true, !hasRuns { parts.append(Text("Treadmill")) }
+        if let place = workout?.placeLabel, !hasRuns { parts.append(Text(place)) }
         return parts
     }
 
@@ -267,6 +267,11 @@ struct DayDetailContent: View {
                 Figures(items: targets(workout))
             }
 
+            // With nothing recorded yet. The strength added to a day has its own button, further down.
+            if day.date == session.today, !workout.isScheduleSettled {
+                WatchStartButton(workout: workout, isStrength: workout.workoutType == .strength)
+            }
+
             if let reportID = day.workoutReportID, showsComplete || (showsSchedule && time != nil) {
                 FlowLayout(spacing: 20, lineSpacing: 10) {
                     if showsComplete {
@@ -318,6 +323,7 @@ struct DayDetailContent: View {
         workout.targetDurationMinutes > 0 || workout.targetDistanceKm > 0
             || workout.targetPaceDescription.flatMap(meaningful) != nil
             || workout.targetHrZone.flatMap(meaningful) != nil
+            || workout.placeLabel != nil
     }
 
     /// What the workout's runs add up to, to show next to its targets.
@@ -340,8 +346,9 @@ struct DayDetailContent: View {
         if let heartRate = workout.targetHrZone.flatMap(meaningful) {
             figures.append(Figure(String(localized: "Heart rate"), heartRate))
         }
-        if workout.isTreadmill {
-            figures.append(Figure(String(localized: "Where"), String(localized: "Treadmill")))
+        if let place = workout.placeLabel {
+            let course = workout.course.map { " (\($0.summary(units: units.units)))" } ?? ""
+            figures.append(Figure(String(localized: "Where"), place + course))
         }
         return figures
     }
@@ -416,6 +423,9 @@ struct DayDetailContent: View {
                 if let watchPlan = session.watch.plan(for: workout.id, kind: .strengthAddon) {
                     WatchBadge(plan: watchPlan)
                 }
+            }
+            if showToggle, !done, day.date == session.today {
+                WatchStartButton(workout: workout, isStrength: true)
             }
             MarkdownView(content)
                 .bodyFont(14)

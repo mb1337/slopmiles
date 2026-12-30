@@ -9,6 +9,7 @@ import {
   RotateCcw,
   StickyNote,
 } from 'lucide-react';
+import { workoutPlaceLabel } from '../../shared/courses';
 import { computeEffectiveRunValues } from '../../shared/runCorrections';
 import type { CoachChatProposal, UnitPreference } from '../../shared/types';
 import { normalizeStrengthAddon } from '../../shared/workoutUtils';
@@ -209,9 +210,9 @@ export function CoachProposalCard({
 
                     {expanded && (
                       <div className="mt-2 space-y-1.5 border-l-2 border-black/[0.1] pl-3 text-[11px] text-stone-700 dark:border-white/[0.12] dark:text-stone-300">
-                        {(u.patch.targetPaceDescription?.trim() || u.patch.targetHrZone?.trim()) && (
+                        {(workoutPlaceLabel(u.patch) || u.patch.targetPaceDescription?.trim() || u.patch.targetHrZone?.trim()) && (
                           <div className="font-mono-num text-stone-600 dark:text-stone-400">
-                            {[u.patch.targetPaceDescription?.trim(), u.patch.targetHrZone?.trim()]
+                            {[workoutPlaceLabel(u.patch), u.patch.targetPaceDescription?.trim(), u.patch.targetHrZone?.trim()]
                               .filter(Boolean)
                               .join(' · ')}
                           </div>

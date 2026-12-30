@@ -96,6 +96,71 @@ struct WatchWorkoutTests {
         )
     }
 
+    @Test func theWatchAppGetsTheComingRuns() throws {
+        let structure = WorkoutStructure(blocks: [.init(
+            repeat: 3,
+            steps: [
+                WorkoutStep(distanceMeters: 1200, minSpeedMps: 4, maxSpeedMps: 4.2, splitMeters: 400, purpose: "work"),
+                WorkoutStep(durationSeconds: 180, purpose: "recovery"),
+            ],
+            optional: .init(repeat: 1, condition: "you feel good")
+        )])
+        let report = WeeklyReport(
+            id: "r", createdAt: "2026-12-13T00:00:00Z", weekStartDate: "2026-12-07", weekEndDate: "2026-12-13",
+            planStartDate: "2026-12-14", planEndDate: "2026-12-20", dataSource: "apple_health",
+            generatorMode: "", modelUsed: "", triggerType: "", runsCount: 0, totalDistanceKm: 0,
+            totalMovingSeconds: 0, totalElevationMeters: 0,
+            analysis: WeeklyReviewAnalysis(reviewMarkdown: "", plan: [
+                run("2026-12-15"), run("2026-12-16", strengthAddon: "Core", strengthStructure: sampleStrength(title: nil)),
+                run("2026-12-17", type: .intervals, structure: structure),
+                run("2026-12-18", type: .strength, strengthStructure: sampleStrength()), run("2026-12-19", type: .rest),
+                run("2026-12-20", type: .strength),
+            ])
+        )
+        let weeks = TrainingWeekBuilder.build(
+            reports: [report], runs: [], races: [], today: today, reviewDayOfWeek: 0, dataSource: "apple_health", timeZone: .gmt
+        )
+        let track = CourseDraft(track: Track(
+            name: "School", start: Coordinate(latitude: 40, longitude: -88), half: Coordinate(latitude: 40.001, longitude: -88)
+        ))
+        let trackID = "3f0c8a52-6a0e-4b0f-9a58-1f2f6f1f2a11"
+        let courses = [
+            MeasuredCourse(
+                id: trackID, name: track.name, track: true, distanceMeters: track.distanceMeters, start: track.start,
+                end: track.end, splits: track.splits, createdAt: "", updatedAt: ""
+            ),
+            MeasuredCourse(
+                id: "c", name: "Path", distanceMeters: 1000, start: track.start, end: Coordinate(latitude: 40.0089, longitude: -88),
+                splits: [], createdAt: "", updatedAt: ""
+            ),
+        ]
+        let book = WatchLink.book(weeks: weeks, today: today, units: .km, defaultTimes: nil, courses: courses)
+        // The saved track goes along; the watch gets a course with the run that's planned on it.
+        #expect(book.tracks?.map(\.id) == [UUID(uuidString: trackID)!])
+        #expect(book.tracks?.first?.half == Coordinate(latitude: 40.001, longitude: -88))
+        // Not yesterday's run or rest.
+        #expect(book.plans.map(\.date) == ["2026-12-16", "2026-12-17"])
+        let sent = try JSONDecoder().decode(RunPlanBook.self, from: JSONEncoder().encode(book))
+        #expect(sent == book)
+        #expect(sent.plans[1].structure == structure)
+        #expect(sent.plans[1].optionalRepeats == 1)
+        #expect(sent.plans[0].time == "06:30")
+        // Strength with steps goes along, after the run of its day and apart from it.
+        #expect(sent.workouts.map(\.id) == ["w-2026-12-16", "w-2026-12-16.strength", "w-2026-12-17", "w-2026-12-18.strength"])
+        #expect(sent.strength?.map(\.title) == ["Strength", "Runner Strength"])
+        #expect(sent.strength?.map(\.minutes) == [nil, 45])
+        #expect(sent.strength?[1].structure == sampleStrength())
+        // What a watch kept from before there was strength or isTrack still opens.
+        let legacyJSON = #"{"units":"mi","plans":[{"id":"w1","date":"2026-12-16","title":"Easy","isTreadmill":false,"minutes":40,"meters":8000,"isDone":false}]}"#
+        let old = try JSONDecoder().decode(RunPlanBook.self, from: Data(legacyJSON.utf8))
+        #expect(old.plans.count == 1 && !old.plans[0].isTrack)
+        // Coordinate parsing handles signed decimals and N/S/E/W suffixes without flipping hemispheres.
+        #expect(Coordinate(text: "41.88032° N, 87.62345° W") == Coordinate(latitude: 41.88032, longitude: -87.62345))
+        #expect(Coordinate(text: "33.8688° S, 151.2093° E") == Coordinate(latitude: -33.8688, longitude: 151.2093))
+        #expect(Coordinate(text: "-41.88° N, 87.62° W") == nil)
+        #expect(Coordinate(text: "41.88, -87.62, extra") == nil)
+    }
+
     @Test func intervalsBecomeACustomWorkout() throws {
         let structure = WorkoutStructure(
             warmup: WorkoutStep(durationSeconds: 900),
@@ -122,9 +187,9 @@ struct WatchWorkoutTests {
         #expect(custom.blocks[0].steps.map(\.purpose) == [.work, .recovery])
         #expect(custom.blocks[0].steps[0].step.goal == .distance(800, .meters))
         #expect(custom.location == .outdoor)
-        // A pace is only shown, as the step's name.
+        // The target is only shown, as the step's name.
         #expect(custom.blocks[0].steps[0].step.alert == nil)
-        #expect(custom.blocks[0].steps[0].step.displayName == "6:23–6:42 /mi")
+        #expect(custom.blocks[0].steps[0].step.displayName == "3:10–3:20")
         #expect(custom.blocks[0].steps[1].step.displayName == nil)
         #expect(custom.blocks[1].steps[0].step.goal == .distance(1, .miles))
         #expect(custom.blocks[1].steps[0].step.alert is HeartRateRangeAlert)
@@ -551,5 +616,74 @@ struct WatchWorkoutTests {
         #expect(scheduler.items.count == 1)
         #expect(scheduler.items[0].complete == false)
         #expect(watch.scheduledWorkoutIDs == ["w1"])
+    }
+}
+
+@Suite("Starting on the watch from the iPhone")
+struct WatchStarterTests {
+    private let plan = WatchPlan.run(RunPlan(
+        id: "w1", date: "2026-12-16", title: "Easy", isTreadmill: true, minutes: 40, meters: 8000, isDone: false
+    ))
+
+    /// Stands in for the watch, and keeps what it was asked. Everything passes through the wire format.
+    private final class Watch {
+        var answers: [StartAnswer?]
+        var asked: [String] = []
+        var shown: LiveWorkout?
+
+        init(_ answers: [StartAnswer?]) { self.answers = answers }
+
+        func starter() -> WatchStarter {
+            WatchStarter(openWatchApp: { _ in }, send: { command in
+                let command = try #require(StartCommand(encoded: command.encoded()))
+                // An older watch app takes everything for a button on the live screen.
+                #expect(try LiveCommand(encoded: command.encoded()) == nil)
+                self.asked.append(String(describing: command.action).prefix { $0 != "(" }.description)
+                let answer = self.answers.count > 1 ? self.answers.removeFirst() : self.answers[0]
+                return try answer.flatMap { StartAnswer(encoded: try $0.encoded()) }
+            }, showLive: { self.shown = $0 }, interval: .milliseconds(5), patience: .seconds(5))
+        }
+    }
+
+    private func wait(for condition: () -> Bool) async throws {
+        for _ in 0..<400 where !condition() { try await Task.sleep(for: .milliseconds(5)) }
+        try #require(condition())
+    }
+
+    @Test func itGetsReadyThenGoesLive() async throws {
+        let watch = Watch([.starting, .ready(.init(heartRate: 80))])
+        let starter = watch.starter()
+        starter.open(plan)
+        try await wait { starter.phase == .ready && watch.asked.last == "check" }
+        #expect(starter.readiness.heartRate == 80)
+        // Asking to get ready again would undo a cancel on the watch.
+        #expect(watch.asked.filter { $0 == "prepare" }.count == 2)
+        let clock = RunClock(start: .now)
+        watch.answers = [.running(LiveWorkout(sentAt: .now, clock: clock, state: .active, activity: .run(RunEngine(plan: nil, units: .mi))))]
+        await starter.start()
+        try await wait { starter.plan == nil }
+        #expect(watch.shown != nil)
+    }
+
+    /// Otherwise the watch would be left with its sensors on, for a workout nobody wants.
+    @Test func cancellingWhileTheWatchOpensStillCallsItOffThere() async throws {
+        let watch = Watch([.starting, .starting, .starting, .gone])
+        let starter = watch.starter()
+        starter.open(plan)
+        starter.cancel()
+        #expect(starter.plan == nil)
+        try await wait { watch.asked.filter { $0 == "cancel" }.count >= 3 && watch.answers.count == 1 }
+        #expect(watch.asked.last == "cancel")
+    }
+
+    @Test func aCancelOnTheWatchAndAnOldWatchAppEndIt() async throws {
+        let watch = Watch([.ready(.init()), .gone])
+        let starter = watch.starter()
+        starter.open(plan)
+        try await wait { !watch.asked.isEmpty && starter.plan == nil }
+
+        let old = Watch([nil]).starter()
+        old.open(plan)
+        try await wait { old.phase == .failed(.outdated) }
     }
 }

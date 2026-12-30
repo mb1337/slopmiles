@@ -192,6 +192,16 @@ describe('deleteAllUserData', () => {
       goalTime: '1:35:00',
       createdAt: '2026-11-15T00:00:00Z',
     });
+    db.saveCourse({
+      id: 'course-1',
+      name: 'River Path',
+      distanceMeters: 1000,
+      start: { latitude: 40, longitude: -90 },
+      end: { latitude: 40.0089, longitude: -90 },
+      splits: [],
+      createdAt: '2026-11-28T00:00:00Z',
+      updatedAt: '2026-11-28T00:00:00Z',
+    });
     const shoe1 = db.saveShoe({
       name: 'Pegasus 41',
       brand: 'Nike',
@@ -233,6 +243,7 @@ describe('deleteAllUserData', () => {
       healthDailyMetrics: 0,
       shoes: 1,
       runShoes: 1,
+      courses: 1,
     });
 
     assert.equal(db.listSyncedRuns({ source: 'apple_health' }).length, 0);
@@ -250,6 +261,7 @@ describe('deleteAllUserData', () => {
     assert.equal(db.listRaces().length, 0);
     assert.equal(db.listShoes().length, 0);
     assert.equal(db.listRunShoeAssignments().length, 0);
+    assert.equal(db.listCourses().length, 0);
     assert.equal(db.listSchedulerLogs(50).length, 0);
     assert.equal(db.getKvUpdatedAt('coach_context_updated_at'), null);
     assert.equal(scheduler.getSchedulerStatus().recentLogs.length, 0);

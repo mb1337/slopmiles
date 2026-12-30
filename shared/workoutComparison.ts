@@ -1,6 +1,6 @@
-import { formatDistanceFromMeters, formatDuration, formatPace, formatPaceClock } from './format.js';
+import { formatClock, formatDistanceFromMeters, formatDuration, formatPace, formatPaceClock } from './format.js';
 import type { UnitPreference, WorkoutStep } from './types.js';
-import { formatStepGoal, formatStepTarget, type WorkoutStepKind } from './workoutStructure.js';
+import { formatStepGoal, formatStepTarget, isTimedRep, type WorkoutStepKind } from './workoutStructure.js';
 
 export interface SessionPiece {
   durationSeconds: number;
@@ -13,10 +13,15 @@ export interface SessionPiece {
 export interface StepComparison {
   kind: WorkoutStepKind;
   planned: WorkoutStep & { repeat: number };
-  /** One per repeat that was run, in order. Shorter than `planned.repeat` when some were skipped. */
+  /**
+   * One per repeat that was run, in order. Shorter than `planned.repeat` when some were skipped, and
+   * can be longer when optional ones were added.
+   */
   pieces: SessionPiece[];
-  /** Repeats that covered at least 80% of the planned time or distance. */
+  /** Required repeats that covered at least 80% of the planned time or distance. */
   completed: number;
+  /** Optional repeats that did, on top of `completed`. Missing when none were added. */
+  optionalCompleted?: number;
   /** All pieces together. Missing when none were run. */
   average?: SessionPiece;
 }
@@ -36,10 +41,20 @@ export interface WorkoutComparisonResponse {
 }
 
 /** The slowest repeat, when there are several to choose from. */
-export function slowestPiece(step: StepComparison): SessionPiece | undefined {
-  return step.pieces.length > 1
-    ? step.pieces.reduce((slow, piece) => (piece.averageSpeedMps < slow.averageSpeedMps ? piece : slow))
-    : undefined;
+export function slowestPiece(
+  step: StepComparison,
+  { byDuration = false }: { byDuration?: boolean } = {}
+): SessionPiece | undefined {
+  if (step.pieces.length <= 1) return undefined;
+  return step.pieces.reduce((slow, piece) =>
+    byDuration
+      ? piece.durationSeconds > slow.durationSeconds
+        ? piece
+        : slow
+      : piece.averageSpeedMps < slow.averageSpeedMps
+        ? piece
+        : slow
+  );
 }
 
 export interface ComparisonRow {
@@ -75,14 +90,26 @@ export function comparisonRows(
       };
     }
     const byHeartRate = Boolean(comparison.treadmill || (planned.minHeartrate && average?.averageHeartrate));
-    const slowest = byHeartRate ? undefined : slowestPiece(step);
+    // A rep is judged by its total time, like its target, with the pace beside it.
+    const byTotalTime = !byHeartRate && isTimedRep(planned);
+    const slowest = byHeartRate ? undefined : slowestPiece(step, { byDuration: byTotalTime });
+    const extra = step.optionalCompleted ? `+${step.optionalCompleted} optional` : undefined;
     const note =
-      planned.repeat > 1
+      planned.repeat > 1 || extra
         ? [
             `${step.completed} of ${planned.repeat}`,
-            slowest && `slowest ${formatPaceClock(slowest.averageSpeedMps, units)}`,
+            extra,
+            byTotalTime && average && formatPace(average.averageSpeedMps, units),
+            slowest &&
+              `slowest ${byTotalTime ? formatClock(slowest.durationSeconds) : formatPaceClock(slowest.averageSpeedMps, units)}`,
           ]
-        : [planned.distanceMeters || comparison.treadmill ? howLong : howFar];
+        : [
+            byTotalTime && average
+              ? formatPace(average.averageSpeedMps, units)
+              : planned.distanceMeters || comparison.treadmill
+                ? howLong
+                : howFar,
+          ];
     return {
       label: `${planned.repeat > 1 ? `${planned.repeat} × ` : ''}${goal || 'Hard part'}`,
       planned: formatStepTarget(planned, units, comparison) || (onlyOneHardPart ? paceCue : null),
@@ -91,7 +118,9 @@ export function comparisonRows(
           ? average.averageHeartrate
             ? `${average.averageHeartrate} bpm`
             : null
-          : formatPace(average.averageSpeedMps, units)
+          : byTotalTime
+            ? formatClock(average.durationSeconds)
+            : formatPace(average.averageSpeedMps, units)
         : null,
       note: average && note.filter(Boolean).join(' · '),
     };

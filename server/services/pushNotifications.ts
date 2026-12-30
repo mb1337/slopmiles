@@ -9,6 +9,7 @@ import type {
   WeeklyReportRecord,
 } from '../../shared/types.js';
 import { chatNotificationTag } from '../../shared/chatSessions.js';
+import { workoutPlaceLabel } from '../../shared/courses.js';
 import { formatDistance, formatMinutes } from '../../shared/format.js';
 import { getPwaIconPaths } from '../../shared/pwaIcons.js';
 import { addDaysIso, diffDaysIso } from '../../shared/trainingWeeks.js';
@@ -196,7 +197,8 @@ export function buildWorkoutReminderNotification(params: {
   if (workout.targetDurationMinutes > 0) {
     parts.push(formatDurationMinutes(workout.targetDurationMinutes));
   }
-  if (workout.treadmill) parts.push('Treadmill');
+  const place = workoutPlaceLabel(workout);
+  if (place) parts.push(place);
   if (
     workout.targetDistanceKm > 0 &&
     workout.workoutType !== 'strength' &&

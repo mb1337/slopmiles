@@ -63,7 +63,8 @@ struct SettingsView: View {
                 async let settings: Void = session.loadSettings()
                 async let health: Void = session.health.refreshStatus()
                 async let shoes: Void = session.loadShoes()
-                _ = await (settings, health, shoes)
+                async let courses: Void = session.loadCourses()
+                _ = await (settings, health, shoes, courses)
                 if page == .notifications { try? await session.push.load() }
             }
             .onChange(of: session.showShoeSettings, initial: true) { _, show in
@@ -200,6 +201,7 @@ private struct ProfilePage: View {
                     onEditShoe: { shoe in shoeSheet = .edit(shoe) }
                 )
                 .id(SettingsView.shoeRotationAnchor)
+                if let courses = session.courses { CoursesSection(courses: courses) }
                 themeSection(settings)
             }
             .sheet(item: $shoeSheet) { target in
@@ -619,7 +621,7 @@ struct AppleWatchSection: View {
     var body: some View {
         SettingsSection(
             String(localized: "Apple Watch"),
-            subtitle: String(localized: "Puts your upcoming runs and structured strength workouts in the watch's Workout app, with each step and its target. They follow your plan as it changes.")
+            subtitle: String(localized: "Puts your upcoming runs and structured strength workouts in Apple's Workout app on the watch, with each step and its target. They follow your plan as it changes. The SlopMiles app on the watch gets them without this.")
         ) {
             if !watch.isSupported {
                 Text(UIDevice.current.userInterfaceIdiom == .pad
@@ -649,9 +651,36 @@ struct AppleWatchSection: View {
 
                 if watch.isEnabled { status }
             }
+            watchAppStatus
         }
         .task { await watch.recheck() }
         .errorAlert($error)
+    }
+
+    /// Whether the SlopMiles app on the watch is there and has the plan.
+    @ViewBuilder
+    private var watchAppStatus: some View {
+        switch WatchLink.shared.status {
+        case .noWatch: EmptyView()
+        case .notInstalled:
+            statusRow(Hue.amber.solid, String(localized: "SlopMiles isn't on your watch"))
+            Text("Install it from the Watch app on this iPhone to run your plan with it.")
+                .bodyFont(12)
+                .foregroundStyle(SlopTheme.muted)
+        case .waiting:
+            statusRow(Hue.amber.solid, String(localized: "SlopMiles on your watch is waiting for your plan"))
+        case .sent(let workouts):
+            statusRow(Hue.emerald.solid, workouts == 0 ? String(localized: "SlopMiles on your watch: no upcoming workouts")
+                : workouts == 1 ? String(localized: "SlopMiles on your watch: 1 upcoming workout sent")
+                : String(localized: "SlopMiles on your watch: \(workouts) upcoming workouts sent"))
+        }
+    }
+
+    private func statusRow(_ color: Color, _ text: String) -> some View {
+        HStack(spacing: 10) {
+            Circle().fill(color).frame(width: 8, height: 8)
+            Text(text).bodyFont(14, weight: .semibold)
+        }
     }
 
     @ViewBuilder
@@ -660,13 +689,12 @@ struct AppleWatchSection: View {
             ? watch.lastError
             : String(localized: "SlopMiles isn't allowed to schedule workouts. In the Watch app on this iPhone, open Workout and allow SlopMiles.")
         let count = watch.scheduledCount
-        HStack(spacing: 10) {
-            Circle()
-                .fill(problem != nil ? Hue.rose.solid : count > 0 ? Hue.emerald.solid : Hue.amber.solid)
-                .frame(width: 8, height: 8)
-            Text(count == 0 ? "No upcoming workouts scheduled" : count == 1 ? "1 upcoming workout scheduled" : "\(count) upcoming workouts scheduled")
-                .bodyFont(14, weight: .semibold)
-        }
+        statusRow(
+            problem != nil ? Hue.rose.solid : count > 0 ? Hue.emerald.solid : Hue.amber.solid,
+            count == 0 ? String(localized: "No upcoming workouts scheduled")
+                : count == 1 ? String(localized: "1 upcoming workout scheduled")
+                : String(localized: "\(count) upcoming workouts scheduled")
+        )
         if let problem {
             Text(problem)
                 .bodyFont(12)

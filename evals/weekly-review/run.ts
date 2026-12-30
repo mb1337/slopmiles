@@ -98,6 +98,7 @@ async function runCase(testCase: WeeklyReviewCase, sample: number): Promise<Resu
   db.saveAthleteProfile(testCase.athlete);
   for (const race of testCase.races ?? []) db.saveRace(race);
   for (const memory of testCase.memories ?? []) db.saveCoachMemory(memory);
+  for (const course of testCase.courses ?? []) db.saveCourse(course);
 
   const startedAt = Date.now();
   try {

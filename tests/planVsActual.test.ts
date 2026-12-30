@@ -179,7 +179,7 @@ describe('planned vs actual', () => {
         {
           kind: 'work',
           planned: { repeat: 4, distanceMeters: 800, minSpeedMps: 4, maxSpeedMps: 4.2 },
-          pieces: [piece, { ...piece, averageSpeedMps: 4 }, piece],
+          pieces: [piece, { ...piece, durationSeconds: 200, averageSpeedMps: 4 }, piece],
           completed: 3,
           average: piece,
         },
@@ -188,7 +188,7 @@ describe('planned vs actual', () => {
     const rows = tableRows(html);
     assert.deepEqual(rows[2], ['Warmup', '15 min', '14m']);
     assert.equal(rows[3][0], '4 × 800 m');
-    assert.match(rows[3][2], /^4:04 \/km<span[^>]*>3 of 4 · slowest 4:10<\/span>$/);
+    assert.match(rows[3][2], /^3:15<span[^>]*>3 of 4 · 4:04 \/km · slowest 3:20<\/span>$/);
     assert.match(html, /changes in your pace/);
     assert.match(table(null), /couldn&#x27;t be told apart/);
   });

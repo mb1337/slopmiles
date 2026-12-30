@@ -28,6 +28,7 @@ import type {
   PushSubscriptionSummary,
   PushTestResult,
   UnreadResponse,
+  MeasuredCourse,
   RaceEvent,
   RunCorrection,
   RunNote,
@@ -42,6 +43,7 @@ import type {
   VdotSource,
   WeeklyReportRecord,
 } from '../../shared/types';
+import type { CourseFields } from '../../shared/courses';
 import type { WorkoutEffortResponse } from '../../shared/workoutEffort';
 import type { WorkoutComparisonResponse } from '../../shared/workoutComparison';
 
@@ -437,6 +439,26 @@ export const api = {
 
   deleteRace: (id: string) =>
     apiRequest<{ ok: boolean; races: RaceEvent[] }>(`/api/races/${id}`, {
+      method: 'DELETE',
+    }),
+
+  getCourses: () => apiRequest<{ courses: MeasuredCourse[] }>('/api/courses'),
+
+  createCourse: (payload: CourseFields) =>
+    apiRequest<{ course: MeasuredCourse; courses: MeasuredCourse[] }>('/api/courses', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  /** Workouts still to be run on the course get the changes too. */
+  updateCourse: (id: string, payload: CourseFields) =>
+    apiRequest<{ course: MeasuredCourse; courses: MeasuredCourse[] }>(`/api/courses/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+
+  deleteCourse: (id: string) =>
+    apiRequest<{ ok: boolean; courses: MeasuredCourse[] }>(`/api/courses/${id}`, {
       method: 'DELETE',
     }),
 

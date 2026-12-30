@@ -541,6 +541,24 @@ nonisolated extension APIClient {
         try await send(.get, "api/fitness")
     }
 
+    // Measured courses
+
+    func courses() async throws -> [MeasuredCourse] {
+        try await send(.get, "api/courses", as: CoursesResponse.self).courses
+    }
+
+    func createCourse(_ draft: CourseDraft) async throws -> [MeasuredCourse] {
+        try await send(.post, "api/courses", body: draft, as: CoursesResponse.self).courses
+    }
+
+    func updateCourse(id: String, _ draft: CourseDraft) async throws -> [MeasuredCourse] {
+        try await send(.put, "api/courses/\(id)", body: draft, as: CoursesResponse.self).courses
+    }
+
+    func deleteCourse(id: String) async throws -> [MeasuredCourse] {
+        try await send(.delete, "api/courses/\(id)", as: CoursesResponse.self).courses
+    }
+
     // Races
 
     func races() async throws -> [RaceEvent] {

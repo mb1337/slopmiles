@@ -1,5 +1,6 @@
 import { Check, ChevronDown, Dumbbell, Flag, StickyNote } from 'lucide-react';
 import type { ReactNode } from 'react';
+import { workoutPlaceLabel } from '../../shared/courses';
 import { shoeDisplayName } from '../../shared/runShoes';
 import type { TrainingDay } from '../../shared/trainingWeeks';
 import type { DefaultWorkoutTimes, ShoeWithStats, UnitPreference } from '../../shared/types';
@@ -110,7 +111,7 @@ export function WeekDayRow({
     meta.push(formatPace(day.runs[0].averageSpeedMps, units));
   }
   if (syncedStrength) meta.push(describeSyncedStrength(syncedStrength, timezone).summary[0]);
-  if (workout?.treadmill && !hasRuns) meta.push('Treadmill');
+  if (workout && !hasRuns && workoutPlaceLabel(workout)) meta.push(workoutPlaceLabel(workout));
 
   const [amount, amountNote] = hasRuns
     ? [`${done} min`, formatDistanceFromMeters(day.loggedDistanceMeters, units)]

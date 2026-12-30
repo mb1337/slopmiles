@@ -40,6 +40,7 @@ struct RootView: View {
         content
             .preferredColorScheme(appearance.colorScheme)
             .onOpenURL { url in
+                if url == LiveWorkoutAttributes.url { return LiveWorkoutStore.shared.open() }
                 if let route = NotificationRoute(appURL: url) {
                     // A widget tap: `MainTabView` opens the tab it points at.
                     if isSignedIn { PushRegistrar.shared.pendingRoute = route }

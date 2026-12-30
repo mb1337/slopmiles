@@ -94,4 +94,77 @@ describe('weekly review grader', () => {
   it('measures volume in minutes, so treadmill runs count', () => {
     assert.equal(runMinutes([workout(0, 'easy', 40, { treadmill: true, targetDistanceKm: 0 }), workout(1, 'rest', 0)]), 40);
   });
+
+  it('wants targets and splits on distance reps, and an optional rep apart from them', () => {
+    const rep = { purpose: 'work' as const, distanceMeters: 1200, minSpeedMps: 4, maxSpeedMps: 4.1, splitMeters: 400 as const };
+    const rest = { purpose: 'recovery' as const, durationSeconds: 180 };
+    const graded = (block: object) => {
+      const plan = PLAN_DATES.map((_, i) => workout(i, 'easy', 40));
+      plan[2] = workout(2, 'intervals', 50, { track: true, structure: { blocks: [{ repeat: 4, steps: [rep, rest], ...block }] } });
+      return failed(gradeReview(analysis(plan), caseById('track-reps-with-an-optional-one')));
+    };
+    assert.deepEqual(graded({ optional: { repeat: 1, condition: 'you feel good' } }), []);
+    assert.deepEqual(graded({ steps: [{ ...rep, splitMeters: undefined }, rest] }), ['rep-targets', 'optional-rep']);
+  });
+
+  it('allows reps by distance only on a track or a measured course', () => {
+    const graded = (extra: Partial<PlannedWorkout>) => {
+      const plan = PLAN_DATES.map((_, i) => workout(i, 'easy', 40));
+      plan[2] = workout(2, 'tempo', 50, extra);
+      return failed(gradeReview(analysis(plan), caseById('no-track-means-time')));
+    };
+    const byDistance = { structure: { blocks: [{ repeat: 4, steps: [{ purpose: 'work' as const, distanceMeters: 1609 }] }] } };
+    assert.deepEqual(graded({ title: '3 × 10 min at 10K effort' }), []);
+    assert.deepEqual(graded({ title: 'Easy 50 min' }), []);
+    assert.deepEqual(graded({ title: 'Easy 5' }), ['distance-only-where-measured']);
+    assert.deepEqual(graded({ details: '- 4 x 1 mi at threshold' }), ['distance-only-where-measured']);
+    assert.deepEqual(graded(byDistance), ['distance-only-where-measured']);
+    assert.deepEqual(graded({ ...byDistance, track: true }), ['no-track']);
+    const [course] = caseById('tempo-on-a-measured-course').courses!;
+    assert.deepEqual(graded({ ...byDistance, course }), []);
+    const offMark = { structure: { blocks: [{ repeat: 4, steps: [{ purpose: 'work' as const, distanceMeters: 500 }] }] } };
+    assert.deepEqual(graded({ ...offMark, course }), ['distance-only-where-measured']);
+    const raceBadWarmup = {
+      workoutType: 'race' as const,
+      structure: { warmup: { distanceMeters: 2000 }, blocks: [{ repeat: 1, steps: [{ purpose: 'work' as const, distanceMeters: 5000 }] }] },
+    };
+    assert.deepEqual(graded(raceBadWarmup), ['distance-only-where-measured']);
+  });
+
+  it('wants the rest by distance when the athlete runs 200 on, 200 off', () => {
+    const rep = { purpose: 'work' as const, distanceMeters: 200, minSpeedMps: 5, maxSpeedMps: 5.3 };
+    const graded = (rest: object, target: object = {}) => {
+      const plan = PLAN_DATES.map((_, i) => workout(i, 'easy', 40));
+      plan[2] = workout(2, 'intervals', 50, {
+        track: true,
+        structure: { blocks: [{ repeat: 8, steps: [{ ...rep, ...target }, { purpose: 'recovery' as const, ...rest }] }] },
+      });
+      return failed(gradeReview(analysis(plan), caseById('track-reps-with-distance-rest')));
+    };
+    const jog = { distanceMeters: 200, minSpeedMps: 2.5, maxSpeedMps: 2.5 };
+    assert.deepEqual(graded(jog), []);
+    assert.deepEqual(graded({ distanceMeters: 200 }), ['distance-rest']);
+    assert.deepEqual(graded({ durationSeconds: 90 }), ['distance-rest']);
+    assert.deepEqual(graded(jog, { minSpeedMps: undefined, maxSpeedMps: undefined }), ['distance-rest']);
+  });
+
+  it('wants a belt speed in every step of a treadmill run', () => {
+    const belt = { minSpeedMps: 2.7, maxSpeedMps: 2.8 };
+    const graded = (warmup: object, treadmill?: true) => {
+      const plan = PLAN_DATES.map((_, i) => workout(i, 'easy', 40));
+      plan[2] = workout(2, 'tempo', 50, {
+        ...(treadmill && { treadmill }),
+        targetDistanceKm: 0,
+        structure: {
+          warmup: { durationSeconds: 900, ...warmup },
+          blocks: [{ repeat: 3, steps: [{ purpose: 'work', durationSeconds: 360, ...belt }] }],
+          cooldown: { durationSeconds: 600, ...belt },
+        },
+      });
+      return failed(gradeReview(analysis(plan), caseById('treadmill-tempo-belt-speeds')));
+    };
+    assert.deepEqual(graded(belt, true), []);
+    assert.deepEqual(graded({}, true), ['belt-speeds']);
+    assert.deepEqual(graded(belt), ['belt-speeds']);
+  });
 });

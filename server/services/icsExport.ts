@@ -1,3 +1,4 @@
+import { workoutPlaceLabel } from '../../shared/courses.js';
 import { formatDistance } from '../../shared/format.js';
 import type { DefaultWorkoutTimes, UnitPreference, WeeklyReportRecord } from '../../shared/types.js';
 import {
@@ -38,8 +39,10 @@ export function buildIcsForReport(
     const scheduledTime = resolveWorkoutScheduledTime(w, defaultTimes);
     const startMinutes = parseScheduledTimeMinutes(scheduledTime);
     const durationMin = w.targetDurationMinutes > 0 ? w.targetDurationMinutes : 45;
+    const label = workoutPlaceLabel(w);
+    const place = label ? ` (${w.course ? label : label.toLowerCase()})` : '';
     const desc = [
-      `Type: ${w.workoutType.toUpperCase()}${w.treadmill ? ' (treadmill)' : ''}`,
+      `Type: ${w.workoutType.toUpperCase()}${place}`,
       w.targetDurationMinutes > 0
         ? `Duration: ${w.targetDurationMinutes} min${w.targetDistanceKm > 0 ? ` (~${formatDistance(w.targetDistanceKm, units)})` : ''}`
         : 'Rest Day',
@@ -74,7 +77,7 @@ export function buildIcsForReport(
       `UID:${w.id}@slopmiles.local`,
       dtStartLine,
       dtEndLine,
-      `SUMMARY:${w.title.replace(/,/g, '\\,')}${w.treadmill ? ' (treadmill)' : ''}`,
+      `SUMMARY:${`${w.title}${place}`.replace(/[\\;,]/g, '\\$&')}`,
       `DESCRIPTION:${desc}`,
       'END:VEVENT'
     );

@@ -14,7 +14,7 @@ extension Color {
 }
 
 extension UIColor {
-    convenience init(hex: UInt32, alpha: Double = 1) {
+    nonisolated convenience init(hex: UInt32, alpha: Double = 1) {
         self.init(
             red: CGFloat((hex >> 16) & 0xFF) / 255,
             green: CGFloat((hex >> 8) & 0xFF) / 255,

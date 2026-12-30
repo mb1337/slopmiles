@@ -116,6 +116,8 @@ function validateRoadmapObj(obj, label, requirePopulated, requireFutureEndDate =
   }
 }
 
+const TIME_RANGE_RE = /^(\d{1,2}(?::[0-5]\d){1,2})(?:\s*[-–]\s*(\d{1,2}(?::[0-5]\d){1,2}))?$/;
+const clock = (text) => text.split(':').reduce((total, part) => total * 60 + Number(part), 0);
 const isRange = (v, re) => typeof v === 'string' && re.test(v.trim());
 
 function validateTreadmill(w, label) {
@@ -131,6 +133,90 @@ function validateTreadmill(w, label) {
   if (w.targetDistanceKm) {
     errors.push(`${label}: treadmill runs are planned by time, so targetDistanceKm must be 0`);
   }
+}
+
+const courses = (() => {
+  const list = readJson('courses.json', []);
+  return Array.isArray(list) ? list : [];
+})();
+const tracks = (() => {
+  const list = readJson('tracks.json', []);
+  return Array.isArray(list) ? list : [];
+})();
+const findCourse = (w) =>
+  typeof w?.course === 'string'
+    ? (courses.find((c) => c.id === w.course.trim()) ??
+      courses.find((c) => c.name.toLowerCase() === w.course.trim().toLowerCase()))
+    : undefined;
+
+/** Days planned before runs off a track or course went by time only. They keep their unchanged steps. */
+const preservedUnmeasured = config.preservedUnmeasured && typeof config.preservedUnmeasured === 'object' ? config.preservedUnmeasured : {};
+/** Days that already had a deleted course keep it only if untouched on that same date. */
+const preservedCourses = config.preservedCourses && typeof config.preservedCourses === 'object' ? config.preservedCourses : {};
+const placeKey = (w) => `${Boolean(w?.treadmill)}|${Boolean(w?.track)}|${findCourse(w)?.id ?? ''}`;
+const isPreservedUnmeasured = (w) => {
+  const kept = w?.date ? preservedUnmeasured[w.date] : undefined;
+  return Boolean(kept && kept.place === placeKey(w) && JSON.stringify(w.structure ?? null) === JSON.stringify(kept.structure ?? null));
+};
+
+/** Mirrors `isCourseDistance` in shared/courses.ts. */
+function isCourseDistance({ distanceMeters: length, layout, splitsAtMeters }, meters) {
+  const loop = layout === 'loop';
+  const marks = [0, ...splitsAtMeters, length];
+  const period = loop ? length : 2 * length;
+  const unrolled = loop ? marks : marks.flatMap((mark) => [mark, -mark]);
+  return unrolled.some((from) =>
+    unrolled.some((to) => {
+      const past = (((meters - (to - from)) % period) + period) % period;
+      return Math.min(past, period - past) <= 5;
+    })
+  );
+}
+
+function validatePlace(w, label) {
+  if (w?.track !== undefined && typeof w.track !== 'boolean') {
+    errors.push(`${label}: "track" must be true, or left out`);
+  }
+  const places = [w?.treadmill && 'treadmill', w?.track && 'track', w?.course && 'course'].filter(Boolean);
+  if (places.length > 1) errors.push(`${label}: a run is in one place, so keep only one of "${places.join('", "')}"`);
+  if (['rest', 'strength', 'cross'].includes(w?.workoutType)) {
+    for (const key of ['track', 'course']) {
+      if (w[key]) errors.push(`${label}: a ${w.workoutType} day can't have "${key}"; remove it`);
+    }
+    return;
+  }
+  if (w?.course) {
+    const course = findCourse(w);
+    const activeCourses = courses.filter((c) => !c.removed);
+    if (!course) {
+      const isTrack = tracks.some((t) => t.name.toLowerCase() === String(w.course).trim().toLowerCase());
+      errors.push(
+        isTrack
+          ? `${label}: "${w.course}" is a track; set "track": true instead of "course"`
+          : activeCourses.length
+          ? `${label}: "course" must be the id of a course in courses.json: ${activeCourses.map((c) => `${c.id} (${c.name})`).join(', ')}`
+          : `${label}: the athlete has no measured courses; remove "course" and plan by time or on a track`
+      );
+    } else if (course.removed && preservedCourses[w.date] !== course.id) {
+      errors.push(`${label}: "${course.name}" was removed; never pick a course marked removed`);
+    }
+  }
+  if (w && !w.track && !w.course && w.workoutType !== 'race' && w.targetDistanceKm > 0 && w.targetDurationMinutes === 0) {
+    errors.push(`${label}: runs that aren't on a track or measured course go by time, so set targetDurationMinutes`);
+  }
+}
+
+/** Mirrors `allowsStepMeters` in shared/courses.ts: what's wrong with a step by distance, if anything. */
+function metersProblem(w, meters, isWork) {
+  if (w.track || w.treadmill || isPreservedUnmeasured(w) || !isNum(meters)) return '';
+  const course = findCourse(w);
+  if (course && isCourseDistance(course, meters)) return '';
+  if (w.workoutType === 'race' && isWork) return '';
+  if (course) {
+    const marks = [0, ...course.splitsAtMeters, course.distanceMeters].join(', ');
+    return `of ${meters} m doesn't start and end at marks of "${course.name}" (${course.layout}, marks at ${marks} m); change the distance or use "seconds"`;
+  }
+  return 'goes by "meters", but this run isn\'t on a track or measured course; use "seconds", or set "track": true if it should be on a track';
 }
 
 /** Mirrors `parseCoachStructure` in shared/workoutStructure.ts, which drops a structure that breaks these rules. */
@@ -149,6 +235,8 @@ function validateStructure(w, label) {
   }
   const checkStep = (step, where) => {
     if (!step || typeof step !== 'object') return fail(where, 'must be an object');
+    const problem = metersProblem(w, step.meters, step.purpose === 'work');
+    if (problem) fail(where, problem);
     if (w.treadmill && (step.seconds === undefined || step.meters !== undefined || step.pace)) {
       fail(where, 'needs "seconds" and can\'t have "meters" or "pace" on a treadmill run; give a belt "speed" instead');
     }
@@ -171,7 +259,27 @@ function validateStructure(w, label) {
     if (step.meters !== undefined && !(isNum(step.meters) && step.meters >= 20 && step.meters <= 200000)) {
       fail(where, '"meters" must be a number from 20 to 200000');
     }
-    if (step.pace && step.hr) fail(where, 'takes "pace" or "hr", not both');
+    if ((step.pace || step.time) && step.hr) fail(where, 'takes "pace" or "time", or "hr", not both');
+    if (step.pace && step.meters !== undefined) {
+      fail(where, 'is by distance, so give the "time" the whole step should take instead of "pace", e.g. "3:12-3:17"');
+    }
+    if (step.time) {
+      const [, fast, slow = fast] = TIME_RANGE_RE.exec(String(step.time).trim()) ?? [];
+      if (step.meters === undefined) fail(where, '"time" goes with "meters"; on a step with "seconds" use "pace"');
+      else if (!fast) fail(where, '"time" must be the whole step\'s time, e.g. "3:12-3:17"');
+      else if (![fast, slow].every((t) => step.meters / clock(t) >= 0.8 && step.meters / clock(t) <= 9)) {
+        fail(where, `"time" of ${step.time} doesn't fit ${step.meters} m`);
+      }
+    }
+    if (step.split !== undefined) {
+      if (step.meters === undefined) fail(where, '"split" is only for steps with "meters"');
+      else if (step.split !== 200 && step.split !== 400) fail(where, '"split" must be 200 or 400');
+      else if (findCourse(w)) fail(where, '"split" is only for a track; a course gives splits at its own marks');
+      else if (!w.track && !isPreservedUnmeasured(w)) fail(where, '"split" is only for a track; leave it out here');
+    }
+    if (step.cue !== undefined && !(typeof step.cue === 'string' && step.cue.trim() && step.cue.trim().length <= 40)) {
+      fail(where, '"cue" must be a few words, 40 characters at most');
+    }
     if (step.pace && !isRange(step.pace, new RegExp(`^\\d{1,2}:[0-5]\\d\\s*[-–]\\s*\\d{1,2}:[0-5]\\d(\\s*/\\s*${units})?$`))) {
       fail(where, `"pace" must be a range per ${units}, e.g. "6:25-6:35"`);
     }
@@ -181,9 +289,11 @@ function validateStructure(w, label) {
     return undefined;
   };
   const steps = [];
+  let totalSteps = 0;
   if (s.warmup) {
     checkStep(s.warmup, 'warmup');
     steps.push(s.warmup);
+    totalSteps += 1;
   }
   let hasWork = false;
   s.blocks.forEach((block, b) => {
@@ -201,24 +311,40 @@ function validateStructure(w, label) {
       if (step?.purpose === 'work') hasWork = true;
       else if (step?.purpose !== 'recovery') fail(`blocks[${b}].steps[${i}]`, '"purpose" must be "work" or "recovery"');
     });
+    if (block.optional !== undefined && block.optional !== null) {
+      const extra = block.optional;
+      if (!Number.isInteger(extra?.repeat) || extra.repeat < 1 || extra.repeat > 5) {
+        fail(`blocks[${b}].optional`, '"repeat" must be a whole number from 1 to 5');
+      }
+      if (typeof extra?.if !== 'string' || !extra.if.trim() || extra.if.trim().length > 80) {
+        fail(`blocks[${b}].optional`, '"if" must say when to add it, in 80 characters at most, e.g. "you feel good"');
+      }
+      if (block.steps[block.steps.length - 1]?.purpose !== 'recovery') {
+        fail(`blocks[${b}].optional`, 'needs the block to end with a recovery, which is when the athlete decides');
+      }
+    }
+    const optionalRepeat = Number.isInteger(block.optional?.repeat) && block.optional.repeat > 0 ? block.optional.repeat : 0;
+    totalSteps += (repeat + optionalRepeat) * block.steps.length;
     for (let i = 0; i < repeat; i++) steps.push(...block.steps);
   });
   if (s.cooldown) {
     checkStep(s.cooldown, 'cooldown');
     steps.push(s.cooldown);
+    totalSteps += 1;
   }
   if (!hasWork) fail('blocks', 'need at least one step with "purpose": "work"');
-  if (steps.length > 120) fail('blocks', 'add up to more than 120 steps');
+  if (totalSteps > 120) fail('blocks', 'add up to more than 120 steps');
   if (errors.length > before || !(w.targetDurationMinutes > 0)) return;
 
   // Steps given as a distance without a pace are timed at the session's average pace, so allow for error.
   const secondsPerMeter = w.targetDistanceKm > 0 ? (w.targetDurationMinutes * 60) / (w.targetDistanceKm * 1000) : 0.37;
-  const clock = (text) => text.split(':').reduce((total, part) => total * 60 + Number(part), 0);
   const minutes =
     steps.reduce((total, step) => {
       if (step.seconds) return total + step.seconds;
       if (!step.meters) return total;
-      const paces = step.pace?.match(/\d{1,2}:\d{2}/g)?.map(clock);
+      const times = typeof step.time === 'string' ? step.time.match(/\d{1,2}(?::\d{2}){1,2}/g)?.map(clock) : undefined;
+      if (times) return total + (times[0] + times[times.length - 1]) / 2;
+      const paces = typeof step.pace === 'string' ? step.pace.match(/\d{1,2}:\d{2}/g)?.map(clock) : undefined;
       const perMeter = paces ? (paces[0] + paces[1]) / 2 / (units === 'mi' ? MILE : 1000) : secondsPerMeter;
       return total + step.meters * perMeter;
     }, 0) / 60;
@@ -473,6 +599,7 @@ function validateChatWorkspace() {
           const mdPath = path.join(root, 'plan', w?.workoutFile || `workouts/${w?.date}.md`);
           if (!w?.readOnly) {
             validateTreadmill(w, `plan/schedule.json[${i}] (${w?.date})`);
+            validatePlace(w, `plan/schedule.json[${i}] (${w?.date})`);
             validateStructure(w, `plan/schedule.json[${i}] (${w?.date})`);
             validateStrengthStructure(w, `plan/schedule.json[${i}] (${w?.date})`, mdPath);
           }
@@ -712,6 +839,7 @@ function validateReviewWorkspace() {
         const mdPath = path.join(root, 'output', w?.workoutFile || `workouts/${w?.date}.md`);
         if (!w?.readOnly) {
           validateTreadmill(w, `output/schedule.json[${i}] (${w?.date})`);
+          validatePlace(w, `output/schedule.json[${i}] (${w?.date})`);
           validateStructure(w, `output/schedule.json[${i}] (${w?.date})`);
           validateStrengthStructure(w, `output/schedule.json[${i}] (${w?.date})`, mdPath);
         }
@@ -780,6 +908,29 @@ function printPlanTotals(rel, roadmapRel) {
     const { targetWeeklyMinutesMin: min, targetWeeklyMinutesMax: max } = phase;
     const verdict = runMinutes < min ? 'below' : runMinutes > max ? 'above' : 'within';
     console.log(`- Roadmap phase "${phase.name}": ${min}-${max} min/wk, so this plan is ${verdict} target`);
+  }
+  for (const w of runs) {
+    if (w.readOnly || w.treadmill) continue;
+    for (const step of (Array.isArray(w.structure?.blocks) ? w.structure.blocks : []).flatMap((b) => b?.steps ?? [])) {
+      const [, fast, slow = fast] = TIME_RANGE_RE.exec(String(step?.time ?? '').trim()) ?? [];
+      if (!fast || !step.meters) continue;
+      const perUnit = (units === 'mi' ? MILE : 1000) / step.meters;
+      const pace = [fast, slow].map((t) => Math.round(clock(t) * perUnit)).map((t) => `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`);
+      console.log(`- ${w.date} ${step.meters} m in ${step.time} is ${pace.join('-')} per ${units}`);
+    }
+  }
+  for (const w of runs) {
+    if (w.readOnly || w.treadmill || w.track || w.course || w.workoutType === 'race' || isPreservedUnmeasured(w)) continue;
+    const file = path.join(path.dirname(path.join(root, rel)), w.workoutFile || `workouts/${w.date}.md`);
+    const text = `${w.title}\n${fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : ''}`;
+    // "10K effort" and "8:30 per mile" are fine: they say how fast to run, not how far.
+    const found =
+      text.match(/\b\d+(?:\.\d+)?[\s-]?(?:mi|miles?|km|k|m|meters?|kilometers?)\b(?!\s*(?:race\s+)?(?:pace|effort|race))/i) ??
+      // "Easy 5" and "Long run 11" name miles too.
+      String(w.title).match(/\b(?:easy|long|recovery|steady|run)\s+\d{1,2}(?:\.\d+)?\b(?!\s*(?:[×x:%–-]|min|s\b|sec|h))/i);
+    if (found) {
+      console.log(`- CHECK: ${w.date} "${w.title}" says "${found[0]}", but it isn't on a track or measured course. If that's how far to run, give the time instead`);
+    }
   }
   for (const w of hard) {
     if (!w.structure && !w.readOnly) {

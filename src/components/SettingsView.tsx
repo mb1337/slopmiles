@@ -66,6 +66,7 @@ import { GarminSection } from './GarminSection';
 import { ScheduleView } from './ScheduleView';
 import { CoachMemoriesSection } from './CoachMemoriesSection';
 import { SummaryModelPicker } from './SummaryModelPicker';
+import { CoursesSection } from './CoursesSection';
 import { ShoeRotationSettings, type ShoeRotationSettingsProps } from './ShoeRotationSettings';
 
 const AI_PROVIDER_OPTIONS: readonly AiProviderMode[] = [
@@ -96,6 +97,8 @@ interface SettingsViewProps {
   onToggleRetireShoe: ShoeRotationSettingsProps['onToggleRetireShoe'];
   onDeleteShoe: ShoeRotationSettingsProps['onDeleteShoe'];
   onReorderShoes: ShoeRotationSettingsProps['onReorderShoes'];
+  /** Reloads the plan after a setting changed its workouts. */
+  onPlanChanged: () => void;
 }
 
 type ProfileSaveStatus = 'idle' | 'error';
@@ -123,6 +126,7 @@ export function SettingsView({
   onToggleRetireShoe,
   onDeleteShoe,
   onReorderShoes,
+  onPlanChanged,
 }: SettingsViewProps) {
 
   const nameId = useId();
@@ -1042,6 +1046,8 @@ export function SettingsView({
             onReorderShoes={onReorderShoes}
           />
 
+          <CoursesSection units={athlete.units} onPlanChanged={onPlanChanged} />
+
           {/* Theme & Appearance */}
           <section className="border-t border-black/[0.08] pt-7 dark:border-white/[0.08]">
             <div className="flex flex-wrap items-center justify-between gap-3">
@@ -1831,6 +1837,7 @@ export function SettingsView({
             <li>Macrocycle roadmaps &amp; assessments</li>
             <li>Coach notes &amp; chat history</li>
             <li>Shoes &amp; their photos</li>
+            <li>Tracks and measured courses</li>
             <li>Races, VDOT history &amp; review logs</li>
           </ul>
           <p className="border-l-2 border-black/[0.12] pl-3 text-xs text-stone-600 dark:border-white/[0.15] dark:text-stone-300">

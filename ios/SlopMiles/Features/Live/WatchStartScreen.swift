@@ -1,0 +1,150 @@
+import SwiftUI
+
+/// Starts a planned workout on Apple Watch. Only shown while that's possible.
+struct WatchStartButton: View {
+    var workout: PlannedWorkout
+    var isStrength: Bool
+
+    var body: some View {
+        if LiveWorkoutStore.shared.workout == nil,
+           let plan = WatchLink.shared.plan(for: workout.id, isStrength: isStrength), !plan.isDone {
+            Button { WatchStarter.shared.open(plan) } label: {
+                Label("Start on Apple Watch", systemImage: "applewatch").labelStyle(TightLabelStyle())
+            }
+            .buttonStyle(AccentButtonStyle(fill: isStrength ? Color(hex: Hue.violet.c600) : nil, fullWidth: false))
+            .accessibilityHint("Gets your watch ready. Nothing is recorded until you start.")
+        }
+    }
+}
+
+/// The watch getting a workout ready, and the button that starts it. Nothing is recorded before that,
+/// and neither heart rate nor GPS has to be found first.
+struct WatchStartScreen: View {
+    @Environment(\.slop) private var slop
+    @Environment(\.verticalSizeClass) private var height
+    private var starter: WatchStarter { .shared }
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 1)) { context in
+            if let plan = starter.plan {
+                let isLost = starter.isLost(at: context.date)
+                VStack(alignment: .leading, spacing: 0) {
+                    header(plan, isLost: isLost)
+                    Spacer(minLength: 12)
+                    main(isLost: isLost).frame(maxWidth: .infinity, alignment: .leading)
+                    Spacer(minLength: 12)
+                    button(isLost: isLost)
+                }
+                .padding(.horizontal, 20)
+                .padding(.bottom, 16)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(slop.ground.ignoresSafeArea())
+    }
+
+    private func header(_ plan: WatchPlan, isLost: Bool) -> some View {
+        HStack(alignment: .top, spacing: 12) {
+            VStack(alignment: .leading, spacing: 1) {
+                Text(plan.title).displayFont(22).foregroundStyle(SlopTheme.ink).lineLimit(2)
+                if isLost {
+                    Label("Watch not connected", systemImage: "applewatch.slash")
+                        .bodyFont(13, weight: .medium).foregroundStyle(.orange)
+                } else if starter.phase == .ready, let place = starter.readiness.place {
+                    Text(place).bodyFont(13).foregroundStyle(SlopTheme.muted).lineLimit(1)
+                }
+            }
+            Spacer(minLength: 0)
+            Button("Cancel") { starter.cancel() }.buttonStyle(OutlineButtonStyle())
+        }
+        .padding(.top, 8)
+    }
+
+    @ViewBuilder
+    private func main(isLost: Bool) -> some View {
+        switch starter.phase {
+        case .opening: waiting(String(localized: "Opening SlopMiles on your watch…"))
+        case .settingUp:
+            waiting(
+                String(localized: "Getting your watch ready…"),
+                note: String(localized: "If your watch asks for access to Health or your location, allow it there.")
+            )
+        case .ready: ready.opacity(isLost ? 0.4 : 1)
+        case .failed(let failure):
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Couldn't Start").displayFont(28).foregroundStyle(SlopTheme.ink)
+                Text(explain(failure)).bodyFont(17).foregroundStyle(SlopTheme.secondary)
+            }
+        }
+    }
+
+    private func waiting(_ title: String, note: String? = nil) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            ProgressView().controlSize(.large)
+            Text(title).displayFont(24).foregroundStyle(SlopTheme.ink)
+            if let note { Text(note).bodyFont(15).foregroundStyle(SlopTheme.muted) }
+        }
+    }
+
+    private var ready: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .firstTextBaseline, spacing: 12) {
+                Image(systemName: "heart.fill").font(.system(size: 36)).foregroundStyle(.red)
+                LiveNumber(
+                    value: starter.readiness.heartRate.map { "\(Int($0.rounded()))" } ?? "--",
+                    size: height == .compact ? 88 : 120,
+                    color: starter.readiness.heartRate == nil ? SlopTheme.muted.opacity(0.4) : SlopTheme.ink
+                )
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Heart rate")
+            .accessibilityValue(starter.readiness.heartRate.map { "\(Int($0.rounded()))" } ?? String(localized: "Not found yet"))
+            if starter.readiness.heartRate == nil {
+                Text("Finding heart rate…").bodyFont(17).foregroundStyle(SlopTheme.muted)
+            }
+            switch starter.readiness.gps {
+            case nil: EmptyView()
+            case .finding: Text("Finding GPS…").bodyFont(17).foregroundStyle(SlopTheme.muted)
+            case .ready: Text("GPS ready").bodyFont(17, weight: .medium).foregroundStyle(Hue.emerald.strongText)
+            case .denied:
+                Text("Location is off, so there's no route. Turn it on for SlopMiles in the watch's Settings.")
+                    .bodyFont(17).foregroundStyle(Hue.orange.strongText)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func button(isLost: Bool) -> some View {
+        switch starter.phase {
+        case .opening, .settingUp: EmptyView()
+        case .ready:
+            VStack(alignment: .leading, spacing: 10) {
+                if starter.hasMissedStart {
+                    Text("Your watch didn't answer. Try again, or start on the watch.")
+                        .bodyFont(15).foregroundStyle(Hue.orange.strongText)
+                }
+                mainButton(starter.isStarting ? "Starting…" : "Start", image: "play.fill") { Task { await starter.start() } }
+                    .disabled(starter.isStarting || isLost)
+                    .opacity(starter.isStarting || isLost ? 0.5 : 1)
+            }
+        case .failed: mainButton("Try Again", image: "arrow.clockwise") { starter.retry() }
+        }
+    }
+
+    private func mainButton(_ title: LocalizedStringKey, image: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label(title, systemImage: image).bodyFont(20, weight: .bold).frame(maxWidth: .infinity, minHeight: 64)
+        }
+        .buttonStyle(LiveControlStyle(isMain: true))
+    }
+
+    private func explain(_ failure: WatchStarter.Failure) -> String {
+        switch failure {
+        case .unreachable:
+            String(localized: "Your watch didn't answer. Check that it's on your wrist, unlocked and near this iPhone, or open SlopMiles on it.")
+        case .busy: String(localized: "SlopMiles on your watch is busy with another workout. Finish or save that one first.")
+        case .outdated: String(localized: "SlopMiles on your watch needs an update. You can still start this workout on the watch.")
+        case .watch(let reason): reason
+        }
+    }
+}

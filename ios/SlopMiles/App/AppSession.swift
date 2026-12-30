@@ -13,6 +13,8 @@ final class AppSession {
     private(set) var reports: [WeeklyReport] = []
     private(set) var runs: [SyncedRun] = []
     private(set) var races: [RaceEvent] = []
+    /// The athlete's tracks and measured courses. Nil until loaded, and from servers without them.
+    private(set) var courses: [MeasuredCourse]?
     private(set) var shoes: [Shoe] = [] {
         didSet {
             followPendingCuration()
@@ -152,6 +154,9 @@ final class AppSession {
         stopWatchingGeneration()
         health.stop()
         watch.stop()
+        WatchStarter.shared.cancel()
+        // This server's runs and tracks shouldn't stay in the watch app either.
+        WatchLink.shared.send(RunPlanBook(units: units.units, plans: [], tracks: []))
         shoeImages.removeAll()
         curationRefresh?.cancel()
         curationRefresh = nil
@@ -200,6 +205,13 @@ final class AppSession {
             units: settings.athlete.units,
             defaultTimes: settings.defaultWorkoutTimes
         ))
+        WatchLink.shared.send(WatchLink.book(
+            weeks: trainingWeeks,
+            today: today,
+            units: settings.athlete.units,
+            defaultTimes: settings.defaultWorkoutTimes,
+            courses: courses
+        ))
     }
 
     /// Runs an API call, returning to pairing if the server says the token is no longer valid.
@@ -221,15 +233,16 @@ final class AppSession {
         async let settings: Void = loadSettings()
         async let races: Void = loadRaces()
         async let shoes: Void = loadShoes()
+        async let courses: Void = loadCourses()
         async let generation: Void = checkGeneration()
         async let roadmaps: Void = loadRoadmaps()
         async let fitness: Void = loadFitness()
         if includeRunsAndReports {
             async let reports: Void = loadReports()
             async let runs: Void = loadRunsQuietly()
-            _ = await (meta, settings, reports, races, shoes, generation, runs, roadmaps, fitness)
+            _ = await (meta, settings, reports, races, shoes, courses, generation, runs, roadmaps, fitness)
         } else {
-            _ = await (meta, settings, races, shoes, generation, roadmaps, fitness)
+            _ = await (meta, settings, races, shoes, courses, generation, roadmaps, fitness)
         }
         rebuildTrainingWeeks()
     }
@@ -397,6 +410,26 @@ final class AppSession {
         }
     }
 
+    func loadCourses() async {
+        guard let courses = try? await call({ try await $0.courses() }) else { return }
+        self.courses = courses
+        updateWatch()
+    }
+
+    /// An edited course also changes the workouts still to be run on it, and what the watch has.
+    func saveCourse(_ draft: CourseDraft, id: String?) async throws {
+        courses = try await call { client in
+            if let id { try await client.updateCourse(id: id, draft) } else { try await client.createCourse(draft) }
+        }
+        if id != nil, draft.track != true { await loadReports() }
+        updateWatch()
+    }
+
+    func deleteCourse(_ course: MeasuredCourse) async throws {
+        courses = try await call { try await $0.deleteCourse(id: course.id) }
+        updateWatch()
+    }
+
     func loadRuns() async throws {
         let response = try await call { try await $0.runs() }
         runs = response.runs.sorted { $0.startDate > $1.startDate }
@@ -451,10 +484,11 @@ final class AppSession {
     /// Brings the watch up to date while the app stays in the background, such as a plan the coach
     /// wrote overnight.
     func refreshWatchInBackground() async {
-        guard watch.isEnabled else { return }
-        await loadReports()
+        async let reports: Void = loadReports()
+        async let courses: Void = loadCourses()
+        _ = await (reports, courses)
         updateWatch()
-        await watch.finishUpdates()
+        if watch.isEnabled { await watch.finishUpdates() }
     }
 
     /// After the data source changes, runs and roadmaps come from a different place.
@@ -695,6 +729,7 @@ final class AppSession {
         reports = []
         runs = []
         races = []
+        courses = nil
         fitness = nil
         shoes = []
         roadmaps = []

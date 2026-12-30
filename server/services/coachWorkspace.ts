@@ -14,6 +14,7 @@ import type {
   DefaultWorkoutTimes,
   MacrocyclePhaseType,
   MacrocycleRoadmap,
+  MeasuredCourse,
   PlannedWorkout,
   ProposedNoteRemoval,
   ProposedRaceAddition,
@@ -40,6 +41,7 @@ import type {
   WeeklyReviewAnalysis,
   VdotHistoryEntry,
   VdotRecord,
+  WorkoutCourse,
   WorkoutType,
 } from '../../shared/types.js';
 import {
@@ -69,6 +71,13 @@ import {
   type VdotDraft,
 } from '../../shared/vdot.js';
 import { parseFinishTime } from '../../shared/races.js';
+import {
+  allowsStepMeters,
+  isLoopCourse,
+  samePlace,
+  toWorkoutCourse,
+  workoutPlaceLabel,
+} from '../../shared/courses.js';
 import type { HealthCoachContext } from './appleHealth.js';
 import { buildSkillsSection, writeCoachSkills, type CoachSkill } from './coachSkills.js';
 import {
@@ -88,6 +97,7 @@ import { combineRuns, getSessionRuns, type SessionTotals } from '../../shared/wo
 import {
   parseCoachStrengthStructure,
   parseCoachStructure,
+  flattenStructure,
   strengthStructuresEqual,
   structuresEqual,
   toCoachStrengthStructure,
@@ -216,15 +226,27 @@ The athlete usually runs in ${JSON.stringify(location)}. ${
 `;
 }
 
-const workoutScheduleGuidance = `Valid \`workoutType\`: \`${VALID_WORKOUT_TYPES.join(' | ')}\`. Set duration and distance to \`0\` for \`rest\`, and distance to \`0\` for \`strength\` and \`cross\`.
-   - Calendar titles are plain text. Use 2–4 words (aim for 22 characters or fewer), e.g. "Easy run" or "3 × 5 min tempo". Omit day, total time and "+ strength" (separate badge).
+const buildWorkoutScheduleGuidance = (hasCourses: boolean) => `Valid \`workoutType\`: \`${VALID_WORKOUT_TYPES.join(' | ')}\`. Set duration and distance to \`0\` for \`rest\`, and distance to \`0\` for \`strength\` and \`cross\`.
+   - Calendar titles are plain text. Use 2–4 words (aim for 22 characters or fewer), e.g. "Easy run" or "3 × 5 min tempo". Omit day, total time and "+ strength" (separate badge). Name a distance only on a track, a measured course or a race: "Easy run", not "Easy 5", even if last week's title did.
    - For runs, give a short pace or effort cue in \`targetPaceDescription\` (e.g. "Conversational"). Keep duration, estimated km and pace consistent. Only set \`targetHrZone\` with known zones. For key workouts use \`rationale\` for one short, personal reason shown under "Coach's Note". All three fields are plain text. Leave unused fields empty.
+   - Decide where each run happens, because that decides how it is planned. **Every run that is not on a track or a measured course goes by time.** GPS is not exact enough to run a set distance by, so on those runs every \`structure\` step needs \`seconds\`, and the title, workout file and other text give minutes, never miles, km or meters to run. \`targetDistanceKm\` is still your estimate of the total, for weekly volume. The one exception is the race itself: the \`work\` step of a \`race\` goes by its distance.
+     Set \`track: true\` when a run should be done on a 400 m track, such as short reps or threshold reps that need exact distances. Without it the athlete won't know to go to one, so never just mention a track in the text. If the athlete has saved more than one (\`tracks.json\`), name the one to use in the workout file. Strides, hills, fartlek, easy and long runs don't need one. If the notes say the athlete can't get to a track, use ${hasCourses ? 'a measured course or ' : ''}time instead.
+${
+  hasCourses
+    ? `     Set \`course\` to an \`id\` from \`courses.json\` to use a stretch the athlete measured, for example for tempo or longer reps where a track would mean many laps. Read its \`notes\` first, and only use one that suits the session. Each step by \`meters\` has to start and end at a mark: the start, the end or a split in \`splitsAtMeters\`. On a \`loop\` it can go on for more laps; on a \`one way\` course the athlete turns around at the ends. Say in the workout file which mark each rep starts at. If the rest doesn't end at that mark, give it enough \`seconds\` to jog back. Leave \`split\` out, because the course's own marks give the splits. Never pick a course marked \`removed\`.`
+    : '     The athlete has saved no measured courses, so leave \`course\` out.'
+}
+     A run has at most one of \`track\`, \`course\` and \`treadmill\`.
    - Give every run with distinct parts (intervals, tempo, hills, strides, races, progression runs) a \`structure\`, so the app can compare each part with what was run. Leave it out of steady runs. It must describe the same session as the workout file, and its parts must add up to \`targetDurationMinutes\`.
-     Example: \`{ "warmup": { "seconds": 900 }, "blocks": [{ "repeat": 6, "steps": [{ "purpose": "work", "meters": 800, "pace": "6:25-6:35" }, { "purpose": "recovery", "seconds": 120 }] }], "cooldown": { "seconds": 600 } }\`
-     Each step takes \`seconds\` or \`meters\`, not both. \`purpose\` is \`work\` or \`recovery\`. A step can have a \`pace\` range per mile or km (the athlete's \`units\`) or an \`hr\` range in bpm ("150-160"), not both. Use several blocks when the sets differ. A race is one \`work\` step of the race distance, with the warm-up and cool-down around it.
+     Example with \`track: true\`: \`{ "warmup": { "seconds": 900 }, "blocks": [{ "repeat": 4, "steps": [{ "purpose": "work", "meters": 1200, "time": "4:48-4:54", "split": 400 }, { "purpose": "recovery", "seconds": 180 }], "optional": { "repeat": 1, "if": "you feel good and rep 4 was on time" } }], "cooldown": { "seconds": 600 } }\`
+     Each step takes \`seconds\` or \`meters\`, not both. \`purpose\` is \`work\` or \`recovery\`. Use several blocks when the sets differ. A race is one \`work\` step of the race distance, with the warm-up and cool-down around it by time.
+     A step by \`meters\` aims for a \`time\` range for the whole step (its distance times the pace, e.g. 1200 m at 6:30 per mile is 4:51), never a \`pace\`. The athlete runs these on splits, not live pace: on a track give reps and threshold work a \`split\` of \`200\` (reps under 1 km) or \`400\` (1 km and up), whichever divides the rep evenly (200 for 1 km), and the app works out the time for each split. Leave \`split\` out of races, which get a split every mile or km.
+     On a track or course a recovery can go by \`meters\` too, where the next rep starts at a line, such as 200 m on, 200 m off: \`{ "purpose": "work", "meters": 200, "time": "0:42-0:44" }, { "purpose": "recovery", "meters": 200, "time": "1:20" }\`. Every step by \`meters\` needs a \`time\`, however short. For a recovery it is a single value, how long the jog should take: the watch counts it down, and the next rep starts at the line. Use \`seconds\` when the length of the rest matters more than where it ends.
+     A step by \`seconds\`, such as fartlek or a tempo on the road, is run by feel: give it a short \`cue\` (e.g. "Hard but controlled", 40 characters at most) and, only as a guide, a \`pace\` range per mile or km (the athlete's \`units\`) or an \`hr\` range in bpm ("150-160"), not both.
+     \`optional\` on a block offers more repeats that the athlete can add during the last recovery, so the block must end with one. Use it when an extra rep would help on a good day and do no harm, not on every session. \`if\` is shown to the athlete after "Add a rep if". Leave optional repeats out of \`repeat\`, \`targetDurationMinutes\` and \`targetDistanceKm\`, and mention them in the workout file. Skipping them is never a miss.
    - Set \`treadmill: true\` on a run when the weather rules out a good session outside or the athlete asks for the treadmill. Leave it out of every other run, and never set it on a race. Plan these runs by time, belt speed, incline and heart rate. The distance a watch records on a treadmill is unreliable, so set \`targetDistanceKm\` to \`0\` and give no distances in any field or the workout file.
      Give speeds to set the belt to, in mph or km/h to match the athlete's \`units\` (60 ÷ minutes per mile or km, so 6:31 per mile is 9.2 mph). For a steady run put it in \`targetPaceDescription\` (e.g. "6.4 mph at 1%, conversational") and, with known zones, a bpm range in \`targetHrZone\` (e.g. "135-148 bpm").
-     Each \`structure\` step needs \`seconds\`, and takes \`speed\` (\`"9.2"\` or \`"9.0-9.4"\`) instead of \`pace\`, an \`incline\` in percent and an \`hr\` range, in any combination: \`{ "purpose": "work", "seconds": 240, "speed": "9.2", "incline": 1, "hr": "165-175" }\`. Set an incline when it matters, such as 1% to match running outside, or 4-8% at a slower speed for hills, and give recoveries their own so it is clear when to bring it back down. Heart rate lags, so leave \`hr\` out of work steps under 3 minutes. Where speed and heart rate are both given, heart rate decides: say in the workout file to slow the belt if it runs high. To move a run back outside, remove the flag and inclines, use \`pace\` again and set a distance.
+     Each \`structure\` step needs \`seconds\`, and takes \`speed\` (\`"9.2"\` or \`"9.0-9.4"\`) instead of \`pace\`, an \`incline\` in percent and an \`hr\` range, in any combination: \`{ "purpose": "work", "seconds": 240, "speed": "9.2", "incline": 1, "hr": "165-175" }\`. Set an incline when it matters, such as 1% to match running outside, or 4-8% at a slower speed for hills, and give recoveries their own so it is clear when to bring it back down. Always give \`warmup\`, \`cooldown\` and recoveries a \`speed\` too, even if an earlier plan left it out: the watch shows what to set the belt to from \`structure\`, not from the workout file. Heart rate lags, so leave \`hr\` out of work steps under 3 minutes. Where speed and heart rate are both given, heart rate decides: say in the workout file to slow the belt if it runs high. To move a run back outside, remove the flag and inclines, use \`pace\` or a \`cue\` again and set \`targetDistanceKm\`.
    - When you look back at a treadmill run, ignore its recorded distance and pace (also against the planned speed) unless the run has a distance correction from the treadmill, in which case its total distance and average pace can be trusted while raw watch splits remain unreliable. Judge uncorrected treadmill runs by time, heart rate and how it felt.
    - Give every standalone \`strength\` workout and every workout with a \`## Strength Add-on\` a \`strengthStructure\`, so the iOS app can send it to Apple Watch. Leave it out when there is no strength session. It must match the routine in the workout file or \`## Strength Add-on\`.
      Example: \`{ "title": "Runner Strength", "activity": "functional", "warmup": { "name": "Hip mobility", "seconds": 300 }, "blocks": [{ "repeat": 3, "steps": [{ "purpose": "work", "name": "Bulgarian split squat", "reps": "10/leg" }, { "purpose": "recovery", "seconds": 60 }] }, { "repeat": 3, "steps": [{ "purpose": "work", "name": "Side plank (L)", "seconds": 45 }, { "purpose": "work", "name": "Side plank (R)", "seconds": 45 }, { "purpose": "recovery", "seconds": 30 }] }], "cooldown": { "name": "Stretch", "seconds": 180 } }\`
@@ -420,6 +442,9 @@ interface WorkspaceScheduleEntry {
   targetPaceDescription?: string;
   targetHrZone?: string;
   treadmill?: boolean;
+  track?: boolean;
+  /** The id of a course in `courses.json`. */
+  course?: string;
   structure?: CoachStructure;
   strengthStructure?: CoachStrengthStructure;
   /** What was run for each step. Only on completed days. */
@@ -1037,6 +1062,10 @@ function writeCommonTools(
   options?: {
     initialCorrectionRunIds?: string[];
     initialRunNoteRunIds?: string[];
+    /** Days that can keep unchanged steps by distance away from a track or course: see `hasUnmeasuredSteps`. */
+    preservedUnmeasured?: Record<string, { place: string; structure: CoachStructure }>;
+    /** Days that already had a removed course and may keep it untouched. */
+    preservedCourses?: Record<string, string>;
     expectedPlanDays?: number;
     requireReviewMarkdown?: boolean;
     todayIso?: string;
@@ -1070,6 +1099,8 @@ function writeCommonTools(
         requireReviewMarkdown,
         initialCorrectionRunIds,
         initialRunNoteRunIds,
+        preservedUnmeasured: options?.preservedUnmeasured ?? {},
+        preservedCourses: options?.preservedCourses ?? {},
         maxFollowUpQuestions: MAX_FOLLOW_UP_QUESTIONS,
         maxFollowUpQuestionLength: MAX_FOLLOW_UP_QUESTION_LENGTH,
         vdotMin: VDOT_MIN,
@@ -1177,8 +1208,15 @@ function buildWorkoutChangeSummary(prev: PlannedWorkout, next: PlannedWorkout): 
   if (prev.targetDurationMinutes !== next.targetDurationMinutes) {
     parts.push(`${prev.targetDurationMinutes}m → ${next.targetDurationMinutes}m`);
   }
-  if (Boolean(prev.treadmill) !== Boolean(next.treadmill)) {
-    parts.push(next.treadmill ? 'moved to the treadmill' : 'moved back outside');
+  if (!samePlace(prev, next)) {
+    const place = (w: PlannedWorkout) => w.course?.name ?? `the ${workoutPlaceLabel(w).toLowerCase()}`;
+    parts.push(
+      workoutPlaceLabel(next)
+        ? `moved to ${place(next)}`
+        : prev.treadmill
+          ? 'moved back outside'
+          : `moved off ${place(prev)}`
+    );
   }
   if (parts.length > 0) return parts.join(' · ');
   if ((prev.strengthAddon ?? '') !== (next.strengthAddon ?? '')) return 'Updated strength add-on';
@@ -1205,6 +1243,8 @@ export function workoutToComparablePatch(w: PlannedWorkout): ProposedWorkoutPatc
     details: normalizeTextField(w.details),
     ...(w.structure ? { structure: w.structure } : {}),
     ...(w.treadmill ? { treadmill: w.treadmill } : {}),
+    ...(w.track ? { track: w.track } : {}),
+    ...(w.course ? { course: w.course } : {}),
     strengthAddon: normalizeStrengthAddon(w.strengthAddon) ?? '',
     ...(w.strengthStructure ? { strengthStructure: w.strengthStructure } : {}),
     rationale: normalizeTextField(w.rationale),
@@ -1223,7 +1263,7 @@ export function workoutPatchesDiffer(a: ProposedWorkoutPatch, b: ProposedWorkout
     normalizeTextField(a.targetHrZone) !== normalizeTextField(b.targetHrZone) ||
     normalizeTextField(a.details) !== normalizeTextField(b.details) ||
     !structuresEqual(a.structure, b.structure) ||
-    Boolean(a.treadmill) !== Boolean(b.treadmill) ||
+    !samePlace(a, b) ||
     (normalizeStrengthAddon(a.strengthAddon) ?? '') !==
       (normalizeStrengthAddon(b.strengthAddon) ?? '') ||
     !strengthStructuresEqual(a.strengthStructure, b.strengthStructure) ||
@@ -1231,12 +1271,105 @@ export function workoutPatchesDiffer(a: ProposedWorkoutPatch, b: ProposedWorkout
   );
 }
 
-/** A run's steps and treadmill flag, as they are in the coach's schedule files. */
+/** A course the coach can plan on, or one it can't any more but that a workout is still on. */
+type KnownCourse = MeasuredCourse | (WorkoutCourse & { notes?: undefined; removed: true });
+
+const hasActiveCourses = (courses: KnownCourse[]): boolean =>
+  courses.some((course) => !('removed' in course));
+
+function buildPreservedValidation(
+  workouts: Iterable<PlannedWorkout>,
+  units: UnitPreference,
+  courses: KnownCourse[]
+): {
+  preservedUnmeasured: Record<string, { place: string; structure: CoachStructure }>;
+  preservedCourses: Record<string, string>;
+} {
+  const removedIds = new Set(courses.filter((c) => 'removed' in c).map((c) => c.id));
+  const preservedUnmeasured: Record<string, { place: string; structure: CoachStructure }> = {};
+  const preservedCourses: Record<string, string> = {};
+  for (const workout of workouts) {
+    if (workout.course && removedIds.has(workout.course.id)) {
+      preservedCourses[workout.date] = workout.course.id;
+    }
+    if (workout.structure && hasUnmeasuredSteps(workout)) {
+      preservedUnmeasured[workout.date] = {
+        place: `${Boolean(workout.treadmill)}|${Boolean(workout.track)}|${workout.course?.id ?? ''}`,
+        structure: toCoachStructure(workout.structure, units, workout),
+      };
+    }
+  }
+  return { preservedUnmeasured, preservedCourses };
+}
+
+function collectCourses(
+  courses: MeasuredCourse[] | undefined,
+  workouts: Iterable<PlannedWorkout>
+): KnownCourse[] {
+  const known = new Map<string, KnownCourse>(
+    (courses ?? []).filter((course) => !course.track).map((course) => [course.id, course])
+  );
+  for (const { course } of workouts) {
+    if (course && !known.has(course.id)) known.set(course.id, { ...course, removed: true });
+  }
+  return [...known.values()];
+}
+
+/** What the coach needs to choose a course. Where it is stays on the server: no coordinates. */
+function writeCoursesFile(dir: string, courses: KnownCourse[]): void {
+  if (courses.length === 0) return;
+  fs.writeFileSync(
+    path.join(dir, 'courses.json'),
+    JSON.stringify(
+      courses.map((course) => ({
+        id: course.id,
+        name: course.name,
+        distanceMeters: course.distanceMeters,
+        layout: isLoopCourse(course) ? 'loop' : 'one way',
+        splitsAtMeters: course.splits.map((split) => split.meters),
+        ...(course.notes ? { notes: course.notes } : {}),
+        ...('removed' in course ? { removed: true } : {}),
+      })),
+      null,
+      2
+    ),
+    'utf8'
+  );
+}
+
+/** The athlete's saved tracks, for their notes. Runs go on them with `track: true`. Returns the file's guidance. */
+function writeTracksFile(dir: string, courses: MeasuredCourse[] | undefined): string {
+  const tracks = (courses ?? []).filter((course) => course.track);
+  if (tracks.length === 0) return '';
+  fs.writeFileSync(
+    path.join(dir, 'tracks.json'),
+    JSON.stringify(tracks.map(({ name, notes }) => ({ name, ...(notes ? { notes } : {}) })), null, 2),
+    'utf8'
+  );
+  return "- `tracks.json` (read-only) — the 400 m tracks the athlete saved, with their notes, such as opening hours. Read it before you set a run's `track`\n";
+}
+
+const coursesFileGuidance =
+  "- `courses.json` (read-only) — the athlete's measured courses, for a run's `course`: layout, length, and how far from the start the split marks are\n";
+
+/**
+ * Whether a planned run has steps by distance that its place doesn't allow: it was planned before
+ * that rule, or its course was measured again. It keeps them until the coach plans that day anew.
+ */
+const hasUnmeasuredSteps = (workout: PlannedWorkout): boolean =>
+  Boolean(workout.structure) &&
+  flattenStructure(workout.structure!, { withOptional: true }).some(
+    (step) => step.distanceMeters && !allowsStepMeters(workout, step.distanceMeters, step.kind)
+  );
+
+/** A run's steps and place, as they are in the coach's schedule files. */
 const runFields = (
   workout: PlannedWorkout,
   units: UnitPreference
-): Pick<WorkspaceScheduleEntry, 'structure' | 'treadmill'> => ({
+): Pick<WorkspaceScheduleEntry, 'structure' | 'treadmill' | 'track' | 'course'> => ({
   ...(workout.treadmill ? { treadmill: true } : {}),
+  ...(workout.track ? { track: true } : {}),
+  ...(workout.course ? { course: workout.course.id } : {}),
   ...(workout.structure ? { structure: toCoachStructure(workout.structure, units, workout) } : {}),
 });
 
@@ -1275,12 +1408,54 @@ function parseStrengthFields(
 function parseRunFields(
   entry: Partial<WorkspaceScheduleEntry>,
   workoutType: WorkoutType,
-  units: UnitPreference
-): Pick<PlannedWorkout, 'structure' | 'treadmill'> {
+  units: UnitPreference,
+  courses: KnownCourse[],
+  /** The day's workout until now. */
+  existing?: PlannedWorkout
+): Pick<PlannedWorkout, 'structure' | 'treadmill' | 'track' | 'course'> {
   if (!isRunWorkoutType(workoutType)) return {};
   const treadmill = entry.treadmill === true && workoutType !== 'race';
-  const structure = parseCoachStructure(entry.structure, units, { treadmill });
-  return { ...(treadmill ? { treadmill } : {}), ...(structure ? { structure } : {}) };
+  const track = !treadmill && entry.track === true;
+  const wanted = !treadmill && !track && typeof entry.course === 'string' ? entry.course.trim() : '';
+  const known = wanted
+    ? (courses.find((course) => course.id === wanted) ??
+      courses.find((course) => course.name.toLowerCase() === wanted.toLowerCase()))
+    : undefined;
+  const usable = known && (!('removed' in known) || existing?.course?.id === known.id) ? known : undefined;
+  const course = usable && toWorkoutCourse(usable);
+  const nextPlace = {
+    ...(treadmill ? { treadmill: true as const } : {}),
+    ...(track ? { track: true as const } : {}),
+    ...(course ? { course } : {}),
+  };
+  let structure: ReturnType<typeof parseCoachStructure> = null;
+  if (
+    existing &&
+    hasUnmeasuredSteps(existing) &&
+    existing.workoutType === workoutType &&
+    samePlace(nextPlace, existing)
+  ) {
+    const candidate = parseCoachStructure(entry.structure, units, {
+      treadmill,
+      allowsMeters: () => true,
+      allowsSplit: true,
+    });
+    if (candidate && structuresEqual(candidate, existing.structure)) structure = candidate;
+  }
+  if (!structure) {
+    structure = parseCoachStructure(entry.structure, units, {
+      treadmill,
+      allowsMeters: (meters, kind) =>
+        allowsStepMeters({ workoutType, ...(track && { track }), course }, meters, kind),
+      allowsSplit: track,
+    });
+  }
+  return {
+    ...(treadmill ? { treadmill } : {}),
+    ...(track ? { track } : {}),
+    ...(course ? { course } : {}),
+    ...(structure ? { structure } : {}),
+  };
 }
 
 export interface ChatWorkspaceChanges {
@@ -1340,7 +1515,7 @@ const runCorrectionsSkill: CoachSkill = {
 - Keep existing entries unless the athlete asks to update or revert one.`,
 };
 
-function buildPlanChangesSkill(report: WeeklyReportRecord): CoachSkill {
+function buildPlanChangesSkill(report: WeeklyReportRecord, knownCourses: KnownCourse[]): CoachSkill {
   return {
     name: 'plan-changes',
     description:
@@ -1349,8 +1524,8 @@ function buildPlanChangesSkill(report: WeeklyReportRecord): CoachSkill {
 The athlete approves each change before it applies.
 
 ## \`plan/schedule.json\` & \`plan/workouts/<date>.md\`
-   - Edit only the days the athlete asked to change or that your advice recommends changing, and never touch \`readOnly: true\` days. To move a workout, change the entries for both dates and both workout files; keep every \`date\` in place. When replacing a structured workout with rest or a steady run, remove \`structure\` (and \`treadmill\` or \`strengthStructure\` if they no longer apply).
-   - ${workoutScheduleGuidance}
+   - Edit only the days the athlete asked to change or that your advice recommends changing, and never touch \`readOnly: true\` days. To move a workout, change the entries for both dates and both workout files; keep every \`date\` in place. When replacing a structured workout with rest or a steady run, remove \`structure\` (and \`treadmill\`, \`track\`, \`course\` or \`strengthStructure\` if they no longer apply).
+   - ${buildWorkoutScheduleGuidance(hasActiveCourses(knownCourses))}
    - ${workoutMarkdownGuidance}
 
 ## \`amend_review.json\`
@@ -1396,6 +1571,7 @@ export function createChatWorkspace(params: {
   currentVdot?: VdotRecord | null;
   vdotHistory?: VdotHistoryEntry[];
   health?: HealthCoachContext | null;
+  courses?: MeasuredCourse[];
 }): {
   dir: string;
   /** Goes straight into the prompt, so the coach doesn't spend a tool call reading it from a file. */
@@ -1420,6 +1596,10 @@ export function createChatWorkspace(params: {
 
   const initialNotes = toWorkspaceNotes(params.memories, params.timezone);
   fs.writeFileSync(path.join(dir, 'notes.json'), JSON.stringify(initialNotes, null, 2), 'utf8');
+
+  const knownCourses = collectCourses(params.courses, params.activeReport?.analysis.plan ?? []);
+  writeCoursesFile(dir, knownCourses);
+  const tracksFileGuidance = writeTracksFile(dir, params.courses);
 
   const initialRaces = params.races.map(toWorkspaceRace);
   fs.writeFileSync(path.join(dir, 'races.json'), JSON.stringify(initialRaces, null, 2), 'utf8');
@@ -1486,7 +1666,9 @@ export function createChatWorkspace(params: {
           structure: parseRunFields(
             runFields(w, params.athlete.units),
             w.workoutType,
-            params.athlete.units
+            params.athlete.units,
+            knownCourses,
+            w
           ).structure,
           strengthAddon: roundTrippedMd.strengthAddon,
           strengthStructure: parseStrengthFields(
@@ -1642,6 +1824,11 @@ export function createChatWorkspace(params: {
   writeCommonTools(dir, 'chat', {
     initialCorrectionRunIds: existingRunCorrections.map((c) => c.runId),
     initialRunNoteRunIds: existingRunNotes.map((n) => n.runId),
+    ...buildPreservedValidation(
+      [...editableByDate.values()].map(({ original }) => original),
+      params.athlete.units,
+      knownCourses
+    ),
     todayIso: params.todayIso,
     weekStartDow,
     currentVdot: params.currentVdot,
@@ -1650,7 +1837,7 @@ export function createChatWorkspace(params: {
   });
 
   const skills: CoachSkill[] = [
-    ...(params.activeReport ? [buildPlanChangesSkill(params.activeReport)] : []),
+    ...(params.activeReport ? [buildPlanChangesSkill(params.activeReport, knownCourses)] : []),
     buildRoadmapChangesSkill(reviewDayName),
     runCorrectionsSkill,
     vdotSkill,
@@ -1683,7 +1870,7 @@ ${healthSection}${buildSkillsSection(skills)}## Workspace Files
   - Omit \`id\` for brand-new run notes; always preserve every existing entry and its \`id\` unless updating or removing it.
   - Use \`run_notes.json\` (not \`run_corrections.json\`) when attaching context/notes to a run whose watch metrics are accurate.
 - \`races.json\` (editable, **staged for user approval**): Race Calendar array \`[{ id?, name, date, distance, goalTime, finishTime?, notes }]\`. \`finishTime\` (\`h:mm:ss\`) is the official result: set it when the athlete reports one, and never copy a watch time into it yourself. \`finishRunId\` (read-only) is the run it came from. Add only when given a concrete \`YYYY-MM-DD\` date and distance (never invent dates); omit \`id\` for new races. Always preserve all existing races and their \`id\`s unless the athlete asked to remove one.
-- \`run_corrections.json\` (editable, **staged for user approval**): Corrections to a logged run's data. Edit only when the athlete asks to fix a logged run or revert a correction, after reading the \`run-corrections\` skill.
+${knownCourses.length > 0 ? coursesFileGuidance : ''}${tracksFileGuidance}- \`run_corrections.json\` (editable, **staged for user approval**): Corrections to a logged run's data. Edit only when the athlete asks to fix a logged run or revert a correction, after reading the \`run-corrections\` skill.
 - \`plan/review.md\` (read-only, present when a weekly review exists): the active weekly coaching review in Markdown.
 - \`plan/follow_up.json\` (read-only, present when the review asked any): follow-up questions the coach asked in the weekly review, with the athlete's answers (\`answer: null\` if not answered yet). Use the answers as athlete-confirmed context.
 - \`plan/schedule.json\` & \`plan/workouts/<date>.md\` (editable, **staged for user approval**): the current plan. Edit when the athlete asks for a change or when your advice recommends a concrete change to an upcoming editable workout; read the \`plan-changes\` skill first. ${athletePlanFieldsGuidance} On completed days, \`stepResults\` (read-only) is what was run for each step of a structured workout.${
@@ -1773,7 +1960,7 @@ ${healthSection}${buildSkillsSection(skills)}## Workspace Files
                         : original.targetDurationMinutes
                     )
                   );
-            const nextRunFields = parseRunFields(entry, nextType, params.athlete.units);
+            const nextRunFields = parseRunFields(entry, nextType, params.athlete.units, knownCourses, original);
             const normalizedStrengthAddon = normalizeStrengthAddon(mdSections.strengthAddon) ?? '';
             const nextStrengthFields = parseStrengthFields(entry, nextType, normalizedStrengthAddon);
             const nextDistKm = ['rest', 'strength', 'cross'].includes(nextType) || nextRunFields.treadmill
@@ -1818,6 +2005,8 @@ ${healthSection}${buildSkillsSection(skills)}## Workspace Files
                 ...nextPatch,
                 structure: nextPatch.structure,
                 treadmill: nextPatch.treadmill,
+                track: nextPatch.track,
+                course: nextPatch.course,
                 strengthStructure: nextPatch.strengthStructure,
               };
               workouts.push({
@@ -2348,6 +2537,7 @@ export function createWeeklyReviewWorkspace(params: {
   currentVdot?: VdotRecord | null;
   vdotHistory?: VdotHistoryEntry[];
   health?: HealthCoachContext | null;
+  courses?: MeasuredCourse[];
 }): {
   dir: string;
   cleanup: () => void;
@@ -2410,6 +2600,12 @@ export function createWeeklyReviewWorkspace(params: {
     toWorkspaceContextRun(r, params.timezone, params.athlete.units)
   );
   const workspaceRunsById = new Map(workspaceRuns.map((r) => [r.id, r]));
+  const knownCourses = collectCourses(params.courses, [
+    ...previousPlanWorkouts,
+    ...(amendment?.baseReport.analysis.plan ?? []),
+  ]);
+  writeCoursesFile(dir, knownCourses);
+  const tracksFileGuidance = writeTracksFile(dir, params.courses);
   fs.writeFileSync(
     path.join(dir, 'context', 'runs.json'),
     JSON.stringify(workspaceRuns, null, 2),
@@ -2680,6 +2876,7 @@ export function createWeeklyReviewWorkspace(params: {
   writeCommonTools(dir, isInitialAssessmentMode ? 'initial_assessment' : 'weekly_review', {
     expectedPlanDays: planDates.length,
     requireReviewMarkdown,
+    ...buildPreservedValidation(existingPlanByDate.values(), params.athlete.units, knownCourses),
     todayIso: params.todayIso,
     weekStartDow,
     currentVdot: params.currentVdot,
@@ -2749,7 +2946,7 @@ ${healthSection}${buildSkillsSection(skills)}## Read-Only Input Files
 - \`profile.json\` — athlete config & \`coachingPhilosophy\`
 - \`races.json\` — Race Calendar (\`finishTime\` is the official result of a race already run)
 - \`notes.json\` — Coach's Notebook (Field Notes)
-- ${vdotFileGuidance}
+${knownCourses.length > 0 ? coursesFileGuidance : ''}${tracksFileGuidance}- ${vdotFileGuidance}
 ${planContextFiles}- \`context/amendment.json\` — summary of data added/updated since the prior review${hasFollowUpContext ? '\n- `context/follow_up.json` — your follow-up questions and the athlete\'s answers' : ''}
 
 ## Amendment Rules
@@ -2765,7 +2962,7 @@ ${
 ` : ''}${requireReviewMarkdown ? '3' : '1'}. \`output/schedule.json\` & \`output/workouts/<date>.md\`:
    - Keep the exact ${planDaysCount} dates & \`dayOfWeek\` entries in order.
    - ${lockedDates.size > 0 ? 'Never modify days marked `readOnly: true` (already completed or in the past). ' : ''}**Amend in place rather than rewriting from scratch**: preserve existing workouts and structure that still fit well, and adjust only the upcoming days/targets that warrant changes based on the newly added runs, notes, races, corrections, or athlete request.
-   - ${workoutScheduleGuidance}
+   - ${buildWorkoutScheduleGuidance(hasActiveCourses(knownCourses))}
    - ${athletePlanFieldsGuidance}
    - If a race in \`races.json\` falls on one of the plan dates, set \`workoutType: "race"\` on that date.
    - ${workoutMarkdownGuidance}${canRetireNotes ? `
@@ -2796,7 +2993,7 @@ ${healthSection}${buildSkillsSection(skills)}## Read-Only Input Files
 - \`profile.json\` — athlete config & \`coachingPhilosophy\`
 - \`races.json\` — Race Calendar (\`finishTime\` is the official result of a race already run)
 - \`notes.json\` — Coach's Notebook (Field Notes)
-- ${vdotFileGuidance}
+${knownCourses.length > 0 ? coursesFileGuidance : ''}${tracksFileGuidance}- ${vdotFileGuidance}
 
 ## Output Files to Fill
 1. \`output/assessment.md\` (Initial Multi-Week Assessment — pure Markdown):
@@ -2808,7 +3005,7 @@ ${healthSection}${buildSkillsSection(skills)}## Read-Only Input Files
    - ${roadmapFieldsGuidance}
 3. \`output/schedule.json\`:
    - Keep the exact ${planDaysCount} dates & \`dayOfWeek\` entries in order, aligned with Phase 1 of \`output/roadmap.json\`.${isPartialFirstWeek ? `\n   - Because this is a **${planDaysCount}-day partial first week**, scale volume and key sessions proportionally to ${planDaysCount}/7 of a normal week (do not cram 7 days of mileage into ${planDaysCount} days).` : ''}
-   - ${workoutScheduleGuidance}
+   - ${buildWorkoutScheduleGuidance(hasActiveCourses(knownCourses))}
    - ${athletePlanFieldsGuidance}
    - If a race in \`races.json\` falls on one of the plan dates, set \`workoutType: "race"\` on that date.
 4. \`output/workouts/<date>.md\`:
@@ -2840,7 +3037,7 @@ ${healthSection}${buildSkillsSection(skills)}## Read-Only Input Files
 - \`profile.json\` — athlete config & \`coachingPhilosophy\`
 - \`races.json\` — Race Calendar (\`finishTime\` is the official result of a race already run)
 - \`notes.json\` — Coach's Notebook (Field Notes)
-- ${vdotFileGuidance}
+${knownCourses.length > 0 ? coursesFileGuidance : ''}${tracksFileGuidance}- ${vdotFileGuidance}
 ${planContextFiles}
 ## Output Files to Fill
 ${
@@ -2854,7 +3051,7 @@ ${
 `
 }2. \`output/schedule.json\`:
    - Keep the exact ${planDaysCount} dates & \`dayOfWeek\` entries in order.${params.activeRoadmap ? ' Match volume and workouts to the phase covering the plan dates in `roadmap.json` (which can differ from today’s phase). Adjust for fatigue, injury or schedule constraints.' : ''}
-   - ${workoutScheduleGuidance}
+   - ${buildWorkoutScheduleGuidance(hasActiveCourses(knownCourses))}
    - ${athletePlanFieldsGuidance}
    - If a race in \`races.json\` falls on one of the ${planDaysCount} dates, set \`workoutType: "race"\` on that date.
 3. \`output/workouts/<date>.md\`:
@@ -2954,12 +3151,18 @@ ${planGuidance}
         workoutType === 'rest'
           ? 0
           : Math.max(0, Math.round(Number(entry.targetDurationMinutes) || 0));
-      const entryRunFields = parseRunFields(entry, workoutType, params.athlete.units);
+      const existingWorkout = existingPlanByDate.get(day.date);
+      const entryRunFields = parseRunFields(
+        entry,
+        workoutType,
+        params.athlete.units,
+        knownCourses,
+        existingWorkout
+      );
       const targetDistanceKm = ['rest', 'strength', 'cross'].includes(workoutType) || entryRunFields.treadmill
         ? 0
         : Math.max(0, Math.round((Number(entry.targetDistanceKm) || 0) * 10) / 10);
 
-      const existingWorkout = existingPlanByDate.get(day.date);
       if (existingWorkout && lockedDates.has(day.date)) {
         return {
           ...existingWorkout,

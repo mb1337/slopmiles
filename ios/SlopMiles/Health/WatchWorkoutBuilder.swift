@@ -147,6 +147,7 @@ nonisolated enum WatchWorkoutBuilder {
             location: location,
             displayName: title,
             warmup: structure.warmup.map { step($0, location: location, units: units) },
+            // Apple's app has no way to offer optional repeats, so it only gets the required ones.
             blocks: structure.blocks.map { block in
                 IntervalBlock(
                     steps: block.steps.map {
@@ -164,7 +165,7 @@ nonisolated enum WatchWorkoutBuilder {
         title: String
     ) -> CustomWorkout {
         CustomWorkout(
-            activity: hkActivity(for: structure.activity),
+            activity: (structure.activity ?? .traditional).healthActivity,
             location: .indoor,
             displayName: title,
             warmup: structure.warmup.map(strengthStep),
@@ -178,14 +179,6 @@ nonisolated enum WatchWorkoutBuilder {
             },
             cooldown: structure.cooldown.map(strengthStep)
         )
-    }
-
-    private static func hkActivity(for activity: StrengthActivityType?) -> HKWorkoutActivityType {
-        switch activity {
-        case .functional: .functionalStrengthTraining
-        case .core: .coreTraining
-        case .traditional, .other, nil: .traditionalStrengthTraining
-        }
     }
 
     private static func strengthStep(_ step: StrengthStep) -> WorkoutKit.WorkoutStep {
@@ -208,12 +201,12 @@ nonisolated enum WatchWorkoutBuilder {
         location: HKWorkoutSessionLocationType,
         units: UnitPreference
     ) -> WorkoutKit.WorkoutStep {
-        // The target is the step's name, so it can be read without an alert. With none, the watch
-        // shows the kind of step.
+        // The target is the step's name, so it can be read without an alert. With none, it's how the
+        // step should feel, or else the watch shows the kind of step.
         WorkoutKit.WorkoutStep(
             goal: goal(of: step, units: units),
             alert: alert(for: step, location: location),
-            displayName: UnitFormatter(units: units).target(of: step, treadmill: location == .indoor)
+            displayName: UnitFormatter(units: units).target(of: step, treadmill: location == .indoor) ?? step.cue
         )
     }
 

@@ -453,7 +453,13 @@ export interface WorkoutStep {
   maxHeartrate?: number;
   /** What to set a treadmill's incline to. Only on treadmill runs. */
   inclinePercent?: number;
+  /** How far apart the watch app gives splits on a distance step. Missing means every mile or km. */
+  splitMeters?: SplitMeters;
+  /** How the step should feel, in a few words, for steps run by feel. */
+  cue?: string;
 }
+
+export type SplitMeters = 200 | 400;
 
 export interface WorkoutIntervalStep extends WorkoutStep {
   purpose: 'work' | 'recovery';
@@ -463,6 +469,11 @@ export interface WorkoutIntervalStep extends WorkoutStep {
 export interface WorkoutBlock {
   repeat: number;
   steps: WorkoutIntervalStep[];
+  /**
+   * More repeats the athlete may add on the day. They aren't part of `repeat` or of the workout's
+   * planned time and distance, and leaving them out never counts as missed.
+   */
+  optional?: { repeat: number; /** When to add them: "you feel good". */ condition: string };
 }
 
 export interface WorkoutStructure {
@@ -470,6 +481,46 @@ export interface WorkoutStructure {
   blocks: WorkoutBlock[];
   cooldown?: WorkoutStep;
 }
+
+export interface GeoPoint {
+  latitude: number;
+  longitude: number;
+}
+
+/** A mark along a course, `meters` from its start. */
+export interface CourseSplit extends GeoPoint {
+  meters: number;
+}
+
+/**
+ * A stretch the athlete measured by hand, with the GPS position of its start, end and any split
+ * marks in between. It's a loop when it ends where it starts (`isLoopCourse`).
+ */
+export interface MeasuredCourse {
+  id: string;
+  name: string;
+  /**
+   * A 400 m track: a loop from the start line with one split, the 200 m line. Workouts aren't
+   * planned on it as a `course` but with their own `track: true`.
+   */
+  track?: true;
+  /** As measured, start to end. */
+  distanceMeters: number;
+  start: GeoPoint;
+  end: GeoPoint;
+  /** In order, without the start and end. */
+  splits: CourseSplit[];
+  /** Surface, traffic, hills: anything that helps choose it. The coach reads this. */
+  notes?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** The course as a planned workout keeps it. */
+export type WorkoutCourse = Pick<
+  MeasuredCourse,
+  'id' | 'name' | 'distanceMeters' | 'start' | 'end' | 'splits'
+>;
 
 export type StrengthActivityType = 'traditional' | 'functional' | 'core';
 
@@ -523,6 +574,13 @@ export interface PlannedWorkout {
    * rate are compared afterwards. Left out of other workouts.
    */
   treadmill?: true;
+  /**
+   * A run to do on a 400 m track. Only runs with this or `course`, and races, have steps by distance;
+   * all others go by time. At most one of `treadmill`, `track` and `course` is set.
+   */
+  track?: true;
+  /** The measured course to run it on. A copy, so the plan keeps working if the course is deleted. */
+  course?: WorkoutCourse;
   strengthAddon?: string;
   /** Structured strength steps for Apple Watch, on standalone strength days or strength add-ons. */
   strengthStructure?: StrengthStructure;
@@ -1029,6 +1087,8 @@ export interface ProposedWorkoutPatch {
   details: string;
   structure?: WorkoutStructure;
   treadmill?: true;
+  track?: true;
+  course?: WorkoutCourse;
   strengthAddon: string;
   strengthStructure?: StrengthStructure;
   rationale: string;
@@ -1285,6 +1345,7 @@ export interface DeletedDataCounts {
   healthDailyMetrics?: number;
   shoes?: number;
   runShoes?: number;
+  courses?: number;
 }
 
 export interface DeleteAllDataResponse {

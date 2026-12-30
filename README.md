@@ -16,6 +16,7 @@ A personal full-stack web app that automatically reviews your weekly Apple Healt
   - Optional profile fields: general goal, run days per week, and preferred long run day can all be left blank for the coach to decide.
   - Set **Where You Run** in Settings and the coach checks the week's forecast there before planning, using the web search built into `agy` and `codex` (no weather API key or MCP server needed). Leave it blank to plan without weather.
   - When the weather is bad, or when you ask in chat, the coach puts a run on the **treadmill**: planned by time, belt speed, incline and heart rate, and judged without the distance and pace a watch guesses on a treadmill.
+  - The coach says when a workout belongs on a **track**, and can pick one of your **measured courses**: stretches you measured yourself. Save both in **Settings → Profile** by GPS coordinates: the start and 200 m lines of a track, or the start, end and any split marks of a course. Only runs on a track or a course (and races) go by distance. All others go by time, and the distance shown for them is an estimate.
 - **Coach Chat, Proposals & Memories**:
   - Multi-session AI coach chat with access to your runs, plans, roadmaps, and VDOT history. Changes to workouts, races, run corrections, or roadmaps arrive as reviewable proposals you can apply or discard, alongside persistent coach memories. While the coach works, the chat shows what it is looking at and the reply as it is written (step by step with `codex`; `pi` shows only the reply), and a Stop button ends the run and hands your message back. The coach cleans up memories that stop being useful, in chat and in weekly reviews; you can restore them in Settings → Coach.
 - **Multi-Week Assessments & Macrocycle Roadmaps**:
@@ -74,7 +75,7 @@ For containerized deployment on a local-network Ubuntu server, see [DEPLOY.md](.
 
 Native clients pair with a one-time login code and call the same `/api` routes with a bearer token. See [MOBILE_API.md](./MOBILE_API.md) for the pairing flow, `GET /api/meta` version handshake, and API conventions.
 
-A native SwiftUI app for iPhone and iPad (iOS 26 or later) lives in [`ios/`](./ios) — see [ios/README.md](./ios/README.md) to build it and pair it with your server.
+A native SwiftUI app for iPhone and iPad (iOS 26 or later) lives in [`ios/`](./ios) — see [ios/README.md](./ios/README.md) to build it and pair it with your server. It comes with an Apple Watch app (watchOS 26 or later) that runs you through the plan by splits, effort and belt settings, with no live pace, leads you through strength workouts set by set, and shows either live on the iPhone, for a phone on the treadmill. Either can be started from the iPhone too.
 
 ## Security Notes
 

@@ -2251,6 +2251,9 @@ export default function App() {
                   onToggleRetireShoe={handleToggleRetireShoe}
                   onDeleteShoe={handleDeleteShoe}
                   onReorderShoes={handleReorderShoes}
+                  onPlanChanged={() => {
+                    void api.getReports().then((r) => setReports(r.reports)).catch(() => undefined);
+                  }}
                 />
               )}
             </Suspense>

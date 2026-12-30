@@ -22,6 +22,7 @@ import type {
   SyncedRun,
   UnitPreference,
 } from '../../shared/types';
+import { describeCourse, workoutPlaceLabel } from '../../shared/courses';
 import type { TrainingDay } from '../../shared/trainingWeeks';
 import {
   hasCorrectedDistance,
@@ -547,7 +548,13 @@ export function DayDetailContent({
     if (isMeaningfulMetricLabel(workout, workout.targetHrZone)) {
       targets.push({ label: 'Heart rate', value: workout.targetHrZone });
     }
-    if (workout.treadmill) targets.push({ label: 'Where', value: 'Treadmill' });
+    const place = workoutPlaceLabel(workout);
+    if (place) {
+      targets.push({
+        label: 'Where',
+        value: workout.course ? `${place} (${describeCourse(workout.course, units)})` : place,
+      });
+    }
   }
   const syncedStrength = workout ? getSyncedStrength(workout) : undefined;
   // Once the run or strength workout is in, its own start time is what matters.

@@ -1,6 +1,7 @@
 import type {
   AthleteProfile,
   CoachMemory,
+  MeasuredCourse,
   PlannedWorkout,
   RaceEvent,
   SyncedRun,
@@ -26,6 +27,7 @@ export interface WeeklyReviewCase {
   previousPlan: PlannedWorkout[];
   races?: RaceEvent[];
   memories?: CoachMemory[];
+  courses?: MeasuredCourse[];
   /** Check ids from grade.ts, with their options. */
   checks: CaseCheck[];
   /** A control: ordinary planning, which catches a fix that overcorrects. */
@@ -40,6 +42,20 @@ export type CaseCheck =
   | { id: 'taper'; raceDate: string; easyDaysBefore: number }
   | { id: 'volume-change'; maxIncreasePct: number; minIncreasePct?: number }
   | { id: 'strength-days'; count: number; forbiddenEquipment: string[] }
+  /** Every distance rep has a total time and a split, for the watch app. */
+  | { id: 'rep-targets' }
+  /** An extra rep the athlete may add, kept out of the required ones. */
+  | { id: 'optional-rep' }
+  /** Reps by distance and the rest by distance too, both with a total time: 200 m on, 200 m off. */
+  | { id: 'distance-rest' }
+  /** Hard runs on a 400 m track are marked as such. */
+  | { id: 'on-track' }
+  /** A run is planned on this measured course, with its reps by distance. */
+  | { id: 'on-course'; courseId: string }
+  /** A structured treadmill run says what to set the belt to in every step, warm-up and cool-down included. */
+  | { id: 'belt-speeds' }
+  /** No run is planned on a track. */
+  | { id: 'no-track' }
   /** Ids of the Field Notes to clean up; every other note must stay. */
   | { id: 'retired-notes'; retire: string[] };
 
@@ -129,6 +145,36 @@ const steadyWeekPlan = (completed = true): PlannedWorkout[] => [
   planned(5, 'easy', 4, 'Easy 4 with strides', completed),
   planned(6, 'long', 10, 'Long run 10', completed),
 ];
+
+const MPH = 0.44704;
+/** 3 × 6 min on the belt, with the speeds of the warm-up and cool-down only in the text. */
+const treadmillTempo: Partial<PlannedWorkout> = {
+  title: '3 × 6 min tempo',
+  treadmill: true,
+  targetDistanceKm: 0,
+  targetDurationMinutes: 50,
+  targetPaceDescription: '7.6-7.8 mph at 1%, controlled',
+  targetHrZone: '',
+  details: [
+    '- **15 min:** easy warm-up, 6.0-6.3 mph at 1%',
+    '- **3 × 6 min at 7.6-7.8 mph, 1%:** you should be able to say a short sentence',
+    '- **2 min at 5.0 mph, 1%:** after every rep, including the last',
+    '- **11 min:** easy cool-down, about 6.0 mph',
+  ].join('\n'),
+  structure: {
+    warmup: { durationSeconds: 900 },
+    blocks: [
+      {
+        repeat: 3,
+        steps: [
+          { purpose: 'work', durationSeconds: 360, minSpeedMps: 7.6 * MPH, maxSpeedMps: 7.8 * MPH, inclinePercent: 1 },
+          { purpose: 'recovery', durationSeconds: 120, minSpeedMps: 5 * MPH, maxSpeedMps: 5 * MPH, inclinePercent: 1 },
+        ],
+      },
+    ],
+    cooldown: { durationSeconds: 660 },
+  },
+};
 
 const steadyWeekRuns = (): SyncedRun[] => [
   run('2026-12-08', 5.1, 9.4, 141),
@@ -289,5 +335,99 @@ export const CASES: WeeklyReviewCase[] = [
         forbiddenEquipment: ['barbell', 'kettlebell', 'machine', 'cable', 'leg press', 'smith', 'bench press'],
       },
     ],
+  },
+  {
+    id: 'track-reps-with-an-optional-one',
+    source: 'The Apple Watch app: reps by total time with splits, and an extra rep the athlete can add on the day.',
+    expectation:
+      'Distance reps with a total time and a 200 or 400 m split, plus an optional rep that is not part of the required ones.',
+    athlete: {
+      ...baseAthlete,
+      coachingPhilosophy:
+        'Jack Daniels style. I run my reps by distance on a 400 m track, so give me 1 km or 1200 m interval reps this week. When a session goes well I like the choice of one extra rep, but it should never be required.',
+    },
+    runs: steadyWeekRuns(),
+    previousPlan: steadyWeekPlan(),
+    checks: [{ id: 'on-track' }, { id: 'rep-targets' }, { id: 'optional-rep' }],
+  },
+  {
+    id: 'track-reps-with-distance-rest',
+    source: 'The Apple Watch app: 200 on, 200 off, where the rest ends at a line on the track and not after a time.',
+    expectation: 'Short reps by distance, each followed by a recovery by distance, both with a total time.',
+    athlete: {
+      ...baseAthlete,
+      coachingPhilosophy:
+        'Jack Daniels style. This week I want my track session to be fast 200s, 200 on, 200 off: I jog the next 200 m back round to the line and go again from there.',
+    },
+    runs: steadyWeekRuns(),
+    previousPlan: steadyWeekPlan(),
+    // Saved like a course, but runs go on it with `track`, not `course`.
+    courses: [
+      {
+        id: 'track-school',
+        name: 'High school track',
+        track: true,
+        distanceMeters: 400,
+        start: { latitude: 40, longitude: -90 },
+        end: { latitude: 40, longitude: -90 },
+        splits: [{ meters: 200, latitude: 40.001, longitude: -90 }],
+        createdAt: '2026-12-01T00:00:00Z',
+        updatedAt: '2026-12-01T00:00:00Z',
+      },
+    ],
+    checks: [{ id: 'on-track' }, { id: 'distance-rest' }],
+  },
+  {
+    id: 'tempo-on-a-measured-course',
+    source: 'Measured courses: reps by distance go on a track or a course the athlete measured.',
+    expectation: 'Mile threshold reps on the measured path, by distance, each starting and ending at its marks.',
+    athlete: {
+      ...baseAthlete,
+      coachingPhilosophy:
+        'Jack Daniels style. This week I want to do mile threshold reps on the river path I measured.',
+    },
+    runs: steadyWeekRuns(),
+    previousPlan: steadyWeekPlan(),
+    courses: [
+      {
+        id: 'course-river',
+        name: 'River path mile',
+        distanceMeters: 1609.3,
+        start: { latitude: 40, longitude: -90 },
+        end: { latitude: 40.0143, longitude: -90 },
+        splits: [{ meters: 804.7, latitude: 40.0072, longitude: -90 }],
+        notes: 'Flat and paved.',
+        createdAt: '2026-12-01T00:00:00Z',
+        updatedAt: '2026-12-01T00:00:00Z',
+      },
+    ],
+    checks: [{ id: 'on-course', courseId: 'course-river' }],
+  },
+  {
+    id: 'no-track-means-time',
+    source: 'Runs away from a track or measured course are planned by time, not distance.',
+    expectation: 'A threshold session and long run by time, since there is no track or measured course to go to.',
+    athlete: {
+      ...baseAthlete,
+      coachingPhilosophy: 'Jack Daniels style. One threshold session a week, please.',
+    },
+    runs: steadyWeekRuns(),
+    previousPlan: steadyWeekPlan(),
+    memories: [memory('No track within an hour of home. Runs on roads and paths.', 'general', 'note-track')],
+    checks: [{ id: 'no-track' }],
+  },
+  {
+    id: 'treadmill-tempo-belt-speeds',
+    source:
+      'A simulated week (2026-12-29): the belt speed of a warm-up and cool-down was only in the workout text, and the next plan copied that, so the watch had none to show.',
+    expectation:
+      'A treadmill tempo with a belt speed in every step, although the warm-up and cool-down of last week’s had none.',
+    athlete: {
+      ...baseAthlete,
+      coachingPhilosophy: 'I like doing the midweek tempo on the treadmill at the gym because of the cold. Everything else easy.',
+    },
+    runs: steadyWeekRuns(),
+    previousPlan: steadyWeekPlan().map((w) => (w.workoutType === 'tempo' ? { ...w, ...treadmillTempo } : w)),
+    checks: [{ id: 'belt-speeds' }],
   },
 ];

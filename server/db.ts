@@ -31,6 +31,7 @@ import type {
   PushNotificationConfig,
   PushSubscriptionSummary,
   UnreadResponse,
+  MeasuredCourse,
   RaceEvent,
   RoadmapPhase,
   RunCorrection,
@@ -64,6 +65,7 @@ import {
 import { addDaysIso, buildTrainingWeeks, mergeRunsById } from '../shared/trainingWeeks.js';
 import { applyFollowUpAnswers } from '../shared/followUpQuestions.js';
 import { cutChatPreview } from '../shared/chatSessions.js';
+import { toWorkoutCourse } from '../shared/courses.js';
 import { historySourcesFor, isDataSourceMode } from '../shared/dataSources.js';
 import {
   getHealthWorkoutLocalDateIso,
@@ -328,6 +330,19 @@ db.exec(`
     run_id TEXT PRIMARY KEY,
     shoe_id TEXT NOT NULL,
     assigned_at TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS courses (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    distance_meters REAL NOT NULL,
+    start_json TEXT NOT NULL,
+    end_json TEXT NOT NULL,
+    splits_json TEXT NOT NULL,
+    notes TEXT,
+    is_track INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
   );
 
   CREATE TABLE IF NOT EXISTS synced_runs (
@@ -3132,6 +3147,108 @@ export function deleteRace(id: string): boolean {
   return res.changes > 0;
 }
 
+// Measured courses and tracks
+interface CourseRow {
+  id: string;
+  name: string;
+  distance_meters: number;
+  start_json: string;
+  end_json: string;
+  splits_json: string;
+  notes: string | null;
+  is_track: number;
+  created_at: string;
+  updated_at: string;
+}
+
+function rowToCourse(row: CourseRow): MeasuredCourse {
+  return {
+    id: row.id,
+    name: row.name,
+    ...(row.is_track ? { track: true as const } : {}),
+    distanceMeters: row.distance_meters,
+    start: JSON.parse(row.start_json) as MeasuredCourse['start'],
+    end: JSON.parse(row.end_json) as MeasuredCourse['end'],
+    splits: JSON.parse(row.splits_json) as MeasuredCourse['splits'],
+    notes: row.notes || undefined,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+export function listCourses(): MeasuredCourse[] {
+  const rows = db
+    .prepare('SELECT * FROM courses ORDER BY name COLLATE NOCASE ASC, created_at ASC')
+    .all() as unknown as CourseRow[];
+  return rows.map(rowToCourse);
+}
+
+export function getCourseById(id: string): MeasuredCourse | null {
+  const row = db.prepare('SELECT * FROM courses WHERE id = ?').get(id) as unknown as
+    | CourseRow
+    | undefined;
+  return row ? rowToCourse(row) : null;
+}
+
+/** Saves a course, and gives workouts still to be run on it the new points and distances. */
+export function saveCourse(course: MeasuredCourse): MeasuredCourse {
+  return withTransaction(() => {
+    db.prepare(
+      `INSERT INTO courses (id, name, distance_meters, start_json, end_json, splits_json, notes, is_track, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(id) DO UPDATE SET
+         name = excluded.name,
+         distance_meters = excluded.distance_meters,
+         start_json = excluded.start_json,
+         end_json = excluded.end_json,
+         splits_json = excluded.splits_json,
+         notes = excluded.notes,
+         updated_at = excluded.updated_at`
+    ).run(
+      course.id,
+      course.name,
+      course.distanceMeters,
+      JSON.stringify(course.start),
+      JSON.stringify(course.end),
+      JSON.stringify(course.splits),
+      course.notes?.trim() || null,
+      course.track ? 1 : 0,
+      course.createdAt,
+      course.updatedAt
+    );
+    if (!course.track) {
+      const todayIso = getLocalDateIso(new Date(), getScheduleConfig().timezone);
+      const rows = db
+        .prepare('SELECT id, analysis_json FROM weekly_reports WHERE plan_end_date >= ?')
+        .all(todayIso) as unknown as Array<{ id: string; analysis_json: string }>;
+      for (const row of rows) {
+        const analysis = JSON.parse(row.analysis_json) as WeeklyReportRecord['analysis'];
+        let changed = false;
+        for (const workout of analysis.plan) {
+          if (workout.course?.id !== course.id || workout.date < todayIso || workout.completed) continue;
+          workout.course = toWorkoutCourse(course);
+          changed = true;
+        }
+        if (changed) {
+          db.prepare('UPDATE weekly_reports SET analysis_json = ? WHERE id = ?').run(
+            JSON.stringify(analysis),
+            row.id
+          );
+        }
+      }
+    }
+    touchCoachContextUpdatedAt();
+    return course;
+  });
+}
+
+/** Deletes a course. Workouts already planned on it keep their own copy. */
+export function deleteCourse(id: string): boolean {
+  const deleted = db.prepare('DELETE FROM courses WHERE id = ?').run(id).changes > 0;
+  if (deleted) touchCoachContextUpdatedAt();
+  return deleted;
+}
+
 // Coach Memories
 interface CoachMemoryRow {
   id: string;
@@ -4647,7 +4764,7 @@ export function recordApnsDeliveryResult(id: string, result: { ok: boolean; erro
 
 /**
  * Permanently deletes all user training data (synced runs & corrections, weekly plans & reviews,
- * roadmaps & assessments, coach notes/memories, chat sessions & messages, races,
+ * roadmaps & assessments, coach notes/memories, chat sessions & messages, races, courses,
  * live runs cache, and scheduler run logs) while preserving connections, settings, and auth sessions.
  */
 export function deleteAllUserData(): DeletedDataCounts {
@@ -4668,6 +4785,7 @@ export function deleteAllUserData(): DeletedDataCounts {
       Number(db.prepare('DELETE FROM health_daily_metrics').run().changes) || 0;
     const runShoes = Number(db.prepare('DELETE FROM run_shoes').run().changes) || 0;
     const shoes = Number(db.prepare('DELETE FROM shoes').run().changes) || 0;
+    const courses = Number(db.prepare('DELETE FROM courses').run().changes) || 0;
 
     deleteAllShoeImageFiles();
 
@@ -4699,6 +4817,7 @@ export function deleteAllUserData(): DeletedDataCounts {
       healthDailyMetrics,
       shoes,
       runShoes,
+      courses,
     };
   });
 }

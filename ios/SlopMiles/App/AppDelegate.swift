@@ -10,6 +10,9 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
     ) -> Bool {
         // Set before launch finishes so a tap that cold-launches the app is delivered.
         UNUserNotificationCenter.current().delegate = self
+        // The watch starts the app in the background to show a workout, and doesn't wait long.
+        LiveWorkoutStore.shared.listen()
+        WatchLink.shared.activate()
         return true
     }
 
