@@ -53,7 +53,7 @@ struct ShoeLink: View {
     }
 }
 
-/// The rotation in its order, each shoe with its whole photo as wide as the screen.
+/// The rotation in its order, each shoe's photo as wide as the screen.
 private struct ShoePicker: View {
     /// What the button for no shoe says.
     var skip: LocalizedStringKey
@@ -105,7 +105,10 @@ private struct ShoeCard: View {
     var body: some View {
         Group {
             if let image = photo.flatMap(ShoePhoto.image) {
-                Image(uiImage: image).resizable().scaledToFit().frame(maxWidth: .infinity)
+                // Cropped to the shape it has on the iPhone.
+                Color.clear.aspectRatio(6 / 5, contentMode: .fit)
+                    .overlay { Image(uiImage: image).resizable().scaledToFill() }
+                    .clipped()
             } else {
                 // Without a photo, only its name tells it apart.
                 VStack(spacing: 4) {
@@ -119,7 +122,6 @@ private struct ShoeCard: View {
                 .background(.quaternary)
             }
         }
-        // At the top, since a tall photo's bottom is off the screen.
         .overlay(alignment: .topTrailing) {
             Text(UnitFormatter(units: phone.units).distance(meters: shoe.meters, decimals: 0))
                 .font(.system(.footnote, design: .rounded, weight: .semibold)).monospacedDigit()
