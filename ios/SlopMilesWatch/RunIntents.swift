@@ -1,4 +1,5 @@
 import AppIntents
+import OSLog
 
 /// The Action button on Apple Watch Ultra, and Siri: gets today's next run or strength workout ready.
 /// The next press starts it, and the ones after that mark splits or end sets.
@@ -50,5 +51,42 @@ struct RunButtonIntent: AppIntent {
         await run.pressActionButton()
         guard run.phase == .ready || run.phase == .running else { return .result() }
         return .result(actionButtonIntent: RunButtonIntent())
+    }
+}
+
+/// Action and side button together on Apple Watch Ultra, which ignores them in an app without these two.
+struct PauseRunIntent: PauseWorkoutIntent {
+    static let title: LocalizedStringResource = "Pause Workout"
+
+    @MainActor
+    func perform() async throws -> some IntentResult {
+        if !RunSession.shared.isPaused { RunSession.shared.pressSideButtons() }
+        return .result()
+    }
+}
+
+struct ResumeRunIntent: ResumeWorkoutIntent {
+    static let title: LocalizedStringResource = "Resume Workout"
+
+    @MainActor
+    func perform() async throws -> some IntentResult {
+        if RunSession.shared.isPaused { RunSession.shared.pressSideButtons() }
+        return .result()
+    }
+}
+
+enum ActionButton {
+    private static let log = Logger(subsystem: "app.slopmiles.watch", category: "button")
+
+    /// Has the Action button mark splits and end sets from here on. The watch only knows that by itself
+    /// for a workout the button started, not for one started on the screen, from the iPhone, or picked up
+    /// again after a crash. It takes this only once the workout is being recorded.
+    static func follow() async {
+        do {
+            try await StartRunIntent(style: .today).donate(result: .result(actionButtonIntent: RunButtonIntent()))
+            log.info("The Action button follows the workout")
+        } catch {
+            log.error("The Action button won't follow the workout: \(error)")
+        }
     }
 }

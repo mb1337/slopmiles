@@ -92,7 +92,7 @@ struct RunEngineTests {
             var runner = Runner(plan(structure, treadmill: isTreadmill))
             runner.startsReps = false
             runner.run(50, at: 3)
-            // Too early for the button, which leaves the side buttons free to pause.
+            // Too early for the button.
             #expect(runner.engine.pressSplit(at: runner.seconds).isEmpty)
             runner.run(40, at: 3)
             #expect(runner.engine.step.kind == .warmup)
@@ -331,7 +331,7 @@ struct RunEngineTests {
         #expect(abs(try #require(walked.lastRep).seconds - 40) < 0.2)
     }
 
-    /// The side buttons pause when the split button has nothing to do, so it must leave these alone.
+    /// A press by accident mustn't change these.
     @Test func theSplitButtonLeavesMarathonPaceAlone() {
         let marathon = WorkoutStructure(blocks: [.init(repeat: 1, steps: [
             WorkoutStep(distanceMeters: 4 * 1609.344, minSpeedMps: 3.4, maxSpeedMps: 3.6, purpose: "work"),

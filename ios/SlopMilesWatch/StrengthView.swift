@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// The set, hold or rest going on. Like a run it has no buttons on the screen while there's something
-/// to do: the Action button or the side buttons end a set, and everything else moves on by itself.
+/// to do: the Action button or a double tap ends a set, and everything else moves on by itself.
 struct StrengthStepView: View {
     @Environment(RunSession.self) private var run
 
@@ -62,7 +62,7 @@ private struct StrengthColumn: View {
                 }
             }
             if engine.waitsForAthlete {
-                footnote(engine.isBetweenSets ? "Action or side buttons to start" : "Action or side buttons when done", color: .green)
+                footnote(engine.isBetweenSets ? StepButton.current.toStart : StepButton.current.whenDone, color: .green)
             }
             if engine.isPlanDone { EndButton { Task { await run.end() } } }
         }

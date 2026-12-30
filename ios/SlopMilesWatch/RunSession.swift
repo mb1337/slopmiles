@@ -101,6 +101,7 @@ final class RunSession: NSObject {
     /// What's ready is only what the iPhone most likely means. It hasn't said yet.
     @ObservationIgnored private var isGuess = false
     @ObservationIgnored private let mirror = PhoneMirror()
+    @ObservationIgnored private var lastSidePress = Date.distantPast
 
     private nonisolated static let log = Logger(subsystem: "app.slopmiles.watch", category: "run")
     private static let distance = HKQuantityType(.distanceWalkingRunning)
@@ -346,6 +347,7 @@ final class RunSession: NSObject {
 
     private func begin() {
         phase = .running
+        Task { await ActionButton.follow() }
         mirror.reset()
         writeJournal()
         if strength == nil, !engine.isTreadmill {
@@ -560,7 +562,7 @@ final class RunSession: NSObject {
         }
     }
 
-    /// The Action button, or the split or next button in Controls. A press never goes unanswered: with
+    /// The Action button, a double tap, or the split or next button in Controls. A press never goes unanswered: with
     /// nothing to mark it only buzzes, since pausing by accident would cost more.
     func pressSplit() {
         guard phase == .running, !hasStopped else { return }
@@ -610,16 +612,12 @@ final class RunSession: NSObject {
         save(flushBeltNow: false)
     }
 
-    /// Digital Crown + Side Button (or Action + Side on Ultra): marks a split that's close by,
-    /// advances an open step or a finished warm-up, ends a set or a rest between sets, or answers an
-    /// offered optional rep; otherwise pauses or resumes.
-    func handleSideButtons() {
-        guard phase == .running else { return }
-        guard !hasStopped else { return asksToSave = true }
-        if clock.isPaused { return togglePause() }
-        guard !press() else { return }
-        // A double press at the end of a set shouldn't pause the rest.
-        if strength?.isRestJustStarted == true { Haptics.playNothingToDo() } else { togglePause() }
+    /// Digital Crown + Side Button, or Action + Side on Ultra: only ever pauses or resumes, as in Apple's
+    /// Workout app. An Ultra may report one press twice, as an intent and as a workout event.
+    func pressSideButtons() {
+        guard -lastSidePress.timeIntervalSinceNow > 0.7 else { return }
+        lastSidePress = .now
+        togglePause()
     }
 
     /// A button on the iPhone. Answers with the run as it is after it, or nil when it isn't going on.
@@ -904,7 +902,7 @@ extension RunSession: HKWorkoutSessionDelegate {
     nonisolated func workoutSession(_: HKWorkoutSession, didGenerate event: HKWorkoutEvent) {
         // The side button and crown pressed together.
         guard event.type == .pauseOrResumeRequest else { return }
-        Task { @MainActor in self.handleSideButtons() }
+        Task { @MainActor in self.pressSideButtons() }
     }
 }
 

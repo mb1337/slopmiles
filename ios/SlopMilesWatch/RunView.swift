@@ -12,10 +12,13 @@ struct RunView: View {
         TabView(selection: $page) {
             ControlsView { page = .step }.tag(Page.controls)
             if let strength = run.strength {
-                StrengthStepView().tag(Page.step)
+                StrengthStepView()
+                    // Once the plan is done, a double tap is for End and Save.
+                    .marksByDoubleTap(run, isEnabled: page == .step && !run.hasStopped && !strength.isPlanDone)
+                    .tag(Page.step)
                 if strength.setCount > 0 { ExercisesView().tag(Page.reps) }
             } else {
-                StepView().tag(Page.step)
+                StepView().marksByDoubleTap(run, isEnabled: page == .step && !run.hasStopped).tag(Page.step)
                 if !run.engine.reps.isEmpty { RepsView().tag(Page.reps) }
             }
         }
@@ -140,7 +143,7 @@ struct NextStepView: View {
     var body: some View {
         if let next {
             VStack(alignment: .leading, spacing: 0) {
-                if engine.endsByButton { Text("Action or side buttons to start").foregroundStyle(.green) }
+                if engine.endsByButton { Text(StepButton.current.toStart).foregroundStyle(.green) }
                 Text("Next: \(RunFormat.summary(of: next, units: engine.units, isTreadmill: engine.isTreadmill))")
                     .foregroundStyle(.secondary)
             }
@@ -227,7 +230,7 @@ struct TimedRepView: View {
                     Text("About \(guide)").font(.footnote).foregroundStyle(.secondary)
                 }
                 if engine.endsByButton {
-                    Text("Action or side buttons when done").font(.footnote).foregroundStyle(.secondary)
+                    Text(StepButton.current.whenDone).font(.footnote).foregroundStyle(.secondary)
                         .lineLimit(1).minimumScaleFactor(0.7)
                 }
             }
@@ -262,7 +265,7 @@ struct RestView: View {
             if let left = engine.metersLeft {
                 Text(RunFormat.left(left, of: engine, long: false)).font(.footnote).monospacedDigit().foregroundStyle(.secondary)
             } else if engine.endsByButton {
-                Text("Action or side buttons for next").font(.footnote).foregroundStyle(.secondary)
+                Text(StepButton.current.forNext).font(.footnote).foregroundStyle(.secondary)
                     .lineLimit(1).minimumScaleFactor(0.7)
             }
             if let offer { OfferView(offer: offer) }
@@ -281,7 +284,7 @@ struct RestView: View {
     }
 }
 
-/// The coach's optional rep. Doing nothing leaves it out; hardware buttons or Controls add it.
+/// The coach's optional rep. Doing nothing leaves it out; the Action button, a double tap or Controls adds it.
 struct OfferView: View {
     var offer: RunEngine.Offer
 
@@ -291,7 +294,7 @@ struct OfferView: View {
                 .font(.footnote.weight(.semibold))
                 .foregroundStyle(offer.isAdded ? .green : .primary)
                 .lineLimit(3)
-            Text(offer.isAdded ? "Press again to leave it out" : "Press Action or side buttons")
+            Text(StepButton.current.forOffer(isAdded: offer.isAdded))
                 .font(.footnote)
                 .foregroundStyle(offer.isAdded ? Color.secondary : .green)
                 .lineLimit(1)
