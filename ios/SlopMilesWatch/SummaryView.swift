@@ -56,6 +56,7 @@ struct SummaryView: View {
             BigNumber(value: distance.value, unit: distance.unit, size: 30)
         }
         average(engine.averageHeartRate)
+        if let shoe = run.shoe { Label(shoe.name, systemImage: "shoe.fill").font(.footnote).foregroundStyle(.secondary) }
     }
 
     @ViewBuilder

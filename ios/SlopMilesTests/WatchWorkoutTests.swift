@@ -134,7 +134,17 @@ struct WatchWorkoutTests {
                 splits: [], createdAt: "", updatedAt: ""
             ),
         ]
-        let book = WatchLink.book(weeks: weeks, today: today, units: .km, defaultTimes: nil, courses: courses, accent: 0x60A5FA)
+        let shoe = Shoe(
+            id: "s1", name: "Pegasus", initialDistanceMeters: 0, isDefault: false, retired: false, hasImage: false,
+            createdAt: "", updatedAt: "", loggedDistanceMeters: 0, totalDistanceMeters: 5000, runsCount: 1
+        )
+        var retired = shoe
+        (retired.id, retired.retired) = ("s2", true)
+        let shoes = WatchLink.shoes([shoe, retired], naming: ShoeNaming([shoe, retired]) { _ in "" })
+        #expect(shoes == [WatchShoe(id: "s1", name: "Pegasus", meters: 5000)])
+        let book = WatchLink.book(
+            weeks: weeks, today: today, units: .km, defaultTimes: nil, courses: courses, shoes: shoes, accent: 0x60A5FA
+        )
         // The saved track goes along; the watch gets a course with the run that's planned on it.
         #expect(book.tracks?.map(\.id) == [UUID(uuidString: trackID)!])
         #expect(book.tracks?.first?.half == Coordinate(latitude: 40.001, longitude: -88))
@@ -151,7 +161,7 @@ struct WatchWorkoutTests {
         #expect(sent.strength?.map(\.title) == ["Strength", "Runner Strength"])
         #expect(sent.strength?.map(\.minutes) == [nil, 45])
         #expect(sent.strength?[1].structure == sampleStrength())
-        // What a watch kept from before there was strength, isTrack or a theme color still opens.
+        // What a watch kept from before there was strength, isTrack, shoes or a theme color still opens.
         let legacyJSON = #"{"units":"mi","plans":[{"id":"w1","date":"2026-12-16","title":"Easy","isTreadmill":false,"minutes":40,"meters":8000,"isDone":false}]}"#
         let old = try JSONDecoder().decode(RunPlanBook.self, from: Data(legacyJSON.utf8))
         #expect(old.plans.count == 1 && !old.plans[0].isTrack)
@@ -664,6 +674,23 @@ struct WatchStarterTests {
         await starter.start()
         try await wait { starter.plan == nil }
         #expect(watch.shown != nil)
+    }
+
+    @Test func aShoePickedOnTheIPhoneGoesToTheWatch() async throws {
+        let shoe = WatchShoe(id: "s1", name: "Pegasus", meters: 5000)
+        for picked in [shoe, nil] {
+            let sent = try #require(StartCommand(encoded: StartCommand(plan: "w1", action: .wear(picked)).encoded()))
+            guard case .wear(picked) = sent.action else { Issue.record("Lost the shoe"); return }
+        }
+        let watch = Watch([.ready(.init(takesShoe: true))])
+        let starter = watch.starter()
+        starter.open(plan)
+        try await wait { starter.readiness.takesShoe == true }
+        watch.answers = [.ready(.init(takesShoe: true, shoe: shoe))]
+        await starter.wear(shoe)
+        #expect(watch.asked.contains("wear"))
+        #expect(starter.readiness.shoe == shoe)
+        starter.close()
     }
 
     /// Otherwise the watch would be left with its sensors on, for a workout nobody wants.

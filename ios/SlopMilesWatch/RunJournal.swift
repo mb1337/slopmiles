@@ -14,6 +14,7 @@ struct RunJournal: Codable {
     var hasAddedDetails = false
     /// The runner hasn't got to the track yet.
     var looksForTrack: Bool?
+    var shoe: WatchShoe?
 
     private static let file = URL.documentsDirectory.appending(path: "run.json")
     static var exists: Bool { FileManager.default.fileExists(atPath: file.path) }

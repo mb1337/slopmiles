@@ -29,13 +29,16 @@ import {
   getAppleHealthStatus,
   getAppleHealthUploader,
   getGarminMeta,
+  getRunShoeId,
   getScheduleConfig,
+  getShoeById,
   listHealthDailyMetrics,
   listHealthWorkouts,
   listRunCorrections,
   removeHealthRunReferences,
   saveAppleHealthMeta,
   saveAppleHealthUploader,
+  setRunShoe,
   upsertHealthDailyMetrics,
   upsertHealthWorkouts,
   upsertSyncedRuns,
@@ -211,6 +214,7 @@ export function sanitizeHealthWorkout(raw: unknown): HealthWorkoutUpload | null 
     effortScore: num(w.effortScore, 0, 10),
     estimatedEffortScore: num(w.estimatedEffortScore, 0, 10),
     heartRateRecoveryBpm: num(w.heartRateRecoveryBpm, 0, 150),
+    shoeId: str(w.shoeId, 100),
     stats: Object.keys(cleanedStats).length ? cleanedStats : undefined,
     events: events?.length ? events : undefined,
     activities: activities?.length ? activities : undefined,
@@ -444,6 +448,24 @@ export function ingestAppleHealthSync(
   });
 }
 
+/**
+ * Tags runs with the shoe picked on the watch. Only the first time a run arrives with it, and never
+ * over another tag: the same workout can be uploaded again after the athlete changed or cleared it.
+ * Call before the workouts are stored.
+ */
+function tagNewRunShoes(runs: HealthWorkoutUpload[]): void {
+  const picked = runs.filter((run) => run.shoeId);
+  if (!picked.length) return;
+  const known = new Map(
+    listHealthWorkouts({ ids: picked.map((run) => run.id) }).map((run) => [run.id, run.shoeId])
+  );
+  for (const { id, shoeId } of picked) {
+    if (!shoeId || known.get(id) === shoeId || getRunShoeId(id)) continue;
+    // It may have been deleted since the watch last heard about the shoes.
+    if (getShoeById(shoeId)) setRunShoe(id, shoeId);
+  }
+}
+
 function ingestBatch(parsed: ParsedAppleHealthSync): AppleHealthIngestResult {
   const timezone = getScheduleConfig().timezone;
   const previousMeta = getAppleHealthMeta();
@@ -469,6 +491,7 @@ function ingestBatch(parsed: ParsedAppleHealthSync): AppleHealthIngestResult {
     replacedIds
   );
   for (const row of workoutRows) if (row.isRun) removedRunIds.delete(row.workout.id);
+  tagNewRunShoes(workoutRows.filter((row) => row.isRun).map((row) => row.workout));
   const workoutsUpserted = upsertHealthWorkouts(workoutRows);
   const days = upsertHealthDailyMetrics(parsed.dailyMetrics);
   if (parsed.enable && !getAppleHealthStatus().hasData) {

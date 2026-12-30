@@ -2,7 +2,7 @@ import Foundation
 import Observation
 import WatchConnectivity
 
-/// The workouts and tracks the iPhone sent, kept on the watch.
+/// The workouts, tracks and shoes the iPhone sent, kept on the watch.
 @Observable
 final class PhoneLink: NSObject {
     static let shared = PhoneLink()
@@ -12,16 +12,23 @@ final class PhoneLink: NSObject {
         book?.units ?? (Locale.current.measurementSystem == .metric ? .km : .mi)
     }
 
+    var shoes: [WatchShoe] { book?.shoes ?? [] }
+
     /// Workouts saved on this watch, which the iPhone only hears of later.
     private var done = Set(UserDefaults.standard.stringArray(forKey: "done") ?? []) {
         didSet { UserDefaults.standard.set(Array(done), forKey: "done") }
     }
 
+    /// The names of the shoe photos that have arrived.
+    private(set) var photos: Set<String> = []
+
     @ObservationIgnored private let file = URL.documentsDirectory.appending(path: "plans.json")
+    private nonisolated static let photoFolder = URL.documentsDirectory.appending(path: "shoes")
 
     override init() {
         super.init()
         book = (try? Data(contentsOf: file)).flatMap { try? JSONDecoder().decode(RunPlanBook.self, from: $0) }
+        findPhotos()
     }
 
     func activate() {
@@ -66,22 +73,66 @@ final class PhoneLink: NSObject {
 
     private func receive(_ data: Data?) {
         guard let data, var book = try? JSONDecoder().decode(RunPlanBook.self, from: data) else { return }
-        // The iPhone sends its plans before it knows the tracks.
+        // The iPhone sends its plans before it knows the tracks and shoes.
         book.tracks = book.tracks ?? self.book?.tracks
+        book.shoes = book.shoes ?? self.book?.shoes
         self.book = book
         done.formIntersection(book.workouts.map(\.id))
         try? JSONEncoder().encode(book).write(to: file, options: .atomic)
+        for old in photos.subtracting(shoes.compactMap(\.photo)) {
+            try? FileManager.default.removeItem(at: Self.photoFolder.appending(path: old))
+        }
+        findPhotos()
+    }
+
+    private func findPhotos() {
+        photos = Set((try? FileManager.default.contentsOfDirectory(atPath: Self.photoFolder.path)) ?? [])
+    }
+
+    /// So the iPhone sends the others, also after the watch app was installed again.
+    private func tellPhotos() {
+        guard WCSession.isSupported(), WCSession.default.activationState == .activated else { return }
+        try? WCSession.default.updateApplicationContext([ShoePhotos.contextKey: photos.sorted()])
+    }
+
+    /// Where a shoe's photo is, once it has arrived.
+    func photo(of shoe: WatchShoe) -> URL? {
+        shoe.photo.flatMap { photos.contains($0) ? Self.photoFolder.appending(path: $0) : nil }
+    }
+
+    private nonisolated static func keepPhoto(at file: URL, as name: String) {
+        try? FileManager.default.createDirectory(at: photoFolder, withIntermediateDirectories: true)
+        let kept = photoFolder.appending(path: name)
+        try? FileManager.default.removeItem(at: kept)
+        try? FileManager.default.copyItem(at: file, to: kept)
     }
 
     #if DEBUG
-    func use(_ book: RunPlanBook) { self.book = book }
+    func use(_ book: RunPlanBook, photos: [String: URL] = [:]) {
+        self.book = book
+        for (name, file) in photos { Self.keepPhoto(at: file, as: name) }
+        findPhotos()
+    }
     #endif
 }
 
 extension PhoneLink: WCSessionDelegate {
     nonisolated func session(_ session: WCSession, activationDidCompleteWith _: WCSessionActivationState, error _: (any Error)?) {
         let data = session.receivedApplicationContext["runs"] as? Data
-        Task { @MainActor in self.receive(data) }
+        Task { @MainActor in
+            self.receive(data)
+            self.tellPhotos()
+        }
+    }
+
+    /// A shoe's photo. The file is gone once this returns.
+    nonisolated func session(_: WCSession, didReceive file: WCSessionFile) {
+        guard let name = file.metadata?[ShoePhotos.nameKey] as? String else { return }
+        Self.keepPhoto(at: file.fileURL, as: name)
+        Task { @MainActor in
+            self.findPhotos()
+            self.tellPhotos()
+        }
     }
 
     /// A button on the iPhone's live screen, or a workout to start from there. It waits for the answer.
@@ -100,7 +151,10 @@ extension PhoneLink: WCSessionDelegate {
 
     nonisolated func session(_: WCSession, didReceiveApplicationContext context: [String: Any]) {
         let data = context["runs"] as? Data
-        Task { @MainActor in self.receive(data) }
+        Task { @MainActor in
+            self.receive(data)
+            self.tellPhotos()
+        }
     }
 }
 

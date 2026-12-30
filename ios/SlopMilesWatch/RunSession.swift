@@ -66,6 +66,11 @@ final class RunSession: NSObject {
     private(set) var engine = RunEngine(plan: nil, units: .mi)
     /// The strength workout going on. Nil during a run, which is in `engine`.
     private(set) var strength: StrengthEngine?
+    /// What the athlete says they're running in, saved with the run. Nil until they pick one, and for strength.
+    private(set) var shoe: WatchShoe?
+    /// The run that's ready waits for the athlete to pick a shoe or skip it.
+    var needsShoe: Bool { phase == .ready && asksForShoe && !PhoneLink.shared.shoes.isEmpty }
+    private var asksForShoe = false
     private(set) var isPaused = false
     /// The run was saved to Health. False on the summary when that failed.
     private(set) var isSaved = false
@@ -146,10 +151,13 @@ final class RunSession: NSObject {
                 if phase == .idle, let error { return .failed(error) }
             }
         case .start where phase == .ready && upcoming?.planID == command.plan:
+            // The iPhone shows the shoes beside its Start button, so pressing that skips them.
+            if needsShoe { wear(nil) }
             await start()
             if phase == .idle, let error { return .failed(error) }
         case .cancel where phase == .ready && (isGuess || upcoming?.planID == command.plan): cancel()
-        case .start, .cancel, .check: break
+        case .wear(let shoe) where phase == .ready && upcoming?.planID == command.plan: wear(shoe)
+        case .start, .wear, .cancel, .check: break
         }
         return answer(for: command.plan)
     }
@@ -170,7 +178,9 @@ final class RunSession: NSObject {
         return .init(
             heartRate: readyHeartRate,
             gps: needsGPS ? location.isDenied ? .denied : location.isReady ? .ready : .finding : nil,
-            place: upcoming?.place
+            place: upcoming?.place,
+            takesShoe: upcoming?.strength == nil,
+            shoe: shoe
         )
     }
 
@@ -178,6 +188,9 @@ final class RunSession: NSObject {
         guard phase == .idle, !isRecovering else { return }
         phase = .starting
         error = nil
+        shoe = nil
+        // Not when the shoes only arrive later, with the athlete about to start.
+        asksForShoe = upcoming.strength == nil && !PhoneLink.shared.shoes.isEmpty
         do {
             try await requestAuthorization()
             let isIndoor = upcoming.strength != nil || upcoming.surface == .treadmill
@@ -247,9 +260,9 @@ final class RunSession: NSObject {
         }
     }
 
-    /// Starts the run that's ready, at this moment.
+    /// Starts the run that's ready, at this moment. Not before the athlete has said which shoe it's in.
     func start() async {
-        guard phase == .ready, let session, let upcoming else { return }
+        guard phase == .ready, !needsShoe, let session, let upcoming else { return }
         let start = Date.now
         let (plan, units, surface) = (upcoming.plan, upcoming.units, upcoming.surface)
         looksForTrack = upcoming.strength == nil && upcoming.looksForTrack
@@ -389,6 +402,7 @@ final class RunSession: NSObject {
             savedBelt = journal.savedBelt
             hasAddedDetails = journal.hasAddedDetails
             looksForTrack = journal.looksForTrack ?? false
+            shoe = journal.shoe
         } else {
             engine = RunEngine(plan: nil, units: PhoneLink.shared.units, isTreadmill: session.workoutConfiguration.locationType == .indoor)
             strength = session.workoutConfiguration.activityType == .running ? nil : StrengthEngine(plan: nil)
@@ -474,7 +488,7 @@ final class RunSession: NSObject {
     private func writeJournal() {
         RunJournal(
             engine: engine, strength: strength, clock: clock, watcher: watcher, savedBelt: savedBelt,
-            hasAddedDetails: hasAddedDetails, looksForTrack: looksForTrack
+            hasAddedDetails: hasAddedDetails, looksForTrack: looksForTrack, shoe: shoe
         ).save()
     }
 
@@ -537,7 +551,13 @@ final class RunSession: NSObject {
 
     /// The Action button starts a workout that's ready, and then marks its splits or ends its sets.
     func pressActionButton() async {
-        if phase == .ready { await start() } else { pressSplit() }
+        if needsShoe {
+            Haptics.playNothingToDo()
+        } else if phase == .ready {
+            await start()
+        } else {
+            pressSplit()
+        }
     }
 
     /// The Action button, or the split or next button in Controls. A press never goes unanswered: with
@@ -552,6 +572,14 @@ final class RunSession: NSObject {
     }
 
     private func press() -> Bool { perform { $0.pressSplit(at: $1) } strength: { $0.pressNext(at: $1) } }
+
+    /// Before the start or any time until the run is saved. Nil is for no shoe.
+    func wear(_ shoe: WatchShoe?) {
+        guard phase == .ready || phase == .running else { return }
+        self.shoe = shoe
+        asksForShoe = false
+        if phase == .running { writeJournal() }
+    }
 
     func skipStep() {
         guard !hasStopped else { return }
@@ -777,6 +805,7 @@ final class RunSession: NSObject {
         var metadata: [String: Any] = [HKMetadataKeyIndoorWorkout: strength != nil || engine.isTreadmill]
         let title = if let strength { strength.plan?.title } else { engine.plan?.title }
         if let title { metadata[HKMetadataKeyWorkoutBrandName] = title }
+        if strength == nil, let shoe { metadata[WatchShoe.healthKey] = shoe.id }
         try? await builder.addMetadata(metadata)
 
         // Each step on its own, so the coach can compare it with the plan. They're added now, when
@@ -807,9 +836,10 @@ final class RunSession: NSObject {
 
     #if DEBUG
     /// Shows a workout that's ready to start, for screenshots.
-    func showReady(_ plan: RunPlan?, strength: StrengthPlan? = nil, heartRate: Double?) {
+    func showReady(_ plan: RunPlan?, strength: StrengthPlan? = nil, heartRate: Double?, asksForShoe: Bool = false) {
         upcoming = Upcoming(plan: plan, strength: strength, units: .mi)
         readyHeartRate = heartRate
+        self.asksForShoe = asksForShoe
         phase = .ready
     }
 

@@ -5,7 +5,7 @@ extension Color {
     /// The athlete's theme color, which the iPhone sends with the plans. Tangerine until then.
     static var slop: Color { PhoneLink.shared.book?.accent.map(Color.init(hex:)) ?? Color("AccentColor") }
 
-    private init(hex: UInt32) {
+    init(hex: UInt32) {
         self.init(red: Double(hex >> 16 & 0xFF) / 255, green: Double(hex >> 8 & 0xFF) / 255, blue: Double(hex & 0xFF) / 255)
     }
 }

@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import OSLog
 import WatchConnectivity
 
 /// Hands the plan's upcoming runs and strength workouts to the SlopMiles app on Apple Watch, which
@@ -19,14 +20,22 @@ final class WatchLink: NSObject {
     /// How far ahead the watch knows about.
     nonisolated static let daysAhead = 13
 
+    private nonisolated static let log = Logger(subsystem: "app.slopmiles.ios", category: "watch")
+
     private(set) var status = Status.noWatch
 
     private var latest: RunPlanBook?
     @ObservationIgnored private var sent: RunPlanBook?
+    /// Gets a shoe's photo from the server.
+    @ObservationIgnored private var loadPhoto: ((WatchShoe) async -> Data?)?
+    /// Handed over since the app was opened, so a photo doesn't go twice while the watch has yet to say it has it.
+    @ObservationIgnored private var sentPhotos: Set<String> = []
+    @ObservationIgnored private var photoDelivery: Task<Void, Never>?
 
     /// Replaces what the watch has. It gets there when the two next talk, even with neither app open.
-    func send(_ book: RunPlanBook) {
+    func send(_ book: RunPlanBook, loadPhoto: ((WatchShoe) async -> Data?)? = nil) {
         latest = book
+        self.loadPhoto = loadPhoto
         guard WCSession.isSupported() else { return }
         activate()
         deliver()
@@ -73,9 +82,43 @@ final class WatchLink: NSObject {
         }
     }
 
+    /// The photos the watch doesn't have, one after the other.
+    private func deliverPhotos() {
+        let session = WCSession.default
+        guard photoDelivery == nil, let loadPhoto, session.activationState == .activated,
+              session.isPaired, session.isWatchAppInstalled else { return }
+        let onWatch = Set(session.receivedApplicationContext[ShoePhotos.contextKey] as? [String] ?? [])
+        let underway = Set(session.outstandingFileTransfers.compactMap { $0.file.metadata?[ShoePhotos.nameKey] as? String })
+        let missing = (latest?.shoes ?? []).filter { shoe in
+            shoe.photo.map { !onWatch.contains($0) && !underway.contains($0) && !sentPhotos.contains($0) } ?? false
+        }
+        guard !missing.isEmpty else { return }
+        let photos = latest?.shoes?.map(\.photo)
+        photoDelivery = Task {
+            for shoe in missing {
+                guard let name = shoe.photo, let data = await loadPhoto(shoe),
+                      // The athlete may have changed the shoes, or signed out, in the meantime.
+                      latest?.shoes?.contains(where: { $0.photo == name }) == true else { continue }
+                let file = URL.temporaryDirectory.appending(path: name)
+                guard (try? data.write(to: file, options: .atomic)) != nil else { continue }
+                sentPhotos.insert(name)
+                session.transferFile(file, metadata: [ShoePhotos.nameKey: name])
+            }
+            photoDelivery = nil
+            // A shoe got a photo while these went out.
+            if latest?.shoes?.map(\.photo) != photos { deliverPhotos() }
+        }
+    }
+
+    /// Waits until the photos are handed over, for background launches that end soon after.
+    func finishPhotos() async { await photoDelivery?.value }
+
     private func deliver() {
         let session = WCSession.default
-        defer { updateStatus() }
+        defer {
+            updateStatus()
+            deliverPhotos()
+        }
         guard let latest, latest != sent, session.activationState == .activated,
               session.isPaired, session.isWatchAppInstalled,
               let data = try? JSONEncoder().encode(latest) else { return }
@@ -96,10 +139,10 @@ final class WatchLink: NSObject {
     }
 
     /// The runs and structured strength workouts from today on, with today's even when they're done, and
-    /// the saved tracks and the theme's accent.
+    /// the saved tracks, the shoes and the theme's accent.
     nonisolated static func book(
         weeks: [TrainingWeek], today: String, units: UnitPreference, defaultTimes: [String: String]?, courses: [MeasuredCourse]?,
-        accent: UInt32
+        shoes: [WatchShoe]?, accent: UInt32
     ) -> RunPlanBook {
         let last = TrainingWeekBuilder.addDays(today, daysAhead)
         let workouts = weeks.flatMap(\.days)
@@ -127,8 +170,19 @@ final class WatchLink: NSObject {
             }
         return RunPlanBook(
             units: units, plans: plans, strength: workouts.compactMap(strengthPlan), tracks: courses?.compactMap(\.savedTrack),
-            accent: accent
+            shoes: shoes, accent: accent
         )
+    }
+
+    /// The shoes in the rotation, called what Siri calls them.
+    nonisolated static func shoes(_ shoes: [Shoe], naming: ShoeNaming) -> [WatchShoe] {
+        shoes.filter { !$0.retired }.map { shoe in
+            WatchShoe(
+                id: shoe.id, name: naming.title(of: shoe), meters: shoe.totalDistanceMeters,
+                accent: shoe.accentHex.map { ShoeAccent.shades(of: $0).dark },
+                photo: shoe.hasImage ? String(shoe.imageCacheKey.map { $0.isASCII && ($0.isLetter || $0.isNumber) ? $0 : "-" }) : nil
+            )
+        }
     }
 
     /// The strength day, or the strength added to a run or rest day. Nil without steps to follow.
@@ -159,6 +213,20 @@ extension WatchLink: WCSessionDelegate {
         if let data = info[LiveWorkout.key] as? Data { receive(data) }
     }
 
+    /// Which photos the watch has.
+    nonisolated func session(_: WCSession, didReceiveApplicationContext _: [String: Any]) {
+        Task { @MainActor in self.deliverPhotos() }
+    }
+
+    nonisolated func session(_: WCSession, didFinish transfer: WCSessionFileTransfer, error: (any Error)?) {
+        let (file, name) = (transfer.file.fileURL, transfer.file.metadata?[ShoePhotos.nameKey] as? String)
+        try? FileManager.default.removeItem(at: file)
+        // Tried again with the next change.
+        guard let error, let name else { return }
+        Self.log.error("Couldn't send a shoe's photo: \(error)")
+        Task { @MainActor in self.sentPhotos.remove(name) }
+    }
+
     private nonisolated func receive(_ data: Data) {
         guard let workout = LiveWorkout(encoded: data) else { return }
         Task { @MainActor in LiveWorkoutStore.shared.receive(workout) }
@@ -169,7 +237,7 @@ extension WatchLink: WCSessionDelegate {
     /// The athlete switched to another watch, which has nothing yet.
     nonisolated func sessionDidDeactivate(_: WCSession) {
         Task { @MainActor in
-            self.sent = nil
+            (self.sent, self.sentPhotos) = (nil, [])
             WCSession.default.activate()
         }
     }
@@ -177,7 +245,7 @@ extension WatchLink: WCSessionDelegate {
     /// The watch app was installed or removed.
     nonisolated func sessionWatchStateDidChange(_: WCSession) {
         Task { @MainActor in
-            self.sent = nil
+            (self.sent, self.sentPhotos) = (nil, [])
             self.deliver()
         }
     }

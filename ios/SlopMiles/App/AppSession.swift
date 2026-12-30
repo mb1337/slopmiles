@@ -20,8 +20,11 @@ final class AppSession {
             followPendingCuration()
             // Siri recognizes the shoe names it was last given.
             if shoes.map(\.spokenKey) != oldValue.map(\.spokenKey) { SlopMilesShortcuts.updateAppShortcutParameters() }
+            if shoes != oldValue { updateWatch() }
         }
     }
+    /// Until then the watch keeps the shoes it has.
+    @ObservationIgnored private var hasLoadedShoes = false
     @ObservationIgnored private var curationRefresh: Task<Void, Never>?
     private(set) var roadmaps: [MacrocycleRoadmap] = []
     private(set) var roadmapAssessments: [RoadmapAssessment] = []
@@ -155,9 +158,9 @@ final class AppSession {
         health.stop()
         watch.stop()
         WatchStarter.shared.cancel()
-        // This server's runs and tracks shouldn't stay in the watch app either.
+        // This server's runs, tracks and shoes shouldn't stay in the watch app either.
         WatchLink.shared.send(RunPlanBook(
-            units: units.units, plans: [], tracks: [], accent: SlopTheme.widgetColors(theme).accentDark
+            units: units.units, plans: [], tracks: [], shoes: [], accent: SlopTheme.widgetColors(theme).accentDark
         ))
         shoeImages.removeAll()
         curationRefresh?.cancel()
@@ -213,8 +216,11 @@ final class AppSession {
             units: settings.athlete.units,
             defaultTimes: settings.defaultWorkoutTimes,
             courses: courses,
+            shoes: hasLoadedShoes ? WatchLink.shoes(shoes, naming: shoeNaming) : nil,
             accent: SlopTheme.widgetColors(settings.themeColor).accentDark
-        ))
+        )) { [weak self] shoe in
+            try? await self?.call { try await $0.shoeImageData(id: shoe.id, version: self?.shoe(id: shoe.id)?.imageUpdatedAt) }
+        }
     }
 
     /// Runs an API call, returning to pairing if the server says the token is no longer valid.
@@ -411,7 +417,10 @@ final class AppSession {
 
     func loadShoes() async {
         if let shoes = try? await call({ try await $0.shoes() }) {
+            let isFirst = !hasLoadedShoes
+            hasLoadedShoes = true
             self.shoes = shoes
+            if isFirst { updateWatch() }
         }
     }
 
@@ -491,8 +500,10 @@ final class AppSession {
     func refreshWatchInBackground() async {
         async let reports: Void = loadReports()
         async let courses: Void = loadCourses()
-        _ = await (reports, courses)
+        async let shoes: Void = loadShoes()
+        _ = await (reports, courses, shoes)
         updateWatch()
+        await WatchLink.shared.finishPhotos()
         if watch.isEnabled { await watch.finishUpdates() }
     }
 

@@ -11,7 +11,7 @@ struct StartRunIntent: StartWorkoutIntent {
     }
 
     static let title: LocalizedStringResource = "Start Workout"
-    static let description = IntentDescription("Gets today's next run or strength workout ready while GPS and heart rate lock on. Press again to start it, and during it to mark a split or finish a set.")
+    static let description = IntentDescription("Gets today's next run or strength workout ready while GPS and heart rate lock on. Press again to start it once you've picked a shoe, and during it to mark a split or finish a set.")
     static var suggestedWorkouts: [StartRunIntent] { [StartRunIntent(style: .today)] }
 
     @Parameter(title: "Workout") var workoutStyle: Style

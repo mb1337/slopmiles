@@ -63,9 +63,37 @@ nonisolated struct RunPlanBook: Codable, Sendable, Equatable {
     var strength: [StrengthPlan]?
     /// The athlete's saved tracks. Nil when the iPhone doesn't know them yet.
     var tracks: [Track]?
+    /// The shoes in the athlete's rotation, in its order. Nil when the iPhone doesn't know them yet.
+    var shoes: [WatchShoe]?
     /// The theme color's accent for dark mode as `0xRRGGBB`, which the watch app takes on. Nil from an
     /// iPhone app that didn't send it yet.
     var accent: UInt32?
+}
+
+/// A shoe the athlete can say they're running in.
+nonisolated struct WatchShoe: Codable, Sendable, Hashable, Identifiable {
+    /// Where a run in Health says which shoe it was, by its ID. The iPhone reads it when it uploads the run.
+    static let healthKey = "SlopMilesShoeID"
+
+    /// The `Shoe` it came from.
+    var id: String
+    /// What tells it apart from the others: "Blue Pegasus 41" when there are two pairs.
+    var name: String
+    /// How far it has gone, as of the last time the iPhone was in touch.
+    var meters: Double
+    /// Its own color as `0xRRGGBB`, light enough for a dark screen.
+    var accent: UInt32?
+    /// The file its photo is in on the watch, with another name for every new photo. Nil without one.
+    var photo: String?
+}
+
+/// How the two devices keep the watch's shoe photos up to date. The watch says which ones it has, and the
+/// iPhone sends the rest as files.
+nonisolated enum ShoePhotos {
+    /// In the watch's application context: the names it has.
+    static let contextKey = "shoePhotos"
+    /// In a file's metadata: its name.
+    static let nameKey = "shoePhoto"
 }
 
 /// A planned workout of either kind.

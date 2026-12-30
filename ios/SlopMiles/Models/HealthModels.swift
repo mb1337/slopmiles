@@ -206,6 +206,8 @@ nonisolated struct HealthWorkoutUpload: Codable, Sendable, Hashable {
     var effortScore: Double?
     var estimatedEffortScore: Double?
     var heartRateRecoveryBpm: Double?
+    /// The shoe picked in the watch app.
+    var shoeId: String?
     var stats: Stats?
     var events: [Event]?
     var activities: [Activity]?

@@ -29,6 +29,7 @@ struct WatchStartButton: View {
 /// and neither heart rate nor GPS has to be found first.
 struct WatchStartScreen: View {
     @Environment(\.verticalSizeClass) private var height
+    @Environment(AppSession.self) private var session
     private var starter: WatchStarter { .shared }
 
     var body: some View {
@@ -38,12 +39,39 @@ struct WatchStartScreen: View {
                 VStack(alignment: .leading, spacing: 0) {
                     header(plan, isLost: isLost)
                     Spacer(minLength: 12)
-                    main(isLost: isLost).frame(maxWidth: .infinity, alignment: .leading)
+                    // Sideways there's only room for the shoes beside the heart rate.
+                    HStack(spacing: 24) {
+                        main(isLost: isLost).frame(maxWidth: .infinity, alignment: .leading)
+                        if height == .compact { shoes(isLost: isLost).frame(maxWidth: .infinity) }
+                    }
                     Spacer(minLength: 12)
+                    if height != .compact { shoes(isLost: isLost).padding(.bottom, 16) }
                     button(isLost: isLost)
                 }
                 .padding(.horizontal, 20)
                 .padding(.bottom, 16)
+            }
+        }
+    }
+
+    /// Which shoe the run is in, as on Training. It can also be picked on the watch, or left out.
+    @ViewBuilder
+    private func shoes(isLost: Bool) -> some View {
+        let shoes = session.shoes.filter { !$0.retired }
+        if starter.phase == .ready, starter.readiness.takesShoe == true, !shoes.isEmpty {
+            VStack(alignment: .leading, spacing: 6) {
+                if starter.hasMissedShoe {
+                    Text("Your watch didn't get the shoe. Try again, or pick it on the watch.")
+                        .bodyFont(15).foregroundStyle(.orange)
+                }
+                ShoeChips(shoes: shoes, selectedID: starter.readiness.shoe?.id) { shoe in
+                    let picked = shoe.flatMap { WatchLink.shoes([$0], naming: session.shoeNaming).first }
+                    Task { await starter.wear(picked) }
+                }
+                .fixedSize(horizontal: false, vertical: true)
+                .sensoryFeedback(.selection, trigger: starter.readiness.shoe?.id)
+                .disabled(starter.isStarting || isLost)
+                .opacity(isLost ? 0.5 : 1)
             }
         }
     }
@@ -127,7 +155,7 @@ struct WatchStartScreen: View {
                         .bodyFont(15).foregroundStyle(.orange)
                 }
                 mainButton(starter.isStarting ? "Starting…" : "Start", image: "play.fill") { Task { await starter.start() } }
-                    .disabled(starter.isStarting || isLost)
+                    .disabled(starter.isStarting || starter.isSendingShoe || isLost)
                     .opacity(starter.isStarting || isLost ? 0.5 : 1)
             }
         case .failed: mainButton("Try Again", image: "arrow.clockwise") { starter.retry() }

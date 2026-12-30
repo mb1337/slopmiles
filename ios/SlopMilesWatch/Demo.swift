@@ -29,11 +29,20 @@ enum Demo {
         var strengthPlan = strength
         strengthPlan.date = today
         PhoneLink.shared.use(RunPlanBook(
-            units: .mi, plans: plans, strength: [strengthPlan], tracks: usesTrack ? [track] : [], accent: PhoneLink.shared.book?.accent
-        ))
+            units: .mi, plans: plans, strength: [strengthPlan], tracks: usesTrack ? [track] : [],
+            shoes: name == "noshoes" ? [] : shoes, accent: PhoneLink.shared.book?.accent
+        ), photos: Dictionary(uniqueKeysWithValues: shoes.compactMap { shoe in
+            // `-photos` is a folder with shoe1.jpg and so on.
+            guard let photo = shoe.photo, let folder = UserDefaults.standard.string(forKey: "photos") else { return nil }
+            return (photo, URL(filePath: folder).appending(path: photo))
+        }))
         let run = RunSession.shared
         switch name {
         case "start": run.showReady(intervals, heartRate: 92)
+        case "pickshoe", "noshoes": run.showReady(intervals, heartRate: 92, asksForShoe: true)
+        case "shoe":
+            run.showReady(intervals, heartRate: 92)
+            run.wear(shoes[0])
         case "searching": run.showReady(nil, heartRate: nil)
         case "easy": run.show(at(nil, [(1934, 2.9)], heart: 141))
         case "long": run.show(at(nil, [(6125, 2.9)], heart: 146))
@@ -99,6 +108,7 @@ enum Demo {
                 var plan = isTreadmill ? treadmill : live
                 plan.date = today
                 await run.prepare(plan: plan, units: .mi)
+                run.wear(shoes[0])
                 try? await Task.sleep(for: .seconds(10))
                 print("SAVED ready", run.phase, run.readyHeartRate ?? 0, LocationFeed.shared.isReady, run.upcoming?.surface as Any)
                 await run.pressActionButton()
@@ -163,6 +173,12 @@ enum Demo {
         }
         return engine
     }
+
+    private static let shoes = [
+        WatchShoe(id: "shoe1", name: "Blue Pegasus 41", meters: 502_000, accent: 0x60A5FA, photo: "shoe1.jpg"),
+        WatchShoe(id: "shoe2", name: "Endorphin Speed 4", meters: 187_000, accent: 0xF97316, photo: "shoe2.jpg"),
+        WatchShoe(id: "shoe3", name: "Vaporfly 4", meters: 64_000),
+    ]
 
     private static let strength = StrengthPlan(id: "s1", date: "", title: "Runner Strength", structure: StrengthStructure(
         activity: .functional,

@@ -91,6 +91,8 @@ struct ShoeThumbnailView: View {
                         .minimumScaleFactor(0.8)
                 }
                 .padding(6)
+                // Below the mileage in the corner.
+                .padding(.top, 12)
             } else {
                 Image(systemName: "shoe.2.fill")
                     .font(.system(size: size.iconSize, weight: .semibold))
@@ -219,12 +221,9 @@ struct RunShoeQuickPicker: View {
     var onAddShoe: (() -> Void)?
 
     @Environment(AppSession.self) private var session
-    @Environment(\.units) private var units
     @Environment(\.slop) private var theme
     @State private var error: ErrorMessage?
     @State private var isExpanded = false
-    /// Opens on the run's shoe, so it's in view when the row scrolls.
-    @State private var scrolledShoeID: String?
 
     private var selectableShoes: [Shoe] {
         session.shoes.filter { !$0.retired || $0.id == run.shoeId }
@@ -262,36 +261,15 @@ struct RunShoeQuickPicker: View {
                     .buttonStyle(.plain)
                 }
             } else if !collapsible || isExpanded {
-                // One row that scrolls sideways, however many shoes there are.
-                ScrollView(.horizontal) {
-                    LazyHStack(spacing: 8) {
-                        ForEach(selectableShoes) { shoe in
-                            shoeChip(shoe)
-                                .id(shoe.id)
-                        }
-                        if let onAddShoe {
-                            Button(action: onAddShoe) {
-                                Image(systemName: "plus")
-                                    .font(.system(size: 16, weight: .bold))
-                                    .foregroundStyle(SlopTheme.muted)
-                                    .frame(width: 64, height: ShoeThumbnailView.Size.md.dimensions.height)
-                                    .background(theme.ground, in: .rect(cornerRadius: 14))
-                                    .overlay(
-                                        RoundedRectangle(cornerRadius: 14)
-                                            .strokeBorder(SlopTheme.borderStrong, style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
-                                    )
-                                    .padding(4)
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel("Add shoe")
+                ShoeChips(shoes: selectableShoes, selectedID: run.shoeId, onAddShoe: onAddShoe) { shoe in
+                    withAnimation(AccordionReveal.animation) { isExpanded = false }
+                    Task {
+                        await $error.capture("Couldn't update shoe") {
+                            try await session.setRunShoe(runID: run.id, shoeID: shoe?.id)
                         }
                     }
-                    .scrollTargetLayout()
                 }
-                .scrollIndicators(.hidden)
-                .scrollPosition(id: $scrolledShoeID, anchor: .center)
-                .onAppear { scrolledShoeID = run.shoeId }
-                .onChange(of: run.id) { _, _ in scrolledShoeID = run.shoeId }
+                .id(run.id)
             }
         }
         .sensoryFeedback(.selection, trigger: run.shoeId)
@@ -326,21 +304,70 @@ struct RunShoeQuickPicker: View {
         .accessibilityValue(isExpanded ? "Expanded" : "Collapsed")
         .accessibilityHint("Shows shoes to choose from")
     }
+}
 
-    private func shoeChip(_ shoe: Shoe) -> some View {
-        let isSelected = run.shoeId == shoe.id
-        let shape = RoundedRectangle(cornerRadius: ShoeThumbnailView.Size.md.cornerRadius + 4, style: .continuous)
-        return Button {
-            let nextID: String? = isSelected ? nil : shoe.id
-            withAnimation(AccordionReveal.animation) { isExpanded = false }
-            Task {
-                await $error.capture("Couldn't update shoe") {
-                    try await session.setRunShoe(runID: run.id, shoeID: nextID)
+/// One row of shoe photos that scrolls sideways, however many there are. A tap picks one, and another
+/// takes it back.
+struct ShoeChips: View {
+    let shoes: [Shoe]
+    let selectedID: String?
+    var onAddShoe: (() -> Void)?
+    let pick: (Shoe?) -> Void
+
+    @Environment(\.units) private var units
+    @Environment(\.slop) private var theme
+    /// Opens on the run's shoe, so it's in view when the row scrolls.
+    @State private var scrolledShoeID: String?
+
+    var body: some View {
+        ScrollView(.horizontal) {
+            LazyHStack(spacing: 8) {
+                ForEach(shoes) { shoe in
+                    shoeChip(shoe)
+                        .id(shoe.id)
+                }
+                if let onAddShoe {
+                    Button(action: onAddShoe) {
+                        Image(systemName: "plus")
+                            .font(.system(size: 16, weight: .bold))
+                            .foregroundStyle(SlopTheme.muted)
+                            .frame(width: 64, height: ShoeThumbnailView.Size.md.dimensions.height)
+                            .background(theme.ground, in: .rect(cornerRadius: 14))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 14)
+                                    .strokeBorder(SlopTheme.borderStrong, style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
+                            )
+                            .padding(4)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Add shoe")
                 }
             }
+            .scrollTargetLayout()
+        }
+        .scrollIndicators(.hidden)
+        .scrollPosition(id: $scrolledShoeID, anchor: .center)
+        .onAppear { scrolledShoeID = selectedID }
+    }
+
+    private func shoeChip(_ shoe: Shoe) -> some View {
+        let isSelected = selectedID == shoe.id
+        let shape = RoundedRectangle(cornerRadius: ShoeThumbnailView.Size.md.cornerRadius + 4, style: .continuous)
+        return Button {
+            pick(isSelected ? nil : shoe)
         } label: {
             ZStack(alignment: .bottomTrailing) {
                 ShoeThumbnailView(shoe: shoe, size: .md, fallbackLabel: shoe.displayName)
+                    .overlay(alignment: .topTrailing) {
+                        // Readable on any photo, as on the watch.
+                        Text(units.distance(meters: shoe.totalDistanceMeters, decimals: 0))
+                            .monoFont(10, weight: .semibold)
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(.black.opacity(0.65), in: .capsule)
+                            .padding(5)
+                    }
                     .overlay(
                         shape.strokeBorder(theme.accent, lineWidth: 2.5)
                             .padding(-4)

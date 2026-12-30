@@ -120,25 +120,30 @@ private struct EndView: View {
     @State private var isDeleting = false
 
     var body: some View {
-        ScrollView {
-            VStack(spacing: 8) {
-                if isDeleting {
-                    Text("Delete this workout?").font(.headline)
-                    Text("It can't be brought back.").font(.footnote).foregroundStyle(.secondary)
-                    Button("Delete Workout", role: .destructive) {
-                        dismiss()
-                        Task { await run.discard() }
+        // For the list of shoes.
+        NavigationStack {
+            ScrollView {
+                VStack(spacing: 8) {
+                    if isDeleting {
+                        Text("Delete this workout?").font(.headline)
+                        Text("It can't be brought back.").font(.footnote).foregroundStyle(.secondary)
+                        Button("Delete Workout", role: .destructive) {
+                            dismiss()
+                            Task { await run.discard() }
+                        }
+                        .tint(.red)
+                        Button("Keep Workout") { isDeleting = false }
+                    } else {
+                        Text("End this workout?").font(.headline)
+                        // The last chance, since a workout in Health can't be changed.
+                        if run.strength == nil { ShoeLink().padding(.horizontal, 8 * WatchSize.scale) }
+                        Button("End and Save") {
+                            dismiss()
+                            Task { await run.end() }
+                        }
+                        .mainButton()
+                        Button("Delete Workout…") { isDeleting = true }
                     }
-                    .tint(.red)
-                    Button("Keep Workout") { isDeleting = false }
-                } else {
-                    Text("End this workout?").font(.headline)
-                    Button("End and Save") {
-                        dismiss()
-                        Task { await run.end() }
-                    }
-                    .mainButton()
-                    Button("Delete Workout…") { isDeleting = true }
                 }
             }
         }

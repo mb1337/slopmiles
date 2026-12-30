@@ -211,7 +211,7 @@ Uploads workouts and daily metrics (`AppleHealthSyncRequest` in `shared/types.ts
     "id": "<HKWorkout UUID>", "activityType": "running", "isIndoor": false,
     "startDate": "2026-12-08T12:00:00Z", "endDate": "2026-12-08T12:52:10Z", "timeZone": "America/Chicago",
     "durationSeconds": 3080, "distanceMeters": 10012, "activeEnergyKcal": 702, "elevationAscendedMeters": 48,
-    "effortScore": 6, "estimatedEffortScore": 6.4, "temperatureC": 9, "humidityPercent": 71,
+    "effortScore": 6, "estimatedEffortScore": 6.4, "temperatureC": 9, "humidityPercent": 71, "shoeId": "<shoe ID>",
     "stats": { "heartRate": { "avg": 151, "min": 112, "max": 171 }, "runningPower": { "avg": 262, "max": 410 },
                "strideLength": { "avg": 1.12 }, "groundContactTime": { "avg": 246 }, "verticalOscillation": { "avg": 8.7 },
                "stepCount": { "sum": 8840 } },
@@ -230,6 +230,7 @@ Uploads workouts and daily metrics (`AppleHealthSyncRequest` in `shared/types.ts
 
 - Series are `[secondsSinceWorkoutStart, value]` pairs: `heartRate` (bpm), `distance` (cumulative m), `speed` (m/s), `power` (W), `cadence` (steps/min), `strideLength` (m), `verticalOscillation` (cm), `groundContactTime` (ms) and `altitude` (m). Route coordinates are never sent.
 - Workouts are keyed by `id` and replaced when sent again. Non-running workouts (cycling, strength, yoga, …) are kept for training load and the coach, and eligible strength workouts (`traditionalStrengthTraining`, `functionalStrengthTraining`, `coreTraining`, etc. with >= 180s duration) automatically mark matching-local-date planned `strengthAddon`s (`strengthCompleted: true`, `strengthCompletionSource: 'synced_health'`) and standalone `strength` workouts (`completed: true`, `completionSource: 'synced_health'`) and take over any manual check-off or uncheck on that date. The workout also gets `matchedStrength`: the day's longest such Health workout, with `workoutId`, `activityType`, `startDate`, `endDate`, `durationSeconds` and, when recorded, `timeZone`, `activeEnergyKcal`, `averageHeartrate`, `maxHeartrate` and `effortScore` (athlete-rated, else Apple's estimate, 1–10). Strength completed this way is locked: `PATCH …/workouts/:workoutId` ignores `completed`/`strengthCompleted` for it, and clients should show the recorded start time and stats instead of the scheduled time and checkbox. Deleting the Health workout clears the completion and `matchedStrength`. Older servers may have stored an uncheck as a `manual` source with the status `false`; a Health workout on that date now completes it anyway.
+- A run's optional `shoeId` is the shoe the athlete picked in the watch app. The server tags the run with it the first time the run arrives with it, unless it already has a shoe, so sending the run again never undoes a shoe changed or cleared through `/api/runs/:runId/shoe`. An unknown shoe is ignored, and older servers ignore the field.
 - A day's `sleep`, `respiratoryRate` and `wristTemperatureC` belong to the night ending that morning.
 - The response is `AppleHealthSyncResponse`: `{ ok, status, settings, upserted: { workouts, runs, days }, deleted, updatedReports?, autoAmendmentStarted? }`. `400` means the body was invalid, and `409` that another device uploads (see below).
 

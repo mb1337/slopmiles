@@ -10,7 +10,10 @@ nonisolated struct StartCommand: Codable, Sendable {
         case prepare(WatchPlan)
         /// Only asks how it's going.
         case check
+        /// Without a shoe when none was picked.
         case start
+        /// The shoe picked on the iPhone for the run that's ready, or nil for no shoe.
+        case wear(WatchShoe?)
         /// Goes back without having recorded anything. Doesn't touch a workout that has started.
         case cancel
     }
@@ -39,6 +42,10 @@ nonisolated enum StartAnswer: Codable, Sendable {
         var gps: GPS?
         /// "Road", or the track or course it's on.
         var place: String?
+        /// It's a run, which can be tagged with a shoe. Nil from a watch app that doesn't know shoes.
+        var takesShoe: Bool?
+        /// The one picked on either device.
+        var shoe: WatchShoe?
     }
 
     /// Setting up, or waiting for the athlete to allow Health access.

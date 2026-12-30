@@ -314,6 +314,35 @@ describe('Apple Health ingest', () => {
     health.ingestAppleHealthSync(health.parseAppleHealthSyncRequest({ workouts: [run] }));
   });
 
+  it('tags a run with the shoe picked on the watch, without undoing later changes', () => {
+    const [peg, speed] = ['Pegasus', 'Speed'].map((name) => db.saveShoe({ name }));
+    const id = 'HK-SHOE-RUN';
+    const upload = (shoeId?: string) =>
+      health.ingestAppleHealthSync(
+        health.parseAppleHealthSyncRequest({
+          workouts: [{ ...syntheticRun(id, '2026-11-02T12:00:00Z', 30), ...(shoeId ? { shoeId } : {}) }],
+        })
+      );
+    const worn = () => db.listSyncedRuns({ source: 'apple_health' }).find((run) => run.id === id)?.shoeId;
+
+    upload('deleted-shoe');
+    assert.equal(worn(), undefined);
+    // Also when an older server stored the run without its shoe.
+    upload();
+    upload(peg.id);
+    assert.equal(worn(), peg.id);
+
+    db.setRunShoe(id, speed.id);
+    upload(peg.id);
+    assert.equal(worn(), speed.id);
+    db.setRunShoe(id, null);
+    upload(peg.id);
+    assert.equal(worn(), undefined);
+
+    health.ingestAppleHealthSync(health.parseAppleHealthSyncRequest({ deletedWorkoutIds: [id] }));
+    for (const shoe of [peg, speed]) db.deleteShoe(shoe.id);
+  });
+
   it('accepts uploads from one device until another takes over', () => {
     const upload = (body: Record<string, unknown>, sessionId?: string) =>
       health.ingestAppleHealthSync(health.parseAppleHealthSyncRequest(body), sessionId);

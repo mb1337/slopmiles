@@ -239,6 +239,7 @@ export interface HealthWorkoutUpload {
   effortScore?: number; // Athlete-rated workout effort, 1–10
   estimatedEffortScore?: number; // Apple Watch estimated effort, 1–10
   heartRateRecoveryBpm?: number; // HR drop one minute after the workout
+  shoeId?: string; // Shoe the athlete picked in the watch app when starting the run
   stats?: {
     heartRate?: HealthStat;
     runningPower?: HealthStat;

@@ -31,6 +31,10 @@ final class WatchStarter {
     private(set) var isStarting = false
     /// The watch didn't get the last press of Start.
     private(set) var hasMissedStart = false
+    /// The shoe just picked is on its way to the watch.
+    private(set) var isSendingShoe = false
+    /// The watch didn't get it.
+    private(set) var hasMissedShoe = false
     private(set) var lastHeard = Date.distantPast
 
     @ObservationIgnored private var following: Task<Void, Never>?
@@ -97,6 +101,24 @@ final class WatchStarter {
         isStarting = false
     }
 
+    /// Tells the watch which shoe the run is in, or that it's none. Shown right away.
+    func wear(_ shoe: WatchShoe?) async {
+        guard let plan, phase == .ready, !isSendingShoe else { return }
+        let previous = readiness.shoe
+        (isSendingShoe, hasMissedShoe) = (true, false)
+        readiness.shoe = shoe
+        defer { isSendingShoe = false }
+        do {
+            let answer = try await send(StartCommand(plan: plan.id, action: .wear(shoe)))
+            guard self.plan == plan else { return }
+            take(answer)
+        } catch {
+            guard self.plan == plan else { return }
+            readiness.shoe = previous
+            hasMissedShoe = true
+        }
+    }
+
     /// Calls it off here and on the watch, which may only be opening now.
     func cancel() {
         guard let plan else { return }
@@ -125,7 +147,7 @@ final class WatchStarter {
         timeout?.cancel()
         (following, timeout, launch) = (nil, nil, nil)
         (phase, readiness, lastHeard) = (.opening, .init(), .distantPast)
-        (isStarting, hasMissedStart) = (false, false)
+        (isStarting, hasMissedStart, hasMissedShoe) = (false, false, false)
     }
 
     private func fail(_ failure: Failure) {
