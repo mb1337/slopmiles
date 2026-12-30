@@ -844,6 +844,7 @@ export function TrainingView({
               {isSplit && (
                 <DayDetailHeader
                   day={day}
+                  defaultWorkoutTimes={settings.defaultWorkoutTimes}
                   canStepPrev={canStepPrevDay}
                   canStepNext={canStepNextDay}
                   onStepDay={stepSelectedDay}
@@ -852,6 +853,7 @@ export function TrainingView({
               <DayDetailContent
                 day={day}
                 units={units}
+                isSplit={isSplit}
                 timezone={settings.schedule.timezone}
                 defaultWorkoutTimes={settings.defaultWorkoutTimes}
                 onToggleWorkout={onToggleWorkout}

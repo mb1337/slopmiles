@@ -1,19 +1,27 @@
 import SwiftUI
 
-/// Starts a planned workout on Apple Watch. Only shown while that's possible.
+/// Starts a planned workout on Apple Watch.
 struct WatchStartButton: View {
-    var workout: PlannedWorkout
-    var isStrength: Bool
+    let plan: WatchPlan
+    let hue: Hue
+    /// Quieter while something else comes first.
+    var isSolid = true
+
+    @Environment(\.isSplit) private var isSplit
+
+    /// Nil when it can't be started: no watch with the app, no steps, already done, or a workout is going on.
+    static func plan(for workout: PlannedWorkout, isStrength: Bool) -> WatchPlan? {
+        guard LiveWorkoutStore.shared.workout == nil,
+              let plan = WatchLink.shared.plan(for: workout.id, isStrength: isStrength), !plan.isDone else { return nil }
+        return plan
+    }
 
     var body: some View {
-        if LiveWorkoutStore.shared.workout == nil,
-           let plan = WatchLink.shared.plan(for: workout.id, isStrength: isStrength), !plan.isDone {
-            Button { WatchStarter.shared.open(plan) } label: {
-                Label("Start on Apple Watch", systemImage: "applewatch").labelStyle(TightLabelStyle())
-            }
-            .buttonStyle(AccentButtonStyle(fill: isStrength ? Color(hex: Hue.violet.c600) : nil, fullWidth: false))
-            .accessibilityHint("Gets your watch ready. Nothing is recorded until you start.")
+        Button { WatchStarter.shared.open(plan) } label: {
+            Label("Start on Apple Watch", systemImage: "applewatch")
         }
+        .buttonStyle(WorkoutButtonStyle(hue: hue, isSolid: isSolid, isFullWidth: !isSplit))
+        .accessibilityHint("Gets your watch ready. Nothing is recorded until you start.")
     }
 }
 

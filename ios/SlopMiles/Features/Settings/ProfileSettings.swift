@@ -516,8 +516,6 @@ struct RowTimePicker: View {
     let label: String
     let time: String
     var debounces = true
-    /// Changing this drops an edit that hasn't been saved yet.
-    var discardToken = 0
     let onCommit: (String) async -> Void
 
     @State private var draft: String?
@@ -535,11 +533,6 @@ struct RowTimePicker: View {
             displayedComponents: .hourAndMinute
         )
         .labelsHidden()
-        .onChange(of: discardToken) { _, _ in
-            pending?.cancel()
-            pending = nil
-            draft = nil
-        }
         .onDisappear {
             // Save an unfinished edit if the row goes away mid-wait.
             guard let draft, pending != nil else { return }

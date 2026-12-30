@@ -1,5 +1,4 @@
 import SwiftUI
-import WorkoutKit
 
 // MARK: - Day row
 
@@ -19,6 +18,8 @@ struct DayRow: View {
     @Environment(AppSession.self) private var session
     @Environment(\.dynamicTypeSize) private var typeSize
     @ScaledMetric(relativeTo: .body) private var dateWidth: CGFloat = 42
+    /// The same on every row, so the bars beside it keep one scale. Fits "120 min".
+    @ScaledMetric(relativeTo: .body) private var amountWidth: CGFloat = 82
 
     var body: some View {
         let minutes = day.minutes
@@ -26,16 +27,19 @@ struct DayRow: View {
             HStack(spacing: 14) {
                 date
                 VStack(alignment: .leading, spacing: 3) {
-                    SplitRowLine { title } trailing: { amount(minutes) }
-                    SplitRowLine { meta } trailing: {
-                        if let distance {
-                            Text(distance).monoFont(12, weight: .medium)
-                        }
-                    }
-                    .bodyFont(12)
-                    .foregroundStyle(SlopTheme.muted)
+                    title
+                    if typeSize.isAccessibilitySize { amount(minutes) }
+                    meta
+                        .bodyFont(12)
+                        .foregroundStyle(SlopTheme.muted)
+                        .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
                     PlanBar(planned: minutes.planned, done: minutes.done, scale: scaleMinutes, color: barColor)
                         .padding(.top, 3)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                // At accessibility text sizes there's no room beside the title.
+                if !typeSize.isAccessibilitySize {
+                    amount(minutes).frame(width: amountWidth, alignment: .trailing)
                 }
                 if !isSplit { RowChevron(isOpen: isSelected) }
             }
@@ -64,19 +68,14 @@ struct DayRow: View {
 
     private var title: some View {
         let isCrossedOff = day.workout?.isCrossedOff == true
-        return Text(day.primaryTitle)
-            .bodyFont(15, weight: day.isEmpty ? .regular : .bold)
-            .foregroundStyle(day.isEmpty || day.isMissed || isCrossedOff ? SlopTheme.muted : SlopTheme.ink)
-            .strikethrough(isCrossedOff)
-            .lineLimit(isSelected && !isSplit || typeSize.isAccessibilitySize ? nil : 1)
-            .multilineTextAlignment(.leading)
-    }
-
-    /// Time leads, done or planned; the distance sits under it.
-    private func amount(_ minutes: (planned: Double, done: Double)) -> some View {
         let isDone = day.workout.map { $0.completed == true } ?? !day.runs.isEmpty
-        let shown = minutes.done > 0 ? minutes.done : minutes.planned
         return HStack(spacing: 6) {
+            Text(day.primaryTitle)
+                .bodyFont(15, weight: day.isEmpty ? .regular : .bold)
+                .foregroundStyle(day.isEmpty || day.isMissed || isCrossedOff ? SlopTheme.muted : SlopTheme.ink)
+                .strikethrough(isCrossedOff)
+                .lineLimit(isSelected && !isSplit || typeSize.isAccessibilitySize ? nil : 1)
+                .multilineTextAlignment(.leading)
             if isDone {
                 Image(systemName: "checkmark")
                     .font(.system(size: 12, weight: .heavy))
@@ -85,13 +84,33 @@ struct DayRow: View {
                     // The symbol reads as selected otherwise.
                     .accessibilityRemoveTraits(.isSelected)
             }
+        }
+    }
+
+    /// The time, done or planned, as tall as the row, with the distance under it.
+    private func amount(_ minutes: (planned: Double, done: Double)) -> some View {
+        let shown = Int(minutes.done > 0 ? minutes.done : minutes.planned)
+        return VStack(alignment: typeSize.isAccessibilitySize ? .leading : .trailing, spacing: 0) {
             if shown > 0 || !day.runs.isEmpty {
-                Text("\(Int(shown)) min")
-                    .monoFont(14)
-                    .foregroundStyle(minutes.done > 0 ? SlopTheme.ink : SlopTheme.muted)
+                HStack(alignment: .firstTextBaseline, spacing: 3) {
+                    Text(verbatim: "\(shown)")
+                        .monoFont(typeSize.isAccessibilitySize ? 20 : 28)
+                        .foregroundStyle(minutes.done > 0 ? SlopTheme.ink : SlopTheme.secondary)
+                        .accessibilityLabel("\(shown) min")
+                    Text("min")
+                        .bodyFont(12, weight: .semibold)
+                        .foregroundStyle(SlopTheme.muted)
+                        .accessibilityHidden(true)
+                }
+            }
+            if let distance {
+                Text(distance)
+                    .monoFont(14, weight: .semibold)
+                    .foregroundStyle(SlopTheme.muted)
             }
         }
-        .fixedSize()
+        .lineLimit(1)
+        .minimumScaleFactor(typeSize.isAccessibilitySize ? 1 : 0.7)
     }
 
     private var distance: String? {
@@ -184,6 +203,7 @@ struct DayDetailContent: View {
     var onAddShoe: (() -> Void)?
 
     @Environment(AppSession.self) private var session
+    @Environment(\.isSplit) private var isSplit
     @Environment(\.units) private var units
     @Environment(\.slop) private var theme
     @State private var error: ErrorMessage?
@@ -236,12 +256,6 @@ struct DayDetailContent: View {
 
     @ViewBuilder
     private func workoutSection(_ workout: PlannedWorkout) -> some View {
-        // Once the run or strength workout is in, its own start time is what matters.
-        let showsSchedule = !workout.isScheduleSettled && workout.hasScheduledActivity
-        let time = workout.resolvedScheduledTime(defaults: session.settings?.defaultWorkoutTimes)
-        // Strength Apple Health completed is shown with the day's runs, with nothing to uncheck.
-        let showsComplete = workout.workoutType.isManuallyCompletable && !workout.isStrengthLocked
-
         VStack(alignment: .leading, spacing: 20) {
             if let comparedSession {
                 VStack(alignment: .leading, spacing: 0) {
@@ -263,38 +277,21 @@ struct DayDetailContent: View {
                         .id(workout.id)
                     }
                 }
-            } else if hasSpecs(workout) {
-                Figures(items: targets(workout))
+            } else if case let targets = targets(workout), !targets.isEmpty {
+                Figures(items: targets)
             }
 
-            // With nothing recorded yet. The strength added to a day has its own button, further down.
-            if day.date == session.today, !workout.isScheduleSettled {
-                WatchStartButton(workout: workout, isStrength: workout.workoutType == .strength)
-            }
-
-            if let reportID = day.workoutReportID, showsComplete || (showsSchedule && time != nil) {
-                FlowLayout(spacing: 20, lineSpacing: 10) {
-                    if showsComplete {
-                        completeButton(workout, reportID: reportID)
-                    }
-                    if showsSchedule, let time {
-                        ScheduledTimeRow(day: day, workout: workout, reportID: reportID, time: time, error: $error)
-                    }
+            WorkoutActions(day: day, workout: workout, error: $error) {
+                if let details = workout.details?.nonEmpty {
+                    MarkdownView(details)
+                        .bodyFont(14)
+                        .foregroundStyle(SlopTheme.body)
                 }
-            }
-
-            if workout.details?.nonEmpty != nil || workout.rationale?.nonEmpty != nil {
-                VStack(alignment: .leading, spacing: 12) {
-                    if let details = workout.details?.nonEmpty {
-                        MarkdownView(details)
-                            .foregroundStyle(SlopTheme.body)
-                    }
-                    if let rationale = workout.rationale?.nonEmpty {
-                        Text("\(Text("Coach's Note:").bold().foregroundStyle(SlopTheme.secondary)) \(rationale)")
-                            .foregroundStyle(SlopTheme.muted)
-                    }
+                if let rationale = workout.rationale?.nonEmpty {
+                    Text("\(Text("Coach's Note:").bold().foregroundStyle(SlopTheme.secondary)) \(rationale)")
+                        .bodyFont(14)
+                        .foregroundStyle(SlopTheme.muted)
                 }
-                .bodyFont(14)
             }
 
             if let strength = workout.normalizedStrengthAddon {
@@ -332,12 +329,13 @@ struct DayDetailContent: View {
         return day.sessionTotals
     }
 
+    /// Under its row, a day leaves out the duration and distance, which the row shows.
     private func targets(_ workout: PlannedWorkout) -> [Figure] {
         var figures: [Figure] = []
-        if workout.targetDurationMinutes > 0 {
+        if isSplit, workout.targetDurationMinutes > 0 {
             figures.append(Figure(String(localized: "Duration"), "\(Int(workout.targetDurationMinutes)) min"))
         }
-        if workout.targetDistanceKm > 0 {
+        if isSplit, workout.targetDistanceKm > 0 {
             figures.append(Figure(String(localized: "Distance"), "~\(units.distance(km: workout.targetDistanceKm))"))
         }
         if let pace = workout.targetPaceDescription.flatMap(meaningful) {
@@ -360,76 +358,26 @@ struct DayDetailContent: View {
         return ["n/a", "na", "-", "—", "none", "null"].contains(lowered) ? nil : trimmed
     }
 
-    private func completeButton(_ workout: PlannedWorkout, reportID: String) -> some View {
-        let isStrength = workout.workoutType == .strength
-        let done = workout.completed == true
-        let futureIncomplete = day.isFuture && !done
-        return Button {
-            Task {
-                await $error.capture("Couldn't update workout") {
-                    try await session.updateWorkout(workout, in: reportID, patch: .init(completed: !done))
-                }
-            }
-        } label: {
-            Label {
-                Text(done ? (isStrength ? "Strength Completed" : "Completed") : (isStrength ? "Mark Strength Complete" : "Mark Complete"))
-            } icon: {
-                Image(systemName: isStrength && !done ? "dumbbell.fill" : "checkmark")
-                    .fontWeight(.heavy)
-            }
-        }
-        .buttonStyle(Self.completionStyle(done: done, fill: isStrength ? Color(hex: Hue.violet.c600) : theme.accentSolid))
-        .disabled(futureIncomplete)
-        .sensoryFeedback(.success, trigger: done) { !$0 && $1 }
-    }
-
-    /// Filled while there is something to check off, and quiet once it's done.
-    private static func completionStyle(done: Bool, fill: Color) -> AccentButtonStyle {
-        AccentButtonStyle(
-            fill: done ? Color(light: Hue.emerald.c600, dark: Hue.emerald.c400, lightAlpha: 0.1, darkAlpha: 0.15) : fill,
-            foreground: done ? Hue.emerald.text : .white,
-            fullWidth: false
-        )
-    }
-
     private func strengthSection(_ workout: PlannedWorkout, content: String) -> some View {
-        let showToggle = workout.hasSeparateStrength && day.workoutReportID != nil
-        let done = showToggle && workout.strengthCompleted == true
-        return VStack(alignment: .leading, spacing: 10) {
-            Hairline().padding(.bottom, 10)
-            FlowLayout(spacing: 16, lineSpacing: 8) {
-                Label {
-                    Text("Strength & Stability").foregroundStyle(SlopTheme.ink)
-                } icon: {
-                    Image(systemName: "dumbbell.fill").foregroundStyle(Hue.violet.strongText)
-                }
-                .labelStyle(TightLabelStyle())
-                .displayFont(18)
-                .accessibilityAddTraits(.isHeader)
-                if showToggle, !workout.isStrengthLocked, let reportID = day.workoutReportID {
-                    Button {
-                        Task {
-                            await $error.capture("Couldn't update strength") {
-                                try await session.updateWorkout(workout, in: reportID, patch: .init(strengthCompleted: !done))
-                            }
-                        }
-                    } label: {
-                        Label(done ? "Strength Completed" : "Mark Complete", systemImage: "checkmark")
-                            .labelStyle(TightLabelStyle())
-                    }
-                    .buttonStyle(Self.completionStyle(done: done, fill: Color(hex: Hue.violet.c600)))
-                    .disabled(day.isFuture && !done)
-                }
-                if let watchPlan = session.watch.plan(for: workout.id, kind: .strengthAddon) {
-                    WatchBadge(plan: watchPlan)
-                }
+        let done = workout.hasSeparateStrength && workout.strengthCompleted == true
+        return VStack(alignment: .leading, spacing: 14) {
+            Hairline().padding(.bottom, 6)
+            Label {
+                Text("Strength & Stability").foregroundStyle(SlopTheme.ink)
+            } icon: {
+                Image(systemName: "dumbbell.fill").foregroundStyle(Hue.violet.strongText)
             }
-            if showToggle, !done, day.date == session.today {
-                WatchStartButton(workout: workout, isStrength: true)
-            }
-            MarkdownView(content)
+            .labelStyle(TightLabelStyle())
+            .displayFont(18)
+            .accessibilityAddTraits(.isHeader)
+            let text = MarkdownView(content)
                 .bodyFont(14)
                 .foregroundStyle(done ? SlopTheme.muted : SlopTheme.body)
+            if workout.hasSeparateStrength {
+                WorkoutActions(day: day, workout: workout, isAddedStrength: true, error: $error) { text }
+            } else {
+                text
+            }
         }
     }
 
@@ -680,91 +628,6 @@ struct TightLabelStyle: LabelStyle {
             }
             configuration.title
         }
-    }
-}
-
-// MARK: - Scheduled time
-
-private struct ScheduledTimeRow: View {
-    let day: TrainingDay
-    let workout: PlannedWorkout
-    let reportID: String
-    let time: String
-    @Binding var error: ErrorMessage?
-
-    @Environment(AppSession.self) private var session
-    @Environment(\.slop) private var theme
-    /// Saves run in order, so a slow earlier response can't overwrite a later edit.
-    @State private var saveQueue: Task<Void, Never>?
-    @State private var resets = 0
-
-    private var defaultTime: String? {
-        workout.defaultScheduledTime(defaults: session.settings?.defaultWorkoutTimes)
-    }
-
-    var body: some View {
-        HStack(spacing: 8) {
-            Label("Scheduled", systemImage: "clock")
-                .labelStyle(TightLabelStyle())
-                .bodyFont(12, weight: .bold)
-                .foregroundStyle(SlopTheme.secondary)
-
-            RowTimePicker(label: String(localized: "Scheduled time"), time: time, discardToken: resets) {
-                await update(.set($0))
-            }
-            .monoFont(14)
-
-            if workout.scheduledTimeCustomized == true, let defaultTime, defaultTime != time {
-                Button {
-                    resets += 1
-                    Task { await update(.reset) }
-                } label: {
-                    Label("Reset", systemImage: "arrow.counterclockwise")
-                        .labelStyle(TightLabelStyle())
-                }
-                .buttonStyle(GhostButtonStyle(color: SlopTheme.muted))
-            }
-
-            if let watchPlan = session.watch.plan(for: workout.id, kind: .primary) {
-                WatchBadge(plan: watchPlan)
-            }
-        }
-    }
-
-    private func update(_ change: APIClient.WorkoutPatch.TimeChange) async {
-        let previous = saveQueue
-        let task = Task {
-            await previous?.value
-            await $error.capture("Couldn't change the time") {
-                try await session.updateWorkout(workout, in: reportID, patch: .init(scheduledTime: change))
-            }
-        }
-        saveQueue = task
-        await task.value
-    }
-}
-
-/// Shows that a workout is on Apple Watch; tapping opens WorkoutKit's native preview sheet.
-private struct WatchBadge: View {
-    let plan: WorkoutPlan
-    @State private var showingPreview = false
-
-    var body: some View {
-        Button {
-            showingPreview = true
-        } label: {
-            Label("On Watch", systemImage: "applewatch")
-                .labelStyle(TightLabelStyle())
-                .bodyFont(11, weight: .bold)
-                .foregroundStyle(SlopTheme.muted)
-                .padding(.vertical, 6)
-                .padding(.horizontal, 4)
-                .contentShape(.rect)
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("Scheduled on Apple Watch")
-        .accessibilityHint("Previews the steps sent to Apple Watch")
-        .workoutPreview(plan, isPresented: $showingPreview)
     }
 }
 

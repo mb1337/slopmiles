@@ -1,9 +1,8 @@
-import { useId, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import {
   Check,
   ChevronLeft,
   ChevronRight,
-  Clock,
   Dumbbell,
   Flag,
   Pencil,
@@ -17,7 +16,6 @@ import {
 import type {
   DefaultWorkoutTimes,
   MatchedHealthStrength,
-  PlannedWorkout,
   ShoeWithStats,
   SyncedRun,
   UnitPreference,
@@ -35,17 +33,8 @@ import {
   healthStrengthActivityLabel,
   getRunLocalTimestamp,
   getSyncedStrength,
-  getWeekdayKeyFromDateIso,
-  hasScheduledWorkoutActivity,
   hasSeparateStrengthAddon,
-  canManuallyCompleteWorkout,
-  isStrengthCompletionLocked,
-  isStrengthTrainingCompleted,
-  isWorkoutScheduleSettled,
-  normalizeDefaultWorkoutTimes,
-  normalizeScheduledTime,
   normalizeStrengthAddon,
-  resolveWorkoutScheduledTime,
 } from '../../shared/workoutUtils';
 import {
   formatDistance,
@@ -64,12 +53,15 @@ import { hasWorkoutTargets, isMeaningfulMetricLabel, PlanVsActual } from './Plan
 import { RunBreakdown } from './RunBreakdown';
 import { RunShoeQuickPicker } from './RunShoeQuickPicker';
 import { TreadmillDistanceEditor } from './TreadmillDistanceEditor';
-import { getDayTitle, isMissedDay } from './WeekDayRow';
+import { getDayScheduledTime, getDayTitle, isMissedDay } from './WeekDayRow';
+import { WorkoutActions } from './WorkoutActions';
 import { WorkoutEffortLine } from './WorkoutEffortLine';
 
 export interface DayDetailContentProps {
   day: TrainingDay;
   units: UnitPreference;
+  /** Shown beside the week, rather than below the day's row. */
+  isSplit?: boolean;
   /** For start times of runs that don't carry their own local time. */
   timezone?: string;
   defaultWorkoutTimes?: DefaultWorkoutTimes;
@@ -98,9 +90,6 @@ const SECTION_CLASS = 'border-t border-black/[0.07] pt-5 dark:border-white/[0.08
 const QUIET_BUTTON_CLASS =
   'inline-flex min-h-8 items-center gap-1 rounded-lg px-2 text-xs font-bold text-stone-600 transition-colors hover:bg-slop-panel hover:text-slop-ink disabled:opacity-50 dark:text-stone-300 pointer-coarse:min-h-11';
 
-const DONE_BUTTON_CLASS =
-  'bg-emerald-600/10 text-emerald-800 hover:bg-emerald-600/20 dark:bg-emerald-400/15 dark:text-emerald-300 dark:hover:bg-emerald-400/25';
-
 /** The mark on a recorded run or workout that counts toward the day's plan. */
 function MatchedToPlan() {
   return (
@@ -109,13 +98,6 @@ function MatchedToPlan() {
       Matched to Plan
     </span>
   );
-}
-
-function getPrimaryActionLabel(workout: PlannedWorkout): string {
-  if (workout.workoutType === 'strength') {
-    return isStrengthTrainingCompleted(workout) ? 'Strength Completed' : 'Mark Strength Complete';
-  }
-  return workout.completed ? 'Completed' : 'Mark Complete';
 }
 
 /** The Apple Health strength workout that completed the day's strength, shown like a logged run. */
@@ -144,55 +126,6 @@ function LoggedStrength({
         </div>
       )}
     </div>
-  );
-}
-
-function StrengthAddon({
-  content,
-  completed,
-  onToggle,
-  showToggle = true,
-  disabled = false,
-  locked = false,
-}: {
-  content: string;
-  completed: boolean;
-  onToggle?: () => void;
-  showToggle?: boolean;
-  disabled?: boolean;
-  /** Apple Health completed it: shown as done, with nothing to toggle. */
-  locked?: boolean;
-}) {
-  const isDone = showToggle && completed;
-  return (
-    <section className={SECTION_CLASS}>
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3 className="font-display inline-flex items-center gap-2 text-lg font-semibold text-slop-ink">
-          <Dumbbell aria-hidden="true" className="h-4 w-4 text-violet-600 dark:text-violet-400" />
-          Strength &amp; Stability
-        </h3>
-        {showToggle && !locked && onToggle && (
-          <button
-            type="button"
-            disabled={disabled}
-            title={disabled ? 'Available once this day arrives' : undefined}
-            onClick={onToggle}
-            className={`slop-btn inline-flex min-h-9 items-center gap-1.5 rounded-xl px-3.5 text-xs font-bold disabled:cursor-not-allowed disabled:opacity-45 pointer-coarse:min-h-11 ${
-              completed ? DONE_BUTTON_CLASS : 'bg-violet-600 text-white hover:bg-violet-700'
-            }`}
-          >
-            <Check aria-hidden="true" className="h-3.5 w-3.5 stroke-[3]" />
-            {completed ? 'Strength Completed' : 'Mark Complete'}
-          </button>
-        )}
-      </div>
-      <MarkdownContent
-        content={content}
-        className={`mt-2 max-w-3xl text-sm leading-relaxed ${
-          isDone ? 'text-stone-500 dark:text-stone-400' : 'text-stone-700 dark:text-stone-300'
-        }`}
-      />
-    </section>
   );
 }
 
@@ -486,6 +419,7 @@ function LoggedRun({
 export function DayDetailContent({
   day,
   units,
+  isSplit = false,
   timezone,
   defaultWorkoutTimes,
   onToggleWorkout,
@@ -501,8 +435,6 @@ export function DayDetailContent({
   onSelectRunShoe,
   onAddShoe,
 }: DayDetailContentProps) {
-  const scheduledTimeInputId = useId();
-  const [savingTime, setSavingTime] = useState(false);
   const [editingNotes, setEditingNotes] = useState(false);
   const workout = day.workout;
   const reportId = day.workoutReportId;
@@ -527,19 +459,18 @@ export function DayDetailContent({
   const comparison = useWorkoutComparison(reportId, workout, sessionRuns, isOffline);
   const strengthContent = workout ? normalizeStrengthAddon(workout.strengthAddon) : '';
   const hasSeparateStrength = workout ? hasSeparateStrengthAddon(workout) : false;
-  const canComplete = Boolean(
-    workout && reportId && canManuallyCompleteWorkout(workout) && !isStrengthCompletionLocked(workout)
-  );
-  const isFutureIncomplete = day.isFuture && Boolean(workout && !workout.completed);
-  const isFutureStrengthIncomplete =
-    day.isFuture && Boolean(workout && !workout.strengthCompleted);
+  const updateTime =
+    workout && reportId && onUpdateWorkoutTime
+      ? (time: string | null) => onUpdateWorkoutTime(reportId, workout.id, time)
+      : undefined;
 
   const targets: Figure[] = [];
   if (workout && !comparedSession) {
-    if (workout.targetDurationMinutes > 0) {
+    // Below its row, a day leaves out the duration and distance, which the row shows.
+    if (isSplit && workout.targetDurationMinutes > 0) {
       targets.push({ label: 'Duration', value: `${workout.targetDurationMinutes} min` });
     }
-    if (workout.targetDistanceKm > 0) {
+    if (isSplit && workout.targetDistanceKm > 0) {
       targets.push({ label: 'Distance', value: `~${formatDistance(workout.targetDistanceKm, units)}` });
     }
     if (isMeaningfulMetricLabel(workout, workout.targetPaceDescription)) {
@@ -557,44 +488,6 @@ export function DayDetailContent({
     }
   }
   const syncedStrength = workout ? getSyncedStrength(workout) : undefined;
-  // Once the run or strength workout is in, its own start time is what matters.
-  const hasActiveSchedule = workout
-    ? !isWorkoutScheduleSettled(workout) && hasScheduledWorkoutActivity(workout)
-    : false;
-  const effectiveScheduledTime = workout
-    ? resolveWorkoutScheduledTime(workout, defaultWorkoutTimes)
-    : undefined;
-  const defaultDayTime = workout
-    ? normalizeDefaultWorkoutTimes(defaultWorkoutTimes)[getWeekdayKeyFromDateIso(workout.date)]
-    : undefined;
-  const isTimeCustomized = Boolean(
-    workout?.scheduledTimeCustomized &&
-      effectiveScheduledTime &&
-      defaultDayTime &&
-      effectiveScheduledTime !== defaultDayTime
-  );
-
-  const handleTimeChange = async (nextRaw: string) => {
-    if (!workout || !reportId || !onUpdateWorkoutTime) return;
-    const normalized = normalizeScheduledTime(nextRaw);
-    if (!normalized || normalized === effectiveScheduledTime) return;
-    setSavingTime(true);
-    try {
-      await onUpdateWorkoutTime(reportId, workout.id, normalized);
-    } finally {
-      setSavingTime(false);
-    }
-  };
-
-  const handleResetTime = async () => {
-    if (!workout || !reportId || !onUpdateWorkoutTime) return;
-    setSavingTime(true);
-    try {
-      await onUpdateWorkoutTime(reportId, workout.id, null);
-    } finally {
-      setSavingTime(false);
-    }
-  };
 
   return (
     <div className="space-y-5">
@@ -637,113 +530,68 @@ export function DayDetailContent({
             targets.length > 0 && <Figures className={FIGURE_ROW_CLASS} items={targets} />
           )}
 
-          {(canComplete || (hasActiveSchedule && effectiveScheduledTime)) && (
-            <div className="flex flex-wrap items-center gap-x-5 gap-y-3">
-              {canComplete && reportId && (
-                <button
-                  type="button"
-                  disabled={isFutureIncomplete}
-                  onClick={() =>
+          <WorkoutActions
+            key={workout.id}
+            day={day}
+            workout={workout}
+            defaultWorkoutTimes={defaultWorkoutTimes}
+            onSetDone={
+              reportId
+                ? (done) =>
                     workout.workoutType === 'strength'
-                      ? onToggleStrength(reportId, workout.id, !isStrengthTrainingCompleted(workout))
-                      : onToggleWorkout(reportId, workout.id, !workout.completed)
-                  }
-                  title={isFutureIncomplete ? 'Available once this day arrives' : undefined}
-                  className={`slop-btn inline-flex min-h-10 shrink-0 items-center justify-center gap-1.5 rounded-xl px-4 text-sm font-bold disabled:cursor-not-allowed disabled:opacity-45 pointer-coarse:min-h-11 ${
-                    workout.completed
-                      ? DONE_BUTTON_CLASS
-                      : workout.workoutType === 'strength'
-                        ? 'bg-violet-600 text-white hover:bg-violet-700'
-                        : 'bg-slop-accent text-white'
-                  }`}
-                >
-                  {workout.workoutType === 'strength' && !workout.completed ? (
-                    <Dumbbell aria-hidden="true" className="h-4 w-4" />
-                  ) : (
-                    <Check aria-hidden="true" className="h-4 w-4 stroke-[2.8]" />
-                  )}
-                  {getPrimaryActionLabel(workout)}
-                </button>
-              )}
-
-              {hasActiveSchedule && effectiveScheduledTime && (
-                <div className="flex flex-wrap items-center gap-2 text-xs">
-                  {reportId && onUpdateWorkoutTime ? (
-                    <>
-                      <label
-                        htmlFor={scheduledTimeInputId}
-                        className="inline-flex items-center gap-1.5 text-xs font-bold text-stone-600 dark:text-stone-400"
-                      >
-                        <Clock aria-hidden="true" className="h-3.5 w-3.5" />
-                        <span>Scheduled</span>
-                      </label>
-                      <input
-                        id={scheduledTimeInputId}
-                        type="time"
-                        disabled={savingTime}
-                        value={effectiveScheduledTime}
-                        onChange={(e) => void handleTimeChange(e.target.value)}
-                        className="slop-input !min-h-8 w-auto rounded-lg px-2 py-0.5 font-mono-num text-base font-bold text-slop-ink disabled:opacity-55 sm:text-xs pointer-coarse:!min-h-11"
-                      />
-                      {isTimeCustomized && defaultDayTime && (
-                        <button
-                          type="button"
-                          disabled={savingTime}
-                          onClick={() => void handleResetTime()}
-                          title={`Reset to ${day.dayOfWeek} default (${formatScheduledTime12h(defaultDayTime)})`}
-                          className={QUIET_BUTTON_CLASS}
-                        >
-                          <RotateCcw aria-hidden="true" className="h-3 w-3" />
-                          Reset
-                        </button>
-                      )}
-                    </>
-                  ) : (
-                    <span className="inline-flex items-center gap-1 font-mono-num text-xs font-semibold text-stone-600 dark:text-stone-400">
-                      <Clock aria-hidden="true" className="h-3.5 w-3.5" />
-                      {formatScheduledTime12h(effectiveScheduledTime)}
-                    </span>
-                  )}
-                </div>
-              )}
-            </div>
-          )}
-
-          {(workout.details || workout.rationale) && (
-            <div className="max-w-3xl space-y-3 text-sm leading-relaxed">
-              {workout.details && (
-                <MarkdownContent
-                  content={workout.details}
-                  className="leading-relaxed text-stone-700 dark:text-stone-300"
-                />
-              )}
-              {workout.rationale && (
-                <p className="max-w-[68ch] text-stone-500 dark:text-stone-400">
-                  <span className="font-bold text-stone-600 dark:text-stone-300">Coach&apos;s Note: </span>
-                  {workout.rationale}
-                </p>
-              )}
-            </div>
-          )}
+                      ? onToggleStrength(reportId, workout.id, done)
+                      : onToggleWorkout(reportId, workout.id, done)
+                : undefined
+            }
+            onUpdateTime={updateTime}
+          >
+            {(workout.details || workout.rationale) && (
+              <div className="max-w-3xl space-y-3 text-sm leading-relaxed">
+                {workout.details && (
+                  <MarkdownContent
+                    content={workout.details}
+                    className="leading-relaxed text-stone-700 dark:text-stone-300"
+                  />
+                )}
+                {workout.rationale && (
+                  <p className="max-w-[68ch] text-stone-500 dark:text-stone-400">
+                    <span className="font-bold text-stone-600 dark:text-stone-300">Coach&apos;s Note: </span>
+                    {workout.rationale}
+                  </p>
+                )}
+              </div>
+            )}
+          </WorkoutActions>
 
           {strengthContent && (
-            <StrengthAddon
-              content={strengthContent}
-              completed={Boolean(workout.strengthCompleted)}
-              showToggle={hasSeparateStrength && Boolean(reportId)}
-              locked={isStrengthCompletionLocked(workout)}
-              disabled={isFutureStrengthIncomplete}
-              onToggle={
-                reportId
-                  ? () =>
-                      onToggleStrength(
-                        reportId,
-                        workout.id,
-                        !workout.strengthCompleted
-                      )
-                  : undefined
-              }
-            />
+            <section className={`${SECTION_CLASS} space-y-3.5`}>
+              <h3 className="font-display flex items-center gap-2 text-lg font-semibold text-slop-ink">
+                <Dumbbell aria-hidden="true" className="h-4 w-4 text-violet-600 dark:text-violet-400" />
+                Strength &amp; Stability
+              </h3>
+              <WorkoutActions
+                key={workout.id}
+                day={day}
+                workout={workout}
+                isAddedStrength
+                defaultWorkoutTimes={defaultWorkoutTimes}
+                onSetDone={
+                  reportId && hasSeparateStrength
+                    ? (done) => onToggleStrength(reportId, workout.id, done)
+                    : undefined
+                }
+                onUpdateTime={hasSeparateStrength ? updateTime : undefined}
+              >
+                <MarkdownContent
+                  content={strengthContent}
+                  className={`max-w-3xl text-sm leading-relaxed ${
+                    hasSeparateStrength && workout.strengthCompleted
+                      ? 'text-stone-500 dark:text-stone-400'
+                      : 'text-stone-700 dark:text-stone-300'
+                  }`}
+                />
+              </WorkoutActions>
+            </section>
           )}
 
           {editingNotes && reportId && onSaveWorkoutNotes ? (
@@ -849,17 +697,20 @@ export function DayDetailContent({
 /** Names the day when it is shown beside the week. Below a row of the week list, the row does that. */
 export function DayDetailHeader({
   day,
+  defaultWorkoutTimes,
   canStepPrev,
   canStepNext,
   onStepDay,
 }: {
   day: TrainingDay;
+  defaultWorkoutTimes?: DefaultWorkoutTimes;
   canStepPrev: boolean;
   canStepNext: boolean;
   onStepDay: (delta: -1 | 1) => void;
 }) {
   const { workout } = day;
   const style = workout ? (WORKOUT_STYLES[workout.workoutType] ?? WORKOUT_STYLES.easy) : null;
+  const scheduledTime = getDayScheduledTime(day, defaultWorkoutTimes);
   const stepButtonClass =
     'flex h-9 w-9 items-center justify-center rounded-lg text-stone-600 transition-colors hover:bg-slop-panel hover:text-slop-ink disabled:opacity-30 disabled:hover:bg-transparent dark:text-stone-300 pointer-coarse:h-11 pointer-coarse:w-11';
 
@@ -872,6 +723,7 @@ export function DayDetailHeader({
           </span>
           {day.isToday && <span className="font-bold text-slop-accent"> · Today</span>}
           {style && <span className={`font-bold ${style.text}`}> · {style.label}</span>}
+          {scheduledTime && <span className="whitespace-nowrap"> · {scheduledTime}</span>}
           {isMissedDay(day) && <span className="font-bold text-rose-700 dark:text-rose-400"> · Missed</span>}
         </p>
         <div className="-mr-2 flex shrink-0 items-center">

@@ -1,0 +1,247 @@
+import SwiftUI
+import WorkoutKit
+
+/// A planned workout's text, or that of the strength added to one, with what can be done about it in
+/// the workout's color. The main action leads, with the rest in a menu beside it. Without a main
+/// action, the likeliest of the rest is a small button after the text.
+struct WorkoutActions<Content: View>: View {
+    let day: TrainingDay
+    let workout: PlannedWorkout
+    /// For the strength added to a run, cross-training or rest day, rather than the day's own workout.
+    var isAddedStrength = false
+    @Binding var error: ErrorMessage?
+    @ViewBuilder let content: Content
+
+    @Environment(AppSession.self) private var session
+    @Environment(\.isSplit) private var isSplit
+    @State private var isChangingTime = false
+    @State private var isPreviewing = false
+
+    private var isStrength: Bool { isAddedStrength || workout.workoutType == .strength }
+    private var isDone: Bool { (isAddedStrength ? workout.strengthCompleted : workout.completed) == true }
+
+    /// Runs, and strength that Apple Health or Garmin recorded, are checked off by what was recorded.
+    private var canCheckOff: Bool {
+        day.workoutReportID != nil && (isAddedStrength || workout.workoutType.isManuallyCompletable)
+            && !workout.isStrengthLocked && (isDone || !day.isFuture)
+    }
+
+    /// The time, while it still matters. A rest day has no workout of its own, so its strength has the time.
+    private var time: String? {
+        guard day.workoutReportID != nil, !day.isPast, !isDone, !workout.isScheduleSettled,
+              isAddedStrength == (workout.workoutType == .rest) else { return nil }
+        return workout.resolvedScheduledTime(defaults: session.settings?.defaultWorkoutTimes)
+    }
+
+    private var defaultTime: String? {
+        workout.defaultScheduledTime(defaults: session.settings?.defaultWorkoutTimes)
+    }
+
+    private var startPlan: WatchPlan? {
+        guard day.date == session.today, !isDone, isAddedStrength || !workout.isScheduleSettled else { return nil }
+        return WatchStartButton.plan(for: workout, isStrength: isStrength)
+    }
+
+    /// The steps in Apple's Workout app on the watch.
+    private var previewPlan: WorkoutPlan? {
+        guard !isDone, isAddedStrength || !workout.isScheduleSettled else { return nil }
+        return session.watch.plan(for: workout.id, kind: isAddedStrength ? .strengthAddon : .primary)
+    }
+
+    private var hue: Hue { isStrength ? .violet : workout.workoutType.hue }
+
+    /// Strength added to a workout waits for its turn, so only what's next has a solid button.
+    private var isNext: Bool {
+        !isAddedStrength || workout.workoutType == .rest || workout.completed == true || !day.runs.isEmpty
+    }
+
+    private enum Action: Hashable { case preview, changeTime, resetTime(String), markComplete, markNotComplete }
+
+    private func actions(previewPlan: WorkoutPlan?) -> [Action] {
+        var actions: [Action] = []
+        if let time {
+            actions.append(.changeTime)
+            if workout.scheduledTimeCustomized == true, let defaultTime, defaultTime != time {
+                actions.append(.resetTime(defaultTime))
+            }
+        }
+        if previewPlan != nil { actions.append(.preview) }
+        if canCheckOff { actions.append(isDone ? .markNotComplete : .markComplete) }
+        return actions
+    }
+
+    var body: some View {
+        let startPlan = startPlan
+        let previewPlan = previewPlan
+        let actions = actions(previewPlan: previewPlan)
+        let showsDone = isDone && canCheckOff
+        // Strength is usually recorded, so checking it off by hand isn't its main action.
+        let showsMarkComplete = !isDone && !isStrength && canCheckOff
+        let hasMain = startPlan != nil || showsDone || showsMarkComplete
+        let rest = actions.filter { !(showsMarkComplete && $0 == .markComplete) }
+
+        VStack(alignment: .leading, spacing: 16) {
+            if hasMain {
+                HStack(spacing: 8) {
+                    if let startPlan {
+                        WatchStartButton(plan: startPlan, hue: hue, isSolid: isNext)
+                    } else if showsDone {
+                        Label("Completed", systemImage: "checkmark.circle.fill")
+                            .labelStyle(WorkoutButtonLabelStyle())
+                            .bodyFont(16, weight: .bold)
+                            .foregroundStyle(Hue.emerald.strongText)
+                            .frame(maxWidth: isSplit ? nil : .infinity, minHeight: 50, alignment: .leading)
+                            .accessibilityRemoveTraits(.isSelected)
+                    } else {
+                        Button { setDone(true) } label: { Label("Mark Complete", systemImage: "checkmark") }
+                            .buttonStyle(WorkoutButtonStyle(hue: hue, isFullWidth: !isSplit))
+                    }
+                    if !rest.isEmpty { menu(rest, style: WorkoutButtonStyle(hue: showsDone ? .stone : hue, isSolid: false)) }
+                }
+            }
+            content
+            if !hasMain, let first = rest.first {
+                let style = WorkoutButtonStyle(hue: hue, isSolid: false, isSmall: true)
+                HStack(spacing: 8) {
+                    button(for: first).buttonStyle(style)
+                    if rest.count > 1 { menu(Array(rest.dropFirst()), style: style) }
+                }
+            }
+        }
+        .sensoryFeedback(.success, trigger: isDone) { !$0 && $1 }
+        .holdsTrainingDay(isChangingTime)
+        .sheet(isPresented: $isChangingTime) {
+            WorkoutTimeSheet(time: time ?? "07:00") { try await setTime(.set($0)) }
+        }
+        .background {
+            if let previewPlan { Color.clear.workoutPreview(previewPlan, isPresented: $isPreviewing) }
+        }
+    }
+
+    private func menu(_ actions: [Action], style: WorkoutButtonStyle) -> some View {
+        Menu {
+            ForEach(actions, id: \.self) { button(for: $0) }
+        } label: {
+            Image(systemName: "ellipsis").frame(width: 18)
+        }
+        .menuStyle(.button)
+        .buttonStyle(style)
+        .accessibilityLabel(isStrength ? "Strength options" : "Workout options")
+    }
+
+    @ViewBuilder
+    private func button(for action: Action) -> some View {
+        switch action {
+        case .preview: Button("Preview Watch Steps", systemImage: "applewatch") { isPreviewing = true }
+        case .changeTime: Button("Change Time", systemImage: "clock") { isChangingTime = true }
+        case .resetTime(let time):
+            Button("Reset to \(DateFormatting.clockTime(time))", systemImage: "arrow.counterclockwise") {
+                Task { await $error.capture("Couldn't change the time") { try await setTime(.reset) } }
+            }
+        // VoiceOver reads a menu item with a checkmark symbol as selected.
+        case .markComplete: Button("Mark Complete", systemImage: "flag.checkered") { setDone(true) }
+        case .markNotComplete: Button("Mark Not Complete", systemImage: "arrow.uturn.backward") { setDone(false) }
+        }
+    }
+
+    private func setDone(_ done: Bool) {
+        guard let reportID = day.workoutReportID else { return }
+        Task {
+            await $error.capture("Couldn't update workout") {
+                try await session.updateWorkout(
+                    workout, in: reportID,
+                    patch: isAddedStrength ? .init(strengthCompleted: done) : .init(completed: done)
+                )
+            }
+        }
+    }
+
+    private func setTime(_ change: APIClient.WorkoutPatch.TimeChange) async throws {
+        guard let reportID = day.workoutReportID else { return }
+        try await session.updateWorkout(workout, in: reportID, patch: .init(scheduledTime: change))
+    }
+}
+
+/// A button in its workout's color: solid for what to do next, and a pale tint for the rest.
+struct WorkoutButtonStyle: ButtonStyle {
+    let hue: Hue
+    var isSolid = true
+    var isFullWidth = false
+    var isSmall = false
+    @Environment(\.isEnabled) private var isEnabled
+
+    /// Dark enough for white text in every hue.
+    private var solid: Color { Color(hex: hue == .violet ? hue.c600 : hue.c700) }
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .labelStyle(WorkoutButtonLabelStyle())
+            .bodyFont(isSmall ? 14 : 16, weight: .bold)
+            .foregroundStyle(isSolid ? .white : hue.text)
+            .padding(.horizontal, isSmall ? 13 : 16)
+            .frame(maxWidth: isFullWidth ? .infinity : nil, minHeight: isSmall ? 38 : 50)
+            .background(isSolid ? solid : hue.pillBackground, in: .rect(cornerRadius: isSmall ? 11 : 14, style: .continuous))
+            .pointerHighlight(cornerRadius: isSmall ? 11 : 14)
+            // A small button still takes taps 44 points tall.
+            .contentShape(.rect.inset(by: isSmall ? -3 : 0))
+            .opacity(isEnabled ? (configuration.isPressed ? 0.8 : 1) : 0.5)
+            .scaleEffect(configuration.isPressed ? 0.98 : 1)
+            .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
+    }
+}
+
+private struct WorkoutButtonLabelStyle: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 8) {
+            configuration.icon
+            configuration.title
+        }
+    }
+}
+
+/// Half sheet for the time a workout is planned at.
+private struct WorkoutTimeSheet: View {
+    let save: (String) async throws -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var date: Date
+    @State private var isSaving = false
+    @State private var error: ErrorMessage?
+
+    init(time: String, save: @escaping (String) async throws -> Void) {
+        self.save = save
+        _date = State(initialValue: DefaultWorkoutTimesSection.date(from: time))
+    }
+
+    var body: some View {
+        NavigationStack {
+            DatePicker("Workout time", selection: $date, displayedComponents: .hourAndMinute)
+                .datePickerStyle(.wheel)
+                .labelsHidden()
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .slopScreenBackground()
+                .navigationTitle("Change Time")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("Cancel", role: .cancel) { dismiss() }
+                    }
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Save", role: .confirm) {
+                            Task {
+                                isSaving = true
+                                defer { isSaving = false }
+                                await $error.capture("Couldn't change the time") {
+                                    try await save(DefaultWorkoutTimesSection.hhmm(from: date))
+                                    dismiss()
+                                }
+                            }
+                        }
+                        .disabled(isSaving)
+                    }
+                }
+                .errorAlert($error)
+        }
+        .presentationDetents([.height(320)])
+    }
+}

@@ -9,6 +9,7 @@ import type { WorkoutComparison } from '../shared/workoutComparison.js';
 import { combineRuns } from '../shared/workoutSession.js';
 import { DayDetailContent } from '../src/components/DayDetailPanel.js';
 import { PlanVsActual } from '../src/components/PlanVsActual.js';
+import { WeekDayRow } from '../src/components/WeekDayRow.js';
 
 const run: SyncedRun = {
   id: 'run-1',
@@ -42,8 +43,8 @@ const workout: PlannedWorkout = {
   matchedRun: toMatchedSyncedRun(run),
 };
 
-function render(planned: PlannedWorkout, runs: SyncedRun[]): string {
-  const day: TrainingDay = {
+function toDay(planned: PlannedWorkout, runs: SyncedRun[]): TrainingDay {
+  return {
     date: '2026-12-14',
     dayOfWeek: 'Monday',
     isToday: false,
@@ -56,13 +57,31 @@ function render(planned: PlannedWorkout, runs: SyncedRun[]): string {
     loggedDistanceMeters: runs.reduce((sum, r) => sum + r.distanceMeters, 0),
     loggedMovingSeconds: runs.reduce((sum, r) => sum + r.movingTimeSeconds, 0),
   };
+}
+
+function render(planned: PlannedWorkout, runs: SyncedRun[]): string {
   return renderToStaticMarkup(
     createElement(DayDetailContent, {
-      day,
+      day: toDay(planned, runs),
       units: 'km',
       timezone: 'America/New_York',
       onToggleWorkout: () => {},
       onToggleStrength: () => {},
+    })
+  );
+}
+
+function renderRow(day: TrainingDay): string {
+  return renderToStaticMarkup(
+    createElement(WeekDayRow, {
+      day,
+      units: 'km',
+      shoesById: new Map(),
+      scaleMinutes: 60,
+      isSelected: true,
+      isSplit: false,
+      detailId: 'day',
+      onSelect: () => {},
     })
   );
 }
@@ -104,15 +123,15 @@ describe('planned vs actual', () => {
 
   it("replaces the scheduled time with the run's own start time", () => {
     const scheduled = { ...workout, scheduledTime: '19:30' };
-    const html = render(scheduled, [run]);
-    assert.doesNotMatch(html, /7:30 PM/);
-    assert.match(html, />7:04 AM</);
+    assert.match(render(scheduled, [run]), />7:04 AM</);
+    assert.doesNotMatch(renderRow(toDay(scheduled, [run])), /7:30 PM/);
     // Without the run's own clock, the athlete's time zone.
     const { startDateLocal: _local, ...noLocal } = run;
     assert.match(render(scheduled, [noLocal]), />8:00 AM</);
 
-    const { matchedRun: _matched, ...open } = scheduled;
-    assert.match(render(open, []), /7:30 PM/);
+    const { matchedRun: _matched, ...matchless } = scheduled;
+    const open = { ...toDay({ ...matchless, completed: false }, []), isPast: false, isToday: true };
+    assert.match(renderRow(open), /7:30 PM/);
   });
 
   it('keeps the run metrics on runs that are not compared', () => {
