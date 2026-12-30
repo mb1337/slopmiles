@@ -349,12 +349,14 @@ export const VALID_STRENGTH_ACTIVITIES: readonly StrengthActivityType[] = [
 const MAX_STRENGTH_NAME_LENGTH = 60;
 const MAX_STRENGTH_TITLE_LENGTH = 60;
 const MAX_STRENGTH_REPS_LENGTH = 20;
+const MAX_STRENGTH_DESCRIPTION_LENGTH = 200;
 
 interface CoachStrengthStep {
   purpose?: 'work' | 'recovery';
   name?: string;
   seconds?: number;
   reps?: string | number;
+  description?: string;
 }
 
 export interface CoachStrengthStructure {
@@ -401,6 +403,12 @@ function parseStrengthStep(
   if (raw.seconds !== undefined) {
     if (!inRange(raw.seconds, 5, 6 * 3600)) return null;
     step.durationSeconds = Math.round(raw.seconds);
+  }
+
+  if (raw.description !== undefined && raw.description !== '') {
+    const description = cleanShortText(raw.description, MAX_STRENGTH_DESCRIPTION_LENGTH);
+    if (!description) return null;
+    step.description = description;
   }
   return step;
 }
@@ -495,6 +503,7 @@ function toCoachStrengthStep(
     ...(step.name && { name: step.name }),
     ...(step.durationSeconds && { seconds: step.durationSeconds }),
     ...(step.reps && { reps: step.reps }),
+    ...(step.description && { description: step.description }),
   };
 }
 

@@ -42,6 +42,7 @@ struct LiveStrengthView: View {
             ViewThatFits(in: .vertical) {
                 VStack(alignment: .leading, spacing: 8) { mainContent(compact: false) }
                 VStack(alignment: .leading, spacing: 6) { mainContent(compact: true) }
+                VStack(alignment: .leading, spacing: 6) { mainContent(compact: true, isTight: true) }
             }
         } else {
             mainContent(compact: false)
@@ -49,7 +50,7 @@ struct LiveStrengthView: View {
     }
 
     @ViewBuilder
-    private func mainContent(compact: Bool) -> some View {
+    private func mainContent(compact: Bool, isTight: Bool = false) -> some View {
         let isCompact = height == .compact
         if engine.isBetweenSets, let next = engine.nextExercise {
             clock(size: compact ? 58 : isCompact ? 80 : 120)
@@ -57,11 +58,13 @@ struct LiveStrengthView: View {
                 Text(next.set == nil ? "Next" : "Next · \(StrengthFormat.title(of: next))").bodyFont(compact ? 15 : 17, weight: .semibold).foregroundStyle(.secondary)
                 name(of: next, size: compact ? 26 : 34, lines: isCompact ? 2 : 3)
             }
+            description(of: next, compact: compact, isTight: isTight)
             if let amount = StrengthFormat.amount(of: next) {
                 amountView(amount, size: compact ? 40 : 56, color: .primary)
             }
         } else {
             if part.target.name?.nonEmpty != nil { name(of: part, size: compact ? 26 : 34, lines: 3) }
+            description(of: part, compact: compact, isTight: isTight)
             if let reps {
                 amountView(reps, size: compact ? 64 : isCompact ? 96 : 120, color: (engine.timeLeft ?? 0) <= -1 ? .orange : .yellow)
                     .opacity(workout.isCounting ? 1 : 0.5)
@@ -80,6 +83,15 @@ struct LiveStrengthView: View {
             .foregroundStyle(color)
             .lineLimit(value.count >= 9 ? 2 : 1)
             .minimumScaleFactor(0.45)
+    }
+
+    /// How to do it, from the coach.
+    @ViewBuilder
+    private func description(of part: StrengthPart, compact: Bool, isTight: Bool) -> some View {
+        if let description = part.target.description?.nonEmpty {
+            Text(description).bodyFont(compact ? 15 : 19).foregroundStyle(.secondary)
+                .lineLimit(isTight ? 2 : 6).minimumScaleFactor(0.75)
+        }
     }
 
     private func name(of part: StrengthPart, size: CGFloat = 34, lines: Int) -> some View {
@@ -181,21 +193,54 @@ struct LiveStrengthSummary: View {
                     Text("\(Int(average.rounded())) bpm average").bodyFont(17).foregroundStyle(.secondary)
                 }
                 Text("Your watch saves it to Health.").bodyFont(15).foregroundStyle(.secondary)
-                VStack(spacing: 12) {
-                    ForEach(engine.exercises, id: \.part.row) { exercise in
-                        Divider()
-                        HStack(alignment: .firstTextBaseline, spacing: 10) {
-                            Text(StrengthFormat.summary(of: exercise.part)).bodyFont(17)
-                            Spacer(minLength: 8)
-                            Text("\(exercise.done)/\(exercise.count)").displayFont(22, weight: .semibold)
-                                .foregroundStyle(exercise.done == exercise.count ? .green : .secondary)
-                                .accessibilityLabel("\(exercise.done) of \(exercise.count) sets done")
-                        }
-                    }
-                }
+                LiveExerciseRows(engine: engine)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(20)
+        }
+    }
+}
+
+/// Every exercise of the plan, with how many of its sets are done, like the watch's page of them.
+struct LiveExercisesView: View {
+    var engine: StrengthEngine
+
+    var body: some View {
+        LiveOverview(title: "Exercises") {
+            // Between sets, the one to get ready for.
+            LiveExerciseRows(engine: engine, current: (engine.isBetweenSets ? engine.nextExercise : engine.part)?.row, isDescribed: true)
+        }
+    }
+}
+
+private struct LiveExerciseRows: View {
+    var engine: StrengthEngine
+    /// The `row` of the exercise going on.
+    var current: String?
+    var isDescribed = false
+    @Environment(\.slop) private var slop
+
+    var body: some View {
+        VStack(spacing: 12) {
+            ForEach(engine.exercises, id: \.part.row) { exercise in
+                let isCurrent = exercise.part.row == current
+                Divider()
+                HStack(alignment: .firstTextBaseline, spacing: 10) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(StrengthFormat.summary(of: exercise.part)).bodyFont(17, weight: isCurrent ? .semibold : .regular)
+                            .foregroundStyle(isCurrent ? slop.accent : .primary)
+                        if isDescribed, let description = exercise.part.target.description?.nonEmpty {
+                            Text(description).bodyFont(15).foregroundStyle(.secondary)
+                        }
+                    }
+                    Spacer(minLength: 8)
+                    Text("\(exercise.done)/\(exercise.count)").displayFont(22, weight: .semibold)
+                        .foregroundStyle(exercise.done == exercise.count ? .green : .secondary)
+                        .accessibilityLabel("\(exercise.done) of \(exercise.count) sets done")
+                }
+                .accessibilityElement(children: .combine)
+                .accessibilityAddTraits(isCurrent ? .isSelected : [])
+            }
         }
     }
 }

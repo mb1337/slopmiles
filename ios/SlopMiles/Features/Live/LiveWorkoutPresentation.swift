@@ -111,6 +111,7 @@ private struct HeartLabelStyle: LabelStyle {
 /// own middle.
 struct LiveWorkoutScreen: View {
     @Environment(\.slop) private var slop
+    @State private var page = LivePage.step
     private var live: LiveWorkoutStore { .shared }
 
     var body: some View {
@@ -123,11 +124,19 @@ struct LiveWorkoutScreen: View {
                     switch activity {
                     case .run(let engine):
                         if workout.isOver { LiveRunSummary(engine: engine) } else {
-                            LiveRunView(engine: engine, workout: workout, isLost: isLost)
+                            LivePages(page: $page, hasOverview: !engine.reps.isEmpty) {
+                                LiveRunView(engine: engine, workout: workout, isLost: isLost)
+                            } overview: {
+                                LiveRepsView(engine: engine)
+                            }
                         }
                     case .strength(let engine):
                         if workout.isOver { LiveStrengthSummary(engine: engine) } else {
-                            LiveStrengthView(engine: engine, workout: workout, isLost: isLost)
+                            LivePages(page: $page, hasOverview: engine.setCount > 0) {
+                                LiveStrengthView(engine: engine, workout: workout, isLost: isLost)
+                            } overview: {
+                                LiveExercisesView(engine: engine)
+                            }
                         }
                     }
                 }
@@ -165,5 +174,47 @@ struct LiveWorkoutScreen: View {
         }
         .padding(.horizontal, 20)
         .padding(.top, 8)
+    }
+}
+
+private enum LivePage { case step, overview }
+
+/// The step, and to its right the whole workout, as on the watch. Unlike there it stays on the page the
+/// athlete chose when the step changes: a phone on the floor is harder to reach.
+private struct LivePages<Step: View, Overview: View>: View {
+    @Binding var page: LivePage
+    var hasOverview: Bool
+    @ViewBuilder var step: Step
+    @ViewBuilder var overview: Overview
+    @Environment(\.verticalSizeClass) private var height
+
+    var body: some View {
+        let isShort = height == .compact
+        TabView(selection: $page) {
+            step.padding(.bottom, hasOverview ? (isShort ? 16 : 32) : 0).tag(LivePage.step)
+            if hasOverview { overview.tag(LivePage.overview) }
+        }
+        // The dots are the only sign that there's another page.
+        .tabViewStyle(.page(indexDisplayMode: hasOverview ? .always : .never))
+        // On its side the phone has no height to spare, so the dots go beside the home indicator.
+        .ignoresSafeArea(edges: isShort && hasOverview ? .bottom : [])
+    }
+}
+
+/// The page to the right of the step.
+struct LiveOverview<Content: View>: View {
+    var title: LocalizedStringKey
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                Text(title).displayFont(28, weight: .semibold).accessibilityAddTraits(.isHeader)
+                content
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(20)
+            .padding(.bottom, 32)
+        }
     }
 }

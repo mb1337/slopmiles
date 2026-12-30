@@ -534,6 +534,8 @@ export interface StrengthStep {
   name?: string;
   durationSeconds?: number;
   reps?: string;
+  /** How to do it, in a sentence or two. The iPhone's live screen shows it. Missing on older plans. */
+  description?: string;
 }
 
 export interface StrengthIntervalStep extends StrengthStep {

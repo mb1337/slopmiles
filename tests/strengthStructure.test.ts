@@ -46,12 +46,17 @@ const athlete: AthleteProfile = {
 const sampleCoachStrength = {
   title: 'Runner Strength',
   activity: 'functional' as const,
-  warmup: { name: 'Hip mobility', seconds: 300 },
+  warmup: { name: 'Hip mobility', seconds: 300, description: 'Leg swings and slow lunges.' },
   blocks: [
     {
       repeat: 3,
       steps: [
-        { purpose: 'work' as const, name: 'Split squat', reps: '10/leg' },
+        {
+          purpose: 'work' as const,
+          name: 'Split squat',
+          reps: '10/leg',
+          description: 'Weight on the front heel. Lower slowly, then drive up.',
+        },
         { purpose: 'recovery' as const, seconds: 60 },
       ],
     },
@@ -119,6 +124,7 @@ describe('parseCoachStrengthStructure', () => {
       withStep({ purpose: 'work', name: 'Squat', reps: 0 }),
       withStep({ purpose: 'work', name: 'Squat', reps: 10.5 }),
       withStep({ purpose: 'work', name: 'Squat', reps: 'x'.repeat(21) }),
+      withStep({ purpose: 'work', name: 'Squat', reps: '10', description: 'x'.repeat(201) }),
       {
         blocks: [
           {

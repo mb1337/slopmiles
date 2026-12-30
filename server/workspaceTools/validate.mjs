@@ -426,6 +426,15 @@ function validateStrengthStructure(w, label, mdPath) {
     if (step.seconds !== undefined && !(isNum(step.seconds) && step.seconds >= 5 && step.seconds <= 21600)) {
       fail(where, '"seconds" must be a number from 5 to 21600');
     }
+    if (
+      step.description !== undefined &&
+      step.description !== '' &&
+      (typeof step.description !== 'string' ||
+        !step.description.trim() ||
+        step.description.replace(/\s+/g, ' ').trim().length > 200)
+    ) {
+      fail(where, '"description" must be a non-empty string up to 200 characters');
+    }
     return undefined;
   };
   let totalSteps = 0;

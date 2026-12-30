@@ -42,6 +42,8 @@ export type CaseCheck =
   | { id: 'taper'; raceDate: string; easyDaysBefore: number }
   | { id: 'volume-change'; maxIncreasePct: number; minIncreasePct?: number }
   | { id: 'strength-days'; count: number; forbiddenEquipment: string[] }
+  /** Every exercise says how to do it, for the iPhone's live screen. */
+  | { id: 'exercise-descriptions' }
   /** Every distance rep has a total time and a split, for the watch app. */
   | { id: 'rep-targets' }
   /** An extra rep the athlete may add, kept out of the required ones. */
@@ -334,6 +336,7 @@ export const CASES: WeeklyReviewCase[] = [
         count: 2,
         forbiddenEquipment: ['barbell', 'kettlebell', 'machine', 'cable', 'leg press', 'smith', 'bench press'],
       },
+      { id: 'exercise-descriptions' },
     ],
   },
   {

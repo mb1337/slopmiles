@@ -283,21 +283,38 @@ struct LiveRunSummary: View {
                     Text("\(Int(average.rounded())) bpm average").bodyFont(17).foregroundStyle(.secondary)
                 }
                 Text("Your watch saves it to Health.").bodyFont(15).foregroundStyle(.secondary)
-                VStack(spacing: 12) {
-                    ForEach(Array(engine.reps.enumerated()), id: \.offset) { _, rep in
-                        let verdict = engine.isTreadmill ? nil : RunFormat.verdict(rep.versusTarget)
-                        Divider()
-                        HStack(alignment: .firstTextBaseline, spacing: 10) {
-                            Text(RunFormat.name(of: rep.step)).bodyFont(17).foregroundStyle(.secondary)
-                            Spacer(minLength: 8)
-                            Text(RunFormat.result(rep.seconds, of: rep.step)).displayFont(22, weight: .semibold)
-                            if let verdict { Text(verdict.text).displayFont(17, weight: .medium).foregroundStyle(verdict.verdict.tint) }
-                        }
-                    }
-                }
+                LiveRepRows(engine: engine)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(20)
+        }
+    }
+}
+
+/// Every rep so far, like the watch's page of them.
+struct LiveRepsView: View {
+    var engine: RunEngine
+
+    var body: some View {
+        LiveOverview(title: "Reps") { LiveRepRows(engine: engine) }
+    }
+}
+
+private struct LiveRepRows: View {
+    var engine: RunEngine
+
+    var body: some View {
+        VStack(spacing: 12) {
+            ForEach(Array(engine.reps.enumerated()), id: \.offset) { _, rep in
+                let verdict = engine.isTreadmill ? nil : RunFormat.verdict(rep.versusTarget)
+                Divider()
+                HStack(alignment: .firstTextBaseline, spacing: 10) {
+                    Text(RunFormat.name(of: rep.step)).bodyFont(17).foregroundStyle(.secondary)
+                    Spacer(minLength: 8)
+                    Text(RunFormat.result(rep.seconds, of: rep.step)).displayFont(22, weight: .semibold)
+                    if let verdict { Text(verdict.text).displayFont(17, weight: .medium).foregroundStyle(verdict.verdict.tint) }
+                }
+            }
         }
     }
 }

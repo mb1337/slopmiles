@@ -283,6 +283,17 @@ export function caseCheck(
         detail: there.length ? `${there.length} on the course, ${byDistance.length} with reps by distance` : 'nothing on the course',
       };
     }
+    case 'exercise-descriptions': {
+      const steps = plan.flatMap((w) =>
+        (w.strengthStructure?.blocks ?? []).flatMap((block) => block.steps.filter((step) => step.purpose === 'work'))
+      );
+      const missing = [...new Set(steps.filter((step) => !step.description).map((step) => step.name))];
+      return {
+        id: check.id,
+        passed: steps.length > 0 && missing.length === 0,
+        detail: steps.length === 0 ? 'no strength steps' : missing.length ? `no description: ${missing.join(', ')}` : `${steps.length} described`,
+      };
+    }
     case 'strength-days': {
       const strengthDays = [
         ...new Set(

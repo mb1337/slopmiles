@@ -16,6 +16,8 @@ nonisolated struct StrengthStep: Codable, Sendable, Hashable {
     var reps: String?
     /// `work` or `recovery` on the steps of a block.
     var purpose: String?
+    /// How to do it, in a sentence or two. Missing on plans from before the coach wrote these.
+    var description: String?
 }
 
 nonisolated struct StrengthStructure: Codable, Sendable, Hashable {

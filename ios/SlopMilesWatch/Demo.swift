@@ -185,7 +185,10 @@ enum Demo {
         warmup: StrengthStep(name: "Hip mobility", durationSeconds: 300),
         blocks: [
             .init(repeat: 3, steps: [
-                StrengthStep(name: "Bulgarian split squat", reps: "10/leg", purpose: "work"),
+                StrengthStep(
+                    name: "Bulgarian split squat", reps: "10/leg", purpose: "work",
+                    description: "Back foot on a bench, most of your weight on the front heel. Lower for three counts, then drive straight up."
+                ),
                 StrengthStep(durationSeconds: 60, purpose: "recovery"),
             ]),
             .init(repeat: 3, steps: [
@@ -207,7 +210,7 @@ enum Demo {
     private static let quickStrength = StrengthPlan(id: "s2", date: "", title: "Quick Strength", structure: StrengthStructure(
         activity: .functional,
         blocks: [.init(repeat: 2, steps: [
-            StrengthStep(name: "Squat", reps: "8", purpose: "work"),
+            StrengthStep(name: "Squat", reps: "8", purpose: "work", description: "Feet shoulder width, chest up. Sit back until your thighs are level."),
             StrengthStep(durationSeconds: 8, purpose: "recovery"),
         ]), .init(repeat: 1, steps: [StrengthStep(name: "Plank", durationSeconds: 10, purpose: "work")])]
     ), isDone: false)
