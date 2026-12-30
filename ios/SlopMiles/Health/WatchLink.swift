@@ -1,6 +1,8 @@
 import Foundation
+import ImageIO
 import Observation
 import OSLog
+import UniformTypeIdentifiers
 import WatchConnectivity
 
 /// Hands the plan's upcoming runs and strength workouts to the SlopMiles app on Apple Watch, which
@@ -28,7 +30,7 @@ final class WatchLink: NSObject {
     @ObservationIgnored private var sent: RunPlanBook?
     /// Gets a shoe's photo from the server.
     @ObservationIgnored private var loadPhoto: ((WatchShoe) async -> Data?)?
-    /// Handed over since the app was opened, so a photo doesn't go twice while the watch has yet to say it has it.
+    /// Handed over since the watch last said which it has, so a photo doesn't go twice before it says so again.
     @ObservationIgnored private var sentPhotos: Set<String> = []
     @ObservationIgnored private var photoDelivery: Task<Void, Never>?
 
@@ -96,7 +98,7 @@ final class WatchLink: NSObject {
         let photos = latest?.shoes?.map(\.photo)
         photoDelivery = Task {
             for shoe in missing {
-                guard let name = shoe.photo, let data = await loadPhoto(shoe),
+                guard let name = shoe.photo, let original = await loadPhoto(shoe), let data = await Self.watchPhoto(original),
                       // The athlete may have changed the shoes, or signed out, in the meantime.
                       latest?.shoes?.contains(where: { $0.photo == name }) == true else { continue }
                 let file = URL.temporaryDirectory.appending(path: name)
@@ -108,6 +110,25 @@ final class WatchLink: NSObject {
             // A shoe got a photo while these went out.
             if latest?.shoes?.map(\.photo) != photos { deliverPhotos() }
         }
+    }
+
+    /// The photo at the watch screen's size: quick to send, and in a format every watch reads. Nil when it's
+    /// not an image.
+    @concurrent nonisolated static func watchPhoto(_ original: Data) async -> Data? {
+        let options = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: 640,
+        ] as [CFString: Any] as CFDictionary
+        guard let source = CGImageSourceCreateWithData(original as CFData, nil),
+              let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options) else { return nil }
+        // PNG only for one with a cut-out background.
+        let isOpaque = [.none, .noneSkipFirst, .noneSkipLast].contains(image.alphaInfo)
+        let data = NSMutableData()
+        guard let destination = CGImageDestinationCreateWithData(
+            data, (isOpaque ? UTType.jpeg : .png).identifier as CFString, 1, nil
+        ) else { return nil }
+        CGImageDestinationAddImage(destination, image, [kCGImageDestinationLossyCompressionQuality: 0.8] as CFDictionary)
+        return CGImageDestinationFinalize(destination) ? data as Data : nil
     }
 
     /// Waits until the photos are handed over, for background launches that end soon after.
@@ -213,9 +234,13 @@ extension WatchLink: WCSessionDelegate {
         if let data = info[LiveWorkout.key] as? Data { receive(data) }
     }
 
-    /// Which photos the watch has.
+    /// Which photos the watch has. One that went out and isn't among them was lost, as when the watch app
+    /// was too old to keep it.
     nonisolated func session(_: WCSession, didReceiveApplicationContext _: [String: Any]) {
-        Task { @MainActor in self.deliverPhotos() }
+        Task { @MainActor in
+            self.sentPhotos = []
+            self.deliverPhotos()
+        }
     }
 
     nonisolated func session(_: WCSession, didFinish transfer: WCSessionFileTransfer, error: (any Error)?) {
