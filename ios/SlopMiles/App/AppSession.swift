@@ -287,10 +287,12 @@ final class AppSession {
         apply(settings)
     }
 
-    /// Stores settings and caches the theme so the next launch opens in the right colors.
-    private func apply(_ settings: AppSettings) {
+    /// Stores settings and caches the theme so the next launch opens in the right colors. The Home
+    /// Screen icon follows the cached color, and iOS announces each change, so one the server hasn't
+    /// saved yet (`isSaved` false) isn't cached.
+    private func apply(_ settings: AppSettings, isSaved: Bool = true) {
         self.settings = settings
-        UserDefaults.standard.set(settings.themeColor.rawValue, forKey: Self.themeColorKey)
+        if isSaved { UserDefaults.standard.set(settings.themeColor.rawValue, forKey: Self.themeColorKey) }
         let mode = AppearancePreference(rawValue: settings.themeMode ?? "") ?? .system
         UserDefaults.standard.set(mode.rawValue, forKey: Self.appearanceKey)
         rebuildTrainingWeeks()
@@ -319,7 +321,7 @@ final class AppSession {
         let previous = settings
         if var updated = settings {
             mutate(&updated)
-            apply(updated)
+            apply(updated, isSaved: false)
         }
         do {
             apply(try await call { try await $0.updateAppearance(patch) })

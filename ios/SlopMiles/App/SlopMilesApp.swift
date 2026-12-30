@@ -26,6 +26,7 @@ struct RootView: View {
     @Environment(AppModel.self) private var model
     @AppStorage(AppSession.appearanceKey) private var appearance: AppearancePreference = .system
     @AppStorage(AppSession.themeColorKey) private var cachedTheme: ThemeColorID = .tangerine
+    @Environment(\.scenePhase) private var scenePhase
 
     /// A `slopmiles://pair` link opened from outside the app. Any web page or message can open
     /// one, so it is never acted on until the user confirms the server it points at.
@@ -39,6 +40,10 @@ struct RootView: View {
     var body: some View {
         content
             .preferredColorScheme(appearance.colorScheme)
+            // iOS only changes the icon of an app in front, so a color picked on the web waits for that.
+            .task(id: scenePhase == .active ? cachedTheme : nil) {
+                if scenePhase == .active { await cachedTheme.useAppIcon() }
+            }
             .onOpenURL { url in
                 if url == LiveWorkoutAttributes.url { return LiveWorkoutStore.shared.open() }
                 if let route = NotificationRoute(appURL: url) {

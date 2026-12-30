@@ -178,6 +178,17 @@ extension ThemeColorID {
         case .slate: .mascotSlate
         }
     }
+
+    /// The app icon set for this color. Nil is the main one, `AppIcon`, which is Tangerine.
+    var appIconName: String? { self == .tangerine ? nil : "AppIcon-\(rawValue)" }
+
+    /// Puts this color's icon on the Home Screen. iOS tells the user when it changes. If it can't
+    /// change now, the next time the app comes to the front tries again.
+    func useAppIcon() async {
+        let app = UIApplication.shared
+        guard app.supportsAlternateIcons, app.alternateIconName != appIconName else { return }
+        try? await app.setAlternateIconName(appIconName)
+    }
 }
 
 // MARK: - Tailwind-style tinted badges
