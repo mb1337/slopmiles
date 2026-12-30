@@ -143,7 +143,8 @@ struct WatchWorkoutTests {
         let shoes = WatchLink.shoes([shoe, retired], naming: ShoeNaming([shoe, retired]) { _ in "" })
         #expect(shoes == [WatchShoe(id: "s1", name: "Pegasus", meters: 5000)])
         let book = WatchLink.book(
-            weeks: weeks, today: today, units: .km, defaultTimes: nil, courses: courses, shoes: shoes, accent: 0x60A5FA
+            weeks: weeks, today: today, units: .km, defaultTimes: nil, courses: courses, shoes: shoes, accent: 0x60A5FA,
+            theme: .cobalt
         )
         // The saved track goes along; the watch gets a course with the run that's planned on it.
         #expect(book.tracks?.map(\.id) == [UUID(uuidString: trackID)!])
@@ -152,7 +153,7 @@ struct WatchWorkoutTests {
         #expect(book.plans.map(\.date) == ["2026-12-16", "2026-12-17"])
         let sent = try JSONDecoder().decode(RunPlanBook.self, from: JSONEncoder().encode(book))
         #expect(sent == book)
-        #expect(sent.accent == 0x60A5FA)
+        #expect(sent.accent == 0x60A5FA && sent.theme == .cobalt)
         #expect(sent.plans[1].structure == structure)
         #expect(sent.plans[1].optionalRepeats == 1)
         #expect(sent.plans[0].time == "06:30")

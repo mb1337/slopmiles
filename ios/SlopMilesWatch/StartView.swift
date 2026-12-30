@@ -46,7 +46,17 @@ struct StartView: View {
                     Label("Easy Treadmill", systemImage: "figure.run.treadmill")
                 }
             }
-            .navigationTitle("SlopMiles")
+            .navigationTitle {
+                HStack(spacing: 5) {
+                    Image("Mascot-\((phone.book?.theme ?? .tangerine).rawValue)")
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: 20, height: 20)
+                        .clipShape(.rect(cornerRadius: 20 * 0.24, style: .continuous))
+                        .accessibilityHidden(true)
+                    Text("SlopMiles").foregroundStyle(Color.slop)
+                }
+            }
             .navigationDestination(for: WatchPlan.self) { WatchPlanView(plan: $0) }
         }
         // So GPS is ready by the time the run starts. Don't stop on `.inactive` (wrist down), or

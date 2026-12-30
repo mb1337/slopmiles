@@ -160,7 +160,8 @@ final class AppSession {
         WatchStarter.shared.cancel()
         // This server's runs, tracks and shoes shouldn't stay in the watch app either.
         WatchLink.shared.send(RunPlanBook(
-            units: units.units, plans: [], tracks: [], shoes: [], accent: SlopTheme.widgetColors(theme).accentDark
+            units: units.units, plans: [], tracks: [], shoes: [], accent: SlopTheme.widgetColors(theme).accentDark,
+            theme: theme
         ))
         shoeImages.removeAll()
         curationRefresh?.cancel()
@@ -217,7 +218,8 @@ final class AppSession {
             defaultTimes: settings.defaultWorkoutTimes,
             courses: courses,
             shoes: hasLoadedShoes ? WatchLink.shoes(shoes, naming: shoeNaming) : nil,
-            accent: SlopTheme.widgetColors(settings.themeColor).accentDark
+            accent: SlopTheme.widgetColors(settings.themeColor).accentDark,
+            theme: settings.themeColor
         )) { [weak self] shoe in
             try? await self?.call { try await $0.shoeImageData(id: shoe.id, version: self?.shoe(id: shoe.id)?.imageUpdatedAt) }
         }

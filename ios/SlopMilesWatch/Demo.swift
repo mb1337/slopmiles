@@ -30,7 +30,8 @@ enum Demo {
         strengthPlan.date = today
         PhoneLink.shared.use(RunPlanBook(
             units: .mi, plans: plans, strength: [strengthPlan], tracks: usesTrack ? [track] : [],
-            shoes: name == "noshoes" ? [] : shoes, accent: PhoneLink.shared.book?.accent
+            shoes: name == "noshoes" ? [] : shoes, accent: PhoneLink.shared.book?.accent,
+            theme: PhoneLink.shared.book?.theme
         ), photos: Dictionary(uniqueKeysWithValues: shoes.compactMap { shoe in
             // `-photos` is a folder with shoe1.jpg and so on.
             guard let photo = shoe.photo, let folder = UserDefaults.standard.string(forKey: "photos") else { return nil }

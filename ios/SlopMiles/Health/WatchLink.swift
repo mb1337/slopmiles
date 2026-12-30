@@ -160,10 +160,10 @@ final class WatchLink: NSObject {
     }
 
     /// The runs and structured strength workouts from today on, with today's even when they're done, and
-    /// the saved tracks, the shoes and the theme's accent.
+    /// the saved tracks, the shoes and the theme.
     nonisolated static func book(
         weeks: [TrainingWeek], today: String, units: UnitPreference, defaultTimes: [String: String]?, courses: [MeasuredCourse]?,
-        shoes: [WatchShoe]?, accent: UInt32
+        shoes: [WatchShoe]?, accent: UInt32, theme: ThemeColorID
     ) -> RunPlanBook {
         let last = TrainingWeekBuilder.addDays(today, daysAhead)
         let workouts = weeks.flatMap(\.days)
@@ -191,7 +191,7 @@ final class WatchLink: NSObject {
             }
         return RunPlanBook(
             units: units, plans: plans, strength: workouts.compactMap(strengthPlan), tracks: courses?.compactMap(\.savedTrack),
-            shoes: shoes, accent: accent
+            shoes: shoes, accent: accent, theme: theme
         )
     }
 

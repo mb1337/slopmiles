@@ -68,6 +68,8 @@ nonisolated struct RunPlanBook: Codable, Sendable, Equatable {
     /// The theme color's accent for dark mode as `0xRRGGBB`, which the watch app takes on. Nil from an
     /// iPhone app that didn't send it yet.
     var accent: UInt32?
+    /// Which theme color that is, for its mascot. Nil from an iPhone app that didn't send it yet.
+    var theme: ThemeColorID?
 }
 
 /// A shoe the athlete can say they're running in.

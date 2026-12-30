@@ -1,10 +1,5 @@
 import Foundation
 
-nonisolated enum ThemeColorID: String, LenientStringEnum, CaseIterable {
-    case tangerine, cobalt, matcha, berry, grape, slate
-    static let unknownCase = ThemeColorID.tangerine
-}
-
 nonisolated struct AthleteProfile: Codable, Sendable, Hashable {
     var name: String
     var goalEvent: String?
