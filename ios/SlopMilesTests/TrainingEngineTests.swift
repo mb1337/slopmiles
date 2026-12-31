@@ -125,6 +125,42 @@ struct TrainingEngineTests {
         #expect(try await !TrainingEngine(folder: folder).takeLostHealthData())
     }
 
+    @Test func startsADamagedCopyOfAppleHealthOverAndKeepsTheRest() async throws {
+        do {
+            let client = APIClient.onThisPhone(TrainingEngine(folder: folder))
+            _ = try await client.createShoe(ShoeDraft(name: "Daily"))
+        }
+        // The first page, with the header, is still fine.
+        let file = folder.appending(path: "health/health.db")
+        var data = try Data(contentsOf: file)
+        try #require(data.count > 4096)
+        data.replaceSubrange(4096..<data.count, with: Data(repeating: 0xAB, count: data.count - 4096))
+        try data.write(to: file)
+
+        let engine = TrainingEngine(folder: folder)
+        #expect(try await APIClient.onThisPhone(engine).shoes().map(\.name) == ["Daily"])
+        #expect(try await engine.takeLostHealthData())
+        #expect(await engine.problem == nil)
+    }
+
+    @Test func stopsMovingWhenAPhotoDoesNotArrive() async throws {
+        let there = folder.appending(path: "server"), photos = there.appending(path: "shoe-photos")
+        let mine = APIClient.onThisPhone(TrainingEngine(folder: folder)), theirs = APIClient.onThisPhone(TrainingEngine(folder: there))
+        let shoe = try #require(try await mine.createShoe(ShoeDraft(name: "Daily")).first)
+        let photo = Data([0xFF, 0xD8, 0xFF, 0xE0]) + Data(repeating: 7, count: 100)
+        _ = try await mine.uploadShoeImage(id: shoe.id, imageData: photo)
+        _ = try await theirs.shoes()
+        // A file where the folder was, so storing one fails.
+        try FileManager.default.removeItem(at: photos)
+        try Data().write(to: photos)
+        await #expect(throws: APIError.self) { try await TrainingMove.copy(from: mine, to: theirs) }
+
+        try FileManager.default.removeItem(at: photos)
+        try FileManager.default.createDirectory(at: photos, withIntermediateDirectories: true)
+        try await TrainingMove.copy(from: mine, to: theirs)
+        #expect(try await theirs.shoeImageData(id: shoe.id, version: nil) == photo)
+    }
+
     @Test func movesTrainingToAServerAndBackWithoutLosingAny() async throws {
         // The server runs the same code. Here it's another engine.
         let phone = TrainingEngine(folder: folder), server = TrainingEngine(folder: folder.appending(path: "server"))

@@ -842,8 +842,8 @@ export function trainingRoutes(host: TrainingHost): TrainingRoute[] {
       host.dataSourceChanged?.();
       host.scheduleChanged?.();
       host.remindersChanged?.();
-      // Runs may be here already; keep historical strength completions until Apple Health syncs.
-      syncMatchedRunsToReports({ reportLimit: -1, reconcileHealthStrength: false });
+      // Runs may be here already.
+      syncMatchedRunsToReports({ reportLimit: -1 });
       return { body: result };
     } catch (err) {
       if (err instanceof TrainingImportError) throw bad(err.message);

@@ -1786,7 +1786,7 @@ for (const run of markInterruptedCoachRuns()) {
 }
 purgeExpiredAuthRecords();
 // Plans saved by older versions know only one run per workout; add the rest of that day's runs.
-syncMatchedRunsToReports({ reportLimit: -1, reconcileHealthStrength: false });
+syncMatchedRunsToReports({ reportLimit: -1 });
 
 // Start cron scheduler & HTTP server
 refreshWeeklyScheduler();

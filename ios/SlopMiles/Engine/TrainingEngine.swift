@@ -24,6 +24,8 @@ actor TrainingEngine {
     private let script: URL?
     private var context: JSContext?
     private var store: TrainingStore?
+    /// Apple Health's copy turned out to be damaged, so the next start checks all of it.
+    private var checksHealth = false
     /// What went wrong with the data on this phone, in words for the athlete.
     private(set) var problem: String?
 
@@ -36,6 +38,15 @@ actor TrainingEngine {
 
     /// Answers a request as a server would. `path` is percent-encoded.
     func answer(method: String, path: String, query: [String: String], body: Data?) throws -> Answer {
+        let answer = Result { try respond(method: method, path: path, query: query, body: body) }
+        guard store?.foundDamage == true else { return try answer.get() }
+        Logger.training.error("The data on this phone is damaged, so it's checked and opened again.")
+        (context, store, checksHealth) = (nil, nil, true)
+        // A change could be halfway, so only reading is tried again.
+        return method == "GET" ? try respond(method: method, path: path, query: query, body: body) : try answer.get()
+    }
+
+    private func respond(method: String, path: String, query: [String: String], body: Data?) throws -> Answer {
         let context = try running()
         if let shoe = path.wholeMatch(of: /\/api\/shoes\/([^\/]+)\/image/)?.1 {
             if method == "GET" { return try photo(ofShoe: String(shoe), in: context) }
@@ -99,8 +110,13 @@ actor TrainingEngine {
     private func running() throws -> JSContext {
         if let context { return context }
         do {
-            let started = try start()
-            context = started
+            let started: JSContext
+            do {
+                started = try start()
+            } catch where checksHealth {
+                started = try start()
+            }
+            (context, checksHealth) = (started, false)
             return started
         } catch {
             Logger.training.fault("The training engine couldn't start: \(error)")
@@ -112,7 +128,10 @@ actor TrainingEngine {
         guard let script, let source = try? String(contentsOf: script, encoding: .utf8), let context = JSContext() else {
             throw TrainingStoreError(message: "The training engine is missing from the app.")
         }
-        let store = try TrainingStore(folder: folder)
+        let store = try TrainingStore(folder: folder, checksHealth: checksHealth)
+        if store.wasSetAside {
+            problem = String(localized: "Your training data couldn't be read, so SlopMiles started over. The unreadable file was kept, and nothing was overwritten.")
+        }
         store.install(in: context)
         var failure: String?
         context.exceptionHandler = { context, exception in
@@ -120,12 +139,12 @@ actor TrainingEngine {
             failure = exception?.toString()
         }
         context.evaluateScript(source, withSourceURL: script)
-        if let failure { throw TrainingStoreError(message: failure) }
+        if let failure {
+            checksHealth = store.foundDamage
+            throw TrainingStoreError(message: failure)
+        }
         context.exceptionHandler = { context, exception in context?.exception = exception }
         self.store = store
-        if store.wasSetAside {
-            problem = String(localized: "Your training data couldn't be read, so SlopMiles started over. The unreadable file was kept, and nothing was overwritten.")
-        }
         return context
     }
 }

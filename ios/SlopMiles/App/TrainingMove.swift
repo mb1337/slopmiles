@@ -73,15 +73,23 @@ nonisolated enum TrainingMove {
         guard !photos.isEmpty else { return }
         let there = Set(try await target.shoes().filter(\.hasImage).map(\.id))
         for shoe in photos where !there.contains(shoe.id) {
-            do {
-                var photo = try await source.shoeImageData(id: shoe.id, version: shoe.imageUpdatedAt)
-                // The web app also sends other formats, which this phone doesn't keep.
-                if !photo.starts(with: [0xFF, 0xD8]) { photo = try ShoeImageProcessor.prepareUpload(from: photo).jpegData }
-                _ = try await target.uploadShoeImage(id: shoe.id, imageData: photo)
-            } catch {
-                // Training data is already copied; a missing or unreadable shoe photo shouldn't block moving.
-                Logger.training.error("Skipping shoe photo for \(shoe.id) during move: \(error.localizedDescription)")
+            guard let photo = try await photo(of: shoe, from: source) else {
+                Logger.training.error("Shoe \(shoe.id) moves without its photo, which can't be read.")
+                continue
             }
+            // Throws, so nothing is removed before the other end has the photo.
+            _ = try await target.uploadShoeImage(id: shoe.id, imageData: photo)
+        }
+    }
+
+    /// Nil when the photo is missing or damaged, which trying again wouldn't change.
+    private static func photo(of shoe: Shoe, from source: APIClient) async throws -> Data? {
+        do {
+            let photo = try await source.shoeImageData(id: shoe.id, version: shoe.imageUpdatedAt)
+            // The web app also sends other formats, which this phone doesn't keep.
+            return photo.starts(with: [0xFF, 0xD8]) ? photo : try? ShoeImageProcessor.prepareUpload(from: photo).jpegData
+        } catch APIError.server(status: 404, _) {
+            return nil
         }
     }
 }

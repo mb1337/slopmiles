@@ -135,7 +135,6 @@ export function matchPlanWorkouts(
     dataSource: DataSourceMode;
     deletedRunIds?: ReadonlySet<string>;
     healthWorkouts?: HealthWorkoutUpload[];
-    reconcileHealthStrength?: boolean;
   }
 ): {
   plan: PlannedWorkout[];
@@ -152,9 +151,10 @@ export function matchPlanWorkouts(
   }
   const healthWorkouts =
     options.healthWorkouts ?? listHealthWorkoutsForPlans([runMatch.plan], options.dataSource);
+  // One that isn't here can be from before a move or a restored backup. Deleting it in Apple Health or
+  // Garmin takes it out of the plans (`removeHealthRunReferences`).
   const strengthMatch = matchHealthStrengthWorkoutsToPlan(runMatch.plan, healthWorkouts, {
     timezone: options.timezone,
-    reconcileMissing: options.reconcileHealthStrength ?? true,
   });
   return {
     plan: strengthMatch.plan,
@@ -167,7 +167,6 @@ export function syncMatchedRunsToReports(options?: {
   dataSource?: DataSourceMode;
   runs?: SyncedRun[];
   healthWorkouts?: HealthWorkoutUpload[];
-  reconcileHealthStrength?: boolean;
   timezone?: string;
   reportLimit?: number;
   deletedRunIds?: ReadonlySet<string>;
@@ -223,14 +222,7 @@ export function syncMatchedRunsToReports(options?: {
       timezone,
       dataSource: effectiveSource,
       deletedRunIds,
-      ...(isHealthDataSource(effectiveSource)
-        ? {
-            healthWorkouts,
-            ...(options?.reconcileHealthStrength !== undefined
-              ? { reconcileHealthStrength: options.reconcileHealthStrength }
-              : {}),
-          }
-        : {}),
+      ...(isHealthDataSource(effectiveSource) ? { healthWorkouts } : {}),
     });
     if (!changed) continue;
     const updated: WeeklyReportRecord = {

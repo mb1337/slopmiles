@@ -861,6 +861,7 @@ var SlopMilesEngine = (() => {
       return { plan, changed: false, newlyCompletedCount: 0 };
     }
     const strengthByDate = /* @__PURE__ */ new Map();
+    const knownIds = new Set(workouts.map(({ id }) => id));
     for (const workout of workouts) {
       if (workout.adHocWorkout || !isEligibleHealthStrengthWorkout(workout)) continue;
       const localDate = getHealthWorkoutLocalDateIso(workout, options?.timezone);
@@ -876,7 +877,8 @@ var SlopMilesEngine = (() => {
     const nextPlan = plan.map((workout) => {
       const match = strengthByDate.get(workout.date);
       const shouldReconcileDate = Boolean(
-        options?.reconcileMissing || options?.reconcileDates?.has(workout.date)
+        options?.reconcileMissing || options?.reconcileDates?.has(workout.date) || // Still there, but no longer strength on this day.
+        workout.matchedStrength && knownIds.has(workout.matchedStrength.workoutId)
       );
       if (workout.workoutType === "strength") {
         if (match) {
@@ -4648,8 +4650,7 @@ var SlopMilesEngine = (() => {
     }
     const healthWorkouts = options.healthWorkouts ?? listHealthWorkoutsForPlans([runMatch.plan], options.dataSource);
     const strengthMatch = matchHealthStrengthWorkoutsToPlan(runMatch.plan, healthWorkouts, {
-      timezone: options.timezone,
-      reconcileMissing: options.reconcileHealthStrength ?? true
+      timezone: options.timezone
     });
     return {
       plan: strengthMatch.plan,
@@ -4693,10 +4694,7 @@ var SlopMilesEngine = (() => {
         timezone,
         dataSource: effectiveSource,
         deletedRunIds,
-        ...isHealthDataSource(effectiveSource) ? {
-          healthWorkouts,
-          ...options?.reconcileHealthStrength !== void 0 ? { reconcileHealthStrength: options.reconcileHealthStrength } : {}
-        } : {}
+        ...isHealthDataSource(effectiveSource) ? { healthWorkouts } : {}
       });
       if (!changed) continue;
       const updated = {
@@ -7766,7 +7764,7 @@ ${normalizeStrengthAddon(w.strengthAddon)}` : "",
         host2.dataSourceChanged?.();
         host2.scheduleChanged?.();
         host2.remindersChanged?.();
-        syncMatchedRunsToReports({ reportLimit: -1, reconcileHealthStrength: false });
+        syncMatchedRunsToReports({ reportLimit: -1 });
         return { body: result };
       } catch (err) {
         if (err instanceof TrainingImportError) throw bad(err.message);
@@ -7930,6 +7928,6 @@ ${normalizeStrengthAddon(w.strengthAddon)}` : "",
       ({ status = 200, contentType, body: result }) => answer(status, Boolean(contentType), contentType ? String(result) : JSON.stringify(result))
     );
   }
-  syncMatchedRunsToReports({ reportLimit: -1, reconcileHealthStrength: false });
+  syncMatchedRunsToReports({ reportLimit: -1 });
   return __toCommonJS(engine_exports);
 })();

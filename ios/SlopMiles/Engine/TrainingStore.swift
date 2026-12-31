@@ -10,6 +10,8 @@ nonisolated final class TrainingStore {
     private(set) var wasSetAside = false
     /// Apple Health's copy isn't in backups, so on a restored phone it starts empty.
     var healthIsNew = false
+    /// SQLite came across a damaged page after the files were opened.
+    private(set) var foundDamage = false
 
     private let database: OpaquePointer
     private var statements: [OpaquePointer] = []
@@ -18,7 +20,9 @@ nonisolated final class TrainingStore {
     /// SQLite copies the text before the call returns.
     private static let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
 
-    init(folder: URL) throws {
+    /// With `checksHealth`, all of Apple Health's copy is checked, and starts over if it's damaged. It can be
+    /// large, so that's only for when something was wrong with it.
+    init(folder: URL, checksHealth: Bool = false) throws {
         let files = FileManager.default
         photos = Self.photoFolder(in: folder)
         var health = Self.healthFolder(in: folder)
@@ -41,13 +45,13 @@ nonisolated final class TrainingStore {
         }
         healthIsNew = !files.fileExists(atPath: healthFile.path)
         do {
-            try attach(healthFile)
+            try attach(healthFile, checksAll: checksHealth)
         } catch let error as SQLiteError where error.isDamaged {
             Logger.training.error("The Apple Health copy is damaged and starts over: \(error.message)")
             try? run("DETACH health")
             for file in Self.parts(of: healthFile) { try? files.removeItem(at: file) }
             healthIsNew = true
-            try attach(healthFile)
+            try attach(healthFile, checksAll: false)
         }
     }
 
@@ -126,10 +130,9 @@ nonisolated final class TrainingStore {
         guard code == SQLITE_ROW else { throw SQLiteError(code: code, message: String(cString: sqlite3_errmsg(handle))) }
     }
 
-    private func attach(_ file: URL) throws {
+    private func attach(_ file: URL, checksAll: Bool) throws {
         try run("ATTACH '\(file.path.replacing("'", with: "''"))' AS health")
-        // Verify the header and schema root page without scanning every page of a large HealthKit DB on launch.
-        try Self.checkSchema(database, schema: "health")
+        if checksAll { try Self.check(database, schema: "health") } else { try Self.checkSchema(database, schema: "health") }
         try run("PRAGMA health.journal_mode = WAL")
     }
 
@@ -227,6 +230,7 @@ nonisolated final class TrainingStore {
 
     /// Throws in the script.
     private func fail(_ message: String? = nil) {
+        if message == nil, [SQLITE_CORRUPT, SQLITE_NOTADB].contains(sqlite3_errcode(database) & 0xFF) { foundDamage = true }
         guard let context = JSContext.current() else { return }
         context.exception = JSValue(newErrorFromMessage: message ?? String(cString: sqlite3_errmsg(database)), in: context)
     }

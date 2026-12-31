@@ -658,6 +658,12 @@ describe('matchHealthStrengthWorkoutsToPlan', () => {
     assert.equal(again.changed, false);
 
     // Reconciling once the Health workouts are deleted clears the completions and their workouts
+    // Gone, they may be from before a move. Still there as something else, they no longer count.
+    assert.equal(matchHealthStrengthWorkoutsToPlan(matched.plan, [], { timezone: 'UTC' }).changed, false);
+    const asYoga = healthWorkouts.map((w) => ({ ...w, activityType: 'yoga' }));
+    const retyped = matchHealthStrengthWorkoutsToPlan(matched.plan, asYoga, { timezone: 'UTC' }).plan;
+    assert.deepEqual([retyped[0].strengthCompleted, retyped[1].completed], [false, false]);
+
     const reconciled = matchHealthStrengthWorkoutsToPlan(matched.plan, [], {
       timezone: 'America/Chicago',
       reconcileDates: new Set(['2026-12-07', '2026-12-08']),

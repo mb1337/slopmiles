@@ -170,6 +170,12 @@ it('moves training from the iPhone to a server and back, all or nothing, as ofte
   const importedStrength = importedWeek?.analysis.plan.find((w) => w.id === 'completed-strength-day');
   assert.equal(importedStrength?.strengthCompleted, true);
   assert.equal(importedStrength?.strengthCompletionSource, 'synced_health');
+  // Nor does the next change to the plan take them away.
+  const { changePlanDays } = await import('../server/services/planEdits.js');
+  changePlanDays([{ date: addDaysIso(today, 60), workout: easy('Later').workout }] as never, () => 'later');
+  const kept = server.getWeeklyReportById(String(targetWeek.id))?.analysis.plan;
+  assert.equal(kept?.find((w) => w.id === 'completed-strength-day')?.strengthCompleted, true);
+  changePlanDays([{ date: addDaysIso(today, 60), clear: true }], () => 'later');
   // The answer got lost, so the phone sends it again.
   assert.deepEqual(await send(withStrength), result);
   // Changing only strengthAddon on a shared week ID still surfaces in keptWeeks.

@@ -145,5 +145,4 @@ export function handle(method: string, path: string, query: string, body: string
 }
 
 // As the server does when it starts: older plans know only one run per workout.
-// Preserve historical strength completions when health.db starts empty (e.g. after backup restore).
-syncMatchedRunsToReports({ reportLimit: -1, reconcileHealthStrength: false });
+syncMatchedRunsToReports({ reportLimit: -1 });

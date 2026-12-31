@@ -754,6 +754,7 @@ export function matchHealthStrengthWorkoutsToPlan(
   }
 
   const strengthByDate = new Map<string, MatchedHealthStrength>();
+  const knownIds = new Set(workouts.map(({ id }) => id));
   for (const workout of workouts) {
     if (workout.adHocWorkout || !isEligibleHealthStrengthWorkout(workout)) continue;
     const localDate = getHealthWorkoutLocalDateIso(workout, options?.timezone);
@@ -779,7 +780,10 @@ export function matchHealthStrengthWorkoutsToPlan(
   const nextPlan = plan.map((workout) => {
     const match = strengthByDate.get(workout.date);
     const shouldReconcileDate = Boolean(
-      options?.reconcileMissing || options?.reconcileDates?.has(workout.date)
+      options?.reconcileMissing ||
+        options?.reconcileDates?.has(workout.date) ||
+        // Still there, but no longer strength on this day.
+        (workout.matchedStrength && knownIds.has(workout.matchedStrength.workoutId))
     );
 
     if (workout.workoutType === 'strength') {

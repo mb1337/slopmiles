@@ -538,7 +538,8 @@ export async function amendWeeklyReviewReport(options: {
   const amendTarget = options.inputs?.report ?? originalReport;
 
   const dataSource = runSourceForRecord(amendTarget.dataSource, getDataSource());
-  const previousReports = listWeeklyReports(-1, dataSource);
+  const allReports = listWeeklyReports(-1, dataSource);
+  const previousReports = allReports.slice(0, 5);
   const coachReports = listCoachReports(2, dataSource);
   const isInitialReview = coachReports.length === 1 && coachReports[0].id === amendTarget.id;
   const standardLookbackDays = schedule.lookbackDays ?? 7;
@@ -679,7 +680,7 @@ export async function amendWeeklyReviewReport(options: {
     };
 
     const previousPlanWorkouts = collectPlannedWorkouts(
-      previousReports.filter((report) => report.id !== amendTarget.id),
+      allReports.filter((report) => report.id !== amendTarget.id),
       weekStartDate,
       weekEndDate
     );
