@@ -23,9 +23,9 @@ A new install opens on **Workouts**, with no account and nothing to set up.
 
 When you connect to a server (Settings → AI Coach, or a pairing link), the app runs a dry-run sync check (`POST /api/sync` with `check: true`) to preview your local data and any date conflicts with coach plans on the server. Confirming merges your training with the server and switches sync exclusively from iCloud to the server — **keeping your local SQLite database intact for offline access**, and posting a notice in iCloud so an iPad can prompt you to pair with the same server instead of diverging. If the first sync fails, nothing switches and you can try again.
 
-A day has one workout. Where both have one, a workout the coach planned stays, and otherwise the newer one does. The preview lists both kinds of days. Connecting to another server than last time also starts with this preview, and merges everything on this device.
+A day has one workout. Where both have one, a workout the coach planned stays, and otherwise the newer one does. A workout you moved onto a day that stays taken goes back to the day it had on the server. Your profile is merged too: what one side left blank comes from the other. The preview lists both kinds of days. Connecting to another server than last time also starts with this preview, and merges everything on this device.
 
-**Disconnect** in Settings → Connection lets you **Keep Training on This Device** (instant, switches cleanly back to local SQLite + iCloud sync with no export/import round-trip) or **Disconnect & Clear This Device**.
+**Disconnect** in Settings → Connection lets you **Keep Training on This Device** (instant, switches cleanly back to local SQLite + iCloud sync with no export/import round-trip, and what you deleted while connected is deleted from iCloud as well) or **Disconnect & Clear This Device**.
 
 ### With a server
 

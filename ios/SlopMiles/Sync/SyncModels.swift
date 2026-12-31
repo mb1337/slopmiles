@@ -176,6 +176,15 @@ nonisolated struct SyncShoeRecord: Codable, Sendable, Hashable, Identifiable {
 }
 
 nonisolated extension SyncShoeRecord {
+    /// Keeps when, which tells the server that it was removed, and isn't just missing here. Later than the photo,
+    /// whose time can come from a clock that's ahead.
+    mutating func removePhoto(at now: String) {
+        guard hasImage || imageHash != nil else { return }
+        let photoAt = imageUpdatedAt.flatMap(DateFormatting.parseTimestamp)
+        imageUpdatedAt = max(now, photoAt.map { LocalDatabase.isoNow($0.addingTimeInterval(0.01)) } ?? "")
+        (hasImage, imageHash) = (false, nil)
+    }
+
     init(from shoe: Shoe) {
         self.id = shoe.id
         self.name = shoe.name

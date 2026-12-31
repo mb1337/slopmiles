@@ -419,6 +419,11 @@ export function automaticTitle(draft: WorkoutDraft, units: UnitPreference): stri
   return block.repeat > 1 ? `${block.repeat} × ${goal}` : `${goal} ${name}`;
 }
 
+/** Whether its name says how much there is to do, as it was made from its steps or came with a starter. */
+export const isNamedAfterSteps = (draft: WorkoutDraft, units: UnitPreference): boolean =>
+  draft.title === automaticTitle(draft, units) ||
+  (/\d/.test(draft.title) && STARTER_WORKOUTS.some(({ title }) => title === draft.title));
+
 /** Moves a run on or off the treadmill. The belt goes by time, and has its own targets. */
 export function changePlace(draft: WorkoutDraft, place: WorkoutDraft['place'], units: UnitPreference): WorkoutDraft {
   const [was, is] = [draft.place === 'treadmill', place === 'treadmill'];

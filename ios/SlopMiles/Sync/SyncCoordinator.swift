@@ -20,6 +20,8 @@ final class SyncCoordinator {
     private(set) var isSyncing = false
     private(set) var lastSyncedAt: Date?
     private(set) var lastError: String?
+    /// False while iCloud is the transport and there's no account to sync with.
+    private(set) var isICloudAvailable = true
     /// Set on iPad when iCloud receives notice that another device (e.g. iPhone) switched to a server.
     private(set) var movedToServerNotice: SyncMovedToServerNotice?
 
@@ -44,6 +46,8 @@ final class SyncCoordinator {
     func configure(transport: SyncTransport, serverClient: APIClient? = nil) async {
         debouncedPushTask?.cancel()
         debouncedPushTask = nil
+        // What synced with a server says nothing about iCloud.
+        if transport != self.transport { lastSyncedAt = nil }
         self.transport = transport
         self.serverClient = serverClient
         self.lastError = nil
@@ -78,6 +82,7 @@ final class SyncCoordinator {
             )
             do {
                 try await cloudKit.start()
+                isICloudAvailable = await cloudKit.isRunning
             } catch {
                 lastError = error.localizedDescription
                 Self.log.error("CloudKit start failed: \(error.localizedDescription)")
@@ -107,6 +112,7 @@ final class SyncCoordinator {
     func transitionToServer(client: APIClient) async throws {
         let previous = transport
         let previousClient = serverClient
+        let previousSync = lastSyncedAt
         activeSyncID += 1
         let syncID = activeSyncID
         isSyncing = true
@@ -116,6 +122,7 @@ final class SyncCoordinator {
             try await server.sync(client: client, deviceId: deviceId, initialMerge: true)
         } catch {
             await configure(transport: previous, serverClient: previousClient)
+            lastSyncedAt = previousSync
             finishSyncing(syncID)
             throw error
         }
@@ -141,6 +148,7 @@ final class SyncCoordinator {
         do {
             try await server.forgetServer()
             try await store.db.markAllTier1Dirty()
+            try await cloudKit.queueMissedDeletions()
         } catch {
             Self.log.error("Couldn't prepare for iCloud: \(error.localizedDescription)")
         }
@@ -183,9 +191,10 @@ final class SyncCoordinator {
             isSyncing = true
             defer { finishSyncing(syncID) }
             do {
-                try await cloudKit.syncNow()
-                lastSyncedAt = .now
+                isICloudAvailable = try await cloudKit.syncNow()
                 lastError = nil
+                guard isICloudAvailable else { return nil }
+                lastSyncedAt = .now
                 WidgetCenter.shared.reloadAllTimelines()
             } catch {
                 lastError = error.localizedDescription

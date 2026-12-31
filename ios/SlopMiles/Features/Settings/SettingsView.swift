@@ -465,6 +465,11 @@ private struct ICloudSyncSection: View {
     @Environment(AppModel.self) private var model
     @Environment(\.slop) private var theme
 
+    private var status: String {
+        if model.sync.isSyncing { return String(localized: "Syncing…") }
+        return model.sync.isICloudAvailable ? model.sync.transport.label : String(localized: "iCloud Unavailable")
+    }
+
     var body: some View {
         SettingsSection(
             String(localized: "iCloud Sync"),
@@ -493,10 +498,16 @@ private struct ICloudSyncSection: View {
             }
 
             HStack(spacing: 12) {
-                ReadOnlyField(label: String(localized: "Status"), value: model.sync.isSyncing ? String(localized: "Syncing…") : model.sync.transport.label)
+                ReadOnlyField(label: String(localized: "Status"), value: status)
                 if let last = model.sync.lastSyncedAt {
                     ReadOnlyField(label: String(localized: "Last Synced"), value: DateFormatting.relative(LocalDatabase.isoNow(last)))
                 }
+            }
+
+            if !model.sync.isICloudAvailable {
+                Text("Your training is only on this \(UIDevice.current.model). To sync it with your other devices, sign in to iCloud in the Settings app and turn on iCloud Drive.")
+                    .bodyFont(12)
+                    .foregroundStyle(SlopTheme.secondary)
             }
 
             if let error = model.sync.lastError {

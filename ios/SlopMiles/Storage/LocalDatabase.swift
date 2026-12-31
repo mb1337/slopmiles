@@ -530,6 +530,41 @@ actor LocalDatabase {
         )
     }
 
+    /// Queues the deletion of what iCloud still has and this device doesn't: a server says what was deleted while this
+    /// device was on it, and iCloud never heard. `includingHealth` only on the device that sends that to iCloud.
+    func queueDeletionsICloudMissed(includingHealth: Bool) throws {
+        let db = try openIfNeeded()
+        let now = Self.isoNow()
+        func queue(_ type: SyncEntityType, unlessIn rows: String) throws {
+            let prefix = "\(type.rawValue)|"
+            try queueTombstones(
+                type,
+                "SELECT substr(record_name, ?) AS id FROM cloudkit_record_meta "
+                    + "WHERE substr(record_name, 1, ?) = ? AND substr(record_name, ?) NOT IN (\(rows))",
+                [.int(prefix.count + 1), .int(prefix.count), .text(prefix), .int(prefix.count + 1)], deletedAt: now, in: db
+            )
+        }
+        try db.transaction {
+            for (type, table, key) in Self.syncedTables { try queue(type, unlessIn: "SELECT \(key) FROM \(table)") }
+            guard includingHealth else { return }
+            // Without any of it, the cache was just made anew: backups leave it out.
+            if try db.queryOne("SELECT 1 FROM health.activities LIMIT 1") != nil {
+                try queue(.activityRun, unlessIn: "SELECT id FROM health.activities WHERE is_run = 1")
+                try queue(.activityOther, unlessIn: "SELECT id FROM health.activities WHERE is_run = 0")
+            }
+            if try db.queryOne("SELECT 1 FROM health.daily_metrics LIMIT 1") != nil {
+                try queue(.dailyMetrics, unlessIn: "SELECT source || ':' || date FROM health.daily_metrics")
+            }
+        }
+    }
+
+    /// Another iCloud account has none of the records that the last one had.
+    func forgetCloudKitRecords() throws {
+        let db = try openIfNeeded()
+        try db.run("DELETE FROM cloudkit_record_meta")
+        try db.run("DELETE FROM sync_meta WHERE key IN ('telemetry_writer_is_phone', 'moved_to_server_json')")
+    }
+
     // MARK: - Tier 1: Settings
 
     func loadSyncedSettings() throws -> SyncedSettingsPayload {
@@ -1481,6 +1516,13 @@ actor LocalDatabase {
                 .bool(review.unread), .text(json),
             ]
         )
+    }
+
+    func clearWeeklyTargets(reviewIDs: Set<String>) throws {
+        for var review in try listWeeklyReviews() where reviewIDs.contains(review.id) {
+            (review.nextWeekTargetMinutes, review.nextWeekTargetDistanceKm) = (nil, nil)
+            try saveWeeklyReview(review)
+        }
     }
 
     func deleteWeeklyReview(id: String) throws {

@@ -108,6 +108,10 @@ struct WorkoutEditorView: View {
             }
         }
         .errorAlert($error)
+        .onChange(of: draft.structure) {
+            // "6 × 800 m" is only right for as long as the steps are, so it's named after them again.
+            if draft.title == original.title, original.isNamedAfterSteps { draft.title = "" }
+        }
     }
 
     private func leave() {

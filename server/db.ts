@@ -1283,6 +1283,12 @@ export function setKvUpdatedAt(key: string, updatedAt: string): void {
   db.prepare('UPDATE kv_store SET updated_at = ? WHERE key = ? AND updated_at > ?').run(updatedAt, key, updatedAt);
 }
 
+/** Makes a synced setting newer than a version from elsewhere, whose clock can be ahead, so that it's taken there. */
+export function outdateKvVersion(key: string, version: string): void {
+  const after = new Date((Date.parse(version) || 0) + 1).toISOString();
+  db.prepare('UPDATE kv_store SET updated_at = ? WHERE key = ? AND updated_at < ?').run(after, key, after);
+}
+
 function touchCoachContextUpdatedAt(): void {
   setKv('coach_context_updated_at', new Date().toISOString());
 }
@@ -6014,6 +6020,13 @@ export function upsertShoeFromSync(shoe: Shoe): boolean {
   }
   const rev = nextSyncRev();
   if (existing) {
+    // A phone that removed the photo says when. One that just hasn't seen this photo doesn't.
+    const removedAt = shoe.hasImage === false && !shoe.imageHash ? shoe.imageUpdatedAt : undefined;
+    if (removedAt && removedAt > (existing.image_updated_at ?? '')) {
+      db.prepare(
+        'UPDATE shoes SET image_filename = NULL, image_mime = NULL, image_updated_at = NULL, image_hash = NULL WHERE id = ?'
+      ).run(shoe.id);
+    }
     db.prepare(
       `UPDATE shoes
        SET name = ?, brand = ?, initial_distance_meters = ?, max_distance_meters = ?,

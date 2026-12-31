@@ -191,6 +191,28 @@ struct RunSourceTests {
 struct SyncTransportTests {
     private struct Sent: Decodable { var cursor: Int; var changes: SyncMutationBatch }
 
+    /// Apple Health and the watch stay on, or off, as they were on the server.
+    @Test func leavingAServerKeepsHealthAndWatchAsTheyWere() throws {
+        let name = "slopmiles-leave-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: name))
+        let folder = URL.temporaryDirectory.appending(path: name, directoryHint: .isDirectory)
+        defer {
+            defaults.removePersistentDomain(forName: name)
+            try? FileManager.default.removeItem(at: folder)
+        }
+        let phone = APIClient.localBaseURL
+        let keys = { (url: URL) in ["appleHealth", "watchWorkouts"].map { "\($0).\(url.absoluteString).enabled" } }
+        for isOn in [true, false] {
+            let server = try #require(URL(string: "https://gone-\(isOn).test"))
+            defaults.set(server.absoluteString, forKey: "serverURL")
+            for key in keys(server) { defaults.set(isOn, forKey: key) }
+            for key in keys(phone) { defaults.set(!isOn, forKey: key) }
+            let store = LocalTrainingStore(db: LocalDatabase(folder: folder))
+            AppModel(defaults: defaults, localStore: store, sync: SyncCoordinator(store: store)).useWithoutServer()
+            #expect(keys(phone).allSatisfy { defaults.bool(forKey: $0) == isOn })
+        }
+    }
+
     /// A server this device doesn't know gets everything, and one that can't be reached isn't connected to.
     @Test func theFirstSyncWithAServerSendsEverything() async throws {
         let folder = URL.temporaryDirectory.appending(path: "slopmiles-first-sync-\(UUID().uuidString)", directoryHint: .isDirectory)

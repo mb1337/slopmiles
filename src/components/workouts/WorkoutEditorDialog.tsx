@@ -13,6 +13,7 @@ import {
   onlyStep,
   runStepDraft,
   strengthStepDraft,
+  isNamedAfterSteps,
   toDraft,
   type BlockDraft,
   type RunStepDraft,
@@ -450,7 +451,12 @@ export function WorkoutEditorDialog({
   const isStrength = draft.workoutType === 'strength';
   const treadmill = draft.place === 'treadmill';
   const update = (next: WorkoutDraft) => {
-    setDraft(next);
+    // "6 × 800 m" is only right for as long as the steps are, so it's named after them again.
+    const isStale =
+      next.title === original.title &&
+      (next.workoutType !== draft.workoutType || stepsOf(next) !== stepsOf(draft)) &&
+      isNamedAfterSteps(original, units);
+    setDraft(isStale ? { ...next, title: '' } : next);
     setError(null);
     setConfirmsLeaving(false);
   };

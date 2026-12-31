@@ -371,12 +371,12 @@ nonisolated extension APIClient {
     }
 
     func markReportRead(id: String) async throws -> UnreadItems {
-        if let localStore { return try await localStore.loadUnread() }
+        if let localStore { return try await localStore.markReportRead(id: id) }
         return try await send(.post, "api/reports/\(id)/read")
     }
 
     func markAssessmentRead(id: String) async throws -> UnreadItems {
-        if let localStore { return try await localStore.loadUnread() }
+        if let localStore { return try await localStore.markAssessmentRead(id: id) }
         return try await send(.post, "api/assessments/\(id)/read")
     }
 

@@ -10,6 +10,146 @@ struct LocalDatabaseTests {
         LocalTrainingStore(db: LocalDatabase(folder: dir ?? folder))
     }
 
+    private func review(_ id: String, created: String, day: String, minutes: Double? = nil) -> SyncWeeklyReview {
+        let start = TrainingWeekBuilder.weekStart(for: day, weekStartDow: 1)
+        return SyncWeeklyReview(
+            id: id, createdAt: created, weekStartDate: TrainingWeekBuilder.addDays(start, -7),
+            weekEndDate: TrainingWeekBuilder.addDays(start, -1), planStartDate: start, planEndDate: TrainingWeekBuilder.addDays(start, 6),
+            dataSource: "apple_health", generatorMode: "codex_cli", modelUsed: "test", triggerType: "manual",
+            runsCount: 0, totalDistanceKm: 0, totalMovingSeconds: 0, totalElevationMeters: 0,
+            reviewMarkdown: "r", nextWeekTargetMinutes: minutes, unread: true
+        )
+    }
+
+    private func coachWorkout(_ id: String, report: String, day: String) -> SyncPlannedWorkout {
+        SyncPlannedWorkout(
+            id: id, date: day, reportId: report, dataSource: "apple_health", origin: "coach",
+            workout: PlannedWorkout(
+                id: id, dayOfWeek: "", date: day, scheduledTime: "06:30", title: id, workoutType: .easy,
+                targetDistanceKm: 6, targetDurationMinutes: 30
+            ),
+            createdAt: "2026-12-01T00:00:00.000Z", updatedAt: "2026-12-01T00:00:00.000Z"
+        )
+    }
+
+    /// What the coach on a server wrote goes on working once the device left that server.
+    @Test func coachWeeksStayRightWithoutTheirServer() async throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = makeStore()
+        let client = APIClient.onThisPhone(store)
+        let today = DateFormatting.today(in: .current)
+        for (id, created) in [("old", "2026-12-01T00:00:00.000Z"), ("new", "2026-12-02T00:00:00.000Z")] {
+            try await store.db.saveWeeklyReview(review(id, created: created, day: today, minutes: 240))
+            // The older plan's workout comes first by ID.
+            try await store.db.savePlannedWorkout(coachWorkout(id == "old" ? "a" : "b", report: id, day: today), markDirty: false)
+        }
+        _ = try await client.appleHealthSync(AppleHealthSyncRequest(enable: true, workouts: [
+            HealthWorkoutUpload(
+                id: "hk", activityType: "running", isIndoor: false, startDate: "\(today)T12:00:00Z", endDate: "\(today)T12:30:00Z",
+                timeZone: TimeZone.current.identifier, durationSeconds: 1800, distanceMeters: 6000
+            ),
+        ], dailyMetrics: [], final: true))
+        let shown = try #require(try await store.loadReports().first)
+        #expect(shown.id == "new")
+        #expect(shown.analysis.plan.first?.completed == true)
+        #expect(shown.analysis.nextWeekTargetMinutes == 240)
+
+        // Older ones count as read too.
+        #expect(try await client.markReportRead(id: "new").reportIds.isEmpty)
+        #expect(try await client.unread().reportIds.isEmpty)
+
+        let tomorrow = TrainingWeekBuilder.addDays(today, 1)
+        try await store.db.savePlannedWorkout(coachWorkout("c", report: "new", day: tomorrow), markDirty: false)
+        let changed = try await store.changePlanDays([
+            PlanDayChange(date: tomorrow, workout: WorkoutTemplate(title: "Short", workoutType: .easy, targetDurationMinutes: 15)),
+        ])
+        #expect(changed.first { $0.id == "new" }?.analysis.nextWeekTargetMinutes == nil)
+        #expect(changed.first { $0.id == "old" }?.analysis.nextWeekTargetMinutes == 240)
+    }
+
+    /// A move that lost its new day on the server comes back on the old one, no newer than what was sent.
+    @Test func aMoveTheServerUndidIsUndoneHere() async throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = makeStore()
+        var moved = coachWorkout("w", report: "r", day: "2027-01-07")
+        moved.updatedAt = "2027-01-01T00:00:00.000Z"
+        try await store.db.savePlannedWorkout(moved)
+        try await store.db.markSent(try await store.db.collectDirtyMutations())
+        var back = moved
+        (back.date, back.workout.date) = ("2027-01-05", "2027-01-05")
+        try await store.db.applyRemoteSync(upserts: SyncEntityBatch(plannedWorkouts: [back]), tombstones: [])
+        #expect(try await store.db.listPlannedWorkouts().map(\.workout.date) == ["2027-01-05"])
+    }
+
+    /// iCloud doesn't hear of what was deleted while this device was on a server, so other devices would keep it.
+    @Test func deletionsMadeOnAServerGoToICloudAfterwards() async throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = makeStore()
+        let race = try #require(try await store.createRace(RaceDraft(name: "Deleted", date: "2027-05-01")).first)
+        let kept = try #require(try await store.createRace(RaceDraft(name: "Kept", date: "2027-06-01")).first { $0.name == "Kept" })
+        for id in [race.id, kept.id] {
+            try await store.db.saveCloudKitSystemFields(zone: "TrainingZone", recordType: "Race", recordName: "race|\(id)", data: Data([1]))
+        }
+        // The only thing known of Health is in iCloud: this device's cache was just made anew.
+        try await store.db.saveCloudKitSystemFields(zone: "TelemetryZone", recordType: "ActivityRun", recordName: "activity_run|r", data: Data([1]))
+        try await store.db.markSent(try await store.db.collectDirtyMutations())
+        try await store.db.applyRemoteSync(
+            upserts: SyncEntityBatch(), tombstones: [SyncTombstone(entityType: .race, entityId: race.id, deletedAt: "2099-01-01T00:00:00.000Z")]
+        )
+        try await store.db.queueDeletionsICloudMissed(includingHealth: true)
+        #expect(try await store.db.collectDirtyMutations().tombstones?.map(\.entityId) == [race.id])
+
+        // Another account has none of it.
+        try await store.db.forgetCloudKitRecords()
+        #expect(try await store.db.cloudKitSystemFields(zone: "TrainingZone", recordType: "Race", recordName: "race|\(kept.id)") == nil)
+    }
+
+    /// The server only removes a photo that the phone says was removed after it was taken.
+    @Test func aRemovedShoePhotoSaysWhen() async throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = makeStore()
+        let shoe = try #require(try await store.createShoe(ShoeDraft(name: "Daily")).first)
+        _ = try await store.uploadShoeImage(id: shoe.id, imageData: Data([0xFF, 0xD8, 0xFF, 0xD9]))
+        // By a clock that's ahead.
+        var record = try #require(try await store.db.shoeRecord(id: shoe.id))
+        record.imageUpdatedAt = "2098-01-01T00:00:00.000Z"
+        try await store.db.saveShoeRecord(record)
+        _ = try await store.deleteShoeImage(id: shoe.id)
+        let sent = try #require(try await store.db.collectDirtyMutations().shoes?.first)
+        #expect(!sent.hasImage && sent.imageHash == nil)
+        #expect(try #require(sent.imageUpdatedAt) > "2098-01-01T00:00:00.000Z")
+    }
+
+    /// The server's checks, with the same results as shared/races.ts and shared/courses.ts.
+    @Test func racesAndCoursesAreCheckedWithoutAServer() async throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = makeStore()
+        func finish(_ time: String, on date: String = "2026-01-01") async throws -> String? {
+            try await store.createRace(RaceDraft(name: time, date: date, distance: "Half Marathon", finishTime: time)).first { $0.name == time }?.finishTime
+        }
+        for wrong in ["1.45.30", "1:75:00", "fast", "0:00", "22:31"] {
+            await #expect(throws: APIError.self, "\(wrong)") { try await finish(wrong) }
+        }
+        await #expect(throws: APIError.self) { try await finish("1:45:30", on: "2099-01-01") }
+        #expect(try await finish("01:45:30.4") == "1:45:30")
+
+        // About 111 m north of the start.
+        let (start, end) = (Coordinate(latitude: 41, longitude: -87), Coordinate(latitude: 41.001, longitude: -87))
+        func course(_ meters: Double, splits: [Double] = []) -> CourseDraft {
+            CourseDraft(
+                name: " River  path ", distanceMeters: meters, start: start, end: end,
+                splits: splits.map { Course.Split(meters: $0, latitude: 41.0005, longitude: -87) }, notes: ""
+            )
+        }
+        for wrong in [course(50), course(60_000), course(400, splits: [20]), course(400, splits: [500])] {
+            await #expect(throws: APIError.self) { try await store.createCourse(wrong) }
+        }
+        var tooFar = course(400)
+        tooFar.end.latitude = 41.01
+        await #expect(throws: APIError.self) { try await store.createCourse(tooFar) }
+        #expect(try await store.createCourse(course(400, splits: [200])).map(\.name) == ["River path"])
+    }
+
     @Test func storesPlansMatchesHealthRunsAndComputesFitness() async throws {
         defer { try? FileManager.default.removeItem(at: folder) }
         let store = makeStore()

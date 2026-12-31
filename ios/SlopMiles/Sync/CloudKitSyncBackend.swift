@@ -25,6 +25,10 @@ actor CloudKitSyncBackend {
     private let db: LocalDatabase
     private let containerID: String
     private var engine: CKSyncEngine?
+    /// The start that's under way, which everyone else who wants one waits for.
+    private var starting: Task<Void, any Error>?
+    /// Counts the stops, so a start that was under way then doesn't finish.
+    private var stops = 0
     private var delegateProxy: DelegateProxy?
     private var onRemoteChangesApplied: (@Sendable () -> Void)?
     private var onMovedToServerNotice: (@Sendable (SyncMovedToServerNotice?) -> Void)?
@@ -60,8 +64,21 @@ actor CloudKitSyncBackend {
         return status == .available
     }
 
+    /// Whether there's an iCloud account to sync with.
+    var isRunning: Bool { engine != nil }
+
+    /// Without an iCloud account it stays stopped, which isn't an error.
     func start() async throws {
         guard engine == nil else { return }
+        if let starting { return try await starting.value }
+        let stopsBefore = stops
+        let task = Task { try await launch(unlessStoppedSince: stopsBefore) }
+        starting = task
+        defer { if stops == stopsBefore { starting = nil } }
+        try await task.value
+    }
+
+    private func launch(unlessStoppedSince stopsBefore: Int) async throws {
         guard await isAccountAvailable() else {
             Self.log.notice("iCloud account unavailable; CloudKit sync idle.")
             return
@@ -72,6 +89,7 @@ actor CloudKitSyncBackend {
             guard let data = try await db.syncMetaBlob(Self.stateMetaKey) else { return nil }
             return try? JSONDecoder().decode(CKSyncEngine.State.Serialization.self, from: data)
         }()
+        guard stops == stopsBefore, engine == nil else { return }
 
         let proxy = DelegateProxy(backend: self)
         self.delegateProxy = proxy
@@ -83,15 +101,21 @@ actor CloudKitSyncBackend {
         let syncEngine = CKSyncEngine(config)
         self.engine = syncEngine
 
-        // Ensure both custom zones exist on the private database.
-        syncEngine.state.add(pendingDatabaseChanges: [
-            .saveZone(CKRecordZone(zoneID: Self.trainingZoneID)),
-            .saveZone(CKRecordZone(zoneID: Self.telemetryZoneID)),
-        ])
+        enqueueZones()
         await enqueueDirtyChanges(includeAll: savedState == nil)
     }
 
+    /// Ensures both custom zones exist on the private database.
+    private func enqueueZones() {
+        engine?.state.add(pendingDatabaseChanges: [
+            .saveZone(CKRecordZone(zoneID: Self.trainingZoneID)),
+            .saveZone(CKRecordZone(zoneID: Self.telemetryZoneID)),
+        ])
+    }
+
     func stop() {
+        stops += 1
+        starting = nil
         engine = nil
         delegateProxy = nil
     }
@@ -160,12 +184,19 @@ actor CloudKitSyncBackend {
         }
     }
 
-    func syncNow() async throws {
+    /// False when there's no iCloud account to sync with.
+    func syncNow() async throws -> Bool {
         if engine == nil { try await start() }
-        guard let engine else { return }
+        guard let engine else { return false }
         await enqueueDirtyChanges(includeAll: false)
         try await engine.sendChanges()
         try await engine.fetchChanges()
+        return true
+    }
+
+    /// For coming back from a server, before the next start.
+    func queueMissedDeletions() async throws {
+        try await db.queueDeletionsICloudMissed(includingHealth: await isTelemetryWriter())
     }
 
     /// Writes a small notice record to `TrainingZone` when this device connects to a self-hosted server,
@@ -219,9 +250,17 @@ actor CloudKitSyncBackend {
 
         case .accountChange(let change):
             switch change.changeType {
-            case .signOut, .switchAccounts:
+            case .signOut:
                 try? await db.setSyncMetaBlob(Self.stateMetaKey, nil)
-                Self.log.notice("iCloud account changed; reset CloudKit sync token.")
+                Self.log.notice("Signed out of iCloud; reset CloudKit sync token.")
+            case .switchAccounts:
+                // Training belongs to the device's athlete, so the new account gets all of it.
+                try? await db.setSyncMetaBlob(Self.stateMetaKey, nil)
+                try? await db.forgetCloudKitRecords()
+                onMovedToServerNotice?(nil)
+                enqueueZones()
+                await enqueueDirtyChanges(includeAll: true)
+                Self.log.notice("iCloud account switched; sending everything to the new one.")
             case .signIn:
                 await enqueueDirtyChanges(includeAll: true)
             @unknown default:

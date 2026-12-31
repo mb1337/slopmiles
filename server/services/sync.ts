@@ -6,6 +6,7 @@
  */
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import { isDeepStrictEqual } from 'node:util';
 import type {
   SyncConflict,
   SyncedSettingsPayload,
@@ -18,11 +19,14 @@ import type {
   SyncTombstone,
 } from '../../shared/sync.js';
 import type {
+  AthleteProfile,
   DataSourceMode,
   DefaultWorkoutTimes,
   PlannedWorkout,
   WeeklyReportRecord,
 } from '../../shared/types.js';
+import { parseCourseFields } from '../../shared/courses.js';
+import { parseFinishTime } from '../../shared/races.js';
 import { addDaysIso, getWeekStartDow, getWeekStartForDate } from '../../shared/trainingWeeks.js';
 import { isThemeColorId } from '../../shared/pwaIcons.js';
 import { isValidIsoDate } from '../../shared/workoutUtils.js';
@@ -86,6 +90,7 @@ import {
   listSyncWeeklyReviewsSince,
   listVdotHistorySince,
   listWeeklyReports,
+  outdateKvVersion,
   saveAthleteProfile,
   saveCourse,
   saveDataSource,
@@ -148,6 +153,19 @@ function buildSyncedSettingsPayload(): SyncedSettingsPayload {
   return payload;
 }
 
+/** Whether both ask for the same training on the same day, however it's named, noted or checked off. */
+function isSameTraining(a: PlannedWorkout, b: PlannedWorkout): boolean {
+  // Swift leaves out what is nil.
+  const training = (w: PlannedWorkout): unknown =>
+    JSON.parse(
+      JSON.stringify(
+        [w.date, w.workoutType, w.targetDurationMinutes, w.targetDistanceKm, w.structure, w.strengthStructure],
+        (_key, value: unknown) => (value === null ? undefined : value)
+      )
+    );
+  return isDeepStrictEqual(training(a), training(b));
+}
+
 /**
  * Stores a synced workout, in the weekly report the web shows it in. Whatever else was on its day is
  * already gone, see `placePlannedWorkouts`.
@@ -156,28 +174,43 @@ function storePlannedWorkout(item: SyncPlannedWorkout, weekStartDow: number, dat
   const workout = item.workout;
   const covers = (report: WeeklyReportRecord) =>
     report.planStartDate <= workout.date && report.planEndDate >= workout.date;
-  const put = (report: WeeklyReportRecord, analysis: WeeklyReportRecord['analysis']) =>
+  const put = (report: WeeklyReportRecord) => {
+    const { nextWeekTargetMinutes, nextWeekTargetDistanceKm, ...analysis } = report.analysis;
+    const before = analysis.plan.find((w) => w.id === workout.id);
     saveWeeklyReport({
       ...report,
       analysis: {
         ...analysis,
+        // The coach's totals no longer hold after a change; without them the clients add up the days.
+        ...(before && isSameTraining(before, workout) ? { nextWeekTargetMinutes, nextWeekTargetDistanceKm } : {}),
         plan: [...analysis.plan.filter((w) => w.id !== workout.id), workout].sort((a, b) =>
           a.date.localeCompare(b.date)
         ),
       },
     });
+  };
 
+  const weekStart = getWeekStartForDate(workout.date, weekStartDow);
   const own = item.reportId ? getWeeklyReportById(item.reportId) : null;
-  if (own && (own.generatorMode !== 'manual' || covers(own))) {
+  const isCoachs = own !== null && own.generatorMode !== 'manual';
+  if (own && covers(own)) {
     upsertPlannedWorkoutDirect(item);
-    return put(own, own.analysis);
+    return put(own);
+  }
+  if (isCoachs && [own.planStartDate, own.planEndDate].some((d) => getWeekStartForDate(d, weekStartDow) === weekStart)) {
+    // Another day of the week that the coach planned a part of.
+    upsertPlannedWorkoutDirect(item);
+    return put({
+      ...own,
+      planStartDate: workout.date < own.planStartDate ? workout.date : own.planStartDate,
+      planEndDate: workout.date > own.planEndDate ? workout.date : own.planEndDate,
+    });
   }
 
   // Out of the week it was in.
   removePlannedWorkoutFromReports(item.id, dataSource);
   upsertPlannedWorkoutDirect({ ...item, reportId: null });
-  const weekStart = getWeekStartForDate(workout.date, weekStartDow);
-  const target = listWeeklyReports(-1, dataSource).find((r) => r.generatorMode === 'manual' && covers(r)) ?? {
+  const target = listWeeklyReports(-1, dataSource).find((r) => (isCoachs || r.generatorMode === 'manual') && covers(r)) ?? {
     id: `manual-${weekStart}-${crypto.randomUUID().slice(0, 8)}`,
     createdAt: item.createdAt || new Date().toISOString(),
     weekStartDate: addDaysIso(weekStart, -7),
@@ -197,8 +230,7 @@ function storePlannedWorkout(item: SyncPlannedWorkout, weekStartDow: number, dat
     analysis: { reviewMarkdown: '', plan: [] },
     planVdot: getCurrentVdot(),
   };
-  const { nextWeekTargetMinutes: _m, nextWeekTargetDistanceKm: _km, ...analysis } = target.analysis;
-  put(target, analysis);
+  put(target);
 }
 
 function removePlannedWorkoutFromReports(workoutId: string, dataSource: DataSourceMode): void {
@@ -218,10 +250,30 @@ function removePlannedWorkoutFromReports(workoutId: string, dataSource: DataSour
   }
 }
 
-function applyIncomingSettings(incoming: SyncedSettingsPayload): boolean {
+/** The newer profile, with what it leaves blank from the older one. */
+function mergeProfiles(newer: Partial<AthleteProfile>, older: Partial<AthleteProfile>): Partial<AthleteProfile> {
+  const isBlank = (value: unknown) =>
+    value === undefined || value === null || value === 0 || (typeof value === 'string' && !value.trim());
+  const filled = Object.entries(newer).filter(([, value]) => !isBlank(value));
+  return { ...newer, ...older, ...Object.fromEntries(filled) };
+}
+
+/**
+ * With `isFirstMerge` the phone and the server filled in their profiles apart from each other. A field
+ * that's blank on one side was then never entered there, rather than cleared, so it erases nothing.
+ */
+function applyIncomingSettings(incoming: SyncedSettingsPayload, isFirstMerge: boolean): boolean {
   let changed = false;
-  if (incoming.athlete?.value && incoming.athlete.updatedAt) {
-    const curAt = getKvUpdatedAt('athlete_profile');
+  const profileAt = getKvUpdatedAt('athlete_profile');
+  if (isFirstMerge && profileAt && isObject(incoming.athlete?.value) && incoming.athlete.updatedAt) {
+    const { value: phones, updatedAt: phonesAt } = incoming.athlete;
+    const ours = getAthleteProfile();
+    const merged = phonesAt > profileAt ? mergeProfiles(phones, ours) : mergeProfiles(ours, phones);
+    if (!isDeepStrictEqual(saveAthleteProfile(merged), ours)) changed = true;
+    // The phone takes it too.
+    outdateKvVersion('athlete_profile', phonesAt);
+  } else if (incoming.athlete?.value && incoming.athlete.updatedAt) {
+    const curAt = profileAt;
     if (!curAt || incoming.athlete.updatedAt > curAt) {
       saveAthleteProfile(incoming.athlete.value);
       setKvUpdatedAt('athlete_profile', incoming.athlete.updatedAt);
@@ -290,20 +342,38 @@ function completeWorkout(item: SyncPlannedWorkout): PlannedWorkout {
   };
 }
 
+/** What the phone sent, on the day that the workout has here. The phone takes it, since it's no older than its own. */
+function onOldDay(item: SyncPlannedWorkout, here: SyncPlannedWorkout): SyncPlannedWorkout {
+  return {
+    ...item,
+    date: here.date,
+    workout: {
+      ...item.workout,
+      date: here.date,
+      dayOfWeek: here.workout.dayOfWeek,
+      // Its default time goes by the day of the week.
+      ...(item.workout.scheduledTimeCustomized ? {} : { scheduledTime: here.workout.scheduledTime }),
+    },
+  };
+}
+
 /**
  * Stores the planned workouts a phone sent, with one workout a day. Moves and swaps in one request
  * vacate their old days together; whenever a pushed workout lands on an occupied day, the coach's
- * stays and otherwise the newer one does. The phone hears about every day where something had to give.
+ * stays and otherwise the newer one does. One that was moved there and lost goes back to its old day,
+ * and a new one is dropped. The phone hears about every day where something had to give.
  */
 function placePlannedWorkouts(
   sent: SyncPlannedWorkout[],
   dataSource: DataSourceMode,
   weekStartDow: number,
   wasDeleted: (entityType: SyncEntityType, entityId: string, changedAt: string) => boolean,
-  reject: (item: SyncPlannedWorkout, reason: string) => void,
+  dropRow: (item: SyncPlannedWorkout) => void,
   conflicts: SyncConflict[]
 ): boolean {
   const planned = new Map(listPlannedWorkouts({ dataSource }).map((item) => [item.id, item]));
+  /** The sent ones that are here already, as they are here. They can be of another data source. */
+  const stored = new Map(planned);
   const deduped = new Map<string, SyncPlannedWorkout>();
   for (const item of sent) {
     if (!item?.id || !item.date || !isValidIsoDate(item.date) || !item.workout || !item.updatedAt) continue;
@@ -319,6 +389,7 @@ function placePlannedWorkouts(
     const existing = getPlannedWorkoutById(item.id);
     if (existing) {
       if (existing.updatedAt >= item.updatedAt) continue;
+      stored.set(item.id, existing);
       const next: SyncPlannedWorkout = {
         ...item,
         workout,
@@ -340,21 +411,6 @@ function placePlannedWorkouts(
   }
   if (staying.length === 0 && moving.length === 0 && added.length === 0) return false;
 
-  // Only workouts actually moving off their old day vacate it; stale/ignored rows stay where they are.
-  const occupied = new Map(planned);
-  for (const item of moving) occupied.delete(item.id);
-
-  const accepted = new Map<string, SyncPlannedWorkout>();
-  const replaced = new Map<string, string | undefined>();
-  const onDay = (date: string, excludeId: string) =>
-    [...occupied.values()].filter((other) => other.date === date && other.id !== excludeId);
-
-  // Older plans can overlap newer ones, so one that stays on its day leaves the others alone.
-  for (const item of staying) {
-    accepted.set(item.id, item);
-    occupied.set(item.id, item);
-  }
-
   const rejectionReason = (incoming: SyncPlannedWorkout, others: SyncPlannedWorkout[]): string | null => {
     if (incoming.origin === 'manual' && others.some((other) => other.origin === 'coach')) {
       return 'The server already has a coach-planned workout on this date.';
@@ -368,34 +424,94 @@ function placePlannedWorkouts(
     return null;
   };
 
-  for (const item of [...moving, ...added]) {
-    const others = onDay(item.date, item.id);
-    const reason = rejectionReason(item, others);
-    if (reason) {
-      reject(item, reason);
-      // A known workout that moved onto a taken day and lost is removed from its old day too so both sides match.
-      if (planned.has(item.id)) replaced.set(item.id, item.updatedAt);
-      continue;
+  /** Moves that lost their new day, with why. They go back to the day they have here instead of being deleted. */
+  const movedBack = new Map<string, string>();
+  const place = () => {
+    const accepted = new Map<string, SyncPlannedWorkout>();
+    const replaced = new Map<string, string | undefined>();
+    const rejected: Array<[item: SyncPlannedWorkout, reason: string]> = [];
+    const replacedHere: SyncConflict[] = [];
+
+    // Only workouts actually moving off their old day vacate it; stale/ignored rows stay where they are.
+    const occupied = new Map(planned);
+    for (const item of moving) occupied.delete(item.id);
+
+    // Older plans can overlap newer ones, so one that stays on its day leaves the others alone.
+    const back = moving.filter((item) => movedBack.has(item.id)).map((item) => onOldDay(item, stored.get(item.id)!));
+    for (const item of [...staying, ...back]) {
+      accepted.set(item.id, item);
+      occupied.set(item.id, item);
     }
-    for (const other of others) {
-      occupied.delete(other.id);
-      if (accepted.has(other.id)) {
-        accepted.delete(other.id);
-        reject(other, 'Another workout from the phone replaces this one on this date.');
-        if (planned.has(other.id)) replaced.set(other.id, item.updatedAt);
-      } else {
-        replaced.set(other.id, undefined);
-        conflicts.push({
-          entityType: 'planned_workout',
-          entityId: other.id,
-          date: item.date,
-          reason: 'The workout from the phone replaces the one planned on this date.',
-          resolution: 'client_applied',
-        });
+
+    for (const item of [...moving, ...added]) {
+      if (movedBack.has(item.id)) continue;
+      const canGoBack = stored.has(item.id);
+      const others = [...occupied.values()].filter((other) => other.date === item.date && other.id !== item.id);
+      const reason =
+        canGoBack && others.some((other) => movedBack.has(other.id))
+          ? 'Another workout has to stay on this date.'
+          : rejectionReason(item, others);
+      if (reason) {
+        if (canGoBack) {
+          movedBack.set(item.id, reason);
+          return null;
+        }
+        rejected.push([item, reason]);
+        continue;
       }
+      for (const other of others) {
+        occupied.delete(other.id);
+        if (accepted.has(other.id)) {
+          const lost = 'Another workout from the phone replaces this one on this date.';
+          const here = stored.get(other.id);
+          if (here && here.date !== other.date) {
+            movedBack.set(other.id, lost);
+            return null;
+          }
+          accepted.delete(other.id);
+          rejected.push([other, lost]);
+          if (here) replaced.set(other.id, item.updatedAt);
+        } else {
+          replaced.set(other.id, undefined);
+          replacedHere.push({
+            entityType: 'planned_workout',
+            entityId: other.id,
+            date: item.date,
+            reason: 'The workout from the phone replaces the one planned on this date.',
+            resolution: 'client_applied',
+          });
+        }
+      }
+      accepted.set(item.id, item);
+      occupied.set(item.id, item);
     }
-    accepted.set(item.id, item);
-    occupied.set(item.id, item);
+    return { accepted, replaced, rejected, replacedHere };
+  };
+
+  // A move that goes back takes up its old day again, which can be in the way of another one, so start over
+  // after each. That ends, since none goes back twice.
+  let placed = place();
+  while (!placed) placed = place();
+  const { accepted, replaced, rejected, replacedHere } = placed;
+
+  for (const [item, reason] of rejected) {
+    if (movedBack.has(item.id)) continue;
+    conflicts.push({ entityType: 'planned_workout', entityId: item.id, date: item.date, reason, resolution: 'server_kept' });
+    dropRow(item);
+  }
+  conflicts.push(...replacedHere);
+  for (const item of moving) {
+    const reason = movedBack.get(item.id);
+    if (!reason) continue;
+    conflicts.push({
+      entityType: 'planned_workout',
+      entityId: item.id,
+      date: item.date,
+      reason: accepted.has(item.id) ? `${reason} The one moved here is back on ${stored.get(item.id)!.date}.` : reason,
+      resolution: 'server_kept',
+    });
+    // Something newer from the phone took its old day meanwhile.
+    if (!accepted.has(item.id)) dropRow(item);
   }
 
   for (const [id, deletedAt] of replaced) {
@@ -411,14 +527,14 @@ function placePlannedWorkouts(
 function applyIncomingChanges(
   changes: SyncMutationBatch,
   dataSource: DataSourceMode,
-  check: boolean
+  { check, isFirstMerge }: { check: boolean; isFirstMerge: boolean }
 ): {
   conflicts: SyncConflict[];
   /** Rows the phone still has and shouldn't. */
   rejected: SyncTombstone[];
   plansChanged: boolean;
   anyChanged: boolean;
-  /** Photos of deleted shoes, to remove once all of it is stored. */
+  /** Photos that no shoe has anymore, to remove once all of it is stored. */
   unusedPhotos: string[];
 } {
   const conflicts: SyncConflict[] = [];
@@ -440,15 +556,17 @@ function applyIncomingChanges(
 
   // 1. Settings
   if (changes.settings) {
-    if (applyIncomingSettings(changes.settings)) anyChanged = true;
+    if (applyIncomingSettings(changes.settings, isFirstMerge)) anyChanged = true;
   }
 
   // 2. Shoes (before runShoes so FK/lookup succeeds)
   for (const shoe of changes.shoes ?? []) {
     if (!shoe?.id || !shoe.updatedAt) continue;
     if (!getShoeById(shoe.id) && wasDeleted('shoe', shoe.id, shoe.updatedAt)) continue;
+    const photoBefore = getShoeImageMeta(shoe.id)?.filename;
     if (upsertShoeFromSync(shoe)) {
       anyChanged = true;
+      if (photoBefore && !getShoeImageMeta(shoe.id)?.filename) unusedPhotos.push(photoBefore);
       // If the server already holds this blob hash, link it immediately. A preview writes no files.
       if (!check && shoe.imageHash && isValidBlobHash(shoe.imageHash)) {
         const blob = getBlobRecord(shoe.imageHash);
@@ -480,13 +598,25 @@ function applyIncomingChanges(
     const existing = getCourseById(course.id);
     if (existing && existing.updatedAt >= course.updatedAt) continue;
     if (!existing && wasDeleted('course', course.id, course.updatedAt)) continue;
-    saveCourse(course);
+    // The same checks as `POST /api/courses`. A workout can't be run by a course that doesn't add up.
+    const parsed = parseCourseFields({ ...course });
+    if (!parsed.ok) {
+      console.warn(`Skipped the synced course ${course.id}: ${parsed.error}`);
+      continue;
+    }
+    saveCourse({ id: course.id, ...parsed.course, createdAt: course.createdAt || course.updatedAt, updatedAt: course.updatedAt });
     anyChanged = true;
   }
 
   // 5. Races
-  for (const race of changes.races ?? []) {
-    if (!race?.id || !race.date || !isValidIsoDate(race.date)) continue;
+  for (const sent of changes.races ?? []) {
+    if (!sent?.id || !sent.date || !isValidIsoDate(sent.date)) continue;
+    // Everything that reads a finish time expects it as `POST /api/races` stores it.
+    const { finishTime: sentTime, finishRunId, ...unfinished } = sent;
+    const finish = sentTime ? parseFinishTime(sentTime, sent.distance ?? '') : null;
+    const race: typeof sent = finish?.ok
+      ? { ...unfinished, finishTime: finish.finishTime, ...(finishRunId ? { finishRunId } : {}) }
+      : unfinished;
     const existing = getRaceById(race.id);
     const incomingAt = race.updatedAt ?? race.createdAt;
     const existingAt = existing?.updatedAt ?? existing?.createdAt;
@@ -562,16 +692,7 @@ function applyIncomingChanges(
     dataSource,
     weekStartDow,
     wasDeleted,
-    (item, reason) => {
-      conflicts.push({
-        entityType: 'planned_workout',
-        entityId: item.id,
-        date: item.date,
-        reason,
-        resolution: 'server_kept',
-      });
-      rejectRow('planned_workout', item.id, item.updatedAt);
-    },
+    (item) => rejectRow('planned_workout', item.id, item.updatedAt),
     conflicts
   );
   if (placed) {
@@ -684,7 +805,10 @@ export function processDeltaSync(raw: unknown): SyncResponse {
   let unusedPhotos: string[] = [];
   const runInsideTx = (): SyncResponse => {
     const dataSource = getDataSource();
-    const applied = applyIncomingChanges(req.changes ?? {}, dataSource, check);
+    const applied = applyIncomingChanges(req.changes ?? {}, dataSource, {
+      check,
+      isFirstMerge: req.cursor === 0,
+    });
     const { conflicts, plansChanged, anyChanged } = applied;
     unusedPhotos = applied.unusedPhotos;
 

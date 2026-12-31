@@ -280,6 +280,12 @@ actor LocalTrainingStore {
         // Out of every plan, or an older one would show through.
         let deleted = items.filter { result.keys.contains($0.date) && !kept.contains($0.id) }.map(\.id)
         try await db.changePlannedWorkouts(deleting: deleted, saving: saved, at: now)
+        // The coach's totals no longer hold; without them the app adds up the days.
+        let changedReports = reports.filter { report in
+            saved.contains { $0.reportId == report.id }
+                || report.analysis.plan.contains { result.keys.contains($0.date) || kept.contains($0.id) }
+        }
+        try await db.clearWeeklyTargets(reviewIDs: Set(changedReports.map(\.id)))
 
         try await recomputeWorkoutMatches()
         notifyMutated()
@@ -606,15 +612,17 @@ actor LocalTrainingStore {
 
         let encoder = JSONEncoder()
         var rows: [(plannedId: String, activityId: String, kind: String, matchedJSON: String)] = []
-        var usedRunIDs = Set<String>()
+        // Two of the coach's plans can cover the same day. Each gets its runs, like on the server, so the one that the
+        // app shows is done too.
+        var usedRunIDs: [String?: Set<String>] = [:]
 
         for item in planned {
             let w = item.workout
             // Match runs on running workout days
             if w.workoutType.isRun {
-                let dayRuns = (runsByDay[w.date] ?? []).filter { !usedRunIDs.contains($0.id) }.sorted { $0.startDate < $1.startDate }
+                let dayRuns = (runsByDay[w.date] ?? []).filter { usedRunIDs[item.reportId]?.contains($0.id) != true }.sorted { $0.startDate < $1.startDate }
                 for run in dayRuns {
-                    usedRunIDs.insert(run.id)
+                    usedRunIDs[item.reportId, default: []].insert(run.id)
                     let matched = MatchedSyncedRun(
                         runId: run.id,
                         name: run.name,
@@ -723,9 +731,7 @@ actor LocalTrainingStore {
         if draft.clearNotes { record.notes = nil } else if let n = draft.notes { record.notes = n.trimmingCharacters(in: .whitespacesAndNewlines).nonEmpty }
         if draft.clearAccentColor { record.accentColor = nil } else if let c = draft.accentColor { record.accentColor = c.trimmingCharacters(in: .whitespacesAndNewlines).nonEmpty }
         if draft.removeImage == true {
-            record.hasImage = false
-            record.imageHash = nil
-            record.imageUpdatedAt = nil
+            record.removePhoto(at: nowIso)
         } else if let dataURL = draft.imageDataUrl, let jpeg = Self.decodeDataURL(dataURL) {
             record.imageHash = try await db.saveBlob(jpeg)
             record.hasImage = true
@@ -755,10 +761,9 @@ actor LocalTrainingStore {
         guard var record = try await db.shoeRecord(id: id) else {
             throw APIError.server(status: 404, message: String(localized: "Shoe not found."))
         }
-        record.hasImage = false
-        record.imageHash = nil
-        record.imageUpdatedAt = nil
-        record.updatedAt = LocalDatabase.isoNow()
+        let nowIso = LocalDatabase.isoNow()
+        record.removePhoto(at: nowIso)
+        record.updatedAt = nowIso
         try await db.saveShoeRecord(record, markDirty: true)
         notifyMutated()
         return try await loadShoes()
@@ -880,17 +885,18 @@ actor LocalTrainingStore {
         try await db.listCourses()
     }
 
-    func createCourse(_ draft: CourseDraft) async throws -> [MeasuredCourse] {
+    func createCourse(_ entered: CourseDraft) async throws -> [MeasuredCourse] {
+        let draft = try TrainingInputChecks.course(entered)
         let nowIso = LocalDatabase.isoNow()
         let course = MeasuredCourse(
             id: UUID().uuidString.lowercased(),
-            name: draft.name.trimmingCharacters(in: .whitespacesAndNewlines),
-            track: draft.track == true ? true : nil,
-            distanceMeters: draft.track == true ? 400 : draft.distanceMeters,
+            name: draft.name,
+            track: draft.track,
+            distanceMeters: draft.distanceMeters,
             start: draft.start,
-            end: draft.track == true ? draft.start : draft.end,
+            end: draft.end,
             splits: draft.splits,
-            notes: draft.notes.trimmingCharacters(in: .whitespacesAndNewlines).nonEmpty,
+            notes: draft.notes.nonEmpty,
             createdAt: nowIso,
             updatedAt: nowIso
         )
@@ -899,20 +905,24 @@ actor LocalTrainingStore {
         return try await db.listCourses()
     }
 
-    func updateCourse(id: String, _ draft: CourseDraft) async throws -> [MeasuredCourse] {
+    func updateCourse(id: String, _ entered: CourseDraft) async throws -> [MeasuredCourse] {
         guard let existing = (try await db.listCourses()).first(where: { $0.id == id }) else {
             throw APIError.server(status: 404, message: String(localized: "Course not found."))
         }
+        // A course doesn't turn into a track, or a track into a course.
+        var draft = entered
+        draft.track = existing.track
+        draft = try TrainingInputChecks.course(draft)
         let nowIso = LocalDatabase.isoNow()
         let updated = MeasuredCourse(
             id: id,
-            name: draft.name.trimmingCharacters(in: .whitespacesAndNewlines),
+            name: draft.name,
             track: existing.track,
-            distanceMeters: existing.isTrack ? 400 : draft.distanceMeters,
+            distanceMeters: draft.distanceMeters,
             start: draft.start,
-            end: existing.isTrack ? draft.start : draft.end,
+            end: draft.end,
             splits: draft.splits,
-            notes: draft.notes.trimmingCharacters(in: .whitespacesAndNewlines).nonEmpty,
+            notes: draft.notes.nonEmpty,
             createdAt: existing.createdAt,
             updatedAt: nowIso
         )
@@ -939,17 +949,22 @@ actor LocalTrainingStore {
         try await db.listRaces()
     }
 
-    func createRace(_ draft: RaceDraft) async throws -> [RaceEvent] {
+    private func checked(_ race: RaceDraft) async throws -> RaceDraft {
+        let zone = TimeZone(identifier: try await loadSettings().schedule.timezone) ?? .current
+        return try TrainingInputChecks.race(race, today: DateFormatting.today(in: zone))
+    }
+
+    func createRace(_ entered: RaceDraft) async throws -> [RaceEvent] {
+        let draft = try await checked(entered)
         let nowIso = LocalDatabase.isoNow()
-        let finish = draft.finishTime.trimmingCharacters(in: .whitespacesAndNewlines).nonEmpty
         let race = RaceEvent(
             id: UUID().uuidString.lowercased(),
-            name: draft.name.trimmingCharacters(in: .whitespacesAndNewlines),
+            name: draft.name,
             date: draft.date,
-            distance: draft.distance.trimmingCharacters(in: .whitespacesAndNewlines),
+            distance: draft.distance,
             goalTime: draft.goalTime.trimmingCharacters(in: .whitespacesAndNewlines).nonEmpty,
-            finishTime: finish,
-            finishRunId: finish != nil ? draft.finishRunId : nil,
+            finishTime: draft.finishTime.nonEmpty,
+            finishRunId: draft.finishRunId,
             notes: draft.notes.trimmingCharacters(in: .whitespacesAndNewlines).nonEmpty,
             createdAt: nowIso,
             updatedAt: nowIso
@@ -959,20 +974,20 @@ actor LocalTrainingStore {
         return try await db.listRaces()
     }
 
-    func updateRace(id: String, _ draft: RaceDraft) async throws -> [RaceEvent] {
+    func updateRace(id: String, _ entered: RaceDraft) async throws -> [RaceEvent] {
         guard let existing = (try await db.listRaces()).first(where: { $0.id == id }) else {
             throw APIError.server(status: 404, message: String(localized: "Race not found."))
         }
+        let draft = try await checked(entered)
         let nowIso = LocalDatabase.isoNow()
-        let finish = draft.finishTime.trimmingCharacters(in: .whitespacesAndNewlines).nonEmpty
         let updated = RaceEvent(
             id: id,
-            name: draft.name.trimmingCharacters(in: .whitespacesAndNewlines),
+            name: draft.name,
             date: draft.date,
-            distance: draft.distance.trimmingCharacters(in: .whitespacesAndNewlines),
+            distance: draft.distance,
             goalTime: draft.goalTime.trimmingCharacters(in: .whitespacesAndNewlines).nonEmpty,
-            finishTime: finish,
-            finishRunId: finish != nil ? draft.finishRunId : nil,
+            finishTime: draft.finishTime.nonEmpty,
+            finishRunId: draft.finishRunId,
             notes: draft.notes.trimmingCharacters(in: .whitespacesAndNewlines).nonEmpty,
             createdAt: existing.createdAt,
             updatedAt: nowIso
@@ -1143,6 +1158,29 @@ actor LocalTrainingStore {
         let assessments = try await db.listAssessments().filter { $0.unread == true }.map(\.id)
         return UnreadItems(reportIds: reports, assessmentIds: assessments)
     }
+
+    /// A review or assessment that the coach on a server wrote. Older ones count as read too, like there.
+    func markReportRead(id: String) async throws -> UnreadItems {
+        let reviews = try await db.listWeeklyReviews()
+        guard let read = reviews.first(where: { $0.id == id }) else { throw Self.notFound }
+        for var review in reviews where review.unread && review.createdAt <= read.createdAt {
+            review.unread = false
+            try await db.saveWeeklyReview(review)
+        }
+        return try await loadUnread()
+    }
+
+    func markAssessmentRead(id: String) async throws -> UnreadItems {
+        let assessments = try await db.listAssessments()
+        guard let read = assessments.first(where: { $0.id == id }) else { throw Self.notFound }
+        for var assessment in assessments where assessment.unread == true && assessment.createdAt <= read.createdAt {
+            assessment.unread = false
+            try await db.saveAssessment(assessment)
+        }
+        return try await loadUnread()
+    }
+
+    private static var notFound: APIError { .server(status: 404, message: String(localized: "Report not found.")) }
 
     func loadCachedCoachSessions() async throws -> [CoachChatSession] {
         try await db.listCoachChatSessions()

@@ -134,6 +134,12 @@ extension WorkoutTemplate {
         return block.repeat > 1 ? "\(block.repeat) × \(goal)" : "\(goal) \(typeName)"
     }
 
+    /// Whether its name says how much there is to do, as it was made from its steps or came with an idea.
+    var isNamedAfterSteps: Bool {
+        UnitPreference.allCases.contains { title == automaticTitle(units: $0) }
+            || title.contains(where: \.isNumber) && Self.starters.contains { $0.title == title }
+    }
+
     private var typeName: String {
         switch workoutType {
         case .easy: String(localized: "Easy Run")

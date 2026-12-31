@@ -258,6 +258,10 @@ final class AppModel {
         guard case .onboarding = phase else { return }
         defaults.removeObject(forKey: Keys.serverURL)
         signedOutReason = nil
+        if let lastServerURL {
+            HealthSyncController.carryOver(from: lastServerURL, to: phone.baseURL, defaults: defaults)
+            WatchWorkoutController.carryOver(from: lastServerURL, to: phone.baseURL, defaults: defaults)
+        }
         phase = .local(makeSession(client: phone))
         // iCloud hasn't seen what changed while there was a server.
         Task { await sync.transitionBackToICloud() }

@@ -85,10 +85,10 @@ final class WatchWorkoutController {
         isEnabled = defaults.bool(forKey: enabledKey)
     }
 
-    /// The next server, or this phone by itself, keeps WorkoutKit scheduling if the last one had it on.
+    /// The next server, or this phone by itself, keeps WorkoutKit scheduling on or off, as on the last one.
     static func carryOver(from old: URL, to new: URL, defaults: UserDefaults = .standard) {
-        guard defaults.bool(forKey: "watchWorkouts.\(old.absoluteString).enabled") else { return }
-        defaults.set(true, forKey: "watchWorkouts.\(new.absoluteString).enabled")
+        guard let wasEnabled = defaults.object(forKey: "watchWorkouts.\(old.absoluteString).enabled") as? Bool else { return }
+        defaults.set(wasEnabled, forKey: "watchWorkouts.\(new.absoluteString).enabled")
     }
 
     var isSupported: Bool { scheduler.isSupported }

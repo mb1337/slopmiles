@@ -133,11 +133,11 @@ final class HealthSyncController {
         lastSyncedAt = defaults.object(forKey: keyPrefix + "lastSyncedAt") as? Date
     }
 
-    /// The next server, or this phone by itself, gets Apple Health if the last one did. Before its session
-    /// starts. Another device that already uploads there goes on, and this one turns itself off.
+    /// The next server, or this phone by itself, gets Apple Health if the last one did, and doesn't if it was turned
+    /// off there. Before its session starts. Another device that already uploads there goes on, and this one turns itself off.
     static func carryOver(from old: URL, to new: URL, defaults: UserDefaults = .standard) {
-        guard defaults.bool(forKey: "appleHealth.\(old.absoluteString).enabled") else { return }
-        defaults.set(true, forKey: "appleHealth.\(new.absoluteString).enabled")
+        guard let wasEnabled = defaults.object(forKey: "appleHealth.\(old.absoluteString).enabled") as? Bool else { return }
+        defaults.set(wasEnabled, forKey: "appleHealth.\(new.absoluteString).enabled")
     }
 
     var isAvailable: Bool { reader.isAvailable }

@@ -478,7 +478,7 @@ describe('in-place server migration and unified delta sync', () => {
       });
 
       // Stale 'mon' (at(1) < server at(10)) must not hide 'mon' from 'extra' targeting 2027-01-04,
-      // and moving known 'wed' (at(5)) onto 'coach-tue' must keep the coach workout and drop 'wed'.
+      // and moving known 'wed' (at(5)) onto 'coach-tue' must keep the coach workout, and 'wed' on its old day.
       const res = processDeltaSync({
         cursor: 0,
         changes: {
@@ -489,7 +489,7 @@ describe('in-place server migration and unified delta sync', () => {
           ],
         },
       });
-      assert.deepEqual(plannedDays(), { mon: '2027-01-04', 'coach-tue': '2027-01-05' });
+      assert.deepEqual(plannedDays(), { mon: '2027-01-04', 'coach-tue': '2027-01-05', wed: '2027-01-06' });
       assert.deepEqual(
         res.conflicts.map((c) => [c.entityId, c.date, c.resolution]).sort(),
         [
@@ -497,7 +497,68 @@ describe('in-place server migration and unified delta sync', () => {
           ['wed', '2027-01-05', 'server_kept'],
         ]
       );
-      assert.deepEqual(res.tombstones.map((t) => t.entityId).sort(), ['extra', 'wed']);
+      assert.deepEqual(res.tombstones.map((t) => t.entityId), ['extra']);
+      // The phone takes a row that is no older than its own.
+      const back = res.upserts.plannedWorkouts.find((w) => w.id === 'wed');
+      assert.deepEqual([back?.date, back?.workout.date, back?.updatedAt], ['2027-01-06', '2027-01-06', at(5)]);
+    });
+
+    it('sends every move back that depends on one that lost its day', () => {
+      processDeltaSync({
+        cursor: 0,
+        changes: {
+          plannedWorkouts: [
+            fromPhone('taken', '2027-01-04', at(20)),
+            fromPhone('a', '2027-01-05', at(1)),
+            fromPhone('b', '2027-01-06', at(1)),
+          ],
+        },
+      });
+      // 'a' can't have the 4th, so 'b' can't have the 5th, and each stays where it was.
+      const changes = { plannedWorkouts: [fromPhone('b', '2027-01-05', at(6)), fromPhone('a', '2027-01-04', at(5))] };
+      const res = processDeltaSync({ cursor: 0, changes });
+      assert.deepEqual(plannedDays(), { taken: '2027-01-04', a: '2027-01-05', b: '2027-01-06' });
+      assert.deepEqual(res.tombstones, []);
+      assert.deepEqual(res.conflicts.map((c) => [c.entityId, c.resolution]).sort(), [['a', 'server_kept'], ['b', 'server_kept']]);
+    });
+
+    it('drops the coach\'s weekly totals once a synced edit changes the training, and moves it to its week', () => {
+      const workout = { ...fromPhone('c', '2027-01-05', at(1)).workout, targetPaceDescription: '', targetHrZone: '', details: '', rationale: '' };
+      const other = { ...workout, id: 'd', date: '2027-01-06' };
+      db.saveWeeklyReport({
+        id: 'coach-week', createdAt: at(1), weekStartDate: '2026-12-28', weekEndDate: '2027-01-03',
+        planStartDate: '2027-01-04', planEndDate: '2027-01-10', dataSource: 'apple_health', generatorMode: 'codex',
+        modelUsed: 'test', triggerType: 'manual', runsCount: 0, totalDistanceKm: 0, totalMovingSeconds: 0,
+        totalElevationMeters: 0, avgHeartrate: null, runsSnapshot: [], planVdot: null,
+        analysis: { reviewMarkdown: 'ok', nextWeekTargetMinutes: 240, plan: [workout, other] },
+      });
+      const send = (updatedAt: string, date: string, more = {}) => {
+        const item = fromPhone('c', date, updatedAt, { reportId: 'coach-week' });
+        processDeltaSync({ cursor: 0, changes: { plannedWorkouts: [{ ...item, workout: { ...item.workout, ...more } }] } });
+        return db.getWeeklyReportById('coach-week')!.analysis;
+      };
+      assert.equal(send('2098-01-01T00:00:00.000Z', '2027-01-05', { completed: true }).nextWeekTargetMinutes, 240);
+      assert.equal(send('2098-01-02T00:00:00.000Z', '2027-01-05', { targetDurationMinutes: 45 }).nextWeekTargetMinutes, undefined);
+      assert.deepEqual(send('2098-01-03T00:00:00.000Z', '2027-01-16').plan.map((w) => w.id), ['d']);
+      const moved = db.listWeeklyReports(10).find((r) => r.analysis.plan.some((w) => w.id === 'c'));
+      assert.deepEqual([moved?.planStartDate, moved?.planEndDate], ['2027-01-11', '2027-01-17']);
+    });
+
+    it('keeps what only one side filled in of the profile when a phone first connects', () => {
+      const ours = db.saveAthleteProfile({ name: 'Server Name', goalEvent: 'Spring half', strengthDaysPerWeek: 2, units: 'mi' });
+      const phones = { ...ours, name: '', goalEvent: '', strengthDaysPerWeek: 0, units: 'km' as const, location: 'Denver' };
+      const updatedAt = '2098-01-01T00:00:00.000Z';
+      const send = (cursor: number, at: string) =>
+        processDeltaSync({ cursor, changes: { settings: { athlete: { value: phones, updatedAt: at } } } });
+      const res = send(0, updatedAt);
+      const expected = { ...ours, units: 'km', location: 'Denver' };
+      assert.deepEqual(db.getAthleteProfile(), expected);
+      assert.deepEqual(res.upserts.settings?.athlete?.value, expected);
+      assert.ok((res.upserts.settings?.athlete?.updatedAt ?? '') > updatedAt);
+
+      // Once they're in sync, a blank field was cleared on purpose.
+      send(res.cursor, '2099-01-01T00:00:00.000Z');
+      assert.equal(db.getAthleteProfile().goalEvent, '');
     });
 
     it('keeps a client tombstone deletion time so a newer edit from another device still wins', () => {
@@ -584,6 +645,19 @@ describe('in-place server migration and unified delta sync', () => {
       assert.equal(loaded.mime, 'image/jpeg');
       assert.deepEqual(loaded.buffer, jpegBytes);
       assert.equal(db.getShoeById('shoe-blob-1')?.imageHash, hash);
+
+      // An edit by a phone that never got the photo keeps it, and removing it there removes it here.
+      const file = db.getShoeImageMeta('shoe-blob-1')!.filename;
+      const send = (updatedAt: string, more = {}) =>
+        processDeltaSync({
+          cursor: 0,
+          changes: { shoes: [{ ...db.getShoeById('shoe-blob-1')!, hasImage: false, imageHash: undefined, imageUpdatedAt: undefined, updatedAt, ...more }] },
+        });
+      send('2098-01-01T00:00:00.000Z');
+      assert.equal(db.getShoeById('shoe-blob-1')?.imageHash, hash);
+      send('2099-01-01T00:00:00.000Z', { imageUpdatedAt: '2099-01-01T00:00:00.000Z' });
+      assert.equal(db.getShoeById('shoe-blob-1')?.hasImage, false);
+      assert.equal(resolveShoeImagePath(file), null);
     });
 
     it('signals resetRequired when server data was wiped after client cursor', () => {
