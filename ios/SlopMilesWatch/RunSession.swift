@@ -332,7 +332,7 @@ final class RunSession: NSObject {
     }
 
     private func requestAuthorization(needsRoute: Bool) async throws {
-        let read: Set<HKObjectType> = [
+        var read: Set<HKObjectType> = [
             HKObjectType.workoutType(), Self.heartRate, Self.distance,
             HKQuantityType(.activeEnergyBurned), HKQuantityType(.basalEnergyBurned), HKQuantityType(.stepCount),
             HKQuantityType(.runningSpeed), HKQuantityType(.runningPower), HKQuantityType(.runningStrideLength),
@@ -340,7 +340,12 @@ final class RunSession: NSObject {
         ]
         let isFirstTime = store.authorizationStatus(for: .workoutType()) == .notDetermined
         var toShare: Set<HKSampleType> = [HKObjectType.workoutType(), Self.distance]
-        if isFirstTime || needsRoute { toShare.insert(HKSeriesType.workoutRoute()) }
+        if isFirstTime || needsRoute {
+            toShare.insert(HKSeriesType.workoutRoute())
+            // Health has one answer per type for the iPhone and watch apps together, the latest. Asking here only to
+            // save routes would take away the iPhone app's access to read them, for its maps.
+            read.insert(HKSeriesType.workoutRoute())
+        }
         try await store.requestAuthorization(toShare: toShare, read: read)
         // Right after the athlete allows it, Health can still say for a moment that it isn't.
         if isFirstTime {

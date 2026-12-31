@@ -735,7 +735,7 @@
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = SlopMilesWatch/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = SlopMiles;
-				INFOPLIST_KEY_NSHealthShareUsageDescription = "SlopMiles shows your heart rate and distance during runs and strength workouts.";
+				INFOPLIST_KEY_NSHealthShareUsageDescription = "SlopMiles shows your heart rate and distance during runs and strength workouts, and your routes on the maps in the iPhone app.";
 				INFOPLIST_KEY_NSHealthUpdateUsageDescription = "SlopMiles saves your runs, with their route, and your strength workouts to Apple Health.";
 				INFOPLIST_KEY_NSLocationWhenInUseUsageDescription = "SlopMiles records the route of your runs, and uses the lines of your saved track to get distances right.";
 				INFOPLIST_KEY_UISupportedInterfaceOrientations = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown";
@@ -773,7 +773,7 @@
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = SlopMilesWatch/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = SlopMiles;
-				INFOPLIST_KEY_NSHealthShareUsageDescription = "SlopMiles shows your heart rate and distance during runs and strength workouts.";
+				INFOPLIST_KEY_NSHealthShareUsageDescription = "SlopMiles shows your heart rate and distance during runs and strength workouts, and your routes on the maps in the iPhone app.";
 				INFOPLIST_KEY_NSHealthUpdateUsageDescription = "SlopMiles saves your runs, with their route, and your strength workouts to Apple Health.";
 				INFOPLIST_KEY_NSLocationWhenInUseUsageDescription = "SlopMiles records the route of your runs, and uses the lines of your saved track to get distances right.";
 				INFOPLIST_KEY_UISupportedInterfaceOrientations = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown";

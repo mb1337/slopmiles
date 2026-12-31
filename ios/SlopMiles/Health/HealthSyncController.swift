@@ -491,10 +491,11 @@ final class HealthSyncController {
     func route(for run: SyncedRun) async -> RunRoute? {
         guard isAvailable, run.source == "apple_health", let id = UUID(uuidString: run.id) else { return nil }
         if let cached = routes.object(forKey: id as NSUUID) { return cached.route }
-        // Turning on uploads already asked for routes.
-        if !isEnabled {
-            guard !run.isTreadmillRun() else { return nil }
+        // Also after turning on uploads, which asks for routes too: the watch app asking for its own access can undo that.
+        if !run.isTreadmillRun() {
             await requestRouteAccess()
+        } else if !isEnabled {
+            return nil
         }
         let route = await reader.route(forWorkout: id)
         // A missing route isn't remembered: Health can save it a little after the workout.
@@ -516,7 +517,7 @@ final class HealthSyncController {
         return await reader.canReadRoutes() ? .notInHealth : .maybeNotAllowed
     }
 
-    /// iOS shows its permission sheet only the first time.
+    /// iOS shows its permission sheet only when there's something it hasn't asked, or no longer has an answer for.
     private func requestRouteAccess() async {
         let access = routeAccess ?? Task { [reader] in try await reader.requestRouteAuthorization() }
         routeAccess = access

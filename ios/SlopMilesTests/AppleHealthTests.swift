@@ -37,6 +37,26 @@ struct AppleHealthTests {
         #expect(defaults.object(forKey: prefix + "workoutAnchor") == nil)
     }
 
+    /// The watch app asking Health for its own access can take away the iPhone app's, which only asking again brings back.
+    @MainActor
+    @Test func outdoorRunsAskForRoutesEvenWithUploadsOn() async throws {
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let url = URL(string: "https://health.test")!
+        defaults.set(true, forKey: "appleHealth.\(url.absoluteString).enabled")
+        let reader = MockHealthReader()
+        let controller = HealthSyncController(serverURL: url, defaults: defaults, reader: reader, observer: MockHealthObserver())
+        #expect(controller.isEnabled)
+        let run = try JSONDecoder().decode(SyncedRun.self, from: Data("""
+        {"id":"\(UUID().uuidString)","name":"Morning Run","sportType":"Run","startDate":"2026-12-10T12:00:00.000Z",
+         "distanceMeters":8000,"movingTimeSeconds":2400,"elapsedTimeSeconds":2450,"totalElevationGainMeters":40,
+         "averageSpeedMps":3.33,"source":"apple_health"}
+        """.utf8))
+        _ = await controller.route(for: run)
+        #expect(await reader.routeRequests == 1)
+    }
+
     @Test func demoAndWatchSourcesKeepExpectedHistories() {
         #expect(DataSources.sharesHistory("apple_health", "apple_health"))
         #expect(DataSources.sharesHistory("apple_health", "garmin"))
@@ -576,7 +596,8 @@ private actor MockHealthReader: HealthDataReading {
         }
     }
 
-    func requestRouteAuthorization() async throws {}
+    private(set) var routeRequests = 0
+    func requestRouteAuthorization() async throws { routeRequests += 1 }
 
     func route(forWorkout id: UUID) async -> RunRoute? { nil }
 
