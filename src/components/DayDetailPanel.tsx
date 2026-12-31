@@ -34,7 +34,9 @@ import {
   getRunLocalTimestamp,
   getSyncedStrength,
   hasSeparateStrengthAddon,
+  isWorkoutScheduleSettled,
   normalizeStrengthAddon,
+  resolveWorkoutScheduledTime,
 } from '../../shared/workoutUtils';
 import {
   formatDistance,
@@ -464,15 +466,28 @@ export function DayDetailContent({
       ? (time: string | null) => onUpdateWorkoutTime(reportId, workout.id, time)
       : undefined;
 
+  const syncedStrength = workout ? getSyncedStrength(workout) : undefined;
+
   const targets: Figure[] = [];
   if (workout && !comparedSession) {
-    // Below its row, a day leaves out the duration and distance, which the row shows.
-    if (isSplit && workout.targetDurationMinutes > 0) {
+    // Below its row, a day leaves out the duration and distance while the row shows the planned ones.
+    const showsAmounts = isSplit || day.runs.length > 0 || Boolean(syncedStrength);
+    if (showsAmounts && workout.targetDurationMinutes > 0) {
       targets.push({ label: 'Duration', value: `${workout.targetDurationMinutes} min` });
     }
-    if (isSplit && workout.targetDistanceKm > 0) {
+    if (showsAmounts && workout.targetDistanceKm > 0) {
       targets.push({ label: 'Distance', value: `~${formatDistance(workout.targetDistanceKm, units)}` });
     }
+    // With a run logged, the row and header no longer show when the workout still to do is planned for.
+    const isToDo =
+      !day.isPast &&
+      !isWorkoutScheduleSettled(workout) &&
+      !(workout.workoutType === 'rest' ? workout.strengthCompleted : workout.completed);
+    const scheduledTime =
+      day.runs.length > 0 && isToDo
+        ? formatScheduledTime12h(resolveWorkoutScheduledTime(workout, defaultWorkoutTimes))
+        : '';
+    if (scheduledTime) targets.push({ label: 'Scheduled', value: scheduledTime });
     if (isMeaningfulMetricLabel(workout, workout.targetPaceDescription)) {
       targets.push({ label: workout.treadmill ? 'Treadmill pace' : 'Pace', value: workout.targetPaceDescription });
     }
@@ -487,7 +502,6 @@ export function DayDetailContent({
       });
     }
   }
-  const syncedStrength = workout ? getSyncedStrength(workout) : undefined;
 
   return (
     <div className="space-y-5">
