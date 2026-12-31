@@ -256,6 +256,18 @@ final class AppSession {
         health.start()
     }
 
+    /// Looks for damage to what's stored on this device, once a day.
+    func checkStorage() async {
+        let key = "lastStorageCheck"
+        let last = UserDefaults.standard.object(forKey: key) as? Date
+        guard last.map({ abs($0.timeIntervalSinceNow) > 86_400 }) ?? true else { return }
+        // iOS ends an app that's suspended while it reads a database in the shared folder.
+        let task = UIApplication.shared.beginBackgroundTask(withName: "Storage check")
+        await localStore.db.checkForDamage()
+        UserDefaults.standard.set(Date.now, forKey: key)
+        UIApplication.shared.endBackgroundTask(task)
+    }
+
     /// Without a server, iOS shows the reminders for the plan as it is now.
     func updateReminders() {
         guard isLocal, hasLoadedReports else { return }
@@ -280,10 +292,15 @@ final class AppSession {
         watchBatchDepth += 1
         await work()
         watchBatchDepth -= 1
-        if watchBatchDepth == 0, watchUpdatePending {
-            watchUpdatePending = false
-            performWatchUpdate()
-        }
+        if watchBatchDepth == 0 { sendPendingWatchUpdate() }
+    }
+
+    /// Sends what's waiting, even while another batch still loads. That one may end with an error, or only
+    /// after iOS has suspended the app.
+    private func sendPendingWatchUpdate() {
+        guard watchUpdatePending else { return }
+        watchUpdatePending = false
+        performWatchUpdate()
     }
 
     /// Like the widget, the watch keeps what it has until settings and plans have loaded.
@@ -412,6 +429,8 @@ final class AppSession {
                 // Non-fatal: server refresh or local error handling will surface issues if needed.
             }
         }
+        // Without waiting for a server that may not answer.
+        sendPendingWatchUpdate()
     }
 
     /// Without a server, days follow the phone's time zone. What nobody set yet isn't saved, or this device's
@@ -689,6 +708,7 @@ final class AppSession {
             async let fitness: Void = loadFitness()
             _ = await (shoes, reports, fitness)
         }
+        sendPendingWatchUpdate()
         remindersUpdate?.cancel()
         remindersUpdate = nil
         if let reminders = try? await client.upcomingReminders() {
@@ -708,6 +728,7 @@ final class AppSession {
             _ = await (reports, courses, shoes)
             updateWatch()
         }
+        sendPendingWatchUpdate()
         await WatchLink.shared.finishPhotos()
         if watch.isEnabled { await watch.finishUpdates() }
     }

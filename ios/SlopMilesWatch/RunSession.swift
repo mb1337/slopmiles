@@ -416,7 +416,7 @@ final class RunSession: NSObject {
         defer { isRecovering = false }
         guard let session = try? await store.recoverActiveWorkoutSession() else {
             // The watch already ended it, so there's nothing left to carry on with.
-            if let journal = RunJournal.load() {
+            if let journal = await RunJournal.load() {
                 if let strength = journal.strength {
                     errorTitle = String(localized: "Workout Interrupted")
                     error = String(localized: "SlopMiles stopped during your last strength workout (\(RunFormat.clock(strength.seconds))). Check the Fitness app to see if it was saved.")
@@ -426,14 +426,14 @@ final class RunSession: NSObject {
                     error = String(localized: "SlopMiles stopped during your last run (\(RunFormat.clock(journal.engine.now.seconds)), \(distance.value) \(distance.unit)). Check the Fitness app to see if it was saved.")
                 }
                 // Saved without its route, and stopped before that could be put aside.
-                if journal.isRouteMissing == true { RouteLog.keep(forWorkoutAt: journal.clock.start) }
+                if journal.isRouteMissing == true { await RouteLog.keep(forWorkoutAt: journal.clock.start) }
             }
             RunJournal.delete()
             return
         }
         // It was only ready, so there's no run to carry on with.
         if session.state == .prepared || session.state == .notStarted { return session.end() }
-        if let journal = RunJournal.load() {
+        if let journal = await RunJournal.load() {
             engine = journal.engine
             strength = journal.strength
             clock = journal.clock
@@ -781,7 +781,7 @@ final class RunSession: NSObject {
             }
             close()
             if isRouteMissing {
-                await RouteLog.keepAsync(forWorkoutAt: clock.start)
+                await RouteLog.keep(forWorkoutAt: clock.start)
                 isRouteKept = KeptRoutes.has(forWorkoutAt: clock.start)
             }
             RunJournal.delete()
@@ -890,8 +890,7 @@ final class RunSession: NSObject {
             }
         }
 
-        await RunJournal.flush()
-        let route = (await RouteLog.loadAsync()).filter { $0.timestamp <= end }
+        let route = (await RouteLog.load()).filter { $0.timestamp <= end }
         guard !route.isEmpty else { return }
         // It can be allowed later, so what Health won't take now isn't lost.
         isRouteMissing = true

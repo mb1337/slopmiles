@@ -10,8 +10,9 @@ final class PhoneLink: NSObject {
     private(set) var book: RunPlanBook? {
         didSet { cachedWorkouts = book?.workouts ?? [] }
     }
-    /// Sorted once whenever `book` changes instead of rebuilding on every `StartView` render.
-    @ObservationIgnored private var cachedWorkouts: [WatchPlan] = []
+    /// Sorted once whenever `book` changes instead of rebuilding on every `StartView` render. Observed, since
+    /// it's all that some views read.
+    private var cachedWorkouts: [WatchPlan] = []
     var units: UnitPreference {
         book?.units ?? (Locale.current.measurementSystem == .metric ? .km : .mi)
     }
@@ -28,7 +29,8 @@ final class PhoneLink: NSObject {
 
     @ObservationIgnored private let file = URL.documentsDirectory.appending(path: "plans.json")
     private nonisolated static let photoFolder = URL.documentsDirectory.appending(path: "shoes")
-    private nonisolated static let gregorian = Calendar(identifier: .gregorian)
+    /// Made anew each time: a calendar keeps the time zone it was made in, and the athlete may travel.
+    private nonisolated static var gregorian: Calendar { Calendar(identifier: .gregorian) }
     @ObservationIgnored private var persistTask: Task<Void, Never>?
 
     override init() {
@@ -100,9 +102,9 @@ final class PhoneLink: NSObject {
             for old in removedPhotos {
                 try? FileManager.default.removeItem(at: Self.photoFolder.appending(path: old))
             }
-            let currentPhotos = Set((try? FileManager.default.contentsOfDirectory(atPath: Self.photoFolder.path)) ?? [])
             await MainActor.run {
-                self.photos = currentPhotos
+                // Looked up only now, or a photo that came in the meantime would be missing.
+                self.findPhotos()
                 self.tellPhotos()
             }
         }

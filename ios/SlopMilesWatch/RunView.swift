@@ -45,23 +45,12 @@ struct RunView: View {
 
 struct StepView: View {
     @Environment(RunSession.self) private var run
-    @Environment(\.isLuminanceReduced) private var isDimmed
 
     var body: some View {
-        let engine = run.engine
         NavigationStack {
-            Group {
-                if isDimmed, !run.isPaused, !run.hasStopped {
-                    // The wrist-down screen only updates on a schedule.
-                    TimelineView(.periodic(from: .now, by: 1)) { _ in
-                        stepBody(for: run.engine)
-                    }
-                } else {
-                    stepBody(for: engine)
-                }
-            }
-            .runPage()
-            .toolbar { StepTitle(run: run) }
+            WristDownUpdates { stepBody(for: run.engine) }
+                .runPage()
+                .toolbar { StepTitle(run: run) }
         }
     }
 

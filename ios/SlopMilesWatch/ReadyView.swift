@@ -7,10 +7,12 @@ struct ReadyView: View {
 
     var body: some View {
         NavigationStack {
-            // Long titles and "Location is off" can be too much for a small watch.
-            ViewThatFits(in: .vertical) {
-                rows
-                ScrollView { rows }
+            WristDownUpdates {
+                // Long titles and "Location is off" can be too much for a small watch.
+                ViewThatFits(in: .vertical) {
+                    rows
+                    ScrollView { rows }
+                }
             }
             .runPage(top: 62 * WatchSize.scale, bottom: 12 * WatchSize.scale)
             .toolbar {

@@ -48,11 +48,13 @@ actor LocalDatabase {
         let mainURL = AppGroupContainer.mainDatabaseURL(in: folder)
         let healthURL = AppGroupContainer.healthDatabaseURL(in: folder)
         healthStartedEmpty = !FileManager.default.fileExists(atPath: healthURL.path)
+        // Reading every page takes too long for each launch, so that's only for when `checkForDamage` found some.
+        let isSuspect = FileManager.default.fileExists(atPath: damageNote.path)
 
         let db: SQLiteConnection
         do {
             let candidate = try SQLiteConnection(url: mainURL)
-            try candidate.verifyReadable(schema: "main")
+            if isSuspect { try candidate.quickCheck() } else { try candidate.verifyReadable() }
             db = candidate
         } catch let error as SQLiteError where error.isDamaged {
             Self.log.fault("Main database damaged, setting aside: \(error.message)")
@@ -64,7 +66,7 @@ actor LocalDatabase {
 
         do {
             try db.attach(url: healthURL, as: "health")
-            try db.verifyReadable(schema: "health")
+            if isSuspect { try db.quickCheck(schema: "health") } else { try db.verifyReadable(schema: "health") }
         } catch let error as SQLiteError where error.isDamaged {
             Self.log.error("Health cache database damaged, rebuilding: \(error.message)")
             db.detach("health")
@@ -75,6 +77,7 @@ actor LocalDatabase {
 
         try migrateIfNeeded(db)
         self.conn = db
+        if isSuspect { try? FileManager.default.removeItem(at: damageNote) }
         if let legacyFolder {
             do {
                 if try !importLegacyTraining(from: legacyFolder) {
@@ -87,6 +90,25 @@ actor LocalDatabase {
             }
         }
         return db
+    }
+
+    /// Left by `checkForDamage` for the next launch.
+    private nonisolated var damageNote: URL { folder.appending(path: "damaged") }
+
+    /// Reads every page of both databases, on connections of its own so nothing waits for it. Opening only
+    /// reads the start of them. The next launch recovers from what this finds, before anything uses them.
+    @concurrent nonisolated func checkForDamage() async {
+        for file in [AppGroupContainer.mainDatabaseURL(in: folder), AppGroupContainer.healthDatabaseURL(in: folder)]
+        where FileManager.default.fileExists(atPath: file.path) {
+            do {
+                try SQLiteConnection(url: file, readOnly: true).quickCheck()
+            } catch let error as SQLiteError where error.isDamaged {
+                Self.log.fault("\(file.lastPathComponent) is damaged: \(error.message)")
+                try? Data().write(to: damageNote)
+            } catch {
+                Self.log.error("Couldn't check \(file.lastPathComponent): \(error.localizedDescription)")
+            }
+        }
     }
 
     func takeHealthStartedEmpty() throws -> Bool {

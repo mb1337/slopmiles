@@ -21,12 +21,12 @@ struct ShoeStep: View {
 struct ShoeLink: View {
     @Environment(RunSession.self) private var run
     @Environment(PhoneLink.self) private var phone
-    @State private var image: UIImage?
+    @State private var loaded: ShoePhoto.Loaded?
 
     private var photoURL: URL? { run.shoe.flatMap(phone.photo) }
 
     var body: some View {
-        let shown = image ?? photoURL.flatMap { ShoePhoto.cached(at: $0, maxPixels: ShoePhoto.thumbnailPixels) }
+        let shown = ShoePhoto.image(loaded, at: photoURL, maxPixels: ShoePhoto.thumbnailPixels)
         if !phone.shoes.isEmpty || run.shoe != nil {
             NavigationLink { ShoePicker(skip: "None") } label: {
                 HStack(spacing: 8) {
@@ -55,8 +55,8 @@ struct ShoeLink: View {
             .accessibilityLabel(run.shoe.map { Text("Shoe: \($0.name)") } ?? Text("No Shoe"))
             .accessibilityHint("Changes the shoe")
             .task(id: photoURL) {
-                guard let url = photoURL else { image = nil; return }
-                image = await ShoePhoto.load(at: url, maxPixels: ShoePhoto.thumbnailPixels)
+                let photo = await ShoePhoto.load(at: photoURL, maxPixels: ShoePhoto.thumbnailPixels)
+                if !Task.isCancelled { loaded = photo }
             }
         }
     }
@@ -95,6 +95,12 @@ private struct ShoePicker: View {
 
 /// Downsamples and caches shoe photos with bounded memory so scrolling never decodes full images on the main thread.
 private enum ShoePhoto {
+    /// A photo with the file it's from, so it's never shown for another shoe.
+    struct Loaded {
+        var file: URL
+        var image: UIImage
+    }
+
     static let thumbnailPixels = 120
     static let cardPixels = 420
 
@@ -109,12 +115,20 @@ private enum ShoePhoto {
         "\(file.path)#\(maxPixels)" as NSString
     }
 
-    static func cached(at file: URL, maxPixels: Int) -> UIImage? {
+    /// The photo to show for `file`, if it's there already.
+    static func image(_ loaded: Loaded?, at file: URL?, maxPixels: Int) -> UIImage? {
+        guard let file else { return nil }
+        if let loaded, loaded.file == file { return loaded.image }
+        return cached(at: file, maxPixels: maxPixels)
+    }
+
+    private static func cached(at file: URL, maxPixels: Int) -> UIImage? {
         cache.object(forKey: key(for: file, maxPixels: maxPixels))
     }
 
-    static func load(at file: URL, maxPixels: Int) async -> UIImage? {
-        if let hit = cached(at: file, maxPixels: maxPixels) { return hit }
+    static func load(at file: URL?, maxPixels: Int) async -> Loaded? {
+        guard let file else { return nil }
+        if let hit = cached(at: file, maxPixels: maxPixels) { return Loaded(file: file, image: hit) }
         let decoded: UIImage? = await Task.detached(priority: .userInitiated) {
             Self.decodeDownsampled(at: file, maxPixels: maxPixels)
         }.value
@@ -122,7 +136,7 @@ private enum ShoePhoto {
             let cost = Int(decoded.size.width * decoded.scale * decoded.size.height * decoded.scale) * 4
             cache.setObject(decoded, forKey: key(for: file, maxPixels: maxPixels), cost: max(1, cost))
         }
-        return decoded
+        return decoded.map { Loaded(file: file, image: $0) }
     }
 
     private nonisolated static func decodeDownsampled(at file: URL, maxPixels: Int) -> UIImage? {
@@ -143,10 +157,10 @@ private struct ShoeCard: View {
     var photo: URL?
     var isWorn: Bool
     @Environment(PhoneLink.self) private var phone
-    @State private var image: UIImage?
+    @State private var loaded: ShoePhoto.Loaded?
 
     var body: some View {
-        let shown = image ?? photo.flatMap { ShoePhoto.cached(at: $0, maxPixels: ShoePhoto.cardPixels) }
+        let shown = ShoePhoto.image(loaded, at: photo, maxPixels: ShoePhoto.cardPixels)
         Group {
             if let shown {
                 // Cropped to the shape it has on the iPhone.
@@ -178,8 +192,8 @@ private struct ShoeCard: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(shoe.name), \(UnitFormatter(units: phone.units).distance(meters: shoe.meters, decimals: 0))")
         .task(id: photo) {
-            guard let photo else { image = nil; return }
-            image = await ShoePhoto.load(at: photo, maxPixels: ShoePhoto.cardPixels)
+            let latest = await ShoePhoto.load(at: photo, maxPixels: ShoePhoto.cardPixels)
+            if !Task.isCancelled { loaded = latest }
         }
     }
 }

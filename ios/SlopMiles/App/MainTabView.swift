@@ -71,6 +71,7 @@ struct MainTabView: View {
         .task {
             await session.refreshAll()
             if !session.isLocal { await session.push.resumeIfEnabled() }
+            await session.checkStorage()
         }
         .task(id: session.hasCoach) { if session.hasCoach { await session.coach.refreshSessions() } }
         .onChange(of: session.showShoeSettings) { _, show in

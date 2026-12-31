@@ -4,19 +4,11 @@ import SwiftUI
 /// to do: the Action button or a double tap ends a set, and everything else moves on by itself.
 struct StrengthStepView: View {
     @Environment(RunSession.self) private var run
-    @Environment(\.isLuminanceReduced) private var isDimmed
 
     var body: some View {
         NavigationStack {
-            Group {
-                if isDimmed, !run.isPaused, !run.hasStopped {
-                    // The wrist-down screen only updates on a schedule.
-                    TimelineView(.periodic(from: .now, by: 1)) { _ in
-                        if let engine = run.strength { StrengthColumn(engine: engine) }
-                    }
-                } else if let engine = run.strength {
-                    StrengthColumn(engine: engine)
-                }
+            WristDownUpdates {
+                if let engine = run.strength { StrengthColumn(engine: engine) }
             }
             .runPage()
             .toolbar { StepTitle(run: run) }

@@ -261,6 +261,44 @@ struct LocalDatabaseTests {
         #expect(files.contains { $0.lastPathComponent.hasPrefix("slopmiles-unreadable-") })
     }
 
+    /// Opening doesn't read every page, so damage further in is found later and recovered from at the next launch.
+    @Test(arguments: [true, false]) func damageInsideADatabaseIsRecoveredFromAtTheNextLaunch(isMain: Bool) async throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let note = folder.appending(path: "damaged")
+        do {
+            let store = makeStore()
+            _ = try await store.createShoe(ShoeDraft(name: "Kept Shoe"))
+            await store.db.checkForDamage()
+            #expect(!FileManager.default.fileExists(atPath: note.path))
+        }
+        let file = isMain ? AppGroupContainer.mainDatabaseURL(in: folder) : AppGroupContainer.healthDatabaseURL(in: folder)
+        let table = isMain ? "races" : "activities"
+        let offset: Int
+        do {
+            let db = try SQLiteConnection(url: file)
+            try db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+            let page = try #require(try db.query("SELECT rootpage FROM sqlite_master WHERE name = ?", [.text(table)]).first?.int("rootpage"))
+            let size = try #require(try db.query("PRAGMA page_size").first?.int("page_size"))
+            offset = (page - 1) * size
+        }
+        let handle = try FileHandle(forWritingTo: file)
+        try handle.seek(toOffset: UInt64(offset))
+        try handle.write(contentsOf: Data(repeating: 0xFF, count: 512))
+        try handle.close()
+
+        do {
+            let store = makeStore()
+            #expect(try await store.loadShoes().map(\.name) == ["Kept Shoe"])
+            await store.db.checkForDamage()
+            #expect(FileManager.default.fileExists(atPath: note.path))
+        }
+        let store = makeStore()
+        #expect(try await store.loadShoes().map(\.name) == (isMain ? [] : ["Kept Shoe"]))
+        #expect(await store.db.wasMainSetAside == isMain)
+        #expect(try await store.db.takeHealthStartedEmpty() == !isMain)
+        #expect(!FileManager.default.fileExists(atPath: note.path))
+    }
+
     @Test func dirtyOutboxAndTombstonesReplicateCleanlyBetweenDevices() async throws {
         let dirA = folder.appending(path: "deviceA", directoryHint: .isDirectory)
         let dirB = folder.appending(path: "deviceB", directoryHint: .isDirectory)

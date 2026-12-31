@@ -3,52 +3,18 @@ import Foundation
 import HealthKit
 import OSLog
 
-/// Serial background I/O for `RunJournal` and `RouteLog` so periodic 10 s saves, belt adjustments,
-/// and route appends never block the watch's main thread or race with delete/load.
-private actor RunJournalIO {
-    static let shared = RunJournalIO()
+/// Reads and writes the journal and the route off the main thread, one at a time and in the order they were
+/// asked for: a save can't land after the delete that follows it, and a read sees every write before it.
+private nonisolated enum JournalDisk {
+    private static let queue = DispatchQueue(label: "app.slopmiles.watch.journal", qos: .userInitiated)
 
-    private let encoder = JSONEncoder()
-    private var pendingJournal: RunJournal?
-    private var isFlushingJournal = false
+    static func write(_ work: @escaping @Sendable () -> Void) { queue.async(execute: work) }
 
-    func saveJournal(_ journal: RunJournal, to file: URL) {
-        pendingJournal = journal
-        guard !isFlushingJournal else { return }
-        isFlushingJournal = true
-        defer { isFlushingJournal = false }
-        while let next = pendingJournal {
-            pendingJournal = nil
-            try? encoder.encode(next).write(to: file, options: .atomic)
+    static func run<T: Sendable>(_ work: @escaping @Sendable () -> T) async -> T {
+        await withCheckedContinuation { continuation in
+            queue.async { continuation.resume(returning: work()) }
         }
     }
-
-    func appendRouteData(_ data: Data, to file: URL) {
-        if let handle = try? FileHandle(forWritingTo: file) {
-            defer { try? handle.close() }
-            _ = try? handle.seekToEnd()
-            try? handle.write(contentsOf: data)
-        } else {
-            try? data.write(to: file)
-        }
-    }
-
-    func delete(journal: URL, route: URL) {
-        pendingJournal = nil
-        try? FileManager.default.removeItem(at: journal)
-        try? FileManager.default.removeItem(at: route)
-    }
-
-    func keepRoute(from route: URL, forWorkoutAt start: Date) {
-        RouteLog.keepSync(from: route, forWorkoutAt: start)
-    }
-
-    func loadRoute(from file: URL) -> [CLLocation] {
-        RouteLog.load(from: file)
-    }
-
-    /// Ensures all queued journal and route writes have hit disk before reading or finishing.
-    func flush() {}
 }
 
 /// Everything needed to carry on with a workout after the app was stopped in the middle of it.
@@ -71,21 +37,21 @@ nonisolated struct RunJournal: Codable, Sendable {
     fileprivate static let file = URL.documentsDirectory.appending(path: "run.json")
     static var exists: Bool { FileManager.default.fileExists(atPath: file.path) }
 
-    static func load() -> RunJournal? {
-        (try? Data(contentsOf: file)).flatMap { try? JSONDecoder().decode(RunJournal.self, from: $0) }
+    static func load() async -> RunJournal? {
+        await JournalDisk.run {
+            (try? Data(contentsOf: file)).flatMap { try? JSONDecoder().decode(RunJournal.self, from: $0) }
+        }
     }
 
     func save() {
-        let snapshot = self
-        Task { await RunJournalIO.shared.saveJournal(snapshot, to: Self.file) }
+        JournalDisk.write { try? JSONEncoder().encode(self).write(to: Self.file, options: .atomic) }
     }
 
     static func delete() {
-        Task { await RunJournalIO.shared.delete(journal: file, route: RouteLog.file) }
-    }
-
-    static func flush() async {
-        await RunJournalIO.shared.flush()
+        JournalDisk.write {
+            try? FileManager.default.removeItem(at: file)
+            try? FileManager.default.removeItem(at: RouteLog.file)
+        }
     }
 }
 
@@ -112,16 +78,24 @@ nonisolated enum RouteLog {
             values.append(loc.speedAccuracy)
         }
         let data = values.withUnsafeBufferPointer { Data(buffer: $0) }
-        Task { await RunJournalIO.shared.appendRouteData(data, to: file) }
+        JournalDisk.write {
+            if let handle = try? FileHandle(forWritingTo: file) {
+                defer { try? handle.close() }
+                _ = try? handle.seekToEnd()
+                try? handle.write(contentsOf: data)
+            } else {
+                try? data.write(to: file)
+            }
+        }
     }
 
-    static func load() -> [CLLocation] { load(from: file) }
+    static func load() async -> [CLLocation] { await load(from: file) }
 
-    static func loadAsync() async -> [CLLocation] {
-        await RunJournalIO.shared.loadRoute(from: file)
+    fileprivate static func load(from file: URL) async -> [CLLocation] {
+        await JournalDisk.run { read(file) }
     }
 
-    fileprivate static func load(from file: URL) -> [CLLocation] {
+    private static func read(_ file: URL) -> [CLLocation] {
         guard let data = try? Data(contentsOf: file) else { return [] }
         let strideBytes = MemoryLayout<Double>.size * fields
         let count = data.count / strideBytes
@@ -146,25 +120,17 @@ nonisolated enum RouteLog {
         return locations
     }
 
-    static func delete() { try? FileManager.default.removeItem(at: file) }
-
     /// Puts the route aside for the workout that began at `start`.
-    static func keep(forWorkoutAt start: Date) {
-        keepSync(from: file, forWorkoutAt: start)
-    }
-
-    static func keepAsync(forWorkoutAt start: Date) async {
-        await RunJournalIO.shared.keepRoute(from: file, forWorkoutAt: start)
-    }
-
-    fileprivate static func keepSync(from source: URL, forWorkoutAt start: Date) {
-        do {
-            try FileManager.default.createDirectory(at: KeptRoutes.folder, withIntermediateDirectories: true)
-            let kept = KeptRoutes.file(forWorkoutAt: start)
-            try? FileManager.default.removeItem(at: kept)
-            try FileManager.default.moveItem(at: source, to: kept)
-        } catch {
-            KeptRoutes.log.error("Couldn't keep the route: \(error)")
+    static func keep(forWorkoutAt start: Date) async {
+        await JournalDisk.run {
+            do {
+                try FileManager.default.createDirectory(at: KeptRoutes.folder, withIntermediateDirectories: true)
+                let kept = KeptRoutes.file(forWorkoutAt: start)
+                try? FileManager.default.removeItem(at: kept)
+                try FileManager.default.moveItem(at: file, to: kept)
+            } catch {
+                KeptRoutes.log.error("Couldn't keep the route: \(error)")
+            }
         }
     }
 }
@@ -219,7 +185,7 @@ enum KeptRoutes {
             predicates: [.workoutRoute(HKQuery.predicateForObjects(from: workout))], sortDescriptors: [], limit: 1
         )
         guard try await routes.result(for: store).isEmpty else { return true }
-        let route = (await RunJournalIO.shared.loadRoute(from: file)).filter { $0.timestamp <= workout.endDate }
+        let route = (await RouteLog.load(from: file)).filter { $0.timestamp <= workout.endDate }
         guard !route.isEmpty else { return true }
         let builder = HKWorkoutRouteBuilder(healthStore: store, device: .local())
         do {

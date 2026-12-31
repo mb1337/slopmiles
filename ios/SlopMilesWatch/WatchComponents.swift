@@ -136,6 +136,17 @@ struct BigNumber: View {
     }
 }
 
+/// A page that keeps up with the wrist down, when the screen only updates on a schedule. Changes show by
+/// themselves with the wrist up. It's one timeline either way, so the page keeps its state and focus.
+struct WristDownUpdates<Content: View>: View {
+    @ViewBuilder var content: () -> Content
+    @Environment(\.isLuminanceReduced) private var isDimmed
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: isDimmed ? 1 : 60)) { _ in content() }
+    }
+}
+
 /// Updates ten times a second with the workout's time, for a clock with tenths. With the wrist down
 /// the screen only updates every second, so tenths are left out: show the time with `Text(time:tenths:)`,
 /// which keeps their place.
