@@ -10,7 +10,8 @@
  * - `solid`: small filled details (dots, the medal star)
  */
 
-export type NavIconId = 'training' | 'roadmap' | 'chat' | 'races' | 'settings';
+/** `workouts` is only in the iPhone app, when it has no server. */
+export type NavIconId = 'workouts' | 'training' | 'roadmap' | 'chat' | 'races' | 'settings';
 
 export type NavIconLayer =
   | { kind: 'tint' | 'stroke' | 'solid'; d: string }
@@ -19,9 +20,16 @@ export type NavIconLayer =
 export const NAV_ICON_STROKE_WIDTH = 1.75;
 export const NAV_ICON_TINT_OPACITY = 0.2;
 
-export const NAV_ICON_IDS: readonly NavIconId[] = ['training', 'roadmap', 'chat', 'races', 'settings'];
+export const NAV_ICON_IDS: readonly NavIconId[] = ['workouts', 'training', 'roadmap', 'chat', 'races', 'settings'];
 
 export const NAV_ICONS: Record<NavIconId, readonly NavIconLayer[]> = {
+  // A stopwatch, ready to start.
+  workouts: [
+    { kind: 'tint', circle: [12, 13.75, 6.75] },
+    { kind: 'stroke', circle: [12, 13.75, 6.75] },
+    { kind: 'stroke', d: 'M9.75 2.75h4.5M12 2.75V7M17.25 7.25l1.4-1.4M12 13.75l2.75-2.75' },
+    { kind: 'solid', circle: [12, 13.75, 1.2] },
+  ],
   // A week on the calendar with a completed workout.
   training: [
     { kind: 'tint', d: 'M3.75 10V7.5A2.5 2.5 0 0 1 6.25 5h11.5a2.5 2.5 0 0 1 2.5 2.5V10Z' },

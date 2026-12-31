@@ -12,6 +12,8 @@ nonisolated struct TrainingDay: Sendable, Hashable, Identifiable {
     var workoutReportID: String?
     var runs: [SyncedRun]
     var races: [RaceEvent]
+    /// Strength done that day that is on no plan.
+    var adHocStrength: [AdHocStrength] = []
 
     var id: String { date }
 
@@ -24,6 +26,7 @@ nonisolated struct TrainingDay: Sendable, Hashable, Identifiable {
         if runs.count == 1 { return runs[0].name }
         if runs.count > 1 { return "\(runs[0].name) +\(runs.count - 1)" }
         if let race = races.first { return race.name }
+        if let strength = adHocStrength.first { return strength.title }
         return isPast ? String(localized: "No run") : String(localized: "Not planned")
     }
 
@@ -47,12 +50,13 @@ nonisolated struct TrainingDay: Sendable, Hashable, Identifiable {
         })
     }
 
-    var isEmpty: Bool { workout == nil && runs.isEmpty && races.isEmpty }
+    var isEmpty: Bool { workout == nil && runs.isEmpty && races.isEmpty && adHocStrength.isEmpty }
 
-    /// A past, non-rest workout that was neither completed nor matched by a run.
+    /// A past, non-rest workout that was neither completed nor matched by a run. A workout started by itself
+    /// doesn't stand in for it.
     var isMissed: Bool {
         guard isPast, let workout, workout.workoutType != .rest else { return false }
-        return workout.completed != true && runs.isEmpty
+        return workout.completed != true && runs.allSatisfy { $0.adHocWorkout != nil }
     }
 
     /// `getDayMinutes`: minutes planned and minutes done, the two lengths a day's bar is drawn from.
@@ -61,6 +65,9 @@ nonisolated struct TrainingDay: Sendable, Hashable, Identifiable {
         if !runs.isEmpty { return (planned, (loggedMovingSeconds / 60).rounded()) }
         if workout?.workoutType == .strength, let strength = workout?.syncedStrength {
             return (planned, (strength.durationSeconds / 60).rounded())
+        }
+        if workout == nil, !adHocStrength.isEmpty {
+            return (0, (adHocStrength.reduce(0) { $0 + $1.strength.durationSeconds } / 60).rounded())
         }
         // Checked off by hand: nothing was recorded, so it counts as done to plan.
         return (planned, workout?.completed == true ? planned : 0)
@@ -109,7 +116,8 @@ nonisolated enum TrainingWeekBuilder {
         today: String,
         reviewDayOfWeek: Int,
         dataSource: String?,
-        timeZone: TimeZone = .current
+        timeZone: TimeZone = .current,
+        strength: [AdHocStrength] = []
     ) -> [TrainingWeek] {
         let weekStartDow = weekStartDow(reviewDayOfWeek: reviewDayOfWeek)
         let reports = allReports
@@ -137,6 +145,8 @@ nonisolated enum TrainingWeekBuilder {
             }
         }
 
+        let strengthByDate = Dictionary(grouping: strength, by: \.date)
+        strengthByDate.keys.forEach(track)
         let racesByDate = Dictionary(grouping: races, by: \.date)
         var workoutByDate: [String: (PlannedWorkout, WeeklyReport)] = [:]
         for report in reports {
@@ -197,7 +207,8 @@ nonisolated enum TrainingWeekBuilder {
                     workout: workout,
                     workoutReportID: reportID,
                     runs: dayRuns,
-                    races: racesByDate[date] ?? []
+                    races: racesByDate[date] ?? [],
+                    adHocStrength: (strengthByDate[date] ?? []).sorted { $0.strength.startDate < $1.strength.startDate }
                 ))
             }
             weekRuns.sort { $0.startDate > $1.startDate }

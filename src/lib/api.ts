@@ -42,6 +42,7 @@ import type {
   VdotRecord,
   VdotSource,
   WeeklyReportRecord,
+  AdHocStrength,
 } from '../../shared/types';
 import type { CourseFields } from '../../shared/courses';
 import type { WorkoutEffortResponse } from '../../shared/workoutEffort';
@@ -128,6 +129,10 @@ export const api = {
     apiRequest<WorkoutComparisonResponse>(
       `/api/reports/${encodeURIComponent(reportId)}/workouts/${encodeURIComponent(workoutId)}/comparison`
     ),
+
+  /** The steps of a workout started by itself, next to what was run for each. */
+  getAdHocComparison: (runId: string) =>
+    apiRequest<WorkoutComparisonResponse>(`/api/runs/${encodeURIComponent(runId)}/comparison`),
 
   getWorkoutEffort: (reportId: string, workoutId: string) =>
     apiRequest<WorkoutEffortResponse>(
@@ -277,6 +282,7 @@ export const api = {
       runs: SyncedRun[];
       totalCount: number;
       liveSync: LiveRunsSyncState | null;
+      adHocStrength: AdHocStrength[];
     }>(
       `/api/runs${query ? `?${query}` : ''}`
     );

@@ -13,6 +13,8 @@ import type {
   SyncedRun,
   WeeklyReportRecord,
 } from '../shared/types.js';
+import { parseWorkoutTemplate } from '../shared/workoutTemplates.js';
+import { matchHealthStrengthWorkoutsToPlan, matchSyncedRunsToPlan } from '../shared/workoutUtils.js';
 import { historySourcesFor, reportsForCoach, runSourceForRecord, sharesHistory } from '../shared/dataSources.js';
 
 const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'slopmiles-apple-health-test-'));
@@ -341,6 +343,73 @@ describe('Apple Health ingest', () => {
 
     health.ingestAppleHealthSync(health.parseAppleHealthSyncRequest({ deletedWorkoutIds: [id] }));
     for (const shoe of [peg, speed]) db.deleteShoe(shoe.id);
+  });
+
+  it('keeps workouts started by themselves off the plan, with their steps', () => {
+    const intervals = {
+      title: '3 × 800 m',
+      workoutType: 'intervals',
+      structure: {
+        blocks: [{ repeat: 3, steps: [{ purpose: 'work', distanceMeters: 800 }, { purpose: 'recovery', durationSeconds: 120 }] }],
+      },
+    };
+    const lift: HealthWorkoutUpload = {
+      id: 'HK-ADHOC-LIFT',
+      activityType: 'functionalStrengthTraining',
+      startDate: '2026-11-03T23:00:00Z',
+      endDate: '2026-11-03T23:30:00Z',
+      timeZone: 'America/Chicago',
+      durationSeconds: 1800,
+    };
+    const ids = ['HK-ADHOC-RUN', 'HK-ADHOC-BAD', lift.id];
+    const parsed = health.parseAppleHealthSyncRequest({
+      workouts: [
+        { ...syntheticRun(ids[0], '2026-11-03T12:00:00Z', 30), adHocWorkout: { ...intervals, course: { start: [1, 2] } } },
+        // One this server can't read is an ordinary run.
+        { ...syntheticRun(ids[1], '2026-11-04T12:00:00Z', 30), adHocWorkout: { title: 'Swim', workoutType: 'swim' } },
+        { ...lift, adHocWorkout: { title: 'Core Circuit', workoutType: 'strength' } },
+      ],
+    });
+    health.ingestAppleHealthSync(parsed);
+    const runs = db.listSyncedRuns({ source: 'apple_health' });
+    const [adHoc, ordinary] = ids.map((id) => runs.find((run) => run.id === id));
+    assert.equal(adHoc?.name, '3 × 800 m');
+    assert.deepEqual(adHoc?.adHocWorkout, intervals);
+    assert.ok(ordinary && !ordinary.adHocWorkout);
+
+    const day = (id: string, date: string, workoutType: 'easy' | 'strength') => ({
+      id, date, workoutType, dayOfWeek: '', title: id, targetDistanceKm: 5, targetDurationMinutes: 30,
+      targetPaceDescription: '', targetHrZone: '', details: '', rationale: '',
+    });
+    const options = { timezone: 'America/Chicago' };
+    const ran = matchSyncedRunsToPlan([day('tue', '2026-11-03', 'easy'), day('wed', '2026-11-04', 'easy')], runs, options);
+    assert.deepEqual(ran.plan.map((workout) => Boolean(workout.completed)), [false, true]);
+    const lifted = matchHealthStrengthWorkoutsToPlan([day('tue', '2026-11-03', 'strength')], parsed.workouts, options);
+    assert.ok(!lifted.plan[0].completed);
+    assert.deepEqual(
+      health.listAdHocStrength('apple_health').map(({ workoutId, date, title }) => ({ workoutId, date, title })),
+      [{ workoutId: lift.id, date: '2026-11-03', title: 'Core Circuit' }]
+    );
+
+    health.ingestAppleHealthSync(health.parseAppleHealthSyncRequest({ deletedWorkoutIds: ids }));
+  });
+
+  it('refuses workouts a watch could not follow', () => {
+    const step = { purpose: 'work', durationSeconds: 60 };
+    const error = (workout: object) => {
+      const parsed = parseWorkoutTemplate({ title: 'Test', workoutType: 'intervals', ...workout });
+      return parsed.ok ? '' : parsed.error;
+    };
+    const blocks = (repeat: number, ...steps: object[]) => ({ structure: { blocks: [{ repeat, steps }] } });
+    assert.equal(error(blocks(6, step)), '');
+    assert.match(error(blocks(1e9, step)), /1 to 120/);
+    assert.match(error(blocks(100, step, step)), /at most 120 steps/);
+    assert.match(error(blocks(1, { ...step, purpose: 'recovery' })), /not a recovery/);
+    assert.match(error(blocks(1, { ...step, distanceMeters: 400 })), /not both/);
+    assert.match(error({ ...blocks(1, { purpose: 'work', distanceMeters: 400 }), treadmill: true }), /by time/);
+    assert.match(error({ workoutType: 'rest' }), /not supported/);
+    assert.match(error({ title: ' ' }), /title/);
+    assert.equal(parseWorkoutTemplate(null).ok, false);
   });
 
   it('accepts uploads from one device until another takes over', () => {

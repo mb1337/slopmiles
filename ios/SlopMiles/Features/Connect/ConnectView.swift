@@ -47,6 +47,12 @@ struct ConnectView: View {
                         }
                     }
                     submitButton
+                    if case .onboarding = model.phase {
+                        Button("Use Without a Server") { model.useWithoutServer() }
+                            .buttonStyle(GhostButtonStyle(color: SlopTheme.muted))
+                            .frame(maxWidth: .infinity)
+                            .disabled(isWorking)
+                    }
                 }
                 .padding(.top, 24)
                 .overlay(alignment: .top) { Hairline() }

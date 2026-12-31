@@ -12,6 +12,8 @@ final class AppSession {
     private(set) var settings: AppSettings?
     private(set) var reports: [WeeklyReport] = []
     private(set) var runs: [SyncedRun] = []
+    /// Strength workouts started by themselves, which are on no plan.
+    private(set) var adHocStrength: [AdHocStrength] = []
     private(set) var races: [RaceEvent] = []
     /// The athlete's tracks and measured courses. Nil until loaded, and from servers without them.
     private(set) var courses: [MeasuredCourse]?
@@ -86,6 +88,8 @@ final class AppSession {
 
     @ObservationIgnored private var generationWatcher: Task<Void, Never>?
 
+    /// The athlete's own workouts, to start any day.
+    let library: WorkoutLibrary
     let coach: CoachStore
     /// Apple Health uploads from this phone.
     let health: HealthSyncController
@@ -103,12 +107,14 @@ final class AppSession {
 
     init(
         client: APIClient,
+        library: WorkoutLibrary? = nil,
         health: HealthSyncController? = nil,
         watch: WatchWorkoutController? = nil,
         onAuthLost: @escaping () -> Void
     ) {
         self.client = client
         self.onAuthLost = onAuthLost
+        self.library = library ?? WorkoutLibrary(file: .temporaryDirectory.appending(path: "\(UUID().uuidString).json"))
         self.coach = CoachStore()
         self.health = health ?? HealthSyncController(serverURL: client.baseURL)
         self.watch = watch ?? WatchWorkoutController(serverURL: client.baseURL)
@@ -116,6 +122,12 @@ final class AppSession {
         coach.session = self
         self.health.session = self
         push.session = self
+        self.library.onChange = { [weak self] in self?.updateWatch() }
+        self.library.connect(to: client.baseURL, WorkoutLibrary.Remote(
+            list: { [weak self] in try await self.connected().call { try await $0.savedWorkouts() } },
+            put: { [weak self] workout in try await self.connected().call { try await $0.saveWorkout(workout) } },
+            delete: { [weak self] id in try await self.connected().call { try await $0.deleteSavedWorkout(id: id) } }
+        ))
     }
 
     /// Where runs come from on the server ("Apple Health" or "Demo").
@@ -163,6 +175,8 @@ final class AppSession {
             units: units.units, plans: [], tracks: [], shoes: [], accent: SlopTheme.widgetColors(theme).accentDark,
             theme: theme
         ))
+        library.onChange = nil
+        library.disconnect()
         shoeImages.removeAll()
         curationRefresh?.cancel()
         curationRefresh = nil
@@ -176,7 +190,8 @@ final class AppSession {
             today: today,
             reviewDayOfWeek: settings?.schedule.dayOfWeek ?? 0,
             dataSource: settings?.dataSource,
-            timeZone: timeZone
+            timeZone: timeZone,
+            strength: adHocStrength
         )
         publishWidgetSnapshot()
         if syncWatch { updateWatch() }
@@ -219,7 +234,8 @@ final class AppSession {
             courses: courses,
             shoes: hasLoadedShoes ? WatchLink.shoes(shoes, naming: shoeNaming) : nil,
             accent: SlopTheme.widgetColors(settings.themeColor).accentDark,
-            theme: settings.themeColor
+            theme: settings.themeColor,
+            saved: library.watchPlans(courses: (courses ?? []).filter { !$0.isTrack }.map(\.course))
         )) { [weak self] shoe in
             try? await self?.call { try await $0.shoeImageData(id: shoe.id, version: self?.shoe(id: shoe.id)?.imageUpdatedAt) }
         }
@@ -240,6 +256,7 @@ final class AppSession {
     func refreshAll(includeRunsAndReports: Bool = true) async {
         refreshCount += 1
         defer { refreshCount -= 1 }
+        library.sync()
         async let meta: Void = checkCompatibility()
         async let settings: Void = loadSettings()
         async let races: Void = loadRaces()
@@ -449,6 +466,7 @@ final class AppSession {
     func loadRuns() async throws {
         let response = try await call { try await $0.runs() }
         runs = response.runs.sorted { $0.startDate > $1.startDate }
+        adHocStrength = response.adHocStrength ?? []
         lastRunSync = response.liveSync?.fetchedAt
         hasLoadedRuns = true
         rebuildTrainingWeeks()
@@ -746,6 +764,8 @@ final class AppSession {
         try await call { try await $0.deleteAllData() }
         reports = []
         runs = []
+        adHocStrength = []
+        library.removeAll()
         races = []
         courses = nil
         fitness = nil
@@ -924,5 +944,13 @@ final class AppSession {
             runs = serverRuns.sorted { $0.startDate > $1.startDate }
             rebuildTrainingWeeks()
         }
+    }
+}
+
+private extension AppSession? {
+    /// The session behind a request that outlived it, as after signing out.
+    func connected() throws -> AppSession {
+        guard let self else { throw CancellationError() }
+        return self
     }
 }

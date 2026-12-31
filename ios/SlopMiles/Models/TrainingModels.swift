@@ -1,24 +1,5 @@
 import Foundation
 
-nonisolated enum WorkoutType: String, LenientStringEnum, CaseIterable {
-    case easy, recovery, tempo, intervals, long, hills, race, strength, cross, rest
-    case other
-
-    static let unknownCase = WorkoutType.other
-
-    /// Mirrors `isRunWorkoutType` in shared/workoutUtils.ts.
-    var isRun: Bool {
-        switch self {
-        case .strength, .cross, .rest: false
-        default: true
-        }
-    }
-
-    /// Mirrors `canManuallyCompleteWorkout`: running workouts complete when a synced
-    /// run matches them; only cross-training and strength are checked off by hand.
-    var isManuallyCompletable: Bool { self == .cross || self == .strength }
-}
-
 nonisolated struct MatchedSyncedRun: Codable, Sendable, Hashable {
     var runId: String
     var name: String
@@ -87,6 +68,55 @@ nonisolated struct MatchedHealthStrength: Codable, Sendable, Hashable {
 
     private var energyText: String? {
         (activeEnergyKcal ?? 0) > 0 ? "\(Int((activeEnergyKcal ?? 0).rounded())) kcal" : nil
+    }
+}
+
+/// A strength workout started by itself, for the day it was done on. Mirrors `AdHocStrength` in shared/types.ts.
+nonisolated struct AdHocStrength: Codable, Sendable, Hashable, Identifiable {
+    /// Local `YYYY-MM-DD`.
+    var date: String
+    var title: String
+    var strength: MatchedHealthStrength
+
+    var id: String { strength.workoutId }
+
+    private enum CodingKeys: String, CodingKey { case date, title }
+
+    init(date: String, title: String, strength: MatchedHealthStrength) {
+        (self.date, self.title, self.strength) = (date, title, strength)
+    }
+
+    /// The server puts them all on one level.
+    init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        date = try c.decode(String.self, forKey: .date)
+        title = try c.decode(String.self, forKey: .title)
+        strength = try MatchedHealthStrength(from: decoder)
+    }
+
+    func encode(to encoder: any Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(date, forKey: .date)
+        try c.encode(title, forKey: .title)
+        try strength.encode(to: encoder)
+    }
+}
+
+nonisolated extension PlannedWorkout {
+    /// The workout a run was started as by itself, in the shape a run is compared with (`adHocPlannedWorkout`).
+    init?(adHoc run: SyncedRun, date: String) {
+        guard let workout = run.adHocWorkout else { return nil }
+        self.init(
+            id: "adhoc-\(run.id)", dayOfWeek: "", date: date, title: workout.title, workoutType: workout.workoutType,
+            targetDistanceKm: workout.targetDistanceKm ?? 0, targetDurationMinutes: workout.targetDurationMinutes ?? 0,
+            targetPaceDescription: workout.targetPaceDescription, targetHrZone: workout.targetHrZone,
+            structure: workout.structure, treadmill: workout.treadmill, track: workout.track,
+            matchedRuns: [MatchedSyncedRun(
+                runId: run.id, name: run.name, sportType: run.sportType, startDate: run.startDate,
+                distanceMeters: run.distanceMeters, movingTimeSeconds: run.movingTimeSeconds,
+                averageSpeedMps: run.averageSpeedMps, averageHeartrate: run.averageHeartrate
+            )]
+        )
     }
 }
 

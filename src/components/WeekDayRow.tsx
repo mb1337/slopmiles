@@ -22,6 +22,7 @@ import { splitRowClass } from './SplitList';
 
 const UNPLANNED_RUN_HEX = '#10B981';
 
+/** A workout started by itself doesn't stand in for the planned one. */
 export function isMissedDay(day: TrainingDay): boolean {
   const { workout } = day;
   return (
@@ -29,7 +30,7 @@ export function isMissedDay(day: TrainingDay): boolean {
     workout !== null &&
     workout.workoutType !== 'rest' &&
     !workout.completed &&
-    day.runs.length === 0
+    day.runs.every((run) => run.adHocWorkout)
   );
 }
 
@@ -38,7 +39,10 @@ export function getDayMinutes(day: TrainingDay): { planned: number; done: number
   const { workout } = day;
   const planned = workout?.targetDurationMinutes ?? 0;
   if (day.runs.length > 0) return { planned, done: Math.round(day.loggedMovingSeconds / 60) };
-  if (!workout) return { planned, done: 0 };
+  if (!workout) {
+    const seconds = day.adHocStrength.reduce((sum, strength) => sum + strength.durationSeconds, 0);
+    return { planned, done: Math.round(seconds / 60) };
+  }
   const strength = workout.workoutType === 'strength' ? getSyncedStrength(workout) : undefined;
   if (strength) return { planned, done: Math.round(strength.durationSeconds / 60) };
   // Checked off by hand: nothing was recorded, so it counts as done to plan.
@@ -51,6 +55,7 @@ export function getDayTitle(day: TrainingDay): string {
   if (day.runs.length === 1) return day.runs[0].name;
   if (day.runs.length > 1) return `${day.runs[0].name} +${day.runs.length - 1}`;
   if (day.races.length > 0) return day.races[0].name;
+  if (day.adHocStrength.length > 0) return day.adHocStrength[0].title;
   // No workout means the day sits outside any plan (planned rest days carry a 'rest' workout).
   return day.isPast ? 'No run' : 'Not planned';
 }
@@ -96,8 +101,8 @@ export function WeekDayRow({
   const style = workout ? (WORKOUT_STYLES[workout.workoutType] ?? WORKOUT_STYLES.easy) : null;
   const hasRuns = day.runs.length > 0;
   const isMissed = isMissedDay(day);
-  const isEmpty = !workout && !hasRuns && day.races.length === 0;
-  const isDone = workout ? isWorkoutCompleted(workout) : hasRuns;
+  const isEmpty = !workout && !hasRuns && day.races.length === 0 && day.adHocStrength.length === 0;
+  const isDone = workout ? isWorkoutCompleted(workout) : hasRuns || day.adHocStrength.length > 0;
   const { planned, done } = getDayMinutes(day);
   // A run on a rest day is extra, not rest, so it takes the unplanned color.
   const barHex = style && workout?.workoutType !== 'rest' ? style.hex : UNPLANNED_RUN_HEX;

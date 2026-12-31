@@ -39,6 +39,7 @@ import type {
   RunCorrectionOriginal,
   RunNote,
   RunShoeAssignment,
+  SavedWorkout,
   ScheduleConfig,
   SchedulerLogEntry,
   Shoe,
@@ -50,6 +51,7 @@ import type {
   WeeklyReviewAnalysis,
   VdotHistoryEntry,
   VdotRecord,
+  WorkoutTemplate,
 } from '../shared/types.js';
 import type { ModelChoice } from '../shared/aiModels.js';
 import type { VdotDraft } from '../shared/vdot.js';
@@ -330,6 +332,15 @@ db.exec(`
     run_id TEXT PRIMARY KEY,
     shoe_id TEXT NOT NULL,
     assigned_at TEXT NOT NULL
+  );
+
+  -- Workouts the athlete keeps to start again, on no day
+  CREATE TABLE IF NOT EXISTS saved_workouts (
+    id TEXT PRIMARY KEY,
+    workout_json TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    last_used_at TEXT
   );
 
   CREATE TABLE IF NOT EXISTS courses (
@@ -1529,6 +1540,8 @@ export function listHealthWorkouts(options?: {
   endDate?: string;
   runsOnly?: boolean;
   nonRunsOnly?: boolean;
+  /** Only those started as a workout of their own. Finds them without reading every series. */
+  adHocOnly?: boolean;
   ids?: string[];
   limit?: number;
 }): HealthWorkoutUpload[] {
@@ -1545,6 +1558,7 @@ export function listHealthWorkouts(options?: {
   }
   if (options?.runsOnly) clauses.push('is_run = 1');
   if (options?.nonRunsOnly) clauses.push('is_run = 0');
+  if (options?.adHocOnly) clauses.push(`instr(workout_json, '"adHocWorkout"') > 0`);
   if (options?.ids) {
     if (options.ids.length === 0) return [];
     clauses.push(`id IN (${options.ids.map(() => '?').join(', ')})`);
@@ -3249,6 +3263,51 @@ export function deleteCourse(id: string): boolean {
   return deleted;
 }
 
+// Saved workouts
+interface SavedWorkoutRow {
+  id: string;
+  workout_json: string;
+  created_at: string;
+  updated_at: string;
+  last_used_at: string | null;
+}
+
+/** The most recently used or changed first. */
+export function listSavedWorkouts(): SavedWorkout[] {
+  const rows = db
+    .prepare('SELECT * FROM saved_workouts ORDER BY COALESCE(last_used_at, updated_at) DESC, id ASC')
+    .all() as unknown as SavedWorkoutRow[];
+  return rows.map((row) => ({
+    id: row.id,
+    workout: JSON.parse(row.workout_json) as WorkoutTemplate,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+    ...(row.last_used_at ? { lastUsedAt: row.last_used_at } : {}),
+  }));
+}
+
+/** Creates or replaces a saved workout. One that was already there keeps when it was created. */
+export function saveSavedWorkout(saved: SavedWorkout): void {
+  db.prepare(
+    `INSERT INTO saved_workouts (id, workout_json, created_at, updated_at, last_used_at)
+     VALUES (?, ?, ?, ?, ?)
+     ON CONFLICT(id) DO UPDATE SET
+       workout_json = excluded.workout_json,
+       updated_at = excluded.updated_at,
+       last_used_at = COALESCE(excluded.last_used_at, saved_workouts.last_used_at)`
+  ).run(
+    saved.id,
+    JSON.stringify(saved.workout),
+    saved.createdAt,
+    saved.updatedAt,
+    saved.lastUsedAt ?? null
+  );
+}
+
+export function deleteSavedWorkout(id: string): boolean {
+  return db.prepare('DELETE FROM saved_workouts WHERE id = ?').run(id).changes > 0;
+}
+
 // Coach Memories
 interface CoachMemoryRow {
   id: string;
@@ -4764,7 +4823,7 @@ export function recordApnsDeliveryResult(id: string, result: { ok: boolean; erro
 
 /**
  * Permanently deletes all user training data (synced runs & corrections, weekly plans & reviews,
- * roadmaps & assessments, coach notes/memories, chat sessions & messages, races, courses,
+ * roadmaps & assessments, coach notes/memories, chat sessions & messages, races, courses, saved workouts,
  * live runs cache, and scheduler run logs) while preserving connections, settings, and auth sessions.
  */
 export function deleteAllUserData(): DeletedDataCounts {
@@ -4786,6 +4845,7 @@ export function deleteAllUserData(): DeletedDataCounts {
     const runShoes = Number(db.prepare('DELETE FROM run_shoes').run().changes) || 0;
     const shoes = Number(db.prepare('DELETE FROM shoes').run().changes) || 0;
     const courses = Number(db.prepare('DELETE FROM courses').run().changes) || 0;
+    const savedWorkouts = Number(db.prepare('DELETE FROM saved_workouts').run().changes) || 0;
 
     deleteAllShoeImageFiles();
 
@@ -4818,6 +4878,7 @@ export function deleteAllUserData(): DeletedDataCounts {
       shoes,
       runShoes,
       courses,
+      savedWorkouts,
     };
   });
 }

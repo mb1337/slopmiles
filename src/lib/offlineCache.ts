@@ -1,5 +1,6 @@
 import { sharesHistory } from '../../shared/dataSources';
 import type {
+  AdHocStrength,
   AppSettings,
   AssessmentRecord,
   LiveRunsSyncState,
@@ -35,6 +36,7 @@ export interface OfflineCurrentWeekSnapshot {
   assessments: AssessmentRecord[];
   runs: SyncedRun[];
   races: RaceEvent[];
+  adHocStrength?: AdHocStrength[];
   shoes?: ShoeWithStats[];
   liveSync: LiveRunsSyncState | null;
 }
@@ -49,6 +51,7 @@ export function buildOfflineCurrentWeekSnapshot(params: {
   assessments: AssessmentRecord[];
   persistedRuns: SyncedRun[];
   races: RaceEvent[];
+  adHocStrength?: AdHocStrength[];
   shoes?: ShoeWithStats[];
   liveSync: LiveRunsSyncState | null;
   todayIso: string;
@@ -61,6 +64,7 @@ export function buildOfflineCurrentWeekSnapshot(params: {
     assessments,
     persistedRuns,
     races,
+    adHocStrength = [],
     shoes = [],
     liveSync,
     todayIso,
@@ -78,6 +82,7 @@ export function buildOfflineCurrentWeekSnapshot(params: {
     reports: sourceReports,
     runs: combinedRuns,
     races,
+    adHocStrength,
     todayIso,
     reviewDayOfWeek: settings.schedule.dayOfWeek,
     timezone: settings.schedule.timezone,
@@ -150,6 +155,7 @@ export function buildOfflineCurrentWeekSnapshot(params: {
     assessments: retainedAssessments,
     runs: retainedRuns,
     races: retainedRaces,
+    adHocStrength: adHocStrength.filter(({ date }) => date >= windowStart && date <= windowEnd),
     shoes,
     liveSync: compactLiveSync,
   };
@@ -183,6 +189,7 @@ export function parseOfflineSnapshot(raw: string | null): OfflineCurrentWeekSnap
       assessments: Array.isArray(parsed.assessments) ? parsed.assessments : [],
       runs: parsed.runs,
       races: parsed.races,
+      adHocStrength: Array.isArray(parsed.adHocStrength) ? parsed.adHocStrength : [],
       shoes: Array.isArray(parsed.shoes) ? parsed.shoes : [],
       liveSync: parsed.liveSync ?? null,
     };

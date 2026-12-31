@@ -1779,7 +1779,7 @@ export function SettingsView({
                 <p className="mt-1.5 max-w-2xl text-xs leading-relaxed text-stone-600 dark:text-stone-400 sm:text-sm">
                   Permanently remove all synced runs, synced watch &amp; health data (Apple Health and
                   Garmin), training plans, weekly reviews, roadmaps, assessments, coach notes, chat
-                  history, shoes, races, and VDOT. Your Garmin and AI connections, training profile,
+                  history, shoes, races, saved workouts, and VDOT. Your Garmin and AI connections, training profile,
                   theme, and schedule settings will stay intact.
                 </p>
               </div>
@@ -1838,6 +1838,7 @@ export function SettingsView({
             <li>Coach notes &amp; chat history</li>
             <li>Shoes &amp; their photos</li>
             <li>Tracks and measured courses</li>
+            <li>Saved workouts</li>
             <li>Races, VDOT history &amp; review logs</li>
           </ul>
           <p className="border-l-2 border-black/[0.12] pl-3 text-xs text-stone-600 dark:border-white/[0.15] dark:text-stone-300">

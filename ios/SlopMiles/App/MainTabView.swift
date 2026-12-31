@@ -25,6 +25,8 @@ struct MainTabView: View {
     @SceneStorage("selectedTab") private var selection: Section = .training
     @SceneStorage("settingsPage") private var settingsPage: SettingsView.Page = .profile
     @State private var wasBackgrounded = false
+    /// The athlete's own workouts, which open from Training.
+    @State private var workoutPath: [WorkoutRoute] = []
     private var registrar: PushRegistrar { .shared }
 
     var body: some View {
@@ -137,6 +139,7 @@ struct MainTabView: View {
             selection = .settings
             session.showNotificationSettings = true
         }
+        if selection == .training { workoutPath = [] }
         // The data behind the notification (a new plan or review) may not be loaded yet.
         Task { await session.refreshAll() }
     }
@@ -144,7 +147,13 @@ struct MainTabView: View {
     @ViewBuilder
     private func content(for section: Section) -> some View {
         switch section {
-        case .training: TrainingView().clearsWindowControls()
+        case .training:
+            NavigationStack(path: $workoutPath) {
+                TrainingView(openWorkouts: { workoutPath = [.library] })
+                    .clearsWindowControls()
+                    .toolbarVisibility(.hidden, for: .navigationBar)
+                    .workoutDestinations(path: $workoutPath)
+            }
         case .roadmap: RoadmapView().clearsWindowControls()
         // Has a navigation stack, whose pages clear them themselves.
         case .chat: CoachView()

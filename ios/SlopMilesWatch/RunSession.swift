@@ -130,13 +130,24 @@ final class RunSession: NSObject {
     /// The iPhone opened the app, and says in a moment which workout it's for. Without one getting ready
     /// the watch could put the app back to sleep before that, so this begins with today's of that kind.
     func prepareForPhone(_ configuration: HKWorkoutConfiguration) async {
-        guard phase == .idle, let plan = PhoneLink.shared.todaysPlans().first(where: {
+        guard phase == .idle else { return }
+        let plan = PhoneLink.shared.todaysPlans().first {
             let own = $0.healthConfiguration
             return !PhoneLink.shared.isDone($0) && own.activityType == configuration.activityType
                 && own.locationType == configuration.locationType
-        }) else { return }
-        await prepare(plan)
-        if phase == .ready, upcoming?.planID == plan.id { isGuess = true }
+        }
+        if let plan {
+            await prepare(plan)
+        } else if configuration.activityType == .running {
+            // One of the athlete's own, then. It takes this one's place in a moment.
+            await prepare(plan: nil, units: PhoneLink.shared.units, on: configuration.locationType == .indoor ? .treadmill : .road)
+        } else {
+            await prepare(strength: StrengthPlan(
+                id: "", date: "", title: String(localized: "Strength"), structure: StrengthStructure(blocks: []), isDone: false
+            ))
+        }
+        // Not when the iPhone was faster and has already said.
+        if phase == .ready, upcoming?.planID == plan?.id || upcoming?.planID == "" { isGuess = true }
     }
 
     /// The iPhone's start screen. Asking twice changes nothing, and a workout going on is left alone.
@@ -805,6 +816,12 @@ final class RunSession: NSObject {
         if let title { metadata[HKMetadataKeyWorkoutBrandName] = title }
         if strength == nil, let shoe { metadata[WatchShoe.healthKey] = shoe.id }
         try? await builder.addMetadata(metadata)
+        // By itself, so the rest is kept if Health won't take it.
+        if let template = (strength.map { $0.plan?.template } ?? engine.plan?.template)?.healthValue {
+            do { try await builder.addMetadata([WorkoutTemplate.healthKey: template]) } catch {
+                Self.log.error("Couldn't add the workout's steps: \(error)")
+            }
+        }
 
         // Each step on its own, so the coach can compare it with the plan. They're added now, when
         // the athlete's corrections are all in.

@@ -1,8 +1,22 @@
 # SlopMiles for iOS and iPadOS
 
-A native SwiftUI companion app for a self-hosted SlopMiles server, for iPhone and iPad. It talks to the same `/api` routes as the web app with a bearer token, following the contract in [`MOBILE_API.md`](../MOBILE_API.md).
+A native SwiftUI app for iPhone, iPad and Apple Watch. On its own it builds workouts and starts them on your watch. Connected to a self-hosted SlopMiles server, it adds plans, an AI coach, your run history, shoes and races. It talks to the same `/api` routes as the web app with a bearer token, following the contract in [`MOBILE_API.md`](../MOBILE_API.md).
 
 ## Features
+
+### Without a server
+
+A new install opens on **Workouts**, with no account and nothing to set up.
+
+- **Build a workout**: pick a type and a time or distance, and press **Start on Apple Watch**. Warm-ups, repeats, cooldowns, pace or heart rate targets, a treadmill's speed and incline, and a track are there if you want them. Strength workouts are a list of exercises and rests.
+- **Saved, recent and ideas**: starting doesn't need saving, since the last 10 workouts you started are kept under **Recent**. Save one to rename, edit, duplicate or delete it. **Ideas** has six to start from.
+- **On the watch alone**: the 20 workouts you last used are on the watch too, under **My Workouts** (or right on its start screen when nothing is planned).
+- **Share** sends a workout as a JSON file. It has only the workout: no dates, results or notes, and not the course it's on, whose GPS positions could show where you live. Open such a file from Messages, Mail or Files, or with the import button, and the app shows what's in it before you save it.
+- **Settings** has units, theme and **Connect to a Server**. Your saved workouts come along. Runs are saved to Apple Health, but the app itself shows no history until it's connected.
+
+### With a server
+
+**Workouts** opens from the stopwatch at the top of Training, and your saved workouts are kept on the server. A workout you started by itself never completes the day's planned one: it's shown on its day separately, with what you set out to do next to what you did.
 
 The app mirrors the web app's layout and look: the same five tabs and bottom navigation (with a sync warning at the top of Training, only after a sync fails, instead of a header), and the same theme colors, mascots, light and dark palettes, and workout and phase colors.
 

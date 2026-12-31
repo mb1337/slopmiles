@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 import {
   Check,
   ChevronLeft,
@@ -16,6 +16,7 @@ import {
 import type {
   DefaultWorkoutTimes,
   MatchedHealthStrength,
+  PlannedWorkout,
   ShoeWithStats,
   SyncedRun,
   UnitPreference,
@@ -53,6 +54,7 @@ import { hasWorkoutTargets, isMeaningfulMetricLabel, PlanVsActual } from './Plan
 import { RunBreakdown } from './RunBreakdown';
 import { RunShoeQuickPicker } from './RunShoeQuickPicker';
 import { TreadmillDistanceEditor } from './TreadmillDistanceEditor';
+import { adHocPlannedWorkout } from '../../shared/workoutTemplates';
 import { getDayScheduledTime, getDayTitle, isMissedDay } from './WeekDayRow';
 import { WorkoutActions } from './WorkoutActions';
 import { WorkoutEffortLine } from './WorkoutEffortLine';
@@ -104,8 +106,11 @@ function MatchedToPlan() {
 function LoggedStrength({
   strength,
   timezone,
+  title,
 }: {
   strength: MatchedHealthStrength;
+  /** What it was started as, when that was by itself and not as the day's strength. */
+  title?: string;
   timezone?: string;
 }) {
   const { telemetry } = describeSyncedStrength(strength, timezone);
@@ -114,9 +119,9 @@ function LoggedStrength({
     <div>
       <div className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1">
         <h3 className="font-display min-w-0 break-words text-lg font-semibold text-slop-ink">
-          {healthStrengthActivityLabel(strength.activityType)}
+          {title ?? healthStrengthActivityLabel(strength.activityType)}
         </h3>
-        <MatchedToPlan />
+        {!title && <MatchedToPlan />}
       </div>
       {telemetry.length > 0 && (
         <div className="font-mono-num mt-1.5 flex flex-wrap gap-x-4 gap-y-1 text-xs font-semibold text-stone-600 dark:text-stone-400">
@@ -129,6 +134,31 @@ function LoggedStrength({
   );
 }
 
+/** A run started as a workout of its own, next to that workout's targets. */
+function AdHocTargets({
+  run,
+  date,
+  units,
+  isOffline,
+}: {
+  run: SyncedRun;
+  date: string;
+  units: UnitPreference;
+  isOffline: boolean;
+}) {
+  const workout = useMemo(() => adHocPlannedWorkout(run, date), [run, date]);
+  const runs = useMemo(() => [run], [run]);
+  const comparison = useWorkoutComparison(null, workout, runs, isOffline);
+  if (!workout || !hasAdHocTargets(workout)) return null;
+  return (
+    <div className="mb-3 mt-3">
+      <PlanVsActual workout={workout} session={combineRuns(runs)} comparison={comparison} runs={runs} units={units} />
+    </div>
+  );
+}
+
+const hasAdHocTargets = (workout: PlannedWorkout) => hasWorkoutTargets(workout) || Boolean(workout.structure);
+
 function LoggedRun({
   run,
   units,
@@ -136,6 +166,7 @@ function LoggedRun({
   isMatchedToWorkout,
   isComparedToPlan,
   isTreadmill,
+  targets,
   shoes = [],
   isOffline = false,
   onSelectRunShoe,
@@ -152,6 +183,8 @@ function LoggedRun({
   /** This run alone is next to the plan's targets, so leave its main metrics out here. */
   isComparedToPlan: boolean;
   isTreadmill: boolean;
+  /** What it was started as by itself, next to what was run. */
+  targets?: ReactNode;
   shoes?: ShoeWithStats[];
   isOffline?: boolean;
   onSelectRunShoe?: (runId: string, shoeId: string | null) => Promise<void>;
@@ -193,6 +226,7 @@ function LoggedRun({
         )}
       </div>
 
+      {targets}
       {!isComparedToPlan && (
         <Figures
           className={`mt-2 ${FIGURE_ROW_CLASS}`}
@@ -635,7 +669,7 @@ export function DayDetailContent({
         </>
       )}
 
-      {(day.runs.length > 0 || syncedStrength) && (
+      {(day.runs.length > 0 || syncedStrength || day.adHocStrength.length > 0) && (
         <div className={workout ? SECTION_CLASS : ''}>
           {day.runs.length > 1 && (
             <p className="mb-4 text-sm text-stone-600 dark:text-stone-400">
@@ -652,6 +686,14 @@ export function DayDetailContent({
                 <LoggedStrength strength={syncedStrength} timezone={timezone} />
               </div>
             )}
+            {day.adHocStrength.map((strength) => (
+              <LoggedStrength
+                key={strength.workoutId}
+                strength={strength}
+                title={strength.title}
+                timezone={timezone}
+              />
+            ))}
             {day.runs.map((run) => (
               <div key={run.id}>
                 <LoggedRun
@@ -660,9 +702,11 @@ export function DayDetailContent({
                   timezone={timezone}
                   isMatchedToWorkout={matchedRunIds.has(run.id)}
                   isComparedToPlan={
-                    comparedSession !== undefined &&
-                    sessionRuns.length === 1 &&
-                    matchedRunIds.has(run.id)
+                    run.adHocWorkout
+                      ? hasAdHocTargets(adHocPlannedWorkout(run, day.date)!)
+                      : comparedSession !== undefined &&
+                        sessionRuns.length === 1 &&
+                        matchedRunIds.has(run.id)
                   }
                   isTreadmill={isTreadmillRun(
                     run,
@@ -678,6 +722,11 @@ export function DayDetailContent({
                     onSaveRunNote ? (noteId, content) => onSaveRunNote(run.id, noteId, content) : undefined
                   }
                   onDeleteRunNote={onDeleteRunNote}
+                  targets={
+                    run.adHocWorkout && (
+                      <AdHocTargets run={run} date={day.date} units={units} isOffline={isOffline} />
+                    )
+                  }
                 />
               </div>
             ))}
@@ -685,7 +734,7 @@ export function DayDetailContent({
         </div>
       )}
 
-      {!workout && day.runs.length === 0 && day.races.length === 0 && (
+      {!workout && day.runs.length === 0 && day.races.length === 0 && day.adHocStrength.length === 0 && (
         <p className="text-sm text-stone-500 dark:text-stone-400">
           {day.isPast ? 'No run was planned or logged.' : 'Nothing is planned for this day yet.'}
         </p>

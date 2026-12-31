@@ -1,5 +1,6 @@
 import { sharesHistory } from './dataSources.js';
 import type {
+  AdHocStrength,
   DataSourceMode,
   PlannedWorkout,
   RaceEvent,
@@ -35,6 +36,8 @@ export interface TrainingDay {
   workoutReportId: string | null;
   runs: SyncedRun[];
   races: RaceEvent[];
+  /** Strength done that day that is on no plan. */
+  adHocStrength: AdHocStrength[];
   loggedMovingSeconds: number;
   loggedDistanceMeters: number;
 }
@@ -193,6 +196,7 @@ export interface BuildTrainingWeeksOptions {
   reports: WeeklyReportRecord[];
   runs: SyncedRun[];
   races?: RaceEvent[];
+  adHocStrength?: AdHocStrength[];
   todayIso: string;
   reviewDayOfWeek: number;
   timezone?: string;
@@ -279,6 +283,9 @@ export function buildTrainingWeeks(options: BuildTrainingWeeksOptions): Training
     }
   }
 
+  const strengthByDate = Map.groupBy(options.adHocStrength ?? [], ({ date }) => date);
+  for (const date of strengthByDate.keys()) trackDate(date);
+
   // Index workouts by date (newest report wins for a given date)
   const workoutByDate = new Map<string, { workout: PlannedWorkout; report: WeeklyReportRecord }>();
   for (const rep of sortedReports) {
@@ -352,6 +359,7 @@ export function buildTrainingWeeks(options: BuildTrainingWeeksOptions): Training
         workoutReportId,
         runs: dayRuns,
         races: racesByDate.get(date) ?? [],
+        adHocStrength: (strengthByDate.get(date) ?? []).toSorted((a, b) => a.startDate.localeCompare(b.startDate)),
         loggedMovingSeconds,
         loggedDistanceMeters,
       });

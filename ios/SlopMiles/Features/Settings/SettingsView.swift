@@ -222,18 +222,29 @@ private struct ProfilePage: View {
             }
         )
         return SettingsSection(String(localized: "Theme")) {
-            Picker("Appearance mode", selection: mode) {
-                Text("System").tag(AppearancePreference.system)
-                Text("Light").tag(AppearancePreference.light)
-                Text("Dark").tag(AppearancePreference.dark)
-            }
-            .pickerStyle(.segmented)
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 3), spacing: 10) {
-                ForEach(ThemeColorID.allCases, id: \.self) { color in
-                    ThemeSwatch(color: color, isActive: settings.themeColor == color) {
-                        Task { await $error.capture("Couldn't change theme") { try await session.setThemeColor(color) } }
-                    }
-                }
+            ThemePicker(mode: mode, color: Binding(
+                get: { settings.themeColor },
+                set: { color in Task { await $error.capture("Couldn't change theme") { try await session.setThemeColor(color) } } }
+            ))
+        }
+    }
+}
+
+/// Light or dark, and the accent color.
+struct ThemePicker: View {
+    @Binding var mode: AppearancePreference
+    @Binding var color: ThemeColorID
+
+    var body: some View {
+        Picker("Appearance mode", selection: $mode) {
+            Text("System").tag(AppearancePreference.system)
+            Text("Light").tag(AppearancePreference.light)
+            Text("Dark").tag(AppearancePreference.dark)
+        }
+        .pickerStyle(.segmented)
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 3), spacing: 10) {
+            ForEach(ThemeColorID.allCases, id: \.self) { choice in
+                ThemeSwatch(color: choice, isActive: color == choice) { color = choice }
             }
         }
     }

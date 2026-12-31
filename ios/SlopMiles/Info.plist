@@ -20,6 +20,24 @@
 			</array>
 		</dict>
 	</array>
+	<!-- Workouts are shared as JSON files, which open here from Messages, Mail and Files. -->
+	<key>CFBundleDocumentTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleTypeName</key>
+			<string>SlopMiles Workout</string>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>LSHandlerRank</key>
+			<string>Alternate</string>
+			<key>LSItemContentTypes</key>
+			<array>
+				<string>public.json</string>
+			</array>
+		</dict>
+	</array>
+	<key>LSSupportsOpeningDocumentsInPlace</key>
+	<false/>
 	<!-- How Siri may hear the app's name. -->
 	<key>INAlternativeAppNames</key>
 	<array>

@@ -6,6 +6,9 @@ import Observation
 @Observable
 final class AppModel {
     enum Phase {
+        /// No server: the athlete's own workouts, kept on the phone.
+        case local(LocalSession)
+        /// Signed out of a server, or its sign-in ran out.
         case onboarding
         case signedIn(AppSession)
     }
@@ -15,6 +18,12 @@ final class AppModel {
     private(set) var lastServerURL: URL?
     /// Why the app returned to pairing (e.g. a revoked token), shown on the connect screen.
     var signedOutReason: String?
+    /// The athlete's own workouts, with or without a server.
+    let library: WorkoutLibrary
+    /// Shows pairing over the app that runs without a server.
+    var showsConnect = false
+    /// A workout file that was opened from outside the app, or picked in it.
+    var openedFile: URL?
     /// Pairing link received via `slopmiles://pair?...` deep link, consumed by `ConnectView`.
     var pendingPairing: PairingPayload?
 
@@ -25,10 +34,14 @@ final class AppModel {
 
     private let defaults: UserDefaults
 
-    init(defaults: UserDefaults = .standard) {
+    init(defaults: UserDefaults = .standard, library: WorkoutLibrary? = nil) {
         self.defaults = defaults
+        self.library = library ?? WorkoutLibrary()
         phase = .onboarding
-        guard let stored = defaults.string(forKey: Keys.serverURL), let url = URL(string: stored) else { return }
+        guard let stored = defaults.string(forKey: Keys.serverURL), let url = URL(string: stored) else {
+            phase = .local(LocalSession(library: self.library, defaults: defaults))
+            return
+        }
         lastServerURL = url
         let token = Keychain.token(for: url)
         if token != nil || defaults.bool(forKey: Keys.authDisabled) {
@@ -81,7 +94,16 @@ final class AppModel {
         defaults.set(token == nil, forKey: Keys.authDisabled)
         lastServerURL = serverURL
         signedOutReason = nil
+        showsConnect = false
         phase = .signedIn(makeSession(client: APIClient(baseURL: serverURL, token: token)))
+    }
+
+    /// Goes on with only this phone, from the connect screen.
+    func useWithoutServer() {
+        guard case .onboarding = phase else { return }
+        defaults.removeObject(forKey: Keys.serverURL)
+        signedOutReason = nil
+        phase = .local(LocalSession(library: library, defaults: defaults))
     }
 
     // MARK: Sign-out
@@ -123,7 +145,7 @@ final class AppModel {
     }
 
     private func makeSession(client: APIClient) -> AppSession {
-        let session = AppSession(client: client) { [weak self] in self?.handleAuthLost() }
+        let session = AppSession(client: client, library: library) { [weak self] in self?.handleAuthLost() }
         // Resume Apple Health background delivery as early as possible after launch.
         session.health.start()
         return session

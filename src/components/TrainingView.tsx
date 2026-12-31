@@ -11,6 +11,7 @@ import type {
   ShoeWithStats,
   SyncedRun,
   WeeklyReportRecord,
+  AdHocStrength,
 } from '../../shared/types';
 import {
   addDaysIso,
@@ -62,6 +63,7 @@ interface TrainingViewProps {
   reports: WeeklyReportRecord[];
   assessments: AssessmentRecord[];
   persistedRuns: SyncedRun[];
+  adHocStrength: AdHocStrength[];
   shoes: ShoeWithStats[];
   settings: AppSettings;
   races: RaceEvent[];
@@ -106,6 +108,7 @@ export function TrainingView({
   reports,
   assessments,
   persistedRuns,
+  adHocStrength,
   shoes,
   settings,
   races,
@@ -179,6 +182,7 @@ export function TrainingView({
         reports: sourceReports,
         runs: combinedRuns,
         races,
+        adHocStrength,
         todayIso,
         reviewDayOfWeek: settings.schedule.dayOfWeek,
         timezone: settings.schedule.timezone,
@@ -189,6 +193,7 @@ export function TrainingView({
       sourceReports,
       combinedRuns,
       races,
+      adHocStrength,
       todayIso,
       settings.schedule.dayOfWeek,
       settings.schedule.timezone,

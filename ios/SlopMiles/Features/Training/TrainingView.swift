@@ -6,6 +6,8 @@ import UniformTypeIdentifiers
 /// coach's review and a weekly volume chart. The open day sits beside the list where there is room
 /// (iPad) and below its row otherwise.
 struct TrainingView: View {
+    /// Shows the athlete's own workouts.
+    var openWorkouts: () -> Void
     @Environment(AppSession.self) private var session
     @Environment(\.units) private var units
     @Environment(\.slop) private var theme
@@ -75,8 +77,14 @@ struct TrainingView: View {
                             .frame(minHeight: 300)
                     } else if let loadError = session.loadError {
                         MascotEmptyState(String(localized: "Couldn't load your plan"), message: loadError) {
-                            Button("Try Again") { Task { await session.refreshAll() } }
-                                .buttonStyle(AccentButtonStyle(fullWidth: false))
+                            VStack(spacing: 8) {
+                                Button("Try Again") { Task { await session.refreshAll() } }
+                                    .buttonStyle(AccentButtonStyle(fullWidth: false))
+                                // These are on the phone, so they work without the server.
+                                Button("Workouts", systemImage: "stopwatch", action: openWorkouts)
+                                    .labelStyle(TightLabelStyle())
+                                    .buttonStyle(GhostButtonStyle())
+                            }
                         }
                     }
                 }
@@ -318,7 +326,18 @@ struct TrainingView: View {
                     }
                 }
             } else {
-                selector
+                HStack(spacing: 0) {
+                    selector
+                    Spacer(minLength: 0)
+                    // Up here, since the other actions are below a week that can get long.
+                    Button(action: openWorkouts) { Label("Workouts", image: "NavIcon-workouts") }
+                        .labelStyle(.iconOnly)
+                        .buttonStyle(.plain)
+                        .foregroundStyle(theme.accent)
+                        .frame(width: 44, height: 44)
+                        .contentShape(.rect)
+                        .padding(.trailing, -10)
+                }
             }
 
             WeekTotals(week: week, strength: strengthProgress(week.days.compactMap(\.workout)))
@@ -353,6 +372,12 @@ struct TrainingView: View {
                             UnreadDot()
                         }
                     }
+                }
+            }
+
+            if isSplit {
+                Button(action: openWorkouts) {
+                    Label("Workouts", systemImage: "stopwatch")
                 }
             }
 

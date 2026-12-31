@@ -23,6 +23,8 @@ nonisolated struct RunPlan: Codable, Sendable, Hashable, Identifiable {
     /// Nil for steady runs.
     var structure: WorkoutStructure?
     var isDone: Bool
+    /// What kind of run it is when it was started by itself, on no plan. Nil for one of the plan's.
+    var adHoc: WorkoutType?
 
     var optionalRepeats: Int { structure?.blocks.reduce(0) { $0 + ($1.optional?.repeat ?? 0) } ?? 0 }
     var usesTrackDistances: Bool {
@@ -32,7 +34,7 @@ nonisolated struct RunPlan: Codable, Sendable, Hashable, Identifiable {
     var suitsTrack: Bool { !isTreadmill && course == nil && (isTrack || usesTrackDistances) }
 
     enum CodingKeys: String, CodingKey {
-        case id, date, time, title, isTreadmill, isTrack, course, minutes, meters, paceCue, heartRateCue, structure, isDone
+        case id, date, time, title, isTreadmill, isTrack, course, minutes, meters, paceCue, heartRateCue, structure, isDone, adHoc
     }
 }
 
@@ -52,6 +54,7 @@ extension RunPlan {
         heartRateCue = try c.decodeIfPresent(String.self, forKey: .heartRateCue)
         structure = try c.decodeIfPresent(WorkoutStructure.self, forKey: .structure)
         isDone = try c.decode(Bool.self, forKey: .isDone)
+        adHoc = try c.decodeIfPresent(WorkoutType.self, forKey: .adHoc)
     }
 }
 
@@ -70,6 +73,8 @@ nonisolated struct RunPlanBook: Codable, Sendable, Equatable {
     var accent: UInt32?
     /// Which theme color that is, for its mascot. Nil from an iPhone app that didn't send it yet.
     var theme: ThemeColorID?
+    /// The athlete's own workouts, to start any day. Nil from an iPhone app that didn't send them yet.
+    var saved: [WatchPlan]?
 }
 
 /// A shoe the athlete can say they're running in.

@@ -93,6 +93,8 @@ nonisolated struct SyncedRun: Codable, Sendable, Hashable, Identifiable {
     var shoeId: String?
     /// Extra metrics on Apple Health runs.
     var health: HealthRunSummary?
+    /// The workout it was started as, when that wasn't the plan's. It never completes a planned one.
+    var adHocWorkout: WorkoutTemplate?
 
     var hasCorrectedDistance: Bool {
         correction?.overrides?.distanceMeters != nil
@@ -162,6 +164,7 @@ nonisolated struct RunsResponse: Codable, Sendable {
     var runs: [SyncedRun]
     var totalCount: Int
     var liveSync: LiveSyncState?
+    var adHocStrength: [AdHocStrength]?
 }
 
 /// `GET /api/runs/live` — the runs array is ignored; the app reloads `/api/runs` after syncing.

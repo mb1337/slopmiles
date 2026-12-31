@@ -31,6 +31,20 @@ struct RootView: View {
     /// A `slopmiles://pair` link opened from outside the app. Any web page or message can open
     /// one, so it is never acted on until the user confirms the server it points at.
     @State private var pendingLinkPayload: PairingPayload?
+    @State private var importing: ImportedWorkout?
+    /// A file came while the watch's screen covered the app.
+    @State private var hasWaited = false
+    @State private var error: ErrorMessage?
+
+    private var isCovered: Bool { LiveWorkoutStore.shared.isShown || WatchStarter.shared.plan != nil }
+
+    private var units: UnitFormatter {
+        switch model.phase {
+        case .local(let session): session.units
+        case .signedIn(let session): session.units
+        case .onboarding: UnitFormatter(units: Locale.current.measurementSystem == .metric ? .km : .mi)
+        }
+    }
 
     private var isSignedIn: Bool {
         if case .signedIn = model.phase { return true }
@@ -44,7 +58,9 @@ struct RootView: View {
             .task(id: scenePhase == .active ? cachedTheme : nil) {
                 if scenePhase == .active { await cachedTheme.useAppIcon() }
             }
+            .environment(model.library)
             .onOpenURL { url in
+                if url.isFileURL { return model.openedFile = url }
                 if url == LiveWorkoutAttributes.url { return LiveWorkoutStore.shared.open() }
                 if let route = NotificationRoute(appURL: url) {
                     // A widget tap: `MainTabView` opens the tab it points at.
@@ -54,6 +70,15 @@ struct RootView: View {
                 guard let payload = PairingPayload.parse(url: url) else { return }
                 pendingLinkPayload = payload
             }
+            .task(id: OpenRequest(file: model.openedFile, isCovered: isCovered)) { await openFile() }
+            .sheet(item: $importing) { imported in
+                WorkoutImportSheet(workout: imported.workout)
+                    .environment(\.units, units)
+                    .environment(\.slop, SlopTheme(cachedTheme))
+                    .environment(model.library)
+                    .tint(cachedTheme.accent)
+            }
+            .errorAlert($error)
             .alert(
                 isSignedIn
                     ? String(localized: "Pair with another server?")
@@ -86,9 +111,35 @@ struct RootView: View {
             }
     }
 
+    /// Shows what's in a workout file. Nothing is kept until the athlete saves it.
+    private func openFile() async {
+        guard let url = model.openedFile else { return }
+        if isCovered { return hasWaited = true }
+        if hasWaited {
+            // While the watch's screen slides away, a sheet would come up as dark as it is.
+            try? await Task.sleep(for: .milliseconds(700))
+            guard !Task.isCancelled else { return }
+            hasWaited = false
+        }
+        // Last, since it's what this task goes by.
+        defer { model.openedFile = nil }
+        await $error.capture("Couldn't open the workout") {
+            importing = ImportedWorkout(workout: try await WorkoutFile.read(url).workout)
+        }
+        // iOS puts a copy of what other apps send here.
+        if url.path.contains("/Documents/Inbox/") { try? FileManager.default.removeItem(at: url) }
+    }
+
     @ViewBuilder
     private var content: some View {
         switch model.phase {
+        case .local(let session):
+            LocalTabView()
+                .environment(session)
+                .environment(\.units, session.units)
+                .environment(\.slop, SlopTheme(session.theme))
+                .tint(session.theme.accent)
+                .transition(.opacity)
         case .onboarding:
             ConnectView()
                 .clearsWindowControls()
@@ -106,4 +157,14 @@ struct RootView: View {
                 .transition(.opacity)
         }
     }
+}
+
+private struct OpenRequest: Equatable {
+    var file: URL?
+    var isCovered: Bool
+}
+
+private struct ImportedWorkout: Identifiable {
+    let id = UUID()
+    var workout: WorkoutTemplate
 }

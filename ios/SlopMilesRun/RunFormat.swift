@@ -101,6 +101,27 @@ nonisolated enum RunFormat {
         percent.formatted(.number.precision(.fractionLength(0...1)))
     }
 
+    /// The plan with repeats together: "4 × 1200 m in 4:48–4:54".
+    static func lines(of plan: RunPlan, units: UnitPreference) -> [String] {
+        func text(_ step: RunStep) -> String { summary(of: step, units: units, isTreadmill: plan.isTreadmill) }
+        guard let structure = plan.structure else {
+            return [text(RunStep.steps(for: plan, units: units)[0]), plan.heartRateCue].compactMap(\.self)
+        }
+        var lines: [String] = []
+        if let warmup = structure.warmup { lines.append(text(RunStep(kind: .warmup, target: warmup, row: ""))) }
+        for (index, block) in structure.blocks.enumerated() {
+            for step in RunStep.steps(of: block, index: index, iteration: 0, units: units) {
+                let times = block.repeat > 1 && step.kind == .work ? "\(block.repeat) × " : ""
+                lines.append(times + text(step))
+            }
+            if let optional = block.optional {
+                lines.append(String(localized: "+\(optional.repeat) if \(optional.condition)"))
+            }
+        }
+        if let cooldown = structure.cooldown { lines.append(text(RunStep(kind: .cooldown, target: cooldown, row: ""))) }
+        return lines
+    }
+
     /// One line on what a step asks for: "800 m in 3:12–3:17", "200 m in 38–40 s", "2 min easy".
     static func summary(of step: RunStep, units: UnitPreference, isTreadmill: Bool) -> String {
         let formatter = UnitFormatter(units: units)

@@ -1,0 +1,496 @@
+import SwiftUI
+
+/// Builds a workout or changes one. A steady run takes a type and a length; the rest is there for those
+/// who want it.
+struct WorkoutEditorView: View {
+    /// The one being changed. Nil for a new one.
+    var savedID: String?
+    @Binding var path: [WorkoutRoute]
+
+    @Environment(WorkoutLibrary.self) private var library
+    @Environment(AppSession.self) private var session: AppSession?
+    @Environment(\.units) private var units
+    @State private var draft: WorkoutTemplate
+    /// What the draft was before the athlete touched it, so a change of type can still swap in other steps.
+    @State private var untouched: WorkoutTemplate
+    @State private var editing: StepPlace?
+    @State private var confirmsLeaving = false
+    @State private var error: ErrorMessage?
+    @FocusState private var isNaming: Bool
+    private let original: WorkoutTemplate
+
+    init(workout: WorkoutTemplate, savedID: String?, path: Binding<[WorkoutRoute]>) {
+        let draft = workout.expanded
+        (self.savedID, _path, original) = (savedID, path, draft)
+        _draft = State(initialValue: draft)
+        _untouched = State(initialValue: draft)
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 24) {
+                FieldLabel(String(localized: "Type")) { typeChips }
+                if !draft.isStrength { FieldLabel(String(localized: "Where")) { placeChips } }
+                if let step = onlyStep {
+                    FieldLabel(String(localized: "Length")) {
+                        StepGoalEditor(step: step, isTreadmill: draft.isTreadmill, presets: .run)
+                        Button { editing = .step(block: 0, index: 0) } label: {
+                            Label(targetText(step.wrappedValue) ?? String(localized: "Add a target"), systemImage: "scope")
+                        }
+                        .buttonStyle(OutlineButtonStyle())
+                    }
+                    Button("Add Warmup, Repeats or Cooldown", systemImage: "plus") {
+                        withAnimation { draft.structure?.warmup = WorkoutStep(durationSeconds: 600) }
+                    }
+                    .labelStyle(TightLabelStyle())
+                    .buttonStyle(OutlineButtonStyle())
+                } else {
+                    steps
+                }
+                FieldLabel(String(localized: "Name")) {
+                    TextField(draft.automaticTitle(units: units.units), text: $draft.title)
+                        .textInputAutocapitalization(.words)
+                        .focused($isNaming)
+                        .slopField(focused: isNaming)
+                }
+            }
+            .readableWidth(640)
+            .padding(16)
+        }
+        .scrollDismissesKeyboard(.interactively)
+        .slopScreenBackground()
+        .safeAreaInset(edge: .bottom) { buttons }
+        .navigationTitle(savedID == nil ? "New Workout" : "Edit Workout")
+        .navigationBarTitleDisplayMode(.inline)
+        .navigationBarBackButtonHidden()
+        .toolbar(.hidden, for: .tabBar)
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) {
+                Button("Cancel") { if draft == original { leave() } else { confirmsLeaving = true } }
+                    .confirmationDialog("Discard your changes?", isPresented: $confirmsLeaving, titleVisibility: .visible) {
+                        Button("Discard Changes", role: .destructive) { leave() }
+                    }
+            }
+        }
+        .sheet(item: $editing) { place in
+            if draft.isStrength {
+                StrengthStepSheet(step: strengthStep(at: place), isPart: place.isPart, onDelete: deletion(of: place)) { set($0, at: place) }
+            } else {
+                RunStepSheet(
+                    step: runStep(at: place), isTreadmill: draft.isTreadmill, isPart: place.isPart, onDelete: deletion(of: place)
+                ) { set($0, at: place) }
+            }
+        }
+        .errorAlert($error)
+    }
+
+    private func leave() { if !path.isEmpty { path.removeLast() } }
+
+    // MARK: Type and place
+
+    private var typeChips: some View {
+        FlowLayout(spacing: 6, lineSpacing: 6) {
+            ForEach(WorkoutTemplate.types, id: \.self) { type in
+                Chip(type.label, isOn: draft.workoutType == type, hue: type.hue) { choose(type) }
+            }
+        }
+    }
+
+    private func choose(_ type: WorkoutType) {
+        guard type != draft.workoutType else { return }
+        let isUntouched = draft.structure == untouched.structure && draft.strengthStructure == untouched.strengthStructure
+        let needsOther = (type == .strength) != draft.isStrength
+        draft.workoutType = type
+        if type == .strength { (draft.treadmill, draft.track, draft.courseId) = (nil, nil, nil) }
+        // Steps the athlete has set stay, where they still make sense.
+        if isUntouched || needsOther { draft.useDefaultSteps() }
+        if isUntouched { untouched = draft }
+    }
+
+    private var placeChips: some View {
+        FlowLayout(spacing: 6, lineSpacing: 6) {
+            let isAnywhere = !draft.isTreadmill && draft.track != true && session?.course(of: draft) == nil
+            Chip(String(localized: "Anywhere"), isOn: isAnywhere) { move(treadmill: false) }
+            Chip(String(localized: "Treadmill"), isOn: draft.isTreadmill) { move(treadmill: true) }
+            Chip(String(localized: "Track"), isOn: draft.track == true) {
+                move(treadmill: false)
+                draft.track = true
+            }
+            ForEach((session?.courses ?? []).filter { !$0.isTrack }) { course in
+                Chip(course.name, isOn: draft.courseId == course.id) {
+                    move(treadmill: false)
+                    draft.courseId = course.id
+                }
+            }
+        }
+    }
+
+    private func move(treadmill: Bool) {
+        let isUntouched = draft.structure == untouched.structure
+        draft.setTreadmill(treadmill)
+        (draft.track, draft.courseId) = (nil, nil)
+        if isUntouched { untouched = draft }
+    }
+
+    // MARK: Steps
+
+    /// The step of a run that has no other, which gets its length set right here.
+    private var onlyStep: Binding<WorkoutStep>? {
+        guard let structure = draft.structure, structure.warmup == nil, structure.cooldown == nil, structure.blocks.count == 1,
+              structure.blocks[0].repeat == 1, structure.blocks[0].steps.count == 1 else { return nil }
+        return Binding(
+            get: { draft.structure?.blocks.first?.steps.first ?? WorkoutStep() },
+            set: { draft.structure?.blocks[0].steps[0] = $0 }
+        )
+    }
+
+    private func targetText(_ step: WorkoutStep) -> String? {
+        [units.target(of: step, treadmill: draft.isTreadmill), step.cue?.nonEmpty].compactMap(\.self).joined(separator: " · ").nonEmpty
+    }
+
+    private var steps: some View {
+        FieldLabel(String(localized: "Steps")) {
+            VStack(alignment: .leading, spacing: 12) {
+                part(.warmup, title: String(localized: "Warmup"))
+                if draft.isStrength {
+                    ForEach((draft.strengthStructure?.blocks ?? []).indices, id: \.self) { index in
+                        block(index, repeats: Binding(
+                            get: { draft.strengthStructure?.blocks[safe: index]?.repeat ?? 1 },
+                            set: { draft.strengthStructure?.blocks[index].repeat = $0 }
+                        ), steps: Binding(
+                            get: { draft.strengthStructure?.blocks[safe: index]?.steps ?? [] },
+                            set: { draft.strengthStructure?.blocks[index].steps = $0 }
+                        ))
+                    }
+                } else {
+                    ForEach((draft.structure?.blocks ?? []).indices, id: \.self) { index in
+                        block(index, repeats: Binding(
+                            get: { draft.structure?.blocks[safe: index]?.repeat ?? 1 },
+                            set: { draft.structure?.blocks[index].repeat = $0 }
+                        ), steps: Binding(
+                            get: { draft.structure?.blocks[safe: index]?.steps ?? [] },
+                            set: { draft.structure?.blocks[index].steps = $0 }
+                        ))
+                    }
+                }
+                Button("Add Another Part", systemImage: "plus") {
+                    withAnimation {
+                        if draft.isStrength {
+                            draft.strengthStructure?.blocks.append(.init(repeat: 3, steps: [.newExercise, .newRest]))
+                        } else {
+                            draft.structure?.blocks.append(.init(repeat: 1, steps: [WorkoutStep(durationSeconds: 300, purpose: "work")]))
+                        }
+                    }
+                }
+                .labelStyle(TightLabelStyle())
+                .buttonStyle(OutlineButtonStyle(compact: true))
+                part(.cooldown, title: String(localized: "Cooldown"))
+                if draft.isStrength { activityPicker }
+            }
+        }
+    }
+
+    private var activityPicker: some View {
+        Picker("Saved in Health as", selection: Binding(
+            get: { draft.strengthStructure?.activity ?? .traditional }, set: { draft.strengthStructure?.activity = $0 }
+        )) {
+            Text("Functional Strength").tag(StrengthActivityType.functional)
+            Text("Traditional Strength").tag(StrengthActivityType.traditional)
+            Text("Core Training").tag(StrengthActivityType.core)
+        }
+        .pickerStyle(.navigationLink)
+        .bodyFont(14)
+    }
+
+    /// The warm-up or cooldown, which can be left out.
+    private func part(_ place: StepPlace, title: String) -> some View {
+        let isOn = Binding(
+            get: { hasStep(at: place) },
+            set: { on in
+                withAnimation {
+                    if on {
+                        if draft.isStrength { set(StrengthStep(durationSeconds: 300), at: place) }
+                        else { set(WorkoutStep(durationSeconds: 600), at: place) }
+                    } else { remove(place) }
+                }
+            }
+        )
+        return VStack(spacing: 0) {
+            Toggle(title, isOn: isOn).bodyFont(15, weight: .bold).padding(.horizontal, 14).padding(.vertical, 8)
+            if isOn.wrappedValue {
+                Hairline()
+                StepRow(text: draft.isStrength ? text(of: strengthStep(at: place)) : text(of: runStep(at: place))) { editing = place }
+            }
+        }
+        .slopOutlined()
+    }
+
+    private func block<Step: EditableStep>(_ index: Int, repeats: Binding<Int>, steps: Binding<[Step]>) -> some View {
+        let blockCount = draft.isStrength ? draft.strengthStructure?.blocks.count ?? 0 : draft.structure?.blocks.count ?? 0
+        return VStack(alignment: .leading, spacing: 0) {
+            Stepper(value: repeats, in: 1...50) {
+                Text(repeats.wrappedValue == 1 ? String(localized: "Once") : String(localized: "\(repeats.wrappedValue) times"))
+                    .bodyFont(15, weight: .bold)
+            }
+            .accessibilityLabel("Repeats")
+            .accessibilityValue("\(repeats.wrappedValue)")
+            .padding(.horizontal, 14).padding(.vertical, 8)
+            ForEach(Array(steps.wrappedValue.enumerated()), id: \.offset) { position, step in
+                Hairline()
+                StepRow(text: text(of: step), isRecovery: step.purpose == "recovery") { editing = .step(block: index, index: position) }
+                    .contextMenu {
+                        Button("Duplicate", systemImage: "plus.square.on.square") { steps.wrappedValue.insert(step, at: position) }
+                        if position > 0 {
+                            Button("Move Up", systemImage: "arrow.up") { steps.wrappedValue.swapAt(position, position - 1) }
+                        }
+                        if position < steps.wrappedValue.count - 1 {
+                            Button("Move Down", systemImage: "arrow.down") { steps.wrappedValue.swapAt(position, position + 1) }
+                        }
+                        if steps.wrappedValue.count > 1 {
+                            Button("Delete", systemImage: "trash", role: .destructive) { steps.wrappedValue.remove(at: position) }
+                        }
+                    }
+            }
+            if let optional = draft.structure?.blocks[safe: index]?.optional, !draft.isStrength {
+                Hairline()
+                HStack {
+                    Text("+\(optional.repeat) if \(optional.condition)").bodyFont(14).foregroundStyle(SlopTheme.secondary)
+                    Spacer()
+                    Button("Remove", systemImage: "xmark") { draft.structure?.blocks[index].optional = nil }
+                        .labelStyle(.iconOnly).buttonStyle(GhostButtonStyle())
+                }
+                .padding(.leading, 14)
+            }
+            Hairline()
+            HStack(spacing: 0) {
+                Button(Step.addWork, systemImage: "plus") { steps.wrappedValue.append(.newWork) }
+                Button(Step.addRest, systemImage: "plus") { steps.wrappedValue.append(.newRest) }
+                Spacer(minLength: 0)
+                if blockCount > 1 {
+                    Button("Delete Part", systemImage: "trash") {
+                        withAnimation {
+                            if draft.isStrength { draft.strengthStructure?.blocks.remove(at: index) }
+                            else { draft.structure?.blocks.remove(at: index) }
+                        }
+                    }
+                    .labelStyle(.iconOnly)
+                }
+            }
+            .labelStyle(TightLabelStyle())
+            .buttonStyle(GhostButtonStyle())
+            .padding(.horizontal, 4).padding(.vertical, 4)
+        }
+        .slopOutlined()
+    }
+
+    private func text(of step: some EditableStep) -> String {
+        step.summary(units: units, isTreadmill: draft.isTreadmill)
+    }
+
+    // MARK: Reaching a step
+
+    private func hasStep(at place: StepPlace) -> Bool {
+        switch place {
+        case .warmup: draft.isStrength ? draft.strengthStructure?.warmup != nil : draft.structure?.warmup != nil
+        case .cooldown: draft.isStrength ? draft.strengthStructure?.cooldown != nil : draft.structure?.cooldown != nil
+        case .step: true
+        }
+    }
+
+    private func runStep(at place: StepPlace) -> WorkoutStep {
+        switch place {
+        case .warmup: draft.structure?.warmup ?? WorkoutStep()
+        case .cooldown: draft.structure?.cooldown ?? WorkoutStep()
+        case .step(let block, let index): draft.structure?.blocks[safe: block]?.steps[safe: index] ?? WorkoutStep()
+        }
+    }
+
+    private func strengthStep(at place: StepPlace) -> StrengthStep {
+        switch place {
+        case .warmup: draft.strengthStructure?.warmup ?? StrengthStep()
+        case .cooldown: draft.strengthStructure?.cooldown ?? StrengthStep()
+        case .step(let block, let index): draft.strengthStructure?.blocks[safe: block]?.steps[safe: index] ?? StrengthStep()
+        }
+    }
+
+    private func set(_ step: WorkoutStep, at place: StepPlace) {
+        switch place {
+        case .warmup: draft.structure?.warmup = step
+        case .cooldown: draft.structure?.cooldown = step
+        case .step(let block, let index): draft.structure?.blocks[block].steps[index] = step
+        }
+    }
+
+    private func set(_ step: StrengthStep, at place: StepPlace) {
+        switch place {
+        case .warmup: draft.strengthStructure?.warmup = step
+        case .cooldown: draft.strengthStructure?.cooldown = step
+        case .step(let block, let index): draft.strengthStructure?.blocks[block].steps[index] = step
+        }
+    }
+
+    private func remove(_ place: StepPlace) {
+        switch place {
+        case .warmup:
+            draft.structure?.warmup = nil
+            draft.strengthStructure?.warmup = nil
+        case .cooldown:
+            draft.structure?.cooldown = nil
+            draft.strengthStructure?.cooldown = nil
+        case .step(let block, let index):
+            if draft.isStrength { draft.strengthStructure?.blocks[block].steps.remove(at: index) }
+            else { draft.structure?.blocks[block].steps.remove(at: index) }
+        }
+    }
+
+    /// Nil for a block's last step, which can only go with its block.
+    private func deletion(of place: StepPlace) -> (() -> Void)? {
+        if case .step(let block, _) = place {
+            let count = draft.isStrength
+                ? draft.strengthStructure?.blocks[safe: block]?.steps.count : draft.structure?.blocks[safe: block]?.steps.count
+            guard (count ?? 0) > 1 else { return nil }
+        }
+        return { withAnimation { remove(place) } }
+    }
+
+    // MARK: Done
+
+    private var buttons: some View {
+        HStack(alignment: .top, spacing: 8) {
+            if savedID == nil {
+                Button("Save", systemImage: "bookmark", action: save)
+                    .buttonStyle(WorkoutButtonStyle(hue: draft.workoutType.hue, isSolid: false))
+                    .fixedSize()
+                StartWorkoutButton(workout: draft, prepare: finish)
+            } else {
+                Button("Save", action: save).buttonStyle(AccentButtonStyle())
+            }
+        }
+        .readableWidth(640)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
+        .background(.bar)
+    }
+
+    /// The draft as a workout, or nil after saying what's wrong with it.
+    private func finish() -> WorkoutTemplate? {
+        var workout = draft.simplified
+        if workout.title.nonEmpty == nil { workout.title = draft.automaticTitle(units: units.units) }
+        do { return try workout.validated() } catch {
+            self.error = ErrorMessage("This workout isn't finished", error)
+            return nil
+        }
+    }
+
+    private func save() {
+        guard let workout = finish() else { return }
+        if let savedID {
+            library.update(id: savedID, workout)
+            leave()
+        } else {
+            // Back from the saved workout is the list, not the idea it began as.
+            path = path.filter { $0 == .library } + [.detail(.saved(library.save(workout).id))]
+        }
+    }
+}
+
+/// Which step a sheet changes.
+enum StepPlace: Identifiable, Hashable {
+    case warmup, cooldown
+    case step(block: Int, index: Int)
+
+    var id: Self { self }
+    /// The warm-up or cooldown, which is neither work nor rest.
+    var isPart: Bool { if case .step = self { false } else { true } }
+}
+
+/// What both kinds of step need to be listed.
+protocol EditableStep: Hashable {
+    var purpose: String? { get }
+    static var newWork: Self { get }
+    static var newRest: Self { get }
+    static var addWork: String { get }
+    static var addRest: String { get }
+    func summary(units: UnitFormatter, isTreadmill: Bool) -> String
+}
+
+extension WorkoutStep: EditableStep {
+    static var newWork: WorkoutStep { WorkoutStep(durationSeconds: 180, purpose: "work") }
+    static var newRest: WorkoutStep { WorkoutStep(durationSeconds: 90, purpose: "recovery") }
+    static var addWork: String { String(localized: "Run") }
+    static var addRest: String { String(localized: "Recovery") }
+
+    /// "800 m · 3:12–3:17", "2 min · Easy".
+    func summary(units: UnitFormatter, isTreadmill: Bool) -> String {
+        [
+            units.goal(of: self) ?? String(localized: "Until you end it"),
+            units.target(of: self, treadmill: isTreadmill),
+            cue?.nonEmpty,
+        ].compactMap(\.self).joined(separator: " · ")
+    }
+}
+
+extension StrengthStep: EditableStep {
+    static var newExercise: StrengthStep { newWork }
+    static var newWork: StrengthStep { StrengthStep(name: String(localized: "Exercise"), reps: "10", purpose: "work") }
+    static var newRest: StrengthStep { StrengthStep(durationSeconds: 60, purpose: "recovery") }
+    static var addWork: String { String(localized: "Exercise") }
+    static var addRest: String { String(localized: "Rest") }
+
+    func summary(units: UnitFormatter, isTreadmill: Bool) -> String {
+        let amount = reps?.nonEmpty.map { String(localized: "\($0) reps") }
+            ?? units.goal(of: WorkoutStep(durationSeconds: durationSeconds)) ?? String(localized: "Until you end it")
+        return [name?.nonEmpty, amount].compactMap(\.self).joined(separator: " · ")
+    }
+}
+
+private struct StepRow: View {
+    var text: String
+    var isRecovery = false
+    var action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 10) {
+                if isRecovery {
+                    Text("Rest").bodyFont(12, weight: .bold).foregroundStyle(SlopTheme.muted)
+                }
+                Text(text).bodyFont(15).foregroundStyle(isRecovery ? SlopTheme.secondary : SlopTheme.ink)
+                    .multilineTextAlignment(.leading)
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right").font(.system(size: 12, weight: .bold)).foregroundStyle(SlopTheme.faint)
+                    .accessibilityHidden(true)
+            }
+            .padding(.horizontal, 14)
+            .frame(minHeight: 48)
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityHint("Changes this step")
+    }
+}
+
+/// A choice among a few, like the race distances.
+struct Chip: View {
+    var title: String
+    var isOn: Bool
+    var hue: Hue?
+    var action: () -> Void
+    @Environment(\.slop) private var theme
+
+    init(_ title: String, isOn: Bool, hue: Hue? = nil, action: @escaping () -> Void) {
+        (self.title, self.isOn, self.hue, self.action) = (title, isOn, hue, action)
+    }
+
+    var body: some View {
+        Button(title, action: action)
+            .bodyFont(14, weight: .semibold)
+            .foregroundStyle(isOn ? hue?.text ?? theme.accent : SlopTheme.body)
+            .padding(.horizontal, 12)
+            .frame(minHeight: 40)
+            .background(isOn ? hue?.pillBackground ?? theme.softTint : theme.panel, in: .rect(cornerRadius: 10))
+            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(isOn ? (hue?.text ?? theme.accent).opacity(0.4) : SlopTheme.borderStrong))
+            .buttonStyle(.plain)
+            .accessibilityAddTraits(isOn ? .isSelected : [])
+    }
+}

@@ -358,6 +358,11 @@ nonisolated extension APIClient {
         )
     }
 
+    /// The steps of a workout started by itself, next to what was run for each.
+    func workoutComparison(runID: String) async throws -> WorkoutComparisonResponse {
+        try await send(.get, "api/runs/\(runID)/comparison", as: WorkoutComparisonResponse.self)
+    }
+
     func answerFollowUps(reportID: String, answers: [String: String], updatePlan: Bool) async throws -> FollowUpAnswersResponse {
         struct Answer: Encodable, Sendable { let questionId: String; let answer: String }
         struct Body: Encodable, Sendable { let answers: [Answer]; let updatePlan: Bool }
@@ -557,6 +562,25 @@ nonisolated extension APIClient {
 
     func deleteCourse(id: String) async throws -> [MeasuredCourse] {
         try await send(.delete, "api/courses/\(id)", as: CoursesResponse.self).courses
+    }
+
+    // Saved workouts
+
+    func savedWorkouts() async throws -> [SavedWorkout] {
+        try await send(.get, "api/saved-workouts", as: SavedWorkoutsResponse.self).workouts
+    }
+
+    /// Creates it, or replaces the one with its ID.
+    func saveWorkout(_ saved: SavedWorkout) async throws -> [SavedWorkout] {
+        struct Body: Encodable, Sendable { let workout: WorkoutTemplate; let lastUsedAt: String? }
+        return try await send(
+            .put, "api/saved-workouts/\(saved.id)", body: Body(workout: saved.workout, lastUsedAt: saved.lastUsedAt),
+            as: SavedWorkoutsResponse.self
+        ).workouts
+    }
+
+    func deleteSavedWorkout(id: String) async throws -> [SavedWorkout] {
+        try await send(.delete, "api/saved-workouts/\(id)", as: SavedWorkoutsResponse.self).workouts
     }
 
     // Races

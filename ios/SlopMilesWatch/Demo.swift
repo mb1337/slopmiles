@@ -108,6 +108,14 @@ enum Demo {
                 let isTreadmill = UserDefaults.standard.bool(forKey: "treadmill")
                 var plan = isTreadmill ? treadmill : live
                 plan.date = today
+                // `-adhoc YES` as one of the athlete's own, with as many steps as one can have, to see that Health keeps them.
+                if UserDefaults.standard.bool(forKey: "adhoc") {
+                    let step = WorkoutStep(durationSeconds: 60, minSpeedMps: 3.21, maxSpeedMps: 3.45, cue: String(repeating: "x", count: 40), purpose: "work")
+                    let template = WorkoutTemplate(title: "Ad Hoc", workoutType: .intervals, structure: WorkoutStructure(
+                        warmup: WorkoutStep(durationSeconds: 15), blocks: [.init(repeat: 1, steps: Array(repeating: step, count: 118))]
+                    ))
+                    if case .run(let own) = template.watchPlan(date: today) { plan = own }
+                }
                 await run.prepare(plan: plan, units: .mi)
                 run.wear(shoes[0])
                 try? await Task.sleep(for: .seconds(10))
@@ -136,6 +144,8 @@ enum Demo {
             predicates: [.workout(HKQuery.predicateForWorkouts(with: activity))], sortDescriptors: [SortDescriptor(\.endDate, order: .reverse)], limit: 1
         )
         guard let run = try? await runs.result(for: store).first else { return print("SAVED none") }
+        let template = run.metadata?[WorkoutTemplate.healthKey]
+        print("SAVED template", (template as? String)?.utf8.count ?? 0, WorkoutTemplate(healthValue: template)?.title ?? "-")
         print("SAVED", run.duration, run.statistics(for: HKQuantityType(.distanceWalkingRunning))?.sumQuantity()?.description ?? "-", run.metadata ?? [:])
         for part in run.workoutActivities {
             print("SAVED part", part.startDate.timeIntervalSince(run.startDate), (part.endDate ?? run.endDate).timeIntervalSince(run.startDate))

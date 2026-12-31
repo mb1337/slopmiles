@@ -45,6 +45,8 @@ nonisolated struct StrengthPlan: Codable, Sendable, Hashable, Identifiable {
     var minutes: Double?
     var structure: StrengthStructure
     var isDone: Bool
+    /// It was started by itself, on no plan.
+    var isAdHoc: Bool?
 
     static func id(for workoutID: String) -> String { "\(workoutID).strength" }
 }

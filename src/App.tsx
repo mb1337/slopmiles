@@ -2,6 +2,7 @@ import { dataSourceLabel, sharesHistory } from '../shared/dataSources';
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { LogOut, Moon, RefreshCw, Sun, WifiOff, X } from 'lucide-react';
 import type {
+  AdHocStrength,
   AppSettings,
   AssessmentRecord,
   LiveRunsSyncState,
@@ -265,6 +266,7 @@ export default function App() {
   const [roadmaps, setRoadmaps] = useState<MacrocycleRoadmap[]>([]);
   const [selectedMacrocycleId, setSelectedMacrocycleId] = useState<string | null>(null);
   const [persistedRuns, setPersistedRuns] = useState<SyncedRun[]>([]);
+  const [adHocStrength, setAdHocStrength] = useState<AdHocStrength[]>([]);
   const [races, setRaces] = useState<RaceEvent[]>([]);
   const [shoes, setShoes] = useState<ShoeWithStats[]>([]);
   const [scheduler, setScheduler] = useState<SchedulerStatus | null>(null);
@@ -297,6 +299,7 @@ export default function App() {
     try {
       const [res, shoesRes] = await Promise.all([api.getRuns(), api.getShoes()]);
       setPersistedRuns(res.runs);
+      setAdHocStrength(res.adHocStrength);
       setShoes(shoesRes.shoes);
     } catch (err) {
       if (err instanceof AuthRequiredError) return;
@@ -313,6 +316,7 @@ export default function App() {
     setAssessments(snapshot.assessments);
     setRoadmaps([]);
     setPersistedRuns(snapshot.runs);
+    setAdHocStrength(snapshot.adHocStrength ?? []);
     setRaces(snapshot.races);
     setShoes(snapshot.shoes ?? []);
     setLiveSync(snapshot.liveSync);
@@ -435,6 +439,7 @@ export default function App() {
       }
       setRaces(racesRes.races);
       setPersistedRuns(runsRes.runs);
+      setAdHocStrength(runsRes.adHocStrength);
       setShoes(shoesRes.shoes);
       setLiveSync(runsRes.liveSync);
       setIsOfflineMode(false);
@@ -467,6 +472,7 @@ export default function App() {
     setRoadmaps([]);
     setSelectedMacrocycleId(null);
     setPersistedRuns([]);
+    setAdHocStrength([]);
     setRaces([]);
     setShoes([]);
     setHasUnreadChat(false);
@@ -1058,6 +1064,7 @@ export default function App() {
         assessments,
         persistedRuns,
         races,
+        adHocStrength,
         shoes,
         liveSync,
         todayIso,
@@ -1069,6 +1076,7 @@ export default function App() {
     }, 800);
     return () => window.clearTimeout(timer);
   }, [
+    adHocStrength,
     authRequired,
     authState,
     assessments,
@@ -1294,6 +1302,7 @@ export default function App() {
     setRoadmaps([]);
     setSelectedMacrocycleId(null);
     setPersistedRuns([]);
+    setAdHocStrength([]);
     setRaces([]);
     setShoes([]);
     setLiveSync(null);
@@ -2050,6 +2059,7 @@ export default function App() {
                   reports={reports}
                   assessments={assessments}
                   persistedRuns={persistedRuns}
+                  adHocStrength={adHocStrength}
                   shoes={shoes}
                   settings={settings}
                   races={races}

@@ -469,7 +469,8 @@ export function matchSyncedRunsToPlan(
 
   for (const run of sourceRuns) {
     runsById.set(run.id, run);
-    if (!isEligibleSyncedRun(run)) continue;
+    // Started as a workout of its own, so it isn't the day's planned one.
+    if (run.adHocWorkout || !isEligibleSyncedRun(run)) continue;
     const dateIso = getRunLocalDateIso(run.startDate, timezone, run.startDateLocal);
     if (!dateIso) continue;
     const list = eligibleByDate.get(dateIso);
@@ -671,6 +672,7 @@ type HealthStrengthInput = Pick<
   | 'effortScore'
   | 'estimatedEffortScore'
   | 'stats'
+  | 'adHocWorkout'
 >;
 
 function positive(value: number | undefined): number | undefined {
@@ -731,7 +733,7 @@ export function matchHealthStrengthWorkoutsToPlan(
 
   const strengthByDate = new Map<string, MatchedHealthStrength>();
   for (const workout of workouts) {
-    if (!isEligibleHealthStrengthWorkout(workout)) continue;
+    if (workout.adHocWorkout || !isEligibleHealthStrengthWorkout(workout)) continue;
     const localDate = getHealthWorkoutLocalDateIso(workout, options?.timezone);
     if (!localDate) continue;
     const summary = toMatchedHealthStrength(workout);

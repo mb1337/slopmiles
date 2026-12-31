@@ -114,6 +114,7 @@ Endpoints a companion app is most likely to use:
 | Mark a workout done / adjust it | `PATCH /api/reports/:reportId/workouts/:workoutId` |
 | Effort against the plan | `GET /api/reports/:reportId/workouts/:workoutId/effort` → `{ effort: { score, confidence } \| null }`. `score` runs from 0 (much easier than planned) through 2 (as planned) to 4 (much harder) and can fall between levels; `confidence` is 0–1, and below 0.5 the answer is hard to tell. The workout's matched runs are judged together. `null` means scoring is off on the server or the workout has no matched run. `502` means the scoring service failed. |
 | Parts of a structured workout | `GET /api/reports/:reportId/workouts/:workoutId/comparison` → `{ comparison: { steps, estimated } \| null }` (see [Structured workouts](#structured-workouts)) |
+| Saved workouts | `GET /api/saved-workouts`, `PUT /api/saved-workouts/:id`, `DELETE /api/saved-workouts/:id` (see [Saved and ad hoc workouts](#saved-and-ad-hoc-workouts)) |
 | Runs | `GET /api/runs`, `GET /api/runs/live` (re-reads what the phone uploaded, syncs Garmin Connect when `force=true` and Garmin is active, or demo runs). `splits` are per kilometer; `mileSplits`, when present, are per mile; show the set in the athlete's units. On Apple Health and Garmin runs, `health.laps` can hold watch laps or kilometer/mile segments; when tagged with `unit`, show the series in the athlete's units (or the other one if that is all there is). |
 | Apple Health | `GET /api/apple-health/status`, `POST /api/apple-health/sync`, `POST /api/apple-health/disable`, `DELETE /api/apple-health/data` (see [Apple Health & Garmin](#5-apple-health--garmin)) |
 | Garmin Connect | `GET /api/garmin/status`, `POST /api/garmin/connect`, `POST /api/garmin/disconnect`, `POST /api/garmin/sync`, `DELETE /api/garmin/data` (see [Garmin Connect](#garmin-connect)) |
@@ -193,6 +194,16 @@ A distance step's total target time is its `distanceMeters` divided by `maxSpeed
 For a workout with a `structure`, don't compare the session's overall pace or heart rate with the targets: it mixes easy and hard running. Show duration and distance, then each part (`comparisonRows` in [`shared/workoutComparison.ts`](./shared/workoutComparison.ts)).
 
 Standalone `strength` workouts and days with a `strengthAddon` can also carry an optional `strengthStructure` for Apple Watch: an optional `title`, `activity` (`traditional`, `functional` or `core`), optional `warmup` and `cooldown`, and `blocks` of `repeat` × `steps` (`purpose`: `work` or `recovery`). Timed holds and rests use `durationSeconds`; rep-based `work` steps omit it (open-ended on the watch) and carry a short `reps` label (e.g. `"10"`, `"8/leg"`), along with a short `name`. A step can also have a `description` of how to do it (up to 200 characters), which older plans leave out. On a day that has both a run and a `strengthAddon`, both `structure` (for the run) and `strengthStructure` (for the add-on) can be present; completion stays tracked separately (`completed` vs `strengthCompleted`).
+
+### Saved and ad hoc workouts
+
+Workouts the athlete built, apart from any plan. A `WorkoutTemplate` has a `title`, a `workoutType` (any but `rest`) and optional targets, `structure` or `strengthStructure`, `treadmill`, `track` and `courseId`.
+
+- `GET /api/saved-workouts` → `{ workouts: [{ id, workout, createdAt, updatedAt, lastUsedAt? }] }`.
+- `PUT /api/saved-workouts/:id` with `{ workout, lastUsedAt? }` creates or replaces one and returns the whole list. The client makes up the ID, so sending it again is safe. Unknown fields are dropped, and `400` says what's wrong with a workout that can't be followed.
+- `DELETE /api/saved-workouts/:id` returns the list without it, also when it was already gone.
+
+A run or strength workout started by itself has the template it was started from in `adHocWorkout`, both in `POST /api/apple-health/sync` and on the runs in `GET /api/runs`. It's never matched to a planned workout. Ad hoc strength comes in `adHocStrength` beside `runs`, as `{ date, title, … }` with the fields of a matched strength workout. `GET /api/runs/:runId/comparison` compares an ad hoc run's steps like the plan's [comparison](#structured-workouts), and is `404` for any other run.
 
 ## 5. Apple Health & Garmin
 

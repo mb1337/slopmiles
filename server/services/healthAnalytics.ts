@@ -690,7 +690,7 @@ export function healthWorkoutToRun(
   const local = healthWorkoutLocalTimestamp(w, fallbackTimezone);
   const hour = Number(local.time.slice(0, 2));
   const fallbackName = `${Number.isFinite(hour) ? timeOfDayLabel(hour) : 'Morning'}${w.isIndoor ? ' Indoor' : ''} Run`;
-  const name = options?.name?.trim() || fallbackName;
+  const name = options?.name?.trim() || w.adHocWorkout?.title || fallbackName;
   const health: HealthRunSummary = {
     activityType: w.activityType,
     ...(w.isIndoor !== undefined ? { isIndoor: w.isIndoor } : {}),
@@ -742,6 +742,7 @@ export function healthWorkoutToRun(
     ...(a.mileSplits ? { mileSplits: a.mileSplits } : {}),
     source: options?.source ?? 'apple_health',
     health,
+    ...(w.adHocWorkout ? { adHocWorkout: w.adHocWorkout } : {}),
   };
 }
 

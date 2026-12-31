@@ -94,6 +94,7 @@ function makeDay(run: SyncedRun, workout: PlannedWorkout | null = TREADMILL_WORK
     workoutReportId: workout ? 'report-1' : null,
     runs: [run],
     races: [],
+    adHocStrength: [],
     loggedDistanceMeters: run.distanceMeters,
     loggedMovingSeconds: run.movingTimeSeconds,
   };

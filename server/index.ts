@@ -20,6 +20,7 @@ import type {
   ThemeColorId,
   ThemeMode,
   WeeklyReportRecord,
+  SavedWorkoutsResponse,
 } from '../shared/types.js';
 import {
   closeDb,
@@ -140,6 +141,9 @@ import {
   getCourseById,
   saveCourse,
   deleteCourse,
+  deleteSavedWorkout,
+  listSavedWorkouts,
+  saveSavedWorkout,
   saveRunCorrection,
   saveRunNote,
   saveScheduleConfig,
@@ -174,6 +178,7 @@ import {
   parseAppleHealthSyncRequest,
   AppleHealthOtherDeviceError,
   otherHealthUploader,
+  listAdHocStrength,
 } from './services/appleHealth.js';
 import {
   GarminApiError,
@@ -241,6 +246,8 @@ import {
 import { getLocalDateIso } from './services/weeklyCoach.js';
 import { parseFinishTime } from '../shared/races.js';
 import { parseCourseFields } from '../shared/courses.js';
+import { isHealthDataSource } from '../shared/dataSources.js';
+import { adHocPlannedWorkout, MAX_SAVED_WORKOUTS, parseWorkoutTemplate } from '../shared/workoutTemplates.js';
 import { parseVdotDraft } from '../shared/vdot.js';
 import { buildFitness } from './services/fitness.js';
 import {
@@ -969,7 +976,24 @@ app.get('/api/runs', (req, res) => {
   // Include the cached sync state so the sync indicator is accurate on any page
   const cachedLiveSync = getLiveRunsWithCorrections();
   const liveSync = cachedLiveSync?.source === sourceParam ? cachedLiveSync : null;
-  res.json({ source: sourceParam, runs, totalCount: runs.length, liveSync });
+  // Strength started as a workout of its own is on no plan, so the days it was done on need it here.
+  const adHocStrength = isHealthDataSource(sourceParam)
+    ? listAdHocStrength(sourceParam, { startDate, endDate })
+    : [];
+  res.json({ source: sourceParam, runs, totalCount: runs.length, liveSync, adHocStrength });
+});
+
+// The steps of a workout started by itself next to what was run for each
+app.get('/api/runs/:runId/comparison', (req, res) => {
+  // The watch app records to Apple Health, whichever source is chosen now.
+  const run = getSyncedRunById(req.params.runId, 'apple_health');
+  const workout = run && adHocPlannedWorkout(run, run.startDate.slice(0, 10));
+  if (!run || !workout) {
+    res.status(404).json({ error: 'Run not found, or it was not started as a workout of its own' });
+    return;
+  }
+  const body: WorkoutComparisonResponse = { comparison: compareWorkout(workout, run.source, [run]) };
+  res.json(body);
 });
 
 // Apple Health (pushed by the iOS app; see MOBILE_API.md)
@@ -1787,6 +1811,49 @@ app.delete('/api/courses/:id', (req, res) => {
     return;
   }
   res.json({ ok: true, courses: listCourses() });
+});
+
+// Workouts the athlete saved to start again
+app.get('/api/saved-workouts', (_req, res) => {
+  const body: SavedWorkoutsResponse = { workouts: listSavedWorkouts() };
+  res.json(body);
+});
+
+// The client makes the ID, so sending the same workout twice saves it once.
+app.put('/api/saved-workouts/:id', (req, res) => {
+  const { id } = req.params;
+  if (id.length > 100) {
+    res.status(400).json({ error: 'The workout ID is too long.' });
+    return;
+  }
+  const parsed = parseWorkoutTemplate(req.body?.workout);
+  if (!parsed.ok) {
+    res.status(400).json({ error: parsed.error });
+    return;
+  }
+  const existing = listSavedWorkouts();
+  if (existing.length >= MAX_SAVED_WORKOUTS && !existing.some((saved) => saved.id === id)) {
+    res.status(400).json({ error: `You can save up to ${MAX_SAVED_WORKOUTS} workouts.` });
+    return;
+  }
+  const nowIso = new Date().toISOString();
+  const lastUsed = typeof req.body.lastUsedAt === 'string' ? Date.parse(req.body.lastUsedAt) : NaN;
+  saveSavedWorkout({
+    id,
+    workout: parsed.workout,
+    createdAt: nowIso,
+    updatedAt: nowIso,
+    ...(Number.isFinite(lastUsed) ? { lastUsedAt: new Date(lastUsed).toISOString() } : {}),
+  });
+  const body: SavedWorkoutsResponse = { workouts: listSavedWorkouts() };
+  res.json(body);
+});
+
+// Deleting one that is already gone is fine, so a client can retry.
+app.delete('/api/saved-workouts/:id', (req, res) => {
+  deleteSavedWorkout(req.params.id);
+  const body: SavedWorkoutsResponse = { workouts: listSavedWorkouts() };
+  res.json(body);
 });
 
 // Reports & Coaching Plans
