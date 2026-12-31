@@ -55,7 +55,7 @@ struct SummaryView: View {
     private func totals(_ engine: RunEngine) -> some View {
         let duration = RunFormat.summaryDuration(engine.now.seconds)
         let distance = RunFormat.distance(engine.now.meters, units: engine.units, long: true)
-        Text(engine.plan?.title ?? String(localized: "Run")).font(.headline)
+        Text(engine.plan?.title ?? String(localized: "Run")).font(.headline).foregroundStyle(Color.slop)
         HStack(alignment: .firstTextBaseline, spacing: 12) {
             BigNumber(value: duration.value, unit: duration.unit, size: 30, color: .yellow)
             BigNumber(value: distance.value, unit: distance.unit, size: 30)
@@ -67,7 +67,7 @@ struct SummaryView: View {
     @ViewBuilder
     private func totals(_ engine: StrengthEngine) -> some View {
         let duration = RunFormat.summaryDuration(engine.seconds)
-        Text(engine.plan?.title ?? String(localized: "Strength")).font(.headline)
+        Text(engine.plan?.title ?? String(localized: "Strength")).font(.headline).foregroundStyle(Color.slop)
         BigNumber(value: duration.value, unit: duration.unit, size: 30, color: .yellow)
         average(engine.averageHeartRate)
     }

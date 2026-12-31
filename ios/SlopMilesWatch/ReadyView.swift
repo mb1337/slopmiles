@@ -29,7 +29,7 @@ struct ReadyView: View {
         let needsGPS = run.upcoming?.strength == nil && surface != .treadmill
         return RunColumn {
             VStack(alignment: .leading, spacing: 2) {
-                Text(title(on: surface)).font(.system(.headline, design: .rounded))
+                Text(title(on: surface)).font(.system(.headline, design: .rounded)).foregroundStyle(Color.slop)
                     .lineLimit(run.upcoming?.strength == nil ? 1 : 2).minimumScaleFactor(0.7)
                 if run.upcoming?.strength == nil, let place = run.upcoming?.place {
                     Text(place).font(.footnote).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.7)

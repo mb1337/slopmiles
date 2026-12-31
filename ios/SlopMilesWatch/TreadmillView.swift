@@ -100,7 +100,7 @@ struct BeltChangeView: View {
         let engine = run.engine
         RunColumn {
             Ticking { seconds, tenths in
-                Text("Change belt in \(RunFormat.left(engine.shown(at: seconds).secondsLeft ?? 0, tenths: tenths)) s")
+                Text("Change belt in \(Text(time: RunFormat.left(engine.shown(at: seconds).secondsLeft ?? 0, tenths: tenths), tenths: tenths)) s")
             }
                 .font(.system(.headline, design: .rounded)).monospacedDigit().foregroundStyle(.yellow)
             BeltSettings(step: next, speed: engine.beltSpeed(for: next), units: engine.units)

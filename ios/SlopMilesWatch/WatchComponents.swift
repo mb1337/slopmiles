@@ -51,6 +51,11 @@ extension View {
         foregroundStyle(.black).buttonStyle(.borderedProminent).tint(.slop)
     }
 
+    /// A page's title in the theme color. watchOS draws a plain one in the app's own, always Tangerine.
+    func themedTitle(_ title: Text) -> some View {
+        navigationTitle { title.foregroundStyle(Color.slop) }
+    }
+
     /// Scrolling content fades out above the page dots and the corners.
     func fadesAtBottom() -> some View {
         mask {
@@ -87,17 +92,33 @@ private extension View {
     func trimmed(_ size: CGFloat) -> some View { padding(.vertical, -0.2 * size) }
 }
 
+extension Text {
+    /// A running clock's time. Without tenths it keeps their place free, so the time neither moves nor
+    /// changes size when the wrist comes up and they appear.
+    init(time: String, tenths: Bool) {
+        self = tenths ? Text(time) : Text("\(Text(time))\(Text(verbatim: ".0").foregroundStyle(.clear).accessibilityLabel(Text(verbatim: "")))")
+    }
+}
+
 /// The number that matters most, as big as the watch allows.
 struct BigNumber: View {
-    var value: String
+    var value: Text
     var unit: String?
     var size: CGFloat = 52
     var color: Color = .primary
 
+    init(value: Text, unit: String? = nil, size: CGFloat = 52, color: Color = .primary) {
+        (self.value, self.unit, self.size, self.color) = (value, unit, size, color)
+    }
+
+    init(value: String, unit: String? = nil, size: CGFloat = 52, color: Color = .primary) {
+        self.init(value: Text(value), unit: unit, size: size, color: color)
+    }
+
     var body: some View {
         let size = size * WatchSize.scale
         HStack(alignment: .firstTextBaseline, spacing: 3) {
-            Text(value)
+            value
                 .font(.system(size: size, weight: .semibold, design: .rounded))
                 .monospacedDigit()
                 .foregroundStyle(color)
@@ -116,7 +137,8 @@ struct BigNumber: View {
 }
 
 /// Updates ten times a second with the workout's time, for a clock with tenths. With the wrist down
-/// the screen only updates every second, so tenths are left out.
+/// the screen only updates every second, so tenths are left out: show the time with `Text(time:tenths:)`,
+/// which keeps their place.
 struct Ticking<Content: View>: View {
     @ViewBuilder var content: (_ seconds: Double, _ tenths: Bool) -> Content
     @Environment(RunSession.self) private var run
@@ -138,7 +160,7 @@ struct ClockNumber: View {
     var body: some View {
         Ticking { seconds, tenths in
             let clock = clock(seconds)
-            BigNumber(value: RunFormat.clock(clock, tenths: tenths), size: size, color: clock.isOvertime ? .orange : color)
+            BigNumber(value: Text(time: RunFormat.clock(clock, tenths: tenths), tenths: tenths), size: size, color: clock.isOvertime ? .orange : color)
         }
     }
 }

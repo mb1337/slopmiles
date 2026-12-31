@@ -49,7 +49,7 @@ private struct StrengthColumn: View {
                     Spacer(minLength: 0)
                     if reps != nil {
                         Ticking { seconds, tenths in
-                            Text(RunFormat.elapsed(engine.shown(at: seconds).stepSeconds, tenths: tenths))
+                            Text(time: RunFormat.elapsed(engine.shown(at: seconds).stepSeconds, tenths: tenths), tenths: tenths)
                         }
                             .font(.system(.body, design: .rounded, weight: .medium)).monospacedDigit().foregroundStyle(.secondary)
                     } else if engine.isPlanDone {

@@ -103,7 +103,7 @@ private struct LaterView: View {
         List(phone.laterPlans()) { plan in
             NavigationLink { WatchPlanView(plan: plan) } label: { PlanRow(plan: plan, showsDay: true) }
         }
-        .navigationTitle("Coming Up")
+        .themedTitle(Text("Coming Up"))
     }
 }
 
@@ -115,7 +115,7 @@ private struct SavedView: View {
         List(phone.saved) { plan in
             NavigationLink { WatchPlanView(plan: plan) } label: { PlanRow(plan: plan) }
         }
-        .navigationTitle("My Workouts")
+        .themedTitle(Text("My Workouts"))
     }
 }
 
@@ -237,7 +237,7 @@ struct StrengthPlanView: View {
                 }
             }
         }
-        .navigationTitle(plan.title)
+        .themedTitle(Text(plan.title))
     }
 }
 
@@ -311,7 +311,7 @@ struct PlanView: View {
                 ForEach(Array(RunFormat.lines(of: plan, units: phone.units).enumerated()), id: \.offset) { _, line in Text(line).font(.footnote) }
             }
         }
-        .navigationTitle(plan.title)
+        .themedTitle(Text(plan.title))
     }
 
     private var surface: RunSession.Surface {

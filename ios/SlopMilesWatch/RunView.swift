@@ -92,7 +92,7 @@ struct EasyView: View {
     private func footer(_ engine: RunEngine) -> some View {
         if engine.step.kind != .steady, let left = engine.secondsLeft {
             Ticking { seconds, tenths in
-                Text("\(RunFormat.left(engine.shown(at: seconds).secondsLeft ?? left, tenths: tenths)) left")
+                Text("\(Text(time: RunFormat.left(engine.shown(at: seconds).secondsLeft ?? left, tenths: tenths), tenths: tenths)) left")
             }
             .font(.footnote).monospacedDigit().foregroundStyle(.secondary)
         } else if engine.step.kind != .steady, let left = engine.metersLeft {
