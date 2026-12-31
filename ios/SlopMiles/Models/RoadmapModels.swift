@@ -83,7 +83,7 @@ nonisolated struct MacrocycleRoadmap: Codable, Sendable, Hashable, Identifiable 
                 phaseID: phase?.id,
                 targetMin: targetMin,
                 targetMax: max(targetMin, phase?.targetWeeklyMinutesMax ?? 0),
-                loggedMinutes: start > today && minutes == 0 ? nil : minutes
+                loggedMinutes: start > statsCutoff ? nil : minutes
             ))
             cursor = TrainingWeekBuilder.addDays(cursor, 7)
         }
@@ -100,7 +100,7 @@ nonisolated struct RoadmapWeek: Sendable, Hashable, Identifiable {
     var phaseID: String?
     var targetMin: Double
     var targetMax: Double
-    /// Nil for a future week with nothing logged.
+    /// Nil for a week after the cycle's last counted day: still ahead, or past an early assessment.
     var loggedMinutes: Double?
 
     var id: Int { number }

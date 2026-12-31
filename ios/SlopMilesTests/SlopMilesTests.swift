@@ -432,6 +432,15 @@ struct WebParityTests {
         #expect(weeks.map(\.phaseID) == ["p1", "p2", "p2", "p2"])
         #expect(weeks.map(\.loggedMinutes) == [40, 40, nil, nil])
 
+        // Assessed early, the weeks after the assessment aren't counted, which isn't the same as no running.
+        let assessed = roadmap.weeks(
+            runs: [run("2026-12-13"), run("2026-12-14"), run("2026-12-22")],
+            reviewDayOfWeek: 0,
+            today: "2027-01-10",
+            cutoff: "2026-12-15"
+        )
+        #expect(assessed.map(\.loggedMinutes) == [40, 40, nil, nil])
+
         // Reviewed on Tuesdays, the weeks line up with the roadmap.
         let aligned = roadmap.weeks(runs: [], reviewDayOfWeek: 2, today: "2026-12-14")
         #expect(aligned.map(\.startDate) == ["2026-12-09", "2026-12-16", "2026-12-23"])

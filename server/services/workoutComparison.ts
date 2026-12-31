@@ -217,7 +217,9 @@ function stretchCost(a: CutPoint, b: CutPoint, step: PlannedStep, sessionSpeed: 
   return cost + laps * 1.5 + recordings * 4;
 }
 
-const cutCost = (point: CutPoint) => (point.mark ? 0 : point.hasLaps ? 6 : 0.3);
+// Two unmarked cuts have to stay cheaper than DROP_REPEAT_COST, or a rep with missed lap presses is
+// left out instead of found by its pace.
+const cutCost = (point: CutPoint) => (point.mark ? 0 : point.hasLaps ? 3 : 0.3);
 
 interface Placed {
   step: PlannedStep;

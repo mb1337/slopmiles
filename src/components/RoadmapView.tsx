@@ -272,7 +272,7 @@ export function RoadmapView({
       targetMin: w.targetMinutesMin,
       targetMax: w.targetMinutesMax,
       targetMid: w.targetMinutesMid,
-      actualMinutes: w.isFutureWeek && w.actualMinutes === 0 ? null : w.actualMinutes,
+      actualMinutes: w.actualMinutes,
       loggedMinutesDisplay: w.actualMinutes,
       isCurrentWeek: w.isCurrentWeek,
     }));

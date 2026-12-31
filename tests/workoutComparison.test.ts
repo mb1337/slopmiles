@@ -300,6 +300,34 @@ describe('piece by piece comparison', () => {
     assert.equal(result?.steps[1].completed, 4);
   });
 
+  it('still finds reps by pace when some lap presses were missed', () => {
+    const structure: WorkoutStructure = {
+      ...intervals,
+      blocks: [
+        {
+          repeat: 6,
+          steps: [
+            { purpose: 'work', durationSeconds: 60 },
+            { purpose: 'recovery', durationSeconds: 60 },
+          ],
+        },
+      ],
+    };
+    const stretches: Stretch[] = [
+      [600, EASY],
+      ...Array.from({ length: 6 }, (): Stretch[] => [[60, FAST], [60, JOG]]).flat(),
+      [600, EASY],
+    ];
+    const presses = boundsOf(stretches).slice(1);
+    // Stopped pressing after the third rep, then forgot the first two presses.
+    for (const pressed of [presses.slice(0, 7), presses.slice(2)]) {
+      const events: HealthWorkoutEvent[] = pressed.map(([from]) => ({ type: 'marker', start: iso(from) }));
+      const result = compare(structure, [makeUpload(stretches, { events })]);
+      assert.equal(result?.steps[1].completed, 6);
+      assert.equal(result?.estimated, true);
+    }
+  });
+
   it('finds the parts from pace when only automatic splits were recorded', () => {
     const upload = makeUpload(asPlanned());
     const distance = upload.series!.distance!;

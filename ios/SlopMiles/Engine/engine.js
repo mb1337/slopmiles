@@ -7047,7 +7047,7 @@ ${normalizeStrengthAddon(w.strengthAddon)}` : "",
     const recordings = b.recordingsBefore - a.recordingsBefore - (a.mark === "recording" ? 1 : 0);
     return cost + laps * 1.5 + recordings * 4;
   }
-  var cutCost = (point) => point.mark ? 0 : point.hasLaps ? 6 : 0.3;
+  var cutCost = (point) => point.mark ? 0 : point.hasLaps ? 3 : 0.3;
   var DROP_REPEAT_COST = 7;
   var DROP_SET_COST = 9;
   var DROP_OPTIONAL_COST = 1;

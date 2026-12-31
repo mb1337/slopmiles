@@ -320,6 +320,21 @@ describe('buildMacrocycles pairing (assessments are to roadmaps what weekly revi
     });
     assert.equal(active.stats.totalMovingSeconds, 45 * 60);
     assert.equal(active.weeks[0].actualMinutes, 45);
+    assert.deepEqual(active.weeks.slice(1).map((week) => week.actualMinutes), [null, null, null]);
+
+    // Assessed early, the weeks after the assessment aren't counted, which isn't the same as no running.
+    const assessed = buildMacrocycles({
+      roadmaps: [roadmap],
+      assessments: [
+        makeAssessment({ id: 'early', triggerType: 'manual', roadmapId: roadmap.id, windowEndDate: '2026-12-15' }),
+      ],
+      runs: [...runs, makeRun('after-assessment', '2026-12-22', 50)],
+      todayIso: '2027-01-10',
+      reviewDayOfWeek: 0,
+      timezone: 'America/Chicago',
+      dataSource: 'apple_health',
+    }).find((cycle) => cycle.roadmap?.id === roadmap.id);
+    assert.deepEqual(assessed?.weeks.map((week) => week.actualMinutes), [45, 0, null, null]);
   });
 });
 
