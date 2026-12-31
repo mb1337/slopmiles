@@ -232,6 +232,44 @@ describe('piece by piece comparison', () => {
     assert.equal(cooldown.average?.durationSeconds, 600);
   });
 
+  it('keeps watch activity marks when a warm-up runs well past its planned time', () => {
+    const fartlek: WorkoutStructure = {
+      warmup: { durationSeconds: 30 },
+      blocks: [
+        {
+          repeat: 2,
+          steps: [
+            { purpose: 'work', durationSeconds: 30 },
+            { purpose: 'recovery', durationSeconds: 30 },
+          ],
+        },
+      ],
+      cooldown: { durationSeconds: 30 },
+    };
+    const stretches: Stretch[] = [
+      [62, EASY],
+      [30, FAST],
+      [30, JOG],
+      [30, FAST],
+      [30, JOG],
+      [11, EASY],
+    ];
+    const activities = boundsOf(stretches).map(([from, to]) => ({
+      activityType: 'running',
+      start: iso(from),
+      end: iso(to),
+    }));
+    const result = compare(fartlek, [makeUpload(stretches, { activities })]);
+    assert.ok(result);
+    assert.equal(result.estimated, false);
+    const [warmup, work, recovery, cooldown] = result.steps;
+    assert.equal(warmup.average?.durationSeconds, 62);
+    assert.equal(work.completed, 2);
+    assert.deepEqual(work.pieces.map((p) => p.durationSeconds), [30, 30]);
+    assert.equal(recovery.completed, 1);
+    assert.equal(cooldown.average?.durationSeconds, 41);
+  });
+
   it('repairs a watch step that runs on to the end of the workout', () => {
     const stretches = asPlanned();
     const bounds = boundsOf(stretches);

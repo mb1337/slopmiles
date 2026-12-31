@@ -4,7 +4,7 @@ import { isHandBuilt } from '../../shared/planEditing.js';
 import type { PlannedWorkout, WeeklyReportRecord } from '../../shared/types.js';
 import { isPlanDone, plannedWorkoutTemplate, strengthAddonTemplate } from '../../shared/workoutFiles.js';
 import { MAX_SAVED_WORKOUTS } from '../../shared/workoutTemplates.js';
-import { getLocalDateIso } from '../../shared/workoutUtils.js';
+import { getLocalDateIso, isRunWorkoutType } from '../../shared/workoutUtils.js';
 import {
   deleteWeeklyReport,
   getDataSource,
@@ -52,13 +52,22 @@ export function saveCoachPlan(report: WeeklyReportRecord): WeeklyReportRecord {
               .filter(([date]) => !report.analysis.plan.some((workout) => workout.date === date))
               .map(([, workout]) => workout),
           ].sort((a, b) => a.date.localeCompare(b.date));
+    const mergedRunMinutes = mergedPlan.reduce(
+      (sum, workout) => (isRunWorkoutType(workout.workoutType) ? sum + (workout.targetDurationMinutes || 0) : sum),
+      0
+    );
     const saved: WeeklyReportRecord =
       done.size === 0
         ? report
         : {
             ...report,
+            planStartDate: mergedPlan[0]?.date ?? report.planStartDate,
+            planEndDate: mergedPlan[mergedPlan.length - 1]?.date ?? report.planEndDate,
             analysis: {
               ...report.analysis,
+              ...(report.analysis.nextWeekTargetMinutes !== undefined
+                ? { nextWeekTargetMinutes: mergedRunMinutes }
+                : {}),
               plan: mergedPlan,
             },
           };

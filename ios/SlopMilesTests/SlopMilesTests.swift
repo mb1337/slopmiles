@@ -421,7 +421,12 @@ struct WebParityTests {
                 totalElevationGainMeters: 30, averageSpeedMps: 3.33, source: "apple_health"
             )
         }
-        let weeks = roadmap.weeks(runs: [run("2026-12-13"), run("2026-12-14")], reviewDayOfWeek: 0, today: "2026-12-14")
+        // A run before the roadmap starts (2026-12-08) is ignored so phase totals match the cycle header.
+        let weeks = roadmap.weeks(
+            runs: [run("2026-12-08"), run("2026-12-13"), run("2026-12-14")],
+            reviewDayOfWeek: 0,
+            today: "2026-12-14"
+        )
         #expect(weeks.map(\.startDate) == ["2026-12-07", "2026-12-14", "2026-12-21", "2026-12-28"])
         // The second week starts in Base but is mostly Build; the last one's midpoint is past the end.
         #expect(weeks.map(\.phaseID) == ["p1", "p2", "p2", "p2"])

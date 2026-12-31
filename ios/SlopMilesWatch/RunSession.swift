@@ -204,8 +204,8 @@ final class RunSession: NSObject {
         // Not when the shoes only arrive later, with the athlete about to start.
         asksForShoe = upcoming.strength == nil && !PhoneLink.shared.shoes.isEmpty
         do {
-            try await requestAuthorization()
             let isIndoor = upcoming.strength != nil || upcoming.surface == .treadmill
+            try await requestAuthorization(needsRoute: !isIndoor)
             let configuration = HKWorkoutConfiguration()
             configuration.activityType = upcoming.strength.map { ($0.structure.activity ?? .traditional).healthActivity } ?? .running
             configuration.locationType = isIndoor ? .indoor : .outdoor
@@ -319,7 +319,7 @@ final class RunSession: NSObject {
         }
     }
 
-    private func requestAuthorization() async throws {
+    private func requestAuthorization(needsRoute: Bool) async throws {
         let read: Set<HKObjectType> = [
             HKObjectType.workoutType(), Self.heartRate, Self.distance,
             HKQuantityType(.activeEnergyBurned), HKQuantityType(.basalEnergyBurned), HKQuantityType(.stepCount),
@@ -327,9 +327,9 @@ final class RunSession: NSObject {
             HKQuantityType(.runningVerticalOscillation), HKQuantityType(.runningGroundContactTime),
         ]
         let isFirstTime = store.authorizationStatus(for: .workoutType()) == .notDetermined
-        try await store.requestAuthorization(
-            toShare: [HKObjectType.workoutType(), HKSeriesType.workoutRoute(), Self.distance], read: read
-        )
+        var toShare: Set<HKSampleType> = [HKObjectType.workoutType(), Self.distance]
+        if isFirstTime || needsRoute { toShare.insert(HKSeriesType.workoutRoute()) }
+        try await store.requestAuthorization(toShare: toShare, read: read)
         // Right after the athlete allows it, Health can still say for a moment that it isn't.
         if isFirstTime {
             for _ in 0..<30 where store.authorizationStatus(for: .workoutType()) != .sharingAuthorized {

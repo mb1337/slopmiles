@@ -7027,8 +7027,10 @@ ${normalizeStrengthAddon(w.strengthAddon)}` : "",
     const goal = step.durationSeconds ?? step.distanceMeters;
     let cost = 0;
     if (goal) {
-      if (actual < goal * 0.3 || actual > goal * 3) return Infinity;
-      cost += Math.min(30, (Math.log(actual / goal) / GOAL_TOLERANCE[step.kind]) ** 2);
+      const maxMultiple = step.kind === "warmup" && b.mark ? 6 : 3;
+      if (actual < goal * 0.3 || actual > goal * maxMultiple) return Infinity;
+      const tolerance = step.kind === "warmup" && actual > goal && b.mark ? 0.9 : GOAL_TOLERANCE[step.kind];
+      cost += Math.min(30, (Math.log(actual / goal) / tolerance) ** 2);
     }
     const speed = meters / seconds;
     const unevenness = Math.max(0, b.energy - a.energy - meters * speed);
@@ -7045,7 +7047,7 @@ ${normalizeStrengthAddon(w.strengthAddon)}` : "",
     const recordings = b.recordingsBefore - a.recordingsBefore - (a.mark === "recording" ? 1 : 0);
     return cost + laps * 1.5 + recordings * 4;
   }
-  var cutCost = (point) => point.mark ? 0 : point.hasLaps ? 3 : 0.3;
+  var cutCost = (point) => point.mark ? 0 : point.hasLaps ? 6 : 0.3;
   var DROP_REPEAT_COST = 7;
   var DROP_SET_COST = 9;
   var DROP_OPTIONAL_COST = 1;
@@ -7092,7 +7094,7 @@ ${normalizeStrengthAddon(w.strengthAddon)}` : "",
         for (let k = i + 1; k <= end; k++) {
           if (goal) {
             const covered = step.durationSeconds ? points[k].seconds - points[i].seconds : points[k].meters - points[i].meters;
-            if (covered > goal * 3) break;
+            if (covered > goal * (step.kind === "warmup" ? 6 : 3)) break;
           }
           reach(s + 1, k, soFar + cuts[k] + stretchCost(points[i], points[k], step, sessionSpeed), s, i);
         }

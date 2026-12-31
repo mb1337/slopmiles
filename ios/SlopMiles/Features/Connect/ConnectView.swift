@@ -39,6 +39,19 @@ struct ConnectView: View {
             .frame(maxWidth: .infinity)
         }
         .scrollDismissesKeyboard(.interactively)
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if model.pendingMove == nil {
+                VStack(spacing: 0) {
+                    Hairline()
+                    submitButton
+                        .frame(maxWidth: 448)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 12)
+                        .frame(maxWidth: .infinity)
+                }
+                .background(theme.ground)
+            }
+        }
         .slopScreenBackground()
         .fullScreenCover(isPresented: $showingScanner) {
             QRScannerSheet { payload in
@@ -82,7 +95,6 @@ struct ConnectView: View {
                         .foregroundStyle(SlopTheme.secondary)
                 }
             }
-            submitButton
             if case .onboarding = model.phase {
                 Button("Use Without a Server") { confirmingLocal = true }
                     .buttonStyle(GhostButtonStyle(color: SlopTheme.muted))

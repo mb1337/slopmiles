@@ -232,6 +232,41 @@ describe('the coach taking over from weeks planned by hand', () => {
     assert.equal(db.getWeeklyReportById('mine')?.analysis.plan.length, 1);
   });
 
+  it('recomputes nextWeekTargetMinutes when preserving a completed hand-built workout', () => {
+    db.saveWeeklyReport(
+      report('mine-done', 'manual', [
+        workout('2026-12-03', 'Short Shakeout', {
+          targetDurationMinutes: 18,
+          completed: true,
+          completionSource: 'synced_health',
+        }),
+      ])
+    );
+    saveCoachPlan(
+      report(
+        'coach-with-target',
+        'claude_cli',
+        [
+          workout('2026-12-03', 'Coach Easy', { targetDurationMinutes: 15 }),
+          workout('2026-12-05', 'Coach Long', { targetDurationMinutes: 70 }),
+        ],
+        {
+          analysis: {
+            reviewMarkdown: '',
+            nextWeekTargetMinutes: 85,
+            plan: [
+              workout('2026-12-03', 'Coach Easy', { targetDurationMinutes: 15 }),
+              workout('2026-12-05', 'Coach Long', { targetDurationMinutes: 70 }),
+            ],
+          },
+        }
+      )
+    );
+    const saved = db.getWeeklyReportById('coach-with-target');
+    assert.equal(saved?.analysis.plan.find((w) => w.date === '2026-12-03')?.targetDurationMinutes, 18);
+    assert.equal(saved?.analysis.nextWeekTargetMinutes, 88);
+  });
+
   it('can keep the workouts still ahead in the library, each once', () => {
     const today = getLocalDateIso(new Date(), 'America/Chicago');
     const [tomorrow, dayAfter] = [addDaysIso(today, 1), addDaysIso(today, 2)];

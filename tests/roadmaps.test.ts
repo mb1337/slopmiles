@@ -285,6 +285,42 @@ describe('buildMacrocycles pairing (assessments are to roadmaps what weekly revi
     assert.equal(macrocycles[2].assessment?.id, 'assess-init');
     assert.equal(macrocycles[2].isInitialBaseline, true);
   });
+
+  it('clamps week logged minutes to the roadmap start date on a mid-week start', () => {
+    const roadmap = makeRoadmap({
+      id: 'rm-midweek',
+      startDate: '2026-12-09',
+      endDate: '2026-12-29',
+      phases: [
+        {
+          id: 'p1',
+          name: 'Base',
+          phaseType: 'base',
+          startDate: '2026-12-09',
+          endDate: '2026-12-29',
+          weeksCount: 3,
+          targetWeeklyMinutesMin: 90,
+          targetWeeklyMinutesMax: 120,
+          details: '',
+        },
+      ],
+    });
+    const runs = [
+      makeRun('before-start', '2026-12-08', 30),
+      makeRun('after-start', '2026-12-10', 45),
+    ];
+    const [active] = buildMacrocycles({
+      roadmaps: [roadmap],
+      assessments: [],
+      runs,
+      todayIso: '2026-12-10',
+      reviewDayOfWeek: 0,
+      timezone: 'America/Chicago',
+      dataSource: 'apple_health',
+    });
+    assert.equal(active.stats.totalMovingSeconds, 45 * 60);
+    assert.equal(active.weeks[0].actualMinutes, 45);
+  });
 });
 
 describe('roadmap SQLite persistence, workspaces, and Coach Chat proposals', () => {

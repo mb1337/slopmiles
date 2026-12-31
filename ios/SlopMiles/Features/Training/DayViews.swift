@@ -552,10 +552,17 @@ private struct PlanVsActualTable: View {
         return (length + rest).filter { $0.planned != nil || $0.actual != nil }
     }
 
+    private var hasPaceTarget: Bool {
+        if pace != nil { return true }
+        return workout.structure?.blocks.contains { block in
+            block.steps.contains { $0.purpose != "recovery" && ($0.minSpeedMps != nil || $0.maxSpeedMps != nil) }
+        } ?? false
+    }
+
     private var partsNote: String? {
         guard workout.structure != nil, let parts else { return nil }
         guard let comparison = parts.comparison else {
-            return runs.onTreadmill(for: workout)
+            return runs.onTreadmill(for: workout) || !hasPaceTarget
                 ? String(localized: "The planned parts couldn't be told apart in this run, so they aren't compared.")
                 : String(localized: "The planned parts couldn't be told apart in this run, so pace isn't compared.")
         }

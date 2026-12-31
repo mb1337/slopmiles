@@ -7,6 +7,11 @@ nonisolated enum RunFormat {
         let total = Int(seconds.rounded())
         return total < 100 ? "\(total)" : String(format: "%d:%02d", total / 60, total % 60)
     }
+    /// How long a completed workout lasted: "43" + "s" under a minute, "1:13" from a minute up.
+    static func summaryDuration(_ seconds: Double) -> (value: String, unit: String?) {
+        let total = max(0, Int(seconds.rounded()))
+        return total < 60 ? ("\(total)", "s") : (String(format: "%d:%02d", total / 60, total % 60), nil)
+    }
     /// How long a run is planned to be: "95 min", to go with its clock.
     static func minutes(_ minutes: Double) -> String { String(localized: "\(Int(minutes.rounded())) min") }
     /// "38.4", "99.6" or "1:40.2", for track splits and short reps.

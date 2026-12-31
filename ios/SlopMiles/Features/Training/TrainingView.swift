@@ -57,6 +57,8 @@ struct TrainingView: View {
 
                         if session.needsInitialAssessment {
                             GetStartedCallout()
+                        } else if session.isLocal, session.health.isAvailable, !session.health.isEnabled, session.runs.isEmpty {
+                            AppleHealthCallout()
                         }
 
                         weekSchedule(week, in: weeks, proxy: proxy)
@@ -631,6 +633,47 @@ private struct GetStartedCallout: View {
             RunReviewButton(fullWidth: !isSplit)
                 .padding(.top, 10)
         }
+    }
+}
+
+private struct AppleHealthCallout: View {
+    @Environment(AppSession.self) private var session
+    @Environment(\.isSplit) private var isSplit
+    @State private var isEnabling = false
+    @State private var error: ErrorMessage?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("See your Apple Watch workouts here")
+                .displayFont(20)
+            Text("Turn on Apple Health so runs and strength sessions you record on your watch show up on your calendar and check off your plan.")
+                .bodyFont(14)
+                .foregroundStyle(SlopTheme.secondary)
+            Button {
+                guard !isEnabling, !session.health.isEnabling else { return }
+                isEnabling = true
+                Task {
+                    defer { isEnabling = false }
+                    await $error.capture("Couldn't read Apple Health") {
+                        try await session.health.enable()
+                    }
+                }
+            } label: {
+                HStack(spacing: 6) {
+                    if isEnabling || session.health.isEnabling {
+                        ProgressView().tint(.white)
+                        Text("Connecting Apple Health…")
+                    } else {
+                        Image(systemName: "heart.fill")
+                        Text("Use Apple Health")
+                    }
+                }
+            }
+            .buttonStyle(AccentButtonStyle(fullWidth: !isSplit))
+            .disabled(isEnabling || session.health.isEnabling)
+            .padding(.top, 10)
+        }
+        .errorAlert($error)
     }
 }
 

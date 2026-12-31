@@ -248,9 +248,14 @@ export function buildMacrocycles(options: BuildMacrocyclesOptions): MacrocyclePe
       guard++;
       const weekEnd = addDaysIso(cursor, 6);
       const phase = findPhaseForWeek(roadmap.phases, cursor, weekEnd);
-      const weekRuns = runsWithDate
-        .filter((r) => r.localDate >= cursor && r.localDate <= weekEnd)
-        .map((r) => r.run);
+      const weekFloor = cursor < roadmap.startDate ? roadmap.startDate : cursor;
+      const weekCeiling = weekEnd > statsCutoff ? statsCutoff : weekEnd;
+      const weekRuns =
+        weekFloor <= weekCeiling
+          ? runsWithDate
+              .filter((r) => r.localDate >= weekFloor && r.localDate <= weekCeiling)
+              .map((r) => r.run)
+          : [];
       const actualMinutes = Math.round(
         weekRuns.reduce((sum, r) => sum + r.movingTimeSeconds, 0) / 60
       );

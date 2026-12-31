@@ -35,8 +35,10 @@ import {
   getHarnessSignInHint,
   useHarnesses,
 } from '../lib/useHarnesses';
+import { ConfirmDialog } from './ConfirmDialog';
 import { GarminSection } from './GarminSection';
 import { MascotImage } from './MascotImage';
+import { PRIMARY_BUTTON_CLASS, SECONDARY_BUTTON_CLASS } from './workouts/WorkoutDialog';
 
 type StepId = 'about' | 'training' | 'coaching' | 'runs' | 'coach' | 'finish';
 
@@ -166,6 +168,8 @@ function FieldLabel({ htmlFor, children, hint }: { htmlFor?: string; children: R
 
 export interface OnboardingViewProps {
   settings: AppSettings;
+  /** Workouts planned by hand from today on, so enabling the coach can offer to save them first. */
+  handBuiltCount?: number;
   /** A notice from the app shell, such as a failed request. */
   notice?: { type: 'ok' | 'err'; text: string } | null;
   onSettingsUpdated: (next: AppSettings, scheduler?: SchedulerStatus) => void;
@@ -175,6 +179,7 @@ export interface OnboardingViewProps {
 
 export function OnboardingView({
   settings,
+  handBuiltCount = 0,
   notice,
   onSettingsUpdated,
   onFinished,
@@ -183,6 +188,8 @@ export function OnboardingView({
   const [draft, setDraft] = useState<AthleteProfile>(settings.athlete);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [isAskingCoachSwitch, setIsAskingCoachSwitch] = useState(false);
+  const [keepsPlannedWorkouts, setKeepsPlannedWorkouts] = useState(true);
   const [coachSignInState, setCoachSignInState] = useState<{
     provider: AiProviderMode;
     signedIn: boolean;
@@ -340,12 +347,24 @@ export function OnboardingView({
     });
   };
 
+  const saveCoachEnabled = (coachEnabled: boolean, keepPlannedWorkouts = false) => {
+    void run(async () => {
+      try {
+        const res = await api.updateSettings({ coachEnabled, keepPlannedWorkouts });
+        onSettingsUpdated(res.settings, res.scheduler);
+      } finally {
+        setIsAskingCoachSwitch(false);
+      }
+    });
+  };
+
   const setCoachEnabled = (coachEnabled: boolean) => {
     if (coachEnabled === hasCoach) return;
-    void run(async () => {
-      const res = await api.updateSettings({ coachEnabled });
-      onSettingsUpdated(res.settings, res.scheduler);
-    });
+    if (coachEnabled && handBuiltCount > 0) {
+      setIsAskingCoachSwitch(true);
+      return;
+    }
+    saveCoachEnabled(coachEnabled);
   };
 
   const selectAiProvider = (next: AiProviderMode) =>
@@ -1219,6 +1238,44 @@ export function OnboardingView({
             )}
           </div>
         </form>
+        <ConfirmDialog
+          open={isAskingCoachSwitch}
+          onClose={() => setIsAskingCoachSwitch(false)}
+          title="Let the coach plan your weeks?"
+          actions={
+            <>
+              <button
+                type="button"
+                onClick={() => setIsAskingCoachSwitch(false)}
+                className={SECONDARY_BUTTON_CLASS}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => saveCoachEnabled(true, keepsPlannedWorkouts)}
+                className={PRIMARY_BUTTON_CLASS}
+              >
+                Turn On
+              </button>
+            </>
+          }
+        >
+          <p className="text-sm text-stone-600 dark:text-stone-400">
+            You have {handBuiltCount === 1 ? 'a workout' : `${handBuiltCount} workouts`} planned from today on. The
+            coach’s plan replaces what you planned on the same days. You can still change its plan.
+          </p>
+          <label className="mt-3 flex items-start gap-2 text-sm font-semibold text-slop-ink">
+            <input
+              type="checkbox"
+              checked={keepsPlannedWorkouts}
+              onChange={(e) => setKeepsPlannedWorkouts(e.target.checked)}
+              className="mt-0.5"
+            />
+            Save them to My Workouts first
+          </label>
+        </ConfirmDialog>
       </div>
     </main>
   );

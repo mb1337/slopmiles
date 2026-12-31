@@ -1713,6 +1713,10 @@ export default function App() {
       <Suspense fallback={viewLoadingFallback}>
         <OnboardingView
           settings={settings}
+          handBuiltCount={countHandBuilt(
+            reports.filter((r) => sharesHistory(r.dataSource, settings.dataSource)),
+            todayIso
+          )}
           notice={
             errorBanner
               ? { type: 'err', text: errorBanner }

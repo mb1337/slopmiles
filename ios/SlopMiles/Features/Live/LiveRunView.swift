@@ -122,6 +122,12 @@ struct LiveRunView: View {
 
     // MARK: Around it
 
+    /// Open-ended runs already show total elapsed time as the main clock.
+    private var showsTotalTimeTile: Bool {
+        if case .run = engine.mainClock { return (engine.plan?.minutes ?? 0) > 0 }
+        return true
+    }
+
     @ViewBuilder
     private var details: some View {
         let distance = RunFormat.distance(engine.now.meters, units: engine.units, long: true)
@@ -130,8 +136,10 @@ struct LiveRunView: View {
                 LiveHeartRate(value: isLost ? nil : engine.heartRate, size: 36, color: heartColor)
             }
             LiveTile(label: "Distance") { LiveNumber(value: distance.value, unit: distance.unit, size: 36) }
-            LiveTile(label: "Time", note: engine.plan.flatMap { $0.minutes > 0 ? String(localized: "of \(RunFormat.minutes($0.minutes))") : nil }) {
-                LiveClock(workout: workout, size: 36, color: .primary) { .run($0) }
+            if showsTotalTimeTile {
+                LiveTile(label: "Time", note: engine.plan.flatMap { $0.minutes > 0 ? String(localized: "of \(RunFormat.minutes($0.minutes))") : nil }) {
+                    LiveClock(workout: workout, size: 36, color: .primary) { .run($0) }
+                }
             }
         }
         if let offer = engine.offer {
@@ -272,11 +280,12 @@ struct LiveRunSummary: View {
     var engine: RunEngine
 
     var body: some View {
+        let duration = RunFormat.summaryDuration(engine.now.seconds)
         let distance = RunFormat.distance(engine.now.meters, units: engine.units, long: true)
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 HStack(alignment: .firstTextBaseline, spacing: 24) {
-                    LiveNumber(value: RunFormat.clock(engine.now.seconds), size: 60, color: .yellow)
+                    LiveNumber(value: duration.value, unit: duration.unit, size: 60, color: .yellow)
                     LiveNumber(value: distance.value, unit: distance.unit, size: 60)
                 }
                 if let average = engine.averageHeartRate {

@@ -29,8 +29,12 @@ struct StartView: View {
                 }
                 if today.isEmpty, later.isEmpty {
                     // Without a plan, the athlete's own workouts are what the app is for.
-                    ForEach(saved) { plan in
-                        NavigationLink(value: plan) { PlanRow(plan: plan) }
+                    if !saved.isEmpty {
+                        Section("Workouts") {
+                            ForEach(saved) { plan in
+                                NavigationLink(value: plan) { PlanRow(plan: plan) }
+                            }
+                        }
                     }
                 } else if !saved.isEmpty {
                     NavigationLink { SavedView() } label: {
@@ -48,16 +52,18 @@ struct StartView: View {
                         }
                     }
                 }
-                Button { Task { await run.prepare(plan: nil, units: phone.units) } } label: {
-                    Label {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Easy Run")
-                            GPSStatus()
-                        }
-                    } icon: { Image(systemName: "figure.run") }
-                }
-                Button { Task { await run.prepare(plan: nil, units: phone.units, on: .treadmill) } } label: {
-                    Label("Easy Treadmill", systemImage: "figure.run.treadmill")
+                Section("Quick Start") {
+                    Button { Task { await run.prepare(plan: nil, units: phone.units) } } label: {
+                        Label {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Easy Run")
+                                GPSStatus()
+                            }
+                        } icon: { Image(systemName: "figure.run") }
+                    }
+                    Button { Task { await run.prepare(plan: nil, units: phone.units, on: .treadmill) } } label: {
+                        Label("Easy Treadmill", systemImage: "figure.run.treadmill")
+                    }
                 }
             }
             .navigationTitle {

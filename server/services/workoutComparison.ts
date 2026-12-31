@@ -191,8 +191,11 @@ function stretchCost(a: CutPoint, b: CutPoint, step: PlannedStep, sessionSpeed: 
   const goal = step.durationSeconds ?? step.distanceMeters;
   let cost = 0;
   if (goal) {
-    if (actual < goal * 0.3 || actual > goal * 3) return Infinity;
-    cost += Math.min(30, (Math.log(actual / goal) / GOAL_TOLERANCE[step.kind]) ** 2);
+    // Watch warm-ups wait for the athlete to start the first rep, so running over the planned time is normal.
+    const maxMultiple = step.kind === 'warmup' && b.mark ? 6 : 3;
+    if (actual < goal * 0.3 || actual > goal * maxMultiple) return Infinity;
+    const tolerance = step.kind === 'warmup' && actual > goal && b.mark ? 0.9 : GOAL_TOLERANCE[step.kind];
+    cost += Math.min(30, (Math.log(actual / goal) / tolerance) ** 2);
   }
 
   // One step is run at one pace, so a stretch that mixes paces probably covers two of them.
@@ -214,7 +217,7 @@ function stretchCost(a: CutPoint, b: CutPoint, step: PlannedStep, sessionSpeed: 
   return cost + laps * 1.5 + recordings * 4;
 }
 
-const cutCost = (point: CutPoint) => (point.mark ? 0 : point.hasLaps ? 3 : 0.3);
+const cutCost = (point: CutPoint) => (point.mark ? 0 : point.hasLaps ? 6 : 0.3);
 
 interface Placed {
   step: PlannedStep;
@@ -280,7 +283,7 @@ function placeSteps(points: CutPoint[], steps: PlannedStep[]): Placed[] {
           const covered = step.durationSeconds
             ? points[k].seconds - points[i].seconds
             : points[k].meters - points[i].meters;
-          if (covered > goal * 3) break;
+          if (covered > goal * (step.kind === 'warmup' ? 6 : 3)) break;
         }
         reach(s + 1, k, soFar + cuts[k] + stretchCost(points[i], points[k], step, sessionSpeed), s, i);
       }

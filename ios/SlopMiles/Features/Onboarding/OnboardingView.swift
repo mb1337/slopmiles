@@ -43,6 +43,7 @@ struct OnboardingView: View {
     @SceneStorage("onboardingStep") private var storedStep = Step.about.rawValue
     @State private var draft: AthleteProfile
     @State private var isBusy = false
+    @State private var isAskingCoachSwitch = false
     /// The week start picked here, shown until the saved schedule catches up.
     @State private var pendingWeekStart: Int?
     @State private var error: ErrorMessage?
@@ -102,6 +103,17 @@ struct OnboardingView: View {
         .slopScreenBackground()
         .tint(theme.accent)
         .errorAlert($error)
+        .alert("Let the coach plan your weeks?", isPresented: $isAskingCoachSwitch) {
+            Button("Save My Workouts and Turn On") {
+                run("Couldn't change the coach") { try await session.setCoach(enabled: true, keepingWorkouts: true) }
+            }
+            Button("Turn On") {
+                run("Couldn't change the coach") { try await session.setCoach(enabled: true) }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("The coach's plan replaces the workouts you planned on the same days. Save them to My Workouts first if you want to keep them.")
+        }
         .task { await session.health.refreshStatus() }
         .task(id: step == .coach) {
             guard step == .coach else { return }
@@ -573,7 +585,11 @@ struct OnboardingView: View {
         let isSelected = session.hasCoach == hasCoach
         return Button {
             guard !isSelected else { return }
-            run("Couldn't change the coach") { try await session.setCoach(enabled: hasCoach) }
+            if hasCoach, session.upcomingHandBuiltCount > 0 {
+                isAskingCoachSwitch = true
+            } else {
+                run("Couldn't change the coach") { try await session.setCoach(enabled: hasCoach) }
+            }
         } label: {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
