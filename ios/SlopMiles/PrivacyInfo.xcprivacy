@@ -6,7 +6,7 @@
 	<false/>
 	<key>NSPrivacyTrackingDomains</key>
 	<array/>
-	<!-- Data only goes to the server the user hosts; the developer receives none of it. -->
+	<!-- Data stays on device, in the user's private iCloud database, or on their own server; the developer receives none of it. -->
 	<key>NSPrivacyCollectedDataTypes</key>
 	<array/>
 	<key>NSPrivacyAccessedAPITypes</key>

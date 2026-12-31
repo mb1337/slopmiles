@@ -316,7 +316,7 @@ private struct LeadTimePicker: View {
 
     var body: some View {
         FieldLabel(String(localized: "Notify Before Workout")) {
-            Picker("Notify Before Workout", selection: Binding(get: { minutes }, set: onChange)) {
+            Picker("Notify Before Workout", selection: Binding(get: { minutes }, set: { onChange($0) })) {
                 if !Self.leadTimeOptions.contains(where: { $0.minutes == minutes }) {
                     Text("\(minutes) minutes before").tag(minutes)
                 }

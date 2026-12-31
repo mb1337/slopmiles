@@ -124,7 +124,7 @@ struct DeleteAllDataSection: View {
                 .displayFont(18)
                 .foregroundStyle(SlopTheme.ink)
             Text(session.isLocal
-                ? "Permanently remove all runs, health data, training plans, shoes, races, courses and saved workouts from this \(UIDevice.current.model). Your units, theme and other settings stay."
+                ? "Permanently remove all runs, health data, training plans, shoes, races, courses and saved workouts from this \(UIDevice.current.model) and iCloud. Your units, theme and other settings stay."
                 : "Permanently remove all synced runs, watch and health data (Apple Health and Garmin), training plans, weekly reviews, roadmaps, assessments, coach notes, chat history, shoes, races and saved workouts. Your Garmin and AI connections, training profile, theme and schedule stay.")
                 .bodyFont(12)
                 .foregroundStyle(SlopTheme.secondary)
@@ -144,7 +144,7 @@ struct DeleteAllDataSection: View {
                 }
             } message: {
                 Text(session.isLocal
-                    ? "This permanently deletes everything in SlopMiles on this \(UIDevice.current.model). It can't be undone. Nothing is deleted from Apple Health."
+                    ? "This permanently deletes everything in SlopMiles on this \(UIDevice.current.model) and in iCloud. It can't be undone. Nothing is deleted from Apple Health."
                     : "This permanently deletes runs, watch and health data, plans, reviews, roadmaps, assessments, chat, coach notes, shoes, races and saved workouts on your server. It can't be undone. Nothing is deleted from Apple Health on your \(UIDevice.current.model) or from Garmin Connect.")
             }
             if session.isGenerating {

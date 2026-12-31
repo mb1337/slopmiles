@@ -13,6 +13,9 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         // The watch starts the app in the background to show a workout, and doesn't wait long.
         LiveWorkoutStore.shared.listen()
         WatchLink.shared.activate()
+        // Register on every launch so silent CloudKit sync pushes arrive (and APNs tokens stay fresh)
+        // without prompting the user for notification permissions.
+        application.registerForRemoteNotifications()
         return true
     }
 

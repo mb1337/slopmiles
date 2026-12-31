@@ -129,21 +129,29 @@ The project uses folder-synchronized groups, so new files under `SlopMiles/`, `S
 
 ## TestFlight
 
-**Once:** in [App Store Connect](https://appstoreconnect.apple.com/apps), create an app (iOS) with your bundle ID, and sign in to Xcode (Settings → Apple Accounts) with an account that can upload builds and use cloud-managed distribution certificates (Account Holder or Admin).
+**Once:**
+
+1. In [App Store Connect](https://appstoreconnect.apple.com/apps), create an app (iOS) with your bundle ID (`app.slopmiles.ios`, or your `SLOPMILES_BUNDLE_ID` override), and sign in to Xcode (Settings → Apple Accounts) with an account that can upload builds and use cloud-managed distribution certificates (Account Holder or Admin).
+2. **Deploy the CloudKit schema to Production** (and repeat whenever `CloudKitSyncBackend.swift` adds record types or fields). TestFlight and App Store builds use the Production CloudKit environment, where just-in-time schema creation is disabled; without this step, iCloud sync saves fail in TestFlight. Import [`CloudKitSchema.ckdb`](./CloudKitSchema.ckdb) into Development, then open [CloudKit Console](https://icloud.developer.apple.com/) → your container (`iCloud.<bundle-id>`) → **Schema → Deploy Schema Changes…** to promote it to Production:
+
+   ```bash
+   xcrun cktool save-token --type management
+   xcrun cktool import-schema --team-id <TEAM_ID> --container-id iCloud.app.slopmiles.ios --environment development --validate --file ios/CloudKitSchema.ckdb
+   ```
 
 **Each build:**
 
 ```bash
 cd ios
-xcodebuild -project SlopMiles.xcodeproj -scheme SlopMiles -destination 'generic/platform=iOS' -archivePath build/SlopMiles.xcarchive archive
+xcodebuild -project SlopMiles.xcodeproj -scheme SlopMiles -destination 'generic/platform=iOS' -archivePath build/SlopMiles.xcarchive -allowProvisioningUpdates archive
 xcodebuild -exportArchive -archivePath build/SlopMiles.xcarchive -exportOptionsPlist ExportOptions.plist -exportPath build/export -allowProvisioningUpdates
 ```
 
-The second command signs the archive for distribution and uploads it. `ExportOptions.plist` has App Store Connect assign the next build number, so only `MARKETING_VERSION` (app, widget and watch app alike) needs changing, for a new version. In Xcode, **Product → Archive → Distribute App** does the same.
+The second command signs the archive for distribution (switching `aps-environment` to `production` and `com.apple.developer.icloud-container-environment` to `Production`) and uploads it. `ExportOptions.plist` has App Store Connect assign the next build number, so only `MARKETING_VERSION` (app, widget and watch app alike) needs changing, for a new version. In Xcode, **Product → Archive → Distribute App** does the same.
 
-Then add the build to an internal testing group in the app's TestFlight tab. Internal testers (people on your App Store Connect team) need no review. External testers need Beta App Review, and the reviewer needs a server they can reach and a pairing code. Builds expire after 90 days.
+Then add the build to an internal testing group in the app's TestFlight tab. Internal testers (people on your App Store Connect team) need no review. External testers need Beta App Review: the app works standalone out of the box (Workouts, Training, Apple Health, Apple Watch, iCloud sync) with no account or server required; include a note explaining that connecting a self-hosted server is optional. Builds expire after 90 days.
 
-`PrivacyInfo.xcprivacy` (one each for the app, the widget and the watch app) declares the APIs Apple wants a reason for, and that the developer collects no data. Update them if the app starts using another [required-reason API](https://developer.apple.com/documentation/bundleresources/describing-use-of-required-reason-api) or sends data anywhere but the user's server.
+`PrivacyInfo.xcprivacy` (one each for the app, the widget and the watch app) declares the APIs Apple wants a reason for, and that the developer collects no data (data stays on device, in the user's private iCloud database, or on the user's own server). Update them if the app starts using another [required-reason API](https://developer.apple.com/documentation/bundleresources/describing-use-of-required-reason-api) or sends data to developer-operated servers.
 
 ## Pairing
 

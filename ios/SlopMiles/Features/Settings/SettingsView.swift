@@ -548,7 +548,7 @@ struct AppleHealthSection: View {
             subtitle: session.hasCoach
                 ? String(localized: "Your runs come from your Apple Watch workouts, along with heart rate, running form, sleep and recovery. Your coach gets tools for all of it.")
                 : session.isLocal
-                ? String(localized: "Shows the runs and strength workouts you record on your Apple Watch, and checks off what you planned. Everything stays on this \(UIDevice.current.model).")
+                ? String(localized: "Shows the runs and strength workouts you record on your Apple Watch, and checks off what you planned. Summaries sync across your devices through your private iCloud database; route coordinates stay on this \(UIDevice.current.model).")
                 : String(localized: "Your runs come from your Apple Watch workouts, along with heart rate, running form, sleep and recovery."),
             showsRule: false
         ) {
