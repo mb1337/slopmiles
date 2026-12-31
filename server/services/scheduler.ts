@@ -332,11 +332,11 @@ export function refreshWeeklyScheduler(): void {
   }
 
   const cfg = getScheduleConfig();
-  if (!cfg.enabled || !isCoachEnabled()) {
+  if (!cfg.enabled) {
     clearUsageLimitRetry();
     pendingAutoAmend = null;
     pendingScheduledReviewAt = null;
-    console.log('[scheduler] Weekly automatic review is disabled.');
+    console.log('[scheduler] The AI coach is off, so there is no weekly review.');
     refreshWorkoutReminderScheduler();
     refreshGarminSyncScheduler();
     return;
@@ -534,7 +534,7 @@ export function resetSchedulerRunState(): void {
 }
 
 export function getSchedulerStatus(): SchedulerStatus {
-  const cfg = { ...getScheduleConfig(), ...(isCoachEnabled() ? {} : { enabled: false }) };
+  const cfg = getScheduleConfig();
   return {
     cronExpression: buildCronExpression(cfg),
     enabled: cfg.enabled,

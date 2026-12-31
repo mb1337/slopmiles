@@ -30,7 +30,6 @@ interface ScheduleViewProps {
 
 import { useProviderModels } from '../lib/useProviderModels';
 import { ModelPicker } from './ModelPicker';
-import { ToggleSwitch } from './ToggleSwitch';
 
 export function ScheduleView({
   settings,
@@ -40,7 +39,6 @@ export function ScheduleView({
   onSaveSchedule,
   onRunNow,
 }: ScheduleViewProps) {
-  const enabledId = useId();
   const timeId = useId();
   const timeHintId = useId();
   const lookbackId = useId();
@@ -145,28 +143,10 @@ export function ScheduleView({
   return (
     <div className="space-y-8">
       <div className="grid grid-cols-1 gap-8 lg:grid-cols-12">
-        {/* Weekly Auto-Review Config */}
+        {/* Weekly Review Config */}
         <section className="min-w-0 lg:col-span-7 xl:col-span-8">
           <form onSubmit={(e) => e.preventDefault()}>
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                <h2 className="font-display text-lg font-bold text-slop-ink">Weekly Auto-Review</h2>
-              </div>
-              <label
-                htmlFor={enabledId}
-                className="inline-flex shrink-0 cursor-pointer items-center gap-2.5 rounded-lg border border-black/[0.08] bg-slop-panel py-1.5 pl-3 pr-2.5 transition hover:bg-black/[0.04] dark:border-white/[0.09] dark:hover:bg-white/[0.06]"
-              >
-                <span className="text-xs font-bold text-slop-ink">
-                  {form.enabled ? 'Enabled' : 'Paused'}
-                </span>
-                <ToggleSwitch
-                  id={enabledId}
-                  name="scheduleEnabled"
-                  checked={form.enabled}
-                  onChange={(checked) => updateSchedule({ enabled: checked })}
-                />
-              </label>
-            </div>
+            <h2 className="font-display text-lg font-bold text-slop-ink">Weekly Review</h2>
 
             <div className="mt-5 grid grid-cols-1 gap-4 sm:grid-cols-2">
               {/* Weekly Review Model */}
@@ -334,18 +314,6 @@ export function ScheduleView({
           <h3 className="font-display text-base font-bold text-slop-ink">Status</h3>
           <dl className="mt-3 divide-y divide-black/[0.06] text-xs dark:divide-white/[0.08]">
             <div className="flex items-center justify-between gap-2 py-2.5 first:pt-0">
-              <dt className="text-stone-500 dark:text-stone-400">State</dt>
-              <dd
-                className={`rounded-md px-2 py-0.5 font-bold ${
-                  scheduler?.enabled
-                    ? 'bg-emerald-100 text-emerald-900 dark:bg-emerald-500/20 dark:text-emerald-300'
-                    : 'bg-slop-panel text-stone-700 dark:text-stone-300'
-                }`}
-              >
-                {scheduler?.enabled ? 'Active' : 'Paused'}
-              </dd>
-            </div>
-            <div className="flex items-center justify-between gap-2 py-2.5">
               <dt className="text-stone-500 dark:text-stone-400">Cron</dt>
               <dd className="rounded bg-slop-panel px-2 py-0.5 font-mono-num font-bold text-slop-ink">
                 {scheduler?.cronExpression ?? '0 19 * * 0'}
@@ -359,7 +327,7 @@ export function ScheduleView({
                       timeZone: form.timezone,
                       showZone: true,
                     })
-                  : 'Paused'}
+                  : '—'}
               </dd>
             </div>
             {scheduler?.usageLimitRetryAt && (

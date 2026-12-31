@@ -45,6 +45,7 @@ nonisolated struct AthleteProfile: Codable, Sendable, Hashable {
 }
 
 nonisolated struct ScheduleConfig: Codable, Sendable, Hashable {
+    /// The server's `coachEnabled`. Setting it does nothing.
     var enabled: Bool
     var dayOfWeek: Int
     var hour: Int

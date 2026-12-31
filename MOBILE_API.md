@@ -225,6 +225,8 @@ Runs are normally checked off by their recordings. While none arrive (Apple Heal
 
 `PUT /api/settings { "coachEnabled": true }` hands planning to the coach. Its next plan replaces workouts planned by hand on the days it covers, so tell the athlete first. Add `"keepPlannedWorkouts": true` to save the ones from today on to the [saved workouts](#saved-and-ad-hoc-workouts). Its first run is the Initial Assessment, however many weeks were planned by hand. Turning it off answers `409` while a review or chat reply is being written, and deletes nothing.
 
+The weekly review has no switch of its own: it runs on schedule whenever the coach is on. `schedule.enabled` is kept for older apps and always equals `coachEnabled`; the server ignores it in a `PUT`.
+
 ## 5. Apple Health & Garmin
 
 Apple Health (`"apple_health"`) and Garmin Connect (`"garmin"`) are the real watch data sources. Both feed the same analytics pipeline (`SyncedRun.health`, `GET /api/fitness`, strength workout auto-completion, and `tools/health.mjs` in the coach workspace) and share one real plan/review/assessment/roadmap history (`sharesHistory("apple_health", "garmin") === true`) while keeping their synced workouts and daily metrics isolated in the database. Outside production, `demo` runs are the third source, with a history of their own (see `historySourcesFor` in [`shared/dataSources.ts`](./shared/dataSources.ts)). Clients that filter reports by data source should compare with `sharesHistory`.

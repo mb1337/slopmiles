@@ -47,8 +47,8 @@ export function CoachSwitch({
           </label>
           <p className="mt-1 max-w-prose text-sm text-stone-600 dark:text-stone-400">
             {isOn
-              ? 'Reviews your training, plans your weeks and answers in Chat, with the AI provider below. Turn it off to plan by yourself. Nothing is deleted.'
-              : 'Off: nothing is sent to an AI, and you plan by yourself. Turned on, it reviews your training, plans your weeks and answers in Chat, with the AI provider you set up below.'}
+              ? 'Reviews your week, plans the next one and answers in Chat, with the AI provider below. Turn it off to plan by yourself. Nothing is deleted.'
+              : 'Off: nothing is sent to an AI, and you plan by yourself. Turned on, it reviews your week, plans the next one and answers in Chat, with the AI provider you set up below.'}
           </p>
         </div>
         <ToggleSwitch

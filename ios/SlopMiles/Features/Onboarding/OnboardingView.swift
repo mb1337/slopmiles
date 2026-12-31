@@ -809,9 +809,7 @@ struct OnboardingView: View {
         return VStack(alignment: .leading, spacing: 8) {
             Text("Weekly review")
                 .displayFont(16)
-            Text(schedule.enabled
-                ? String(localized: "Your week starts \(weekStart). The night before, \(day) at \(time) (\(schedule.timezone)), your coach reviews the week and plans the next. Change the week start in Settings → Profile and the review time in Settings → Coach.")
-                : String(localized: "Automatic weekly reviews are off. You can run one any time from Training."))
+            Text("Your week starts \(weekStart). The night before, \(day) at \(time) (\(schedule.timezone)), your coach reviews the week and plans the next. Change the week start in Settings → Profile and the review time in Settings → Coach.")
                 .bodyFont(13)
                 .foregroundStyle(SlopTheme.secondary)
                 .fixedSize(horizontal: false, vertical: true)

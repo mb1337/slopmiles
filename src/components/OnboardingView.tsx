@@ -1013,9 +1013,9 @@ export function OnboardingView({
           <div className="border-t border-black/[0.08] pt-5 dark:border-white/[0.1]">
             <div className="font-display text-base font-bold text-slop-ink">Weekly review</div>
             <p className="mt-1 text-sm text-stone-600 dark:text-stone-400">
-              {schedule.enabled
-                ? `Your week starts ${DAYS_OF_WEEK[(schedule.dayOfWeek + 1) % 7]}. The night before, ${DAYS_OF_WEEK[schedule.dayOfWeek]} at ${formatScheduleTime(schedule.hour, schedule.minute)} (${schedule.timezone}), your coach reviews the week and plans the next.`
-                : 'Automatic weekly reviews are off. You can run one any time from Training.'}{' '}
+              Your week starts {DAYS_OF_WEEK[(schedule.dayOfWeek + 1) % 7]}. The night before,{' '}
+              {DAYS_OF_WEEK[schedule.dayOfWeek]} at {formatScheduleTime(schedule.hour, schedule.minute)} (
+              {schedule.timezone}), your coach reviews the week and plans the next.{' '}
               Change the week start in Settings → Profile and the review time in Settings →
               Coach.
             </p>

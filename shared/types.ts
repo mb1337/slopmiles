@@ -858,6 +858,7 @@ export interface LiveRunsSyncState {
 }
 
 export interface ScheduleConfig {
+  /** The same as `coachEnabled`, which turns the weekly review on and off. Setting it does nothing. */
   enabled: boolean;
   dayOfWeek: number; // 0 (Sunday) - 6 (Saturday)
   hour: number; // 0-23

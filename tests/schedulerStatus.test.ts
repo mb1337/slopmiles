@@ -566,16 +566,15 @@ describe('scheduler active job status and end-of-macrocycle assessment lifecycle
       );
       assert.equal(schedulerModule.getSchedulerStatus().usageLimitRetryAt, null);
 
-      // Pausing the weekly schedule cancels any pending usage-limit retry.
+      // Turning the coach off cancels any pending usage-limit retry.
       schedulerModule.handleScheduledReviewUsageLimit(limited, now, now);
       assert.ok(schedulerModule.getSchedulerStatus().usageLimitRetryAt);
-      const prevSchedule = dbModule.getScheduleConfig();
       try {
-        dbModule.saveScheduleConfig({ enabled: false });
+        dbModule.saveCoachEnabled(false);
         schedulerModule.refreshWeeklyScheduler();
         assert.equal(schedulerModule.getSchedulerStatus().usageLimitRetryAt, null);
       } finally {
-        dbModule.saveScheduleConfig({ enabled: prevSchedule.enabled });
+        dbModule.saveCoachEnabled(true);
         schedulerModule.stopWeeklyScheduler();
       }
     } finally {

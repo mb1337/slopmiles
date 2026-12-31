@@ -137,7 +137,7 @@ docker compose exec -it slopmiles pi auth login openai-codex --no-browser
 
 *(Alternatively, set the provider's key in `.env`, e.g. `OPENROUTER_API_KEY` or `ANTHROPIC_API_KEY`, and restart.)*
 
-Verify which models pi can use. These are the models offered in **Chat** and **Settings → Auto-Review**:
+Verify which models pi can use. These are the models offered in **Chat** and **Settings → Coach**:
 
 ```bash
 docker compose exec slopmiles pi --list-models

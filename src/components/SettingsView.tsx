@@ -1157,7 +1157,7 @@ export function SettingsView({
         </div>
       )}
 
-      {/* ==================== TAB 2: COACH (AUTO-REVIEW, AI PROVIDER, MEMORIES) ==================== */}
+      {/* ==================== TAB 2: COACH (SWITCH, WEEKLY REVIEW, AI PROVIDER, MEMORIES) ==================== */}
       {activeTab === 'coach' && (
         <div className="slop-msg-in space-y-8">
           <CoachSwitch settings={settings} handBuiltCount={handBuiltCount} onUpdated={onUpdated} />
@@ -1861,7 +1861,7 @@ export function SettingsView({
           </ul>
           <p className="border-l-2 border-black/[0.12] pl-3 text-xs text-stone-600 dark:border-white/[0.15] dark:text-stone-300">
             <strong className="font-semibold text-slop-ink">Kept:</strong> AI connections,
-            signed-in devices, theme, training profile, and auto-review schedule
+            signed-in devices, theme, training profile, and weekly review schedule
             settings.
           </p>
         </div>

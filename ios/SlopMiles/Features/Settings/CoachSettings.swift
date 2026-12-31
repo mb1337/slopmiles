@@ -14,8 +14,8 @@ struct CoachSwitchSection: View {
         SettingsSection(
             String(localized: "AI Coach"),
             subtitle: session.hasCoach
-                ? String(localized: "Reviews your training, plans your weeks and answers in Chat, with the AI provider below. Turn it off to plan by yourself. Nothing is deleted.")
-                : String(localized: "Off: nothing is sent to an AI, and you plan by yourself. Turned on, it reviews your training, plans your weeks and answers in Chat, with the AI provider you set up below."),
+                ? String(localized: "Reviews your week, plans the next one and answers in Chat, with the AI provider below. Turn it off to plan by yourself. Nothing is deleted.")
+                : String(localized: "Off: nothing is sent to an AI, and you plan by yourself. Turned on, it reviews your week, plans the next one and answers in Chat, with the AI provider you set up below."),
             showsRule: false
         ) {
             Toggle(isOn: Binding(
@@ -54,11 +54,11 @@ struct CoachSwitchSection: View {
     }
 }
 
-// MARK: - Weekly auto-review
+// MARK: - Weekly review
 
 /// When the coach writes the weekly review and next week's plan (ScheduleView.tsx).
 /// Changes save as they're made; Run Now starts a review (or the Initial Assessment) right away.
-struct AutoReviewSection: View {
+struct WeeklyReviewSection: View {
     let settings: AppSettings
     var showsRule = false
 
@@ -76,17 +76,10 @@ struct AutoReviewSection: View {
 
     var body: some View {
         SettingsSection(
-            String(localized: "Weekly Auto-Review"),
+            String(localized: "Weekly Review"),
             subtitle: String(localized: "When your coach writes the weekly review and next week's plan."),
             showsRule: showsRule
         ) {
-            Toggle(isOn: binding(\.enabled)) {
-                Text(schedule.enabled ? "Enabled" : "Paused")
-                    .bodyFont(14, weight: .semibold)
-                    .foregroundStyle(SlopTheme.ink)
-            }
-            .tint(theme.accent)
-
             FieldLabel(String(localized: "Review Time")) {
                 RowTimePicker(label: String(localized: "Review Time"), time: reviewTime) { await setReviewTime($0) }
                     .frame(maxWidth: .infinity, alignment: .leading)

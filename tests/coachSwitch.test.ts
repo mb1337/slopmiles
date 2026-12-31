@@ -162,6 +162,9 @@ describe('the coach switch', () => {
 describe('the coach taking over from weeks planned by hand', () => {
   it('starts with an assessment, and replaces only the days it plans', async () => {
     db.saveCoachEnabled(true);
+    // The weekly review comes with the coach, also where it was paused before.
+    db.saveScheduleConfig({ enabled: false });
+    assert.ok(scheduler.getSchedulerStatus().nextRunIso);
     fs.rmSync(cliPath);
     const before = workout('2026-11-30', 'Mine before');
     const done = workout('2026-12-04', 'Mine done', { completed: true, completionSource: 'manual' });

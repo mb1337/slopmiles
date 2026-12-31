@@ -2486,7 +2486,7 @@ var SlopMilesEngine = (() => {
     );
     return {
       ...raw,
-      enabled: typeof raw.enabled === "boolean" ? raw.enabled : DEFAULT_SCHEDULE.enabled,
+      enabled: isCoachEnabled(),
       dayOfWeek: isScheduleInteger(raw.dayOfWeek, 6) ? raw.dayOfWeek : DEFAULT_SCHEDULE.dayOfWeek,
       hour: isScheduleInteger(raw.hour, 23) ? raw.hour : DEFAULT_SCHEDULE.hour,
       minute: isScheduleInteger(raw.minute, 59) ? raw.minute : DEFAULT_SCHEDULE.minute,
@@ -2496,11 +2496,11 @@ var SlopMilesEngine = (() => {
     };
   }
   function saveScheduleConfig(patch) {
-    const merged = { ...getScheduleConfig(), ...patch };
+    const merged = { ...getScheduleConfig(), ...patch, enabled: isCoachEnabled() };
     if (!isScheduleTimezone(merged.timezone)) {
       throw new Error("Enter a valid timezone, such as America/Chicago.");
     }
-    if (typeof merged.enabled !== "boolean" || !isScheduleInteger(merged.dayOfWeek, 6) || !isScheduleInteger(merged.hour, 23) || !isScheduleInteger(merged.minute, 59)) {
+    if (!isScheduleInteger(merged.dayOfWeek, 6) || !isScheduleInteger(merged.hour, 23) || !isScheduleInteger(merged.minute, 59)) {
       throw new Error("Enter a valid review day and time.");
     }
     const assessmentLookbackDays = normalizePositiveInt(

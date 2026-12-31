@@ -310,7 +310,7 @@ private struct CoachPage: View {
             } else if let settings = session.settings {
                 // Older servers always have a coach.
                 if settings.coachEnabled != nil { CoachSwitchSection() }
-                if session.hasCoach { AutoReviewSection(settings: settings, showsRule: settings.coachEnabled != nil) }
+                if session.hasCoach { WeeklyReviewSection(settings: settings, showsRule: settings.coachEnabled != nil) }
                 AIProviderSection(settings: settings)
                 if session.hasCoach { CoachMemoriesSection() }
             } else {
