@@ -780,10 +780,10 @@ final class AppSession {
         _ = await (settings, runs, reports, roadmaps)
     }
 
-    /// No plan in the current history yet: the coach's next run is the Initial Assessment.
+    /// No plan from the coach in the current history yet: its next run is the Initial Assessment.
     var needsInitialAssessment: Bool {
         hasCoach && hasLoadedReports && loadError == nil
-            && !reports.contains { DataSources.sharesHistory($0.dataSource, settings?.dataSource) }
+            && !reports.contains { !$0.isHandBuilt && DataSources.sharesHistory($0.dataSource, settings?.dataSource) }
     }
 
     /// Runs the weekly review now, or the Initial Assessment and first plan when there's no plan
@@ -841,6 +841,19 @@ final class AppSession {
             usageLimitRetryAt = scheduler.usageLimitRetryAt
         }
         for report in response.updatedReports ?? [] { replace(report) }
+    }
+
+    /// Days planned by hand from today on, which the coach's plan would replace.
+    var upcomingHandBuiltCount: Int {
+        reports.filter { $0.isHandBuilt && DataSources.sharesHistory($0.dataSource, settings?.dataSource) }
+            .flatMap(\.analysis.plan).count { $0.date >= today }
+    }
+
+    /// Turns the server's coach on or off. `keepingWorkouts` saves what is planned by hand to the library first.
+    func setCoach(enabled: Bool, keepingWorkouts: Bool = false) async throws {
+        try await updateSettings(SettingsPatch(coachEnabled: enabled, keepPlannedWorkouts: keepingWorkouts ? true : nil))
+        if keepingWorkouts { library.sync() }
+        await checkGeneration()
     }
 
     func saveVdot(_ update: VdotUpdate) async throws {

@@ -7,7 +7,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
-import type { AiProviderMode, WeeklyReviewAnalysis } from '../../shared/types.js';
+import type { AiProviderMode, WeeklyReportRecord, WeeklyReviewAnalysis } from '../../shared/types.js';
 import { CASES, PLAN_DATES, REVIEW_NOW, REVIEW_WEEK, TIMEZONE, type WeeklyReviewCase } from './cases.js';
 import { gradeReview, type CheckResult } from './grade.js';
 
@@ -54,8 +54,10 @@ process.env.NODE_ENV ??= 'development';
 
 const db = await import('../../server/db.js');
 const { generateWeeklyCoachingReview } = await import('../../server/services/weeklyCoach.js');
+const { describeStepResults } = await import('../../server/services/workoutComparison.js');
 
 function configureCoach(): void {
+  db.saveCoachEnabled(true);
   db.saveAiProvider(provider);
   db.saveDataSource('demo');
   db.saveScheduleConfig({ timezone: TIMEZONE, dayOfWeek: 1 });
@@ -89,7 +91,31 @@ interface ResultRow {
   durationSeconds: number;
   modelUsed?: string;
   error?: string;
+  review?: string;
   plan?: WeeklyReviewAnalysis['plan'];
+}
+
+/** Last week as the athlete planned it by hand, the way the server stores it. */
+function handBuiltWeek(testCase: WeeklyReviewCase): WeeklyReportRecord {
+  return {
+    id: 'hand-built-week',
+    createdAt: `${REVIEW_WEEK.start}T12:00:00Z`,
+    weekStartDate: '2026-11-30',
+    weekEndDate: '2026-12-06',
+    planStartDate: REVIEW_WEEK.start,
+    planEndDate: REVIEW_WEEK.end,
+    dataSource: 'demo',
+    generatorMode: 'manual',
+    modelUsed: '',
+    triggerType: 'manual',
+    runsCount: 0,
+    totalDistanceKm: 0,
+    totalMovingSeconds: 0,
+    totalElevationMeters: 0,
+    avgHeartrate: null,
+    runsSnapshot: [],
+    analysis: { reviewMarkdown: '', plan: testCase.previousPlan },
+  };
 }
 
 async function runCase(testCase: WeeklyReviewCase, sample: number): Promise<ResultRow> {
@@ -102,12 +128,13 @@ async function runCase(testCase: WeeklyReviewCase, sample: number): Promise<Resu
 
   const startedAt = Date.now();
   try {
-    const result = await generateWeeklyCoachingReview(testCase.runs, testCase.athlete, [], testCase.races ?? [], {
+    const result = await generateWeeklyCoachingReview(testCase.runs, testCase.athlete, testCase.plannedByAthlete ? [handBuiltWeek(testCase)] : [], testCase.races ?? [], {
       isInitialReview: false,
       lookbackDays: 7,
       schedule: db.getScheduleConfig(),
       planDates: PLAN_DATES,
       previousPlanWorkouts: testCase.previousPlan,
+      stepResults: describeStepResults([], 'demo', testCase.athlete.units, testCase.runs),
       hasPlannedPreviousWeek: true,
       windowStartDate: REVIEW_WEEK.start,
       windowEndDate: REVIEW_WEEK.end,
@@ -127,6 +154,7 @@ async function runCase(testCase: WeeklyReviewCase, sample: number): Promise<Resu
       checks,
       durationSeconds: (Date.now() - startedAt) / 1000,
       modelUsed: result.modelUsed,
+      review: result.analysis.reviewMarkdown,
       plan: result.analysis.plan,
     };
   } catch (err) {

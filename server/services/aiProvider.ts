@@ -24,6 +24,7 @@ import {
   getPiModel,
   getPiThinkingLevel,
   getScheduleConfig,
+  isCoachEnabled,
   startCoachRun,
 } from '../db.js';
 import {
@@ -47,6 +48,7 @@ import {
   CoachRunStoppedError,
   redactSecrets,
 } from './cliRuntime.js';
+import { assertCoachEnabled, CoachOffError } from './coachSwitch.js';
 import { resolveCoachModel } from './modelChoice.js';
 import { getPiModelDisplayLabel, isPiCliInstalled, runPiWorkspacePrompt } from './piCli.js';
 import { clearUsageLimit, recordUsageLimit, toUsageLimitError } from './usageLimits.js';
@@ -149,6 +151,13 @@ export function getActiveAiProviderLabel(provider: AiProviderMode = getAiProvide
 export function checkWorkspaceCoachAvailability(
   task: CoachTaskKind
 ): WorkspaceCoachAvailability {
+  if (!isCoachEnabled()) {
+    return {
+      available: false,
+      previewModelLabel: 'local-preview (coach off)',
+      unavailableError: new CoachOffError().message,
+    };
+  }
   const provider = getAiProvider();
 
   switch (provider) {
@@ -265,6 +274,7 @@ export function checkWorkspaceCoachAvailability(
 export async function runWorkspaceCoachPrompt(
   request: WorkspacePromptRequest
 ): Promise<WorkspacePromptOutcome> {
+  assertCoachEnabled();
   const availability = request.availability ?? checkWorkspaceCoachAvailability(request.task);
   if (!availability.available) {
     return availability;

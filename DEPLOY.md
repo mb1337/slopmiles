@@ -2,6 +2,9 @@
 
 This guide gets **SlopMiles** running inside an isolated Docker container on your Ubuntu server, accessible only on your local network, with persistent SQLite storage and your AI CLI sessions (**Antigravity `agy`**, **OpenAI `codex`**, **Claude Code `claude`**, and/or **Pi Agent `pi`**) preserved across container rebuilds.
 
+
+You don't need a server to use SlopMiles: the iPhone app works by itself (see [`ios/README.md`](ios/README.md)). A server adds the web app, Garmin Connect, several devices and, if you want one, an AI coach. The coach is off on a new server. Without it, skip everything here about AI CLIs and their sign-ins. Servers from before the setting existed keep it on.
+
 ---
 
 ## 1. Prerequisites on Ubuntu
@@ -82,6 +85,8 @@ To pin a release instead of tracking `main`, also set `SLOPMILES_TAG=1.2.3` in `
 ---
 
 ## 5. Install & Sign In to an AI CLI (`agy`, `codex`, `pi`, and/or `claude`)
+
+Only for the optional AI coach. Turn it on in first-run setup or under **Settings → Coach**.
 
 The Docker image stays lean and does **not** bake in AI agent harnesses at build time. Instead, after signing into SlopMiles (step 6 below), pick whichever harness you want during **first-run onboarding** (or anytime in **Settings → Coach**). Installed harnesses are stored in the persistent `slopmiles-harnesses` Docker volume (`/app/harnesses`, already on `PATH` inside the container), so they survive container rebuilds and can be **updated** from the UI without rebuilding the image.
 

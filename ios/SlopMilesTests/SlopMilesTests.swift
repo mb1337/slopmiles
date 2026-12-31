@@ -129,6 +129,11 @@ struct TrainingLogicTests {
         #expect(reports.canAmendPlan(of: latest, today: "2026-12-20"))
         #expect(!reports.canAmendPlan(of: latest, today: "2026-12-21"))
         #expect(!reports.canAmendPlan(of: older, today: "2026-12-13"))
+
+        // A week planned by hand for later doesn't take its place.
+        var handBuilt = report(id: "mine", start: "2026-12-21", end: "2026-12-27", created: "2026-12-14T18:00:00Z")
+        handBuilt.generatorMode = "manual"
+        #expect((reports + [handBuilt]).canAmendPlan(of: latest, today: "2026-12-20"))
     }
 
     @Test func defaultTimesFollowTheWorkoutsDate() throws {

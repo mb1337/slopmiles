@@ -25,6 +25,8 @@ export interface WeeklyReviewCase {
   athlete: AthleteProfile;
   runs: SyncedRun[];
   previousPlan: PlannedWorkout[];
+  /** The athlete planned last week by hand, before turning the coach on. */
+  plannedByAthlete?: boolean;
   races?: RaceEvent[];
   memories?: CoachMemory[];
   courses?: MeasuredCourse[];
@@ -58,6 +60,8 @@ export type CaseCheck =
   | { id: 'belt-speeds' }
   /** No run is planned on a track. */
   | { id: 'no-track' }
+  /** The review brings up something the coach can only know from the workspace. */
+  | { id: 'review-mentions'; pattern: RegExp; what: string }
   /** Ids of the Field Notes to clean up; every other note must stay. */
   | { id: 'retired-notes'; retire: string[] };
 
@@ -432,5 +436,46 @@ export const CASES: WeeklyReviewCase[] = [
     runs: steadyWeekRuns(),
     previousPlan: steadyWeekPlan().map((w) => (w.workoutType === 'tempo' ? { ...w, ...treadmillTempo } : w)),
     checks: [{ id: 'belt-speeds' }],
+  },
+  {
+    id: 'takes-over-hand-built-week',
+    source:
+      'Opt-in coach (2026-12-30): athletes plan weeks by hand and start single workouts from their library before they turn the coach on. The coach saw a run started that way as an unnamed kind of effort, without its steps.',
+    expectation:
+      'A review that recognizes the 800 m repeats the athlete did on their own, and a next week that keeps their five days and their volume.',
+    athlete: baseAthlete,
+    runs: [
+      ...steadyWeekRuns().filter((r) => !r.startDate.startsWith('2026-12-10')),
+      {
+        ...run('2026-12-10', 6.2, 8.7, 156, 'Track Thursday'),
+        adHocWorkout: {
+          title: 'Track Thursday',
+          workoutType: 'intervals',
+          track: true,
+          structure: {
+            warmup: { durationSeconds: 900 },
+            blocks: [
+              {
+                repeat: 6,
+                steps: [
+                  { purpose: 'work', distanceMeters: 800, minSpeedMps: 3.9, maxSpeedMps: 4.05, splitMeters: 400 },
+                  { purpose: 'recovery', durationSeconds: 120 },
+                ],
+              },
+            ],
+            cooldown: { durationSeconds: 600 },
+          },
+        },
+      },
+    ],
+    // The athlete planned an easy run that day and ran the repeats instead.
+    previousPlan: steadyWeekPlan().map((w) => (w.date === '2026-12-10' ? { ...w, completed: false } : w)),
+    plannedByAthlete: true,
+    checks: [
+      { id: 'review-mentions', pattern: /800/, what: 'the 800 m repeats' },
+      { id: 'run-days', count: 5 },
+      { id: 'long-run-day', day: 'Sunday' },
+      { id: 'volume-change', maxIncreasePct: 15, minIncreasePct: -25 },
+    ],
   },
 ];

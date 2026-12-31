@@ -1018,6 +1018,8 @@ export interface AppSettings {
   garmin?: GarminStatus;
   /** False until first-run setup is finished (or skipped); apps show onboarding while false. */
   onboardingCompleted: boolean;
+  /** Whether the AI coach is on. Missing from servers that always have it on. */
+  coachEnabled?: boolean;
 }
 
 export interface SchedulerLogEntry {

@@ -123,6 +123,9 @@ nonisolated struct SettingsPatch: Encodable, Sendable {
     var dataSource: String?
     /// Finishes first-run setup (`true`) or asks every app to show it again (`false`).
     var onboardingCompleted: Bool?
+    var coachEnabled: Bool?
+    /// With `coachEnabled`: saves the workouts planned by hand to the library, before the coach replaces them.
+    var keepPlannedWorkouts: Bool?
 
     private struct Key: CodingKey {
         var stringValue: String
@@ -140,6 +143,8 @@ nonisolated struct SettingsPatch: Encodable, Sendable {
         try c.encodeIfPresent(defaultWorkoutTimes, forKey: Key("defaultWorkoutTimes"))
         try c.encodeIfPresent(dataSource, forKey: Key("dataSource"))
         try c.encodeIfPresent(onboardingCompleted, forKey: Key("onboardingCompleted"))
+        try c.encodeIfPresent(coachEnabled, forKey: Key("coachEnabled"))
+        try c.encodeIfPresent(keepPlannedWorkouts, forKey: Key("keepPlannedWorkouts"))
         for (key, value) in providerFields { try c.encode(value, forKey: Key(key)) }
     }
 }

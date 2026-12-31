@@ -160,7 +160,7 @@ struct CourseEditorSheet: View {
                         .bodyFont(13).foregroundStyle(SlopTheme.muted)
                     if isTrack { trackLines } else { coursePoints }
 
-                    FieldLabel(String(localized: "Notes for Your Coach")) {
+                    FieldLabel(session.hasCoach ? String(localized: "Notes for Your Coach") : String(localized: "Notes")) {
                         TextField(isTrack ? "Open to the public after 6 PM…" : "Flat and paved, busy on weekends…", text: $notes, axis: .vertical)
                             .lineLimit(2...6)
                             .slopField(minHeight: 72)

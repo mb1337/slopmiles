@@ -9,6 +9,7 @@ import type {
   MeasuredCourse,
   PlannedWorkout,
   StrengthStructure,
+  WeeklyReportRecord,
   WorkoutStep,
   WorkoutStructure,
   WorkoutTemplate,
@@ -16,6 +17,10 @@ import type {
 import { flattenStrengthStructure } from './workoutStructure.js';
 import { parseWorkoutTemplate } from './workoutTemplates.js';
 import { getWeekdayKeyFromDateIso, isValidIsoDate, normalizeStrengthAddon } from './workoutUtils.js';
+
+/** A week the athlete planned by hand: a report without a review, so every client can show it. */
+export const isHandBuilt = (report: Pick<WeeklyReportRecord, 'generatorMode'>): boolean =>
+  report.generatorMode === 'manual';
 
 /**
  * One day of `PUT /api/plan-days`. All days of a request change together, from what was planned

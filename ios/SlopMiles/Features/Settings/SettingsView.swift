@@ -308,9 +308,11 @@ private struct CoachPage: View {
             if session.isLocal {
                 ConnectServerSection()
             } else if let settings = session.settings {
-                AutoReviewSection(settings: settings)
+                // Older servers always have a coach.
+                if settings.coachEnabled != nil { CoachSwitchSection() }
+                if session.hasCoach { AutoReviewSection(settings: settings, showsRule: settings.coachEnabled != nil) }
                 AIProviderSection(settings: settings)
-                CoachMemoriesSection()
+                if session.hasCoach { CoachMemoriesSection() }
             } else {
                 LoadingView(title: "Loading settings…")
                     .frame(minHeight: 240)
@@ -478,7 +480,7 @@ struct AppleHealthSection: View {
                         .foregroundStyle(SlopTheme.ink)
                 }
                 .tint(theme.accent)
-                .disabled(isWorking || health.isEnabling)
+                .disabled(isWorking || health.isEnabling || confirmingDisable)
                 .confirmationDialog(
                     session.isLocal ? "Stop reading Apple Health?" : "Stop uploading from this \(UIDevice.current.model)?",
                     isPresented: $confirmingDisable, titleVisibility: .visible
@@ -493,7 +495,7 @@ struct AppleHealthSection: View {
                         ? String(localized: "This \(UIDevice.current.model) stops uploading and your runs come from Garmin. Uploaded Apple Health data stays on your server.")
                         : session.settings?.demoDataAvailable == true
                         ? String(localized: "This \(UIDevice.current.model) stops uploading and SlopMiles switches to demo data. Uploaded Apple Health data stays on your server.")
-                        : String(localized: "This \(UIDevice.current.model) stops uploading, so new runs won't reach your coach until you turn it back on. Uploaded Apple Health data stays on your server."))
+                        : String(localized: "This \(UIDevice.current.model) stops uploading, so new runs won't show up until you turn it back on. Uploaded Apple Health data stays on your server."))
                 }
 
                 if let other = health.otherUploader(in: health.status), !health.isEnabling {

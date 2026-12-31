@@ -175,6 +175,7 @@ process.env.CODEX_CLI_PATH = mockCodexPath;
 process.env.CODEX_HOME = codexHomeDir;
 
 const db = await import('../server/db.js');
+db.saveCoachEnabled(true);
 const codexCli = await import('../server/services/codexCli.js');
 const aiProvider = await import('../server/services/aiProvider.js');
 const coachChat = await import('../server/services/coachChat.js');

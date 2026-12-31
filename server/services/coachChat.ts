@@ -88,6 +88,7 @@ import {
   listVdotHistory,
   listCourses,
   getCourseById,
+  getLatestCoachReport,
   listWeeklyReports,
   retireCoachMemory,
   saveCoachMemory,
@@ -655,7 +656,10 @@ async function executeCoachChatTurn(options: CoachChatTurnOptions): Promise<Coac
 
   // The newest plan, even before its week starts (a review run early, or the scheduled one the
   // night before): proposals only apply to it.
-  const activeReport = allReports[0] ?? null;
+  const latestCoachReport = getLatestCoachReport(source);
+  const activeReport = latestCoachReport
+    ? (reportsForCoach([latestCoachReport], source)[0] ?? null)
+    : null;
   const persistedRuns = listSyncedRuns({ applyCorrections: false });
   const liveRunsById = new Map<string, SyncedRun>();
   for (const run of cachedLive?.source === source ? cachedLive.runs : []) {
@@ -997,7 +1001,7 @@ function stageCoachChatProposal(
   // --- PRE-FLIGHT VALIDATION (validate everything before mutating DB) ---
   let targetReport: WeeklyReportRecord | null = null;
   if (proposal.workouts && proposal.workouts.length > 0) {
-    const latestReport = listWeeklyReports(1, getDataSource())[0] ?? null;
+    const latestReport = getLatestCoachReport(getDataSource());
     if (!latestReport) {
       throw new Error('No active weekly plan exists to apply these workout changes.');
     }
@@ -1044,7 +1048,7 @@ function stageCoachChatProposal(
     if (!amendReport) {
       throw new Error('The review targeted for amendment no longer exists.');
     }
-    const latestForSource = listWeeklyReports(1, amendReport.dataSource)[0] ?? null;
+    const latestForSource = getLatestCoachReport(amendReport.dataSource);
     if (latestForSource && latestForSource.id !== amendReport.id) {
       throw new Error(
         'A newer weekly review has been generated since this proposal was created. Discard this proposal or ask Coach to amend your current review.'

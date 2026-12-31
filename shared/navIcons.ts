@@ -10,7 +10,6 @@
  * - `solid`: small filled details (dots, the medal star)
  */
 
-/** `workouts` is only in the iPhone app, when it has no server. */
 export type NavIconId = 'workouts' | 'training' | 'roadmap' | 'chat' | 'races' | 'settings';
 
 export type NavIconLayer =

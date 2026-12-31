@@ -21,6 +21,7 @@ const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'slopmiles-apple-health-tes
 process.env.DATA_DIR = tmpDir;
 
 const db = await import('../server/db.js');
+db.saveCoachEnabled(true);
 const scheduler = await import('../server/services/scheduler.js');
 const { runCoachChatTurn } = await import('../server/services/coachChat.js');
 const health = await import('../server/services/appleHealth.js');

@@ -164,6 +164,11 @@ for (const r of slice) {
       );
     }
   }
+  if (r.ownWorkout) {
+    const { title, workoutType, steps, stepResults } = r.ownWorkout;
+    console.log(`  Own workout: "${title}" (${workoutType})${steps ? `: ${steps.join('; ')}` : ''}`);
+    for (const line of stepResults || []) console.log(`    ${line}`);
+  }
   if (r.description) {
     console.log(`  Notes: ${r.description}`);
   }

@@ -339,9 +339,9 @@ nonisolated struct WeeklyReport: Codable, Sendable, Hashable, Identifiable {
 
 extension [WeeklyReport] {
     /// Whether the server would amend this report's plan with new follow-up answers: only the
-    /// newest report in its history, while its plan is still running.
+    /// newest one that the coach wrote in its history, while its plan is still running.
     func canAmendPlan(of report: WeeklyReport, today: String) -> Bool {
-        let latest = filter { DataSources.sharesHistory($0.dataSource, report.dataSource) }
+        let latest = filter { !$0.isHandBuilt && DataSources.sharesHistory($0.dataSource, report.dataSource) }
             .max { $0.createdAt < $1.createdAt }
         return latest?.id == report.id && report.hasReview && report.planEndDate >= today
     }

@@ -69,7 +69,8 @@ import {
   listShoesWithStats,
   ASSESSMENT_LIST_LIMIT,
   listUnread,
-  listWeeklyReports,
+  getLatestCoachReport,
+  isCoachEnabled,
   markRead,
   markInterruptedCoachRuns,
   purgeExpiredAuthRecords,
@@ -107,7 +108,11 @@ import {
   updateCoachChatSession,
   upsertApnsDevice,
   upsertPushSubscription,
+  saveCoachEnabled,
+  withTransaction,
 } from './db.js';
+import { saveHandBuiltWorkouts } from './services/coachTakeover.js';
+import { assertCoachEnabled, CoachOffError } from './services/coachSwitch.js';
 import { resolveDefaultChatSession } from '../shared/chatSessions.js';
 import { API_VERSION, MIN_SUPPORTED_API_VERSION } from '../shared/apiVersion.js';
 import {
@@ -167,9 +172,9 @@ import {
 } from './services/coachChat.js';
 import {
   beginChatTurn,
-  type ChatTurn,
   endChatTurn,
   getChatTurn,
+  hasActiveChatTurn,
   isValidChatTurnId,
 } from './services/chatTurns.js';
 import { cleanupStaleWorkspaces } from './services/coachWorkspace.js';
@@ -487,7 +492,7 @@ app.post('/api/cron/weekly-review', async (req, res) => {
       amendedAt: report.amendedAt ?? null,
     });
   } catch (err) {
-    res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+    sendCoachError(res, err, 500);
   }
 });
 
@@ -638,9 +643,48 @@ app.get('/api/settings', (_req, res) => {
   res.json(getAppSettings());
 });
 
+/** Turns the coach on or off, and what runs on its own with it. */
+function switchCoach(enabled: boolean, keepPlannedWorkouts: boolean): void {
+  if (enabled === isCoachEnabled()) return;
+  if (!enabled && (getSchedulerStatus().isRunningNow || hasActiveChatTurn())) {
+    throw new CoachBusyError();
+  }
+  withTransaction(() => {
+    if (enabled && keepPlannedWorkouts) saveHandBuiltWorkouts(() => crypto.randomUUID());
+    saveCoachEnabled(enabled);
+  });
+  refreshWeeklyScheduler();
+  if (enabled) {
+    startShoeCuration();
+    startModelRefresh();
+  } else {
+    clearShoeCurationQueue();
+  }
+}
+
+class CoachBusyError extends Error {
+  constructor() {
+    super('The coach is working right now. Turn it off when it has finished.');
+  }
+}
+
+/** Answers for a route that needs the coach. `COACH_OFF` tells the clients to offer turning it on. */
+function sendCoachError(res: express.Response, err: unknown, status = 400): void {
+  if (err instanceof CoachOffError) {
+    res.status(err.status).json({ error: err.message, code: err.code });
+    return;
+  }
+  res
+    .status(err instanceof CoachBusyError ? 409 : status)
+    .json({ error: err instanceof Error ? err.message : String(err) });
+}
+
 app.put('/api/settings', (req, res) => {
   try {
     const body = req.body ?? {};
+    if (typeof body.coachEnabled === 'boolean') {
+      switchCoach(body.coachEnabled, body.keepPlannedWorkouts === true);
+    }
     const updatedReports = applyTrainingSettings(body, trainingHost);
     if (
       typeof body.aiProvider === 'string' &&
@@ -705,7 +749,7 @@ app.put('/api/settings', (req, res) => {
       ...(updatedReports.length > 0 ? { updatedReports } : {}),
     });
   } catch (err) {
-    res.status(400).json({ error: err instanceof Error ? err.message : String(err) });
+    sendCoachError(res, err);
   }
 });
 
@@ -1066,7 +1110,7 @@ app.post('/api/reports/:id/follow-up-answers', (req, res) => {
 
   const { report } = result;
   const todayIso = getLocalDateIso(new Date(), getScheduleConfig().timezone);
-  const isLatestReport = listWeeklyReports(1, report.dataSource)[0]?.id === report.id;
+  const isLatestReport = getLatestCoachReport(report.dataSource)?.id === report.id;
   const canUpdatePlan =
     req.body?.updatePlan !== false &&
     result.newlyAnswered > 0 &&
@@ -1102,7 +1146,7 @@ app.post('/api/reviews/generate', async (req, res) => {
       scheduler: getSchedulerStatus(),
     });
   } catch (err) {
-    res.status(400).json({ error: err instanceof Error ? err.message : String(err) });
+    sendCoachError(res, err);
   }
 });
 
@@ -1265,6 +1309,7 @@ app.delete('/api/coach/sessions/:id', (req, res) => {
 
 app.post('/api/coach/chat', async (req, res) => {
   try {
+    assertCoachEnabled();
     const body = req.body ?? {};
     const message = typeof body.message === 'string' ? body.message.trim() : '';
     if (!message) {
@@ -1276,17 +1321,15 @@ app.post('/api/coach/chat', async (req, res) => {
         ? body.sessionId.trim()
         : undefined;
     // Clients that show progress and a Stop button pick the turn's id; older ones send none.
-    let turn: ChatTurn | null = null;
-    if (body.turnId !== undefined) {
-      if (!isValidChatTurnId(body.turnId)) {
-        res.status(400).json({ error: 'turnId must be 8 to 64 letters, digits or hyphens.' });
-        return;
-      }
-      turn = beginChatTurn(body.turnId);
-      if (!turn) {
-        res.status(400).json({ error: 'A turn with this turnId is already running.' });
-        return;
-      }
+    const turnId: unknown = body.turnId ?? crypto.randomUUID();
+    if (!isValidChatTurnId(turnId)) {
+      res.status(400).json({ error: 'turnId must be 8 to 64 letters, digits or hyphens.' });
+      return;
+    }
+    const turn = beginChatTurn(turnId);
+    if (!turn) {
+      res.status(400).json({ error: 'A turn with this turnId is already running.' });
+      return;
     }
     // Older apps also send `reportId`, the plan covering today. Chat always works on the newest
     // plan instead, so it's ignored.
@@ -1295,19 +1338,19 @@ app.post('/api/coach/chat', async (req, res) => {
         message,
         sessionId,
         allowDemoFallback: false,
-        turn: turn ?? undefined,
+        turn,
         tracksUnread: body.tracksUnread === true,
       });
       res.json(result);
     } finally {
-      if (turn) endChatTurn(turn);
+      endChatTurn(turn);
     }
   } catch (err) {
     if (err instanceof CoachRunStoppedError) {
       res.status(409).json({ error: err.message, code: 'TURN_STOPPED' });
       return;
     }
-    res.status(400).json({ error: err instanceof Error ? err.message : String(err) });
+    sendCoachError(res, err);
   }
 });
 
@@ -1325,7 +1368,7 @@ app.post('/api/coach/chat/messages/:id/apply', async (req, res) => {
     const result = await applyCoachChatProposal(req.params.id);
     res.json(result);
   } catch (err) {
-    res.status(400).json({ error: err instanceof Error ? err.message : String(err) });
+    sendCoachError(res, err);
   }
 });
 

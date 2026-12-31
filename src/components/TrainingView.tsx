@@ -2,6 +2,7 @@ import { workoutPlaceLabel } from '../../shared/courses';
 import { receivesRuns, sharesHistory } from '../../shared/dataSources';
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, CalendarCheck, CalendarPlus, Check, Copy, RefreshCw } from 'lucide-react';
+import { isHandBuilt, type PlanDayChange } from '../../shared/planEditing';
 import type {
   AppSettings,
   AssessmentRecord,
@@ -57,6 +58,9 @@ import { RunningShoeSvg } from './ShoeThumbnail';
 import { SplitList } from './SplitList';
 import { getDayMinutes, WeekDayRow } from './WeekDayRow';
 import { WeekSelector } from './WeekSelector';
+import { DayPlanActions } from './workouts/DayPlanActions';
+import { WeekPlanActions } from './workouts/WeekPlanActions';
+import { useUpcomingDays } from './workouts/PlanDialogs';
 
 interface TrainingViewProps {
   todayIso: string;
@@ -95,6 +99,9 @@ interface TrainingViewProps {
   onDeleteRunNote?: (noteId: string) => Promise<void>;
   onSelectRunShoe?: (runId: string, shoeId: string | null) => Promise<void>;
   onSaveShoe?: (payload: ShoeFormSubmitPayload, editingShoeId: string | null) => Promise<void>;
+  /** Changes days of the plan by hand. Rejects when it wasn't changed. */
+  onChangePlan: (days: PlanDayChange[]) => Promise<void>;
+  onOpenWorkouts: () => void;
   /** Opens the Shoe Rotation section in Settings. */
   onOpenShoes?: () => void;
   onOpenSettings?: (tab: 'coach') => void;
@@ -132,9 +139,12 @@ export function TrainingView({
   onDeleteRunNote,
   onSelectRunShoe,
   onSaveShoe,
+  onChangePlan,
+  onOpenWorkouts,
   onOpenShoes,
   onOpenSettings,
 }: TrainingViewProps) {
+  const hasCoach = settings.coachEnabled !== false;
   const [selectedWeekId, setSelectedWeekId] = useState<string | null>(null);
   const [selectedDate, setSelectedDate] = useState<string | null>(null);
   const [expandedAccordionDate, setExpandedAccordionDate] = useState<string | null>(null);
@@ -158,6 +168,7 @@ export function TrainingView({
   }, []);
 
   const units = settings.athlete.units;
+  const upcomingDays = useUpcomingDays(reports, settings, todayIso);
   const resolvedMode = useResolvedThemeMode();
   const theme = getThemePalette(settings.themeColor, resolvedMode);
 
@@ -519,7 +530,7 @@ export function TrainingView({
   };
 
   // True empty state: no plans and no synced runs yet
-  if (!selectedWeek || (sourceReports.length === 0 && combinedRuns.length === 0)) {
+  if (!selectedWeek || (hasCoach && sourceReports.length === 0 && combinedRuns.length === 0)) {
     return (
       <div className="mx-auto max-w-xl py-14 text-center sm:py-20">
         <div
@@ -548,6 +559,9 @@ export function TrainingView({
           >
             <RefreshCw className={`h-4 w-4 ${isGenerating ? 'animate-spin' : ''}`} />
             {isGenerating ? 'Generating...' : 'Run Initial Assessment & First Plan'}
+          </button>
+          <button type="button" onClick={onOpenWorkouts} disabled={isOffline} className={ACTION_CLASS}>
+            Build a Workout Yourself
           </button>
         </div>
       </div>
@@ -603,6 +617,16 @@ export function TrainingView({
             <UnreadDot label="New" />
           )}
         </button>
+      )}
+      {!isOffline && (
+        <WeekPlanActions
+          week={selectedWeek}
+          previousWeek={weeks[selectedWeekIndex + 1] ?? null}
+          units={units}
+          className={ACTION_CLASS}
+          onChangePlan={onChangePlan}
+          onOpenWorkouts={hasCoach ? onOpenWorkouts : undefined}
+        />
       )}
       {!isOffline && onOpenShoes && (
         <button type="button" onClick={onOpenShoes} className={ACTION_CLASS}>
@@ -714,9 +738,9 @@ export function TrainingView({
           }
         />
 
-        {(isWeekReadyForEarlyReview(selectedWeek) || (planReport && unplannedRunDaysCount > 0)) && (
+        {((hasCoach && isWeekReadyForEarlyReview(selectedWeek)) || (planReport && unplannedRunDaysCount > 0)) && (
           <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-stone-500 dark:text-stone-400">
-            {isWeekReadyForEarlyReview(selectedWeek) && (
+            {hasCoach && isWeekReadyForEarlyReview(selectedWeek) && (
               <button
                 type="button"
                 onClick={onGenerateReview}
@@ -741,7 +765,7 @@ export function TrainingView({
       </div>
 
       {/* First-run call to action: the most important next step, so it leads the page */}
-      {sourceReports.length === 0 && (
+      {hasCoach && sourceReports.every(isHandBuilt) && (
         <section className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
           <div>
             <h2 className="font-display text-xl font-semibold text-slop-ink">
@@ -862,6 +886,18 @@ export function TrainingView({
                 timezone={settings.schedule.timezone}
                 defaultWorkoutTimes={settings.defaultWorkoutTimes}
                 receivesRuns={receivesRuns(settings)}
+                hasCoach={hasCoach}
+                planActions={
+                  !isOffline && (
+                    <DayPlanActions
+                      key={day.date}
+                      day={day}
+                      days={upcomingDays}
+                      units={units}
+                      onChangePlan={onChangePlan}
+                    />
+                  )
+                }
                 onToggleWorkout={onToggleWorkout}
                 onToggleStrength={onToggleStrength}
                 onUpdateWorkoutTime={isOffline ? undefined : onUpdateWorkoutTime}
@@ -891,7 +927,7 @@ export function TrainingView({
         settings={settings}
         isOffline={isOffline}
         isCoachBusy={isGenerating}
-        onAnswerFollowUps={onAnswerFollowUps}
+        onAnswerFollowUps={hasCoach ? onAnswerFollowUps : undefined}
         onOpenAssessment={onOpenAssessment}
         unreadReportIds={unreadReportIds}
         onReviewRead={onReviewRead}

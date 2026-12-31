@@ -1190,7 +1190,8 @@ struct ShoeEditorSheet: View {
                 }
 
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("Your AI coach reads the photo to fill in the brand, model, notes and color you leave blank.")
+                    Text(session.hasCoach ? "Your AI coach reads the photo to fill in the brand, model, notes and color you leave blank."
+                        : "Makes your shoes easy to spot when you tag a run.")
                         .bodyFont(12)
                         .foregroundStyle(SlopTheme.muted)
 

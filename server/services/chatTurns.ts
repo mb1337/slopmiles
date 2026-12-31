@@ -85,6 +85,10 @@ export function endChatTurn(turn: ChatTurn): void {
   if (activeTurns.get(turn.id) === turn) activeTurns.delete(turn.id);
 }
 
+export function hasActiveChatTurn(): boolean {
+  return activeTurns.size > 0;
+}
+
 export function getChatTurn(id: string): ChatTurn | null {
   return activeTurns.get(id) ?? null;
 }

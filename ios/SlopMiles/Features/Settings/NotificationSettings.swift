@@ -71,7 +71,9 @@ private struct ThisDeviceSection: View {
     var body: some View {
         SettingsSection(
             String(localized: "Push Notifications"),
-            subtitle: String(localized: "Notifications on this \(UIDevice.current.model) for scheduled workouts, weekly coaching reviews, end-of-cycle assessments and coach replies."),
+            subtitle: session.hasCoach
+                ? String(localized: "Notifications on this \(UIDevice.current.model) for scheduled workouts, weekly coaching reviews, end-of-cycle assessments and coach replies.")
+                : String(localized: "Notifications on this \(UIDevice.current.model) for scheduled workouts."),
             showsRule: false
         ) {
             statusPill

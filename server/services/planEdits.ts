@@ -1,5 +1,5 @@
 /** Saving the plans the athlete writes by hand. What a change means is in shared/planEditing.ts. */
-import { applyPlanDayChanges, type PlanDayChange } from '../../shared/planEditing.js';
+import { applyPlanDayChanges, isHandBuilt, type PlanDayChange } from '../../shared/planEditing.js';
 import {
   addDaysIso,
   buildTrainingWeeks,
@@ -21,10 +21,6 @@ import {
   withTransaction,
 } from '../db.js';
 import { syncMatchedRunsToReports } from './runSync.js';
-
-/** A week the athlete planned by hand: a report without a review, so every client can show it. */
-export const isHandBuilt = (report: Pick<WeeklyReportRecord, 'generatorMode'>): boolean =>
-  report.generatorMode === 'manual';
 
 /**
  * Changes days of the plan, all of them or none. A change goes into the plan the week already has, so

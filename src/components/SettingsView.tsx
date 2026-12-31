@@ -63,6 +63,7 @@ import { MobilePairingDialog } from './MobilePairingDialog';
 import { NotificationsView } from './NotificationsView';
 import { AppleHealthSummary } from './AppleHealthSummary';
 import { GarminSection } from './GarminSection';
+import { CoachSwitch } from './CoachSwitch';
 import { ScheduleView } from './ScheduleView';
 import { CoachMemoriesSection } from './CoachMemoriesSection';
 import { SummaryModelPicker } from './SummaryModelPicker';
@@ -79,6 +80,8 @@ const AI_PROVIDER_OPTIONS: readonly AiProviderMode[] = [
 interface SettingsViewProps {
   settings: AppSettings;
   scheduler: SchedulerStatus | null;
+  /** Workouts planned by hand from today on. */
+  handBuiltCount: number;
   isGenerating: boolean;
   authRequired: boolean;
   activeTab: SettingsTab;
@@ -108,6 +111,7 @@ const PROFILE_AUTOSAVE_DEBOUNCE_MS = 500;
 export function SettingsView({
   settings,
   scheduler,
+  handBuiltCount,
   isGenerating,
   authRequired,
   activeTab,
@@ -128,7 +132,7 @@ export function SettingsView({
   onReorderShoes,
   onPlanChanged,
 }: SettingsViewProps) {
-
+  const hasCoach = settings.coachEnabled !== false;
   const nameId = useId();
   const goalEventId = useId();
   const runDaysId = useId();
@@ -762,7 +766,9 @@ export function SettingsView({
                   id={`${weekStartId}-hint`}
                   className="mt-1 text-xs text-stone-600 dark:text-stone-400"
                 >
-                  Your coach reviews the week {DAYS_OF_WEEK[(weekStartDow + 6) % 7]} night.
+                  {hasCoach
+                    ? `Your coach reviews the week ${DAYS_OF_WEEK[(weekStartDow + 6) % 7]} night.`
+                    : 'The day your training week begins.'}
                 </p>
               </div>
 
@@ -863,31 +869,34 @@ export function SettingsView({
                   id={`${locationId}-hint`}
                   className="mt-1 text-xs text-stone-600 dark:text-stone-400"
                 >
-                  Your coach searches the web for the forecast here when planning your week. Leave
-                  blank to plan without weather.
+                  {hasCoach
+                    ? 'Your coach searches the web for the forecast here when planning your week. Leave blank to plan without weather.'
+                    : 'Only the AI coach uses this, for the forecast.'}
                 </p>
               </div>
 
-              <div className="min-w-0 sm:col-span-2 lg:col-span-3">
-                <label
-                  htmlFor={philosophyId}
-                  className="block text-xs font-bold text-stone-700 dark:text-stone-300"
-                >
-                  Coaching Style &amp; Philosophy
-                </label>
-                <textarea
-                  id={philosophyId}
-                  name="coachingPhilosophy"
-                  rows={3}
-                  value={athlete.coachingPhilosophy}
-                  onChange={(e) =>
-                    updateAthlete({ coachingPhilosophy: e.target.value }, 'debounced')
-                  }
-                  onBlur={() => void flushAthleteSave()}
-                  placeholder="Describe your training methodology and preferred coaching tone (e.g. polarized 80/20, time-on-feet progression, direct and data-focused)..."
-                  className="slop-input mt-1 max-h-72 w-full rounded-xl px-3 py-2 text-base [field-sizing:content] sm:text-sm"
-                />
-              </div>
+              {hasCoach && (
+                <div className="min-w-0 sm:col-span-2 lg:col-span-3">
+                  <label
+                    htmlFor={philosophyId}
+                    className="block text-xs font-bold text-stone-700 dark:text-stone-300"
+                  >
+                    Coaching Style &amp; Philosophy
+                  </label>
+                  <textarea
+                    id={philosophyId}
+                    name="coachingPhilosophy"
+                    rows={3}
+                    value={athlete.coachingPhilosophy}
+                    onChange={(e) =>
+                      updateAthlete({ coachingPhilosophy: e.target.value }, 'debounced')
+                    }
+                    onBlur={() => void flushAthleteSave()}
+                    placeholder="Describe your training methodology and preferred coaching tone (e.g. polarized 80/20, time-on-feet progression, direct and data-focused)..."
+                    className="slop-input mt-1 max-h-72 w-full rounded-xl px-3 py-2 text-base [field-sizing:content] sm:text-sm"
+                  />
+                </div>
+              )}
 
               <div className="min-w-0 sm:col-span-2 lg:col-span-3">
                 <label
@@ -1151,14 +1160,19 @@ export function SettingsView({
       {/* ==================== TAB 2: COACH (AUTO-REVIEW, AI PROVIDER, MEMORIES) ==================== */}
       {activeTab === 'coach' && (
         <div className="slop-msg-in space-y-8">
-          <ScheduleView
-            settings={settings}
-            scheduler={scheduler}
-            isGenerating={isGenerating}
-            onUpdated={onUpdated}
-            onSaveSchedule={onSaveSchedule}
-            onRunNow={onRunNow}
-          />
+          <CoachSwitch settings={settings} handBuiltCount={handBuiltCount} onUpdated={onUpdated} />
+          {hasCoach && (
+            <div className="border-t border-black/[0.08] pt-7 dark:border-white/[0.08]">
+              <ScheduleView
+                settings={settings}
+                scheduler={scheduler}
+                isGenerating={isGenerating}
+                onUpdated={onUpdated}
+                onSaveSchedule={onSaveSchedule}
+                onRunNow={onRunNow}
+              />
+            </div>
+          )}
 
           {/* AI Provider */}
           <section className="border-t border-black/[0.08] pt-7 dark:border-white/[0.08]">
@@ -1522,10 +1536,12 @@ export function SettingsView({
                       placeholder={`Auto-detect (${cliName})`}
                       className="slop-input mt-1.5 w-full rounded-xl px-3 py-2 font-mono-num text-base text-slop-ink sm:text-sm"
                     />
-                    <p className="mt-2 text-xs text-stone-500 dark:text-stone-400">
-                      Choose {field.choose} directly in <strong>Chat</strong> and in{' '}
-                      <strong>Weekly Review Model</strong> above.
-                    </p>
+                    {hasCoach && (
+                      <p className="mt-2 text-xs text-stone-500 dark:text-stone-400">
+                        Choose {field.choose} directly in <strong>Chat</strong> and in{' '}
+                        <strong>Weekly Review Model</strong> above.
+                      </p>
+                    )}
                     {aiProvider === 'pi_cli' && (
                       <p className="mt-2 text-xs text-stone-500 dark:text-stone-400">
                         pi lists models from the providers it&rsquo;s signed in to (
@@ -1549,11 +1565,13 @@ export function SettingsView({
             })()}
           </section>
 
-          <CoachMemoriesSection
-            className="border-t border-black/[0.08] pt-7 dark:border-white/[0.08]"
-            focusSignal={focusMemoriesSignal}
-            onFocused={onMemoriesFocused}
-          />
+          {hasCoach && (
+            <CoachMemoriesSection
+              className="border-t border-black/[0.08] pt-7 dark:border-white/[0.08]"
+              focusSignal={focusMemoriesSignal}
+              onFocused={onMemoriesFocused}
+            />
+          )}
         </div>
       )}
 

@@ -8,8 +8,11 @@ struct OnboardingView: View {
     let onFinish: (_ generatePlan: Bool) -> Void
 
     enum Step: Int, CaseIterable, Identifiable {
-        case about, training, coaching, runs, coach, finish
+        case about, runs, coach, training, coaching, finish
         var id: Int { rawValue }
+
+        /// Only the coach needs to know this.
+        var isForCoach: Bool { self == .training || self == .coaching }
 
         var label: String {
             switch self {
@@ -61,7 +64,10 @@ struct OnboardingView: View {
         _draft = State(initialValue: athlete)
     }
 
-    private var step: Step { Step(rawValue: storedStep) ?? .about }
+    private var steps: [Step] { Step.allCases.filter { session.hasCoach || !$0.isForCoach } }
+    /// The scene can come back to a step that is gone by now.
+    private var step: Step { steps.first { $0.rawValue == storedStep } ?? .about }
+    private var stepIndex: Int { steps.firstIndex(of: step) ?? 0 }
     private var settings: AppSettings? { session.settings }
 
     var body: some View {
@@ -134,14 +140,14 @@ struct OnboardingView: View {
                 }
             }
             HStack(spacing: 6) {
-                ForEach(Step.allCases) { item in
+                ForEach(steps) { item in
                     Capsule()
                         .fill(item.rawValue <= step.rawValue ? theme.accent : SlopTheme.track)
                         .frame(height: 5)
                 }
             }
             .accessibilityHidden(true)
-            Text("Step \(step.rawValue + 1) of \(Step.allCases.count) · \(step.label)")
+            Text("Step \(stepIndex + 1) of \(steps.count) · \(step.label)")
                 .bodyFont(12, weight: .bold)
                 .foregroundStyle(SlopTheme.muted)
         }
@@ -161,7 +167,7 @@ struct OnboardingView: View {
                     } label: {
                         HStack(spacing: 8) {
                             if isBusy { ProgressView().tint(.white) } else { Image(systemName: "checkmark") }
-                            Text("Save & Close")
+                            Text(session.hasCoach ? "Save & Close" : "Open SlopMiles")
                         }
                     }
                     .buttonStyle(AccentButtonStyle())
@@ -189,7 +195,7 @@ struct OnboardingView: View {
                 HStack(spacing: 10) {
                     if step != .about { backButton }
                     Button {
-                        go(to: Step(rawValue: step.rawValue + 1) ?? .finish)
+                        go(to: steps[min(stepIndex + 1, steps.count - 1)])
                     } label: {
                         HStack(spacing: 6) {
                             if isBusy { ProgressView().tint(.white) }
@@ -212,7 +218,7 @@ struct OnboardingView: View {
 
     private var backButton: some View {
         Button {
-            go(to: Step(rawValue: step.rawValue - 1) ?? .about)
+            go(to: steps[max(stepIndex - 1, 0)])
         } label: {
             Label("Back", systemImage: "arrow.left").labelStyle(TightLabelStyle())
         }
@@ -250,9 +256,9 @@ struct OnboardingView: View {
         VStack(alignment: .leading, spacing: 20) {
             heading(
                 String(localized: "Welcome to SlopMiles"),
-                String(localized: "A few questions so your AI coach plans around you. Everything here can be changed later in Settings.")
+                String(localized: "A few questions to set things up. Everything here can be changed later in Settings.")
             )
-            FieldLabel(String(localized: "What should your coach call you?")) {
+            FieldLabel(String(localized: "What should we call you?")) {
                 TextField("Your name", text: $draft.name)
                     .textContentType(.givenName)
                     .submitLabel(.next)
@@ -413,7 +419,7 @@ struct OnboardingView: View {
         VStack(alignment: .leading, spacing: 16) {
             heading(
                 String(localized: "Where are your runs?"),
-                String(localized: "Your coach reads your runs to review each week and plan the next.")
+                String(localized: "Your runs show up next to your plan, with your fitness over time.")
             )
             if let settings {
                 appleHealthCard(settings)
@@ -538,12 +544,55 @@ struct OnboardingView: View {
 
     /// The models to ask the server for while the AI coach step is showing.
     private var coachRequest: ProviderModelStore.Request? {
-        guard step == .coach, let settings else { return nil }
+        guard step == .coach, session.hasCoach, let settings else { return nil }
         let provider = AIProvider(settingsValue: settings.aiProvider)
         return .init(provider: provider, cliAvailable: isInstalled(provider, settings))
     }
 
     private var coach: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            // Older servers always have a coach.
+            if settings?.coachEnabled != nil { coachChoice }
+            if session.hasCoach { coachSetup }
+        }
+    }
+
+    private var coachChoice: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            heading(
+                String(localized: "Do you want an AI coach?"),
+                String(localized: "It reviews your training, plans your weeks and answers questions. Without it, you build workouts and plan weeks yourself, and nothing is sent to an AI.")
+            )
+            .padding(.bottom, 8)
+            choice(String(localized: "I Plan Myself"), String(localized: "Turn the coach on any time in Settings."), hasCoach: false)
+            choice(String(localized: "Use an AI Coach"), String(localized: "Needs an AI CLI on your server."), hasCoach: true)
+        }
+    }
+
+    private func choice(_ title: String, _ detail: String, hasCoach: Bool) -> some View {
+        let isSelected = session.hasCoach == hasCoach
+        return Button {
+            guard !isSelected else { return }
+            run("Couldn't change the coach") { try await session.setCoach(enabled: hasCoach) }
+        } label: {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title).displayFont(16).foregroundStyle(SlopTheme.ink)
+                    Text(detail).bodyFont(12).foregroundStyle(SlopTheme.secondary)
+                }
+                Spacer(minLength: 0)
+                if isSelected { Image(systemName: "checkmark.circle.fill").foregroundStyle(theme.accent) }
+            }
+            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .slopSurface(cornerRadius: 12)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+
+    private var coachSetup: some View {
         VStack(alignment: .leading, spacing: 16) {
             let anyInstalled = settings.map { settings in
                 AIProvider.allCases.contains { isInstalled($0, settings) }
@@ -575,7 +624,7 @@ struct OnboardingView: View {
                             .foregroundStyle(SlopTheme.muted)
                     }
                 } else {
-                    Text("Tap Install on a harness above, or continue and install one later in Settings → Coach.")
+                    Text("Tap Install above, or continue and install one later in Settings → Coach.")
                         .bodyFont(12)
                         .foregroundStyle(SlopTheme.muted)
                 }
@@ -786,7 +835,9 @@ struct OnboardingView: View {
         VStack(alignment: .leading, spacing: 18) {
             heading(
                 String(localized: "You're all set"),
-                session.needsInitialAssessment
+                !session.hasCoach
+                    ? String(localized: "Build a workout or start from a ready-made one, and put it on a day if you like to plan ahead.")
+                    : session.needsInitialAssessment
                     ? String(localized: "Your coach starts with an initial assessment of your recent running, a roadmap toward your goal and your first week of training.")
                     : String(localized: "Your coach uses these answers in chat and from the next weekly review on. Your current plan stays as it is.")
             )
@@ -827,13 +878,16 @@ struct OnboardingView: View {
         if let day = draft.preferredLongRunDay, !day.isEmpty { week += String(localized: " · long run \(day)") }
         let strength = draft.strengthDaysPerWeek ?? 0
         week += strength > 0 ? String(localized: " · \(strength)× strength") : String(localized: " · no strength")
+        let forCoach = [
+            (String(localized: "Week"), week),
+            (String(localized: "Coaching style"), style.isEmpty ? String(localized: "Not set — your coach uses its judgment") : style),
+        ]
         return [
             (String(localized: "Name"), name.isEmpty ? notSet : name),
             (String(localized: "Goal"), goal.isEmpty ? notSet : goal),
-            (String(localized: "Week"), week),
-            (String(localized: "Coaching style"), style.isEmpty ? String(localized: "Not set — your coach uses its judgment") : style),
+        ] + (session.hasCoach ? forCoach : []) + [
             (String(localized: "Runs"), runsSummary),
-            (String(localized: "AI coach"), AIProvider(settingsValue: settings?.aiProvider).displayName),
+            (String(localized: "AI coach"), session.hasCoach ? AIProvider(settingsValue: settings?.aiProvider).displayName : String(localized: "Off")),
         ]
     }
 
@@ -846,7 +900,7 @@ struct OnboardingView: View {
     }
 
     private var readinessWarning: String? {
-        guard let settings else { return nil }
+        guard let settings, session.hasCoach else { return nil }
         if !hasRunSource {
             return session.needsInitialAssessment
                 ? String(localized: "Turn on Apple Health or connect Garmin first for a useful assessment.")

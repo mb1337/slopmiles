@@ -58,17 +58,19 @@ import {
   listRunCorrections,
   listRunNotes,
   listSyncedRuns,
+  getLatestCoachReport,
+  listCoachReports,
   listWeeklyReports,
   reconcileSyncedRunsInWindow,
   saveAssessment,
   saveLiveRunsCache,
   saveRoadmap,
-  saveWeeklyReport,
   withTransaction,
   getCurrentVdot,
 } from '../db.js';
 import { checkWorkspaceCoachAvailability } from './aiProvider.js';
 import type { RetiredNoteDraft, ReviewAmendmentContext } from './coachWorkspace.js';
+import { saveCoachPlan } from './coachTakeover.js';
 import { fetchRunsForSource, matchPlanWorkouts, syncMatchedRunsToReports } from './runSync.js';
 import { buildFallbackRoadmapDraft } from './testFallback.js';
 import {
@@ -537,8 +539,8 @@ export async function amendWeeklyReviewReport(options: {
 
   const dataSource = runSourceForRecord(amendTarget.dataSource, getDataSource());
   const previousReports = listWeeklyReports(5, dataSource);
-  const isInitialReview =
-    previousReports.length === 1 && previousReports[0].id === amendTarget.id;
+  const coachReports = listCoachReports(2, dataSource);
+  const isInitialReview = coachReports.length === 1 && coachReports[0].id === amendTarget.id;
   const standardLookbackDays = schedule.lookbackDays ?? 7;
 
   try {
@@ -695,7 +697,7 @@ export async function amendWeeklyReviewReport(options: {
         activeRoadmap: getActiveRoadmap(dataSource),
         roadmaps: listRoadmaps(8, dataSource),
         previousPlanWorkouts,
-        stepResults: describeStepResults(previousPlanWorkouts, dataSource, athlete.units),
+        stepResults: describeStepResults(previousPlanWorkouts, dataSource, athlete.units, mergedRuns),
         memories,
         runCorrections,
         runNotes,
@@ -796,7 +798,7 @@ export async function amendWeeklyReviewReport(options: {
         deletedRunIds,
       }).plan;
       options.commitProposal?.(result);
-      saveWeeklyReport(amendedReport);
+      result.report = saveCoachPlan(amendedReport);
       const cleanupLabel = retireOutdatedNotes(retiredNotes, memories);
       appendSchedulerLog({
         id: crypto.randomUUID(),
@@ -1103,7 +1105,7 @@ export async function runWeeklyReviewJob(options?: {
 
   const amendTarget = findReviewToAmend({
     triggerType,
-    previousReports,
+    previousReports: listCoachReports(1, dataSource),
     schedule,
     now,
     lookbackDaysOverride: options?.lookbackDaysOverride,
@@ -1122,7 +1124,8 @@ export async function runWeeklyReviewJob(options?: {
   }
 
   try {
-    const isInitialReview = previousReports.length === 0;
+    // Weeks planned by hand don't count: the coach still has to get to know the athlete.
+    const isInitialReview = getLatestCoachReport(dataSource) === null;
     const lookbackDays =
       options?.lookbackDaysOverride ?? (isInitialReview ? assessmentLookbackDays : standardLookbackDays);
 
@@ -1183,6 +1186,7 @@ export async function runWeeklyReviewJob(options?: {
           memories,
           runCorrections,
           runNotes,
+          stepResults: describeStepResults([], dataSource, athlete.units, runs),
           now,
         });
 
@@ -1232,7 +1236,7 @@ export async function runWeeklyReviewJob(options?: {
         }
       );
 
-      const report: WeeklyReportRecord = {
+      const report = saveCoachPlan({
         id: crypto.randomUUID(),
         createdAt: now.toISOString(),
         assessmentId: assessment.id,
@@ -1258,8 +1262,7 @@ export async function runWeeklyReviewJob(options?: {
           reviewMarkdown: '', // Initial review is saved as an Assessment, not a weekly review
           plan: matchedPlan.plan,
         },
-      };
-      saveWeeklyReport(report);
+      });
 
       const weeksLabel = `${Math.max(1, Math.round(lookbackDays / 7))} weeks`;
       const planLabel = firstPlan.isPartialWeek
@@ -1350,7 +1353,7 @@ export async function runWeeklyReviewJob(options?: {
         activeRoadmap,
         roadmaps: previousRoadmaps,
         previousPlanWorkouts,
-        stepResults: describeStepResults(previousPlanWorkouts, dataSource, athlete.units),
+        stepResults: describeStepResults(previousPlanWorkouts, dataSource, athlete.units, runs),
         hasPlannedPreviousWeek,
         planDates: nextPlanDates,
         isPartialFirstWeek: false,
@@ -1370,7 +1373,7 @@ export async function runWeeklyReviewJob(options?: {
     );
     const stats = computeRunStats(runs);
 
-    const report: WeeklyReportRecord = {
+    const report = saveCoachPlan({
       id: crypto.randomUUID(),
       createdAt: now.toISOString(),
       ...(triggeredAssessment ? { assessmentId: triggeredAssessment.id } : {}),
@@ -1396,9 +1399,7 @@ export async function runWeeklyReviewJob(options?: {
         reviewMarkdown: hasPlannedPreviousWeek ? analysis.reviewMarkdown : '',
         plan: matchedPlan.plan,
       },
-    };
-
-    saveWeeklyReport(report);
+    });
     const cleanupLabel = retireOutdatedNotes(retiredNotes, memories);
 
     appendSchedulerLog({

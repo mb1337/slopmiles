@@ -309,8 +309,10 @@ export function NotificationsView({
         </div>
 
         <p className="mt-2 max-w-2xl text-xs leading-relaxed text-stone-600 dark:text-stone-400 sm:text-sm">
-          Receive iOS &amp; browser push notifications for scheduled workouts, weekly coaching
-          reviews, end-of-cycle assessments, and coach replies.
+          Receive iOS &amp; browser push notifications for scheduled workouts
+          {settings.coachEnabled !== false &&
+            ', weekly coaching reviews, end-of-cycle assessments, and coach replies'}
+          .
         </p>
 
         {/* Contextual setup guidance or enable/disable controls */}
@@ -542,73 +544,77 @@ export function NotificationsView({
             )}
           </div>
 
-          {/* Weekly Reviews */}
-          <div className="flex items-start justify-between gap-4 py-4">
-            <div className="min-w-0 flex-1">
-              <label
-                htmlFor={weeklyReviewsSwitchId}
-                className="block cursor-pointer text-sm font-bold text-slop-ink"
-              >
-                Weekly Reviews
-              </label>
-              <p className="mt-0.5 text-xs leading-relaxed text-stone-600 dark:text-stone-400">
-                Sent when your weekly coaching review and next week&apos;s training plan finish
-                generating, or when a review is auto-amended.
-              </p>
-            </div>
-            <ToggleSwitch
-              id={weeklyReviewsSwitchId}
-              name="weeklyReviewsEnabled"
-              checked={config.weeklyReviewsEnabled}
-              onChange={(checked) => void saveConfigPatch({ weeklyReviewsEnabled: checked })}
-              className="mt-0.5"
-            />
-          </div>
+          {settings.coachEnabled !== false && (
+            <>
+              {/* Weekly Reviews */}
+              <div className="flex items-start justify-between gap-4 py-4">
+                <div className="min-w-0 flex-1">
+                  <label
+                    htmlFor={weeklyReviewsSwitchId}
+                    className="block cursor-pointer text-sm font-bold text-slop-ink"
+                  >
+                    Weekly Reviews
+                  </label>
+                  <p className="mt-0.5 text-xs leading-relaxed text-stone-600 dark:text-stone-400">
+                    Sent when your weekly coaching review and next week&apos;s training plan finish
+                    generating, or when a review is auto-amended.
+                  </p>
+                </div>
+                <ToggleSwitch
+                  id={weeklyReviewsSwitchId}
+                  name="weeklyReviewsEnabled"
+                  checked={config.weeklyReviewsEnabled}
+                  onChange={(checked) => void saveConfigPatch({ weeklyReviewsEnabled: checked })}
+                  className="mt-0.5"
+                />
+              </div>
 
-          {/* Assessments */}
-          <div className="flex items-start justify-between gap-4 py-4">
-            <div className="min-w-0 flex-1">
-              <label
-                htmlFor={assessmentsSwitchId}
-                className="block cursor-pointer text-sm font-bold text-slop-ink"
-              >
-                Assessments
-              </label>
-              <p className="mt-0.5 text-xs leading-relaxed text-stone-600 dark:text-stone-400">
-                Sent when your initial baseline or end-of-cycle assessment and new macrocycle
-                roadmap are ready to view.
-              </p>
-            </div>
-            <ToggleSwitch
-              id={assessmentsSwitchId}
-              name="assessmentsEnabled"
-              checked={config.assessmentsEnabled}
-              onChange={(checked) => void saveConfigPatch({ assessmentsEnabled: checked })}
-              className="mt-0.5"
-            />
-          </div>
+              {/* Assessments */}
+              <div className="flex items-start justify-between gap-4 py-4">
+                <div className="min-w-0 flex-1">
+                  <label
+                    htmlFor={assessmentsSwitchId}
+                    className="block cursor-pointer text-sm font-bold text-slop-ink"
+                  >
+                    Assessments
+                  </label>
+                  <p className="mt-0.5 text-xs leading-relaxed text-stone-600 dark:text-stone-400">
+                    Sent when your initial baseline or end-of-cycle assessment and new macrocycle
+                    roadmap are ready to view.
+                  </p>
+                </div>
+                <ToggleSwitch
+                  id={assessmentsSwitchId}
+                  name="assessmentsEnabled"
+                  checked={config.assessmentsEnabled}
+                  onChange={(checked) => void saveConfigPatch({ assessmentsEnabled: checked })}
+                  className="mt-0.5"
+                />
+              </div>
 
-          {/* Coach Replies */}
-          <div className="flex items-start justify-between gap-4 py-4">
-            <div className="min-w-0 flex-1">
-              <label
-                htmlFor={chatRepliesSwitchId}
-                className="block cursor-pointer text-sm font-bold text-slop-ink"
-              >
-                Coach Replies
-              </label>
-              <p className="mt-0.5 text-xs leading-relaxed text-stone-600 dark:text-stone-400">
-                Sent when your coach answers a chat message after you&apos;ve left the chat.
-              </p>
-            </div>
-            <ToggleSwitch
-              id={chatRepliesSwitchId}
-              name="chatRepliesEnabled"
-              checked={config.chatRepliesEnabled}
-              onChange={(checked) => void saveConfigPatch({ chatRepliesEnabled: checked })}
-              className="mt-0.5"
-            />
-          </div>
+              {/* Coach Replies */}
+              <div className="flex items-start justify-between gap-4 py-4">
+                <div className="min-w-0 flex-1">
+                  <label
+                    htmlFor={chatRepliesSwitchId}
+                    className="block cursor-pointer text-sm font-bold text-slop-ink"
+                  >
+                    Coach Replies
+                  </label>
+                  <p className="mt-0.5 text-xs leading-relaxed text-stone-600 dark:text-stone-400">
+                    Sent when your coach answers a chat message after you&apos;ve left the chat.
+                  </p>
+                </div>
+                <ToggleSwitch
+                  id={chatRepliesSwitchId}
+                  name="chatRepliesEnabled"
+                  checked={config.chatRepliesEnabled}
+                  onChange={(checked) => void saveConfigPatch({ chatRepliesEnabled: checked })}
+                  className="mt-0.5"
+                />
+              </div>
+            </>
+          )}
         </div>
       </section>
 

@@ -17,6 +17,15 @@ if (slice.length === 0) {
 }
 
 for (const r of slice) {
+  if (r.plannedBy === 'athlete') {
+    console.log(`[Plan ${r.planStartDate}..${r.planEndDate}] (id=${r.id}) planned by the athlete, without a review`);
+    if (full && r.planSummary?.length) {
+      console.log(
+        `  Plan: ${r.planSummary.map((w) => `${w.dayOfWeek.slice(0, 3)} ${w.title}(${w.workoutType},${w.targetDurationMinutes}m${w.completed ? ',done' : ''})`).join(' | ')}`
+      );
+    }
+    continue;
+  }
   const headlinePart = r.headline ? ` "${r.headline}"` : '';
   console.log(
     `[${r.weekStartDate}..${r.weekEndDate}] (id=${r.id})${headlinePart} | ${r.runsCount} runs, ${r.totalMovingMinutes}m, ${fmtDistKm(r.totalDistanceKm)} | Plan [${r.planStartDate}..${r.planEndDate}] target ${r.nextWeekTargetMinutes ?? '?'}m${typeof r.planVdot === 'number' ? ` | Plan VDOT ${r.planVdot.toFixed(1)}` : ''}`

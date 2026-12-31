@@ -112,6 +112,7 @@ if (!fs.existsSync(DATA_DIR)) {
 
 const DB_PATH = path.join(DATA_DIR, 'slopmiles.db');
 const db = new DatabaseSync(DB_PATH);
+const isNewDatabase = !db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'kv_store'").get();
 
 /**
  * The iPhone app keeps what it can read from Apple Health again in a second database, `health`,
@@ -833,6 +834,19 @@ export function saveOnboardingCompleted(completed: boolean): void {
   } else {
     db.prepare('DELETE FROM kv_store WHERE key = ?').run(ONBOARDING_COMPLETED_KEY);
   }
+}
+
+const COACH_ENABLED_KEY = 'coach_enabled';
+// Servers from before the coach could be turned off keep theirs.
+if (isNewDatabase) setKv(COACH_ENABLED_KEY, false);
+
+/** Whether the AI coach may run at all. `assertCoachEnabled` in services/coachSwitch.ts enforces it. */
+export function isCoachEnabled(): boolean {
+  return getKv<boolean>(COACH_ENABLED_KEY) !== false;
+}
+
+export function saveCoachEnabled(enabled: boolean): void {
+  setKv(COACH_ENABLED_KEY, enabled);
 }
 
 export function getAthleteProfile(): AthleteProfile {
@@ -2323,6 +2337,7 @@ export function getAppSettings(): AppSettings {
     appleHealth: getAppleHealthStatus(),
     garmin: getGarminStatus(),
     onboardingCompleted: isOnboardingCompleted(),
+    coachEnabled: isCoachEnabled(),
   };
 }
 
@@ -2460,23 +2475,24 @@ function queryByHistorySource<T>(
   table: 'weekly_reports' | 'assessments' | 'roadmaps',
   orderBy: string,
   limit: number,
-  dataSource?: DataSourceMode
+  dataSource?: DataSourceMode,
+  filter = '1 = 1'
 ): T[] {
   const demoAvailable = isDemoDataAvailable();
   if (dataSource) {
     if (dataSource === 'demo' && !demoAvailable) return [];
     return db
       .prepare(
-        `SELECT * FROM ${table} WHERE data_source IN (${historySourcePlaceholders(dataSource)}) ORDER BY ${orderBy} LIMIT ?`
+        `SELECT * FROM ${table} WHERE data_source IN (${historySourcePlaceholders(dataSource)}) AND ${filter} ORDER BY ${orderBy} LIMIT ?`
       )
       .all(...historySourcesFor(dataSource), limit) as unknown as T[];
   }
   if (!demoAvailable) {
     return db
-      .prepare(`SELECT * FROM ${table} WHERE data_source != 'demo' ORDER BY ${orderBy} LIMIT ?`)
+      .prepare(`SELECT * FROM ${table} WHERE data_source != 'demo' AND ${filter} ORDER BY ${orderBy} LIMIT ?`)
       .all(limit) as unknown as T[];
   }
-  return db.prepare(`SELECT * FROM ${table} ORDER BY ${orderBy} LIMIT ?`).all(limit) as unknown as T[];
+  return db.prepare(`SELECT * FROM ${table} WHERE ${filter} ORDER BY ${orderBy} LIMIT ?`).all(limit) as unknown as T[];
 }
 
 /** How many the API lists. */
@@ -2490,6 +2506,24 @@ export function listWeeklyReports(
   const rows = queryByHistorySource<ReportRow>('weekly_reports', 'created_at DESC', limit, dataSource);
   const todayIso = getLocalTodayIso(getScheduleConfig().timezone);
   return rows.map((row) => rowToReport(row, todayIso));
+}
+
+/** Reports that the coach wrote, without the weeks the athlete planned by hand. */
+export function listCoachReports(limit: number, dataSource?: DataSourceMode): WeeklyReportRecord[] {
+  const rows = queryByHistorySource<ReportRow>(
+    'weekly_reports',
+    'created_at DESC',
+    limit,
+    dataSource,
+    "generator_mode != 'manual'"
+  );
+  const todayIso = getLocalTodayIso(getScheduleConfig().timezone);
+  return rows.map((row) => rowToReport(row, todayIso));
+}
+
+/** The review and plan that the coach updates. A week planned by hand may be newer. */
+export function getLatestCoachReport(dataSource?: DataSourceMode): WeeklyReportRecord | null {
+  return listCoachReports(1, dataSource)[0] ?? null;
 }
 
 export function getWeeklyReportById(id: string): WeeklyReportRecord | null {

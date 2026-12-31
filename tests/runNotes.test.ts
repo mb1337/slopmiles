@@ -55,6 +55,7 @@ process.env.DATA_DIR = tmpDir;
 process.env.AGY_CLI_PATH = mockAgyPath;
 
 const db = await import('../server/db.js');
+db.saveCoachEnabled(true);
 const coachChat = await import('../server/services/coachChat.js');
 
 after(() => {

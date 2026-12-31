@@ -23,6 +23,7 @@ import {
   isTimedRep,
   type PlannedStep,
 } from '../../shared/workoutStructure.js';
+import { adHocPlannedWorkout } from '../../shared/workoutTemplates.js';
 import { isHealthDataSource } from '../../shared/dataSources.js';
 import { getSyncedRunById, listHealthWorkouts } from '../db.js';
 import {
@@ -476,16 +477,25 @@ export function describeComparison(comparison: WorkoutComparison, units: UnitPre
   });
 }
 
-/** `describeComparison` for each workout that has one, by workout id. */
+/**
+ * `describeComparison` for each workout that has one, by workout id. For a run started as a single
+ * workout, that is the id from `adHocPlannedWorkout`.
+ */
 export function describeStepResults(
   workouts: PlannedWorkout[],
   dataSource: DataSourceMode,
-  units: UnitPreference
+  units: UnitPreference,
+  runs: SyncedRun[] = []
 ): Map<string, string[]> {
-  return new Map(
-    workouts.flatMap((workout) => {
-      const comparison = compareWorkout(workout, dataSource);
-      return comparison ? [[workout.id, describeComparison(comparison, units)] as const] : [];
-    })
-  );
+  const describe = (workout: PlannedWorkout, session?: SyncedRun[]) => {
+    const comparison = compareWorkout(workout, dataSource, session);
+    return comparison ? [[workout.id, describeComparison(comparison, units)] as const] : [];
+  };
+  return new Map([
+    ...workouts.flatMap((workout) => describe(workout)),
+    ...runs.flatMap((run) => {
+      const workout = adHocPlannedWorkout(run, run.startDate.slice(0, 10));
+      return workout ? describe(workout, [run]) : [];
+    }),
+  ]);
 }

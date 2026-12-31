@@ -39,14 +39,16 @@ import { MascotImage } from './MascotImage';
 
 type StepId = 'about' | 'training' | 'coaching' | 'runs' | 'coach' | 'finish';
 
-const STEPS: ReadonlyArray<{ id: StepId; label: string }> = [
+const ALL_STEPS: ReadonlyArray<{ id: StepId; label: string }> = [
   { id: 'about', label: 'About you' },
-  { id: 'training', label: 'Training' },
-  { id: 'coaching', label: 'Coaching' },
   { id: 'runs', label: 'Runs' },
   { id: 'coach', label: 'AI coach' },
+  { id: 'training', label: 'Training' },
+  { id: 'coaching', label: 'Coaching' },
   { id: 'finish', label: 'Finish' },
 ];
+/** What only the coach needs to know. */
+const COACH_STEPS: ReadonlySet<StepId> = new Set(['training', 'coaching']);
 
 /** Survives a reload partway through setup. */
 const STEP_STORAGE_KEY = 'slopmiles:onboarding-step';
@@ -81,7 +83,7 @@ export const STRENGTH_EQUIPMENT_OPTIONS = [
 function readStoredStep(): StepId {
   try {
     const stored = window.sessionStorage.getItem(STEP_STORAGE_KEY);
-    if (stored && STEPS.some((s) => s.id === stored)) return stored as StepId;
+    if (stored && ALL_STEPS.some((s) => s.id === stored)) return stored as StepId;
   } catch {
     // sessionStorage can be unavailable (private mode); start at the beginning.
   }
@@ -199,7 +201,10 @@ export function OnboardingView({
   const equipmentId = useId();
   const strengthNotesId = useId();
 
-  const stepIndex = STEPS.findIndex((s) => s.id === step);
+  const hasCoach = settings.coachEnabled !== false;
+  const STEPS = ALL_STEPS.filter(({ id }) => hasCoach || !COACH_STEPS.has(id));
+  // A reload can come back to a step that is gone by now.
+  const stepIndex = Math.max(0, STEPS.findIndex((s) => s.id === step));
 
   const harnessesState = useHarnesses({
     enabled: step === 'coach',
@@ -333,6 +338,14 @@ export function OnboardingView({
     });
   };
 
+  const setCoachEnabled = (coachEnabled: boolean) => {
+    if (coachEnabled === hasCoach) return;
+    void run(async () => {
+      const res = await api.updateSettings({ coachEnabled });
+      onSettingsUpdated(res.settings);
+    });
+  };
+
   const selectAiProvider = (next: AiProviderMode) =>
     run(async () => {
       const res = await api.updateSettings({ aiProvider: next });
@@ -398,11 +411,11 @@ export function OnboardingView({
     <>
       {stepHeading(
         'Welcome to SlopMiles',
-        'A few questions so your AI coach plans around you. Everything here can be changed later in Settings.'
+        'A few questions to set things up. Everything here can be changed later in Settings.'
       )}
       <div className="space-y-5">
         <div>
-          <FieldLabel htmlFor={nameId}>What should your coach call you?</FieldLabel>
+          <FieldLabel htmlFor={nameId}>What should we call you?</FieldLabel>
           <input
             id={nameId}
             type="text"
@@ -692,7 +705,7 @@ export function OnboardingView({
 
     return (
       <>
-        {stepHeading('Where are your runs?', 'Your coach reads your runs to review each week and plan the next.')}
+        {stepHeading('Where are your runs?', 'Your runs show up next to your plan, with your fitness over time.')}
         <div className="space-y-5">
           <div className="grid grid-cols-1 gap-2.5">
             {options.map((opt) => {
@@ -768,12 +781,38 @@ export function OnboardingView({
     return (
       <>
         {stepHeading(
-          'Your AI coach',
-          anyInstalled
-            ? 'Choose an installed AI CLI on your server, or install another harness right from here.'
-            : 'Choose which AI coding CLI to install on your server to write reviews, plans, and chat replies.'
+          'Do you want an AI coach?',
+          'It reviews your training, plans your weeks and answers questions. Without it, you build workouts and plan weeks yourself, and nothing is sent to an AI.'
         )}
+        <div role="group" aria-label="AI coach" className="mb-6 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+          {[
+            { on: false, title: 'I plan myself', detail: 'Turn the coach on any time in Settings.' },
+            { on: true, title: 'Use an AI coach', detail: 'Needs an AI CLI on your server.' },
+          ].map(({ on, title, detail }) => (
+            <button
+              key={title}
+              type="button"
+              aria-pressed={hasCoach === on}
+              disabled={busy}
+              onClick={() => setCoachEnabled(on)}
+              className={`rounded-xl border p-3.5 text-left transition disabled:opacity-60 ${
+                hasCoach === on
+                  ? 'border-slop-accent bg-slop-soft-tint/65'
+                  : 'border-black/[0.08] bg-slop-panel/60 hover:bg-slop-panel dark:border-white/[0.1]'
+              }`}
+            >
+              <span className="font-display block text-base font-bold text-slop-ink">{title}</span>
+              <span className="mt-0.5 block text-xs text-stone-600 dark:text-stone-400">{detail}</span>
+            </button>
+          ))}
+        </div>
+        {hasCoach && (
         <div className="space-y-6">
+          <p className="text-sm text-stone-600 dark:text-stone-400">
+            {anyInstalled
+              ? 'Choose an installed AI CLI on your server, or install another one right from here.'
+              : 'Choose which AI coding CLI to install on your server.'}
+          </p>
           <div className="grid grid-cols-1 gap-2.5">
             {AI_PROVIDERS.map((provider) => {
               const selected = settings.aiProvider === provider;
@@ -992,14 +1031,13 @@ export function OnboardingView({
             )}
           </div>
         </div>
+        )}
       </>
     );
   };
 
   const renderFinish = () => {
-    const summary: Array<[string, string]> = [
-      ['Name', draft.name.trim() || 'Not set'],
-      ['Goal', draft.goalEvent?.trim() || 'Not set'],
+    const coachSummary: Array<[string, string]> = [
       [
         'Week',
         `${draft.runDaysPerWeek != null ? `${draft.runDaysPerWeek} run days` : 'Flexible run days'}${
@@ -1007,6 +1045,11 @@ export function OnboardingView({
         } · ${draft.strengthDaysPerWeek > 0 ? `${draft.strengthDaysPerWeek}× strength` : 'no strength'}`,
       ],
       ['Coaching style', draft.coachingPhilosophy.trim() || 'Not set — your coach uses its judgment'],
+    ];
+    const summary: Array<[string, string]> = [
+      ['Name', draft.name.trim() || 'Not set'],
+      ['Goal', draft.goalEvent?.trim() || 'Not set'],
+      ...(hasCoach ? coachSummary : []),
       [
         'Runs',
         settings.dataSource === 'apple_health'
@@ -1019,13 +1062,15 @@ export function OnboardingView({
               : 'Garmin (not connected yet)'
             : 'Demo runs',
       ],
-      ['AI coach', getProviderDisplayName(settings.aiProvider)],
+      ['AI coach', hasCoach ? getProviderDisplayName(settings.aiProvider) : 'Off'],
     ];
     return (
       <>
         {stepHeading(
           "You're all set",
-          'Your coach starts with an initial assessment of your recent running, a roadmap toward your goal and your first week of training.'
+          hasCoach
+            ? 'Your coach starts with an initial assessment of your recent running, a roadmap toward your goal and your first week of training.'
+            : 'Build a workout or start from a ready-made one, and put it on a day if you like to plan ahead.'
         )}
         <dl className="divide-y divide-black/[0.07] rounded-xl border border-black/[0.08] bg-slop-panel/50 dark:divide-white/[0.08] dark:border-white/[0.1]">
           {summary.map(([term, value]) => (
@@ -1035,7 +1080,7 @@ export function OnboardingView({
             </div>
           ))}
         </dl>
-        {(!hasRunSource || !providerAvailable) && (
+        {hasCoach && (!hasRunSource || !providerAvailable) && (
           <p className="mt-4 text-xs text-amber-800 dark:text-amber-300">
             {!hasRunSource
               ? 'Connect Garmin or sync runs from Apple Health first for a useful assessment. '
@@ -1107,7 +1152,7 @@ export function OnboardingView({
           noValidate
           onSubmit={(e) => {
             e.preventDefault();
-            if (step === 'finish') void finish(true);
+            if (step === 'finish') void finish(hasCoach);
             else goNext();
           }}
           className="slop-surface slop-msg-in mt-4 rounded-2xl p-5 sm:p-7"
@@ -1144,21 +1189,23 @@ export function OnboardingView({
             )}
             {step === 'finish' ? (
               <div className="flex flex-wrap items-center gap-2.5">
-                <button
-                  type="button"
-                  onClick={() => void finish(false)}
-                  disabled={busy}
-                  className={secondaryButtonClass}
-                >
-                  Explore first
-                </button>
+                {hasCoach && (
+                  <button
+                    type="button"
+                    onClick={() => void finish(false)}
+                    disabled={busy}
+                    className={secondaryButtonClass}
+                  >
+                    Explore first
+                  </button>
+                )}
                 <button type="submit" disabled={busy} className={primaryButtonClass}>
                   {busy ? (
                     <RefreshCw aria-hidden="true" className="h-4 w-4 animate-spin" />
                   ) : (
                     <Sparkles aria-hidden="true" className="h-4 w-4" />
                   )}
-                  Build my first plan
+                  {hasCoach ? 'Build my first plan' : 'Open SlopMiles'}
                 </button>
               </div>
             ) : (

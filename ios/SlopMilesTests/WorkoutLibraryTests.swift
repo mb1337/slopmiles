@@ -144,6 +144,26 @@ struct WorkoutLibraryTests {
 
 @Suite("Workout files")
 struct WorkoutFileTests {
+    /// The web app's tests read the same cases, so a file means the same there.
+    @Test func readsTheFilesTheWebReads() throws {
+        let url = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../../tests/fixtures/workout-files/cases.json")
+        let cases = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [[String: Any]])
+        #expect(cases.count > 20)
+        for item in cases {
+            let name = try #require(item["name"] as? String)
+            let data = try JSONSerialization.data(withJSONObject: #require(item["file"]))
+            guard let reads = item["reads"] as? NSDictionary else {
+                #expect(throws: WorkoutFile.Problem.self, "\(name)") { try WorkoutFile.read(data) }
+                continue
+            }
+            let written = switch try WorkoutFile.read(data) {
+            case .workout(let workout): try WorkoutFile(workout).encoded()
+            case .week(let week): try WorkoutFile.encode(week)
+            }
+            #expect(try JSONSerialization.jsonObject(with: written) as? NSDictionary == reads, "\(name)")
+        }
+    }
+
     private let intervals = WorkoutTemplate(
         title: "3 × 800 m", workoutType: .intervals, courseId: "home-loop", structure: WorkoutStructure(
             warmup: WorkoutStep(durationSeconds: 600),

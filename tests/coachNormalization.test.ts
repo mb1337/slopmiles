@@ -51,6 +51,7 @@ process.env.DATA_DIR = tmpDir;
 process.env.AGY_CLI_PATH = mockAgyPath;
 
 const db = await import('../server/db.js');
+db.saveCoachEnabled(true);
 const { mergeInitialRunsWithRecent } = await import('../server/services/reviewEngine.js');
 const coachChat = await import('../server/services/coachChat.js');
 

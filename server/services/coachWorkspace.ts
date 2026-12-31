@@ -42,6 +42,7 @@ import type {
   VdotHistoryEntry,
   VdotRecord,
   WorkoutCourse,
+  WorkoutStep,
   WorkoutType,
 } from '../../shared/types.js';
 import {
@@ -94,11 +95,14 @@ import {
   normalizeStrengthAddon,
   resolveWorkoutScheduledTime,
 } from '../../shared/workoutUtils.js';
+import { isHandBuilt } from '../../shared/planEditing.js';
 import { combineRuns, getSessionRuns, type SessionTotals } from '../../shared/workoutSession.js';
 import {
   parseCoachStrengthStructure,
   parseCoachStructure,
   flattenStructure,
+  formatStepGoal,
+  formatStepTarget,
   strengthStructuresEqual,
   structuresEqual,
   toCoachStrengthStructure,
@@ -106,6 +110,7 @@ import {
   type CoachStrengthStructure,
   type CoachStructure,
 } from '../../shared/workoutStructure.js';
+import { adHocPlannedWorkout } from '../../shared/workoutTemplates.js';
 
 export const VALID_WORKOUT_TYPES: readonly WorkoutType[] = [
   'easy',
@@ -536,6 +541,8 @@ interface WorkspaceContextRun {
   name: string;
   sportType: string;
   workoutType?: string;
+  /** The single workout the athlete started it as. */
+  ownWorkout?: { title: string; workoutType: string; steps?: string[]; stepResults?: string[] };
   movingMinutes: number;
   elapsedMinutes: number;
   distanceDisplay: string;
@@ -593,10 +600,35 @@ function formatElevationForUnits(meters: number, units: UnitPreference): string 
   return units === 'mi' ? `+${Math.round(meters * 3.28084)} ft` : `+${Math.round(meters)}m`;
 }
 
+/** What a run was started as, when the athlete picked the workout instead of following a plan. */
+function ownWorkoutEntry(
+  run: SyncedRun,
+  units: UnitPreference,
+  results?: StepResults | null
+): Pick<WorkspaceContextRun, 'ownWorkout'> {
+  const workout = adHocPlannedWorkout(run, run.startDate.slice(0, 10));
+  if (!workout) return {};
+  const { title, workoutType, structure } = workout;
+  const stepResults = results?.get(workout.id);
+  const describe = (step: WorkoutStep & { purpose?: string }) => {
+    const target = formatStepTarget(step, units, workout);
+    return `${formatStepGoal(step, units)}${step.purpose === 'recovery' ? ' rest' : ''}${target ? ` at ${target}` : ''}`;
+  };
+  const steps = structure && [
+    ...(structure.warmup ? [`warmup ${describe(structure.warmup)}`] : []),
+    ...structure.blocks.map((block) => `${block.repeat} x (${block.steps.map(describe).join(', ')})`),
+    ...(structure.cooldown ? [`cooldown ${describe(structure.cooldown)}`] : []),
+  ];
+  return {
+    ownWorkout: { title, workoutType, ...(steps ? { steps } : {}), ...(stepResults ? { stepResults } : {}) },
+  };
+}
+
 function toWorkspaceContextRun(
   entry: ContextRunEntry,
   timezone: string | undefined,
-  units: UnitPreference
+  units: UnitPreference,
+  stepResults?: StepResults | null
 ): WorkspaceContextRun {
   const localTs = getRunLocalTimestamp(entry.startDate, timezone, entry.startDateLocal);
   const date = localTs.date || entry.startDate.slice(0, 10);
@@ -661,6 +693,7 @@ function toWorkspaceContextRun(
           })),
         }
       : {}),
+    ...ownWorkoutEntry(entry, units, stepResults),
     inReviewWindow: entry.inReviewWindow,
     ...(entry.addedSinceInitial ? { addedSinceInitial: true } : {}),
     ...(entry.updatedSinceInitial ? { updatedSinceInitial: true } : {}),
@@ -776,6 +809,7 @@ function extractReviewHeadline(markdown: string): string {
 function buildContextReports(reports: WeeklyReportRecord[], timezone?: string) {
   return reports.slice(0, 12).map((r) => ({
     id: r.id,
+    ...(isHandBuilt(r) ? { plannedBy: 'athlete' } : {}),
     createdAt: formatTimestampLocalDateTime(r.createdAt, timezone),
     assessmentId: r.assessmentId,
     weekStartDate: r.weekStartDate,
@@ -1726,7 +1760,7 @@ export function createChatWorkspace(params: {
   );
   const contextRunsById = new Map(contextRuns.map((r) => [r.id, r]));
   const workspaceRuns = contextRuns.map((r) =>
-    toWorkspaceContextRun(r, params.timezone, params.athlete.units)
+    toWorkspaceContextRun(r, params.timezone, params.athlete.units, params.stepResults)
   );
   const resolveRunMeta = (runId: string, fallbackDate: string) => {
     const run = contextRunsById.get(runId);
@@ -2579,6 +2613,10 @@ export function createWeeklyReviewWorkspace(params: {
     'utf8'
   );
 
+  const handBuiltWorkouts = params.previousReports
+    .filter(isHandBuilt)
+    .flatMap((report) => report.analysis.plan);
+  const athletePlannedIds = new Set(handBuiltWorkouts.map((w) => w.id));
   const contextRuns = buildContextRuns(
     params.runs,
     params.previousReports,
@@ -2588,7 +2626,7 @@ export function createWeeklyReviewWorkspace(params: {
     params.recentRuns
   );
   const workspaceRuns = contextRuns.map((r) =>
-    toWorkspaceContextRun(r, params.timezone, params.athlete.units)
+    toWorkspaceContextRun(r, params.timezone, params.athlete.units, params.stepResults)
   );
   const workspaceRunsById = new Map(workspaceRuns.map((r) => [r.id, r]));
   const knownCourses = collectCourses(params.courses, [
@@ -2672,6 +2710,7 @@ export function createWeeklyReviewWorkspace(params: {
             dayOfWeek: w.dayOfWeek,
             title: w.title,
             workoutType: w.workoutType,
+            ...(athletePlannedIds.has(w.id) ? { plannedBy: 'athlete' } : {}),
             ...getAthletePlanFields(w, params.defaultWorkoutTimes),
             targetDurationMinutes: w.targetDurationMinutes,
             targetDistanceKm: w.targetDistanceKm,
@@ -2905,7 +2944,32 @@ export function createWeeklyReviewWorkspace(params: {
   const todayHeader = `Today: ${params.todayIso} (${todayDow})${params.timezone ? ` · Timezone: ${params.timezone}` : ''}`;
   const timestampsNote =
     'Timestamps: All dates and times in this workspace (`tools/runs.mjs`, `context/runs.json`, plans, notes) are already normalized to local time — do not convert from UTC.';
-  const planGuidance = `- ${coachingGuidance}
+  const planDateSet = new Set(planDates.map(({ date }) => date));
+  const replacedWorkouts = handBuiltWorkouts
+    .filter((w) => planDateSet.has(w.date) && w.workoutType !== 'rest')
+    .sort((a, b) => a.date.localeCompare(b.date));
+  const ownTrainingGuidance = [
+    ...(workspaceRuns.some((r) => r.ownWorkout)
+      ? [
+          '- Runs with an `Own workout` line were single workouts the athlete picked, outside any plan. Judge them by their steps, and count them as part of the training. One can replace the workout planned that day. When you bring one up, say what it was, with its main set from the steps, and not only its name.',
+        ]
+      : []),
+    ...(athletePlannedIds.size > 0
+      ? [
+          '- The athlete planned the weeks and workouts marked `plannedBy: "athlete"` by hand (`node tools/reports.mjs --full` lists them). Review them as the athlete\'s own plan, never as yours, and use them as evidence of the training they like and can handle.',
+        ]
+      : []),
+    ...(replacedWorkouts.length > 0
+      ? [
+          `- Your schedule replaces what the athlete had planned by hand on these dates, so keep what fits: ${replacedWorkouts
+            .map((w) => `${w.date} "${w.title}" (${w.workoutType}${w.targetDurationMinutes ? `, ${w.targetDurationMinutes}m` : ''})`)
+            .join('; ')}.`,
+        ]
+      : []),
+  ]
+    .map((line) => `${line}\n`)
+    .join('');
+  const planGuidance = `${ownTrainingGuidance}- ${coachingGuidance}
 - Follow \`coachingPhilosophy\` for tone and training design. Respect constraints, races and Field Notes. Use recent sustainable running to choose any preferences left blank.
 - ${strengthRule}
 - Check that the scheduled sessions, running totals and written recommendations agree. Match plans to runs by date. Each historical report pairs a review with targets for the following plan.`;

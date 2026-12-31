@@ -57,6 +57,7 @@ import { TreadmillDistanceEditor } from './TreadmillDistanceEditor';
 import { adHocPlannedWorkout } from '../../shared/workoutTemplates';
 import { getDayScheduledTime, getDayTitle, isMissedDay } from './WeekDayRow';
 import { WorkoutActions } from './WorkoutActions';
+import { WorkoutSteps } from './workouts/PlanDialogs';
 import { WorkoutEffortLine } from './WorkoutEffortLine';
 
 export interface DayDetailContentProps {
@@ -69,6 +70,10 @@ export interface DayDetailContentProps {
   defaultWorkoutTimes?: DefaultWorkoutTimes;
   /** False where no runs arrive, so planned ones are checked off by hand. */
   receivesRuns?: boolean;
+  /** Whether there's a coach to write notes for. */
+  hasCoach?: boolean;
+  /** Buttons that change what is planned. */
+  planActions?: ReactNode;
   onToggleWorkout: (reportId: string, workoutId: string, completed: boolean) => void;
   onToggleStrength: (reportId: string, workoutId: string, strengthCompleted: boolean) => void;
   onUpdateWorkoutTime?: (
@@ -177,6 +182,7 @@ function LoggedRun({
   onRevertRunCorrection,
   onSaveRunNote,
   onDeleteRunNote,
+  hasCoach,
 }: {
   run: SyncedRun;
   units: UnitPreference;
@@ -195,6 +201,7 @@ function LoggedRun({
   onRevertRunCorrection?: (runId: string) => Promise<void>;
   onSaveRunNote?: (noteId: string | null, content: string) => Promise<void>;
   onDeleteRunNote?: (noteId: string) => Promise<void>;
+  hasCoach: boolean;
 }) {
   const [reverting, setReverting] = useState(false);
   const [editingDistance, setEditingDistance] = useState(false);
@@ -424,7 +431,11 @@ function LoggedRun({
           {onSaveRunNote && editingNoteId === 'new' ? (
             <NoteEditor
               label="Run note"
-              placeholder="Tell your coach how this run felt, or why it was cut short."
+              placeholder={
+                hasCoach
+                  ? 'Tell your coach how this run felt, or why it was cut short.'
+                  : 'How this run felt, or why it was cut short.'
+              }
               onSave={(text) => onSaveRunNote(null, text)}
               onClose={() => setEditingNoteId(null)}
             />
@@ -459,6 +470,8 @@ export function DayDetailContent({
   timezone,
   defaultWorkoutTimes,
   receivesRuns,
+  hasCoach = true,
+  planActions,
   onToggleWorkout,
   onToggleStrength,
   onUpdateWorkoutTime,
@@ -583,6 +596,17 @@ export function DayDetailContent({
             }
             onUpdateTime={updateTime}
           >
+            {!workout.details && !comparedSession && (workout.structure || workout.workoutType === 'strength') && (
+              <WorkoutSteps
+                workout={{
+                  ...workout,
+                  targetPaceDescription: undefined,
+                  // Added strength has its own section below.
+                  strengthStructure: workout.workoutType === 'strength' ? workout.strengthStructure : undefined,
+                }}
+                units={units}
+              />
+            )}
             {(workout.details || workout.rationale) && (
               <div className="max-w-3xl space-y-3 text-sm leading-relaxed">
                 {workout.details && (
@@ -620,6 +644,9 @@ export function DayDetailContent({
                 }
                 onUpdateTime={hasSeparateStrength ? updateTime : undefined}
               >
+                {workout.strengthStructure && !strengthContent.includes('\n') && (
+                  <WorkoutSteps workout={{ strengthStructure: workout.strengthStructure }} units={units} />
+                )}
                 <MarkdownContent
                   content={strengthContent}
                   className={`max-w-3xl text-sm leading-relaxed ${
@@ -636,7 +663,7 @@ export function DayDetailContent({
             <div>
               <NoteEditor
                 label="Your notes"
-                placeholder="How did it go? Anything your coach should know?"
+                placeholder={hasCoach ? 'How did it go? Anything your coach should know?' : 'How did it go?'}
                 initialText={workout.athleteNotes}
                 allowEmpty={Boolean(workout.athleteNotes)}
                 onSave={(text) => onSaveWorkoutNotes(reportId, workout.id, text)}
@@ -664,7 +691,7 @@ export function DayDetailContent({
               <div>
                 <AddNoteButton onClick={() => setEditingNotes(true)}>
                   <SquarePen aria-hidden="true" className="h-3.5 w-3.5" />
-                  Add notes for your coach
+                  {hasCoach ? 'Add notes for your coach' : 'Add notes'}
                 </AddNoteButton>
               </div>
             )
@@ -726,6 +753,7 @@ export function DayDetailContent({
                     onSaveRunNote ? (noteId, content) => onSaveRunNote(run.id, noteId, content) : undefined
                   }
                   onDeleteRunNote={onDeleteRunNote}
+                  hasCoach={hasCoach}
                   targets={
                     run.adHocWorkout && (
                       <AdHocTargets run={run} date={day.date} units={units} isOffline={isOffline} />
@@ -743,6 +771,8 @@ export function DayDetailContent({
           {day.isPast ? 'No run was planned or logged.' : 'Nothing is planned for this day yet.'}
         </p>
       )}
+
+      {planActions}
     </div>
   );
 }

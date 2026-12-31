@@ -1,3 +1,4 @@
+import { newId } from './newId';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { CoachChatTurnProgress } from '../../shared/types';
 import { api, ApiError, isOfflineNetworkError } from './api';
@@ -30,7 +31,7 @@ export function getPendingCoachTurn(): PendingCoachTurn | null {
 }
 
 export function sendCoachTurn(text: string, baseline: TurnBaseline): PendingCoachTurn {
-  const id = createTurnId();
+  const id = newId();
   const { sessionId } = baseline;
   const reply = api
     .sendCoachMessage({
@@ -52,12 +53,6 @@ export function sendCoachTurn(text: string, baseline: TurnBaseline): PendingCoac
   };
   reply.then(clear, clear);
   return turn;
-}
-
-/** An id for a chat turn. `crypto.randomUUID` is missing on plain-HTTP LAN addresses. */
-function createTurnId(): string {
-  const bytes = crypto.getRandomValues(new Uint8Array(16));
-  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
 }
 
 /** The message was stopped before its reply, so the server saved nothing. */

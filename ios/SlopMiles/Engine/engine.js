@@ -1828,6 +1828,7 @@ var SlopMilesEngine = (() => {
   }
   var DB_PATH = nodePath.join(DATA_DIR, "slopmiles.db");
   var db = new DatabaseSync(DB_PATH);
+  var isNewDatabase = !db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'kv_store'").get();
   var HEALTH = process.env.SEPARATE_HEALTH_DB === "true" ? "health." : "";
   db.exec(`
   PRAGMA journal_mode = WAL;
@@ -2410,6 +2411,11 @@ var SlopMilesEngine = (() => {
     } else {
       db.prepare("DELETE FROM kv_store WHERE key = ?").run(ONBOARDING_COMPLETED_KEY);
     }
+  }
+  var COACH_ENABLED_KEY = "coach_enabled";
+  if (isNewDatabase) setKv(COACH_ENABLED_KEY, false);
+  function isCoachEnabled() {
+    return getKv(COACH_ENABLED_KEY) !== false;
   }
   function getAthleteProfile() {
     return { ...DEFAULT_ATHLETE, ...getKv("athlete_profile") ?? {} };
@@ -3438,7 +3444,8 @@ var SlopMilesEngine = (() => {
       currentVdot: getCurrentVdot(),
       appleHealth: getAppleHealthStatus(),
       garmin: getGarminStatus(),
-      onboardingCompleted: isOnboardingCompleted()
+      onboardingCompleted: isOnboardingCompleted(),
+      coachEnabled: isCoachEnabled()
     };
   }
   function normalizeStoredWorkout(workout, todayIso) {
@@ -3540,18 +3547,18 @@ var SlopMilesEngine = (() => {
   function historySourcePlaceholders(dataSource) {
     return historySourcesFor(dataSource).map(() => "?").join(", ");
   }
-  function queryByHistorySource(table, orderBy, limit, dataSource) {
+  function queryByHistorySource(table, orderBy, limit, dataSource, filter = "1 = 1") {
     const demoAvailable = isDemoDataAvailable();
     if (dataSource) {
       if (dataSource === "demo" && !demoAvailable) return [];
       return db.prepare(
-        `SELECT * FROM ${table} WHERE data_source IN (${historySourcePlaceholders(dataSource)}) ORDER BY ${orderBy} LIMIT ?`
+        `SELECT * FROM ${table} WHERE data_source IN (${historySourcePlaceholders(dataSource)}) AND ${filter} ORDER BY ${orderBy} LIMIT ?`
       ).all(...historySourcesFor(dataSource), limit);
     }
     if (!demoAvailable) {
-      return db.prepare(`SELECT * FROM ${table} WHERE data_source != 'demo' ORDER BY ${orderBy} LIMIT ?`).all(limit);
+      return db.prepare(`SELECT * FROM ${table} WHERE data_source != 'demo' AND ${filter} ORDER BY ${orderBy} LIMIT ?`).all(limit);
     }
-    return db.prepare(`SELECT * FROM ${table} ORDER BY ${orderBy} LIMIT ?`).all(limit);
+    return db.prepare(`SELECT * FROM ${table} WHERE ${filter} ORDER BY ${orderBy} LIMIT ?`).all(limit);
   }
   var REPORT_LIST_LIMIT = 104;
   var ASSESSMENT_LIST_LIMIT = 100;
@@ -4820,6 +4827,7 @@ var SlopMilesEngine = (() => {
   }
 
   // shared/planEditing.ts
+  var isHandBuilt = (report) => report.generatorMode === "manual";
   var MAX_PLAN_DAY_CHANGES = 14;
   var MAX_PLAN_AHEAD_DAYS = 370;
   var PlanEditError = class extends Error {
@@ -6516,7 +6524,6 @@ ${normalizeStrengthAddon(w.strengthAddon)}` : "",
   }
 
   // server/services/planEdits.ts
-  var isHandBuilt = (report) => report.generatorMode === "manual";
   function changePlanDays(changes, newId) {
     withTransaction(() => {
       const dataSource = getDataSource();

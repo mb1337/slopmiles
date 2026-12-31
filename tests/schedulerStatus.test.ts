@@ -136,6 +136,7 @@ process.env.DATA_DIR = tempDataDir;
 process.env.AGY_CLI_PATH = mockAgyPath;
 
 const dbModule = await import('../server/db.js');
+dbModule.saveCoachEnabled(true);
 const schedulerModule = await import('../server/services/scheduler.js');
 const usageLimitsModule = await import('../server/services/usageLimits.js');
 const { buildEndOfCycleTriggerReason } = await import('../server/services/reviewEngine.js');

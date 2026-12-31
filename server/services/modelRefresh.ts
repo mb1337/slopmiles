@@ -5,6 +5,7 @@ import {
   getClaudeCliPath,
   getCodexCliPath,
   getPiCliPath,
+  isCoachEnabled,
 } from '../db.js';
 import { isAgyCliInstalled, listAgyModels } from './agyCli.js';
 import { isClaudeCliInstalled, listClaudeModels } from './claudeCli.js';
@@ -55,6 +56,8 @@ let refreshTimer: ReturnType<typeof setInterval> | null = null;
  */
 export function startModelRefresh(): void {
   const refresh = async () => {
+    // Without a coach, the CLIs are only asked when the athlete sets one up.
+    if (!isCoachEnabled()) return;
     try {
       const provider = getAiProvider();
       if (!isProviderInstalled(provider)) return;

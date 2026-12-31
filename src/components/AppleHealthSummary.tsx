@@ -30,7 +30,7 @@ export function AppleHealthSummary({
       </div>
       <p className="text-xs text-stone-600 dark:text-stone-400">
         The SlopMiles iOS app uploads your Apple Watch workouts, heart rate, running dynamics,
-        sleep, HRV and other daily metrics, and your coach gets tools to dig into all of it. One
+        sleep, HRV and other daily metrics. The AI coach, if it&rsquo;s on, can dig into all of it. One
         device uploads at a time; choose it in the iOS app under Settings → Connection.
       </p>
       {status?.hasData && (

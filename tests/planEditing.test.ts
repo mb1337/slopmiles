@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { after, beforeEach, describe, it } from 'node:test';
 import type { PlannedWorkout, WeeklyReportRecord, WorkoutTemplate } from '../shared/types.js';
+import { readWorkoutFile, WorkoutFileError, writeWorkoutFile } from '../shared/workoutFiles.js';
 
 const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'slopmiles-plan-editing-test-'));
 process.env.DATA_DIR = tmpDir;
@@ -169,4 +170,18 @@ describe('planning by hand', () => {
     assert.ok(!check(second.id, true));
     assert.equal(check(first.id, false), false);
   });
+});
+
+describe('workout files', () => {
+  // ios/SlopMilesTests reads the same cases, so a file means the same on the iPhone and on the web.
+  const cases = JSON.parse(
+    fs.readFileSync(new URL('./fixtures/workout-files/cases.json', import.meta.url), 'utf8')
+  ) as Array<{ name: string; file: unknown; reads: unknown }>;
+  for (const { name, file, reads } of cases) {
+    it(`${reads ? 'reads' : 'refuses'} ${name}`, () => {
+      const read = () => readWorkoutFile(JSON.stringify(file));
+      if (reads) assert.deepEqual(JSON.parse(writeWorkoutFile(read())), reads);
+      else assert.throws(read, WorkoutFileError);
+    });
+  }
 });
