@@ -153,7 +153,12 @@ final class AppModel {
         var isLocal = false
         if case .local = phase { isLocal = true }
         if !isLocal, await sync.knowsServer(client) {
-            try await finishPairing(with: client, initialMerge: false)
+            do {
+                try await finishPairing(with: client, initialMerge: false)
+            } catch {
+                if token != nil { try? await client.logout() }
+                throw error
+            }
             return
         }
         /// The athlete closed the connect screen while this was on its way.
@@ -189,7 +194,12 @@ final class AppModel {
             if token != nil { try? await client.logout() }
             return
         }
-        try await finishPairing(with: client, initialMerge: true)
+        do {
+            try await finishPairing(with: client, initialMerge: true)
+        } catch {
+            if token != nil { try? await client.logout() }
+            throw error
+        }
     }
 
     /// Step 3: confirms merging local SQLite with the server and switching transport from iCloud -> Server.

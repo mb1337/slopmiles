@@ -429,6 +429,120 @@ describe('in-place server migration and unified delta sync', () => {
       );
     });
 
+    it('keeps a day to one workout when a stale row or moved manual workout collides with the server', () => {
+      db.saveWeeklyReport({
+        id: 'coach-wk',
+        createdAt: at(1),
+        weekStartDate: '2026-12-28',
+        weekEndDate: '2027-01-03',
+        planStartDate: '2027-01-04',
+        planEndDate: '2027-01-10',
+        dataSource: 'apple_health',
+        generatorMode: 'codex',
+        modelUsed: 'test',
+        triggerType: 'manual',
+        runsCount: 0,
+        totalDistanceKm: 0,
+        totalMovingSeconds: 0,
+        totalElevationMeters: 0,
+        avgHeartrate: null,
+        runsSnapshot: [],
+        analysis: {
+          reviewMarkdown: 'ok',
+          plan: [
+            {
+              id: 'coach-tue',
+              dayOfWeek: 'Tuesday',
+              date: '2027-01-05',
+              title: 'Coach Tempo',
+              workoutType: 'tempo',
+              targetDistanceKm: 8,
+              targetDurationMinutes: 40,
+              targetPaceDescription: '',
+              targetHrZone: '',
+              details: '',
+              rationale: '',
+            },
+          ],
+        },
+        planVdot: null,
+      });
+      processDeltaSync({
+        cursor: 0,
+        changes: {
+          plannedWorkouts: [
+            fromPhone('mon', '2027-01-04', at(10)),
+            fromPhone('wed', '2027-01-06', at(1)),
+          ],
+        },
+      });
+
+      // Stale 'mon' (at(1) < server at(10)) must not hide 'mon' from 'extra' targeting 2027-01-04,
+      // and moving known 'wed' (at(5)) onto 'coach-tue' must keep the coach workout and drop 'wed'.
+      const res = processDeltaSync({
+        cursor: 0,
+        changes: {
+          plannedWorkouts: [
+            fromPhone('mon', '2027-01-04', at(1)),
+            fromPhone('extra', '2027-01-04', at(5)),
+            fromPhone('wed', '2027-01-05', at(5)),
+          ],
+        },
+      });
+      assert.deepEqual(plannedDays(), { mon: '2027-01-04', 'coach-tue': '2027-01-05' });
+      assert.deepEqual(
+        res.conflicts.map((c) => [c.entityId, c.date, c.resolution]).sort(),
+        [
+          ['extra', '2027-01-04', 'server_kept'],
+          ['wed', '2027-01-05', 'server_kept'],
+        ]
+      );
+      assert.deepEqual(res.tombstones.map((t) => t.entityId).sort(), ['extra', 'wed']);
+    });
+
+    it('keeps a client tombstone deletion time so a newer edit from another device still wins', () => {
+      const race = { id: 'r1', name: 'Old', date: '2027-05-01', distance: '10K', createdAt: at(1), updatedAt: at(1) };
+      const saved = { id: 's1', workout: { title: 'Old', workoutType: 'easy' as const }, createdAt: at(1), updatedAt: at(1) };
+      const shoe = { id: 'sh1', name: 'Old Shoe', initialDistanceMeters: 0, isDefault: false, retired: false, hasImage: false, sortOrder: 0, createdAt: at(1), updatedAt: at(1) };
+      const { cursor } = processDeltaSync({
+        cursor: 0,
+        changes: { races: [race], savedWorkouts: [saved], shoes: [shoe] },
+      });
+
+      // Device A deleted these offline at at(2), synced now.
+      const del = processDeltaSync({
+        cursor,
+        changes: {
+          tombstones: [
+            { entityType: 'race', entityId: 'r1', deletedAt: at(2) },
+            { entityType: 'saved_workout', entityId: 's1', deletedAt: at(2) },
+            { entityType: 'shoe', entityId: 'sh1', deletedAt: at(2) },
+          ],
+        },
+      });
+      assert.deepEqual(
+        del.tombstones.map((t) => [t.entityId, t.deletedAt]).sort(),
+        [
+          ['r1', at(2)],
+          ['s1', at(2)],
+          ['sh1', at(2)],
+        ]
+      );
+
+      // Device B edited them offline at at(3) (after at(2)) and syncs afterwards.
+      processDeltaSync({
+        cursor,
+        changes: {
+          races: [{ ...race, name: 'New', updatedAt: at(3) }],
+          savedWorkouts: [{ ...saved, workout: { title: 'New', workoutType: 'easy' as const }, updatedAt: at(3) }],
+          shoes: [{ ...shoe, name: 'New Shoe', updatedAt: at(3) }],
+        },
+      });
+      assert.deepEqual(db.listRaces().map((r) => r.name), ['New']);
+      assert.deepEqual(db.listSavedWorkouts().map((s) => s.workout.title), ['New']);
+      assert.deepEqual(db.listShoes().map((s) => s.name), ['New Shoe']);
+    });
+
     it('stores and serves content-addressed shoe image blobs and links them by SHA-256 hash', () => {
       // Minimal valid JPEG header + bytes
       const jpegBytes = Buffer.from([

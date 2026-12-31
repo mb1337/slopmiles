@@ -291,9 +291,9 @@ function completeWorkout(item: SyncPlannedWorkout): PlannedWorkout {
 }
 
 /**
- * Stores the planned workouts a phone sent, with one workout a day. A workout both sides know goes to
- * the day the phone has it on. For a new one on a taken day, the coach's stays, and otherwise the one
- * changed last. The phone hears about every day where something had to give.
+ * Stores the planned workouts a phone sent, with one workout a day. Moves and swaps in one request
+ * vacate their old days together; whenever a pushed workout lands on an occupied day, the coach's
+ * stays and otherwise the newer one does. The phone hears about every day where something had to give.
  */
 function placePlannedWorkouts(
   sent: SyncPlannedWorkout[],
@@ -304,26 +304,31 @@ function placePlannedWorkouts(
   conflicts: SyncConflict[]
 ): boolean {
   const planned = new Map(listPlannedWorkouts({ dataSource }).map((item) => [item.id, item]));
-  // What the phone has too was never in its way.
-  const sentIds = new Set(sent.map((item) => item?.id));
-  const onDay = (item: SyncPlannedWorkout) =>
-    [...planned.values()].filter((other) => other.date === item.date && !sentIds.has(other.id));
-  const known: SyncPlannedWorkout[] = [];
-  const added: SyncPlannedWorkout[] = [];
+  const deduped = new Map<string, SyncPlannedWorkout>();
   for (const item of sent) {
     if (!item?.id || !item.date || !isValidIsoDate(item.date) || !item.workout || !item.updatedAt) continue;
+    const prev = deduped.get(item.id);
+    if (!prev || item.updatedAt > prev.updatedAt) deduped.set(item.id, item);
+  }
+
+  const staying: SyncPlannedWorkout[] = [];
+  const moving: SyncPlannedWorkout[] = [];
+  const added: SyncPlannedWorkout[] = [];
+  for (const item of deduped.values()) {
     const workout = completeWorkout(item);
     const existing = getPlannedWorkoutById(item.id);
     if (existing) {
       if (existing.updatedAt >= item.updatedAt) continue;
-      known.push({
+      const next: SyncPlannedWorkout = {
         ...item,
         workout,
         // It stays part of the coach's report.
         reportId: existing.reportId ?? item.reportId ?? null,
         dataSource: existing.dataSource,
         origin: existing.origin,
-      });
+      };
+      if (existing.date === next.date) staying.push(next);
+      else moving.push(next);
     } else if (!wasDeleted('planned_workout', item.id, item.updatedAt)) {
       added.push({
         ...item,
@@ -333,43 +338,74 @@ function placePlannedWorkouts(
       });
     }
   }
-  if (known.length === 0 && added.length === 0) return false;
+  if (staying.length === 0 && moving.length === 0 && added.length === 0) return false;
 
-  const accepted: SyncPlannedWorkout[] = [];
-  const replaced = new Set<string>();
-  const place = (item: SyncPlannedWorkout, others: SyncPlannedWorkout[]) => {
-    for (const other of others) {
-      planned.delete(other.id);
-      replaced.add(other.id);
-      conflicts.push({
-        entityType: 'planned_workout',
-        entityId: other.id,
-        date: item.date,
-        reason: 'The workout from the phone replaces the one planned on this date.',
-        resolution: 'client_applied',
-      });
-    }
-    accepted.push(item);
-  };
+  // Only workouts actually moving off their old day vacate it; stale/ignored rows stay where they are.
+  const occupied = new Map(planned);
+  for (const item of moving) occupied.delete(item.id);
+
+  const accepted = new Map<string, SyncPlannedWorkout>();
+  const replaced = new Map<string, string | undefined>();
+  const onDay = (date: string, excludeId: string) =>
+    [...occupied.values()].filter((other) => other.date === date && other.id !== excludeId);
+
   // Older plans can overlap newer ones, so one that stays on its day leaves the others alone.
-  for (const item of known) place(item, planned.get(item.id)?.date === item.date ? [] : onDay(item));
-  for (const item of added) {
-    const others = onDay(item);
-    if (item.origin === 'manual' && others.some((other) => other.origin === 'coach')) {
-      reject(item, 'The server already has a coach-planned workout on this date.');
-    } else if (others.some((other) => other.updatedAt >= item.updatedAt)) {
-      reject(item, 'The server already has a newer workout on this date.');
-    } else place(item, others);
+  for (const item of staying) {
+    accepted.set(item.id, item);
+    occupied.set(item.id, item);
   }
 
-  for (const id of replaced) {
+  const rejectionReason = (incoming: SyncPlannedWorkout, others: SyncPlannedWorkout[]): string | null => {
+    if (incoming.origin === 'manual' && others.some((other) => other.origin === 'coach')) {
+      return 'The server already has a coach-planned workout on this date.';
+    }
+    if (
+      !(incoming.origin === 'coach' && others.every((other) => other.origin === 'manual')) &&
+      others.some((other) => other.updatedAt >= incoming.updatedAt)
+    ) {
+      return 'The server already has a newer workout on this date.';
+    }
+    return null;
+  };
+
+  for (const item of [...moving, ...added]) {
+    const others = onDay(item.date, item.id);
+    const reason = rejectionReason(item, others);
+    if (reason) {
+      reject(item, reason);
+      // A known workout that moved onto a taken day and lost is removed from its old day too so both sides match.
+      if (planned.has(item.id)) replaced.set(item.id, item.updatedAt);
+      continue;
+    }
+    for (const other of others) {
+      occupied.delete(other.id);
+      if (accepted.has(other.id)) {
+        accepted.delete(other.id);
+        reject(other, 'Another workout from the phone replaces this one on this date.');
+        if (planned.has(other.id)) replaced.set(other.id, item.updatedAt);
+      } else {
+        replaced.set(other.id, undefined);
+        conflicts.push({
+          entityType: 'planned_workout',
+          entityId: other.id,
+          date: item.date,
+          reason: 'The workout from the phone replaces the one planned on this date.',
+          resolution: 'client_applied',
+        });
+      }
+    }
+    accepted.set(item.id, item);
+    occupied.set(item.id, item);
+  }
+
+  for (const [id, deletedAt] of replaced) {
     const other = getPlannedWorkoutById(id);
     if (!other) continue;
     removePlannedWorkoutFromReports(id, other.dataSource);
-    deletePlannedWorkoutDirect(id);
+    deletePlannedWorkoutDirect(id, deletedAt);
   }
-  for (const item of accepted) storePlannedWorkout(item, weekStartDow, item.dataSource);
-  return accepted.length > 0;
+  for (const item of accepted.values()) storePlannedWorkout(item, weekStartDow, item.dataSource);
+  return accepted.size > 0 || replaced.size > 0;
 }
 
 function applyIncomingChanges(
@@ -556,14 +592,14 @@ function applyIncomingChanges(
       case 'saved_workout': {
         const existing = existingSaved.get(tomb.entityId);
         if (existing && existing.updatedAt <= tomb.deletedAt) {
-          if (deleteSavedWorkout(tomb.entityId)) anyChanged = true;
+          if (deleteSavedWorkout(tomb.entityId, tomb.deletedAt)) anyChanged = true;
         }
         break;
       }
       case 'shoe': {
         if (keptShoes.has(tomb.entityId)) break;
         const photo = getShoeImageMeta(tomb.entityId)?.filename;
-        if (deleteShoe(tomb.entityId, { keepsPhotoFile: true })) {
+        if (deleteShoe(tomb.entityId, { keepsPhotoFile: true, deletedAt: tomb.deletedAt })) {
           if (photo) unusedPhotos.push(photo);
           anyChanged = true;
         }
@@ -572,7 +608,7 @@ function applyIncomingChanges(
       case 'course': {
         const existing = getCourseById(tomb.entityId);
         if (existing && existing.updatedAt <= tomb.deletedAt) {
-          if (deleteCourse(tomb.entityId)) anyChanged = true;
+          if (deleteCourse(tomb.entityId, tomb.deletedAt)) anyChanged = true;
         }
         break;
       }
@@ -580,14 +616,14 @@ function applyIncomingChanges(
         const existing = getRaceById(tomb.entityId);
         const existingAt = existing?.updatedAt ?? existing?.createdAt;
         if (existing && (!existingAt || existingAt <= tomb.deletedAt)) {
-          if (deleteRace(tomb.entityId)) anyChanged = true;
+          if (deleteRace(tomb.entityId, tomb.deletedAt)) anyChanged = true;
         }
         break;
       }
       case 'run_shoe': {
         const assigned = getRunShoeAssignment(tomb.entityId);
         if (assigned && assigned.assignedAt <= tomb.deletedAt && !keptShoes.has(assigned.shoeId)) {
-          setRunShoe(tomb.entityId, null);
+          setRunShoe(tomb.entityId, null, tomb.deletedAt);
           anyChanged = true;
         }
         break;
@@ -595,14 +631,14 @@ function applyIncomingChanges(
       case 'run_note': {
         const existing = getRunNoteById(tomb.entityId);
         if (existing && existing.updatedAt <= tomb.deletedAt) {
-          if (deleteRunNote(tomb.entityId)) anyChanged = true;
+          if (deleteRunNote(tomb.entityId, tomb.deletedAt)) anyChanged = true;
         }
         break;
       }
       case 'run_correction': {
         const existing = getRunCorrectionByRunId(tomb.entityId);
         if (existing && existing.updatedAt <= tomb.deletedAt) {
-          if (deleteRunCorrection(tomb.entityId)) {
+          if (deleteRunCorrection(tomb.entityId, tomb.deletedAt)) {
             anyChanged = true;
             plansChanged = true;
           }

@@ -542,7 +542,7 @@ actor LocalTrainingStore {
     /// Works out every run again after the maximum heart rate changed: runs that came before it have the zones of
     /// the old one. The number goes up when runs are worked out differently.
     private func updateZones(_ profile: LocalHealthAnalytics.HRProfile, timeZone: TimeZone, markDirty: Bool) async throws {
-        let version = "2:\(Int(profile.maxHR))"
+        let version = "2:\(Int(profile.maxHR))/\(Int(profile.restingHR))/\(profile.isFemale ? "f" : "m")"
         guard try await db.syncMetaString("hr_zones_version") != version else { return }
         for id in try await db.recordedRunIDs() {
             guard let recording = try await db.loadRecording(id: id) else { continue }

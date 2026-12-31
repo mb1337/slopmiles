@@ -3740,10 +3740,10 @@ export function getRaceById(id: string): RaceEvent | null {
   return row ? rowToRace(row) : null;
 }
 
-export function deleteRace(id: string): boolean {
+export function deleteRace(id: string, deletedAt?: string): boolean {
   const res = db.prepare('DELETE FROM races WHERE id = ?').run(id);
   if (res.changes > 0) {
-    recordSyncTombstone('race', id);
+    recordSyncTombstone('race', id, deletedAt);
     touchCoachContextUpdatedAt();
   }
   return res.changes > 0;
@@ -3869,10 +3869,10 @@ export function saveCourse(course: MeasuredCourse): MeasuredCourse {
 }
 
 /** Deletes a course. Workouts already planned on it keep their own copy. */
-export function deleteCourse(id: string): boolean {
+export function deleteCourse(id: string, deletedAt?: string): boolean {
   const deleted = db.prepare('DELETE FROM courses WHERE id = ?').run(id).changes > 0;
   if (deleted) {
-    recordSyncTombstone('course', id);
+    recordSyncTombstone('course', id, deletedAt);
     touchCoachContextUpdatedAt();
   }
   return deleted;
@@ -3926,9 +3926,9 @@ export function saveSavedWorkout(saved: SavedWorkout): void {
   clearSyncTombstone('saved_workout', saved.id);
 }
 
-export function deleteSavedWorkout(id: string): boolean {
+export function deleteSavedWorkout(id: string, deletedAt?: string): boolean {
   const deleted = db.prepare('DELETE FROM saved_workouts WHERE id = ?').run(id).changes > 0;
-  if (deleted) recordSyncTombstone('saved_workout', id);
+  if (deleted) recordSyncTombstone('saved_workout', id, deletedAt);
   return deleted;
 }
 
@@ -4137,9 +4137,9 @@ export function saveRunCorrection(correction: RunCorrection): RunCorrection {
   };
 }
 
-export function deleteRunCorrection(runId: string): boolean {
+export function deleteRunCorrection(runId: string, deletedAt?: string): boolean {
   const res = db.prepare('DELETE FROM run_corrections WHERE run_id = ?').run(runId);
-  if (res.changes > 0) recordSyncTombstone('run_correction', runId);
+  if (res.changes > 0) recordSyncTombstone('run_correction', runId, deletedAt);
   return res.changes > 0;
 }
 
@@ -4221,10 +4221,10 @@ export function saveRunNote(note: RunNote): RunNote {
   );
 }
 
-export function deleteRunNote(id: string): boolean {
+export function deleteRunNote(id: string, deletedAt?: string): boolean {
   const res = db.prepare('DELETE FROM run_notes WHERE id = ?').run(id);
   if (res.changes > 0) {
-    recordSyncTombstone('run_note', id);
+    recordSyncTombstone('run_note', id, deletedAt);
     touchCoachContextUpdatedAt();
   }
   return res.changes > 0;
@@ -4628,7 +4628,10 @@ export function reorderShoes(shoeIds: ReadonlyArray<string>): void {
 }
 
 /** With `keepsPhotoFile`, the caller removes the photo once the change is certain. */
-export function deleteShoe(id: string, { keepsPhotoFile = false }: { keepsPhotoFile?: boolean } = {}): boolean {
+export function deleteShoe(
+  id: string,
+  { keepsPhotoFile = false, deletedAt }: { keepsPhotoFile?: boolean; deletedAt?: string } = {}
+): boolean {
   const meta = getShoeImageMeta(id);
   const deleted = withTransaction(() => {
     const affectedRunIds = (
@@ -4639,11 +4642,11 @@ export function deleteShoe(id: string, { keepsPhotoFile = false }: { keepsPhotoF
     db.prepare('DELETE FROM run_shoes WHERE shoe_id = ?').run(id);
     const res = db.prepare('DELETE FROM shoes WHERE id = ?').run(id);
     if (Number(res.changes) > 0) {
-      const nowIso = new Date().toISOString();
+      const tombAt = deletedAt ?? new Date().toISOString();
       for (const runId of affectedRunIds) {
-        recordSyncTombstone('run_shoe', runId, nowIso);
+        recordSyncTombstone('run_shoe', runId, tombAt);
       }
-      recordSyncTombstone('shoe', id, nowIso);
+      recordSyncTombstone('shoe', id, tombAt);
     }
     return Number(res.changes) > 0;
   });
@@ -4689,14 +4692,14 @@ export function getRunShoeId(runId: string): string | null {
   return row?.shoe_id ?? null;
 }
 
-export function setRunShoe(runId: string, shoeId: string | null): void {
+export function setRunShoe(runId: string, shoeId: string | null, deletedAt?: string): void {
   const cleanRunId = runId.trim();
   if (!cleanRunId) {
     throw new Error('Run ID is required.');
   }
   if (shoeId === null || shoeId.trim() === '') {
     const res = db.prepare('DELETE FROM run_shoes WHERE run_id = ?').run(cleanRunId);
-    if (res.changes > 0) recordSyncTombstone('run_shoe', cleanRunId);
+    if (res.changes > 0) recordSyncTombstone('run_shoe', cleanRunId, deletedAt);
     return;
   }
   const cleanShoeId = shoeId.trim();

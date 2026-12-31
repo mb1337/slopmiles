@@ -229,11 +229,27 @@ struct SyncTransportTests {
         #expect(sent.cursor == 7)
         #expect(sent.changes.isEmpty)
 
-        // The server started over with an empty database.
+        // The server started over with an empty database: retry drops old coach copies and sends no tombstones.
+        let staleReview = SyncWeeklyReview(
+            id: "old-coach-review", createdAt: "2026-12-01T00:00:00Z", amendedAt: nil, assessmentId: nil,
+            weekStartDate: "2026-11-23", weekEndDate: "2026-11-29", planStartDate: "2026-11-30", planEndDate: "2026-12-06",
+            dataSource: "apple_health", generatorMode: "codex", modelUsed: "test", triggerType: "manual",
+            runsCount: 0, totalDistanceKm: 0, totalMovingSeconds: 0, totalElevationMeters: 0, avgHeartrate: nil,
+            reviewMarkdown: "old", nextWeekTargetDistanceKm: nil, nextWeekTargetMinutes: nil, followUpQuestions: nil,
+            planVdot: nil, unread: false
+        )
+        try await store.db.saveWeeklyReview(staleReview)
+        let extra = try await store.createRace(RaceDraft(name: "DeletedBeforeReset", date: "2027-07-01")).last
+        try await store.db.markSent(try await store.db.collectDirtyMutations())
+        _ = try await store.deleteRace(id: #require(extra).id)
         answer.replace(#""cursor":7"#, with: #""cursor":2"#)
         server.set(route, answer)
         try await backend.sync(client: client, deviceId: nil)
-        #expect(try server.sent(route, as: Sent.self).changes.races?.map(\.name) == ["Race"])
+        let resent = try server.sent(route, as: Sent.self)
+        #expect(resent.cursor == 0)
+        #expect(resent.changes.races?.map(\.name) == ["Race"])
+        #expect(resent.changes.tombstones == nil)
+        #expect(try await store.db.listWeeklyReviews().isEmpty)
     }
 
     /// Defaults with the current time would replace what the athlete set on another device.

@@ -29,6 +29,8 @@ final class SyncCoordinator {
     @ObservationIgnored private var serverClient: APIClient?
     /// Something changed during a sync, which may have missed it.
     @ObservationIgnored private var needsAnotherSync = false
+    /// Distinguishes overlapping sync attempts when a transport switch interrupts an in-flight sync.
+    @ObservationIgnored private var activeSyncID = 0
     @ObservationIgnored private var debouncedPushTask: Task<Void, Never>?
     @ObservationIgnored var onDidApplyRemoteChanges: (@MainActor () async -> Void)?
 
@@ -104,17 +106,20 @@ final class SyncCoordinator {
     /// knows to pair with the server too. When the first sync fails, everything stays as it was.
     func transitionToServer(client: APIClient) async throws {
         let previous = transport
-        await configure(transport: .server(client.baseURL), serverClient: client)
+        let previousClient = serverClient
+        activeSyncID += 1
+        let syncID = activeSyncID
         isSyncing = true
+        await configure(transport: .server(client.baseURL), serverClient: client)
         do {
             let deviceId = UIDevice.current.identifierForVendor?.uuidString
             try await server.sync(client: client, deviceId: deviceId, initialMerge: true)
         } catch {
-            finishSyncing()
-            await configure(transport: previous)
+            await configure(transport: previous, serverClient: previousClient)
+            finishSyncing(syncID)
             throw error
         }
-        finishSyncing()
+        finishSyncing(syncID)
         lastSyncedAt = .now
         WidgetCenter.shared.reloadAllTimelines()
         await cloudKit.publishMovedToServerNotice(
@@ -122,7 +127,8 @@ final class SyncCoordinator {
         )
     }
 
-    private func finishSyncing() {
+    private func finishSyncing(_ syncID: Int) {
+        guard syncID == activeSyncID else { return }
         isSyncing = false
         guard needsAnotherSync else { return }
         needsAnotherSync = false
@@ -172,8 +178,10 @@ final class SyncCoordinator {
             return nil
 
         case .icloud:
+            activeSyncID += 1
+            let syncID = activeSyncID
             isSyncing = true
-            defer { finishSyncing() }
+            defer { finishSyncing(syncID) }
             do {
                 try await cloudKit.syncNow()
                 lastSyncedAt = .now
@@ -187,8 +195,10 @@ final class SyncCoordinator {
 
         case .server:
             guard let client = serverClient else { return nil }
+            activeSyncID += 1
+            let syncID = activeSyncID
             isSyncing = true
-            defer { finishSyncing() }
+            defer { finishSyncing(syncID) }
             do {
                 let deviceId = UIDevice.current.identifierForVendor?.uuidString
                 let response = try await server.sync(client: client, deviceId: deviceId, initialMerge: false)

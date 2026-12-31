@@ -43,7 +43,8 @@ actor ServerSyncBackend {
     @discardableResult
     func sync(client: APIClient, deviceId: String?, initialMerge: Bool = false) async throws -> SyncResponse {
         let isNewServer = !(await isKnown(client))
-        let cursor = initialMerge || isNewServer ? 0 : (try await db.serverCursor())
+        let isFullMerge = initialMerge || isNewServer
+        let cursor = isFullMerge ? 0 : (try await db.serverCursor())
         let mutations = try await db.collectDirtyMutations(includeAllAsInitialSync: cursor == 0)
 
         // 1. Photos first, so the server has them when it reads the shoes. If one doesn't arrive, all of it waits for
@@ -61,7 +62,7 @@ actor ServerSyncBackend {
         var changes = mutations
         // What was deleted while there was no server, or another one, stays on this one: losing it would be worse.
         // Health data has its own way there.
-        changes.tombstones = isNewServer ? nil : mutations.tombstones?.filter {
+        changes.tombstones = isFullMerge ? nil : mutations.tombstones?.filter {
             ![.activityRun, .activityOther, .dailyMetrics].contains($0.entityType)
         }
         let response = try await client.deltaSync(SyncRequest(
@@ -69,6 +70,7 @@ actor ServerSyncBackend {
         ))
         if response.cursor < cursor, response.resetRequired != true {
             // Another database is behind this address now.
+            try await forgetServer()
             return try await sync(client: client, deviceId: deviceId, initialMerge: true)
         }
 
@@ -79,7 +81,7 @@ actor ServerSyncBackend {
             upserts: response.upserts,
             tombstones: response.tombstones,
             resetFirst: response.resetRequired == true,
-            isNewServer: isNewServer
+            isNewServer: isFullMerge
         )
         try await db.setServerCursor(response.cursor)
         try await db.setSyncMetaString(Self.serverKey, client.baseURL.absoluteString)
