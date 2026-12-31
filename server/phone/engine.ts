@@ -125,7 +125,7 @@ export function handle(method: string, path: string, query: string, body: string
     return found.route.handle({
       params: found.params,
       query: JSON.parse(query) as Record<string, string>,
-      body: body === null ? undefined : JSON.parse(body),
+      body: !body ? undefined : JSON.parse(body),
     });
   })()
     .catch((err: unknown): TrainingResponse => {
@@ -145,4 +145,5 @@ export function handle(method: string, path: string, query: string, body: string
 }
 
 // As the server does when it starts: older plans know only one run per workout.
-syncMatchedRunsToReports({ reportLimit: -1 });
+// Preserve historical strength completions when health.db starts empty (e.g. after backup restore).
+syncMatchedRunsToReports({ reportLimit: -1, reconcileHealthStrength: false });

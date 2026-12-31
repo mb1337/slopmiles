@@ -33,6 +33,7 @@ import {
   saveCurrentVdot,
 } from '../db.js';
 import { buildHealthCoachContext } from './appleHealth.js';
+import { describeStepResults } from './workoutComparison.js';
 import { isHealthDataSource, reportsForCoach } from '../../shared/dataSources.js';
 import {
   checkWorkspaceCoachAvailability,
@@ -693,6 +694,7 @@ export async function generateMultiWeekAssessment(params: {
       timezone: schedule.timezone,
       active: isHealthDataSource(activeSource),
     }),
+    stepResults: describeStepResults([], activeSource, athlete.units, runs),
     todayIso,
     timezone: schedule.timezone,
     reviewDayOfWeek: schedule.dayOfWeek,

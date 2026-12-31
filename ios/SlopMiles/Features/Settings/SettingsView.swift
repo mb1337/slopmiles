@@ -48,7 +48,10 @@ struct SettingsView: View {
                     case .coach: CoachPage()
                     case .notifications where session.isLocal: RemindersPage(onOpenProfile: { page = .profile })
                     case .notifications:
-                        NotificationsPage(onOpenProfile: { page = .profile }, onOpenCoach: { page = .coach })
+                        NotificationsPage(
+                            onOpenProfile: { page = .profile },
+                            onOpenCoach: { page = session.hasCoach ? .coach : .profile }
+                        )
                     case .connection: ConnectionPage()
                     }
                 }

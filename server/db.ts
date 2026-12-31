@@ -994,7 +994,7 @@ export function saveDefaultWorkoutTimes(
   const updatedReports: WeeklyReportRecord[] = [];
   if (options?.syncUpcomingPlans !== false) {
     const todayIso = options?.todayIso ?? getLocalTodayIso(getScheduleConfig().timezone);
-    const reports = listWeeklyReports(12);
+    const reports = listWeeklyReports(-1).filter((report) => report.planEndDate >= todayIso);
     for (const report of reports) {
       let changed = false;
       const updatedPlan = report.analysis.plan.map((workout) => {
@@ -4998,7 +4998,7 @@ const TRANSFER_SETTINGS = {
   defaultWorkoutTimes: {
     key: 'default_workout_times',
     read: getDefaultWorkoutTimes,
-    save: (times: DefaultWorkoutTimes) => saveDefaultWorkoutTimes(times),
+    save: (times: DefaultWorkoutTimes) => saveDefaultWorkoutTimes(times, { syncUpcomingPlans: false }),
   },
   notifications: {
     key: 'push_notification_config',
@@ -5036,7 +5036,7 @@ export class TrainingImportError extends Error {}
 const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 
-function transferColumns(kind: TransferKind): Map<string, { required: boolean }> {
+function transferColumns(kind: TransferKind): Map<string, { required: boolean; notnull: boolean }> {
   const { table, stays = [] }: TransferTable = TRANSFER_TABLES[kind];
   const columns = db.prepare(`PRAGMA table_info(${table})`).all() as unknown as Array<{
     name: string;
@@ -5049,7 +5049,10 @@ function transferColumns(kind: TransferKind): Map<string, { required: boolean }>
       .filter(({ name }) => !stays.includes(name))
       .map(({ name, notnull, dflt_value, pk }) => [
         name,
-        { required: Boolean(notnull || pk) && dflt_value === null },
+        {
+          required: Boolean(notnull || pk) && dflt_value === null,
+          notnull: Boolean(notnull || pk),
+        },
       ])
   );
 }
@@ -5102,13 +5105,30 @@ function parseTransferRow(
     }
   }
   if (typeof row[key] !== 'string' || !row[key] || row[key].length > 200) throw damaged();
-  for (const [name, { required }] of columns) if (required && row[name] == null) throw damaged();
+  for (const [name, { required, notnull }] of columns) {
+    if (required && row[name] == null) throw damaged();
+    if (notnull && row[name] === null) throw damaged();
+  }
   for (const name of json) {
     if (row[name] == null) continue;
     try {
       const value = JSON.parse(String(row[name])) as unknown;
       // One week that can't be shown would keep all of them from loading.
       if (name === 'analysis_json' && !(isObject(value) && Array.isArray(value.plan) && value.plan.every(isObject))) {
+        throw damaged();
+      }
+      if ((name === 'runs_snapshot_json' || name === 'splits_json') && !Array.isArray(value)) {
+        throw damaged();
+      }
+      if (
+        (name === 'start_json' ||
+          name === 'end_json' ||
+          name === 'overrides_json' ||
+          name === 'original_snapshot_json' ||
+          name === 'curated_json' ||
+          name === 'plan_vdot_json') &&
+        !isObject(value)
+      ) {
         throw damaged();
       }
     } catch {
@@ -5124,8 +5144,9 @@ function parseTransferRow(
 
 /** What the athlete planned and wrote in a week, without what its runs add. */
 function plannedInWeek(row: TransferRow): string {
-  const { plan } = JSON.parse(String(row.analysis_json)) as WeeklyReviewAnalysis;
-  return JSON.stringify(
+  const { plan, reviewMarkdown } = JSON.parse(String(row.analysis_json)) as WeeklyReviewAnalysis;
+  return JSON.stringify([
+    reviewMarkdown ?? '',
     plan.map((day) => [
       day.date,
       day.title,
@@ -5135,12 +5156,18 @@ function plannedInWeek(row: TransferRow): string {
       day.targetDurationMinutes,
       day.targetPaceDescription,
       day.targetHrZone,
+      day.details,
+      day.treadmill,
+      day.track,
+      day.course,
       day.structure,
+      day.strengthAddon,
       day.strengthStructure,
       day.athleteNotes,
       day.completionSource === 'manual',
-    ])
-  );
+      day.strengthCompletionSource === 'manual',
+    ]),
+  ]);
 }
 
 /**

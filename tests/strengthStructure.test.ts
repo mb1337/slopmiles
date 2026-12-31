@@ -21,6 +21,7 @@ const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'slopmiles-strength-struct-
 process.env.DATA_DIR = tmpDir;
 
 const db = await import('../server/db.js');
+db.saveCoachEnabled(true);
 const { createChatWorkspace, createWeeklyReviewWorkspace } = await import(
   '../server/services/coachWorkspace.js'
 );

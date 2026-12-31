@@ -165,7 +165,15 @@ export function applyPlanDayChanges(
   changes: readonly PlanDayChange[],
   context: PlanEditContext
 ): Map<string, PlannedWorkout | null> {
-  const changed = new Set(changes.map(({ date }) => date));
+  const changeByDate = new Map(changes.map((day) => [day.date, day]));
+  const fromCount = new Map<string, number>();
+  for (const day of changes) {
+    if ('from' in day) fromCount.set(day.from, (fromCount.get(day.from) ?? 0) + 1);
+  }
+  const isVacated = (date: string) => {
+    const entry = changeByDate.get(date);
+    return Boolean(entry && !('strength' in entry && entry.workout === undefined));
+  };
   const onDay = (
     date: string,
     fields: Omit<PlannedWorkout, 'date' | 'dayOfWeek' | 'scheduledTime'>,
@@ -236,7 +244,7 @@ export function applyPlanDayChanges(
     if ('from' in day) {
       const source = context.planned(day.from);
       if (!source || (source.workoutType === 'rest' && !strengthOf(source))) return null;
-      if (changed.has(day.from)) {
+      if (isVacated(day.from) && fromCount.get(day.from) === 1) {
         return onDay(date, source, source);
       }
       const {
@@ -244,13 +252,20 @@ export function applyPlanDayChanges(
         completionSource: _source,
         matchedRun: _run,
         matchedRuns: _runs,
+        strengthCompleted: _strengthCompleted,
+        strengthCompletionSource: _strengthSource,
+        matchedStrength: _matchedStrength,
         athleteNotes: _notes,
         rationale: _rationale,
         ...copy
       } = source;
+      if (source.workoutType === 'strength') {
+        const { strengthAddon: _addon, ...standalone } = copy;
+        return onDay(date, { ...standalone, id: context.newId(), rationale: '' }, source);
+      }
       return withStrength(
         onDay(date, { ...copy, id: context.newId(), rationale: '' }, source),
-        source.workoutType === 'strength' ? null : strengthOf(source)
+        strengthOf(source)
       );
     }
 

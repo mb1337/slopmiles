@@ -135,12 +135,12 @@ struct MainTabView: View {
         )
         .sheet(isPresented: $model.showsConnect, onDismiss: { model.cancelMove() }) {
             ConnectView()
-                .interactiveDismissDisabled(model.isMoving)
+                .interactiveDismissDisabled(model.isConnectBusy)
                 .overlay(alignment: .topTrailing) {
                     Button("Close", systemImage: "xmark") { model.showsConnect = false }
                         .labelStyle(.iconOnly)
                         .buttonStyle(GhostButtonStyle())
-                        .disabled(model.isMoving)
+                        .disabled(model.isConnectBusy)
                         .padding(12)
                 }
         }

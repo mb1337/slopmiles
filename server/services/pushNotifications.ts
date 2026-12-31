@@ -515,7 +515,7 @@ export async function runScheduledWorkoutReminderCheck(options?: {
 
   const dataSource = options?.dataSource ?? getDataSource();
   const defaultWorkoutTimes = getDefaultWorkoutTimes();
-  const reports = listWeeklyReports(8, dataSource);
+  const reports = listWeeklyReports(-1, dataSource);
   const units = getAthleteProfile().units;
 
   // Check both today and tomorrow so reminders that cross midnight (e.g., 12h or 24h before

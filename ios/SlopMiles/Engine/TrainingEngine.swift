@@ -22,7 +22,7 @@ actor TrainingEngine {
 
     private let folder: URL
     private let script: URL?
-    private var context: Result<JSContext, any Error>?
+    private var context: JSContext?
     private var store: TrainingStore?
     /// What went wrong with the data on this phone, in words for the athlete.
     private(set) var problem: String?
@@ -95,14 +95,17 @@ actor TrainingEngine {
     // MARK: Starting
 
     /// Starts with the first request, so an app that has a server never does.
+    /// Does not cache startup failures so transient I/O or lock errors can recover on retry.
     private func running() throws -> JSContext {
-        if let context { return try context.get() }
-        let result = Result { try start() }
-        if case .failure(let error) = result {
+        if let context { return context }
+        do {
+            let started = try start()
+            context = started
+            return started
+        } catch {
             Logger.training.fault("The training engine couldn't start: \(error)")
+            throw error
         }
-        context = result
-        return try result.get()
     }
 
     private func start() throws -> JSContext {
@@ -110,10 +113,6 @@ actor TrainingEngine {
             throw TrainingStoreError(message: "The training engine is missing from the app.")
         }
         let store = try TrainingStore(folder: folder)
-        self.store = store
-        if store.wasSetAside {
-            problem = String(localized: "Your training data couldn't be read, so SlopMiles started over. The unreadable file was kept, and nothing was overwritten.")
-        }
         store.install(in: context)
         var failure: String?
         context.exceptionHandler = { context, exception in
@@ -123,6 +122,10 @@ actor TrainingEngine {
         context.evaluateScript(source, withSourceURL: script)
         if let failure { throw TrainingStoreError(message: failure) }
         context.exceptionHandler = { context, exception in context?.exception = exception }
+        self.store = store
+        if store.wasSetAside {
+            problem = String(localized: "Your training data couldn't be read, so SlopMiles started over. The unreadable file was kept, and nothing was overwritten.")
+        }
         return context
     }
 }

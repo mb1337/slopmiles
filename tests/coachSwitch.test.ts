@@ -26,13 +26,13 @@ const db = await import('../server/db.js');
 const enabledOnFreshInstall = db.isCoachEnabled();
 const { runWorkspaceCoachPrompt, checkWorkspaceCoachAvailability } = await import('../server/services/aiProvider.js');
 const { CoachOffError } = await import('../server/services/coachSwitch.js');
-const { runCoachChatTurn } = await import('../server/services/coachChat.js');
+const { applyCoachChatProposal, runCoachChatTurn } = await import('../server/services/coachChat.js');
 const { askDecision, isDecisionsConfigured } = await import('../server/services/decisions.js');
 const { startModelRefresh, stopModelRefresh } = await import('../server/services/modelRefresh.js');
 const scheduler = await import('../server/services/scheduler.js');
 const { queueShoeCuration, stopShoeCuration } = await import('../server/services/shoeCuration.js');
 const { saveCoachPlan, saveHandBuiltWorkouts } = await import('../server/services/coachTakeover.js');
-const { addDaysIso } = await import('../shared/trainingWeeks.js');
+const { addDaysIso, buildTrainingWeeks } = await import('../shared/trainingWeeks.js');
 const { getLocalDateIso } = await import('../shared/workoutUtils.js');
 
 after(() => {
@@ -139,6 +139,7 @@ describe('the coach switch', () => {
       await assert.rejects(async () => scheduler.runManualOrWebhookReview(trigger, {}), isOff);
     }
     await assert.rejects(runCoachChatTurn({ message: 'Hi', allowDemoFallback: false }), /turned off/);
+    await assert.rejects(applyCoachChatProposal('msg-1'), isOff);
     assert.equal(isDecisionsConfigured(), false);
     await assert.rejects(askDecision(...(['', []] as unknown as Parameters<typeof askDecision>)), isOff);
 
@@ -193,6 +194,35 @@ describe('the coach taking over from weeks planned by hand', () => {
     // What was already done stays.
     const saved = db.getWeeklyReportById(first.report.id);
     assert.equal(saved?.analysis.plan.find(({ date }) => date === '2026-12-04')?.title, 'Mine done');
+
+    // Trimmed hand-built week updates its plan date bounds and never hijacks week.planReport from the coach.
+    const trimmed = db.getWeeklyReportById('mine-1');
+    assert.equal(trimmed?.planStartDate, '2026-11-30');
+    assert.equal(trimmed?.planEndDate, trimmed?.analysis.plan.at(-1)?.date);
+    const weeks = buildTrainingWeeks({
+      reports: db.listWeeklyReports(-1, 'demo'),
+      runs: [run],
+      todayIso: '2026-12-03',
+      reviewDayOfWeek: 0,
+      timezone: 'America/Chicago',
+      dataSource: 'demo',
+    });
+    const currentWeek = weeks.find((w) => w.startDate === '2026-11-30');
+    assert.equal(currentWeek?.planReport?.id, first.report.id);
+
+    // Completed strength add-on is also preserved on takeover even if the run isn't completed.
+    db.saveWeeklyReport(
+      report('mine-strength', 'manual', [
+        workout('2026-12-15', 'Easy + Lift', {
+          strengthAddon: 'Lift',
+          strengthCompleted: true,
+          strengthCompletionSource: 'synced_health',
+        }),
+      ])
+    );
+    saveCoachPlan(report('coach-next', 'claude_cli', [workout('2026-12-15', 'Coach Run')]));
+    const nextCoach = db.getWeeklyReportById('coach-next');
+    assert.equal(nextCoach?.analysis.plan.find((w) => w.date === '2026-12-15')?.strengthCompleted, true);
   });
 
   it('leaves the weeks planned by hand alone when saving the plan fails', () => {

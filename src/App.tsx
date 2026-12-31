@@ -1720,9 +1720,10 @@ export default function App() {
                 ? { type: 'ok', text: infoBanner }
                 : null
           }
-          onSettingsUpdated={(next) => {
+          onSettingsUpdated={(next, nextScheduler) => {
             const runsChanged = haveRunsChanged(settings, next);
             setSettings(next);
+            if (nextScheduler) setScheduler(nextScheduler);
             if (runsChanged) {
               reloadRuns();
             }
@@ -2286,9 +2287,10 @@ export default function App() {
                   authRequired={authRequired}
                   activeTab={settingsTab}
                   onTabChange={switchSettingsTab}
-                  onUpdated={(next, updatedReports) => {
+                  onUpdated={(next, updatedReports, nextScheduler) => {
                     const runsChanged = haveRunsChanged(settings, next);
                     setSettings(next);
+                    if (nextScheduler) setScheduler(nextScheduler);
                     if (updatedReports && updatedReports.length > 0) {
                       const byId = new Map(updatedReports.map((r) => [r.id, r]));
                       setReports((prev) => prev.map((r) => byId.get(r.id) ?? r));

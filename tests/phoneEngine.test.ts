@@ -129,6 +129,12 @@ it('moves training from the iPhone to a server and back, all or nothing, as ofte
   const damaged = structuredClone(sent);
   damaged.data.weeks[1].analysis_json = '{}';
   await assert.rejects(send(damaged), TrainingRequestError);
+  const badNull = structuredClone(sent);
+  badNull.data.weeks[1].unread = null;
+  await assert.rejects(send(badNull), TrainingRequestError);
+  const badRunsJson = structuredClone(sent);
+  badRunsJson.data.weeks[1].runs_snapshot_json = '{}';
+  await assert.rejects(send(badRunsJson), TrainingRequestError);
   const newer = structuredClone(sent);
   newer.data.weeks[1].from_the_future = 'x';
   await assert.rejects(send(newer), /newer SlopMiles/);
@@ -137,11 +143,42 @@ it('moves training from the iPhone to a server and back, all or nothing, as ofte
   assert.deepEqual(server.listShoes(), []);
   assert.notEqual(server.getAthleteProfile().name, 'Sam');
 
-  const result = await send(sent);
+  // Historical synced_health strength completions survive import when target has no health_workouts yet.
+  const withStrength = structuredClone(sent);
+  const targetWeek = withStrength.data.weeks.find((row) => row.id !== mine.id)!;
+  const parsedAnalysis = JSON.parse(String(targetWeek.analysis_json));
+  parsedAnalysis.plan.push({
+    ...parsedAnalysis.plan[0],
+    id: 'completed-strength-day',
+    date: addDaysIso(today, 29),
+    strengthAddon: 'Core',
+    strengthCompleted: true,
+    strengthCompletionSource: 'synced_health',
+    matchedStrength: {
+      workoutId: 'hk-strength-1',
+      activityType: 'functional_strength',
+      durationSeconds: 1800,
+      startDate: `${addDaysIso(today, 29)}T12:00:00Z`,
+    },
+  });
+  targetWeek.analysis_json = JSON.stringify(parsedAnalysis);
+
+  const result = await send(withStrength);
   assert.deepEqual(result, { counts, kept: {}, keptWeeks: [mine.plan_start_date] });
   assert.deepEqual(check, result);
+  const importedWeek = server.getWeeklyReportById(String(targetWeek.id));
+  const importedStrength = importedWeek?.analysis.plan.find((w) => w.id === 'completed-strength-day');
+  assert.equal(importedStrength?.strengthCompleted, true);
+  assert.equal(importedStrength?.strengthCompletionSource, 'synced_health');
   // The answer got lost, so the phone sends it again.
-  assert.deepEqual(await send(sent), result);
+  assert.deepEqual(await send(withStrength), result);
+  // Changing only strengthAddon on a shared week ID still surfaces in keptWeeks.
+  const changedAddon = structuredClone(withStrength);
+  const changedWeek = changedAddon.data.weeks.find((row) => row.id === targetWeek.id)!;
+  const changedAnalysis = JSON.parse(String(changedWeek.analysis_json));
+  changedAnalysis.plan[1].strengthAddon = 'Different strength';
+  changedWeek.analysis_json = JSON.stringify(changedAnalysis);
+  assert.ok((await send(changedAddon, { check: '1' })).keptWeeks.includes(String(targetWeek.plan_start_date)));
   assert.deepEqual(server.listWeeklyReports().map(({ id }) => id).sort(), [
     ...sent.data.weeks.map(({ id }) => id).filter((id) => id !== mine.id), 'servers-own',
   ].sort());

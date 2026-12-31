@@ -118,9 +118,18 @@ nonisolated final class TrainingStore {
         if result != "ok" { throw SQLiteError(code: SQLITE_CORRUPT, message: result) }
     }
 
+    private static func checkSchema(_ handle: OpaquePointer, schema: String) throws {
+        var statement: OpaquePointer?
+        defer { sqlite3_finalize(statement) }
+        var code = sqlite3_prepare_v2(handle, "SELECT count(*) FROM \(schema).sqlite_master", -1, &statement, nil)
+        if code == SQLITE_OK { code = sqlite3_step(statement) }
+        guard code == SQLITE_ROW else { throw SQLiteError(code: code, message: String(cString: sqlite3_errmsg(handle))) }
+    }
+
     private func attach(_ file: URL) throws {
         try run("ATTACH '\(file.path.replacing("'", with: "''"))' AS health")
-        try Self.check(database, schema: "health")
+        // Verify the header and schema root page without scanning every page of a large HealthKit DB on launch.
+        try Self.checkSchema(database, schema: "health")
         try run("PRAGMA health.journal_mode = WAL")
     }
 
@@ -174,7 +183,8 @@ nonisolated final class TrainingStore {
             // The script prepares the same statements again for every request.
             if let known = prepared[sql] { return known }
             var statement: OpaquePointer?
-            guard sqlite3_prepare_v3(database, sql, -1, UInt32(SQLITE_PREPARE_PERSISTENT), &statement, nil) == SQLITE_OK,
+            let flags = sql.contains(" IN (") ? UInt32(0) : UInt32(SQLITE_PREPARE_PERSISTENT)
+            guard sqlite3_prepare_v3(database, sql, -1, flags, &statement, nil) == SQLITE_OK,
                   let statement
             else {
                 fail()

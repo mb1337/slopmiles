@@ -28,6 +28,10 @@ final class AppModel {
     private(set) var pendingMove: PendingMove?
     /// Training is being copied to or from a server.
     private(set) var isMoving = false
+    /// Redeeming a login code or checking what will move to a server.
+    private(set) var isPairing = false
+    /// True while ConnectView is signing in or moving data and shouldn't be dismissed.
+    var isConnectBusy: Bool { isMoving || isPairing }
     /// Pairing link received via `slopmiles://pair?...` deep link, consumed by `ConnectView`.
     var pendingPairing: PairingPayload?
 
@@ -96,6 +100,10 @@ final class AppModel {
     /// Step 2: redeem a one-time login code (`npm run auth:link`) for a bearer token. With training on this
     /// phone, the app stays as it is until the athlete has seen what will move (`confirmMove`).
     func pair(serverURL: URL, meta: ServerMeta, code: String, deviceName: String) async throws {
+        guard !isPairing, !isMoving else { return }
+        cancelMove()
+        isPairing = true
+        defer { isPairing = false }
         var token: String?
         if meta.authRequired {
             let trimmed = Self.loginCode(from: code)
@@ -108,23 +116,30 @@ final class AppModel {
         }
 
         let client = APIClient(baseURL: serverURL, token: token)
-        guard case .local = phase else { return try finishPairing(with: client) }
+        guard case .local = phase else { return try await finishPairing(with: client) }
         do {
             let export = try await phone.exportTraining()
             if export.isEmpty {
                 // Only settings, such as units. An older server doesn't take them, and doesn't have to.
                 _ = try? await client.importTraining(export)
             } else {
-                pendingMove = PendingMove(
-                    client: client, savedWorkouts: library.saved.count, result: try await client.importTraining(export, check: true)
-                )
+                let result = try await client.importTraining(export, check: true)
+                guard showsConnect else {
+                    if token != nil { try? await client.logout() }
+                    return
+                }
+                pendingMove = PendingMove(client: client, savedWorkouts: library.saved.count, result: result)
                 return
             }
         } catch {
             if token != nil { try? await client.logout() }
             throw error
         }
-        try finishPairing(with: client)
+        guard showsConnect else {
+            if token != nil { try? await client.logout() }
+            return
+        }
+        try await finishPairing(with: client)
         try? await eraseThisPhone()
     }
 
@@ -134,7 +149,7 @@ final class AppModel {
         isMoving = true
         defer { isMoving = false }
         try await TrainingMove.copy(from: phone, to: move.client)
-        try finishPairing(with: move.client)
+        try await finishPairing(with: move.client)
         pendingMove = nil
         try? await eraseThisPhone()
     }
@@ -146,7 +161,7 @@ final class AppModel {
         if move.client.token != nil { Task { try? await move.client.logout() } }
     }
 
-    private func finishPairing(with client: APIClient) throws {
+    private func finishPairing(with client: APIClient) async throws {
         if let token = client.token {
             guard Keychain.setToken(token, for: client.baseURL) else {
                 throw APIError.server(status: 0, message: String(localized: "Couldn't save the token to the Keychain."))
@@ -158,10 +173,13 @@ final class AppModel {
         signedOutReason = nil
         showsConnect = false
         if case .local(let session) = phase {
-            session.stop()
+            let keepHealthDelivery = session.health.isEnabled
+            session.stop(keepHealthBackgroundDelivery: keepHealthDelivery)
+            await session.watch.finishUpdates()
             HealthSyncController.carryOver(from: phone.baseURL, to: client.baseURL, defaults: defaults)
+            WatchWorkoutController.carryOver(from: phone.baseURL, to: client.baseURL, defaults: defaults)
             // The server sends them from here on.
-            Task { await LocalReminders.replace(with: []) }
+            await LocalReminders.replace(with: [])
         }
         phase = .signedIn(makeSession(client: client))
     }
@@ -203,17 +221,19 @@ final class AppModel {
             try? await eraseThisPhone()
             throw error
         }
-        await leaveServer()
+        let keepHealthDelivery = session.health.isEnabled
+        await leaveServer(keepHealthBackgroundDelivery: keepHealthDelivery)
         HealthSyncController.carryOver(from: session.client.baseURL, to: phone.baseURL, defaults: defaults)
+        WatchWorkoutController.carryOver(from: session.client.baseURL, to: phone.baseURL, defaults: defaults)
         forgetCredentials()
         defaults.removeObject(forKey: Keys.serverURL)
         signedOutReason = nil
         phase = .local(makeSession(client: phone))
     }
 
-    private func leaveServer() async {
+    private func leaveServer(keepHealthBackgroundDelivery: Bool = false) async {
         guard case .signedIn(let session) = phase else { return }
-        session.stop()
+        session.stop(keepHealthBackgroundDelivery: keepHealthBackgroundDelivery)
         await session.watch.finishUpdates()
         await session.push.unregisterForSignOut()
         if session.client.token != nil { try? await session.client.logout() }
@@ -246,7 +266,12 @@ final class AppModel {
     private func makeSession(client: APIClient) -> AppSession {
         let session = AppSession(client: client, library: library) { [weak self] in self?.handleAuthLost() }
         // Resume Apple Health background delivery as early as possible after launch.
-        session.health.start()
+        // For local sessions, check if health.db started empty before kicking off the initial sync.
+        if session.isLocal {
+            Task { await session.startHealth() }
+        } else {
+            session.health.start()
+        }
         return session
     }
 }

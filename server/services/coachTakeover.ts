@@ -2,9 +2,9 @@
 import { isDeepStrictEqual } from 'node:util';
 import { isHandBuilt } from '../../shared/planEditing.js';
 import type { PlannedWorkout, WeeklyReportRecord } from '../../shared/types.js';
-import { plannedWorkoutTemplate, strengthAddonTemplate } from '../../shared/workoutFiles.js';
+import { isPlanDone, plannedWorkoutTemplate, strengthAddonTemplate } from '../../shared/workoutFiles.js';
 import { MAX_SAVED_WORKOUTS } from '../../shared/workoutTemplates.js';
-import { getLocalDateIso, isWorkoutCompleted } from '../../shared/workoutUtils.js';
+import { getLocalDateIso } from '../../shared/workoutUtils.js';
 import {
   deleteWeeklyReport,
   getDataSource,
@@ -27,12 +27,31 @@ export function saveCoachPlan(report: WeeklyReportRecord): WeeklyReportRecord {
     for (const week of listWeeklyReports(-1, report.dataSource)) {
       if (!isHandBuilt(week) || !week.analysis.plan.some(({ date }) => isCovered(date))) continue;
       for (const workout of week.analysis.plan) {
-        if (isCovered(workout.date) && isWorkoutCompleted(workout)) done.set(workout.date, workout);
+        if (isCovered(workout.date) && isPlanDone({ workout }) && !done.has(workout.date)) {
+          done.set(workout.date, workout);
+        }
       }
-      const plan = week.analysis.plan.filter(({ date }) => !isCovered(date));
+      const plan = week.analysis.plan
+        .filter(({ date }) => !isCovered(date))
+        .sort((a, b) => a.date.localeCompare(b.date));
       if (plan.length === 0) deleteWeeklyReport(week.id);
-      else saveWeeklyReport({ ...week, analysis: { ...week.analysis, plan } });
+      else
+        saveWeeklyReport({
+          ...week,
+          planStartDate: plan[0].date,
+          planEndDate: plan[plan.length - 1].date,
+          analysis: { ...week.analysis, plan },
+        });
     }
+    const mergedPlan =
+      done.size === 0
+        ? report.analysis.plan
+        : [
+            ...report.analysis.plan.map((workout) => done.get(workout.date) ?? workout),
+            ...[...done.entries()]
+              .filter(([date]) => !report.analysis.plan.some((workout) => workout.date === date))
+              .map(([, workout]) => workout),
+          ].sort((a, b) => a.date.localeCompare(b.date));
     const saved: WeeklyReportRecord =
       done.size === 0
         ? report
@@ -40,7 +59,7 @@ export function saveCoachPlan(report: WeeklyReportRecord): WeeklyReportRecord {
             ...report,
             analysis: {
               ...report.analysis,
-              plan: report.analysis.plan.map((workout) => done.get(workout.date) ?? workout),
+              plan: mergedPlan,
             },
           };
     saveWeeklyReport(saved);

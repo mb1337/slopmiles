@@ -19,6 +19,7 @@ struct TrainingProfileSection: View {
     @State private var pendingSave: Task<Void, Never>?
     @State private var setupError: ErrorMessage?
     @State private var scheduleError: ErrorMessage?
+    @State private var showingTimeZones = false
     @Environment(\.isSplit) private var isSplit
     @FocusState private var focus: Field?
 
@@ -80,6 +81,35 @@ struct TrainingProfileSection: View {
                     .pickerStyle(.segmented)
                 }
             }
+            if !session.isLocal, !session.hasCoach {
+                FieldLabel(String(localized: "Time Zone")) {
+                    Button {
+                        showingTimeZones = true
+                    } label: {
+                        HStack {
+                            Text(schedule.timezone.replacingOccurrences(of: "_", with: " "))
+                                .foregroundStyle(SlopTheme.ink)
+                            Spacer()
+                            Image(systemName: "chevron.up.chevron.down")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(SlopTheme.muted)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .slopField()
+                        .contentShape(.rect)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Time zone, \(schedule.timezone)")
+                    let local = TimeZone.current.identifier
+                    if local != schedule.timezone {
+                        Button("Use this \(UIDevice.current.model)'s time zone (\(local.replacingOccurrences(of: "_", with: " ")))") {
+                            saveTimeZone(local)
+                        }
+                        .buttonStyle(GhostButtonStyle(color: theme.accent))
+                        .padding(.leading, -10)
+                    }
+                }
+            }
             if session.hasCoach {
                 forTheCoach
                 strength
@@ -103,6 +133,11 @@ struct TrainingProfileSection: View {
         }
         .onDisappear {
             if isDirty { scheduleSave(after: .zero) }
+        }
+        .sheet(isPresented: $showingTimeZones) {
+            TimeZonePickerSheet(selection: schedule.timezone) { zone in
+                saveTimeZone(zone)
+            }
         }
         .errorAlert($setupError)
         .errorAlert($scheduleError)
@@ -255,6 +290,16 @@ struct TrainingProfileSection: View {
                 }
             }
         )
+    }
+
+    private func saveTimeZone(_ zone: String) {
+        Task {
+            guard var next = session.settings?.schedule, next.timezone != zone else { return }
+            next.timezone = zone
+            await $scheduleError.capture("Couldn't save the time zone") {
+                try await session.updateSettings(SettingsPatch(schedule: next))
+            }
+        }
     }
 
     private func text(_ keyPath: WritableKeyPath<AthleteProfile, String?>) -> Binding<String> {

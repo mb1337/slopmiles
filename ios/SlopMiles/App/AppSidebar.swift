@@ -59,12 +59,13 @@ struct SidebarStatus: View {
     @State private var error: ErrorMessage?
 
     var body: some View {
+        let showsSync = !session.isLocal || session.health.isEnabled
         VStack(alignment: .leading, spacing: 4) {
             if let race = session.upcomingRaces.first {
                 nextRace(race)
-                Hairline().padding(.horizontal, 12)
+                if showsSync { Hairline().padding(.horizontal, 12) }
             }
-            sync
+            if showsSync { sync }
         }
         .padding(.horizontal, 8)
         .padding(.bottom, 20)

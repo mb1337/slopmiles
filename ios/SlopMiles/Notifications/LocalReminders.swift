@@ -48,7 +48,8 @@ nonisolated enum LocalReminders {
         let old = await center.pendingNotificationRequests().map(\.identifier)
             .filter { $0.hasPrefix(prefix) && !kept.contains($0) }
         center.removePendingNotificationRequests(withIdentifiers: old)
-        guard await center.notificationSettings().authorizationStatus == .authorized else { return }
+        let status = await center.notificationSettings().authorizationStatus
+        guard status == .authorized || status == .provisional || status == .ephemeral else { return }
         for request in requests { try? await center.add(request) }
     }
 }

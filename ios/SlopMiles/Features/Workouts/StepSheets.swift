@@ -16,6 +16,8 @@ struct StepGoalEditor: View {
     @State private var distance = ""
     /// Meters, or the athlete's miles or kilometers.
     @State private var inMeters = false
+    /// Remembers the exact distance loaded into the text field so rounding for display doesn't mutate `step`.
+    @State private var loadedDistance: (text: String, inMeters: Bool, meters: Double)?
     @FocusState private var focus: Field?
     private enum Field { case minutes, seconds, distance }
 
@@ -55,7 +57,13 @@ struct StepGoalEditor: View {
             }
         }
         .onAppear(perform: load)
-        .onChange(of: step) { if parsed != Goal(step) { load() } }
+        .onChange(of: step) {
+            if kind == .distance, let loaded = loadedDistance,
+               loaded.meters == step.distanceMeters, loaded.text == distance, loaded.inMeters == inMeters {
+                return
+            }
+            if parsed != Goal(step) { load() }
+        }
         .onChange(of: [minutes, seconds, distance, "\(inMeters)"]) { write() }
     }
 
@@ -94,8 +102,13 @@ struct StepGoalEditor: View {
     }
 
     private func write() {
+        if kind == .distance, let loaded = loadedDistance,
+           loaded.text == distance, loaded.inMeters == inMeters, step.distanceMeters == loaded.meters {
+            return
+        }
         let goal = parsed
         guard goal != Goal(step) else { return }
+        loadedDistance = nil
         (step.durationSeconds, step.distanceMeters) = (goal.seconds, goal.meters)
         fixSplits()
     }
@@ -109,6 +122,7 @@ struct StepGoalEditor: View {
     private func load() {
         if let total = step.durationSeconds {
             kind = .time
+            loadedDistance = nil
             minutes = total >= 60 ? "\(Int(total) / 60)" : ""
             seconds = Int(total) % 60 > 0 ? "\(Int(total) % 60)" : ""
         } else if let meters = step.distanceMeters {
@@ -116,10 +130,10 @@ struct StepGoalEditor: View {
             inMeters = meters < 1609 && (meters < 1000 || units.units == .mi)
             distance = (inMeters ? meters : units.distanceValue(meters: meters))
                 .formatted(.number.precision(.fractionLength(0...2)).grouping(.never))
-            // What's shown is rounded, and shouldn't change the step by itself.
-            if let shown = parsed.meters, shown != meters, abs(shown - meters) < 20 { step.distanceMeters = shown }
+            loadedDistance = (distance, inMeters, meters)
         } else {
             kind = .open
+            loadedDistance = nil
         }
     }
 

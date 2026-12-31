@@ -13,12 +13,27 @@ struct PlanDayList: View {
     @Environment(AppSession.self) private var session
     @Environment(\.slop) private var theme
 
-    /// Two weeks from today.
+    /// Two weeks from today, including days whose week hasn't been planned yet.
     private var days: [TrainingDay] {
-        let end = TrainingWeekBuilder.addDays(session.today, 13)
-        return session.trainingWeeks.flatMap(\.days)
-            .filter { $0.date >= session.today && $0.date <= end }
-            .sorted { $0.date < $1.date }
+        let existing = Dictionary(
+            session.trainingWeeks.flatMap(\.days).map { ($0.date, $0) },
+            uniquingKeysWith: { first, _ in first }
+        )
+        return (0..<14).map { offset in
+            let date = TrainingWeekBuilder.addDays(session.today, offset)
+            if let day = existing[date] { return day }
+            return TrainingDay(
+                date: date,
+                weekday: TrainingWeekBuilder.weekday(of: date),
+                isToday: date == session.today,
+                isPast: date < session.today,
+                isFuture: date > session.today,
+                workout: nil,
+                workoutReportID: nil,
+                runs: [],
+                races: []
+            )
+        }
     }
 
     var body: some View {
@@ -246,7 +261,7 @@ struct EditPlannedWorkoutSheet: View {
                 // Cancel empties the path of a pushed editor. This one is all the sheet has.
                 WorkoutEditorView(
                     workout: template, path: Binding { [] } set: { _ in }, title: String(localized: "Edit Workout"),
-                    finishTitle: String(localized: "Save"), onCancel: { dismiss() }
+                    finishTitle: String(localized: "Save"), lockType: isAddedStrength, onCancel: { dismiss() }
                 ) { edited in
                     try await session.changePlan([
                         isAddedStrength ? PlanDayChange(date: date, strength: .set(edited))
@@ -343,9 +358,20 @@ struct WeekImportSheet: View {
     @State private var isSaving = false
     @State private var error: ErrorMessage?
 
-    /// This week and the next.
+    /// This week and the next, even when the coach is on and next week has no plan yet.
     private var weeks: [TrainingWeek] {
-        Array(session.trainingWeeks.filter { $0.endDate >= session.today }.sorted { $0.startDate < $1.startDate }.prefix(2))
+        let all = TrainingWeekBuilder.build(
+            reports: session.reports,
+            runs: session.runs,
+            races: session.races,
+            today: session.today,
+            reviewDayOfWeek: session.settings?.schedule.dayOfWeek ?? 0,
+            dataSource: session.settings?.dataSource,
+            timeZone: session.timeZone,
+            strength: session.adHocStrength,
+            showsNextWeek: true
+        )
+        return Array(all.filter { $0.endDate >= session.today }.sorted { $0.startDate < $1.startDate }.prefix(2))
     }
     private var week: TrainingWeek? { weeks.first { $0.id == weekID } ?? weeks.last }
 

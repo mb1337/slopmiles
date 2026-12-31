@@ -24,6 +24,19 @@ nonisolated struct StrengthStructure: Codable, Sendable, Hashable {
     struct Block: Codable, Sendable, Hashable {
         var `repeat`: Int
         var steps: [StrengthStep]
+
+        enum CodingKeys: String, CodingKey { case `repeat`, steps }
+
+        init(repeat: Int, steps: [StrengthStep]) {
+            self.repeat = `repeat`
+            self.steps = steps
+        }
+
+        init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            self.repeat = try c.decodeIfPresent(Int.self, forKey: .repeat) ?? 1
+            self.steps = try c.decode([StrengthStep].self, forKey: .steps)
+        }
     }
 
     var title: String?

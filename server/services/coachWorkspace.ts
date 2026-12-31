@@ -3359,6 +3359,7 @@ export function createAssessmentWorkspace(params: {
   currentVdot?: VdotRecord | null;
   vdotHistory?: VdotHistoryEntry[];
   health?: HealthCoachContext | null;
+  stepResults?: StepResults | null;
 }): {
   dir: string;
   cleanup: () => void;
@@ -3399,7 +3400,7 @@ export function createAssessmentWorkspace(params: {
     params.runNotes ?? []
   );
   const workspaceRuns = contextRuns.map((r) =>
-    toWorkspaceContextRun(r, params.timezone, params.athlete.units)
+    toWorkspaceContextRun(r, params.timezone, params.athlete.units, params.stepResults)
   );
   fs.writeFileSync(
     path.join(dir, 'context', 'runs.json'),

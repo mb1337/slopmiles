@@ -684,10 +684,17 @@ function sendCoachError(res: express.Response, err: unknown, status = 400): void
 app.put('/api/settings', (req, res) => {
   try {
     const body = req.body ?? {};
+    if (
+      body.coachEnabled === false &&
+      isCoachEnabled() &&
+      (getSchedulerStatus().isRunningNow || hasActiveChatTurn())
+    ) {
+      throw new CoachBusyError();
+    }
+    const updatedReports = applyTrainingSettings(body, trainingHost);
     if (typeof body.coachEnabled === 'boolean') {
       switchCoach(body.coachEnabled, body.keepPlannedWorkouts === true);
     }
-    const updatedReports = applyTrainingSettings(body, trainingHost);
     if (
       typeof body.aiProvider === 'string' &&
       (SUPPORTED_AI_PROVIDERS as readonly string[]).includes(body.aiProvider)
@@ -1779,7 +1786,7 @@ for (const run of markInterruptedCoachRuns()) {
 }
 purgeExpiredAuthRecords();
 // Plans saved by older versions know only one run per workout; add the rest of that day's runs.
-syncMatchedRunsToReports({ reportLimit: -1 });
+syncMatchedRunsToReports({ reportLimit: -1, reconcileHealthStrength: false });
 
 // Start cron scheduler & HTTP server
 refreshWeeklyScheduler();

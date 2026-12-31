@@ -65,7 +65,7 @@ export function WorkoutActions({
   const canCheckOff = Boolean(
     onSetDone &&
       (isAddedStrength || canManuallyCompleteWorkout(workout, { receivesRuns })) &&
-      !isStrengthCompletionLocked(workout) &&
+      !(isStrength && isStrengthCompletionLocked(workout)) &&
       (isDone || !day.isFuture)
   );
 

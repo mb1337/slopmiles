@@ -114,7 +114,48 @@ describe('planning by hand', () => {
     assert.notEqual(copy?.id, first.id);
     assert.equal(copy?.athleteNotes, undefined);
 
-    assert.deepEqual(await changeDays(...[mon, wed, thu].map((date) => ({ date, clear: true }))), []);
+    // Copying a standalone structured strength workout keeps its exercises and strips completion.
+    [report] = await changeDays({ date: mon, workout: lift });
+    const origStrength = report.analysis.plan.find((w) => w.date === mon)!;
+    db.updateWorkoutCompletion(report.id, origStrength.id, { completed: true });
+    [report] = await changeDays({ date: tue, from: mon });
+    const copiedStrength = report.analysis.plan.find((w) => w.date === tue);
+    assert.equal(copiedStrength?.workoutType, 'strength');
+    assert.deepEqual(copiedStrength?.strengthStructure, lift.strengthStructure);
+    assert.notEqual(copiedStrength?.id, origStrength.id);
+    assert.equal(copiedStrength?.completed, undefined);
+
+    // Adding strength to a completed run while copying it elsewhere never duplicates ID or completion,
+    // and copying one cleared day to two targets gives each its own ID.
+    [report] = await changeDays({ date: wed, workout: easy }, { date: thu, clear: true });
+    const wedRun = report.analysis.plan.find((w) => w.date === wed)!;
+    db.updateWorkoutCompletion(report.id, wedRun.id, { completed: true });
+    [report] = await changeDays(
+      { date: wed, strength: lift },
+      { date: thu, from: wed }
+    );
+    const wedAfter = report.analysis.plan.find((w) => w.date === wed)!;
+    const thuAfter = report.analysis.plan.find((w) => w.date === thu)!;
+    assert.equal(wedAfter.id, wedRun.id);
+    assert.notEqual(thuAfter.id, wedRun.id);
+    assert.equal(thuAfter.completed, undefined);
+
+    const fri = addDaysIso(mon, 4);
+    [report] = await changeDays(
+      { date: thu, clear: true },
+      { date: fri, from: thu },
+      { date: addDaysIso(mon, 5), from: thu }
+    );
+    const dupA = report.analysis.plan.find((w) => w.date === fri)!;
+    const dupB = report.analysis.plan.find((w) => w.date === addDaysIso(mon, 5))!;
+    assert.notEqual(dupA.id, dupB.id);
+
+    assert.deepEqual(
+      await changeDays(
+        ...[tue, fri, addDaysIso(mon, 5)].map((date) => ({ date, clear: true }))
+      ).then((reports) => reports[0]?.analysis.plan.map((w) => w.date)),
+      [mon, wed]
+    );
   });
 
   it('keeps strength next to a run, whichever comes first', async () => {

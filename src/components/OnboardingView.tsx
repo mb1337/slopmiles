@@ -19,6 +19,7 @@ import type {
   AppSettings,
   AthleteProfile,
   DataSourceMode,
+  SchedulerStatus,
 } from '../../shared/types';
 import { api, AuthRequiredError } from '../lib/api';
 import { DAYS_OF_WEEK } from '../lib/format';
@@ -167,7 +168,7 @@ export interface OnboardingViewProps {
   settings: AppSettings;
   /** A notice from the app shell, such as a failed request. */
   notice?: { type: 'ok' | 'err'; text: string } | null;
-  onSettingsUpdated: (next: AppSettings) => void;
+  onSettingsUpdated: (next: AppSettings, scheduler?: SchedulerStatus) => void;
   /** Onboarding is done; `generatePlan` asks for the initial assessment and first plan now. */
   onFinished: (next: AppSettings, options: { generatePlan: boolean }) => void;
 }
@@ -178,7 +179,7 @@ export function OnboardingView({
   onSettingsUpdated,
   onFinished,
 }: OnboardingViewProps) {
-  const [step, setStep] = useState<StepId>(readStoredStep);
+  const [rawStep, setStep] = useState<StepId>(readStoredStep);
   const [draft, setDraft] = useState<AthleteProfile>(settings.athlete);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -204,7 +205,8 @@ export function OnboardingView({
   const hasCoach = settings.coachEnabled !== false;
   const STEPS = ALL_STEPS.filter(({ id }) => hasCoach || !COACH_STEPS.has(id));
   // A reload can come back to a step that is gone by now.
-  const stepIndex = Math.max(0, STEPS.findIndex((s) => s.id === step));
+  const stepIndex = Math.max(0, STEPS.findIndex((s) => s.id === rawStep));
+  const step = STEPS[stepIndex].id;
 
   const harnessesState = useHarnesses({
     enabled: step === 'coach',
@@ -342,7 +344,7 @@ export function OnboardingView({
     if (coachEnabled === hasCoach) return;
     void run(async () => {
       const res = await api.updateSettings({ coachEnabled });
-      onSettingsUpdated(res.settings);
+      onSettingsUpdated(res.settings, res.scheduler);
     });
   };
 
@@ -746,7 +748,7 @@ export function OnboardingView({
               settings.dataSource === 'garmin' &&
               Boolean(settings.garmin?.connected || settings.garmin?.hasData)
             }
-            onSettingsUpdated={onSettingsUpdated}
+            onSettingsUpdated={(next) => onSettingsUpdated(next)}
           />
 
           {settings.appleHealth?.hasData ? (

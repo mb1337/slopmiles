@@ -105,6 +105,10 @@ export function buildOfflineCurrentWeekSnapshot(params: {
   if (currentWeek) {
     addReport(currentWeek.planReport);
     addReport(currentWeek.reviewReport);
+    const byId = new Map(sourceReports.map((r) => [r.id, r]));
+    for (const day of currentWeek.days) {
+      if (day.workoutReportId) addReport(byId.get(day.workoutReportId));
+    }
   }
   if (retainedReports.length === 0 && sourceReports[0]) {
     addReport(sourceReports[0]);

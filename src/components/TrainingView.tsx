@@ -199,6 +199,7 @@ export function TrainingView({
         timezone: settings.schedule.timezone,
         dataSource: settings.dataSource,
         runsAreAuthoritative: true,
+        showsNextWeek: !isOffline,
       }),
     [
       sourceReports,
@@ -209,6 +210,7 @@ export function TrainingView({
       settings.schedule.dayOfWeek,
       settings.schedule.timezone,
       settings.dataSource,
+      isOffline,
     ]
   );
 

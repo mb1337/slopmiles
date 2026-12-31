@@ -98,7 +98,14 @@ export function readWorkoutFile(text: string): SharedFile {
   } catch {
     return fail(NOT_A_WORKOUT);
   }
-  if (file?.format !== FORMAT || typeof file.version !== 'number') return fail(NOT_A_WORKOUT);
+  if (
+    file?.format !== FORMAT ||
+    typeof file.version !== 'number' ||
+    !Number.isInteger(file.version) ||
+    file.version < 1
+  ) {
+    return fail(NOT_A_WORKOUT);
+  }
   if (file.version > VERSION) {
     return fail('This file was made with a newer version of SlopMiles. Update the app to open it.');
   }
@@ -107,8 +114,8 @@ export function readWorkoutFile(text: string): SharedFile {
   const days = file.days.map((raw: unknown): WeekFileDay => {
     const entry = (raw ?? {}) as Record<string, unknown>;
     if (typeof entry.day !== 'string' || !DAY_NAMES.includes(entry.day)) return fail(NOT_A_WORKOUT);
-    const workout = entry.workout ? parseShared(entry.workout) : undefined;
-    const strength = entry.strength ? parseShared(entry.strength) : undefined;
+    const workout = entry.workout !== undefined ? parseShared(entry.workout) : undefined;
+    const strength = entry.strength !== undefined ? parseShared(entry.strength) : undefined;
     if (!workout && !strength) return fail(NOT_A_WORKOUT);
     if (strength && (strength.workoutType !== 'strength' || workout?.workoutType === 'strength')) {
       return fail(NOT_A_WORKOUT);

@@ -1,4 +1,5 @@
 import Foundation
+import OSLog
 
 /// What `GET /api/export` gave. It goes on as it is: only the two ends know what's in it.
 nonisolated struct TrainingExport: Sendable {
@@ -72,10 +73,15 @@ nonisolated enum TrainingMove {
         guard !photos.isEmpty else { return }
         let there = Set(try await target.shoes().filter(\.hasImage).map(\.id))
         for shoe in photos where !there.contains(shoe.id) {
-            var photo = try await source.shoeImageData(id: shoe.id, version: shoe.imageUpdatedAt)
-            // The web app also sends other formats, which this phone doesn't keep.
-            if !photo.starts(with: [0xFF, 0xD8]) { photo = try ShoeImageProcessor.prepareUpload(from: photo).jpegData }
-            _ = try await target.uploadShoeImage(id: shoe.id, imageData: photo)
+            do {
+                var photo = try await source.shoeImageData(id: shoe.id, version: shoe.imageUpdatedAt)
+                // The web app also sends other formats, which this phone doesn't keep.
+                if !photo.starts(with: [0xFF, 0xD8]) { photo = try ShoeImageProcessor.prepareUpload(from: photo).jpegData }
+                _ = try await target.uploadShoeImage(id: shoe.id, imageData: photo)
+            } catch {
+                // Training data is already copied; a missing or unreadable shoe photo shouldn't block moving.
+                Logger.training.error("Skipping shoe photo for \(shoe.id) during move: \(error.localizedDescription)")
+            }
         }
     }
 }

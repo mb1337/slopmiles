@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowUpCircle,
@@ -42,7 +42,7 @@ import {
   useHarnesses,
 } from '../lib/useHarnesses';
 import { ConfirmDialog } from './ConfirmDialog';
-import { DAYS_OF_WEEK, formatShortDate } from '../lib/format';
+import { DAYS_OF_WEEK, formatShortDate, listTimeZones } from '../lib/format';
 import {
   applyThemeColor,
   applyThemeMode,
@@ -86,7 +86,11 @@ interface SettingsViewProps {
   authRequired: boolean;
   activeTab: SettingsTab;
   onTabChange: (next: SettingsTab) => void;
-  onUpdated: (next: AppSettings, updatedReports?: WeeklyReportRecord[]) => void;
+  onUpdated: (
+    next: AppSettings,
+    updatedReports?: WeeklyReportRecord[],
+    scheduler?: SchedulerStatus
+  ) => void;
   onSaveSchedule: (schedule: ScheduleConfig) => Promise<void>;
   onRunNow: () => void;
   onDeleteAllData: () => Promise<void>;
@@ -138,6 +142,7 @@ export function SettingsView({
   const runDaysId = useId();
   const longRunDayId = useId();
   const weekStartId = useId();
+  const timezoneId = useId();
   const unitsId = useId();
   const locationId = useId();
   const philosophyId = useId();
@@ -521,6 +526,18 @@ export function SettingsView({
     });
   };
 
+  const timeZones = useMemo(
+    () => listTimeZones(settings.schedule.timezone),
+    [settings.schedule.timezone]
+  );
+
+  const handleSelectTimezone = (next: string) => {
+    onSaveSchedule({ ...settings.schedule, timezone: next }).catch((err: unknown) => {
+      if (err instanceof AuthRequiredError) return;
+      showToast('err', err instanceof Error ? err.message : String(err));
+    });
+  };
+
   const handleUpdateDefaultWorkoutTimes = (patch: Partial<DefaultWorkoutTimes>) =>
     persistInstant({ defaultWorkoutTimes: patch });
 
@@ -771,6 +788,33 @@ export function SettingsView({
                     : 'The day your training week begins.'}
                 </p>
               </div>
+
+              {!hasCoach && (
+                <div className="min-w-0">
+                  <label
+                    htmlFor={timezoneId}
+                    className="block text-xs font-bold text-stone-700 dark:text-stone-300"
+                  >
+                    Time Zone
+                  </label>
+                  <select
+                    id={timezoneId}
+                    name="timezone"
+                    value={settings.schedule.timezone}
+                    onChange={(e) => handleSelectTimezone(e.target.value)}
+                    className="slop-input mt-1 w-full rounded-xl py-2 pl-3.5 pr-9 text-base font-medium text-slop-ink sm:text-sm"
+                  >
+                    {timeZones.map((tz) => (
+                      <option key={tz} value={tz}>
+                        {tz}
+                      </option>
+                    ))}
+                  </select>
+                  <p className="mt-1 text-xs text-stone-600 dark:text-stone-400">
+                    Used for training days and workout reminders.
+                  </p>
+                </div>
+              )}
 
               <div className="min-w-0">
                 <label
@@ -1160,7 +1204,11 @@ export function SettingsView({
       {/* ==================== TAB 2: COACH (SWITCH, WEEKLY REVIEW, AI PROVIDER, MEMORIES) ==================== */}
       {activeTab === 'coach' && (
         <div className="slop-msg-in space-y-8">
-          <CoachSwitch settings={settings} handBuiltCount={handBuiltCount} onUpdated={onUpdated} />
+          <CoachSwitch
+            settings={settings}
+            handBuiltCount={handBuiltCount}
+            onUpdated={(next, nextScheduler) => onUpdated(next, undefined, nextScheduler)}
+          />
           {hasCoach && (
             <div className="border-t border-black/[0.08] pt-7 dark:border-white/[0.08]">
               <ScheduleView
@@ -1581,7 +1629,7 @@ export function SettingsView({
           <NotificationsView
             settings={settings}
             onUpdated={onUpdated}
-            onOpenScheduleTab={() => handleSelectTab('coach')}
+            onOpenScheduleTab={() => handleSelectTab(hasCoach ? 'coach' : 'general')}
             onOpenProfileTab={() => handleSelectTab('general')}
           />
         </div>

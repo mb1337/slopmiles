@@ -63,9 +63,9 @@ docker compose logs -f --tail=50
 
 You should see:
 ```text
-[scheduler] Scheduled weekly review: "0 19 * * 0" (America/Chicago)
 [api] SlopMiles server listening on http://0.0.0.0:3001
 ```
+*(Once you turn on the AI coach, the startup logs also show `[scheduler] Scheduled weekly review: ...`.)*
 
 ### Prebuilt images (skip the local build)
 

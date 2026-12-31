@@ -1,5 +1,5 @@
 import { useId, useState } from 'react';
-import type { AppSettings } from '../../shared/types';
+import type { AppSettings, SchedulerStatus } from '../../shared/types';
 import { api, AuthRequiredError } from '../lib/api';
 import { ConfirmDialog } from './ConfirmDialog';
 import { ToggleSwitch } from './ToggleSwitch';
@@ -14,7 +14,7 @@ export function CoachSwitch({
   settings: AppSettings;
   /** Workouts planned by hand from today on. */
   handBuiltCount: number;
-  onUpdated: (next: AppSettings) => void;
+  onUpdated: (next: AppSettings, scheduler?: SchedulerStatus) => void;
 }) {
   const id = useId();
   const [isAsking, setIsAsking] = useState(false);
@@ -27,7 +27,8 @@ export function CoachSwitch({
     setBusy(true);
     setError(null);
     try {
-      onUpdated((await api.updateSettings({ coachEnabled, keepPlannedWorkouts })).settings);
+      const res = await api.updateSettings({ coachEnabled, keepPlannedWorkouts });
+      onUpdated(res.settings, res.scheduler);
       setIsAsking(false);
     } catch (err) {
       if (err instanceof AuthRequiredError) return;

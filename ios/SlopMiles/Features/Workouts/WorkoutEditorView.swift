@@ -9,6 +9,8 @@ struct WorkoutEditorView: View {
     private var title: String?
     /// Where the workout goes, instead of the library, and the button that sends it there.
     private var finishTitle: String?
+    /// Keep the workout type fixed (e.g. when editing an added strength workout).
+    private var lockType = false
     private var onCancel: (() -> Void)?
     private var onFinish: ((WorkoutTemplate) async throws -> Void)?
     @State private var isFinishing = false
@@ -19,6 +21,8 @@ struct WorkoutEditorView: View {
     @State private var draft: WorkoutTemplate
     /// What the draft was before the athlete touched it, so a change of type can still swap in other steps.
     @State private var untouched: WorkoutTemplate
+    /// Once expanded into warmup/repeats/cooldown, stay in the multi-step editor even if Warmup is turned off.
+    @State private var isStructured: Bool
     @State private var editing: StepPlace?
     @State private var confirmsLeaving = false
     @State private var error: ErrorMessage?
@@ -27,21 +31,30 @@ struct WorkoutEditorView: View {
 
     init(
         workout: WorkoutTemplate, savedID: String? = nil, path: Binding<[WorkoutRoute]>, title: String? = nil,
-        finishTitle: String? = nil, onCancel: (() -> Void)? = nil, onFinish: ((WorkoutTemplate) async throws -> Void)? = nil
+        finishTitle: String? = nil, lockType: Bool = false, onCancel: (() -> Void)? = nil,
+        onFinish: ((WorkoutTemplate) async throws -> Void)? = nil
     ) {
         let draft = workout.expanded
-        (self.title, self.finishTitle, self.onCancel, self.onFinish) = (title, finishTitle, onCancel, onFinish)
+        (self.title, self.finishTitle, self.lockType, self.onCancel, self.onFinish) = (title, finishTitle, lockType, onCancel, onFinish)
         (self.savedID, _path, original) = (savedID, path, draft)
         _draft = State(initialValue: draft)
         _untouched = State(initialValue: draft)
+        _isStructured = State(initialValue: !Self.isSingleRunStep(draft))
+    }
+
+    private static func isSingleRunStep(_ workout: WorkoutTemplate) -> Bool {
+        guard let structure = workout.structure, structure.warmup == nil, structure.cooldown == nil,
+              structure.blocks.count == 1, structure.blocks[0].repeat == 1, structure.blocks[0].steps.count == 1
+        else { return false }
+        return true
     }
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 24) {
-                FieldLabel(String(localized: "Type")) { typeChips }
+                if !lockType { FieldLabel(String(localized: "Type")) { typeChips } }
                 if !draft.isStrength { FieldLabel(String(localized: "Where")) { placeChips } }
-                if let step = onlyStep {
+                if !isStructured, let step = onlyStep {
                     FieldLabel(String(localized: "Length")) {
                         StepGoalEditor(step: step, isTreadmill: draft.isTreadmill, presets: .run)
                         Button { editing = .step(block: 0, index: 0) } label: {
@@ -50,7 +63,10 @@ struct WorkoutEditorView: View {
                         .buttonStyle(OutlineButtonStyle())
                     }
                     Button("Add Warmup, Repeats or Cooldown", systemImage: "plus") {
-                        withAnimation { draft.structure?.warmup = WorkoutStep(durationSeconds: 600) }
+                        withAnimation {
+                            isStructured = true
+                            draft.structure?.warmup = WorkoutStep(durationSeconds: 600)
+                        }
                     }
                     .labelStyle(TightLabelStyle())
                     .buttonStyle(OutlineButtonStyle())
@@ -109,13 +125,17 @@ struct WorkoutEditorView: View {
     }
 
     private func choose(_ type: WorkoutType) {
-        guard type != draft.workoutType else { return }
+        guard !lockType, type != draft.workoutType else { return }
         let isUntouched = draft.structure == untouched.structure && draft.strengthStructure == untouched.strengthStructure
         let needsOther = (type == .strength) != draft.isStrength
         draft.workoutType = type
+        draft.targetHrZone = nil
         if type == .strength { (draft.treadmill, draft.track, draft.courseId) = (nil, nil, nil) }
         // Steps the athlete has set stay, where they still make sense.
-        if isUntouched || needsOther { draft.useDefaultSteps() }
+        if isUntouched || needsOther {
+            draft.useDefaultSteps()
+            isStructured = !Self.isSingleRunStep(draft)
+        }
         if isUntouched { untouched = draft }
     }
 

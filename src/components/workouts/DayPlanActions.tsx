@@ -199,6 +199,7 @@ function DayPlanDialogs({
           units={units}
           courses={library.courses}
           submitLabel={open.workout ? 'Save' : `Add to ${day.dayOfWeek}`}
+          lockType={open.isAddedStrength === true}
           onSubmit={(workout) =>
             onChangePlan([
               open.isAddedStrength && workout.workoutType === 'strength'

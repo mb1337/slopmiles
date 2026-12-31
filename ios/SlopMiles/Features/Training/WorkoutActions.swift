@@ -28,7 +28,7 @@ struct WorkoutActions<Content: View>: View {
     /// where any arrive.
     private var canCheckOff: Bool {
         day.workoutReportID != nil && (isAddedStrength || canCompleteByHand)
-            && !workout.isStrengthLocked && (isDone || !day.isFuture)
+            && !(isStrength && workout.isStrengthLocked) && (isDone || !day.isFuture)
     }
 
     /// Mirrors `canManuallyCompleteWorkout` in shared/workoutUtils.ts.
@@ -39,7 +39,7 @@ struct WorkoutActions<Content: View>: View {
 
     /// The athlete can change what's planned until it's done.
     private var canEditPlan: Bool {
-        session.canEditPlan && day.workoutReportID != nil && !day.isPast && !isDone
+        session.canEditPlan && day.workoutReportID != nil && !day.isPast && !isDone && workout.strengthCompleted != true
     }
 
     /// The time, while it still matters. A rest day has no workout of its own, so its strength has the time.

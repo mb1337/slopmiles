@@ -220,7 +220,7 @@ private extension String {
 extension AppModel {
     fileprivate func requireSession() throws -> AppSession {
         guard let session else {
-            throw IntentFailure(String(localized: "Open SlopMiles and connect to your server first."))
+            throw IntentFailure(String(localized: "Open SlopMiles to finish setting up first."))
         }
         return session
     }

@@ -167,6 +167,7 @@ export function syncMatchedRunsToReports(options?: {
   dataSource?: DataSourceMode;
   runs?: SyncedRun[];
   healthWorkouts?: HealthWorkoutUpload[];
+  reconcileHealthStrength?: boolean;
   timezone?: string;
   reportLimit?: number;
   deletedRunIds?: ReadonlySet<string>;
@@ -202,7 +203,7 @@ export function syncMatchedRunsToReports(options?: {
   }
 
   const timezone = options?.timezone ?? getScheduleConfig().timezone;
-  const reports = listWeeklyReports(options?.reportLimit ?? 20, dataSource);
+  const reports = listWeeklyReports(options?.reportLimit ?? -1, dataSource);
   if (reports.length === 0) return [];
 
   const healthWorkouts =
@@ -222,7 +223,14 @@ export function syncMatchedRunsToReports(options?: {
       timezone,
       dataSource: effectiveSource,
       deletedRunIds,
-      ...(isHealthDataSource(effectiveSource) ? { healthWorkouts } : {}),
+      ...(isHealthDataSource(effectiveSource)
+        ? {
+            healthWorkouts,
+            ...(options?.reconcileHealthStrength !== undefined
+              ? { reconcileHealthStrength: options.reconcileHealthStrength }
+              : {}),
+          }
+        : {}),
     });
     if (!changed) continue;
     const updated: WeeklyReportRecord = {

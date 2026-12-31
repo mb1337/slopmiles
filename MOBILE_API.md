@@ -232,7 +232,7 @@ An import stores everything or, with a `400` that says why, nothing. IDs stay th
 
 - `counts`: how many of each were sent and are on the server now. Compare it with the export's before deleting anything.
 - `keptWeeks`: plan start dates of sent weeks that the server has another plan for. The server's stay.
-- `kept`: how many other items stayed in a version of the server's own. For shoes, courses, run notes and run corrections, whichever was changed last wins.
+- `kept`: how many other items stayed in a version of the server's own. For shoes, run-shoe assignments, courses, run notes and run corrections, whichever was changed last wins.
 
 Settings are only taken where the server has none of its own. `POST /api/import?check=1` gives the same answer without storing anything, to show the athlete first.
 

@@ -73,6 +73,7 @@ export interface WorkoutDraft {
   run: StepsDraft<RunStepDraft>;
   strength: StepsDraft<StrengthStepDraft>;
   activity: StrengthActivityType;
+  targetHrZone?: string;
 }
 
 export class DraftError extends Error {}
@@ -108,7 +109,7 @@ export function runStepDraft(
       ? trimNumber(inMeters ? distanceMeters : distanceMeters / metersPerUnit(units), inMeters ? 0 : 2)
       : '',
     distanceUnit: inMeters ? 'm' : units,
-    target: hasHeartRate ? 'heartRate' : hasPace ? 'pace' : 'none',
+    target: !treadmill && hasHeartRate ? 'heartRate' : hasPace ? 'pace' : 'none',
     low: hasHeartRate
       ? String(Math.round(minHeartrate!))
       : hasPace
@@ -218,6 +219,7 @@ export function toDraft(workout: WorkoutTemplate, units: UnitPreference): Workou
     ...newWorkout(workout.workoutType, units),
     title: workout.title,
     place: workout.treadmill ? 'treadmill' : workout.track ? 'track' : (workout.courseId ?? 'anywhere'),
+    ...(workout.targetHrZone ? { targetHrZone: workout.targetHrZone } : {}),
   };
   const treadmill = workout.treadmill === true;
   if (workout.strengthStructure) {
@@ -309,7 +311,7 @@ function fromRunStep(step: RunStepDraft, units: UnitPreference, treadmill: boole
       Object.assign(result, { minSpeedMps: metersPerUnit(units) / slow, maxSpeedMps: metersPerUnit(units) / fast });
     }
   }
-  if (step.target === 'heartRate' || (treadmill && (step.low.trim() || step.high.trim()))) {
+  if ((!treadmill && step.target === 'heartRate') || (treadmill && (step.low.trim() || step.high.trim()))) {
     const [low, high] = parseRange(
       [step.low, step.high],
       parseNumber,
@@ -372,6 +374,7 @@ export function fromDraft(draft: WorkoutDraft, units: UnitPreference): WorkoutTe
       if (step.durationSeconds) raw.targetDurationMinutes = step.durationSeconds / 60;
       if (step.distanceMeters) raw.targetDistanceKm = step.distanceMeters / 1000;
       if (step.cue) raw.targetPaceDescription = step.cue;
+      if (draft.targetHrZone) raw.targetHrZone = draft.targetHrZone;
     } else {
       raw.structure = structure;
     }
@@ -422,7 +425,7 @@ export function changePlace(draft: WorkoutDraft, place: WorkoutDraft['place'], u
   if (was === is) return { ...draft, place };
   const change = (step: RunStepDraft): RunStepDraft => {
     const next = { ...step, target: 'none' as const, low: '', high: '', speed: '', incline: '' };
-    if (step.target === 'heartRate' || (was && step.low)) {
+    if ((!was && step.target === 'heartRate') || (was && (step.low.trim() || step.high.trim()))) {
       Object.assign(next, { target: is ? 'none' : 'heartRate', low: step.low, high: step.high });
     }
     if (is && step.goal === 'distance') {

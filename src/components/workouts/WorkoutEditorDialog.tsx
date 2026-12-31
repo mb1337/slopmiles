@@ -231,6 +231,41 @@ function StrengthStepFields({
   );
 }
 
+/** Numeric repeat input that lets the user clear the field while typing and clamps on blur. */
+function RepeatInput({ value, onChange }: { value: number; onChange: (repeat: number) => void }) {
+  const [text, setText] = useState(String(value));
+  const [focused, setFocused] = useState(false);
+  const shown = focused ? text : String(value);
+  return (
+    <input
+      type="number"
+      min={1}
+      max={50}
+      value={shown}
+      onFocus={() => {
+        setText(String(value));
+        setFocused(true);
+      }}
+      onChange={(e) => {
+        const raw = e.target.value;
+        setText(raw);
+        const parsed = Math.round(Number(raw));
+        if (raw.trim() !== '' && Number.isFinite(parsed) && parsed >= 1) {
+          onChange(Math.min(50, parsed));
+        }
+      }}
+      onBlur={() => {
+        setFocused(false);
+        const parsed = Math.round(Number(text));
+        const clamped = Number.isFinite(parsed) ? Math.min(50, Math.max(1, parsed)) : 1;
+        setText(String(clamped));
+        if (clamped !== value) onChange(clamped);
+      }}
+      className={`${SMALL_INPUT_CLASS} font-mono-num w-16`}
+    />
+  );
+}
+
 /** Warmup, blocks and cooldown, the same for runs and strength. */
 function StepsEditor<Step extends { key: string }>({
   steps,
@@ -283,16 +318,9 @@ function StepsEditor<Step extends { key: string }>({
             <div className="flex items-center justify-between gap-3 px-3.5 py-2.5">
               <label className="flex items-center gap-2 text-sm font-bold text-slop-ink">
                 Repeat
-                <input
-                  type="number"
-                  min={1}
-                  max={50}
+                <RepeatInput
                   value={block.repeat}
-                  onChange={(e) => {
-                    const repeat = Math.round(Number(e.target.value));
-                    changeBlock(blockIndex, { repeat: Math.min(50, Math.max(1, repeat || 1)) });
-                  }}
-                  className={`${SMALL_INPUT_CLASS} font-mono-num w-16`}
+                  onChange={(repeat) => changeBlock(blockIndex, { repeat })}
                 />
                 {block.repeat === 1 ? 'time' : 'times'}
               </label>
@@ -392,6 +420,7 @@ export function WorkoutEditorDialog({
   units,
   courses,
   submitLabel,
+  lockType = false,
   onSubmit,
   onClose,
 }: {
@@ -401,6 +430,8 @@ export function WorkoutEditorDialog({
   units: UnitPreference;
   courses: readonly MeasuredCourse[];
   submitLabel: string;
+  /** Keep the workout type fixed (e.g. when editing an added strength workout). */
+  lockType?: boolean;
   /** Rejects when it wasn't saved, which keeps the dialog open. */
   onSubmit: (workout: WorkoutTemplate) => Promise<void>;
   onClose: () => void;
@@ -410,6 +441,8 @@ export function WorkoutEditorDialog({
   const [draft, setDraft] = useState(original);
   // What the draft was before the athlete touched it, so a change of type can still swap in other steps.
   const [untouched, setUntouched] = useState(original);
+  // Once expanded into warmup/repeats/cooldown, stay in the multi-step editor even if Warmup is turned off.
+  const [isStructured, setIsStructured] = useState(() => !onlyStep(original));
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [confirmsLeaving, setConfirmsLeaving] = useState(false);
@@ -425,10 +458,18 @@ export function WorkoutEditorDialog({
   const isUntouched = stepsOf(draft) === stepsOf(untouched);
 
   const chooseType = (workoutType: WorkoutType) => {
-    if (workoutType === draft.workoutType) return;
-    const next = { ...draft, workoutType, ...(workoutType === 'strength' ? { place: 'anywhere' } : {}) };
+    if (lockType || workoutType === draft.workoutType) return;
+    const next: WorkoutDraft = {
+      ...draft,
+      workoutType,
+      targetHrZone: undefined,
+      ...(workoutType === 'strength' ? { place: 'anywhere' } : {}),
+    };
     // Steps the athlete has set stay.
-    if (isUntouched && workoutType !== 'strength') next.run = defaultRunSteps(workoutType, next.place === 'treadmill', units);
+    if (isUntouched && workoutType !== 'strength') {
+      next.run = defaultRunSteps(workoutType, next.place === 'treadmill', units);
+      setIsStructured(!onlyStep(next));
+    }
     if (isUntouched) setUntouched(next);
     update(next);
   };
@@ -484,16 +525,18 @@ export function WorkoutEditorDialog({
       }
     >
       <div className="space-y-5">
-        <div>
-          <p className={LABEL_CLASS}>Type</p>
-          <div className="mt-1.5 flex flex-wrap gap-1.5">
-            {TEMPLATE_WORKOUT_TYPES.map((type) => (
-              <ChoiceChip key={type} selected={draft.workoutType === type} onClick={() => chooseType(type)}>
-                {WORKOUT_STYLES[type].label}
-              </ChoiceChip>
-            ))}
+        {!lockType && (
+          <div>
+            <p className={LABEL_CLASS}>Type</p>
+            <div className="mt-1.5 flex flex-wrap gap-1.5">
+              {TEMPLATE_WORKOUT_TYPES.map((type) => (
+                <ChoiceChip key={type} selected={draft.workoutType === type} onClick={() => chooseType(type)}>
+                  {WORKOUT_STYLES[type].label}
+                </ChoiceChip>
+              ))}
+            </div>
           </div>
-        </div>
+        )}
 
         {!isStrength && (
           <div>
@@ -540,7 +583,7 @@ export function WorkoutEditorDialog({
               </select>
             </Field>
           </>
-        ) : only ? (
+        ) : !isStructured && only ? (
           <div>
             <RunStepFields
               step={only}
@@ -555,7 +598,10 @@ export function WorkoutEditorDialog({
             />
             <button
               type="button"
-              onClick={() => update({ ...draft, run: { ...draft.run, warmup: runStep({ durationSeconds: 600 }) } })}
+              onClick={() => {
+                setIsStructured(true);
+                update({ ...draft, run: { ...draft.run, warmup: runStep({ durationSeconds: 600 }) } });
+              }}
               className={`${QUIET_BUTTON_CLASS} mt-2`}
             >
               <Plus aria-hidden="true" className="h-3.5 w-3.5" />

@@ -1118,7 +1118,14 @@ var SlopMilesEngine = (() => {
     );
   }
   function buildTrainingWeeks(options) {
-    const { todayIso, reviewDayOfWeek, timezone, dataSource, runsAreAuthoritative = false } = options;
+    const {
+      todayIso,
+      reviewDayOfWeek,
+      timezone,
+      dataSource,
+      runsAreAuthoritative = false,
+      showsNextWeek = false
+    } = options;
     const weekStartDow = getWeekStartDow(reviewDayOfWeek);
     const filteredReports = dataSource ? options.reports.filter((r) => sharesHistory(r.dataSource, dataSource)) : options.reports;
     const sortedReports = filteredReports.toSorted(
@@ -1183,8 +1190,32 @@ var SlopMilesEngine = (() => {
         }
       }
     }
+    if (showsNextWeek) {
+      const latestPlanStart = sortedReports.reduce(
+        (max, r) => r.planStartDate > max ? r.planStartDate : max,
+        todayIso
+      );
+      trackDate(addDaysIso(latestPlanStart, 7));
+    }
     const firstWeekStart = getWeekStartForDate(earliestDate, weekStartDow);
     const lastWeekStart = getWeekStartForDate(latestDate, weekStartDow);
+    const pickPlanReport = (candidates, startDate, endDate) => {
+      const exact = candidates.find((r) => r.planStartDate === startDate);
+      if (exact) return exact;
+      let best = null;
+      let bestOverlap = 0;
+      for (const rep of candidates) {
+        const overlap = (rep.analysis.plan ?? []).filter(
+          (w) => w.date >= startDate && w.date <= endDate
+        ).length;
+        if (overlap > bestOverlap) {
+          bestOverlap = overlap;
+          best = rep;
+        }
+      }
+      return best;
+    };
+    const coachReports = sortedReports.filter((r) => r.generatorMode !== "manual");
     const weeks = [];
     let cursor = lastWeekStart;
     let guard = 0;
@@ -1192,19 +1223,7 @@ var SlopMilesEngine = (() => {
       guard++;
       const startDate = cursor;
       const endDate = addDaysIso(startDate, 6);
-      let planReport = sortedReports.find((r) => r.planStartDate === startDate) ?? null;
-      if (!planReport) {
-        let bestOverlap = 0;
-        for (const rep of sortedReports) {
-          const overlap = (rep.analysis.plan ?? []).filter(
-            (w) => w.date >= startDate && w.date <= endDate
-          ).length;
-          if (overlap > bestOverlap) {
-            bestOverlap = overlap;
-            planReport = rep;
-          }
-        }
-      }
+      const planReport = pickPlanReport(coachReports, startDate, endDate) ?? pickPlanReport(sortedReports, startDate, endDate);
       const days = [];
       const weekRuns = [];
       let daysFromPrimaryPlanReport = 0;
@@ -2549,7 +2568,7 @@ var SlopMilesEngine = (() => {
     const updatedReports = [];
     if (options?.syncUpcomingPlans !== false) {
       const todayIso = options?.todayIso ?? getLocalTodayIso(getScheduleConfig().timezone);
-      const reports = listWeeklyReports(12);
+      const reports = listWeeklyReports(-1).filter((report) => report.planEndDate >= todayIso);
       for (const report of reports) {
         let changed = false;
         const updatedPlan = report.analysis.plan.map((workout) => {
@@ -4333,7 +4352,7 @@ var SlopMilesEngine = (() => {
     defaultWorkoutTimes: {
       key: "default_workout_times",
       read: getDefaultWorkoutTimes,
-      save: (times) => saveDefaultWorkoutTimes(times)
+      save: (times) => saveDefaultWorkoutTimes(times, { syncUpcomingPlans: false })
     },
     notifications: {
       key: "push_notification_config",
@@ -4352,7 +4371,10 @@ var SlopMilesEngine = (() => {
     return new Map(
       columns.filter(({ name }) => !stays.includes(name)).map(({ name, notnull, dflt_value, pk }) => [
         name,
-        { required: Boolean(notnull || pk) && dflt_value === null }
+        {
+          required: Boolean(notnull || pk) && dflt_value === null,
+          notnull: Boolean(notnull || pk)
+        }
       ])
     );
   }
@@ -4393,12 +4415,21 @@ var SlopMilesEngine = (() => {
       }
     }
     if (typeof row[key] !== "string" || !row[key] || row[key].length > 200) throw damaged();
-    for (const [name, { required: required2 }] of columns) if (required2 && row[name] == null) throw damaged();
+    for (const [name, { required: required2, notnull }] of columns) {
+      if (required2 && row[name] == null) throw damaged();
+      if (notnull && row[name] === null) throw damaged();
+    }
     for (const name of json) {
       if (row[name] == null) continue;
       try {
         const value = JSON.parse(String(row[name]));
         if (name === "analysis_json" && !(isObject(value) && Array.isArray(value.plan) && value.plan.every(isObject))) {
+          throw damaged();
+        }
+        if ((name === "runs_snapshot_json" || name === "splits_json") && !Array.isArray(value)) {
+          throw damaged();
+        }
+        if ((name === "start_json" || name === "end_json" || name === "overrides_json" || name === "original_snapshot_json" || name === "curated_json" || name === "plan_vdot_json") && !isObject(value)) {
           throw damaged();
         }
       } catch {
@@ -4412,8 +4443,9 @@ var SlopMilesEngine = (() => {
     return row;
   }
   function plannedInWeek(row) {
-    const { plan } = JSON.parse(String(row.analysis_json));
-    return JSON.stringify(
+    const { plan, reviewMarkdown } = JSON.parse(String(row.analysis_json));
+    return JSON.stringify([
+      reviewMarkdown ?? "",
       plan.map((day) => [
         day.date,
         day.title,
@@ -4423,12 +4455,18 @@ var SlopMilesEngine = (() => {
         day.targetDurationMinutes,
         day.targetPaceDescription,
         day.targetHrZone,
+        day.details,
+        day.treadmill,
+        day.track,
+        day.course,
         day.structure,
+        day.strengthAddon,
         day.strengthStructure,
         day.athleteNotes,
-        day.completionSource === "manual"
+        day.completionSource === "manual",
+        day.strengthCompletionSource === "manual"
       ])
-    );
+    ]);
   }
   function importTraining(raw) {
     if (!isObject(raw) || raw.format !== "slopmiles-training" || !isObject(raw.data)) {
@@ -4642,7 +4680,7 @@ var SlopMilesEngine = (() => {
       return [];
     }
     const timezone = options?.timezone ?? getScheduleConfig().timezone;
-    const reports = listWeeklyReports(options?.reportLimit ?? 20, dataSource);
+    const reports = listWeeklyReports(options?.reportLimit ?? -1, dataSource);
     if (reports.length === 0) return [];
     const healthWorkouts = isHealthDataSource(dataSource) || options?.healthWorkouts !== void 0 ? options?.healthWorkouts ?? listHealthWorkoutsForPlans(
       reports.map((r) => r.analysis.plan),
@@ -4655,7 +4693,10 @@ var SlopMilesEngine = (() => {
         timezone,
         dataSource: effectiveSource,
         deletedRunIds,
-        ...isHealthDataSource(effectiveSource) ? { healthWorkouts } : {}
+        ...isHealthDataSource(effectiveSource) ? {
+          healthWorkouts,
+          ...options?.reconcileHealthStrength !== void 0 ? { reconcileHealthStrength: options.reconcileHealthStrength } : {}
+        } : {}
       });
       if (!changed) continue;
       const updated = {
@@ -5148,7 +5189,15 @@ var SlopMilesEngine = (() => {
   }
   var isStrengthOnly = (workout) => workout.workoutType === "strength" || workout.workoutType === "rest";
   function applyPlanDayChanges(changes, context) {
-    const changed = new Set(changes.map(({ date }) => date));
+    const changeByDate = new Map(changes.map((day) => [day.date, day]));
+    const fromCount = /* @__PURE__ */ new Map();
+    for (const day of changes) {
+      if ("from" in day) fromCount.set(day.from, (fromCount.get(day.from) ?? 0) + 1);
+    }
+    const isVacated = (date) => {
+      const entry = changeByDate.get(date);
+      return Boolean(entry && !("strength" in entry && entry.workout === void 0));
+    };
     const onDay = (date, fields2, time) => ({
       ...fields2,
       date,
@@ -5206,7 +5255,7 @@ var SlopMilesEngine = (() => {
       if ("from" in day) {
         const source = context.planned(day.from);
         if (!source || source.workoutType === "rest" && !strengthOf(source)) return null;
-        if (changed.has(day.from)) {
+        if (isVacated(day.from) && fromCount.get(day.from) === 1) {
           return onDay(date, source, source);
         }
         const {
@@ -5214,13 +5263,20 @@ var SlopMilesEngine = (() => {
           completionSource: _source,
           matchedRun: _run,
           matchedRuns: _runs,
+          strengthCompleted: _strengthCompleted,
+          strengthCompletionSource: _strengthSource,
+          matchedStrength: _matchedStrength,
           athleteNotes: _notes,
           rationale: _rationale,
           ...copy
         } = source;
+        if (source.workoutType === "strength") {
+          const { strengthAddon: _addon, ...standalone } = copy;
+          return onDay(date, { ...standalone, id: context.newId(), rationale: "" }, source);
+        }
         return withStrength(
           onDay(date, { ...copy, id: context.newId(), rationale: "" }, source),
-          source.workoutType === "strength" ? null : strengthOf(source)
+          strengthOf(source)
         );
       }
       const kept = strengthOf(now);
@@ -6249,6 +6305,7 @@ var SlopMilesEngine = (() => {
     code = "HEALTH_OTHER_DEVICE";
   };
   function otherHealthUploader(device) {
+    if (process.env.SEPARATE_HEALTH_DB === "true") return null;
     const uploader = getAppleHealthUploader();
     if (!uploader) return null;
     const isSame = uploader.deviceId && device.deviceId ? uploader.deviceId === device.deviceId : Boolean(device.sessionId) && uploader.sessionId === device.sessionId;
@@ -7345,6 +7402,7 @@ ${normalizeStrengthAddon(w.strengthAddon)}` : "",
         if (parsed.enable && getDataSource() !== "apple_health") {
           saveDataSource("apple_health");
           saveLiveRunsCache(null);
+          host2.dataSourceChanged?.();
         }
         const updatedReports = new Map(result.updatedReports.map((report) => [report.id, report]));
         let amended = {};
@@ -7661,8 +7719,10 @@ ${normalizeStrengthAddon(w.strengthAddon)}` : "",
       return { body };
     };
     get("/api/saved-workouts", savedWorkouts);
-    put("/api/saved-workouts/:id", ({ params: { id }, body: raw }) => {
+    put("/api/saved-workouts/:id", ({ params, body: raw }) => {
+      const id = params.id.trim();
       const body = fields(raw);
+      if (!id) throw bad("Workout ID is required.");
       if (id.length > 100) throw bad("The workout ID is too long.");
       const parsed = parseWorkoutTemplate(body.workout);
       if (!parsed.ok) throw bad(parsed.error);
@@ -7706,7 +7766,7 @@ ${normalizeStrengthAddon(w.strengthAddon)}` : "",
         host2.dataSourceChanged?.();
         host2.scheduleChanged?.();
         host2.remindersChanged?.();
-        syncMatchedRunsToReports({ reportLimit: -1 });
+        syncMatchedRunsToReports({ reportLimit: -1, reconcileHealthStrength: false });
         return { body: result };
       } catch (err) {
         if (err instanceof TrainingImportError) throw bad(err.message);
@@ -7854,7 +7914,7 @@ ${normalizeStrengthAddon(w.strengthAddon)}` : "",
       return found.route.handle({
         params: found.params,
         query: JSON.parse(query),
-        body: body === null ? void 0 : JSON.parse(body)
+        body: !body ? void 0 : JSON.parse(body)
       });
     })().catch((err) => {
       const known = err instanceof TrainingRequestError ? err : null;
@@ -7870,6 +7930,6 @@ ${normalizeStrengthAddon(w.strengthAddon)}` : "",
       ({ status = 200, contentType, body: result }) => answer(status, Boolean(contentType), contentType ? String(result) : JSON.stringify(result))
     );
   }
-  syncMatchedRunsToReports({ reportLimit: -1 });
+  syncMatchedRunsToReports({ reportLimit: -1, reconcileHealthStrength: false });
   return __toCommonJS(engine_exports);
 })();

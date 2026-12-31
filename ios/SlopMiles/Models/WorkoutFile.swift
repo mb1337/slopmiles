@@ -48,7 +48,7 @@ nonisolated struct WorkoutFile: Codable, Sendable, Equatable {
     /// A workout, or a week of them.
     static func read(_ data: Data) throws -> SharedFile {
         guard data.count <= Self.maxBytes else { throw Problem.tooLarge }
-        guard let header = try? JSONDecoder().decode(Header.self, from: data), header.format == Self.format else {
+        guard let header = try? JSONDecoder().decode(Header.self, from: data), header.format == Self.format, header.version >= 1 else {
             throw Problem.notAWorkout
         }
         guard header.version <= Self.version else { throw Problem.newer }

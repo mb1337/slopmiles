@@ -196,9 +196,11 @@ final class AppSession {
     /// Which tabs to open with, until settings load.
     private static let hasCoachKey = "serverHasCoach"
 
-    func stop() {
+    func stop(keepHealthBackgroundDelivery: Bool = false) {
         stopWatchingGeneration()
-        health.stop()
+        remindersUpdate?.cancel()
+        remindersUpdate = nil
+        health.stop(keepBackgroundDelivery: keepHealthBackgroundDelivery)
         watch.stop()
         WatchStarter.shared.cancel()
         // This server's runs, tracks and shoes shouldn't stay in the watch app either.
@@ -243,6 +245,14 @@ final class AppSession {
             defaultTimes: settings.defaultWorkoutTimes,
             timeZone: timeZone
         ))
+    }
+
+    /// Checks whether local health data started empty (e.g. after backup restore) before starting HealthKit sync.
+    func startHealth() async {
+        if let engine = client.engine, (try? await engine.takeLostHealthData()) == true {
+            health.forgetProgress()
+        }
+        health.start()
     }
 
     /// Without a server, iOS shows the reminders for the plan as it is now.
@@ -585,6 +595,24 @@ final class AppSession {
         }
         _ = await (shoes, reports, fitness)
         if autoAmendmentStarted { watchGeneration() }
+    }
+
+    /// In local mode, background HealthKit delivery must finish updating reminders and the watch
+    /// before returning so iOS doesn't suspend the app with stale reminders still armed.
+    func finishLocalBackgroundSync() async {
+        lastSyncError = nil
+        try? await loadRuns()
+        async let shoes: Void = loadShoes()
+        async let reports: Void = loadReports()
+        async let fitness: Void = loadFitness()
+        _ = await (shoes, reports, fitness)
+        remindersUpdate?.cancel()
+        remindersUpdate = nil
+        if let reminders = try? await client.upcomingReminders() {
+            await LocalReminders.replace(with: reminders)
+        }
+        await WatchLink.shared.finishPhotos()
+        if watch.isEnabled { await watch.finishUpdates() }
     }
 
     /// Brings the watch up to date while the app stays in the background, such as a plan the coach

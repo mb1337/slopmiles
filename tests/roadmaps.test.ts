@@ -25,6 +25,7 @@ const tempDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'slopmiles-roadmaps-te
 process.env.DATA_DIR = tempDataDir;
 
 const dbModule = await import('../server/db.js');
+dbModule.saveCoachEnabled(true);
 const coachChatModule = await import('../server/services/coachChat.js');
 
 after(() => {

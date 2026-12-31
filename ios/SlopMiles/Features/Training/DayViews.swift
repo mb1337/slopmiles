@@ -243,7 +243,7 @@ struct DayDetailContent: View {
                     .foregroundStyle(SlopTheme.muted)
             }
 
-            if session.canEditPlan, !day.isPast, day.workout == nil || day.workout?.workoutType == .rest {
+            if session.canEditPlan, !day.isPast, !day.isPlanDone, day.workout == nil || day.workout?.workoutType == .rest {
                 Button("Add a Workout", systemImage: "plus") { isAddingWorkout = true }
                     .buttonStyle(WorkoutButtonStyle(hue: .stone, isSolid: false, isSmall: true))
             }
@@ -306,7 +306,7 @@ struct DayDetailContent: View {
                     MarkdownView(details)
                         .bodyFont(14)
                         .foregroundStyle(SlopTheme.body)
-                } else if workout.structure != nil || workout.strengthStructure != nil, let template = workout.template {
+                } else if comparedSession == nil, workout.structure != nil || workout.workoutType == .strength, let template = workout.template {
                     // The coach describes its workouts. The athlete's own are their steps.
                     PlannedSteps(lines: template.lines(units: units.units))
                 }

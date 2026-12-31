@@ -400,6 +400,7 @@ export function trainingRoutes(host: TrainingHost): TrainingRoute[] {
       if (parsed.enable && getDataSource() !== 'apple_health') {
         saveDataSource('apple_health');
         saveLiveRunsCache(null);
+        host.dataSourceChanged?.();
       }
       const updatedReports = new Map(result.updatedReports.map((report) => [report.id, report]));
       let amended = {};
@@ -780,8 +781,10 @@ export function trainingRoutes(host: TrainingHost): TrainingRoute[] {
   get('/api/saved-workouts', savedWorkouts);
 
   // The client makes the ID, so sending the same workout twice saves it once.
-  put('/api/saved-workouts/:id', ({ params: { id }, body: raw }) => {
+  put('/api/saved-workouts/:id', ({ params, body: raw }) => {
+    const id = params.id.trim();
     const body = fields(raw);
+    if (!id) throw bad('Workout ID is required.');
     if (id.length > 100) throw bad('The workout ID is too long.');
     const parsed = parseWorkoutTemplate(body.workout);
     if (!parsed.ok) throw bad(parsed.error);
@@ -839,8 +842,8 @@ export function trainingRoutes(host: TrainingHost): TrainingRoute[] {
       host.dataSourceChanged?.();
       host.scheduleChanged?.();
       host.remindersChanged?.();
-      // Runs may be here already.
-      syncMatchedRunsToReports({ reportLimit: -1 });
+      // Runs may be here already; keep historical strength completions until Apple Health syncs.
+      syncMatchedRunsToReports({ reportLimit: -1, reconcileHealthStrength: false });
       return { body: result };
     } catch (err) {
       if (err instanceof TrainingImportError) throw bad(err.message);

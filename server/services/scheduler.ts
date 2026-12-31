@@ -171,6 +171,7 @@ function notifyAmendmentDone(res: AmendReviewResult, label: string): void {
 }
 
 function startBackgroundAutoAmend(job: QueuedAutoAmend): void {
+  if (!isCoachEnabled()) return;
   console.log(`[scheduler] Auto-amending review ${job.reportId}: ${job.reason}`);
   void runTrackedJob(
     'auto_amendment',
@@ -388,6 +389,7 @@ async function runScheduledWeeklyReview(
   scheduledAt: Date,
   options?: { isUsageLimitRetry?: boolean }
 ): Promise<void> {
+  if (!isCoachEnabled()) return;
   try {
     await runTrackedJob(
       inferWeeklyReviewJobKind(),
@@ -486,6 +488,7 @@ export function handleScheduledReviewUsageLimit(
 }
 
 async function retryScheduledReviewAfterUsageLimit(scheduledAt: Date, busyDeferrals = 0): Promise<void> {
+  if (!isCoachEnabled()) return;
   // The athlete may have run it already, once the limit lifted.
   const latest = getLatestCoachReport(getDataSource());
   if (latest && Date.parse(latest.createdAt) > scheduledAt.getTime()) {
@@ -510,6 +513,7 @@ export function getUsageLimitRetryAt(): string | null {
 
 export function stopWeeklyScheduler(): void {
   clearUsageLimitRetry();
+  pendingAutoAmend = null;
   pendingScheduledReviewAt = null;
   if (activeTask) {
     activeTask.stop();
@@ -716,6 +720,10 @@ export async function maybeTriggerAutoAmendmentForPreviousWeek(options?: {
   }
   // A later sync found different changes while this one was being judged, and handles them all.
   if (lastAutoAmendFingerprintByReportId.get(latestReport.id) !== detection.fingerprint) {
+    return { triggered: false };
+  }
+  if (!isCoachEnabled()) {
+    lastAutoAmendFingerprintByReportId.delete(latestReport.id);
     return { triggered: false };
   }
 

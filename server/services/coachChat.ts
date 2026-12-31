@@ -52,6 +52,7 @@ import {
   normalizeStrengthAddon,
   resolveWorkoutScheduledTime,
 } from '../../shared/workoutUtils.js';
+import { assertCoachEnabled } from './coachSwitch.js';
 import { getSessionRuns } from '../../shared/workoutSession.js';
 import { toWorkoutCourse } from '../../shared/courses.js';
 import {
@@ -719,9 +720,12 @@ async function executeCoachChatTurn(options: CoachChatTurnOptions): Promise<Coac
       reviewDayOfWeek: schedule.dayOfWeek,
       athlete,
       activeReport,
-      stepResults:
-        activeReport &&
-        describeStepResults(activeReport.analysis.plan, activeReport.dataSource, athlete.units),
+      stepResults: describeStepResults(
+        activeReport?.analysis.plan ?? [],
+        activeReport?.dataSource ?? source,
+        athlete.units,
+        liveRuns
+      ),
       defaultWorkoutTimes,
       allReports,
       assessments: recentAssessments,
@@ -1553,6 +1557,7 @@ export async function applyCoachChatProposal(
     fetchRunsOverride?: Parameters<typeof amendWeeklyReviewReport>[0]['fetchRunsOverride'];
   }
 ) {
+  assertCoachEnabled();
   const nowIso = new Date().toISOString();
   const raceIds = new Map<string, string>();
   const staged = stageCoachChatProposal(messageId, nowIso, raceIds);

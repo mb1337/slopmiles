@@ -538,7 +538,7 @@ export async function amendWeeklyReviewReport(options: {
   const amendTarget = options.inputs?.report ?? originalReport;
 
   const dataSource = runSourceForRecord(amendTarget.dataSource, getDataSource());
-  const previousReports = listWeeklyReports(5, dataSource);
+  const previousReports = listWeeklyReports(-1, dataSource);
   const coachReports = listCoachReports(2, dataSource);
   const isInitialReview = coachReports.length === 1 && coachReports[0].id === amendTarget.id;
   const standardLookbackDays = schedule.lookbackDays ?? 7;
@@ -1095,7 +1095,9 @@ export async function runWeeklyReviewJob(options?: {
   const now = options?.now ?? new Date();
   const schedule = getScheduleConfig();
   const dataSource = options?.dataSourceOverride ?? getDataSource();
-  const previousReports = listWeeklyReports(12, dataSource);
+  const allReports = listWeeklyReports(-1, dataSource);
+  const previousReports = allReports.slice(0, 12);
+  const previousCoachReports = listCoachReports(12, dataSource);
   const previousAssessments = listAssessments(8, dataSource);
   const standardLookbackDays = schedule.lookbackDays ?? 7;
   const assessmentLookbackDays = schedule.assessmentLookbackDays ?? 84;
@@ -1285,9 +1287,10 @@ export async function runWeeklyReviewJob(options?: {
     }
 
     // Subsequent weekly review: review ONLY if the immediately preceding week had a plan
-    // Collect planned workouts from the most recent report(s) covering the reviewed week
+    // Collect planned workouts from all reports covering the reviewed week (hand-built future weeks
+    // can push older weeks past a fixed created_at limit).
     const previousPlanWorkouts = collectPlannedWorkouts(
-      previousReports,
+      allReports,
       reviewedWeekStart,
       reviewedWeekEnd
     );
@@ -1333,7 +1336,7 @@ export async function runWeeklyReviewJob(options?: {
       triggeredAssessment = findUnreportedCycleAssessment(
         priorActiveRoadmap,
         previousAssessments,
-        previousReports
+        previousCoachReports
       );
       if (triggeredAssessment) triggeredRoadmap = priorActiveRoadmap;
     }

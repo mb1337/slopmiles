@@ -234,7 +234,7 @@ struct WeeklyReviewSection: View {
 }
 
 /// A searchable list of IANA time zones.
-private struct TimeZonePickerSheet: View {
+struct TimeZonePickerSheet: View {
     let selection: String
     let onSelect: (String) -> Void
 

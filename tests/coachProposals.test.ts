@@ -10,6 +10,7 @@ const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'slopmiles-proposals-test-'
 process.env.DATA_DIR = tmpDir;
 
 const db = await import('../server/db.js');
+db.saveCoachEnabled(true);
 const { createChatWorkspace } = await import('../server/services/coachWorkspace.js');
 const { applyCoachChatProposal, supersedeOverlappingProposals } = await import('../server/services/coachChat.js');
 

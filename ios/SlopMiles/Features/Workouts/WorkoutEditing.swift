@@ -67,7 +67,10 @@ nonisolated extension WorkoutTemplate {
         guard structure.warmup == nil, structure.cooldown == nil, structure.blocks.count == 1,
               let block = structure.blocks.first, block.repeat == 1, block.optional == nil, block.steps.count == 1,
               let step = block.steps.first, step.minSpeedMps == nil, step.minHeartrate == nil, step.inclinePercent == nil
-        else { return workout }
+        else {
+            workout.targetHrZone = nil
+            return workout
+        }
         workout.structure = nil
         workout.targetDurationMinutes = step.durationSeconds.map { $0 / 60 }
         workout.targetDistanceKm = step.distanceMeters.map { $0 / 1000 }

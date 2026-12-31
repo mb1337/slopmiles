@@ -4,7 +4,7 @@ import type { PlanDayChange } from '../../../shared/planEditing';
 import type { TrainingWeek } from '../../../shared/trainingWeeks';
 import type { UnitPreference } from '../../../shared/types';
 import { weekFileChanges, weekToShare, writeWorkoutFile, type SharedFile } from '../../../shared/workoutFiles';
-import { addToDay, clearWeek, copyWeek, downloadText } from '../../lib/planDays';
+import { addToDay, canPlanDay, clearWeek, copyWeek, downloadText, plannedWorkout } from '../../lib/planDays';
 import { ConfirmDialog } from '../ConfirmDialog';
 import { ImportButton } from './ImportButton';
 import { ImportDialog } from './PlanDialogs';
@@ -121,7 +121,7 @@ export function WeekPlanActions({
               if (changes.length === 0) throw new Error('The days in this file are over. Pick a later week.');
               return onChangePlan(changes);
             }
-            const day = week.days.find(({ isPast, workout }) => !isPast && !workout);
+            const day = week.days.find((entry) => canPlanDay(entry) && !plannedWorkout(entry));
             if (!day) throw new Error('This week has no free day. Import the workout from Workouts instead.');
             return onChangePlan([addToDay(importing.workout, day.date)]);
           }}

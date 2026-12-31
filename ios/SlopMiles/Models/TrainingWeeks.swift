@@ -164,22 +164,29 @@ nonisolated enum TrainingWeekBuilder {
         var weeks: [TrainingWeek] = []
         var guardCount = 0
 
+        func pickPlanReport(from candidates: [WeeklyReport], start: String, end: String) -> WeeklyReport? {
+            if let exact = candidates.first(where: { $0.planStartDate == start }) { return exact }
+            var best: WeeklyReport?
+            var bestOverlap = 0
+            for report in candidates {
+                let overlap = report.analysis.plan.count { $0.date >= start && $0.date <= end }
+                if overlap > bestOverlap {
+                    bestOverlap = overlap
+                    best = report
+                }
+            }
+            return best
+        }
+        let coachReports = reports.filter { $0.generatorMode != "manual" }
+
         while cursor >= firstWeekStart, guardCount < 260 {
             guardCount += 1
             let start = cursor
             let end = addDays(start, 6)
 
-            var planReport = reports.first { $0.planStartDate == start }
-            if planReport == nil {
-                var bestOverlap = 0
-                for report in reports {
-                    let overlap = report.analysis.plan.count { $0.date >= start && $0.date <= end }
-                    if overlap > bestOverlap {
-                        bestOverlap = overlap
-                        planReport = report
-                    }
-                }
-            }
+            // Prefer a coach-generated report over a trimmed hand-built stub for the same week.
+            let planReport = pickPlanReport(from: coachReports, start: start, end: end)
+                ?? pickPlanReport(from: reports, start: start, end: end)
 
             var days: [TrainingDay] = []
             var weekRuns: [SyncedRun] = []

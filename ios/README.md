@@ -169,7 +169,8 @@ If the token is revoked (in the web app's **Settings → Connection** or with `n
 
 | Folder | Contents |
 | --- | --- |
-| `SlopMiles/App` | App entry and `AppDelegate` (APNs token, notification taps), `AppModel` (discovery, pairing, sign-out), `AppSession` (signed-in data), `MainTabView` and `AppSidebar` (tabs, and iPad's sidebar and menu bar commands), `CoachStore` (chat), `PushStore` (this server's notifications), `WidgetSync` (publishes the widget snapshots) |
+| `SlopMiles/App` | App entry and `AppDelegate` (APNs token, notification taps), `AppModel` (discovery, pairing, sign-out), `AppSession` (signed-in data), `MainTabView` and `AppSidebar` (tabs, and iPad's sidebar and menu bar commands), `CoachStore` (chat), `PushStore` (this server's notifications), `WidgetSync` (publishes the widget snapshots), `TrainingMove` (copies training between this phone and a server) |
+| `SlopMiles/Engine` | `TrainingEngine`, `TrainingStore`, and bundled `engine.js` (runs `server/trainingRoutes.ts` and `server/db.ts` in JavaScriptCore on local SQLite when no server is connected) |
 | `SlopMiles/Notifications` | `PushRegistrar` (permission, device token, tapped-notification routes) and APNs environment detection |
 | `SlopMiles/Networking` | `APIClient` (one method per endpoint), `APIError`, Keychain storage |
 | `SlopMiles/Models` | `Codable` mirrors of the types in `shared/types.ts` that the app uses |

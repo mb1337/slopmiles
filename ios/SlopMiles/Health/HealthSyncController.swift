@@ -7,6 +7,11 @@ protocol HealthChangeObserving: AnyObject {
     var isObserving: Bool { get }
     func start(onUpdate: @escaping @MainActor @Sendable () async -> Void)
     func stop()
+    func stop(keepBackgroundDelivery: Bool)
+}
+
+extension HealthChangeObserving {
+    func stop(keepBackgroundDelivery: Bool) { stop() }
 }
 
 private final class HealthKitChangeObserver: HealthChangeObserving {
@@ -44,10 +49,14 @@ private final class HealthKitChangeObserver: HealthChangeObserving {
         }
     }
 
-    func stop() {
+    func stop() { stop(keepBackgroundDelivery: false) }
+
+    func stop(keepBackgroundDelivery: Bool) {
         for query in observerQueries { store.stop(query) }
         observerQueries.removeAll()
-        store.disableAllBackgroundDelivery { _, _ in }
+        if !keepBackgroundDelivery {
+            store.disableAllBackgroundDelivery { _, _ in }
+        }
     }
 }
 
@@ -158,11 +167,11 @@ final class HealthSyncController {
         Task { try? await sync(reason: .foreground) }
     }
 
-    /// Called on sign-out.
-    func stop() {
+    /// Called on sign-out or session handoff.
+    func stop(keepBackgroundDelivery: Bool = false) {
         isStopped = true
         currentSync?.task.cancel()
-        stopObserving()
+        observer.stop(keepBackgroundDelivery: keepBackgroundDelivery)
     }
 
     func refreshStatus() async {
@@ -182,7 +191,8 @@ final class HealthSyncController {
     }
 
     private func isOtherDevice(_ uploader: AppleHealthStatus.Uploader?) -> Bool {
-        guard let id = uploader?.id, let own = deviceID() else { return false }
+        // Without a server, only this device writes to the local database (even after backup restore).
+        guard session?.isLocal != true, let id = uploader?.id, let own = deviceID() else { return false }
         return id != own
     }
 
@@ -411,16 +421,25 @@ final class HealthSyncController {
             session.applySettings(response.settings)
             // HealthKit also reports new workouts while the app is open, so show them right away.
             // In the background the reload waits until the app is opened again; only the Fitness
-            // widget and the watch are brought up to date.
-            // Without a server, that includes the reminders this phone set.
-            if reason != .background || sourceChanged || session.isLocal || !isAppInBackground() {
+            // widget and the watch are brought up to date (plus local reminders without a server).
+            if reason == .background, isAppInBackground() {
+                if session.isLocal {
+                    await session.finishLocalBackgroundSync()
+                } else if sourceChanged {
+                    await session.reloadAfterHealthSync(
+                        autoAmendmentStarted: response.autoAmendmentStarted == true,
+                        sourceChanged: true
+                    )
+                    await session.refreshWatchInBackground()
+                } else {
+                    await session.loadFitness()
+                    await session.refreshWatchInBackground()
+                }
+            } else {
                 await session.reloadAfterHealthSync(
                     autoAmendmentStarted: response.autoAmendmentStarted == true,
                     sourceChanged: sourceChanged
                 )
-            } else {
-                await session.loadFitness()
-                await session.refreshWatchInBackground()
             }
         } catch where error.isCancellation {
             throw CancellationError()
