@@ -1382,6 +1382,7 @@ function stageCoachChatProposal(
       // A time the coach changed no longer comes from that run.
       finishRunId: upd.finishTime === existing.finishTime ? existing.finishRunId : undefined,
       notes: upd.notes?.trim() || undefined,
+      updatedAt: new Date().toISOString(),
     };
     racesById.set(next.id, next);
     raceUpdates.push(next);

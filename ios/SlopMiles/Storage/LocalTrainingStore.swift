@@ -28,40 +28,10 @@ actor LocalTrainingStore {
 
     func loadSettings(isServerConnected: Bool = false) async throws -> AppSettings {
         let synced = try await db.loadSyncedSettings()
-        let defaultUnits: UnitPreference = Locale.current.measurementSystem == .metric ? .km : .mi
-        let athlete = synced.athlete?.value ?? AthleteProfile(
-            name: "",
-            goalEvent: "",
-            runDaysPerWeek: nil,
-            preferredLongRunDay: "",
-            units: defaultUnits,
-            location: "",
-            injuriesOrConstraints: "",
-            coachingPhilosophy: "",
-            strengthDaysPerWeek: 0,
-            strengthEquipment: "",
-            strengthNotes: ""
-        )
-        let schedule = synced.schedule?.value ?? ScheduleConfig(
-            enabled: false,
-            dayOfWeek: 0,
-            hour: 19,
-            minute: 0,
-            timezone: TimeZone.current.identifier,
-            lookbackDays: 7,
-            assessmentLookbackDays: 84
-        )
-        let defaultTimes = synced.defaultWorkoutTimes?.value ?? [
-            "monday": "07:00", "tuesday": "07:00", "wednesday": "07:00",
-            "thursday": "07:00", "friday": "07:00", "saturday": "08:00", "sunday": "08:00",
-        ]
-        let notifications = synced.notifications?.value ?? PushNotificationConfig(
-            workoutsEnabled: true,
-            workoutLeadMinutes: 30,
-            weeklyReviewsEnabled: true,
-            assessmentsEnabled: true,
-            chatRepliesEnabled: true
-        )
+        let athlete = synced.athlete?.value ?? .phoneDefault
+        let schedule = synced.schedule?.value ?? .phoneDefault
+        let defaultTimes = synced.defaultWorkoutTimes?.value ?? Self.defaultWorkoutTimes
+        let notifications = synced.notifications?.value ?? .phoneDefault
         let themeColor = synced.themeColor?.value ?? .tangerine
         let themeMode = synced.themeMode?.value ?? "system"
         let dataSource = try await db.syncMetaString("data_source") ?? "apple_health"
@@ -133,20 +103,14 @@ actor LocalTrainingStore {
         return try await loadSettings(isServerConnected: isServerConnected)
     }
 
+    /// Without a server, days follow the phone's time zone.
     func setTimeZone(_ identifier: String, isServerConnected: Bool = false) async throws -> AppSettings {
-        var current = try await loadSettings(isServerConnected: isServerConnected)
-        if current.schedule.timezone != identifier {
-            current.schedule.timezone = identifier
-            try await db.saveSetting("schedule", value: current.schedule, updatedAt: LocalDatabase.isoNow(), markDirty: true)
-            notifyMutated()
-        }
+        try await db.setScheduleTimeZone(identifier)
         return try await loadSettings(isServerConnected: isServerConnected)
     }
 
     func updatePushConfig(_ patch: PushConfigPatch, isServerConnected: Bool = false) async throws -> AppSettings {
-        var cfg = try await loadSettings(isServerConnected: isServerConnected).notifications ?? PushNotificationConfig(
-            workoutsEnabled: true, workoutLeadMinutes: 30, weeklyReviewsEnabled: true, assessmentsEnabled: true, chatRepliesEnabled: true
-        )
+        var cfg = try await loadSettings(isServerConnected: isServerConnected).notifications ?? .phoneDefault
         if let v = patch.workoutsEnabled { cfg.workoutsEnabled = v }
         if let v = patch.workoutLeadMinutes { cfg.workoutLeadMinutes = max(0, min(1440, v)) }
         if let v = patch.weeklyReviewsEnabled { cfg.weeklyReviewsEnabled = v }
@@ -202,15 +166,16 @@ actor LocalTrainingStore {
 
         var reports: [WeeklyReport] = []
         var groupedByReport: [String: [PlannedWorkout]] = [:]
-        var standaloneByWeek: [String: [SyncPlannedWorkout]] = [:]
+        /// By the ID of the week the server keeps them in. Weeks it doesn't have go by their first day.
+        var plannedByHand: [String: [SyncPlannedWorkout]] = [:]
         let reviewIDs = Set(reviews.map(\.id))
 
         for item in plannedItems {
             if let rid = item.reportId, reviewIDs.contains(rid) {
                 groupedByReport[rid, default: []].append(hydrate(item))
             } else {
-                let ws = TrainingWeekBuilder.weekStart(for: item.date, weekStartDow: weekStartDow)
-                standaloneByWeek[ws, default: []].append(item)
+                let weekStart = TrainingWeekBuilder.weekStart(for: item.date, weekStartDow: weekStartDow)
+                plannedByHand[item.reportId ?? "manual-\(weekStart)", default: []].append(item)
             }
         }
 
@@ -246,19 +211,20 @@ actor LocalTrainingStore {
         }
 
         // Standalone manual planned workouts grouped into virtual weekly containers for the UI
-        for (weekStart, items) in standaloneByWeek {
+        for (id, items) in plannedByHand {
             let plan = items.map(hydrate).sorted { $0.date < $1.date }
-            guard !plan.isEmpty else { continue }
+            guard let first = plan.first, let last = plan.last else { continue }
+            let weekStart = TrainingWeekBuilder.weekStart(for: first.date, weekStartDow: weekStartDow)
             let createdAt = items.map(\.createdAt).min() ?? LocalDatabase.isoNow()
             let weekEnd = TrainingWeekBuilder.addDays(weekStart, 6)
             reports.append(WeeklyReport(
-                id: "manual-\(weekStart)",
+                id: id,
                 createdAt: createdAt,
                 amendedAt: nil,
                 weekStartDate: TrainingWeekBuilder.addDays(weekStart, -7),
                 weekEndDate: TrainingWeekBuilder.addDays(weekStart, -1),
-                planStartDate: min(weekStart, plan.first!.date),
-                planEndDate: max(weekEnd, plan.last!.date),
+                planStartDate: weekStart,
+                planEndDate: max(weekEnd, last.date),
                 dataSource: dataSource,
                 generatorMode: "manual",
                 modelUsed: "",
@@ -276,203 +242,76 @@ actor LocalTrainingStore {
         return reports.sorted { $0.createdAt > $1.createdAt }
     }
 
-    /// Hand-planning edits directly mutate first-class `planned_workouts` rows.
+    /// All days change together, from what was planned before, so two days can trade places. Mirrors
+    /// `applyPlanDayChanges` in shared/planEditing.ts and `changePlanDays` in server/services/planEdits.ts.
     func changePlanDays(_ changes: [PlanDayChange]) async throws -> [WeeklyReport] {
         let settings = try await loadSettings()
-        let dataSource = settings.dataSource
-        let tz = TimeZone(identifier: settings.schedule.timezone) ?? .current
-        let today = DateFormatting.today(in: tz)
-        let defaultTimes = settings.defaultWorkoutTimes ?? [:]
-        let courses = try await db.listCourses()
-        let courseByID = Dictionary(uniqueKeysWithValues: courses.map { ($0.id, $0) })
-
-        let existingItems = try await db.listPlannedWorkouts(dataSource: dataSource)
-        var byDate: [String: SyncPlannedWorkout] = [:]
-        for item in existingItems {
-            byDate[item.date] = item
+        let today = DateFormatting.today(in: TimeZone(identifier: settings.schedule.timezone) ?? .current)
+        guard changes.allSatisfy({ $0.date >= today }) else {
+            throw APIError.server(status: 400, message: String(localized: "Past days can't be changed."))
         }
+        let weekStartDow = TrainingWeekBuilder.weekStartDow(reviewDayOfWeek: settings.schedule.dayOfWeek)
+        let items = try await db.listPlannedWorkouts(dataSource: settings.dataSource)
+        let itemByID = Dictionary(items.map { ($0.id, $0) }) { first, _ in first }
+        let reports = try await loadReports()
+        // The newest plan for a day is the one the app shows.
+        var planned: [String: PlannedWorkout] = [:]
+        for workout in reports.flatMap(\.analysis.plan) where planned[workout.date] == nil { planned[workout.date] = workout }
+        let result = try PlanDayEditor(
+            changes: changes, planned: planned, courses: try await db.listCourses(), defaultTimes: settings.defaultWorkoutTimes ?? [:]
+        ).result()
 
-        let changedDates = Set(changes.map(\.date))
-        let nowIso = LocalDatabase.isoNow()
-
-        for change in changes {
-            let date = change.date
-            guard date >= today else {
-                throw APIError.server(status: 400, message: String(localized: "Past days can't be changed."))
-            }
-
-            if change.clears {
-                if let existing = byDate[date] {
-                    try await db.deletePlannedWorkout(id: existing.id, deletedAt: nowIso, recordTombstone: true)
-                    byDate.removeValue(forKey: date)
-                }
-                continue
-            }
-
-            if let sourceDate = change.from {
-                guard let sourceItem = existingItems.first(where: { $0.date == sourceDate }) else {
-                    if let existing = byDate[date] {
-                        try await db.deletePlannedWorkout(id: existing.id, deletedAt: nowIso, recordTombstone: true)
-                        byDate.removeValue(forKey: date)
-                    }
-                    continue
-                }
-                let isMove = changedDates.contains(sourceDate)
-                var movedWorkout = sourceItem.workout
-                movedWorkout.date = date
-                movedWorkout.dayOfWeek = Self.weekdayName(for: date)
-                if !isMove {
-                    // Copy gets a brand-new ID and strips completion & notes.
-                    movedWorkout.id = UUID().uuidString.lowercased()
-                    movedWorkout.completed = nil
-                    movedWorkout.completionSource = nil
-                    movedWorkout.matchedRun = nil
-                    movedWorkout.matchedRuns = nil
-                    movedWorkout.strengthCompleted = nil
-                    movedWorkout.strengthCompletionSource = nil
-                    movedWorkout.matchedStrength = nil
-                    movedWorkout.athleteNotes = nil
-                }
-                if let existing = byDate[date], existing.id != movedWorkout.id {
-                    try await db.deletePlannedWorkout(id: existing.id, deletedAt: nowIso, recordTombstone: true)
-                }
-                let nextItem = SyncPlannedWorkout(
-                    id: movedWorkout.id,
-                    date: date,
-                    reportId: isMove ? sourceItem.reportId : nil,
-                    dataSource: dataSource,
-                    origin: isMove ? sourceItem.origin : "manual",
-                    workout: movedWorkout,
-                    createdAt: isMove ? sourceItem.createdAt : nowIso,
-                    updatedAt: nowIso
-                )
-                try await db.savePlannedWorkout(nextItem, markDirty: true)
-                byDate[date] = nextItem
-                continue
-            }
-
-            // Adding / replacing workout and/or strength on `date`
-            var baseItem = byDate[date]
-            var currentWorkout = baseItem?.workout
-
-            switch change.workout {
-            case .keep:
-                break
-            case .remove:
-                if let cur = currentWorkout, let addon = cur.normalizedStrengthAddon {
-                    // Keep standalone strength if only the run was removed.
-                    currentWorkout = PlannedWorkout(
-                        id: cur.id, dayOfWeek: Self.weekdayName(for: date), date: date,
-                        scheduledTime: cur.scheduledTime, scheduledTimeCustomized: cur.scheduledTimeCustomized,
-                        title: addon, workoutType: .strength, targetDistanceKm: 0, targetDurationMinutes: 30,
-                        strengthStructure: cur.strengthStructure, athleteNotes: cur.athleteNotes
-                    )
-                } else {
-                    currentWorkout = nil
-                }
-            case .set(let template):
-                let keepExisting = (change.editing != nil && currentWorkout?.id == change.editing)
-                let newID = keepExisting ? currentWorkout!.id : UUID().uuidString.lowercased()
-                let course = template.courseId.flatMap { courseByID[$0]?.course }
-                let weekdayKey = Self.weekdayName(for: date).lowercased()
-                let scheduled = keepExisting ? currentWorkout?.scheduledTime : defaultTimes[weekdayKey]
-                let workout = PlannedWorkout(
-                    id: newID,
-                    dayOfWeek: Self.weekdayName(for: date),
-                    date: date,
-                    scheduledTime: scheduled,
-                    scheduledTimeCustomized: keepExisting ? currentWorkout?.scheduledTimeCustomized : nil,
-                    title: template.title,
-                    workoutType: template.workoutType,
-                    targetDistanceKm: template.targetDistanceKm ?? 0,
-                    targetDurationMinutes: template.targetDurationMinutes ?? 0,
-                    targetPaceDescription: template.targetPaceDescription,
-                    targetHrZone: template.targetHrZone,
-                    details: nil,
-                    structure: template.structure,
-                    treadmill: template.treadmill,
-                    track: template.track,
-                    course: course,
-                    strengthAddon: template.workoutType == .strength ? nil : currentWorkout?.normalizedStrengthAddon,
-                    strengthStructure: template.workoutType == .strength ? template.strengthStructure : currentWorkout?.strengthStructure,
-                    rationale: nil,
-                    completed: keepExisting ? currentWorkout?.completed : nil,
-                    completionSource: keepExisting ? currentWorkout?.completionSource : nil,
-                    matchedRun: keepExisting ? currentWorkout?.matchedRun : nil,
-                    matchedRuns: keepExisting ? currentWorkout?.matchedRuns : nil,
-                    strengthCompleted: keepExisting ? currentWorkout?.strengthCompleted : nil,
-                    strengthCompletionSource: keepExisting ? currentWorkout?.strengthCompletionSource : nil,
-                    matchedStrength: keepExisting ? currentWorkout?.matchedStrength : nil,
-                    athleteNotes: keepExisting ? currentWorkout?.athleteNotes : nil
-                )
-                currentWorkout = workout
-            }
-
-            switch change.strength {
-            case .keep:
-                break
-            case .remove:
-                if var cur = currentWorkout {
-                    if cur.workoutType == .strength {
-                        currentWorkout = nil
-                    } else {
-                        cur.strengthAddon = nil
-                        cur.strengthStructure = nil
-                        cur.strengthCompleted = nil
-                        cur.strengthCompletionSource = nil
-                        cur.matchedStrength = nil
-                        currentWorkout = cur
-                    }
-                }
-            case .set(let template):
-                if var cur = currentWorkout, cur.workoutType != .strength {
-                    cur.strengthAddon = template.title
-                    cur.strengthStructure = template.strengthStructure
-                    currentWorkout = cur
-                } else {
-                    let weekdayKey = Self.weekdayName(for: date).lowercased()
-                    currentWorkout = PlannedWorkout(
-                        id: currentWorkout?.id ?? UUID().uuidString.lowercased(),
-                        dayOfWeek: Self.weekdayName(for: date),
-                        date: date,
-                        scheduledTime: currentWorkout?.scheduledTime ?? defaultTimes[weekdayKey],
-                        scheduledTimeCustomized: currentWorkout?.scheduledTimeCustomized,
-                        title: template.title,
-                        workoutType: .strength,
-                        targetDistanceKm: 0,
-                        targetDurationMinutes: template.targetDurationMinutes ?? 30,
-                        details: nil,
-                        strengthStructure: template.strengthStructure,
-                        athleteNotes: currentWorkout?.athleteNotes
-                    )
-                }
-            }
-
-            if let finalWorkout = currentWorkout {
-                if let prev = baseItem, prev.id != finalWorkout.id {
-                    try await db.deletePlannedWorkout(id: prev.id, deletedAt: nowIso, recordTombstone: true)
-                }
-                let saved = SyncPlannedWorkout(
-                    id: finalWorkout.id,
-                    date: date,
-                    reportId: baseItem?.reportId,
-                    dataSource: dataSource,
-                    origin: baseItem?.origin ?? "manual",
-                    workout: finalWorkout,
-                    createdAt: baseItem?.createdAt ?? nowIso,
-                    updatedAt: nowIso
-                )
-                try await db.savePlannedWorkout(saved, markDirty: true)
-                byDate[date] = saved
-            } else if let prev = baseItem {
-                try await db.deletePlannedWorkout(id: prev.id, deletedAt: nowIso, recordTombstone: true)
-                byDate.removeValue(forKey: date)
-            }
+        let now = LocalDatabase.isoNow()
+        let kept = Set(result.values.compactMap { $0?.id })
+        let saved = result.compactMap { date, workout -> SyncPlannedWorkout? in
+            guard let workout else { return nil }
+            let before = itemByID[workout.id]
+            let weekStart = TrainingWeekBuilder.weekStart(for: date, weekStartDow: weekStartDow)
+            let week = reports.first { report in planned[date].map { day in report.analysis.plan.contains { $0.id == day.id } } ?? false }
+                ?? reports.first { $0.planStartDate <= date && $0.planEndDate >= date }
+            return SyncPlannedWorkout(
+                id: workout.id, date: date,
+                // A week that only this device knows has an ID made of its first day.
+                reportId: week.flatMap { $0.id == "manual-\(weekStart)" ? nil : $0.id },
+                dataSource: settings.dataSource, origin: before?.origin ?? "manual", workout: workout,
+                createdAt: before?.createdAt ?? now, updatedAt: now
+            )
         }
+        // Out of every plan, or an older one would show through.
+        let deleted = items.filter { result.keys.contains($0.date) && !kept.contains($0.id) }.map(\.id)
+        try await db.changePlannedWorkouts(deleting: deleted, saving: saved, at: now)
 
         try await recomputeWorkoutMatches()
         notifyMutated()
         return try await loadReports()
+    }
+
+    // MARK: - Workout Comparison
+
+    /// What was run for each step of a planned workout.
+    func workoutComparison(workoutID: String) async throws -> WorkoutComparison? {
+        guard let workout = try await loadReports().flatMap(\.analysis.plan).first(where: { $0.id == workoutID }) else { return nil }
+        return try await compare(workout)
+    }
+
+    /// The same for a workout started by itself.
+    func workoutComparison(runID: String) async throws -> WorkoutComparison? {
+        guard let run = try await loadRuns(limit: 0).runs.first(where: { $0.id == runID }),
+              let workout = PlannedWorkout(adHoc: run, date: run.localDay(in: .current)) else { return nil }
+        return try await compare(workout)
+    }
+
+    private func compare(_ workout: PlannedWorkout) async throws -> WorkoutComparison? {
+        guard let structure = workout.structure, !workout.sessionRuns.isEmpty else { return nil }
+        let all = try await loadRuns(limit: 0).runs
+        let runs = workout.sessionRuns.compactMap { matched in all.first { $0.id == matched.runId } }
+        // Part of a session says little about the whole.
+        guard runs.count == workout.sessionRuns.count else { return nil }
+        var recordings: [String: HealthWorkoutUpload] = [:]
+        for run in runs { recordings[run.id] = try await db.loadRecording(id: run.id) }
+        return LocalWorkoutComparison.compare(
+            structure, runs: runs, recordings: recordings, treadmill: runs.contains { $0.isTreadmillRun(workout: workout) }
+        )
     }
 
     func updateWorkout(reportID: String, workoutID: String, patch: APIClient.WorkoutPatch) async throws -> WeeklyReport {
@@ -523,20 +362,9 @@ actor LocalTrainingStore {
     }
 
     func deleteReport(id: String) async throws {
-        let nowIso = LocalDatabase.isoNow()
-        let items = try await db.listPlannedWorkouts()
-        if id.hasPrefix("manual-") {
-            let weekStart = String(id.dropFirst("manual-".count))
-            let weekEnd = TrainingWeekBuilder.addDays(weekStart, 6)
-            for item in items where item.reportId == nil && item.date >= weekStart && item.date <= weekEnd {
-                try await db.deletePlannedWorkout(id: item.id, deletedAt: nowIso, recordTombstone: true)
-            }
-        } else {
-            for item in items where item.reportId == id {
-                try await db.deletePlannedWorkout(id: item.id, deletedAt: nowIso, recordTombstone: true)
-            }
-            try await db.deleteWeeklyReview(id: id)
-        }
+        guard let report = try await loadReports().first(where: { $0.id == id }) else { return }
+        try await db.changePlannedWorkouts(deleting: report.analysis.plan.map(\.id), saving: [], at: LocalDatabase.isoNow())
+        try await db.deleteWeeklyReview(id: id)
         notifyMutated()
     }
 
@@ -637,7 +465,7 @@ actor LocalTrainingStore {
 
         var deletedCount = 0
         if let deleted = request.deletedWorkoutIds, !deleted.isEmpty {
-            try await db.deleteActivities(ids: deleted, source: "apple_health")
+            try await db.deleteActivities(ids: deleted, source: "apple_health", recordTombstones: true)
             deletedCount = deleted.count
         }
 
@@ -649,10 +477,18 @@ actor LocalTrainingStore {
 
         let existingRuns = try await db.listRawActivityRuns(source: "apple_health")
         let allDaily = try await db.listDailyMetrics(source: "apple_health")
-        let chars: HealthCharacteristicsUpload? = (try await db.syncMetaString("health_characteristics_json"))?
-            .data(using: .utf8)
-            .flatMap { try? JSONDecoder().decode(HealthCharacteristicsUpload.self, from: $0) }
-        let hrProfile = LocalHealthAnalytics.HRProfile.build(runs: existingRuns, dailyMetrics: allDaily, characteristics: chars)
+        for upload in request.workouts ?? [] {
+            if let series = upload.series { try await db.saveActivitySeries(activityId: upload.id, series: series) }
+        }
+        let yearAgo = TrainingWeekBuilder.addDays(DateFormatting.today(in: tz), -365)
+        let observedMax = ((request.workouts ?? []).filter { $0.startDate >= yearAgo }.compactMap {
+            LocalHealthAnalytics.sustainedMaxHeartRate($0.series?.heartRate) ?? $0.stats?.heartRate?.max
+        }.filter { (100...225).contains($0) } + [try await db.observedMaxHeartRate(since: yearAgo)].compactMap(\.self)).max()
+        try await db.setSyncMetaString("observed_max_hr", observedMax.map { String($0) })
+        let hrProfile = LocalHealthAnalytics.HRProfile.build(
+            runs: existingRuns, dailyMetrics: allDaily, characteristics: try await healthCharacteristics(), observedMax: observedMax,
+            todayIso: DateFormatting.today(in: tz)
+        )
 
         let existingShoeAssignments = Set(try await db.listRunShoes().map(\.runId))
         let knownShoes = Set(try await db.listShoeRecords().map(\.id))
@@ -665,9 +501,6 @@ actor LocalTrainingStore {
                 from: DateFormatting.parseTimestamp(upload.startDate) ?? .now,
                 in: workoutTZ
             )
-            if let series = upload.series {
-                try await db.saveActivitySeries(activityId: upload.id, series: series)
-            }
             if LocalHealthAnalytics.isRunActivity(upload.activityType) {
                 // Tag watch-selected shoe only the first time a run arrives.
                 if let shoeId = upload.shoeId, knownShoes.contains(shoeId), !existingShoeAssignments.contains(upload.id) {
@@ -684,6 +517,7 @@ actor LocalTrainingStore {
 
         try await db.setSyncMetaString("health_last_sync_at", LocalDatabase.isoNow())
         if request.final {
+            try await updateZones(hrProfile, timeZone: tz, markDirty: markTelemetryDirty)
             try await recomputeWorkoutMatches()
             notifyMutated()
         }
@@ -697,6 +531,25 @@ actor LocalTrainingStore {
             deleted: deletedCount,
             autoAmendmentStarted: false
         )
+    }
+
+    private func healthCharacteristics() async throws -> HealthCharacteristicsUpload? {
+        try await db.syncMetaString("health_characteristics_json").flatMap {
+            try? JSONDecoder().decode(HealthCharacteristicsUpload.self, from: Data($0.utf8))
+        }
+    }
+
+    /// Works out every run again after the maximum heart rate changed: runs that came before it have the zones of
+    /// the old one. The number goes up when runs are worked out differently.
+    private func updateZones(_ profile: LocalHealthAnalytics.HRProfile, timeZone: TimeZone, markDirty: Bool) async throws {
+        let version = "2:\(Int(profile.maxHR))"
+        guard try await db.syncMetaString("hr_zones_version") != version else { return }
+        for id in try await db.recordedRunIDs() {
+            guard let recording = try await db.loadRecording(id: id) else { continue }
+            let run = LocalHealthAnalytics.projectRun(from: recording, source: "apple_health", hrProfile: profile, fallbackTimeZone: timeZone)
+            try await db.upsertActivityRun(run, summary: recording, localDate: run.localDay(in: timeZone), markDirty: markDirty)
+        }
+        try await db.setSyncMetaString("hr_zones_version", version)
     }
 
     func appleHealthStatus() async throws -> AppleHealthStatus {
@@ -738,7 +591,7 @@ actor LocalTrainingStore {
 
         // Group eligible non-ad-hoc runs by local date
         let eligibleRuns = runsResp.runs.filter { $0.adHocWorkout == nil && ($0.distanceMeters >= 400 || $0.movingTimeSeconds >= 180) }
-        var runsByDay = Dictionary(grouping: eligibleRuns) { $0.localDay(in: tz) }
+        let runsByDay = Dictionary(grouping: eligibleRuns) { $0.localDay(in: tz) }
 
         // Group eligible strength workouts (>= 180s, non-ad-hoc) by local date
         let eligibleStrength = others.filter {
@@ -1191,16 +1044,14 @@ actor LocalTrainingStore {
         let races = try await db.listRaces()
         let runs = try await loadRuns(limit: 5000).runs
         let daily = try await db.listDailyMetrics(source: settings.dataSource)
-        let chars: HealthCharacteristicsUpload? = (try await db.syncMetaString("health_characteristics_json"))?
-            .data(using: .utf8)
-            .flatMap { try? JSONDecoder().decode(HealthCharacteristicsUpload.self, from: $0) }
         return LocalHealthAnalytics.buildFitness(
             todayIso: today,
             vdotHistory: history,
             races: races,
             runs: runs,
             dailyMetrics: daily,
-            characteristics: chars,
+            characteristics: try await healthCharacteristics(),
+            observedMaxHR: try await db.syncMetaString("observed_max_hr").flatMap(Double.init),
             dataSource: settings.dataSource,
             reviewDayOfWeek: settings.schedule.dayOfWeek,
             timeZone: tz
@@ -1308,7 +1159,12 @@ actor LocalTrainingStore {
 
     // MARK: - Helpers
 
-    private static func weekdayName(for isoDate: String) -> String {
+    static let defaultWorkoutTimes = [
+        "monday": "07:00", "tuesday": "07:00", "wednesday": "07:00",
+        "thursday": "07:00", "friday": "07:00", "saturday": "08:00", "sunday": "08:00",
+    ]
+
+    static func weekdayName(for isoDate: String) -> String {
         guard let date = DateFormatting.parseDay(isoDate) else { return "Monday" }
         let cal = Calendar(identifier: .gregorian)
         let dow = cal.component(.weekday, from: date)
@@ -1325,5 +1181,35 @@ actor LocalTrainingStore {
     private static func decodeDataURL(_ dataURL: String) -> Data? {
         guard let comma = dataURL.firstIndex(of: ",") else { return nil }
         return Data(base64Encoded: String(dataURL[dataURL.index(after: comma)...]), options: .ignoreUnknownCharacters)
+    }
+}
+
+// MARK: - Settings nobody changed yet
+
+/// They aren't stored, so they never count as newer than what the athlete set on another device or the server.
+nonisolated extension AthleteProfile {
+    static var phoneDefault: AthleteProfile {
+        AthleteProfile(
+            name: "", goalEvent: "", runDaysPerWeek: nil, preferredLongRunDay: "",
+            units: Locale.current.measurementSystem == .metric ? .km : .mi, location: "", injuriesOrConstraints: "",
+            coachingPhilosophy: "", strengthDaysPerWeek: 0, strengthEquipment: "", strengthNotes: ""
+        )
+    }
+}
+
+nonisolated extension ScheduleConfig {
+    static var phoneDefault: ScheduleConfig {
+        ScheduleConfig(
+            enabled: false, dayOfWeek: 0, hour: 19, minute: 0, timezone: TimeZone.current.identifier,
+            lookbackDays: 7, assessmentLookbackDays: 84
+        )
+    }
+}
+
+nonisolated extension PushNotificationConfig {
+    static var phoneDefault: PushNotificationConfig {
+        PushNotificationConfig(
+            workoutsEnabled: true, workoutLeadMinutes: 30, weeklyReviewsEnabled: true, assessmentsEnabled: true, chatRepliesEnabled: true
+        )
     }
 }

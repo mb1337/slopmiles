@@ -135,7 +135,7 @@ actor CloudKitSyncBackend {
                 pending.append(.saveRecord(Self.recordID(type: .athleteSettings, id: "default", zone: Self.trainingZoneID)))
             }
             for tomb in batch.tombstones ?? [] {
-                pending.append(.deleteRecord(Self.recordID(type: tomb.entityType, id: tomb.entityId, zone: Self.trainingZoneID)))
+                pending.append(.deleteRecord(Self.recordID(forDeleted: tomb)))
             }
 
             // Single-writer TelemetryZone: only the primary HealthKit device (iPhone, or iPad if sole device) pushes lightweight summaries.
@@ -255,7 +255,10 @@ actor CloudKitSyncBackend {
         guard !pending.isEmpty else { return nil }
 
         return await CKSyncEngine.RecordZoneChangeBatch(pendingChanges: pending) { recordID in
-            await self.buildRecord(for: recordID)
+            if let record = await self.buildRecord(for: recordID) { return record }
+            // Deleted here since. If it only couldn't be read, it's still marked as not sent, and queued again.
+            engine.state.remove(pendingRecordZoneChanges: [.saveRecord(recordID)])
+            return nil
         }
     }
 
@@ -322,28 +325,25 @@ actor CloudKitSyncBackend {
 
             case .athleteSettings:
                 let settings = try await db.loadSyncedSettings()
+                guard !settings.isEmpty else { return nil }
                 record["payload"] = try encodeString(settings)
                 record["updatedAt"] = LocalDatabase.isoNow()
 
             case .activityRun:
-                guard let run = try await db.listRawActivityRuns().first(where: { $0.id == entityID }) else { return nil }
+                guard let (run, updatedAt) = try await db.telemetryRun(id: entityID) else { return nil }
                 record["payload"] = try encodeString(run)
                 record["writerIsPhone"] = (await MainActor.run { UIDevice.current.userInterfaceIdiom == .phone }) ? 1 : 0
-                record["updatedAt"] = LocalDatabase.isoNow()
+                record["updatedAt"] = updatedAt
 
             case .activityOther:
-                guard var workout = try await db.loadActivitySummary(id: entityID) else { return nil }
-                workout.series = nil
-                let rec = SyncOtherActivityRecord(source: "apple_health", workout: workout, updatedAt: LocalDatabase.isoNow())
+                guard let rec = try await db.telemetryOther(id: entityID) else { return nil }
                 record["payload"] = try encodeString(rec)
                 record["updatedAt"] = rec.updatedAt
 
             case .dailyMetrics:
                 let parts = entityID.split(separator: ":", maxSplits: 1).map(String.init)
                 guard parts.count == 2 else { return nil }
-                let (source, date) = (parts[0], parts[1])
-                guard let day = try await db.listDailyMetrics(source: source, startDate: date).first(where: { $0.date == date }) else { return nil }
-                let rec = SyncDailyMetricsRecord(source: source, metrics: day, updatedAt: LocalDatabase.isoNow())
+                guard let rec = try await db.telemetryDay(source: parts[0], date: parts[1]) else { return nil }
                 record["payload"] = try encodeString(rec)
                 record["updatedAt"] = rec.updatedAt
 
@@ -375,58 +375,9 @@ actor CloudKitSyncBackend {
             }
 
             // Persist encoded CKRecord system fields for conflict resolution.
-            if let metaData = Self.encodeSystemFields(of: record) {
-                try? await db.saveCloudKitSystemFields(
-                    zone: record.recordID.zoneID.zoneName,
-                    recordType: record.recordType,
-                    recordName: record.recordID.recordName,
-                    data: metaData
-                )
-            }
+            await saveSystemFields(of: record)
 
-            guard let (entityType, _) = Self.parseRecordID(record.recordID),
-                  let json = record["payload"] as? String,
-                  let data = json.data(using: .utf8) else { continue }
-
-            switch entityType {
-            case .plannedWorkout:
-                if let item = try? decoder.decode(SyncPlannedWorkout.self, from: data) { batch.plannedWorkouts.append(item); anyApplied = true }
-            case .savedWorkout:
-                if let item = try? decoder.decode(SavedWorkout.self, from: data) { batch.savedWorkouts.append(item); anyApplied = true }
-            case .shoe:
-                if let item = try? decoder.decode(SyncShoeRecord.self, from: data) {
-                    if let asset = record["photoAsset"] as? CKAsset, let url = asset.fileURL, let bytes = try? Data(contentsOf: url) {
-                        _ = try? await db.saveBlob(bytes)
-                    }
-                    batch.shoes.append(item)
-                    anyApplied = true
-                }
-            case .course:
-                if let item = try? decoder.decode(MeasuredCourse.self, from: data) { batch.courses.append(item); anyApplied = true }
-            case .race:
-                if let item = try? decoder.decode(RaceEvent.self, from: data) { batch.races.append(item); anyApplied = true }
-            case .vdotEntry:
-                if let item = try? decoder.decode(VdotHistoryEntry.self, from: data) { batch.vdotEntries.append(item); anyApplied = true }
-            case .runShoe:
-                if let item = try? decoder.decode(SyncRunShoeAssignment.self, from: data) { batch.runShoes.append(item); anyApplied = true }
-            case .runNote:
-                if let item = try? decoder.decode(RunNote.self, from: data) { batch.runNotes.append(item); anyApplied = true }
-            case .runCorrection:
-                if let item = try? decoder.decode(SyncRunCorrection.self, from: data) { batch.runCorrections.append(item); anyApplied = true }
-            case .athleteSettings:
-                if let settings = try? decoder.decode(SyncedSettingsPayload.self, from: data) { batch.settings = settings; anyApplied = true }
-            case .activityRun:
-                if (record["writerIsPhone"] as? Int) == 1 {
-                    try? await db.setSyncMetaString("telemetry_writer_is_phone", "1")
-                }
-                if let run = try? decoder.decode(SyncedRun.self, from: data) { batch.activityRuns.append(run); anyApplied = true }
-            case .activityOther:
-                if let other = try? decoder.decode(SyncOtherActivityRecord.self, from: data) { batch.activityOthers.append(other); anyApplied = true }
-            case .dailyMetrics:
-                if let day = try? decoder.decode(SyncDailyMetricsRecord.self, from: data) { batch.dailyMetrics.append(day); anyApplied = true }
-            default:
-                break
-            }
+            if await read(record, into: &batch) { anyApplied = true }
         }
 
         for del in fetched.deletions {
@@ -436,7 +387,9 @@ actor CloudKitSyncBackend {
                 continue
             }
             if let (entityType, entityID) = Self.parseRecordID(del.recordID) {
-                tombstones.append(SyncTombstone(entityType: entityType, entityId: entityID, deletedAt: LocalDatabase.isoNow()))
+                // iCloud doesn't say when it was deleted. An edit that still has to be sent wins, and any other row goes.
+                tombstones.append(SyncTombstone(entityType: entityType, entityId: entityID, deletedAt: ""))
+                await forgetSystemFields(of: del.recordID, type: del.recordType)
                 anyApplied = true
             }
         }
@@ -452,61 +405,126 @@ actor CloudKitSyncBackend {
         }
     }
 
+    /// Adds what a record holds. False when there's nothing in it that this version reads.
+    private func read(_ record: CKRecord, into batch: inout SyncEntityBatch) async -> Bool {
+        guard let (entityType, _) = Self.parseRecordID(record.recordID),
+              let json = record["payload"] as? String,
+              let data = json.data(using: .utf8) else { return false }
+
+        switch entityType {
+        case .plannedWorkout:
+            if let item = try? decoder.decode(SyncPlannedWorkout.self, from: data) { batch.plannedWorkouts.append(item); return true }
+        case .savedWorkout:
+            if let item = try? decoder.decode(SavedWorkout.self, from: data) { batch.savedWorkouts.append(item); return true }
+        case .shoe:
+            if let item = try? decoder.decode(SyncShoeRecord.self, from: data) {
+                if let asset = record["photoAsset"] as? CKAsset, let url = asset.fileURL, let bytes = try? Data(contentsOf: url) {
+                    _ = try? await db.saveBlob(bytes)
+                }
+                batch.shoes.append(item)
+                return true
+            }
+        case .course:
+            if let item = try? decoder.decode(MeasuredCourse.self, from: data) { batch.courses.append(item); return true }
+        case .race:
+            if let item = try? decoder.decode(RaceEvent.self, from: data) { batch.races.append(item); return true }
+        case .vdotEntry:
+            if let item = try? decoder.decode(VdotHistoryEntry.self, from: data) { batch.vdotEntries.append(item); return true }
+        case .runShoe:
+            if let item = try? decoder.decode(SyncRunShoeAssignment.self, from: data) { batch.runShoes.append(item); return true }
+        case .runNote:
+            if let item = try? decoder.decode(RunNote.self, from: data) { batch.runNotes.append(item); return true }
+        case .runCorrection:
+            if let item = try? decoder.decode(SyncRunCorrection.self, from: data) { batch.runCorrections.append(item); return true }
+        case .athleteSettings:
+            if let settings = try? decoder.decode(SyncedSettingsPayload.self, from: data) { batch.settings = settings; return true }
+        case .activityRun:
+            if (record["writerIsPhone"] as? Int) == 1 {
+                try? await db.setSyncMetaString("telemetry_writer_is_phone", "1")
+            }
+            if let run = try? decoder.decode(SyncedRun.self, from: data) { batch.activityRuns.append(run); return true }
+        case .activityOther:
+            if let other = try? decoder.decode(SyncOtherActivityRecord.self, from: data) { batch.activityOthers.append(other); return true }
+        case .dailyMetrics:
+            if let day = try? decoder.decode(SyncDailyMetricsRecord.self, from: data) { batch.dailyMetrics.append(day); return true }
+        default:
+            break
+        }
+        return false
+    }
+
+    /// Only what iCloud confirmed is clean, and only in the version it got. The rest goes with a later sync.
     private func handleSentChanges(_ sent: CKSyncEngine.Event.SentRecordZoneChanges) async {
-        var cleanRunIDs: [String] = []
-        var cleanOtherIDs: [String] = []
-        var cleanDailyKeys: [(date: String, source: String)] = []
-
         for saved in sent.savedRecords {
-            if let meta = Self.encodeSystemFields(of: saved) {
-                try? await db.saveCloudKitSystemFields(
-                    zone: saved.recordID.zoneID.zoneName,
-                    recordType: saved.recordType,
-                    recordName: saved.recordID.recordName,
-                    data: meta
-                )
-            }
-            if let (entityType, entityID) = Self.parseRecordID(saved.recordID) {
-                switch entityType {
-                case .activityRun: cleanRunIDs.append(entityID)
-                case .activityOther: cleanOtherIDs.append(entityID)
-                case .dailyMetrics:
-                    let parts = entityID.split(separator: ":", maxSplits: 1).map(String.init)
-                    if parts.count == 2 { cleanDailyKeys.append((date: parts[1], source: parts[0])) }
-                default: break
-                }
-            }
-        }
-
-        if !cleanRunIDs.isEmpty || !cleanOtherIDs.isEmpty || !cleanDailyKeys.isEmpty {
-            try? await db.markTelemetryClean(runIds: cleanRunIDs, otherIds: cleanOtherIDs, dailyKeys: cleanDailyKeys)
-        }
-
-        // Handle conflicts: update local CKRecord system fields to server's version and re-enqueue LWW merge.
-        for failed in sent.failedRecordSaves {
-            if failed.error.code == .serverRecordChanged, let serverRecord = failed.error.serverRecord {
-                if let meta = Self.encodeSystemFields(of: serverRecord) {
-                    try? await db.saveCloudKitSystemFields(
-                        zone: serverRecord.recordID.zoneID.zoneName,
-                        recordType: serverRecord.recordType,
-                        recordName: serverRecord.recordID.recordName,
-                        data: meta
-                    )
-                }
-                let serverAt = serverRecord["updatedAt"] as? String ?? ""
-                let localAt = failed.record["updatedAt"] as? String ?? ""
-                if localAt > serverAt {
-                    // Local edit is newer: re-enqueue with the updated server changeTag.
-                    engine?.state.add(pendingRecordZoneChanges: [.saveRecord(failed.record.recordID)])
-                }
+            await saveSystemFields(of: saved)
+            guard let (entityType, entityID) = Self.parseRecordID(saved.recordID) else { continue }
+            if saved.recordID.zoneID == Self.telemetryZoneID {
+                try? await db.markTelemetrySent(entityType, id: entityID, updatedAt: saved["updatedAt"] as? String ?? "")
             } else {
-                Self.log.error("CloudKit record save failed (\(failed.record.recordID.recordName)): \(failed.error.localizedDescription)")
+                var batch = SyncEntityBatch()
+                guard await read(saved, into: &batch) else { continue }
+                try? await db.markSent(SyncMutationBatch(batch))
             }
         }
 
-        if sent.failedRecordSaves.isEmpty && sent.failedRecordDeletes.isEmpty && (!sent.savedRecords.isEmpty || !sent.deletedRecordIDs.isEmpty) {
-            try? await db.clearAllDirtyFlagsAndTombstones()
+        for recordID in sent.deletedRecordIDs { await finishDeletion(recordID) }
+        for (recordID, error) in sent.failedRecordDeletes {
+            // It was never there, or another device deleted it.
+            if error.code == .unknownItem || error.code == .zoneNotFound {
+                await finishDeletion(recordID)
+            } else {
+                Self.log.error("CloudKit record deletion failed (\(recordID.recordName)): \(error.localizedDescription)")
+            }
         }
+
+        for failed in sent.failedRecordSaves {
+            let recordID = failed.record.recordID
+            switch failed.error.code {
+            case .serverRecordChanged:
+                guard let serverRecord = failed.error.serverRecord else { continue }
+                await saveSystemFields(of: serverRecord)
+                if Self.parseRecordID(recordID)?.0 == .athleteSettings {
+                    // One record has all settings, each with its own time: merge them before sending it again.
+                    var batch = SyncEntityBatch()
+                    if await read(serverRecord, into: &batch) {
+                        try? await db.applyRemoteSync(upserts: batch, tombstones: [])
+                        onRemoteChangesApplied?()
+                    }
+                } else if (failed.record["updatedAt"] as? String ?? "") <= (serverRecord["updatedAt"] as? String ?? "") {
+                    // The other device's edit is newer, and is fetched next.
+                    continue
+                }
+                engine?.state.add(pendingRecordZoneChanges: [.saveRecord(recordID)])
+            case .unknownItem:
+                // Deleted on another device, but edited here since: it's a new record.
+                await forgetSystemFields(of: recordID, type: failed.record.recordType)
+                engine?.state.add(pendingRecordZoneChanges: [.saveRecord(recordID)])
+            case .zoneNotFound, .userDeletedZone:
+                await forgetSystemFields(of: recordID, type: failed.record.recordType)
+                engine?.state.add(pendingDatabaseChanges: [.saveZone(CKRecordZone(zoneID: recordID.zoneID))])
+                engine?.state.add(pendingRecordZoneChanges: [.saveRecord(recordID)])
+            default:
+                Self.log.error("CloudKit record save failed (\(recordID.recordName)): \(failed.error.localizedDescription)")
+            }
+        }
+    }
+
+    private func finishDeletion(_ recordID: CKRecord.ID) async {
+        guard let (entityType, entityID) = Self.parseRecordID(recordID) else { return }
+        await forgetSystemFields(of: recordID, type: Self.ckRecordType(for: entityType))
+        try? await db.markDeletionSent(entityType, id: entityID)
+    }
+
+    /// CloudKit compares these to notice that another device changed the record.
+    private func saveSystemFields(of record: CKRecord) async {
+        guard let data = Self.encodeSystemFields(of: record) else { return }
+        try? await db.saveCloudKitSystemFields(
+            zone: record.recordID.zoneID.zoneName, recordType: record.recordType, recordName: record.recordID.recordName, data: data
+        )
+    }
+
+    private func forgetSystemFields(of recordID: CKRecord.ID, type: String) async {
+        try? await db.deleteCloudKitSystemFields(zone: recordID.zoneID.zoneName, recordType: type, recordName: recordID.recordName)
     }
 
     // MARK: - Helpers
@@ -530,6 +548,17 @@ actor CloudKitSyncBackend {
 
     private static func recordID(type: SyncEntityType, id: String, zone: CKRecordZone.ID) -> CKRecord.ID {
         CKRecord.ID(recordName: "\(type.rawValue)|\(id)", zoneID: zone)
+    }
+
+    /// Activities are in their own zone, by an ID without the source that their tombstone has.
+    private static func recordID(forDeleted tomb: SyncTombstone) -> CKRecord.ID {
+        switch tomb.entityType {
+        case .activityRun, .activityOther:
+            let id = tomb.entityId.split(separator: ":", maxSplits: 1).last.map(String.init) ?? tomb.entityId
+            return recordID(type: tomb.entityType, id: id, zone: telemetryZoneID)
+        case .dailyMetrics: return recordID(type: tomb.entityType, id: tomb.entityId, zone: telemetryZoneID)
+        default: return recordID(type: tomb.entityType, id: tomb.entityId, zone: trainingZoneID)
+        }
     }
 
     private static func parseRecordID(_ recordID: CKRecord.ID) -> (SyncEntityType, String)? {

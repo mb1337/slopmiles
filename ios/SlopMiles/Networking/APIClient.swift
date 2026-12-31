@@ -438,7 +438,7 @@ nonisolated extension APIClient {
 
     /// What was run for each step of a structured workout.
     func workoutComparison(reportID: String, workoutID: String) async throws -> WorkoutComparisonResponse {
-        if localStore != nil { return WorkoutComparisonResponse(comparison: nil) }
+        if let localStore { return WorkoutComparisonResponse(comparison: try await localStore.workoutComparison(workoutID: workoutID)) }
         return try await send(
             .get, "api/reports/\(reportID)/workouts/\(workoutID)/comparison", as: WorkoutComparisonResponse.self
         )
@@ -446,7 +446,7 @@ nonisolated extension APIClient {
 
     /// The steps of a workout started by itself, next to what was run for each.
     func workoutComparison(runID: String) async throws -> WorkoutComparisonResponse {
-        if localStore != nil { return WorkoutComparisonResponse(comparison: nil) }
+        if let localStore { return WorkoutComparisonResponse(comparison: try await localStore.workoutComparison(runID: runID)) }
         return try await send(.get, "api/runs/\(runID)/comparison", as: WorkoutComparisonResponse.self)
     }
 
@@ -712,34 +712,6 @@ nonisolated extension APIClient {
         struct Body: Encodable, Sendable { let days: [PlanDayChange] }
         struct Response: Decodable, Sendable { let reports: [WeeklyReport] }
         return try await send(.put, "api/plan-days", body: Body(days: days), as: Response.self).reports
-    }
-
-    // Saved workouts
-
-    func savedWorkouts() async throws -> [SavedWorkout] {
-        if let localStore { return try await localStore.db.listSavedWorkouts() }
-        return try await send(.get, "api/saved-workouts", as: SavedWorkoutsResponse.self).workouts
-    }
-
-    /// Creates it, or replaces the one with its ID.
-    func saveWorkout(_ saved: SavedWorkout) async throws -> [SavedWorkout] {
-        if let localStore {
-            try await localStore.db.saveSavedWorkout(saved, markDirty: true)
-            return try await localStore.db.listSavedWorkouts()
-        }
-        struct Body: Encodable, Sendable { let workout: WorkoutTemplate; let lastUsedAt: String? }
-        return try await send(
-            .put, "api/saved-workouts/\(saved.id)", body: Body(workout: saved.workout, lastUsedAt: saved.lastUsedAt),
-            as: SavedWorkoutsResponse.self
-        ).workouts
-    }
-
-    func deleteSavedWorkout(id: String) async throws -> [SavedWorkout] {
-        if let localStore {
-            try await localStore.db.deleteSavedWorkout(id: id, recordTombstone: true)
-            return try await localStore.db.listSavedWorkouts()
-        }
-        return try await send(.delete, "api/saved-workouts/\(id)", as: SavedWorkoutsResponse.self).workouts
     }
 
     // Races

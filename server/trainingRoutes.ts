@@ -678,6 +678,7 @@ export function trainingRoutes(host: TrainingHost): TrainingRoute[] {
       distance,
       goalTime: optionalText(body.goalTime, existing.goalTime),
       notes: optionalText(body.notes, existing.notes),
+      updatedAt: new Date().toISOString(),
     };
     applyRaceResult(race, body);
     saveRace(race);

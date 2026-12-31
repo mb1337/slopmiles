@@ -94,12 +94,18 @@ struct MoveTrainingView: View {
     }
 
     private var notices: [String] {
-        let planConflicts = move.conflicts.filter { $0.entityType == .plannedWorkout }
-        let dates = planConflicts.compactMap(\.date).sorted().map(DateFormatting.monthDay).formatted(.list(type: .and))
+        func dates(_ resolution: String) -> [String] {
+            Set(move.conflicts.filter { $0.entityType == .plannedWorkout && $0.resolution == resolution }.compactMap(\.date))
+                .sorted().map(DateFormatting.monthDay)
+        }
+        let (kept, replaced) = (dates("server_kept"), dates("client_applied"))
         return [
-            planConflicts.isEmpty ? nil : planConflicts.count == 1
-                ? String(localized: "The server already has a coach-planned workout on \(dates), which will be kept.")
-                : String(localized: "The server already has coach-planned workouts on \(dates), which will be kept."),
+            kept.isEmpty ? nil : kept.count == 1
+                ? String(localized: "The server already has a workout on \(kept[0]), which will be kept instead of yours.")
+                : String(localized: "The server already has workouts on \(kept.formatted(.list(type: .and))), which will be kept instead of yours."),
+            replaced.isEmpty ? nil : replaced.count == 1
+                ? String(localized: "Your workout on \(replaced[0]) is newer than the server's, and will replace it.")
+                : String(localized: "Your workouts on \(replaced.formatted(.list(type: .and))) are newer than the server's, and will replace them."),
         ].compactMap(\.self)
     }
 }

@@ -116,6 +116,15 @@ nonisolated struct SyncedSettingsPayload: Codable, Sendable, Hashable {
         athlete == nil && schedule == nil && defaultWorkoutTimes == nil
             && notifications == nil && themeColor == nil && themeMode == nil
     }
+
+    /// When each was changed, by its key in the database.
+    var versions: [(key: String, updatedAt: String)] {
+        [
+            ("athlete", athlete?.updatedAt), ("schedule", schedule?.updatedAt),
+            ("defaultWorkoutTimes", defaultWorkoutTimes?.updatedAt), ("notifications", notifications?.updatedAt),
+            ("themeColor", themeColor?.updatedAt), ("themeMode", themeMode?.updatedAt),
+        ].compactMap { key, updatedAt in updatedAt.map { (key, $0) } }
+    }
 }
 
 nonisolated struct SyncRunShoeAssignment: Codable, Sendable, Hashable {
@@ -309,6 +318,17 @@ nonisolated struct SyncEntityBatch: Codable, Sendable {
     var coachMemories: [CoachMemory] = []
     var coachChatSessions: [CoachChatSession] = []
     var coachChatMessages: [CoachChatMessage] = []
+}
+
+nonisolated extension SyncMutationBatch {
+    /// The athlete's own rows of a batch.
+    init(_ batch: SyncEntityBatch) {
+        self.init(
+            plannedWorkouts: batch.plannedWorkouts, savedWorkouts: batch.savedWorkouts, shoes: batch.shoes, courses: batch.courses,
+            races: batch.races, vdotEntries: batch.vdotEntries, runShoes: batch.runShoes, runNotes: batch.runNotes,
+            runCorrections: batch.runCorrections, settings: batch.settings
+        )
+    }
 }
 
 nonisolated struct SyncConflict: Codable, Sendable, Hashable {

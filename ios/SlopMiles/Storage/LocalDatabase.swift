@@ -11,7 +11,7 @@ import OSLog
 /// - `blobs/<sha256>.jpg`: Content-addressed shoe photos shared across local UI, Watch, CloudKit `CKAsset`,
 ///   and server `/api/blobs/:hash`.
 actor LocalDatabase {
-    static let shared = LocalDatabase()
+    static let shared = LocalDatabase(legacyFolder: .applicationSupportDirectory)
 
     private nonisolated let queue = DispatchSerialQueue(label: "app.slopmiles.localdb", qos: .userInitiated)
     nonisolated var unownedExecutor: UnownedSerialExecutor { queue.asUnownedSerialExecutor() }
@@ -20,6 +20,8 @@ actor LocalDatabase {
     private static let schemaVersion = 1
 
     let folder: URL
+    /// Where the app kept training before this database, to bring it over once.
+    private let legacyFolder: URL?
     private var conn: SQLiteConnection?
     private(set) var wasMainSetAside = false
     private(set) var healthStartedEmpty = false
@@ -32,8 +34,9 @@ actor LocalDatabase {
     }()
     private let decoder = JSONDecoder()
 
-    init(folder: URL = AppGroupContainer.databaseFolder) {
+    init(folder: URL = AppGroupContainer.databaseFolder, legacyFolder: URL? = nil) {
         self.folder = folder
+        self.legacyFolder = legacyFolder
     }
 
     // MARK: - Lifecycle
@@ -72,6 +75,17 @@ actor LocalDatabase {
 
         try migrateIfNeeded(db)
         self.conn = db
+        if let legacyFolder {
+            do {
+                if try !importLegacyTraining(from: legacyFolder) {
+                    problem = String(localized: "Your training from the previous version couldn't be read. The file was kept.")
+                }
+            } catch {
+                // Nothing was stored, and the old files are still there: the next launch tries again.
+                Self.log.error("Couldn't bring over the previous version's training: \(error.localizedDescription)")
+                problem = String(localized: "Your training from the previous version couldn't be brought over yet. SlopMiles tries again the next time it opens.")
+            }
+        }
         return db
     }
 
@@ -81,17 +95,25 @@ actor LocalDatabase {
         return healthStartedEmpty
     }
 
-    /// Closes and erases all training data (used by "Delete All Data" or "Sign Out & Clear This Device").
+    /// Erases all training data. With `preserveSettings` ("Delete All Data") it's also deleted from iCloud, and so
+    /// from the athlete's other devices. Without ("Disconnect & Clear This Device") only this device forgets it.
     func eraseAllData(preserveSettings: Bool = false) throws {
         let db = try openIfNeeded()
         try db.transaction {
+            if preserveSettings {
+                let now = Self.isoNow()
+                for (type, table, key) in Self.syncedTables { try queueTombstones(type, "SELECT \(key) AS id FROM \(table)", deletedAt: now, in: db) }
+                try queueHealthTombstones(deletedAt: now, in: db)
+            } else {
+                try db.run("DELETE FROM pending_tombstones")
+            }
             for table in [
                 "planned_workouts", "saved_workouts", "recent_workouts",
                 "shoes", "courses", "races", "vdot_entries",
                 "run_shoes", "run_notes", "run_corrections",
                 "weekly_reviews", "assessments", "roadmaps",
                 "coach_memories", "coach_chat_sessions", "coach_chat_messages",
-                "pending_tombstones", "cloudkit_record_meta",
+                "cloudkit_record_meta",
             ] {
                 try db.run("DELETE FROM \(table)")
             }
@@ -100,32 +122,36 @@ actor LocalDatabase {
             }
             if !preserveSettings {
                 try db.run("DELETE FROM athlete_settings")
-                try db.run("DELETE FROM sync_meta")
+                try db.run("DELETE FROM sync_meta WHERE key != ?", [.text(Self.legacyImportedKey)])
             } else {
-                try db.run("DELETE FROM sync_meta WHERE key IN ('server_cursor', 'health_last_sync_at', 'health_device_label')")
+                try db.run("DELETE FROM sync_meta WHERE key IN ('server_cursor', 'health_last_sync_at', 'health_device_label', 'hr_zones_version', 'observed_max_hr')")
             }
         }
         clearAllBlobs()
+        if let legacyFolder { removeLegacyTraining(in: legacyFolder) }
     }
 
-    /// Wipes only the local Tier 2/3 cache (e.g. when server signals `resetRequired`).
-    func clearServerCaches() throws {
-        let db = try openIfNeeded()
-        try db.transaction {
-            for table in [
-                "planned_workouts", "saved_workouts", "shoes", "courses", "races", "vdot_entries",
-                "run_shoes", "run_notes", "run_corrections",
-                "weekly_reviews", "assessments", "roadmaps",
-                "coach_memories", "coach_chat_sessions", "coach_chat_messages",
-                "pending_tombstones",
-            ] {
-                try db.run("DELETE FROM \(table)")
-            }
-            for healthTable in ["health.activities", "health.activity_series", "health.daily_metrics", "health.workout_matches"] {
-                try db.run("DELETE FROM \(healthTable)")
-            }
+    /// What the server gave this device, before it sends everything again. Edits it doesn't have yet stay.
+    private func clearServerCopies(in db: SQLiteConnection) throws {
+        for (_, table, _) in Self.syncedTables { try db.run("DELETE FROM \(table) WHERE dirty = 0") }
+        try clearCoachCopies(in: db)
+        for table in ["health.activities", "health.activity_series", "health.daily_metrics", "health.workout_matches"] {
+            try db.run("DELETE FROM \(table)")
         }
     }
+
+    private func clearCoachCopies(in db: SQLiteConnection) throws {
+        for table in ["weekly_reviews", "assessments", "roadmaps", "coach_memories", "coach_chat_sessions", "coach_chat_messages"] {
+            try db.run("DELETE FROM \(table)")
+        }
+    }
+
+    /// What the athlete writes, by the column that identifies it.
+    private static let syncedTables: [(type: SyncEntityType, table: String, key: String)] = [
+        (.plannedWorkout, "planned_workouts", "id"), (.savedWorkout, "saved_workouts", "id"), (.shoe, "shoes", "id"),
+        (.course, "courses", "id"), (.race, "races", "id"), (.vdotEntry, "vdot_entries", "id"),
+        (.runShoe, "run_shoes", "run_id"), (.runNote, "run_notes", "id"), (.runCorrection, "run_corrections", "run_id"),
+    ]
 
     // MARK: - Schema Migrations
 
@@ -569,7 +595,23 @@ actor LocalDatabase {
         )
     }
 
+    /// Follows the phone's time zone without a server. That isn't an edit: it doesn't sync, and an edit made on
+    /// another device still counts as newer.
+    func setScheduleTimeZone(_ identifier: String) throws {
+        guard var schedule = try loadSyncedSettings().schedule?.value, schedule.timezone != identifier else { return }
+        schedule.timezone = identifier
+        try openIfNeeded().run("UPDATE athlete_settings SET value_json = ? WHERE key = 'schedule'", [.text(encodeJSON(schedule))])
+    }
+
     // MARK: - Tier 1: Planned Workouts
+
+    /// All of these changes, or none.
+    func changePlannedWorkouts(deleting ids: [String], saving items: [SyncPlannedWorkout], at now: String) throws {
+        try openIfNeeded().transaction {
+            for id in ids { try deletePlannedWorkout(id: id, deletedAt: now) }
+            for item in items { try savePlannedWorkout(item) }
+        }
+    }
 
     func listPlannedWorkouts(dataSource: String? = nil) throws -> [SyncPlannedWorkout] {
         let db = try openIfNeeded()
@@ -595,11 +637,7 @@ actor LocalDatabase {
 
     func savePlannedWorkout(_ item: SyncPlannedWorkout, markDirty: Bool = true) throws {
         let db = try openIfNeeded()
-        if !markDirty,
-           let existingAt = try db.queryOne("SELECT updated_at FROM planned_workouts WHERE id = ?", [.text(item.id)])?.string("updated_at"),
-           existingAt > item.updatedAt {
-            return
-        }
+        if !markDirty, try keepsLocal(.plannedWorkout, id: item.id, over: item.updatedAt, in: db) { return }
         let json = try encodeJSON(item.workout)
         try db.run(
             """
@@ -673,9 +711,14 @@ actor LocalDatabase {
 
     func saveSavedWorkout(_ item: SavedWorkout, markDirty: Bool = true) throws {
         let db = try openIfNeeded()
-        if !markDirty,
-           let existingAt = try db.queryOne("SELECT updated_at FROM saved_workouts WHERE id = ?", [.text(item.id)])?.string("updated_at"),
-           existingAt > item.updatedAt {
+        if !markDirty, try keepsLocal(.savedWorkout, id: item.id, over: item.updatedAt, in: db) {
+            // Starting a workout doesn't change it, so when it was last started counts by itself.
+            if let used = item.lastUsedAt {
+                try db.run(
+                    "UPDATE saved_workouts SET last_used_at = ? WHERE id = ? AND COALESCE(last_used_at, '') < ?",
+                    [.text(used), .text(item.id), .text(used)]
+                )
+            }
             return
         }
         let json = try encodeJSON(item.workout)
@@ -686,8 +729,9 @@ actor LocalDatabase {
             ON CONFLICT(id) DO UPDATE SET
                 workout_json = excluded.workout_json,
                 updated_at = excluded.updated_at,
-                last_used_at = COALESCE(excluded.last_used_at, saved_workouts.last_used_at),
-                dirty = excluded.dirty
+                last_used_at = NULLIF(MAX(COALESCE(excluded.last_used_at, ''), COALESCE(saved_workouts.last_used_at, '')), ''),
+                dirty = MAX(excluded.dirty, saved_workouts.dirty = 1
+                    AND COALESCE(saved_workouts.last_used_at, '') > COALESCE(excluded.last_used_at, ''))
             """,
             [.text(item.id), .text(json), .text(item.createdAt), .text(item.updatedAt), .optional(item.lastUsedAt), .bool(markDirty)]
         )
@@ -752,13 +796,14 @@ actor LocalDatabase {
         try openIfNeeded().queryOne("SELECT * FROM shoes WHERE id = ?", [.text(id)]).map(rowToShoeRecord)
     }
 
-    func saveShoeRecord(_ shoe: SyncShoeRecord, markDirty: Bool = true) throws {
+    func saveShoeRecord(_ record: SyncShoeRecord, markDirty: Bool = true) throws {
         let db = try openIfNeeded()
-        if !markDirty,
-           let existingAt = try db.queryOne("SELECT updated_at FROM shoes WHERE id = ?", [.text(shoe.id)])?.string("updated_at"),
-           existingAt > shoe.updatedAt {
-            return
+        var shoe = record
+        if !markDirty, shoe.imageHash == nil, let here = try shoeRecord(id: shoe.id), here.updatedAt == shoe.updatedAt, here.imageHash != nil {
+            // The same version, without the photo that the server couldn't take.
+            (shoe.hasImage, shoe.imageHash, shoe.imageUpdatedAt) = (here.hasImage, here.imageHash, here.imageUpdatedAt)
         }
+        if !markDirty, try keepsLocal(.shoe, id: shoe.id, over: shoe.updatedAt, in: db) { return }
         try db.run(
             """
             INSERT INTO shoes (
@@ -844,11 +889,7 @@ actor LocalDatabase {
 
     func saveCourse(_ course: MeasuredCourse, markDirty: Bool = true) throws {
         let db = try openIfNeeded()
-        if !markDirty,
-           let existingAt = try db.queryOne("SELECT updated_at FROM courses WHERE id = ?", [.text(course.id)])?.string("updated_at"),
-           existingAt > course.updatedAt {
-            return
-        }
+        if !markDirty, try keepsLocal(.course, id: course.id, over: course.updatedAt, in: db) { return }
         let json = try encodeJSON(course)
         try db.run(
             """
@@ -890,11 +931,7 @@ actor LocalDatabase {
     func saveRace(_ race: RaceEvent, markDirty: Bool = true) throws {
         let db = try openIfNeeded()
         let updatedAt = race.updatedAt ?? Self.isoNow()
-        if !markDirty,
-           let existingAt = try db.queryOne("SELECT updated_at FROM races WHERE id = ?", [.text(race.id)])?.string("updated_at"),
-           existingAt > updatedAt {
-            return
-        }
+        if !markDirty, try keepsLocal(.race, id: race.id, over: updatedAt, in: db) { return }
         try db.run(
             """
             INSERT INTO races (id, name, date, distance, goal_time, finish_time, finish_run_id, notes, created_at, updated_at, dirty)
@@ -941,6 +978,7 @@ actor LocalDatabase {
 
     func saveVdotEntry(_ entry: VdotHistoryEntry, markDirty: Bool = true) throws {
         let db = try openIfNeeded()
+        if !markDirty, try keepsLocal(.vdotEntry, id: entry.id, over: entry.recordedAt, in: db) { return }
         try db.run(
             """
             INSERT INTO vdot_entries (id, recorded_at, set_by, value, source, detail, effort_date, run_id, dirty)
@@ -968,11 +1006,7 @@ actor LocalDatabase {
     func setRunShoe(runId: String, shoeId: String?, assignedAt: String = LocalDatabase.isoNow(), markDirty: Bool = true) throws {
         let db = try openIfNeeded()
         if let shoeId, !shoeId.isEmpty {
-            if !markDirty,
-               let existingAt = try db.queryOne("SELECT assigned_at FROM run_shoes WHERE run_id = ?", [.text(runId)])?.string("assigned_at"),
-               existingAt > assignedAt {
-                return
-            }
+            if !markDirty, try keepsLocal(.runShoe, id: runId, over: assignedAt, in: db) { return }
             try db.run(
                 """
                 INSERT INTO run_shoes (run_id, shoe_id, assigned_at, dirty) VALUES (?, ?, ?, ?)
@@ -1009,11 +1043,7 @@ actor LocalDatabase {
 
     func saveRunNote(_ note: RunNote, markDirty: Bool = true) throws {
         let db = try openIfNeeded()
-        if !markDirty,
-           let existingAt = try db.queryOne("SELECT updated_at FROM run_notes WHERE id = ?", [.text(note.id)])?.string("updated_at"),
-           existingAt > note.updatedAt {
-            return
-        }
+        if !markDirty, try keepsLocal(.runNote, id: note.id, over: note.updatedAt, in: db) { return }
         try db.run(
             """
             INSERT INTO run_notes (id, run_id, content, source, session_id, created_at, updated_at, dirty)
@@ -1043,11 +1073,7 @@ actor LocalDatabase {
 
     func saveRunCorrection(_ correction: SyncRunCorrection, markDirty: Bool = true) throws {
         let db = try openIfNeeded()
-        if !markDirty,
-           let existingAt = try db.queryOne("SELECT updated_at FROM run_corrections WHERE run_id = ?", [.text(correction.runId)])?.string("updated_at"),
-           existingAt > correction.updatedAt {
-            return
-        }
+        if !markDirty, try keepsLocal(.runCorrection, id: correction.runId, over: correction.updatedAt, in: db) { return }
         let json = try encodeJSON(correction)
         try db.run(
             """
@@ -1070,6 +1096,7 @@ actor LocalDatabase {
 
     func upsertActivityRun(_ run: SyncedRun, summary: HealthWorkoutUpload? = nil, localDate: String, markDirty: Bool = false) throws {
         let db = try openIfNeeded()
+        try clearTombstone(entityType: .activityRun, entityId: "\(run.source):\(run.id)", in: db)
         let nowIso = Self.isoNow()
         let runJSON = try encodeJSON(run)
         // Strip raw 1 Hz series from summary_json so `activities` rows stay tiny (~500 bytes).
@@ -1122,6 +1149,7 @@ actor LocalDatabase {
 
     func upsertOtherActivity(_ workout: HealthWorkoutUpload, source: String, localDate: String, markDirty: Bool = false) throws {
         let db = try openIfNeeded()
+        try clearTombstone(entityType: .activityOther, entityId: "\(source):\(workout.id)", in: db)
         var light = workout
         light.series = nil
         let summaryJSON = try encodeJSON(light)
@@ -1176,11 +1204,19 @@ actor LocalDatabase {
         return try? decoder.decode(HealthWorkoutUpload.Series.self, from: data)
     }
 
-    func deleteActivities(ids: [String], source: String? = nil) throws {
+    /// With `recordTombstones`, they're also deleted from iCloud.
+    func deleteActivities(ids: [String], source: String? = nil, recordTombstones: Bool = false) throws {
         guard !ids.isEmpty else { return }
         let db = try openIfNeeded()
+        let now = Self.isoNow()
         try db.transaction {
             for id in ids {
+                if recordTombstones, let row = try db.queryOne("SELECT source, is_run FROM health.activities WHERE id = ?", [.text(id)]) {
+                    try queueTombstone(
+                        entityType: row.bool("is_run") ? .activityRun : .activityOther,
+                        entityId: "\(row.requiredString("source")):\(id)", deletedAt: now, in: db
+                    )
+                }
                 if let source {
                     try db.run("DELETE FROM health.activities WHERE id = ? AND source = ?", [.text(id), .text(source)])
                 } else {
@@ -1236,12 +1272,52 @@ actor LocalDatabase {
         return try? decoder.decode(HealthWorkoutUpload.self, from: data)
     }
 
+    /// The highest heart rate held for 15 seconds since a day, as `estimateHeartRateProfile` on the server finds it.
+    func observedMaxHeartRate(since day: String) throws -> Double? {
+        let rows = try openIfNeeded().query(
+            """
+            SELECT * FROM (
+                SELECT id, COALESCE(json_extract(workout_summary_json, '$.stats.heartRate.max'), json_extract(run_json, '$.maxHeartrate')) AS peak
+                FROM health.activities WHERE start_date >= ?
+            ) WHERE peak IS NOT NULL ORDER BY peak DESC
+            """,
+            [.text(day)]
+        )
+        var best: Double?
+        for row in rows {
+            guard let peak = row.double("peak") else { continue }
+            // An average can't be above the peak, so the rest are lower.
+            if let best, best >= peak { break }
+            let sustained = try loadActivitySeries(activityId: row.requiredString("id")).flatMap {
+                LocalHealthAnalytics.sustainedMaxHeartRate($0.heartRate)
+            }
+            let value = sustained ?? peak
+            if (100...225).contains(value) { best = max(best ?? 0, value) }
+        }
+        return best
+    }
+
+    /// Every run whose recording is here, as Health sent it, one at a time.
+    func recordedRunIDs() throws -> [String] {
+        try openIfNeeded().query(
+            "SELECT id FROM health.activities WHERE is_run = 1 AND id IN (SELECT activity_id FROM health.activity_series)"
+        ).map { $0.requiredString("id") }
+    }
+
+    /// The recording with its series.
+    func loadRecording(id: String) throws -> HealthWorkoutUpload? {
+        guard var workout = try loadActivitySummary(id: id) else { return nil }
+        workout.series = try loadActivitySeries(activityId: id)
+        return workout
+    }
+
     func upsertDailyMetrics(_ days: [HealthDailyUpload], source: String, markDirty: Bool = false) throws {
         guard !days.isEmpty else { return }
         let db = try openIfNeeded()
         let nowIso = Self.isoNow()
         try db.transaction {
             for day in days {
+                try clearTombstone(entityType: .dailyMetrics, entityId: "\(source):\(day.date)", in: db)
                 let json = try encodeJSON(day)
                 try db.run(
                     """
@@ -1316,9 +1392,11 @@ actor LocalDatabase {
         )
     }
 
+    /// Also from iCloud.
     func deleteHealthData(source: String = "apple_health") throws {
         let db = try openIfNeeded()
         try db.transaction {
+            try queueHealthTombstones(source: source, deletedAt: Self.isoNow(), in: db)
             try db.run("DELETE FROM health.activity_series WHERE activity_id IN (SELECT id FROM health.activities WHERE source = ?)", [.text(source)])
             try db.run("DELETE FROM health.activities WHERE source = ?", [.text(source)])
             try db.run("DELETE FROM health.daily_metrics WHERE source = ?", [.text(source)])
@@ -1643,6 +1721,27 @@ actor LocalDatabase {
         )
     }
 
+    /// One activity or day as iCloud keeps it, with when it was written here.
+    func telemetryRun(id: String) throws -> (run: SyncedRun, updatedAt: String)? {
+        guard let row = try openIfNeeded().queryOne("SELECT run_json, updated_at FROM health.activities WHERE id = ? AND is_run = 1", [.text(id)]),
+              let run = row.string("run_json").flatMap({ try? decoder.decode(SyncedRun.self, from: Data($0.utf8)) }) else { return nil }
+        return (run, row.requiredString("updated_at"))
+    }
+
+    func telemetryOther(id: String) throws -> SyncOtherActivityRecord? {
+        guard let row = try openIfNeeded().queryOne(
+            "SELECT source, workout_summary_json, updated_at FROM health.activities WHERE id = ? AND is_run = 0", [.text(id)]
+        ), let workout = try? decoder.decode(HealthWorkoutUpload.self, from: Data(row.requiredString("workout_summary_json").utf8)) else { return nil }
+        return SyncOtherActivityRecord(source: row.requiredString("source"), workout: workout, updatedAt: row.requiredString("updated_at"))
+    }
+
+    func telemetryDay(source: String, date: String) throws -> SyncDailyMetricsRecord? {
+        guard let row = try openIfNeeded().queryOne(
+            "SELECT metrics_json, updated_at FROM health.daily_metrics WHERE source = ? AND date = ?", [.text(source), .text(date)]
+        ), let day = try? decoder.decode(HealthDailyUpload.self, from: Data(row.requiredString("metrics_json").utf8)) else { return nil }
+        return SyncDailyMetricsRecord(source: source, metrics: day, updatedAt: row.requiredString("updated_at"))
+    }
+
     /// Collects dirty lightweight Tier 2 telemetry summaries for CloudKit `TelemetryZone` push.
     func collectDirtyTelemetry(includeAll: Bool = false) throws -> (
         runs: [SyncedRun],
@@ -1671,28 +1770,62 @@ actor LocalDatabase {
         return (runs, others, daily)
     }
 
-    func markTelemetryClean(runIds: [String], otherIds: [String], dailyKeys: [(date: String, source: String)]) throws {
+    /// iCloud has this version of an activity or day. One written since still has to go.
+    func markTelemetrySent(_ type: SyncEntityType, id: String, updatedAt: String) throws {
         let db = try openIfNeeded()
+        if type == .dailyMetrics {
+            let parts = id.split(separator: ":", maxSplits: 1).map(String.init)
+            guard parts.count == 2 else { return }
+            try db.run(
+                "UPDATE health.daily_metrics SET dirty = 0 WHERE source = ? AND date = ? AND updated_at = ?",
+                [.text(parts[0]), .text(parts[1]), .text(updatedAt)]
+            )
+        } else {
+            try db.run("UPDATE health.activities SET dirty = 0 WHERE id = ? AND updated_at = ?", [.text(id), .text(updatedAt)])
+        }
+    }
+
+    /// The other side has these versions. What the athlete changed while they were on their way still has to go.
+    func markSent(_ batch: SyncMutationBatch) throws {
+        let db = try openIfNeeded()
+        func clean(_ table: String, _ key: String, _ id: String, _ column: String, _ version: String) throws {
+            try db.run("UPDATE \(table) SET dirty = 0 WHERE \(key) = ? AND \(column) = ?", [.text(id), .text(version)])
+        }
         try db.transaction {
-            for id in runIds + otherIds {
-                try db.run("UPDATE health.activities SET dirty = 0 WHERE id = ?", [.text(id)])
+            for item in batch.plannedWorkouts ?? [] { try clean("planned_workouts", "id", item.id, "updated_at", item.updatedAt) }
+            for item in batch.savedWorkouts ?? [] {
+                try db.run(
+                    "UPDATE saved_workouts SET dirty = 0 WHERE id = ? AND updated_at = ? AND last_used_at IS ?",
+                    [.text(item.id), .text(item.updatedAt), .optional(item.lastUsedAt)]
+                )
             }
-            for key in dailyKeys {
-                try db.run("UPDATE health.daily_metrics SET dirty = 0 WHERE date = ? AND source = ?", [.text(key.date), .text(key.source)])
+            for item in batch.shoes ?? [] { try clean("shoes", "id", item.id, "updated_at", item.updatedAt) }
+            for item in batch.courses ?? [] { try clean("courses", "id", item.id, "updated_at", item.updatedAt) }
+            for item in batch.races ?? [] { try clean("races", "id", item.id, "updated_at", item.updatedAt ?? item.createdAt) }
+            for item in batch.vdotEntries ?? [] { try clean("vdot_entries", "id", item.id, "recorded_at", item.recordedAt) }
+            for item in batch.runShoes ?? [] { try clean("run_shoes", "run_id", item.runId, "assigned_at", item.assignedAt) }
+            for item in batch.runNotes ?? [] { try clean("run_notes", "id", item.id, "updated_at", item.updatedAt) }
+            for item in batch.runCorrections ?? [] { try clean("run_corrections", "run_id", item.runId, "updated_at", item.updatedAt) }
+            for (key, version) in batch.settings?.versions ?? [] { try clean("athlete_settings", "key", key, "updated_at", version) }
+            for item in batch.tombstones ?? [] {
+                try db.run(
+                    "DELETE FROM pending_tombstones WHERE entity_type = ? AND entity_id = ? AND deleted_at = ?",
+                    [.text(item.entityType.rawValue), .text(item.entityId), .text(item.deletedAt)]
+                )
             }
         }
     }
 
-    func clearAllDirtyFlagsAndTombstones() throws {
+    /// iCloud no longer has it.
+    func markDeletionSent(_ type: SyncEntityType, id: String) throws {
         let db = try openIfNeeded()
-        try db.transaction {
-            for table in [
-                "planned_workouts", "saved_workouts", "shoes", "courses", "races",
-                "vdot_entries", "run_shoes", "run_notes", "run_corrections", "athlete_settings",
-            ] {
-                try db.run("UPDATE \(table) SET dirty = 0 WHERE dirty = 1")
-            }
-            try db.run("DELETE FROM pending_tombstones")
+        try clearTombstone(entityType: type, entityId: id, in: db)
+        if type == .activityRun || type == .activityOther {
+            // iCloud knows them without the source.
+            try db.run(
+                "DELETE FROM pending_tombstones WHERE entity_type = ? AND substr(entity_id, instr(entity_id, ':') + 1) = ?",
+                [.text(type.rawValue), .text(id)]
+            )
         }
     }
 
@@ -1710,11 +1843,18 @@ actor LocalDatabase {
     }
 
     /// Atomically applies a pulled remote sync batch (from either Server `/api/sync` or CloudKit).
-    func applyRemoteSync(upserts: SyncEntityBatch, tombstones: [SyncTombstone], resetFirst: Bool = false) throws {
+    ///
+    /// A deletion leaves what was edited here after it, or would be sent after it. `resetFirst` drops what the server
+    /// gave before, and `isNewServer` what the coach on another one wrote.
+    func applyRemoteSync(
+        upserts: SyncEntityBatch, tombstones: [SyncTombstone], resetFirst: Bool = false, isNewServer: Bool = false
+    ) throws {
         let db = try openIfNeeded()
         try db.transaction {
             if resetFirst {
-                try clearServerCaches()
+                try clearServerCopies(in: db)
+            } else if isNewServer {
+                try clearCoachCopies(in: db)
             }
             // Tier 1
             for item in upserts.plannedWorkouts { try savePlannedWorkout(item, markDirty: false) }
@@ -1736,16 +1876,17 @@ actor LocalDatabase {
             }
             // Tier 2
             let tz = TimeZone.current
-            for run in upserts.activityRuns {
+            for run in upserts.activityRuns where try !isDeletedHere(.activityRun, id: "\(run.source):\(run.id)", in: db) {
                 try upsertActivityRun(run, localDate: run.localDay(in: tz), markDirty: false)
             }
-            for other in upserts.activityOthers {
+            for other in upserts.activityOthers where try !isDeletedHere(.activityOther, id: "\(other.source):\(other.workout.id)", in: db) {
                 let day = String(other.workout.startDate.prefix(10))
                 try upsertOtherActivity(other.workout, source: other.source, localDate: day, markDirty: false)
             }
             let groupedDaily = Dictionary(grouping: upserts.dailyMetrics, by: \.source)
             for (source, records) in groupedDaily {
-                try upsertDailyMetrics(records.map(\.metrics), source: source, markDirty: false)
+                let days = try records.map(\.metrics).filter { try !isDeletedHere(.dailyMetrics, id: "\(source):\($0.date)", in: db) }
+                try upsertDailyMetrics(days, source: source, markDirty: false)
             }
             // Tier 3
             for rev in upserts.weeklyReviews { try saveWeeklyReview(rev) }
@@ -1756,7 +1897,7 @@ actor LocalDatabase {
             for msg in upserts.coachChatMessages { try saveCoachChatMessage(msg) }
 
             // Tombstones
-            for tomb in tombstones {
+            for tomb in tombstones where try !hasEdit(tomb.entityType, id: tomb.entityId, after: tomb.deletedAt, in: db) {
                 switch tomb.entityType {
                 case .plannedWorkout: try deletePlannedWorkout(id: tomb.entityId, deletedAt: tomb.deletedAt, recordTombstone: false)
                 case .savedWorkout: try deleteSavedWorkout(id: tomb.entityId, deletedAt: tomb.deletedAt, recordTombstone: false)
@@ -1784,14 +1925,66 @@ actor LocalDatabase {
                     if parts.count == 2 {
                         try db.run("DELETE FROM health.daily_metrics WHERE source = ? AND date = ?", [.text(parts[0]), .text(parts[1])])
                     }
-                case .vdotEntry, .athleteSettings:
-                    break
+                case .vdotEntry: try db.run("DELETE FROM vdot_entries WHERE id = ?", [.text(tomb.entityId)])
+                case .athleteSettings: break
                 }
             }
         }
     }
 
     // MARK: - Helpers
+
+    private static func syncedTable(_ type: SyncEntityType) -> (table: String, key: String, version: String)? {
+        syncedTables.first { $0.type == type }.map {
+            ($0.table, $0.key, type == .runShoe ? "assigned_at" : type == .vdotEntry ? "recorded_at" : "updated_at")
+        }
+    }
+
+    /// Whether what's here is newer than a version from elsewhere, or was deleted since.
+    private func keepsLocal(_ type: SyncEntityType, id: String, over version: String, in db: SQLiteConnection) throws -> Bool {
+        guard let (table, key, column) = Self.syncedTable(type) else { return false }
+        if try db.queryOne("SELECT 1 FROM \(table) WHERE \(key) = ? AND \(column) > ?", [.text(id), .text(version)]) != nil { return true }
+        return try db.queryOne(
+            "SELECT 1 FROM pending_tombstones WHERE entity_type = ? AND entity_id = ? AND deleted_at >= ?",
+            [.text(type.rawValue), .text(id), .text(version)]
+        ) != nil
+    }
+
+    private func isDeletedHere(_ type: SyncEntityType, id: String, in db: SQLiteConnection) throws -> Bool {
+        try db.queryOne(
+            "SELECT 1 FROM pending_tombstones WHERE entity_type = ? AND entity_id = ?", [.text(type.rawValue), .text(id)]
+        ) != nil
+    }
+
+    /// Whether an edit made here after `deletedAt` still has to be sent.
+    private func hasEdit(_ type: SyncEntityType, id: String, after deletedAt: String, in db: SQLiteConnection) throws -> Bool {
+        guard let (table, key, column) = Self.syncedTable(type) else { return false }
+        return try db.queryOne(
+            "SELECT 1 FROM \(table) WHERE \(key) = ? AND dirty = 1 AND \(column) > ?", [.text(id), .text(deletedAt)]
+        ) != nil
+    }
+
+    /// Queues the deletion of every ID that `select` gives.
+    private func queueTombstones(_ type: SyncEntityType, _ select: String, _ params: [SQLValue] = [], deletedAt: String, in db: SQLiteConnection) throws {
+        try db.run(
+            "INSERT OR REPLACE INTO pending_tombstones (entity_type, entity_id, deleted_at) SELECT ?, id, ? FROM (\(select))",
+            [.text(type.rawValue), .text(deletedAt)] + params
+        )
+    }
+
+    /// For the activities and days of one source, or of all.
+    private func queueHealthTombstones(source: String? = nil, deletedAt: String, in db: SQLiteConnection) throws {
+        let filter = source == nil ? "" : " AND source = ?"
+        let params = source.map { [SQLValue.text($0)] } ?? []
+        for (type, isRun) in [(SyncEntityType.activityRun, 1), (.activityOther, 0)] {
+            try queueTombstones(
+                type, "SELECT source || ':' || id AS id FROM health.activities WHERE is_run = \(isRun)\(filter)", params, deletedAt: deletedAt, in: db
+            )
+        }
+        try queueTombstones(
+            .dailyMetrics, "SELECT source || ':' || date AS id FROM health.daily_metrics WHERE 1\(filter)", params, deletedAt: deletedAt, in: db
+        )
+    }
 
     private func queueTombstone(entityType: SyncEntityType, entityId: String, deletedAt: String, in db: SQLiteConnection) throws {
         try db.run(

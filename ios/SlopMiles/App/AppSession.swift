@@ -135,16 +135,6 @@ final class AppSession {
         self.sync.onDidApplyRemoteChanges = { [weak self] in
             await self?.reloadFromLocalStore()
         }
-        // Without a server, local SQLite + CloudKit is the sole store.
-        if isLocal {
-            self.library.disconnect()
-            return
-        }
-        self.library.connect(to: client.baseURL, WorkoutLibrary.Remote(
-            list: { [weak self] in try await self.connected().call { try await $0.savedWorkouts() } },
-            put: { [weak self] workout in try await self.connected().call { try await $0.saveWorkout(workout) } },
-            delete: { [weak self] id in try await self.connected().call { try await $0.deleteSavedWorkout(id: id) } }
-        ))
     }
 
     /// No server: training is kept in local SQLite and synced via iCloud CloudKit.
@@ -218,7 +208,6 @@ final class AppSession {
             theme: theme
         ))
         library.onChange = nil
-        library.disconnect()
         shoeImages.removeAll()
         curationRefresh?.cancel()
         curationRefresh = nil
@@ -330,7 +319,6 @@ final class AppSession {
             _ = await sync.syncNow()
         }
         await library.reloadFromDatabase()
-        library.sync()
         async let meta: Void = checkCompatibility()
         async let settings: Void = loadSettings()
         async let races: Void = loadRaces()
@@ -352,6 +340,8 @@ final class AppSession {
     /// Reloads UI state directly from local SQLite (used on offline startup and after iCloud/Server delta sync).
     func reloadFromLocalStore() async {
         do {
+            // Another device's settings can have another time zone.
+            if isLocal { _ = try await localStore.setTimeZone(TimeZone.current.identifier) }
             let localSettings = try await localStore.loadSettings(isServerConnected: !isLocal)
             if settings == nil || isLocal { apply(localSettings) }
             let localReports = try await localStore.loadReports()
@@ -396,7 +386,8 @@ final class AppSession {
         }
     }
 
-    /// Without a server, days follow the phone's time zone, and the app starts with its region's units.
+    /// Without a server, days follow the phone's time zone. What nobody set yet isn't saved, or this device's
+    /// defaults would count as newer than what the athlete set on another one.
     private func preparePhone() async {
         do {
             guard let store = client.localStore else { return }
@@ -406,10 +397,7 @@ final class AppSession {
                 current = try await client.setTimeZone(TimeZone.current.identifier)
             }
             if !current.onboardingCompleted {
-                var athlete = current.athlete
-                athlete.units = Locale.current.measurementSystem == .metric ? .km : .mi
-                _ = try await client.updateAppearance(.init(themeColor: theme))
-                current = try await client.updateSettings(SettingsPatch(athlete: athlete, onboardingCompleted: true)).settings
+                current = try await client.updateSettings(SettingsPatch(onboardingCompleted: true)).settings
             }
             apply(current)
             localProblem = await store.db.problem
@@ -943,7 +931,7 @@ final class AppSession {
     /// Turns the server's coach on or off. `keepingWorkouts` saves what is planned by hand to the library first.
     func setCoach(enabled: Bool, keepingWorkouts: Bool = false) async throws {
         try await updateSettings(SettingsPatch(coachEnabled: enabled, keepPlannedWorkouts: keepingWorkouts ? true : nil))
-        if keepingWorkouts { library.sync() }
+        if keepingWorkouts { _ = await sync.syncNow() }
         await checkGeneration()
     }
 

@@ -149,10 +149,15 @@ final class AppModel {
         }
 
         let client = APIClient(baseURL: serverURL, token: token)
-        guard case .local = phase else {
+        // Back to the server this device last synced with: only the changes go back and forth.
+        var isLocal = false
+        if case .local = phase { isLocal = true }
+        if !isLocal, await sync.knowsServer(client) {
             try await finishPairing(with: client, initialMerge: false)
             return
         }
+        /// The athlete closed the connect screen while this was on its way.
+        var wasDismissed: Bool { isLocal && !showsConnect }
 
         do {
             let localBatch = try await localStore.db.collectDirtyMutations(includeAllAsInitialSync: true)
@@ -165,10 +170,10 @@ final class AppModel {
                 courses: localBatch.courses?.count ?? 0,
                 notesAndCorrections: (localBatch.runNotes?.count ?? 0) + (localBatch.runCorrections?.count ?? 0),
                 hasVdot: !(localBatch.vdotEntries?.isEmpty ?? true),
-                conflicts: (try? await sync.previewServerPair(client: client).conflicts) ?? []
+                conflicts: try await sync.previewServerPair(client: client).conflicts
             )
             if !preview.isEmpty {
-                guard showsConnect else {
+                guard !wasDismissed else {
                     if token != nil { try? await client.logout() }
                     return
                 }
@@ -180,7 +185,7 @@ final class AppModel {
             throw error
         }
 
-        guard showsConnect else {
+        guard !wasDismissed else {
             if token != nil { try? await client.logout() }
             return
         }
@@ -210,7 +215,13 @@ final class AppModel {
             }
         }
         if initialMerge {
-            _ = try? await sync.transitionToServer(client: client)
+            do {
+                try await sync.transitionToServer(client: client)
+            } catch {
+                // Still on what it was, so the athlete can try again.
+                Keychain.deleteToken(for: client.baseURL)
+                throw error
+            }
         } else {
             await sync.configure(transport: .server(client.baseURL), serverClient: client)
             _ = await sync.syncNow()
@@ -238,7 +249,8 @@ final class AppModel {
         defaults.removeObject(forKey: Keys.serverURL)
         signedOutReason = nil
         phase = .local(makeSession(client: phone))
-        Task { await sync.configure(transport: .icloud) }
+        // iCloud hasn't seen what changed while there was a server.
+        Task { await sync.transitionBackToICloud() }
     }
 
     // MARK: Sign-out

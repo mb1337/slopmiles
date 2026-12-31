@@ -20,7 +20,6 @@ final class SyncCoordinator {
     private(set) var isSyncing = false
     private(set) var lastSyncedAt: Date?
     private(set) var lastError: String?
-    private(set) var lastConflicts: [SyncConflict] = []
     /// Set on iPad when iCloud receives notice that another device (e.g. iPhone) switched to a server.
     private(set) var movedToServerNotice: SyncMovedToServerNotice?
 
@@ -28,6 +27,8 @@ final class SyncCoordinator {
     @ObservationIgnored private let cloudKit: CloudKitSyncBackend
     @ObservationIgnored private let server: ServerSyncBackend
     @ObservationIgnored private var serverClient: APIClient?
+    /// Something changed during a sync, which may have missed it.
+    @ObservationIgnored private var needsAnotherSync = false
     @ObservationIgnored private var debouncedPushTask: Task<Void, Never>?
     @ObservationIgnored var onDidApplyRemoteChanges: (@MainActor () async -> Void)?
 
@@ -96,31 +97,47 @@ final class SyncCoordinator {
         return try await server.previewInitialSync(client: client, deviceId: deviceId)
     }
 
-    /// Transitions from iCloud to a paired server without erasing local SQLite, and posts a handoff
-    /// notice to CloudKit so an iPad knows to pair with the server too.
-    @discardableResult
-    func transitionToServer(client: APIClient) async throws -> SyncResponse {
-        let host = client.baseURL.host() ?? client.baseURL.absoluteString
-        let deviceName = UIDevice.current.name
-        await cloudKit.stop()
-        await cloudKit.publishMovedToServerNotice(host: host, deviceName: deviceName)
+    /// Whether this device last synced with that server.
+    func knowsServer(_ client: APIClient) async -> Bool { await server.isKnown(client) }
+
+    /// Transitions to a paired server without erasing local SQLite, and posts a handoff notice to CloudKit so an iPad
+    /// knows to pair with the server too. When the first sync fails, everything stays as it was.
+    func transitionToServer(client: APIClient) async throws {
+        let previous = transport
         await configure(transport: .server(client.baseURL), serverClient: client)
-        let deviceId = UIDevice.current.identifierForVendor?.uuidString
         isSyncing = true
-        defer { isSyncing = false }
-        let res = try await server.sync(client: client, deviceId: deviceId, initialMerge: true)
+        do {
+            let deviceId = UIDevice.current.identifierForVendor?.uuidString
+            try await server.sync(client: client, deviceId: deviceId, initialMerge: true)
+        } catch {
+            finishSyncing()
+            await configure(transport: previous)
+            throw error
+        }
+        finishSyncing()
         lastSyncedAt = .now
-        lastConflicts = res.conflicts
-        lastError = nil
         WidgetCenter.shared.reloadAllTimelines()
-        return res
+        await cloudKit.publishMovedToServerNotice(
+            host: client.baseURL.host() ?? client.baseURL.absoluteString, deviceName: UIDevice.current.name
+        )
+    }
+
+    private func finishSyncing() {
+        isSyncing = false
+        guard needsAnotherSync else { return }
+        needsAnotherSync = false
+        scheduleDebouncedPush()
     }
 
     /// Transitions from a server back to local + iCloud, keeping all local data intact.
     func transitionBackToICloud() async {
         self.serverClient = nil
-        try? await store.db.setServerCursor(0)
-        try? await store.db.markAllTier1Dirty()
+        do {
+            try await server.forgetServer()
+            try await store.db.markAllTier1Dirty()
+        } catch {
+            Self.log.error("Couldn't prepare for iCloud: \(error.localizedDescription)")
+        }
         await cloudKit.clearMovedToServerNotice()
         await configure(transport: .icloud, serverClient: nil)
         await syncNow()
@@ -146,14 +163,17 @@ final class SyncCoordinator {
     /// Runs an immediate sync round-trip on the active transport.
     @discardableResult
     func syncNow() async -> SyncResponse? {
-        guard !isSyncing else { return nil }
+        guard !isSyncing else {
+            needsAnotherSync = true
+            return nil
+        }
         switch transport {
         case .none:
             return nil
 
         case .icloud:
             isSyncing = true
-            defer { isSyncing = false }
+            defer { finishSyncing() }
             do {
                 try await cloudKit.syncNow()
                 lastSyncedAt = .now
@@ -168,12 +188,11 @@ final class SyncCoordinator {
         case .server:
             guard let client = serverClient else { return nil }
             isSyncing = true
-            defer { isSyncing = false }
+            defer { finishSyncing() }
             do {
                 let deviceId = UIDevice.current.identifierForVendor?.uuidString
                 let response = try await server.sync(client: client, deviceId: deviceId, initialMerge: false)
                 lastSyncedAt = .now
-                lastConflicts = response.conflicts
                 lastError = nil
                 WidgetCenter.shared.reloadAllTimelines()
                 await onDidApplyRemoteChanges?()

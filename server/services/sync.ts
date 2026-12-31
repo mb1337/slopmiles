@@ -15,6 +15,7 @@ import type {
   SyncPlannedWorkout,
   SyncRequest,
   SyncResponse,
+  SyncTombstone,
 } from '../../shared/sync.js';
 import type {
   DataSourceMode,
@@ -49,10 +50,14 @@ import {
   getRaceById,
   getRunCorrectionByRunId,
   getRunNoteById,
+  getRunShoeAssignment,
   getScheduleConfig,
   getSettingsSyncRev,
+  getShoeById,
   getShoeImageMeta,
+  getShoeLastTouchedAt,
   getSyncResetRev,
+  getSyncTombstoneDeletedAt,
   getThemeColor,
   getThemeMode,
   getWeeklyReportById,
@@ -94,6 +99,7 @@ import {
   saveThemeColor,
   saveThemeMode,
   saveWeeklyReport,
+  setKvUpdatedAt,
   setRunShoe,
   upsertBlobRecord,
   upsertPlannedWorkoutDirect,
@@ -104,6 +110,8 @@ import {
 } from '../db.js';
 import { syncMatchedRunsToReports } from './runSync.js';
 import {
+  deleteShoeImageFile,
+  hashShoeImageFile,
   isValidBlobHash,
   resolveContentBlobPath,
   resolveShoeImagePath,
@@ -140,75 +148,57 @@ function buildSyncedSettingsPayload(): SyncedSettingsPayload {
   return payload;
 }
 
-/** Projects a standalone synced planned workout into the matching weekly_reports row so Web UI stays in sync. */
-function projectPlannedWorkoutIntoReport(
-  item: SyncPlannedWorkout,
-  weekStartDow: number,
-  dataSource: DataSourceMode
-): void {
+/**
+ * Stores a synced workout, in the weekly report the web shows it in. Whatever else was on its day is
+ * already gone, see `placePlannedWorkouts`.
+ */
+function storePlannedWorkout(item: SyncPlannedWorkout, weekStartDow: number, dataSource: DataSourceMode): void {
   const workout = item.workout;
-  if (item.reportId) {
-    const existingReport = getWeeklyReportById(item.reportId);
-    if (existingReport) {
-      const plan = existingReport.analysis.plan.filter(
-        (w) => w.id !== workout.id && w.date !== workout.date
-      );
-      plan.push(workout);
-      plan.sort((a, b) => a.date.localeCompare(b.date));
-      saveWeeklyReport({
-        ...existingReport,
-        analysis: { ...existingReport.analysis, plan },
-      });
-      return;
-    }
+  const covers = (report: WeeklyReportRecord) =>
+    report.planStartDate <= workout.date && report.planEndDate >= workout.date;
+  const put = (report: WeeklyReportRecord, analysis: WeeklyReportRecord['analysis']) =>
+    saveWeeklyReport({
+      ...report,
+      analysis: {
+        ...analysis,
+        plan: [...analysis.plan.filter((w) => w.id !== workout.id), workout].sort((a, b) =>
+          a.date.localeCompare(b.date)
+        ),
+      },
+    });
+
+  const own = item.reportId ? getWeeklyReportById(item.reportId) : null;
+  if (own && (own.generatorMode !== 'manual' || covers(own))) {
+    upsertPlannedWorkoutDirect(item);
+    return put(own, own.analysis);
   }
 
+  // Out of the week it was in.
+  removePlannedWorkoutFromReports(item.id, dataSource);
+  upsertPlannedWorkoutDirect({ ...item, reportId: null });
   const weekStart = getWeekStartForDate(workout.date, weekStartDow);
-  const weekEnd = addDaysIso(weekStart, 6);
-  const reports = listWeeklyReports(-1, dataSource);
-  // Prefer an existing manual report covering this week; otherwise an existing coach report if workout belongs to it.
-  let target =
-    reports.find(
-      (r) =>
-        r.generatorMode === 'manual' &&
-        r.planStartDate <= workout.date &&
-        r.planEndDate >= workout.date
-    ) ??
-    reports.find((r) => r.analysis.plan.some((w) => w.id === workout.id));
-
-  if (!target) {
-    target = {
-      id: `manual-${weekStart}-${crypto.randomUUID().slice(0, 8)}`,
-      createdAt: item.createdAt || new Date().toISOString(),
-      weekStartDate: addDaysIso(weekStart, -7),
-      weekEndDate: addDaysIso(weekStart, -1),
-      planStartDate: weekStart,
-      planEndDate: weekEnd,
-      dataSource,
-      generatorMode: 'manual',
-      modelUsed: '',
-      triggerType: 'manual',
-      runsCount: 0,
-      totalDistanceKm: 0,
-      totalMovingSeconds: 0,
-      totalElevationMeters: 0,
-      avgHeartrate: null,
-      runsSnapshot: [],
-      analysis: { reviewMarkdown: '', plan: [] },
-      planVdot: getCurrentVdot(),
-    };
-  }
-
-  const nextPlan = target.analysis.plan.filter((w) => w.id !== workout.id && w.date !== workout.date);
-  nextPlan.push(workout);
-  nextPlan.sort((a, b) => a.date.localeCompare(b.date));
-  const { nextWeekTargetMinutes: _m, nextWeekTargetDistanceKm: _km, ...restAnalysis } = target.analysis;
-  saveWeeklyReport({
-    ...target,
-    planStartDate: workout.date < target.planStartDate ? workout.date : target.planStartDate,
-    planEndDate: workout.date > target.planEndDate ? workout.date : target.planEndDate,
-    analysis: { ...restAnalysis, plan: nextPlan },
-  });
+  const target = listWeeklyReports(-1, dataSource).find((r) => r.generatorMode === 'manual' && covers(r)) ?? {
+    id: `manual-${weekStart}-${crypto.randomUUID().slice(0, 8)}`,
+    createdAt: item.createdAt || new Date().toISOString(),
+    weekStartDate: addDaysIso(weekStart, -7),
+    weekEndDate: addDaysIso(weekStart, -1),
+    planStartDate: weekStart,
+    planEndDate: addDaysIso(weekStart, 6),
+    dataSource,
+    generatorMode: 'manual' as const,
+    modelUsed: '',
+    triggerType: 'manual' as const,
+    runsCount: 0,
+    totalDistanceKm: 0,
+    totalMovingSeconds: 0,
+    totalElevationMeters: 0,
+    avgHeartrate: null,
+    runsSnapshot: [],
+    analysis: { reviewMarkdown: '', plan: [] },
+    planVdot: getCurrentVdot(),
+  };
+  const { nextWeekTargetMinutes: _m, nextWeekTargetDistanceKm: _km, ...analysis } = target.analysis;
+  put(target, analysis);
 }
 
 function removePlannedWorkoutFromReports(workoutId: string, dataSource: DataSourceMode): void {
@@ -234,6 +224,7 @@ function applyIncomingSettings(incoming: SyncedSettingsPayload): boolean {
     const curAt = getKvUpdatedAt('athlete_profile');
     if (!curAt || incoming.athlete.updatedAt > curAt) {
       saveAthleteProfile(incoming.athlete.value);
+      setKvUpdatedAt('athlete_profile', incoming.athlete.updatedAt);
       changed = true;
     }
   }
@@ -241,6 +232,7 @@ function applyIncomingSettings(incoming: SyncedSettingsPayload): boolean {
     const curAt = getKvUpdatedAt('schedule_config');
     if (!curAt || incoming.schedule.updatedAt > curAt) {
       saveScheduleConfig(incoming.schedule.value);
+      setKvUpdatedAt('schedule_config', incoming.schedule.updatedAt);
       changed = true;
     }
   }
@@ -250,6 +242,7 @@ function applyIncomingSettings(incoming: SyncedSettingsPayload): boolean {
       saveDefaultWorkoutTimes(incoming.defaultWorkoutTimes.value as Partial<DefaultWorkoutTimes>, {
         syncUpcomingPlans: false,
       });
+      setKvUpdatedAt('default_workout_times', incoming.defaultWorkoutTimes.updatedAt);
       changed = true;
     }
   }
@@ -257,6 +250,7 @@ function applyIncomingSettings(incoming: SyncedSettingsPayload): boolean {
     const curAt = getKvUpdatedAt('push_notification_config');
     if (!curAt || incoming.notifications.updatedAt > curAt) {
       savePushNotificationConfig(incoming.notifications.value);
+      setKvUpdatedAt('push_notification_config', incoming.notifications.updatedAt);
       changed = true;
     }
   }
@@ -264,6 +258,7 @@ function applyIncomingSettings(incoming: SyncedSettingsPayload): boolean {
     const curAt = getKvUpdatedAt('theme_color');
     if (!curAt || incoming.themeColor.updatedAt > curAt) {
       saveThemeColor(incoming.themeColor.value);
+      setKvUpdatedAt('theme_color', incoming.themeColor.updatedAt);
       changed = true;
     }
   }
@@ -275,17 +270,133 @@ function applyIncomingSettings(incoming: SyncedSettingsPayload): boolean {
     const curAt = getKvUpdatedAt('theme_mode');
     if (!curAt || incoming.themeMode.updatedAt > curAt) {
       saveThemeMode(incoming.themeMode.value);
+      setKvUpdatedAt('theme_mode', incoming.themeMode.updatedAt);
       changed = true;
     }
   }
   return changed;
 }
 
+/** What the web expects of every planned workout. Swift leaves out what is nil. */
+function completeWorkout(item: SyncPlannedWorkout): PlannedWorkout {
+  return {
+    ...item.workout,
+    id: item.id,
+    date: item.date,
+    targetPaceDescription: item.workout.targetPaceDescription ?? '',
+    targetHrZone: item.workout.targetHrZone ?? '',
+    details: item.workout.details ?? '',
+    rationale: item.workout.rationale ?? '',
+  };
+}
+
+/**
+ * Stores the planned workouts a phone sent, with one workout a day. A workout both sides know goes to
+ * the day the phone has it on. For a new one on a taken day, the coach's stays, and otherwise the one
+ * changed last. The phone hears about every day where something had to give.
+ */
+function placePlannedWorkouts(
+  sent: SyncPlannedWorkout[],
+  dataSource: DataSourceMode,
+  weekStartDow: number,
+  wasDeleted: (entityType: SyncEntityType, entityId: string, changedAt: string) => boolean,
+  reject: (item: SyncPlannedWorkout, reason: string) => void,
+  conflicts: SyncConflict[]
+): boolean {
+  const planned = new Map(listPlannedWorkouts({ dataSource }).map((item) => [item.id, item]));
+  // What the phone has too was never in its way.
+  const sentIds = new Set(sent.map((item) => item?.id));
+  const onDay = (item: SyncPlannedWorkout) =>
+    [...planned.values()].filter((other) => other.date === item.date && !sentIds.has(other.id));
+  const known: SyncPlannedWorkout[] = [];
+  const added: SyncPlannedWorkout[] = [];
+  for (const item of sent) {
+    if (!item?.id || !item.date || !isValidIsoDate(item.date) || !item.workout || !item.updatedAt) continue;
+    const workout = completeWorkout(item);
+    const existing = getPlannedWorkoutById(item.id);
+    if (existing) {
+      if (existing.updatedAt >= item.updatedAt) continue;
+      known.push({
+        ...item,
+        workout,
+        // It stays part of the coach's report.
+        reportId: existing.reportId ?? item.reportId ?? null,
+        dataSource: existing.dataSource,
+        origin: existing.origin,
+      });
+    } else if (!wasDeleted('planned_workout', item.id, item.updatedAt)) {
+      added.push({
+        ...item,
+        workout,
+        reportId: item.reportId ?? null,
+        dataSource: item.dataSource && item.dataSource !== 'demo' ? item.dataSource : dataSource,
+      });
+    }
+  }
+  if (known.length === 0 && added.length === 0) return false;
+
+  const accepted: SyncPlannedWorkout[] = [];
+  const replaced = new Set<string>();
+  const place = (item: SyncPlannedWorkout, others: SyncPlannedWorkout[]) => {
+    for (const other of others) {
+      planned.delete(other.id);
+      replaced.add(other.id);
+      conflicts.push({
+        entityType: 'planned_workout',
+        entityId: other.id,
+        date: item.date,
+        reason: 'The workout from the phone replaces the one planned on this date.',
+        resolution: 'client_applied',
+      });
+    }
+    accepted.push(item);
+  };
+  // Older plans can overlap newer ones, so one that stays on its day leaves the others alone.
+  for (const item of known) place(item, planned.get(item.id)?.date === item.date ? [] : onDay(item));
+  for (const item of added) {
+    const others = onDay(item);
+    if (item.origin === 'manual' && others.some((other) => other.origin === 'coach')) {
+      reject(item, 'The server already has a coach-planned workout on this date.');
+    } else if (others.some((other) => other.updatedAt >= item.updatedAt)) {
+      reject(item, 'The server already has a newer workout on this date.');
+    } else place(item, others);
+  }
+
+  for (const id of replaced) {
+    const other = getPlannedWorkoutById(id);
+    if (!other) continue;
+    removePlannedWorkoutFromReports(id, other.dataSource);
+    deletePlannedWorkoutDirect(id);
+  }
+  for (const item of accepted) storePlannedWorkout(item, weekStartDow, item.dataSource);
+  return accepted.length > 0;
+}
+
 function applyIncomingChanges(
   changes: SyncMutationBatch,
-  dataSource: DataSourceMode
-): { conflicts: SyncConflict[]; plansChanged: boolean; anyChanged: boolean } {
+  dataSource: DataSourceMode,
+  check: boolean
+): {
+  conflicts: SyncConflict[];
+  /** Rows the phone still has and shouldn't. */
+  rejected: SyncTombstone[];
+  plansChanged: boolean;
+  anyChanged: boolean;
+  /** Photos of deleted shoes, to remove once all of it is stored. */
+  unusedPhotos: string[];
+} {
   const conflicts: SyncConflict[] = [];
+  const rejected: SyncTombstone[] = [];
+  const unusedPhotos: string[] = [];
+  const rejectRow = (entityType: SyncEntityType, entityId: string, deletedAt: string) =>
+    rejected.push({ entityType, entityId, deletedAt, syncRev: getCurrentSyncRev() });
+  /** Deleted here after the phone last changed it, so it doesn't come back, and goes there too. */
+  const wasDeleted = (entityType: SyncEntityType, entityId: string, changedAt: string): boolean => {
+    const deletedAt = getSyncTombstoneDeletedAt(entityType, entityId);
+    if (deletedAt === null || deletedAt < changedAt) return false;
+    rejectRow(entityType, entityId, deletedAt);
+    return true;
+  };
   let plansChanged = false;
   let anyChanged = false;
   const schedule = getScheduleConfig();
@@ -299,10 +410,11 @@ function applyIncomingChanges(
   // 2. Shoes (before runShoes so FK/lookup succeeds)
   for (const shoe of changes.shoes ?? []) {
     if (!shoe?.id || !shoe.updatedAt) continue;
+    if (!getShoeById(shoe.id) && wasDeleted('shoe', shoe.id, shoe.updatedAt)) continue;
     if (upsertShoeFromSync(shoe)) {
       anyChanged = true;
-      // If the server already holds this blob hash, link it immediately.
-      if (shoe.imageHash && isValidBlobHash(shoe.imageHash)) {
+      // If the server already holds this blob hash, link it immediately. A preview writes no files.
+      if (!check && shoe.imageHash && isValidBlobHash(shoe.imageHash)) {
         const blob = getBlobRecord(shoe.imageHash);
         const blobPath = blob ? resolveContentBlobPath(blob.filename) : null;
         if (blob && blobPath) {
@@ -321,7 +433,8 @@ function applyIncomingChanges(
 
   // 3. Run-shoe assignments
   for (const rs of changes.runShoes ?? []) {
-    if (!rs?.runId || !rs.shoeId || !rs.assignedAt) continue;
+    if (!rs?.runId || !rs.shoeId || !rs.assignedAt || !getShoeById(rs.shoeId)) continue;
+    if (!getRunShoeAssignment(rs.runId) && wasDeleted('run_shoe', rs.runId, rs.assignedAt)) continue;
     if (upsertRunShoeFromSync(rs)) anyChanged = true;
   }
 
@@ -330,6 +443,7 @@ function applyIncomingChanges(
     if (!course?.id || !course.updatedAt) continue;
     const existing = getCourseById(course.id);
     if (existing && existing.updatedAt >= course.updatedAt) continue;
+    if (!existing && wasDeleted('course', course.id, course.updatedAt)) continue;
     saveCourse(course);
     anyChanged = true;
   }
@@ -342,11 +456,12 @@ function applyIncomingChanges(
     const existingAt = existing?.updatedAt ?? existing?.createdAt;
     if (existing && existingAt && existingAt >= incomingAt) {
       if (race.finishTime && !existing.finishTime) {
-        saveRace({ ...existing, finishTime: race.finishTime, finishRunId: race.finishRunId, updatedAt: incomingAt });
+        saveRace({ ...existing, finishTime: race.finishTime, finishRunId: race.finishRunId, updatedAt: existingAt });
         anyChanged = true;
       }
       continue;
     }
+    if (!existing && wasDeleted('race', race.id, incomingAt)) continue;
     saveRace({ ...race, updatedAt: incomingAt });
     anyChanged = true;
   }
@@ -356,7 +471,15 @@ function applyIncomingChanges(
   for (const saved of changes.savedWorkouts ?? []) {
     if (!saved?.id || !saved.updatedAt || !saved.workout) continue;
     const current = existingSaved.get(saved.id);
-    if (current && current.updatedAt >= saved.updatedAt) continue;
+    if (current && current.updatedAt >= saved.updatedAt) {
+      // Starting a workout doesn't change it, so when it was last started counts by itself.
+      if (saved.lastUsedAt && saved.lastUsedAt > (current.lastUsedAt ?? '')) {
+        saveSavedWorkout({ ...current, lastUsedAt: saved.lastUsedAt });
+        anyChanged = true;
+      }
+      continue;
+    }
+    if (!current && wasDeleted('saved_workout', saved.id, saved.updatedAt)) continue;
     saveSavedWorkout(saved);
     anyChanged = true;
   }
@@ -366,6 +489,7 @@ function applyIncomingChanges(
     if (!note?.id || !note.runId || !note.updatedAt) continue;
     const existing = getRunNoteById(note.id);
     if (existing && existing.updatedAt >= note.updatedAt) continue;
+    if (!existing && wasDeleted('run_note', note.id, note.updatedAt)) continue;
     saveRunNote(note);
     anyChanged = true;
   }
@@ -375,6 +499,7 @@ function applyIncomingChanges(
     if (!correction?.runId || !correction.updatedAt) continue;
     const existing = getRunCorrectionByRunId(correction.runId);
     if (existing && existing.updatedAt >= correction.updatedAt) continue;
+    if (!existing && wasDeleted('run_correction', correction.runId, correction.updatedAt)) continue;
     saveRunCorrection(correction);
     anyChanged = true;
     plansChanged = true;
@@ -386,73 +511,48 @@ function applyIncomingChanges(
     if (upsertVdotEntryFromSync(entry)) anyChanged = true;
   }
 
-  // 10. Planned workouts
-  const existingPlannedByDate = new Map<string, SyncPlannedWorkout[]>();
-  for (const existing of listPlannedWorkouts({ dataSource })) {
-    const list = existingPlannedByDate.get(existing.date) ?? [];
-    list.push(existing);
-    existingPlannedByDate.set(existing.date, list);
+  // 10. Planned workouts, after those the phone deleted, so they don't count as being in the way
+  for (const tomb of changes.tombstones ?? []) {
+    if (tomb?.entityType !== 'planned_workout' || !tomb.entityId || !tomb.deletedAt) continue;
+    const existing = getPlannedWorkoutById(tomb.entityId);
+    if (!existing || existing.updatedAt > tomb.deletedAt) continue;
+    removePlannedWorkoutFromReports(tomb.entityId, existing.dataSource);
+    deletePlannedWorkoutDirect(tomb.entityId, tomb.deletedAt);
+    plansChanged = true;
+    anyChanged = true;
   }
-
-  for (const item of changes.plannedWorkouts ?? []) {
-    if (!item?.id || !item.date || !isValidIsoDate(item.date) || !item.workout) continue;
-    const existing = getPlannedWorkoutById(item.id);
-    if (existing) {
-      if (existing.updatedAt >= item.updatedAt) continue;
-      // Preserve coach report association if server workout belongs to a coach report.
-      const normalized: SyncPlannedWorkout = {
-        ...item,
-        reportId: existing.reportId ?? item.reportId,
-        dataSource: existing.dataSource,
-        origin: existing.origin,
-      };
-      upsertPlannedWorkoutDirect(normalized);
-      projectPlannedWorkoutIntoReport(normalized, weekStartDow, normalized.dataSource);
-      plansChanged = true;
-      anyChanged = true;
-      continue;
-    }
-
-    // Check date collision with an existing coach-planned workout on the server.
-    const sameDay = existingPlannedByDate.get(item.date) ?? [];
-    const coachConflict = sameDay.find((w) => w.origin === 'coach' && w.id !== item.id);
-    if (coachConflict && item.origin === 'manual') {
+  const placed = placePlannedWorkouts(
+    changes.plannedWorkouts ?? [],
+    dataSource,
+    weekStartDow,
+    wasDeleted,
+    (item, reason) => {
       conflicts.push({
         entityType: 'planned_workout',
         entityId: item.id,
         date: item.date,
-        reason: 'The server already has a coach-planned workout on this date.',
+        reason,
         resolution: 'server_kept',
       });
-      continue;
-    }
-
-    const effectiveSource: DataSourceMode =
-      item.dataSource && item.dataSource !== 'demo' ? item.dataSource : dataSource;
-    const normalized: SyncPlannedWorkout = {
-      ...item,
-      dataSource: effectiveSource,
-    };
-    upsertPlannedWorkoutDirect(normalized);
-    projectPlannedWorkoutIntoReport(normalized, weekStartDow, effectiveSource);
+      rejectRow('planned_workout', item.id, item.updatedAt);
+    },
+    conflicts
+  );
+  if (placed) {
     plansChanged = true;
     anyChanged = true;
   }
 
   // 11. Tombstones (deletions from client)
+  // A shoe that was changed or worn since stays, along with the runs it was on.
+  const keptShoes = new Set(
+    (changes.tombstones ?? [])
+      .filter((tomb) => tomb?.entityType === 'shoe' && tomb.deletedAt < (getShoeLastTouchedAt(tomb.entityId) ?? ''))
+      .map((tomb) => tomb.entityId)
+  );
   for (const tomb of changes.tombstones ?? []) {
     if (!tomb?.entityType || !tomb.entityId || !tomb.deletedAt) continue;
     switch (tomb.entityType) {
-      case 'planned_workout': {
-        const existing = getPlannedWorkoutById(tomb.entityId);
-        if (existing && existing.updatedAt <= tomb.deletedAt) {
-          removePlannedWorkoutFromReports(tomb.entityId, existing.dataSource);
-          deletePlannedWorkoutDirect(tomb.entityId, tomb.deletedAt);
-          plansChanged = true;
-          anyChanged = true;
-        }
-        break;
-      }
       case 'saved_workout': {
         const existing = existingSaved.get(tomb.entityId);
         if (existing && existing.updatedAt <= tomb.deletedAt) {
@@ -461,7 +561,12 @@ function applyIncomingChanges(
         break;
       }
       case 'shoe': {
-        if (deleteShoe(tomb.entityId)) anyChanged = true;
+        if (keptShoes.has(tomb.entityId)) break;
+        const photo = getShoeImageMeta(tomb.entityId)?.filename;
+        if (deleteShoe(tomb.entityId, { keepsPhotoFile: true })) {
+          if (photo) unusedPhotos.push(photo);
+          anyChanged = true;
+        }
         break;
       }
       case 'course': {
@@ -480,8 +585,11 @@ function applyIncomingChanges(
         break;
       }
       case 'run_shoe': {
-        setRunShoe(tomb.entityId, null);
-        anyChanged = true;
+        const assigned = getRunShoeAssignment(tomb.entityId);
+        if (assigned && assigned.assignedAt <= tomb.deletedAt && !keptShoes.has(assigned.shoeId)) {
+          setRunShoe(tomb.entityId, null);
+          anyChanged = true;
+        }
         break;
       }
       case 'run_note': {
@@ -507,7 +615,7 @@ function applyIncomingChanges(
     }
   }
 
-  return { conflicts, plansChanged, anyChanged };
+  return { conflicts, rejected, plansChanged, anyChanged, unusedPhotos };
 }
 
 export function processDeltaSync(raw: unknown): SyncResponse {
@@ -537,12 +645,12 @@ export function processDeltaSync(raw: unknown): SyncResponse {
   const resetRequired = req.cursor > 0 && resetRev > req.cursor;
   const effectiveCursor = resetRequired ? 0 : req.cursor;
 
+  let unusedPhotos: string[] = [];
   const runInsideTx = (): SyncResponse => {
     const dataSource = getDataSource();
-    const { conflicts, plansChanged, anyChanged } = applyIncomingChanges(
-      req.changes ?? {},
-      dataSource
-    );
+    const applied = applyIncomingChanges(req.changes ?? {}, dataSource, check);
+    const { conflicts, plansChanged, anyChanged } = applied;
+    unusedPhotos = applied.unusedPhotos;
 
     if (anyChanged && !check) {
       if (getKvUpdatedAt('data_source') === null) saveDataSource('apple_health');
@@ -575,7 +683,12 @@ export function processDeltaSync(raw: unknown): SyncResponse {
       coachChatMessages: listCoachChatMessagesSince(effectiveCursor),
     };
 
-    const tombstones = effectiveCursor > 0 ? listSyncTombstonesSince(effectiveCursor) : [];
+    const deleted = effectiveCursor > 0 ? listSyncTombstonesSince(effectiveCursor) : [];
+    const listed = new Set(deleted.map((tomb) => `${tomb.entityType}:${tomb.entityId}`));
+    const tombstones = [
+      ...deleted,
+      ...applied.rejected.filter((tomb) => !listed.has(`${tomb.entityType}:${tomb.entityId}`)),
+    ];
     const appleHealth = getAppleHealthStatus();
     const garmin = getGarminStatus();
 
@@ -610,7 +723,9 @@ export function processDeltaSync(raw: unknown): SyncResponse {
     return preview!;
   }
 
-  return withTransaction(runInsideTx);
+  const response = withTransaction(runInsideTx);
+  for (const photo of unusedPhotos) deleteShoeImageFile(photo);
+  return response;
 }
 
 /** Stores a content-addressed shoe image blob and links any shoes referencing its SHA-256 hash. */
@@ -641,8 +756,8 @@ export function storeSyncBlob(
   // Link any shoes that referenced this hash during delta sync.
   const linkedShoeIds: string[] = [];
   for (const shoe of listShoesByImageHash(stored.hash)) {
-    const existingPath = resolveShoeImagePath(shoe.imageFilename);
-    if (!existingPath) {
+    // The file can still be the photo that this one replaces.
+    if (hashShoeImageFile(shoe.imageFilename) !== stored.hash) {
       const saved = saveShoeImageBuffer(shoe.id, buffer, shoe.imageFilename);
       linkShoeToBlobHash(shoe.id, {
         hash: stored.hash,

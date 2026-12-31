@@ -729,6 +729,33 @@ export function recordSyncTombstone(
   return rev;
 }
 
+/** When the row was deleted here, unless it came back since. */
+export function getSyncTombstoneDeletedAt(entityType: SyncEntityType, entityId: string): string | null {
+  const row = db
+    .prepare('SELECT deleted_at FROM sync_tombstones WHERE entity_type = ? AND entity_id = ?')
+    .get(entityType, entityId) as { deleted_at: string } | undefined;
+  return row?.deleted_at ?? null;
+}
+
+/** Tells paired phones that all runs, workouts and days of a source go. Call it before deleting them. */
+function recordHealthSourceTombstones(source: HealthDataSource): void {
+  const rev = nextSyncRev();
+  const deletedAt = new Date().toISOString();
+  for (const [entityType, select] of [
+    ['activity_run', 'SELECT id AS key FROM synced_runs WHERE source = ?'],
+    ['activity_other', 'SELECT id AS key FROM health_workouts WHERE source = ? AND is_run = 0'],
+    ['daily_metrics', 'SELECT date AS key FROM health_daily_metrics WHERE source = ?'],
+  ] as const) {
+    db.prepare(
+      `INSERT INTO sync_tombstones (entity_type, entity_id, deleted_at, sync_rev)
+       SELECT ?, ? || ':' || key, ?, ? FROM (${select}) WHERE true
+       ON CONFLICT(entity_type, entity_id) DO UPDATE SET
+         deleted_at = excluded.deleted_at,
+         sync_rev = excluded.sync_rev`
+    ).run(entityType, source, deletedAt, rev, source);
+  }
+}
+
 export function clearSyncTombstone(entityType: SyncEntityType, entityId: string): void {
   db.prepare('DELETE FROM sync_tombstones WHERE entity_type = ? AND entity_id = ?').run(
     entityType,
@@ -866,11 +893,35 @@ function writePlannedWorkoutRow(
   }
 }
 
+/**
+ * What the athlete or the coach wrote in a workout, without what its runs add. Only a change to this
+ * counts as newer than an edit made on a phone meanwhile.
+ */
+function authoredWorkout(workout: PlannedWorkout, todayIso: string): string {
+  const {
+    matchedRun: _run,
+    matchedRuns: _runs,
+    matchedStrength: _strength,
+    completed,
+    completionSource,
+    strengthCompleted,
+    strengthCompletionSource,
+    ...authored
+  } = normalizeStoredWorkout(workout, todayIso);
+  const parts = {
+    ...authored,
+    ...(completionSource === 'manual' ? { completed } : {}),
+    ...(strengthCompletionSource === 'manual' ? { strengthCompleted } : {}),
+  };
+  return JSON.stringify(Object.entries(parts).filter(([, value]) => value !== undefined).sort(([a], [b]) => (a < b ? -1 : 1)));
+}
+
 function syncPlannedWorkoutsForReport(
   report: WeeklyReportRecord,
   options?: { nowIso?: string; syncRev?: number }
 ): void {
   const nowIso = options?.nowIso ?? new Date().toISOString();
+  const todayIso = getLocalTodayIso(getScheduleConfig().timezone);
   const origin: 'manual' | 'coach' = report.generatorMode === 'manual' ? 'manual' : 'coach';
   const existingRows = db
     .prepare('SELECT id, workout_json, created_at, updated_at FROM planned_workouts WHERE report_id = ?')
@@ -895,12 +946,15 @@ function syncPlannedWorkoutsForReport(
     const nextJson = JSON.stringify(workout);
     if (prev && prev.workout_json === nextJson && existingById.has(workout.id)) continue;
     const rev = options?.syncRev ?? nextSyncRev();
+    const isUnchanged =
+      prev &&
+      authoredWorkout(JSON.parse(prev.workout_json) as PlannedWorkout, todayIso) === authoredWorkout(workout, todayIso);
     writePlannedWorkoutRow(workout, {
       reportId: report.id,
       dataSource: report.dataSource,
       origin,
       createdAt: prev?.created_at ?? report.createdAt ?? nowIso,
-      updatedAt: prev && prev.workout_json === nextJson ? prev.updated_at : nowIso,
+      updatedAt: isUnchanged ? prev.updated_at : nowIso,
       syncRev: rev,
     });
   }
@@ -1222,6 +1276,11 @@ export function getKvUpdatedAt(key: string): string | null {
     | { updated_at: string }
     | undefined;
   return row?.updated_at ?? null;
+}
+
+/** Keeps when a synced setting was really changed, so a change made elsewhere meanwhile still counts as newer. */
+export function setKvUpdatedAt(key: string, updatedAt: string): void {
+  db.prepare('UPDATE kv_store SET updated_at = ? WHERE key = ? AND updated_at > ?').run(updatedAt, key, updatedAt);
 }
 
 function touchCoachContextUpdatedAt(): void {
@@ -2080,6 +2139,7 @@ export function listHealthDailyMetrics(options?: {
 export function deleteAllAppleHealthData(): { workouts: number; dailyMetrics: number; runs: number } {
   return withTransaction(() => {
     removeHealthRunReferences('all', undefined, 'apple_health');
+    recordHealthSourceTombstones('apple_health');
     const workouts =
       Number(db.prepare("DELETE FROM health_workouts WHERE source = 'apple_health'").run().changes) || 0;
     const dailyMetrics =
@@ -2181,6 +2241,7 @@ function forgetGarminSyncState(): void {
 export function deleteAllGarminData(): { workouts: number; dailyMetrics: number; runs: number } {
   return withTransaction(() => {
     removeHealthRunReferences('all', undefined, 'garmin');
+    recordHealthSourceTombstones('garmin');
     const workouts =
       Number(db.prepare("DELETE FROM health_workouts WHERE source = 'garmin'").run().changes) || 0;
     const dailyMetrics =
@@ -3840,7 +3901,10 @@ export function listSavedWorkouts(): SavedWorkout[] {
   }));
 }
 
-/** Creates or replaces a saved workout. One that was already there keeps when it was created. */
+/**
+ * Creates or replaces a saved workout. One that was already there keeps when it was created, and the
+ * later time that it was started.
+ */
 export function saveSavedWorkout(saved: SavedWorkout): void {
   const rev = nextSyncRev();
   db.prepare(
@@ -3849,7 +3913,7 @@ export function saveSavedWorkout(saved: SavedWorkout): void {
      ON CONFLICT(id) DO UPDATE SET
        workout_json = excluded.workout_json,
        updated_at = excluded.updated_at,
-       last_used_at = COALESCE(excluded.last_used_at, saved_workouts.last_used_at),
+       last_used_at = NULLIF(MAX(COALESCE(excluded.last_used_at, ''), COALESCE(saved_workouts.last_used_at, '')), ''),
        sync_rev = excluded.sync_rev`
   ).run(
     saved.id,
@@ -4563,7 +4627,8 @@ export function reorderShoes(shoeIds: ReadonlyArray<string>): void {
   });
 }
 
-export function deleteShoe(id: string): boolean {
+/** With `keepsPhotoFile`, the caller removes the photo once the change is certain. */
+export function deleteShoe(id: string, { keepsPhotoFile = false }: { keepsPhotoFile?: boolean } = {}): boolean {
   const meta = getShoeImageMeta(id);
   const deleted = withTransaction(() => {
     const affectedRunIds = (
@@ -4582,7 +4647,7 @@ export function deleteShoe(id: string): boolean {
     }
     return Number(res.changes) > 0;
   });
-  if (deleted && meta?.filename) {
+  if (deleted && meta?.filename && !keepsPhotoFile) {
     deleteShoeImageFile(meta.filename);
   }
   return deleted;
@@ -4597,6 +4662,24 @@ export function listRunShoeAssignments(): RunShoeAssignment[] {
     shoeId: r.shoe_id,
     assignedAt: r.assigned_at,
   }));
+}
+
+export function getRunShoeAssignment(runId: string): RunShoeAssignment | null {
+  const row = db.prepare('SELECT shoe_id, assigned_at FROM run_shoes WHERE run_id = ?').get(runId) as unknown as
+    | { shoe_id: string; assigned_at: string }
+    | undefined;
+  return row ? { runId, shoeId: row.shoe_id, assignedAt: row.assigned_at } : null;
+}
+
+/** When a shoe was last changed or put on a run. */
+export function getShoeLastTouchedAt(id: string): string | null {
+  const row = db
+    .prepare(
+      `SELECT MAX(shoes.updated_at, COALESCE((SELECT MAX(assigned_at) FROM run_shoes WHERE shoe_id = shoes.id), '')) AS at
+       FROM shoes WHERE id = ?`
+    )
+    .get(id) as { at: string } | undefined;
+  return row?.at ?? null;
 }
 
 export function getRunShoeId(runId: string): string | null {
@@ -5597,7 +5680,8 @@ export function upsertPlannedWorkoutDirect(item: SyncPlannedWorkout): SyncPlanne
   const updatedAt = item.updatedAt || new Date().toISOString();
   const createdAt = item.createdAt || updatedAt;
   writePlannedWorkoutRow(item.workout, {
-    reportId: item.reportId,
+    // Swift leaves out what is nil.
+    reportId: item.reportId ?? null,
     dataSource: item.dataSource,
     origin: item.origin,
     createdAt,
@@ -5666,9 +5750,9 @@ export function linkShoeToBlobHash(
   const rev = nextSyncRev();
   db.prepare(
     `UPDATE shoes
-     SET image_filename = ?, image_mime = ?, image_updated_at = ?, image_hash = ?, updated_at = ?, sync_rev = ?
+     SET image_filename = ?, image_mime = ?, image_updated_at = ?, image_hash = ?, sync_rev = ?
      WHERE id = ?`
-  ).run(meta.filename, meta.mime, meta.updatedAt, meta.hash, meta.updatedAt, rev, shoeId);
+  ).run(meta.filename, meta.mime, meta.updatedAt, meta.hash, rev, shoeId);
 }
 
 export function listSyncTombstonesSince(cursor: number): SyncTombstone[] {
@@ -5907,7 +5991,7 @@ export function upsertVdotEntryFromSync(entry: VdotHistoryEntry): boolean {
     entry.id,
     entry.recordedAt,
     entry.setBy,
-    entry.value,
+    entry.value ?? null,
     entry.source ?? null,
     entry.detail ?? null,
     entry.effortDate ?? null,

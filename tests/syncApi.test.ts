@@ -94,7 +94,7 @@ process.env.DATA_DIR = tmpDir;
 
 const db = await import('../server/db.js');
 const { processDeltaSync, readSyncBlob, storeSyncBlob } = await import('../server/services/sync.js');
-const { sha256Hex } = await import('../server/services/shoeImages.js');
+const { resolveShoeImagePath, saveShoeImageBuffer, sha256Hex } = await import('../server/services/shoeImages.js');
 
 after(() => {
   db.closeDb();
@@ -295,6 +295,138 @@ describe('in-place server migration and unified delta sync', () => {
       assert.equal(dryRun.conflicts[0].resolution, 'server_kept');
       // Dry run must NOT commit the race.
       assert.equal(db.listRaces().length, 0);
+    });
+
+    const at = (day: number) => `2026-12-${String(day).padStart(2, '0')}T10:00:00.000Z`;
+    /** As Swift sends it: what is nil is left out. */
+    const fromPhone = (id: string, date: string, updatedAt: string, more = {}) =>
+      ({
+        id,
+        date,
+        dataSource: 'apple_health',
+        origin: 'manual',
+        workout: { id, date, dayOfWeek: '', title: id, workoutType: 'easy', targetDistanceKm: 5, targetDurationMinutes: 30 },
+        createdAt: updatedAt,
+        updatedAt,
+        ...more,
+      }) as unknown as SyncPlannedWorkout;
+    const plannedDays = () => Object.fromEntries(db.listPlannedWorkouts().map((item) => [item.id, item.date]));
+
+    it('takes rows without the fields that Swift leaves out', () => {
+      processDeltaSync({
+        cursor: 0,
+        changes: {
+          plannedWorkouts: [fromPhone('a', '2027-01-04', at(1))],
+          vdotEntries: [{ id: 'cleared', recordedAt: at(1), setBy: 'athlete' } as never],
+        },
+      });
+      assert.deepEqual(plannedDays(), { a: '2027-01-04' });
+      assert.equal(db.listWeeklyReports(10)[0].analysis.plan[0].details, '');
+      assert.equal(db.listVdotHistory().length, 1);
+    });
+
+    it('keeps the newer of two workouts planned by hand on the same day, and says so', () => {
+      processDeltaSync({
+        cursor: 0,
+        changes: { plannedWorkouts: [fromPhone('new', '2027-01-04', at(20)), fromPhone('old', '2027-01-05', at(1))] },
+      });
+      const plannedWorkouts = [fromPhone('p1', '2027-01-04', at(10)), fromPhone('p2', '2027-01-05', at(10))];
+      const resolutions = (check: boolean) => {
+        const res = processDeltaSync({ cursor: 0, check, changes: { plannedWorkouts } });
+        assert.deepEqual(res.tombstones.map((t) => t.entityId), ['p1']);
+        return res.conflicts.map((c) => [c.date, c.resolution]).sort();
+      };
+      const expected = [['2027-01-04', 'server_kept'], ['2027-01-05', 'client_applied']];
+      assert.deepEqual(resolutions(true), expected);
+      assert.deepEqual(plannedDays(), { new: '2027-01-04', old: '2027-01-05' });
+      assert.deepEqual(resolutions(false), expected);
+      assert.deepEqual(plannedDays(), { new: '2027-01-04', p2: '2027-01-05' });
+    });
+
+    it('swaps two days, and moves a workout to another week, without losing or doubling one', () => {
+      processDeltaSync({
+        cursor: 0,
+        changes: { plannedWorkouts: [fromPhone('a', '2027-01-04', at(1)), fromPhone('b', '2027-01-05', at(1))] },
+      });
+      const reportId = db.listWeeklyReports(10)[0].id;
+      processDeltaSync({
+        cursor: 0,
+        changes: { plannedWorkouts: [fromPhone('a', '2027-01-05', at(2)), fromPhone('b', '2027-01-04', at(2))] },
+      });
+      assert.deepEqual(plannedDays(), { a: '2027-01-05', b: '2027-01-04' });
+      assert.deepEqual(db.listWeeklyReports(10).map((r) => r.id), [reportId]);
+
+      processDeltaSync({ cursor: 0, changes: { plannedWorkouts: [fromPhone('a', '2027-01-13', at(3))] } });
+      assert.deepEqual(plannedDays(), { a: '2027-01-13', b: '2027-01-04' });
+      assert.deepEqual(
+        db.listWeeklyReports(10).flatMap((r) => r.analysis.plan.map((w) => w.id)).sort(),
+        ['a', 'b']
+      );
+    });
+
+    it('does not bring back what was deleted here since, and tells the phone', () => {
+      const race = { id: 'r', name: 'R', date: '2027-05-01', distance: '10K', createdAt: at(1), updatedAt: at(1) };
+      const saved = { id: 's', workout: { title: 'S', workoutType: 'easy' as const }, createdAt: at(1), updatedAt: at(1) };
+      const changes = { races: [race], savedWorkouts: [saved], plannedWorkouts: [fromPhone('a', '2027-01-04', at(1))] };
+      processDeltaSync({ cursor: 0, changes });
+      db.deleteRace('r');
+      db.deleteSavedWorkout('s');
+      db.deleteWeeklyReport(db.listWeeklyReports(10)[0].id);
+
+      const again = processDeltaSync({ cursor: 0, changes });
+      assert.equal(db.listRaces().length + db.listSavedWorkouts().length + db.listPlannedWorkouts().length, 0);
+      assert.deepEqual(again.tombstones.map((t) => t.entityId).sort(), ['a', 'r', 's']);
+
+      // One changed after that is wanted again.
+      processDeltaSync({ cursor: 0, changes: { races: [{ ...race, updatedAt: '2099-01-01T00:00:00.000Z' }] } });
+      assert.equal(db.listRaces().length, 1);
+    });
+
+    it('keeps a shoe that was worn after the phone deleted it, and its photo during a preview', () => {
+      const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 0x10, 0x4a, 0x46, 0x49, 0x46, 0, 1, 0xff, 0xd9]);
+      const shoe = db.saveShoe({ name: 'Worn' });
+      const photo = saveShoeImageBuffer(shoe.id, jpeg);
+      db.setShoeImageMeta(shoe.id, photo);
+      db.setRunShoe('run', shoe.id);
+      const deleteAt = (deletedAt: string, check: boolean) =>
+        processDeltaSync({
+          cursor: 0,
+          check,
+          changes: {
+            tombstones: [
+              { entityType: 'run_shoe', entityId: 'run', deletedAt },
+              { entityType: 'shoe', entityId: shoe.id, deletedAt },
+            ],
+          },
+        });
+      deleteAt('2020-01-01T00:00:00.000Z', false);
+      assert.equal(db.getRunShoeId('run'), shoe.id);
+
+      deleteAt('2099-01-01T00:00:00.000Z', true);
+      assert.ok(resolveShoeImagePath(photo.filename));
+      deleteAt('2099-01-01T00:00:00.000Z', false);
+      assert.equal(resolveShoeImagePath(photo.filename), null);
+      assert.equal(db.listShoes().length, 0);
+    });
+
+    it('takes when a workout was last started without another change to it', () => {
+      const saved = { id: 's', workout: { title: 'S', workoutType: 'easy' as const }, createdAt: at(1), updatedAt: at(1) };
+      const send = (lastUsedAt: string) => processDeltaSync({ cursor: 0, changes: { savedWorkouts: [{ ...saved, lastUsedAt }] } });
+      send(at(5));
+      send(at(9));
+      send(at(7));
+      assert.equal(db.listSavedWorkouts()[0].lastUsedAt, at(9));
+    });
+
+    it('tells phones when the data of a health source was deleted', () => {
+      db.upsertHealthDailyMetrics([{ date: '2026-12-01', restingHeartRate: 50 }], 'garmin');
+      db.upsertHealthDailyMetrics([{ date: '2026-12-01', restingHeartRate: 50 }], 'apple_health');
+      const { cursor } = processDeltaSync({ cursor: 0 });
+      db.deleteAllGarminData();
+      assert.deepEqual(
+        processDeltaSync({ cursor }).tombstones.map((t) => [t.entityType, t.entityId]),
+        [['daily_metrics', 'garmin:2026-12-01']]
+      );
     });
 
     it('stores and serves content-addressed shoe image blobs and links them by SHA-256 hash', () => {

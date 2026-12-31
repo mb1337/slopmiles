@@ -94,71 +94,70 @@ nonisolated enum LocalHealthAnalytics {
 
     // MARK: - Heart Rate Zones & TRIMP
 
+    /// Mirrors `estimateHeartRateProfile` in server/services/healthAnalytics.ts.
     struct HRProfile: Sendable {
         var maxHR: Double
         var restingHR: Double
+        var isFemale = false
         var zones: [FitnessHealth.HeartRateZone]
 
+        /// Where zones 2 to 5 start, as a share of the heart rate reserve.
+        private static let bounds = [0.6, 0.7, 0.8, 0.9]
+
+        /// `observedMax` is the highest heart rate held in the last year. Without it, the runs' own highest is used.
         static func build(
             runs: [SyncedRun],
             dailyMetrics: [HealthDailyUpload],
-            characteristics: HealthCharacteristicsUpload?
+            characteristics: HealthCharacteristicsUpload?,
+            observedMax: Double? = nil,
+            todayIso: String = DateFormatting.today(in: .current)
         ) -> HRProfile {
-            var observedMax = runs.compactMap(\.maxHeartrate).filter { $0 >= 130 && $0 <= 230 }.max() ?? 0
-            if observedMax == 0, let dob = characteristics?.dateOfBirth, let year = Int(dob.prefix(4)) {
-                let currentYear = Calendar(identifier: .gregorian).component(.year, from: .now)
-                let age = max(16, min(90, currentYear - year))
-                observedMax = max(150, 208.0 - 0.7 * Double(age))
-            }
-            let maxHR = max(165, observedMax > 0 ? observedMax : 190)
+            let yearAgo = TrainingWeekBuilder.addDays(todayIso, -365)
+            let observed = observedMax ?? runs.filter { $0.startDate >= yearAgo }.compactMap(\.maxHeartrate).filter { (100...225).contains($0) }.max()
+            let byAge = characteristics?.dateOfBirth.flatMap { age(born: $0, on: todayIso) }.map { 208 - 0.7 * Double($0) }
+            // A recorded effort proves the maximum is at least that high. Otherwise the formula for the age is better.
+            let maxHR = ([observed, byAge].compactMap(\.self).max() ?? 190).rounded()
 
-            let recentResting = dailyMetrics.suffix(60).compactMap(\.restingHeartRate).filter { $0 >= 32 && $0 <= 110 }
-            let restingHR: Double
-            if !recentResting.isEmpty {
-                let sorted = recentResting.sorted()
-                restingHR = sorted[sorted.count / 2]
-            } else {
-                restingHR = 55
-            }
+            let resting = dailyMetrics.sorted { $0.date < $1.date }.compactMap { day in day.restingHeartRate.map { (day.date, $0) } }
+            let monthAgo = TrainingWeekBuilder.addDays(todayIso, -30)
+            let recent = resting.filter { $0.0 >= monthAgo }
+            let restingHR = (median((recent.count >= 3 ? recent : resting.suffix(30)).map(\.1)) ?? 60).rounded()
 
-            let hrr = max(60, maxHR - restingHR)
-            // 5-zone Karvonen thresholds: 50-60%, 60-70%, 70-80%, 80-90%, 90-100% HRR
-            let bounds: [(Int, Double, Double)] = [
-                (1, 0.00, 0.60),
-                (2, 0.60, 0.70),
-                (3, 0.70, 0.80),
-                (4, 0.80, 0.90),
-                (5, 0.90, 1.00),
-            ]
-            let zones = bounds.map { z, lo, hi in
-                FitnessHealth.HeartRateZone(
-                    zone: z,
-                    minBpm: z == 1 ? 0 : Int((restingHR + hrr * lo).rounded()),
-                    maxBpm: z == 5 ? Int(maxHR.rounded()) : Int((restingHR + hrr * hi).rounded()) - 1
-                )
-            }
-            return HRProfile(maxHR: maxHR, restingHR: restingHR, zones: zones)
+            let reserve = max(1, maxHR - restingHR)
+            func bpm(_ share: Double) -> Int { Int((restingHR + share * reserve).rounded()) }
+            let edges = [0.5] + bounds + [1]
+            return HRProfile(
+                maxHR: maxHR, restingHR: restingHR, isFemale: characteristics?.biologicalSex == "female",
+                zones: (1...5).map { FitnessHealth.HeartRateZone(zone: $0, minBpm: bpm(edges[$0 - 1]), maxBpm: bpm(edges[$0])) }
+            )
         }
 
-        func zoneIndex(for bpm: Double) -> Int {
-            for (idx, zone) in zones.enumerated() {
-                if bpm <= Double(zone.maxBpm) || idx == zones.count - 1 {
-                    return idx
-                }
-            }
-            return 0
+        private static func age(born: String, on today: String) -> Int? {
+            guard let from = Int(born.prefix(4)), let to = Int(today.prefix(4)), born.count >= 10 else { return nil }
+            let age = to - from - (today.dropFirst(5) < born.prefix(10).dropFirst(5) ? 1 : 0)
+            return (6..<110).contains(age) ? age : nil
+        }
+
+        private static func median(_ values: [Double]) -> Double? {
+            guard !values.isEmpty else { return nil }
+            let sorted = values.sorted()
+            return (sorted[(sorted.count - 1) / 2] + sorted[sorted.count / 2]) / 2
+        }
+
+        private func share(_ bpm: Double) -> Double { (bpm - restingHR) / max(1, maxHR - restingHR) }
+
+        func zoneIndex(for bpm: Double) -> Int { Self.bounds.count { share(bpm) >= $0 } }
+
+        /// Banister's training load for time at one heart rate.
+        func load(minutes: Double, heartRate: Double) -> Double {
+            let share = min(1, max(0, share(heartRate)))
+            return minutes * share * 0.64 * exp((isFemale ? 1.67 : 1.92) * share)
         }
 
         func trimp(durationSeconds: Double, averageHR: Double?) -> Double {
             guard durationSeconds > 0 else { return 0 }
-            let minutes = durationSeconds / 60.0
-            guard let hr = averageHR, hr > restingHR else {
-                return (minutes * 0.8).rounded()
-            }
-            let hrr = max(60, maxHR - restingHR)
-            let fraction = max(0, min(1.05, (hr - restingHR) / hrr))
-            let raw = minutes * fraction * 0.64 * exp(1.92 * fraction)
-            return (raw * 10).rounded() / 10
+            guard let averageHR else { return (durationSeconds / 60 * 0.8).rounded() }
+            return LocalHealthAnalytics.rounded(load(minutes: durationSeconds / 60, heartRate: averageHR), 1)
         }
     }
 
@@ -195,8 +194,9 @@ nonisolated enum LocalHealthAnalytics {
         let maxHR = upload.stats?.heartRate?.max
         let minHR = upload.stats?.heartRate?.min
 
-        let hrZones = computeZoneSeconds(series: upload.series?.heartRate, durationSeconds: moving, averageHR: avgHR, profile: hrProfile)
-        let trimp = hrProfile.trimp(durationSeconds: moving, averageHR: avgHR)
+        let recorded = zoneSecondsAndLoad(upload, profile: hrProfile)
+        let hrZones = recorded?.zones ?? averageZoneSeconds(durationSeconds: moving, averageHR: avgHR, profile: hrProfile)
+        let trimp = recorded?.trimp ?? hrProfile.trimp(durationSeconds: moving, averageHR: avgHR)
         let kmSplits = buildSplits(from: upload.series, splitMeters: 1000, totalDistance: distance, totalSeconds: moving, avgHR: avgHR)
         let miSplits = buildSplits(from: upload.series, splitMeters: 1609.344, totalDistance: distance, totalSeconds: moving, avgHR: avgHR)
         let decoupling = computeDecoupling(series: upload.series, isIndoor: upload.isIndoor == true, durationSeconds: moving, hrZones: hrZones)
@@ -277,29 +277,12 @@ nonisolated enum LocalHealthAnalytics {
         )
     }
 
-    private static func computeZoneSeconds(
-        series: HealthSeriesPoints?,
-        durationSeconds: Double,
-        averageHR: Double?,
-        profile: HRProfile
-    ) -> [Double]? {
-        if let series, series.count >= 2 {
-            var buckets = [0.0, 0.0, 0.0, 0.0, 0.0]
-            for idx in 1..<series.count {
-                guard series[idx - 1].count >= 2, series[idx].count >= 2 else { continue }
-                let dt = max(0, min(60, series[idx][0] - series[idx - 1][0]))
-                let hr = (series[idx - 1][1] + series[idx][1]) / 2.0
-                guard hr > 40 else { continue }
-                buckets[profile.zoneIndex(for: hr)] += dt
-            }
-            if buckets.reduce(0, +) > 0 {
-                return buckets.map { $0.rounded() }
-            }
-        }
-        guard let avg = averageHR, avg > 40 else { return nil }
-        var buckets = [0.0, 0.0, 0.0, 0.0, 0.0]
-        buckets[profile.zoneIndex(for: avg)] = durationSeconds.rounded()
-        return buckets
+    /// All of the run in the zone of its average, when nothing more is known.
+    private static func averageZoneSeconds(durationSeconds: Double, averageHR: Double?, profile: HRProfile) -> [Double]? {
+        guard let averageHR, averageHR > 40 else { return nil }
+        var zones = [0.0, 0, 0, 0, 0]
+        zones[profile.zoneIndex(for: averageHR)] = durationSeconds.rounded()
+        return zones
     }
 
     private static func buildSplits(
@@ -405,32 +388,47 @@ nonisolated enum LocalHealthAnalytics {
         return (pct * 10).rounded() / 10
     }
 
-    private static func buildLaps(from upload: HealthWorkoutUpload) -> [HealthLap] {
-        guard let start = DateFormatting.parseTimestamp(upload.startDate) else { return [] }
-        let events = (upload.events ?? []).filter { $0.type == "lap" || $0.type == "segment" }
-        guard !events.isEmpty else { return [] }
-        var laps: [HealthLap] = []
-        for (idx, ev) in events.enumerated() {
-            guard let evStart = DateFormatting.parseTimestamp(ev.start) else { continue }
-            let evEnd = ev.end.flatMap(DateFormatting.parseTimestamp) ?? DateFormatting.parseTimestamp(upload.endDate) ?? evStart
-            let offset = max(0, evStart.timeIntervalSince(start))
-            let dur = max(1, evEnd.timeIntervalSince(evStart))
-            laps.append(HealthLap(
-                index: idx + 1,
-                kind: ev.type,
-                unit: nil,
-                startOffsetSeconds: offset,
-                durationSeconds: dur,
-                distanceMeters: nil,
-                averageSpeedMps: nil,
-                averageHeartrate: nil,
-                maxHeartrate: nil,
-                averagePowerWatts: nil,
-                averageCadenceSpm: nil,
-                elevationGainMeters: nil
-            ))
+    // MARK: - Races
+
+    /// Mirrors `buildRaceInsight` in server/services/fitness.ts.
+    static func raceInsight(_ race: RaceEvent, todayIso: String, currentVdot: VdotRecord?, runs: [SyncedRun], timeZone: TimeZone) -> RaceInsight {
+        let meters = parseRaceDistanceMeters(race.distance)
+        // The distances that VDOT says something about.
+        let modelMeters = meters.flatMap { (1500...42_500).contains($0) ? $0 : nil }
+        var insight = RaceInsight(raceId: race.id, goalSeconds: parseDurationSeconds(race.goalTime))
+
+        if let finishSeconds = parseDurationSeconds(race.finishTime) {
+            insight.finishSeconds = finishSeconds
+            guard let value = modelMeters.flatMap({ vdot(distanceMeters: $0, durationSeconds: finishSeconds) }) else { return insight }
+            insight.resultVdot = value
+            let isUsed = currentVdot.map {
+                $0.effortDate > race.date || ($0.effortDate == race.date && $0.source == "race" && $0.value == value)
+            } ?? false
+            if !isUsed, (DateFormatting.daysBetween(race.date, todayIso) ?? 0) <= 84 {
+                let name = race.name.lowercased().contains(race.distance.lowercased()) ? race.name : "\(race.name) \(race.distance)"
+                insight.vdotSuggestion = VdotUpdate(
+                    value: value, source: "race", detail: "\(name) in \(race.finishTime ?? "")", effortDate: race.date, runId: race.finishRunId
+                )
+            }
+            return insight
         }
-        return laps
+
+        if let meters, race.date <= todayIso {
+            // Watches measure races a little long, and rarely short.
+            let match = runs.filter {
+                $0.isIndoor != true && (meters * 0.97...meters * 1.06).contains($0.distanceMeters) && $0.localDay(in: timeZone) == race.date
+            }.min { abs($0.distanceMeters - meters) < abs($1.distanceMeters - meters) }
+            if let match {
+                // Race clocks don't stop, so pauses count too.
+                insight.suggestedResult = SuggestedRaceResult(
+                    runId: match.id, runName: match.name, finishTime: formatFinishTime(match.elapsedTimeSeconds)
+                )
+            }
+        }
+        if race.date >= todayIso, let currentVdot, let modelMeters {
+            insight.predictedSeconds = predictSeconds(vdot: currentVdot.value, distanceMeters: modelMeters)
+        }
+        return insight
     }
 
     // MARK: - Build FitnessResponse
@@ -442,6 +440,7 @@ nonisolated enum LocalHealthAnalytics {
         runs: [SyncedRun],
         dailyMetrics: [HealthDailyUpload],
         characteristics: HealthCharacteristicsUpload?,
+        observedMaxHR: Double? = nil,
         dataSource: String,
         reviewDayOfWeek: Int,
         timeZone: TimeZone
@@ -467,59 +466,14 @@ nonisolated enum LocalHealthAnalytics {
 
         let preds = currentVdot.map { predictions(for: $0.value) } ?? []
 
-        let raceInsights: [RaceInsight] = races.map { race in
-            let dist = parseRaceDistanceMeters(race.distance)
-            let goalSec = parseDurationSeconds(race.goalTime)
-            let finishSec = parseDurationSeconds(race.finishTime)
-            let predictedSec = (race.date >= todayIso && dist != nil && currentVdot != nil)
-                ? predictSeconds(vdot: currentVdot!.value, distanceMeters: dist!)
-                : nil
-            let resVdot = (dist != nil && finishSec != nil)
-                ? vdot(distanceMeters: dist!, durationSeconds: finishSec!)
-                : nil
-
-            var suggested: SuggestedRaceResult?
-            if finishSec == nil, race.date <= todayIso, let dist {
-                let matching = runs.filter { run in
-                    let day = run.localDay(in: timeZone)
-                    let diff = abs(DateFormatting.daysBetween(race.date, day) ?? 99)
-                    return diff <= 1 && run.distanceMeters >= dist * 0.85 && run.distanceMeters <= dist * 1.15
-                }.max { $0.distanceMeters < $1.distanceMeters }
-                if let m = matching {
-                    suggested = SuggestedRaceResult(
-                        runId: m.id,
-                        runName: m.name,
-                        finishTime: formatFinishTime(m.movingTimeSeconds)
-                    )
-                }
-            }
-
-            var vdotSuggestion: VdotUpdate?
-            if let resVdot, (currentVdot == nil || race.date > currentVdot!.effortDate) {
-                vdotSuggestion = VdotUpdate(
-                    value: resVdot,
-                    source: "race",
-                    detail: "\(race.name) (\(race.finishTime ?? ""))",
-                    effortDate: race.date,
-                    runId: race.finishRunId
-                )
-            }
-
-            return RaceInsight(
-                raceId: race.id,
-                predictedSeconds: predictedSec,
-                goalSeconds: goalSec,
-                finishSeconds: finishSec,
-                resultVdot: resVdot,
-                suggestedResult: suggested,
-                vdotSuggestion: vdotSuggestion
-            )
-        }
+        let raceInsights = races.map { raceInsight($0, todayIso: todayIso, currentVdot: currentVdot, runs: runs, timeZone: timeZone) }
 
         let health: FitnessHealth? = {
             guard dataSource == "apple_health" || dataSource == "garmin",
                   (!runs.isEmpty || !dailyMetrics.isEmpty) else { return nil }
-            let hrProfile = HRProfile.build(runs: runs, dailyMetrics: dailyMetrics, characteristics: characteristics)
+            let hrProfile = HRProfile.build(
+                runs: runs, dailyMetrics: dailyMetrics, characteristics: characteristics, observedMax: observedMaxHR, todayIso: todayIso
+            )
 
             // 26-week (182 days) CTL (42d) / ATL (7d) / Form from daily TRIMP
             var trimpByDay: [String: Double] = [:]
@@ -557,7 +511,7 @@ nonisolated enum LocalHealthAnalytics {
                 let day = run.localDay(in: timeZone)
                 guard day >= cutoffZones else { continue }
                 let ws = TrainingWeekBuilder.weekStart(for: day, weekStartDow: weekStartDow)
-                let zs = run.health?.hrZoneSeconds ?? computeZoneSeconds(series: nil, durationSeconds: run.movingTimeSeconds, averageHR: run.averageHeartrate, profile: hrProfile) ?? [0, 0, 0, 0, 0]
+                let zs = run.health?.hrZoneSeconds ?? averageZoneSeconds(durationSeconds: run.movingTimeSeconds, averageHR: run.averageHeartrate, profile: hrProfile) ?? [0, 0, 0, 0, 0]
                 var acc = zonesByWeek[ws] ?? [0, 0, 0, 0, 0]
                 for i in 0..<min(5, zs.count) { acc[i] += zs[i] }
                 zonesByWeek[ws] = acc

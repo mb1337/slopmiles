@@ -4,38 +4,7 @@ import Testing
 
 @Suite("The athlete's own workouts")
 struct WorkoutLibraryTests {
-    /// A server that keeps saved workouts, as far as the library can tell.
-    private final class FakeServer {
-        var workouts: [SavedWorkout] = []
-        var error: APIError?
-        /// Runs while a request is on its way.
-        var meanwhile: (() -> Void)?
-
-        var remote: WorkoutLibrary.Remote {
-            func answer(_ change: () -> Void = {}) async throws -> [SavedWorkout] {
-                if let error { throw error }
-                change()
-                await Task.yield()
-                let action = meanwhile
-                meanwhile = nil
-                action?()
-                return workouts
-            }
-            return WorkoutLibrary.Remote(
-                list: { try await answer() },
-                put: { saved in
-                    try await answer {
-                        self.workouts.removeAll { $0.id == saved.id }
-                        self.workouts.append(saved)
-                    }
-                },
-                delete: { id in try await answer { self.workouts.removeAll { $0.id == id } } }
-            )
-        }
-    }
-
     private let folder = URL.temporaryDirectory.appending(path: "slopmiles-wl-\(UUID().uuidString)", directoryHint: .isDirectory)
-    private let server = URL(string: "http://one.test")!
 
     private func workout(_ title: String) -> WorkoutTemplate {
         WorkoutTemplate(title: title, workoutType: .easy, targetDurationMinutes: 30)
@@ -59,18 +28,6 @@ struct WorkoutLibraryTests {
         #expect(again.recent.count == 10)
         #expect(again.recent[0].workout.title == "Try 5")
         #expect(again.problem == nil)
-    }
-
-    @Test func connectingPullsRemoteSavedWorkoutsIntoLocalSQLite() async {
-        defer { try? FileManager.default.removeItem(at: folder) }
-        let library = WorkoutLibrary(db: LocalDatabase(folder: folder))
-        library.save(workout("From the phone"))
-        try? await Task.sleep(for: .milliseconds(80))
-        let fake = FakeServer()
-        fake.workouts = [SavedWorkout(id: "s", workout: workout("From the server"), createdAt: "2026-12-01", updatedAt: "2026-12-01")]
-        library.connect(to: server, fake.remote)
-        await library.finishSync()
-        #expect(Set(library.saved.map(\.workout.title)) == ["From the phone", "From the server"])
     }
 
     @Test func theWatchGetsAsMuchAsFits() {

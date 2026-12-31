@@ -15,11 +15,6 @@ nonisolated struct SavedWorkout: Codable, Sendable, Hashable, Identifiable {
     var lastTouched: String { lastUsedAt ?? updatedAt }
 }
 
-/// `GET /api/saved-workouts`, and the answer to every change of one.
-nonisolated struct SavedWorkoutsResponse: Codable, Sendable {
-    var workouts: [SavedWorkout]
-}
-
 /// A workout that was started without saving it.
 nonisolated struct RecentWorkout: Codable, Sendable, Hashable, Identifiable {
     var id: String
@@ -31,13 +26,6 @@ nonisolated struct RecentWorkout: Codable, Sendable, Hashable, Identifiable {
 /// (`saved_workouts` and `recent_workouts` tables) and synced via `SyncCoordinator` (iCloud or server).
 @Observable
 final class WorkoutLibrary {
-    /// Optional legacy remote bridge (kept for direct tests and server fallback).
-    struct Remote {
-        var list: () async throws -> [SavedWorkout]
-        var put: (SavedWorkout) async throws -> [SavedWorkout]
-        var delete: (String) async throws -> [SavedWorkout]
-    }
-
     static let maxRecent = 10
     /// How many go to the watch, and how much of the size it takes at a time they can fill.
     nonisolated static let maxOnWatch = 20
@@ -50,11 +38,8 @@ final class WorkoutLibrary {
     var problem: String?
 
     @ObservationIgnored private let db: LocalDatabase
-    @ObservationIgnored private var remote: Remote?
-    @ObservationIgnored private var syncing: Task<Void, Never>?
     @ObservationIgnored private var persistTask: Task<Void, Never>?
     @ObservationIgnored private var lastTimestamp = ""
-    @ObservationIgnored private var needsSync = false
     /// The watch gets the new list.
     @ObservationIgnored var onChange: (() -> Void)?
 
@@ -124,7 +109,6 @@ final class WorkoutLibrary {
             for rid in removedRecents { try? await db.deleteRecentWorkout(id: rid) }
             await MainActor.run { SyncCoordinator.shared.scheduleDebouncedPush() }
         }
-        sync()
         return item
     }
 
@@ -139,7 +123,6 @@ final class WorkoutLibrary {
             try? await db.saveSavedWorkout(updated, markDirty: true)
             await MainActor.run { SyncCoordinator.shared.scheduleDebouncedPush() }
         }
-        sync()
     }
 
     func delete(id: String) {
@@ -150,7 +133,6 @@ final class WorkoutLibrary {
             try? await db.deleteSavedWorkout(id: id, deletedAt: now, recordTombstone: true)
             await MainActor.run { SyncCoordinator.shared.scheduleDebouncedPush() }
         }
-        sync()
     }
 
     func deleteRecent(id: String) {
@@ -171,7 +153,6 @@ final class WorkoutLibrary {
                 try? await db.saveSavedWorkout(updated, markDirty: true)
                 await MainActor.run { SyncCoordinator.shared.scheduleDebouncedPush() }
             }
-            sync()
         } else {
             let removedIDs = recent.filter { $0.workout == workout }.map(\.id)
             recent.removeAll { $0.workout == workout }
@@ -198,40 +179,6 @@ final class WorkoutLibrary {
             for id in recentIDs { try? await db.deleteRecentWorkout(id: id) }
         }
     }
-
-    // MARK: Optional Server Bridge
-
-    func connect(to _: URL, _ remote: Remote) {
-        self.remote = remote
-        sync()
-    }
-
-    func disconnect() {
-        remote = nil
-    }
-
-    func sync() {
-        guard remote != nil else { return }
-        needsSync = true
-        guard syncing == nil else { return }
-        syncing = Task {
-            while needsSync, let remote {
-                needsSync = false
-                do {
-                    let theirs = try await remote.list()
-                    for item in theirs {
-                        try? await db.saveSavedWorkout(item, markDirty: false)
-                    }
-                    await reloadFromDatabase()
-                } catch {
-                    Self.log.info("Couldn't sync saved workouts directly: \(error.localizedDescription)")
-                }
-            }
-            syncing = nil
-        }
-    }
-
-    func finishSync() async { await syncing?.value }
 
     // MARK: The watch
 
